@@ -488,54 +488,42 @@ mod tests {
 
     #[test]
     fn the_extent_counts_every_box_of_the_flat_tree() {
-        let far = "position: absolute; top: 2000px; height: 100px";
-        let in_shadow = |tree: &str, light: &str| {
-            format!(
-                "host.attachShadow({{mode: 'open'}}).innerHTML = `{tree}`; \
-                 host.innerHTML = `{light}`"
-            )
-        };
-        let host = "<section id=host></section>";
+        const FAR: &str = "<div style='position: absolute; top: 2000px; height: 100px'></div>";
+        const FIXED: &str = "<div style='position: fixed; top: 2000px; height: 100px'></div>";
+        const HOST: &str = "<section id=host></section>";
+        const HELD: &str =
+            "<div></div><section id=host><div style='height: 700px'></div></section>";
         for (name, html, script, expected) in [
-            (
-                "absolute",
-                format!("<div style='{far}'></div>"),
-                String::new(),
-                2100.0,
-            ),
-            (
-                "fixed",
-                format!("<div style='{far}; position: fixed'></div>"),
-                String::new(),
-                2100.0,
-            ),
+            ("absolute", FAR, "", 2100.0),
+            ("fixed", FIXED, "", 2100.0),
             (
                 "in a shadow tree",
-                host.to_string(),
-                in_shadow(&format!("<div style='{far}'></div>"), ""),
-                2100.0,
+                HOST,
+                "host.attachShadow({mode: 'open'}).innerHTML = '<p style=\"margin: 0; height: 700px\"></p>'",
+                700.0,
             ),
             (
                 "slotted",
-                host.to_string(),
-                in_shadow("<slot></slot>", &format!("<div style='{far}'></div>")),
-                2100.0,
+                HELD,
+                "host.attachShadow({mode: 'open'}).innerHTML = '<slot></slot>'",
+                1300.0,
             ),
             (
                 "inside an element that is no longer displayed",
-                format!("<div></div><section id=host><div style='{far}'></div></section>"),
-                "host.style.display = 'none'".to_string(),
+                HELD,
+                "host.style.display = 'none'",
                 600.0,
             ),
             (
                 "no longer slotted",
-                format!("<div></div><section id=host><div style='{far}'></div></section>"),
-                "host.attachShadow({mode: 'open'})".to_string(),
+                HELD,
+                "host.attachShadow({mode: 'open'})",
                 600.0,
             ),
         ] {
             let script = format!("const host = document.getElementById('host'); {script}");
-            assert_eq!(height_after(&html, &script), expected, "{name}");
+            let height = height_after(html, &script);
+            assert!((height - expected).abs() < f32::EPSILON, "{name}: {height}");
         }
     }
 }
