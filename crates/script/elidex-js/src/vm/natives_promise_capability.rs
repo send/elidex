@@ -78,15 +78,18 @@ pub(super) fn capability(
     };
     let resolve = callback(pair[0])?;
     let reject = callback(pair[1])?;
-    Ok((
-        result,
-        ReactionTarget::Custom {
+    let record = vm.alloc_object(Object {
+        kind: ObjectKind::PromiseCapability {
             result,
             resolve,
             reject,
             combinator,
         },
-    ))
+        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+        prototype: None,
+        extensible: false,
+    });
+    Ok((result, ReactionTarget::Custom(record)))
 }
 
 pub(super) fn static_call(
@@ -100,15 +103,15 @@ pub(super) fn static_call(
         ReactionTarget::Capability(id) => {
             let _ = settle_promise_gated(vm, id, rejected, value);
         }
-        ReactionTarget::Custom {
-            resolve, reject, ..
-        } => {
+        ReactionTarget::Custom(record) => {
+            let ObjectKind::PromiseCapability {
+                resolve, reject, ..
+            } = vm.get_object(record).kind
+            else {
+                unreachable!()
+            };
             let mut roots = vm.push_stack_scope();
-            roots.stack.extend([
-                JsValue::Object(result),
-                JsValue::Object(resolve),
-                JsValue::Object(reject),
-            ]);
+            roots.stack.push(JsValue::Object(record));
             roots.call(
                 if rejected { reject } else { resolve },
                 JsValue::Undefined,

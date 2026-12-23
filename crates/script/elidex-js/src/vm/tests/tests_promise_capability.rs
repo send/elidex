@@ -195,6 +195,12 @@ fn species_failure_does_not_register_or_mark_handled() {
 #[test]
 fn observable_gets_and_callback_receivers() {
     check(
+        "const d=Object.getOwnPropertyDescriptor(Promise,Symbol.species);
+           out=d.configurable && !d.enumerable && d.set===undefined &&
+               d.get.length===0 && d.get.name==='get [Symbol.species]' && d.get.call(3)===3",
+        "true",
+    );
+    check(
         "out='';const p=Promise.resolve(1);
         Object.defineProperty(p,'constructor',{get(){out+='C';return Promise}});
         Promise.all([p]).then(()=>out+='F')",

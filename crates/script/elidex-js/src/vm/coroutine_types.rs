@@ -180,12 +180,7 @@ pub enum ReactionTarget {
     /// The derived promise the reaction settles with the handler's result.
     Capability(ObjectId),
     /// Public NewPromiseCapability with arbitrary constructor callbacks.
-    Custom {
-        result: ObjectId,
-        resolve: ObjectId,
-        reject: ObjectId,
-        combinator: Option<ObjectId>,
-    },
+    Custom(ObjectId),
     /// An internal subscriber: the handler settles its owner itself; a
     /// failed handler call settles `owner` on its own channel
     /// (`natives_promise_reaction::fail_reaction_owner`).

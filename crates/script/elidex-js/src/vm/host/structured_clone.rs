@@ -303,6 +303,7 @@ fn classify(kind: &ObjectKind) -> CloneKind {
         | ObjectKind::ReadableStreamCancelStep { .. } => CloneKind::Unclonable("Function"),
         ObjectKind::SymbolWrapper(_) => CloneKind::Unclonable("Symbol"),
         ObjectKind::Promise(_)
+        | ObjectKind::PromiseCapability { .. }
         | ObjectKind::PromiseExecutor(_)
         | ObjectKind::PromiseResolver { .. }
         | ObjectKind::PromiseCombinatorState(_)

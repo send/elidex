@@ -243,7 +243,10 @@ fn iterate(
             super::natives_promise_resolve::resolve_for_combinator(&mut roots, item)
                 .map_err(|e| roots.close_on_throw(iterator, e))?;
         let start = roots.stack.len();
-        roots.stack.extend([JsValue::Object(promise), then]);
+        roots.stack.push(JsValue::Object(promise));
+        if let Some(method) = then {
+            roots.stack.push(method);
+        }
         let ObjectKind::PromiseCombinatorState(data) = &mut roots.get_object_mut(state).kind else {
             unreachable!()
         };
@@ -258,8 +261,12 @@ fn iterate(
             }
             CombinatorKind::Any | CombinatorKind::Race => resolve,
         };
-        roots.stack.push(JsValue::Object(fulfill));
-        let reject = match kind {
+        // Shared resolving functions are rooted for the entire loop.
+        // Each fresh element step needs its own root until subscription.
+        if fulfill != resolve {
+            roots.stack.push(JsValue::Object(fulfill));
+        }
+        let reject_step = match kind {
             CombinatorKind::Any => alloc_step(&mut roots, Step::AnyReject { state, index }),
             CombinatorKind::AllSettled => {
                 alloc_step(&mut roots, Step::AllSettledReject { state, index })
@@ -267,8 +274,10 @@ fn iterate(
             CombinatorKind::All | CombinatorKind::Race => reject,
         };
 
-        roots.stack.push(JsValue::Object(reject));
-        subscribe(&mut roots, promise, then, fulfill, reject, result)
+        if reject_step != reject {
+            roots.stack.push(JsValue::Object(reject_step));
+        }
+        subscribe(&mut roots, promise, then, fulfill, reject_step, result)
             .map_err(|e| roots.close_on_throw(iterator, e))?;
         roots.stack.truncate(start);
         index += 1;
@@ -283,11 +292,15 @@ fn iterate(
 fn subscribe(
     vm: &mut VmInner,
     promise: ObjectId,
-    then: JsValue,
+    then: Option<JsValue>,
     fulfill: ObjectId,
     reject: ObjectId,
     result: ObjectId,
 ) -> Result<(), VmError> {
+    let internal = ReactionTarget::Internal(ReactionOwner::Promise(result));
+    let Some(then) = then else {
+        return then_impl_internal(vm, promise, Some(fulfill), Some(reject), internal);
+    };
     if Some(then) != vm.promise_then.map(JsValue::Object) {
         vm.call_value(
             then,
@@ -300,7 +313,7 @@ fn subscribe(
     // intrinsic discarded child can use the internal owner directly.
     let ctor = super::natives_promise_capability::species(vm, promise)?;
     let target = if Some(ctor) == vm.promise_constructor {
-        ReactionTarget::Internal(ReactionOwner::Promise(result))
+        internal
     } else {
         super::natives_promise_capability::capability(vm, ctor, Some(result))?.1
     };

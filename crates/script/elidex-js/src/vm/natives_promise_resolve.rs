@@ -36,11 +36,13 @@ pub(super) fn promise_resolve(vm: &mut VmInner, value: JsValue) -> Result<Object
 pub(super) fn resolve_for_combinator(
     vm: &mut VmInner,
     value: JsValue,
-) -> Result<(ObjectId, JsValue), VmError> {
+) -> Result<(ObjectId, Option<JsValue>), VmError> {
     if let Some((id, slots)) = plain_promise(vm, value) {
         if let Some(slot) = vm.promise_then_slot {
             if let PropertyValue::Data(then) = slots[usize::from(slot)] {
-                return Ok((id, then));
+                // No script between these reads and registration. None
+                // means the intrinsic subscription was proved directly.
+                return Ok((id, original_species(vm, then).is_none().then_some(then)));
             }
         }
     }
@@ -49,7 +51,7 @@ pub(super) fn resolve_for_combinator(
     let mut scope = vm.push_stack_scope();
     scope.stack.push(JsValue::Object(promise));
     let then = scope.get_property_value(promise, key)?;
-    Ok((promise, then))
+    Ok((promise, Some(then)))
 }
 
 // Read the live slots even under an unchanged shape. Assignment can
@@ -100,21 +102,32 @@ fn resolve_with(
 }
 
 /// Recheck all live slots after any observable then lookup.
+#[inline]
 pub(super) fn intrinsic_species(vm: &VmInner, src: ObjectId) -> Option<ObjectId> {
     let (_, slots) = plain_promise(vm, JsValue::Object(src))?;
-    if !matches!(slots[usize::from(vm.promise_then_slot?)],PropertyValue::Data(JsValue::Object(id)) if Some(id)==vm.promise_then)
-    {
+    let PropertyValue::Data(then) = slots[usize::from(vm.promise_then_slot?)] else {
+        return None;
+    };
+    original_species(vm, then)
+}
+
+#[inline]
+fn original_species(vm: &VmInner, then: JsValue) -> Option<ObjectId> {
+    if Some(then) != vm.promise_then.map(JsValue::Object) {
         return None;
     }
-    let id = vm.promise_constructor?;
-    let key = PropertyKey::Symbol(vm.well_known_symbols.species);
-    match vm.get_object(id).storage.get(key, &vm.shapes)? {
-        (
-            PropertyValue::Accessor {
-                getter: Some(g), ..
-            },
-            _,
-        ) if Some(*g) == vm.promise_species => Some(id),
+    let ctor = vm.promise_constructor?;
+    let (expected, slot) = vm.promise_species_slot?;
+    let PropertyStorage::Shaped { shape, slots, .. } = &vm.get_object(ctor).storage else {
+        return None;
+    };
+    if *shape != expected {
+        return None;
+    }
+    match slots[usize::from(slot)] {
+        PropertyValue::Accessor {
+            getter: Some(id), ..
+        } if Some(id) == vm.promise_species => Some(ctor),
         _ => None,
     }
 }

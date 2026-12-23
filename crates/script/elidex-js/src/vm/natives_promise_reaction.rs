@@ -35,13 +35,16 @@ pub(super) fn run_reaction(
     target: ReactionTarget,
     resolution: JsValue,
 ) {
-    if let ReactionTarget::Custom {
-        resolve,
-        reject,
-        combinator,
-        ..
-    } = target
-    {
+    if let ReactionTarget::Custom(record) = target {
+        let ObjectKind::PromiseCapability {
+            resolve,
+            reject,
+            combinator,
+            ..
+        } = vm.get_object(record).kind
+        else {
+            unreachable!()
+        };
         let (callback, value) = match handler {
             Some(id) => match vm.call(id, JsValue::Undefined, &[resolution]) {
                 Ok(v) => (resolve, v),
@@ -79,7 +82,7 @@ pub(super) fn run_reaction(
                 let thrown = vm.vm_error_to_thrown(&e);
                 let _ = settle_promise(vm, cap, true, thrown);
             }
-            ReactionTarget::Custom { .. } => unreachable!(),
+            ReactionTarget::Custom(_) => unreachable!(),
             ReactionTarget::Internal(owner) => fail_reaction_owner(vm, owner, &e),
         },
     }
