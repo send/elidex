@@ -10,6 +10,41 @@ fn eval(p: &mut PipelineResult, source: &str) {
     assert!(result.error.is_none(), "{source}: {:?}", result.error);
 }
 
+#[test]
+fn flow_root_contains_floats_and_keeps_child_margins_inside() {
+    for (display, float_height, child_offset) in [("block", 0., 0.), ("flow-root", 30., 10.)] {
+        let p = build_pipeline_interactive(
+            "<div id='floatBox'><div style='float:left;width:20px;height:30px'></div></div>\
+             <div id='parentBox'><div id='childBox'></div></div>",
+            &format!("#floatBox,#parentBox{{display:{display}}}#parentBox{{margin-top:40px}}#childBox{{margin-top:10px;height:30px}}"),
+        );
+        let geometry = p.dom.screen_geometry().unwrap();
+        let rect = |id| {
+            geometry
+                .union_border_boxes(p.dom.find_by_id(p.document, id).unwrap())
+                .unwrap()
+        };
+        assert_eq!(rect("floatBox").size.height, float_height, "{display}");
+        assert_eq!(
+            rect("childBox").origin.y - rect("parentBox").origin.y,
+            child_offset,
+            "{display}"
+        );
+    }
+}
+
+#[test]
+fn flow_root_computed_display_survives_blockification() {
+    let mut p = build_pipeline_interactive(
+        "<div id='parentBox'><div id='childBox'></div></div>",
+        "div{display:flow-root}#childBox{float:left}",
+    );
+    eval(
+        &mut p,
+        "check(getComputedStyle(box).display,'flow-root');check(cs.display,'flow-root')",
+    );
+}
+
 fn page() -> PipelineResult {
     build_pipeline_interactive(
         "<div id='parentBox'><p id='childBox'></p></div>",
