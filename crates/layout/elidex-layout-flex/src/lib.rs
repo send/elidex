@@ -391,9 +391,13 @@ pub fn layout_flex(
     let (mut line_cross_sizes, total_line_cross) =
         algo::compute_line_cross_sizes(&items, &line_ranges, &line_baselines);
 
+    // CSS Flexbox 1 §9.6 (#cross-alignment) step 3: the formatting context of the container
+    // gives its used cross size. An inline-axis width is the width of the content box also when
+    // it is `auto`; an `auto` block size is the sum of the lines (for a vertical writing mode,
+    // `#11-vertical-flex-auto-block-size`).
     let container_cross = if horizontal {
         used_height.unwrap_or(total_line_cross)
-    } else if width.used.is_some() || !style.width.is_auto() {
+    } else if style.writing_mode.is_horizontal() || width.used.is_some() || !style.width.is_auto() {
         content_width
     } else {
         total_line_cross
