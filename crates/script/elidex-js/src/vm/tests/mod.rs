@@ -37,6 +37,8 @@ mod tests_callframe_construct_mode;
 mod tests_canvas;
 mod tests_character_data;
 mod tests_child_node_mixin;
+mod tests_class_fields_gc;
+mod tests_class_instance_fields;
 mod tests_class_list;
 mod tests_class_machinery;
 mod tests_class_static_elements;
