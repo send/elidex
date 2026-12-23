@@ -945,8 +945,9 @@ impl VmInner {
                 | Op::AsyncIteratorReturn
                 | Op::CheckIteratorReturn) => {
                     if let Err(e) = self.async_iterator_op(op) {
-                        // §7.4.15 step 5 suppresses JS exceptions only. The
-                        // synthetic catch must not hide VM resource failures.
+                        // VM-defined guard for synchronous calls only. Once
+                        // a reaction rejects with RangeError it is an ordinary
+                        // JS rejection subject to §7.4.15 step 5.
                         if op == Op::AsyncIteratorReturn && e.is_resource_limit() {
                             return Err(e);
                         }
