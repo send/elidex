@@ -44,6 +44,7 @@ pub(crate) fn block_extent(cell: &LayoutBox, horizontal: bool) -> f32 {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Alignment {
     pub wm: WritingModeContext,
     pub free: f32,
