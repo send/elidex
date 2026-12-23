@@ -35,8 +35,8 @@ pub(super) fn run_regexp(
     let (is_global, is_sticky) = {
         let obj = ctx.get_object(obj_id);
         if let ObjectKind::RegExp { flags, .. } = &obj.kind {
-            let f = ctx.vm.strings.get_utf8(*flags);
-            (f.contains('g'), f.contains('y'))
+            let f = ctx.get_u16(*flags);
+            (f.contains(&u16::from(b'g')), f.contains(&u16::from(b'y')))
         } else {
             return Err(VmError::type_error("not a RegExp"));
         }
@@ -178,10 +178,10 @@ pub(super) fn build_match_result(
     sid: super::value::StringId,
 ) -> Result<JsValue, VmError> {
     // Build result array: [full_match, ...groups]
-    let mut elements = vec![JsValue::String(intern_u16_range(ctx, &subject, &m.range))];
+    let mut elements = vec![JsValue::String(intern_u16_range(ctx, subject, &m.range))];
     for group in &m.captures {
         match group {
-            Some(range) => elements.push(JsValue::String(intern_u16_range(ctx, &subject, range))),
+            Some(range) => elements.push(JsValue::String(intern_u16_range(ctx, subject, range))),
             None => elements.push(JsValue::Undefined),
         }
     }
