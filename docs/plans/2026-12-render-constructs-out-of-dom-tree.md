@@ -529,7 +529,7 @@ one (DOM version, style generation).
 It consumes the projection for order and origin, then applies omission, contents replacement, generation and fixup.
 Table fixup becomes one implementation of CSS Tables 3 §2.2.1 over box children, owned by `elidex-layout-table` (the
 layout-side responsibility the repository rule names), invoked from box construction and no longer from
-`dispatch_inner` or `layout_table`. The invocation moves first, in BX-2 (I-window); what fixup produces changes in
+`dispatch_inner` or `layout_table`, except below a left-out table until BX-4. The invocation moves first, in BX-2 (I-window); what fixup produces changes in
 BX-4. Fixup is thus moved once and changed once, not moved twice.
 
 **Style generation.** No such counter exists today (`git grep -n -i style_generation -- 'crates/**/src/**'`: 0

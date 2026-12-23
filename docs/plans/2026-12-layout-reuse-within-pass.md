@@ -1,23 +1,22 @@
 # Nested formatting contexts: a probe measures, and only a definitive layout places
 
-Layout · umbrella plan, draft 5, 2026-12-23 · PM 2768 (the order is changed: "a probe does not place" first, kept
+Layout · umbrella plan, draft 6, 2026-12-23 · PM 2768 (the order is changed: "a probe does not place" first, kept
 results later), PM 2767 (tables with a slot among their parts), PM 2786 (acceptance: linear in depth at the
 specifications' default styles, exceptions named; it replaces PM 2744's wording) · the
 architect accepts the change of order as a stage (PM records,
 handoff/architect/reviews/2026-12-layout-reuse-within-pass.md-198b30d2.md, the note after the plan review) · the
 boundaries B1 to B7 are in handoff/architect/rulings/2026-12-23-kept-layout-result-boundaries.md ("the ruling") ·
 receives slots `#11-nested-flex-grid-items-laid-out-twice` and `#11-nested-table-cells-laid-out-twice` · code read at
-main 2b436600b (after #1178, #1181, #1188 and #1192); the multicol fill at #1193 (e09df8cf9, merged after it).
+main 2b436600b (after #1178, #1181, #1188 and #1192); and #1193 (71e64331c) for the multicol fill.
 
-**What draft 5 changes** (the plan review of draft 4: PM records, handoff/layout/reuse-plan-review-78d38ec51.md and
-reuse-plan-review-78d38ec51-axes23.md). The baseline mark is stated once, as a rule of four points (§5.2): a request
-has the mark exactly when its sender reads the returned baseline; draft 4's cases (i) to (iii) are one test, "final
-at measuring"; its second probe is the item's placing call made under the probe. The bool, the exception E8 and its
-receiver are as the PM and the architect accepted them (PM 2786). The statements about the code follow main after
-#1178, #1181, #1188, #1192 and #1193.
+**What drafts 5 and 6 change** (the plan review of draft 4 and the re-review of draft 5: PM records,
+handoff/layout/reuse-plan-review-78d38ec51.md, its -axes23 file, and reuse-plan-review-4cb059ffd.md). The baseline
+mark is a rule of four points (§5.2), which the architect accepts; the bool, the exception E8 and its receiver are
+as before (PM 2786). The umbrella no longer applies the rule to the code of a formatter: a source is not final
+unless a K2 plan shows it, and what is known today is in the PM records, not here (PM 2907, PM 2908).
 
 Draft 2 (662f785d2) put a kept layout result at the centre. Its plan review found 16 defects, 8 of them in the kept
-result, and observed that two rules without any kept state already give a count linear in depth. Drafts 3 to 5 are
+result, and observed that two rules without any kept state already give a count linear in depth. Drafts 3 to 6 are
 built on those two rules. The kept result stays as one section (§8) with the condition for opening it.
 
 "Read" marks a fact taken from the source. "Measured" marks a number someone ran; its source is named. "Derived" marks
@@ -95,7 +94,8 @@ change results (PM 2711, kept by the ruling).
 The work crosses every formatter, the probe flag, baselines and fragmentation. Five invariants hold at once.
 
 - **N — A probe does not place** (R1). Two exceptions: a probe that was given a fragmentainer (§5.3, E5), and the
-  baseline call: a probe that owes a baseline places a source of it whose measuring request was not final (§5.2).
+  baseline call: a probe that owes a baseline places a source of it whose measuring request was not final, or which is
+  asked after an earlier source answered "none" (§5.2).
 - **O — One probe per child per container layout** (R2), outside the exceptions named in §5.3. Asserted at the entry
   in debug builds, in a frame per content layout and per column run (§5.4).
 - **E — A probe answers as a placing layout would.** The size, the baseline where the request's mark asks for it, and the propagated break values a probe
@@ -144,7 +144,7 @@ more than once, or that a probe must reproduce without placing.
 | CSS TABLES 3 §3.10.2 Row layout (first pass) | "cell heights are considered auto, their width … is forced to the widths and inner spacings of the columns they span" | the measuring call | `layout_table`, first cell loop | ✓ | yes |
 | CSS TABLES 3 §3.10.2 Row layout (first pass) | "descendants of table cells whose height depends on percentages of their parent cell’s height … are considered to have an auto height if they have overflow set to visible, clip, or hidden or if they are replaced elements, and a 0px height if they have not" | **a defect against the specification**: the first loop gives the cell the table's stated height as its percentage basis, so a cell with a percentage height is definite and its percentage children resolve (read; §9.3). A stated length is no part of the defect: the cell is laid out at auto height, and the length enters the row's height at the end of the same section ("the largest height specified on cells that span this row only") | `layout_table`, first cell loop | ✗ (slot of its own, §9.3) | yes |
 | CSS TABLES 3 §3.10.3 Row layout (second pass) | "a second row layout pass will be performed, if necessary, to assign the correct minimum height to table rows, by taking percentages used in rows/cells specified height into account … it is not required to relayout the content of table-cells to compute the new row minimum height" | no layout of a cell. Only a percentage height of a row or cell waits for this pass | `layout_table`, row heights | ✗ (the same slot, §9.3) | yes |
-| CSS TABLES 3 §3.10.2 Row layout (first pass) | "cells spanning multiple rows are considered having a height of 0px (but their correct baseline)"; "The maximum distance between the top of the cell box and the baseline over all cells that have 'vertical-align: baseline' is used to set the baseline of the row. If a row doesn’t have any cell that has 'vertical-align: baseline', the baseline of that row is the bottom content edge of the lowest cell in the row"; "Other values do not apply to cells; the cell is aligned at the baseline instead" | a row's height depends on its baseline cells, so the table marks them on T3 (§5.2). Built since #1181 (read): the spanning cell's baseline, and the lowest content edge. One difference is left: a cell with another value is offset by the row's baseline without feeding it (read) | `layout_table`, row baselines | ✗ (L1's table unit, with `#11-table-cell-set-height-content-alignment`, PM 2794) | yes |
+| CSS TABLES 3 §3.10.2 Row layout (first pass) | "cells spanning multiple rows are considered having a height of 0px (but their correct baseline)"; "The maximum distance between the top of the cell box and the baseline over all cells that have 'vertical-align: baseline' is used to set the baseline of the row. If a row doesn’t have any cell that has 'vertical-align: baseline', the baseline of that row is the bottom content edge of the lowest cell in the row"; "Other values do not apply to cells; the cell is aligned at the baseline instead" | a row's height depends on its baseline cells, so the table reads them from T3 (§5.2). Built since #1181 (read): the spanning cell's baseline, and the lowest content edge. One difference is left: a cell with another value is offset by the row's baseline without feeding it (read) | `layout_table`, row baselines | ✗ (L1's table unit, with `#11-table-cell-set-height-content-alignment`, PM 2794) | yes |
 | HTML §15.3.8 Tables | "thead, tbody, tfoot, table > tr { vertical-align: middle; }" and "tr, td, th { vertical-align: inherit; }" | both rules are in the user-agent sheet since #1181 (read, crates/css/elidex-style/src/ua.rs), so an ordinary cell is `middle` and not a reader of its content's baseline | the user-agent sheet | ✓ | no |
 | CSS TABLES 3 §3.10.6 Table-cell content layout (second pass) | "Once table-height distribution has concluded … the content of table-cells which contained descendants whose percentage heights were ignored or treated as 0px by the first-pass row layout rules … must undergo a second layout pass"; a user agent may instead "perform this second layout pass on table-cell content in all cases" | the placing call (always made, read) | `layout_table`, second cell loop | ✓ | yes |
 | CSS MULTICOL 1 §7.1 Column Balancing: the column-fill property | `balance`: "Balance content equally between columns, as far as possible". §7 says a user agent "should try to minimize variations in column height"; neither gives a method, so the search is engine-defined | a probe, up to 10 trial fills and a last fill, each of one or more column runs (§5.3, E4). `auto`, "fill columns sequentially", is the last fill alone | `fill_columns_balanced` | ✓ | yes |
@@ -254,6 +254,7 @@ Two reads of a stored box stand in the way (read, crates/layout/elidex-layout-fl
 2. The container's own baseline, when no item is baseline-aligned, is read from the first item's stored box after
    the placing calls, as that box's absolute position minus the container's origin. Under R1 a probe has not placed
    that box. Grid has the same read in `position_items` (read).
+   Other reads of a child's baseline are in the PM records' list (handoff/layout/k2-plan-inputs.md).
 
 **The fix.** Baselines come from boxes this call was returned, never from a stored box. The container's baseline is
 the item's baseline plus the item's offset on the container's block axis, which is arithmetic on sizes:
@@ -272,57 +273,46 @@ after the fix it does not: a change of result, with its test.
    only new field. What an unmarked probe returns in that place cannot be read as a baseline: the read fails, in the
    form the first K2's plan chooses (the architect, on draft 4).
 2. **Who sets the mark.** A request has the mark exactly when its sender reads the baseline of the box that request
-   returns. A sender reads for its own size or for a position, which style decides (first table), or because it
-   owes a baseline itself: that makes it a reader of its **sources**, the children its baseline can come from
-   (second table). This is all there is to forwarding: no layout copies its own mark to a child. The rule is the
+   returns. A sender reads for its own size or for a position, which style decides, or because it owes a
+   baseline itself: that makes it a reader of its **sources**, the children its baseline can come from.
+   This is all there is to forwarding: no layout copies its own mark to a child. The rule is the
    same for every request: a measuring call, a block's one request to a child, a placing call made under a probe
    (E5, E9; a definitive placing call always answers). The entry's measuring layout of a scroll container (S1)
    clears the mark: its caller reads the padding box only.
 3. **Which answer counts.** A source's answer counts only from a request that gives it what its placing call will:
-   sizes, their definiteness, the percentage basis. Flexbox §8.5 and Grid §11.6 take the baseline after Flexbox
-   §9.4's "redo layout for its contents" and Grid §12 step 4. Style decides, before measuring, between two cases.
+   sizes, their definiteness, the percentage basis, subgrid tracks. Flexbox §8.5 and Grid §11.6 take the baseline
+   after Flexbox §9.4's "redo layout for its contents" and Grid §12 step 4. Style decides, before measuring:
    **Final at measuring**: nothing after the measuring call changes what the item is given, or what it will be
    given is known before; the one measuring request is made so and has the mark. **Not final**: the measuring call
    goes without the mark, and after sizing the layout makes **the baseline call**: the item's placing call, made
    under the probe, with the mark (the placing call's input with `is_probe` set; a `ProbeKind`). It is made whether
-   or not the size changed. Example: row A holds a row B (`align-items: center`, content 20px tall) and a 100px
-   sibling; B's baseline is near 15 measured and near 55 stretched.
+   or not the size changed. A source that has no measuring call gets the baseline call as its one request. Example:
+   row A holds a row B (`align-items: center`, content 20px tall) and a 100px sibling; B's baseline is near 15 measured and near 55 stretched.
 4. **In which order.** Whether an item has a baseline is known only from its answer. The first source is asked as
-   point 3 says. Each later one is asked only when every source before it answered "none", by a baseline call. So a
+   point 3 says. Each later one is asked only when every source before it answered "none", by a baseline call: its
+   measuring call has gone out without the mark, so it costs two requests also when it is final at measuring. A
    child gets at most one baseline call per layout of its container. With no answer at all the baseline is
    synthesized from the first source's border edges at its final size, which needs no layout. A block container
    lays its children out in order anyway: it marks each in-flow child's request until one has answered, as the code
    reads them today (`stack_block_children`, read), and makes no baseline call.
 
-**Who reads a child's baseline for its size or for a position** (read at main 2b436600b):
+**The safe default.** A source is **not final** unless the plan of its formatter's K2 shows that it is, by the
+test of point 3, with a test E (§5.6) for each kind it claims. This umbrella applies the rule to no formatter's
+code. The plan of the first K2 to land holds the list of senders for all formatters, made from the code; each
+formatter's K2 plan holds its sources and which of them are final (the architect, PM 2908). What was known when
+draft 6 was written, with the open questions of the reviews, is in the PM records: handoff/layout/k2-plan-inputs.md, not
+binding.
 
-| Sender | Marks | The read is for |
-|---|---|---|
-| a flex row | each baseline-aligned item without an auto cross margin (`compute_line_baselines`; nothing in a column) | its size (`compute_line_cross_sizes`). Such an item is not stretched, so its measuring request is final; one with a stated cross size is not measured (F3 is skipped), and its one request is made with the placing input |
-| a table | every cell whose `vertical-align` is not `top`, `middle` or `bottom`, on T3 | its size, for `baseline` cells: the row grows to hold what lies above and below its baseline, and a cell that spans rows counts with its baseline alone (#1181); a position, for the other values (§3). T3 is final: the row's baseline is defined in Tables §3.10.2, the first pass |
-| a grid | each item baseline-aligned on either axis (`align-self`, `justify-self`) that spans one track on it, on G4 (`measure_in_area`) | a position only, in the code: the tracks are sized before. By CSS Grid 2 §12.5 step 1 it is the size too, for tracks with an intrinsic sizing function ("Shim baseline-aligned items so their intrinsic size contributions reflect their baseline alignment"): slot `#11-grid-track-sizing-ignores-baseline-shims`, not K2 (grid)'s. Once built, such a grid reads in every layout and is one of E8's senders. Until then K2 (grid) pins it as linear in depth by a test |
-| a block container | nothing today: no line is sized by an atomic inline's baseline (§5.3, "A reader to come") | — |
-
-Two reads in the code are made whether or not style asks for them: `cell_baselines` for every cell, and
-`item_baseline` for every grid item of span 1 that `start_input` rejects (read). The first K2 makes both
-conditional on the table above. Otherwise the read of an unmarked probe's box would fail on ordinary pages.
-
-**The sources of a layout that owes a baseline, and when one is final at measuring:**
-
-| Container | Sources, in order | Final at measuring when |
-|---|---|---|
-| a flex row | the baseline-aligned items of the startmost line (marked already); else that line's items in order-modified document order | the item is not stretched (its alignment is not stretch, its cross size is stated, or a cross margin is auto); or its stretched size is known before: a single-line container with a definite cross size (Flexbox §9.4: "the cross size of the flex line is the flex container’s inner cross size"; §9.8 item 3) |
-| a flex column | the startmost item | F1 is made at the item's final cross size (§5.1 (a)) and flexing leaves F1's main size: the container's main size is auto, with no minimum and no maximum, so there is no free space. Else not final; "the main size after flexing" is what changes. The code's placing call differs here from Flexbox §9.8 (§10.2, point 2) |
-| a grid | the baseline-aligned items of the first non-empty row track (marked already); else that track's items in grid order; a spanning item counts if its span starts there | the item is not stretched on the block axis, and no block size, minimum or maximum of it depends on its area (a percentage resolves only against the area, Grid §12 step 4); or its area is known before: every row track it spans has a fixed size, and it spans one row, or the space that gaps and `align-content` add between its rows is known before measuring (the Note at Grid §12.1 step 5). Else the baseline call, which is G4 with the mark: one request serves both |
-| a table | none. The baseline cells of the first row are marked already; without one the baseline is the lowest content edge of that row's cells (Tables §3.10.2), which is no child's baseline | always. The code takes that edge in the second cell loop, from what the placing calls returned (read); K2 (tables) takes it from T3's boxes (§5.6) |
-| a block container | its in-flow children in order; in a line the text, or the first atomic inline where no rendered text precedes it (the packer reads only that one; read) | always: a child has one request. A multicol returns no baseline (read) |
+**The reads.** The code reads a child's baseline in places where nothing is owed. The first K2 makes every such
+read conditional on "this layout reads by point 2", and a test shows that a sender without the mark fails when it
+reads (§6).
 
 **The cost** is E8 of §5.3: a child has at most two requests per layout of its container, and the count is linear
-unless a sender of the first table sits above a container with a source that is not final, and they alternate.
-**Which pages reach E8**: `align-items: baseline` or `align-self: baseline`; a cell that is not `top`, `middle` or
-`bottom`, which an author gets by `vertical-align` on the cell, on its row or its row group (cells inherit it), by
-`valign="baseline"`, by a reset sheet, or by `display: table-cell` on an element the HTML rules do not match. An
-ordinary HTML table does not: HTML §15.3.8 makes its cells `middle` (§3).
+unless a sender that reads for its size sits above a container with a source that costs two requests, and they
+alternate. **Which pages reach E8**: `align-items: baseline` or `align-self: baseline`; a cell that is not `top`,
+`middle` or `bottom`, which an author gets by `vertical-align` on the cell, on its row or its row group (cells
+inherit it), by `valign="baseline"`, by a reset sheet, or by `display: table-cell` on an element the HTML rules do
+not match. An ordinary HTML table does not: HTML §15.3.8 makes its cells `middle` (§3).
 
 **Rejected.** By PM 2786: choosing "not final" by "did stretch change the size" (the first probe then needs the
 mark, and default rows with a taller sibling per level are 2^k); one probe at "auto, but at least as large as the
@@ -333,10 +323,8 @@ call costs. But a sender that forgot the mark would then fail only on a fixture 
 as the rule stands it fails on every fixture.
 
 Receiver of the fix: `#11-flex-grid-baseline-fallback-reads-stored-box`, widened (§9.2); the flex part before K2
-(flex), the grid part before K2 (grid). The first K2 to land carries the field, the mark at every sender of both
-tables (flex, grid and table layout, block and inline layout) and the two conditional reads. A formatter without
-its K2 still places under a probe (E9) and answers from those boxes; their requests have the mark by point 2. Each
-formatter's K2 brings only its own baseline call.
+(flex), the grid part before K2 (grid). A formatter without its K2 still places under a probe (E9) and answers
+from those boxes; their requests have the mark by point 2. Each formatter's K2 brings only its own baseline call.
 
 ### §5.3 The exceptions to R2, with their counts
 
@@ -355,7 +343,7 @@ outside them, and §7 pins their measure counts with their layout counts.
 | E5 | A probe that was given a fragmentainer places, because the code finds the break from the placed items (read; §3). Its items get the measuring and the placing call, both probes. The items themselves get no fragmentainer (`fragmentainer: None` in F3, F4, T3, T4; read), so R1 holds again below them | 2 | yes, through any multicol that fragments its children, also without E4's search: flex > multicol with `column-fill: auto` > flex … gives p = 2p + 1, so 2^k layouts at k such levels (model: 256 at 8). Also reached below a paged scroll container (the plan review's reading, not read here) | the same slot |
 | E6 | An orthogonal box: the probe O1 comes from a measure, not from a container's layout. It gets one content layout per measure that reaches it, so k(k+1)/2 for one such box at depth k. A chain that alternates writing modes doubles per level (4,096 at 12 levels, measured for `#11-orthogonal-atomic-chain-doubles-layout`) | not counted by R2; per frame, as many as the frame's measures of that box (c of §1) | yes | `#11-orthogonal-atomic-chain-doubles-layout`, with PR 4 (§9.2) |
 | E7 | A scroll container: the entry lays it out twice, first with `measuring`. This is the entry's own layout, not a request from a formatter | not counted by R2 | adds, see below | none: stays; the quadratic chain is recorded in the same slot |
-| E8 | The baseline call (§5.2, point 3): a sender that reads a child's baseline for its own size (a flex row with a baseline-aligned item, a table with a cell that is not `top`, `middle` or `bottom`) alternating with a container one of whose sources is not final at measuring (a default row, a grid with auto rows, a column whose main size is not auto) | 2 for such a source: the measuring call and the baseline call. The level above turns each of the two into a marked probe of its own item | yes: it doubles every pair of levels. Model, innermost box: a default row in a baseline row, the baseline row outermost, 10, 46, 766, 12,286 at depth 4, 8, 16, 24 (3·2^(d/2) − 2, about 1.41 per level; main 3 per level), and 7, 31, 511, 8,191 with the default row outermost; flex > grid > table with baseline cells 13, 121, 9,841 at depth 6, 12, 24 (about 1.44 per level; main about 3.6). Not alternating, it is linear: nested tables d + 1, nested baseline rows d + 1, d default rows inside one cell 2d + 2; where the sources are final at measuring (a single-line row with a definite cross size, a column with an auto main size) the alternating chain is d + 1 | the same slot (PM 2786) |
+| E8 | The baseline call (§5.2): a sender that reads a child's baseline for its own size (a baseline-aligned flex item, a table cell that is not `top`, `middle` or `bottom`) alternating with a container that owes its baseline to a source which is not final at measuring, or which is asked after an earlier source answered "none" | 2 for such a source: the measuring call and the baseline call. The level above turns each of the two into a marked probe of its own item | yes: it doubles every pair of levels. Model, innermost box: a container with such a source in a baseline row, the baseline row outermost, 10, 46, 766, 12,286 at depth 4, 8, 16, 24 (3·2^(d/2) − 2, about 1.41 per level; main 3 per level), and 7, 31, 511, 8,191 with the baseline row innermost; flex > grid > table with baseline cells 13, 121, 9,841 at depth 6, 12, 24 (about 1.44 per level; main about 3.6). Not alternating, it is linear: nested tables d + 1, nested baseline rows d + 1, d rows of that kind inside one cell at most 2d + 2. Two counts hold only once K2 (flex)'s plan has shown a stretched item of a single-line row with a definite cross size to be final: the alternating chain is then d + 1 where that item is the first source, and d default rows inside one cell are d + 3 (derived: 4, 5, 6, 7 for d = 1 to 4) | the same slot (PM 2786) |
 | E9 | Until a formatter has its K2, its placing call under a probe is itself a probe (it copies `is_probe`) | 2 (the measuring and the placing call) | yes: that formatter's 2^d of §4.2 | that formatter's K2; the last K2 to land deletes the kind |
 
 **Grid's `row_measurement` (E2).** `row_contributions` keeps the box of G3 in `GridItem`'s `row_measurement`, and
@@ -383,11 +371,10 @@ scroll container at depth 4.
 docs/plans/2026-11-inline-vertical-align.md changes that (its §1: "Give each owner its own strut and layout bounds,
 and each atomic inline its margin box … Include each owner's aligned bounds once when calculating line extents,
 baseline and next-line origin"). A block container then reads the baseline of every atomic inline for its own size,
-at the initial `vertical-align: baseline`, and is a sender of §5.2's first table in every layout. An inline flex
+at the initial `vertical-align: baseline`, and is a sender in every layout (§5.2, point 2). An inline flex
 container in a block in an inline flex container, and so on, then has 2^k content layouts of the innermost box at k
-such levels (derived: 16 at 4, 256 at 8), at default styles. Receiver: that plan; its implementation PR states this
-count, and either keeps the acceptance of §1 or names the shape in `#11-kept-layout-result-shapes-above-constant`
-through the PM.
+such levels (derived: 16 at 4, 256 at 8), at default styles. Receiver: that plan, which carries the condition since draft 6
+(PM 2904.3): it does not land until a count test shows that such a nest stays linear in depth.
 
 ### §5.4 R2 and D as invariants, in frames
 
@@ -473,7 +460,7 @@ for. Each K2 plan repeats this search for its formatter at its base.
    placing calls made, by a `#[cfg(test)]` switch. Edge cases: baseline alignment, a stated cross size, stretch,
    `wrap-reverse`, auto margins, a relatively positioned item, percentage block sizes, an item that is itself a
    scroll container; and for the baseline, with the mark set and unset: a source that is final at measuring and one
-   that is not, for each reason §5.2 gives; the example given there; a column; a first source without a baseline of
+   that is not, for each kind the plan claims final; the example given there; a column; a first source without a baseline of
    its own, followed by one that has one, and by none.
 2. **Every read after the placing calls is accounted for.** The plan lists what its formatter computes after placing
    and returns or uses: stored-box reads (in production code of the flex crate the two of §5.2, in the grid crate the
@@ -483,6 +470,9 @@ for. Each K2 plan repeats this search for its formatter at its base.
    computed from returned boxes, shown unused under a probe, or is the reason a probe places (E5). A probe that did
    not place returns no static positions.
 3. **S by a test** (§7, S1), and the search of §5.5.
+   **For the baseline**: its sources, and for each kind it claims final at measuring the showing by point 3 of
+   §5.2. The plan of the first K2 to land also makes the list of senders of every formatter from the code, and
+   has a test in which a sender without the mark fails when it reads.
 4. **Its R2 exceptions**, each with its count and its `ProbeKind` (NEW), and its count tests (§7).
 5. **The comparison is not between the measuring and the placing call.** Those two differ by design (the assigned
    cross size, definiteness per Flexbox §9.8, margins): a column inside a stretched row flexes its items against an
@@ -497,13 +487,13 @@ for. Each K2 plan repeats this search for its formatter at its base.
 | **Flex baseline fix** | §5.2 for flex: no stored-box read, positions computed apart from placing | nothing; before K2 (flex) | unchanged |
 | Multicol exits PR | §5.5: the forced break at a resumed child, the empty column after an overflowing last child, the return at height 0 | landed, #1193 | unchanged, but a nest of balanced multicols without height: 2^d where main had 1 (PM 2842) |
 | The unit of `#11-bfc-root-beside-float-overlaps` (PM 2790) | a box that establishes a formatting context is placed beside the floats of its block formatting context (CSS 2 §9.5); a short plan of its own comes first | the stack unit (landed, #1178); before the first K2 | its plan states how many requests it sends a child: one, or a `ProbeKind` with its count |
-| **K2 (flex)** | R1 for flex, with its baseline call; count tests. As the first K2 to land (expected) it also carries the frames, `ProbeKind` (NEW), the two assertions of §5.4 (R2 and D), the counters of §7 for all entities, and the mark for every formatter: the field, the mark at every sender of §5.2 (in flex, grid and table layout, and in block and inline layout) and the two conditional reads. If another K2 lands first, that one carries them | PR 5, the flex baseline fix | flex d + 1; measures d(d+1)/2 |
+| **K2 (flex)** | R1 for flex, with its baseline call; count tests. As the first K2 to land (expected) it also carries the frames, `ProbeKind` (NEW), the two assertions of §5.4 (R2 and D), the counters of §7 for all entities, and the mark for every formatter: the field, and the mark at every sender. Its plan holds the list of senders of all formatters, made from the code (PM 2908), and every read of a child's baseline becomes conditional on "this layout reads by point 2 of §5.2". Accepted when a test shows that a sender without the mark fails when it reads (PM 2907). Inputs, not binding: PM records, handoff/layout/k2-plan-inputs.md, "Senders" and "Sources: flex". If another K2 lands first, that one carries all of this | PR 5, the flex baseline fix | flex d + 1; measures d(d+1)/2 |
 | Writer-removal PR | grid's two style writers go, after a check that they change no value: `blockify_item_styles` and `save_descendant_styles` / `restore_descendant_styles` (§9.4) | nothing | unchanged |
 | PR 4 (intrinsic plan) | grid items measured: G1 and G2 go | as that plan says; the writer-removal PR | grid 2^d |
 | **Grid baseline fix** | §5.2 for grid | nothing; before K2 (grid) | unchanged |
-| **K2 (grid)** | R1 for grid, with its baseline call (G4 with the mark); E2 and E3 as named kinds; count tests, one of them for nested grids with baseline-aligned items (linear today, §5.2) | PR 4, the grid baseline fix | grid d + 1; a mix of flex and grid d + 1 once both have their K2 |
+| **K2 (grid)** | R1 for grid, with its baseline call and its sources (inputs: handoff/layout/k2-plan-inputs.md, "Sources: grid"); E2 and E3 as named kinds; count tests, one of them for nested grids with baseline-aligned items (linear while the tracks ignore the shims, §9.2) | PR 4, the grid baseline fix | grid d + 1; a mix of flex and grid d + 1 once both have their K2 |
 | PR 2 (intrinsic plan) | T1 and T2 go | as that plan says | tables 2^d |
-| **K2 (tables)** | R1 for tables; the first row's content edge taken from T3's boxes (§5.2); count tests | PR 2 | tables d + 1 |
+| **K2 (tables)** | R1 for tables, with its sources (inputs: handoff/layout/k2-plan-inputs.md, "Sources: tables"); count tests | PR 2 | tables d + 1 |
 | The last K2 to land, whichever it is | the mixed tests of §7 (C2) and the deletion of the kind of E9 | all three K2 | any mix of the three at default styles d + 1 |
 | **The counter for real sites** | §8.2: the counts of layouts (from K2 (flex) on also per `ProbeKind`, so that condition 3 shows as a number), measures and boxes of one pass outside tests, behind a feature that is not compiled by default, written out through the diagnostic output that already exists (PM 2776) | nothing (PM 2794); before G3's first record | unchanged |
 | **The measurement** | §8.2 | the counter; K2 (tables), or 2027-02-28 if that comes first | — |
@@ -543,8 +533,8 @@ level (a block with one line):
 |---|---|---|
 | C1 | the formatter nested 4, 8 and 16 deep, auto sizes, default alignment | exactly k probes and 1 definitive layout, for every box; innermost 5, 9, 17. Measures exactly c·k(k+1)/2 with the unit's stated c: 10, 36, 136 for c = 1 |
 | C2 | mixed nesting: the formatter alternating with block, 16 deep. With the last K2: flex in grid in table, 18 deep, twice: (a) cells as the specifications' defaults make them (`middle`); (b) cells with `vertical-align: baseline` | block levels add nothing: 9 for flex and block. (a) 19, linear. (b) the measured count, pinned as a shape of E8 (model: 13, 121, 1,093 at depth 6, 12, 18) |
-| C3 | stretch at every level (a taller sibling per level); percentage block sizes at every level, under a root with a stated height so that they resolve | stretch: the same counts, since without kept results it does not change how many layouts run. Percentages: the same counts for grid and tables. For flex an item with a percentage that resolves gets no measuring probe (a row skips F3 for a stated cross size; in a column the basis resolves, and F3 is gone after PR 5): 0 probes and 1 definitive layout for every box, and k measures (derived) |
-| C4 | each exception of §5.3 the formatter has, once at depth 4 of an 8-deep chain, and at every level of a 4-deep chain | its stated count, layouts and measures (model, c = 1): one two-probe level at depth 4 gives the innermost of 8 14 layouts and 51 measures; a three-probe level there 19 layouts; two probes at every level 2^(k+1) − 2 probes (31 layouts, 26 measures at depth 4), three at every level 121 layouts. E1 where both requests are fit-content requests: 14 and 56, and 31 and 52 (derived). E8: 10 and 46 at depth 4 and 8, the baseline row outermost. E5: 2^k at k levels of grid in a `column-fill: auto` multicol (a multicol with a stated height in a flex row gets no measuring probe). E4: the measured count, with the bound of §5.3. Pinned as measured shapes, each with its receiver |
+| C3 | stretch at every level (a taller sibling per level); percentage block sizes at every level, under a root with a stated height so that they resolve | stretch: the same counts, since without kept results it does not change how many layouts run. Percentages: the same counts for grid and tables. For flex an item with a percentage that resolves gets no measuring probe (a row skips F3 for a stated cross size; in a column the basis resolves, and F3 is gone after PR 5): 0 probes and 1 definitive layout for every box; the unit states the measures (k in a row, derived; fewer in a column) |
+| C4 | each exception of §5.3 the formatter has, once at depth 4 of an 8-deep chain, and at every level of a 4-deep chain | its stated count, layouts and measures (model, c = 1): one two-probe level at depth 4 gives the innermost of 8 14 layouts and 51 measures; a three-probe level there 19 layouts; two probes at every level 2^(k+1) − 2 probes (31 layouts, 26 measures at depth 4), three at every level 121 layouts. E1 where both requests are fit-content requests: 14 and 56, and 31 and 52 (derived). E8: 10 and 46 at depth 4 and 8, the baseline row outermost; the same two numbers for a single-line row with a definite cross size whose first item is an empty block and whose second carries the chain (a later source costs two requests, §5.2 point 4; the re-review's model). E5: 2^k at k levels of grid in a `column-fill: auto` multicol (a multicol with a stated height in a flex row gets no measuring probe). E4: the measured count, with the bound of §5.3. Pinned as measured shapes, each with its receiver |
 | C5 | a scroll container at depth 4 of an 8-deep chain; every level a scroll container, 8 deep | 14 layouts and 56 measures for the innermost; for the box at depth k of the second chain k²/2 + 5k/2 + 2 layouts (44 at depth 7) and the model's measures (112 at depth 7) |
 | S1 | state: every fixture of C1 to C5 and the formatter's existing suite, on two fresh DOMs, R1 on and off. With R1 off the innermost box has 2^d layouts (65,536 at depth 16), so that arm runs the chains at depth 8 or less | every component of every entity a definitive layout placed is equal: children, `ComputedStyle`, `LayoutBox`, `InlineFlow`, `InlineClientRects`, `MulticolInfo`, the fragment store |
 | E | §5.6, point 1; and one page: the shallow page of §8.2 with `align-items: baseline` on its header and its cards' footers and a table with baseline cells in a card | equal, for every probe the page's layout sends |
@@ -691,8 +681,8 @@ the model supports them and replaced, with the reason, where it does not.
    the machine is busy, instruction counts are given too (PM 2775).
 3. **One of the remaining exponential shapes of `#11-kept-layout-result-shapes-above-constant` is found on a real
    site** (the PM's value, unchanged). The baseline shape E8 is one of them: baseline rows or baseline cells
-   alternating with default rows, grids with auto rows or columns with a stated main size, three or more pairs
-   deep (PM 2786).
+   alternating with containers whose baseline comes from a source that is not final at measuring, or that follows
+   a source without a baseline, three or more pairs deep (PM 2786, PM 2904.1).
 
 If none holds, the slot stays open with the measurement appended and a new Re-eval-date, and B7 stays a target.
 
@@ -729,6 +719,7 @@ are corrected after BX-1 lands, not on this branch; O7's decision (a cursor rela
 | `#11-grid-track-sizing-ignores-baseline-shims` (PM 2794) | its own fix, not K2 (grid)'s; once built, a grid with a baseline-aligned item in an intrinsically sized track is a reader of E8 (§5.2) | 2027-02-28 |
 | `#11-flex-collapsed-item-strut-second-round` (PM 2794) | its own fix; a second round repeats the measuring calls and gets a `ProbeKind` with its count (§3) | 2027-02-28 |
 | `#11-bfc-root-beside-float-overlaps` (PM 2790) | its own unit, before the first K2 (§6) | 2027-01-31 |
+| `#11-column-flex-item-height-always-definite` (registered, PM 2904.4) | its own fix, before K2 (flex)'s plan: `relayout_item_at_position` treats every column item's main size as definite, where Flexbox §9.8 items 1 and 2 ask for a definite container main size or flex basis. Until then a column source is not final | as registered |
 
 **Widened text, `#11-kept-layout-result-shapes-above-constant`** — open, Owner Layout, Re-eval-date 2027-02-28.
 
@@ -743,7 +734,7 @@ are corrected after BX-1 lands, not on this branch; O7's decision (a cursor rela
 > probe with a fragmentainer, which places, through any multicol that fragments its children (2^k); (f) a container
 > whose size depends on a child's baseline (a flex row with a baseline-aligned item, a table with a cell that is
 > not `top`, `middle` or `bottom`) alternating with a container whose own baseline comes from an item that is not
-> at its final size when measured (a default row, a grid with auto rows, a column whose main size is not auto),
+> at its final size when measured, or that is asked after an earlier item answered that it has none,
 > which doubles every two levels; (g) a column flex item whose inline size depends on its block size; (3) grid's `row_measurement`, an existing reuse inside one formatter
 > under a hand-written condition. Receiver: units K0 and K1 of that umbrella (§8), a layout result kept on the
 > entity with the inputs it read, with B7 of the architect's ruling (a constant number of content layouts per box)
@@ -833,45 +824,30 @@ exactly that class.
 
 ### §10.2 Open
 
-Raised with draft 5, each for the PM (the first also for the architect, who passed draft 4's form):
-
-1. **The baseline rule of §5.2 is restated**, with the same bool, the same exception and the same counts. Two
-   things are smaller than in draft 4: the second probe is the item's placing call made under the probe, and the
-   three cases are one test. One thing is new: the order of point 4, which draft 4 did not have.
-2. **A column item's main size is definite when placed, whatever the container** (read,
-   `relayout_item_at_position`: `definite_for_percentages` on the main axis is always set for a column). Flexbox
-   §9.8 items 1 and 2 give that only for a container with a definite main size or an item with a definite flex
-   basis. No slot known to this memo. It decides whether a column with an auto main size is final at measuring.
-3. **A table cell whose `vertical-align` is neither a keyword of the four nor `baseline`** is offset by the row's
-   baseline and does not feed it (§3). To L1's table unit, if PM 2794's receiver covers it.
-4. **The reader to come of §5.3**: docs/plans/2026-11-inline-vertical-align.md is named as its receiver; that plan
-   does not say so yet.
+Nothing. What draft 5 raised is decided: the four points of §5.2 are accepted by the architect, and the two
+tables that applied them leave the umbrella (PM 2907, PM 2908); frames stay asserted for every formatter, with
+no narrowing to those that have their K2 (PM 2904.2); the column item's definite main size has its slot (§9.2);
+a cell with another `vertical-align` value is L1's fix, after which every such cell feeds the row's baseline (PM
+2901.2); the condition on the reader to come is in docs/plans/2026-11-inline-vertical-align.md (PM 2904.3). An
+auto main size that reaches growing column items as `INDEFINITE_MAIN_SIZE` is a defect on main with its own PR
+(branch `layout-column-flex-auto-main-size`).
 
 ## §11. What was checked, and what was not
 
-Checked by reading, on 2026-12-23, at main 2b436600b unless a line says otherwise:
+Checked by reading, on 2026-12-23, at main 2b436600b, and at 71e64331c (#1193) for the multicol fill:
 
-- The entry: `dispatch_layout_child` (the fit-content measure, the scroll container's two runs of `dispatch_inner`,
-  the copy of the input for the measuring run), `formatting_context`, `FormattingDispatch`, and the fixup call in
-  `dispatch_inner`.
-- Flex: `collect_flex_items` and `compute_automatic_minimum` (F1, F2 and their inputs), `layout_items_cross` (the
-  skip for a stated cross size, the fit-content request of a column), `relayout_item_at_position`,
-  `read_item_baselines`, `compute_line_baselines`, and `layout_flex` from the container's cross size to its end.
-- Grid: `measure_in_area` with the `row_measurement` condition, `start_input`, `position_items` with its two
-  baseline readers and its fallback baseline. At 84a5a6b27, not read again: `measure_item_content`,
-  `row_contributions`, the sizing loop of `layout_grid` (`max_passes` is still there).
-- Tables: both cell loops of `layout_table`, the row baselines and the table's own baseline; the two rules for
-  cells in the user-agent sheet. At 84a5a6b27, not read again: `compute_column_widths`, `fixup`'s assertion,
-  `walk_leaves_out`, `fixup_table`.
-- Block and inline: where `stack_block_children` and the line packer take a first baseline.
-- Multicol, at e09df8cf9 (#1193): `fill_columns_sequential`, `fill_columns_balanced`, and the PR's commit
-  messages for the three exits.
-- Specifications, with `.claude/tools/webref`: every section number and title of §3 (`heading`), and the quoted
-  prose (`body`); for draft 5 the bodies of Tables §3.10.2, Flexbox §8.5 and §9.8, Grid §11.6, §12.1 and §12.5,
-  Position §4.1.
+- The entry (`dispatch_layout_child`, `formatting_context`, `FormattingDispatch`); flex (`collect_flex_items`,
+  `compute_automatic_minimum`, `layout_items_cross`, `relayout_item_at_position`, `layout_flex` from the cross size
+  on); grid (`measure_in_area`, `start_input`, `position_items`); tables (both cell loops, the row baselines); the
+  first baseline in `stack_block_children` and the line packer; `fill_columns_sequential`, `fill_columns_balanced`.
+- At 84a5a6b27 and not read again: `measure_item_content`, `row_contributions`, the sizing loop of `layout_grid`,
+  `compute_column_widths`, `fixup`'s assertion, `walk_leaves_out`, `fixup_table`, `orthogonal_extent`, the two calls
+  of `layout_absolutely_positioned`.
+- Specifications, with `.claude/tools/webref`: every section number and title of §3 (`heading`) and the quoted
+  prose (`body`).
 - The counts: by the model script (96 checks, among them the six measured numbers of main and the three of the
-  alternating chain). The numbers new in draft 5 are marked "derived": they come from a second small script over
-  the same call structure, which is not in the PM records.
+  alternating chain). Numbers marked "derived" come from a second small script over the same call structure, or
+  from the re-review's model; neither is in the PM records.
 
 Not checked:
 
