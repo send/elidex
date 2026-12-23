@@ -38,7 +38,7 @@ finally 本体はまだ複数回出る (X2 が一つにする)。slot の割当�
 
 ### §1.1 X1 から引き取るもの
 
-DOM lane はこの節から X1 (`2026-12-vm-abrupt-exit-x1-region-stack.md`、e1edd716) を直す。この plan branch では X1 を編集しない。
+X1 は PR 1106 (e14ac368b) で着地した。下の表は、X1 の plan (main には無い) とこの PR の分担の記録。D4 / D4b / D7 の中身は表の下に書いてある。
 
 | X1 の場所 | この PR が引き取る | X1 に残る |
 |---|---|---|

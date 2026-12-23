@@ -18,13 +18,11 @@ pub mod table_parts;
 #[path = "source_progress/ordered_map.rs"]
 mod ordered_map;
 
-use std::cell::RefCell;
-
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{CssSize, EdgeSizes, LayoutBox, Point, Size};
 use elidex_text::FontDatabase;
 
-use crate::block::float::FloatContext;
+use crate::block::float::FloatFrame;
 
 // Re-export all helpers for backward compatibility.
 pub use helpers::{
@@ -63,6 +61,9 @@ pub struct FragmentainerContext {
 pub struct LayoutOutcome {
     /// The layout box produced by this fragment.
     pub layout_box: LayoutBox,
+    /// In-flow content extent before applying the block's specified size.
+    /// Table cells use this to align contents within the final row slot.
+    pub natural_block_size: Option<f32>,
     /// Hypothetical positions in layout coordinates that still need an ancestor containing block.
     pub static_positions: std::collections::HashMap<Entity, Point>,
     /// If layout was interrupted by a fragmentainer break, the token to resume.
@@ -77,6 +78,7 @@ impl From<LayoutBox> for LayoutOutcome {
     fn from(lb: LayoutBox) -> Self {
         Self {
             layout_box: lb,
+            natural_block_size: None,
             static_positions: std::collections::HashMap::new(),
             break_token: None,
             propagated_break_before: None,
@@ -384,6 +386,8 @@ impl ScrollLimits {
 pub enum ItemContext {
     #[default]
     NormalFlow,
+    /// The table finishes positioned descendants after aligning the cell contents.
+    TableCell,
     /// Flex items and intrinsic Grid probes establish an independent context.
     Independent,
     /// CSS Grid 2 §§6.1–6.2: fit the item in its definite grid area.
@@ -457,12 +461,12 @@ pub struct LayoutInput<'a> {
     pub font_db: &'a FontDatabase,
     /// Recursion depth guard.
     pub depth: u32,
-    /// Float context from the nearest ancestor BFC.
+    /// Floats of the nearest ancestor BFC, seen from `offset`.
     ///
     /// Non-BFC blocks forward this to children for float propagation
-    /// (CSS 2.1 9.5). BFC-establishing elements create their own
-    /// `FloatContext` and ignore this field.
-    pub float_ctx: Option<&'a RefCell<FloatContext>>,
+    /// (CSS 2.1 9.5), moved to each child's own start. BFC-establishing
+    /// elements create their own `FloatContext` and ignore this field.
+    pub float_ctx: Option<FloatFrame<'a>>,
     /// Viewport dimensions for fixed positioning.
     ///
     /// Set at the root layout and propagated downward. Fixed-positioned

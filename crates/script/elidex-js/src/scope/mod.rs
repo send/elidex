@@ -101,7 +101,7 @@ pub enum ScopeKind {
     /// §15.7.10 ClassFieldDefinitionEvaluation steps 2.e-2.f) — a function and
     /// `var` boundary.  A static field has one per member (keyed by the
     /// member's span), the instance fields one per class (keyed by the class's
-    /// span).  A computed key is the function's one parameter.
+    /// span).  The computed keys are the function's parameters.
     FieldInitializer,
 }
 

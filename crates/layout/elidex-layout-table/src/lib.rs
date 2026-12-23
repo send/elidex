@@ -37,7 +37,7 @@ use elidex_layout_block::{
 };
 use elidex_plugin::{
     BorderCollapse, CaptionSide, ComputedStyle, CssSize, Direction, Display, EdgeSizes, LayoutBox,
-    Point, VerticalAlign,
+    Point, VerticalAlign, WritingModeContext,
 };
 
 use algo::resolve_collapsed_borders;
@@ -59,17 +59,33 @@ pub use structure::{fixup_table, in_left_out_table, TableDispatch};
 #[cfg(test)]
 pub(crate) use helpers::col_span_count;
 
-/// A table cell's baseline from the block-start edge of its border box (CSS 2 §17.5.3):
-/// that of its first line or, without one, the end of its content box.
-fn cell_baseline(cell: &LayoutBox, horizontal: bool) -> f32 {
-    let (edges, content) = if horizontal {
-        (cell.padding.top + cell.border.top, cell.content.size.height)
+/// Content start, used content extent and end decoration along the table block axis.
+fn cell_edges(cell: &LayoutBox, wm: WritingModeContext) -> (f32, f32, f32) {
+    if wm.is_horizontal() {
+        (
+            cell.padding.top + cell.border.top,
+            cell.content.size.height,
+            cell.padding.bottom + cell.border.bottom,
+        )
+    } else if wm.is_block_reversed() {
+        (
+            cell.padding.right + cell.border.right,
+            cell.content.size.width,
+            cell.padding.left + cell.border.left,
+        )
     } else {
         (
             cell.padding.left + cell.border.left,
             cell.content.size.width,
+            cell.padding.right + cell.border.right,
         )
-    };
+    }
+}
+
+/// A table cell's baseline from the block-start edge of its border box (CSS 2 §17.5.3):
+/// that of its first line or, without one, the end of its content box.
+fn cell_baseline(cell: &LayoutBox, wm: WritingModeContext) -> f32 {
+    let (edges, content, _) = cell_edges(cell, wm);
     edges + cell.first_baseline.unwrap_or(content)
 }
 
@@ -200,7 +216,8 @@ pub fn layout_table(
     let style = elidex_layout_block::get_style(dom, entity);
     let input = &input.resolve_item(&style);
     let is_rtl = style.direction == Direction::Rtl;
-    let is_horizontal_wm = style.writing_mode.is_horizontal();
+    let wm = WritingModeContext::new(style.writing_mode, style.direction);
+    let is_horizontal_wm = wm.is_horizontal();
     let is_collapse = style.border_collapse == BorderCollapse::Collapse;
     // CSS 2.1 §17.6.2: in the collapsing border model, the table has no padding.
     let padding = if is_collapse {
@@ -350,31 +367,37 @@ pub fn layout_table(
 
     // A caption may contain positioned descendants even when the grid has
     // no cells. Finish both paths against the final table padding box.
-    let finish_table = |dom: &mut EcsDom, lb: LayoutBox, y: f32| {
-        dom.set_layout_box(entity, lb.clone());
-        let positions = elidex_layout_block::positioned::collect_abspos_static_positions(
-            dom,
-            &children,
-            Point::new(content_x, y),
-        );
-        let mut outcome = elidex_layout_block::LayoutOutcome::from(lb);
-        if !input.is_probe
-            && (dom.get_parent(entity).is_none()
-                || elidex_layout_block::positioned::owns_positioned_descendants(&style))
-        {
-            let env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
-            elidex_layout_block::positioned::layout_positioned_children(
-                dom,
-                entity,
-                &outcome.layout_box.padding_box(),
-                &positions,
-                &env,
+    let finish_table =
+        |dom: &mut EcsDom,
+         lb: LayoutBox,
+         y: f32,
+         mut positions: std::collections::HashMap<Entity, Point>| {
+            dom.set_layout_box(entity, lb.clone());
+            positions.extend(
+                elidex_layout_block::positioned::collect_abspos_static_positions(
+                    dom,
+                    &children,
+                    Point::new(content_x, y),
+                ),
             );
-        } else {
-            outcome.static_positions = positions;
-        }
-        outcome
-    };
+            let mut outcome = elidex_layout_block::LayoutOutcome::from(lb);
+            if !input.is_probe
+                && (dom.get_parent(entity).is_none()
+                    || elidex_layout_block::positioned::owns_positioned_descendants(&style))
+            {
+                let env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
+                elidex_layout_block::positioned::layout_positioned_children(
+                    dom,
+                    entity,
+                    &outcome.layout_box.padding_box(),
+                    &positions,
+                    &env,
+                );
+            } else {
+                outcome.static_positions = positions;
+            }
+            outcome
+        };
 
     if num_cols == 0 || num_rows == 0 {
         // Empty table.
@@ -417,7 +440,7 @@ pub fn layout_table(
             height,
             None,
         );
-        return finish_table(dom, lb, cursor_y);
+        return finish_table(dom, lb, cursor_y, std::collections::HashMap::new());
     }
 
     let spacing_h = if is_collapse {
@@ -564,7 +587,18 @@ pub fn layout_table(
             // pass's. Same posture as flex's measure pass (`..LayoutInput::probe`).
             is_probe: true,
         };
-        let cell_lb = layout_child(dom, cell.entity, &cell_input).layout_box;
+        let measured = layout_child(dom, cell.entity, &cell_input);
+        let mut cell_lb = measured.layout_box;
+        // CSS 2 §17.5.3. A specified cell height is a minimum for the
+        // row, including when this extent is distributed across spans.
+        if let Some(natural) = measured.natural_block_size {
+            let extent = if cell_styles[i].writing_mode.is_horizontal() {
+                &mut cell_lb.content.size.height
+            } else {
+                &mut cell_lb.content.size.width
+            };
+            *extent = extent.max(natural);
+        }
 
         let cell_total_height = cell_box::block_extent(&cell_lb, is_horizontal_wm);
 
@@ -579,40 +613,27 @@ pub fn layout_table(
     // Pre-compute per-cell baselines to avoid repeated computation.
     let cell_baselines: Vec<f32> = cell_layout_boxes
         .iter()
-        .map(|cell| cell_baseline(cell, is_horizontal_wm))
+        .map(|cell| cell_baseline(cell, wm))
         .collect();
 
-    // Per-row baseline for baseline-aligned cells (CSS 2.1 §17.5.1).
-    // Table cells have zero margins (CSS 2.1 §17.5.4), so padding+border only.
+    // CSS Tables 3 §3.10.2: a spanning cell contributes its baseline to
+    // its first row, but no height below it until span distribution.
     let mut row_baselines = vec![0.0_f32; num_rows];
-    let mut row_has_baseline = vec![false; num_rows];
+    let mut below = vec![0.0_f32; num_rows];
+    let mut first_has_baseline = false;
     for (i, cell) in cells.iter().enumerate() {
-        if cell.rowspan == 1 {
-            let cell_style = &cell_styles[i];
-            if cell_style.vertical_align == VerticalAlign::Baseline {
-                row_baselines[cell.row] = row_baselines[cell.row].max(cell_baselines[i]);
-                row_has_baseline[cell.row] = true;
+        if cell_styles[i].vertical_align == VerticalAlign::Baseline {
+            let row = cell.row;
+            first_has_baseline |= row == 0;
+            row_baselines[row] = row_baselines[row].max(cell_baselines[i]);
+            if cell.rowspan == 1 {
+                let height = cell_box::block_extent(&cell_layout_boxes[i], is_horizontal_wm);
+                below[row] = below[row].max(height - cell_baselines[i]);
             }
         }
     }
-
-    // Ensure rows are tall enough for baseline alignment.
-    // Row height >= max(baseline_above) + max(baseline_below).
     for r in 0..num_rows {
-        if row_has_baseline[r] {
-            let baseline_below: f32 = cells
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| c.row == r && c.rowspan == 1)
-                .filter(|(i, _)| cell_styles[*i].vertical_align == VerticalAlign::Baseline)
-                .map(|(i, _)| {
-                    cell_box::block_extent(&cell_layout_boxes[i], is_horizontal_wm)
-                        - cell_baselines[i]
-                })
-                .fold(0.0_f32, f32::max);
-            let min_row_h = row_baselines[r] + baseline_below;
-            row_heights[r] = row_heights[r].max(min_row_h);
-        }
+        row_heights[r] = row_heights[r].max(row_baselines[r] + below[r]);
     }
 
     // Handle rowspan: if spanning rows don't have enough combined height,
@@ -695,6 +716,8 @@ pub fn layout_table(
 
     let table_content_height_from_rows = y;
 
+    let mut pending = std::collections::HashMap::new();
+    let mut lowest_content_edge = 0.0_f32;
     // Now position each cell with final coordinates.
     // CSS 2.1 §17.1: in horizontal-tb, columns = inline (X), rows = block (Y).
     // In vertical modes, columns = inline (Y), rows = block (X).
@@ -715,18 +738,6 @@ pub fn layout_table(
         let cell_height: f32 = row_heights[cell.row..span_end].iter().sum::<f32>()
             + spacing_v * (cell.rowspan as f32 - 1.0).max(0.0);
 
-        // Compute vertical-align offset within the cell's row slot.
-        let cell_total_height = cell_box::block_extent(&cell_layout_boxes[i], is_horizontal_wm);
-        let free = (cell_height - cell_total_height).max(0.0);
-        let va_offset = match cell_styles[i].vertical_align {
-            VerticalAlign::Top => 0.0,
-            VerticalAlign::Middle => free / 2.0,
-            VerticalAlign::Bottom => free,
-            // CSS 2.1 §17.5.1: sub/super/text-top/text-bottom/length/percentage
-            // are treated as baseline alignment in table cell context.
-            _ => (row_baselines[cell.row] - cell_baselines[i]).max(0.0),
-        };
-
         // Map logical table coordinates to physical coordinates.
         let (cell_x, cell_y) = if is_horizontal_wm {
             (content_x + col_offset, cursor_y + row_offset)
@@ -746,7 +757,7 @@ pub fn layout_table(
         let cell_relayout_input = LayoutInput {
             available_height_if_indefinite: None,
             basis: cell_basis(Some(cell_height)),
-            item_context: elidex_layout_block::ItemContext::NormalFlow,
+            item_context: elidex_layout_block::ItemContext::TableCell,
             assigned: cell_box::assignment(
                 &cell_styles[i],
                 cell_width,
@@ -766,24 +777,70 @@ pub fn layout_table(
             layout_generation: input.layout_generation,
             is_probe: input.is_probe,
         };
-        let mut cell_lb = layout_child(dom, cell.entity, &cell_relayout_input).layout_box;
-        cell_box::fill_rows(
+        let outcome = layout_child(dom, cell.entity, &cell_relayout_input);
+        let mut cell_lb = outcome.layout_box;
+        // CSS Tables 3 §§3.10.2, 3.10.6. Align the contents using the final pass.
+        // Orthogonal cells use their inline extent along the table's block axis.
+        let (start, used, end) = cell_edges(&cell_lb, wm);
+        let natural = if cell_styles[i].writing_mode.is_horizontal() == is_horizontal_wm {
+            outcome.natural_block_size.unwrap_or(used)
+        } else {
+            used
+        };
+        let free = (cell_height - start - natural - end).max(0.0);
+        let va_offset = match cell_styles[i].vertical_align {
+            VerticalAlign::Top => 0.0,
+            VerticalAlign::Middle => free / 2.0,
+            VerticalAlign::Bottom => free,
+            // CSS 2 §17.5.3. Other alignment values act as baseline.
+            _ => (row_baselines[cell.row] - cell_baselines[i]).max(0.0),
+        };
+        // CSS Tables 3 §3.10.2. Before filling the slot, record the lowest
+        // aligned content edge of the first row for the table-root baseline.
+        if cell.row == 0 && !first_has_baseline {
+            lowest_content_edge = lowest_content_edge.max(start + va_offset + natural);
+        }
+        let delta = cell_box::fill_rows(
             dom,
             cell.entity,
             &mut cell_lb,
             cell_height,
-            va_offset,
-            is_horizontal_wm,
+            cell_box::Alignment {
+                wm,
+                free,
+                offset: va_offset,
+            },
             input.is_probe,
         );
+        let padding_box = cell_lb.padding_box();
         dom.set_layout_box(cell.entity, cell_lb);
+        if !input.is_probe {
+            // CSS Position 3 §2.1. The padding box is final now. Only the
+            // hypothetical in-flow positions move with vertical alignment.
+            let mut positions = outcome.static_positions;
+            for point in positions.values_mut() {
+                *point += delta;
+            }
+            if elidex_layout_block::positioned::owns_positioned_descendants(&cell_styles[i]) {
+                let env =
+                    elidex_layout_block::LayoutEnv::from_input(&cell_relayout_input, layout_child);
+                elidex_layout_block::positioned::layout_positioned_children(
+                    dom,
+                    cell.entity,
+                    &padding_box,
+                    &positions,
+                    &env,
+                );
+            } else {
+                pending.extend(positions);
+            }
+        }
     }
 
+    // The rows span the columns and the spacing between them, without the outer spacing.
+    let inline_extent = (total_table_width - 2. * spacing_h).max(0.);
     tracks::RowTracks {
-        inline: (
-            content_x + spacing_h,
-            content_x + total_table_width - spacing_h,
-        ),
+        inline: (content_x + spacing_h, inline_extent),
         block_origin: cursor_y,
         offsets: &row_y_offsets,
         heights: &row_heights,
@@ -796,7 +853,6 @@ pub fn layout_table(
     // their positioned descendants once the cell coordinates are final.
     if !input.is_probe {
         let env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
-        let inline_extent = (total_table_width - 2. * spacing_h).max(0.);
         let owners = structure::positioned_row_owners(dom, &all_rows, num_rows);
         for structure::RowOwner {
             entity: owner,
@@ -821,11 +877,7 @@ pub fn layout_table(
                 )
             };
             elidex_layout_block::positioned::layout_positioned_children(
-                dom,
-                owner,
-                &area,
-                &std::collections::HashMap::new(),
-                &env,
+                dom, owner, &area, &pending, &env,
             );
         }
     }
@@ -882,16 +934,14 @@ pub fn layout_table(
         content_height = content_height.min(bt.consumed_block_size + caption_top_height);
     }
 
-    // Table container baseline = first row's baseline (CSS 2.1 §17.5.1).
-    let table_baseline = if !row_has_baseline.is_empty() && row_has_baseline[0] {
-        // Row 0 has baseline-aligned cells — use the shared row baseline.
-        Some(caption_top_height + spacing_v + row_baselines[0])
-    } else if !row_heights.is_empty() {
-        // No baseline-aligned cells in row 0 — use row height as fallback.
-        Some(caption_top_height + spacing_v + row_heights[0])
-    } else {
-        None
-    };
+    let table_baseline = row_baselines.first().map(|&baseline| {
+        let first = if first_has_baseline {
+            baseline
+        } else {
+            lowest_content_edge
+        };
+        caption_top_height + spacing_v + first
+    });
 
     // In vertical modes, the table's physical dimensions are swapped:
     // content_width (column widths, inline axis) becomes the physical height,
@@ -910,7 +960,7 @@ pub fn layout_table(
         final_content_h,
         table_baseline,
     );
-    let mut outcome = finish_table(dom, lb, cursor_y);
+    let mut outcome = finish_table(dom, lb, cursor_y, pending);
     outcome.break_token = result_break_token;
     outcome.propagated_break_before = propagated_break_before;
     outcome.propagated_break_after = propagated_break_after;
