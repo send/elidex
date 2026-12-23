@@ -250,7 +250,6 @@ Cyrillic and Japanese. The looker does steps 3 to 5, the driver the others.
 | `failed to load` | The plain request works: the same as a hang. It fails too: no record, try on another day. If the site is gone, it is an exclusion. |
 | The site refuses, or sends an error page | Both plain requests get it: an exclusion, with status and date; for a server error (5xx), try on another day first. Only elidex gets it: every item that needs the real page is `blocked` by that problem. |
 | A panic, a lost thread, the program ends, or no reaction for one minute (a starting value) | End it by force if needed. Judge nothing on the picture that stays. Restart once and repeat the item: finished, it has its own outcome; if not, it is `blocked`, and the next restart goes on after it. After three restarts the rest is `blocked`. A crash that does not repeat is still a `problem`. |
-
 | A consent dialog | Part of the page. Refuse where refusing is offered, otherwise leave it. What it hides is looked at elsewhere on the page, or is `undetermined` with the reason `needs consent`. |
 | Nothing is visible without agreeing | No way to refuse: the site gets no record, and the PM gets it as an exclusion. Refusing is offered but does not work in elidex: a `problem`, the rest `blocked`. |
 | An account, a payment, a download, a permission | Do not go on. A site that shows nothing without an account is an exclusion. |
@@ -263,8 +262,6 @@ seen its name.
 
 - **A looker** is the pair of *exact model* and *checklist version*. A session is not the unit: each starts without memory of the last, so the model
   and the text it follows decide what is seen. Chance differences between sessions are what the second look catches.
-
-
 - **The same conditions as a real look**: the same guest, clean copy, five tools, side window and task text. Only the network is off, and the page and
   its source come from a file.
 - **Pages** are our own HTML files, small but like a real page: a heading, a menu, some blocks. Each has one known defect or none. The looker sees
@@ -329,9 +326,8 @@ before the looker or the checklist has changed.
 
 | # | Question | For whom, and recommendation |
 |---|---|---|
-| O-1 | C2 and C3 of §5.4 go beyond the decision on the review. | Driver: take them; each closes a case in which a site counts wrongly. |
-| O-2 | Where do units T and W live: in the repository, or beside the guest's scripts? | PM: in the repository before the control, so that a looker's conditions can be named by commit. |
-| O-3 | The agent's service receives the pictures. The site's pages are public, and no account is used. | PM: accept, and say so to the user beside the network result. |
+| O-1 | Where do units T and W live: in the repository, or beside the guest's scripts? | PM: in the repository before the control, so that a looker's conditions can be named by commit. |
+| O-2 | The agent's service receives the pictures. The site's pages are public, and no account is used. | PM: accept, and say so to the user beside the network result. |
 
 ## §12 Verification of this draft
 
