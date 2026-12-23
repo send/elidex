@@ -113,6 +113,7 @@ define_well_known_strings! {
         value => "value",
         done => "done",
         return_str => "return",
+        throw_str => "throw",
         last_index => "lastIndex",
         index => "index",
         input => "input",
