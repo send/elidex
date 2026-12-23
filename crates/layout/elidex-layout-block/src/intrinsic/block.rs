@@ -2,7 +2,7 @@
 
 use crate::{inline, total_gap, IntrinsicSizes, LayoutEnv};
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::{ComputedStyle, FlexDirection, FlexWrap, Size};
+use elidex_plugin::{ComputedStyle, FlexDirection, FlexWrap, Size, WritingModeContext};
 use elidex_text::ShapeAxis;
 
 use super::{intrinsic_contribution, ContentQuestion};
@@ -89,6 +89,9 @@ pub fn compute_block_intrinsic(
     let walk = BlockWalk {
         parent: question.entity(),
         style,
+        flow: env
+            .scroll_limits
+            .flow_for_children(dom, question.entity(), style),
         reference: child_reference,
         env,
         has_block_child,
@@ -104,13 +107,8 @@ pub fn compute_block_intrinsic(
                     total = largest(total, walk.run(dom, &run));
                     run.clear();
                 }
-                let sizes = intrinsic_contribution(
-                    dom,
-                    child,
-                    style.writing_mode,
-                    child_reference,
-                    &env.deeper(),
-                );
+                let sizes =
+                    intrinsic_contribution(dom, child, walk.flow, child_reference, &env.deeper());
                 total = largest(total, sizes);
             }
         }
@@ -133,6 +131,8 @@ fn largest(a: IntrinsicSizes, b: IntrinsicSizes) -> IntrinsicSizes {
 struct BlockWalk<'s, 'e> {
     parent: Entity,
     style: &'s ComputedStyle,
+    /// The flow the box has as its children's containing block.
+    flow: WritingModeContext,
     reference: Size<Option<f32>>,
     env: &'s LayoutEnv<'e>,
     has_block_child: bool,
@@ -146,7 +146,7 @@ impl BlockWalk<'_, '_> {
     /// counted zero. Both keep what main's child loop gave such a child; the floor goes with
     /// the edges of an inline box in the run's sizes (the line-box memo's PR-1b).
     fn run(&self, dom: &mut EcsDom, run: &[Entity]) -> IntrinsicSizes {
-        let mode = self.style.writing_mode;
+        let flow = self.flow;
         let direct_atomics: Vec<Entity> = if self.has_block_child {
             run.iter()
                 .copied()
@@ -181,7 +181,7 @@ impl BlockWalk<'_, '_> {
                 } else {
                     &marked
                 };
-                intrinsic_contribution(dom, atomic, mode, reference, env)
+                intrinsic_contribution(dom, atomic, flow, reference, env)
             },
         );
         if self.has_block_child {
@@ -289,6 +289,9 @@ fn collect_child_intrinsic_sizes(
     env: &LayoutEnv<'_>,
 ) -> Vec<IntrinsicSizes> {
     let parent_style = question.style();
+    let flow = env
+        .scroll_limits
+        .flow_for_children(dom, question.entity(), parent_style);
     let mut result = Vec::new();
     // Adjacent text nodes form one anonymous flex item (Flexbox 1 §4).
     let mut remaining = question.children();
@@ -302,7 +305,7 @@ fn collect_child_intrinsic_sizes(
             result.push(intrinsic_contribution(
                 dom,
                 child,
-                parent_style.writing_mode,
+                flow,
                 indefinite,
                 &env.deeper(),
             ));

@@ -39,13 +39,13 @@ fn c_roots() {
     for f in ["T", "G"] {
         let mut p = case(f);
         let count = nodes(&p);
-        let roots = p.dom.root_entities();
+        let root = p.dom.document_root();
         let baseline = entities(&p);
         let mut created = std::collections::HashSet::new();
         twice(&mut p, |p| {
             created.extend(entities(p).difference(&baseline).copied());
             assert_eq!(nodes(p), count);
-            assert_eq!(p.dom.root_entities(), roots);
+            assert_eq!(p.dom.document_root(), root);
         });
         eval(
             &mut p,

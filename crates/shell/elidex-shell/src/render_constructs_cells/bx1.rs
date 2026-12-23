@@ -1,7 +1,6 @@
 use super::*;
 
 #[test]
-#[ignore = "#11-render-constructs-in-dom-tree C-hit-stale: passes once BX-1 lands"]
 fn c_hit_stale_removed() {
     let (mut p, removed) = stale();
     assert_ne!(hit(&mut p, 10., 10.), Some(removed));
@@ -10,16 +9,13 @@ fn c_hit_stale_removed() {
 #[test]
 fn c_roots_pool() {
     let mut p = crate::render_constructs_effects::pool();
-    let roots = p.dom.root_entities();
+    let root = p.dom.document_root();
+    assert_eq!(root, Some(p.document));
     re_render(&mut p);
-    assert_eq!(p.dom.root_entities(), roots);
+    assert_eq!(p.dom.document_root(), root);
     eval(&mut p, crate::render_constructs_effects::CHANGE_RUNS);
     twice(&mut p, |p| {
-        assert!(!p.dom.root_entities().iter().any(|&e| p
-            .dom
-            .world()
-            .get::<&AnonymousTableMarker>(e)
-            .is_ok()));
+        assert_eq!(p.dom.document_root(), root);
     });
 }
 
@@ -39,10 +35,9 @@ fn removed() -> (PipelineResult, Entity, PipelineResult) {
 }
 
 #[test]
-#[ignore = "#11-render-constructs-in-dom-tree C-roots: passes once BX-1 lands"]
 fn c_roots_display() {
     let (p, e, control) = removed();
-    assert!(!p.dom.root_entities().contains(&e));
+    assert!(!p.dom.is_document_root(e));
     assert_eq!(glyphs(&p), glyphs(&control));
     assert_eq!(
         p.display_list.iter().count(),

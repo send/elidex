@@ -11,6 +11,7 @@ use elidex_layout_block::positioned;
 use elidex_layout_block::LayoutInput;
 use elidex_plugin::{
     ComputedStyle, CssSize, Display, LayoutBox, PageSelector, Position, PreparedPages, Size,
+    WritingModeContext,
 };
 use elidex_text::FontDatabase;
 
@@ -19,32 +20,32 @@ mod fixup_walk;
 #[cfg(test)]
 thread_local! {static PRINCIPAL_SCANS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
 
-/// CSS Writing Modes 4 §§8, 8.1: the viewport and initial containing block
-/// share the root's used mode. HTML can propagate it from the first body.
+/// The principal writing mode and direction (CSS Writing Modes 4 §§8, 8.1): the viewport and
+/// the initial containing block share the root element's used values. Those of an `html` root
+/// come from its first `body` child whose `display` is not `none`.
 /// CSS Containment 1 §2 suppresses propagation across containment.
-pub fn principal_writing_mode(dom: &EcsDom) -> elidex_plugin::WritingMode {
+pub fn principal_flow(dom: &EcsDom) -> WritingModeContext {
     #[cfg(test)]
     PRINCIPAL_SCANS.set(PRINCIPAL_SCANS.get() + 1);
     let Some(root) = dom
         .document_root()
         .and_then(|doc| dom.first_element_child(doc))
     else {
-        return elidex_plugin::WritingMode::HorizontalTb;
+        return WritingModeContext::default();
     };
     let style = elidex_layout_block::get_style(dom, root);
     if !style.contain_stacking && dom.is_html_namespace(root) && dom.has_tag(root, "html") {
-        if let Some(body) = std::iter::successors(dom.first_element_child(root), |&node| {
+        let body = std::iter::successors(dom.first_element_child(root), |&node| {
             dom.next_element_sibling(node)
         })
-        .find(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "body"))
-        {
-            let body_style = elidex_layout_block::get_style(dom, body);
-            if body_style.display != Display::None && !body_style.contain_stacking {
-                return body_style.writing_mode;
-            }
+        .filter(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "body"))
+        .map(|node| elidex_layout_block::get_style(dom, node))
+        .find(|body| body.display != Display::None);
+        if let Some(body) = body.filter(|body| !body.contain_stacking) {
+            return WritingModeContext::new(body.writing_mode, body.direction);
         }
     }
-    style.writing_mode
+    WritingModeContext::new(style.writing_mode, style.direction)
 }
 
 /// Dispatch child layout based on the element's display type.
@@ -116,7 +117,7 @@ pub fn dispatch_layout_child(
     if !input.is_probe
         && input.depth == 0
         && input.viewport.is_some()
-        && dom.document_root() == Some(entity)
+        && dom.is_document_root(entity)
     {
         finish_initial_positions(dom, entity, &input, &outcome.static_positions);
         outcome.static_positions = std::collections::HashMap::new();
@@ -208,6 +209,8 @@ fn dispatch_inner(
         elidex_layout_table::wrap_misparented_table_parts(dom, entity);
     }
 
+    #[cfg(test)]
+    tests::record_given_flow(entity, input);
     #[cfg(test)]
     if tests::TRACK_CHILD.get() == Some(entity) {
         tests::TRACK_TOTAL.set(tests::TRACK_TOTAL.get() + 1);
@@ -306,6 +309,14 @@ pub struct PageFragment {
     pub is_blank: bool,
 }
 
+/// The Document that both print entries lay out: the document root, if it has a child.
+/// An empty Document has no pages.
+#[must_use]
+pub fn document_to_print(dom: &EcsDom) -> Option<Entity> {
+    dom.document_root()
+        .filter(|&document| dom.get_first_child(document).is_some())
+}
+
 /// Layout content for paged media, producing one [`PageFragment`] per page.
 ///
 /// CSS Paged Media Level 3: fragments content across pages using the
@@ -325,16 +336,12 @@ pub fn layout_paged(
     page_ctx: &PreparedPages,
     font_db: &FontDatabase,
 ) -> Vec<PageFragment> {
-    let roots = find_roots(dom);
-    if roots.is_empty() {
+    let Some(document) = document_to_print(dom) else {
         return Vec::new();
-    }
+    };
 
-    // Use the first root for layout (typically the document root).
-    let root = roots[0];
-
-    let mode = principal_writing_mode(dom);
-    let (fragments, _) = layout_pages_with_tokens(dom, root, page_ctx, font_db, mode);
+    let flow = principal_flow(dom);
+    let (fragments, _) = layout_pages_with_tokens(dom, document, page_ctx, font_db, flow);
 
     let mut pages = Vec::with_capacity(fragments.len());
     for (i, frag) in fragments.into_iter().enumerate() {
@@ -415,7 +422,7 @@ pub fn layout_pages_with_tokens(
     root: Entity,
     page_ctx: &PreparedPages,
     font_db: &FontDatabase,
-    mode: elidex_plugin::WritingMode,
+    flow: WritingModeContext,
 ) -> FragmentChain {
     // Fixup runs once per paged pass, if the first page lays out anything.
     if !page_area_is_empty(page_ctx.select(1, false).geometry.area()) {
@@ -430,7 +437,7 @@ pub fn layout_pages_with_tokens(
             font_db,
             token,
             0,
-            mode,
+            flow,
         )
     })
 }
@@ -444,7 +451,7 @@ pub fn layout_page_entry(
     font_db: &FontDatabase,
     token: Option<&elidex_layout_block::BreakToken>,
     generation: u32,
-    mode: elidex_plugin::WritingMode,
+    flow: WritingModeContext,
 ) -> Option<elidex_layout_block::LayoutOutcome> {
     let content_width = area.size.width;
     let content_height = area.size.height;
@@ -462,7 +469,7 @@ pub fn layout_page_entry(
         available_height_if_indefinite: None,
         basis: elidex_layout_block::PercentageBasis::from_size(
             CssSize::definite(content_width, content_height),
-            mode,
+            flow,
         ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
@@ -472,7 +479,7 @@ pub fn layout_page_entry(
         depth: 0,
         float_ctx: None,
         scroll_limits: elidex_layout_block::ScrollLimits::root(
-            mode,
+            flow,
             &elidex_layout_block::get_style(dom, root),
             area,
         ),
@@ -565,58 +572,34 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
     // `FragmentTree::publish_completed_screen` is `pub(crate)` to `elidex-ecs`
     // (Codex PR#488 R6).
     dom.screen_layout_pass(|dom| {
-        if let Some(document) = dom.document_root() {
-            let _ = dom
-                .world_mut()
-                .insert_one(document, ScreenViewport(viewport));
-        }
-        let roots = find_roots(dom);
+        let Some(document) = dom.document_root() else {
+            return;
+        };
+        let _ = dom
+            .world_mut()
+            .insert_one(document, ScreenViewport(viewport));
         // CSS Tables 3 §2.2.1: fixup is part of box generation, so it ends before any
         // size is measured.
-        for &root in &roots {
-            fixup_walk::fixup_before_layout(dom, root, fixup_walk::Entry::Screen);
-        }
+        fixup_walk::fixup_before_layout(dom, document, fixup_walk::Entry::Screen);
         let _after_walk = elidex_layout_table::LayoutAfterWalk::begin();
-        let mode = principal_writing_mode(dom);
-        for root in roots {
-            layout_root(dom, root, viewport, font_db, mode);
-        }
+        let flow = principal_flow(dom);
+        layout_document(dom, document, viewport, font_db, flow);
     });
 }
 
-/// Find root entities for layout: parentless entities with styles or children.
-fn find_roots(dom: &EcsDom) -> Vec<Entity> {
-    dom.root_entities()
-        .into_iter()
-        .filter(|&e| {
-            dom.world().get::<&ComputedStyle>(e).is_ok() || dom.get_first_child(e).is_some()
-        })
-        .collect()
-}
-
-/// Layout starting from a root entity.
-///
-/// If the root has a `ComputedStyle` (is an element), layout it directly
-/// via the display-type dispatcher. Otherwise (document root), layout its
-/// children as block-level elements.
-fn layout_root(
+/// Lay out the children of the Document as block-level boxes in the initial BFC.
+fn layout_document(
     dom: &mut EcsDom,
-    root: Entity,
+    document: Entity,
     viewport: Size,
     font_db: &FontDatabase,
-    mode: elidex_plugin::WritingMode,
+    flow: WritingModeContext,
 ) {
-    let root_display = dom
-        .world()
-        .get::<&ComputedStyle>(root)
-        .map(|s| s.display)
-        .ok();
-
     let root_input = LayoutInput {
         available_height_if_indefinite: None,
         basis: elidex_layout_block::PercentageBasis::from_size(
             CssSize::definite(viewport.width, viewport.height),
-            mode,
+            flow,
         ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
@@ -626,8 +609,8 @@ fn layout_root(
         depth: 0,
         float_ctx: None,
         scroll_limits: elidex_layout_block::ScrollLimits::root(
-            mode,
-            &elidex_layout_block::get_style(dom, root),
+            flow,
+            &elidex_layout_block::get_style(dom, document),
             elidex_plugin::Rect::from_origin_size(elidex_plugin::Point::ZERO, viewport),
         ),
         viewport: Some(viewport),
@@ -638,19 +621,9 @@ fn layout_root(
         is_probe: false,
     };
 
-    match root_display {
-        Some(Display::None) => return,
-        None | Some(Display::Contents) => {}
-        Some(_) => {
-            dispatch_layout_child(dom, root, &root_input);
-            return;
-        }
-    }
-
-    // Both a document and a boxless root stack their children in the initial BFC.
-    let children = elidex_layout_block::composed_children_flat(dom, root);
-    let stack = stack_block_children(dom, &children, &root_input, DISPATCH, true, root);
-    finish_initial_positions(dom, root, &root_input, &stack.static_positions);
+    let children = elidex_layout_block::composed_children_flat(dom, document);
+    let stack = stack_block_children(dom, &children, &root_input, DISPATCH, true, document);
+    finish_initial_positions(dom, document, &root_input, &stack.static_positions);
 }
 
 // CSS Position 3 §2.1 and CSS Display 3 #initial-containing-block.

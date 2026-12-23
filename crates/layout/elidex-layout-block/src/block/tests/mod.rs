@@ -221,7 +221,7 @@ fn orthogonal_intrinsic_padding_uses_indefinite_parent_inline_axis() {
     let size = crate::intrinsic::intrinsic_on_parent_axis(
         &mut dom,
         child,
-        elidex_plugin::WritingMode::HorizontalTb,
+        elidex_plugin::WritingModeContext::default(),
         &env,
     );
     assert_eq!((size.min_content, size.max_content), (20., 20.));

@@ -40,12 +40,12 @@ fn pct(v: f32) -> Dimension {
     Dimension::Percentage(f64::from(v))
 }
 
+/// An element under `parent`, or the only child of a new document root.
 fn el(dom: &mut EcsDom, parent: Option<Entity>, tag: &str, style: ComputedStyle) -> Entity {
     let e = dom.create_element_ownerless_fixture(tag, Attributes::default());
     dom.world_mut().insert_one(e, style);
-    if let Some(parent) = parent {
-        dom.append_child(parent, e);
-    }
+    let parent = parent.unwrap_or_else(|| dom.create_document_root());
+    dom.append_child(parent, e);
     e
 }
 

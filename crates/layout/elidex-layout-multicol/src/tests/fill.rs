@@ -106,6 +106,7 @@ fn direct_text_resumes_in_each_column_without_a_spanning_child_snapshot() {
                 content_origin: Point::ZERO,
                 block_offset: 0.0,
                 wm,
+                child_flow: wm,
             },
         };
         let columns = if balanced {

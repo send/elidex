@@ -55,23 +55,18 @@ pub(super) fn text(dom: &mut EcsDom, parent: Entity, content: &str) -> Entity {
 /// Lay out in a 4px inline size: each column is 2px, so each letter has its own line.
 pub(super) fn lay_out(dom: &mut EcsDom, owner: Entity) {
     let fonts = font_db();
-    let writing_mode = dom
-        .world()
-        .get::<&ComputedStyle>(owner)
-        .unwrap()
-        .writing_mode;
-    let size = if writing_mode.is_horizontal() {
+    let flow = {
+        let style = dom.world().get::<&ComputedStyle>(owner).unwrap();
+        elidex_plugin::WritingModeContext::new(style.writing_mode, style.direction)
+    };
+    let size = if flow.is_horizontal() {
         CssSize::definite(4.0, 800.0)
     } else {
         CssSize::definite(800.0, 4.0)
     };
     let input = LayoutInput {
         containing: size,
-        basis: elidex_layout_block::PercentageBasis::new(
-            size.width.into(),
-            size.height,
-            writing_mode,
-        ),
+        basis: elidex_layout_block::PercentageBasis::new(size.width.into(), size.height, flow),
         ..make_input(&fonts)
     };
     layout_multicol(dom, owner, &input, BLOCK_ONLY);
