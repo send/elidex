@@ -22,6 +22,7 @@ mod multicol_zero_height;
 mod positioned_root;
 mod provenance;
 mod references;
+mod row_flex_height;
 mod table_fixup;
 
 pub(super) use containing_flow::record as record_given_flow;

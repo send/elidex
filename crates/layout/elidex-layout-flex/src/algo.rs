@@ -455,7 +455,7 @@ pub(crate) fn position_items(
             .sum();
         // Total gap between items on the main axis.
         let total_gap = total_gap(line_items.len(), ctx.gap_main);
-        let free_space = (lines.container_main - total_main_used - total_gap).max(0.0);
+        let free_space = lines.container_main - total_main_used - total_gap;
 
         // Flex §8.1: count auto main margins. When present, they absorb free space
         // and override justify-content.
@@ -565,21 +565,6 @@ pub(crate) fn position_items(
                 main_cursor += item_outer_main + auto_margin_outer + gap;
             }
         }
-    }
-}
-
-pub(crate) fn compute_container_height(
-    ctx: &FlexContext,
-    container_main: f32,
-    line_count: usize,
-    total_line_cross: f32,
-) -> f32 {
-    if ctx.horizontal {
-        // Auto height: include cross-axis gaps between lines.
-        let cross_gaps = total_gap(line_count, ctx.gap_cross);
-        ctx.resolved_height.unwrap_or(total_line_cross + cross_gaps)
-    } else {
-        container_main
     }
 }
 
