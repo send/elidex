@@ -1,6 +1,6 @@
 # Slice E — 反復ごとの束縛と、入口ごとに新しい束縛
 
-2026-12-23、main 02ab20e23 の code と照合。実装前に plan-review 必須。path は crates/script/elidex-js/src 相対。
+2026-12-23、main 02ab20e23 の code と照合。plan-review は d7921e007 で PASS (PM 2809、MIN 2 件はこの版で反映)。path は crates/script/elidex-js/src 相対。
 対象は #11-vm-per-iteration-loop-environment と、#11-vm-upvalue-identity-dedup の残り (loop の中)。loop の外は #1067 が閉じた。
 持ち主は VM P4。X2 を待たない。E の後は `super` の property、private field、残りの順で、X2 は E の後の空きに入れる (PM 2801)。
 #1179 (instance field、照合した head は ae243a616) は E の実装より先に着地する。試験の「いま」の値は試験の記録か code の読みで、この版では実行していない。
@@ -240,7 +240,9 @@ bytecode を丸ごと比べるので、先頭に CloseLocal が付く。同じ f
 - class。二回の `fs.push(class A { static me(){ return A } })` で、両方の i に対し fs[i].me() === fs[i]。
   `for (let i=0;i<2;i++) { class C { static [(i && C, 'k')] = 1 } }` と `(class A extends (i && A, Object) {})` は 2 周目で ReferenceError。
 - script の一番外と module の一番外の loop で、block の let と for の let を一つずつ (module は tests_for_await.rs と同じく parse_module と compile で作って走らせる)。
-- 捕捉の形: 孫だけが捕捉する、同名の兄弟の block、static block、arguments。どれも同じ回は共有し、別の回は分かれる。
+- 捕捉の形: 孫だけが捕捉する、同名の兄弟の block、static block。どれも同じ回は共有し、別の回は分かれる。
+- arguments は呼び出しごとの束縛 (ECMA-262 §10.2.11 step 22)。`function f(){let a=[];for(let i=0;i<2;i++)a.push(()=>arguments);return a[0]()===a[1]()} f()` は true。
+  反復ごとに関数を呼び直す形では、呼び出しごとに別の arguments になる。
 
 **block の関数宣言**
 
@@ -265,7 +267,9 @@ bytecode を丸ごと比べるので、先頭に CloseLocal が付く。同じ f
 - `let n=0; for(let i=0;i<1;n++,i++){ try { continue } finally { break } } return n` は 0、finally を空にすると 1。catch から continue する形でも同じ。
 - tests_upvalue_identity.rs、tests_for_await.rs、tests_scope_entry の残りは期待値を変えずに通る。
 
-**性能**。捕捉の無い空の `for (let i…)`、body に捕捉されない let がある loop、捕捉する loop の 3 入力を固定し、同じ release 条件で変更前後の
+**性能**。一回の反復で k 個の束縛を捕捉する loop も、k = 1、16、64、256 で測る。close_local は local_upvalue_ids から ID を探して除くので、
+一回の切替は最悪 k の 2 乗になる。1 束縛あたりの時間が k と共に伸びるなら、同じ PR で探す仕事を無くす (実測の前に機構は足さない)。
+捕捉の無い空の `for (let i…)`、body に捕捉されない let がある loop、捕捉する loop の 3 入力を固定し (PM 2683)、同じ release 条件で変更前後の
 実行時間を、ウォームアップの後に各 11 回測る。中央値とばらつきを PR に書く。捕捉なしの形で明確な低下が再現した時だけ、
 捕捉されない slot の CloseLocal を出さない案 (scope 解析で捕捉を先に求める) を検討する。FreshLocal は TDZ に要るので、どの場合も残る。
 
@@ -279,6 +283,7 @@ E の後に残る、仕様に対する欠陥:
 - **捕捉した束縛の TDZ** (#11-vm-upvalue-tdz-check)。GetUpvalue / SetUpvalue と閉じた cell に未初期化の状態が伝わらない。
   例: `for (let x of (save=()=>x,[1]))` の save() は反復後も ReferenceError になるべき (ECMA-262 §14.7.5.6 step 2)。class の heritage や
   static block の closure が初期化前に読む形も同じ。FreshLocal は値を変えないので、2 回目の入口では前の回の値が見えることがある。
+  上の例の save() は main では 1、E の後は undefined になる (右辺で捕捉した cell を最初の代入の前に閉じるため)。どちらも仕様と違う。
   E の試験はこの読みの誤った値を期待値にしない。
 - **catch の分割引数の初期化** (#11-vm-assignment-target-completeness、0bc の子)。
 - **引数と本体の環境** (#11-vm-parameter-environment-instantiation)。body_redeclares の条件が残る理由。
