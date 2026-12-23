@@ -119,6 +119,17 @@ pub fn stack_block_children(
             _ => (0, None, None),
         };
     let is_continuation = input.break_token.is_some();
+    // Whether the break before the next box is the one that ended the previous fragment.
+    // A break point is between two siblings (CSS Fragmentation L3 §4.1), so a forced break
+    // (§4.3) at that point has already occurred. A run that goes over the break is itself
+    // the content before the next box, so the break before that box is still to come.
+    let mut resumes_at_break = matches!(
+        input.break_token.and_then(|bt| bt.mode_data.as_ref()),
+        Some(BreakTokenData::Block {
+            continuation: BlockContinuation::ChildBoundary | BlockContinuation::InterruptedChild(_),
+            ..
+        })
+    );
     let frag_ctx = input.fragmentainer;
 
     // CSS Fragmentation L3 §5.2: margins not collapsed across a fragmentation break.
@@ -195,6 +206,7 @@ pub fn stack_block_children(
                 first_baseline = run_result.first_baseline.map(|bl| cursor_block + bl);
             }
             cursor_block += run_result.block_extent;
+            resumes_at_break &= !run_result.has_lines;
             // Anonymous block box has zero margins.
             if first_child_margin_block_start.is_none() {
                 first_child_margin_block_start = Some(0.0);
@@ -225,7 +237,8 @@ pub fn stack_block_children(
         let child_clear = child_style.clear;
 
         // --- Fragmentation: forced break-before (§3.1) ---
-        if let Some(frag) = frag_ctx {
+        let break_before_taken = std::mem::take(&mut resumes_at_break);
+        if let Some(frag) = frag_ctx.filter(|_| !break_before_taken) {
             let effective_break_before = child_style.break_before;
             if fragmentation::is_forced_break(effective_break_before, frag.fragmentation_type) {
                 // First child's forced break-before propagates to parent (§3.1.1).
