@@ -1,6 +1,6 @@
 //! `this` at the top level of a classic script is the global object's this
 //! value (ECMA-262 §16.1.6 ScriptEvaluation runs the body in the global
-//! environment; §9.1.1.4.9 GetThisBinding returns [[GlobalThisValue]],
+//! environment; §9.1.1.4.9 GetThisBinding returns `[[GlobalThisValue]]`,
 //! whatever the strictness).
 //!
 //! Every script here throws a distinct string on the first failed assertion.
