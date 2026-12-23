@@ -6,6 +6,8 @@ mod arrow;
 mod control_flow;
 mod expr;
 mod function;
+#[cfg(test)]
+mod grammar_tests;
 mod module;
 mod object;
 mod pattern;
