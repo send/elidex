@@ -3,7 +3,7 @@
 Layout · slot `#11-multicol-nested-balance-exponential`, narrowed by PM 2723 A3-1 to the case of §6 · PM 2690
 (proposal), PM 2711 (accepted as one per-PR unit; plan and `/elidex-plan-review` before code; Re-eval-date
 2027-01-31), PM 2720, PM 2723, PM 2729, PM 2730 · planning base main 9e06a7d52 ·
-**lands after BX-2b** (BF-2 has landed; §5.8) · one PR, one crate (elidex-layout-multicol)
+**on hold, and not built as a mechanism of its own** (PM 2744, PM 2768; §1) · one crate (elidex-layout-multicol)
 
 Revision 3, 2026-12-23. It applies the Codex plan review of a6d67ed72 (REVISE, IMP 3; PM records,
 handoff/codex-lanes/dom/gate-a6d67ed7.md) and PM 2729 / PM 2730. The search's probe and trials now run at a fixed
@@ -18,6 +18,16 @@ No cargo command was run for this memo. The proposal is handoff/layout/multicol-
 records; §4 lists where it does not match 9e06a7d52.
 
 ## §1. Purpose
+
+**Decided since (PM 2768, 2026-12-23):** the umbrella (docs/plans/2026-12-layout-reuse-within-pass.md) builds no
+kept result now. Nested balanced multicol is one of its named exponential shapes, with receiver
+`#11-kept-layout-result-shapes-above-constant`; if it has to be fixed, the umbrella's units K0 and K1 are built, and
+the memo below is not revived as a mechanism of its own. So "lands after BX-2b" no longer applies, and the duties
+PM 2729 gave this plan (O1: read the style generation once it exists; O2: a BX-0 census row and a place in BX-1's
+closed set for `ColumnBalanceMemo` and `BalanceSearch`) lapse with the components. One premise below is false
+(PM 2767): the fixup calls inside layout do write the tree below a table one of whose parts is a slot, which the
+walk leaves out; where §4 and §9 say they find nothing to do or are no-ops, read "for the parents the walk
+visits". The call in `dispatch_inner` stays until BX-4.
 
 **On hold: no code starts from this plan as it stands** (PM 2744). It is reviewed again after the umbrella for one shared
 mechanism, in which flex, grid, tables and multicol use the result of a first layout again when a second one has the same
@@ -182,7 +192,8 @@ Other facts read for this plan:
 - Nothing on the layout path catches an unwind (`git grep -n catch_unwind -- crates` hits elidex-ecs slot
   mutation, its tests and parser tests only). The drop guard of §5.3 does not rely on this.
 - Layout writes no tree and no style in production at 9e06a7d52, but the code that could is still there until
-  BX-2b. The call of `wrap_misparented_table_parts` in `dispatch_inner` finds nothing to do, because the fixup
+  BX-2b. The call of `wrap_misparented_table_parts` in `dispatch_inner` finds nothing to do on the parents the walk
+  visited (not below a table one of whose parts is a slot; §1, PM 2767), because the fixup
   walk of BF-2 (#1156, 7ab7fc96f, an ancestor of 9e06a7d52) has run before layout (its comment at
   crates/layout/elidex-layout/src/layout/mod.rs:198–199). `blockify_item_styles` (crates/layout/elidex-layout-grid/src/helpers.rs:32,
   called once at lib.rs:205) writes only when `display.blockify()` differs, and the style pass's
@@ -412,7 +423,8 @@ engine is labelled as one and not attributed to a specification):
   - **BX-2b** (§9 there; waits for BF-1 and BF-2, both landed) deletes the old fixup calls (in `dispatch_inner`
     and in table layout), the blockify write of `collect_grid_items`, and `save_descendant_styles` /
     `restore_descendant_styles` around the grid item probe (K8 there). It removes **every `ComputedStyle` write
-    and every tree write from layout**. In production those writes are already no-ops at 9e06a7d52 (§4), so
+    and every tree write from layout**, as this plan read it; after PM 2767 the call in `dispatch_inner` stays
+    until BX-4 (§1). In production those writes are already no-ops at 9e06a7d52 for the parents the walk visits (§4), so
     BX-2b changes no result; it makes K × S structural (no code left that could write) instead of a fact
     argued from the code. It has not landed at 9e06a7d52.
 - **`layout-table-track-boxes` and `l1-c1b1-block-references-main`** (both edit fill.rs, lib.rs or the tests of
