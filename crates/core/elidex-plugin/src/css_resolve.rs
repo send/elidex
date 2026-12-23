@@ -130,7 +130,7 @@ pub fn dimension_with_range(
                     result, range,
                 ))));
             }
-            return ComputedLengthPercentage::linear(result, range)
+            return ComputedLengthPercentage::linear(&result, range)
                 .map_or(Dimension::ZERO, Dimension::from_computed);
         }
         CssValue::ComputedLength(value) => return value.clone(),
@@ -433,11 +433,11 @@ impl ComputedLengthPercentage {
     /// A unitless scalar has no length-percentage representation.
     #[must_use]
     pub fn from_calc(expr: &CalcExpr, ctx: &ResolveContext, range: LengthRange) -> Option<Self> {
-        Self::linear(resolve_calc_typed(expr, ctx, None), range)
+        Self::linear(&resolve_calc_typed(expr, ctx, None), range)
     }
 
-    fn linear(result: CalcResolved, range: LengthRange) -> Option<Self> {
-        let CalcResolved::Length(mut px, mut percent) = result else {
+    fn linear(result: &CalcResolved, range: LengthRange) -> Option<Self> {
+        let CalcResolved::Length(mut px, mut percent) = *result else {
             return None;
         };
         // CSS Values 4 §10.7.2: censor NaN only at the outer boundary.
@@ -632,20 +632,12 @@ impl Dimension {
             Self::Auto => "auto".into(),
             Self::Length(px) => format!("{px}px"),
             Self::Percentage(p) => format!("{p}%"),
-            Self::Calc(v) => {
-                let terms = match &*v.0 {
-                    MixedValue::Linear(t) => *t,
-                    MixedValue::Deferred(expr, _) => return expr.root_text(),
-                };
-                let px = terms.pixels().unwrap_or_default();
-                let p = terms.percentage().unwrap_or_default();
-                let px = css_decimal(px);
-                let p = css_decimal(p);
-                let (sign, magnitude) = px
-                    .strip_prefix('-')
-                    .map_or(("+", px.as_str()), |n| ("-", n));
-                format!("calc({p}% {sign} {magnitude}px)")
-            }
+            Self::Calc(v) => match &*v.0 {
+                MixedValue::Linear(t) => {
+                    CalcResolved::Length(t.pixels(), t.percentage()).root_text()
+                }
+                MixedValue::Deferred(expr, _) => expr.root_text(),
+            },
         }
     }
 
@@ -677,7 +669,7 @@ impl Dimension {
 
 /// Preserve the two coefficients of a length-percentage until its basis is known.
 /// CSS Values 4 §§10.11, 10.13: absent terms differ from zero terms.
-/// Returns (CSS pixels, percentage points).
+/// Returns (CSS pixels, percentage points), or (None, None) for nonlinear math.
 #[must_use]
 pub fn calc_length_percentage(expr: &CalcExpr, ctx: &ResolveContext) -> (Option<f32>, Option<f32>) {
     ComputedLengthPercentage::from_calc(expr, ctx, LengthRange::All).map_or((None, None), |value| {

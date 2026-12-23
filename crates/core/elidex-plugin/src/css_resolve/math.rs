@@ -72,9 +72,10 @@ pub(super) struct Deferred(Op, Vec<CalcResolved>);
 impl CalcResolved {
     fn binary(op: Op, left: Self, right: Self) -> Self {
         use CalcResolved::{Length, Scalar};
-        let combine = |a: Option<f64>, b: Option<f64>| {
-            a.or(b)
-                .map(|_| op.binary(a.unwrap_or_default(), b.unwrap_or_default()))
+        let combine = |a: Option<f64>, b: Option<f64>| match (a, b) {
+            (Some(x), Some(y)) => Some(op.binary(x, y)),
+            (None, Some(y)) if op == Op::Sub => Some(-y),
+            _ => a.or(b),
         };
         match (op, left, right) {
             (_, Scalar(a), Scalar(b)) => Scalar(op.binary(a, b)),
@@ -114,16 +115,36 @@ impl CalcResolved {
     }
 
     fn text(&self) -> String {
+        // CSS Values 4 §10.13: non-finite dimensions are products, never
+        // identifiers such as NaNpx.
+        let term = |n: f64, unit: &str| {
+            if n.is_finite() {
+                return format!("{}{unit}", css_decimal(n));
+            }
+            let keyword = if n.is_nan() {
+                "NaN"
+            } else if n.is_sign_negative() {
+                "-infinity"
+            } else {
+                "infinity"
+            };
+            if unit.is_empty() {
+                keyword.to_owned()
+            } else {
+                format!("{keyword} * 1{unit}")
+            }
+        };
         match self {
-            Self::Length(Some(px), Some(p)) => format!(
-                "{}% {} {}px",
-                css_decimal(*p),
-                if *px < 0. { "-" } else { "+" },
-                css_decimal(px.abs())
-            ),
-            Self::Length(Some(px), None) => format!("{}px", css_decimal(*px)),
-            Self::Length(None, p) => format!("{}%", css_decimal(p.unwrap_or_default())),
-            Self::Scalar(n) => css_decimal(*n),
+            Self::Length(Some(px), Some(p)) => {
+                let px = term(*px, "px");
+                let (sign, magnitude) = px
+                    .strip_prefix('-')
+                    .map_or(("+", px.as_str()), |n| ("-", n));
+                format!("{} {sign} {magnitude}", term(*p, "%"))
+            }
+            Self::Length(Some(px), None) => term(*px, "px"),
+            Self::Length(None, p) => term(p.unwrap_or_default(), "%"),
+            Self::Scalar(n) => term(*n, ""),
             Self::Unit(n, unit) => format!("{}{}", css_decimal(*n), unit.as_str()),
             Self::Pending(expr) => {
                 let sign = match expr.0 {

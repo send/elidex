@@ -454,6 +454,7 @@ mod tests {
         rt("(max-resolution: infinite)");
         // length-typed calc().
         rt("(min-width: calc(50px + 1em))");
+        rt("(min-width: max(20em, 10vw))");
     }
 
     #[test]

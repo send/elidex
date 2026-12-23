@@ -80,6 +80,17 @@ pub fn parse_literal_length_or_percentage(input: &mut Parser) -> Result<CssValue
     }
 }
 
+/// Preserve legacy literal and linear inputs for pixel-only consumers.
+/// A comparison needing a box must not displace a supported declaration.
+#[allow(clippy::result_unit_err)]
+pub fn parse_scalar_box_length(input: &mut Parser) -> Result<CssValue, ()> {
+    let value = parse_non_negative_length_or_percentage(input)?;
+    if matches!(&value,CssValue::Calc(e) if e.has_comparison() && e.contains_percentage()) {
+        return Err(());
+    }
+    Ok(value)
+}
+
 /// Parse a non-negative length or percentage value.
 ///
 /// Returns `Err(())` if the value is negative. `calc()` expressions are
@@ -172,11 +183,11 @@ fn parse_calc(input: &mut Parser) -> Result<CssValue, ()> {
 }
 
 fn parse_typed_calc(input: &mut Parser, expected: CalcType) -> Result<CssValue, ()> {
-    input.expect_function_matching("calc").map_err(|_| ())?;
-    let mut node_count: u32 = 0;
+    let name = input.expect_function().map_err(|_| ())?.clone();
+    let mut node_count = u32::from(!name.eq_ignore_ascii_case("calc"));
     let expr = input
         .parse_nested_block(|block| {
-            parse_calc_sum(block, 0, &mut node_count)
+            math_body(&name, block, 0, &mut node_count)
                 .map_err(|()| block.current_source_location().new_custom_error(()))
         })
         .map_err(|_: cssparser::ParseError<'_, ()>| ())?;
@@ -185,6 +196,45 @@ fn parse_typed_calc(input: &mut Parser, expected: CalcType) -> Result<CssValue, 
         return Err(());
     }
     Ok(CssValue::Calc(Box::new(expr)))
+}
+
+/// CSS Values 4 §§10.1–2, 10.8. All arguments share the enclosing budgets.
+fn math_body(name: &str, input: &mut Parser, depth: u32, nodes: &mut u32) -> Result<CalcExpr, ()> {
+    use crate::Comparison;
+    if name.eq_ignore_ascii_case("calc") {
+        return parse_calc_sum(input, depth, nodes);
+    }
+    if name.eq_ignore_ascii_case("clamp") {
+        let mut args = Vec::with_capacity(3);
+        let lower = input
+            .try_parse(|i| i.expect_ident_matching("none"))
+            .is_err();
+        if lower {
+            args.push(parse_calc_sum(input, depth, nodes)?);
+        }
+        input.expect_comma().map_err(|_| ())?;
+        args.push(parse_calc_sum(input, depth, nodes)?);
+        input.expect_comma().map_err(|_| ())?;
+        let upper = input
+            .try_parse(|i| i.expect_ident_matching("none"))
+            .is_err();
+        if upper {
+            args.push(parse_calc_sum(input, depth, nodes)?);
+        }
+        return Ok(CalcExpr::Compare(Comparison::Clamp { lower, upper }, args));
+    }
+    let op = if name.eq_ignore_ascii_case("min") {
+        Comparison::Min
+    } else if name.eq_ignore_ascii_case("max") {
+        Comparison::Max
+    } else {
+        return Err(());
+    };
+    let mut args = vec![parse_calc_sum(input, depth, nodes)?];
+    while input.try_parse(Parser::expect_comma).is_ok() {
+        args.push(parse_calc_sum(input, depth, nodes)?);
+    }
+    Ok(CalcExpr::Compare(op, args))
 }
 
 /// Parse a calc sum: `<product> [ ['+' | '-'] <product> ]*`.
@@ -270,14 +320,16 @@ fn parse_calc_value(input: &mut Parser, depth: u32, nodes: &mut u32) -> Result<C
     // CSS Values 4 §10.1: nested calc() acts as parentheses. Both forms
     // share the enclosing expression's depth and node budgets.
     if let Ok(expr) = input.try_parse(|i| {
-        if i.try_parse(Parser::expect_parenthesis_block).is_err() {
-            i.expect_function_matching("calc").map_err(|_| ())?;
-        }
+        let name = if i.try_parse(Parser::expect_parenthesis_block).is_ok() {
+            "calc".into()
+        } else {
+            i.expect_function().map_err(|_| ())?.clone()
+        };
         if depth >= MAX_CALC_DEPTH {
             return Err(());
         }
         i.parse_nested_block(|block| {
-            parse_calc_sum(block, depth + 1, nodes)
+            math_body(&name, block, depth + 1, nodes)
                 .map_err(|()| block.current_source_location().new_custom_error(()))
         })
         .map_err(|_: cssparser::ParseError<'_, ()>| ())
@@ -431,6 +483,56 @@ mod tests {
         let mut input = ParserInput::new(css);
         let mut parser = Parser::new(&mut input);
         parse_length_percentage_or_auto(&mut parser)
+    }
+
+    #[test]
+    fn comparison_grammar_and_types() {
+        for input in [
+            "min()",
+            "max(1px,)",
+            "min(,1px)",
+            "min(1px,,2px)",
+            "min(0,1px)",
+            "max(1px,2px,3)",
+            "clamp(1px,2px)",
+            "clamp(1px,2px,3px,4px)",
+            "min(none,1px)",
+            "clamp(1px,none,3px)",
+            "clamp(none + 1px,2px,none)",
+            "min(1px+ 2px,3px)",
+            "max(1px +2px)",
+            "min(1px 2px)",
+            "min(1px,abs(2px))",
+            "calc(min(1px,2px)*3px)",
+        ] {
+            assert!(length_or_pct(input).is_err(), "{input}");
+        }
+        assert!(length("min(1px,max(2px,0%))").is_err());
+        for (input, text) in [
+            ("calc(MIN(50%,40px))", "min(50%, 40px)"),
+            ("MaX(1px,2px,1px)", "calc(2px)"),
+            ("clamp(none,20%,none)", "clamp(none, 20%, none)"),
+            ("calc(clamp(8px,4px,6px))", "calc(8px)"),
+            ("clamp(none,5px,4px)", "calc(4px)"),
+            ("clamp(4px,1px,none)", "calc(4px)"),
+            ("min(1px + 2px,5px)", "calc(3px)"),
+        ] {
+            let value = length_or_pct(input).unwrap();
+            assert_eq!(value.to_css_string(), text);
+            assert_eq!(length_or_pct(text).unwrap().to_css_string(), text);
+        }
+    }
+
+    #[test]
+    fn comparisons_share_depth_and_sibling_budgets() {
+        for (n, ok) in [(32, true), (33, false)] {
+            let nested = format!("calc({}1px{})", "min(".repeat(n), ")".repeat(n));
+            assert_eq!(length(&nested).is_ok(), ok);
+        }
+        for (n, ok) in [(255, true), (256, false)] {
+            let list = format!("max({})", vec!["1px"; n].join(","));
+            assert_eq!(length(&list).is_ok(), ok);
+        }
     }
 
     #[test]

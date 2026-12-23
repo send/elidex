@@ -9,7 +9,7 @@
 use cssparser::{Parser, Token};
 use elidex_plugin::{CssValue, LengthUnit};
 
-use elidex_plugin::css_resolve::strict::parse_non_negative_length_or_percentage;
+use elidex_plugin::css_resolve::strict::parse_scalar_box_length;
 
 use super::{single_decl, Declaration};
 
@@ -51,7 +51,7 @@ pub(crate) fn parse_track_size(input: &mut Parser) -> Result<CssValue, ()> {
     }
 
     // Fall back to length/percentage.
-    parse_non_negative_length_or_percentage(input)
+    parse_scalar_box_length(input)
 }
 
 /// Parse an `<fr>` dimension value.
@@ -105,7 +105,7 @@ fn parse_track_breadth(input: &mut Parser) -> Result<CssValue, ()> {
     }
 
     // Fall back to length/percentage.
-    parse_non_negative_length_or_percentage(input)
+    parse_scalar_box_length(input)
 }
 
 /// Result from parsing a `repeat()` function.
@@ -629,6 +629,19 @@ mod tests {
             }
         } else {
             panic!("expected List with auto-repeat marker");
+        }
+    }
+
+    #[test]
+    fn repeat_accepts_fixed_math() {
+        for mode in ["auto-fill", "auto-fit"] {
+            for track in ["max(10px,2em)", "minmax(max(10px,2em),1fr)"] {
+                assert!(
+                    !parse_template(&format!("repeat({mode},{track})")).is_empty(),
+                    "{track}"
+                );
+            }
+            assert!(parse_template(&format!("repeat({mode},min(10%,2em))")).is_empty());
         }
     }
 
