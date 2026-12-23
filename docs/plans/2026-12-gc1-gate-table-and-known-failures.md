@@ -23,7 +23,8 @@ the local half of the change check and for the wording of messages.
 ## §1 Principles that decide
 
 - **One issue, one way**: one TOML reader (`tomllib`, already used by the suites), one workflow reader (`Workflow` in
-  `scripts/python_suites_readers.py`), one module that knows the formats. Python in `check` follows from this: a comparison written
+  `scripts/python_suites_readers.py`), one module that knows the formats (the pins read only the `name` and
+  `legs` of a job themselves, §4.5). Python in `check` follows from this: a comparison written
   in Rust would be a second reader of the same table.
 - **Fail closed**: what is not understood (an unknown key, state, job or report element) is red, never skipped.
 - **Nothing without a reader**: a field or rule that only a later slice would read is left to that slice, by name (§9).
@@ -216,7 +217,7 @@ the `gate`, `id` and `facet` of a row or failure, the `name` of a job. `change` 
 | `live -> unguarded`, `pending -> unguarded` | the state of a key went down; this covers its checks, which F4 no longer allows |
 | `live -> pending` | the state went down; the checks are still compared |
 | `check removed: <job>, <test>` | a row that stays lost this check: one entry per check, also when another row still names the test. Renaming a test, or moving it to another job, shows as this |
-| `unguarded added` | a new `unguarded` row for a crate that had a row in the old table |
+| `unguarded added` | a key that is not in the old table, with the state `unguarded`, for a crate that had a row there. Renaming the facet of an `unguarded` row gives this and `row removed` |
 | `known failure added` | a new key in the known-failure file |
 | `job removed` | a `[[job]]` is gone; this covers its legs |
 | `leg removed: <leg>` | a job that stays lost a leg. Another image for the same leg is no weakening |
@@ -228,7 +229,7 @@ Each weakening needs exactly one new declaration with the same subject and `chan
   history of declarations is in git.
 - An edited old declaration counts as a new one, matches nothing, and is red.
 - The same weakening made a second time needs its own entry, even with the same text.
-- A revert that itself takes a row, a check or a job away (of a renamed test, or of an addition) needs its declaration.
+- A revert that is itself a weakening by the table above, such as the revert of a renamed test or of an added row, needs its declaration.
 
 **Output**: the base commit and how it was chosen; the number of entries on both sides; each declared weakening with its reason; for
 each undeclared one, a `[[declaration]]` block to paste, with `reason` and `basis` left empty (F2 and F8 refuse them until filled). The
@@ -364,7 +365,7 @@ files. Their slot IDs are real ones that the ledger holds, so that the PM's chec
 | Suite | Cases |
 |---|---|
 | `scripts/test_gate_files.py` (NEW) | each clause of F4 to F7 and F9, F7 with a gate list that admits G2 and G3; one table each for F1, F2, F3 and F8; the live files give no problem |
-| `scripts/test_gate_changes.py` (NEW) | one table over the kinds of change, each undeclared (red) and declared once (green), with the rules of cover: a removed row with two checks, a row turned `unguarded`, a removed job; a test taken out of one row while another names it; additions and `pending -> live` (green). Declarations: a leftover, an edited old one, a repeat of an old one with and without its own entry. On scratch git repositories: a merge commit cloned at depth 2 whose `main` parent weakened something the branch did not (green), and whose branch did (red); depth 1 (red); HEAD other than `GITHUB_SHA` (red); a `git revert` of a declared weakening (green). The shallow clones use a `file://` address, since git ignores the depth for a plain path |
+| `scripts/test_gate_changes.py` (NEW) | one table over the kinds of change, each undeclared (red) and declared once (green), with the rules of cover: a removed row with two checks, a row turned `unguarded`, a removed job; `live -> pending` with a check dropped (two entries); a test taken out of one row while another names it; additions and `pending -> live` (green). Declarations: a leftover, an edited old one, a repeat of an old one with and without its own entry. On scratch git repositories: a merge commit cloned at depth 2 whose `main` parent weakened something the branch did not (green), and whose branch did (red); depth 1 (red); HEAD other than `GITHUB_SHA` (red); a `git revert` of a declared weakening (green). The shallow clones use a `file://` address, since git ignores the depth for a plain path |
 | `scripts/test_gate_results.py` (NEW) | each comparison row of the table in §4.4, for a `live` and a `pending` row; no row at all; a report that holds only a setup script. The base fixture is cut from a real report of the PR's own run and names nextest's version |
 | `scripts/test_python_suites_gates.py` (NEW) | each clause of W1 to W6: an `if:` on the comparison, a step after it, a masked exit status, `continue-on-error` on the step and on the job, a leg missing on either side, a filter argument on the test command, `on-timeout` in an override. The live files give no problem |
 
@@ -422,17 +423,19 @@ that removes the socket guard: the new suites open no socket, and each suite has
 quote in an earlier job: the new lines in `check` hold no quoted value, and the new pins share the reader and so its limit.
 
 `#11-aiii-test-callable-kind-classification` (a Python test whose body never runs can count as passed): the comparison reads Rust results
-and does not see this shape. It starts to matter for a gate when `tools` writes a result per test, so the slot gets G3-3's plan as a
-further trigger.
+and does not see this shape. It starts to matter for a gate when `tools` writes a result per test, so the slot gets a further
+trigger: the plan of the first slice whose row names a test of `tools` (G1-4 or G3-3).
 
 ## §9 What GC-1 leaves, and who receives it
 
 | Left | Receiver |
 |---|---|
 | the rows; the definition document with its `not-offered` lines and G1's `unguarded` line, and their format for the PM's checker | G1-1 |
-| fuzz corpus, seed and least number of inputs; miri selection; allowed broker edges, each as a source of the change check; each job with its `[[job]]`, its own test command in W2 and its shape in W4 | G1-2, G1-3, G1-4 |
+| fuzz corpus, seed and least number of inputs; miri selection; allowed broker edges, each as a source of the change check | G1-2, G1-3, G1-4 |
 | a `checks` entry that names a declaration file; results per subtest; for G2's known failures the exemption, the stale entry, the red when every ID is exempted, and `G2` in `KNOWN_FAILURE_GATES`; the moves from core to compat and the recorded subtests in the change check | G2-3 |
-| known failures without a test (`KNOWN_FAILURE_GATES` gets `G3`); the site list and records in the change check; the row for the form check of the records, which names a test of `tools`, so `tools` must then write a result per test and end with the comparison | G3-3 |
+| known failures without a test (`KNOWN_FAILURE_GATES` gets `G3`); the site list and records in the change check; the row for the form check of the records | G3-3 |
+| `tools` writes a result per test and ends with the comparison | the first slice whose row names a test of `tools` (G1-4 or G3-3) |
+| the job's `[[job]]`, its own test command in W2 and its shape in W4 | every slice that connects a job, `tools` included |
 | a way to name a test that exists on one system only | the first slice that needs one |
 | reading the three files, comparing slots with the ledger | the PM's slot-homing checker |
 
