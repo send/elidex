@@ -91,9 +91,9 @@ impl RuleTree {
 }
 
 impl Stylesheet {
-    pub(crate) fn allocate_rule_id(&mut self) -> u64 {
-        let id = self.next_rule_id;
-        self.next_rule_id = id
+    pub(crate) fn allocate_rule_id(next_rule_id: &mut u64) -> u64 {
+        let id = *next_rule_id;
+        *next_rule_id = id
             .checked_add(1)
             .expect("stylesheet identity space exhausted");
         id
@@ -105,24 +105,26 @@ impl Stylesheet {
         owner: Option<u64>,
         index: usize,
         css: &str,
+        next_rule_id: &mut u64,
     ) -> Result<(), RuleEditError> {
         let (parent, pos) = self.tree.position(owner, index, true)?;
+        let mut next = *next_rule_id;
         let mut part = crate::parser::parse_one(
             css,
             self.grammar_registry.as_deref(),
-            self.next_rule_id,
+            &mut next,
             self.tree.depth(parent),
         )
         .ok_or(RuleEditError::Syntax)?;
         let Some(child @ (Child::Group(_) | Child::Style(_))) = part.tree.roots.pop() else {
             return Err(RuleEditError::Syntax);
         };
+        *next_rule_id = next;
         self.insert_part(parent, pos, child, part);
         Ok(())
     }
 
     fn insert_part(&mut self, parent: Option<GroupId>, pos: usize, child: Child, mut part: Self) {
-        self.next_rule_id = part.next_rule_id;
         if parent.is_none() && pos == self.tree.roots.len() && matches!(child, Child::Style(_)) {
             // Appending one root style leaves every existing slot unchanged.
             let mut rule = part.rules.pop().expect("single style");
@@ -163,7 +165,6 @@ impl Stylesheet {
         let mut part = Self {
             origin: self.origin,
             grammar_registry: self.grammar_registry.clone(),
-            next_rule_id: self.next_rule_id,
             tree: RuleTree {
                 roots: vec![child],
                 groups: self.tree.groups.drain(start.groups..end.groups).collect(),
@@ -216,7 +217,7 @@ impl Stylesheet {
     }
 
     /// Legacy callers address a root style by its flattened position.
-    pub fn insert_style(&mut self, index: usize, mut rule: CssRule) {
+    pub fn insert_style(&mut self, index: usize, mut rule: CssRule, next_rule_id: &mut u64) {
         let pos = if index == self.rules.len() {
             self.tree.roots.len()
         } else {
@@ -226,11 +227,10 @@ impl Stylesheet {
                 .position(|c| *c == Child::Style(index))
                 .expect("root style")
         };
-        rule.rule_id = self.allocate_rule_id();
+        rule.rule_id = Self::allocate_rule_id(next_rule_id);
         rule.parent = None;
         let part = Self {
             rules: vec![rule],
-            next_rule_id: self.next_rule_id,
             ..Self::default()
         };
         self.insert_part(None, pos, Child::Style(0), part);

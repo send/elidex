@@ -162,9 +162,10 @@ mod tests {
     fn supports_preserves_inactive_siblings_and_side_rules() {
         let css = "a{} @supports (unknown: x) {b{} @media print {@page {size:A4} @keyframes x {to{opacity:1}}} c{}}
                    @supports (display: grid) {} d{}";
-        let mut sheet = parse_stylesheet(css, Origin::Author);
+        let mut counter = 0;
+        let mut sheet = crate::parser::parse_sheet(css, Origin::Author, None, &mut counter);
         let rule = crate::parse_single_rule("e{}").unwrap();
-        sheet.insert_style(3, rule);
+        sheet.insert_style(3, rule, &mut counter);
         sheet.remove_style(0);
         let text = serialize_stylesheet(&sheet);
         assert_eq!(text.matches("@supports").count(), 2);

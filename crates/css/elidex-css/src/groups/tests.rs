@@ -57,7 +57,7 @@ fn check_tree(sheet: &Stylesheet) {
         .map(|r| r.rule_id)
         .chain(sheet.tree.groups.iter().map(|g| g.rule_id))
     {
-        assert!(id < sheet.next_rule_id && ids.insert(id));
+        assert!(ids.insert(id));
     }
 }
 
@@ -92,15 +92,19 @@ fn check_winners(sheet: &Stylesheet, selectors: &[&str], color: &str, opacity: &
 
 #[test]
 fn grouping_edits_move_all_leaves_in_preorder() {
-    let mut sheet = parse(
+    let mut counter = 0;
+    let mut sheet = crate::parser::parse_sheet(
         "@supports (display:grid){a{color:red}@page{size:A4}@keyframes k{to{opacity:0}} b{}}
         @media print{c{}@page{size:A5}@keyframes other{to{opacity:1}}}",
+        Origin::Author,
+        None,
+        &mut counter,
     );
     let owner = Some(group(&sheet, 0));
     let other = group(&sheet, 1);
     let b = sheet.rules[1].rule_id;
     let added = "@media all{a{color:blue}@page{size:A3}@keyframes k{to{opacity:1}}}";
-    sheet.insert_rule_at(owner, 1, added).unwrap();
+    sheet.insert_rule_at(owner, 1, added, &mut counter).unwrap();
     check_winners(&sheet, &["a", "a", "b", "c"], "blue", "opacity:1");
     assert!(sheet.page_rules[1].source.contains("A3"));
     assert_eq!(group(&sheet, 2), other);
@@ -109,11 +113,11 @@ fn grouping_edits_move_all_leaves_in_preorder() {
     let detached = sheet.remove_rule_at(owner, 0).unwrap();
     check_winners(&detached, &["a"], "blue", "opacity:1");
     check_winners(&sheet, &["b", "c"], "", "opacity:0");
-    sheet.insert_rule_at(owner, 1, added).unwrap();
+    sheet.insert_rule_at(owner, 1, added, &mut counter).unwrap();
     check_winners(&sheet, &["b", "a", "c"], "blue", "opacity:1");
     assert_eq!(sheet.rules[0].rule_id, b);
     sheet
-        .insert_rule_at(Some(other), 1, "@supports (unknown:x){d{}}")
+        .insert_rule_at(Some(other), 1, "@supports (unknown:x){d{}}", &mut counter)
         .unwrap();
     check_winners(&sheet, &["b", "a", "c", "d"], "blue", "opacity:1");
     assert!(serialize_stylesheet(&sheet).contains("@keyframes other{to{opacity:1}}\n@supports"));
@@ -121,12 +125,14 @@ fn grouping_edits_move_all_leaves_in_preorder() {
 
 #[test]
 fn grouping_rejects_invalid_edits_without_changing_ids_or_source() {
-    let mut sheet = parse("@media screen{a{}}");
+    let mut counter = 0;
+    let mut sheet =
+        crate::parser::parse_sheet("@media screen{a{}}", Origin::Author, None, &mut counter);
     let owner = Some(group(&sheet, 0));
     let before = serialize_stylesheet(&sheet);
-    let next = sheet.next_rule_id;
+    let next = counter;
     assert_eq!(
-        sheet.insert_rule_at(owner, 2, "?"),
+        sheet.insert_rule_at(owner, 2, "?", &mut counter),
         Err(RuleEditError::IndexSize)
     );
     assert_eq!(
@@ -134,7 +140,7 @@ fn grouping_rejects_invalid_edits_without_changing_ids_or_source() {
         RuleEditError::IndexSize
     );
     assert_eq!(
-        sheet.insert_rule_at(Some(next), 0, "a{}"),
+        sheet.insert_rule_at(Some(next), 0, "a{}", &mut counter),
         Err(RuleEditError::MissingParent)
     );
     for css in [
@@ -147,19 +153,19 @@ fn grouping_rejects_invalid_edits_without_changing_ids_or_source() {
         "@media all{}\u{a0}",
     ] {
         assert_eq!(
-            sheet.insert_rule_at(owner, 0, css),
+            sheet.insert_rule_at(owner, 0, css, &mut counter),
             Err(RuleEditError::Syntax),
             "{css}"
         );
     }
     let deep = "@media all{".repeat(32) + "b{}" + &"}".repeat(32);
     assert_eq!(
-        sheet.insert_rule_at(owner, 0, &deep),
+        sheet.insert_rule_at(owner, 0, &deep, &mut counter),
         Err(RuleEditError::Syntax)
     );
     assert_eq!(serialize_stylesheet(&sheet), before);
-    assert_eq!(sheet.next_rule_id, next);
-    sheet.insert_rule_at(None, 0, &deep).unwrap();
+    assert_eq!(counter, next);
+    sheet.insert_rule_at(None, 0, &deep, &mut counter).unwrap();
     check_tree(&sheet);
 }
 
@@ -185,7 +191,7 @@ fn grouping_public_text_does_not_replace_owner_source() {
 fn media_type_ending_in_non_ascii_space_stays_unknown_after_writeback() {
     let mut original = parse("@media print{a{}}");
     let id = group(&original, 0);
-    let list = crate::media::parse_media_query_list(r"screen\A0");
+    let list = crate::media::parse_media_query_list(r"screen\A0 ");
     assert!(original.tree.replace_media(id, &list));
     let again = parse(&serialize_stylesheet(&original));
     for sheet in [&original, &again] {
@@ -220,4 +226,40 @@ fn grouping_unfinished_media_operand_cannot_swallow_a_sibling() {
         assert_eq!(sheet.rules.len(), 2, "{joined}");
         assert!(sheet.rules[1].parent.is_none());
     }
+}
+
+#[test]
+fn edits_and_reparse_share_ids_across_detached_and_cloned_trees() {
+    let mut counter = 0;
+    let mut sheet = crate::parser::parse_sheet("@media all{}", Origin::Author, None, &mut counter);
+    let owner = group(&sheet, 0);
+    let mut detached = sheet.remove_rule_at(None, 0).unwrap();
+    sheet.insert_rule_at(None, 0, "a{}", &mut counter).unwrap();
+    detached
+        .insert_rule_at(Some(owner), 0, "b{}", &mut counter)
+        .unwrap();
+    let mut copy = sheet.clone();
+    sheet.insert_rule_at(None, 1, "c{}", &mut counter).unwrap();
+    copy.insert_rule_at(None, 1, "d{}", &mut counter).unwrap();
+    let fresh = crate::parser::parse_sheet(
+        &serialize_stylesheet(&sheet),
+        Origin::Author,
+        None,
+        &mut counter,
+    );
+    let ids = [
+        owner,
+        sheet.rules[0].rule_id,
+        detached.rules[0].rule_id,
+        sheet.rules[1].rule_id,
+        copy.rules[1].rule_id,
+        fresh.rules[0].rule_id,
+        fresh.rules[1].rule_id,
+    ];
+    assert_eq!(
+        ids.into_iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        ids.len()
+    );
 }

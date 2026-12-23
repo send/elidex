@@ -246,7 +246,7 @@ fn parse_parens_content<'i>(
     // inner text between parentheses, including when the input ended at EOF.
     while inner.next().is_ok() {}
     Ok(MediaCondition::GeneralEnclosed(
-        format!("({})", inner.slice_from(content_start).trim()).into(),
+        format!("({})", crate::trim_css(inner.slice_from(content_start))).into(),
     ))
 }
 
