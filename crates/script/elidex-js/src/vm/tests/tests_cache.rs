@@ -641,3 +641,26 @@ fn add_and_add_all_are_absent_pending_fetch_integration() {
 // 32768)` per collect and raised further by the rooting fix's own live set,
 // compounds it but is not the decisive blocker.) Verified by review against
 // `alloc_object`'s rooting contract, like the rest of the VM's GC-safety.
+
+#[test]
+fn handover_cache_put_consumes_response_once() {
+    for expose in ["", "r.body;"] {
+        with_vm(|vm| {
+            let out = drive_string(
+                vm,
+                &format!(
+                    r"
+                caches.open('v1').then(c=>{{
+                    const r=new Response('x');
+                    {expose}
+                    return c.put('https://example.com/',r).then(()=>r.text().then(
+                        ()=>{{globalThis.__out='reused'}},
+                        e=>{{globalThis.__out=r.bodyUsed+':'+r.body.locked+':'+e.name}}));
+                }});
+            "
+                ),
+            );
+            assert_eq!(out, "true:true:TypeError", "{expose}");
+        });
+    }
+}

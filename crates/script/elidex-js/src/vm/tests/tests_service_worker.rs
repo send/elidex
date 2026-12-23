@@ -816,3 +816,23 @@ fn window_put(conn: Arc<Mutex<SqliteConnection>>, script: &str) {
     drop((session, dom));
     let _ = doc;
 }
+
+#[test]
+fn handover_respond_with_cannot_resend_bytes() {
+    for setup in [
+        "const r=new Response('x'); self.onfetch=e=>e.respondWith(r);",
+        "const r=new Response('x'); r.body; self.onfetch=e=>e.respondWith(r);",
+    ] {
+        let h = Harness::spawn(setup);
+        for expected in ["x", ""] {
+            h.send(fetch_event("https://example.com/x", "c1"));
+            match h.recv() {
+                SwToContent::FetchResponse { response, .. } => {
+                    assert_eq!(body_string(&response), expected, "{setup}")
+                }
+                other => panic!("expected FetchResponse, got {other:?}"),
+            }
+        }
+        h.shutdown();
+    }
+}

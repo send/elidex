@@ -263,3 +263,34 @@ fn reader_closed_rejects_on_error() {
     "#;
     assert_eq!(eval_global_string(source, "result"), "boom");
 }
+
+#[test]
+fn handover_request_consumes_source_once() {
+    for expose in ["", "q.body;"] {
+        let source = format!(
+            r"
+            const q=new Request('https://example.com/',{{method:'POST',body:'x'}});
+            {expose}
+            const b=new Request(q);
+            const moved=q.bodyUsed && q.body.locked;
+            b.text().then(x=>q.text().then(()=>{{globalThis.result=false}},
+                e=>{{globalThis.result=moved && x==='x' && e instanceof TypeError}}));
+        "
+        );
+        assert!(eval_global_bool(&source, "result"), "{expose}");
+    }
+}
+
+#[test]
+fn handover_request_override_skips_locked_input() {
+    assert!(eval_global_bool(
+        r"
+        const q=new Request('https://example.com/',{method:'POST',body:'x'});
+        const reader=q.body.getReader();
+        const b=new Request(q,{body:'y'});
+        reader.releaseLock();
+        q.text().then(x=>b.text().then(y=>{globalThis.result=x==='x' && y==='y'}));
+    ",
+        "result"
+    ));
+}
