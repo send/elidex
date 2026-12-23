@@ -160,6 +160,7 @@ impl Vm {
                 use super::wrapper_intern::WrapperKind;
                 hd.wrapper_store.retain(|key, _| {
                     key.kind.is_primary()
+                        || key.kind == WrapperKind::StyleSheet
                         // IDs allocated after binding start at this VM's watermark.
                         // This assumes sessions have no IDs preallocated by a different VM.
                         // Keep weak entries for deletion and same-DOM reuse.
@@ -646,5 +647,12 @@ impl Vm {
 
         // Un-bind the pointers + drop the per-turn caches as the final step.
         self.unbind();
+        if let Some(hd) = self.inner.host_data.as_deref_mut() {
+            hd.cssom_active.clear();
+            hd.cssom_removed.clear();
+            hd.cssom_identity = std::sync::Weak::new();
+            hd.wrapper_store
+                .retain(|key, _| key.kind != super::wrapper_intern::WrapperKind::StyleSheet);
+        }
     }
 }

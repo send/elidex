@@ -33,19 +33,23 @@ impl VmInner {
         // bound session so the mark-roots fan-out for the rule-keyed
         // wrapper caches can gate on rule_id liveness — stale rule_ids
         // (deleted via `deleteRule` or reissued after textContent
-        // rewrite) get unmarked → swept → pruned by the sweep-tail
+        // rewrite) become unmarked → swept → pruned by the sweep-tail
         // `retain`.  Without this gate, insertRule/deleteRule cycles
         // would accumulate permanently-pinned cache entries (Copilot
-        // R9 finding).  Empty when the VM is unbound.
+        // R9 finding).  Use the last membership snapshot between turns.
         #[cfg(feature = "engine")]
         let active_cssom_rule_ids = match self.host_data.as_deref_mut() {
             Some(hd) if hd.is_bound() => hd.session().active_cssom_rule_ids(),
+            Some(hd) => hd.cssom_active.clone(),
             _ => std::collections::HashMap::new(),
         };
 
         #[cfg(feature = "engine")]
-        let mut detached =
-            super::cssom::DetachedEdges::snapshot(self.host_data.as_deref_mut(), &self.objects);
+        let mut cssom = super::cssom::CssomEdges::snapshot(
+            self.host_data.as_deref_mut(),
+            &self.objects,
+            &active_cssom_rule_ids,
+        );
 
         // 2. Mark phase — split borrow: mark bits are &mut, everything else is &.
         let roots = GcRoots {
@@ -1441,7 +1445,7 @@ impl VmInner {
             #[cfg(feature = "engine")]
             wrapper_store_ref,
             #[cfg(feature = "engine")]
-            &mut detached,
+            &mut cssom,
             #[cfg(feature = "engine")]
             &self.wasm_instance_storage,
             #[cfg(feature = "engine")]
@@ -1477,7 +1481,7 @@ impl VmInner {
         weak.prune(&mut self.objects, &self.gc_object_marks);
         #[cfg(feature = "engine")]
         if let Some(hd) = self.host_data.as_deref_mut().filter(|hd| hd.is_bound()) {
-            hd.session().detached_rules.retain(&detached.live);
+            hd.session().detached_rules.retain(&cssom.live_removed);
         }
 
         self.outstanding_rejections

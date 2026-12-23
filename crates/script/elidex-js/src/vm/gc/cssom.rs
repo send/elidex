@@ -1,4 +1,4 @@
-//! CSSOM §6.4. Wrappers in a removed subtree keep one another alive.
+//! CSSOM §6.4. Wrappers in a sheet or removed subtree keep one another alive.
 //! Activate each component once during tracing, including wrappers reached
 //! through an expando or an ephemeron. The session owns no JS references.
 
@@ -8,49 +8,81 @@ use super::super::host_data::HostData;
 use super::super::value::{Object, ObjectId, ObjectKind};
 use elidex_ecs::Entity;
 
-#[derive(Default)]
-pub(super) struct DetachedEdges {
-    roots: HashMap<ObjectId, u64>,
-    wrappers: HashMap<u64, Vec<ObjectId>>,
-    pub(super) live: HashSet<u64>,
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Component {
+    Sheet(Entity),
+    Removed(u64),
 }
 
-impl DetachedEdges {
-    pub(super) fn snapshot(host: Option<&mut HostData>, objects: &[Option<Object>]) -> Self {
+#[derive(Default)]
+pub(super) struct CssomEdges {
+    roots: HashMap<ObjectId, Component>,
+    wrappers: HashMap<Component, Vec<ObjectId>>,
+    pub(super) live_removed: HashSet<u64>,
+}
+
+impl CssomEdges {
+    pub(super) fn snapshot(
+        host: Option<&mut HostData>,
+        objects: &[Option<Object>],
+        active: &HashMap<Entity, HashSet<u64>>,
+    ) -> Self {
         let mut edges = Self::default();
-        let Some(hd) = host.filter(|hd| hd.is_bound()) else {
+        let Some(hd) = host else {
             return edges;
         };
-        let members = hd.session().detached_rules.roots();
-        if members.is_empty() {
+        let members = if hd.is_bound() {
+            hd.session().detached_rules.roots()
+        } else {
+            &hd.cssom_removed
+        };
+        if members.is_empty() && active.is_empty() {
             return edges;
         }
         // An uninterned object can still be reachable through JavaScript.
         // Build both directions from the objects themselves.
         for (index, slot) in objects.iter().enumerate() {
             let Some(object) = slot else { continue };
-            let (ObjectKind::CSSStyleRule {
-                sheet_entity_bits,
-                rule_id,
-            }
-            | ObjectKind::CSSRuleStyleDeclaration {
-                sheet_entity_bits,
-                rule_id,
-            }
-            | ObjectKind::CSSRuleList {
-                sheet_entity_bits,
-                parent: Some(rule_id),
-            }) = object.kind
-            else {
+            let (bits, rule) = match object.kind {
+                ObjectKind::CSSStyleSheet { entity_bits } => (entity_bits, None),
+                ObjectKind::CSSRuleList {
+                    sheet_entity_bits,
+                    parent,
+                } => (sheet_entity_bits, parent),
+                ObjectKind::CSSStyleRule {
+                    sheet_entity_bits,
+                    rule_id,
+                }
+                | ObjectKind::CSSRuleStyleDeclaration {
+                    sheet_entity_bits,
+                    rule_id,
+                } => (sheet_entity_bits, Some(rule_id)),
+                _ => continue,
+            };
+            let Some(owner) = Entity::from_bits(bits) else {
                 continue;
             };
-            let Some(owner) = Entity::from_bits(sheet_entity_bits) else {
-                continue;
+            let component = match rule {
+                None => Some(Component::Sheet(owner)),
+                Some(id) => members
+                    .get(&(owner, id))
+                    .copied()
+                    .map(Component::Removed)
+                    .or_else(|| {
+                        active
+                            .get(&owner)?
+                            .contains(&id)
+                            .then_some(Component::Sheet(owner))
+                    }),
             };
-            if let Some(&root) = members.get(&(owner, rule_id)) {
+            if let Some(root) = component {
                 let id = ObjectId(u32::try_from(index).expect("VM object index fits ObjectId"));
                 edges.roots.insert(id, root);
-                edges.wrappers.entry(root).or_default().push(id);
+                // A fresh root list can reach its sheet, but the sheet
+                // cannot retrieve a previous, uncached list.
+                if !matches!(object.kind, ObjectKind::CSSRuleList { parent: None, .. }) {
+                    edges.wrappers.entry(root).or_default().push(id);
+                }
             }
         }
         edges
@@ -62,8 +94,12 @@ impl DetachedEdges {
 
     pub(super) fn trace(&mut self, id: ObjectId, marks: &mut [u64], work: &mut Vec<u32>) {
         if let Some(&root) = self.roots.get(&id) {
-            if self.live.insert(root) {
-                for &member in &self.wrappers[&root] {
+            // Remove on first activation, including ephemeron and keep-alive roots.
+            if let Some(wrappers) = self.wrappers.remove(&root) {
+                if let Component::Removed(id) = root {
+                    self.live_removed.insert(id);
+                }
+                for member in wrappers {
                     super::mark_object(member, marks, work);
                 }
             }

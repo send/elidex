@@ -116,7 +116,7 @@ pub(super) fn trace_work_list(
         super::super::wrapper_intern::WrapperKey,
         ObjectId,
     >,
-    #[cfg(feature = "engine")] detached: &mut super::cssom::DetachedEdges,
+    #[cfg(feature = "engine")] cssom: &mut super::cssom::CssomEdges,
     // (WebSocket / EventSource handler ObjectIds are NOT traced here
     // since `#11-realtime-event-listeners`: their on* handlers +
     // addEventListener listeners live in `vm_event_listeners`, rooted
@@ -231,8 +231,8 @@ pub(super) fn trace_work_list(
     while let Some(obj_idx) = work.pop() {
         weak.activate(obj_idx, obj_marks, work);
         #[cfg(feature = "engine")]
-        if !detached.is_empty() {
-            detached.trace(ObjectId(obj_idx), obj_marks, work);
+        if !cssom.is_empty() {
+            cssom.trace(ObjectId(obj_idx), obj_marks, work);
         }
         let Some(obj) = &objects[obj_idx as usize] else {
             continue;

@@ -110,6 +110,7 @@ pub struct SessionCore {
     /// retained CSSRule wrapper must never address a later generation.
     pub cssom_next_rule_id: u64,
     pub detached_rules: DetachedRules,
+    cssom_identity: std::sync::Arc<()>,
 }
 
 /// Rendering owner supplied at document binding. Refresh must not dispatch script.
@@ -121,6 +122,12 @@ pub trait LayoutReader: std::fmt::Debug + Send + Sync {
 }
 
 impl SessionCore {
+    /// Compare session identity across binding gaps without retaining the session.
+    #[must_use]
+    pub fn cssom_identity(&self) -> std::sync::Weak<()> {
+        std::sync::Arc::downgrade(&self.cssom_identity)
+    }
+
     /// Install the current document and viewport inputs before entering script.
     pub fn set_layout_reader(&mut self, reader: impl LayoutReader + 'static) {
         self.layout_reader = Some(Box::new(reader));
@@ -165,6 +172,7 @@ impl SessionCore {
             cssom_sheets: HashMap::new(),
             cssom_next_rule_id: 0,
             detached_rules: DetachedRules::default(),
+            cssom_identity: std::sync::Arc::new(()),
         }
     }
 

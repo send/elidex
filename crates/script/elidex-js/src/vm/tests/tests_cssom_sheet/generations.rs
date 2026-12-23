@@ -203,8 +203,8 @@ fn detached_declaration_survives_rebind_and_gc() {
 fn retained_declaration_cannot_read_a_different_document() {
     let mut vm = Vm::new();
     for (css,script) in [
-        ("p{color:red}", "globalThis.d=document.styleSheets[0].cssRules[0].style;true"),
-        ("p{color:blue}", "globalThis.other=document.styleSheets[0].cssRules[0].style;document.styleSheets[0].deleteRule(0); d.color==='' && other.color==='#0000ff'")
+        ("p{color:red}", "globalThis.firstSheet=document.styleSheets[0];globalThis.d=firstSheet.cssRules[0].style;true"),
+        ("p{color:blue}", "globalThis.other=document.styleSheets[0].cssRules[0].style;document.styleSheets[0].deleteRule(0); firstSheet!==document.styleSheets[0] && d.color==='' && other.color==='#0000ff'")
     ] {
         let mut session=SessionCore::new();
         let mut dom=EcsDom::new();
@@ -252,5 +252,118 @@ fn parent_sheet_does_not_visit_rule_ids() {
     assert_eq!(visits, 0);
     vm.eval("for(let i=0;i<50000;i++) t.parentStyleSheet")
         .unwrap();
+    vm.unbind();
+}
+
+// CSSOM §6.4.2. Weak keys distinguish wrapper identity without rooting
+// the object whose reachability is being tested.
+fn check_cssom_edge(setup: &str, check: &str, unbound: bool) {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc_with_style(&mut dom, "p{color:red}");
+    // SAFETY: each binding owns the DOM and session exclusively until unbind.
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval(&format!("globalThis.keys=new WeakMap(); (function(s){{const r=s.cssRules[0]; {setup} }})(document.styleSheets[0]);0;")).unwrap();
+    if unbound {
+        vm.unbind();
+    }
+    vm.inner.collect_garbage();
+    if unbound {
+        // SAFETY: the previous binding ended before GC.
+        #[allow(unsafe_code)]
+        unsafe {
+            bind_vm(&mut vm, &mut session, &mut dom, doc);
+        }
+    }
+    let ok = vm.eval(check).unwrap();
+    vm.unbind();
+    assert!(
+        matches!(ok, JsValue::Boolean(true)),
+        "{setup} -> {check}, unbound {unbound}"
+    );
+}
+
+#[test]
+fn unbound_detached_declaration_keeps_rule() {
+    check_cssom_edge(
+        "keys.set(r,42);globalThis.d=r.style;s.deleteRule(0);",
+        "keys.get(d.parentRule)===42",
+        true,
+    );
+}
+#[test]
+fn unbound_detached_rule_keeps_declaration() {
+    check_cssom_edge(
+        "keys.set(r.style,42);globalThis.kept=r;s.deleteRule(0);",
+        "keys.get(kept.style)===42",
+        true,
+    );
+}
+#[test]
+fn attached_rule_keeps_sheet() {
+    for unbound in [false, true] {
+        check_cssom_edge(
+            "keys.set(s,42);globalThis.kept=r;",
+            "keys.get(kept.parentStyleSheet)===42",
+            unbound,
+        );
+    }
+}
+#[test]
+fn attached_sheet_keeps_rule() {
+    for unbound in [false, true] {
+        check_cssom_edge(
+            "keys.set(r,42);globalThis.kept=s;",
+            "keys.get(kept.cssRules[0])===42",
+            unbound,
+        );
+    }
+}
+#[test]
+fn attached_declaration_keeps_sheet() {
+    for unbound in [false, true] {
+        check_cssom_edge(
+            "keys.set(s,42);globalThis.d=r.style;",
+            "keys.get(d.parentRule.parentStyleSheet)===42",
+            unbound,
+        );
+    }
+}
+#[test]
+fn unbound_ephemeron_keeps_deleted_rule() {
+    check_cssom_edge(
+        "keys.set(r,42);globalThis.k={};keys.set(k,r.style);s.deleteRule(0);",
+        "keys.get(keys.get(k).parentRule)===42",
+        true,
+    );
+}
+
+#[test]
+fn fresh_rule_lists_do_not_accumulate_on_a_live_sheet() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc_with_style(&mut dom, "p{}");
+    // SAFETY: the VM borrows the session and DOM exclusively until unbind.
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval("globalThis.kept=document.styleSheets[0];for(let i=0;i<100;i++) kept.cssRules;0;")
+        .unwrap();
+    vm.inner.collect_garbage();
+    assert!(
+        vm.inner
+            .objects
+            .iter()
+            .flatten()
+            .filter(|o| matches!(o.kind, crate::vm::value::ObjectKind::CSSRuleList { .. }))
+            .count()
+            <= 1
+    );
     vm.unbind();
 }

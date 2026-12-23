@@ -114,9 +114,22 @@ impl HostData {
         self.session_ptr = session;
         self.dom_ptr = dom;
         self.document_entity = Some(document);
+        let identity = self.session().cssom_identity();
+        if !self.cssom_identity.ptr_eq(&identity) {
+            use crate::vm::wrapper_intern::WrapperKind;
+            self.wrapper_store
+                .retain(|key, _| key.kind != WrapperKind::StyleSheet);
+            self.cssom_identity = identity;
+        }
+        self.cssom_active.clear();
+        self.cssom_removed.clear();
     }
 
     pub fn unbind(&mut self) {
+        if self.is_bound() {
+            self.cssom_active = self.session().active_cssom_rule_ids();
+            self.cssom_removed = self.session().detached_rules.roots().clone();
+        }
         self.session_ptr = std::ptr::null_mut();
         self.dom_ptr = std::ptr::null_mut();
         self.document_entity = None;
