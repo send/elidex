@@ -103,7 +103,8 @@ source hides, for example with `display: none`. The bases are in §3.
 | `input-link` | click the first link to the same site that opens in the same window, then `<` | the address bar shows the link's address, then the old one | links that open a new tab |
 | `errors-alive` | always last: turn the wheel over a link | the window reacts, and no panic, hang or lost thread was met during the whole look. Basis: no panic, no hang | a crash that needs a longer visit |
 
-`not applicable` is judged by the source, not by the picture: a field that the source has and the page does not show is a problem.
+`not applicable` is judged by the source, not by the picture: a rendered field of the source that the page does not show is a problem. One that the
+source hides is passed over, here as in every item; if it cannot be told which of the two it is, the outcome is `undetermined`.
 
 **Changes.** An item ID never changes its meaning: a changed item gets a new ID and the old one ends, which is a declared weakening (§5.3). The
 version is a whole number that grows with every change of the items, of the button words of §6.1 or of the task text of §6. After the first five sites
