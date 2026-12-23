@@ -1,5 +1,6 @@
-"""Tests of `scripts/gate_results.py`: each case of the comparison, red and green. The reports are written
-by hand in the form of nextest's documented JUnit file (nexte.st/docs/machine-readable/junit)."""
+"""Tests of `scripts/gate_results.py`: each case of the comparison, red and green. The base report is cut from
+a real one (cargo-nextest 0.9.130, `-p elidex-indexeddb --profile ci`): the head and two of its 50 tests. The
+elements of the red cases are those of nextest's documentation (nexte.st/docs/machine-readable/junit)."""
 
 import contextlib
 import io
@@ -10,8 +11,8 @@ import unittest
 import gate_files
 import gate_results
 
-BINARY = "elidex-js"
-NAME = "vm::host::cors::tests::cors_acac_requires_exact_true"
+BINARY = "elidex-indexeddb"
+NAME = "cursor::tests::continue_with_target_key"
 TEST = f"{BINARY} {NAME}"
 JOB = """[[job]]
 name = "check"
@@ -25,15 +26,18 @@ def table(state="live"):
 
 
 def case(name=NAME, children=""):
-    return f'<testcase name="{name}" classname="{BINARY}" time="0.004">{children}</testcase>'
+    return (f'        <testcase name="{name}" classname="{BINARY}" timestamp="2026-12-23T22:38:16.231+09:00" time="0.028">'
+            f'{children}\n        </testcase>\n')
 
 
 def report(*cases, suite=BINARY):
-    return (f'<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="nextest-run">\n'
-            f'<testsuite name="{suite}">{"".join(cases)}</testsuite>\n</testsuites>\n').encode()
+    return (f'<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="nextest-run" tests="50" failures="0" errors="0" '
+            'uuid="b16e314e-4c58-4ea3-aaf4-b15797da71ce" timestamp="2026-12-23T22:38:16.229+09:00" time="0.100">\n'
+            f'    <testsuite name="{suite}" tests="50" disabled="0" errors="0" failures="0">\n{"".join(cases)}'
+            '    </testsuite>\n</testsuites>\n').encode()
 
 
-OTHER = case("another")
+OTHER = case("backend::tests::auto_increment_key")
 GREEN = report(case(), OTHER)
 # name: (report, green, what an output line says of the required test)
 CASES = {
