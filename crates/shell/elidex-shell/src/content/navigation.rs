@@ -289,7 +289,8 @@ pub(super) fn handle_navigate(
         return false;
     }
     // Another navigation started during the wait, or the target entry is gone. What
-    // that one committed stays as it is.
+    // that one committed stays as it is. Nothing below dispatches a message, so this
+    // holds until the commit.
     if !ongoing.still_applies(state) {
         return false;
     }
@@ -299,13 +300,6 @@ pub(super) fn handle_navigate(
 
     let accepted = elidex_navigation::receive_document(url, request, &network_handle)
         .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
-
-    // The same two checks after the document's fetch, before its body is parsed and
-    // its resources are requested. The fetch dispatches no message, and neither does
-    // anything below, so they hold until the commit.
-    if state.shutdown_requested || !ongoing.still_applies(state) {
-        return false;
-    }
 
     match accepted {
         Ok(accepted) => {
