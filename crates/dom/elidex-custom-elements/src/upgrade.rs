@@ -8,14 +8,13 @@
 //! `elidex-js/src/vm/host/custom_elements/upgrade.rs`) is now a thin
 //! shim that:
 //!
-//! 1. Calls [`prepare_upgrade`] to early-return for already-Custom /
-//!    Failed entities or unregistered definitions, and to retrieve
-//!    the `constructor_id` + `observed_attributes`.
-//! 2. Performs the engine-bound steps (constructor.prototype Object
+//! 1. Calls [`prepare_upgrade`] to early-return for entities whose upgrade
+//!    has begun or unregistered definitions, and to retrieve the
+//!    `constructor_id` + `observed_attributes`.
+//! 2. Calls [`begin_upgrade`], which queues the element's first reactions.
+//! 3. Performs the engine-bound steps (constructor.prototype Object
 //!    validation, element-wrapper allocation, `ctx.vm.call`).
-//! 3. Brackets the constructor call with [`enter_constructor`] +
-//!    [`finalize_success`] / [`finalize_failure`] for the state
-//!    transitions and the post-upgrade reaction enqueue.
+//! 4. Ends with [`finalize_success`] / [`finalize_failure`].
 
 use elidex_ecs::{Attributes, CloneScope, EcsDom, Entity, TagType};
 use elidex_plugin::DomString;
@@ -27,15 +26,15 @@ use crate::state::{CEState, CustomElementState};
 /// Outcome of [`prepare_upgrade`] — whether the caller should run the
 /// engine-bound constructor invocation or short-circuit.
 pub enum UpgradeResolution {
-    /// Entity is not eligible — already Custom / Failed,
-    /// has no `CustomElementState`, or its definition is not
+    /// Entity is not eligible — its upgrade has begun or ended (HTML
+    /// §4.13.5 step 1), it has no `CustomElementState`, or its definition is not
     /// registered. Caller should return without invoking the
     /// constructor.
     Skip,
     /// Engine-bound caller should look up the constructor via
     /// `constructor_id` and run the upgrade algorithm; pass
     /// `observed_attributes` straight through to
-    /// [`finalize_success`].
+    /// [`begin_upgrade`].
     Proceed {
         constructor_id: u64,
         observed_attributes: Vec<DomString>,
@@ -44,7 +43,7 @@ pub enum UpgradeResolution {
 
 /// Phase 1 of HTML §4.13.5 "upgrade an element": resolve the
 /// registered definition for `entity` and short-circuit when the
-/// entity is already in a terminal state.
+/// entity's upgrade has begun or ended (step 1).
 ///
 /// Pure read — does not mutate the world or the registry. The
 /// returned `Vec<DomString>` clones the registry's observed-attribute
@@ -59,7 +58,7 @@ pub fn prepare_upgrade(
     let Ok(state) = dom.world().get::<&CustomElementState>(entity) else {
         return UpgradeResolution::Skip;
     };
-    if matches!(state.state, CEState::Custom | CEState::Failed) {
+    if !matches!(state.state, CEState::Undefined | CEState::Uncustomized) {
         return UpgradeResolution::Skip;
     }
     // A null-registry element is outside every registry — DOM §4.9:
@@ -158,27 +157,27 @@ pub(crate) fn apply_clone_creation_ce_semantics(
     candidates
 }
 
-/// Transition `entity` to [`CEState::Precustomized`] before the
-/// engine-bound constructor invocation (HTML §4.13.5 step 11.2).
-pub fn enter_constructor(dom: &mut EcsDom, entity: Entity) {
-    set_state(dom, entity, CEState::Precustomized);
+/// The upgrade succeeded: `entity` is custom (HTML §4.13.5 step 13).
+pub fn finalize_success(dom: &mut EcsDom, entity: Entity) {
+    set_state(dom, entity, CEState::Custom);
 }
 
-/// HTML §4.13.5 step 4 processes attribute reactions. Step 5 enqueues
-/// `connectedCallback` only if the element is connected. Both steps precede
-/// construction (step 11.3). Step 13 sets the state to custom.
-/// Here we set [`CEState::Custom`] after construction succeeds and then
-/// read the current attributes and connectedness (`#11-ce-upgrade-reaction-enqueue-order`).
-/// Iteration follows attribute list order. The set filters observed names
-/// (HTML §4.13.7 “enqueue a custom element callback reaction” step 5.2).
-pub fn finalize_success(
+/// Begin the upgrade of `entity` before any page code runs: queue
+/// `attributeChangedCallback` for each attribute, in list order, and
+/// `connectedCallback` if the element is connected (HTML §4.13.5 steps 4, 5).
+/// They run when the constructor has returned, or inside it if an operation
+/// there queues an upgrade of the element again. The state becomes
+/// [`CEState::Precustomized`] here, for steps 3 ("failed") and 11.2 alike.
+/// The set filters observed names (HTML §4.13.7 “enqueue a custom element
+/// callback reaction” step 5.2).
+pub fn begin_upgrade(
     dom: &mut EcsDom,
     queues: &ElementQueues,
     registry: &CustomElementRegistry,
     entity: Entity,
     observed_attributes: &[DomString],
 ) {
-    set_state(dom, entity, CEState::Custom);
+    set_state(dom, entity, CEState::Precustomized);
     if !observed_attributes.is_empty() {
         // O(attrs) membership via HashSet — observed_attributes is
         // bounded by MAX_OBSERVED_ATTRIBUTES=1000 and typical N<20

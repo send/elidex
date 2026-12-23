@@ -141,6 +141,7 @@ fn alloc_sw_event(
             bubbles: false,
             composed: false,
             composed_path: None,
+            related_target_bits: None,
         },
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
         prototype: proto,

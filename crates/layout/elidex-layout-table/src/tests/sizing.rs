@@ -220,6 +220,61 @@ fn table_auto_width() {
     assert!(approx_eq(lb.content.size.width, 600.0));
 }
 
+/// CSS 2 §17.5.2.2: the `auto` inline size of a table is that of its content, in a vertical mode
+/// on the vertical axis (CSS Writing Modes 4 §7.1): 20 with the two cells, 0 without a cell. An
+/// `auto` size fills the space instead (`#11-auto-width-table-fills-container`), except that of
+/// an empty vertical table, which is 0 already.
+#[test]
+fn auto_inline_size_with_and_without_cells() {
+    use elidex_plugin::WritingMode::{HorizontalTb, VerticalLr};
+    let fonts = FontDatabase::new();
+    for (writing_mode, columns, expected) in [
+        (HorizontalTb, 2, 600.0),
+        (HorizontalTb, 0, 600.0),
+        (VerticalLr, 2, 300.0),
+        (VerticalLr, 0, 0.0),
+    ] {
+        let style = ComputedStyle {
+            writing_mode,
+            ..default_table_style()
+        };
+        let rows = usize::from(columns > 0);
+        let (mut dom, table, cells) = create_simple_table(rows, columns, style);
+        for cell in cells {
+            let content = dom.create_element_ownerless_fixture("div", Attributes::default());
+            let style = ComputedStyle {
+                display: Display::Block,
+                writing_mode,
+                width: Dimension::Length(10.0),
+                height: Dimension::Length(10.0),
+                ..Default::default()
+            };
+            dom.world_mut().insert_one(content, style).unwrap();
+            assert!(dom.append_child(cell, content));
+        }
+        do_layout_table(
+            &mut dom,
+            table,
+            600.0,
+            Some(300.0),
+            Point::ZERO,
+            &fonts,
+            0,
+            BLOCK_ONLY,
+        );
+        let size = get_layout(&dom, table).content.size;
+        let inline = if writing_mode == HorizontalTb {
+            size.width
+        } else {
+            size.height
+        };
+        assert!(
+            approx_eq(inline, expected),
+            "{writing_mode:?}, {columns} columns: {inline}"
+        );
+    }
+}
+
 #[test]
 fn table_border_spacing() {
     let style = ComputedStyle {

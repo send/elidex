@@ -3,16 +3,19 @@
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 use crate::ast::*;
+use crate::atom::Atom;
 use crate::bytecode::compiled::Constant;
 use crate::bytecode::opcode::Op;
 
-use super::function::FunctionCompiler;
+use super::function::{in_scope, FunctionCompiler};
 use super::resolve::FunctionScope;
 use super::{CompileError, CompileErrorKind};
-use crate::scope::ScopeAnalysis;
+use crate::scope::{ScopeAnalysis, ScopeKind};
+use crate::span::Span;
 
 use super::expr_assign::{compile_assignment, compile_identifier_load};
 use super::expr_class_field::throw_if_suspending_in_field_initializer;
+use super::expr_function::find_func_scope_for_span;
 use super::expr_member::{
     compile_arguments, compile_call_expr, compile_member_ref, compile_optional_chain, CallSite,
     ChainUse,
@@ -67,9 +70,57 @@ fn compile_function_closure(
     creation: FunctionCreation,
 ) -> Result<(), CompileError> {
     let child_func = compile_nested_function(fc, prog, analysis, func_scopes, func, creation)?;
+    // A function with a name of its own (§15.2.5) captures it from the scope
+    // the analysis made around the function.  Compiling the function first
+    // tells whether anything inside it does.
+    let own_name = match func.name {
+        Some(name) => referenced_own_name(fc, analysis, func_scopes, func.span, name)?,
+        None => None,
+    };
     let idx = fc.add_constant(Constant::Function(Box::new(child_func)))?;
-    fc.emit_u32(Op::Closure, idx);
-    Ok(())
+    let Some((scope_idx, slot)) = own_name else {
+        fc.emit_u32(Op::Closure, idx);
+        return Ok(());
+    };
+    in_scope(fc, analysis, func_scopes, scope_idx, |fc, _| {
+        fc.emit_u32(Op::Closure, idx);
+        // Steps 8 and 11: the binding is initialized with the closure.
+        fc.emit_u16(Op::InitLocal, slot);
+        fc.emit_u16(Op::SetLocal, slot);
+        Ok(())
+    })
+}
+
+/// The scope and local slot of the own name of the function expression at
+/// `span`, if the function compiled for it captures that slot.  A function
+/// further in captures the name through this one.
+fn referenced_own_name(
+    fc: &FunctionCompiler,
+    analysis: &ScopeAnalysis,
+    func_scopes: &[FunctionScope],
+    span: Span,
+    name: Atom,
+) -> Result<Option<(usize, u16)>, CompileError> {
+    let missing = |what: &str| CompileError {
+        kind: CompileErrorKind::Syntax,
+        message: format!("no {what} found for the function expression at {span:?}"),
+    };
+    let scope_idx = *analysis
+        .expression_scopes
+        .get(&(ScopeKind::Block, span))
+        .ok_or_else(|| missing("name scope"))?;
+    let slot = func_scopes[fc.func_scope_idx]
+        .locals
+        .get(&(scope_idx, name))
+        .ok_or_else(|| missing("name binding"))?
+        .slot;
+    let child = find_func_scope_for_span(analysis, ScopeKind::Function, span)
+        .ok_or_else(|| missing("function scope"))?;
+    let captured = func_scopes[child]
+        .upvalues
+        .iter()
+        .any(|upvalue| upvalue.is_local && upvalue.index == slot);
+    Ok(captured.then_some((scope_idx, slot)))
 }
 
 /// Compile an expression, leaving its value on the stack.
@@ -109,8 +160,12 @@ pub fn compile_expr(
                 LogicalOp::Or => Op::JumpIfTrue,
                 LogicalOp::NullCoal => Op::JumpIfNotNullish,
             };
-            // Short-circuit: duplicate TOS, conditional jump over RHS.
-            fc.emit(Op::Dup);
+            // Short-circuit: keep the left value, jump over the RHS.
+            // `JumpIfFalse`/`JumpIfTrue` pop their condition, so they need a
+            // copy; `JumpIfNotNullish` peeks, and a copy would stay behind.
+            if *op != LogicalOp::NullCoal {
+                fc.emit(Op::Dup);
+            }
             let patch = fc.emit_jump(jump_op);
             fc.emit(Op::Pop); // discard LHS
             compile_expr(fc, prog, analysis, func_scopes, *right)?;

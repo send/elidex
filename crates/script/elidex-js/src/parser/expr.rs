@@ -39,41 +39,49 @@ impl Parser<'_> {
 
     /// Parse an expression (assignment level, no comma).
     pub(crate) fn parse_assignment_expression(&mut self) -> NodeId<Expr> {
-        let result = self.parse_expr_bp(Bp::ASSIGN);
-        // T2: CoverInitializedName — if `{x = 1}` was not consumed by `=`, it's an error
-        if let Some(span) = self.cover_init_span.take() {
-            self.error_at(
-                JsParseErrorKind::UnexpectedToken,
-                "Shorthand property initializer is only valid in destructuring assignment".into(),
-                span,
-            );
-        }
-        result
+        self.parse_expr_bp(Bp::ASSIGN)
     }
 
     /// Parse an expression including comma sequences.
     pub(crate) fn parse_expression(&mut self) -> NodeId<Expr> {
+        self.parse_sequence(false).0
+    }
+
+    /// The comma sequence of `parse_expression`. With `before_paren`, a comma
+    /// directly before `)` ends the sequence and its span is returned; the
+    /// caller decides whether that comma is allowed.
+    pub(super) fn parse_sequence(&mut self, before_paren: bool) -> (NodeId<Expr>, Option<Span>) {
         let first = self.parse_assignment_expression();
         if !matches!(self.at(), TokenKind::Comma) {
-            return first;
+            return (first, None);
         }
+        let mut trailing_comma = None;
         let start = self.exprs.get(first).span;
         let mut exprs = vec![first];
         while matches!(self.at(), TokenKind::Comma) && !self.aborted {
+            let comma = self.span();
             self.advance();
+            if before_paren && matches!(self.at(), TokenKind::RParen) {
+                trailing_comma = Some(comma);
+                break;
+            }
             exprs.push(self.parse_assignment_expression());
             if self.check_list_limit(exprs.len(), "sequence expressions") {
                 break;
             }
         }
+        if exprs.len() == 1 {
+            return (first, trailing_comma);
+        }
         let end = self
             .exprs
             .get(*exprs.last().expect("sequence has at least two elements"))
             .span;
-        self.exprs.alloc(Expr {
+        let sequence = self.exprs.alloc(Expr {
             kind: ExprKind::Sequence(exprs),
             span: start.merge(end),
-        })
+        });
+        (sequence, trailing_comma)
     }
 
     // ── Pratt parser core ────────────────────────────────────────────
@@ -83,6 +91,10 @@ impl Parser<'_> {
             return self.error_expr(self.span());
         }
         let lhs = self.parse_prefix();
+        // ECMA-262 §13.15: an arrow function is not an operand of an operator.
+        if min_bp > Bp::ASSIGN && self.is_arrow_function(lhs) {
+            self.reject_arrow_operand(lhs);
+        }
         let result = self.parse_expr_bp_from(lhs, min_bp);
         self.leave_recursion();
         result
@@ -92,7 +104,17 @@ impl Parser<'_> {
     /// This is the infix loop extracted for reuse by `continue_expression_from`.
     pub(crate) fn parse_expr_bp_from(&mut self, mut lhs: NodeId<Expr>, min_bp: Bp) -> NodeId<Expr> {
         loop {
-            if self.aborted {
+            // ECMA-262 §13.15: these are whole AssignmentExpressions, so no
+            // operator follows one that is not in parentheses.
+            if self.aborted
+                || matches!(
+                    self.exprs.get(lhs).kind,
+                    ExprKind::Arrow(_)
+                        | ExprKind::Assignment { .. }
+                        | ExprKind::Conditional { .. }
+                        | ExprKind::Yield { .. }
+                )
+            {
                 break;
             }
 
@@ -228,11 +250,6 @@ impl Parser<'_> {
             TokenKind::Keyword(Keyword::Yield) if self.context.in_generator => {
                 self.parse_yield_expression(start)
             }
-            // new — apply suffix loop so `new Foo().bar` works
-            TokenKind::Keyword(Keyword::New) => {
-                let new_expr = self.parse_new_expression();
-                self.parse_suffix_loop(new_expr, true)
-            }
             // B5: #x in obj — private field membership test (ES2022)
             TokenKind::PrivateIdentifier(name) => {
                 self.advance();
@@ -267,7 +284,7 @@ impl Parser<'_> {
     }
 
     fn parse_yield_expression(&mut self, start: Span) -> NodeId<Expr> {
-        // E3: §14.4 — yield expression is not allowed in generator parameter defaults
+        // E3: §15.5.1 — yield expression is not allowed in generator parameter defaults
         if self.context.in_generator_params {
             self.error(
                 JsParseErrorKind::UnexpectedToken,
@@ -279,7 +296,8 @@ impl Parser<'_> {
         if delegate {
             self.advance();
         }
-        let argument = if !self.had_newline_before
+        // `yield*` requires its operand, on whichever line it is.
+        let argument = if (delegate || !self.had_newline_before)
             && !matches!(
                 self.at(),
                 TokenKind::Semicolon
@@ -389,10 +407,7 @@ impl Parser<'_> {
             TokenKind::Eq => {
                 // A10/V9: validate assignment target (= allows destructuring cover grammar)
                 self.validate_assign_target(lhs, true, "Invalid left-hand side in assignment");
-                // T2: object used as destructuring target — clear CoverInitializedName
-                if matches!(self.exprs.get(lhs).kind, ExprKind::Object(_)) {
-                    self.cover_init_span = None;
-                }
+                self.accept_cover_pattern(lhs);
                 self.advance();
                 let rhs = self.parse_expr_bp(next_bp);
                 let end = self.exprs.get(rhs).span;

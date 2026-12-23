@@ -660,3 +660,40 @@ fn app_same_document_navigate_mid_loop_does_not_end_the_turn() {
          entry it was issued from"
     );
 }
+
+#[test]
+fn inline_wait_pumps_one_generation_and_applies_navigation() {
+    let mut app = app_at("<body></body>", base());
+    assert!(app
+        .inline_state_mut()
+        .pipeline
+        .eval_script(
+            "onmessage = e => {
+        if (e.data < 2) postMessage(e.data + 1, '*');
+        else history.pushState({}, '', '#done');
+    }; postMessage(0, '*');"
+        )
+        .outcome
+        .is_ok());
+    assert!(app.pump_inline_tasks());
+    assert!(!app.pump_inline_tasks());
+    assert!(current_url(&app).unwrap().ends_with("#done"));
+}
+
+#[test]
+fn inline_turn_runs_its_due_timer() {
+    let mut app = app_at(crate::TURN_TIMER_PAGE, base());
+    app.pump_inline_tasks();
+    let p = &mut app.inline_state_mut().pipeline;
+    let body = p.dom.query_by_tag("body")[0];
+    let text = p.dom.get_first_child(body).unwrap();
+    assert_eq!(
+        p.dom
+            .world()
+            .get::<&elidex_ecs::TextContent>(text)
+            .unwrap()
+            .0
+            .to_scalar(),
+        "OK"
+    );
+}

@@ -370,6 +370,9 @@ pub enum Op {
     /// Used by class-chain setup (\[C16\] ClassDefinitionEvaluation
     /// constructorParent / protoParent wiring).
     SetPrototype,
+    /// `[literal value -- literal]` Install an object or null prototype,
+    /// ignoring other values (ECMA-262 §13.2.5.6 step 7).
+    SetLiteralPrototype,
     /// `[value -- ]` Pop `value`; throw TypeError if it is not a
     /// constructor. Used by class-heritage validation (ECMA-262
     /// §15.7.14 ClassDefinitionEvaluation step 8.g) to reject
@@ -603,6 +606,7 @@ impl Op {
             | Self::DefineField
             | Self::SetInstanceElements
             | Self::SetPrototype
+            | Self::SetLiteralPrototype
             | Self::AssertConstructor
             | Self::CreateArguments
             | Self::Yield
@@ -714,6 +718,7 @@ impl Op {
             | Self::CreateArguments
             | Self::InitializeFields
             | Self::SetPrototype
+            | Self::SetLiteralPrototype
             | Self::AssertConstructor
             | Self::IncrementNumeric
             | Self::DecrementNumeric

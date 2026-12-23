@@ -13,6 +13,12 @@ impl Vm {
     /// Clear host pointers after JS execution.  No-op if unbound.
     #[allow(clippy::too_many_lines)] // bookkeeping over many side tables — splitting would just add forwarding noise
     pub fn unbind(&mut self) {
+        // The host bracket also unbinds while unwinding a Rust panic.
+        // A later bracket must be able to start a fresh outer turn.
+        #[cfg(feature = "engine")]
+        if std::thread::panicking() {
+            self.inner.task_turn = super::host::pending_tasks::TaskTurn::Idle;
+        }
         if let Some(hd) = self.inner.host_data.as_deref_mut() {
             // D-8 PR-A2 — clear the `MutationBridge` from `EcsDom`
             // BEFORE HostData::unbind (which null-zeros `dom_ptr`).
@@ -627,8 +633,11 @@ impl Vm {
         self.inner.pending_tasks.clear();
         self.inner.pending_rejections.clear();
         self.inner.outstanding_rejections.clear();
-        self.inner.deferred_notifications.clear();
-        self.inner.notification_started_this_turn = false;
+        self.inner.deferred_tasks.clear();
+        self.inner.task_turn.cancel();
+        if let Some(host) = self.host_data() {
+            host.window_inbox = None;
+        }
 
         // Un-bind the pointers + drop the per-turn caches as the final step.
         self.unbind();

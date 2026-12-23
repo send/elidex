@@ -80,7 +80,6 @@ impl VmInner {
         // event-handler backend, backed by the `EventListeners` component on
         // the `Worker` entity (WHATWG HTML §10.2.6.1 / §8.1.8.1).
         self.install_worker_object_handler_attrs(proto_id);
-        self.worker_prototype = Some(proto_id);
 
         let global_sid = self.strings.intern("Worker");
         super::events::install_ctor(

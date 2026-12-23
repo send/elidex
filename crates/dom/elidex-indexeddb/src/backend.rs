@@ -254,6 +254,14 @@ impl IdbBackend {
             )));
         }
 
+        // §4.4 createObjectStore step 8, after step 6 above: a generated key
+        // cannot be injected at the empty path.
+        if auto_increment && key_path == Some("") {
+            return Err(BackendError::InvalidAccessError(
+                "a key generator needs a key path that is not empty".into(),
+            ));
+        }
+
         self.conn().execute(
             "INSERT INTO _idb_stores (db_name, store_name, key_path, auto_increment) VALUES (?1, ?2, ?3, ?4)",
             params![db_name, store_name, key_path, i32::from(auto_increment)],
@@ -494,6 +502,19 @@ mod tests {
         b.create_object_store("db", "items", None, false).unwrap();
         let err = b.create_object_store("db", "items", None, false);
         assert!(matches!(err, Err(BackendError::ConstraintError(_))));
+    }
+
+    /// §4.4 createObjectStore step 6 (the name exists) comes before step 8.
+    #[test]
+    fn create_store_checks_the_name_before_the_generator() {
+        let b = mem_backend();
+        b.create_object_store("db", "items", None, false).unwrap();
+        let err = b.create_object_store("db", "items", Some(""), true);
+        assert!(matches!(err, Err(BackendError::ConstraintError(_))));
+        let err = b.create_object_store("db", "fresh", Some(""), true);
+        assert!(matches!(err, Err(BackendError::InvalidAccessError(_))));
+        b.create_object_store("db", "fresh", Some(""), false)
+            .unwrap();
     }
 
     #[test]

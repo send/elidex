@@ -159,11 +159,10 @@ fn logical_and_or_expression_stmt() {
     }
 }
 
-// ── H1-H3: expression-then-binary via labeled/identifier path ──
+// ── H1-H3: an identifier-led expression statement ──
 
 #[test]
-fn ident_binary_via_continue_expression() {
-    // This goes through parse_possible_labeled_or_expression → continue_expression_from
+fn identifier_led_binary_statement() {
     let out = parse_script("x * 2;");
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     let stmt = &out.program.stmts.get(out.program.body[0]);

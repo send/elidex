@@ -5,7 +5,6 @@
 
 mod builder;
 mod display_list;
-mod font_cache;
 mod vello_backend;
 
 pub use builder::{
