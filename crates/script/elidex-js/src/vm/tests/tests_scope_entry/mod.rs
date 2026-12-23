@@ -41,12 +41,12 @@ fn check(cases: &[(impl AsRef<str>, impl AsRef<str>)], evaluate: impl Fn(&str) -
 }
 
 /// A script, and its value.
-fn check_scripts(cases: &[(impl AsRef<str>, impl AsRef<str>)]) {
+pub(super) fn check_scripts(cases: &[(impl AsRef<str>, impl AsRef<str>)]) {
     check(cases, outcome);
 }
 
 /// A function body, and what it returns as a string or the name of the error it throws.
-fn check_bodies(cases: &[(impl AsRef<str>, impl AsRef<str>)]) {
+pub(super) fn check_bodies(cases: &[(impl AsRef<str>, impl AsRef<str>)]) {
     check(cases, |body| {
         outcome(&format!(
             "(function () {{ try {{ return '' + (function () {{ {body}\n }})(); }} \

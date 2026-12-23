@@ -151,17 +151,6 @@ fn arguments_belongs_to_functions_inside() {
     )]);
 }
 
-/// Known defect (`#11-vm-class-name-binding-initialization-order`): the inner binding of the
-/// class name is initialized after the static blocks have run.  ECMA-262 §15.7.14 initializes
-/// it first, so "function".
-#[test]
-fn class_name_is_not_initialized_yet() {
-    check_bodies(&[(
-        "class C { static { globalThis.out = typeof C; } } return out;",
-        "undefined",
-    )]);
-}
-
 /// Known defect (`#11-vm-upvalue-tdz-check`): a captured binding is read without the check.
 /// ECMA-262 throws a ReferenceError.
 #[test]
