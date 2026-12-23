@@ -529,6 +529,27 @@ fn e13b_the_assigned_object_survives_a_collection_in_the_callback() {
     }
 }
 
+/// A bound constructor can have a `prototype` getter. Its object is held by
+/// nothing until the upgrade gives it to the element's wrapper, which does not
+/// exist yet: the element comes from the parser. `super()` replaces the
+/// wrapper's prototype, so the constructor reads the marker before it.
+#[test]
+fn e13c_the_prototype_from_a_getter_survives_a_collection_in_the_upgrade() {
+    let script = "document.body.innerHTML = '<x-g></x-g>'; \
+         const C = (class extends HTMLElement { constructor() { \
+             fill(); globalThis.v = document.body.firstChild.marker; super(); } }).bind(null); \
+         Object.setPrototypeOf(C, HTMLElement); \
+         Object.defineProperty(C, 'prototype', { get() { \
+             const p = Object.create(HTMLElement.prototype); \
+             p.marker = 'kept'; return p; } }); \
+         ARM; customElements.define('x-g', C); String(v)";
+    on_page(|vm| {
+        vm.eval(JUNK).expect("junk");
+        assert_eq!(read(vm, &script.replace("ARM", "")), "kept", "control");
+    });
+    assert_v_kept_at_every_collection(script);
+}
+
 #[test]
 fn e14_an_exit_does_not_switch_the_collector_on() {
     let read_pending = |wrap: &str| {

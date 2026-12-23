@@ -1,7 +1,7 @@
 //! `CustomElementRegistry` interface (WHATWG HTML §4.13.4) — VM thin
 //! binding to the engine-independent
-//! [`elidex_custom_elements::CustomElementRegistry`] + reaction queue
-//! drained at script-execution / event-dispatch checkpoints.
+//! [`elidex_custom_elements::CustomElementRegistry`], and the running of
+//! custom element reactions (`flush`).
 //!
 //! ## Layering
 //!

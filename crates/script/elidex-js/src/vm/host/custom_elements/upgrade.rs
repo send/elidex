@@ -222,8 +222,15 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
     // lookup, document.querySelector, construction-stack peek) sees
     // the prototype selected by the Phase 2 read. The constructor can
     // observe a different value when it reads the property again.
-    let wrapper_id = ctx.vm.create_element_wrapper(entity);
-    super::html_element::set_wrapper_prototype(ctx.vm, wrapper_id, proto_id);
+    //
+    // A `prototype` getter can return an object that nothing else holds, and
+    // creating the wrapper can collect.
+    let wrapper_id = {
+        let mut rooted = ctx.vm.push_temp_root(JsValue::Object(proto_id));
+        let wrapper_id = rooted.create_element_wrapper(entity);
+        super::html_element::set_wrapper_prototype(&mut rooted, wrapper_id, proto_id);
+        wrapper_id
+    };
 
     // Phase 4: the VM enters Precustomized before pushing. HTML §4.13.5
     // pushes at step 6 and sets the state at step 11.2.

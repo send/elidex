@@ -421,7 +421,7 @@ impl Vm {
             //     + brand rows.
             //  3. PER-TURN / Entity-keyed transient — cleared every unbind
             //     (Node getter wrappers, validity/touch/IDB caches, the CE
-            //     reaction queue).
+            //     element queues).
             //
             // D-17 `#11-custom-elements-vm` — keep the class 1 (realm-structural)
             // `custom_element_registry_instance` GC root across unbind and

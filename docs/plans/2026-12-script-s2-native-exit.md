@@ -64,7 +64,7 @@ The reactions of all elements also sit in one flat list. HTML gives each element
 | `ic_call`, `ic_call_method` | the callee, read again by `populate_call_ic` | `call_dispatch` keeps it on the stack until the exit is over; nothing allocates after that |
 | `do_new`, native path | the new instance | it is `this`, on the stack as above; the result is pushed at once |
 | `construct_synchronous`, native path | the instance | during the call it is `this`, on the stack as above. Around the call: from `super()`, the frame's this-environment holds it (`FrameThisEnv::for_construct`, or the environment cell for an arrow), and the collector follows both; for `new` from Rust, the function's own stack scope holds the one it allocated |
-| `host/custom_elements/upgrade.rs`, over `construct_synchronous` | the wrapper of the element | during the call it is `this`; afterwards only its id is compared, and nothing is allocated before that. S2 rewrites this file, so check it again afterwards |
+| `host/custom_elements/upgrade.rs`, over `construct_synchronous` | the wrapper of the element | during the call it is `this`; afterwards only its id is compared, and nothing is allocated before that. Before the call, creating the wrapper can collect, so the prototype that a getter returned is rooted there (E13c) |
 | `natives_promise_capability`, over `construct_synchronous` | the constructor and the executor | both are in its stack scope; it pushes the result at once |
 
 The writes of item 4b are entered with the collector on, from `SetElem`, `SetProp`, `DeleteProp` and `DeleteElem`. These have taken the object and the value off the stack, and push the value again afterwards. So these three
@@ -113,7 +113,7 @@ Every native call pays for two reads of one atomic number and one comparison. No
 |---|---|---|---|
 | E1 | `x.setAttribute("a", 1)`, then a read in the next statement | `attributeChangedCallback` has run | red |
 | E2 | the same for `append`, `remove`, `replaceChildren`, `innerHTML`, `adoptNode`, `cloneNode` of a defined element, `classList.add`, `style.setProperty` | each has run at the next statement | red |
-| E2b | `x.dataset.a = 1`, `x.dataset["a"] = 1`, `delete x.dataset.a`, `Object.defineProperty(x.dataset, "a", …)`, and `select.options[0] = o` with a customized `option` | each has run at the next statement | red |
+| E2b | `x.dataset.a = 1`, `x.dataset["a"] = 1`, `delete x.dataset.a`, `Object.defineProperty(x.dataset, "a", …)`, and `select.options[0] = o` with an `option` that contains a custom element (`define` rejects `extends`) | each has run at the next statement | red |
 | E2c | an exported WebAssembly function that calls the import `set_attribute` on `x`; one that then traps | the callback has run at the next statement; the caller of the second gets the trap's error | red |
 | E3 | E1 with a `MutationObserver` on `x` | the callback, then the observer | red |
 | E4 | `Promise.resolve().then(log)`, then `setAttribute`, then a log | callback, log, promise | red |
@@ -125,16 +125,17 @@ Every native call pays for two reads of one atomic number and one comparison. No
 | E9 | a method that queues a reaction and then throws; the callback throws as well | both run; the caller gets the method's own error object | red |
 | E10 | E1 inside `forEach` and inside `f.call()` | the callback runs at the inner exit | red |
 | E11 | `innerHTML` creates an element of a defined name, then it is adopted by another document in the same script | constructed, then `adoptedCallback` with both documents | red: it is lost |
-| E12 | a constructor that throws, with an attribute reaction pending | no callback runs later | guard |
+| E12 | a constructor that throws, with an attribute reaction pending (both queued from Rust: a script can no longer leave them pending) | no callback runs later | guard |
 | E13 | a method returns, or throws, a new object, with a collection forced at every allocation from the method's entry to its caller | the object arrives whole | guard |
 | E13b | `v = (x.dataset.a = {toString() {…}})`, where only the expression holds the object, with a collection forced at every allocation of the callback | `v` is the object | guard |
+| E13c | a bound constructor whose `prototype` getter returns a new object, an element from the parser, `define`, with a collection forced at every allocation | before `super()` the element's prototype is that object | red without the root in `upgrade.rs` |
 | E14 | E13, where an outer native runs with the collector off | the collector stays off | guard |
-| E15 | `connectedCallback` that appends another element of the same class, endlessly | a reported `RangeError`, no abort, and nothing left on the stack | red: it is cut off after 16 waves |
+| E15 | `connectedCallback` that appends another element of the same class, endlessly | a `RangeError` in the callback, no abort, nothing left on the stack, and the page goes on (that it is reported goes to stderr and is not checked) | red: it is cut off after 16 waves |
 | E15b | a native that itself fails because the call depth is reached, with a reaction queued | the caller gets the native's error; the refused callback is only reported | red |
-| E16 | the shell toggles `open` on an observed element | the callback runs at the next checkpoint | guard |
+| E16 | Rust sets `open` on an observed element outside any native, as the shell does | the callback runs at the next checkpoint | guard |
 | E17 | a script batch ends with a reaction pending; unbind, bind | no callback, and the element has no old reaction | guard |
 
-Mutants: no exit on the error path → E9. A flat list → E6, E7, E8. The drain left in 3 → E4. `define()` keeps its flush with the drain → E5. No rooting → E13, E13b. No exit in one of the three writes of item 4b → E2b, one part each. No exit in the WebAssembly arm → E2c. Collector switched on → E14. Unbind clears only the stack → E17.
+Mutants: no exit on the error path → E9. A flat list → E6, E7, E8. The drain left in 3 → E4. `define()` keeps its flush with the drain → E5. No rooting → E13, E13b; none of the prototype → E13c. No exit in one of the three writes of item 4b → E2b, one part each. No exit in the WebAssembly arm → E2c. Collector switched on → E14. Unbind clears only the stack → E17.
 
 ## §6. Existing tests
 
