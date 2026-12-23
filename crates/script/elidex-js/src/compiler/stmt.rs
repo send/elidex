@@ -100,8 +100,11 @@ pub fn compile_stmt(
             left,
             right,
             body,
-            is_await: _,
+            is_await,
         } => {
+            if *is_await && fc.reject_unsupported_await()? {
+                return Ok(());
+            }
             with_scope(
                 fc,
                 prog,
@@ -111,7 +114,12 @@ pub fn compile_stmt(
                 |_, _| {},
                 &[],
                 |fc, func_scopes| {
-                    stmt_loop::compile_for_of(fc, prog, analysis, func_scopes, left, *right, *body)
+                    let compile = if *is_await {
+                        stmt_loop::compile_for_await
+                    } else {
+                        stmt_loop::compile_for_of
+                    };
+                    compile(fc, prog, analysis, func_scopes, left, *right, *body)
                 },
             )?;
         }

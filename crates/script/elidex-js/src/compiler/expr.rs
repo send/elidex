@@ -213,6 +213,9 @@ pub fn compile_expr(
         }
 
         ExprKind::Await(arg) => {
+            if fc.reject_unsupported_await()? {
+                return Ok(());
+            }
             compile_expr(fc, prog, analysis, func_scopes, *arg)?;
             fc.emit(Op::Await);
         }

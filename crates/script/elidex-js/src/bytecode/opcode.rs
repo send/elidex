@@ -290,6 +290,13 @@ pub enum Op {
     IteratorClose,
     /// An incoming throw stays on the stack. [throw record -- throw]
     IteratorCloseThrow,
+    // Async iteration (§14.7.5.7). Await remains a separate suspension point.
+    GetAsyncIterator,
+    AsyncIteratorNext,
+    UnpackAsyncStep,
+    AsyncIteratorReturn,
+    CheckIteratorReturn,
+
     /// `[record -- array]`
     IteratorRest,
     /// Operand: u32 (constant index for name). `[object -- object value]`
@@ -548,6 +555,11 @@ impl Op {
             | Self::IteratorNext
             | Self::IteratorClose
             | Self::IteratorCloseThrow
+            | Self::GetAsyncIterator
+            | Self::AsyncIteratorNext
+            | Self::UnpackAsyncStep
+            | Self::AsyncIteratorReturn
+            | Self::CheckIteratorReturn
             | Self::IteratorRest
             | Self::DestructureProp
             | Self::DestructureElem
@@ -644,6 +656,11 @@ impl Op {
             | Self::IteratorNext
             | Self::IteratorClose
             | Self::IteratorCloseThrow
+            | Self::GetAsyncIterator
+            | Self::AsyncIteratorNext
+            | Self::UnpackAsyncStep
+            | Self::AsyncIteratorReturn
+            | Self::CheckIteratorReturn
             | Self::IteratorRest
             | Self::DestructureElem
             | Self::PopExceptionHandler

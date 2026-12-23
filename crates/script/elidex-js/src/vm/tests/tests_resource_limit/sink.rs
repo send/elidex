@@ -249,3 +249,27 @@ fn rl_stream_pull_step_entry_failure_errors_stream() {
     }
     assert_rejected_range_error(&mut vm, "cp");
 }
+
+#[test]
+fn for_await_close_distinguishes_resource_limit_from_script_range_error() {
+    for body in [
+        "it[Symbol.asyncIterator]=function(){return this}; for await(const x of it) throw 5",
+        "it[Symbol.iterator]=function(){return this}; it.next=()=>({value:Promise.reject(5)}); for await(const x of it) break",
+    ] {
+        let mut vm=Vm::new();
+        let limit=vm.inner.create_native_function("limit",|_,_,_|Err(VmError::resource_limit()));
+        vm.set_global("limit",JsValue::Object(limit));
+        vm.eval(&format!(r"
+            async function f(close) {{
+                const it={{next(){{return {{value:1}}}},return:close}};
+                {body}
+            }}
+            globalThis.limited=f(limit);
+            globalThis.control=f(()=>{{throw new RangeError('script')}});
+        ")).unwrap();
+        assert_rejected_range_error(&mut vm,"limited");
+        let (status,value)=promise_outcome(&mut vm,"control");
+        assert!(matches!(status,super::super::super::value::PromiseStatus::Rejected));
+        assert_eq!(value.as_number(),Some(5.0));
+    }
+}

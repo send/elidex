@@ -546,6 +546,28 @@ impl VmInner {
         self.create_native_function_keyed(name_id, func, shape, None)
     }
 
+    /// §10.3.4, §10.2.10. Opt in when the caller knows the builtin arity.
+    pub(super) fn create_native_with_arity(
+        &mut self,
+        name: &str,
+        func: super::NativeFn,
+        arity: u8,
+    ) -> ObjectId {
+        let id = self.create_native_function(name, func);
+        self.define_shaped_property(
+            id,
+            value::PropertyKey::String(self.well_known.length),
+            value::PropertyValue::Data(JsValue::Number(f64::from(arity))),
+            shape::PropertyAttrs {
+                writable: false,
+                enumerable: false,
+                configurable: true,
+                is_accessor: false,
+            },
+        );
+        id
+    }
+
     /// Core native-function allocator; `bound_key` carries the per-accessor
     /// key for the engine-only `Self::install_bound_accessor_pair`; `None` for
     /// ordinary natives.  WebIDL §3.7.6.

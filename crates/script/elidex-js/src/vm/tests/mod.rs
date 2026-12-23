@@ -100,6 +100,7 @@ mod tests_exit_cleanup;
 mod tests_fetch;
 mod tests_file_api;
 mod tests_file_reader_events;
+mod tests_for_await;
 mod tests_forbidden_headers;
 mod tests_form_control_reconciliation;
 mod tests_form_data;
