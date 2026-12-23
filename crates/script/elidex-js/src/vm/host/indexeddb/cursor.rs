@@ -548,24 +548,22 @@ fn require_writable_cursor(
 }
 
 /// The key path of the cursor's effective object store and the cursor's
-/// effective key, when the store uses in-line keys.  `None` also for metadata
-/// that cannot be read (the clone can run `deleteDatabase`): the write then
-/// fails, and its request reports that.
+/// effective key, when the store uses in-line keys.  The inner `Err` is the
+/// backend's, for metadata that cannot be read (the clone can run
+/// `deleteDatabase`).
 fn in_line_key(
     ctx: &mut NativeContext<'_>,
     cursor_id: ObjectId,
-) -> Result<Option<(KeyPath, IdbKey)>, VmError> {
+) -> Result<Result<Option<(KeyPath, IdbKey)>, BackendError>, VmError> {
     let backend = ctx.vm.require_idb_backend()?;
     let Some(state) = ctx.vm.idb_cursor_states.get(&cursor_id) else {
-        return Ok(None);
+        return Ok(Ok(None));
     };
     let (db_name, store_name) = state.backend.source().db_and_store();
-    let key_path = match backend.get_store_meta(db_name, store_name) {
-        Ok((key_path, _)) => key_path,
-        Err(_) => None,
-    };
     let effective_key = state.backend.current().map(|c| c.primary_key.clone());
-    Ok(key_path.map(KeyPath::String).zip(effective_key))
+    Ok(backend
+        .get_store_meta(db_name, store_name)
+        .map(|(key_path, _)| key_path.map(KeyPath::String).zip(effective_key)))
 }
 
 /// `cursor.update(value)` (§4.9) → `IDBRequest` (a new request whose result is
@@ -586,7 +584,19 @@ pub(crate) fn native_cursor_update(
     let clone = object_store::clone_value_guarded(ctx, txn, value_arg)?;
     object_store::require_active(ctx, txn, "update")?;
     // Step 9, on the clone and before the storage form's own limits.
-    if let Some((key_path, effective_key)) = in_line_key(ctx, cursor_id)? {
+    let in_line = match in_line_key(ctx, cursor_id)? {
+        Ok(in_line) => in_line,
+        // As in add or put: a failed read is the request's error.
+        Err(e) => {
+            return Ok(JsValue::Object(request::failed_request(
+                ctx,
+                Some(cursor_id),
+                Some(txn),
+                &e,
+            )));
+        }
+    };
+    if let Some((key_path, effective_key)) = in_line {
         let key = extract_key(&mut JsCloneValue(ctx.vm), clone, &key_path, false);
         check_cursor_update_key(&key, &effective_key)
             .map_err(|e| value::backend_error_as_throw(ctx, &e))?;

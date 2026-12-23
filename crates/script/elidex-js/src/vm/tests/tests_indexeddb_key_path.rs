@@ -154,6 +154,110 @@ fn x21_create_object_store_checks_in_step_order() {
     });
 }
 
+/// Open a database whose store `s` is created with `options` (plus `upgrade`,
+/// with `s` in scope), run `body` in a `readwrite` transaction `tx` on it, and
+/// return the log once everything has settled.
+fn in_transaction(options: &str, upgrade: &str, body: &str) -> String {
+    with_vm(|vm| {
+        vm.eval(&format!(
+            "globalThis.__log = [];
+             const o = indexedDB.open('in-tx', 1);
+             o.onupgradeneeded = (e) => {{
+                 const s = e.target.result.createObjectStore('s', {options});
+                 {upgrade}
+             }};
+             o.onsuccess = (e) => {{
+                 const tx = e.target.result.transaction('s', 'readwrite');
+                 const s = tx.objectStore('s');
+                 tx.oncomplete = () => __log.push('complete');
+                 {body}
+             }};"
+        ))
+        .unwrap();
+        eval_string(vm, "globalThis.__log.join('; ')")
+    })
+}
+
+/// A generated key that the JSON storage form cannot take at the key path (into
+/// an Array, or into or beneath a primitive wrapper) is refused at the call,
+/// although §7.2 could inject it (`#11-idb-structured-clone-storage`).  Nothing
+/// is stored, the generator does not advance and the transaction stays usable.
+#[test]
+fn a_generated_key_the_storage_form_cannot_take_is_a_data_clone_error() {
+    for (path, value) in [
+        ("id", "[1, 2]"),
+        ("a.b", "{ a: [] }"),
+        ("a.b", "{ a: new Number(1) }"),
+        ("id", "new String('x')"),
+    ] {
+        let log = in_transaction(
+            &format!("{{ keyPath: '{path}', autoIncrement: true }}"),
+            "",
+            &format!(
+                "try {{ s.put({value}); __log.push('stored'); }}
+                 catch (err) {{ __log.push(err.name); }}
+                 s.put({{}}).onsuccess = (e) => __log.push('key ' + e.target.result);
+                 s.count().onsuccess = (e) => __log.push('count ' + e.target.result);"
+            ),
+        );
+        assert_eq!(
+            log, "DataCloneError; key 1; count 1; complete",
+            "{path} / {value}"
+        );
+    }
+}
+
+/// Key injection reads the stored JSON with the reader the indexes use: a value
+/// it refuses fails the operation (`#11-idb-structured-clone-storage`).
+#[test]
+fn key_injection_into_an_unreadable_value_is_an_unknown_error() {
+    let log = in_transaction(
+        "{ keyPath: 'id', autoIncrement: true }",
+        "",
+        r"const r = s.put({ s: '\ud800' });
+         r.onerror = (e) => {
+             e.preventDefault();
+             const read = r.error.message.includes('cannot be read for key injection');
+             __log.push(r.error.name + ' ' + read);
+         };",
+    );
+    assert_eq!(log, "UnknownError true; complete");
+}
+
+/// A number read back from the stored JSON is the number that was stored: the
+/// index key of a record equals its store key.
+#[test]
+fn an_index_key_is_the_exact_number_of_the_value() {
+    let log = in_transaction(
+        "{ keyPath: 'n' }",
+        "s.createIndex('n', 'n');",
+        "const x = 0.9452706955539223;
+         s.put({ n: x });
+         const index = s.index('n');
+         index.get(x).onsuccess = (e) => __log.push('get ' + (e.target.result?.n === x));
+         index.openKeyCursor().onsuccess = (e) => {
+             const c = e.target.result;
+             if (!c) return;
+             __log.push('keys ' + (c.key === x) + ' ' + (c.primaryKey === x));
+             c.continue();
+         };",
+    );
+    assert_eq!(log, "get true; keys true true; complete");
+}
+
+/// A value rewritten to hold its generated key keeps the script's property
+/// order.
+#[test]
+fn key_injection_keeps_the_property_order() {
+    let log = in_transaction(
+        "{ keyPath: 'id', autoIncrement: true }",
+        "",
+        "s.put({ z: 1, a: 2 });
+         s.get(1).onsuccess = (e) => __log.push(Object.keys(e.target.result).join());",
+    );
+    assert_eq!(log, "z,a,id; complete");
+}
+
 /// Run `body` against store `s` (created with `options`, holding `seed`), with
 /// `store`, [`ATTEMPT`]'s `attempt` and `cursor` (on the first record) in scope,
 /// then log the stored records.

@@ -621,6 +621,8 @@ fn add_value_with_non_json_primitive_throws_data_clone_error() {
                  const cases = [
                      ['undef', { x: undefined }],
                      ['nan', { x: NaN }],
+                     ['nan_wrapper', { x: new Number(NaN) }],
+                     ['inf_wrapper', new Number(-Infinity)],
                      ['inf', { x: Infinity }],
                      ['neginf', { x: -Infinity }],
                      ['bigint', { x: 10n }],
@@ -641,7 +643,8 @@ fn add_value_with_non_json_primitive_throws_data_clone_error() {
         .unwrap();
         assert_eq!(
             eval_string(vm, "globalThis.__log.join(',')"),
-            "undef:DataCloneError,nan:DataCloneError,inf:DataCloneError,\
+            "undef:DataCloneError,nan:DataCloneError,nan_wrapper:DataCloneError,\
+             inf_wrapper:DataCloneError,inf:DataCloneError,\
              neginf:DataCloneError,bigint:DataCloneError,arr_undef:DataCloneError,\
              negzero:STORED"
         );

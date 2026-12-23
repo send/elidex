@@ -11,7 +11,9 @@ use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
 use crate::key_range::IdbKeyRange;
 use crate::put_key::resolve_key;
-pub use crate::put_key::{check_put_key_post, check_put_key_pre, CheckedPutKey, PutRecord};
+pub use crate::put_key::{
+    check_put_key_post, check_put_key_pre, CheckedPutKey, KeyPathReading, PutRecord,
+};
 use crate::source::KeyQuery;
 
 /// Store a record, replacing one with the same key.  Returns its key.
@@ -313,8 +315,9 @@ pub fn count(
 /// it, write.  No production code uses these.
 #[cfg(test)]
 pub(crate) mod test_support {
+    use super::KeyPathReading;
     use super::{check_put_key_post, BackendError, IdbBackend, IdbKey, PutRecord};
-    use crate::key_path::{could_inject, extract_key, JsonReader, KeyPath};
+    use crate::key_path::{could_inject, extract_key, storage_can_inject, JsonReader, KeyPath};
 
     /// [`check_put_key_post`] and the record, reading the key from the JSON.
     pub(crate) fn record(
@@ -326,10 +329,11 @@ pub(crate) mod test_support {
         let json: serde_json::Value = serde_json::from_str(value).expect("a JSON value");
         let checked = check_put_key_post(key_path, auto_increment, key, |path| {
             let key_path = KeyPath::String(path.to_owned());
-            (
-                extract_key(&mut JsonReader::default(), &json, &key_path, false),
-                could_inject(&mut JsonReader::default(), &json, path),
-            )
+            KeyPathReading {
+                key: extract_key(&mut JsonReader::default(), &json, &key_path, false),
+                could_inject: could_inject(&mut JsonReader::default(), &json, path),
+                storage_can_inject: storage_can_inject(&mut JsonReader::default(), &json, path),
+            }
         })?;
         Ok(checked
             .into_record(value.to_owned())

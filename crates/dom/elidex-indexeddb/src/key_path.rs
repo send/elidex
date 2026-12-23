@@ -4,6 +4,9 @@
 //! The algorithms read a value only through [`KeyPathValue`], so the stored
 //! JSON and a structured clone share them.
 
+use std::collections::HashSet;
+use std::convert::Infallible;
+use std::hash::Hash;
 use std::marker::PhantomData;
 
 use serde_json::Value;
@@ -40,6 +43,8 @@ pub enum ValueKind {
 /// the values hold no accessors (§7.1 NOTE).
 pub trait KeyPathValue {
     type Value: Copy;
+    /// What tells one Array object from another.
+    type Identity: Eq + Hash;
 
     fn kind(&mut self, v: Self::Value) -> ValueKind;
 
@@ -49,8 +54,12 @@ pub trait KeyPathValue {
     /// The element `index` of an Array (`None` for a hole).
     fn element(&mut self, v: Self::Value, index: usize) -> Option<Self::Value>;
 
-    /// Whether two Arrays are the same object (the `seen` set of §7.4).
-    fn same_object(&mut self, a: Self::Value, b: Self::Value) -> bool;
+    /// The identity of an Array, for the `seen` set of §7.4; `None` when the
+    /// values cannot hold a shared or cyclic Array.
+    fn identity(&mut self, v: Self::Value) -> Option<Self::Identity>;
+
+    /// Whether the JSON storage form of a value is a JSON object.
+    fn stored_as_object(&mut self, v: Self::Value) -> bool;
 
     /// The number of UTF-16 code units of a String.
     fn string_utf16_len(&mut self, v: Self::Value) -> usize;
@@ -178,7 +187,7 @@ pub fn convert_to_key<R: KeyPathValue>(
         Evaluated::Value(v) if multi_entry && reader.kind(*v) == ValueKind::Array => {
             convert_multi_entry(reader, *v)
         }
-        _ => convert(reader, input, &mut Vec::new(), 0),
+        _ => convert(reader, input, &mut HashSet::new(), 0),
     }
 }
 
@@ -186,7 +195,7 @@ pub fn convert_to_key<R: KeyPathValue>(
 fn convert<R: KeyPathValue>(
     reader: &mut R,
     input: &Evaluated<R::Value>,
-    seen: &mut Vec<R::Value>,
+    seen: &mut HashSet<R::Identity>,
     depth: usize,
 ) -> KeyPathEval {
     match input {
@@ -206,10 +215,10 @@ fn convert<R: KeyPathValue>(
             }),
             ValueKind::Binary => KeyPathEval::Unsupported,
             ValueKind::Array => {
-                if depth >= MAX_KEY_DEPTH || seen.iter().any(|s| reader.same_object(*s, *v)) {
+                if depth >= MAX_KEY_DEPTH || reader.identity(*v).is_some_and(|id| !seen.insert(id))
+                {
                     return KeyPathEval::Invalid;
                 }
-                seen.push(*v);
                 let len = reader.array_length(*v);
                 array_key((0..len).map(|i| {
                     // A hole is invalid.
@@ -254,7 +263,7 @@ fn array_key(entries: impl Iterator<Item = KeyPathEval>) -> KeyPathEval {
 /// §7.4 "convert a value to a multiEntry key" for an Array: entries that are
 /// not keys are skipped, and so are duplicates.
 fn convert_multi_entry<R: KeyPathValue>(reader: &mut R, array: R::Value) -> KeyPathEval {
-    let mut seen = vec![array];
+    let mut seen: HashSet<_> = reader.identity(array).into_iter().collect();
     let mut keys = Vec::new();
     for i in 0..reader.array_length(array) {
         let Some(entry) = reader.element(array, i) else {
@@ -304,6 +313,31 @@ pub fn could_inject<R: KeyPathValue>(reader: &mut R, value: R::Value, key_path: 
     is_object(reader.kind(current))
 }
 
+/// Whether the JSON storage form can take a key at `key_path`: every value the
+/// path goes through, and the one the key is written into, is stored as a JSON
+/// object.  A missing segment is created as a plain object.
+///
+/// §7.2 also lets a key be injected into an Array, or into or beneath a
+/// primitive wrapper.  Refusing those is a limit of the JSON storage form and a
+/// defect against the specification (`#11-idb-structured-clone-storage`).
+pub fn storage_can_inject<R: KeyPathValue>(
+    reader: &mut R,
+    value: R::Value,
+    key_path: &str,
+) -> bool {
+    let mut current = value;
+    for identifier in key_path.split('.') {
+        if !reader.stored_as_object(current) {
+            return false;
+        }
+        match reader.own_property(current, identifier) {
+            Some(property) => current = property,
+            None => return true,
+        }
+    }
+    true
+}
+
 /// [`KeyPathValue`] over the JSON storage form, which holds no Date, binary,
 /// Blob or File.
 #[derive(Debug, Default)]
@@ -311,6 +345,7 @@ pub(crate) struct JsonReader<'a>(PhantomData<&'a Value>);
 
 impl<'a> KeyPathValue for JsonReader<'a> {
     type Value = &'a Value;
+    type Identity = Infallible;
 
     fn kind(&mut self, v: &'a Value) -> ValueKind {
         match v {
@@ -330,8 +365,12 @@ impl<'a> KeyPathValue for JsonReader<'a> {
         v.as_array()?.get(index)
     }
 
-    fn same_object(&mut self, a: &'a Value, b: &'a Value) -> bool {
-        std::ptr::eq(a, b)
+    fn identity(&mut self, _: &'a Value) -> Option<Infallible> {
+        None
+    }
+
+    fn stored_as_object(&mut self, v: &'a Value) -> bool {
+        v.is_object()
     }
 
     fn string_utf16_len(&mut self, v: &'a Value) -> usize {
@@ -346,6 +385,8 @@ impl<'a> KeyPathValue for JsonReader<'a> {
         v.as_str().map(str::to_owned)
     }
 
+    // The four below are called only for a `Blob` or `File` kind, and `kind`
+    // above returns neither (`grep -n 'ValueKind::' key_path.rs`).
     fn blob_size(&mut self, _: &'a Value) -> f64 {
         unreachable!("JSON holds no Blob")
     }

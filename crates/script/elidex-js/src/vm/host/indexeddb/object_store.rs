@@ -20,7 +20,8 @@ use super::super::super::VmInner;
 use super::value::{self, JsCloneValue, Query};
 use super::{cursor, index, request, txn, IdbTxnState};
 use crate::lexer::{is_id_continue, is_id_start};
-use elidex_indexeddb::key_path::{could_inject, extract_key, KeyPath};
+use elidex_indexeddb::key_path::{could_inject, extract_key, storage_can_inject, KeyPath};
+use elidex_indexeddb::ops::KeyPathReading;
 use elidex_indexeddb::{RecordSource, RequestOperation};
 
 /// Allocate an `IDBObjectStore` wrapper bound to `txn` (§4.5).
@@ -329,18 +330,22 @@ fn add_or_put(
         key,
         |path| {
             let reader = &mut JsCloneValue(ctx.vm);
-            (
-                extract_key(reader, clone, &KeyPath::String(path.to_owned()), false),
-                could_inject(reader, clone, path),
-            )
+            KeyPathReading {
+                key: extract_key(reader, clone, &KeyPath::String(path.to_owned()), false),
+                could_inject: could_inject(reader, clone, path),
+                storage_can_inject: storage_can_inject(reader, clone, path),
+            }
         },
     )
     .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
     // The storage form's own limits (VM-defined) come after the spec's steps.
     let json = value::clone_to_json(ctx, clone)?;
-    let record = checked
-        .into_record(json)
-        .ok_or_else(|| value::reject_unstorable(ctx, "a Date or binary key"))?;
+    let record = checked.into_record(json).ok_or_else(|| {
+        value::reject_unstorable(
+            ctx,
+            "a Date or binary key, or a generated key in an Array or primitive wrapper",
+        )
+    })?;
     let op = if is_add {
         RequestOperation::Add {
             db_name: db,

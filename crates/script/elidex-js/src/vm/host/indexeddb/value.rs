@@ -20,7 +20,6 @@
 #![cfg(feature = "engine")]
 
 use super::super::super::array_index::{OwnKey, OwnSnapshot};
-use super::super::super::coerce_format::parse_array_index_u32;
 use super::super::super::value::{
     JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
 };
@@ -187,6 +186,7 @@ pub(crate) struct JsCloneValue<'a>(pub(crate) &'a mut VmInner);
 
 impl KeyPathValue for JsCloneValue<'_> {
     type Value = JsValue;
+    type Identity = ObjectId;
 
     fn kind(&mut self, v: JsValue) -> ValueKind {
         let id = match v {
@@ -220,12 +220,9 @@ impl KeyPathValue for JsCloneValue<'_> {
                 return Some(JsValue::Number(self.0.strings.get(s).len() as f64));
             }
         }
-        let units: Vec<u16> = name.encode_utf16().collect();
-        let key = match parse_array_index_u32(&units) {
-            Some(index) => OwnKey::Dense(index as usize),
-            // A name never interned names no property.
-            None => OwnKey::Named(PropertyKey::String(self.0.strings.lookup(name)?)),
-        };
+        // A key path identifier is never an array index (§2.5); elements are
+        // read by `element`.  A name never interned names no property.
+        let key = OwnKey::Named(PropertyKey::String(self.0.strings.lookup(name)?));
         match key.ordinary(self.0, id)?.slot {
             PropertyValue::Data(value) => Some(value),
             PropertyValue::Accessor { .. } => None,
@@ -240,8 +237,23 @@ impl KeyPathValue for JsCloneValue<'_> {
         }
     }
 
-    fn same_object(&mut self, a: JsValue, b: JsValue) -> bool {
-        matches!((a, b), (JsValue::Object(a), JsValue::Object(b)) if a == b)
+    fn identity(&mut self, v: JsValue) -> Option<ObjectId> {
+        match v {
+            JsValue::Object(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    fn stored_as_object(&mut self, v: JsValue) -> bool {
+        let JsValue::Object(id) = v else { return false };
+        !matches!(
+            self.0.get_object(id).kind,
+            ObjectKind::Array { .. }
+                | ObjectKind::NumberWrapper(_)
+                | ObjectKind::StringWrapper(_)
+                | ObjectKind::BooleanWrapper(_)
+                | ObjectKind::BigIntWrapper(_)
+        )
     }
 
     fn string_utf16_len(&mut self, v: JsValue) -> usize {
@@ -299,9 +311,10 @@ impl JsCloneValue<'_> {
 }
 
 /// W3C IDB §7.3 "convert a key to a value": `IdbKey` → `JsValue`.  An
-/// `IdbKey::Date` is unreachable — no route produces one (see the module note)
-/// — so the arm degrades it to its numeric ms value defensively rather than
-/// materializing a `Date` object.
+/// `IdbKey::Date` is unreachable — no route stores one (`convert_to_key` can
+/// produce one, and `holds_date` stops it from being stored) — so the arm
+/// degrades it to its numeric ms value defensively rather than materializing a
+/// `Date` object.
 pub(crate) fn idb_key_to_js(vm: &mut VmInner, key: &elidex_indexeddb::IdbKey) -> JsValue {
     match key {
         elidex_indexeddb::IdbKey::Number(n) | elidex_indexeddb::IdbKey::Date(n) => {
@@ -415,6 +428,10 @@ fn reject_non_json_storable(
         // cloneable-but-not-JSON kinds here — until
         // `#11-idb-structured-clone-storage` lands.
         ObjectKind::Date(_) => Kind::Reject("a Date"),
+        // Stored as its primitive, which JSON writes as `null`.
+        ObjectKind::NumberWrapper(n) if !n.is_finite() => {
+            Kind::Reject("a Number object holding NaN or an infinity")
+        }
         ObjectKind::RegExp { .. } => Kind::Reject("a RegExp"),
         ObjectKind::ArrayBuffer => Kind::Reject("an ArrayBuffer"),
         ObjectKind::Blob => Kind::Reject("a Blob"),
@@ -507,9 +524,10 @@ fn is_error_like(vm: &VmInner, mut proto: Option<ObjectId>) -> bool {
     false
 }
 
-/// W3C IDB §5.11 "clone a value" step 3 (the caller makes the transaction
-/// inactive around it).  The clone is left on the VM stack: the caller's stack
-/// scope keeps it alive until [`clone_to_json`] is done.
+/// W3C IDB §5.11 "clone a value" steps 3-4 (the caller does steps 2 and 5,
+/// which make the transaction inactive around them).  The clone is left on the
+/// VM stack: the caller's stack scope keeps it alive until [`clone_to_json`] is
+/// done.
 ///
 /// # Errors
 ///
@@ -528,7 +546,8 @@ pub(crate) fn clone_for_storage(vm: &mut VmInner, val: JsValue) -> Result<JsValu
 ///
 /// `DataCloneError` (VM-defined) for a clone the JSON form cannot hold: see
 /// [`reject_non_json_storable`], a cycle, or nesting beyond the JSON depth cap.
-/// Primitive wrappers are stored as their primitive.
+/// Primitive wrappers are stored as their primitive (a non-finite Number
+/// wrapper is refused).
 pub(crate) fn clone_to_json(
     ctx: &mut NativeContext<'_>,
     clone: JsValue,

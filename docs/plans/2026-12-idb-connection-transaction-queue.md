@@ -745,6 +745,10 @@ ECS-native check: OO の「scheduler object が待ち行列を持ち、終わっ
   「data graph」の mode (NEW: own の data property・配列の own の要素・wrapper の内部 slot だけを読む。今の `reject_date: bool` を mode の
   enum に広げる) を足し、`clone_to_json` がそれを使う。保存される値から継承した hook の影響が消えるのは仕様への適合。
   **[仕様: Indexed Database API 3.0 §5.11 Clone a value step 3 → HTML §2.7.6 StructuredSerializeForStorage → HTML §2.7.4 StructuredSerializeInternal — どの step にも `toJSON` は無い]**
+  3 の検査には、仕様の step に無い保存形式の 1 つを足す: generator の key を書く先が JSON の形で Object にならない値 (key path の終わりや
+  途中の Array、primitive wrapper の中やその下) は、`key_path::storage_can_inject` が偽になり、`CheckedPutKey::into_record` が `None` を返して
+  呼び出しの場の DataCloneError になる。§7.2 の検査 (step 11.4.2) は仕様のまま。値に無い segment は素の Object を作るので保存できる。順は仕様の
+  step の例外と clone の例外が先。**[VM-defined: 保存形式 (JSON) の制限で、仕様に対する欠陥 — `#11-idb-structured-clone-storage`]**
   4 と 5 は同じ clone を 2 回辿る。合わせない理由: 4 の guard は JSON の保存形式だけの制限で、`#11-idb-structured-clone-storage` が形式を替える時に丸ごと消える。serializer に
   入れると IndexedDB の制限が `natives_json` に残る。どちらも script を走らせないので、2 回辿ることは観測されない。
   結果は crate の型 `key_path::KeyPathEval` (NEW: `Failure` / `Invalid` / `Unsupported` / `Key(IdbKey)` — `Unsupported` は D10) と注入の
@@ -775,13 +779,14 @@ ECS-native check: OO の「scheduler object が待ち行列を持ち、終わっ
     (仕様は generator の key を注入して成功)。`{id: new Date(0)}` は §7.4 で valid な Date の key (`IdbKey::Date`) で step 11 を通り、guard が
     Date (reject の arm) を DataCloneError にする (仕様は成功)。`{id: new Uint8Array([1])}` は §7.4 で binary の key だが crate の `IdbKey` に
     binary が無いので `Unsupported` (D10) — step 11 は DataError を出さず (仕様では valid)、guard が typed array を DataCloneError にする
-    (key path が binary を指す値は binary を含むので guard は必ず投げる。host は `debug_assert!` で固定)。DataCloneError が残る 3 つは
+    (key path が binary を指す値は binary を含むので guard は必ず投げる。guard を通っても `CheckedPutKey::into_record` が `None` を返すので、
+    保存できない key は書かれない)。DataCloneError が残る 3 つは
     仕様に対する既存の欠陥で、受け手は `#11-idb-structured-clone-storage` (保存形式 — `value.rs:17` ほか) と、Date と binary を key に使う
     ことについて `#11-idb-binary-key` (`value.rs:9-17` の doc が引く既存の slot)。C は guard の中身を変えず、位置だけを動かす。
-  - clone の上の検査と JSON の上の注入が食い違う残り: 注入 (§6.1 step 1.1.3) は今のまま backend が JSON の上で行う (`ops.rs:97`)。
-    guard を通る値で、clone では Object だが JSON では primitive になるもの (primitive wrapper) を key path の途中に持つ値
-    (`{a: new Number(1)}` に key path `a.b`) は、§7.2 の検査は真で、backend の注入が失敗して request の `Internal` error になる。原因は
-    wrapper を primitive として保存する保存形式で、受け手は同じ `#11-idb-structured-clone-storage`。
+  - clone の上の検査と JSON の上の注入の食い違い: 注入 (§6.1 step 1.1.3) は backend が JSON の上で行う。guard を通る値で、clone では
+    Object だが JSON では Object でないもの (primitive wrapper) を key path の途中に持つ値 (`{a: new Number(1)}` に key path `a.b`) と、
+    注入先が Array の値 (`[1, 2]` に `id`) は、§7.2 の検査は真になるので、上の保存形式の検査が呼び出しの場で DataCloneError にする。原因は
+    保存形式で、受け手は `#11-idb-structured-clone-storage`。
   - **同じ algorithm を使う兄弟** (draft 7、PM 1756 — draft 6 の「JSON の形の評価が残る兄弟」と §7 Q4 は解消): `IDBCursor.update` の
     in-line key の照合 (§4.9 update step 9) は add or put と同じ並びで clone の上で行う — 1. clone (step 8) → 2. 検査し直し → 3.
     `key_path::extract_key` と crate の `cursor_checks::check_cursor_update_key` (NEW: `KeyPathEval` と cursor の effective key を取り、failure・invalid・
@@ -1235,6 +1240,10 @@ draft 6 は step 11 の評価 (§7.1・§7.2) を host の `value.rs` に置い�
     `length` の枝ではなく Otherwise の枝 (`HasOwnProperty` が真 → `Get`) を通り、`{t: new String('ab')}` に key path `t.length` は Number 2
     (verified 2026-12-12 via `body IndexedDB-3 evaluate-a-key-path-on-a-value`)。index の property は valid な key path から引けない (§2.5 の
     identifier は数字で始まらない) ので観測されない。JSON の実装では wrapper は `'ab'` に開いて String の `length` の枝で同じ 2。
+  - Array の要素 `element(&mut self, v, index) -> Option<Self::Value>` (hole は `None`) と、§7.4 の `seen` に入れる同一性の印
+    `identity(&mut self, v) -> Option<Self::Identity>` (`Identity: Eq + Hash`。host は `ObjectId`。JSON の読み手は印なし — 保存された JSON は
+    共有や循環する配列を持てない)。
+  - 保存形式の側の問い `stored_as_object(&mut self, v) -> bool` (JSON の形が Object か。`key_path::storage_can_inject` だけが使う — D4)。
   - String の長さ `string_utf16_len()` (§7.1「the number of elements in value」— String の element は UTF-16 の code unit)、Array の長さ
     `array_length()` (`ToLength(Get(value, "length"))`)。
   - String の key の値 `string_key() -> Option<String>`。`None` は UTF-8 に写せない (unpaired surrogate を含む) String で、`convert_to_key`
@@ -1274,7 +1283,8 @@ draft 6 は step 11 の評価 (§7.1・§7.2) を host の `value.rs` に置い�
 - **残る差は保存形式だけ**: index の 2 つの経路は JSON (保存形式) を読む。`createIndex` の既存の行には clone が無く、put の時の index の
   key は生成した key の注入 (操作の中) の後の値から取るので、読む相手は保存形式しかない。algorithm は 1 つなので、結果が clone と違う
   値は保存形式が値を変えるものだけ — primitive wrapper (保存形式で primitive に開く。`{t: new String('ab')}` に key path `t` の index は
-  clone なら invalid で record なし、JSON では key `'ab'`)。受け手は既存の `#11-idb-structured-clone-storage` (保存形式を clone に忠実に
+  clone なら invalid で record なし、JSON では key `'ab'`) と、同じ配列を 2 か所に持つ値 (`const t=[1]; {k:[t,t]}` の `k` は clone なら
+  `seen` で invalid、JSON では同一性が失われて key が作られる)。受け手は既存の `#11-idb-structured-clone-storage` (保存形式を clone に忠実に
   する slot — 着地すれば同じ algorithm が忠実な値を読む)。新しい slot は要らない (draft 6 の §8 の提案は撤回)。
 - **base の JSON の評価と結果が違う** (C-1 に乗せられない理由、verified 2026-12-12 — §10): base の `resolve_path` (`util.rs:6-15`) は
   `serde_json::Value` の `get(segment)` だけで、(1) String と Array の `length` を引けない、(3) 空の key path `""` を「値そのもの」に
@@ -1590,8 +1600,9 @@ C-2-ops の X19〜X25・X29・X36 は同時に生きる 2 つの transaction を
   | R-3 のうち transaction が committing の時 | 元の error で `error`、その後 abort | 取り消しても **その error で abort**。`request.error` は AbortError、`tx.error` が元の error、`complete` は無い。**[VM-defined: committing を配送の時点で見ること — 仕様はほかの結果も許す、X25]** | §5.6 step 5.3、§5.5 step 5・6・7 | X25 |
 
   **直しを書く前に赤い test で再現を確かめる** (X22〜X25・X29 のすべて。X30 は 2 つの root を両方外した形で赤を見る (片方では緑のまま — D4)。X36 は検査し直しを外した形で赤を見る。R-2 と key generator は再現していない)。
-  - C-1 の実装で D4 と形が違う所: `check_put_key_post` は検査済みの入力 `ops::PutRecord` (値・key の決定・検査した metadata) を返し、
-    `RequestOperation::Put` / `Add` はそれを持つ (値の JSON を 2 度解析しない。検査していない入力は公開の書き込みの入口に渡せない)。D4 の
+  - C-1 の実装で D4 と形が違う所: `check_put_key_post` (`put_key.rs`) は検査済みの key の決定 `CheckedPutKey` (key の決定・検査した metadata) を
+    返し、`into_record` が保存する JSON と合わせて `ops::PutRecord` にする (保存できない key は `None`)。
+    `RequestOperation::Put` / `Add` は `PutRecord` を持つ (値の JSON を 2 度解析しない。検査していない入力は公開の書き込みの入口に渡せない)。D4 の
     「取り出した key を所有データとして操作に渡す」はこの型の中で行う。index の読みの variant は store の variant と 1 つで、出所を
     `RecordSource` で持つ。clone の後の metadata の読み直しは C-2-queue で消える (D4)。
   - base では structured clone が own の getter を走らせ (#1142)、key の変換が配列の getter を走らせる (#1123) ので、X15 (ii) と X15 (iv) は
@@ -2259,9 +2270,11 @@ PM が pmo に渡す文言。`#11-idb-connection-queue` の範囲は C-3 の着�
   binary は `KeyPathEval::Unsupported` (NEW: C-2-ops) になる (`IdbKey` に variant が無い)。この slot に残るもの: 明示の key の変換で Date と binary を受けること、`IdbKey` の binary の variant、保存 (`idb_key_to_json` と注入) と
   読み戻し、UTF-8 に写せない String (対の無い surrogate) の key。Trigger と Re-eval は変えない。」
 - **`#11-idb-structured-clone-storage` (C-2-ops の着地で本文に足す)**: 「prereq C-2-ops (<PR>、<sha>) の後に、保存形式だけが原因で仕様と違うもの: (a) primitive wrapper は primitive に開いて保存される (読み戻した値と、
-  その値の上の index の key)、(b) key path の途中に primitive wrapper を持つ値への key の注入は、検査を通った後に操作の中で失敗する、(c) `undefined`・Date・binary を含む値は step 11 を通った後に DataCloneError。
-  (d) Array の自分の enumerable な文字列 key のうち添字でない物を持つ値は DataCloneError で断る (仕様は保存して残す。例: `str.match()` の結果)。
-  (e) crate の JSON の読み手が読めない値 (対の無い surrogate を含む文字列、128 段以上の入れ子) は、index のある store では操作が UnknownError で失敗する (仕様は index に載せる)。
+  その値の上の index の key)。同じ配列を 2 か所に持つ値 (`const t=[1]; {k:[t,t]}`) は、JSON が同一性を失うので、仕様は key を与えないのに
+  index の key が作られる。有限でない値を持つ Number の wrapper は DataCloneError で断る、(b) key path が primitive wrapper を通るか、
+  注入先が Array で終わる値への key の注入は、呼び出しの場で DataCloneError で断る (保存形式 (JSON) の制限で、仕様に対する欠陥)、(c) `undefined`・Date・binary を含む値は step 11 を通った後に DataCloneError。
+  (d) Array の自分の enumerable な文字列 key のうち添字でない物を持つ値は DataCloneError で断る (仕様は保存して残す。例: `str.match()` の結果。保存形式 (JSON) の制限で、仕様に対する欠陥)。
+  (e) crate の JSON の読み手が読めない値 (対の無い surrogate を含む文字列、128 段以上の入れ子) は、index のある store または自動の番号の注入では操作が UnknownError で失敗する (仕様は index に載せ、key を注入する)。
   形式を替える時に `reject_non_json_storable` と `clone_to_json` が一緒に消える。」
 - `#11-idb-connection-queue` → **範囲を狭める (閉じない)**: 「同じ backend の上の transaction の直列化 (§2.7.2、作成順の 1 つずつ、start は
   database task、始まる前の request の記録、upgrade の transaction も同じ順) と、同じ VM の中の connection queue (§2.8.2、§5.1 step 1〜3・

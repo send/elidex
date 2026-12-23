@@ -299,7 +299,7 @@ pub fn update_indexes_for_put(
         return Ok(());
     }
     let pk_bytes = primary_key.serialize();
-    let value = parse_stored_value(value)?;
+    let value = util::parse_stored_value(value, "the index")?;
 
     for idx in &indexes {
         let idx_table = util::index_table_name(db_name, store_name, &idx.name);
@@ -465,18 +465,6 @@ pub fn get_index_meta(
         })
 }
 
-/// A stored value, to read index keys from.  The JSON reader refuses some of
-/// what the storage form holds (an unpaired surrogate, deep nesting); such a
-/// value is an error here, never a record left out of an index
-/// (`#11-idb-structured-clone-storage`).
-fn parse_stored_value(value: &str) -> Result<Value, BackendError> {
-    serde_json::from_str(value).map_err(|e| {
-        BackendError::Internal(format!(
-            "the stored value cannot be read for the index: {e}"
-        ))
-    })
-}
-
 /// The index keys of a stored value (§6.1 "store a record" step 5): none when
 /// the key path yields no valid key; with `multi_entry`, one per subkey of an
 /// array key.
@@ -517,7 +505,11 @@ fn populate_index(
         get_index_meta(backend, db_name, store_name, index_name).is_ok_and(|m| m.unique);
 
     for (pk_bytes, value) in &rows {
-        let index_keys = extract_index_keys(&parse_stored_value(value)?, key_path, multi_entry);
+        let index_keys = extract_index_keys(
+            &util::parse_stored_value(value, "the index")?,
+            key_path,
+            multi_entry,
+        );
         for ik in &index_keys {
             let ik_bytes = ik.serialize();
             backend

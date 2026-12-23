@@ -215,7 +215,8 @@ const THREE: &str = "const s = db.createObjectStore('s');
 /// backend fails is not thrown: it arrives as an `error` event at the cursor's
 /// request, and aborts the transaction unless canceled (§5.10 steps 8.3, 8.4).
 /// The got value flag is false by then, and the cursor's attributes are the old
-/// ones: the failure is not §6.7 step 9.2 "found no record".
+/// ones: the failure is not the end of the records, §6.7 step 9.2 ("If found
+/// record is not defined").
 #[test]
 fn x24_a_failed_iteration_arrives_at_the_cursors_request() {
     let calls = ["c.continue()", "c.advance(2)", "c.continuePrimaryKey(2, 2)"];

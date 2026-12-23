@@ -1,6 +1,22 @@
 //! Shared utilities for `IndexedDB` backend modules.
 
+use crate::backend::BackendError;
 use crate::key::IdbKey;
+
+/// A stored value, read for `purpose`.  The JSON reader refuses some of what the
+/// storage form holds (an unpaired surrogate, deep nesting); such a value is an
+/// error here, never a record left out of an index or written without its key
+/// (`#11-idb-structured-clone-storage`).
+pub(crate) fn parse_stored_value(
+    value: &str,
+    purpose: &str,
+) -> Result<serde_json::Value, BackendError> {
+    serde_json::from_str(value).map_err(|e| {
+        BackendError::Internal(format!(
+            "the stored value cannot be read for {purpose}: {e}"
+        ))
+    })
+}
 
 /// Convert an `IdbKey` to a `serde_json::Value`.
 pub(crate) fn idb_key_to_json(key: &IdbKey) -> serde_json::Value {
