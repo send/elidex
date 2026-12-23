@@ -758,18 +758,66 @@ fn unicode_letter_as_first_private_id_char_ok() {
     assert_eq!(out.tokens, vec![TokenKind::PrivateIdentifier(id)]);
 }
 
-// ── E1: String identity escape errors ──
+// ── §12.9.4 NonEscapeCharacter ──
+
+/// The cooked string value of `let x = <literal>;`.
+fn string_value(literal: &str) -> String {
+    let out = crate::parse_script(&format!("let x = {literal};"));
+    assert!(out.errors.is_empty(), "{literal}: {:?}", out.errors);
+    let crate::ast::StmtKind::VariableDeclaration { declarators, .. } =
+        &out.program.stmts.get(out.program.body[0]).kind
+    else {
+        panic!("{literal}: expected a declaration");
+    };
+    let init = declarators[0].init.expect("initializer");
+    let atom = match &out.program.exprs.get(init).kind {
+        crate::ast::ExprKind::Literal(crate::ast::Literal::String(atom)) => *atom,
+        crate::ast::ExprKind::Template(template) => template.quasis[0].cooked.expect("cooked"),
+        other => panic!("{literal}: {other:?}"),
+    };
+    String::from_utf16(out.program.interner.get(atom)).expect("well formed")
+}
 
 #[test]
-fn string_identity_escape_error() {
-    let out = crate::parse_script(r#"let x = "\a";"#);
-    assert!(
-        out.errors
-            .iter()
-            .any(|e| e.message.contains("Invalid escape")),
-        "Expected identity escape error: {:?}",
-        out.errors
-    );
+fn non_escape_character_stands_for_itself() {
+    for (escaped, value) in [
+        (r#""\a""#, "a"),
+        (r#""<\/script>""#, "</script>"),
+        (r#""\$""#, "$"),
+        (r#""\ ""#, " "),
+        ("'\\\u{e9}'", "\u{e9}"),
+        ("'\\\u{2014}z'", "\u{2014}z"),
+        ("'\\\u{1F600}z'", "\u{1F600}z"),
+        (r"`\a\/`", "a/"),
+        ("`\\\u{1F600}`", "\u{1F600}"),
+        ("'a\\\u{2028}b'", "ab"),
+        ("'a\\\u{2029}b'", "ab"),
+        ("'a\\\r\nb'", "ab"),
+    ] {
+        assert_eq!(string_value(escaped), value, "{escaped}");
+    }
+}
+
+#[test]
+fn numeric_and_truncated_escapes_are_errors() {
+    for src in [
+        r#""\1""#,
+        r#""\7""#,
+        r#""\8""#,
+        r#""\9""#,
+        r#""\00""#,
+        r#""\x""#,
+        r#""\x4""#,
+        r#""\u""#,
+        r#""\u{}""#,
+        r"`\1`",
+        r"`\8`",
+        r"`\x`",
+        r"`\u`",
+    ] {
+        let out = crate::parse_script(&format!("let x = {src};"));
+        assert!(!out.errors.is_empty(), "{src}");
+    }
 }
 
 #[test]
