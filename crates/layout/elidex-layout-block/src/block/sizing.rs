@@ -64,17 +64,18 @@ impl<'a> AxisSizing<'a> {
     /// The preferred size as a content-box length. `None` is `auto`, or a percentage of an
     /// indefinite size, which behaves as `auto`.
     pub fn specified(&self, reference: Option<f32>, pb: f32) -> Option<f32> {
+        self.specified_without_floor(reference, pb)
+            .map(|size| size.max(0.0))
+    }
+
+    /// `specified`, but negative where `border-box` edges are larger than the size: a flex
+    /// base size is not floored at zero (CSS Flexbox 1 §9.2 step 3).
+    pub fn specified_without_floor(&self, reference: Option<f32>, pb: f32) -> Option<f32> {
         let specified = self
             .preferred
             .used_value(reference)
             .filter(|px| px.is_finite());
-        specified.map(|size| {
-            if self.border_box {
-                (size - pb).max(0.0)
-            } else {
-                crate::sanitize(size)
-            }
-        })
+        specified.map(|size| if self.border_box { size - pb } else { size })
     }
 
     /// The box's content-box size on this physical axis where its own style makes it definite:

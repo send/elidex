@@ -2295,6 +2295,7 @@ dependencies = [
  "elidex-plugin",
  "fontdb",
  "icu_properties",
+ "linebender_resource_handle",
  "rustybuzz",
  "unicode-normalization",
  "unicode-segmentation",
@@ -2314,6 +2315,7 @@ dependencies = [
  "egui-winit",
  "elidex-a11y",
  "elidex-api-canvas",
+ "elidex-api-fetch",
  "elidex-api-sw",
  "elidex-api-workers",
  "elidex-css",
@@ -5491,6 +5493,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",

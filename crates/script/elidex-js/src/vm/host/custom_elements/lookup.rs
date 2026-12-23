@@ -159,7 +159,7 @@ pub(crate) fn native_ce_upgrade(
                 // `customElements.upgrade()` never upgrades them (the
                 // definition lookup against their (null) registry is
                 // always null).
-                if matches!(state.state, CEState::Undefined)
+                if matches!(state.state, CEState::Undefined | CEState::Precustomized)
                     && matches!(
                         state.registry,
                         elidex_custom_elements::RegistryAssociation::Document

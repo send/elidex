@@ -391,6 +391,10 @@ fn native_worker_close(
     _this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    // HTML “close a worker” step 1 discards local tasks. Messages already
+    // sent to the parent belong to its queue.
+    ctx.vm.pending_tasks.clear();
+    ctx.vm.deferred_tasks.clear();
     ctx.vm.worker_close_requested = true;
     Ok(JsValue::Undefined)
 }

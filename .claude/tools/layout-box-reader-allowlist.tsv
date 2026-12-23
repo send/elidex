@@ -122,9 +122,10 @@ producer	crates/layout/elidex-layout-table/src/lib.rs	let mut cell_layout_boxes:
 producer	crates/layout/elidex-layout-table/src/lib.rs	return LayoutBox::default().into();
 producer	crates/layout/elidex-layout-table/src/tracks.rs	LayoutBox {
 import	crates/layout/elidex-layout-table/src/tracks.rs	use elidex_plugin::{LayoutBox, Rect};
+test	crates/layout/elidex-layout/src/hit_test.rs	let bb = dom.world().get::<&LayoutBox>(inline).unwrap().border_box();
 pending-migration:C-3c	crates/layout/elidex-layout/src/hit_test.rs	let layout_box_opt = dom.world().get::<&LayoutBox>(entity).ok();
 test	crates/layout/elidex-layout/src/hit_test.rs	let lb = LayoutBox {
-import	crates/layout/elidex-layout/src/hit_test.rs	use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector};
+import	crates/layout/elidex-layout/src/hit_test.rs	use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector, Visibility};
 import	crates/layout/elidex-layout/src/layout/mod.rs	ComputedStyle, CssSize, Display, LayoutBox, PageSelector, Position, PreparedPages, Size,
 producer	crates/layout/elidex-layout/src/layout/mod.rs	FormattingContext::Contents => LayoutBox {
 producer	crates/layout/elidex-layout/src/layout/mod.rs	lb: &LayoutBox,

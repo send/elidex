@@ -34,7 +34,7 @@ pub(super) struct GcRoots<'a> {
     /// moved the storage to this dedicated stack.
     pub(super) saved_completion_stack: &'a [JsValue],
     pub(super) current_exception: JsValue,
-    pub(super) proto_roots: [Option<ObjectId>; 215],
+    pub(super) proto_roots: [Option<ObjectId>; 229],
     /// Per-subclass TypedArray prototype slots, addressed by
     /// [`super::super::value::ElementKind::index`].  Held as a borrowed
     /// slice rather than inlined into `proto_roots` so all eleven
@@ -196,7 +196,7 @@ pub(super) struct GcRoots<'a> {
     /// dispatch step will read — tracing them here keeps the payload
     /// alive if GC triggers between `postMessage` and `drain_tasks`.
     #[cfg(feature = "engine")]
-    pub(super) deferred_notifications:
+    pub(super) deferred_tasks:
         &'a std::collections::VecDeque<super::super::host::pending_tasks::PendingTask>,
     #[cfg(feature = "engine")]
     pub(super) pending_tasks:
@@ -464,11 +464,7 @@ pub(super) fn mark_roots(
     // burst, say) would otherwise collect a message payload whose
     // only reference lives inside a `PendingTask::PostMessage`.
     #[cfg(feature = "engine")]
-    for task in roots
-        .pending_tasks
-        .iter()
-        .chain(roots.deferred_notifications)
-    {
+    for task in roots.pending_tasks.iter().chain(roots.deferred_tasks) {
         match task {
             super::super::host::pending_tasks::PendingTask::PostMessage {
                 target_window_id,

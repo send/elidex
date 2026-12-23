@@ -6,7 +6,7 @@
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
     block::{inline_geometry, AxisSizing, InlineGeometry},
-    horizontal_pb, sanitize_border, total_gap, vertical_pb, BreakTokenData, EmptyContainerParams,
+    horizontal_pb, sanitize_border, vertical_pb, BreakTokenData, EmptyContainerParams,
     FormattingDispatch, LayoutInput, MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
@@ -21,9 +21,11 @@ use elidex_plugin::{CssSize, Dimension, Display, FlexBasis, Visibility};
 mod algo;
 mod align;
 mod baseline;
+mod flexible_lengths;
 mod fragment;
 mod helpers;
 mod main_size;
+mod rounds;
 
 #[cfg(test)]
 #[allow(unused_must_use)]
@@ -96,6 +98,7 @@ impl FlexContext {
 
 /// CSS Flexbox §9.2: percentages use the physical inner main size.
 /// An unresolved percentage needs content sizing even when iteration uses a finite bound.
+/// The content-box size is not floored at zero, so `border-box` edges can make it negative.
 fn resolve_flex_basis(
     style: &ComputedStyle,
     horizontal: bool,
@@ -103,11 +106,11 @@ fn resolve_flex_basis(
     pb: f32,
 ) -> Option<f32> {
     if style.flex_basis.is_auto() {
-        return AxisSizing::new(style, horizontal).specified(reference, pb);
+        return AxisSizing::new(style, horizontal).specified_without_floor(reference, pb);
     }
     let size = style.flex_basis.used_value(reference)?;
     Some(if style.box_sizing == BoxSizing::BorderBox {
-        (size - pb).max(0.)
+        size - pb
     } else {
         size
     })
@@ -138,7 +141,8 @@ pub(crate) struct FlexItem {
     pub(crate) entity: Entity,
     pub(crate) source_order: usize,
     pub(crate) order: i32,
-    /// Flex base size before min/max clamping (CSS Flexbox §9.2 step 3).
+    /// Flex base size before min/max clamping (CSS Flexbox §9.2 step 3). It is negative where
+    /// `border-box` edges are larger than the specified size.
     pub(crate) flex_base_size: f32,
     /// Hypothetical main size: flex base size clamped by min/max (§9.5 step 5).
     pub(crate) hypo_main: f32,
@@ -174,7 +178,7 @@ pub(crate) struct FlexItem {
     pub(crate) margin_main_end_auto: bool,
     pub(crate) margin_cross_start_auto: bool,
     pub(crate) margin_cross_end_auto: bool,
-    /// Flex §4.4: visibility:collapse — item participates in sizing but renders at zero main size.
+    /// Flex §4.4: visibility:collapse — the item takes part in the first round only.
     pub(crate) collapsed: bool,
     /// First baseline offset from the item's margin-box cross-start edge.
     ///
@@ -220,6 +224,8 @@ pub(crate) struct FlexContext {
     pub(crate) justify: JustifyContent,
     pub(crate) align_items: AlignItems,
     pub(crate) align_content: AlignContent,
+    pub(crate) main_sizing: main_size::ContainerSizing,
+    pub(crate) cross_sizing: main_size::ContainerSizing,
     /// The container's own definite height (for children's percentage height resolution).
     pub(crate) resolved_height: Option<f32>,
     /// Gap between items on the main axis.
@@ -318,6 +324,21 @@ pub fn layout_flex(
     } else {
         height_sizing
     };
+    // CSS Flexbox 1 §9.6 (#cross-alignment) step 3: the formatting context of the container
+    // gives its used cross size. An inline-axis width is the width of the content box also when
+    // it is `auto`; an `auto` block size is the sum of the lines and the gaps between them (for
+    // the width in a vertical writing mode, `#11-vertical-flex-auto-block-size`). An `auto`
+    // height is limited by `min-height` and `max-height`.
+    let cross_sizing = if horizontal {
+        height_sizing
+    } else if style.writing_mode.is_horizontal() || width.used.is_some() || !style.width.is_auto() {
+        main_size::ContainerSizing::Known(content_width)
+    } else {
+        main_size::ContainerSizing::Content {
+            min: 0.0,
+            max: f32::INFINITY,
+        }
+    };
 
     // A probe without an assigned height also asks for the content's size under a stated height.
     let needs_content_height =
@@ -375,6 +396,8 @@ pub fn layout_flex(
         justify: style.justify_content,
         align_items: style.align_items,
         align_content: style.align_content,
+        main_sizing,
+        cross_sizing,
         resolved_height,
         gap_main,
         gap_cross,
@@ -416,92 +439,21 @@ pub fn layout_flex(
             .then(a.source_order.cmp(&b.source_order))
     });
 
-    let mut content_main =
-        needs_content_height.then(|| main_size::max_content_size(&items, ctx.gap_main));
-    let mut container_main = main_sizing.used(|| content_main.unwrap_or_default());
-    let line_ranges = algo::build_line_ranges(&items, container_main, ctx.wrap, ctx.gap_main);
-    for &(start, end) in &line_ranges {
-        algo::resolve_flexible_lengths(&mut items[start..end], container_main, ctx.gap_main);
-    }
-
-    // Flex §4.4: After flexible length resolution, collapsed items have their
-    // main size and main-axis margins zeroed so they occupy no main-axis space,
-    // but they still participate in cross-size computation (act as a strut).
-    for item in items.iter_mut().filter(|i| i.collapsed) {
-        item.final_main = 0.0;
-        item.margin_main = 0.0;
-        // Clear auto margin flags so collapsed items don't participate
-        // in auto margin free-space distribution in position_items.
-        item.margin_main_start_auto = false;
-        item.margin_main_end_auto = false;
-    }
-    // The items flexed next to the collapsed ones. The container is sized again from their
-    // final sizes: it has no space for the collapsed items, and its other items still fit
-    // (§9.4 step 4 flexes again instead: `#11-flex-collapsed-item-strut-second-round`).
+    let mut round = rounds::layout_lines(dom, &mut items, &[], &ctx, &env);
+    let mut collapsed = Vec::new();
     if items.iter().any(|item| item.collapsed) {
-        let line = main_size::longest_line(&items, &line_ranges, ctx.gap_main);
-        container_main = main_sizing.used(|| line);
-        if used_height.is_none() {
-            content_main = Some(line);
-        }
+        let struts;
+        (collapsed, struts) = rounds::take_collapsed(&mut items, &round.lines, &ctx);
+        round = rounds::layout_lines(dom, &mut items, &struts, &ctx, &env);
     }
-
-    algo::layout_items_cross(dom, &mut items, &ctx, &env);
-
-    // Read baselines from children after cross-size layout.
-    baseline::read_item_baselines(dom, &mut items, &ctx);
-
-    let line_baselines = baseline::compute_line_baselines(&items, &line_ranges, horizontal);
-    let (mut line_cross_sizes, total_line_cross) =
-        algo::compute_line_cross_sizes(&items, &line_ranges, &line_baselines);
-
-    // CSS Flexbox 1 §9.6 (#cross-alignment) step 3: the formatting context of the container
-    // gives its used cross size. An inline-axis width is the width of the content box also when
-    // it is `auto`; an `auto` block size is the sum of the lines and the gaps between them (for
-    // the width in a vertical writing mode, `#11-vertical-flex-auto-block-size`). An `auto`
-    // height is limited by `min-height` and `max-height`.
-    let content_cross = total_line_cross + total_gap(line_ranges.len(), gap_cross);
-    let container_cross = if horizontal {
-        height_sizing.used(|| content_cross)
-    } else if style.writing_mode.is_horizontal() || width.used.is_some() || !style.width.is_auto() {
-        content_width
-    } else {
-        content_cross
-    };
-    // CSS Flexbox §9.4 (#cross-sizing) step 2: a single line takes the definite container cross
-    // size, or is limited by the container's minimum and maximum.
-    if ctx.wrap == FlexWrap::Nowrap && line_cross_sizes.len() == 1 {
-        line_cross_sizes[0] = container_cross;
-    }
-    #[cfg(test)]
-    tests::LINE_SIZES.with_borrow_mut(|sizes| sizes.clone_from(&line_cross_sizes));
-    let align_content = align::apply_align_content_safety(
-        ctx.align_content,
-        container_cross,
-        &line_cross_sizes,
-        ctx.gap_cross,
-        ctx.align_content_safety,
-    );
-    let align_result = align::compute_align_content_offsets(
-        &line_cross_sizes,
-        container_cross,
-        align_content,
-        ctx.wrap,
-        ctx.gap_cross,
-    );
+    let lines = &round.lines;
 
     // Stretch items using effective line sizes (includes align-content stretch extra).
-    algo::stretch_items(&mut items, &line_ranges, &align_result.effective_line_sizes);
-
-    let lines = algo::LineGeometry {
-        line_ranges: &line_ranges,
-        line_cross_sizes: &align_result.effective_line_sizes,
-        line_offsets: &align_result.offsets,
-        line_baselines: &line_baselines,
-        container_main,
-        container_cross,
-    };
-    algo::position_items(dom, &items, &lines, &ctx, &env);
+    algo::stretch_items(&mut items, &lines.line_ranges, &lines.line_cross_sizes);
+    algo::position_items(dom, &items, lines, &ctx, &env);
+    if !collapsed.is_empty() {
+        rounds::place_collapsed(dom, &mut collapsed, &round, &ctx, &env);
+    }
 
     // --- Fragmentation (CSS Flexbox L1 §12) ---
     // If inside a fragmentainer, check whether flex lines overflow the available
@@ -512,8 +464,8 @@ pub fn layout_flex(
                 dom,
                 entity,
                 &items,
-                &line_ranges,
-                &align_result.effective_line_sizes,
+                &lines.line_ranges,
+                &lines.line_cross_sizes,
                 &ctx,
                 frag,
                 resume_line,
@@ -526,23 +478,23 @@ pub fn layout_flex(
 
     // --- Container LayoutBox ---
     let content_height = if horizontal {
-        container_cross
+        lines.container_cross
     } else {
-        container_main
+        lines.container_main
     };
 
     // Flex container baseline (CSS Flexbox §9.4): first line's max baseline.
     let wrap_reverse = matches!(ctx.wrap, FlexWrap::WrapReverse);
-    let first_baseline = if !line_baselines.is_empty() && line_baselines[0] > 0.0 {
+    let first_baseline = if !lines.line_baselines.is_empty() && lines.line_baselines[0] > 0.0 {
         // First logical line's max baseline, content-box relative.
         // wrap-reverse mirrors cross positions: visual offset = container_cross - off - line_cross.
-        align_result.offsets.first().map(|&off| {
+        lines.line_offsets.first().map(|&off| {
             let cross_off = if wrap_reverse {
-                container_cross - off - align_result.effective_line_sizes[0]
+                lines.container_cross - off - lines.line_cross_sizes[0]
             } else {
                 off
             };
-            cross_off + line_baselines[0]
+            cross_off + lines.line_baselines[0]
         })
     } else if !items.is_empty() {
         // Fallback: first item's own baseline.
@@ -608,9 +560,9 @@ pub fn layout_flex(
     let natural_block_size = if !style.writing_mode.is_horizontal() {
         None
     } else if horizontal {
-        Some(content_cross)
+        Some(round.content_cross)
     } else {
-        content_main
+        round.content_main
     };
     elidex_layout_block::LayoutOutcome {
         layout_box: lb,
