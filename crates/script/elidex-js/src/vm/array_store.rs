@@ -356,8 +356,14 @@ mod tests {
     fn short_shrink_from_array_methods_probes_once() {
         for op in ["a.pop()", "a.shift()", "a.length=a.length-1"] {
             let mut vm = crate::vm::Vm::new();
-            vm.eval("globalThis.a=Array(256); for(let i=1;i<256;i++)a[i]=i;")
-                .unwrap();
+            // Keep entries sparse when shift fills the leading hole.
+            vm.eval(
+                "globalThis.a=Array(256);
+                for(let i=1;i<256;i++) Object.defineProperty(a,i,{
+                    value:i,writable:true,configurable:true
+                });",
+            )
+            .unwrap();
             PROBES.set(0);
             vm.eval(op).unwrap();
             assert_eq!(PROBES.get(), 1, "{op}");
