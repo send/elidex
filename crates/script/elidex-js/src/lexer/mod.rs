@@ -26,6 +26,8 @@ pub(crate) struct Lexer<'a> {
     pub(crate) pos: usize,
     /// After expression-end tokens, `/` is division; otherwise regexp.
     pub(crate) prev_allows_regexp: bool,
+    /// Whether the previous token was `.` or `?.`: a reserved word there is a name.
+    after_dot: bool,
     /// Byte offsets of line starts (for `SourceLocation` computation).
     pub(crate) line_starts: Vec<u32>,
     /// Errors encountered during lexing.
@@ -40,6 +42,7 @@ impl<'a> Lexer<'a> {
             source: source.as_bytes(),
             pos: 0,
             prev_allows_regexp: true,
+            after_dot: false,
             line_starts: vec![0],
             errors: Vec::new(),
             interner: StringInterner::new(),
@@ -265,7 +268,10 @@ impl<'a> Lexer<'a> {
             };
 
             let span = Span::new(start, self.pos as u32);
-            self.prev_allows_regexp = !kind.is_expression_end();
+            let dot = matches!(kind, TokenKind::Dot | TokenKind::OptChain);
+            let member_name = std::mem::replace(&mut self.after_dot, dot)
+                && matches!(kind, TokenKind::Keyword(_));
+            self.prev_allows_regexp = !member_name && !kind.is_expression_end();
             return (Token { kind, span }, had_newline);
         } // end of S1 loop
     }

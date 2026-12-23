@@ -348,6 +348,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 css_style_rule_prototype: None,
                 #[cfg(feature = "engine")]
+                next_cssom_id: 0,
+                #[cfg(feature = "engine")]
                 style_sheet_list_prototype: None,
                 #[cfg(feature = "engine")]
                 mutation_observer_prototype: None,

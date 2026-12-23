@@ -73,6 +73,9 @@ pub struct LayoutOutcome {
     /// Whether the content before `break_token` is larger than the space it had. Without a
     /// token the caller compares the size of `layout_box`. Only block layout reports it.
     pub overflows: bool,
+    /// With a `break_token`: where the content before the break ends, from the block start of
+    /// the margin box. `None` without a token, and where the formatter does not know it.
+    pub extent: Option<f32>,
     /// CSS Fragmentation L3 §3.1.1: propagated forced break-before from first child.
     pub propagated_break_before: Option<elidex_plugin::BreakValue>,
     /// CSS Fragmentation L3 §3.1.1: propagated forced break-after from last child.
@@ -87,6 +90,7 @@ impl From<LayoutBox> for LayoutOutcome {
             static_positions: std::collections::HashMap::new(),
             break_token: None,
             overflows: false,
+            extent: None,
             propagated_break_before: None,
             propagated_break_after: None,
         }

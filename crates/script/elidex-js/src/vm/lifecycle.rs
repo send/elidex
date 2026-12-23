@@ -37,6 +37,7 @@ impl Vm {
             // exists only under `engine`.
             #[cfg(feature = "engine")]
             if hd.is_bound() {
+                self.inner.next_cssom_id = hd.session().cssom_next_rule_id;
                 // `clear_mutation_hook` returns the displaced hook
                 // (currently `()`); we don't read the result — Drop
                 // on the boxed bridge handles cleanup.
@@ -159,6 +160,11 @@ impl Vm {
                 use super::wrapper_intern::WrapperKind;
                 hd.wrapper_store.retain(|key, _| {
                     key.kind.is_primary()
+                        || key.kind == WrapperKind::StyleSheet
+                        // IDs allocated after binding start at this VM's watermark.
+                        // This assumes sessions have no IDs preallocated by a different VM.
+                        // Keep weak entries for deletion and same-DOM reuse.
+                        || matches!(key.subkey, super::wrapper_intern::WrapperSubkey::RuleId(_))
                         || matches!(
                             key.kind,
                             WrapperKind::ServiceWorkerRegistration | WrapperKind::ServiceWorker
@@ -638,5 +644,10 @@ impl Vm {
 
         // Un-bind the pointers + drop the per-turn caches as the final step.
         self.unbind();
+        if let Some(hd) = self.inner.host_data.as_deref_mut() {
+            hd.cssom_identity = std::sync::Weak::new();
+            hd.wrapper_store
+                .retain(|key, _| key.kind != super::wrapper_intern::WrapperKind::StyleSheet);
+        }
     }
 }

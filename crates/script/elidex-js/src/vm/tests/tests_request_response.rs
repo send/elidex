@@ -686,19 +686,18 @@ fn request_ctor_clone_post_with_method_get_throws() {
 }
 
 #[test]
-fn request_ctor_clone_post_with_method_get_and_null_body_ok() {
+fn handover_null_init_keeps_input_body_for_get_check() {
     let mut vm = Vm::new();
-    // Clone path with explicit `body:null` clears the source's
-    // body; final state is GET + no body → no TypeError (R25.3
-    // tri-state handling).
-    assert_eq!(
-        eval_string(
-            &mut vm,
-            "var post = new Request('http://x/', {method:'POST', body:'x'}); \
-             new Request(post, {method:'GET', body:null}).method;"
-        ),
-        "GET"
-    );
+    // Fetch #dom-request steps 34–35 precede step 41.
+    assert!(eval_bool(
+        &mut vm,
+        r"
+        var post=new Request('http://x/', {method:'POST',body:'x'});
+        var r=false;
+        try { new Request(post, {method:'GET', body:null}); }
+        catch(e) { r=e instanceof TypeError && !post.bodyUsed; }
+        r;"
+    ));
 }
 
 // ---------------------------------------------------------------------------
