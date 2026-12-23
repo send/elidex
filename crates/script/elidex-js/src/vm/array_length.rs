@@ -237,6 +237,7 @@ impl VmInner {
         store.resize(new, writable == Some(false))
     }
 
+    #[inline]
     pub(super) fn array_index_key(&self, id: ObjectId, key: PropertyKey) -> Option<usize> {
         if !matches!(self.get_object(id).kind, ObjectKind::Array { .. }) {
             return None;
@@ -254,6 +255,7 @@ impl VmInner {
         store.dense(i)
     }
 
+    #[inline]
     pub(super) fn array_property(&self, id: ObjectId, key: PropertyKey) -> Option<Property> {
         let ObjectKind::Array { store } = &self.get_object(id).kind else {
             return None;

@@ -217,6 +217,7 @@ impl VmInner {
     }
 
     /// Define a fresh property whose key may have come from script.
+    #[inline]
     pub(super) fn try_define_shaped_property(
         &mut self,
         obj_id: ObjectId,
@@ -224,7 +225,9 @@ impl VmInner {
         slot: value::PropertyValue,
         attrs: shape::PropertyAttrs,
     ) -> Result<(), VmError> {
-        if self.array_index_key(obj_id, key).is_some() || self.is_array_length(obj_id, key) {
+        if matches!(self.get_object(obj_id).kind, ObjectKind::Array { .. })
+            && (self.array_index_key(obj_id, key).is_some() || self.is_array_length(obj_id, key))
+        {
             return self.define_own_property_or_throw(
                 obj_id,
                 key,
@@ -237,6 +240,7 @@ impl VmInner {
 
     /// Fixed-name registration or a known non-array target.
     /// If the object is in Dictionary mode, pushes directly.
+    #[inline]
     pub(crate) fn define_shaped_property(
         &mut self,
         obj_id: ObjectId,
@@ -245,7 +249,9 @@ impl VmInner {
         attrs: shape::PropertyAttrs,
     ) {
         assert!(
-            self.array_index_key(obj_id, key).is_none() && !self.is_array_length(obj_id, key),
+            !matches!(self.get_object(obj_id).kind, ObjectKind::Array { .. })
+                || (self.array_index_key(obj_id, key).is_none()
+                    && !self.is_array_length(obj_id, key)),
             "array descriptors require the fallible property entry"
         );
         // Descriptor validation and partial-field merging have completed.
@@ -784,6 +790,7 @@ impl VmInner {
     }
 
     /// Update an existing data property or define a new one.
+    #[inline]
     pub(crate) fn upsert_data_property(
         &mut self,
         obj_id: ObjectId,

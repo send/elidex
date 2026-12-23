@@ -105,11 +105,11 @@ pub(super) fn own_property(vm: &mut VmInner, id: ObjectId, key: PropertyKey) -> 
             ..Property::builtin(value)
         });
     }
-    if let Some(p) = vm.array_property(id, key) {
-        return Some(p);
-    }
     if let Some((slot, attrs)) = vm.get_object(id).storage.get(key, &vm.shapes) {
         return Some(Property::from_attrs(*slot, attrs));
+    }
+    if vm.is_array_length(id, key) {
+        return vm.array_property(id, key);
     }
     let PropertyKey::String(sid) = key else {
         return None;
@@ -467,6 +467,34 @@ impl OwnSnapshot {
         self,
         vm: &mut VmInner,
     ) -> Result<Vec<super::value::StringId>, VmError> {
+        // Ordinary named keys need no descriptor copy. Enumeration
+        // observes attributes only, with no Get between these checks.
+        if matches!(vm.get_object(self.source).kind, ObjectKind::Ordinary) {
+            let obj = vm.get_object(self.source);
+            let mut result = Vec::with_capacity(self.remaining.len());
+            for (pos, key) in self.remaining.enumerate() {
+                let OwnKey::Named(PropertyKey::String(s)) = key else {
+                    continue;
+                };
+                let k = PropertyKey::String(s);
+                let attrs = match &obj.storage {
+                    super::value::PropertyStorage::Shaped { shape, .. } => {
+                        let shape = &vm.shapes[*shape as usize];
+                        shape
+                            .ordered_entries
+                            .get(pos)
+                            .filter(|(name, _)| *name == k)
+                            .map(|(_, a)| *a)
+                            .or_else(|| shape.lookup(k).map(|(_, a)| a))
+                    }
+                    _ => obj.storage.get(k, &vm.shapes).map(|(_, a)| a),
+                };
+                if attrs.is_some_and(|a| a.enumerable) {
+                    result.push(s);
+                }
+            }
+            return Ok(result);
+        }
         let mut result = Vec::with_capacity(self.remaining.len());
         for (pos, key) in self.remaining.enumerate() {
             if self

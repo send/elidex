@@ -57,6 +57,10 @@ pub(super) fn nonnegative(n: f64) -> u64 {
 
 /// §7.3.18 LengthOfArrayLike. Use exotic Get, including dataset.length.
 pub(super) fn length(vm: &mut VmInner, id: ObjectId) -> Result<u64, VmError> {
+    // Array length is an own data property and never invokes script.
+    if let Some(len) = vm.get_object(id).kind.array_len() {
+        return Ok(len as u64);
+    }
     let v = vm.get_element(JsValue::Object(id), JsValue::String(vm.well_known.length))?;
     let mut roots = vm.push_stack_scope();
     roots.stack.push(v);

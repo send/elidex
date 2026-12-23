@@ -41,8 +41,18 @@ impl Output {
         Ok(())
     }
 
+    #[inline]
     fn push(&mut self, c: char) -> Result<(), VmError> {
-        self.push_str(c.encode_utf8(&mut [0; 4]))
+        let count = c.len_utf16();
+        if count > super::super::ops::STRING_LEN_LIMIT - self.units {
+            return Err(VmError::range_error("Invalid string length"));
+        }
+        self.text
+            .try_reserve(c.len_utf8())
+            .map_err(|_| VmError::range_error("JSON allocation failed"))?;
+        self.text.push(c);
+        self.units += count;
+        Ok(())
     }
 
     fn escape(&mut self, unit: u16) -> Result<(), VmError> {
@@ -88,6 +98,9 @@ impl JsonSerializer {
         holder: ObjectId,
         key: JsValue,
     ) -> Result<bool, VmError> {
+        if self.replacer_fn.is_none() && !matches!(value, JsValue::Object(_)) {
+            return self.serialize_scalar(ctx, value);
+        }
         let mut roots = ctx.vm.push_stack_scope();
         roots.stack.push(value);
         let ctx = &mut NativeContext::new_call(&mut roots);
@@ -185,7 +198,13 @@ impl JsonSerializer {
             JsValue::Number(n) => {
                 if n.is_finite() {
                     self.index_buf.clear();
-                    write_number_es(n, &mut self.index_buf);
+                    // Small nonnegative integers have the same decimal form
+                    // in ECMA-262 §7.1.12.1 and Rust, including numeric -0.
+                    if let Some(i) = super::super::ops::try_as_array_index(n) {
+                        let _ = write!(self.index_buf, "{i}");
+                    } else {
+                        write_number_es(n, &mut self.index_buf);
+                    }
                     self.output.push_str(&self.index_buf)?;
                 } else {
                     // NaN, Infinity, -Infinity → "null"

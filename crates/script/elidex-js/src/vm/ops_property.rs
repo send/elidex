@@ -76,7 +76,11 @@ pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
         let Some(obj) = vm.objects[holder.0 as usize].as_ref() else {
             break;
         };
-        let indexed = vm.array_property(holder, key);
+        let indexed = if matches!(obj.kind, ObjectKind::Array { .. }) {
+            vm.array_property(holder, key)
+        } else {
+            None
+        };
         if let Some(slot) = indexed
             .as_ref()
             .map(|p| &p.slot)
