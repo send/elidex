@@ -284,33 +284,29 @@ impl LinePacker {
             // word, or a word before an inline-block that forced the wrap) is
             // *unexpandable* — §6.4.3 falls back to `text-align-last` = start.
             // Computed before the drain so it drives BOTH the offset and the bake.
-            // Is the top-level group the line's inline-last content? (nothing — a
-            // sub-flow run or a positioned atomic — sits inline-after it). Only then
-            // does its last text run's trailing space hang; otherwise that space
-            // precedes more inline-level content and stays an opportunity.
-            let top_group_is_line_last = justify_eligible && {
-                let top_last = fa
-                    .top_level_key
-                    .and_then(|k| self.current_line_runs.get(&k))
-                    .and_then(|r| r.last())
-                    .map_or(f32::NEG_INFINITY, InlineFlowRun::inline_start);
-                let others_max = self
-                    .current_line_runs
-                    .iter()
-                    .filter(|(k, _)| Some(**k) != fa.top_level_key)
-                    .flat_map(|(_, r)| r.iter())
-                    .map(InlineFlowRun::inline_start)
-                    .chain(self.current_line_relpos_atomics.iter().map(|(_, s)| *s))
-                    .fold(f32::NEG_INFINITY, f32::max);
-                top_last >= others_max
-            };
+            // Where the last content of the other groups (a sub-flow run or a positioned
+            // atomic) starts. A space of the top-level group before it precedes more
+            // inline-level content, so it does not hang and stays an opportunity. White
+            // space alone is no content: it hangs as well at the end of the line.
+            let others_start = self
+                .current_line_runs
+                .iter()
+                .filter(|(k, _)| Some(**k) != fa.top_level_key)
+                .flat_map(|(_, r)| r.iter())
+                .filter(|run| {
+                    run.text()
+                        .is_none_or(|text| !text.chars().all(super::is_collapsible_space))
+                })
+                .map(InlineFlowRun::inline_start)
+                .chain(self.current_line_relpos_atomics.iter().map(|(_, s)| *s))
+                .fold(f32::NEG_INFINITY, f32::max);
             let top_run_opportunities = justify_eligible
                 .then(|| {
                     fa.top_level_key
                         .and_then(|k| self.current_line_runs.get(&k))
                 })
                 .flatten()
-                .map(|runs| justify_opportunity_counts(runs, top_group_is_line_last));
+                .map(|runs| justify_opportunity_counts(runs, others_start));
             let distribute = top_run_opportunities
                 .as_ref()
                 .is_some_and(|c| c.iter().sum::<usize>() > 0);
