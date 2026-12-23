@@ -64,6 +64,7 @@ mod natives_object;
 mod natives_promise;
 mod natives_promise_capability;
 mod natives_promise_combinator;
+mod natives_promise_finally;
 mod natives_promise_reaction;
 mod natives_promise_resolve;
 mod natives_regexp;

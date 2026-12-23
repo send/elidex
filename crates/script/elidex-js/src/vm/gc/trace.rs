@@ -370,8 +370,15 @@ pub(super) fn trace_work_list(
                 };
                 mark_object(state_id, obj_marks, work);
             }
-            ObjectKind::PromiseFinallyStep { on_finally, .. } => {
-                mark_object(*on_finally, obj_marks, work);
+            ObjectKind::PromiseFinallyStep { action, .. } => {
+                use super::super::object_kind::FinallyAction;
+                match action {
+                    FinallyAction::Cleanup {callback, constructor} => {
+                        mark_object(*callback, obj_marks, work);
+                        mark_object(*constructor, obj_marks, work);
+                    }
+                    FinallyAction::Restore(value) => mark_value(*value, obj_marks, work),
+                }
             }
             ObjectKind::AsyncDriverStep { gen, .. } => {
                 mark_object(*gen, obj_marks, work);
