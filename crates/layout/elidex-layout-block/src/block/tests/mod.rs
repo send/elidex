@@ -8,11 +8,13 @@ use elidex_plugin::{
 };
 use elidex_text::FontDatabase;
 
+mod empty_inline_box;
 mod float_layout;
 mod fragmentation_advanced;
 mod fragmentation_breaks;
 mod height_replaced;
 mod intrinsic_pr1;
+mod line_end_space;
 mod margin_collapse;
 mod mixed_writing_modes;
 mod position_independence;

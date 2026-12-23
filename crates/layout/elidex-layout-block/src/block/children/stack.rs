@@ -3,9 +3,10 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use elidex_ecs::{EcsDom, Entity, NodeKind, TextContent};
+use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{BreakValue, Clear, Display, Float, Point, WritingModeContext};
 
+use crate::inline::makes_line_box;
 use crate::{BreakToken, BreakTokenData, LayoutInput};
 
 use super::super::float::{FloatContext, FloatFrame};
@@ -45,21 +46,23 @@ pub fn flow_child(style: Option<&elidex_plugin::ComputedStyle>) -> FlowChild {
 }
 
 /// Whether any of these siblings puts content in the flow, so that a break before them
-/// has something after it. Text that collapses away puts none there, nor does a comment.
-fn has_flow_content(dom: &EcsDom, parent: Entity, siblings: &[Entity]) -> bool {
-    let white_space = crate::get_style(dom, parent).white_space;
-    siblings.iter().any(|&sibling| {
-        let style = crate::try_get_style(dom, sibling);
-        match flow_child(style.as_ref()) {
+/// has something after it. An inline-level one does if it makes a line box; `reference` is as
+/// in [`makes_line_box`].
+fn has_flow_content(
+    dom: &EcsDom,
+    parent: Entity,
+    siblings: &[Entity],
+    reference: Option<f32>,
+) -> bool {
+    siblings.iter().any(
+        |sibling| match flow_child(crate::try_get_style(dom, *sibling).as_ref()) {
             FlowChild::Hidden | FlowChild::OutOfFlow => false,
             FlowChild::Float | FlowChild::InFlow => true,
-            FlowChild::Inline if style.is_some() => true,
-            FlowChild::Inline => match dom.world().get::<&TextContent>(sibling) {
-                Ok(text) => !crate::inline::collapses_away(&text.0.to_scalar(), white_space),
-                Err(_) => dom.node_kind(sibling) == Some(NodeKind::Element),
-            },
-        }
-    })
+            FlowChild::Inline => {
+                makes_line_box(dom, parent, std::slice::from_ref(sibling), reference)
+            }
+        },
+    )
 }
 
 /// Stack block-level children along the block axis with margin collapse.
@@ -489,7 +492,12 @@ pub fn stack_block_children(
                 // No candidates: break after current child (overflow accepted). Without
                 // content after it there is no break point (CSS Fragmentation L3 §4.1):
                 // the children are finished, and the parent checks its own overflow.
-                if has_flow_content(dom, parent_entity, &children[idx + 1..]) {
+                if has_flow_content(
+                    dom,
+                    parent_entity,
+                    &children[idx + 1..],
+                    input.basis.inline(),
+                ) {
                     result_break_token = Some(make_block_break_token(
                         parent_entity,
                         consumed,
@@ -516,7 +524,12 @@ pub fn stack_block_children(
         if let Some(frag) = frag_ctx {
             if fragmentation::is_forced_break(child_style.break_after, frag.fragmentation_type) {
                 // §3.1.1: Only propagate break-after if this is the last content child.
-                if !has_flow_content(dom, parent_entity, &children[idx + 1..]) {
+                if !has_flow_content(
+                    dom,
+                    parent_entity,
+                    &children[idx + 1..],
+                    input.basis.inline(),
+                ) {
                     propagated_break_after = Some(child_style.break_after);
                 }
                 result_break_token = Some(make_block_break_token(
