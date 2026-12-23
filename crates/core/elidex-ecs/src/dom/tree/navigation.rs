@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use super::super::{ChildrenIter, ChildrenIterRev, EcsDom, MAX_ANCESTOR_DEPTH};
-use crate::components::{NodeKind, ShadowRoot, TagType};
+use crate::components::{ShadowRoot, TagType};
 use hecs::Entity;
 
 #[cfg(any(test, feature = "fixtures"))]

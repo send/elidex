@@ -50,6 +50,8 @@ mod table_fixup_tests;
 mod table_track_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unrendered_document_tests;
 
 use std::rc::Rc;
 use std::sync::Arc;

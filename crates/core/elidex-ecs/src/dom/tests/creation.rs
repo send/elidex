@@ -201,12 +201,9 @@ fn a_copy_of_the_document_is_not_the_root() {
     let root = dom.create_document_root();
     let html = dom.create_element_ownerless_fixture("html", Attributes::default());
     assert!(dom.append_child(root, html));
-    let deep = dom
-        .clone_subtree(root, NewNodeOwner::Document(root))
-        .unwrap();
-    let shallow = dom
-        .clone_node_shallow(root, NewNodeOwner::Document(root))
-        .unwrap();
+    let owner = dom.node_document_for_new_nodes(root);
+    let deep = dom.clone_subtree(root, &mut Vec::new(), owner).unwrap();
+    let shallow = dom.clone_node_shallow(root, owner).unwrap();
     assert!(!dom.is_document_root(deep) && !dom.is_document_root(shallow));
     assert_eq!(dom.document_root(), Some(root));
 }
