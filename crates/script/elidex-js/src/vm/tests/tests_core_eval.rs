@@ -813,3 +813,14 @@ fn eval_global_object_set_property_syncs_to_globals() {
     // lookup (GetGlobal).
     assert_eq!(eval_number("globalThis.testGlobal = 42; testGlobal;"), 42.0,);
 }
+
+#[test]
+fn eval_comma_expression_statement_runs_every_part_in_order() {
+    assert_eq!(
+        eval_string(
+            "var log = ''; var f = c => { log += c }; var x, y; \
+             f('a'), f('b'), f('c'); x = 1, y = 2; log + x + y;"
+        ),
+        "abc12"
+    );
+}

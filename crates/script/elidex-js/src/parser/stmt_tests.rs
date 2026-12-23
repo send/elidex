@@ -678,3 +678,53 @@ fn label_chain_disambiguates_async() {
         assert!(!parse(source).errors.is_empty(), "{source}");
     }
 }
+
+#[test]
+fn comma_expression_in_statement_position() {
+    for src in [
+        "a(), b();",
+        "x = 1, y = 2;",
+        "x => 1, 2;",
+        "for (a, b; c, d; e, f);",
+        "function f() { return a, b; }",
+        "throw a, b;",
+        "if (a, b);",
+        "while (a, b);",
+        "switch (a, b) {}",
+        "x[a, b];",
+        "() => (a, b);",
+        "a.b, c;",
+        "a\n, b;",
+        "label: a, b;",
+        "async x => x, y;",
+    ] {
+        let out = parse(src);
+        assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
+        assert_eq!(out.program.body.len(), 1, "{src}");
+    }
+}
+
+#[test]
+fn arrow_statement_ends_at_the_comma() {
+    let out = parse("() => a, b;");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    let StmtKind::Expression(expr) = out.program.stmts.get(out.program.body[0]).kind else {
+        panic!("Expected expression statement");
+    };
+    let ExprKind::Sequence(items) = &out.program.exprs.get(expr).kind else {
+        panic!("Expected sequence");
+    };
+    assert_eq!(items.len(), 2);
+    assert!(matches!(
+        out.program.exprs.get(items[0]).kind,
+        ExprKind::Arrow(_)
+    ));
+}
+
+#[test]
+fn incomplete_comma_expression_is_an_error() {
+    for src in ["a, ;", "a, b,;", "a b;", "x => 1,;", "a: b: ;,"] {
+        let out = parse(src);
+        assert!(!out.errors.is_empty(), "{src}");
+    }
+}
