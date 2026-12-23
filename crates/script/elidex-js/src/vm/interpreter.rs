@@ -66,7 +66,7 @@ impl VmInner {
         // inside `define` itself, corresponding to HTML §4.13.4 `define`
         // step 18 and §4.13.7 `[CEReactions]` step 4). Reaction
         // callbacks may enqueue more reactions — `flush_ce_reactions`
-        // iterates until empty (bounded by MAX_CE_DRAIN_ITERATIONS).
+        // iterates until empty.
         #[cfg(feature = "engine")]
         this.settle_tasks_and_reactions();
         drop(guard);

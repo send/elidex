@@ -1,15 +1,14 @@
-//! Custom element reaction queue drain — HTML §4.13.7 "Invoke custom
+//! Running custom element reactions — HTML §4.13.7 "invoke custom
 //! element reactions".
 //!
-//! Invoked from `VmInner::flush_ce_reactions` at script-execution /
-//! event-dispatch / microtask checkpoints. Iterates the queue until
-//! empty (callbacks may enqueue more reactions); bounded by
-//! [`MAX_CE_DRAIN_ITERATIONS`] to defend against pathological cycles.
+//! `VmInner::invoke_reactions_above` runs the reactions of the elements above
+//! a mark. `VmInner::flush_ce_reactions` is the checkpoint for the backup
+//! element queue: mark 0, then the microtasks.
 //!
 //! HTML §4.13.7 “invoke custom element reactions” catches and reports
 //! upgrade exceptions and invokes callbacks with exception behavior
-//! "report". The VM logs errors to stderr and continues draining
-//! (`#11-html-report-an-exception`). A throwing constructor also leaves
+//! "report". The VM logs errors to stderr and continues with the next
+//! reaction (`#11-html-report-an-exception`). A throwing constructor also leaves
 //! the element in `CEState::Failed` (see [`super::upgrade::invoke_upgrade`]).
 
 #![cfg(feature = "engine")]
@@ -22,63 +21,38 @@ use elidex_ecs::Entity;
 use super::super::super::value::{JsValue, NativeContext, PropertyKey, VmError};
 use super::super::super::VmInner;
 
-/// Maximum drain-wave count per `flush_ce_reactions` call. A wave =
-/// drain the queue once, invoke each reaction's callback, drain again
-/// if those callbacks enqueued more reactions. Bounded so a pathological
-/// cycle (`connectedCallback() { newCe.appendChild(otherCe) }` infinite
-/// nesting) cannot hot-loop the VM. Realistic
-/// pages drain in 1-3 waves; sites that exceed this cap get a stderr
-/// warning and their tail reactions defer to the next checkpoint.
-const MAX_CE_DRAIN_ITERATIONS: usize = 16;
-
 impl VmInner {
-    /// Drain every pending custom element reaction. Safe to call when
-    /// `HostData` is unbound (no-op).
+    /// Run every pending custom element reaction, then the microtasks if a
+    /// reaction ran. A no-op when `HostData` is unbound.
     pub(crate) fn flush_ce_reactions(&mut self) {
-        let Some(host) = self.host_data.as_deref() else {
-            return;
-        };
-        if !host.is_bound() {
-            return;
+        if self.invoke_reactions_above(0) {
+            self.drain_microtasks();
         }
+    }
 
-        for _iteration in 0..MAX_CE_DRAIN_ITERATIONS {
+    /// Run the reactions of the elements above `mark`, one element's queue to
+    /// its end before the next element's, until no element is left above it.
+    /// Returns whether a reaction ran. Runs no microtasks.
+    ///
+    /// A reaction can queue others: on the element whose queue is running, or
+    /// (an upgrade) on an element that is listed again. The operations a
+    /// callback calls have emptied their own queues when they return.
+    fn invoke_reactions_above(&mut self, mark: usize) -> bool {
+        let mut ran = false;
+        loop {
             let Some(host) = self.host_data.as_deref().filter(|h| h.is_bound()) else {
-                return;
+                return ran;
             };
-            let elements = host.ce_element_queues.take_above(0);
+            let elements = host.ce_element_queues.take_above(mark);
             if elements.is_empty() {
-                return;
+                return ran;
             }
             for entity in elements {
                 while let Some(reaction) = self.take_next_ce_reaction(entity) {
+                    ran = true;
                     let _ = invoke_one(self, reaction);
                 }
             }
-            // HTML "Cleanup after handling a reaction" — perform a
-            // microtask checkpoint after each batch so Promise
-            // reactions queued inside lifecycle callbacks
-            // (`constructor(){ fetch().then(...) }` pattern) drain
-            // before the next CE reaction batch runs. Without this,
-            // microtasks would only fire after the OUTER eval-tail
-            // drain, observably one tick late vs Chrome.
-            self.drain_microtasks();
-        }
-
-        // F13: only warn on real overflow — the loop above always
-        // exits early via `queue.is_empty()` when drained, so reaching
-        // here means we exhausted MAX_CE_DRAIN_ITERATIONS waves AND
-        // the queue is STILL non-empty.
-        let still_pending = self
-            .host_data
-            .as_deref()
-            .and_then(|h| h.is_bound().then_some(h))
-            .is_some_and(|h| h.ce_element_queues.length() > 0);
-        if still_pending {
-            eprintln!(
-                "[CE] reaction drain hit max iterations ({MAX_CE_DRAIN_ITERATIONS}); \
-                 some lifecycle callbacks deferred to the next checkpoint"
-            );
         }
     }
 

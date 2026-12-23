@@ -168,9 +168,7 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
             // surface as VmError::internal AND mark the entity Failed
             // so a re-enqueue loop cannot form (D-17b R12 G12-1).
             // Without the Failed transition, the entity would stay in
-            // CEState::Undefined and re-eligible for upgrade →
-            // reaction-queue churn bounded only by
-            // MAX_CE_DRAIN_ITERATIONS.
+            // CEState::Undefined and re-eligible for upgrade.
             finalize_failure_shim(ctx, entity);
             return Err(VmError::internal(
                 "invoke_upgrade: lookup_by_constructor returned None after \
