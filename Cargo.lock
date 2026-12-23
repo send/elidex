@@ -2230,15 +2230,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "elidex-plugin-macros"
-version = "0.1.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
 name = "elidex-render"
 version = "0.1.0"
 dependencies = [
