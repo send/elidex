@@ -142,8 +142,11 @@ pub(super) fn compile_unary_expr(
 }
 
 /// §13.5.1.2 `delete UnaryExpression`. A member Reference reaches it through
-/// parentheses and optional chains; any other operand is evaluated and the
-/// result is `true`.
+/// parentheses and optional chains; an operand that is not a Reference is
+/// evaluated and the result is `true`.
+///
+/// Defect against §13.5.1.1: `delete (x)` and `delete o.#x` are early errors,
+/// but the parser accepts them and the result here is `true`.
 fn compile_delete(
     fc: &mut FunctionCompiler,
     prog: &Program,

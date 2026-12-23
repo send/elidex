@@ -63,7 +63,8 @@ impl MemberRef {
                 fc.emit_u32(Op::DeleteProp, idx);
             }
             Self::Elem => fc.emit(Op::DeleteElem),
-            // Deleting a private member is not lowered: the result is `true`.
+            // Defect against ECMA-262 §13.5.1.1: `delete o.#x` is an early error,
+            // which the parser does not report yet.
             Self::Private { .. } => {
                 fc.emit(Op::Pop);
                 fc.emit(Op::PushTrue);

@@ -210,12 +210,44 @@ fn private_member_forms() {
         ("(o.#m)()", "threw TypeError"),
         ("o.#m?.()", "undefined"),
         ("o?.#m?.()", "undefined"),
+        // A defect: §13.5.1.1 makes these early errors, the parser accepts them.
         ("delete o.#x", "true"),
         ("delete o?.#x", "true"),
         ("delete (o?.#x)", "true"),
     ]);
     assert_short("o = V;", "o?.#m(c(1))");
     assert_short("o = V;", "o?.#m?.(c(1))");
+}
+
+/// §13.3.6.1, §13.3.9.1: the base, the key, the read of the callee and the
+/// arguments happen once each, in this order. `delete` does not read.
+#[test]
+fn operands_are_evaluated_once_in_order() {
+    const LOG: &str = "
+var log = '';
+function b() { log += 'b'; return { tag: 'b', get m() { log += 'g'; return f; } }; }
+function key() { log += 'k'; return 'm'; }
+function a() { log += 'a'; return 1; }
+";
+    let mut wrong = Vec::new();
+    for (expr, expected) in [
+        ("b()[key()](a())", "b:1 bkga"),
+        ("(b()[key()])(a())", "b:1 bkga"),
+        ("b()[key()]?.(a())", "b:1 bkga"),
+        ("b()?.[key()](a())", "b:1 bkga"),
+        ("(b()?.[key()])(a())", "b:1 bkga"),
+        ("(b()?.[key()])?.(a())", "b:1 bkga"),
+        ("(b()?.m)(a())", "b:1 bga"),
+        ("delete (b()[key()])", "true bk"),
+        ("delete b()?.[key()]", "true bk"),
+        ("delete (b()?.m)", "true b"),
+    ] {
+        let actual = run(&format!("{LOG} var out = String({expr}); out + ' ' + log"));
+        if actual != expected {
+            wrong.push(format!("{expr}: {actual:?}, expected {expected:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// The expression, between two neighbours, as array elements and as call
@@ -314,6 +346,7 @@ fn every_form_leaves_one_value() {
         (NONE, "o.#m?.()", "undefined"),
         (NONE, "o?.#m?.()", "undefined"),
         (NO_O, "o?.#m?.()", "undefined"),
+        // Early errors by §13.5.1.1 that the parser accepts.
         (NONE, "delete o.#x", "true"),
         (NONE, "delete o?.#x", "true"),
         (NO_O, "delete o?.#x", "true"),
@@ -451,6 +484,7 @@ const BYTECODE: &[(&str, &str)] = &[
   0043: ReturnUndefined
 "#,
     ),
+    // An early error by §13.5.1.1 that the parser accepts.
     (
         "delete this.#x;",
         r"=== Script ===
