@@ -262,6 +262,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // drain): `drain_timers`, `WindowInbox::deliver`, `tick_network`,
         // `drain_worker_messages`, plus the re-render.
         let now = Instant::now();
+        let mut render = crate::task_turn::TurnRender::default();
         let mut needs_render = iframe::advance_document_animation_frames(state, now);
 
         if state
@@ -270,7 +271,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
             .next_timer_deadline()
             .is_some_and(|d| d <= now)
         {
-            needs_render |= state.pipeline.pump_host_turn().unwrap_or(false);
+            state.pipeline.pump_into(&mut render);
         }
 
         if state
@@ -279,7 +280,10 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         {
             *last_frame = now;
         }
-        needs_render |= state.iframes.inbox.deliver(&mut state.pipeline);
+        state
+            .iframes
+            .inbox
+            .deliver(&mut state.pipeline, &mut render);
 
         for change in state.pipeline.runtime.take_pending_storage_changes() {
             let _ = state.channel.send(ContentToBrowser::StorageChanged {
@@ -400,10 +404,14 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // driven DOM mutation is restored by the inclusive-descendants version-
         // delta below (stage 2d-2), which subsumed the boa per-drain `has_js_events`
         // bool this block used to carry.
+        render.before_tasks(&state.pipeline);
         state.pipeline.tick_network();
 
         // §4.3.8: worker-drive needs_render now comes from the version-delta (stage 2d-2).
+        render.before_tasks(&state.pipeline);
         state.pipeline.drain_worker_messages();
+
+        needs_render |= render.needs_render(&state.pipeline);
 
         iframe::tick_iframe_timers(state);
 

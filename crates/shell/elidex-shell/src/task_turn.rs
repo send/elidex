@@ -11,7 +11,6 @@ thread_local! {
     pub(crate) static SNAPSHOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[derive(PartialEq)]
 pub(super) struct RenderInputs {
     version: u64,
     viewport: Size,
@@ -21,7 +20,6 @@ pub(super) struct RenderInputs {
 
 // Live values and selection can change without an attribute write.
 // Query just the control archetypes, never walk the document.
-#[derive(PartialEq)]
 struct Control {
     entity: Entity,
     value: DomString,
@@ -30,6 +28,38 @@ struct Control {
     selection: (usize, usize, usize),
     selected: i32,
     options: Vec<bool>,
+}
+
+/// A host turn can drain several message generations. Keep one baseline
+/// from the first message through the last drain, including network and
+/// worker checkpoints. No queued work means no form-value copies.
+#[derive(Default)]
+pub(crate) enum TurnRender {
+    #[default]
+    Idle,
+    Compare(RenderInputs),
+    Required,
+}
+
+impl TurnRender {
+    pub(crate) fn before_tasks(&mut self, pipeline: &PipelineResult) {
+        if matches!(self, Self::Required) || !pipeline.runtime.has_queued_tasks() {
+            return;
+        }
+        if !pipeline.runtime.has_only_window_messages() {
+            *self = Self::Required;
+        } else if matches!(self, Self::Idle) {
+            *self = Self::Compare(pipeline.render_inputs());
+        }
+    }
+
+    pub(crate) fn needs_render(self, pipeline: &PipelineResult) -> bool {
+        match self {
+            Self::Idle => false,
+            Self::Compare(before) => pipeline.render_changed(&before),
+            Self::Required => true,
+        }
+    }
 }
 
 impl PipelineResult {
@@ -66,7 +96,43 @@ impl PipelineResult {
     pub(super) fn render_changed(&self, before: &RenderInputs) -> bool {
         self.runtime.has_pending_scroll()
             || self.has_dirty_canvas()
-            || self.render_inputs() != *before
+            || self.dom.inclusive_descendants_version(self.document) != before.version
+            || self.viewport != before.viewport
+            || elidex_dom_api::focus::current_focus(&self.dom, self.document) != before.focus
+            || !self.controls_unchanged(&before.controls)
+    }
+
+    fn controls_unchanged(&self, before: &[Control]) -> bool {
+        let mut saved = before.iter();
+        for (entity, state) in self
+            .dom
+            .world()
+            .query::<(Entity, &FormControlState)>()
+            .iter()
+        {
+            let Some(old) = saved.next() else {
+                return false;
+            };
+            if entity != old.entity
+                || state.value != old.value
+                || state.checked != old.checked
+                || state.indeterminate != old.indeterminate
+                || (
+                    state.cursor_pos(),
+                    state.selection_start(),
+                    state.selection_end(),
+                ) != old.selection
+                || state.selected_index != old.selected
+                || !state
+                    .options
+                    .iter()
+                    .map(|o| o.selected)
+                    .eq(old.options.iter().copied())
+            {
+                return false;
+            }
+        }
+        saved.next().is_none()
     }
 
     /// Embedded and inline documents do not have ContentState's scroll
@@ -104,13 +170,23 @@ impl PipelineResult {
         if !self.runnable() {
             return None;
         }
-        // Compare only message turns. The snapshot cannot see independent
-        // font, media or animation state. CSSOM edits and class changes
-        // invalidate the document version. Real timers always request paint.
-        let before = (self.runtime.has_only_window_messages()
-            && !self.runtime.has_due_timer(std::time::Instant::now()))
-        .then(|| self.render_inputs());
+        let mut render = TurnRender::default();
+        self.pump_into(&mut render);
+        Some(render.needs_render(self))
+    }
+
+    pub(crate) fn pump_into(&mut self, render: &mut TurnRender) {
+        // The comparison cannot see independent font, media or animation
+        // state. CSSOM edits and class changes invalidate the document version.
+        // Real timers always request paint, even if scheduled during a drain.
+        if self.runtime.has_due_timer(std::time::Instant::now()) {
+            *render = TurnRender::Required;
+        } else {
+            render.before_tasks(self);
+        }
         let (timer, _) = self.drain_timers_with_activity();
-        Some(timer || before.is_none_or(|inputs| self.render_changed(&inputs)))
+        if timer {
+            *render = TurnRender::Required;
+        }
     }
 }

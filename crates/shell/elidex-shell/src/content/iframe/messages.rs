@@ -81,8 +81,11 @@ impl WindowInbox {
         std::mem::take(&mut *self.mailbox.lock().unwrap())
     }
 
-    /// Return whether running the accepted messages requires a paint.
-    pub(in crate::content) fn deliver(&self, pipeline: &mut PipelineResult) -> bool {
+    pub(in crate::content) fn deliver(
+        &self,
+        pipeline: &mut PipelineResult,
+        render: &mut crate::task_turn::TurnRender,
+    ) {
         let mut accepted = false;
         for (target, msg) in self.take() {
             if self.permits(pipeline, &target, &msg) {
@@ -94,15 +97,10 @@ impl WindowInbox {
                 accepted = true;
             }
         }
-        if !accepted {
-            return false;
+        if accepted {
+            render.before_tasks(pipeline);
+            pipeline.run_queued_tasks();
         }
-        let before = pipeline
-            .runtime
-            .has_only_window_messages()
-            .then(|| pipeline.render_inputs());
-        pipeline.run_queued_tasks();
-        before.is_none_or(|inputs| pipeline.render_changed(&inputs))
     }
 
     pub(in crate::content) fn permits(
@@ -162,7 +160,9 @@ mod tests {
             .is_ok());
         assert_eq!(p.runtime.eval_string("order"), "ab");
         send("d");
-        assert!(!inbox.deliver(p));
+        let mut render = crate::task_turn::TurnRender::default();
+        inbox.deliver(p, &mut render);
+        assert!(!render.needs_render(p));
         assert_eq!(p.runtime.eval_string("order"), "abcd");
     }
 
@@ -190,7 +190,9 @@ mod tests {
             origin: p.runtime.origin(),
             data: "c".into(),
         });
-        assert!(!inbox.deliver(p));
+        let mut render = crate::task_turn::TurnRender::default();
+        inbox.deliver(p, &mut render);
+        assert!(!render.needs_render(p));
         assert_eq!(p.runtime.eval_string("order"), "abc");
     }
 

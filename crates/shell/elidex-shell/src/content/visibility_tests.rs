@@ -804,3 +804,38 @@ fn idle_and_timer_turns_skip_control_snapshots() {
         assert_eq!(crate::task_turn::SNAPSHOTS.with(std::cell::Cell::get), 0);
     }
 }
+
+#[test]
+fn later_message_drains_paint_live_values() {
+    // 4 is never reached: the same three drains run without a visual change.
+    for generation in [2, 3, 4] {
+        let (mut state, _browser) =
+            build_test_content_state_with_url("<body><input id=x></body>", base());
+        state.re_render();
+        assert!(state.pipeline.eval_script(&format!(
+            "onmessage=e=>{{if(e.data<3)postMessage(e.data+1,'*');if(e.data==={generation})document.getElementById('x').value='painted'}};postMessage(0,'*')"
+        )).outcome.is_ok());
+        crate::RENDER_PASSES.with(|n| n.set(0));
+        crate::task_turn::SNAPSHOTS.with(|n| n.set(0));
+        assert!(super::event_loop::pump_turn(&mut state, &mut Instant::now()).is_continue());
+        assert!(!state.pipeline.runtime.has_queued_tasks());
+        let input = state.pipeline.dom.query_by_tag("input")[0];
+        assert_eq!(
+            state
+                .pipeline
+                .dom
+                .world()
+                .get::<&elidex_form::FormControlState>(input)
+                .unwrap()
+                .value
+                .to_scalar(),
+            if generation == 4 { "" } else { "painted" }
+        );
+        assert_eq!(crate::task_turn::SNAPSHOTS.with(std::cell::Cell::get), 1);
+        assert_eq!(
+            crate::RENDER_PASSES.with(std::cell::Cell::get),
+            u32::from(generation != 4),
+            "generation {generation}"
+        );
+    }
+}
