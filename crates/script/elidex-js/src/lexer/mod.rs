@@ -12,6 +12,7 @@
 mod ident;
 mod literal;
 mod regexp_lit;
+pub(crate) use ident::{is_id_continue, is_id_start};
 
 use crate::atom::StringInterner;
 use crate::error::{JsParseError, JsParseErrorKind};

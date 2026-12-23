@@ -354,26 +354,33 @@ fn abort_after_commit_throws_invalid_state() {
 }
 
 #[test]
-fn numeric_keypath_coerces_to_string() {
+fn key_path_option_is_converted_to_a_string() {
     with_vm(|vm| {
-        // WebIDL DOMString coercion: { keyPath: 1 } is the in-line key path
-        // "1", so add({1: ...}) extracts the key without an explicit key arg.
+        // Web IDL DOMString conversion: { keyPath: true } is the in-line key path
+        // "true", so add({true: ...}) extracts the key without an explicit key arg.
+        // { keyPath: 1 } is the path "1", which is not valid (§2.5: it is no
+        // IdentifierName) → SyntaxError (§4.4 createObjectStore step 5).
         vm.eval(
             "globalThis.__log = [];
              const open = indexedDB.open('db_kp', 1);
              open.onupgradeneeded = (e) => {
-                 const store = e.target.result.createObjectStore('s', { keyPath: 1 });
+                 const store = e.target.result.createObjectStore('s', { keyPath: true });
                  globalThis.__log.push('kp:' + store.keyPath);
+                 try { e.target.result.createObjectStore('n', { keyPath: 1 }); }
+                 catch (err) { globalThis.__log.push('1:' + err.name); }
              };
              open.onsuccess = (e) => {
                  const tx = e.target.result.transaction(['s'], 'readwrite');
                  const store = tx.objectStore('s');
-                 const add = store.add({ 1: 42, v: 'x' }); // in-line key 42
+                 const add = store.add({ true: 42, v: 'x' }); // in-line key 42
                  add.onsuccess = () => { globalThis.__log.push('key:' + add.result); };
              };",
         )
         .unwrap();
-        assert_eq!(eval_string(vm, "globalThis.__log.join(',')"), "kp:1,key:42");
+        assert_eq!(
+            eval_string(vm, "globalThis.__log.join(',')"),
+            "kp:true,1:SyntaxError,key:42"
+        );
     });
 }
 

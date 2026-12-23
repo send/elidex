@@ -21,7 +21,8 @@ pub enum RecordSource {
 }
 
 impl RecordSource {
-    pub(crate) fn db_and_store(&self) -> (&str, &str) {
+    #[must_use]
+    pub fn db_and_store(&self) -> (&str, &str) {
         match self {
             Self::ObjectStore {
                 db_name,

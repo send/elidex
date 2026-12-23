@@ -2,8 +2,8 @@
 //! (prereq C plan §6, C-1).  They record the BASE behaviour — the in-line
 //! `BEGIN` at transaction creation, no transaction queue and no connection
 //! queue, synchronous `DataError`s — so C-2 flips the entries the plan marks
-//! "反転" (X0, X1, X7, X15 (v), X16) with the diff in view; X15 (i) and (ii)
-//! stay.  Each test names the plan entry it pins and what the later slice
+//! "反転" (X0, X1, X7, X16) with the diff in view; X15 (i), (ii) and (v) hold
+//! the spec's order.  Each test names the plan entry it pins and what the later slice
 //! changes.  C1 (below) pins the one behaviour of this slice that is not a
 //! plan entry: a store deleted while `add()` / `put()` clones its value.
 //!
@@ -196,73 +196,56 @@ fn x15_i_missing_inline_key_is_a_synchronous_data_error() {
     });
 }
 
-/// Install the `toJSON` hook on `Object.prototype` around `body` (removed
-/// even when `body` throws).  The hook records `globalThis.__ran`. This checks
-/// the later JSON serialization step independently of own getters.
-fn with_to_json_hook(body: &str) -> String {
-    format!(
-        "Object.prototype.toJSON = function () {{ globalThis.__ran = true; return {{}}; }};
-         try {{ {body} }} finally {{ delete Object.prototype.toJSON; }}"
-    )
-}
-
-/// X15 (ii) (C-1 pin): §4.5 add or put step 6 runs before the clone — an
+/// X15 (ii): §4.5 add or put step 6 runs before the clone — an
 /// explicit key to an in-line-key store throws `DataError`, and the script
-/// that the clone step can run (an inherited `toJSON`) never runs.  Step 7
+/// that the clone step can run (an own getter) never runs.  Step 7
 /// (no key, no key path, no generator) likewise.  The value also carries a
 /// function property, whose clone would fail with `DataCloneError`: an
 /// implementation that cloned before the check would report that instead (or
-/// run the hook).  C-2 keeps this and adds the waiting-transaction version.
+/// run the getter).  C-2-queue adds the waiting-transaction version.
 #[test]
 fn x15_ii_step_6_and_7_throw_before_the_clone_runs_script() {
     with_vm(|vm| {
-        let log = run_put_cases(
-            vm,
-            "x15ii_inline",
-            "{ keyPath: 'id' }",
-            &with_to_json_hook("attempt('step6', () => store.put({ f() {} }, 5));"),
-        );
-        assert_eq!(log, "step6:DataError");
-        assert!(
-            !eval_bool(vm, "globalThis.__ran"),
-            "the hook must not run: step 6 precedes the clone"
-        );
-
-        let log = run_put_cases(
-            vm,
-            "x15ii_outofline",
-            "{}",
-            &with_to_json_hook("attempt('step7', () => store.put({ f() {} }));"),
-        );
-        assert_eq!(log, "step7:DataError");
-        assert!(
-            !eval_bool(vm, "globalThis.__ran"),
-            "the hook must not run: step 7 precedes the clone"
-        );
+        for (db, options, body) in [
+            (
+                "x15ii_inline",
+                "{ keyPath: 'id' }",
+                "attempt('put', () => store.put({ get x() { globalThis.__ran = true; }, f() {} }, 5));",
+            ),
+            (
+                "x15ii_outofline",
+                "{}",
+                "attempt('put', () => store.put({ get x() { globalThis.__ran = true; }, f() {} }));",
+            ),
+        ] {
+            assert_eq!(run_put_cases(vm, db, options, body), "put:DataError", "{db}");
+            assert!(
+                !eval_bool(vm, "globalThis.__ran"),
+                "{db}: the getter must not run before steps 6 and 7"
+            );
+        }
     });
 }
 
-/// Control for X15 (ii): the same hook DOES run for a `put()` that passes the
-/// step 6 / 7 checks, so the `__ran == false` assertions above are meaningful.
+/// Control for X15 (ii): the same getter DOES run for a `put()` that passes
+/// the step 6 / 7 checks, so the `__ran == false` assertions above are
+/// meaningful.
 #[test]
-fn x15_ii_control_the_hook_runs_for_a_put_that_passes_the_checks() {
+fn x15_ii_control_the_getter_runs_for_a_put_that_passes_the_checks() {
     with_vm(|vm| {
         let log = run_put_cases(
             vm,
             "x15ii_control",
             "{}",
-            &with_to_json_hook("attempt('control', () => store.put({ a: 1 }, 5));"),
+            "attempt('control', () => store.put({ get x() { globalThis.__ran = true; return 1; } }, 5));",
         );
         assert_eq!(log, "control:ok");
-        assert!(
-            eval_bool(vm, "globalThis.__ran"),
-            "the hook runs when the clone runs"
-        );
+        assert!(eval_bool(vm, "globalThis.__ran"));
     });
 }
 
 /// C1 (this slice, not a plan entry): the clone of `add()` / `put()` can run
-/// script (an inherited `toJSON`) that deletes the database.  The store's
+/// script (an own getter) that deletes the database.  The store's
 /// metadata is read again after the clone, so the call returns a request that
 /// fails with `NotFoundError` (delivered as an `error` event, whose
 /// uncancelled dispatch aborts the transaction and rolls the deletion back)
@@ -289,21 +272,14 @@ fn delete_database_during_clone(vm: &mut super::super::Vm, name: &str, method: &
         &r"globalThis.__log = [];
          const tx = globalThis.__db.transaction('s', 'readwrite');
          tx.onabort = () => globalThis.__log.push('abort');
-         const hooked = tx.objectStore('s');
-         Object.prototype.toJSON = function () {
-             delete Object.prototype.toJSON;
-             indexedDB.deleteDatabase('NAME');
-             return {};
-         };
+         const value = { get x() { indexedDB.deleteDatabase('NAME'); return 1; } };
          try {
-             const r = hooked.METHOD({});
+             const r = tx.objectStore('s').METHOD(value);
              r.onsuccess = () => globalThis.__log.push('success');
              r.onerror = () => globalThis.__log.push('error:' + r.error.name);
              globalThis.__log.push('returned');
          } catch (e) {
              globalThis.__log.push('threw:' + e.name);
-         } finally {
-             delete Object.prototype.toJSON;
          }"
         .replace("NAME", name)
         .replace("METHOD", method),
@@ -346,14 +322,15 @@ fn c1_add_after_a_clone_that_deletes_the_database_fails_with_not_found() {
     with_vm(|vm| delete_database_during_clone(vm, "c1add", "add"));
 }
 
-/// X15 (v) (C-1 pin, base): the storage-format guard (DataCloneError) runs
-/// BEFORE step 11, so these values are DataCloneError today.  C-2 moves the
-/// guard after step 11: the first two become `DataError`; the generator cases
-/// stay DataCloneError (spec expects success — existing defect, slots
+/// X15 (v): §4.5 add or put step 11 runs before the storage-format guard
+/// (`DataCloneError`, VM-defined).  Without a generator, `undefined` is a
+/// failure (§7.1) → step 11.4.1, and `{}` is an invalid key → step 11.2.
+/// The generator cases pass step 11 and meet the guard; the spec stores all
+/// three (a generated, a Date and a binary key) — an existing defect, slots
 /// `#11-idb-structured-clone-storage` and `#11-idb-binary-key`, not a core
-/// expectation).
+/// expectation.
 #[test]
-fn x15_v_storage_guard_precedes_step_11_in_base() {
+fn x15_v_step_11_precedes_the_storage_guard() {
     with_vm(|vm| {
         let log = run_put_cases(
             vm,
@@ -362,7 +339,7 @@ fn x15_v_storage_guard_precedes_step_11_in_base() {
             "attempt('undef', () => store.put({ id: undefined }));
              attempt('invalid_nan', () => store.put({ id: {}, x: NaN }));",
         );
-        assert_eq!(log, "undef:DataCloneError,invalid_nan:DataCloneError");
+        assert_eq!(log, "undef:DataError,invalid_nan:DataError");
 
         let log = run_put_cases(
             vm,
