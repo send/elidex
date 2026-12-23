@@ -50,9 +50,9 @@
 //!   `.redirect()` / `.json()`, and by `fetch()` when wrapping a
 //!   broker response).
 //! - `Request` — silent no-op for WHATWG Fetch §2.2.2 forbidden
-//!   request header names (`Cookie`, `Host`, `Origin`, `Referer`,
-//!   `Set-Cookie`, the `Sec-` / `Proxy-` prefixes, …); mutations
-//!   on non-forbidden names succeed normally.  Installed on the
+//!   request headers (`Cookie`, `Host`, `Origin`, `Referer`,
+//!   `Set-Cookie`, the `Sec-` / `Proxy-` prefixes, and forbidden method
+//!   overrides).  Installed on the
 //!   `Request` ctor's companion Headers.  Spec semantics are
 //!   "ignore", not "throw" (Fetch "validate" step 3) — asserted in
 //!   `tests_forbidden_headers.rs`.
@@ -72,7 +72,7 @@
 //! - [`mod@iteration`] — `sort and combine` + `combine` (`get` join)
 //!   and cached value pairs.
 //! - [`mod@validation`] — RFC 7230 / WHATWG §5.2 name + value
-//!   normalisation and the §2.2.2 forbidden-name set.
+//!   normalisation.
 //!
 //! State enums + struct + the registration / allocation entry
 //! points + the small helpers shared across submodules live in this
@@ -109,7 +109,7 @@ pub(in crate::vm::host) use iteration::{join_values_comma_space, pair};
 pub(in crate::vm::host) use parse_init::{
     fill_headers_from_init, parse_headers_init_entries, to_byte_string, HeadersInit,
 };
-pub(in crate::vm::host) use validation::{is_forbidden_request_header, validate_and_normalise};
+pub(in crate::vm::host) use validation::validate_and_normalise;
 // `validate_and_normalise_name` stays inside the headers/ module —
 // only `methods.rs` consumes it (`Headers.prototype.{get,has,delete}`).
 use validation::validate_and_normalise_name;
@@ -119,16 +119,16 @@ use validation::validate_and_normalise_name;
 /// Gates mutation.  `None` is fully mutable; `Immutable` rejects
 /// every modifying method with `TypeError`.  `Request` rejects
 /// **silently** (no throw) for WHATWG Fetch §2.2.2 forbidden request
-/// header names; mutations on non-forbidden names succeed.
+/// headers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HeadersGuard {
     /// Fully mutable (standalone `new Headers(...)` default).
     None,
     /// Companion Headers of a `Request` instance (WHATWG Fetch
     /// §5.3).  Mutating methods that target a §2.2.2 forbidden
-    /// request header name silently return without modifying the
+    /// request header silently return without modifying the
     /// list — the spec says these are "ignored", not "throw".
-    /// Non-forbidden names mutate normally.  Switching guard from
+    /// Allowed headers mutate normally.  Switching guard from
     /// `None` to `Request` blocks late drift: a script that does
     /// `req.headers.set('Cookie', '...')` after construction is
     /// also silently dropped, matching browsers.
@@ -303,9 +303,9 @@ pub(super) fn require_mutable(
 }
 
 /// Look up the guard on `headers_id` and return `true` if the
-/// already-lowercased `name_sid` should be silently ignored under
+/// header name and value should be silently ignored under
 /// that guard.  Currently only `HeadersGuard::Request` short-
-/// circuits (forbidden request header names per WHATWG Fetch §2.2.2);
+/// circuits (forbidden request headers per WHATWG Fetch §2.2.2);
 /// other guards return `false` so existing append/set/delete
 /// behaviour is unchanged.
 ///
@@ -317,6 +317,7 @@ pub(super) fn is_blocked_by_guard(
     ctx: &NativeContext<'_>,
     headers_id: ObjectId,
     name_sid: StringId,
+    value_sid: Option<StringId>,
 ) -> bool {
     let guard = ctx
         .vm
@@ -327,7 +328,12 @@ pub(super) fn is_blocked_by_guard(
         return false;
     }
     let name = ctx.vm.strings.get_utf8(name_sid);
-    is_forbidden_request_header(&name)
+    // Fetch §5.2 delete validates with the empty value.
+    elidex_api_fetch::is_forbidden_request_header(&name, || {
+        value_sid
+            .map(|id| ctx.vm.strings.get_utf8(id))
+            .unwrap_or_default()
+    })
 }
 
 /// Extract `(name, value)` args from a 2-argument method call,
@@ -369,7 +375,7 @@ pub(super) fn append_entry(
     name_sid: StringId,
     value_sid: StringId,
 ) -> Result<(), VmError> {
-    // Forbidden-name filter for the two callers that funnel here:
+    // Forbidden header filter for the two callers that funnel here:
     // [`methods::native_headers_append`] (JS-facing `Headers.append`) and
     // [`fill_headers_from_init`] (init.headers ctor parse).
     // Spec semantics: silent ignore, not throw.
@@ -383,7 +389,7 @@ pub(super) fn append_entry(
     // which is not in WHATWG Fetch §2.2.2's forbidden list.  Routing
     // those through `append_entry` would be redundant work on a
     // hot Request-clone path.
-    if is_blocked_by_guard(ctx, headers_id, name_sid) {
+    if is_blocked_by_guard(ctx, headers_id, name_sid, Some(value_sid)) {
         return Ok(());
     }
     if let Some(state) = ctx.vm.headers_states.get_mut(&headers_id) {
