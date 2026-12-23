@@ -1,5 +1,15 @@
 //! Response protocol types (WHATWG Fetch §2.2.6 Responses and §5.5 Response class).
 
+/// Fetch §5.5, initialize a response, step 2. An empty status text is
+/// allowed. Otherwise the ByteString must be an HTTP reason-phrase
+/// (RFC 9112 §4: HTAB, SP, VCHAR or obs-text).
+#[must_use]
+pub fn is_valid_status_text(units: &[u16]) -> bool {
+    units
+        .iter()
+        .all(|unit| matches!(unit, 9 | 0x20..=0x7e | 0x80..=0xff))
+}
+
 /// Valid redirect status codes (WHATWG Fetch §2.2.3).
 pub const REDIRECT_STATUSES: &[u16] = &[301, 302, 303, 307, 308];
 

@@ -81,17 +81,7 @@ impl CssPropertyHandler for TextHandler {
             }
             "text-orientation" => parse_keyword(input, &["mixed", "upright", "sideways"])?,
             "direction" => parse_keyword(input, &["ltr", "rtl"])?,
-            "unicode-bidi" => parse_keyword(
-                input,
-                &[
-                    "normal",
-                    "embed",
-                    "bidi-override",
-                    "isolate",
-                    "isolate-override",
-                    "plaintext",
-                ],
-            )?,
+            "unicode-bidi" => parse_keyword(input, &["normal"])?,
             "list-style-type" => elidex_plugin::parse_list_style_type(input)?,
             "list-style-position" => elidex_plugin::parse_list_style_position(input)?,
             _ => return Ok(vec![]),

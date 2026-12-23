@@ -104,10 +104,7 @@ fn obtain_worker_source(
     if script_url.scheme() == "data" {
         let data = elidex_net::data_url::parse_data_url(script_url)
             .map_err(|e| format!("NetworkError: invalid worker data: URL: {e}"))?;
-        // A `data:` worker script must still carry a JavaScript MIME essence
-        // (WHATWG HTML §10.2.4) — `data:text/html,...` must fail validation, not
-        // be evaluated as script. Reuse the same essence check as the network
-        // path (status is synthesised as 200 for the inline body).
+        // HTML, fetch a classic worker script, response step 3 exempts data URLs.
         return elidex_api_workers::validate_worker_script_response(
             Some(&data.media_type),
             200,
@@ -131,16 +128,12 @@ fn obtain_worker_source(
     let response = handle
         .fetch_blocking(request)
         .map_err(|e| format!("NetworkError: failed to fetch worker script: {e}"))?;
-    let content_type = response
-        .headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-        .map(|(_, v)| v.as_str());
-    elidex_api_workers::validate_worker_script_response(
-        content_type,
+    elidex_api_workers::validate_fetched_script(
+        elidex_api_workers::ScriptKind::Dedicated,
+        &response.headers,
         response.status,
         &response.body,
-        script_url,
+        &response.url,
     )
     .map_err(|e| format!("NetworkError: {e}"))
 }

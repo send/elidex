@@ -55,7 +55,7 @@ fn printed_box(properties: &str) -> BoxPaint {
         result
             .stylesheets
             .iter()
-            .flat_map(|s| &s.page_rules)
+            .flat_map(|s| s.page_rules.iter().map(|leaf| &leaf.value))
             .flat_map(|rule| &rule.boxes)
             .flat_map(|(_, decls)| decls.iter().map(|d| (d.property.clone(), d.value.clone())))
             .collect::<Vec<_>>()
@@ -195,7 +195,7 @@ fn first_page_area_drives_document_units_while_print_media_keeps_the_device_shee
         }
         let decls = &sheets
             .iter()
-            .flat_map(|s| &s.page_rules)
+            .flat_map(|s| s.page_rules.iter().map(|leaf| &leaf.value))
             .find(|r| !r.boxes.is_empty())
             .unwrap()
             .boxes[0]

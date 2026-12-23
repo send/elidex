@@ -96,52 +96,6 @@ pub(in crate::vm::host) fn validate_and_normalise(
     Ok((name_sid, value_sid))
 }
 
-/// WHATWG Fetch §2.2.2 forbidden request-header names.  Compared
-/// against the lowercased name returned by
-/// [`validate_and_normalise_name`].  Includes the `proxy-` and
-/// `sec-` byte-prefix matches.
-///
-/// Used by [`super`]'s `Request`-guard mutation gate and
-/// by [`super::super::fetch`]'s URL-input init.headers snapshot path.
-/// Spec semantics: matched names are *silently ignored*, not
-/// rejected with TypeError (Fetch "validate" step 3), which is
-/// what user code expects from `Headers.append`.
-#[must_use]
-pub(in crate::vm::host) fn is_forbidden_request_header(lower_name: &str) -> bool {
-    if lower_name.starts_with("proxy-") || lower_name.starts_with("sec-") {
-        return true;
-    }
-    matches!(
-        lower_name,
-        "accept-charset"
-            | "accept-encoding"
-            | "access-control-request-headers"
-            | "access-control-request-method"
-            | "connection"
-            | "content-length"
-            | "cookie"
-            | "cookie2"
-            | "date"
-            | "dnt"
-            | "expect"
-            | "host"
-            | "keep-alive"
-            | "origin"
-            | "referer"
-            | "set-cookie"
-            | "te"
-            | "trailer"
-            | "transfer-encoding"
-            | "upgrade"
-            | "via"
-            // Fetch §2.2.2 checks the parsed values of these three headers for
-            // forbidden methods. This name-only check rejects every value.
-            | "x-http-method"
-            | "x-http-method-override"
-            | "x-method-override"
-    )
-}
-
 /// `pub(super)` so `Headers.prototype.{get,has,delete}` can reuse
 /// the name-only validation path for their single-name argument
 /// (§5.2 validation covers both name and value, but those methods

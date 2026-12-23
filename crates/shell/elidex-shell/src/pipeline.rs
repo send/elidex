@@ -185,7 +185,12 @@ fn prepare_script_runtime(
     activation: crate::DocumentActivation,
     pre_eval_state: Option<PreEvalFrameState>,
     history_state: Option<Vec<u8>>,
-) -> (SessionCore, ElidexJsEngine, ViewportOverflow) {
+) -> (
+    SessionCore,
+    ElidexJsEngine,
+    ViewportOverflow,
+    elidex_css_anim::engine::AnimationEngine,
+) {
     dom.activate_iframe_containers(document);
     if pre_eval_state
         .as_ref()
@@ -200,12 +205,13 @@ fn prepare_script_runtime(
 
     // Initial style resolution (with compat layer) at the real content-area
     // viewport — so `@media (width)` evaluates correctly at the first cascade.
+    let media = device_facts.media_environment(viewport);
     let viewport_overflow = resolve_with_mode(
         dom,
         &stylesheet_refs,
         registry,
         viewport,
-        device_facts.media_environment(viewport),
+        media,
         engine_mode,
     );
 
@@ -330,7 +336,14 @@ fn prepare_script_runtime(
     // B23: `.bridge().set_history_state` → trait `set_history_state`.
     runtime.set_history_state(history_state);
 
-    (SessionCore::new(), runtime, viewport_overflow)
+    let animation_engine =
+        elidex_css_anim::engine::AnimationEngine::from_stylesheets(stylesheets, &media);
+    (
+        SessionCore::new(),
+        runtime,
+        viewport_overflow,
+        animation_engine,
+    )
 }
 
 impl PipelineResult {
@@ -602,7 +615,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     );
 
     let device_facts = crate::ipc::DeviceFacts::default();
-    let (session, runtime, viewport_overflow) = prepare_script_runtime(
+    let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
         &mut dom,
         document,
         &stylesheets,
@@ -623,8 +636,6 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         // No traversal → no `history.state` seed (standalone/test build).
         None,
     );
-
-    let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
@@ -697,7 +708,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         SandboxingFlagSet::unsandboxed(),
     );
 
-    let (session, runtime, viewport_overflow) = prepare_script_runtime(
+    let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
         &mut dom,
         document,
         &stylesheets,
@@ -715,8 +726,6 @@ pub(crate) fn build_pipeline_interactive_with_network(
         // No traversal → no `history.state` seed.
         None,
     );
-
-    let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
@@ -804,7 +813,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     let (credentialless, referrer) = pre_eval_state
         .as_ref()
         .map_or((false, None), |s| (s.credentialless, s.referrer.clone()));
-    let (session, runtime, viewport_overflow) = prepare_script_runtime(
+    let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
         &mut dom,
         document,
         &stylesheets,
@@ -822,8 +831,6 @@ pub(crate) fn build_pipeline_interactive_shared(
         // scope for 5c (D7 `#11-iframe-fragment-navigation`); top-level only.
         None,
     );
-
-    let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
@@ -909,7 +916,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     let (credentialless, referrer) = pre_eval_state
         .as_ref()
         .map_or((false, None), |s| (s.credentialless, s.referrer.clone()));
-    let (session, runtime, viewport_overflow) = prepare_script_runtime(
+    let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
         &mut dom,
         document,
         &stylesheets,
@@ -925,8 +932,6 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         pre_eval_state,
         history_state,
     );
-
-    let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
