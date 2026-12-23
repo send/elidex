@@ -198,7 +198,7 @@ impl VmInner {
             },
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: Some(proto),
-            extensible: false,
+            extensible: true,
         })
     }
 
@@ -260,7 +260,7 @@ impl VmInner {
             },
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: Some(proto),
-            extensible: false,
+            extensible: true,
         })
     }
 }
@@ -503,7 +503,7 @@ fn native_sheet_delete_rule(
 // CSSRuleList natives
 // ---------------------------------------------------------------------------
 
-fn native_rule_list_length_get(
+pub(super) fn native_rule_list_length_get(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
@@ -662,7 +662,7 @@ fn native_style_rule_parent_style_sheet_get(
 // StyleSheetList natives
 // ---------------------------------------------------------------------------
 
-fn native_style_sheet_list_length_get(
+pub(super) fn native_style_sheet_list_length_get(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],

@@ -10,7 +10,7 @@
 #![cfg(test)]
 
 use super::super::coroutine_types::{FrameCompletion, GeneratorStatus, SuspendedFrame};
-use super::super::frame::{CallFrame, FrameThisEnv, Upvalue, UpvalueState};
+use super::super::frame::{CallFrame, FrameThisEnv, HandlerEntry, Upvalue, UpvalueState};
 use super::super::shape;
 use super::super::tests::forged_frame;
 use super::super::value::{
@@ -382,7 +382,7 @@ fn gc_correctness_under_stress() {
 // the cells can see a collection.
 
 /// The frame handles under test (one per GC-relevant `CallFrame` field, with
-/// `pending_completion` split by variant).
+/// `HandlerEntry::Finally` split by variant).
 #[derive(Clone, Copy, Debug)]
 enum Handle {
     This,
@@ -454,15 +454,22 @@ fn frame_holding(vm: &mut Vm, handle: Handle, place: bool) -> (ObjectId, CallFra
             Handle::HomeClass => f.home_class = Some(obj),
             Handle::Generator => f.generator = Some(obj),
             Handle::PendingReturn => {
-                f.pending_completion =
-                    Some(Box::new(FrameCompletion::Return(JsValue::Object(obj))));
+                f.exception_handlers
+                    .push(HandlerEntry::Finally(FrameCompletion::Return(
+                        JsValue::Object(obj),
+                    )));
             }
             Handle::PendingNormal => {
-                f.pending_completion =
-                    Some(Box::new(FrameCompletion::Normal(JsValue::Object(obj))));
+                f.exception_handlers
+                    .push(HandlerEntry::Finally(FrameCompletion::Normal(
+                        JsValue::Object(obj),
+                    )));
             }
             Handle::PendingThrow => {
-                f.pending_completion = Some(Box::new(FrameCompletion::Throw(JsValue::Object(obj))));
+                f.exception_handlers
+                    .push(HandlerEntry::Finally(FrameCompletion::Throw(
+                        JsValue::Object(obj),
+                    )));
             }
         }
     }

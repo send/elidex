@@ -470,7 +470,7 @@ fn dataset_delete_with_null_key_vacuous_true() {
 //
 // `el.dataset` retained across `Vm::unbind()` must not panic.
 // [[Get]] / [[Has]] / [[OwnKeys]] fall through to ordinary semantics
-// (sealed wrapper → no own keys); [[Set]] / [[Delete]] still apply
+// (no expandos in this fixture); [[Set]] / [[Delete]] still apply
 // the usual `ToPropertyKey` / `ToString(value)` coercions (so
 // Symbol-keyed access or a Symbol RHS still throws TypeError), but
 // the bound-state DOM mutation is skipped — the trap returns
@@ -491,15 +491,20 @@ fn dataset_traps_after_unbind_do_not_panic() {
     vm.eval(
         "var d = document.createElement('div'); \
          d.setAttribute('data-foo', '1'); \
-         globalThis.ds = d.dataset;",
+         globalThis.ds = d.dataset;globalThis.sym=Symbol();ds[sym]=7;",
     )
     .unwrap();
     vm.unbind();
 
+    // Unbinding removes virtual keys but keeps ordinary own properties.
+    assert_eq!(
+        vm.eval("Object.assign({},ds)[sym]").unwrap(),
+        JsValue::Number(7.0)
+    );
     // [[Get]] falls through → undefined for data-* keys post-unbind.
     let r = vm.eval("globalThis.ds.foo;").unwrap();
     assert!(matches!(r, JsValue::Undefined), "{r:?}");
-    // [[Has]] falls through → false (sealed wrapper, no inherited
+    // [[Has]] falls through → false (no own or inherited
     // 'foo' on Object.prototype).
     let r = vm.eval("'foo' in globalThis.ds;").unwrap();
     assert!(matches!(r, JsValue::Boolean(false)), "{r:?}");
@@ -561,4 +566,97 @@ fn dataset_override_live_conversion_and_own_descriptor() {
         try{d.toString={toString(){throw 42;}};}catch(e){if(e!==42)throw e;}
         [n,desc.value,desc.enumerable,desc.writable,desc.configurable,d.toString].join();");
     assert_eq!(out, "1,outer,true,true,true,outer");
+}
+
+#[test]
+fn legacy_own_dataset_copy_and_integrity() {
+    let out = run(r#"
+      const d=document.createElement("div").dataset;
+      d.z=1; d[2]=2;
+      const s=Symbol();d[s]=3;
+      const a=Object.assign({},d), b={...d}, {z,...rest}=d;
+      let errors=0;
+      for(const f of [Object.preventExtensions,Object.seal,Object.freeze]){
+        try{f(d)}catch(e){if(e instanceof TypeError)errors++}
+      }
+      [Object.getOwnPropertyNames(d).join(),d.propertyIsEnumerable("z"),a.z,b[2],rest[s],
+       Object.isExtensible(d),errors,JSON.stringify(d)].join("|")
+    "#);
+    assert_eq!(out, r#"z,2|true|1|2|3|true|3|{"z":"1","2":"2"}"#);
+}
+
+#[test]
+fn legacy_own_live_descriptor_after_target_setter() {
+    assert_eq!(
+        run(r#"
+      const d=document.createElement("div").dataset;
+      d.a=1;d.b=2;const target={set a(x){delete d.b;d.c=3}};
+      Object.assign(target,d);
+      ["b" in target,"c" in target,Object.entries(d).join()].join("|")
+    "#),
+        "false|false|a,1,c,3"
+    );
+}
+
+#[test]
+fn legacy_own_collection_order_and_names() {
+    assert_eq!(
+        run(r#"
+      const el=document.createElement("input");el.id="x";el.setAttribute("name","y");
+      document.body.appendChild(el);
+      const c=document.body.children;c.extra=4;
+      const d=Object.getOwnPropertyDescriptor(c,"x");
+      [Object.keys(c).join(),Object.getOwnPropertyNames(c).join(),d.value===el,
+       d.enumerable,d.writable,d.configurable,Object.values(c)[0]===el,
+       Object.create(c).x===el,({...c})[0]===el].join("|")
+    "#),
+        "0,extra|0,x,y,extra|true|false|false|true|true|true|true"
+    );
+}
+
+#[test]
+fn legacy_own_attributes_tokens_and_node_list() {
+    assert_eq!(
+        run(r#"
+      const e=document.createElement("div");e.setAttribute("class","a b");e.id="item";
+      e.appendChild(document.createElement("span"));
+      const m=e.attributes,t=e.classList;
+      [Object.getOwnPropertyNames(m).join(),Object.keys(m).join(),
+       m.propertyIsEnumerable("id"),m.hasOwnProperty("id"),
+       Object.values(t).join(),Object.keys(e.childNodes).join(),JSON.stringify(t)].join("|")
+    "#),
+        r#"0,1,class,id|0,1|false|true|a,b|0|{"0":"a","1":"b"}"#
+    );
+}
+
+#[test]
+fn legacy_own_dense_hole_and_live_names() {
+    assert_eq!(
+        run(r#"
+      const e=document.createElement("div");e.id="a";e.setAttribute("name","b");
+      const f=document.createElement("div");f.id="b";
+      document.body.appendChild(e);document.body.appendChild(f);
+      const c=document.body.children, a=Array(1);
+      Object.setPrototypeOf(a,c);
+      const before=Object.getOwnPropertyNames(c).join();
+      const copy={set 0(v){document.body.removeChild(f)}};
+      Object.assign(copy,c);
+      [before,a[0]===e,Object.keys(copy).join(),Object.keys(c).join()].join("|")
+    "#),
+        "0,1,a,b|true|0|0"
+    );
+}
+
+#[test]
+fn legacy_own_reentrant_prototype_and_symbol() {
+    assert_eq!(
+        run(r"
+      const d=document.createElement('div').dataset;
+      d.x={toString(){Object.setPrototypeOf(d,{x:42});return 'new'}};
+      const s=Symbol();d[s]=4;
+      const a=[];for(const k in d)a.push(k);
+      [d.x,a.join(),({...d})[s],Object.getOwnPropertyNames(d).join()].join('|')
+    "),
+        "new|x|4|x"
+    );
 }

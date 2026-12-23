@@ -158,6 +158,25 @@ fn object_assign_getter_mutates_later_data_property() {
 }
 
 #[test]
+fn array_assign_rechecks_dense_indices_after_target_setter() {
+    assert_eq!(
+        eval_number(
+            r"
+            var src = [1,2,3,4];
+            var dst = { set 0(v) {
+                delete src[1];
+                Object.defineProperty(src, '2', {get: function(){return 42;}, enumerable:true});
+                Object.defineProperty(src, '3', {enumerable:false});
+            }};
+            Object.assign(dst,src);
+            (1 in dst || 3 in dst) ? -1 : dst[2];
+        "
+        ),
+        42.0
+    );
+}
+
+#[test]
 fn spread_getter_mutates_later_data_property() {
     assert_eq!(
         eval_number(

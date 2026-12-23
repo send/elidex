@@ -321,13 +321,9 @@ pub enum Op {
     ThrowTypeError,
     /// `[ -- exception]`
     PushException,
-    /// End-of-finally-body marker.  Consults `frame.pending_completion`
-    /// (set when the finally was entered via an externally injected abrupt
-    /// completion — e.g. `Generator.prototype.return`) and resumes that
-    /// completion if present.  `None`/`Normal` → no-op, fall through to
-    /// normal code after the try statement.  `Return(v)` → perform return
-    /// (walking further outer finallies).  `Throw(e)` → re-raise.
-    /// `[ -- ]`
+    /// Normal entry to a finally body. Abrupt entry supplies its own completion.
+    BeginFinally,
+    /// Resume the completion held by the innermost active finally.
     EndFinally,
 
     // ── Class operations ────────────────────────────────────────────
@@ -570,6 +566,7 @@ impl Op {
             | Self::Throw
             | Self::ThrowTypeError
             | Self::PushException
+            | Self::BeginFinally
             | Self::EndFinally
             | Self::CreateClass
             | Self::DefineMethod
@@ -662,6 +659,7 @@ impl Op {
             | Self::PopExceptionHandler
             | Self::Throw
             | Self::PushException
+            | Self::BeginFinally
             | Self::EndFinally
             | Self::Yield
             | Self::Await

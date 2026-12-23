@@ -766,12 +766,8 @@ fn for_of_does_not_close_when_inner_next_throws() {
 
 #[test]
 fn for_of_body_throw_closes_iterator_exactly_once() {
-    // Regression: `Throw` stmt previously emitted `emit_iter_close_range`
-    // INLINE before `Op::Throw`, AND for-of's catch handler also closed
-    // (with the new close_flag fix, gated on a successful step).  That
-    // double-close fired `.return()` twice on a body throw.  Removing
-    // the inline emission (since handle_exception routes through the
-    // for-of catch which already closes) leaves exactly one close.
+    // Regression: an inline close before Throw used to duplicate the
+    // close performed by the loop's exception handler.
     assert_eq!(
         eval_global_string(
             "globalThis.log = []; \
@@ -791,8 +787,7 @@ fn for_of_body_throw_closes_iterator_exactly_once() {
 
 #[test]
 fn for_of_does_close_when_body_throws() {
-    // Sanity: body throws → iterator IS closed (the `close_flag` was
-    // set true by the successful IteratorNext).
+    // A successful step leaves the record open when the body throws.
     assert_eq!(
         eval_global_string(
             "globalThis.log = ''; \

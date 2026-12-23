@@ -34,10 +34,7 @@ impl ObjectKind {
     pub(super) fn has_virtual_names(&self) -> bool {
         #[cfg(feature = "engine")]
         {
-            matches!(
-                self,
-                Self::DOMStringMap { .. } | Self::RestrictedWindow { .. }
-            )
+            super::host::legacy_own::supports(self) || matches!(self, Self::RestrictedWindow { .. })
         }
         #[cfg(not(feature = "engine"))]
         {
@@ -58,12 +55,11 @@ fn virtual_name(
     if let Some(value) = vm.window_property(holder, key)? {
         return Ok(Some(value));
     }
-    match key {
-        PropertyKey::String(sid) => {
-            super::host::dataset::try_get(vm, holder, JsValue::String(sid)).transpose()
-        }
-        PropertyKey::Symbol(_) => Ok(None),
-    }
+    let PropertyKey::String(sid) = key else {
+        return Ok(None);
+    };
+    vm.try_host_property(holder, JsValue::String(sid))
+        .transpose()
 }
 
 /// OrdinaryGet and HasProperty examine each holder before moving to its
@@ -502,8 +498,16 @@ impl VmInner {
         // Unsupported indices can reach an inherited setter before
         // [[DefineOwnProperty]] is attempted on the receiver.
         #[cfg(feature = "engine")]
-        if super::host::css_style_declaration::is_supported_index(self, id, pk)? {
-            return Err(VmError::type_error("Cannot assign to read only property"));
+        if super::host::legacy_own::supports(&self.get_object(id).kind)
+            && super::host::legacy_own::try_set_index(
+                self,
+                id,
+                pk,
+                val,
+                matches!(receiver,JsValue::Object(r) if r==id),
+            )?
+        {
+            return Ok(SetOutcome::DataWritten);
         }
         // Step 1: read own descriptor on target (no mutation yet).
         let own = {
@@ -599,7 +603,11 @@ impl VmInner {
             ));
         }
         #[cfg(feature = "engine")]
-        super::host::css_style_declaration::check_index_definition(self, recv_id, pk)?;
+        if super::host::legacy_own::supports(&self.get_object(recv_id).kind)
+            && super::host::legacy_own::try_define(self, recv_id, pk, Some(val))?
+        {
+            return Ok(SetOutcome::DataWritten);
+        }
         self.define_shaped_property(
             recv_id,
             pk,
@@ -630,9 +638,6 @@ impl VmInner {
         // DOMStringMap (HTMLElement.dataset) named-property exotic
         // [[Set]] — `dataset.fooBar = x` writes the
         // `data-foo-bar` attribute via the `dataset.set` handler.
-        // Bypasses the ordinary set path because the wrapper is
-        // sealed (`extensible: false`) — `ordinary_set` would
-        // otherwise reject the write with "non-extensible".
         #[cfg(feature = "engine")]
         if matches!(
             self.get_object(target_id).kind,
