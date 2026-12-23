@@ -2,7 +2,9 @@
 //! contributions of the items that it is made of (§9.9.1.1, §9.9.3).
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_layout_block::{block::AxisSizing, clamp_min_max, ItemContext, LayoutInput};
+use elidex_layout_block::{
+    block::AxisSizing, clamp_min_max, ItemContext, LayoutInput, UsedAssignment,
+};
 use elidex_plugin::ComputedStyle;
 
 use super::{algo::LayoutEnv, helpers::limit_base_size, FlexContext, FlexItem};
@@ -112,6 +114,15 @@ pub(crate) fn measured(
         }
         let input = LayoutInput {
             item_context: ItemContext::Independent,
+            // The base size and the size of the content ignore the item's limits (§9.2 step 3,
+            // §4.5); `collect_flex_items` and `main_contribution` apply them.
+            assigned: UsedAssignment {
+                limits_by_parent: elidex_plugin::Size {
+                    width: false,
+                    height: true,
+                },
+                ..Default::default()
+            },
             ..LayoutInput::probe(env, basis, ctx.content_width)
         };
         let outcome = env.dispatch.layout(dom, child, &input);
