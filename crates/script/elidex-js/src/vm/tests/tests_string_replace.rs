@@ -735,3 +735,21 @@ fn gate_unterminated_names_scan_suffix_once() {
     );
     assert_eq!(super::super::string_replace::NAME_SCANS.get(), 1);
 }
+
+#[test]
+fn only_object_searches_inherit_symbol_replace() {
+    // ECMA-262 §§22.1.3.19 and 22.1.3.20, step 3 in each method.
+    // GetMethod runs only when the search value is an Object.
+    for method in ["replace", "replaceAll"] {
+        let script = format!(
+            r"
+            const boxed = new String('x');
+            String.prototype[Symbol.replace] = function () {{
+                return this === boxed ? 'boxed' : 'wrong receiver';
+            }};
+            'axb'.{method}('x', '-') + ':' + 'axb'.{method}(boxed, '-')
+        "
+        );
+        assert_eq!(eval_string(&script), "a-b:boxed", "{method}");
+    }
+}
