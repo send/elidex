@@ -187,8 +187,18 @@ impl VmInner {
         })
     }
 
-    /// Allocate a fresh `CSSRuleList` wrapper.
-    pub(crate) fn alloc_css_rule_list(&mut self, owner: Entity) -> ObjectId {
+    /// Child lists participate in the same lifetime as their parent rule.
+    pub(crate) fn alloc_css_rule_list(&mut self, owner: Entity, parent: Option<u64>) -> ObjectId {
+        if let Some(id) = parent {
+            return self.intern_wrapper(
+                WrapperKey::entity_rule(owner, WrapperKind::ChildRuleList, id),
+                |vm| vm.new_css_rule_list(owner),
+            );
+        }
+        self.new_css_rule_list(owner)
+    }
+
+    fn new_css_rule_list(&mut self, owner: Entity) -> ObjectId {
         let proto = self
             .css_rule_list_prototype
             .expect("alloc_css_rule_list before register_cssom_sheet_prototypes");
@@ -366,7 +376,7 @@ fn native_sheet_css_rules_get(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let entity = require_sheet_receiver(ctx, this, "cssRules")?;
-    let id = ctx.vm.alloc_css_rule_list(entity);
+    let id = ctx.vm.alloc_css_rule_list(entity, None);
     Ok(JsValue::Object(id))
 }
 
@@ -653,7 +663,15 @@ fn native_style_rule_parent_style_sheet_get(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let (sheet, _rule_id) = require_style_rule_receiver(ctx, this, "parentStyleSheet")?;
+    let (sheet, rule_id) = require_style_rule_receiver(ctx, this, "parentStyleSheet")?;
+    if ctx.host_if_bound().is_none()
+        || !matches!(
+            invoke_dom_api(ctx, "rule.attached", sheet, &[rule_id_to_js(rule_id)])?,
+            JsValue::Boolean(true)
+        )
+    {
+        return Ok(JsValue::Null);
+    }
     let id = ctx.vm.alloc_or_cached_stylesheet(sheet);
     Ok(JsValue::Object(id))
 }

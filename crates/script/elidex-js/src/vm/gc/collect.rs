@@ -43,6 +43,9 @@ impl VmInner {
             _ => std::collections::HashMap::new(),
         };
 
+        #[cfg(feature = "engine")]
+        let mut detached = super::cssom::DetachedEdges::snapshot(self.host_data.as_deref_mut());
+
         // 2. Mark phase — split borrow: mark bits are &mut, everything else is &.
         let roots = GcRoots {
             stack: &self.stack,
@@ -1382,6 +1385,8 @@ impl VmInner {
             #[cfg(feature = "engine")]
             wrapper_store_ref,
             #[cfg(feature = "engine")]
+            &mut detached,
+            #[cfg(feature = "engine")]
             &self.wasm_instance_storage,
             #[cfg(feature = "engine")]
             &self.wasm_memory_storage,
@@ -1414,6 +1419,10 @@ impl VmInner {
 
         // Remove dead weak keys at the fixed point before IDs can be reused.
         weak.prune(&mut self.objects, &self.gc_object_marks);
+        #[cfg(feature = "engine")]
+        if let Some(hd) = self.host_data.as_deref_mut().filter(|hd| hd.is_bound()) {
+            hd.session().detached_rules.retain(&detached.live);
+        }
 
         self.outstanding_rejections
             .retain(|id| super::bit_get(&self.gc_object_marks, id.0));

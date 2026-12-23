@@ -91,6 +91,14 @@ impl RuleTree {
 }
 
 impl Stylesheet {
+    /// IDs with CSSOM wrappers, including inactive and empty groups.
+    pub fn rule_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.rules
+            .iter()
+            .map(|r| r.rule_id)
+            .chain(self.tree.groups.iter().map(|g| g.rule_id))
+    }
+
     pub(crate) fn allocate_rule_id(next_rule_id: &mut u64) -> u64 {
         let id = *next_rule_id;
         *next_rule_id = id
@@ -237,13 +245,14 @@ impl Stylesheet {
     }
 
     /// Remove a root style by flattened position.
-    pub fn remove_style(&mut self, index: usize) {
+    #[must_use]
+    pub fn remove_style(&mut self, index: usize) -> Self {
         let pos = self
             .tree
             .roots
             .iter()
             .position(|c| *c == Child::Style(index))
             .expect("root style");
-        self.detach(None, pos);
+        self.detach(None, pos)
     }
 }

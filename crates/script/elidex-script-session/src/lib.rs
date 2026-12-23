@@ -70,7 +70,7 @@ pub use navigation::{
 };
 pub use outcome::ScriptFailure;
 pub use scripting::scripting_disabled_for_platform_object;
-pub use session::{CssomSheetState, LayoutReader, SessionCore};
+pub use session::{CssomSheetState, DetachedRules, LayoutReader, SessionCore};
 pub use types::{
     ComponentKind, DocumentGeneration, DomApiError, DomApiErrorKind, JsObjectRef, ReadyState,
 };

@@ -7,9 +7,8 @@
 //! `SessionCore::cssom_sheets`, keyed by the owner `Entity`.  The cache is
 //! populated lazily on first CSSOM access; on every entry the handler
 //! checks the owner's source version against the cached snapshot version,
-//! and divergence triggers a re-walk + re-parse (reassigning rule_ids,
-//! leaving any held `CSSStyleRule` / `CSSStyleDeclaration` Rule wrapper
-//! stale by design).  The source + version differ by owner kind
+//! and compares style text on divergence. A source change creates fresh IDs.
+//! The source and version differ by owner kind
 //! (`sync_and_get_state` source branch / `sheet_version`):
 //!
 //! - `<style>` — source is the element's text content; version is the
@@ -20,8 +19,8 @@
 //!   version is the component's own monotonic counter, since the void
 //!   `<link>` has no child-text mutation signal.
 //!
-//! Using a version counter rather than a string snapshot keeps the
-//! divergence check O(1) per CSSOM access.
+//! Unchanged versions cost one lookup. Deletion moves a rule into the
+//! session’s detached trees until no wrapper can reach it.
 //!
 //! ## Mutator round-trip (CRIT-3 Option II)
 //!
@@ -72,8 +71,7 @@ pub(crate) fn sheet_version(sheet_entity: Entity, dom: &EcsDom) -> u64 {
 /// `LinkStylesheet` component text in place (no clone — the component can be a
 /// large external sheet); `<style>` collects its child text content (CSSOM §6.3
 /// associated style sheet vs `<style>` text node). The single owner-source
-/// branch, shared by the CSSOM session cache ([`sync_and_get_state`], via
-/// [`parse_owner_source`]) and the cascade re-collection
+/// branch, shared by the CSSOM session cache ([`sync_and_get_state`]) and the cascade re-collection
 /// ([`collect_document_stylesheets`](crate::collect_document_stylesheets)).
 ///
 /// The re-collection injects the shell's compat/registry parser through this
@@ -92,30 +90,9 @@ pub(crate) fn with_owner_source<R>(
     }
 }
 
-/// Parse `owner`'s stylesheet source with the standard property registry
-/// (`Origin::Author`) — the CSSOM session-cache path
-/// ([`sync_and_get_state`]). The cascade re-collection uses
-/// [`with_owner_source`] directly with an injected compat parser instead.
-pub(crate) fn parse_owner_source(
-    owner: Entity,
-    dom: &EcsDom,
-    next_rule_id: &mut u64,
-) -> Stylesheet {
-    with_owner_source(owner, dom, |css| {
-        Stylesheet::parse_with_ids(
-            css,
-            elidex_css::Origin::Author,
-            elidex_style::default_css_property_registry(),
-            next_rule_id,
-        )
-    })
-}
-
 /// Sync the cached `Stylesheet` against the current owner source and
-/// return a mutable reference. Re-parses (and reassigns rule_ids) when
-/// `sheet_version` indicates the source has changed since the last
-/// cache fill — far cheaper than stringifying + comparing the source on
-/// every CSSOM access (PR-B review F1).
+/// return a mutable reference. A style version change triggers a text
+/// comparison, so moving the owner or editing an attribute keeps its rules.
 pub(crate) fn sync_and_get_state<'a>(
     sheet_entity: Entity,
     session: &'a mut SessionCore,
@@ -135,14 +112,31 @@ fn sync_with_ids<'a>(
         .get(&sheet_entity)
         .is_none_or(|s| s.snapshot_version != version);
     if needs_reparse {
-        let parsed = parse_owner_source(sheet_entity, dom, &mut session.cssom_next_rule_id);
-        session.cssom_sheets.insert(
-            sheet_entity,
-            CssomSheetState {
-                parsed,
-                snapshot_version: version,
-            },
-        );
+        let link = dom.world().get::<&LinkStylesheet>(sheet_entity).is_ok();
+        with_owner_source(sheet_entity, dom, |css| {
+            if !link {
+                if let Some(state) = session.cssom_sheets.get_mut(&sheet_entity) {
+                    if state.style_text.as_deref() == Some(css) {
+                        state.snapshot_version = version;
+                        return;
+                    }
+                }
+            }
+            let parsed = Stylesheet::parse_with_ids(
+                css,
+                elidex_css::Origin::Author,
+                elidex_style::default_css_property_registry(),
+                &mut session.cssom_next_rule_id,
+            );
+            session.cssom_sheets.insert(
+                sheet_entity,
+                CssomSheetState {
+                    parsed,
+                    snapshot_version: version,
+                    style_text: (!link).then(|| css.to_owned()),
+                },
+            );
+        });
     }
     (
         session
@@ -224,13 +218,14 @@ pub(crate) fn flush_sheet_mutation(
             None
         } else {
             let owner = dom.node_document_for_new_nodes(sheet_entity);
-            Some(dom.create_text_with_owner(serialized, owner))
+            Some(dom.create_text_with_owner(serialized.as_str(), owner))
         };
         if !apply_replace_all_checked(dom, sheet_entity, node).0 {
             return;
         }
         if let Some(state) = session.cssom_sheets.get_mut(&sheet_entity) {
             state.snapshot_version = dom.inclusive_descendants_version(sheet_entity);
+            state.style_text = Some(serialized);
         }
     }
 }
@@ -251,15 +246,16 @@ fn with_rule<R>(
     let Some(rule_id) = rule_id_arg(args) else {
         return default;
     };
-    let state = sync_and_get_state(sheet, session, dom);
-    state
-        .parsed
+    let parsed = if let Some(tree) = session.detached_rules.get(sheet, rule_id) {
+        tree
+    } else {
+        &sync_and_get_state(sheet, session, dom).parsed
+    };
+    parsed
         .rules
         .iter()
         .find(|r| r.rule_id == rule_id)
-        .map_or(default, |r| {
-            project(r, state.parsed.grammar_registry.as_deref())
-        })
+        .map_or(default, |r| project(r, parsed.grammar_registry.as_deref()))
 }
 
 fn syntax_error(message: impl Into<String>) -> DomApiError {
@@ -426,12 +422,6 @@ impl DomApiHandler for InsertRule {
             })?;
         let actual = cssom_insert_position(&state.parsed.rules, index);
         state.parsed.insert_style(actual, new_rule, next_rule_id);
-        // No need to renumber `source_order` here: `flush_sheet_mutation`
-        // re-serialises the sheet and writes back to the owner's source
-        // (`<style>.textContent` or the `<link>` `LinkStylesheet` component),
-        // so the next `sync_and_get_state` re-parses and assigns fresh
-        // sequential `source_order` values from scratch.  Any in-memory
-        // mutation here would be overwritten on the next walk.
         flush_sheet_mutation(this, session, dom);
         #[allow(clippy::cast_precision_loss)]
         Ok(JsValue::Number(index_f))
@@ -476,10 +466,9 @@ impl DomApiHandler for DeleteRule {
                 "Failed to execute 'deleteRule' on 'CSSStyleSheet': index {index} is out of range",
             )));
         };
-        state.parsed.remove_style(actual);
-        // No `source_order` renumbering here — the next `sync_and_get_state`
-        // re-parses from the post-flush source and assigns fresh sequential
-        // values (mirrors `InsertRule` above).
+        let root = state.parsed.rules[actual].rule_id;
+        let detached = state.parsed.remove_style(actual);
+        session.detached_rules.insert(this, root, detached);
         flush_sheet_mutation(this, session, dom);
         Ok(JsValue::Undefined)
     }
@@ -537,6 +526,32 @@ fn unique_properties_last_wins(decls: &[elidex_css::Declaration]) -> Vec<&elidex
         }
     }
     last_index.into_iter().map(|i| &decls[i]).collect()
+}
+
+/// CSSOM §6.4.2. A removed rule or a wrapper for a replaced generation
+/// no longer belongs to the owner's current sheet.
+pub struct RuleAttached;
+
+impl DomApiHandler for RuleAttached {
+    fn method_name(&self) -> &str {
+        "rule.attached"
+    }
+
+    fn invoke(
+        &self,
+        this: Entity,
+        args: &[JsValue],
+        session: &mut SessionCore,
+        dom: &mut EcsDom,
+    ) -> Result<JsValue, DomApiError> {
+        Ok(JsValue::Bool(rule_id_arg(args).is_some_and(|id| {
+            session.detached_rules.get(this, id).is_none()
+                && sync_and_get_state(this, session, dom)
+                    .parsed
+                    .rule_ids()
+                    .any(|current| current == id)
+        })))
+    }
 }
 
 /// `CSSStyleRule.cssText` (read) — full source text of the rule.

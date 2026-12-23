@@ -166,7 +166,8 @@ mod tests {
         let mut sheet = crate::parser::parse_sheet(css, Origin::Author, None, &mut counter);
         let rule = crate::parse_single_rule("e{}").unwrap();
         sheet.insert_style(3, rule, &mut counter);
-        sheet.remove_style(0);
+        let detached = sheet.remove_style(0);
+        assert_eq!(serialize_stylesheet(&detached), "a { }");
         let text = serialize_stylesheet(&sheet);
         assert_eq!(text.matches("@supports").count(), 2);
         let again = parse_stylesheet(&text, Origin::Author);
