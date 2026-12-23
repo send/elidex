@@ -424,7 +424,7 @@ pub fn layout_flex(
     }
     // The items flexed next to the collapsed ones. The container is sized again from their
     // final sizes: it has no space for the collapsed items, and its other items still fit
-    // (§9.4 step 4 flexes again instead: `#11-flex-visibility-collapse-strut`).
+    // (§9.4 step 4 flexes again instead: `#11-flex-collapsed-item-strut-second-round`).
     if items.iter().any(|item| item.collapsed) {
         let line = main_size::longest_line(&items, &line_ranges, ctx.gap_main);
         container_main = main_sizing.used(|| line);
