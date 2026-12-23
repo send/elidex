@@ -710,6 +710,32 @@ fn the_flex_base_size_of_a_column_ignores_the_limits_of_the_item() {
     check_shrunk(heights, "column");
 }
 
+/// The `auto` height of a column is worked out from base sizes without the minimum of the item
+/// (CSS Flexbox 1 §9.9.1.1): the bases are 100 and 100 and the first contribution is 300, so the
+/// flex fraction is 200 and the column 300 + 300. With 300 as the first base it would be 400.
+/// The items should be 300 each (`#11-flex-flexible-lengths-not-by-spec-steps`).
+#[test]
+fn an_auto_column_grows_by_the_base_size_without_the_minimum() {
+    let (mut dom, body) = page();
+    let column = ComputedStyle {
+        flex_direction: elidex_plugin::FlexDirection::Column,
+        ..displayed(Display::Flex)
+    };
+    let column = child(&mut dom, body, "div", column);
+    for min_height in [Length(300.), Auto] {
+        let style = ComputedStyle {
+            flex_grow: 1.,
+            min_height,
+            ..block()
+        };
+        let item = child(&mut dom, column, "div", style);
+        child(&mut dom, item, "div", sized(10., 100.));
+    }
+    run(&mut dom);
+    let height = get_layout(&dom, column).content.size.height;
+    assert!((height - 600.).abs() < 0.05, "{height}");
+}
+
 #[test]
 fn percentages_and_box_sizing_are_in_the_equation() {
     let percentages = |s: &mut ComputedStyle| {

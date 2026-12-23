@@ -105,6 +105,9 @@ container applies them afterwards. `UsedAssignment` gets `limits_by_parent: Size
 where it is true, `constrained` is skipped. The base-size probe of `collect_flex_items` sets it on the main axis. Today a
 block or multicol item is measured with its own limits, which is wrong already; without the flag this unit would spread
 that to flex, grid and table items. The probe of the automatic minimum keeps the limits: §4.5 caps that size by the maximum.
+In a column the one measurement gives the base size and the size of the content (`measured`, from #1210), so it sets the flag
+for the height. An `auto` column then grows from the right base: two items with 100px of content and `flex-grow: 1`, the first
+with `min-height: 300px`, make it 600 high (Flexbox 1 §9.9.1.1, decision D8 of the intrinsic contribution plan), not 400.
 
 ### §4.2 What each formatter passes, and what goes
 
