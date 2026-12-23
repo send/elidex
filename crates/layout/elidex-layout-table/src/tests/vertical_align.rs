@@ -34,6 +34,34 @@ fn set_cell_style(dom: &mut EcsDom, cell: elidex_ecs::Entity, height: f32, va: V
 }
 
 #[test]
+fn stated_height_leaves_room_for_cell_alignment() {
+    for (align, offset) in [(VerticalAlign::Middle, 20.0), (VerticalAlign::Bottom, 40.0)] {
+        let (mut dom, table, cells) = create_simple_table(1, 1, default_table_style());
+        set_cell_style(&mut dom, cells[0], 10.0, align);
+        dom.world()
+            .get::<&mut ComputedStyle>(cells[0])
+            .unwrap()
+            .height = Dimension::Length(50.0);
+        do_layout_table(
+            &mut dom,
+            table,
+            400.0,
+            None,
+            Point::ZERO,
+            &FontDatabase::new(),
+            0,
+            test_layout_child,
+        );
+        let cell = get_layout(&dom, cells[0]);
+        assert_eq!(cell.content.size.height, 50.0);
+        assert_eq!(
+            content(&dom, cells[0]).content.origin.y - cell.content.origin.y,
+            offset
+        );
+    }
+}
+
+#[test]
 fn vertical_align_top() {
     let (mut dom, table, cells) = create_simple_table(1, 2, default_table_style());
     set_cell_style(&mut dom, cells[0], 20.0, VerticalAlign::Top);

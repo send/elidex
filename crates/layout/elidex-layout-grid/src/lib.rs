@@ -625,6 +625,7 @@ pub fn layout_grid(
 
     elidex_layout_block::LayoutOutcome {
         layout_box: lb,
+        natural_block_size: None,
         static_positions,
         break_token: result_break_token,
         propagated_break_before,

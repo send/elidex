@@ -63,6 +63,9 @@ pub struct FragmentainerContext {
 pub struct LayoutOutcome {
     /// The layout box produced by this fragment.
     pub layout_box: LayoutBox,
+    /// In-flow content extent before applying the block's specified size.
+    /// Table cells use this to align contents within the final row slot.
+    pub natural_block_size: Option<f32>,
     /// Hypothetical positions in layout coordinates that still need an ancestor containing block.
     pub static_positions: std::collections::HashMap<Entity, Point>,
     /// If layout was interrupted by a fragmentainer break, the token to resume.
@@ -77,6 +80,7 @@ impl From<LayoutBox> for LayoutOutcome {
     fn from(lb: LayoutBox) -> Self {
         Self {
             layout_box: lb,
+            natural_block_size: None,
             static_positions: std::collections::HashMap::new(),
             break_token: None,
             propagated_break_before: None,

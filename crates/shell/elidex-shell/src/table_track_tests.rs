@@ -135,6 +135,18 @@ fn text_is_painted_in_its_cell() {
 }
 
 #[test]
+fn table_cell_height_hint_aligns_its_content() {
+    let mut p = build_pipeline_interactive(
+        "<table><tr><td id=cell height=50><div id=child></div></td></tr></table>",
+        "td{vertical-align:middle;padding:0}div{height:10px}",
+    );
+    re_render(&mut p);
+    let cell = rect(&p, "cell").unwrap();
+    assert_eq!(cell.size.height, 50.0);
+    assert_eq!(rect(&p, "child").unwrap().origin.y - cell.origin.y, 20.0);
+}
+
+#[test]
 fn white_space_between_parts_paints_nothing() {
     let indented = GROUPED.replace("><", ">\n  <");
     let p = page(&indented, "");

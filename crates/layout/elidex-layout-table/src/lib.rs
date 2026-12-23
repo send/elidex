@@ -59,17 +59,27 @@ pub use structure::{fixup_table, in_left_out_table, TableDispatch};
 #[cfg(test)]
 pub(crate) use helpers::col_span_count;
 
-/// A table cell's baseline from the block-start edge of its border box (CSS 2 §17.5.3):
-/// that of its first line or, without one, the end of its content box.
-fn cell_baseline(cell: &LayoutBox, horizontal: bool) -> f32 {
-    let (edges, content) = if horizontal {
-        (cell.padding.top + cell.border.top, cell.content.size.height)
+/// Content start, used content extent and end decoration along the table block axis.
+fn cell_edges(cell: &LayoutBox, horizontal: bool) -> (f32, f32, f32) {
+    if horizontal {
+        (
+            cell.padding.top + cell.border.top,
+            cell.content.size.height,
+            cell.padding.bottom + cell.border.bottom,
+        )
     } else {
         (
             cell.padding.left + cell.border.left,
             cell.content.size.width,
+            cell.padding.right + cell.border.right,
         )
-    };
+    }
+}
+
+/// A table cell's baseline from the block-start edge of its border box (CSS 2 §17.5.3):
+/// that of its first line or, without one, the end of its content box.
+fn cell_baseline(cell: &LayoutBox, horizontal: bool) -> f32 {
+    let (edges, content, _) = cell_edges(cell, horizontal);
     edges + cell.first_baseline.unwrap_or(content)
 }
 
@@ -715,18 +725,6 @@ pub fn layout_table(
         let cell_height: f32 = row_heights[cell.row..span_end].iter().sum::<f32>()
             + spacing_v * (cell.rowspan as f32 - 1.0).max(0.0);
 
-        // Compute vertical-align offset within the cell's row slot.
-        let cell_total_height = cell_box::block_extent(&cell_layout_boxes[i], is_horizontal_wm);
-        let free = (cell_height - cell_total_height).max(0.0);
-        let va_offset = match cell_styles[i].vertical_align {
-            VerticalAlign::Top => 0.0,
-            VerticalAlign::Middle => free / 2.0,
-            VerticalAlign::Bottom => free,
-            // CSS 2.1 §17.5.1: sub/super/text-top/text-bottom/length/percentage
-            // are treated as baseline alignment in table cell context.
-            _ => (row_baselines[cell.row] - cell_baselines[i]).max(0.0),
-        };
-
         // Map logical table coordinates to physical coordinates.
         let (cell_x, cell_y) = if is_horizontal_wm {
             (content_x + col_offset, cursor_y + row_offset)
@@ -766,7 +764,24 @@ pub fn layout_table(
             layout_generation: input.layout_generation,
             is_probe: input.is_probe,
         };
-        let mut cell_lb = layout_child(dom, cell.entity, &cell_relayout_input).layout_box;
+        let outcome = layout_child(dom, cell.entity, &cell_relayout_input);
+        let mut cell_lb = outcome.layout_box;
+        // CSS Tables 3 §§3.10.2, 3.10.6. Align the contents using the final pass.
+        // Orthogonal cells use their inline extent along the table's block axis.
+        let (start, used, end) = cell_edges(&cell_lb, is_horizontal_wm);
+        let natural = if cell_styles[i].writing_mode.is_horizontal() == is_horizontal_wm {
+            outcome.natural_block_size.unwrap_or(used)
+        } else {
+            used
+        };
+        let free = (cell_height - start - natural - end).max(0.0);
+        let va_offset = match cell_styles[i].vertical_align {
+            VerticalAlign::Top => 0.0,
+            VerticalAlign::Middle => free / 2.0,
+            VerticalAlign::Bottom => free,
+            // CSS 2 §17.5.3. Other alignment values act as baseline.
+            _ => (row_baselines[cell.row] - cell_baselines[i]).max(0.0),
+        };
         cell_box::fill_rows(
             dom,
             cell.entity,
