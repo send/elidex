@@ -515,7 +515,7 @@ fn exported_memory_visible_through_typed_array_view() {
 /// `WasmError::Runtime` and in JS as `WebAssembly.RuntimeError`
 /// per the §7.1 stack-overflow / trap mapping (elidex picks
 /// `RuntimeError` as the impl-defined class).
-const TRAP_MODULE_BYTES_JS: &str = "new Uint8Array([\
+pub(super) const TRAP_MODULE_BYTES_JS: &str = "new Uint8Array([\
      0,0x61,0x73,0x6d,1,0,0,0,\
      1,4,1,0x60,0,0,\
      3,2,1,0,\

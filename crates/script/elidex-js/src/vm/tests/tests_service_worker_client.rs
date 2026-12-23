@@ -21,7 +21,7 @@ use super::super::value::JsValue;
 use super::super::Vm;
 
 const BASE: &str = "https://example.com/app/page.html";
-const SCOPE: &str = "https://example.com/app/";
+pub(super) const SCOPE: &str = "https://example.com/app/";
 const SCRIPT: &str = "https://example.com/app/sw.js";
 
 fn build_min_fixture(dom: &mut EcsDom) -> elidex_ecs::Entity {
@@ -42,7 +42,7 @@ impl Drop for UnbindOnDrop<'_> {
 
 /// Bind a window-realm VM at a secure `https://example.com/app/` base (so
 /// `register()` validation passes) and run `f`.
-fn with_vm<F, R>(f: F) -> R
+pub(super) fn with_vm<F, R>(f: F) -> R
 where
     F: FnOnce(&mut Vm) -> R,
 {
@@ -59,7 +59,7 @@ where
     f(guard.0)
 }
 
-fn url(s: &str) -> Url {
+pub(super) fn url(s: &str) -> Url {
     Url::parse(s).unwrap()
 }
 
@@ -72,7 +72,7 @@ fn worker(state: SwState) -> SwWorkerSnapshot {
 
 /// Deliver a successful `Registered` for the standard scope carrying a worker
 /// in `state`.
-fn deliver_registered(vm: &mut Vm, state: SwState) {
+pub(super) fn deliver_registered(vm: &mut Vm, state: SwState) {
     vm.deliver_sw_client_update(SwClientUpdate::Registered {
         scope: url(SCOPE),
         success: true,

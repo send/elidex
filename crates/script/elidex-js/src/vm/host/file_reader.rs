@@ -141,7 +141,6 @@ impl VmInner {
             extensible: true,
         });
         self.install_file_reader_members(proto_id);
-        self.file_reader_prototype = Some(proto_id);
 
         let global_sid = self.well_known.file_reader_global;
         let ctor_id = install_ctor(

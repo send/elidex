@@ -48,6 +48,20 @@ fn native_function_prototype_noop(
     Ok(JsValue::Undefined)
 }
 
+/// §20.2.1.1 Function ( ...paramArgs, bodyArg ): creating a function from
+/// source text is not supported. Always throwing is a defect against that
+/// section, owned by `#11-vm-function-constructor-global`. The arguments are
+/// never converted, so no user code runs.
+fn native_function_constructor(
+    _ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    Err(VmError::type_error(
+        "Function: creating a function from source text is not supported yet",
+    ))
+}
+
 impl VmInner {
     #[allow(clippy::too_many_lines)]
     pub(super) fn register_prototypes(&mut self) {
@@ -316,6 +330,30 @@ impl VmInner {
         // separate concern, recorded as a finding in #474's plan-memo
         // `docs/plans/2026-07-vm-object-constructor-repair.md` §7),
         // so adding it only to `Object` would be a strangler.
+    }
+
+    /// §20.2.1, §20.2.2: the `Function` constructor, linked with
+    /// %Function.prototype%.
+    pub(super) fn register_function_global(&mut self) {
+        let ctor_id = self.create_constructable_function("Function", native_function_constructor);
+        // §20.2.2: `length` is 1.
+        self.define_shaped_property(
+            ctor_id,
+            PropertyKey::String(self.well_known.length),
+            PropertyValue::Data(JsValue::Number(1.0)),
+            PropertyAttrs {
+                writable: false,
+                enumerable: false,
+                configurable: true,
+                is_accessor: false,
+            },
+        );
+        let function_proto = self.function_prototype.expect(
+            "function_prototype is populated by register_prototypes before register_function_global",
+        );
+        // §20.2.2.1 `Function.prototype`, §20.2.3.4
+        // `Function.prototype.constructor` and the global binding.
+        self.wire_constructor_global("Function", ctor_id, function_proto);
     }
 
     pub(super) fn register_array_global(&mut self) {

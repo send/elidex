@@ -141,6 +141,9 @@ impl VmInner {
         // Object global
         self.register_object_global();
 
+        // Function global
+        self.register_function_global();
+
         // Array global
         self.register_array_global();
         self.register_collections();

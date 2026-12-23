@@ -4,6 +4,7 @@
 //! `<iframe sandbox>` flag set and its capability predicates live in
 //! [`crate::sandbox`].
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Maximum nesting depth for iframes.
@@ -171,7 +172,7 @@ impl std::fmt::Display for SecurityOrigin {
 }
 
 // ---------------------------------------------------------------------------
-// CSP frame-ancestors (W3C CSP Level 3 §7.7.3)
+// CSP frame-ancestors (CSP3 §6.4.2)
 // ---------------------------------------------------------------------------
 
 /// A source in a CSP `frame-ancestors` directive.
@@ -196,14 +197,15 @@ pub enum FrameAncestorsPolicy {
     AllowList(Vec<FrameAncestorSource>),
 }
 
-/// Parse the CSP `frame-ancestors` directive from a `Content-Security-Policy` header.
+/// Parse the `frame-ancestors` directive of one serialized CSP policy.
 ///
 /// Extracts the `frame-ancestors` directive value and parses its source list.
-/// Returns `None` if the header doesn't contain a `frame-ancestors` directive.
+/// A directive without a value matches no URL (CSP3 §6.7.2.7 step 2).
+/// Returns `None` if the policy doesn't contain a `frame-ancestors` directive.
 #[must_use]
 pub fn parse_frame_ancestors(csp_header: &str) -> Option<FrameAncestorsPolicy> {
     // CSP directives are `;`-separated.
-    // Directive names are case-insensitive per W3C CSP L3 §2.1.
+    // Directive names are case-insensitive (CSP3 §2.2.1).
     for directive in csp_header.split(';') {
         let trimmed = directive.trim();
         let lower = trimmed.to_ascii_lowercase();
@@ -214,12 +216,7 @@ pub fn parse_frame_ancestors(csp_header: &str) -> Option<FrameAncestorsPolicy> {
                 continue;
             }
             let value = rest.trim();
-            if value.is_empty() {
-                // Whitespace-only value = no directive per W3C CSP L3.
-                // Fall through to X-Frame-Options check.
-                return None;
-            }
-            if value == "'none'" {
+            if value.is_empty() || value == "'none'" {
                 return Some(FrameAncestorsPolicy::Deny);
             }
             let mut sources = Vec::new();
@@ -327,29 +324,29 @@ pub fn is_framing_allowed(
     }
 }
 
-/// Check `X-Frame-Options` header value (RFC 7034).
+/// Check the values of the `X-Frame-Options` header (HTML §7.7 steps 4 to 10).
+///
+/// `values` is the result of getting, decoding, and splitting the header, and
+/// is empty when the response has no such header.
 ///
 /// Returns `true` if framing is allowed, `false` if blocked.
-/// Only checks `DENY` and `SAMEORIGIN` values.
 #[must_use]
 pub fn check_x_frame_options(
-    header_value: &str,
+    values: &[&str],
     parent_origin: &SecurityOrigin,
     document_origin: &SecurityOrigin,
 ) -> bool {
-    // Handle comma-separated values and multiple tokens (e.g. "DENY, SAMEORIGIN").
-    // Most restrictive value wins: DENY > SAMEORIGIN > unknown/allow.
-    let mut allowed = true; // Default: allow framing.
-    for token in header_value.split(',') {
-        let t = token.trim();
-        if t.eq_ignore_ascii_case("DENY") {
-            return false; // Most restrictive — block immediately.
-        } else if t.eq_ignore_ascii_case("SAMEORIGIN") {
-            allowed = parent_origin == document_origin;
-        }
-        // Unknown tokens ignored per RFC 7034.
+    let options: BTreeSet<String> = values.iter().map(|v| v.to_ascii_lowercase()).collect();
+    if options.len() > 1 {
+        return !["deny", "allowall", "sameorigin"]
+            .iter()
+            .any(|known| options.contains(*known));
     }
-    allowed
+    match options.first().map(String::as_str) {
+        Some("deny") => false,
+        Some("sameorigin") => parent_origin == document_origin,
+        _ => true,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -755,17 +752,17 @@ mod tests {
     fn x_frame_options_deny() {
         let parent = SecurityOrigin::from_url(&url::Url::parse("https://example.com").unwrap());
         let doc = SecurityOrigin::from_url(&url::Url::parse("https://example.com").unwrap());
-        assert!(!check_x_frame_options("DENY", &parent, &doc));
+        assert!(!check_x_frame_options(&["DENY"], &parent, &doc));
     }
 
     #[test]
     fn x_frame_options_sameorigin() {
         let same = SecurityOrigin::from_url(&url::Url::parse("https://example.com").unwrap());
         let doc = SecurityOrigin::from_url(&url::Url::parse("https://example.com").unwrap());
-        assert!(check_x_frame_options("SAMEORIGIN", &same, &doc));
+        assert!(check_x_frame_options(&["SAMEORIGIN"], &same, &doc));
 
         let cross = SecurityOrigin::from_url(&url::Url::parse("https://other.com").unwrap());
-        assert!(!check_x_frame_options("SAMEORIGIN", &cross, &doc));
+        assert!(!check_x_frame_options(&["SAMEORIGIN"], &cross, &doc));
     }
 
     // --- Permissions-Policy tests ---
@@ -803,23 +800,27 @@ mod tests {
     fn x_frame_options_comma_separated() {
         let parent = SecurityOrigin::from_url(&url::Url::parse("https://example.com").unwrap());
         let doc = SecurityOrigin::from_url(&url::Url::parse("https://example.com").unwrap());
-        // DENY wins over SAMEORIGIN
-        assert!(!check_x_frame_options("DENY, SAMEORIGIN", &parent, &doc));
+        // Several values with a known one among them refuse.
+        assert!(!check_x_frame_options(
+            &["DENY", "SAMEORIGIN"],
+            &parent,
+            &doc
+        ));
     }
 
     #[test]
     fn x_frame_options_case_insensitive() {
         let parent = SecurityOrigin::from_url(&url::Url::parse("https://example.com").unwrap());
         let doc = SecurityOrigin::from_url(&url::Url::parse("https://example.com").unwrap());
-        assert!(!check_x_frame_options("deny", &parent, &doc));
-        assert!(check_x_frame_options("sameorigin", &parent, &doc));
+        assert!(!check_x_frame_options(&["deny"], &parent, &doc));
+        assert!(check_x_frame_options(&["sameorigin"], &parent, &doc));
     }
 
     #[test]
     fn x_frame_options_unknown_allows() {
         let parent = SecurityOrigin::from_url(&url::Url::parse("https://example.com").unwrap());
         let doc = SecurityOrigin::from_url(&url::Url::parse("https://example.com").unwrap());
-        assert!(check_x_frame_options("ALLOWALL", &parent, &doc));
+        assert!(check_x_frame_options(&["ALLOWALL"], &parent, &doc));
     }
 
     #[test]
@@ -865,6 +866,15 @@ mod tests {
         // "frame-ancestors-foo" should NOT match as "frame-ancestors"
         let policy = parse_frame_ancestors("frame-ancestors-foo 'none'");
         assert!(policy.is_none());
+    }
+
+    #[test]
+    fn frame_ancestors_without_value_refuses() {
+        let origin = SecurityOrigin::from_url(&url::Url::parse("https://example.com").unwrap());
+        for csp in ["frame-ancestors", "frame-ancestors   ; default-src 'self'"] {
+            let policy = parse_frame_ancestors(csp).unwrap();
+            assert!(!is_framing_allowed(&policy, &origin, &origin), "{csp:?}");
+        }
     }
 
     #[test]
