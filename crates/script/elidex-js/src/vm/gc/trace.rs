@@ -259,7 +259,11 @@ pub(super) fn trace_work_list(
                     mark_object(elements.initializer, obj_marks, work);
                 }
             }
-            ObjectKind::ThisEnvironment(record) => {
+            ObjectKind::ThisEnvironment(record, constructor) => {
+                if let Some((home, target)) = constructor {
+                    mark_object(*home, obj_marks, work);
+                    mark_object(*target, obj_marks, work);
+                }
                 if let Some(v) = record.traced_value() {
                     mark_value(v, obj_marks, work);
                 }
@@ -326,6 +330,18 @@ pub(super) fn trace_work_list(
                         mark_object(h, obj_marks, work);
                     }
                     mark_reaction_target(reaction.target, obj_marks, work);
+                }
+            }
+            ObjectKind::PromiseCapability {
+                result, resolve, reject, combinator,
+            } => {
+                for id in [*result, *resolve, *reject].into_iter().chain(*combinator) {
+                    mark_object(id, obj_marks, work);
+                }
+            }
+            ObjectKind::PromiseExecutor(pair) => {
+                for &v in pair {
+                    mark_value(v, obj_marks, work);
                 }
             }
             ObjectKind::PromiseResolver { promise, .. } => {

@@ -119,9 +119,9 @@ key を捕捉してはいけない: upvalue は frame が終わるまで local �
 
 `Op::InitializeFields` (NEW、operand なし、`[ -- undefined]`、直後に `Pop`)。
 
-1. 動いている constructor の関数 object を得る (いまは `frame.home_class`)。
+1. `super_receiver(frame)` で constructor の関数 object と receiver を取得する。
 2. 記録が無ければ undefined を積んで終わる。
-3. あれば receiver (`this_binding`)、initializer、key を積み、`push_js_call_frame` を Call mode で呼ぶ。`Op::CallMethod` と同じ形の frame なので、
+3. あれば手順 1 の receiver、initializer、key を積み、`push_js_call_frame` を Call mode で呼ぶ。`Op::CallMethod` と同じ形の frame なので、
    返り値、例外、GC、`new.target` (undefined) は既存の経路のまま。
 
 `reads_this_environment` は Reads にする。arrow の中の `super()` の後でも `this` を読むため。
@@ -134,8 +134,8 @@ key を捕捉してはいけない: upvalue は frame が終わるまで local �
   合成の派生 constructor は `GetLocal 0; SuperCallSpread; InitializeFields; Pop; Pop; ReturnUndefined`。
   field の有無は実行の時に見る。arrow の中の `super()` が compile の時に class を知らなくてよい。
 
-`super()` が arrow の中にある形は、いま field と関係なく例外になる (`#11-vm-arrow-lexical-super`、Slice S)。S が constructor を arrow から引けるように
-する時、手順 1 も同じ引き方に替える。命令の位置は変わらない。
+arrow の中の `super()` は共有する this 環境から constructor と receiver を取得する。
+constructor が arrow を返し、その後に呼び出されても、親の返した object に派生 class の field を定義する。
 
 ### §4.4 配列の添字と `length`
 
@@ -163,8 +163,7 @@ key を捕捉してはいけない: upvalue は frame が終わるまで local �
 
 ### §4.5 後の PR が変えるもの
 
-- **R-JS-2**: この仕組みは変えない。C-4 (三段の鎖で、入れ子の `super()` が返した object が `new` で失われる) を直すので、そこまでは三段で親が
-  別の object を返す形の field が、失われる側に付く。記録する試験を置く。`extends null` の合成 constructor は派生になり、`new` が TypeError になる。
+- **R-JS-2**: 三段の継承で親が別の object を返す場合 (C-4) は、#1180 で中間の constructor が `super()` の結果を返すようになった。D9 で両方の field の付く先を検証する。`extends null` の合成 constructor は派生になり、`new` が TypeError になる。
 - **R-JS-3**: 命令は `bind_this` の後にあるので、位置も中身も変えない。二度目の `super()` は `bind_this` が先に例外を出し、field は二度走らない。
   それまでは二度走る (いまは二度目の `super()` 自体が通る)。
   同 plan が置く予定の Rust の関数 initialize_instance_elements と二つの呼び出しは要らなくなる。contract の E-10 と同 plan の §4.3.1、§4.3.3、
@@ -235,9 +234,9 @@ key を捕捉してはいけない: upvalue は frame が終わるまで local �
 | D4 | `class B extends A { x = log('x'); constructor(){ return {} } }` | log は空。返した object に x は無い | 緑 |
 | D5 | `try { super() } finally { r = this.y }`、`super(...args)` | r は 2 | 赤 |
 | D6 | `const s = super()` | s は this | 緑 |
-| D7 | `(() => super())()` | 仕様は field あり | 記録 (Slice S、いまは SyntaxError) |
+| D7 | `(() => super())()` | 派生 class の field が初期化される | constructor 終了後の呼び出しと `this` を読む initializer も検証 |
 | D8 | 親が別の object を返す (二段) | field は返された object に付く | 赤 |
-| D9 | 同じ形の三段を `new` で | 仕様は全 field が同じ object | 記録 (C-4、R-JS-2) |
+| D9 | 同じ形の三段を `new` で | 親が返した object に b、c の順で付く | #1180 で緑 (C-4) |
 | D10 | `class B extends null { x = log('x') }` | 仕様は TypeError | 記録 (R-JS-2)。いまの合成は base 用の本体だが、field の開始点は heritage で決めるので log は空 |
 | D11 | 二度目の `super()` | 仕様は ReferenceError | 記録 (R-JS-3) |
 | D12 | `class A {} class B extends A { x = 1; constructor(){ try { return super() } finally { this.y = this.x } } }` | y は 1 | 赤 |
