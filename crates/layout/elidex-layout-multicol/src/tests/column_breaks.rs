@@ -245,6 +245,177 @@ fn overflow_before_only_collapsed_white_space_makes_no_column() {
     }
 }
 
+/// An inline box after the overflow is content where it makes a line box (CSS 2 §9.4.2).
+/// Mistake this catches: reading the text in the box with the container's `white-space`.
+#[test]
+fn overflow_before_an_inline_box_breaks_only_if_the_box_makes_a_line() {
+    type Edit = fn(&mut ComputedStyle);
+    let padded: Edit = |s| s.padding.top = Dimension::Length(1.0);
+    let percentage: Edit = |s| s.padding.top = Dimension::Percentage(10.0);
+    let pre: Edit = |s| s.white_space = WhiteSpace::Pre;
+    let normal: Edit = |_| {};
+    for (container_space, edit, content, expected) in [
+        (WhiteSpace::Normal, padded, "", 2),
+        (WhiteSpace::Normal, padded, " ", 2),
+        (WhiteSpace::Normal, percentage, "", 2),
+        (WhiteSpace::Normal, normal, "", 1),
+        (WhiteSpace::Normal, normal, " ", 1),
+        (WhiteSpace::Normal, normal, "1", 2),
+        (WhiteSpace::Normal, pre, " ", 2),
+        (WhiteSpace::Pre, normal, " ", 1),
+    ] {
+        let mut dom = EcsDom::new();
+        let owner = filled(&mut dom, 10.0);
+        dom.world_mut()
+            .get::<&mut ComputedStyle>(owner)
+            .unwrap()
+            .white_space = container_space;
+        add(&mut dom, Some(owner), sized(50.0));
+        let mut style = ComputedStyle {
+            display: Display::Inline,
+            ..block(HORIZONTAL, None)
+        };
+        edit(&mut style);
+        let inline = add(&mut dom, Some(owner), style);
+        text(&mut dom, inline, content);
+        lay_out(&mut dom, owner);
+        assert_eq!(
+            column_count(&dom, owner),
+            expected,
+            "{container_space:?} {content:?}"
+        );
+    }
+}
+
+/// A run whose last line has only an inline box with an edge, then a block of 5px.
+fn text_then_empty_box(edge: f64) -> (EcsDom, Entity, Entity) {
+    let mut dom = EcsDom::new();
+    let owner = filled(&mut dom, LINE);
+    {
+        let mut style = dom.world_mut().get::<&mut ComputedStyle>(owner).unwrap();
+        style.white_space = WhiteSpace::Pre;
+        style.orphans = 1;
+        style.widows = 1;
+    }
+    text(&mut dom, owner, "1\n");
+    let mut style = ComputedStyle {
+        display: Display::Inline,
+        ..block(HORIZONTAL, None)
+    };
+    style.padding.left = Dimension::Length(edge);
+    add(&mut dom, Some(owner), style);
+    let after = add(&mut dom, Some(owner), sized(5.0));
+    (dom, owner, after)
+}
+
+#[test]
+fn column_break_before_the_line_of_an_empty_inline_box() {
+    let (mut dom, owner, after) = text_then_empty_box(1.0);
+    lay_out(&mut dom, owner);
+    assert_eq!(column_count(&dom, owner), 2);
+    // The line is made once, at the start of the second column.
+    assert_eq!(origin(&dom, after), Some(Point::new(2.0, LINE)));
+    let (mut dom, owner, after) = text_then_empty_box(0.0);
+    lay_out(&mut dom, owner);
+    assert_eq!(column_count(&dom, owner), 1);
+    assert_eq!(origin(&dom, after), Some(Point::new(0.0, LINE)));
+}
+
+/// The text of a generated box and its edge come from one element, and the line that only the
+/// edge makes is still laid out once, in the column after the break.
+#[test]
+fn column_break_before_the_line_of_a_generated_box() {
+    for preserved in [true, false] {
+        for content in ["", " "] {
+            let mut dom = EcsDom::new();
+            let owner = filled(&mut dom, LINE);
+            {
+                let mut style = dom.world_mut().get::<&mut ComputedStyle>(owner).unwrap();
+                style.orphans = 1;
+                style.widows = 1;
+            }
+            let inline = ComputedStyle {
+                display: Display::Inline,
+                ..block(HORIZONTAL, None)
+            };
+            if preserved {
+                let mut pre = inline.clone();
+                pre.white_space = WhiteSpace::Pre;
+                let pre = add(&mut dom, Some(owner), pre);
+                text(&mut dom, pre, "1\n");
+            } else {
+                text(&mut dom, owner, "1");
+                let br = elem(&mut dom, "br");
+                dom.append_child(owner, br);
+                dom.world_mut().insert_one(br, inline.clone()).unwrap();
+            }
+            let mut style = inline;
+            style.padding.left = Dimension::Length(1.0);
+            let pseudo = add(&mut dom, Some(owner), style);
+            let generated = (
+                elidex_ecs::PseudoElementMarker,
+                elidex_ecs::TextContent(content.into()),
+            );
+            dom.world_mut().insert(pseudo, generated).unwrap();
+            let after = add(&mut dom, Some(owner), sized(5.0));
+            lay_out(&mut dom, owner);
+            let case = format!("preserved {preserved}, {content:?}");
+            assert_eq!(column_count(&dom, owner), 2, "{case}");
+            assert_eq!(origin(&dom, after), Some(Point::new(2.0, LINE)), "{case}");
+        }
+    }
+}
+
+/// An overflowing block, then an inline box around a block 5px high: the number of columns,
+/// and whether the inner block has a box.
+fn overflow_then_block_in_inline(edge: f64) -> (u32, bool) {
+    let mut dom = EcsDom::new();
+    let owner = filled(&mut dom, 10.0);
+    add(&mut dom, Some(owner), sized(50.0));
+    let mut style = ComputedStyle {
+        display: Display::Inline,
+        ..block(HORIZONTAL, None)
+    };
+    style.padding.left = Dimension::Length(edge);
+    let inline = add(&mut dom, Some(owner), style);
+    let inner = add(&mut dom, Some(inline), sized(5.0));
+    lay_out(&mut dom, owner);
+    (column_count(&dom, owner), origin(&dom, inner).is_some())
+}
+
+/// Layout makes nothing of such a block yet (CSS 2 §9.2.1.1), so a column for it is empty.
+#[test]
+fn block_in_an_inline_box_after_an_overflow_has_no_box_yet() {
+    assert!(!overflow_then_block_in_inline(0.0).1);
+    assert!(!overflow_then_block_in_inline(1.0).1);
+}
+
+/// The inline box makes its line only with an edge. The work on blocks in inline boxes
+/// changes the first value.
+#[test]
+fn overflow_before_an_inline_box_around_a_block_breaks_only_with_an_edge_yet() {
+    assert_eq!(overflow_then_block_in_inline(0.0).0, 1);
+    assert_eq!(overflow_then_block_in_inline(1.0).0, 2);
+}
+
+#[test]
+fn column_break_after_the_line_of_an_empty_inline_box() {
+    for (edge, expected) in [(1.0, column(1)), (0.0, Point::new(0.0, 5.0))] {
+        let mut dom = EcsDom::new();
+        let owner = filled(&mut dom, 5.0 + LINE);
+        add(&mut dom, Some(owner), sized(5.0));
+        let mut style = ComputedStyle {
+            display: Display::Inline,
+            ..block(HORIZONTAL, None)
+        };
+        style.padding.left = Dimension::Length(edge);
+        add(&mut dom, Some(owner), style);
+        let after = add(&mut dom, Some(owner), sized(5.0));
+        lay_out(&mut dom, owner);
+        assert_eq!(origin(&dom, after), Some(expected));
+    }
+}
+
 #[test]
 fn overflow_before_a_block_still_breaks() {
     let mut dom = EcsDom::new();

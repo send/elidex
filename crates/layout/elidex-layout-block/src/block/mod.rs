@@ -486,6 +486,7 @@ pub fn layout_block_inner(
             dom,
             &children,
             inline_size,
+            inline_definite.then_some(content_inline),
             entity,
             child_containing_block,
             Point::new(content_x, content_y),
