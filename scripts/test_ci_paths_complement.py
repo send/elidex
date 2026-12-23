@@ -105,6 +105,7 @@ NOT_CARGO_INPUT = (
 # Hit by `rust` and not by `config` (and the reverse), with the reason it is not in the other key.
 RUST_ONLY = (
     (".rustfmt.toml", "rustfmt's config; neither the dependency graph nor a license"),
+    ("clippy.toml", "read by the Clippy steps of `check` and `feature-profiles`. It defines neither the dependency graph nor a license"),
     (".config/nextest.toml", "nextest's profile; read by the `check` job's nextest step only"),
     ("scripts/check-fixture-boundary.sh", "run by the `check` job; `deny`'s closure never names it (P3)"),
     ("scripts/doc-changed.sh", "the entry of the local `doc` task (a gated task, P3 (a)); `deny` runs no mise task and reads neither the script nor what it builds"),
