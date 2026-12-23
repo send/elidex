@@ -160,7 +160,8 @@ pub(super) async fn ws_io_loop(
     let mut ws_config = tungstenite::protocol::WebSocketConfig::default();
     ws_config.max_message_size = Some(4 << 20); // 4 MiB
     ws_config.max_frame_size = Some(1 << 20); // 1 MiB
-                                              // WebSocket upgrades use HTTP/1.1 with the workspace TLS configuration.
+
+    // WebSocket upgrades use HTTP/1.1 with the workspace TLS configuration.
     let tls_connector = if url.scheme() == "wss" {
         let mut ws_tls_config = (*crate::tls::build_tls_config()).clone();
         ws_tls_config.alpn_protocols.clear();
@@ -171,6 +172,9 @@ pub(super) async fn ws_io_loop(
         None
     };
     let connect_fut = async {
+        if !matches!(url.scheme(), "ws" | "wss") {
+            return None;
+        }
         let host = url.host_str()?;
         let port = url.port_or_known_default()?;
         let tcp = dial.connect(host, port).await.ok()?;

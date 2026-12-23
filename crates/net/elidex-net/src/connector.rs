@@ -177,7 +177,8 @@ impl TcpDial {
         Self {
             timeout: Some(config.connect_timeout),
             allow_private: config.allow_private_ips,
-            ..Self::STREAM
+            #[cfg(test)]
+            loopback: false,
         }
     }
 

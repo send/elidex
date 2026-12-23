@@ -17,6 +17,33 @@ fn spawn_loopback(url: url::Url, protocols: Vec<String>, origin: String) -> WsHa
 }
 
 #[test]
+fn streaming_policy_applies_before_both_upgrades() {
+    for scheme in ["ws", "wss"] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url =
+            url::Url::parse(&format!("{scheme}://{}/", listener.local_addr().unwrap())).unwrap();
+        let worker = spawn_ws_thread(url, vec![], "http://example.com".into());
+        assert!(matches!(
+            worker
+                .event_rx
+                .recv_timeout(std::time::Duration::from_secs(3)),
+            Ok(WsEvent::Closed {
+                code: 1006,
+                failed: true,
+                was_clean: false,
+                ..
+            })
+        ));
+        worker.thread.unwrap().join().unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+}
+
+#[test]
 fn ws_id_unique() {
     let a = WsId::next();
     let b = WsId::next();
