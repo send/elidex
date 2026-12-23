@@ -9,9 +9,10 @@ THE RULE. The candidates are the rows of the two survey files (`SURVEYS`), in th
 2. A stratum takes its first candidates in file order, passing over the excluded ones. One that runs short
    is an error, so that somebody decides; no other stratum fills in unseen. (Today the smallest has 34
    candidates for 4 places.) Exclusions do not change the shares.
-3. An exclusion is a fact about the site that prevents a look: it is gone, it needs an account, or its
-   content is for adults only. That elidex fails on a site is never one. `robots.txt` is one only for an
-   unattended walk by an agent.
+3. An exclusion is a fact about the site that prevents a look: it is gone, it needs an account, its
+   content is for adults only, an ordinary request that does not name elidex is refused too (the reason
+   gives the status), or it shows nothing without an agreement that cannot be refused. That elidex fails on
+   a site is never one. `robots.txt` is one only for an unattended walk by an agent.
 
 The list file (`LIST`) holds the exclusions, written by hand, and the sites, written by this script:
     python3 scripts/site_list.py --write

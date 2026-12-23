@@ -383,6 +383,7 @@ pub fn layout_block_inner(
     let mut static_positions_stash = std::collections::HashMap::new();
     let mut block_first_baseline: Option<f32> = None;
     let mut child_break_token: Option<crate::BreakToken> = None;
+    let mut overflows = false;
     let mut propagated_break_before: Option<elidex_plugin::BreakValue> = None;
     let mut propagated_break_after: Option<elidex_plugin::BreakValue> = None;
     // Direct inline layout can interrupt inside its single local run.
@@ -472,6 +473,7 @@ pub fn layout_block_inner(
 
         // Capture fragmentation results from stack_block_children.
         child_break_token = result.break_token.take();
+        overflows = result.overflows;
         propagated_break_before = result.propagated_break_before;
         propagated_break_after = result.propagated_break_after;
 
@@ -589,6 +591,8 @@ pub fn layout_block_inner(
             .continuation
             .map(|progress| (children[0], progress));
         inline_content_block = inline_result.height;
+        overflows = child_fragmentainer
+            .is_some_and(|frag| inline_content_block > frag.available_block_size);
         // inline_result.height is always the block-axis extent:
         // horizontal-tb: physical height (line boxes stacked vertically)
         // vertical-rl/lr: physical width (column widths stacked horizontally)
@@ -660,7 +664,7 @@ pub fn layout_block_inner(
     // Screen and paged document entries with a viewport finish in the
     // orchestrator. A width-only block entry has no such caller.
     let root = input.depth == 0 && dom.get_parent(entity).is_none();
-    let document = root && dom.document_root() == Some(entity);
+    let document = root && dom.is_document_root(entity);
     let standalone = root && (!document || input.viewport.is_none());
     if !input.is_probe
         && !matches!(input.item_context, crate::ItemContext::TableCell)
@@ -705,6 +709,7 @@ pub fn layout_block_inner(
                     continuation: crate::BlockContinuation::LocalRun { first, progress },
                 }),
             }),
+            overflows,
             propagated_break_before,
             propagated_break_after,
         };
@@ -718,6 +723,7 @@ pub fn layout_block_inner(
             natural_block_size: Some(content_block),
             static_positions: static_positions_stash,
             break_token: Some(child_bt),
+            overflows,
             propagated_break_before,
             propagated_break_after,
         };
@@ -728,6 +734,7 @@ pub fn layout_block_inner(
         natural_block_size: Some(content_block),
         static_positions: static_positions_stash,
         break_token: None,
+        overflows,
         propagated_break_before,
         propagated_break_after,
     }
