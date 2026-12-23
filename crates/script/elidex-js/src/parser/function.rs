@@ -357,7 +357,11 @@ impl Parser<'_> {
         let super_class = if self.at_keyword(Keyword::Extends) {
             self.advance();
             // H1: spec §15.7.1 — ClassHeritage: extends LeftHandSideExpression
-            Some(self.parse_primary_and_suffix())
+            let heritage = self.parse_primary_and_suffix();
+            if self.is_arrow_function(heritage) {
+                self.reject_arrow_operand(heritage);
+            }
+            Some(heritage)
         } else {
             None
         };

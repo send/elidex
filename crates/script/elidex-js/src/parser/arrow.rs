@@ -150,6 +150,22 @@ impl Parser<'_> {
         })
     }
 
+    /// Whether `expr` is an arrow function that is not in parentheses.
+    pub(super) fn is_arrow_function(&self, expr: NodeId<Expr>) -> bool {
+        matches!(self.exprs.get(expr).kind, ExprKind::Arrow(_))
+    }
+
+    /// Report an arrow function where the grammar takes only a
+    /// LeftHandSideExpression or the operand of an operator.
+    pub(super) fn reject_arrow_operand(&mut self, arrow: NodeId<Expr>) {
+        let span = self.exprs.get(arrow).span;
+        self.error_at(
+            JsParseErrorKind::UnexpectedToken,
+            "An arrow function here must be in parentheses".into(),
+            span,
+        );
+    }
+
     /// A rest parameter is the last thing in a parameter list: no comma follows.
     fn reject_comma_after_rest(&mut self, expr: NodeId<Expr>, trailing_comma: Option<Span>) {
         let Some(span) = trailing_comma else {

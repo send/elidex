@@ -10,19 +10,28 @@ use crate::token::{Keyword, TokenKind};
 use super::Parser;
 
 impl Parser<'_> {
-    /// Parse a primary or `new` expression and any member/call suffixes.
+    /// Parse a primary or `new` expression and any member/call suffixes.  An
+    /// arrow function takes none (ECMA-262 §15.3); the caller decides whether
+    /// it is allowed there.
     pub(super) fn parse_primary_and_suffix(&mut self) -> NodeId<Expr> {
         let expr = if matches!(self.at(), TokenKind::Keyword(Keyword::New)) {
             self.parse_new_expression()
         } else {
             self.parse_primary()
         };
+        if self.is_arrow_function(expr) {
+            return expr;
+        }
         self.parse_suffix_loop(expr, true)
     }
 
     /// Parse primary + member access (no call — for `new` callee).
     pub(super) fn parse_member_expression(&mut self) -> NodeId<Expr> {
         let expr = self.parse_primary();
+        if self.is_arrow_function(expr) {
+            self.reject_arrow_operand(expr);
+            return expr;
+        }
         self.parse_suffix_loop(expr, false)
     }
 

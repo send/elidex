@@ -843,3 +843,139 @@ fn class_heritage_may_be_a_new_expression() {
         assert!(!parse(src).errors.is_empty(), "{src}");
     }
 }
+
+/// ECMA-262 §15.3: an arrow function is a whole AssignmentExpression, so what
+/// follows its block body on the next line starts a new statement (§12.10.1).
+#[test]
+fn arrow_with_a_block_body_ends_its_statement() {
+    for head in [
+        "x => {}",
+        "() => {}",
+        "async x => {}",
+        "async () => {}",
+        "var f = x => {}",
+        "f = x => {}",
+        "f = () => {}",
+        "f = async x => {}",
+        "f = async () => {}",
+        "f = a ? b : x => {}",
+        "a ? b : x => {}",
+        "f = g = x => {}",
+        "f ||= x => {}",
+    ] {
+        for next in ["(a)", "[a]", "`a`", "/a/.test(b)", "+a", "++a", "-a"] {
+            let src = format!("{head}\n{next}");
+            let out = parse(&src);
+            assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
+            assert_eq!(out.program.body.len(), 2, "{src}");
+        }
+    }
+    let out = crate::parse_module("export default () => {}\n(1)");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(out.program.body.len(), 2);
+}
+
+/// An arrow function takes no suffix and no operator, and it is no operand.
+#[test]
+fn arrow_as_an_operand_is_an_error() {
+    for src in [
+        "x => {}()",
+        "() => {}()",
+        "async () => {}()",
+        "() => {}.x",
+        "() => {}[a]",
+        "() => {}`a`",
+        "() => {}?.a",
+        "() => {}\n.a",
+        "() => {}\n?.a",
+        "() => {}\n* a",
+        "() => {}\n&& a",
+        "() => {} + 1",
+        "() => {} ? 1 : 2",
+        "() => {} = 1",
+        "() => {} in a",
+        "() => {}++",
+        "a || () => 1",
+        "a ?? x => 1",
+        "a + b => 1",
+        "a || async () => 1",
+        "!() => 1",
+        "- a => 1",
+        "typeof a => 1",
+        "delete a => 1",
+        "++a => 1",
+        "async function f() { await a => 1 }",
+        "class C { #x; m() { #x in a => 1 } }",
+        "new a => 1",
+        "new () => {}",
+        "new async () => 1",
+        "class C extends a => 1 {}",
+        "class C extends (a) => {} {}",
+        "f(() => {}())",
+        "[() => {}.a]",
+    ] {
+        assert!(!parse(src).errors.is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn arrow_as_an_assignment_expression_is_accepted() {
+    for (src, statements) in [
+        ("(() => {})();", 1),
+        ("(() => {}).x;", 1),
+        ("(() => 1) + 1;", 1),
+        ("a || (() => 1);", 1),
+        ("!(() => 1);", 1),
+        ("new (() => {});", 1),
+        ("class C extends (a => 1) {}", 1),
+        ("a ? () => 1 : () => 2;", 1),
+        ("a = b => 1;", 1),
+        ("a ||= () => 1;", 1),
+        ("f(() => {}, 1);", 1),
+        ("() => {}, 1;", 1),
+        ("[() => {}];", 1),
+        ("[a => {}, () => {}];", 1),
+        ("({ a: b => {}, c: () => {} });", 1),
+        ("a => b => {};", 1),
+        ("`${a => 1}`;", 1),
+        ("() => x\n(1)", 1),
+        ("function* g() { yield () => 1 }", 1),
+        ("async (a)", 1),
+        ("async\nx => 1", 2),
+        ("for (const f of [() => 1]);", 1),
+        ("for (a = () => {}; ; ) break;", 1),
+        ("(a = () => {}) => a;", 1),
+    ] {
+        let out = parse(src);
+        assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
+        assert_eq!(out.program.body.len(), statements, "{src}");
+    }
+}
+
+/// ECMA-262 §15.5: `yield` without an operand is a whole AssignmentExpression,
+/// so an operator on the next line does not continue it.
+#[test]
+fn line_after_yield_starts_a_statement() {
+    for next in ["+a", "-a", "++a", "/a/.test(b)", "(a)", "[a]"] {
+        let src = format!("function* g() {{ yield\n{next} }}");
+        let out = parse(&src);
+        assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
+        let StmtKind::FunctionDeclaration(f) = &out.program.stmts.get(out.program.body[0]).kind
+        else {
+            panic!("{src}");
+        };
+        assert_eq!(f.body.len(), 2, "{src}");
+    }
+    for src in [
+        "function* g() { yield\n* 1 }",
+        "function* g() { yield\n&& a }",
+        "a = () => {} / 2",
+        "a = () => {}\n* 2",
+        "a ? b : () => {} + 1",
+    ] {
+        assert!(!parse(src).errors.is_empty(), "{src}");
+    }
+    assert!(parse("function* g() { a = (yield) + 1; (a = b) + 1; }")
+        .errors
+        .is_empty());
+}

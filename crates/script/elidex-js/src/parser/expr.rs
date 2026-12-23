@@ -91,6 +91,10 @@ impl Parser<'_> {
             return self.error_expr(self.span());
         }
         let lhs = self.parse_prefix();
+        // ECMA-262 §13.15: an arrow function is not an operand of an operator.
+        if min_bp > Bp::ASSIGN && self.is_arrow_function(lhs) {
+            self.reject_arrow_operand(lhs);
+        }
         let result = self.parse_expr_bp_from(lhs, min_bp);
         self.leave_recursion();
         result
@@ -100,7 +104,17 @@ impl Parser<'_> {
     /// This is the infix loop extracted for reuse by `continue_expression_from`.
     pub(crate) fn parse_expr_bp_from(&mut self, mut lhs: NodeId<Expr>, min_bp: Bp) -> NodeId<Expr> {
         loop {
-            if self.aborted {
+            // ECMA-262 §13.15: these are whole AssignmentExpressions, so no
+            // operator follows one that is not in parentheses.
+            if self.aborted
+                || matches!(
+                    self.exprs.get(lhs).kind,
+                    ExprKind::Arrow(_)
+                        | ExprKind::Assignment { .. }
+                        | ExprKind::Conditional { .. }
+                        | ExprKind::Yield { .. }
+                )
+            {
                 break;
             }
 
