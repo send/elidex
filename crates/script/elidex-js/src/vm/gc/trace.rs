@@ -395,8 +395,8 @@ pub(super) fn trace_work_list(
                 if let Some(susp) = &state.suspended {
                     // The frame's handles go through the one enumeration;
                     // the stack slice and the open-upvalue slots are
-                    // `SuspendedFrame`'s own (a subset of the frame's
-                    // `local_upvalue_ids`; marked by D-2's rule).
+                    // `SuspendedFrame`'s own (a subset of the cells the
+                    // frame tracks; marked by D-2's rule).
                     let SuspendedFrame {
                         frame,
                         stack_slice,

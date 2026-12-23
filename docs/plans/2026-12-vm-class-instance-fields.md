@@ -221,7 +221,7 @@ constructor が arrow を返し、その後に呼び出されても、親の返�
 |---|---|---|---|
 | K1 | `let n = 0; class C { [++n] = 1 } new C; new C`。初期化式の無い `[++n]` だけの class も | n は 1、両方が "1" を持つ | 赤 |
 | K2 | loop で `class { [k + i] = i }` を 3 つ作り、後で全部 `new` する | 各 class の key が違う | 赤 |
-| K3 | 同じ loop の値の `i` | 仕様は 0,1,2 | 記録 (`#11-vm-per-iteration-loop-environment`) |
+| K3 | 同じ loop の値の `i` | 0,1,2 | 記録。反復ごとの束縛 (Slice E、2026-12-vm-per-iteration-environments.md) で緑 |
 | K4 | 300 個の計算された key | 全部ある | 赤 |
 
 **派生**
