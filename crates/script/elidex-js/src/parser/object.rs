@@ -8,7 +8,7 @@ use crate::atom::Atom;
 use crate::error::JsParseErrorKind;
 use crate::token::TokenKind;
 
-use super::Parser;
+use super::{CoverErrors, Parser};
 
 impl Parser<'_> {
     /// Parse object literal.
@@ -20,6 +20,7 @@ impl Parser<'_> {
         let mut properties = Vec::new();
         let mut has_proto = false;
         let mut duplicate = None;
+        let mut initialized_name = None;
 
         while !matches!(self.at(), TokenKind::RBrace | TokenKind::Eof) && !self.aborted {
             let prop_start = self.span();
@@ -115,9 +116,8 @@ impl Parser<'_> {
                 // Shorthand property `{ x }` or `{ x = default }`
                 let shorthand_value = self.parse_optional_initializer();
                 let end = shorthand_value.map_or(prop_start, |v| self.exprs.get(v).span);
-                // T2: track CoverInitializedName for later validation
                 if shorthand_value.is_some() {
-                    self.cover_init_span = Some(prop_start.merge(end));
+                    initialized_name.get_or_insert(prop_start.merge(end));
                 }
 
                 if let PropertyKey::Identifier(name) = key {
@@ -168,8 +168,12 @@ impl Parser<'_> {
             kind: ExprKind::Object(properties),
             span: start.merge(end),
         });
-        if let Some(span) = duplicate {
-            self.duplicate_proto.insert(id.index(), span);
+        if duplicate.is_some() || initialized_name.is_some() {
+            let errors = CoverErrors {
+                duplicate_proto: duplicate,
+                initialized_name,
+            };
+            self.cover_errors.insert(id.index(), errors);
         }
         id
     }

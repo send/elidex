@@ -90,81 +90,53 @@ impl Parser<'_> {
                 {
                     return self.parse_expression_statement();
                 }
-                self.parse_possible_labeled_or_expression(name)
+                if matches!(self.peek_kind(), TokenKind::Colon) {
+                    self.parse_labelled_statement(name)
+                } else {
+                    self.parse_expression_statement()
+                }
             }
             _ => self.parse_expression_statement(),
         }
     }
 
-    fn parse_possible_labeled_or_expression(&mut self, name: Atom) -> NodeId<Stmt> {
+    fn parse_labelled_statement(&mut self, name: Atom) -> NodeId<Stmt> {
         let start = self.span();
-
-        // Try: if current is identifier and next might be colon
-        // We already know current is Identifier(name)
         self.advance(); // consume the identifier
+        self.advance(); // consume :
 
-        if matches!(self.at(), TokenKind::Colon) {
-            // Labeled statement
-            self.advance(); // consume :
-                            // Reject duplicates among all currently active labels.
-            if self.labels.iter().any(|(l, _)| *l == name) {
-                self.error(
-                    JsParseErrorKind::UnexpectedToken,
-                    format!("Duplicate label '{}'", self.resolve(name)),
-                );
-            }
-            // ECMA-262 §8.3.3 ContainsUndefinedContinueTarget. A block,
-            // switch or other intervening statement ends the chain too.
-            self.labels.push((name, LabelTarget::Pending));
-            let another_label = matches!(self.at(), TokenKind::Identifier(_))
-                && matches!(self.peek_kind(), TokenKind::Colon);
-            if !another_label {
-                let target = match self.at() {
-                    TokenKind::Keyword(Keyword::For | Keyword::While | Keyword::Do) => {
-                        LabelTarget::Iteration
-                    }
-                    _ => LabelTarget::Other,
-                };
-                for (_, slot) in self.labels.iter_mut().rev() {
-                    if *slot != LabelTarget::Pending {
-                        break;
-                    }
-                    *slot = target;
+        // Reject duplicates among all currently active labels.
+        if self.labels.iter().any(|(l, _)| *l == name) {
+            self.error(
+                JsParseErrorKind::UnexpectedToken,
+                format!("Duplicate label '{}'", self.resolve(name)),
+            );
+        }
+        // ECMA-262 §8.3.3 ContainsUndefinedContinueTarget. A block,
+        // switch or other intervening statement ends the chain too.
+        self.labels.push((name, LabelTarget::Pending));
+        let another_label = matches!(self.at(), TokenKind::Identifier(_))
+            && matches!(self.peek_kind(), TokenKind::Colon);
+        if !another_label {
+            let target = match self.at() {
+                TokenKind::Keyword(Keyword::For | Keyword::While | Keyword::Do) => {
+                    LabelTarget::Iteration
                 }
+                _ => LabelTarget::Other,
+            };
+            for (_, slot) in self.labels.iter_mut().rev() {
+                if *slot != LabelTarget::Pending {
+                    break;
+                }
+                *slot = target;
             }
-            // B3/B4: use parse_sub_statement to reject declarations in labeled position
-            let body = self.parse_sub_statement();
-            self.labels.pop();
-            let end = self.stmts.get(body).span;
-            return self.stmts.alloc(Stmt {
-                kind: StmtKind::Labeled { label: name, body },
-                span: start.merge(end),
-            });
         }
-
-        // Not a label — it's an expression starting with this identifier
-        // Create identifier expression and continue parsing as expression statement
-        let ident_expr = self.exprs.alloc(Expr {
-            kind: ExprKind::Identifier(name),
-            span: start,
-        });
-
-        // Check for arrow: `name =>`
-        if matches!(self.at(), TokenKind::Arrow) && !self.had_newline_before {
-            let arrow = self.parse_arrow_from_single_param(name, start);
-            self.expect_semicolon();
-            return self.stmts.alloc(Stmt {
-                kind: StmtKind::Expression(arrow),
-                span: start.merge(self.span()),
-            });
-        }
-
-        // Continue parsing suffix and infix of the expression
-        let expr = self.continue_expression_from(ident_expr);
-        self.expect_semicolon();
-        let end = self.exprs.get(expr).span;
+        // B3/B4: use parse_sub_statement to reject declarations in labeled position
+        let body = self.parse_sub_statement();
+        self.labels.pop();
+        let end = self.stmts.get(body).span;
         self.stmts.alloc(Stmt {
-            kind: StmtKind::Expression(expr),
+            kind: StmtKind::Labeled { label: name, body },
             span: start.merge(end),
         })
     }
