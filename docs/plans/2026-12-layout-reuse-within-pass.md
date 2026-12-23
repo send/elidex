@@ -459,7 +459,7 @@ for. Each K2 plan repeats this search for its formatter at its base.
 | PR 2 (intrinsic plan) | T1 and T2 go | as that plan says | tables 2^d |
 | **K2 (tables)** | R1 for tables, with the mark for baseline-aligned cells; count tests | PR 2 | tables d + 1 |
 | The last K2 to land, whichever it is | the mixed tests of §7 (C2) and the deletion of the kind of E9 | all three K2; for C2's half with default cells, `#11-ua-sheet-tables-incomplete` (Owner L1) landed | any mix of the three at default styles d + 1 |
-| **The counter for real sites** | §8.2: the counts of layouts, measures and boxes of one pass outside tests, behind a feature that is not compiled by default, written out through the diagnostic output that already exists (PM 2776) | nothing (**awaiting the PM**, §8.2, §10.2; the other form: K2 (tables)) | unchanged |
+| **The counter for real sites** | §8.2: the counts of layouts, measures and boxes of one pass outside tests, behind a feature that is not compiled by default, written out through the diagnostic output that already exists (PM 2776) | nothing (PM 2794); before G3's first record | unchanged |
 | **The measurement** | §8.2 | the counter; K2 (tables), or 2027-02-28 if that comes first | — |
 | K0, K1 (the kept result) | §8 | not built; opened by the PM on §8.2 | target: a constant |
 
@@ -584,12 +584,10 @@ built first (PM 2775).
 whether the rest go first.
 
 **Who counts on a real site** (the architect's condition 1; PM 2776). The counters of §7 are `#[cfg(test)]`. A small
-unit of its own (§6; Owner Layout) builds the same three counts outside tests. **When it is built awaits the PM.**
-The form written here, recommended: the unit waits for nothing. It counts requests at the entry and calls of the
-measure, which exist today, so it can land before any K2 and before G3 records its first site (G3 starts early, PM
-2766); a site recorded before the counter existed is opened again by Layout with the feature on. Condition 1 then
-has data on every date below. The other form: the unit stays after K2 (tables), and condition 1 is not judged
-while no record has counts. In either form:
+unit of its own (§6; Owner Layout) builds the same three counts outside tests. The unit waits for
+nothing and lands before G3 records its first site (PM 2794, which replaces "after K2 (tables)" of PM 2776): it
+counts requests at the entry and calls of the measure, which exist today. A site recorded before the counter
+existed is opened again by Layout with the feature on. So condition 1 has data on every date below.
 
 - It is behind a cargo feature that no default build enables, so a build without the feature has no counter and
   no cost.
@@ -795,17 +793,14 @@ exactly that class.
 | The two new slots, the widened texts and the Re-eval-dates of §9.2 and §9.3 are registered (was O3) | PM 2775 |
 | The definitive-exit fix goes ahead as a small PR although the multicol plan is on hold; its `height: 0` red test first confirms the defect (was O4) | PM 2775 |
 | BX-2b removes table layout's own fixup calls for tables the walk did not leave out; the call in `dispatch_inner` and the exception go with BX-4 (was O5) | PM 2775 |
-| The architect's second structure review (PM records, handoff/architect/reviews/2026-12-layout-reuse-within-pass.md-4eee957b.md) is PASS with three conditions, all adopted: (1) the counter for real sites is a small unit of its own (after K2 (tables) in PM 2776; whether it can come earlier is O7), behind a feature not compiled by default, with its output on the existing diagnostic output and as an optional field of the G3 record; with no G3 site open by the measuring date, conditions 2 and 3 decide and condition 1 moves to the day G3-2's first five records are complete, at the latest 2027-04-30 (§8.2); (2) D is asserted in the same frame as R2 (§5.4, §5.5); (3) one keeping mechanism with two kinds of answer (§8.1) | PM 2776 |
+| The architect's second structure review (PM records, handoff/architect/reviews/2026-12-layout-reuse-within-pass.md-4eee957b.md) is PASS with three conditions, all adopted: (1) the counter for real sites is a small unit of its own (after K2 (tables) in PM 2776; now waiting for nothing, PM 2794), behind a feature not compiled by default, with its output on the existing diagnostic output and as an optional field of the G3 record; with no G3 site open by the measuring date, conditions 2 and 3 decide and condition 1 moves to the day G3-2's first five records are complete, at the latest 2027-04-30 (§8.2); (2) D is asserted in the same frame as R2 (§5.4, §5.5); (3) one keeping mechanism with two kinds of answer (§8.1) | PM 2776 |
 | The baseline mark stays as one bool in the request. The alternating chain is a named exception (E8) with receiver `#11-kept-layout-result-shapes-above-constant`, and the order of the units does not change. The acceptance is "linear in depth at the specifications' default styles; exceptions are named", replacing PM 2744's wording. `#11-forced-break-repeats-at-resumed-child` is registered (Owner Layout, Re-eval-date 2027-01-31, before the first K2, red test first). The user-agent rules for cells belong to `#11-ua-sheet-tables-incomplete` (Owner L1), not to a slot of this umbrella | PM 2786 |
 
 ### §10.2 Open
 
-| | Question | Who | Recommendation |
-|---|---|---|---|
-| O7 | When the counter for real sites is built (§8.2, §6): (a) it waits for nothing, so condition 1 has data on every date; (b) it stays after K2 (tables), and condition 1 is not judged while no record has counts | PM | (a), as written in §8.2 and §6 |
-
-Raised to the PM with no decision asked of this memo: whether the two differences in the table crate's row baseline
-and the unbuilt second round for `visibility: collapse` items (§3) have slots.
+Nothing. The three differences from the specifications found with draft 4: the grid shims and the second round for
+`visibility: collapse` items get slots (Owner Layout, Re-eval-date 2027-02-28); the table crate's row baseline is
+fixed in L1's table unit, with `#11-table-cell-set-height-content-alignment` (PM 2794).
 
 ## §11. What was checked, and what was not
 
@@ -880,7 +875,7 @@ thresholds and a date, §8.2; (c) B7 as the target, §1 and §8; (d) one receive
 | A8 | no frame at the root | **Fixed**: §5.4 |
 | A9 | the orthogonal kind has no count | **Fixed**: E6 |
 | A10 | the ECS ground for R1 and R2 | **Fixed**: §1 |
-| P1 | condition 1 can be without data | **Awaiting the PM** (O7): §8.2 and §6 are written in form (a) |
+| P1 | condition 1 can be without data | Fixed: the counter waits for nothing (PM 2794; §8.2, §6) |
 | P2 | the intrinsic plan says PR 5 removes F1 and keeps F3 | **Fixed** there: §5.3 and §8 "Columns" |
 | P3 | the intrinsic plan lets PR 4 build a kept value | **Fixed** there: §8, §9 item 4, D30 |
 | P4 | rows BX-2 and BX-4 of the render-constructs umbrella | **Fixed** there; §9.4 |
