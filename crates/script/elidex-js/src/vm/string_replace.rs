@@ -5,6 +5,73 @@ use super::ops::STRING_LEN_LIMIT;
 use super::value::{JsValue, NativeContext, ObjectId, PropertyKey, StringId, VmError};
 use crate::wtf16::find_u16;
 
+pub(super) mod regexp;
+
+// ECMA-262 §7.2.6 IsRegExp. An explicit Symbol.match overrides the brand.
+fn is_regexp(ctx: &mut NativeContext<'_>, id: ObjectId) -> Result<bool, VmError> {
+    let key = PropertyKey::Symbol(ctx.vm.well_known_symbols.r#match);
+    let m = ctx.get_property_value(id, key)?;
+    Ok(if matches!(m, JsValue::Undefined) {
+        matches!(
+            ctx.get_object(id).kind,
+            super::value::ObjectKind::RegExp { .. }
+        )
+    } else {
+        ctx.to_boolean(m)
+    })
+}
+
+pub(super) fn plain_search(
+    ctx: &mut NativeContext<'_>,
+    args: &[JsValue],
+) -> Result<StringId, VmError> {
+    let search = super::array_like::arg(args, 0);
+    if let JsValue::Object(id) = search {
+        if is_regexp(ctx, id)? {
+            return Err(VmError::type_error(
+                "Regular expression is not a string search",
+            ));
+        }
+    }
+    ctx.to_string_val(search)
+}
+
+// §§22.1.3.19–20 steps 1–4. A custom method sees the original receiver.
+pub(super) fn dispatch(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+    all: bool,
+) -> Result<JsValue, VmError> {
+    if matches!(this, JsValue::Null | JsValue::Undefined) {
+        return Err(VmError::type_error("Nullish String receiver"));
+    }
+    let search = super::array_like::arg(args, 0);
+    let replacement = super::array_like::arg(args, 1);
+    if let JsValue::Object(id) = search {
+        if all && is_regexp(ctx, id)? {
+            let flags = ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.flags))?;
+            if matches!(flags, JsValue::Null | JsValue::Undefined) {
+                return Err(VmError::type_error("Missing RegExp flags"));
+            }
+            let flags = stringify_result(ctx, flags)?;
+            if !ctx.get_u16(flags).contains(&u16::from(b'g')) {
+                return Err(VmError::type_error("replaceAll requires a global RegExp"));
+            }
+        }
+        let method =
+            ctx.get_property_value(id, PropertyKey::Symbol(ctx.vm.well_known_symbols.replace))?;
+        if !matches!(method, JsValue::Undefined | JsValue::Null) {
+            return ctx.call_value(method, search, &[this, replacement]);
+        }
+    }
+    let string = ctx.to_string_val(this)?;
+    replace_string(ctx, string, search, replacement, all)
+}
+
+#[cfg(test)]
+thread_local! { pub(super) static NAME_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 enum Replacer {
     Function(ObjectId),
     Template(StringId),
@@ -125,7 +192,11 @@ fn replacement_for_match(
 ) -> Result<(), VmError> {
     match *replacer {
         Replacer::Function(f) => {
-            let mut args = Vec::with_capacity(record.captures.len() + 4);
+            let count = super::ops::checked_arg_count(
+                record.captures.len(),
+                3 + usize::from(!matches!(record.named_captures, JsValue::Undefined)),
+            )?;
+            let mut args = Vec::with_capacity(count);
             args.push(JsValue::String(record.matched));
             args.extend(
                 record
@@ -193,6 +264,8 @@ fn get_substitution(
     output: &mut Vec<u16>,
 ) -> Result<(), VmError> {
     let mut i = 0;
+    // A failed search rules out every later closing bracket in this template.
+    let mut no_more_closers = false;
     loop {
         let units = ctx.get_u16(template);
         let Some(offset) = units[i..].iter().position(|&u| u == u16::from(b'$')) else {
@@ -223,18 +296,21 @@ fn get_substitution(
                 }
                 continue;
             }
-            Some(b'<') => {
+            Some(b'<') if !no_more_closers => {
                 let Some(groups) = groups else {
                     append(output, &[u16::from(b'$')])?;
                     continue;
                 };
+                #[cfg(test)]
+                NAME_SCANS.set(NAME_SCANS.get() + 1);
                 let Some(close) = token.iter().position(|&u| u == u16::from(b'>')) else {
+                    no_more_closers = true;
                     append(output, &[u16::from(b'$')])?;
                     continue;
                 };
                 let name = token[1..close].to_vec();
-                let key = PropertyKey::String(ctx.intern_utf16(&name));
-                let value = ctx.get_property_value(groups, key)?;
+                let key = JsValue::String(ctx.intern_utf16(&name));
+                let value = ctx.vm.get_element(JsValue::Object(groups), key)?;
                 if !matches!(value, JsValue::Undefined) {
                     let id = stringify_result(ctx, value)?;
                     append(output, ctx.get_u16(id))?;

@@ -195,10 +195,29 @@ impl VmInner {
     pub(super) fn register_regexp_prototype(&mut self) {
         let proto_id = self.create_object_with_methods(&[
             ("test", native_regexp_test),
-            ("exec", native_regexp_exec),
             ("toString", native_regexp_to_string),
         ]);
+        let exec = self.create_native_with_arity("exec", native_regexp_exec, 1);
+        self.regexp_exec = Some(exec);
+        self.define_shaped_property(
+            proto_id,
+            PropertyKey::String(self.well_known.exec),
+            PropertyValue::Data(JsValue::Object(exec)),
+            PropertyAttrs::METHOD,
+        );
+        let replace = self.create_native_with_arity(
+            "[Symbol.replace]",
+            super::string_replace::regexp::replace,
+            2,
+        );
+        self.define_shaped_property(
+            proto_id,
+            PropertyKey::Symbol(self.well_known_symbols.replace),
+            PropertyValue::Data(JsValue::Object(replace)),
+            PropertyAttrs::METHOD,
+        );
         self.regexp_prototype = Some(proto_id);
+        self.regexp_initial_shape = self.get_object(proto_id).storage.shape_id();
     }
 
     pub(super) fn register_symbol_prototype(&mut self) {
@@ -268,6 +287,8 @@ impl VmInner {
             ("toStringTag", wk.to_string_tag),
             ("species", wk.species),
             ("isConcatSpreadable", wk.is_concat_spreadable),
+            ("replace", wk.replace),
+            ("match", wk.r#match),
         ];
         for (prop_name, sid) in well_known_props {
             let key = PropertyKey::String(self.strings.intern(prop_name));
