@@ -72,7 +72,7 @@ impl VmInner {
                 },
                 storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
                 prototype: Some(proto),
-                extensible: false,
+                extensible: true,
             })
         })
     }
@@ -97,11 +97,7 @@ use super::named_property_exotic::{coerce_key_or_none, visible_for_get};
 /// `el.setAttribute('data-foo-bar', _)`).  Returns `None` in every
 /// other case — Symbol / non-coercible keys, absent `data-*` keys,
 /// and post-unbind — so the dispatch site falls through to the
-/// ordinary `[[HasProperty]]` / prototype walk.  Without this
-/// fall-through, inherited methods like `'toString' in el.dataset`
-/// would incorrectly return `false` because the wrapper itself is
-/// sealed: the prototype-chain walk is the only path that surfaces
-/// `Object.prototype` members.
+/// ordinary `[[HasProperty]]` / prototype walk.
 pub(crate) fn try_has(
     vm: &mut VmInner,
     id: ObjectId,
@@ -128,7 +124,12 @@ pub(crate) fn try_get(
         Ok(sid) => sid,
         Err(e) => return Some(Err(e)),
     };
-    if !visible_for_get(vm, id, sid) || !vm.is_bound() {
+    match visible_for_get(vm, id, sid) {
+        Ok(false) => return None,
+        Err(e) => return Some(Err(e)),
+        Ok(true) => {}
+    }
+    if !vm.is_bound() {
         return None;
     }
     let mut ctx = NativeContext::new_call(vm);
@@ -220,12 +221,7 @@ pub(crate) fn collect_keys(
             let keys: Vec<_> = elidex_dom_api::decode_dataset_keys(&joined)
                 .map(|key| vm.strings.intern_dom(&key))
                 .collect();
-            // §3.9.6 step 3 preserves attribute order, including numeric names.
-            let filtered = keys
-                .into_iter()
-                .filter(|sid| visible_for_get(vm, id, *sid))
-                .collect();
-            Ok(filtered)
+            Ok(keys)
         }
         _ => Err(VmError::type_error(
             "DOMStringMap dataset.keys must return a string",

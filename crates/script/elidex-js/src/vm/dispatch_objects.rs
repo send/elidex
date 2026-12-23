@@ -155,7 +155,7 @@ impl VmInner {
             // ECMA-262 §7.3.25 CopyDataProperties. Source was popped above.
             let mut scope = self.push_stack_scope();
             scope.stack.push(source);
-            let mut keys = super::array_index::OwnSnapshot::new(&scope, src_id);
+            let mut keys = super::array_index::OwnSnapshot::capture(&mut scope, src_id)?;
             let excluded = (!excluded.is_empty()).then_some(&excluded);
             while let Some((key, value)) = keys.next_value_excluding(&mut scope, false, excluded)? {
                 let key = key.materialize(&mut scope);

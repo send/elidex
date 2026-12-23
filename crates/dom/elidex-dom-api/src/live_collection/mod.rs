@@ -11,6 +11,13 @@ use elidex_plugin::DomString;
 // Types
 // ---------------------------------------------------------------------------
 
+/// DOM §4.9.1. Every attribute has an index, but only qualified names
+/// unchanged by HTML ASCII lowercasing are supported as named properties.
+#[must_use]
+pub fn supports_attribute_name(dom: &EcsDom, owner: Entity, name: &DomString) -> bool {
+    dom.resolve_attribute_qname(owner, name).as_ref() == name
+}
+
 /// Filter criterion for a live collection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CollectionFilter {
@@ -49,6 +56,8 @@ pub enum CollectionFilter {
     FormControls,
     /// HTML §4.10.7: the select element's list of options.
     Options,
+    /// HTML §4.10.8: ordinary HTMLCollection, without select's indexed setter.
+    DatalistOptions,
     /// HTML §4.10.7: filter the select's list of options by selectedness.
     /// The live collection reflects changes on subsequent length/item access.
     SelectedOptions,
@@ -114,6 +123,26 @@ pub struct LiveCollection {
 // ---------------------------------------------------------------------------
 
 impl LiveCollection {
+    /// DOM §4.2.10.2 supported property names, in tree order with id before name.
+    pub fn supported_names(&mut self, dom: &EcsDom) -> Vec<DomString> {
+        let mut names = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for &element in self.snapshot(dom) {
+            let mut append = |value: Option<&DomString>| {
+                if let Some(s) = value.filter(|s| !s.is_empty()) {
+                    if seen.insert(s.clone()) {
+                        names.push(s.clone());
+                    }
+                }
+            };
+            dom.with_attribute(element, "id", &mut append);
+            if dom.is_html_namespace(element) {
+                dom.with_attribute(element, "name", append);
+            }
+        }
+        names
+    }
+
     /// DOM §4.2.10.2 namedItem steps 1–2. Compare DOMString code units exactly.
     pub fn named_item(&mut self, dom: &EcsDom, key: &[u16]) -> Option<Entity> {
         if key.is_empty() {
@@ -297,7 +326,9 @@ impl LiveCollection {
             CollectionFilter::ElementChildren => collect_direct_children(dom, root, out, false),
             // ByClassNames with empty vec always returns empty.
             CollectionFilter::ByClassNames(names) if names.is_empty() => {}
-            CollectionFilter::Options => populate_options(root, dom, out),
+            CollectionFilter::Options | CollectionFilter::DatalistOptions => {
+                populate_options(root, dom, out);
+            }
             CollectionFilter::SelectedOptions => populate_selected_options(root, dom, out),
             CollectionFilter::DirectChildrenByTagName(tags) => {
                 populate_direct_children_with_tags(root, dom, tags, out);
@@ -528,6 +559,7 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
         | CollectionFilter::ElementChildren
         | CollectionFilter::Snapshot
         | CollectionFilter::Options
+        | CollectionFilter::DatalistOptions
         | CollectionFilter::SelectedOptions
         | CollectionFilter::DirectChildrenByTagName(_)
         | CollectionFilter::TableRows => false,
