@@ -34,9 +34,11 @@ sec-try-statement-runtime-semantics-evaluation、sec-runtime-semantics-catchclau
 - FreshLocal: CloseLocal と同じ処理の後、その slot を未初期化に戻す。cell が無くても TDZ は戻す。値は変えない。初期化の時に既存の InitLocal が解除する。
 
 処理は VmInner の一つの関数 close_local (vm/ops.rs の close_upvalues の隣) に置き、両命令が呼ぶ。
-追跡は二つあり、**両方から外す**: shared_upvalues の該当 slot を None にし、local_upvalue_ids からその ID を除いて、close_upvalues にその ID だけを渡す。
-切り離した cell は closure だけが持つ。GC が回収した ID は VmInner::free_upvalues から再利用されるので、shared_upvalues にだけ残すと
-別の束縛の cell を指し得る (GC が印を付けるのは local_upvalue_ids の側)。local_upvalue_ids にだけ残すと、loop の間 cell が回収されず積み上がる。
+frame が開いている cell を追う場所は二つあり、**一つの cell は片方にだけ入る**: closure が共有する cell (one_binding が真) は shared_upvalues の
+その slot に、共有しない cell は local_upvalue_ids に。close_local は slot から直接引いて None にし、その ID だけを close_upvalues に渡すので、探す仕事は無い。
+切り離した cell は closure だけが持ち、GC が ID を回収して VmInner::free_upvalues から再利用しても、frame に古い ID は残らない。
+frame が開いている cell の全部を要る所 (frame の終わりの三つの経路、op_yield_suspend、mark_frame) は両方を回る。mark_frame 以外は
+CallFrame の一つの関数から受け取り、mark_frame は field を分解して両方に印を付ける。
 TDZ を立てるのは CallFrame::set_tdz (vm/frame.rs)。clear_tdz と対称に、inline の語と overflow の両方を扱う。
 
 命令は bytecode/opcode.rs の Wide より前に置き、operand_size は 2、reads_this_environment は No。全 variant を並べる match はこの二つと
@@ -52,7 +54,7 @@ vm/dispatch.rs の run_with_delegate だけ (disassembler は operand_size で�
   「frame の間ずっと一つ」から「入口が閉じるまで一つ」へ)、CallFrame::local_upvalue_ids の doc、tests_upvalue_identity.rs の冒頭。
   同じ file の「labelled block は compile できない」という comment も #1139 で古くなったので、その形の試験に替える。
 
-**残すもの**: one_binding とその写し、shared_upvalues、create_closure の分岐、body_redeclares と body_bindings_start、
+**残すもの**: one_binding とその写し、shared_upvalues と local_upvalue_ids (入れる先が分かれる)、create_closure の分岐、body_redeclares と body_bindings_start、
 試験 a_parameter_and_a_body_var_of_its_name_stay_apart。
 
 閉じる発行を全部置く前に loop の条件を外すと、回の違う closure が一つの cell を共有する後退 (PM 421) が出る。
@@ -63,7 +65,8 @@ E はこの表に `let n = 0; while (n++ < 3) { function g(){} g = 0; r.push(() 
 
 以前の案は、捕捉された slot の bitset を CompiledFunction に持たせ、bit が無い slot の検索を省くものだった。**持たない**。
 捕捉されていない slot は shared_upvalues を slot で引くと None (多くは空の Vec) で終わり、bit の検査と同じ一回の読みで済む。
-集合が減らせる仕事は無く、二つ目の情報源だけが増える。命令は捕捉の有無を問わず出す (発行の時点では、後の closure が捕捉するかを compiler は知らない)。
+実行時に集合が減らせる仕事は無く、二つ目の情報源だけが増える。命令は捕捉の有無を問わず出す (発行の時点では、後の closure が捕捉するかを compiler は知らない)。
+命令そのものを省く案は別で、§4 の性能の項の slot が受ける。
 
 ## §2. 発行地点と結合条件
 
@@ -79,7 +82,7 @@ E **経路**: scope に入る全ての道が入口の命令を通る。
 |---|---|
 | A × B | 閉じる処理は一つ。TDZ を戻すかどうかだけが命令の違いで、BindingKind で決まる |
 | A × C | create_closure が引く表と閉じる時に外す表が同じ shared_upvalues |
-| A × D | 切り離した ID は local_upvalue_ids に無いので、op_yield_suspend の upvalue_slots に入らず、resume_generator は開き直さない |
+| A × D | 切り離した ID は frame のどちらの一覧にも無いので、op_yield_suspend の upvalue_slots に入らず、resume_generator は開き直さない |
 | A × E | body の複製は同じ scope と slot を使うので、複製ごとに入口の命令が付く。同じ scope が一つの frame で同時に二重に有効になることは無い |
 | B × C | cell が無くても FreshLocal は TDZ を戻す |
 | B × D | TDZ の bit は frame ごと保存される。入口の途中に yield / await は無い |
@@ -232,7 +235,7 @@ bytecode を丸ごと比べるので、先頭に CloseLocal が付く。同じ f
 **入口ごと**
 
 - while 本体の let y、同名の外側、二重 loop の内外、65 番以上の slot、yield の前後、強制 GC の前後。
-  長い loop の後で local_upvalue_ids の長さが反復の数に比例しない。回収された ID が再利用された後も、別の束縛の値が見えない。
+  長い loop の後で frame が追う cell の数が反復の数に比例しない。回収された ID が再利用された後も、別の束縛の値が見えない。
 - `while(n<2){ if(n) y; let y=1; n++ }` は 2 周目で ReferenceError。捕捉なしと overflow の slot でも。
   `for (let i=0;i<2;i++) { if(i) x=2; const x=1 }` の 2 周目の書き込みも ReferenceError (初期化済みの const への TypeError と区別する)。
 - try の `let y=n; fs.push(()=>y++)` と、n の値を catch で受ける引数 y の同じ closure は、loop の後に順に呼ぶと [0,1]。
@@ -267,11 +270,20 @@ bytecode を丸ごと比べるので、先頭に CloseLocal が付く。同じ f
 - `let n=0; for(let i=0;i<1;n++,i++){ try { continue } finally { break } } return n` は 0、finally を空にすると 1。catch から continue する形でも同じ。
 - tests_upvalue_identity.rs、tests_for_await.rs、tests_scope_entry の残りは期待値を変えずに通る。
 
-**性能**。一回の反復で k 個の束縛を捕捉する loop も、k = 1、16、64、256 で測る。close_local は local_upvalue_ids から ID を探して除くので、
-一回の切替は最悪 k の 2 乗になる。1 束縛あたりの時間が k と共に伸びるなら、同じ PR で探す仕事を無くす (実測の前に機構は足さない)。
-捕捉の無い空の `for (let i…)`、body に捕捉されない let がある loop、捕捉する loop の 3 入力を固定し (PM 2683)、同じ release 条件で変更前後の
-実行時間を、ウォームアップの後に各 11 回測る。中央値とばらつきを PR に書く。捕捉なしの形で明確な低下が再現した時だけ、
-捕捉されない slot の CloseLocal を出さない案 (scope 解析で捕捉を先に求める) を検討する。FreshLocal は TDZ に要るので、どの場合も残る。
+**性能**。二つを確かめる。
+
+- **切り離しは捕捉の数に比例する**。k 個の束縛を宣言の順、または逆の順に捕捉する loop を、k を 2 倍ずつ変えて命令数で測る (壁時計の assertion は置かない)。
+  探す仕事が無いことは、共有する cell が local_upvalue_ids に入らないことを見る試験が守る。
+- **変更前後の差**。同じ release 条件で、変更前後を交互に 11 回以上、時間と命令数を測り、中央値とばらつきを PR に書く (PM 2683、PM 2930)。
+  捕捉する loop、捕捉の無い空の `for (let i…)`、body に捕捉されない let がある loop と、仕事をする loop 三つ (配列の合計、body の let を通して
+  object の property を読み書きする形、行列の積)。
+
+捕捉の無い形は、`CloseLocal` を一つ読む分だけ遅くなる。その分を省くのは `#11-vm-close-local-only-for-captured-slots`
+(Owner VM P4、Re-eval-date 2027-01-31、PM 2930)。仕事をする loop のどれかが 1.05 倍を超えたら、E の次の PR にする。形は決めてある。
+
+- 捕捉される束縛の印は scope 解析が付け、CloseLocal は印のある束縛にだけ出す。
+- create_upvalue_chain が印の無い束縛を捕捉しようとしたら CompileError にする。解析の見落としは、反復の間の黙った共有ではなく、必ず見える失敗になる。
+- FreshLocal は TDZ に要るので、印の有無によらず残す。
 
 ## §5. 先行条件と残る欠陥
 
