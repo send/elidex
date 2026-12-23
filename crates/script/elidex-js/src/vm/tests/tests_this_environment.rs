@@ -390,9 +390,8 @@ fn c1_14_static_field_initializer_this_is_the_class() {
 /// C1-14 (Rust part).
 #[test]
 fn c1_14_instance_field_arrow_is_unobserved() {
-    // An instance field `() => class { x = this }` emits no read in the arrow
-    // (instance initializers are not compiled, `compile_class`'s `Property`
-    // arm): the arrow's `this_env` is `None`.
+    // In `() => class { x = this }` the read is in the initializers' own
+    // function, not in the arrow: the arrow's `this_env` is `None`.
     with_vm(|vm| {
         let f = vm
             .eval("globalThis.mkI = function(){ return () => class { x = this } }; mkI()")

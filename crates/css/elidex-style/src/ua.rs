@@ -20,17 +20,6 @@ main, nav, section, summary, hr {
     display: block;
 }
 
-table { display: table; box-sizing: border-box; border-collapse: separate; border-spacing: 2px; }
-caption { display: table-caption; text-align: center; }
-thead { display: table-header-group; }
-tbody { display: table-row-group; }
-tfoot { display: table-footer-group; }
-tr { display: table-row; }
-td, th { display: table-cell; padding: 1px; }
-th { font-weight: bold; text-align: center; }
-colgroup { display: table-column-group; }
-col { display: table-column; }
-
 body {
     margin: 8px;
 }
@@ -203,6 +192,40 @@ embed[hidden] { display: inline; width: 0; height: 0; }
 input[type=hidden i] { display: none !important; }
 ";
 
+/// HTML §15.3.8. Keep `[hidden]` out of the table until track collapse
+/// (#11-table-visibility-collapse-tracks). The text-indent reset belongs
+/// with #11-text-indent-not-implemented.
+const TABLES: &str = r"
+table { display: table; box-sizing: border-box; border-collapse: separate; border-spacing: 2px; }
+caption { display: table-caption; text-align: center; }
+thead { display: table-header-group; }
+tbody { display: table-row-group; }
+tfoot { display: table-footer-group; }
+tr { display: table-row; }
+td, th { display: table-cell; padding: 1px; }
+th { font-weight: bold; text-align: center; }
+colgroup { display: table-column-group; }
+col { display: table-column; }
+
+thead, tbody, tfoot, table > tr { vertical-align: middle; }
+tr, td, th { vertical-align: inherit; }
+thead, tbody, tfoot, tr {
+    border-top-color: inherit; border-right-color: inherit;
+    border-bottom-color: inherit; border-left-color: inherit;
+}
+table:is([rules=none i], [rules=groups i], [rules=rows i], [rules=cols i], [rules=all i]),
+table:is([frame=void i], [frame=above i], [frame=below i], [frame=hsides i],
+         [frame=lhs i], [frame=rhs i], [frame=vsides i], [frame=box i], [frame=border i]),
+table:is([rules=none i], [rules=groups i], [rules=rows i], [rules=cols i], [rules=all i])
+    > tr > :is(td, th),
+table:is([rules=none i], [rules=groups i], [rules=rows i], [rules=cols i], [rules=all i])
+    > :is(thead, tbody, tfoot) > tr > :is(td, th) {
+    border-top-color: black; border-right-color: black;
+    border-bottom-color: black; border-left-color: black;
+}
+:is(table, thead, tbody, tfoot, tr) > form { display: none !important; }
+";
+
 pub(crate) fn for_document(dom: &elidex_ecs::EcsDom) -> &'static Stylesheet {
     let disabled = dom
         .document_root()
@@ -227,19 +250,25 @@ fn stylesheet(disabled: bool) -> &'static Stylesheet {
             Origin::UserAgent,
             crate::default_css_property_registry(),
         );
-        let hidden = parse_stylesheet_with_registry(
-            &format!("{HIDDEN_ELEMENTS}{noscript}"),
+        let html = parse_stylesheet_with_registry(
+            &format!("{HIDDEN_ELEMENTS}{noscript}{TABLES}"),
             Origin::UserAgent,
             crate::default_css_property_registry(),
         );
-        for mut rule in hidden.rules {
+        for mut rule in html.rules {
             rule.source_order = u32::try_from(sheet.rules.len()).expect("bounded UA sheet");
             rule.rule_id = sheet.next_rule_id;
             sheet.next_rule_id += 1;
             for selector in &mut rule.selectors {
-                selector
-                    .components
-                    .push(elidex_css::SelectorComponent::HtmlNamespace);
+                use elidex_css::SelectorComponent::{Child, HtmlNamespace};
+                // Each compound in these HTML rules is joined by a child combinator.
+                let parts = &mut selector.components;
+                for i in (0..parts.len()).rev() {
+                    if parts[i] == Child {
+                        parts.insert(i, HtmlNamespace);
+                    }
+                }
+                parts.push(HtmlNamespace);
             }
             sheet.rules.push(rule);
         }

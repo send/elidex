@@ -662,6 +662,7 @@ pub fn layout_block_inner(
     let document = root && dom.document_root() == Some(entity);
     let standalone = root && (!document || input.viewport.is_none());
     if !input.is_probe
+        && !matches!(input.item_context, crate::ItemContext::TableCell)
         && (standalone || (!document && crate::positioned::owns_positioned_descendants(&style)))
     {
         let pb = if document {
@@ -693,6 +694,7 @@ pub fn layout_block_inner(
     if let Some((first, progress)) = inline_progress {
         return crate::LayoutOutcome {
             layout_box: lb,
+            natural_block_size: Some(content_block),
             static_positions: static_positions_stash,
             break_token: Some(crate::BreakToken {
                 entity,
@@ -712,6 +714,7 @@ pub fn layout_block_inner(
         child_bt.consumed_block_size += block_start_pb;
         return crate::LayoutOutcome {
             layout_box: lb,
+            natural_block_size: Some(content_block),
             static_positions: static_positions_stash,
             break_token: Some(child_bt),
             propagated_break_before,
@@ -721,6 +724,7 @@ pub fn layout_block_inner(
 
     crate::LayoutOutcome {
         layout_box: lb,
+        natural_block_size: Some(content_block),
         static_positions: static_positions_stash,
         break_token: None,
         propagated_break_before,
