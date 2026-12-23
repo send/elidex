@@ -60,6 +60,8 @@ TABLE_CHANGES = {
                                              ["live -> pending", f"check removed: check, {OTHER}"]),
     "a check another row still names": (row() + row("I5"), row(checks=(ONE,)) + row("I5"),
                                         [f"check removed: check, {OTHER}"]),
+    "a check moved to another job": (row(checks=(ONE,)), row(checks=(ONE.replace('"check"', '"tools"'),)),
+                                     [f"check removed: check, {CORS}"]),
     "a renamed unguarded facet": (unguarded("a"), unguarded("b"), ["row removed", "unguarded added"]),
     "a removed job covers its legs": (JOB, "", ["job removed"]),
     "a removed leg": (JOB, JOB.replace(', macOS = "macos-latest"', ""), ["leg removed: macOS"]),
@@ -87,6 +89,7 @@ class Kinds(unittest.TestCase):
     def test_known_failures(self):
         self.check(files(), files(failures=FAILURE), ["known failure added"])
         self.check(files(failures=FAILURE), files(), [])
+        self.check(files(failures=FAILURE), files(failures=FAILURE), [])
 
     def test_declarations_are_counted_among_the_added_ones(self):
         removal = (row(), "")
