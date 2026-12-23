@@ -167,6 +167,15 @@ impl SpecLevelPolicy {
         }
     }
 
+    /// Whether an ECMAScript builtin belongs in this realm.
+    #[must_use]
+    pub fn installs_es(&self, level: EsSpecLevel) -> bool {
+        match level {
+            EsSpecLevel::Modern => true,
+            EsSpecLevel::LegacySemantics | EsSpecLevel::AnnexB => !self.exclude_legacy,
+        }
+    }
+
     /// Whether a DOM API classified at `level` installs under this policy.
     #[must_use]
     pub fn installs_dom(&self, level: DomSpecLevel) -> bool {
@@ -233,6 +242,22 @@ impl StyleCompatPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn es_compat_requires_browser_compat_and_legacy_support() {
+        for mode in [
+            EngineMode::BrowserCompat,
+            EngineMode::BrowserCore,
+            EngineMode::App,
+        ] {
+            let p = mode.spec_level_policy();
+            assert!(p.installs_es(EsSpecLevel::Modern));
+            for level in [EsSpecLevel::LegacySemantics, EsSpecLevel::AnnexB] {
+                assert_eq!(p.installs_es(level), mode == EngineMode::BrowserCompat);
+                assert!(!p.with_legacy_excluded().installs_es(level));
+            }
+        }
+    }
 
     #[test]
     fn engine_mode_default_is_browser_compat() {
