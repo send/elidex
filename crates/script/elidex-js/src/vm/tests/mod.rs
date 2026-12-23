@@ -204,6 +204,7 @@ mod tests_resource_limit;
 mod tests_rest_param;
 mod tests_scope_entry;
 mod tests_screen;
+mod tests_script_this;
 mod tests_selection;
 mod tests_selection_gc;
 mod tests_selection_preconditions;
