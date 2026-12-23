@@ -66,6 +66,11 @@ impl FlexContext {
         )
     }
 
+    /// Whether the cross axis is the inline axis of a horizontal writing mode (a column).
+    fn cross_is_inline_width(&self) -> bool {
+        !self.horizontal && self.writing_mode.is_horizontal()
+    }
+
     fn reversed_main(&self) -> bool {
         let row = matches!(
             self.direction,

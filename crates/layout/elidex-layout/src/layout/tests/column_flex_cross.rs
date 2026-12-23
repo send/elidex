@@ -404,3 +404,134 @@ fn an_auto_cross_size_in_a_vertical_writing_mode_is_the_sum_of_the_lines() {
         ),
     ]);
 }
+
+/// The outer size of an item with an `auto` width that is not stretched is its fit-content
+/// size (CSS Flexbox 1 §9.4 step 1).
+#[test]
+fn an_auto_width_item_that_is_not_stretched_has_its_fit_content_width() {
+    check(&[
+        (
+            "align-items:center",
+            &[">width:100px;height:20px"],
+            &[[550., 0., 100.]],
+        ),
+        (
+            "align-items:flex-end",
+            &[">width:100px;height:20px"],
+            &[[1100., 0., 100.]],
+        ),
+        (
+            "align-items:flex-start",
+            &[">width:100px;height:20px"],
+            &[[0., 0., 100.]],
+        ),
+        // Auto margins and `align-self` also keep an item from being stretched.
+        (
+            "",
+            &[
+                "margin:0 auto>width:100px;height:20px",
+                "align-self:center>width:100px;height:20px",
+                ">width:100px;height:20px",
+            ],
+            &[[550., 0., 100.], [550., 20., 100.], [0., 40., 1200.]],
+        ),
+        (
+            "align-items:center;width:600px",
+            &[">width:100px;height:20px", ">width:700px;height:20px"],
+            &[[250., 0., 100.], [-50., 20., 700.]],
+        ),
+        (
+            "align-items:center;",
+            &[
+                "margin-left:40px;padding:0 10px>width:100px;height:20px",
+                "max-width:60px>width:100px;height:20px",
+                "min-width:300px>width:100px;height:20px",
+                "overflow:hidden>width:100px;height:20px",
+                "overflow:scroll>width:100px;height:20px",
+            ],
+            &[
+                [560., 0., 120.],
+                [570., 20., 60.],
+                [450., 40., 300.],
+                [550., 60., 100.],
+                [550., 80., 100.],
+            ],
+        ),
+        (
+            "align-items:center; ",
+            &[
+                "display:flex>width:100px;height:20px",
+                "display:flex;flex-direction:column;align-items:center>width:100px;height:20px",
+                "display:grid;grid-template-columns:100px 50px>height:20px",
+            ],
+            &[[550., 0., 100.], [550., 20., 100.], [525., 40., 150.]],
+        ),
+        // The lines are as wide as the items.
+        (
+            "flex-wrap:wrap;height:20px;align-items:flex-start;align-content:flex-start",
+            &[">width:100px;height:20px", ">width:200px;height:20px"],
+            &[[0., 0., 100.], [100., 0., 200.]],
+        ),
+    ]);
+}
+
+#[test]
+fn a_text_item_has_its_fit_content_width() {
+    const FONTS: &str = "font-family:Arial,Helvetica,Liberation Sans,DejaVu Sans,Noto Sans";
+    let short = "Hello world".to_owned();
+    let long = "A paragraph that is wider than the container. ".repeat(20);
+    let text = |page: &mut Page, parent: Entity, text: &str| {
+        let node = page.dom.create_text_ownerless_fixture(text);
+        assert!(page.dom.append_child(parent, node));
+    };
+    let mut page = Page::new();
+    let float = page.add(page.body, &format!("float:left;{FONTS}"));
+    text(&mut page, float, &short);
+    page.layout();
+    let float = get_layout(&page.dom, float).content.size;
+    assert!(float.width > 0. && float.width < 600., "{float:?}");
+
+    let mut differences = Differences::default();
+    for (css, start) in [
+        ("align-items:center", 0.5),
+        ("align-items:flex-end", 1.),
+        ("align-items:flex-start", 0.),
+    ] {
+        let mut page = Page::new();
+        let container = page.column(page.body, &format!("{css};{FONTS}"));
+        let item = page.add(container, "");
+        text(&mut page, item, &short);
+        let paragraph = page.add(container, "");
+        text(&mut page, paragraph, &long);
+        page.layout();
+        let height = get_layout(&page.dom, item).content.size.height;
+        differences.check(
+            css,
+            &[page.at(item, container), page.at(paragraph, container)],
+            &[
+                [(1200. - float.width) * start, 0., float.width],
+                [0., height, 1200.],
+            ],
+        );
+        assert!(get_layout(&page.dom, paragraph).content.size.height > height);
+    }
+    differences.done();
+}
+
+/// The content measure of an item is not a layout of it.
+#[test]
+fn a_fit_content_item_is_laid_out_as_often_as_a_stretched_one() {
+    let counts = ["align-items:center", "align-items:stretch"].map(|css| {
+        let mut page = Page::new();
+        let container = page.column(page.body, css);
+        let item = page.add(container, "");
+        page.add(item, W100);
+        TRACK_CHILD.set(Some(item));
+        TRACK_TOTAL.set(0);
+        page.layout();
+        TRACK_CHILD.set(None);
+        TRACK_TOTAL.get()
+    });
+    // Flex base size, cross size, position.
+    assert_eq!(counts, [3, 3]);
+}
