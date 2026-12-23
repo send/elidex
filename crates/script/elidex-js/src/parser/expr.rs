@@ -39,16 +39,7 @@ impl Parser<'_> {
 
     /// Parse an expression (assignment level, no comma).
     pub(crate) fn parse_assignment_expression(&mut self) -> NodeId<Expr> {
-        let result = self.parse_expr_bp(Bp::ASSIGN);
-        // T2: CoverInitializedName — if `{x = 1}` was not consumed by `=`, it's an error
-        if let Some(span) = self.cover_init_span.take() {
-            self.error_at(
-                JsParseErrorKind::UnexpectedToken,
-                "Shorthand property initializer is only valid in destructuring assignment".into(),
-                span,
-            );
-        }
-        result
+        self.parse_expr_bp(Bp::ASSIGN)
     }
 
     /// Parse an expression including comma sequences.
@@ -390,10 +381,6 @@ impl Parser<'_> {
                 // A10/V9: validate assignment target (= allows destructuring cover grammar)
                 self.validate_assign_target(lhs, true, "Invalid left-hand side in assignment");
                 self.accept_cover_pattern(lhs);
-                // T2: object used as destructuring target — clear CoverInitializedName
-                if matches!(self.exprs.get(lhs).kind, ExprKind::Object(_)) {
-                    self.cover_init_span = None;
-                }
                 self.advance();
                 let rhs = self.parse_expr_bp(next_bp);
                 let end = self.exprs.get(rhs).span;

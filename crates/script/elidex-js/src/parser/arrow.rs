@@ -208,16 +208,12 @@ impl Parser<'_> {
                 }
             }
             ExprKind::Paren(inner) => {
-                // V10: parenthesized destructuring patterns are not valid in arrow params
-                if matches!(
-                    self.exprs.get(inner).kind,
-                    ExprKind::Object(_) | ExprKind::Array(_)
-                ) {
-                    self.error(
-                        JsParseErrorKind::InvalidDestructuring,
-                        "Parenthesized destructuring pattern is not allowed".into(),
-                    );
-                }
+                // §14.3.3: a BindingElement is never parenthesized. The parameter
+                // list's own parentheses are consumed before this point.
+                self.error(
+                    JsParseErrorKind::InvalidDestructuring,
+                    "Parenthesized destructuring pattern is not allowed".into(),
+                );
                 self.expr_to_param(inner)
             }
             _ => {
