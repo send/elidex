@@ -1,6 +1,6 @@
 """Shared fixtures for the python-suites pins (slice A-iii, memo §6).
 
-Imported by the six pin files (`test_python_suites_{driver,regime,member,sched,interrupt,ci}.py`).
+Imported by the seven pin files (`test_python_suites_{driver,regime,member,sched,interrupt,ci,gates}.py`).
 This module is NOT a set member and defines no `unittest.TestCase` subclass:
 the driver's complement check (a) fails any tracked non-`test_*.py` file that
 does, so `DriverCase` is a plain mixin that each pin class combines with
@@ -47,6 +47,7 @@ PIN_FILES = (
     "scripts/test_python_suites_sched.py",
     "scripts/test_python_suites_interrupt.py",
     "scripts/test_python_suites_ci.py",
+    "scripts/test_python_suites_gates.py",
     "scripts/python_suites_fixtures.py",
     "scripts/python_suites_readers.py",
 )
