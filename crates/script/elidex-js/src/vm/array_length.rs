@@ -197,7 +197,9 @@ impl VmInner {
         let ObjectKind::Array { store } = &mut result.as_mut().unwrap().kind else {
             unreachable!()
         };
-        if store.occupied != store.length {
+        // The fresh result appends at length. All table keys are below
+        // length, so none can overlap the target run, even after holes.
+        if store.elements.len() != store.length as usize {
             return Ok(0);
         }
         let run = dense_run(&source.as_ref().expect("rooted source").kind, range, false);
@@ -209,7 +211,7 @@ impl VmInner {
         store.reserve_dense(count, &mut self.gc_bytes_since_last)?;
         store.elements.extend_from_slice(run);
         store.length = u32::try_from(store.elements.len()).unwrap();
-        store.occupied = store.length;
+        store.occupied += u32::try_from(count).unwrap();
         Ok(count)
     }
 

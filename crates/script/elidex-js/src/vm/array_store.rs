@@ -5,9 +5,8 @@ use allocator_api2::boxed::Box;
 use hashbrown::HashMap;
 use std::hash::RandomState;
 
-use allocator_api2::alloc::{AllocError, Allocator, Global, Layout};
+#[cfg(test)]
 use std::cell::Cell;
-use std::ptr::NonNull;
 
 const ARRAY_BYTES: usize = super::ops::DENSE_ARRAY_LEN_LIMIT * size_of::<JsValue>();
 fn byte_limit() -> usize {
@@ -21,30 +20,44 @@ fn byte_limit() -> usize {
     }
 }
 
-// Check the actual layout requested by hashbrown, including spare buckets
-// and control bytes, without copying its private growth policy. The budget
-// applies to installed storage, not both sides of a transient reallocation.
-pub(super) struct TableBudget(Cell<usize>);
+type Table = HashMap<u32, Property, RandomState>;
 
-// SAFETY: all successful allocations and all frees are delegated unchanged
-// to Global. Changing the ceiling cannot invalidate a live allocation.
-#[allow(unsafe_code)]
-unsafe impl Allocator for TableBudget {
-    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-        if layout.size() > self.0.get() {
-            return Err(AllocError);
-        }
-        Global.allocate(layout)
-    }
-    unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
-        // SAFETY: the caller supplies the original Global block and layout.
-        unsafe {
-            Global.deallocate(ptr, layout);
-        }
-    }
+// hashbrown 0.17 raw::capacity_to_buckets and reserve_rehash_inner.
+// A deleted bucket can lower capacity() without releasing storage. Above
+// half load a reservation can double even that larger physical table.
+fn table_bound(entries: usize, old: usize) -> Result<usize, VmError> {
+    const BUCKET: usize = size_of::<(u32, Property)>() + 1;
+    // At least four buckets, 7/8 load, one trailing group (at most 16
+    // control bytes). Four entries already span a multiple of 16 bytes.
+    let buckets = entries
+        .checked_mul(8)
+        .map(|n| n / 7)
+        .and_then(usize::checked_next_power_of_two)
+        .ok_or_else(allocation_failed)?
+        .max(4);
+    let previous = old / BUCKET;
+    let needed = if buckets == previous {
+        previous.checked_mul(2).ok_or_else(allocation_failed)?
+    } else {
+        buckets.max(previous)
+    };
+    needed
+        .checked_mul(BUCKET)
+        .and_then(|n| n.checked_add(16))
+        .ok_or_else(allocation_failed)
 }
 
-type Table = HashMap<u32, Property, RandomState, TableBudget>;
+fn plain(p: Property) -> Option<JsValue> {
+    match p {
+        Property {
+            slot: PropertyValue::Data(v),
+            writable: true,
+            enumerable: true,
+            configurable: true,
+        } => Some(v),
+        _ => None,
+    }
+}
 
 pub struct ArrayStore {
     pub(super) elements: Vec<JsValue>,
@@ -124,39 +137,127 @@ impl ArrayStore {
         }
     }
 
-    // No VM allocation or callbacks during reservation. Publish the box and
-    // charge only after the last possible failure.
-    fn reserve_sparse(&mut self, count: usize, bytes: &mut usize) -> Result<(), VmError> {
-        if count == 0 {
-            return Ok(());
+    // Only at table growth. Include the pending write in the decision.
+    // A mixed table keeps only descriptors that cannot live in the vector.
+    fn migrate(
+        &mut self,
+        index: u32,
+        property: Property,
+        bound: usize,
+        bytes: &mut usize,
+    ) -> Result<bool, VmError> {
+        let mut last = plain(property).map(|_| index);
+        let mut retained = usize::from(last.is_none());
+        if let Some(table) = &self.sparse {
+            for (&i, &p) in table.iter() {
+                if plain(p).is_some() {
+                    last = last.max(Some(i));
+                } else {
+                    retained += 1;
+                }
+            }
+        }
+        let Some(last) = last else { return Ok(false) };
+        let end = last as usize + 1;
+        if end >= super::ops::DENSE_ARRAY_LEN_LIMIT || end > bound / size_of::<JsValue>() {
+            return Ok(false);
+        }
+        let old = self.elements.capacity();
+        let dense = old.max(end) * size_of::<JsValue>();
+        let mut rest = if retained == 0 {
+            None
+        } else {
+            let limit = table_bound(retained, 0)?;
+            if dense
+                .saturating_add(size_of::<Table>())
+                .saturating_add(limit)
+                > byte_limit()
+            {
+                return Err(allocation_failed());
+            }
+            let mut t = Box::try_new(Table::with_hasher(RandomState::new()))
+                .map_err(|_| allocation_failed())?;
+            t.try_reserve(retained).map_err(|_| allocation_failed())?;
+            debug_assert!(t.allocation_size() <= limit);
+            Some(t)
+        };
+        if dense > byte_limit() {
+            return Err(allocation_failed());
+        }
+        if end > self.elements.len() {
+            self.elements
+                .try_reserve_exact(end - self.elements.len())
+                .map_err(|_| allocation_failed())?;
+            self.elements.resize(end, JsValue::Empty);
+        }
+        // No fallible steps or callbacks from here to publication.
+        self.clear_dense(index);
+        let prior = self.sparse.take();
+        for (i, p) in prior
+            .into_iter()
+            .flat_map(|t| (*t).into_iter())
+            .chain([(index, property)])
+        {
+            if let Some(v) = plain(p) {
+                self.elements[i as usize] = v;
+                self.occupied += 1;
+            } else {
+                rest.as_mut().unwrap().insert(i, p);
+            }
+        }
+        *bytes = bytes
+            .saturating_add((self.elements.capacity() - old) * size_of::<JsValue>())
+            .saturating_add(
+                rest.as_ref()
+                    .map_or(0, |t| size_of::<Table>() + t.allocation_size()),
+            );
+        self.sparse = rest;
+        Ok(true)
+    }
+
+    // Returns true when migration has already installed the pending write.
+    // Seal/freeze passes no write: all its descriptors must become sparse.
+    fn reserve_sparse(
+        &mut self,
+        count: usize,
+        write: Option<(u32, Property)>,
+        bytes: &mut usize,
+    ) -> Result<bool, VmError> {
+        let table = self.sparse.as_ref();
+        if count == 0 || table.is_some_and(|t| t.capacity() - t.len() >= count) {
+            return Ok(false);
+        }
+        before_reserve()?;
+        let old = table.map_or(0, |t| t.allocation_size());
+        let entries = table
+            .map_or(0, |t| t.len())
+            .checked_add(count)
+            .ok_or_else(allocation_failed)?;
+        let bound = table_bound(entries, old)?;
+        if let Some((i, p)) = write {
+            if self.migrate(i, p, bound, bytes)? {
+                return Ok(true);
+            }
         }
         let remaining = byte_limit()
-            .checked_sub(self.elements.capacity() * size_of::<JsValue>())
-            .and_then(|n| n.checked_sub(size_of::<Table>()))
-            .ok_or_else(allocation_failed)?;
-        if let Some(table) = &mut self.sparse {
-            if table.capacity() - table.len() >= count {
-                return Ok(());
-            }
-            before_reserve()?;
-            let old = table.allocation_size();
-            let previous = table.allocator().0.replace(remaining);
-            let reserved = table.try_reserve(count);
-            table.allocator().0.set(previous);
-            reserved.map_err(|_| allocation_failed())?;
-            *bytes = bytes.saturating_add(table.allocation_size().saturating_sub(old));
-        } else {
-            before_reserve()?;
-            let mut table = Box::try_new(Table::with_hasher_in(
-                RandomState::new(),
-                TableBudget(Cell::new(remaining)),
-            ))
-            .map_err(|_| allocation_failed())?;
-            table.try_reserve(count).map_err(|_| allocation_failed())?;
-            *bytes = bytes.saturating_add(size_of::<Table>() + table.allocation_size());
-            self.sparse = Some(table);
+            .saturating_sub(self.elements.capacity() * size_of::<JsValue>())
+            .saturating_sub(size_of::<Table>());
+        if bound > remaining {
+            return Err(allocation_failed());
         }
-        Ok(())
+        if let Some(t) = &mut self.sparse {
+            t.try_reserve(count).map_err(|_| allocation_failed())?;
+            debug_assert!(t.allocation_size() <= bound);
+            *bytes = bytes.saturating_add(t.allocation_size().saturating_sub(old));
+        } else {
+            let mut t = Box::try_new(Table::with_hasher(RandomState::new()))
+                .map_err(|_| allocation_failed())?;
+            t.try_reserve(count).map_err(|_| allocation_failed())?;
+            debug_assert!(t.allocation_size() <= bound);
+            *bytes = bytes.saturating_add(size_of::<Table>() + t.allocation_size());
+            self.sparse = Some(t);
+        }
+        Ok(false)
     }
 
     pub(super) fn reserve_dense(&mut self, count: usize, bytes: &mut usize) -> Result<(), VmError> {
@@ -198,13 +299,7 @@ impl ArrayStore {
             return Err(VmError::type_error("Cannot extend array"));
         }
         let i = index as usize;
-        if let Property {
-            slot: PropertyValue::Data(value),
-            writable: true,
-            enumerable: true,
-            configurable: true,
-        } = property
-        {
+        if let Some(value) = plain(property) {
             debug_assert!(!value.is_empty());
             if i <= self.elements.len() && i < super::ops::DENSE_ARRAY_LEN_LIMIT - 1 {
                 if i == self.elements.len() {
@@ -224,8 +319,7 @@ impl ArrayStore {
         }
         if let Some(slot) = self.sparse.as_mut().and_then(|t| t.get_mut(&index)) {
             *slot = property;
-        } else {
-            self.reserve_sparse(1, bytes)?;
+        } else if !self.reserve_sparse(1, Some((index, property)), bytes)? {
             self.clear_dense(index);
             self.sparse.as_mut().unwrap().insert(index, property);
         }
@@ -288,7 +382,7 @@ impl ArrayStore {
     }
 
     pub(super) fn restrict(&mut self, frozen: bool, bytes: &mut usize) -> Result<(), VmError> {
-        self.reserve_sparse(self.occupied as usize, bytes)?;
+        self.reserve_sparse(self.occupied as usize, None, bytes)?;
         if let Some(table) = &mut self.sparse {
             for (index, value) in self.elements.drain(..).enumerate() {
                 if !value.is_empty() {
