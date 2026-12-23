@@ -372,7 +372,7 @@ and flex, grid, table and line boxes already are (that plan's class (iii)). What
 | Reader | Handling |
 |---|---|
 | Grid alignment of an overflowing item against a scrollport edge (`place_axis`) | the "scroll edge position" flag: read means not kept (§5.6) |
-| Flex and grid container baseline, fallback from the first item's stored box (that plan's class (ii), rows 1 and 2) | position enters by f32 rounding only. Receiver: the slot PM 2745 (C, item 1) registers. Until it is fixed a kept size that went through the fallback can differ from a fresh one in the last bits at fractional positions; whole-pixel layouts are exact |
+| Flex and grid container baseline, fallback from the first item's stored box (that plan's class (ii), rows 1 and 2) | position enters by f32 rounding only. Receiver: `#11-flex-grid-baseline-fallback-reads-stored-box` (PM 2745, C, item 1). Until it is fixed a kept size that went through the fallback can differ from a fresh one in the last bits at fractional positions; whole-pixel layouts are exact |
 | An orthogonal block container sharing its parent's floats (class (ii), row 4) | the "parent floats" flag |
 
 **Cost of a hit.** At most `MAX_KEPT` kept results to look at, a fixed number of comparisons each, one component write. No subtree walk.
@@ -452,7 +452,7 @@ calls.** It computes its size from the measuring calls, as it does today. With i
 measuring layout and a definitive layout.
 
 It needs the container's baseline without the placed boxes: flex and grid take their fallback baseline from the
-first item's stored box after placement. That is the baseline slot of §5.4. So this rule lands per formatter,
+first item's stored box after placement. That is `#11-flex-grid-baseline-fallback-reads-stored-box` (§5.4). So this rule lands per formatter,
 after that slot's fix.
 
 It is not a second mechanism of reuse: it keeps nothing and answers nothing. It deletes work whose output is
@@ -675,14 +675,13 @@ O1 (B7's constant needs §5.7 in the stretch shape) and O4 (shapes that stay abo
 
 | # | Decision | For | Recommendation |
 |---|---|---|---|
-| O1 | Is "a probe does not place" (§5.7) part of this umbrella? Without it the constant is 3 and the stretch shape costs up to one content layout per ancestor, so B7 holds only where cross sizes repeat. It needs the flex and grid baseline fallback fixed first (the slot of PM 2745, C, item 1) | PM, architect | Yes, as units K2 and parts of K3 and K4, after that slot. It deletes work with no reader and makes the bound hold for every tree outside §8.3 |
+| O1 | Is "a probe does not place" (§5.7) part of this umbrella? Without it the constant is 3 and the stretch shape costs up to one content layout per ancestor, so B7 holds only where cross sizes repeat. It needs the flex and grid baseline fallback fixed first (`#11-flex-grid-baseline-fallback-reads-stored-box`) | PM, architect | Yes, as units K2 and parts of K3 and K4, after that slot. It deletes work with no reader and makes the bound hold for every tree outside §8.3 |
 | O2 | `LayoutBox` positions relative to the parent would let a placed subtree be reused without rewriting, within and across passes (§5.1 (e)). It reaches render, hit testing and CSSOM | architect, through the PM | Not in this umbrella. Register it as a question for the X32 / BX umbrella when crossing passes is taken up; the read record does not change with it |
 | O3 | The intrinsic plan makes PR 4 wait for BX-2b because of the blockify write and the style save and restore. The writer-removal PR deletes both | PM (and the edge in dependency-order.md, architect) | PR 4 waits for the writer-removal PR instead of BX-2b; the intrinsic plan's §6.1 and §6.3 are edited when the PM agrees |
 | O4 | The shapes of §8.3 with no slot: percentage block sizes at every level, a chain around a scroll-edge reader, subgrid chains | PM | One slot, Owner Layout, opened when K1 lands, with test cases C6 and C7 as its measured shapes. No fix is proposed now: in the first the questions really differ |
 | O5 | After PR 5 the innermost box is measured (not laid out) a number of times linear in depth (§6.2). D5's original subject, keeping the two contributions, would make it constant, and One issue, one way says it would use this component and this record | PM | Not now. PR 5's count test records the number of measures; if G3's site check shows it matters, it becomes a unit of this umbrella |
 | O6 | The initial value of `min-width` and `min-height` is 0 in elidex; CSS Sizing 3 says `auto` (§4.1). With `auto`, F2 runs for every flex item until PR 5 | PM | A slot of its own (owner by the PM's choice; the value is set in elidex-plugin and elidex-style). Not a prerequisite here |
 | O7 | K0 is cut off from the flex unit as a PR of its own, with no change of behaviour, because it edits every `LayoutInput` literal. The ruling names "the flex unit" as one | architect | Two PRs, K0 then K1; the ruling's prerequisites apply to K1 |
-| O8 | The name of the slot for the flex and grid baseline fallback (PM 2745, C, item 1) is not in the records read for this memo | PM | Supply the name; §5.4 and O1 cite it |
 
 ## §11. What was checked, and what was not
 
