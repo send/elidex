@@ -160,3 +160,67 @@ fn forced_break_after_a_run_that_was_itself_broken_is_still_taken() {
     assert_eq!(column_count(&dom, owner), 3);
     assert_eq!(origin(&dom, after), Some(column(2)));
 }
+
+// --- Overflow of the last block ---
+
+#[test]
+fn last_block_that_overflows_makes_no_column_after_it() {
+    let mut dom = EcsDom::new();
+    let owner = filled(&mut dom, 10.0);
+    let child = add(&mut dom, Some(owner), sized(50.0));
+    lay_out(&mut dom, owner);
+    assert_eq!(column_count(&dom, owner), 1);
+    assert_eq!(origin(&dom, child), Some(column(0)));
+}
+
+#[test]
+fn box_that_overflows_nested_blocks_stays_in_its_column() {
+    let mut dom = EcsDom::new();
+    let owner = container(&mut dom, HORIZONTAL);
+    let outer = add(&mut dom, Some(owner), sized(10.0));
+    let middle = add(&mut dom, Some(outer), block(HORIZONTAL, None));
+    let inner = add(&mut dom, Some(middle), sized(50.0));
+    lay_out(&mut dom, owner);
+    assert_eq!(column_count(&dom, owner), 1);
+    for entity in [outer, middle, inner] {
+        assert_eq!(origin(&dom, entity), Some(column(0)));
+    }
+}
+
+#[test]
+fn overflow_before_only_hidden_and_positioned_siblings_makes_no_column() {
+    let mut dom = EcsDom::new();
+    let owner = container(&mut dom, HORIZONTAL);
+    let outer = ComputedStyle {
+        position: Position::Relative,
+        ..sized(10.0)
+    };
+    let outer = add(&mut dom, Some(owner), outer);
+    let inner = add(&mut dom, Some(outer), sized(50.0));
+    let hidden = ComputedStyle {
+        display: Display::None,
+        ..sized(5.0)
+    };
+    add(&mut dom, Some(outer), hidden);
+    let positioned = ComputedStyle {
+        position: Position::Absolute,
+        ..sized(5.0)
+    };
+    let positioned = add(&mut dom, Some(outer), positioned);
+    lay_out(&mut dom, owner);
+    assert_eq!(column_count(&dom, owner), 1);
+    assert_eq!(origin(&dom, inner), Some(column(0)));
+    // The static position is after the box that overflows.
+    assert_eq!(origin(&dom, positioned), Some(Point::new(0.0, 50.0)));
+}
+
+#[test]
+fn overflow_before_a_block_still_breaks() {
+    let mut dom = EcsDom::new();
+    let owner = filled(&mut dom, 10.0);
+    add(&mut dom, Some(owner), sized(50.0));
+    let second = add(&mut dom, Some(owner), sized(5.0));
+    lay_out(&mut dom, owner);
+    assert_eq!(column_count(&dom, owner), 2);
+    assert_eq!(origin(&dom, second), Some(column(1)));
+}

@@ -152,3 +152,13 @@ fn forced_break_before_a_line_or_row_is_taken_once_in_each_formatter() {
         assert_eq!(fragments_of(formatter), 3, "{name:?}");
     }
 }
+
+#[test]
+fn last_block_that_overflows_a_page_makes_no_page_after_it() {
+    let mut dom = EcsDom::new();
+    let root = page_root(&mut dom);
+    let nested = add(&mut dom, root, block(None, BreakValue::Auto));
+    let inner = add(&mut dom, nested, block(Some(150.0), BreakValue::Auto));
+    assert_eq!(page_count(&mut dom), 1);
+    assert_eq!(block_start(&dom, inner), PAGE_START);
+}

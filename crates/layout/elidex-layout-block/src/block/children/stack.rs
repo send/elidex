@@ -44,6 +44,17 @@ pub fn flow_child(style: Option<&elidex_plugin::ComputedStyle>) -> FlowChild {
     }
 }
 
+/// Whether any of these siblings puts content in the flow, so that a break before them
+/// has something after it.
+fn has_flow_content(dom: &EcsDom, siblings: &[Entity]) -> bool {
+    siblings.iter().any(|&sibling| {
+        !matches!(
+            flow_child(crate::try_get_style(dom, sibling).as_ref()),
+            FlowChild::Hidden | FlowChild::OutOfFlow
+        )
+    })
+}
+
 /// Stack block-level children along the block axis with margin collapse.
 ///
 /// Writing-mode-aware: the block axis is vertical in `horizontal-tb` and
@@ -461,14 +472,18 @@ pub fn stack_block_children(
                     ));
                     break;
                 }
-                // No candidates: break after current child (overflow accepted).
-                result_break_token = Some(make_block_break_token(
-                    parent_entity,
-                    consumed,
-                    idx + 1,
-                    BlockContinuation::ChildBoundary,
-                ));
-                break;
+                // No candidates: break after current child (overflow accepted). Without
+                // content after it there is no break point (CSS Fragmentation L3 §4.1):
+                // the children are finished, and the parent checks its own overflow.
+                if has_flow_content(dom, &children[idx + 1..]) {
+                    result_break_token = Some(make_block_break_token(
+                        parent_entity,
+                        consumed,
+                        idx + 1,
+                        BlockContinuation::ChildBoundary,
+                    ));
+                    break;
+                }
             }
         }
 
@@ -487,13 +502,7 @@ pub fn stack_block_children(
         if let Some(frag) = frag_ctx {
             if fragmentation::is_forced_break(child_style.break_after, frag.fragmentation_type) {
                 // §3.1.1: Only propagate break-after if this is the last content child.
-                let remaining_has_content = children[idx + 1..].iter().any(|&c| {
-                    crate::try_get_style(dom, c).is_none_or(|s| {
-                        s.display != Display::None
-                            && !crate::positioned::is_absolutely_positioned(&s)
-                    })
-                });
-                if !remaining_has_content {
+                if !has_flow_content(dom, &children[idx + 1..]) {
                     propagated_break_after = Some(child_style.break_after);
                 }
                 result_break_token = Some(make_block_break_token(
