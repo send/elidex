@@ -84,7 +84,10 @@ fn compat_extra_ua_and_hints_combined() {
         &[&extra_ua],
         &hint_gen,
         Size::new(1920.0, 1080.0),
-        elidex_css::media::Medium::Screen,
+        elidex_css::media::MediaEnvironment::for_viewport(
+            Size::new(1920.0, 1080.0),
+            elidex_css::media::Medium::Screen,
+        ),
         None,
     );
 
@@ -120,7 +123,10 @@ fn compat_hint_loses_to_author_selector() {
         &[],
         &hint_gen,
         Size::new(1920.0, 1080.0),
-        elidex_css::media::Medium::Screen,
+        elidex_css::media::MediaEnvironment::for_viewport(
+            Size::new(1920.0, 1080.0),
+            elidex_css::media::Medium::Screen,
+        ),
         None,
     );
 
@@ -528,7 +534,10 @@ fn manual_named_slot_walks_unnamed_member_once_and_stops_after_move() {
                         vec![]
                     },
                     Size::new(800., 600.),
-                    elidex_css::media::Medium::Screen,
+                    elidex_css::media::MediaEnvironment::for_viewport(
+                        Size::new(800., 600.),
+                        elidex_css::media::Medium::Screen,
+                    ),
                     None,
                 )
             });
@@ -588,7 +597,10 @@ fn cascade_reaches_last_assigned_and_fallback_child_in_wide_shadow_trees() {
                 vec![]
             },
             Size::new(800., 600.),
-            elidex_css::media::Medium::Screen,
+            elidex_css::media::MediaEnvironment::for_viewport(
+                Size::new(800., 600.),
+                elidex_css::media::Medium::Screen,
+            ),
             None,
         );
         assert_eq!(visits.get(), [1, 1], "{preceding} preceding siblings");

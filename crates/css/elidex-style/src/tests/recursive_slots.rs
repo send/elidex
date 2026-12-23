@@ -19,7 +19,10 @@ fn style_visits(dom: &mut EcsDom, subject: Entity) -> usize {
             vec![]
         },
         Size::new(800.0, 600.0),
-        elidex_css::media::Medium::Screen,
+        elidex_css::media::MediaEnvironment::for_viewport(
+            Size::new(800.0, 600.0),
+            elidex_css::media::Medium::Screen,
+        ),
         None,
     );
     visits.get()
@@ -322,7 +325,10 @@ fn prepared_fallback_chain_visits_each_slot_and_leaf_once() {
                     vec![]
                 },
                 Size::new(800.0, 600.0),
-                elidex_css::media::Medium::Screen,
+                elidex_css::media::MediaEnvironment::for_viewport(
+                    Size::new(800.0, 600.0),
+                    elidex_css::media::Medium::Screen,
+                ),
                 None,
             );
             assert_eq!(*visits.borrow(), leaves);
