@@ -153,7 +153,7 @@ fn frame_admission_requires_current_connection_generation_and_system_opportunity
     });
     state
         .iframes
-        .insert(entity, entry, state.system_visible, &state.pipeline);
+        .insert(entity, entry, state.system_visible, &mut state.pipeline);
     assert!(matches!(
         child.try_recv(),
         Ok(BrowserToIframe::Activate { visible: true, .. })
@@ -312,7 +312,7 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
     visibility(&mut state, false);
     state
         .iframes
-        .insert(entity, entry, state.system_visible, &state.pipeline);
+        .insert(entity, entry, state.system_visible, &mut state.pipeline);
     visibility(&mut state, true);
     let IframeHandle::OutOfProcess(oop) = &state.iframes.get(entity).unwrap().handle else {
         unreachable!()

@@ -207,13 +207,13 @@ fn second_message_reaches_embedded_documents_without_input() {
         let log = child_report(
             threaded,
             false,
-            r#"<script>
+            r"<script>
             onmessage = e => {
                 if (e.data === 0) postMessage(1, '*');
                 else parent.postMessage('hop:end', '*');
             };
             postMessage(0, '*');
-        </script>"#,
+        </script>",
         );
         assert_eq!(log, "hop:end;");
     }

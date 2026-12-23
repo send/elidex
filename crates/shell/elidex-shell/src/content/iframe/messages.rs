@@ -12,6 +12,7 @@ type Mailbox = Vec<(DocumentTarget, WindowMessage)>;
 pub(in crate::content) struct WindowInbox {
     id: NavigableId,
     mailbox: Arc<Mutex<Mailbox>>,
+    senders: Arc<()>,
 }
 
 impl Default for WindowInbox {
@@ -19,6 +20,7 @@ impl Default for WindowInbox {
         Self {
             id: NavigableId::fresh(),
             mailbox: Arc::default(),
+            senders: Arc::default(),
         }
     }
 }
@@ -48,6 +50,7 @@ impl WindowInbox {
             expected_origin: parent.runtime.origin(),
         };
         let inbox = Arc::downgrade(&self.mailbox);
+        let senders = Arc::downgrade(&self.senders);
         let parent_id = self.id.clone();
         let top = if parent.runtime.iframe_depth() == 0 {
             parent_id.clone()
@@ -60,7 +63,7 @@ impl WindowInbox {
             send: Arc::new(move |message| {
                 let Some(inbox) = inbox.upgrade() else { return };
                 let mut mailbox = inbox.lock().unwrap();
-                if connected() {
+                if senders.upgrade().is_some() && connected() {
                     accept_window_message(&mut mailbox, &parent_id, &destination, message);
                 }
             }),
@@ -68,8 +71,10 @@ impl WindowInbox {
     }
 
     pub(super) fn disconnect_all(&mut self) {
-        // Retain tasks already accepted, but close the old destination to senders.
-        self.mailbox = Arc::new(Mutex::new(self.take()));
+        // Revoke senders under the acceptance lock. Keep the receiver and
+        // its accepted prefix intact until document teardown.
+        let _mailbox = self.mailbox.lock().unwrap();
+        self.senders = Arc::new(());
     }
 
     pub(in crate::content) fn take(&self) -> Vec<(DocumentTarget, WindowMessage)> {
@@ -134,7 +139,7 @@ mod tests {
                 target_origin: TargetOrigin::Any,
                 origin: origin.clone(),
                 data: data.into(),
-            })
+            });
         };
         send("a");
         assert!(p
@@ -197,7 +202,15 @@ mod tests {
         send();
         inbox.disconnect_all();
         send();
-        assert_eq!(inbox.take().len(), 1);
+        assert!(state
+            .pipeline
+            .eval_script(
+                "globalThis.order=''; onmessage=e=>order+=e.data; postMessage('local','*')"
+            )
+            .outcome
+            .is_ok());
+        assert_eq!(state.pipeline.runtime.eval_string("order"), "messagelocal");
+        assert!(inbox.take().is_empty());
     }
 
     #[test]

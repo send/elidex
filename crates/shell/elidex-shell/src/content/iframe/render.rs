@@ -135,18 +135,25 @@ pub(in crate::content) fn tick_iframe_timers(
 ) {
     for (_, entry) in state.iframes.iter_mut() {
         if let IframeHandle::InProcess(ref mut ip) = entry.handle {
-            if ip
-                .pipeline
-                .runtime
-                .next_timer_deadline()
-                .is_some_and(|d| d <= now)
-            {
-                ip.pipeline.drain_timers();
-                ip.needs_render = true;
-            } else {
-                // A due timer already pumps deferred work before callbacks.
-                ip.needs_render |= ip.pipeline.run_queued_tasks();
-            }
+            ip.needs_render |= pump_child_tasks(&mut ip.pipeline, now);
         }
+    }
+}
+
+/// A due timer already pumps deferred work before its callbacks. Never
+/// consume the same wake twice, even when a listener posts again.
+pub(super) fn pump_child_tasks(
+    pipeline: &mut crate::PipelineResult,
+    now: std::time::Instant,
+) -> bool {
+    if pipeline
+        .runtime
+        .next_timer_deadline()
+        .is_some_and(|d| d <= now)
+    {
+        pipeline.drain_timers();
+        true
+    } else {
+        pipeline.run_queued_tasks()
     }
 }

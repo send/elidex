@@ -43,7 +43,8 @@ such iterations and yields to its host between generations of self-posts.
   PostMessage task with a string payload and no local source. The
   receiver checks document identity at intake (one VM per generation),
   then target origin at dispatch. This shares the local predicate and
-  GC path and needs no separate marker queue.
+  GC path and needs no separate marker queue. Disconnect revokes only
+  sender access under the same lock, preserving the accepted prefix.
   Trace local clones in both VM queues. On teardown clear both queues
   and stop the old settle even if a replacement refills them. Test GC,
   disconnect, document replacement and nested dispatch.
@@ -84,6 +85,7 @@ such iterations and yields to its host between generations of self-posts.
 | WHATWG HTML §8.1.7.3 | checkpoint 1–5 | nested jobs, notification before IDB | drain_microtasks | ✓ | yes |
 | WHATWG HTML §8.1.4.7 | 4 | queued notification | notify_about_rejected_promises | ✓ | yes |
 | WHATWG HTML §9.3.3 | 7–8 | clone, enqueue, target check and delivery | native_window_post_message, dispatch_post_message | ✓ | yes |
+| WHATWG HTML §10.2.2 | close a worker 1–2 | discard existing tasks and refuse new ones | native_worker_close | ✓ | yes |
 
 ### §3.1 User-input touch audit
 

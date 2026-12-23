@@ -860,10 +860,10 @@ fn nested_dispatch_cannot_promote_a_post() {
     setup_bound_vm!(vm, session, dom, doc);
     vm.eval(
         "globalThis.calls=0;
-        addEventListener('nested',()=>postMessage(1,'*'));
+        document.addEventListener('nested',()=>postMessage(1,'*'));
         onmessage=e=>{
             calls++;
-            if(e.data===0) dispatchEvent(new Event('nested'));
+            if(e.data===0) document.dispatchEvent(new Event('nested'));
         };
         postMessage(0,'*')",
     )

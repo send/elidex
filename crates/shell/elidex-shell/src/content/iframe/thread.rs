@@ -134,15 +134,7 @@ pub(super) fn iframe_thread_main(
 
         // Frame tick: run queued tasks, drain timers.
         let now = Instant::now();
-        if pipeline
-            .runtime
-            .next_timer_deadline()
-            .is_some_and(|d| d <= now)
-        {
-            pipeline.drain_timers();
-        } else {
-            pipeline.run_queued_tasks();
-        }
+        super::render::pump_child_tasks(&mut pipeline, now);
 
         // Re-render and send updated display list.
         let dt = now.duration_since(last_frame);
