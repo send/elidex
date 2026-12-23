@@ -1,9 +1,9 @@
-//! ECMA-262 §10.4.2.4 ArraySetLength. The vector includes holes and
-//! is the only length. The length descriptor never enters named storage.
-
+//! ECMA-262 §10.4.2.4 ArraySetLength and array builders.
+use super::array_store::ArrayStore;
 use super::coerce::{to_number, to_uint32};
 use super::natives_array::{check_len, index_to_number};
-use super::object_kind::ElementIntegrity;
+use super::value::{Property, PropertyDictionary, PropertyValue};
+
 use super::ops::parse_array_index_u16;
 use super::value::{JsValue, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, VmError};
 use super::VmInner;
@@ -11,26 +11,13 @@ use super::VmInner;
 impl ObjectKind {
     pub(super) fn array_len(&self) -> Option<usize> {
         match self {
-            Self::Array { elements, .. } => Some(elements.len()),
+            Self::Array { store } => Some(store.length as usize),
             _ => None,
         }
     }
-    pub(super) fn frozen_elements(&self) -> bool {
-        matches!(
-            self,
-            Self::Array {
-                element_integrity: ElementIntegrity::Frozen,
-                ..
-            }
-        )
-    }
-
-    fn array(elements: Vec<JsValue>) -> Self {
+    pub(super) fn array(elements: Vec<JsValue>) -> Self {
         Self::Array {
-            elements,
-            length_writable: true,
-            element_integrity: ElementIntegrity::Ordinary,
-            indexed_descriptors: 0,
+            store: ArrayStore::new(elements),
         }
     }
 }
@@ -88,28 +75,70 @@ impl VmInner {
     /// Promote an existing Ordinary instance into an Array in place.  Same
     /// motivation as `promote_to_string_wrapper`: reuse the object slot
     /// pre-allocated by `do_new` instead of allocating a fresh array.
-    pub(crate) fn promote_to_array(&mut self, obj_id: ObjectId, elements: Vec<JsValue>) {
-        self.charge_array_capacity(elements.capacity());
-        let obj = self.get_object_mut(obj_id);
-        obj.kind = ObjectKind::array(elements);
+    pub(crate) fn promote_to_array(
+        &mut self,
+        id: ObjectId,
+        elements: Vec<JsValue>,
+    ) -> Result<(), VmError> {
+        let mut bytes = elements.capacity() * size_of::<JsValue>();
+        let mut store = ArrayStore::new(elements);
+        let obj = self.get_object(id);
+        let count = obj.storage.iter_keys(&self.shapes).count();
+        if count > 0 {
+            let mut names = PropertyDictionary::reserved(count)?;
+            for (key, slot, attrs) in obj.storage.iter_properties(&self.shapes) {
+                let p = Property::from_attrs(*slot, attrs);
+                if let PropertyKey::String(s) = key {
+                    if s == self.well_known.length {
+                        continue;
+                    }
+                    if let Some(i) =
+                        super::coerce_format::parse_array_index_u32(self.strings.get(s))
+                    {
+                        store.put(i, p, &mut bytes)?;
+                        continue;
+                    }
+                }
+                names.insert(key, p);
+            }
+            self.get_object_mut(id).storage = PropertyStorage::Dictionary(names);
+        }
+        self.gc_bytes_since_last = self.gc_bytes_since_last.saturating_add(bytes);
+        self.get_object_mut(id).kind = ObjectKind::Array { store };
+        Ok(())
+    }
+
+    pub(super) fn put_array_property(
+        &mut self,
+        id: ObjectId,
+        i: usize,
+        p: Property,
+    ) -> Result<(), VmError> {
+        let ObjectKind::Array { store } = &mut self.objects[id.0 as usize].as_mut().unwrap().kind
+        else {
+            unreachable!()
+        };
+        store.put(
+            u32::try_from(i).map_err(|_| VmError::range_error("Invalid array index"))?,
+            p,
+            &mut self.gc_bytes_since_last,
+        )
     }
 
     pub(super) fn write_array_index(
         &mut self,
         id: ObjectId,
-        idx: usize,
+        i: usize,
         val: JsValue,
     ) -> Result<(), VmError> {
-        if let Some(len) = self.get_object(id).kind.array_len() {
-            if idx >= len {
-                self.array_set_length(id, LengthWrite::Resize(idx + 1))?;
+        if val.is_empty() {
+            let old = self.get_object(id).kind.array_len().unwrap();
+            if i >= old {
+                self.array_set_length(id, LengthWrite::Resize(i + 1))?;
             }
+            return Ok(());
         }
-        let ObjectKind::Array { elements, .. } = &mut self.get_object_mut(id).kind else {
-            unreachable!()
-        };
-        elements[idx] = val;
-        Ok(())
+        self.put_array_property(id, i, Property::data(val))
     }
 
     /// Copy into a fresh result. Split borrows prevent script or collection
@@ -128,33 +157,31 @@ impl VmInner {
         if run.is_empty() {
             return Ok(0);
         }
-        let ObjectKind::Array { elements, .. } = &mut result.as_mut().expect("rooted result").kind
-        else {
+        let ObjectKind::Array { store } = &mut result.as_mut().unwrap().kind else {
             unreachable!()
         };
+        if store.occupied != store.length {
+            return Ok(0);
+        }
         let count = run.len();
-        check_len(elements.len() + count)?;
-        let before = elements.capacity();
-        elements
-            .try_reserve(count)
-            .map_err(|_| VmError::range_error("Array allocation failed"))?;
-        elements.extend_from_slice(run);
-        let growth = elements.capacity() - before;
-        self.charge_array_capacity(growth);
+        check_len(store.elements.len() + count)?;
+        store.reserve_dense(count, &mut self.gc_bytes_since_last)?;
+        store.elements.extend_from_slice(run);
+        store.length = u32::try_from(store.elements.len()).unwrap();
+        store.occupied = store.length;
         Ok(count)
     }
 
     /// Populate an unpublished builder with capacity charged at creation.
     #[cfg(feature = "engine")]
     pub(super) fn append_reserved_element(&mut self, id: ObjectId, value: JsValue) {
-        let ObjectKind::Array { elements, .. } = &mut self.get_object_mut(id).kind else {
+        let ObjectKind::Array { store } = &mut self.get_object_mut(id).kind else {
             unreachable!()
         };
-        assert!(
-            elements.len() < elements.capacity(),
-            "builder exhausted its reservation"
-        );
-        elements.push(value);
+        assert!(store.elements.len() < store.elements.capacity());
+        store.elements.push(value);
+        store.occupied += u32::from(!value.is_empty());
+        store.length += 1;
     }
 
     pub(super) fn is_array_length(&self, id: ObjectId, key: PropertyKey) -> bool {
@@ -181,13 +208,8 @@ impl VmInner {
         write: LengthWrite,
     ) -> Result<(), VmError> {
         // Ordinary Set rejects a non-writable property before conversion.
-        let was_locked = matches!(
-            self.get_object(id).kind,
-            ObjectKind::Array {
-                length_writable: false,
-                ..
-            }
-        );
+        let was_locked =
+            matches!(&self.get_object(id).kind,ObjectKind::Array{store} if !store.length_writable);
         let (requested, writable) = match write {
             LengthWrite::Define {
                 value,
@@ -204,80 +226,15 @@ impl VmInner {
             LengthWrite::Set(v) => (Some(self.length_number(id, v)?), None),
             LengthWrite::Resize(n) => (Some(n), None),
         };
-        let ObjectKind::Array {
-            elements,
-            length_writable,
-            element_integrity,
-            indexed_descriptors,
-        } = &self.get_object(id).kind
-        else {
+        let ObjectKind::Array { store } = &mut self.get_object_mut(id).kind else {
             return Err(VmError::type_error("Expected array"));
         };
-        let old = elements.len();
-        let new = requested.unwrap_or(old);
-        if !length_writable && (writable == Some(true) || new != old) {
+        let new = u32::try_from(requested.unwrap_or(store.length as usize))
+            .map_err(|_| VmError::range_error("Invalid array length"))?;
+        if !store.length_writable && (writable == Some(true) || new != store.length) {
             return Err(read_only());
         }
-        // CS #11-vm-array-index-property-single-store stage 4b will represent
-        // sparse lengths. Check before reserving even one hole.
-        if new > old {
-            check_len(new)?;
-        }
-        let mut actual = new;
-        if new < old {
-            if *element_integrity != ElementIntegrity::Ordinary {
-                if let Some(last) = elements[new..].iter().rposition(|v| !v.is_empty()) {
-                    actual = new + last + 1;
-                }
-            }
-            if *indexed_descriptors != 0 {
-                actual = self.delete_array_tail(id, actual, old);
-            }
-        } else if new > elements.capacity() {
-            self.reserve_array_growth(id, new, elements.capacity())?;
-        }
-        let ObjectKind::Array {
-            elements,
-            length_writable,
-            ..
-        } = &mut self.get_object_mut(id).kind
-        else {
-            unreachable!()
-        };
-        // Retain capacity across length=0/refill. The GC allocation
-        // counter tracks newly reserved bytes, not live element count.
-        elements.resize(actual, JsValue::Empty);
-        if writable == Some(false) {
-            *length_writable = false;
-        }
-        if actual != new {
-            return Err(VmError::type_error("Cannot delete array element"));
-        }
-        Ok(())
-    }
-
-    // Charge before reserving. Only alloc_object may collect: bytecode
-    // can hold popped operands in Rust locals across a length write.
-    fn reserve_array_growth(
-        &mut self,
-        id: ObjectId,
-        new: usize,
-        capacity: usize,
-    ) -> Result<(), VmError> {
-        let target = new.max((capacity * 2).clamp(4, super::ops::DENSE_ARRAY_LEN_LIMIT - 1));
-        let bytes = (target - capacity) * size_of::<JsValue>();
-        let before = self.gc_bytes_since_last;
-        self.gc_bytes_since_last = before.saturating_add(bytes);
-        let ObjectKind::Array { elements, .. } = &mut self.get_object_mut(id).kind else {
-            unreachable!()
-        };
-        if elements.try_reserve_exact(target - elements.len()).is_err() {
-            self.gc_bytes_since_last = before;
-            return Err(VmError::range_error("Array allocation failed"));
-        }
-        let extra = (elements.capacity() - target) * size_of::<JsValue>();
-        self.gc_bytes_since_last = self.gc_bytes_since_last.saturating_add(extra);
-        Ok(())
+        store.resize(new, writable == Some(false))
     }
 
     pub(super) fn array_index_key(&self, id: ObjectId, key: PropertyKey) -> Option<usize> {
@@ -290,192 +247,101 @@ impl VmInner {
         parse_array_index_u16(self.strings.get(s))
     }
 
-    // Until the single store lands, a redefinition can leave an older
-    // dense value under a named data or accessor descriptor.
     pub(super) fn dense_index(&self, id: ObjectId, i: usize) -> Option<JsValue> {
-        let obj = self.get_object(id);
-        let ObjectKind::Array {
-            elements,
-            indexed_descriptors,
-            ..
-        } = &obj.kind
-        else {
+        let ObjectKind::Array { store } = &self.get_object(id).kind else {
             return None;
         };
-        let v = *elements.get(i)?;
-        if v.is_empty()
-            || (*indexed_descriptors != 0
-                && self
-                    .strings
-                    .lookup(&i.to_string())
-                    .is_some_and(|s| obj.storage.has(PropertyKey::String(s), &self.shapes)))
-        {
-            return None;
-        }
-        Some(v)
+        store.dense(i)
     }
 
-    // §7.3.5 requests a fully mutable data property. Never invoke an
-    // existing setter. A configurable named index moves to dense storage.
+    pub(super) fn array_property(&self, id: ObjectId, key: PropertyKey) -> Option<Property> {
+        let ObjectKind::Array { store } = &self.get_object(id).kind else {
+            return None;
+        };
+        if self.is_array_length(id, key) {
+            return Some(Property {
+                writable: store.length_writable,
+                ..Property::builtin(index_to_number(store.length as usize))
+            });
+        }
+        store.property(self.array_index_key(id, key)?)
+    }
+
     pub(super) fn create_array_index(
         &mut self,
         id: ObjectId,
-        key: PropertyKey,
         i: usize,
         val: JsValue,
     ) -> Result<bool, VmError> {
         let obj = self.get_object(id);
-        let ObjectKind::Array {
-            elements,
-            element_integrity,
-            length_writable,
-            ..
-        } = &obj.kind
-        else {
+        let ObjectKind::Array { store } = &obj.kind else {
             unreachable!()
         };
-        let named = obj
-            .storage
-            .get(key, &self.shapes)
-            .map(|(_, a)| a.configurable);
-        let dense = elements.get(i).is_some_and(|v| !v.is_empty());
-        if named == Some(false)
-            || (dense && *element_integrity != ElementIntegrity::Ordinary)
-            || (!dense && named.is_none() && !obj.extensible)
-            || (i >= elements.len() && !length_writable)
+        if store
+            .property(i)
+            .map_or(!obj.extensible, |p| !p.configurable)
+            || (i >= store.length as usize && !store.length_writable)
         {
             return Ok(false);
         }
         self.write_array_index(id, i, val)?;
-        if named.is_some() {
-            self.remove_index_descriptor(id, key);
-        }
         Ok(true)
     }
 
-    pub(super) fn delete_array_index(&mut self, id: ObjectId, key: PropertyKey, i: usize) -> bool {
+    pub(super) fn set_receiver_index(
+        &mut self,
+        id: ObjectId,
+        i: usize,
+        val: JsValue,
+    ) -> Result<(), VmError> {
         let obj = self.get_object(id);
-        let named = obj
-            .storage
-            .get(key, &self.shapes)
-            .map(|(_, a)| a.configurable);
-        if named == Some(false) {
-            return false;
+        let ObjectKind::Array { store } = &obj.kind else {
+            unreachable!()
+        };
+        match store.property(i) {
+            Some(p) if p.writable && matches!(p.slot, PropertyValue::Data(_)) => self
+                .put_array_property(
+                    id,
+                    i,
+                    Property {
+                        slot: PropertyValue::Data(val),
+                        ..p
+                    },
+                ),
+            None if obj.extensible => self.write_array_index(id, i, val),
+            _ => Err(VmError::type_error("Cannot set array index")),
         }
-        if !self.delete_dense_slot(id, i) {
-            return false;
-        }
-        if named.is_some() {
-            self.remove_index_descriptor(id, key);
-        }
-        true
     }
 
-    // Delete cannot invoke an inherited setter. Without an own named
-    // descriptor, neither a hole nor a dense value needs an interned name.
-    pub(super) fn try_delete_array_slot(&mut self, id: ObjectId, index: u64) -> Option<bool> {
-        let ObjectKind::Array {
-            indexed_descriptors,
-            ..
-        } = &self.get_object(id).kind
-        else {
-            return None;
+    pub(super) fn delete_array_index(&mut self, id: ObjectId, i: usize) -> bool {
+        let ObjectKind::Array { store } = &mut self.get_object_mut(id).kind else {
+            unreachable!()
         };
+        store.delete(u32::try_from(i).unwrap())
+    }
+
+    pub(super) fn try_delete_array_slot(&mut self, id: ObjectId, index: u64) -> Option<bool> {
         if index >= u64::from(u32::MAX) {
             return None;
         }
-        let i = usize::try_from(index).ok()?;
-        if *indexed_descriptors != 0 {
-            if let Some(sid) = self.strings.lookup(&i.to_string()) {
-                return Some(self.delete_array_index(id, PropertyKey::String(sid), i));
-            }
-        }
-        Some(self.delete_dense_slot(id, i))
+        let ObjectKind::Array { store } = &mut self.get_object_mut(id).kind else {
+            return None;
+        };
+        Some(store.delete(u32::try_from(index).ok()?))
     }
 
-    // Preserve DeleteElem fallback for holes, out-of-bounds keys and
-    // arrays with named index descriptors.
     pub(super) fn delete_present_dense(&mut self, id: ObjectId, i: usize) -> Option<bool> {
-        let ObjectKind::Array {
-            indexed_descriptors: 0,
-            elements,
-            ..
-        } = &self.get_object(id).kind
-        else {
-            return None;
-        };
-        if elements.get(i)?.is_empty() {
-            return None;
-        }
-        Some(self.delete_dense_slot(id, i))
-    }
-
-    fn delete_dense_slot(&mut self, id: ObjectId, i: usize) -> bool {
-        let ObjectKind::Array {
-            elements,
-            element_integrity,
-            ..
-        } = &mut self.get_object_mut(id).kind
-        else {
-            unreachable!()
-        };
-        if let Some(slot) = elements.get_mut(i) {
-            if !slot.is_empty() && *element_integrity != ElementIntegrity::Ordinary {
-                return false;
-            }
-            *slot = JsValue::Empty;
-        }
-        true
-    }
-
-    pub(super) fn remove_index_descriptor(&mut self, id: ObjectId, key: PropertyKey) {
-        let ObjectKind::Array {
-            indexed_descriptors,
-            ..
-        } = &mut self.get_object_mut(id).kind
-        else {
-            unreachable!()
-        };
-        *indexed_descriptors -= 1;
-        self.convert_to_dictionary(id).remove(key);
-    }
-
-    // §10.4.2.4 steps 18–19. Only named descriptors can individually
-    // block deletion. Dense slots above the last blocker truncate together.
-    fn delete_array_tail(&mut self, id: ObjectId, start: usize, old: usize) -> usize {
-        let mut keys: Vec<_> = self
-            .get_object(id)
-            .storage
-            .iter_keys(&self.shapes)
-            .filter_map(|(key, attrs)| {
-                let PropertyKey::String(s) = key else {
-                    return None;
-                };
-                let i = parse_array_index_u16(self.strings.get(s))?;
-                (start..old)
-                    .contains(&i)
-                    .then_some((i, key, attrs.configurable))
-            })
-            .collect();
-        keys.sort_unstable_by_key(|k| std::cmp::Reverse(k.0));
-        for (i, key, configurable) in keys {
-            if !configurable {
-                return i + 1;
-            }
-            self.remove_index_descriptor(id, key);
-        }
-        start
+        self.try_delete_array_slot(id, i as u64)
     }
 
     pub(super) fn array_length_descriptor(&self, id: ObjectId) -> Option<(JsValue, bool)> {
-        match &self.get_object(id).kind {
-            ObjectKind::Array {
-                elements,
-                length_writable,
-                ..
-            } => Some((index_to_number(elements.len()), *length_writable)),
-            _ => None,
-        }
+        let ObjectKind::Array { store } = &self.get_object(id).kind else {
+            return None;
+        };
+        Some((
+            index_to_number(store.length as usize),
+            store.length_writable,
+        ))
     }
 }
 
@@ -487,14 +353,10 @@ pub(super) fn dense_run(
     range: std::ops::Range<u64>,
     reverse: bool,
 ) -> &[JsValue] {
-    let ObjectKind::Array {
-        elements,
-        indexed_descriptors: 0,
-        ..
-    } = kind
-    else {
+    let ObjectKind::Array { store } = kind else {
         return &[];
     };
+    let elements = &store.elements;
     let start = usize::try_from(range.start).unwrap_or(usize::MAX);
     let end = usize::try_from(range.end).unwrap_or(usize::MAX);
     // A coercion or getter can shrink the source after length was read.
@@ -531,18 +393,13 @@ impl VmInner {
         op: impl FnOnce(&mut [JsValue]),
     ) -> bool {
         let obj = self.get_object_mut(id);
-        let ObjectKind::Array {
-            elements,
-            element_integrity: ElementIntegrity::Ordinary,
-            indexed_descriptors: 0,
-            ..
-        } = &mut obj.kind
-        else {
+        let ObjectKind::Array { store } = &mut obj.kind else {
             return false;
         };
-        if elements.len() as u64 != len || range.end > len {
+        if u64::from(store.length) != len || range.end > len {
             return false;
         }
+        let elements = &mut store.elements;
         let Some(slots) = elements.get_mut(
             usize::try_from(range.start).unwrap_or(usize::MAX)
                 ..usize::try_from(range.end).unwrap_or(usize::MAX),
@@ -567,9 +424,11 @@ mod tests {
         let mut vm = Vm::new();
         let id = vm.inner.create_array_object(Vec::new());
         let before = vm.inner.gc_bytes_since_last;
-        // Exceed Vec's byte bound without overflowing the usize charge.
-        let slots = usize::MAX / size_of::<JsValue>();
-        let error = vm.inner.reserve_array_growth(id, slots, 0).unwrap_err();
+        super::super::array_store::fail_next_reservation();
+        let error = vm
+            .inner
+            .write_array_index(id, 0, JsValue::Undefined)
+            .unwrap_err();
         assert!(matches!(
             error.kind,
             crate::vm::value::VmErrorKind::RangeError

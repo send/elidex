@@ -281,7 +281,7 @@ pub enum PropertyStorage {
         slots: Vec<PropertyValue>,
     },
     /// Keyed fallback with stable insertion order.
-    Dictionary(Box<PropertyDictionary>),
+    Dictionary(allocator_api2::boxed::Box<PropertyDictionary>),
 }
 
 impl PropertyStorage {
@@ -298,7 +298,7 @@ impl PropertyStorage {
     /// Create a new empty Dictionary storage.
     #[inline]
     pub fn dictionary() -> Self {
-        Self::Dictionary(Box::default())
+        Self::Dictionary(allocator_api2::boxed::Box::default())
     }
 
     /// Return the shape ID if in Shaped mode.
