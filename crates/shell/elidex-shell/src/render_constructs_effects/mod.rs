@@ -245,7 +245,7 @@ pub(super) fn bracket(
                     Arc::new(parse_compat_stylesheet_with_registry(
                         css,
                         elidex_css::Origin::Author,
-                        Some(&p.registry),
+                        &p.registry,
                     ))
                 });
                 let refs: Vec<_> = sheets.iter().map(AsRef::as_ref).collect();
