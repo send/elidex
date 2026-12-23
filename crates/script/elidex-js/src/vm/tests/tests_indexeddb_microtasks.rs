@@ -355,7 +355,8 @@ fn an_unhandled_rejection_and_its_microtasks_stay_outside_a_request_event() {
 }
 
 /// `commit()` was called before the failed request's event, so the failure aborts the transaction (IndexedDB §5.6 step 5.3). A
-/// listener cannot keep it, not at once and not in a microtask.
+/// listener cannot keep it, not at once and not in a microtask. The transaction's error is the failure's; the request's is a new
+/// `AbortError` (§5.5 step 6.3).
 #[test]
 fn a_failure_while_committing_aborts_though_the_event_is_cancelled() {
     for cancel in [
@@ -366,14 +367,18 @@ fn a_failure_while_committing_aborts_though_the_event_is_cancelled() {
             open_seeded(vm);
             vm.eval(&format!(
                 "const t = db.transaction('s', 'readwrite'), s = t.objectStore('s');
-                 t.onabort = () => log.push('abort');
+                 t.onabort = () => log.push('abort ' + t.error.name);
                  t.oncomplete = () => log.push('complete');
                  s.put(11, 1);
-                 s.add(22, 1).onerror = (e) => {{ {cancel} }};
+                 s.add(22, 1).onerror = (e) => {{ log.push(e.target.error.name); {cancel} }};
                  t.commit();"
             ))
             .unwrap();
-            assert_eq!(eval_string(vm, "log.join(',')"), "cancel,abort", "{cancel}");
+            assert_eq!(
+                eval_string(vm, "log.join(',')"),
+                "AbortError,cancel,abort ConstraintError",
+                "{cancel}"
+            );
             assert_eq!(stored(vm), "10", "{cancel}");
         });
     }

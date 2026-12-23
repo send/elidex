@@ -94,21 +94,19 @@ pub(crate) fn failed_request(
 /// 5.2; prereq C plan D4).
 ///
 /// The method's synchronous steps (brand / active / writable checks, key
-/// conversion, value clone, the `add()` / `put()` `DataError` checks) have
-/// already run at the call site; what reaches here is the backend-touching
-/// part as owned data.  Under the current in-line scheduling the operation
-/// runs at once ([`RequestOperation::execute`]); the result is converted into
-/// the request's outcome ([`outcome_of`]) and handed to [`stage_outcome`].
+/// conversion, value clone, the checks of the arguments) have already run at
+/// the call site; what reaches here is the backend-touching part as owned data.
+/// Under the current in-line scheduling the operation runs at once
+/// ([`RequestOperation::execute`]); the result is converted into the request's
+/// outcome ([`outcome_of`]) and handed to [`stage_outcome`].
 ///
 /// `cursor` names the cursor the cursor variants run against (its
 /// `IdbCursorState::backend`); other operations ignore it.  `request`
 /// follows [`stage_outcome`] (`Some` for a cursor iteration re-fire and for
 /// the open of a cursor whose request was created first).
 ///
-/// Errors are thrown synchronously, before any request exists, only where
-/// [`RequestOperation::throws_synchronously`] says so (it separates the
-/// spec's throws from a VM-defined departure); every other backend error
-/// becomes the request's `error` outcome.
+/// A failure of the operation is never thrown: it becomes the request's `error`
+/// outcome.
 pub(crate) fn async_execute(
     ctx: &mut NativeContext<'_>,
     source: Option<ObjectId>,
@@ -131,9 +129,6 @@ pub(crate) fn async_execute(
     };
     let outcome = match result {
         Ok(r) => outcome_of(ctx.vm, r, cursor),
-        Err(e) if op.throws_synchronously(&e) => {
-            return Err(value::backend_error_as_throw(ctx, &e));
-        }
         Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
     };
     Ok(stage_outcome(ctx.vm, source, transaction, outcome, request))
@@ -253,14 +248,38 @@ pub(crate) fn stage_outcome(
 /// For an ordinary factory result, §4.3 queues delivery without a transaction.
 /// Both paths set the done flag and result or error before firing the event.
 pub(crate) fn dispatch_idb_deliver(vm: &mut VmInner, request_id: ObjectId) {
-    let (outcome, txn_id) = {
-        let Some(st) = vm.idb_request_states.get_mut(&request_id) else {
-            return;
-        };
-        let Some(outcome) = st.deferred.take() else {
-            return;
-        };
-        (outcome, st.transaction)
+    let Some(st) = vm.idb_request_states.get(&request_id) else {
+        return;
+    };
+    let txn_id = st.transaction;
+    let error = match &st.deferred {
+        None => return,
+        Some(DeferredOutcome::Error(e)) => Some(*e),
+        Some(_) => None,
+    };
+    // The task has left the queue, so nothing else keeps these two: a listener
+    // may drop its references, and the steps after the dispatch use both.
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(request_id));
+    scope.stack.extend(txn_id.map(JsValue::Object));
+    let vm = &mut *scope;
+    // §5.6 step 5.3: an operation that failed while its transaction is
+    // committing aborts it with that error.  The request is still in the list,
+    // so the abort replaces its outcome with an `AbortError` (§5.5 step 6.3),
+    // which is delivered below.  VM-defined: "committing" is as of the delivery.
+    // Nothing has been written yet: the commit was waiting for this request.
+    if let (Some(tid), Some(_)) = (txn_id, error) {
+        let state = vm.idb_transaction_states.get(&tid).map(|st| st.state);
+        if state == Some(IdbTxnState::Committing) {
+            txn::abort_transaction(vm, tid, error);
+        }
+    }
+    let Some(outcome) = vm
+        .idb_request_states
+        .get_mut(&request_id)
+        .and_then(|st| st.deferred.take())
+    else {
+        return;
     };
     // §5.6 step 5.6.1: remove request from the transaction's request list.
     // MUST precede firing — fire_success/§5.9 step 8.3 reads the list to
@@ -270,12 +289,6 @@ pub(crate) fn dispatch_idb_deliver(vm: &mut VmInner, request_id: ObjectId) {
             tx.request_list.retain(|&r| r != request_id);
         }
     }
-    // The task has left the queue, so nothing else keeps these two: a listener
-    // may drop its references, and the steps after the dispatch use both.
-    let mut scope = vm.push_stack_scope();
-    scope.stack.push(JsValue::Object(request_id));
-    scope.stack.extend(txn_id.map(JsValue::Object));
-    let vm = &mut *scope;
     let is_error = match outcome {
         DeferredOutcome::Success(v) => {
             let st = vm
@@ -345,27 +358,12 @@ pub(crate) fn fire_error(
     error_obj: Option<ObjectId>,
 ) {
     let type_sid = ctx.vm.well_known.error;
-    let committing = txn_id.is_some_and(|tid| {
-        ctx.vm
-            .idb_transaction_states
-            .get(&tid)
-            .is_some_and(|st| st.state == IdbTxnState::Committing)
-    });
     if let Some(tid) = txn_id {
         reactivate_if_inactive(ctx.vm, tid);
     }
     // §5.10 step 7: dispatch (error bubbles + is cancelable).
     let res = fire_idb_event(ctx, request_id, type_sid, true, true);
     if let Some(tid) = txn_id {
-        // §5.6 step 5.3: a request that fails while its transaction is
-        // committing aborts it, whatever the event's listeners do.  The spec
-        // aborts instead of firing this event; here it has been fired first
-        // (VM-defined).  Nothing has been written yet: the commit was waiting
-        // for this request.
-        if committing {
-            txn::abort_transaction(ctx.vm, tid, error_obj);
-            return;
-        }
         run_post_dispatch(ctx, tid, &res, error_obj);
     }
 }
@@ -404,7 +402,8 @@ pub(super) fn run_post_dispatch(
         IdbTxnState::Active => {
             st.state = IdbTxnState::Inactive;
             if res.threw {
-                let abort_err = build_abort_error(ctx.vm);
+                let abort_err =
+                    build_abort_error(ctx.vm, "transaction aborted: an event handler threw");
                 txn::abort_transaction(ctx.vm, txn_id, Some(abort_err));
             } else if let Some(err) = error_to_abort.filter(|_| !res.canceled) {
                 txn::abort_transaction(ctx.vm, txn_id, Some(err));
@@ -526,10 +525,10 @@ pub(crate) fn native_req_get_transaction(
     Ok(txn.map_or(JsValue::Null, JsValue::Object))
 }
 
-/// Build an `"AbortError"` `DOMException` (WHATWG DOM) for §5.9 step 8.2.
-fn build_abort_error(vm: &mut VmInner) -> ObjectId {
+/// A new `"AbortError"` `DOMException`.
+pub(super) fn build_abort_error(vm: &mut VmInner, message: &str) -> ObjectId {
     let name = vm.strings.intern("AbortError");
-    match vm.build_dom_exception(name, "transaction aborted: an event handler threw") {
+    match vm.build_dom_exception(name, message) {
         JsValue::Object(id) => id,
         _ => unreachable!("build_dom_exception returned a non-object"),
     }

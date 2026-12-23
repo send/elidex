@@ -127,6 +127,40 @@ fn x21_create_index_accepts_unicode_identifier_names() {
     });
 }
 
+/// §4.4 createObjectStore steps 5, 6 and 8, in this order: the key path is not
+/// valid, the name exists, a key generator with an empty path.
+#[test]
+fn x21_create_object_store_checks_in_step_order() {
+    with_vm(|vm| {
+        vm.eval(
+            r"globalThis.__log = [];
+             const o = indexedDB.open('x21-store', 1);
+             o.onupgradeneeded = (e) => {
+                 const db = e.target.result;
+                 const make = (name, options) => {
+                     let outcome = 'ok';
+                     try { db.createObjectStore(name, options); }
+                     catch (err) { outcome = err.name; }
+                     const there = db.objectStoreNames.includes(name) ? 'there' : 'absent';
+                     __log.push(outcome + ' ' + there);
+                 };
+                 make('bad', { keyPath: 'a.0' });
+                 for (const path of ['café', '名前', 'a.$b', 'a\u200Cb']) make(path, { keyPath: path });
+                 make('existing');
+                 make('existing', { keyPath: 'a.0', autoIncrement: true });
+                 make('existing', { keyPath: '', autoIncrement: true });
+                 make('fresh', { keyPath: '', autoIncrement: true });
+             };",
+        )
+        .unwrap();
+        assert_eq!(
+            eval_string(vm, "globalThis.__log.join(', ')"),
+            "SyntaxError absent, ok there, ok there, ok there, ok there, ok there, \
+             SyntaxError there, ConstraintError there, InvalidAccessError absent"
+        );
+    });
+}
+
 /// Run `body` against store `s` (created with `options`, holding `seed`), with
 /// `store`, `attempt(label, fn)` and `cursor` (on the first record) in scope,
 /// then log the stored records.  `attempt` logs what `fn` throws, or the

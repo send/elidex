@@ -34,11 +34,11 @@ impl CursorDirection {
         }
     }
 
-    fn is_forward(self) -> bool {
+    pub(crate) fn is_forward(self) -> bool {
         matches!(self, Self::Next | Self::NextUnique)
     }
 
-    fn is_unique(self) -> bool {
+    pub(crate) fn is_unique(self) -> bool {
         matches!(self, Self::NextUnique | Self::PrevUnique)
     }
 
@@ -114,6 +114,24 @@ impl IdbCursorState {
         }
     }
 
+    /// A cursor over `source` at (`key`, `primary_key`), for the checks' tables.
+    #[cfg(test)]
+    pub(crate) fn positioned(
+        source: RecordSource,
+        direction: CursorDirection,
+        key: IdbKey,
+        primary_key: IdbKey,
+    ) -> Self {
+        Self {
+            current: Some(CursorEntry {
+                key,
+                primary_key,
+                value: None,
+            }),
+            ..Self::new(source, None, direction, true)
+        }
+    }
+
     /// Position the cursor on its first record in range and direction order
     /// (or leave it exhausted when there is none) — the operation of
     /// `openCursor()` / `openKeyCursor()` step 7, §6.7 "iterate a cursor" run
@@ -127,18 +145,13 @@ impl IdbCursorState {
 
 /// Advance the cursor by `count` positions.
 ///
-/// `count` must be > 0, otherwise returns `TypeError`.
+/// The caller has checked `count` with
+/// [`advance_count_is_valid`](crate::cursor_checks::advance_count_is_valid).
 pub fn advance(
     backend: &IdbBackend,
     state: &mut IdbCursorState,
     count: u32,
 ) -> Result<(), BackendError> {
-    if count == 0 {
-        return Err(BackendError::DataError(
-            "advance count must be positive".into(),
-        ));
-    }
-
     for _ in 0..count {
         advance_one(backend, state, None)?;
         if state.current.is_none() {
@@ -150,82 +163,29 @@ pub fn advance(
 
 /// Continue the cursor to the next position, optionally to a specific key.
 ///
-/// If `target_key` is provided, validates direction consistency.
+/// The caller has checked `target_key` with
+/// [`check_continue_key`](crate::cursor_checks::check_continue_key).
 pub fn continue_cursor(
     backend: &IdbBackend,
     state: &mut IdbCursorState,
     target_key: Option<&IdbKey>,
 ) -> Result<(), BackendError> {
-    // Validate target key direction
-    if let (Some(target), Some(current)) = (target_key, &state.current) {
-        let cmp = target.cmp(&current.key);
-        if state.direction.is_forward() && cmp != std::cmp::Ordering::Greater {
-            return Err(BackendError::DataError(
-                "continue key must be greater than current key for forward cursor".into(),
-            ));
-        }
-        if !state.direction.is_forward() && cmp != std::cmp::Ordering::Less {
-            return Err(BackendError::DataError(
-                "continue key must be less than current key for backward cursor".into(),
-            ));
-        }
-    }
-
-    advance_one(backend, state, target_key)?;
-    Ok(())
+    advance_one(backend, state, target_key)
 }
 
 /// Continue the cursor to a specific (index key, primary key) position.
 ///
-/// Only valid for index cursors with `Next` or `Prev` direction (not `*Unique`).
-/// W3C `IndexedDB` §4.9 `continuePrimaryKey(key, primaryKey)`.
+/// W3C `IndexedDB` §4.9 `continuePrimaryKey(key, primaryKey)`.  The caller has
+/// checked the cursor with
+/// [`check_continue_primary_key_source`](crate::cursor_checks::check_continue_primary_key_source)
+/// and the keys with
+/// [`check_continue_primary_key`](crate::cursor_checks::check_continue_primary_key).
 pub fn continue_primary_key(
     backend: &IdbBackend,
     state: &mut IdbCursorState,
     key: &IdbKey,
     primary_key: &IdbKey,
 ) -> Result<(), BackendError> {
-    // Must be an index cursor
-    if matches!(state.source, RecordSource::ObjectStore { .. }) {
-        return Err(BackendError::InvalidAccessError(
-            "continuePrimaryKey only valid on index cursors".into(),
-        ));
-    }
-    // Must not be *Unique direction
-    if state.direction.is_unique() {
-        return Err(BackendError::InvalidAccessError(
-            "continuePrimaryKey not valid with nextunique/prevunique direction".into(),
-        ));
-    }
-    // Key must be in the correct direction relative to current
-    if let Some(current) = &state.current {
-        let cmp = key.cmp(&current.key);
-        if state.direction.is_forward() && cmp == std::cmp::Ordering::Less {
-            return Err(BackendError::DataError(
-                "key must be >= current key for forward cursor".into(),
-            ));
-        }
-        if !state.direction.is_forward() && cmp == std::cmp::Ordering::Greater {
-            return Err(BackendError::DataError(
-                "key must be <= current key for backward cursor".into(),
-            ));
-        }
-        // If same key, primary key must advance
-        if cmp == std::cmp::Ordering::Equal {
-            let pk_cmp = primary_key.cmp(&current.primary_key);
-            if state.direction.is_forward() && pk_cmp != std::cmp::Ordering::Greater {
-                return Err(BackendError::DataError(
-                    "primaryKey must be > current primaryKey when key is equal".into(),
-                ));
-            }
-            if !state.direction.is_forward() && pk_cmp != std::cmp::Ordering::Less {
-                return Err(BackendError::DataError(
-                    "primaryKey must be < current primaryKey when key is equal".into(),
-                ));
-            }
-        }
-    }
-
     // Stepwise advance using full (key, primaryKey) ordering to avoid
     // skipping entries when multiple rows share the same index key.
     let forward = state.direction.is_forward();
@@ -721,15 +681,6 @@ mod tests {
     }
 
     #[test]
-    fn advance_zero_is_error() {
-        let b = setup();
-        let mut cur =
-            open_store_cursor(&b, "db", "items", None, CursorDirection::Next, false).unwrap();
-        let err = advance(&b, &mut cur, 0);
-        assert!(matches!(err, Err(BackendError::DataError(_))));
-    }
-
-    #[test]
     fn continue_with_target_key() {
         let b = setup();
         let mut cur =
@@ -738,17 +689,6 @@ mod tests {
         assert_eq!(cur.current().unwrap().key, IdbKey::Number(1.0));
         continue_cursor(&b, &mut cur, Some(&IdbKey::Number(4.0))).unwrap();
         assert_eq!(cur.current().unwrap().key, IdbKey::Number(4.0));
-    }
-
-    #[test]
-    fn continue_wrong_direction_is_error() {
-        let b = setup();
-        let mut cur =
-            open_store_cursor(&b, "db", "items", None, CursorDirection::Next, false).unwrap();
-
-        // Current is 1.0, trying to go to 0.5 in forward direction → error
-        let err = continue_cursor(&b, &mut cur, Some(&IdbKey::Number(0.5)));
-        assert!(matches!(err, Err(BackendError::DataError(_))));
     }
 
     #[test]

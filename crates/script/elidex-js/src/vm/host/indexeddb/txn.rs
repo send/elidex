@@ -15,8 +15,8 @@ use super::super::super::value::{
 use super::super::super::VmInner;
 use super::super::pending_tasks::PendingTask;
 use super::{
-    fire_idb_event, object_store, value, DeferredOutcome, IdbReadyState, IdbTransactionState,
-    IdbTxnState,
+    fire_idb_event, object_store, request, value, DeferredOutcome, IdbReadyState,
+    IdbTransactionState, IdbTxnState,
 };
 
 /// W3C IDB §5.4 "commit a transaction".  Sets `state = committing` eagerly
@@ -25,7 +25,7 @@ use super::{
 /// request list is processed" — only does the durable write when the request
 /// list is already empty.  When explicit `commit()` is called with requests
 /// still queued, the write is DEFERRED to [`finalize_commit`], driven from
-/// [`request::run_post_dispatch`](super::request::run_post_dispatch) when the last delivery empties the list; an
+/// [`request::run_post_dispatch`] when the last delivery empties the list; an
 /// uncanceled error in that window still aborts + rolls back (the writes are
 /// not yet committed).  No-op if already committing / finished (idempotent
 /// under the two commit triggers — §5.9 step 8.3 and the sweep).
@@ -89,17 +89,32 @@ pub(super) fn finalize_commit(vm: &mut VmInner, txn_id: ObjectId) {
 }
 
 /// W3C IDB §5.5 "abort a transaction" synchronous phase: roll back the
-/// backend transaction, set `state = finished`, mark every still-pending
-/// request done with the abort `error`, then queue the deferred
+/// backend transaction, set `state = finished`, record `error` as the
+/// transaction's error (step 5), give every still-pending request an
+/// `AbortError` of its own (step 6), then queue the deferred
 /// [`PendingTask::IdbAbortDone`] for the `abort` event.
 pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Option<ObjectId>) {
+    let Some(st) = vm.idb_transaction_states.get(&txn_id) else {
+        return;
+    };
+    if st.state == IdbTxnState::Finished {
+        return;
+    }
+    // A finished transaction is no longer a root, nor is its request list once
+    // taken, and each `AbortError` below is an allocation.
+    let roots: Vec<JsValue> = std::iter::once(txn_id)
+        .chain(st.upgrade_request)
+        .chain(error)
+        .chain(st.request_list.iter().copied())
+        .map(JsValue::Object)
+        .collect();
+    let mut scope = vm.push_stack_scope();
+    scope.stack.extend(roots);
+    let vm = &mut *scope;
     let (backend_txn, requests, upgrade_handle, upgrade_old_version, upgrade_request, db) = {
         let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
             return;
         };
-        if st.state == IdbTxnState::Finished {
-            return;
-        }
         st.state = IdbTxnState::Finished;
         // §4.10 `error`: record the abort cause so `transaction.error` reports
         // it (overrides any earlier value; the last abort cause wins).
@@ -142,20 +157,21 @@ pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Optio
             }
         }
     }
-    // §5.5: abort each still-pending request — set error + done AND re-stage the
-    // abort `error` as its delivery outcome so the request's already-queued
-    // `IdbDeliver` task fires an `error` event (every `request_list` entry has
-    // one — `stage_outcome` pushes + queues together).  Code waiting on
-    // `req.onerror` for an explicitly aborted transaction is then notified
-    // (the request error bubbles to `tx`/`db`; `run_post_dispatch` no-ops as
-    // the txn is already `Finished`).  The per-request `error` events drain
-    // before the `IdbAbortDone` `abort` event queued below (§5.5 order).
+    // §5.5 step 6: abort each still-pending request — done, with a newly created
+    // `AbortError` (step 6.3; not the transaction's error), which is also staged
+    // as its delivery outcome so the request's already-queued `IdbDeliver` task
+    // fires the `error` event (every `request_list` entry has one —
+    // `stage_outcome` pushes + queues together).  The event bubbles to
+    // `tx`/`db`; `run_post_dispatch` no-ops as the txn is already `Finished`.
+    // The per-request `error` events drain before the `IdbAbortDone` `abort`
+    // event queued below (step 7).
     for req in requests {
+        let exc = request::build_abort_error(vm, "the request's transaction was aborted");
         if let Some(rs) = vm.idb_request_states.get_mut(&req) {
             rs.ready_state = IdbReadyState::Done;
             rs.result = JsValue::Undefined;
-            rs.error = error;
-            rs.deferred = error.map(DeferredOutcome::Error);
+            rs.error = Some(exc);
+            rs.deferred = Some(DeferredOutcome::Error(exc));
         }
     }
     // An aborted upgrade transaction's open request fails with the error
@@ -465,14 +481,7 @@ pub(crate) fn native_txn_abort(
     // §5.5 abort a transaction: a user-initiated abort with no supplied error
     // aborts with a freshly created "AbortError" `DOMException`, which
     // `transaction.error` then exposes (§4.10).
-    let abort_name = ctx.vm.strings.intern("AbortError");
-    let abort_err = match ctx
-        .vm
-        .build_dom_exception(abort_name, "the transaction was aborted")
-    {
-        JsValue::Object(id) => Some(id),
-        _ => None,
-    };
-    abort_transaction(ctx.vm, txn_id, abort_err);
+    let abort_err = request::build_abort_error(ctx.vm, "the transaction was aborted");
+    abort_transaction(ctx.vm, txn_id, Some(abort_err));
     Ok(JsValue::Undefined)
 }
