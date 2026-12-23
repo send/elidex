@@ -175,11 +175,25 @@ pub fn is_document_root(&self, entity: Entity) -> bool;   // whether this one ca
 
 1. A removed element is no longer laid out, painted or hit (umbrella, N5-3 and C-hit-stale).
 2. Its old `LayoutBox` stays, as today, but its values differ. Today the next layout lays the removed element out again, against the viewport. After BX-1 nothing updates it, so it keeps the
-   position and width it had when connected. Both are wrong: without a box, `offsetWidth` and the client rectangles are zero (CSSOM View §7 and §6). The readers are those two, the scroll extent, and the resize and
-   intersection observers, which can notify differently. Receiver: `#11-layout-box-retained-after-display-none` (umbrella). No test pins the old values.
+   position and width it had when connected. Both are wrong: without a box, `offsetWidth` and the client rectangles are zero (CSSOM View §7 and §6). The readers are those two, and the resize and
+   intersection observers, which can notify differently. The scroll extent is not one of them: it is a fact about the page that is shown, and a stale edge would leave the page scrolled past its end. It is
+   computed from the document root's flat tree (below). Receiver: `#11-layout-box-retained-after-display-none` (umbrella). No test pins the old values.
 3. Not in the umbrella: an element moved from the page into another Document is no longer painted or hit. Documents from `DOMParser` and `cloneNode` look the same as before; they are just no longer visited.
 4. Printing with an empty rendered Document gives no page even if another parentless tree exists. Today that other tree is printed.
 5. Fixtures that style, lay out, paint or hit a tree with no Document build one.
+
+**The scroll extent follows the rule too.** `content/scroll.rs` took the greatest edge over every `LayoutBox` in the World. That was right only because layout moved a removed element's box to the origin at each pass. Now it is one
+walk of the document root's flat tree, which stops at `display: none` as paint does. Two old errors go with it: boxes kept inside an element that is no longer displayed, or that is no longer slotted, stretched the page.
+
+Every production query over the World that reads a box or a style (searched as typed queries across line breaks at `da3181411`, 78 queries in all, with the one below as the positive control):
+
+| Site | What it reads | Verdict |
+|---|---|---|
+| `content/scroll.rs`, the extent | every box, one maximum | changed here |
+| `animation.rs`, `record_rendered_targets` | every style | stays: it looks for the elements that the walk from the document did **not** reach, to mark them |
+| `animation.rs`, `capture_before_change` | every style | stays: one snapshot per element, of elements that the mark above does not exclude; nothing is summed |
+| `animation.rs`, the start of animations | every `AnimStyle` | stays, for the same reason |
+| `elidex-navigation`, `fetch_background_images` | every style | stays: one component per element, and only a test calls it |
 
 **Two PRs.**
 
@@ -205,6 +219,7 @@ pub fn is_document_root(&self, entity: Entity) -> bool;   // whether this one ca
 | R1a | render; remove an element that has a box; hit its old place with no pass in between | not returned | read: fails |
 | R1b | the same, then the shell's whole re-render (style, layout, paint); the element has a sibling below it that moves up | the display list equals the control's that never had the element; a hit at the sibling's new place returns the sibling | **run without the sibling, paint only: fails** |
 | R1c | after R1b | the removed element has no `LayoutBox`, the geometry seam has no fragment for it, the scroll extent equals the control's | passes once fixed, receiver `#11-layout-box-retained-after-display-none` (PM 1561). BX-1 adds it as such a cell and does not pin today's values |
+| R1d | two `div`s of 600 px; scroll to the end; remove the second; render | `scrollY` is 0. Boxes that are absolute, fixed, in a shadow tree or slotted still count; those inside `display: none` or no longer slotted don't | passes for the removal, by accident; the last two fail |
 | R2 | a page that keeps `new DOMParser().parseFromString('<p>x</p>', 'text/html')`; render; hit the top of the viewport | no `LayoutBox` in that Document; display list and hit equal the control's | **run: passes**; a guard, not a proof that the Document is not visited (R5 is) |
 | R2b-1 | replace the `<html>` of a parsed Document by a styled element with a box from the page (a second element child would be refused, DOM §4.2.3). Check first that the move succeeded: parent, node document. Hit its old place at once; then re-render; hit its old and its new place | never returned, never painted. Its `LayoutBox` is not rewritten | read: fails. Layout reaches it and gives it a new position, so a miss at the old place alone proves nothing |
 | R2b-2 | append such an element to the `<body>` of a parsed Document; the same steps | the same | read: fails for another reason. Layout stops at the unstyled `<html>`, but paint and hit test go through elements without a box and find it at its old place |
@@ -220,7 +235,7 @@ pub fn is_document_root(&self, entity: Entity) -> bool;   // whether this one ca
 | R10 | the wrappers of table fixup, over renders and a change of the runs (BX-0's `bx1::c_roots_pool`) | `document_root()` is the same entity before and after. Since BF-1 fixup leaves no parentless wrapper, so the case that asked for one is gone | C-roots, BX-1 part |
 
 **Mutants**: copy the marker in the clone → R6. Leave the old marker when a second root is created → R7b. Put the parentless scan back in one of layout, paint or hit test → R5, its part for that pass. Put style's fallback back
-in the walk, in generated content or in the overflow lookup → R8, one part each. Drop the empty rule in one print entry → R8b. Clean up the removed element's box only in paint → R1a.
+in the walk, in generated content or in the overflow lookup → R8, one part each. Drop the empty rule in one print entry → R8b. Clean up the removed element's box only in paint → R1a. Take the extent from every box in the World → R1d.
 
 ## §7. Alternatives rejected
 
@@ -252,7 +267,7 @@ Run on 2026-12-23 on the code of this PR with `main` at `78bb8351f`:
 - The tests of the 16 crates named in the push check pass, among them the cells of §6 and BX-0's `bx1::c_hit_stale_removed` and `bx1::c_roots_display`.
 - Every pass made to panic without a Document, over style, layout and render: the three tests of the first kind in §5 and the six new tests that have no Document on purpose. No other test runs a pass without one.
 - Each mutant fails at least one test: the marker copied by the deep and by the shallow clone; the old marker left on a second root; the parentless scan put back in layout, in the hit test, in paint and in paged paint; style's
-  fallback put back in the walk, in generated content and in the overflow lookup; the empty rule of the print entries dropped. The scan mutants are the old behaviour, so they stand for the red run before the change.
+  fallback put back in the walk, in generated content and in the overflow lookup; the empty rule of the print entries dropped; the extent taken from every box again. The scan mutants are the old behaviour, so they stand for the red run before the change.
 
 Not run, only read:
 

@@ -6,7 +6,7 @@
 
 use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_layout::HitTestQuery;
-use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Rect, Vector};
+use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Size, Vector};
 
 use super::ContentState;
 
@@ -124,38 +124,28 @@ fn apply_viewport_scroll(
     (new.x - old.x).abs() > f32::EPSILON || (new.y - old.y).abs() > f32::EPSILON
 }
 
-/// Compute the maximum content extent along an axis from all visible `LayoutBox` border boxes.
-///
-/// Skips elements with `display: none` (they have no box and should not
-/// contribute to the scrollable area).
-///
-/// `extent_fn` extracts the far edge (e.g. `x + width` or `y + height`) from a border box.
-fn compute_content_extent(dom: &EcsDom, extent_fn: fn(&Rect) -> f32) -> f32 {
-    let mut max_extent: f32 = 0.0;
-    for (_, (lb, style)) in &mut dom
-        .world()
-        .query::<(Entity, (&LayoutBox, &ComputedStyle))>()
-    {
-        if style.display == Display::None {
-            continue;
+/// The far edges of the page's content: the greatest right and bottom edge of the border boxes
+/// in the flat tree of the document root (CSSOM View §2 "scrolling area" counts the boxes of
+/// the viewport's descendants). A `display: none` element has no box and no descendant with
+/// one, so the walk stops there, as paint does. A box that an element kept from an earlier
+/// layout, while it was in the page, is not reached.
+pub(super) fn content_extent(dom: &EcsDom) -> Size {
+    let mut extent = Size::new(0.0, 0.0);
+    let mut pending: Vec<Entity> = dom.document_root().into_iter().collect();
+    while let Some(entity) = pending.pop() {
+        if let Ok(style) = dom.world().get::<&ComputedStyle>(entity) {
+            if style.display == Display::None {
+                continue;
+            }
+            if let Ok(layout_box) = dom.world().get::<&LayoutBox>(entity) {
+                let border_box = layout_box.border_box();
+                extent.width = extent.width.max(border_box.right());
+                extent.height = extent.height.max(border_box.bottom());
+            }
         }
-        let bb = lb.border_box();
-        let extent = extent_fn(&bb);
-        if extent > max_extent {
-            max_extent = extent;
-        }
+        pending.extend(dom.composed_children(entity));
     }
-    max_extent
-}
-
-/// Compute the maximum content height from all visible `LayoutBox` border boxes.
-pub(super) fn compute_content_height(dom: &EcsDom) -> f32 {
-    compute_content_extent(dom, Rect::bottom)
-}
-
-/// Compute the maximum content width from all visible `LayoutBox` border boxes.
-pub(super) fn compute_content_width(dom: &EcsDom) -> f32 {
-    compute_content_extent(dom, Rect::right)
+    extent
 }
 
 /// Update `viewport_scroll` dimensions after re-render.
@@ -163,12 +153,13 @@ pub(super) fn compute_content_width(dom: &EcsDom) -> f32 {
 /// Should be called after `re_render()` completes layout, so that
 /// `LayoutBox` values reflect the current content size.
 pub(super) fn update_viewport_scroll_dimensions(state: &mut ContentState) {
-    let ch = compute_content_height(&state.pipeline.dom);
-    let cw = compute_content_width(&state.pipeline.dom);
+    let extent = content_extent(&state.pipeline.dom);
     state.viewport_scroll.client_size.width = state.pipeline.viewport.width;
     state.viewport_scroll.client_size.height = state.pipeline.viewport.height;
-    state.viewport_scroll.scroll_size.width = cw.max(state.viewport_scroll.client_size.width);
-    state.viewport_scroll.scroll_size.height = ch.max(state.viewport_scroll.client_size.height);
+    state.viewport_scroll.scroll_size.width =
+        extent.width.max(state.viewport_scroll.client_size.width);
+    state.viewport_scroll.scroll_size.height =
+        extent.height.max(state.viewport_scroll.client_size.height);
     state.viewport_scroll.clamp_scroll();
 }
 
@@ -327,6 +318,9 @@ mod tests {
     use elidex_ecs::ScrollState;
     use elidex_plugin::{Overflow, ViewportOverflow};
 
+    use crate::content::test_support::build_test_content_state;
+    use crate::content::ContentState;
+
     /// `inline_nearest` (fragment scroll, `inline: nearest`, §7.4.6.4 → CSSOM):
     /// an already-visible target keeps the current inline scroll (no spurious
     /// sideways jump — the R2 fix); an off-screen target reveals the nearer edge.
@@ -429,7 +423,7 @@ mod tests {
     #[test]
     fn content_height_empty_dom() {
         let dom = elidex_ecs::EcsDom::new();
-        let height = super::compute_content_height(&dom);
+        let height = super::content_extent(&dom).height;
         assert!((height).abs() < f32::EPSILON);
     }
 
@@ -455,7 +449,93 @@ mod tests {
         dom.world_mut()
             .insert(el, (lb, ComputedStyle::default()))
             .unwrap();
-        let height = super::compute_content_height(&dom);
+        let height = super::content_extent(&dom).height;
         assert!((height - 500.0).abs() < f32::EPSILON);
+    }
+
+    /// The document's height after `script` ran in a page and the page was rendered again.
+    fn height_after(html: &str, script: &str) -> f32 {
+        let (mut state, _browser) = build_test_content_state(html, PAGE_CSS);
+        run(&mut state, script);
+        state.re_render();
+        super::content_extent(&state.pipeline.dom).height
+    }
+
+    fn run(state: &mut ContentState, script: &str) {
+        let result = state.pipeline.eval_script(script);
+        assert!(result.outcome.is_ok(), "{script}: {:?}", result.error);
+    }
+
+    const PAGE_CSS: &str = "body { margin: 0 } div { display: block; height: 600px }";
+
+    #[test]
+    fn removing_the_last_element_scrolls_back() {
+        let (mut state, _browser) =
+            build_test_content_state("<div></div><div id=last></div>", PAGE_CSS);
+        run(&mut state, "scrollTo(0, 10000)");
+        state.re_render();
+        let max = 1200.0 - state.pipeline.viewport.height;
+        assert!(max > 0.0);
+        assert!((state.viewport_scroll.scroll_offset.y - max).abs() < f32::EPSILON);
+        run(
+            &mut state,
+            "window.kept = document.getElementById('last'); kept.remove()",
+        );
+        state.re_render();
+        assert!(state.viewport_scroll.scroll_offset.y.abs() < f32::EPSILON);
+        run(&mut state, "if (scrollY !== 0) throw Error(scrollY)");
+    }
+
+    #[test]
+    fn the_extent_counts_every_box_of_the_flat_tree() {
+        let far = "position: absolute; top: 2000px; height: 100px";
+        let in_shadow = |tree: &str, light: &str| {
+            format!(
+                "host.attachShadow({{mode: 'open'}}).innerHTML = `{tree}`; \
+                 host.innerHTML = `{light}`"
+            )
+        };
+        let host = "<section id=host></section>";
+        for (name, html, script, expected) in [
+            (
+                "absolute",
+                format!("<div style='{far}'></div>"),
+                String::new(),
+                2100.0,
+            ),
+            (
+                "fixed",
+                format!("<div style='{far}; position: fixed'></div>"),
+                String::new(),
+                2100.0,
+            ),
+            (
+                "in a shadow tree",
+                host.to_string(),
+                in_shadow(&format!("<div style='{far}'></div>"), ""),
+                2100.0,
+            ),
+            (
+                "slotted",
+                host.to_string(),
+                in_shadow("<slot></slot>", &format!("<div style='{far}'></div>")),
+                2100.0,
+            ),
+            (
+                "inside an element that is no longer displayed",
+                format!("<div></div><section id=host><div style='{far}'></div></section>"),
+                "host.style.display = 'none'".to_string(),
+                600.0,
+            ),
+            (
+                "no longer slotted",
+                format!("<div></div><section id=host><div style='{far}'></div></section>"),
+                "host.attachShadow({mode: 'open'})".to_string(),
+                600.0,
+            ),
+        ] {
+            let script = format!("const host = document.getElementById('host'); {script}");
+            assert_eq!(height_after(&html, &script), expected, "{name}");
+        }
     }
 }
