@@ -84,30 +84,9 @@ pub(super) fn native_array_from(
     };
     let this_arg = args.get(2).copied().unwrap_or(JsValue::Undefined);
 
-    if matches!(items, JsValue::Object(_) | JsValue::String(_)) {
-        // ECMA-262 §7.3.10 GetMethod: treat null/undefined @@iterator as absent.
-        let has_iterator = match items {
-            JsValue::Object(obj_id) => {
-                let iter_key = PropertyKey::Symbol(ctx.vm.well_known_symbols.iterator);
-                match super::coerce::get_property(ctx.vm, obj_id, iter_key) {
-                    Some(prop) => {
-                        let val = ctx.vm.resolve_property(prop, items)?;
-                        !val.is_nullish()
-                    }
-                    None => false,
-                }
-            }
-            JsValue::String(_) => true,
-            _ => false,
-        };
-        if has_iterator {
-            let iter = ctx.vm.resolve_iterator(items)?;
-            let Some(iter_val) = iter else {
-                return Ok(create_array(ctx, Vec::new()));
-            };
-            let result = drain_iterator(ctx, iter_val, map_fn, this_arg)?;
-            return Ok(create_array(ctx, result));
-        }
+    if let Some(iter) = ctx.vm.resolve_iterator(items)? {
+        let result = drain_iterator(ctx, iter, map_fn, this_arg)?;
+        return Ok(create_array(ctx, result));
     }
 
     if let JsValue::Object(obj_id) = items {
