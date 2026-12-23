@@ -1,10 +1,10 @@
-//! Promise constructor combinators (ECMA-262 §27.5.4) and `Promise.prototype.finally` (§27.5.5.3).
+//! Promise constructor combinators (ECMA-262 §27.5.4).
 //!
 //! Core state machine (settle / then / drain / queueMicrotask) lives in
 //! `natives_promise`; this file owns the aggregator-style combinators
 //! which share an ObjectKind-variant-based closure pattern.
 
-use super::natives_promise::{create_resolver_pair, then_impl};
+use super::natives_promise::create_resolver_pair;
 use super::natives_promise_capability::{capability, define_callback};
 use super::natives_promise_reaction::then_impl_internal;
 use super::shape::{self, PropertyAttrs};
@@ -16,7 +16,7 @@ use super::value::{
 use super::VmInner;
 
 // ---------------------------------------------------------------------------
-// Combinators: Promise.all / allSettled / race / any + prototype.finally
+// Combinators: Promise.all / allSettled / race / any
 // ---------------------------------------------------------------------------
 
 /// ECMA-262 §§27.5.4.1.2, 27.5.4.2.1 and 27.5.4.3.1. One count
@@ -410,31 +410,6 @@ fn subscribe(
 }
 
 // ---------------------------------------------------------------------------
-// finally
-// ---------------------------------------------------------------------------
-
-/// For a callable onFinally, Promise.prototype.finally (§27.5.5.3 step 6)
-/// passes its normal return to PromiseResolve and invokes the resulting promise’s
-/// `then`. The VM discards the return, so a returned rejected promise cannot
-/// replace the original outcome. Receiver: VM P4 slice-plan row 9da
-/// (`#11-vm-builtin-prototype-static-sweep`).
-pub(super) fn run_finally_step(
-    vm: &mut VmInner,
-    on_finally: ObjectId,
-    is_reject: bool,
-    value: JsValue,
-) -> Result<JsValue, VmError> {
-    vm.call(on_finally, JsValue::Undefined, &[])?;
-    if is_reject {
-        // Re-throw so the promise reaction rejects the derived capability
-        // with the original reason.
-        Err(VmError::throw(value))
-    } else {
-        Ok(value)
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Native entry points
 // ---------------------------------------------------------------------------
 
@@ -472,54 +447,4 @@ pub(super) fn native_promise_any(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     run_combinator(ctx, this, args, CombinatorKind::Any)
-}
-
-/// `Promise.prototype.finally(onFinally)` — §27.5.5.3
-pub(super) fn native_promise_prototype_finally(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let JsValue::Object(src) = this else {
-        return Err(VmError::type_error(
-            "Promise.prototype.finally called on non-object",
-        ));
-    };
-    if !matches!(ctx.get_object(src).kind, ObjectKind::Promise(_)) {
-        return Err(VmError::type_error(
-            "Promise.prototype.finally called on non-Promise",
-        ));
-    }
-    let on_finally = match args.first().copied() {
-        Some(JsValue::Object(id)) if ctx.get_object(id).kind.is_callable() => Some(id),
-        _ => None,
-    };
-
-    // Short-circuit: if onFinally isn't callable, finally is a pure
-    // passthrough — `then(undefined, undefined)` already propagates in
-    // then_impl.
-    let Some(on_finally) = on_finally else {
-        return then_impl(ctx.vm, src, None, None);
-    };
-
-    let proto = ctx.vm.function_prototype;
-    let fulfill_step = ctx.vm.alloc_object(Object {
-        kind: ObjectKind::PromiseFinallyStep {
-            on_finally,
-            is_reject: false,
-        },
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: proto,
-        extensible: true,
-    });
-    let reject_step = ctx.vm.alloc_object(Object {
-        kind: ObjectKind::PromiseFinallyStep {
-            on_finally,
-            is_reject: true,
-        },
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: proto,
-        extensible: true,
-    });
-    then_impl(ctx.vm, src, Some(fulfill_step), Some(reject_step))
 }
