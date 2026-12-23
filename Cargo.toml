@@ -253,7 +253,7 @@ pollster = "0.4"
 tiny-skia = "0.12"
 accesskit = "0.24"
 accesskit_winit = "0.33"
-# wasmtime 50 needs rustc 1.97 (`rust-toolchain.toml`).
+# wasmtime 51 needs rustc 1.97 (`rust-toolchain.toml`).
 #
 # Default features are off: each feature below is one elidex-wasm-runtime uses,
 # and anything wasmtime adds to its defaults stays out until something here
@@ -271,7 +271,7 @@ accesskit_winit = "0.33"
 #   modules built with atomics still compile.
 # - `backtrace`, `demangle`: a trap's `RuntimeError` message carries the
 #   wasm backtrace with demangled names, as before.
-wasmtime = { version = "50", default-features = false, features = [
+wasmtime = { version = "51", default-features = false, features = [
     "runtime",
     "std",
     "cranelift",
