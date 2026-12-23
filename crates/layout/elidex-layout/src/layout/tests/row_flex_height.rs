@@ -226,6 +226,81 @@ fn several_lines_are_distributed_in_the_limited_height() {
     ]);
 }
 
+/// Lines of 60 and 50 in 80: -30 are free (§8.4). `center` overflows on both sides and `flex-end`
+/// at the start; the other values fall back to the start (CSS Box Alignment 3 §4.3 for
+/// `space-evenly`).
+#[test]
+fn lines_larger_than_the_container_overflow_it() {
+    let items: &[&str] = &[A, B, "width:100px;height:50px"];
+    for limit in ["height", "max-height"] {
+        for (align, first) in [
+            ("flex-start", 0.),
+            ("center", -15.),
+            ("flex-end", -30.),
+            ("safe center", 0.),
+            ("space-between", 0.),
+            ("space-around", 0.),
+            ("space-evenly", 0.),
+            ("stretch", 0.),
+        ] {
+            let css = format!(
+                "flex-wrap:wrap;width:200px;align-items:flex-start;{limit}:80px;align-content:{align}"
+            );
+            let want = [[first, 60.], [first, 40.], [first + 60., 50.]];
+            check(&[(&css, items, 80., &want)]);
+        }
+        // The first line is at the bottom: 80 + 15 - 60.
+        let css = format!("flex-wrap:wrap-reverse;width:200px;{limit}:80px;align-content:center");
+        let want = [[35., 60.], [35., 60.], [-15., 50.]];
+        check(&[(&css, &[A, A, "width:100px;height:50px"], 80., &want)]);
+    }
+}
+
+/// Items of 60 and 40 in 80: -20 are free (§8.2). The same rules on the main axis.
+#[test]
+fn items_larger_than_the_container_overflow_it() {
+    let items: &[&str] = &["height:60px;flex:none", "height:40px;flex:none"];
+    for (justify, first) in [
+        ("flex-start", 0.),
+        ("center", -10.),
+        ("flex-end", -20.),
+        ("safe center", 0.),
+        ("space-between", 0.),
+        ("space-around", 0.),
+        ("space-evenly", 0.),
+    ] {
+        let css = format!("height:80px;justify-content:{justify}");
+        let want = [[first, 60.], [first + 60., 40.]];
+        check_containers(&[(&css, items, 80., &want)]);
+    }
+    let reversed = "flex-direction:column-reverse;height:80px;justify-content";
+    check_containers(&[
+        // The first item is at the bottom: 80 + 10 - 60.
+        (
+            &format!("{reversed}:center"),
+            items,
+            80.,
+            &[[30., 60.], [-10., 40.]],
+        ),
+        (
+            &format!("{reversed}:space-between"),
+            items,
+            80.,
+            &[[20., 60.], [-20., 40.]],
+        ),
+        // Auto margins take no negative space (§8.1), and the items overflow at the end.
+        (
+            "height:80px;justify-content:center",
+            &[
+                "height:60px;flex:none;margin:auto 0",
+                "height:40px;flex:none",
+            ],
+            80.,
+            &[[0., 60.], [60., 40.]],
+        ),
+    ]);
+}
+
 /// The first line is at the bottom.
 #[test]
 fn reversed_lines_start_at_the_end_of_the_used_height() {
