@@ -128,11 +128,9 @@ pub(crate) fn parse_one(
     next_rule_id: u64,
     depth: usize,
 ) -> Option<Stylesheet> {
-    let trimmed = css.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let mut pi = ParserInput::new(trimmed);
+    // CSS Syntax 3 §4.2 and §5.4.6. Let the tokenizer skip CSS whitespace.
+    // A non-ASCII space can be part of an identifier or a trailing token.
+    let mut pi = ParserInput::new(css);
     let mut input = Parser::new(&mut pi);
     let mut sheet = Stylesheet {
         next_rule_id,
@@ -141,7 +139,7 @@ pub(crate) fn parse_one(
     let mut parser = RuleListParser {
         nesting: depth,
         overflow: false,
-        source_len: trimmed.len(),
+        source_len: css.len(),
         sheet: &mut sheet,
         registry,
         stack: Vec::new(),
@@ -276,7 +274,7 @@ impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
             // `parse_block` below.
             let start_pos = input.position();
             while input.next_including_whitespace_and_comments().is_ok() {}
-            let prelude_text = input.slice_from(start_pos).trim();
+            let prelude_text = input.slice_from(start_pos);
             Ok(AtRuleKind::Group(Condition::Media(parse_media_query_list(
                 prelude_text,
             ))))
@@ -286,7 +284,7 @@ impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
                 .map_err(|()| input.new_custom_error(()))?;
             Ok(AtRuleKind::Group(Condition::Supports {
                 matches,
-                text: input.slice_from(start).trim().to_owned(),
+                text: input.slice_from(start).trim_ascii().to_owned(),
             }))
         } else {
             Err(input.new_custom_error(()))

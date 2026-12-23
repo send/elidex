@@ -143,6 +143,8 @@ fn grouping_rejects_invalid_edits_without_changing_ids_or_source() {
         "@page{}",
         "@keyframes k{}",
         "p{} q{}",
+        "p{}\u{a0}",
+        "@media all{}\u{a0}",
     ] {
         assert_eq!(
             sheet.insert_rule_at(owner, 0, css),
@@ -177,6 +179,21 @@ fn grouping_public_text_does_not_replace_owner_source() {
     let source = serialize_stylesheet(&sheet);
     assert!(source.contains("@page{}"));
     assert!(source.contains("bad:0"));
+}
+
+#[test]
+fn media_type_ending_in_non_ascii_space_stays_unknown_after_writeback() {
+    let mut original = parse("@media print{a{}}");
+    let id = group(&original, 0);
+    let list = crate::media::parse_media_query_list(r"screen\A0");
+    assert!(original.tree.replace_media(id, &list));
+    let again = parse(&serialize_stylesheet(&original));
+    for sheet in [&original, &again] {
+        assert!(!sheet.tree.active(
+            sheet.rules[0].parent,
+            &crate::media::MediaEnvironment::default()
+        ));
+    }
 }
 
 #[test]
