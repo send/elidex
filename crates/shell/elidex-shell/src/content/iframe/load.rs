@@ -547,38 +547,38 @@ fn build_iframe_pipeline(
 
 /// Check framing permission from response headers.
 ///
-/// CSP `frame-ancestors` takes priority over `X-Frame-Options` (W3C CSP L3).
-/// For CSP, any header that blocks framing wins (most restrictive).
-/// For XFO, the most restrictive value across all header values is used.
+/// Each line of `Content-Security-Policy`, and each comma-separated part of a
+/// line, is a policy of its own (CSP3 §2.2.2), and every policy with
+/// `frame-ancestors` must allow the origin that is checked. If no policy has the
+/// directive, `X-Frame-Options` decides (HTML §7.7).
 pub(super) fn check_framing_allowed(
     headers: &std::collections::HashMap<String, Vec<String>>,
     parent_origin: &SecurityOrigin,
     doc_origin: &SecurityOrigin,
 ) -> bool {
-    // CSP frame-ancestors check (takes priority).
-    if let Some(csp_values) = headers.get("content-security-policy") {
-        let mut has_frame_ancestors = false;
-        for csp in csp_values {
-            if let Some(policy) = elidex_plugin::parse_frame_ancestors(csp) {
-                has_frame_ancestors = true;
-                if !elidex_plugin::is_framing_allowed(&policy, parent_origin, doc_origin) {
-                    return false;
-                }
-            }
-        }
-        if has_frame_ancestors {
-            return true;
+    let mut has_frame_ancestors = false;
+    let policies = headers
+        .get("content-security-policy")
+        .into_iter()
+        .flatten()
+        .flat_map(|line| line.split(','))
+        .filter_map(elidex_plugin::parse_frame_ancestors);
+    for policy in policies {
+        has_frame_ancestors = true;
+        if !elidex_plugin::is_framing_allowed(&policy, parent_origin, doc_origin) {
+            return false;
         }
     }
-    // X-Frame-Options fallback (only if no CSP frame-ancestors).
-    if let Some(xfo_values) = headers.get("x-frame-options") {
-        for xfo in xfo_values {
-            if !elidex_plugin::check_x_frame_options(xfo, parent_origin, doc_origin) {
-                return false;
-            }
-        }
+    if has_frame_ancestors {
+        return true;
     }
-    true
+    // HTML §7.7 step 3: get, decode, and split over all lines.
+    let Some(lines) = headers.get("x-frame-options") else {
+        return true;
+    };
+    let combined = lines.join(", ");
+    let values: Vec<&str> = elidex_api_fetch::split_header_value(&combined).collect();
+    elidex_plugin::check_x_frame_options(&values, parent_origin, doc_origin)
 }
 
 /// Apply sandbox and credentialless origin overrides.
@@ -669,6 +669,64 @@ mod tests {
             assert_eq!(is_opaque(&origin), opaque, "sandbox = {directive:?}");
             let cred = apply_sandbox_origin(tuple(), parse_sandboxing_directive(directive), true);
             assert!(is_opaque(&cred), "credentialless, sandbox = {directive:?}");
+        }
+    }
+
+    /// Response headers from `(name, value)` lines, keeping the line order.
+    fn headers(lines: &[(&str, &str)]) -> std::collections::HashMap<String, Vec<String>> {
+        let mut map = std::collections::HashMap::<String, Vec<String>>::new();
+        for (name, value) in lines {
+            map.entry((*name).to_string())
+                .or_default()
+                .push((*value).to_string());
+        }
+        map
+    }
+
+    /// (header lines, document origin, allowed).
+    type Row<'a> = (&'a [(&'a str, &'a str)], &'a SecurityOrigin, bool);
+
+    /// The header rules of HTML §7.7 and CSP3 §2.2.2 and §6.7.2.7.
+    #[test]
+    fn check_framing_allowed_header_rules() {
+        const XFO: &str = "x-frame-options";
+        const CSP: &str = "content-security-policy";
+        let same = tuple();
+        let cross = SecurityOrigin::from_url(&url::Url::parse("https://other.example/").unwrap());
+        // The parent is `same`.
+        let rows: &[Row<'_>] = &[
+            (&[(XFO, "SAMEORIGIN"), (XFO, "foo")], &same, false),
+            (&[(XFO, "SAMEORIGIN, foo")], &same, false),
+            (&[(XFO, "SAMEORIGIN"), (XFO, "SAMEORIGIN")], &same, true),
+            (&[(XFO, "foo, bar")], &same, true),
+            (&[(XFO, "ALLOWALL")], &same, true),
+            (&[(XFO, "ALLOWALL, foo")], &same, false),
+            // An empty value counts as a value.
+            (&[(XFO, "SAMEORIGIN,")], &same, false),
+            (&[(XFO, "ALLOWALL,")], &same, false),
+            (&[(XFO, "\"a, DENY\"")], &same, true),
+            (&[(XFO, "\"DENY, x\""), (XFO, "DENY")], &same, false),
+            (
+                &[(CSP, "default-src 'self', frame-ancestors 'none'")],
+                &same,
+                false,
+            ),
+            (
+                &[(CSP, "frame-ancestors *"), (CSP, "frame-ancestors 'none'")],
+                &same,
+                false,
+            ),
+            (&[(CSP, "frame-ancestors")], &same, false),
+            (&[(CSP, "default-src 'self'"), (XFO, "DENY")], &same, false),
+            (&[(XFO, "SAMEORIGIN")], &cross, false),
+            (&[(XFO, "SAMEORIGIN"), (XFO, "SAMEORIGIN")], &cross, false),
+        ];
+        for (lines, document, allowed) in rows {
+            assert_eq!(
+                check_framing_allowed(&headers(lines), &same, document),
+                *allowed,
+                "{lines:?}, document origin {document:?}"
+            );
         }
     }
 }
