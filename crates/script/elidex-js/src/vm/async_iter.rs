@@ -2,8 +2,9 @@
 //! explicitly so the frame owns every live operand across a suspension.
 use super::coerce::{to_boolean, to_object};
 use super::dispatch_iter::CloseCompletion;
-use super::natives_promise::{create_promise, promise_resolve, settle_promise};
+use super::natives_promise::{create_promise, settle_promise};
 use super::natives_promise_reaction::then_impl_internal;
+use super::natives_promise_resolve::promise_resolve;
 use super::shape::ROOT_SHAPE;
 use super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
@@ -165,12 +166,21 @@ impl VmInner {
         // §27.1.5.4 steps 2–8 run synchronously. Only the reactions
         // repackage a fulfillment or close after a rejected value.
         let (done, value) = self.read_iterator_result(result, true)?;
-        let promise = promise_resolve(self, value);
-        let unwrap = self.adapter_reaction(ObjectKind::AsyncUnwrap { done });
-        let reject = (!done && !matches!(method, AdapterMethod::Return))
-            .then(|| self.adapter_reaction(ObjectKind::AsyncRejectClose { iterator }));
+        let close = !done && !matches!(method, AdapterMethod::Return);
+        let mut scope = self.push_stack_scope();
+        scope.stack.push(iterator);
+        let promise = match promise_resolve(&mut scope, value) {
+            Ok(id) => id,
+            Err(error) if close => return Err(scope.close_on_throw(iterator, error)),
+            Err(error) => return Err(error),
+        };
+        scope.stack.push(JsValue::Object(promise));
+        let unwrap = scope.adapter_reaction(ObjectKind::AsyncUnwrap { done });
+        scope.stack.push(JsValue::Object(unwrap));
+        let reject =
+            close.then(|| scope.adapter_reaction(ObjectKind::AsyncRejectClose { iterator }));
         then_impl_internal(
-            self,
+            &mut scope,
             promise,
             Some(unwrap),
             reject,
@@ -193,6 +203,9 @@ fn adapter(
     method: AdapterMethod,
 ) -> Result<JsValue, VmError> {
     let capability = create_promise(vm);
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(capability));
+    let vm = &mut *scope;
     if let Err(error) = vm.adapter_call(this, args, method, capability) {
         if error.is_resource_limit() {
             return Err(error);

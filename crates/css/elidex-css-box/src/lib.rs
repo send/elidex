@@ -559,7 +559,8 @@ fn parse_border_width(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue,
             }),
         };
     }
-    parse_non_negative_length_or_percentage(input)
+    elidex_plugin::css_resolve::strict::parse_scalar_box_length(input)
+        .map_err(|()| ParseError::simple("expected border width"))
 }
 
 /// Parse opacity: a number clamped to 0.0..=1.0.

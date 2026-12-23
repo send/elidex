@@ -2,10 +2,7 @@
 //!
 //! Implements the core Promise state machine — constructor, static
 //! `resolve`/`reject`, and `prototype.then` — with reactions dispatched via
-//! the VM's microtask queue.  Thenable assimilation is limited to actual
-//! `ObjectKind::Promise` values for now; arbitrary thenables (`{then: fn}`)
-//! are queued up under the "Test262 alignment" follow-up described in the
-//! PR2 plan.
+//! the VM's microtask queue alongside thenable jobs.
 //!
 //! Entry points from outside this module:
 //! - [`settle_promise`] — called from `interpreter::call` when a
@@ -30,6 +27,12 @@ use super::VmInner;
 /// enum next to its dispatch logic makes ownership clear.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Microtask {
+    /// ECMA-262 §27.5.2.2. Capture then synchronously, invoke it later.
+    ResolveThenable {
+        promise: ObjectId,
+        receiver: ObjectId,
+        then: ObjectId,
+    },
     /// A pending Promise reaction: run `handler(resolution)` (or propagate
     /// the resolution directly if `handler` is `None`) and settle `target`
     /// accordingly.  `target` is [`ReactionTarget::Internal`] for reactions
@@ -86,18 +89,29 @@ pub(super) fn create_promise(vm: &mut VmInner) -> ObjectId {
 
 /// Create a `(resolve, reject)` pair bound to `promise`.
 pub(super) fn create_resolver_pair(vm: &mut VmInner, promise: ObjectId) -> (ObjectId, ObjectId) {
+    resolver_pair(vm, promise, false)
+}
+
+fn resolver_pair(vm: &mut VmInner, target: ObjectId, continuation: bool) -> (ObjectId, ObjectId) {
+    let promise = std::rc::Rc::new(std::cell::Cell::new(Some(target)));
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(target));
+    let vm = &mut *scope;
     let resolve = vm.alloc_object(Object {
         kind: ObjectKind::PromiseResolver {
-            promise,
+            promise: promise.clone(),
+            continuation,
             is_reject: false,
         },
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
         prototype: vm.function_prototype,
         extensible: true,
     });
+    vm.stack.push(JsValue::Object(resolve));
     let reject = vm.alloc_object(Object {
         kind: ObjectKind::PromiseResolver {
             promise,
+            continuation,
             is_reject: true,
         },
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
@@ -159,15 +173,6 @@ pub(super) fn settle_promise(
 /// outer promise stays `Pending` until `p2` settles, but any subsequent
 /// resolver call must still be a no-op.
 ///
-/// Promise-value pass-through (`resolve(p2)` where `p2` is a Promise):
-/// the spec (NewPromiseResolveThenableJob, queued by CreateResolvingFunctions'
-/// resolve step 2.k-l) would schedule a
-/// microtask to call `p2.then(resolve, reject)` asynchronously.  Here we
-/// just register reactions synchronously via `then_impl`, which preserves
-/// the observable "resolve with a pending promise ⇒ stay pending until
-/// that promise settles" invariant.  Arbitrary thenables are not yet
-/// assimilated — see the PR2 plan "Test262 alignment" note.
-///
 /// `promise` not being a Promise answers `AlreadyFinal`: nothing was
 /// settled, so a caller holding a failure takes its report branch (the
 /// fail-safe direction for a case no caller is expected to reach).
@@ -190,32 +195,48 @@ pub(super) fn settle_promise_gated(
         state.already_resolved = true;
     }
 
-    // resolve(thisPromise) — CreateResolvingFunctions resolve step 2.d:
-    // reject with a TypeError (step 2.d.i-ii).
-    if !is_reject {
-        if let JsValue::Object(resolution_id) = value {
-            if resolution_id == promise {
-                let err = VmError::type_error("Chaining cycle detected for promise");
-                let reason = vm.vm_error_to_thrown(&err);
-                reject_promise(vm, promise, reason);
-                return Settle::Applied;
-            }
-            // If resolution is a Promise, wait for it to settle and then
-            // propagate (equivalent to NewPromiseResolveThenableJob's
-            // thenable assimilation for the restricted case where the thenable is a real Promise).
-            if matches!(vm.get_object(resolution_id).kind, ObjectKind::Promise(_)) {
-                forward_promise(vm, resolution_id, promise);
-                return Settle::Applied;
-            }
-        }
-    }
-
-    if is_reject {
-        reject_promise(vm, promise, value);
-    } else {
-        fulfill_promise(vm, promise, value);
-    }
+    finish_resolution(vm, promise, is_reject, value);
     Settle::Applied
+}
+
+/// ECMA-262 §27.5.1.3 after claiming the original capability or a job pair.
+pub(super) fn finish_resolution(
+    vm: &mut VmInner,
+    promise: ObjectId,
+    is_reject: bool,
+    value: JsValue,
+) {
+    if is_reject {
+        return reject_promise(vm, promise, value);
+    }
+    let JsValue::Object(receiver) = value else {
+        return fulfill_promise(vm, promise, value);
+    };
+    let mut roots = vm.push_stack_scope();
+    roots.stack.extend([JsValue::Object(promise), value]);
+    let vm = &mut *roots;
+    let then = if receiver == promise {
+        Err(VmError::type_error("Chaining cycle detected for promise"))
+    } else {
+        vm.get_property_value(
+            receiver,
+            super::value::PropertyKey::String(vm.well_known.window_then),
+        )
+    };
+    match then {
+        Err(err) => {
+            let reason = vm.vm_error_to_thrown(&err);
+            reject_promise(vm, promise, reason);
+        }
+        Ok(JsValue::Object(then)) if vm.get_object(then).kind.is_callable() => {
+            vm.microtask_queue.push_back(Microtask::ResolveThenable {
+                promise,
+                receiver,
+                then,
+            });
+        }
+        Ok(_) => fulfill_promise(vm, promise, value),
+    }
 }
 
 /// Transition `promise` to Fulfilled and queue each fulfill reaction.
@@ -272,33 +293,38 @@ pub(super) fn reject_promise(vm: &mut VmInner, promise: ObjectId, reason: JsValu
     }
 }
 
-/// Subscribe `dst` to `src`'s settlement: when `src` settles (or
-/// immediately, if already settled), propagate the result to `dst`.  Used
-/// when the executor (or `Promise.resolve`) is passed a real Promise value.
-fn forward_promise(vm: &mut VmInner, src: ObjectId, dst: ObjectId) {
-    // Snapshot src's current state; if already settled, propagate via
-    // microtask to preserve the async invariant.  Otherwise attach
-    // reactions that will relay on settle.
-    let (status, result) = {
-        let ObjectKind::Promise(state) = &vm.get_object(src).kind else {
-            return;
-        };
-        (state.status, state.result)
+/// §27.5.2.2 step 1. The current task roots all three inputs. Keep the
+/// reject function across the call, including error materialisation.
+fn run_thenable(vm: &mut VmInner, promise: ObjectId, receiver: ObjectId, then: ObjectId) {
+    let (resolve, reject) = resolver_pair(vm, promise, true);
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(reject));
+    let args = [JsValue::Object(resolve), JsValue::Object(reject)];
+    if let Err(err) = scope.call(then, JsValue::Object(receiver), &args) {
+        reject_if_unused(&mut scope, reject, &err);
+    }
+}
+
+/// Calling the built-in reject after an abrupt executor or then call must
+/// consult the very same pair, even when a previous resolve is still pending.
+fn reject_if_unused(vm: &mut VmInner, reject: ObjectId, err: &VmError) {
+    let ObjectKind::PromiseResolver {
+        promise,
+        continuation,
+        ..
+    } = &vm.get_object(reject).kind
+    else {
+        unreachable!()
     };
-    let relay = |kind| Reaction {
-        kind,
-        handler: None,
-        target: ReactionTarget::Capability(dst),
-    };
-    match status {
-        PromiseStatus::Fulfilled => enqueue_reaction(vm, relay(ReactionKind::Fulfill), result),
-        PromiseStatus::Rejected => enqueue_reaction(vm, relay(ReactionKind::Reject), result),
-        PromiseStatus::Pending => {
-            if let ObjectKind::Promise(state) = &mut vm.get_object_mut(src).kind {
-                state.fulfill_reactions.push(relay(ReactionKind::Fulfill));
-                state.reject_reactions.push(relay(ReactionKind::Reject));
-            }
-        }
+    let Some(target) = promise.take() else { return };
+    let continuation = *continuation;
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(target));
+    let reason = scope.vm_error_to_thrown(err);
+    if continuation {
+        reject_promise(&mut scope, target, reason);
+    } else {
+        let _ = settle_promise_gated(&mut scope, target, true, reason);
     }
 }
 
@@ -366,6 +392,11 @@ fn drain_queue_pass(vm: &mut VmInner) {
         // keeps the originals rooted.
         vm.current_microtask = Some(task);
         match task {
+            Microtask::ResolveThenable {
+                promise,
+                receiver,
+                then,
+            } => run_thenable(vm, promise, receiver, then),
             Microtask::PromiseReaction {
                 kind,
                 handler,
@@ -746,43 +777,14 @@ pub(super) fn native_promise_constructor(
     let (resolve, reject) = create_resolver_pair(ctx.vm, promise_id);
     // Promise(executor), ECMA-262 §27.5.3.1 step 10: Call with undefined as thisArgument.
     let exec_args = [JsValue::Object(resolve), JsValue::Object(reject)];
-    let exec_result = ctx.call_function(executor_id, JsValue::Undefined, &exec_args);
-    if let Err(e) = exec_result {
-        // Promise(executor) (#sec-promise-executor): if the executor call in step 10
-        // completes abruptly, step 11 calls the reject function with the completion value.
-        let thrown = ctx.vm.vm_error_to_thrown(&e);
-        let _ = settle_promise(ctx.vm, promise_id, true, thrown);
+    let mut scope = ctx.vm.push_stack_scope();
+    scope
+        .stack
+        .extend([JsValue::Object(promise_id), JsValue::Object(reject)]);
+    if let Err(e) = scope.call(executor_id, JsValue::Undefined, &exec_args) {
+        reject_if_unused(&mut scope, reject, &e);
     }
     Ok(JsValue::Object(promise_id))
-}
-
-/// `Promise.resolve` (ECMA-262 §27.5.4.7).
-pub(super) fn native_promise_resolve(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let value = args.first().copied().unwrap_or(JsValue::Undefined);
-    Ok(JsValue::Object(promise_resolve(ctx.vm, value)))
-}
-
-/// Shared intrinsic PromiseResolve for Await, the adapter and Promise.resolve.
-/// A suspended operand has left the frame, so root it across allocation.
-pub(super) fn promise_resolve(vm: &mut VmInner, value: JsValue) -> ObjectId {
-    // PromiseResolve (§27.5.4.7.1 step 1) reads a promise’s `constructor`; it
-    // returns that promise only if the value matches the supplied constructor.
-    // The VM skips the getter and receiver comparison, suppressing getter errors.
-    // Receiver: VM P4 slice-plan row 9da (`#11-vm-builtin-prototype-static-sweep`).
-    if let JsValue::Object(id) = value {
-        if matches!(vm.get_object(id).kind, ObjectKind::Promise(_)) {
-            return id;
-        }
-    }
-    let mut scope = vm.push_stack_scope();
-    scope.stack.push(value);
-    let id = create_promise(&mut scope);
-    let _ = settle_promise(&mut scope, id, false, value);
-    id
 }
 
 /// `Promise.reject` (ECMA-262 §27.5.4.6).
@@ -901,4 +903,29 @@ pub(super) fn then_impl(
         ReactionTarget::Capability(capability),
     )?;
     Ok(JsValue::Object(capability))
+}
+
+#[test]
+fn a_thenable_that_resolves_to_itself_keeps_scheduling_jobs() {
+    let mut vm = super::Vm::new();
+    let script =
+        crate::compiler::compile_script("const t={then(r){r(t)}}; Promise.resolve(t)").unwrap();
+    vm.run_script(script).unwrap();
+    // A checkpoint would never terminate. Bound only this test's dequeue.
+    for _ in 0..16 {
+        let task = vm.inner.microtask_queue.pop_front().unwrap();
+        let Microtask::ResolveThenable {
+            promise,
+            receiver,
+            then,
+        } = task
+        else {
+            panic!("expected another thenable job")
+        };
+        assert_ne!(promise, receiver);
+        vm.inner.current_microtask = Some(task);
+        run_thenable(&mut vm.inner, promise, receiver, then);
+        vm.inner.current_microtask = None;
+        assert_eq!(vm.inner.microtask_queue.len(), 1);
+    }
 }

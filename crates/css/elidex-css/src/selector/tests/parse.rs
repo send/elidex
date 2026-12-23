@@ -119,6 +119,7 @@ fn parse_attr_presence() {
     assert_eq!(
         sel.components,
         vec![SelectorComponent::Attribute {
+            case: AttributeCase::Default,
             name: "href".into(),
             matcher: None,
         }]
@@ -131,6 +132,7 @@ fn parse_attr_exact() {
     assert_eq!(
         sel.components,
         vec![SelectorComponent::Attribute {
+            case: AttributeCase::Default,
             name: "type".into(),
             matcher: Some(AttributeMatcher::Exact("text".into())),
         }]
@@ -143,6 +145,7 @@ fn parse_attr_includes() {
     assert_eq!(
         sel.components,
         vec![SelectorComponent::Attribute {
+            case: AttributeCase::Default,
             name: "class".into(),
             matcher: Some(AttributeMatcher::Includes("foo".into())),
         }]
@@ -155,6 +158,7 @@ fn parse_attr_dash_match() {
     assert_eq!(
         sel.components,
         vec![SelectorComponent::Attribute {
+            case: AttributeCase::Default,
             name: "lang".into(),
             matcher: Some(AttributeMatcher::DashMatch("en".into())),
         }]
@@ -167,6 +171,7 @@ fn parse_attr_prefix() {
     assert_eq!(
         sel.components,
         vec![SelectorComponent::Attribute {
+            case: AttributeCase::Default,
             name: "href".into(),
             matcher: Some(AttributeMatcher::Prefix("https".into())),
         }]
@@ -179,6 +184,7 @@ fn parse_attr_suffix() {
     assert_eq!(
         sel.components,
         vec![SelectorComponent::Attribute {
+            case: AttributeCase::Default,
             name: "href".into(),
             matcher: Some(AttributeMatcher::Suffix(".pdf".into())),
         }]
@@ -191,6 +197,7 @@ fn parse_attr_substring() {
     assert_eq!(
         sel.components,
         vec![SelectorComponent::Attribute {
+            case: AttributeCase::Default,
             name: "title".into(),
             matcher: Some(AttributeMatcher::Substring("hello".into())),
         }]
@@ -277,6 +284,7 @@ fn parse_compound_with_attr_and_class() {
         .components
         .contains(&SelectorComponent::Class("required".into())));
     assert!(sel.components.contains(&SelectorComponent::Attribute {
+        case: AttributeCase::Default,
         name: "type".into(),
         matcher: Some(AttributeMatcher::Exact("text".into())),
     }));

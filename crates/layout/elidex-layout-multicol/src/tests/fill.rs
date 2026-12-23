@@ -252,3 +252,33 @@ fn mixed_child_keeps_both_run_keys_in_the_resumed_column() {
         }
     }
 }
+
+/// Two blocks that exactly fill a column stay in it wherever the container is.
+#[test]
+fn blocks_that_exactly_fill_a_column_stay_in_it_at_every_position() {
+    let font_db = make_font_db();
+    for start in [0.0, 8.0, 1000.3, 8192.0, 8192.3] {
+        let mut dom = EcsDom::new();
+        let container = elem(&mut dom, "div");
+        let style = ComputedStyle {
+            display: Display::Block,
+            column_count: Some(2),
+            column_fill: ColumnFill::Auto,
+            height: Dimension::Length(120.7),
+            ..ComputedStyle::default()
+        };
+        let _ = dom.world_mut().insert_one(container, style);
+        add_block_child(&mut dom, container, 60.35);
+        add_block_child(&mut dom, container, 60.35);
+
+        let input = LayoutInput {
+            offset: Point::new(0.0, start),
+            ..make_input(&font_db)
+        };
+        layout_multicol(&mut dom, container, &input, layout_child_fn);
+
+        let info = dom.world().get::<&MulticolInfo>(container).unwrap();
+        let columns: Vec<u32> = info.segments.iter().map(|&(count, _, _)| count).collect();
+        assert_eq!(columns, [1], "start {start}");
+    }
+}

@@ -96,8 +96,8 @@ pub use traits::{
     PropertyDeclaration, ResolveContext,
 };
 pub use values::{
-    escape_css_string, AngleOrDirection, BackfaceVisibility, CalcExpr, CssColor, CssColorStop,
-    CssValue, GradientValue, LengthUnit, TransformFunction, TransformStyle,
+    escape_css_string, AngleOrDirection, BackfaceVisibility, CalcExpr, Comparison, CssColor,
+    CssColorStop, CssValue, GradientValue, LengthUnit, TransformFunction, TransformStyle,
 };
 
 // ---------------------------------------------------------------------------

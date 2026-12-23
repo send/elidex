@@ -1112,19 +1112,16 @@ impl VmInner {
 
                 // ── Generator/Async ─────────────────────────────────
                 Op::Yield | Op::Await => {
-                    // Both Yield and Await suspend the current frame
-                    // identically — the driver (Generator.prototype.next
-                    // or the async coroutine driver) interprets the
-                    // yielded value.  The suspend mechanics live in
-                    // `natives_generator::op_yield_suspend` so the
-                    // dispatcher stays compact.
                     let value = self.pop()?;
-                    super::natives_generator::op_yield_suspend(
+                    if let Err(error) = super::natives_generator::op_yield_suspend(
                         self,
                         frame_idx,
                         value,
                         GeneratorStatus::SuspendedYield,
-                    )?;
+                    ) {
+                        self.throw_error(error, entry_frame_depth)?;
+                        continue;
+                    }
                     if self.frames.len() <= entry_frame_depth {
                         // resume_generator takes `generator_yielded` out
                         // of the VM to decide yield vs return; the raw

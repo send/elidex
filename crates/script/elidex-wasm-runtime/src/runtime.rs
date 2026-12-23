@@ -220,7 +220,10 @@ impl WasmRuntime {
         else {
             unreachable!("WasmValueType::Ref converts to wasmtime::ValType::Ref")
         };
-        let ty = wasmtime::TableType::new(element_ty, desc.initial, desc.maximum);
+        // Refuses `maximum < initial`: that table type is not valid (WASM JS
+        // API §5.4 Table ctor step 7).
+        let ty = wasmtime::TableType::new(element_ty, desc.initial, desc.maximum)
+            .map_err(|e| wasm_error_from_wasmtime(e, WasmErrorKind::Runtime))?;
         let init_ref = wasm_ref_to_wasmtime(init, &mut store)?;
         let inner = wasmtime::Table::new(&mut store, ty, init_ref)
             .map_err(|e| wasm_error_from_wasmtime(e, WasmErrorKind::Runtime))?;
@@ -892,6 +895,28 @@ mod tests {
             })
             .unwrap_err();
         assert!(matches!(err.kind(), WasmErrorKind::Runtime));
+    }
+
+    #[test]
+    fn new_table_min_greater_than_max_returns_err() {
+        let runtime = WasmRuntime::new().unwrap();
+        let table = |initial, maximum| {
+            runtime.new_table(
+                WasmTableDescriptor {
+                    element: RefType {
+                        nullable: true,
+                        heap: HeapType::Func,
+                    },
+                    initial,
+                    maximum,
+                },
+                WasmRef::Null(HeapType::Func),
+            )
+        };
+        let err = table(5, Some(2)).unwrap_err();
+        assert!(matches!(err.kind(), WasmErrorKind::Runtime));
+        // The bound itself is allowed.
+        assert!(table(2, Some(2)).is_ok());
     }
 
     #[test]

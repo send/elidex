@@ -287,3 +287,25 @@ fn calc_unknown_basis_preserves_zero_terms() {
         "calc(50% + 0px) calc(0% - 5px)"
     );
 }
+
+#[test]
+fn background_comparisons_use_signed_image_differences() {
+    let style=background_sheet("body {background-position:calc(min(50%, 40px) + 2px) min(25%,75%);background-size:calc(max(-8px,-4px) + 6px) auto}");
+    let p = &style.backgrounds().positions.values()[0];
+    let (
+        elidex_plugin::background::BgPositionAxis::Deferred(x),
+        elidex_plugin::background::BgPositionAxis::Deferred(y),
+    ) = (&p.x, &p.y)
+    else {
+        panic!("{p:?}")
+    };
+    for (basis, expected) in [(200., 42.), (40., 22.), (-40., -18.), (0., 2.)] {
+        assert_eq!(x.used_value(Some(basis)), Some(expected));
+    }
+    assert_eq!(x.used_value(None), None);
+    assert_eq!(y.used_value(Some(-40.)), Some(-30.));
+    assert_eq!(
+        serialize_resolved_value("background-size", &style),
+        "2px auto"
+    );
+}
