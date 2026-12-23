@@ -61,7 +61,10 @@ impl Parser<'_> {
         let _ = self.expect(&TokenKind::LParen);
         let test = self.parse_expression();
         let _ = self.expect(&TokenKind::RParen);
-        self.expect_semicolon();
+        // §12.10.1: the `;` after a do-while is inserted on the same line too.
+        if matches!(self.at(), TokenKind::Semicolon) {
+            self.advance();
+        }
         let end = self.exprs.get(test).span;
         self.stmts.alloc(Stmt {
             kind: StmtKind::DoWhile { body, test },

@@ -747,3 +747,19 @@ fn reserved_word_after_a_dot_is_followed_by_division() {
         assert!(!parse(src).errors.is_empty(), "{src}");
     }
 }
+
+#[test]
+fn do_while_inserts_its_semicolon_on_the_same_line() {
+    for src in [
+        r"do;while(a)b();",
+        r"do x++; while (x < 3) y();",
+        r"do;while(a);",
+        "do;while(a)\nb;",
+    ] {
+        let out = parse(src);
+        assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
+    }
+    for src in [r"do x y while(a);", r"while(a) x y;", r"do;while(a b);"] {
+        assert!(!parse(src).errors.is_empty(), "{src}");
+    }
+}
