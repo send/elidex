@@ -290,21 +290,18 @@ impl<'a> JsonParser<'a> {
         self.expect(b'[')?;
         self.skip_ws();
 
+        let mut elements = Vec::new();
         if self.peek() == Some(b']') {
             self.pos += 1;
-            return Ok(create_array(ctx, Vec::new()));
+            return Ok(create_array(ctx, elements));
         }
 
-        // The elements stay rooted on the VM stack while later ones are parsed.
-        let mut roots = ctx.vm.push_stack_scope();
-        let base = roots.stack.len();
-        let ctx = &mut NativeContext::new_call(&mut roots);
         loop {
             let val = self.parse_value(ctx)?;
-            if ctx.vm.stack.len() - base >= DENSE_ARRAY_LEN_LIMIT {
+            if elements.len() >= DENSE_ARRAY_LEN_LIMIT {
                 return Err(VmError::range_error("Array allocation failed"));
             }
-            ctx.vm.stack.push(val);
+            elements.push(val);
             self.skip_ws();
             match self.peek() {
                 Some(b',') => {
@@ -319,7 +316,6 @@ impl<'a> JsonParser<'a> {
             }
         }
 
-        let elements = ctx.vm.stack.split_off(base);
         Ok(create_array(ctx, elements))
     }
 
@@ -349,10 +345,6 @@ impl<'a> JsonParser<'a> {
             return Ok(JsValue::Object(obj_id));
         }
 
-        // Rooted while its values are parsed; they are reachable through it.
-        let mut roots = ctx.vm.push_stack_scope();
-        roots.stack.push(JsValue::Object(obj_id));
-        let ctx = &mut NativeContext::new_call(&mut roots);
         loop {
             self.skip_ws();
             if self.peek() != Some(b'"') {
@@ -486,8 +478,13 @@ pub(in crate::vm) fn parse_json_str(vm: &mut VmInner, source: &str) -> Result<Js
     crate::vm::resource_limit::hook(crate::vm::resource_limit::CheckKind::JsonParse)?;
     let text: Vec<u16> = source.encode_utf16().collect();
     let mut parser = JsonParser::new(&text);
-    let mut ctx = NativeContext::new_call(vm);
-    let result = parser.parse_value(&mut ctx)?;
+    // The parser does not root what it builds, so no collection runs while it
+    // works.  `native_json_parse` has this from the native call; tasks do not.
+    let saved_gc = vm.gc_enabled;
+    vm.gc_enabled = false;
+    let result = parser.parse_value(&mut NativeContext::new_call(vm));
+    vm.gc_enabled = saved_gc;
+    let result = result?;
     parser.skip_ws();
     if parser.pos < parser.input.len() {
         return Err(VmError::syntax_error(format!(

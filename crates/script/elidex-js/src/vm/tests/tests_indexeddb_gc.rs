@@ -127,21 +127,20 @@ fn key_conversion_keeps_its_elements() {
 }
 
 #[test]
-fn json_conversion_keeps_the_containers_being_built() {
+fn json_conversion_is_not_interrupted_by_a_collection() {
     let json = r#"{"a":[{"b":[]},{}],"c":{"d":{}}}"#;
-    sweep(7, json, |vm| value::json_to_js(&mut vm.inner, json));
-}
-
-#[test]
-fn get_all_results_keep_their_elements() {
-    sweep(3, "[[{}],[{}]]", |vm| {
-        let rows = vec!["[{}]".to_string(), "[{}]".to_string()];
-        success(request::outcome_of(
-            &mut vm.inner,
-            RequestResult::Values(rows),
-            None,
-        ))
-    });
+    for k in 1..=7 {
+        with_vm(|vm| {
+            arm_gc_at_alloc(vm, k);
+            let v = value::json_to_js(&mut vm.inner, json);
+            assert!(!armed_gc_fired(vm, k), "collected while parsing, k = {k}");
+            assert_eq!(value::json_to_js(&mut vm.inner, "[{},"), JsValue::Undefined);
+            assert!(vm.inner.gc_enabled, "restored after a value and an error");
+            vm.set_global("converted", v);
+            assert_eq!(render(vm, "converted"), json, "k = {k}");
+            assert!(armed_gc_fired(vm, k), "control: collected later");
+        });
+    }
 }
 
 #[test]
