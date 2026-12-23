@@ -266,7 +266,12 @@ pub fn layout_multicol(
 
     // --- Layout positioned descendants ---
     let is_root = dom.get_parent(entity).is_none();
+    let cell = matches!(
+        input.item_context,
+        elidex_layout_block::ItemContext::TableCell
+    );
     let is_cb = !input.is_probe
+        && !cell
         && (is_root || elidex_layout_block::positioned::owns_positioned_descendants(&style));
     if is_cb {
         let pb = lb.padding_box();
@@ -297,7 +302,12 @@ pub fn layout_multicol(
         .world_mut()
         .remove_one::<elidex_ecs::ColumnFlowSlice>(entity);
 
-    lb.into()
+    let mut outcome = LayoutOutcome::from(lb);
+    if cell {
+        outcome.static_positions = static_positions;
+        outcome.natural_block_size = Some(block_cursor);
+    }
+    outcome
 }
 
 /// Lay out a normal (non-spanner) segment across columns.

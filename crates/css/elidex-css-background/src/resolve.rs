@@ -300,6 +300,15 @@ fn axis(value: &CssValue, ctx: &ResolveContext) -> BgPositionAxis {
     match value {
         CssValue::Length(v, u) => BgPositionAxis::Length(resolve_length(*v, *u, ctx)),
         CssValue::Percentage(p) => BgPositionAxis::Percentage(*p),
+        CssValue::Calc(expr) if expr.has_comparison() => {
+            match elidex_plugin::css_resolve::resolve_dimension(value, ctx) {
+                elidex_plugin::Dimension::Calc(v) => BgPositionAxis::Deferred(v),
+                #[allow(clippy::cast_possible_truncation)]
+                // The computed percentage is bounded to the f32 range.
+                elidex_plugin::Dimension::Percentage(p) => BgPositionAxis::Percentage(p as f32),
+                d => BgPositionAxis::Length(d.used_value(None).unwrap_or_default()),
+            }
+        }
         CssValue::Calc(expr) => match calc_length_percentage(expr, ctx) {
             (px, None) => BgPositionAxis::Length(px.unwrap_or_default()),
             (None, Some(p)) => BgPositionAxis::Percentage(p),
@@ -321,7 +330,7 @@ pub fn resolve_bg_size(value: &CssValue, ctx: &ResolveContext) -> BgSize {
         _ => Some(match axis(v, ctx) {
             BgPositionAxis::Length(px) => BgPositionAxis::Length(px.max(0.)),
             BgPositionAxis::Percentage(p) => BgPositionAxis::Percentage(p.max(0.)),
-            mixed @ BgPositionAxis::Mixed { .. } => mixed,
+            mixed @ (BgPositionAxis::Mixed { .. } | BgPositionAxis::Deferred(_)) => mixed,
         }),
     };
     match value {

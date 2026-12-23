@@ -34,7 +34,7 @@ pub(super) struct GcRoots<'a> {
     /// moved the storage to this dedicated stack.
     pub(super) saved_completion_stack: &'a [JsValue],
     pub(super) current_exception: JsValue,
-    pub(super) proto_roots: [Option<ObjectId>; 211],
+    pub(super) proto_roots: [Option<ObjectId>; 213],
     /// Per-subclass TypedArray prototype slots, addressed by
     /// [`super::super::value::ElementKind::index`].  Held as a borrowed
     /// slice rather than inlined into `proto_roots` so all eleven
@@ -380,6 +380,15 @@ pub(super) fn mark_roots(
     // internal owner a failed handler call settles), and the resolution
     // value — all of which may be otherwise unreachable while the task waits.
     let mark_microtask = |task: &Microtask, obj_marks: &mut [u64], work: &mut Vec<u32>| match task {
+        Microtask::ResolveThenable {
+            promise,
+            receiver,
+            then,
+        } => {
+            for id in [promise, receiver, then] {
+                mark_object(*id, obj_marks, work);
+            }
+        }
         Microtask::PromiseReaction {
             handler,
             target,

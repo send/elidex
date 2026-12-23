@@ -184,6 +184,7 @@ fn resolve_bg_position(pos: &BgPosition, painting_area: &Rect, img_size: Size) -
 
 fn resolve_position_axis(axis: &BgPositionAxis, area_dim: f32, img_dim: f32) -> f32 {
     match axis {
+        BgPositionAxis::Deferred(v) => v.used_value(Some(area_dim - img_dim)).unwrap_or_default(),
         BgPositionAxis::Length(v) => *v,
         BgPositionAxis::Percentage(p) => (area_dim - img_dim) * *p / 100.0,
         BgPositionAxis::Mixed { percent, px } => (area_dim - img_dim) * *percent / 100. + *px,

@@ -78,6 +78,31 @@ fn inline_style_calc_round_trips() {
 }
 
 #[test]
+fn comparison_roots_round_trip_and_scalar_readers_reject_dependent_inputs() {
+    let style = parse_inline_style(
+        "width:calc(MIN(50%,40px));height:max(1px,2px);--raw:MIN(1em,2em)",
+        None,
+    );
+    assert_eq!(style.get("width"), Some("min(50%, 40px)"));
+    assert_eq!(style.get("height"), Some("calc(2px)"));
+    assert_eq!(style.get("--raw"), Some("MIN(1em,2em)"));
+    assert_eq!(
+        parse_inline_style(&style.css_text(), None).css_text(),
+        style.css_text()
+    );
+    for name in [
+        "border-top-width",
+        "border-radius",
+        "border-top-left-radius",
+        "border-spacing",
+        "grid-template-columns",
+    ] {
+        assert!(!parse_single(name, "max(1px,2em)").is_empty(), "{name}");
+        assert!(parse_single(name, "min(1px,50%)").is_empty(), "{name}");
+    }
+}
+
+#[test]
 fn inline_style_custom_property_case_preserved() {
     let style = parse_inline_style("--MyVar: 10px", None);
     assert_eq!(style.get("--MyVar"), Some("10px"));

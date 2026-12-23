@@ -424,7 +424,7 @@ builtin_properties! {
     | "border-top-right-radius"
     | "border-bottom-right-radius"
     | "border-bottom-left-radius" => {
-        |name, input| parse_value_property(input, name, parse_non_negative_length_or_percentage)
+        |name, input| parse_value_property(input, name, elidex_plugin::css_resolve::strict::parse_scalar_box_length)
     },
     "opacity" => |_, input| misc::parse_opacity(input),
 

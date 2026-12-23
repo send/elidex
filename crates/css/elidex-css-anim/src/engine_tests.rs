@@ -566,6 +566,7 @@ impl AnimationEngine {
             progress,
             anim_timing,
             &KeyframeTarget {
+                line_height: ctx.em_base * 1.2,
                 underlying: underlying_values,
                 lengths: &ctx,
                 font_lengths: &ctx,

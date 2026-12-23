@@ -552,6 +552,8 @@ pub struct FunctionObject {
     /// enclosing function's record, boxed at closure creation and shared
     /// with that frame.  `None` for every other function.
     pub this_env: Option<ThisEnvId>,
+    /// A class constructor's public instance fields; `None` if it has none.
+    pub(crate) instance_elements: Option<Box<super::instance_elements::InstanceElements>>,
 }
 
 /// How `this` is bound for a function.
