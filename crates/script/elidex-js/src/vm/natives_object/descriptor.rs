@@ -43,7 +43,7 @@ pub(in super::super) fn native_object_define_property(
     let ctx = &mut NativeContext::new_call(&mut roots);
     let key = to_property_key(ctx, prop_val)?;
     let desc = to_property_descriptor(ctx, desc_val)?;
-    define_property_or_throw(ctx, obj_id, key, desc)
+    define_property_or_throw(ctx, obj_id, key, &desc)
 }
 
 /// ECMA-262 §20.1.2.3 Object.defineProperties.
@@ -84,7 +84,7 @@ pub(super) fn object_define_properties(
     }
     // Only conversion is atomic. Earlier writes survive a failed definition.
     for (key, desc) in pending {
-        define_property_or_throw(ctx, target, key, desc)?;
+        define_property_or_throw(ctx, target, key, &desc)?;
     }
     Ok(JsValue::Object(target))
 }
@@ -160,7 +160,7 @@ fn define_property_or_throw(
     ctx: &mut NativeContext<'_>,
     obj_id: ObjectId,
     key: PropertyKey,
-    desc: Descriptor,
+    desc: &Descriptor,
 ) -> Result<JsValue, VmError> {
     let Descriptor {
         enumerable,
@@ -169,7 +169,7 @@ fn define_property_or_throw(
         writable,
         get: has_get,
         set: has_set,
-    } = desc;
+    } = *desc;
     let obj_val = JsValue::Object(obj_id);
     let has_data = has_value.is_some() || writable.is_some();
     let has_accessor = has_get.is_some() || has_set.is_some();
