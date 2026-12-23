@@ -4,7 +4,7 @@
 //! boxes, so no size may be measured on a tree that fixup has not finished. One walk runs
 //! fixup on every parent that layout dispatch reaches, outer before inner, before layout
 //! starts. It keeps no description of its own of what layout dispatches: each step asks
-//! the function the layout algorithm uses ([`flow_child`], [`children_are_block`],
+//! the function layout uses ([`formatting_context`], [`flow_child`], [`children_are_block`],
 //! [`inline_child`], [`is_container_item`], [`split_segments`], [`fixup_table`],
 //! [`collect_positioned_descendants`], [`lays_out_fixed_descendants`], [`is_replaced`]).
 //! What the walk carries is what the layout input carries that changes the answer: the
@@ -23,6 +23,7 @@
 //! [`lays_out_fixed_descendants`]: elidex_layout_block::positioned::lays_out_fixed_descendants
 //! [`is_replaced`]: elidex_layout_block::helpers::is_replaced
 
+use crate::formatting::{formatting_context, FormattingContext};
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::block::{children_are_block, flow_child, FlowChild};
 use elidex_layout_block::inline::{inline_child, InlineChild};
@@ -124,10 +125,10 @@ fn dispatch_children(
         viewport,
     } = visit;
     let owns = dom.get_parent(entity).is_none() || positioned::owns_positioned_descendants(style);
-    match style.display {
-        Display::Contents => false,
+    match formatting_context(style) {
+        FormattingContext::Contents => false,
         // `layout_flex`: nothing below an empty container or at the depth limit.
-        Display::Flex | Display::InlineFlex => {
+        FormattingContext::Flex => {
             let children = elidex_layout_block::composed_children_flat(dom, entity);
             if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
                 return false;
@@ -136,7 +137,7 @@ fn dispatch_children(
             owns
         }
         // `layout_grid`: grid items get no viewport.
-        Display::Grid | Display::InlineGrid => {
+        FormattingContext::Grid => {
             if depth >= MAX_LAYOUT_DEPTH {
                 return false;
             }
@@ -148,7 +149,7 @@ fn dispatch_children(
         // get no viewport; the positioned descendants of rows and row groups are laid out
         // with the table's own input. A table with a slot among its parts is left to
         // layout's own fixup calls, with everything below it (`in_left_out_table`).
-        Display::Table | Display::InlineTable => {
+        FormattingContext::Table => {
             if depth >= MAX_LAYOUT_DEPTH {
                 return false;
             }
@@ -165,7 +166,7 @@ fn dispatch_children(
             }));
             owns
         }
-        _ if elidex_plugin::is_multicol(style) => {
+        FormattingContext::Multicol => {
             let children = elidex_layout_block::composed_children_flat(dom, entity);
             for segment in elidex_layout_multicol::split_segments(dom, &children) {
                 match segment {
@@ -181,7 +182,7 @@ fn dispatch_children(
             owns
         }
         // `layout_block_inner`. A replaced element lays out nothing below it.
-        _ => {
+        FormattingContext::Block => {
             if elidex_layout_block::helpers::is_replaced(dom, entity) {
                 return false;
             }

@@ -133,6 +133,45 @@ fn push_block<'a>(
     }
 }
 
+/// HTML §15.3.8. The UA rule for th depends on the parent's computed
+/// text-align. Its declaration competes normally with hints and author rules.
+pub(crate) fn collect_th_alignment(
+    entries: &mut Vec<CascadeEntry<'_>>,
+    dom: &EcsDom,
+    entity: Entity,
+    parent: &elidex_plugin::ComputedStyle,
+    depth: usize,
+) {
+    static CENTER: std::sync::LazyLock<[Declaration; 1]> = std::sync::LazyLock::new(|| {
+        [Declaration::new(
+            "text-align",
+            CssValue::Keyword("center".into()),
+        )]
+    });
+    if parent.text_align != elidex_plugin::TextAlign::Start
+        || !dom.has_tag(entity, "th")
+        || !dom.is_html_namespace(entity)
+    {
+        return;
+    }
+    push_block(
+        entries,
+        &*CENTER,
+        None,
+        &CascadeSource {
+            origin: Origin::UserAgent,
+            context: depth,
+            is_inline: false,
+            specificity: Specificity {
+                tag: 1,
+                ..Specificity::default()
+            },
+            stylesheet_index: 0,
+            source_order: 0,
+        },
+    );
+}
+
 pub(crate) fn push_page_block<'a>(
     entries: &mut Vec<CascadeEntry<'a>>,
     declarations: &'a [Declaration],

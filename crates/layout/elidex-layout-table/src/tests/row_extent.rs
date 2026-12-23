@@ -52,7 +52,7 @@ fn rows_and_groups_are_as_wide_as_their_columns_at_every_position() {
                 Point::new(start, 0.0),
                 &font_db,
                 0,
-                test_layout_child,
+                BLOCK_ONLY,
             );
             let width = |entity| get_layout(&dom, entity).content.size.width;
             (start, width(boxes[0]), width(boxes[1]))

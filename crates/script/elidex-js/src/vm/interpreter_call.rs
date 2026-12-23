@@ -190,6 +190,21 @@ impl VmInner {
                         .unwrap_or(JsValue::Undefined);
                     return Err(self.close_on_throw(iterator, VmError::throw(reason)));
                 }
+                ObjectKind::PromiseExecutor(_) => {
+                    let args = owned_args.as_deref().unwrap_or(args);
+                    let ObjectKind::PromiseExecutor(pair) =
+                        &mut self.get_object_mut(current_id).kind
+                    else {
+                        unreachable!()
+                    };
+                    if pair.iter().any(|v| !matches!(v, JsValue::Undefined)) {
+                        return Err(VmError::type_error("Promise executor already initialized"));
+                    }
+                    for (slot, arg) in pair.iter_mut().zip(args) {
+                        *slot = *arg;
+                    }
+                    return Ok(JsValue::Undefined);
+                }
                 ObjectKind::PromiseResolver {
                     promise,
                     continuation,
@@ -214,14 +229,10 @@ impl VmInner {
                 }
                 ObjectKind::PromiseCombinatorStep(step) => {
                     let step = *step;
-                    let saved_gc = self.gc_enabled;
-                    self.gc_enabled = false;
                     let call_args = owned_args.as_deref().unwrap_or(args);
                     let value = call_args.first().copied().unwrap_or(JsValue::Undefined);
-                    let result =
-                        super::natives_promise_combinator::step_combinator(self, step, value);
-                    self.gc_enabled = saved_gc;
-                    return result;
+                    // The last step can invoke a user-provided capability callback.
+                    return super::natives_promise_combinator::step_combinator(self, step, value);
                 }
                 ObjectKind::PromiseFinallyStep {
                     on_finally,
@@ -529,6 +540,11 @@ impl VmInner {
         let is_generator = compiled.is_generator;
         let is_async = compiled.is_async;
         let has_rest_param = compiled.has_rest_param;
+        let new_instance = if compiled.is_derived_ctor {
+            None
+        } else {
+            new_instance
+        };
         // Class-ctor frames carry `home_class = Some(closure_id)` so
         // `Op::SuperCall` ([C13] SuperCall) resolves the super class
         // via `home_class.[[Prototype]]`. Regular methods + non-class

@@ -5,6 +5,7 @@
 //! all layout algorithm crates.
 
 pub mod block;
+mod dispatch;
 pub mod helpers;
 pub mod inline;
 pub mod intrinsic;
@@ -25,6 +26,7 @@ use elidex_text::FontDatabase;
 use crate::block::float::FloatFrame;
 
 // Re-export all helpers for backward compatibility.
+pub use dispatch::{layout_block_only, FormattingDispatch, LayoutFn, BLOCK_ONLY};
 pub use helpers::{
     adjust_min_max_for_border_box, block_pb, clamp_min_max, composed_children_flat,
     effective_align, flatten_contents, get_intrinsic_size, get_style, horizontal_pb, inline_pb,
@@ -554,14 +556,14 @@ impl<'a> LayoutInput<'a> {
 
 /// Shared layout environment: immutable resources passed through layout call chains.
 ///
-/// Groups `font_db`, `layout_child`, `depth`, and `viewport` to reduce
+/// Groups `font_db`, `dispatch`, `depth`, and `viewport` to reduce
 /// parameter count in layout functions.
 #[derive(Clone, Copy)]
 pub struct LayoutEnv<'a> {
     /// Font database for text measurement.
     pub font_db: &'a FontDatabase,
-    /// Dispatch function for child layout by display type.
-    pub layout_child: ChildLayoutFn,
+    /// How to reach the formatter of a child.
+    pub dispatch: FormattingDispatch,
     /// Recursion depth guard.
     pub depth: u32,
     /// Viewport dimensions for fixed positioning.
@@ -585,10 +587,10 @@ pub struct LayoutEnv<'a> {
 impl<'a> LayoutEnv<'a> {
     /// Create from a [`LayoutInput`].
     #[must_use]
-    pub fn from_input(input: &LayoutInput<'a>, layout_child: ChildLayoutFn) -> Self {
+    pub fn from_input(input: &LayoutInput<'a>, dispatch: FormattingDispatch) -> Self {
         Self {
             font_db: input.font_db,
-            layout_child,
+            dispatch,
             depth: input.depth,
             scroll_limits: input.scroll_limits,
             viewport: input.viewport,
@@ -619,30 +621,11 @@ impl<'a> LayoutEnv<'a> {
     }
 }
 
-/// Callback type for dispatching child layout by display type.
-///
-/// The orchestrator (`elidex-layout`) provides a dispatch function that routes
-/// to block, flex, or grid layout based on the child's `display` value.
-/// Within standalone block-only scenarios, [`layout_block_only`] can be used.
-pub type ChildLayoutFn = fn(&mut EcsDom, Entity, &LayoutInput<'_>) -> LayoutOutcome;
-
 /// Maximum recursion depth for layout tree walking.
 ///
 /// Prevents stack overflow on deeply nested DOMs. Shared between
 /// block, inline, and flex layout modules.
 pub const MAX_LAYOUT_DEPTH: u32 = 1000;
-
-/// Block-only layout dispatch (no flex/grid routing).
-///
-/// A [`ChildLayoutFn`] implementation that always uses block layout.
-/// Used for standalone tests and scenarios where flex/grid dispatch is not needed.
-pub fn layout_block_only(
-    dom: &mut EcsDom,
-    entity: Entity,
-    input: &LayoutInput<'_>,
-) -> LayoutOutcome {
-    block::layout_block_inner(dom, entity, input, layout_block_only)
-}
 
 /// Parameters for [`empty_container_box`].
 pub struct EmptyContainerParams {

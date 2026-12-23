@@ -234,7 +234,10 @@ pub(crate) fn layout_items_cross(
             basis: ctx.item_basis(),
             ..LayoutInput::probe(env, child_containing)
         };
-        let child_lb = (env.layout_child)(dom, item.entity, &child_input).layout_box;
+        let child_lb = env
+            .dispatch
+            .layout(dom, item.entity, &child_input)
+            .layout_box;
         item.final_cross = if ctx.horizontal {
             child_lb.content.size.height + item.pb_cross
         } else {
@@ -408,7 +411,7 @@ fn relayout_item_at_position(
         layout_generation: env.layout_generation,
         is_probe: env.is_probe,
     };
-    (env.layout_child)(dom, item.entity, &child_input)
+    env.dispatch.layout(dom, item.entity, &child_input)
 }
 
 #[allow(clippy::too_many_lines, clippy::cast_precision_loss)]

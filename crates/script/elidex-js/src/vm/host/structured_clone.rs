@@ -297,12 +297,14 @@ fn classify(kind: &ObjectKind) -> CloneKind {
         ObjectKind::Function(_)
         | ObjectKind::NativeFunction(_)
         | ObjectKind::BoundFunction { .. }
-        | ObjectKind::ThisEnvironment(_)
+        | ObjectKind::ThisEnvironment(..)
         | ObjectKind::ReadableStreamStartStep { .. }
         | ObjectKind::ReadableStreamPullStep { .. }
         | ObjectKind::ReadableStreamCancelStep { .. } => CloneKind::Unclonable("Function"),
         ObjectKind::SymbolWrapper(_) => CloneKind::Unclonable("Symbol"),
         ObjectKind::Promise(_)
+        | ObjectKind::PromiseCapability { .. }
+        | ObjectKind::PromiseExecutor(_)
         | ObjectKind::PromiseResolver { .. }
         | ObjectKind::PromiseCombinatorState(_)
         | ObjectKind::PromiseCombinatorStep(_)

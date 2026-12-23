@@ -30,7 +30,7 @@ fn single_item_baseline() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     assert!(
@@ -64,7 +64,7 @@ fn multi_item_baseline_alignment() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -117,7 +117,7 @@ fn mixed_baseline_and_stretch() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb_baseline = get_lb(&dom, items[0]);
@@ -161,7 +161,7 @@ fn wrap_with_baseline_per_line() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -199,7 +199,7 @@ fn column_direction_baseline_fallback() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -232,7 +232,7 @@ fn reversed_direction_baseline() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -277,7 +277,7 @@ fn fallback_no_baseline_item() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     // Layout should complete without panic.
@@ -325,7 +325,7 @@ fn container_baseline_propagation() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     assert!(
@@ -363,7 +363,7 @@ fn auto_cross_margin_excludes_baseline() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -436,7 +436,7 @@ fn percentage_height_in_stretched_row_item() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let gc_lb = get_lb(&dom, grandchild);
@@ -488,7 +488,7 @@ fn percentage_width_in_stretched_column_item() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let gc_lb = get_lb(&dom, grandchild);
@@ -540,7 +540,7 @@ fn non_stretch_remains_indefinite() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let gc_lb = get_lb(&dom, grandchild);
@@ -586,7 +586,7 @@ fn explicit_cross_size_already_definite() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let gc_lb = get_lb(&dom, grandchild);

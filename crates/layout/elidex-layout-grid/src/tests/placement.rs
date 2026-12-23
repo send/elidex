@@ -44,7 +44,7 @@ fn grid_explicit_placement() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_layout(&dom, child);
@@ -99,7 +99,7 @@ fn grid_span_placement() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -144,7 +144,7 @@ fn grid_auto_placement_row() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -197,7 +197,7 @@ fn grid_auto_placement_column() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -276,7 +276,7 @@ fn grid_dense_placement() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb3 = get_layout(&dom, c3);
@@ -358,7 +358,7 @@ fn grid_order_property() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -416,7 +416,7 @@ fn grid_negative_line_number() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_layout(&dom, child);
@@ -473,7 +473,7 @@ fn grid_negative_line_start_end() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_layout(&dom, child);
@@ -528,7 +528,7 @@ fn grid_extreme_line_number_capped() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     // Container should still produce a valid LayoutBox with finite dimensions.
@@ -586,7 +586,7 @@ fn grid_extreme_span_capped() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     assert!(
@@ -650,7 +650,7 @@ fn auto_placement_cursor_advances_past_semi_definite() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
