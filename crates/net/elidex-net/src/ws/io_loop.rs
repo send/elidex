@@ -146,6 +146,13 @@ pub(super) async fn ws_io_loop(
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite;
 
+    // Renderer input crosses a trust boundary. Enforce WebSockets §3.1
+    // constructor step 9 here too, before joining offers into a header.
+    if elidex_api_ws::validate_ws_protocols(&protocols).is_err() {
+        send_abnormal_close(&evt_tx);
+        return;
+    }
+
     // Build an RFC 6455 §4.1 request with tungstenite's generated upgrade headers.
     let Ok(uri) = url.as_str().parse() else {
         send_abnormal_close(&evt_tx);
