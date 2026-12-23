@@ -5,8 +5,9 @@ withdraws PM 2711's "no general mechanism"), PM 2752 (the architect's boundaries
 (the two layout writers are removed first) · the boundaries are in the PM records,
 handoff/architect/rulings/2026-12-23-kept-layout-result-boundaries.md ("the ruling") · receives slots
 `#11-nested-flex-grid-items-laid-out-twice` and `#11-nested-table-cells-laid-out-twice` (both Re-eval-date
-2026-12-31) · code read at main 978424cb5; no file under crates/layout differs at 229b7bf65
-(`git diff --stat 978424cb5 origin/main -- crates/layout` is empty)
+2026-12-31) · code read at main 978424cb5. Draft 2 sits on 184293d71 (#1166: a
+size that mixes a length and a percentage reaches layout as a pair, `Dimension::Calc`). The function names, the 24
+call lines of §4.1 and the greps of §4.2 were checked again there; the readings themselves were not repeated
 
 The architect's structure review of draft 1 is PASS with five conditions (PM records,
 handoff/architect/reviews/2026-12-layout-reuse-within-pass.md-198b30d2.md; adopted by PM 2763). Draft 2 applies them;
@@ -20,7 +21,8 @@ Words: a **content layout** of a box is one run of its formatter (block, flex, g
 children. A **probe** is a layout whose input has `is_probe` set: its caller uses the returned box and nothing it
 wrote survives the pass. A **definitive** layout is one that is not a probe. A **measuring call** is the probe a
 formatter makes to learn an item's size; the **placing call** is its later layout of the same item at its final
-position. The **entry** is `dispatch_layout_child`, the function every formatter calls to lay out a child.
+position. A **percentage** size means one that needs a reference to resolve: a percentage, or a `calc()` that mixes a
+length and a percentage. The **entry** is `dispatch_layout_child`, the function every formatter calls to lay out a child.
 
 ## §1. Purpose and answer
 
