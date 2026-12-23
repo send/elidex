@@ -7,7 +7,7 @@ use crate::session::SessionCore;
 fn propagation_path_single_node() {
     let mut dom = EcsDom::new();
     let e = elem(&mut dom, "div");
-    let path = build_propagation_path(&dom, e, true);
+    let path = build_propagation_path(&dom, &DispatchEvent::new_composed("click", e), None);
     assert_eq!(path, vec![e]);
 }
 
@@ -20,7 +20,11 @@ fn propagation_path_deep() {
     let _ = dom.append_child(root, child);
     let _ = dom.append_child(child, grandchild);
 
-    let path = build_propagation_path(&dom, grandchild, true);
+    let path = build_propagation_path(
+        &dom,
+        &DispatchEvent::new_composed("click", grandchild),
+        None,
+    );
     assert_eq!(path, vec![root, child, grandchild]);
 }
 
@@ -29,7 +33,7 @@ fn propagation_path_detached() {
     let mut dom = EcsDom::new();
     let e = elem(&mut dom, "div");
     // Detached node — should just return itself.
-    let path = build_propagation_path(&dom, e, true);
+    let path = build_propagation_path(&dom, &DispatchEvent::new_composed("click", e), None);
     assert_eq!(path, vec![e]);
 }
 
@@ -50,7 +54,7 @@ fn dispatch_capture_phase() {
         invoked.push((id, entity));
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
-    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
 
     assert_eq!(invoked.len(), 1);
     assert_eq!(invoked[0], (lid, root));
@@ -73,7 +77,7 @@ fn dispatch_bubble_phase() {
         invoked.push((id, entity));
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
-    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
 
     assert_eq!(invoked.len(), 1);
     assert_eq!(invoked[0], (lid, root));
@@ -98,7 +102,7 @@ fn dispatch_no_bubble() {
         invoked.push((id, entity));
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
-    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
 
     // Bubble listener should NOT fire for non-bubbling event.
     assert!(invoked.is_empty());
@@ -125,7 +129,7 @@ fn dispatch_stop_propagation() {
         ev.flags.propagation_stopped = true;
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
-    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
 
     assert_eq!(count, 1);
 }
@@ -148,7 +152,7 @@ fn dispatch_stop_immediate_propagation() {
         ev.flags.immediate_propagation_stopped = true;
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
-    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
 
     // Only the first listener should fire.
     assert_eq!(count, 1);
@@ -168,7 +172,7 @@ fn dispatch_prevent_default() {
         ev.flags.default_prevented = true;
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
-    let prevented = script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
+    let prevented = script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
 
     assert!(prevented);
 }
@@ -189,7 +193,7 @@ fn dispatch_at_target_fires_both_capture_and_bubble() {
         invoked.push(id);
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
-    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
 
     // Both should fire at target.
     assert_eq!(invoked, vec![cap_id, bub_id]);
@@ -214,7 +218,7 @@ fn dispatch_full_lifecycle() {
         phases.push((id, entity, ev.phase));
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
-    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
 
     // Capture on root, at-target on target, bubble on root.
     assert_eq!(phases.len(), 3);
@@ -240,7 +244,7 @@ fn shadow_retarget_to_host() {
         seen_targets.push(ev.target);
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
-    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
 
     // Root listener should see the host as target (retargeted).
     assert!(!seen_targets.is_empty());
@@ -276,7 +280,7 @@ fn slotted_element_not_retargeted() {
         seen_targets.push(ev.target);
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
-    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
 
     // Slotted elements are not retargeted — target should be light.
     assert!(!seen_targets.is_empty());
@@ -300,7 +304,7 @@ fn non_composed_stops_at_shadow_boundary() {
         count += 1;
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
-    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
 
     // Non-composed event should not reach root listener.
     assert_eq!(count, 0);
@@ -339,7 +343,7 @@ fn nested_shadow_dom_retarget() {
         seen.push((entity, ev.target));
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
-    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
 
     // host2 listener (inside shadow1) sees host2 as target (retargeted from shadow2).
     let host2_entry = seen.iter().find(|(e, _)| *e == host2);
@@ -372,7 +376,7 @@ fn composed_path_populated() {
         seen_path = ev.composed_path.clone();
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
-    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
 
     assert_eq!(seen_path, vec![root, child, target]);
 }
@@ -394,7 +398,7 @@ fn composed_path_non_composed_stops_at_shadow() {
         seen_path = ev.composed_path.clone();
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
-    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
 
     // Non-composed path should stop at shadow root.
     assert!(seen_path.contains(&shadow_child));
@@ -420,7 +424,7 @@ fn composed_event_crosses_shadow_boundary() {
         count += 1;
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
-    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
 
     // Composed event should reach root listener exactly once.
     assert_eq!(count, 1);

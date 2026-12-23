@@ -38,7 +38,8 @@ fn dispatch_event_bracketed(
     // `ctx.dom` through a `&mut` while bound (they use the bound pointers).
     unsafe {
         runtime.with_bound(&mut ctx, |engine, ctx| {
-            elidex_script_session::script_dispatch_event(engine, event, ctx)
+            let active = engine.active_document();
+            elidex_script_session::script_dispatch_event(engine, event, ctx, active)
         })
     }
 }
@@ -85,9 +86,8 @@ pub(super) fn dispatch_lifecycle_events(
     // Per HTML "the end" processing model, the document `load` event fires at
     // the **Window**. After the VM flip `window.onload` /
     // `window.addEventListener('load', …)` register on the dedicated Window
-    // entity, and `load` does not bubble, so a document-targeted dispatch would
-    // skip them — target the Window entity (falling back to `document` pre-bind),
-    // exactly like `beforeunload`/`unload` above. Binding document unchanged.
+    // entity. Document's get the parent returns null for load (DOM §4.5),
+    // so even Window capture listeners need this direct dispatch.
     let window_target = runtime.window_entity().unwrap_or(document);
     let mut load_event = DispatchEvent::new("load", window_target);
     load_event.bubbles = false;
@@ -119,9 +119,8 @@ fn transition_ready_state(
 /// Per HTML spec §7.1.8: `beforeunload` is cancelable (can prevent navigation),
 /// `unload` is not cancelable. Both fire on the **Window** — after the VM flip
 /// `window.addEventListener('beforeunload'|'unload', …)` / `window.onbeforeunload`
-/// record their listeners against the dedicated Window entity (window.rs), so a
-/// document-targeted dispatch would silently miss them (the same window-vs-
-/// document routing the `resize` dispatch fixed). Target the VM's Window entity,
+/// record their listeners against the dedicated Window entity. Dispatch
+/// there for the at-target phase (DOM §2.9),
 /// falling back to `document` pre-bind (`window_entity() == None`).
 ///
 /// Returns `true` if navigation should proceed (beforeunload not cancelled).

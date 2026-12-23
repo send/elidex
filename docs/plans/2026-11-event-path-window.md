@@ -27,6 +27,26 @@ override flag*, closed-tree hiding in `composedPath()` (P2's, D11), `relatedTarg
 assignment on the path (P2), the at-target two-pass order — §7.
 
 **Changelog.**
+- *Rev 4.4* (2026-12-24, PR-B, DOM). Changes since the PR-A recheck at `20bb10fc`, measured at
+  `0ad2d4283` with the lifecycle extraction `ca4c44cf5`. The historical coordinates below stay pinned.
+  - H-1 has five crate hits (definition at `event_dispatch/mod.rs:153`, plan at :221 and three tests).
+    PR-A (#833) removed the callback loop, dispatch flag and JS path helper. The two remaining bare
+    `dispatch_event` definitions are ECS mutation notification and the shell entry point.
+  - H-4 has 49 lines in 19 files outside VM tests. The shell has five `window_entity()` lines, one a
+    comment. H-18 still has 18 calls or definitions including the recording wrapper. The two production
+    calls are in `lib.rs:437` and `pipeline/lifecycle.rs:41` after extraction.
+  - H-19 uses the navigation rebind at `vm/lifecycle.rs:385` and the bound and cached accessors at
+    `bind.rs:474,492`. H-23 has zero hits in all four checks and one positive control at
+    `event_dispatch/mod.rs:87`. PR-B supplies the type, constructor and trait method.
+  - #850 changed the retarget shortcut to `historical_assigned_slot` (:496). Slot traversal stays with
+    CV P2 (see `2026-10-content-visibility.md:50,782–784`). #1194 and #1218 deliver rejection and
+    message events directly to the global. Neither needs an extra Document step. H-22's
+    `visibilitychange` already bubbles at `content/message_dispatch.rs:317–322`. The new shell test
+    checks delivery to Window. The historical follow-ups in §7 for rejection and visibility have
+    therefore been overtaken by those changes.
+  - H-8 has eight crate hits. The old JS array started with Document. Both dispatch routes now
+    reverse the capture order in `VmInner::seed_composed_path` for DOM §2.2. Open and closed roots
+    retain their existing membership pending CV P2.
 - *Rev 4.3* (clerical, 2026-12-02; PR-A's §9.0 item 1 at base `20bb10fc`, after #817 P0a-1 `c74d6db8`): every §0.2
   command re-run against `20bb10fc` except H-23 (PR-B's); the result per row is summarised here. The body's coordinates stay at `47b6c934`; PR-B re-pins at its own base. No decision changes.
   - PR-A's populations are unchanged in count (H-9 8, H-16 19, H-21 20; §1.1's 4 / 3 / 2); only lines moved.

@@ -63,6 +63,22 @@ use super::super::{NativeFn, VmInner};
 use super::event_shapes::CORE_KEY_COUNT;
 
 impl VmInner {
+    /// DOM §2.2 composedPath() starts at the dispatch target. The plan
+    /// stores entities in capture order, so reverse them at the JS boundary.
+    /// Closed-tree filtering (steps 7–16) still needs per-listener visibility
+    /// (#11-shadow-slot-assignment-flat-tree).
+    pub(super) fn seed_composed_path(&mut self, event_id: ObjectId, path: &[elidex_ecs::Entity]) {
+        let elements = path
+            .iter()
+            .rev()
+            .map(|&entity| JsValue::Object(self.create_element_wrapper(entity)))
+            .collect();
+        let arr_id = self.create_array_object(elements);
+        if let ObjectKind::Event { composed_path, .. } = &mut self.get_object_mut(event_id).kind {
+            *composed_path = Some(arr_id);
+        }
+    }
+
     /// Populate `event_prototype` with the four event methods +
     /// `defaultPrevented` accessor.  This is the spec `Event.prototype`
     /// (WebIDL §2.2) — JS-visible via the `Event` global constructor
@@ -172,25 +188,9 @@ impl VmInner {
         // relatedTarget wrapper allocations below.
         let mut g = self.push_temp_root(JsValue::Object(event_id));
 
-        // ---- composedPath internal slot ----
-        // If the dispatch path populated `event.composed_path` (the
-        // ECS-side propagation list), translate each Entity into its
-        // HostObject wrapper and seed the Event's `composed_path`
-        // slot with the resulting Array.  `composedPath()` returns
-        // this Array directly (identity-preserving).  Empty
-        // `composed_path` leaves the slot None — `composedPath()`'s
-        // lazy-allocate path then provides an empty Array on first
-        // call and caches it (per WHATWG DOM §2.9 identity rule).
+        // Keep empty paths lazy (#11-event-composed-path-fresh-array).
         if !event.composed_path.is_empty() {
-            let elements: Vec<JsValue> = event
-                .composed_path
-                .iter()
-                .map(|&entity| JsValue::Object(g.create_element_wrapper(entity)))
-                .collect();
-            let arr_id = g.create_array_object(elements);
-            if let ObjectKind::Event { composed_path, .. } = &mut g.get_object_mut(event_id).kind {
-                *composed_path = Some(arr_id);
-            }
+            g.seed_composed_path(event_id, &event.composed_path);
         }
 
         // ---- Assemble slot Vec in shape order ----

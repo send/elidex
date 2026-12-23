@@ -5,11 +5,12 @@
 //! invokes listeners through a `ScriptEngine`, keeping the implementation
 //! engine-independent.
 
-use elidex_ecs::{EcsDom, Entity, ShadowRoot, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{EcsDom, Entity, NodeKind, ShadowRoot, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{EventPayload, EventPhase};
 
 use crate::event_listener::{EventListeners, ListenerId};
 use crate::outcome::ScriptFailure;
+use crate::ActiveDocument;
 
 /// Mutable dispatch state flags, set by event handler methods
 /// (`preventDefault`, `stopPropagation`, `stopImmediatePropagation`).
@@ -141,18 +142,42 @@ impl DispatchEvent {
     }
 }
 
-/// Build the propagation path from the document root down to `target`.
-///
-/// Returns `[root, ..., parent, target]`. If `target` has no parent,
-/// returns `[target]`.
-///
-/// For composed events, the path crosses shadow boundaries (shadow root
-/// entities are included but shadow host continues the traversal).
-/// For non-composed events, the path stops at shadow root boundaries.
+/// DOM §2.7 get the parent, with the overrides for nodes (§4.4),
+/// documents (§4.5) and shadow roots (§4.8). Called before retargeting.
 #[must_use]
-pub fn build_propagation_path(dom: &EcsDom, target: Entity, composed: bool) -> Vec<Entity> {
+pub fn get_the_parent(
+    dom: &EcsDom,
+    node: Entity,
+    event: &DispatchEvent,
+    active: Option<ActiveDocument>,
+) -> Option<Entity> {
+    debug_assert!(event.original_target.is_none());
+    if let Ok(root) = dom.world().get::<&ShadowRoot>(node) {
+        let stops = !event.composed && dom.find_tree_root(event.target) == node;
+        return (!stops).then_some(root.host);
+    }
+    match dom.node_kind(node) {
+        Some(NodeKind::Document) => active
+            .filter(|a| a.document == node && event.event_type != "load")
+            .map(|a| a.window),
+        // Assigned-slot traversal belongs to the slot path work in
+        // docs/plans/2026-10-content-visibility.md (P2).
+        Some(kind) if kind.is_node() => dom.get_parent(node),
+        _ => None,
+    }
+}
+
+/// Build the invocation targets in root-first order for DOM §2.9.
+/// The active document includes its Window except for load events.
+/// A non-composed event stays inside its originating shadow root.
+#[must_use]
+pub fn build_propagation_path(
+    dom: &EcsDom,
+    event: &DispatchEvent,
+    active: Option<ActiveDocument>,
+) -> Vec<Entity> {
     let mut path = Vec::new();
-    let mut current = Some(target);
+    let mut current = Some(event.target);
     let mut depth = 0;
     while let Some(entity) = current {
         path.push(entity);
@@ -160,11 +185,7 @@ pub fn build_propagation_path(dom: &EcsDom, target: Entity, composed: bool) -> V
         if depth > MAX_ANCESTOR_DEPTH {
             break;
         }
-        // For non-composed events, stop at shadow root boundaries.
-        if !composed && dom.world().get::<&ShadowRoot>(entity).is_ok() {
-            break;
-        }
-        current = dom.get_parent(entity);
+        current = get_the_parent(dom, entity, event, active);
     }
     path.reverse();
     path
@@ -217,8 +238,12 @@ pub struct DispatchPlan {
 ///
 /// This releases the `&EcsDom` borrow *before* any listener callbacks run,
 /// allowing callbacks to safely mutate the DOM via the bridge.
-pub fn build_dispatch_plan(dom: &EcsDom, event: &DispatchEvent) -> DispatchPlan {
-    let path = build_propagation_path(dom, event.target, event.composed);
+pub fn build_dispatch_plan(
+    dom: &EcsDom,
+    event: &DispatchEvent,
+    active: Option<ActiveDocument>,
+) -> DispatchPlan {
+    let path = build_propagation_path(dom, event, active);
     if path.is_empty() {
         return DispatchPlan {
             path,
@@ -300,6 +325,7 @@ pub fn script_dispatch_event_core(
     engine: &mut impl crate::engine::ScriptEngine,
     event: &mut DispatchEvent,
     ctx: &mut crate::engine::ScriptContext<'_>,
+    active: Option<ActiveDocument>,
 ) -> bool {
     // Resolve every dom-touch site through the engine's bound dom when a
     // batch bracket is active — the SINGLE derivation chain
@@ -317,7 +343,7 @@ pub fn script_dispatch_event_core(
             Some(d) => d,
             None => ctx.dom,
         };
-        build_dispatch_plan(dom, event)
+        build_dispatch_plan(dom, event, active)
     };
     event.composed_path = plan.path;
     let saved_target = event.target;
@@ -331,6 +357,11 @@ pub fn script_dispatch_event_core(
         for (entity, listener_entries) in entries {
             if event.flags.propagation_stopped || event.flags.immediate_propagation_stopped {
                 break;
+            }
+            // The path still contains every invocation target. With no
+            // listener here, nobody observes a target adjustment or phase.
+            if listener_entries.is_empty() {
+                continue;
             }
             // Retarget reads the dom; resolve through the bound chain and drop
             // the borrow before any engine call in the listener loop below.
@@ -433,8 +464,9 @@ pub fn script_dispatch_event(
     engine: &mut impl crate::engine::ScriptEngine,
     event: &mut DispatchEvent,
     ctx: &mut crate::engine::ScriptContext<'_>,
+    active: Option<ActiveDocument>,
 ) -> bool {
-    let prevented = script_dispatch_event_core(engine, event, ctx);
+    let prevented = script_dispatch_event_core(engine, event, ctx, active);
     engine.drain_reactions(ctx);
     prevented
 }
@@ -517,3 +549,5 @@ pub fn apply_retarget(
 mod test_support;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_get_the_parent;

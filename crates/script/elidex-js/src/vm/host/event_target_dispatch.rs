@@ -111,9 +111,10 @@ pub(super) fn dispatch_script_event(
     // ---- C. Build dispatch plan + composed path ----
     // The VM freezes listeners for the whole dispatch. DOM §2.9 invoke step 8
     // clones each invocation target's list when reached (#11-event-dispatch-listener-list-per-invocation).
+    let active = ctx.host().active_document();
     let plan = {
         let dom = ctx.host().dom();
-        build_dispatch_plan(dom, &local)
+        build_dispatch_plan(dom, &local, active)
     };
     local.composed_path = plan.path;
 
@@ -129,15 +130,7 @@ pub(super) fn dispatch_script_event(
         let mut g = ctx
             .vm
             .push_temp_root(JsValue::Object(saved_target_wrapper_id));
-        let elements: Vec<JsValue> = local
-            .composed_path
-            .iter()
-            .map(|&entity| JsValue::Object(g.create_element_wrapper(entity)))
-            .collect();
-        let arr_id = g.create_array_object(elements);
-        if let ObjectKind::Event { composed_path, .. } = &mut g.get_object_mut(event_id).kind {
-            *composed_path = Some(arr_id);
-        }
+        g.seed_composed_path(event_id, &local.composed_path);
         drop(g);
     }
 
