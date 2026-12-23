@@ -264,7 +264,7 @@ For Layout's next revision:
 
 ## §9. Results
 
-Run on 2026-12-23 on the code of this PR with `main` at `78bb8351f`:
+Run on 2026-12-23 on the code of this PR with `main` at `c350b1ffc`:
 
 - The tests of the 16 crates named in the push check pass, among them the cells of §6 and BX-0's `bx1::c_hit_stale_removed` and `bx1::c_roots_display`.
 - Every pass made to panic without a Document, over style, layout and render: the three tests of the first kind in §5 and the six new tests that have no Document on purpose. No other test runs a pass without one.
@@ -273,6 +273,7 @@ Run on 2026-12-23 on the code of this PR with `main` at `78bb8351f`:
 
 Not run, only read:
 
+- Fixed boxes inside a shadow tree, for the scroll extent (§5).
 - R9. It comes with the first function that creates a box-only entity.
 - That no pass runs while `begin_detached_fragment` is open.
 - That every production caller of the style entry has a Document. `elidex-shell`'s tests agree with it but do not prove it.
