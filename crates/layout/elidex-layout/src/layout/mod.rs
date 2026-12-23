@@ -184,6 +184,7 @@ fn wraps_misparented_parts(display: Display) -> bool {
     matches!(
         display,
         Display::Block
+            | Display::FlowRoot
             | Display::ListItem
             | Display::Flex
             | Display::InlineFlex

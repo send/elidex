@@ -27,6 +27,7 @@ impl BoxHandler {
 /// All display keywords accepted by the parser.
 const DISPLAY_KEYWORDS: &[&str] = &[
     "block",
+    "flow-root",
     "inline",
     "inline-block",
     "none",

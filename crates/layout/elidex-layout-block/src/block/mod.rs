@@ -46,6 +46,7 @@ pub fn is_block_level(display: Display) -> bool {
     matches!(
         display,
         Display::Block
+            | Display::FlowRoot
             | Display::Flex
             | Display::Grid
             | Display::ListItem
@@ -749,7 +750,9 @@ fn establishes_bfc(
         || style.overflow_y != Overflow::Visible
         || matches!(
             style.display,
-            Display::InlineBlock
+            // CSS Display 3 §2.2. A flow-root always establishes a BFC.
+            Display::FlowRoot
+                | Display::InlineBlock
                 | Display::Flex
                 | Display::InlineFlex
                 | Display::Grid
