@@ -594,20 +594,8 @@ builtin_properties! {
 
     // --- Writing mode / BiDi properties ---
     "direction" => |name, input| parse_keyword_property(input, name, &["ltr", "rtl"]),
-    "unicode-bidi" => |name, input| {
-        parse_keyword_property(
-            input,
-            name,
-            &[
-                "normal",
-                "embed",
-                "bidi-override",
-                "isolate",
-                "isolate-override",
-                "plaintext",
-            ],
-        )
-    },
+    // CSS Conditional 3 §6.1. Other values require bidi isolation/override in layout.
+    "unicode-bidi" => |name, input| parse_keyword_property(input, name, &["normal"]),
     "writing-mode" => |name, input| {
         parse_keyword_property(
             input,

@@ -761,11 +761,7 @@ fn native_css_escape(
     Ok(JsValue::String(out_sid))
 }
 
-/// `CSS.supports(property, value)` 2-arg form (CSS Conditional 3 §7.5) — feature
-/// query against the declaration parser.  `CSS.supports(condition)` 1-arg
-/// form is deferred (slot `#11-css-supports-condition`); PR-A returns
-/// `false` for any 1-arg call so framework feature-detect calls fail
-/// closed rather than throwing.
+/// CSS Conditional 3 §7.5. Coerce in WebIDL argument order.
 fn native_css_supports(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,
@@ -777,13 +773,13 @@ fn native_css_supports(
             "Failed to execute 'supports' on 'CSS': 1 argument required, but 0 present.",
         ));
     }
-    if args.len() < 2 {
-        // 1-arg `<supports-condition>` form deferred.  Force-coerce arg
-        // so a Symbol still throws (matches WebIDL coercion order).
-        let _ = super::super::coerce::to_string(ctx.vm, args[0])?;
-        return Ok(JsValue::Boolean(false));
-    }
     let prop_sid = super::super::coerce::to_string(ctx.vm, args[0])?;
+    if args.len() == 1 {
+        let condition = ctx.vm.strings.get_utf8(prop_sid);
+        return Ok(JsValue::Boolean(
+            elidex_dom_api::css_namespace::supports_condition(&condition),
+        ));
+    }
     let val_sid = super::super::coerce::to_string(ctx.vm, args[1])?;
     let property = ctx.vm.strings.get_utf8(prop_sid);
     let value = ctx.vm.strings.get_utf8(val_sid);

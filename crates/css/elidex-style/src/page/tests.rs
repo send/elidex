@@ -21,6 +21,16 @@ fn prepare(sheets: &[&Stylesheet]) -> PreparedPages {
     )
 }
 #[test]
+fn supports_page_respects_print_conditions() {
+    let s = sheet(
+        "@supports (display:grid){@media print and (width:700px){@page{size:300px}}}
+        @media screen{@page{size:400px}} @supports (unknown:x){@page{size:500px}}",
+        Origin::Author,
+    );
+    assert_eq!(prepare(&[&s]).select(1, false).geometry.sheet.width, 300.);
+}
+
+#[test]
 fn page_selectors_match_complete_alternatives_and_keep_source_order() {
     use PageSelector::{Blank, First, Left, Right};
     for (prelude, first, left, selectors) in [
@@ -181,7 +191,7 @@ fn page_font_is_inherited_by_one_box_per_position() {
             );
         }
     }
-    let declared = &s.page_rules[0].boxes[0].1;
+    let declared = &s.page_rules[0].value.boxes[0].1;
     assert_eq!(
         declared
             .iter()

@@ -48,7 +48,8 @@ impl CssPropertyHandler for TransformHandler {
             "transform-origin" => parse::parse_transform_origin(input)?,
             "perspective-origin" => parse::parse_origin(input)?,
             "perspective" => parse::parse_perspective_property(input)?,
-            "transform-style" => parse::parse_keyword(input, &["flat", "preserve-3d"])?,
+            // CSS Conditional 3 §6.1. The renderer only flattens descendants.
+            "transform-style" => parse::parse_keyword(input, &["flat"])?,
             "backface-visibility" => parse::parse_keyword(input, &["visible", "hidden"])?,
             "will-change" => parse::parse_will_change(input)?,
             _ => return Ok(vec![]),
