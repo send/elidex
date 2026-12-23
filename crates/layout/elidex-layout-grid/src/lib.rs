@@ -588,7 +588,9 @@ pub fn layout_grid(
         };
         let pos_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
         for child in abs_children {
-            let cb = resolve_grid_abspos_cb(dom, child, &col_axis, &row_axis, &placement, &pb);
+            let cb = resolve_grid_abspos_cb(
+                dom, child, &col_axis, &row_axis, &placement, lb.content, lb.padding,
+            );
             let sp = static_positions.get(&child).copied().unwrap_or(cb.origin);
             elidex_layout_block::positioned::layout_absolutely_positioned(
                 dom,

@@ -837,11 +837,10 @@ pub fn layout_table(
         }
     }
 
+    // The rows span the columns and the spacing between them, without the outer spacing.
+    let inline_extent = (total_table_width - 2. * spacing_h).max(0.);
     tracks::RowTracks {
-        inline: (
-            content_x + spacing_h,
-            content_x + total_table_width - spacing_h,
-        ),
+        inline: (content_x + spacing_h, inline_extent),
         block_origin: cursor_y,
         offsets: &row_y_offsets,
         heights: &row_heights,
@@ -854,7 +853,6 @@ pub fn layout_table(
     // their positioned descendants once the cell coordinates are final.
     if !input.is_probe {
         let env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
-        let inline_extent = (total_table_width - 2. * spacing_h).max(0.);
         let owners = structure::positioned_row_owners(dom, &all_rows, num_rows);
         for structure::RowOwner {
             entity: owner,
