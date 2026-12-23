@@ -362,8 +362,10 @@ pub(super) fn deliver_pending_reads(vm: &mut VmInner, stream_id: ObjectId) {
             }
         };
         if let Some(chunk) = chunk_pair {
-            let result = vm.create_iter_result(chunk, false);
-            let _ = settle_promise(vm, read_promise_id, false, JsValue::Object(result));
+            let mut roots = vm.root_promise_batch([read_promise_id]);
+            roots.stack.push(chunk);
+            let result = roots.create_iter_result(chunk, false);
+            let _ = settle_promise(&mut roots, read_promise_id, false, JsValue::Object(result));
         } else {
             if let Some(reader_state) = vm.readable_stream_reader_states.get_mut(&reader_id) {
                 reader_state
@@ -398,6 +400,8 @@ fn reject_pending_reads(vm: &mut VmInner, stream_id: ObjectId, reason: JsValue) 
         } else {
             return;
         };
+    let mut roots = vm.root_promise_batch(pending.iter().copied());
+    let vm = &mut *roots;
     for p in pending {
         let _ = settle_promise(vm, p, true, reason);
     }
@@ -425,6 +429,8 @@ fn deliver_close_to_reader(vm: &mut VmInner, stream_id: ObjectId) {
         } else {
             return;
         };
+    let mut roots = vm.root_promise_batch(pending.iter().copied());
+    let vm = &mut *roots;
     for p in pending {
         let result = vm.create_iter_result(JsValue::Undefined, true);
         let _ = settle_promise(vm, p, false, JsValue::Object(result));
@@ -569,5 +575,67 @@ mod tests {
             vm.inner.readable_stream_states[&stream_id].state,
             ReadableStreamStateKind::Closed
         );
+    }
+
+    #[test]
+    fn errored_reads_survive_collection_before_and_after_rejection() {
+        let mut vm = Vm::new();
+        let JsValue::Object(stream) = vm.eval(
+            "globalThis.count=0; globalThis.s=new ReadableStream(); globalThis.r=s.getReader();
+             r.closed.catch(e=>count+=e); r.read().catch(e=>count+=e); r.read().catch(e=>count+=e); s"
+        ).unwrap() else { panic!("missing stream") };
+        // Rejection only queues reactions, without allocating a VM object.
+        vm.inner.collect_garbage();
+        assert_eq!(
+            error_stream(&mut vm.inner, stream, JsValue::Number(2.0)),
+            Settle::Applied
+        );
+        vm.inner.collect_garbage();
+        vm.inner.drain_microtasks();
+        assert_eq!(vm.eval("count").unwrap(), JsValue::Number(6.0));
+    }
+
+    #[test]
+    fn popped_read_and_chunk_survive_result_allocation() {
+        let mut vm = Vm::new();
+        let JsValue::Object(stream) = vm
+            .eval(
+                "globalThis.count=0; globalThis.s=new ReadableStream(); globalThis.r=s.getReader();
+             r.read().then(x=>count=x.value.n); s",
+            )
+            .unwrap()
+        else {
+            panic!("missing stream")
+        };
+        let chunk = vm.eval("({n:42})").unwrap();
+        let state = super::stream_state_mut(&mut vm.inner, stream);
+        state.queue.push_back((chunk, 1.0));
+        state.queue_total_size = 1.0;
+        vm.inner.gc_enabled = true;
+        vm.inner.force_gc_before_next_alloc = true;
+        super::deliver_pending_reads(&mut vm.inner, stream);
+        assert!(!vm.inner.force_gc_before_next_alloc);
+        vm.inner.drain_microtasks();
+        assert_eq!(vm.eval("count").unwrap(), JsValue::Number(42.0));
+    }
+
+    #[test]
+    fn closing_reader_roots_all_pending_reads_during_result_allocation() {
+        let mut vm = Vm::new();
+        let JsValue::Object(stream) = vm
+            .eval(
+                "globalThis.count=0; globalThis.s=new ReadableStream(); globalThis.r=s.getReader();
+             r.read().then(()=>count++); r.read().then(()=>count++); s",
+            )
+            .unwrap()
+        else {
+            panic!("missing stream")
+        };
+        vm.inner.gc_enabled = true;
+        vm.inner.force_gc_before_next_alloc = true;
+        super::finalize_close(&mut vm.inner, stream);
+        assert!(!vm.inner.force_gc_before_next_alloc);
+        vm.inner.drain_microtasks();
+        assert_eq!(vm.eval("count").unwrap(), JsValue::Number(2.0));
     }
 }
