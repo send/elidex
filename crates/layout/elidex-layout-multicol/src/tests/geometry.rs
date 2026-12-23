@@ -18,7 +18,7 @@ fn basic_two_columns() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     // Container width = 600
@@ -53,7 +53,7 @@ fn basic_three_columns() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     assert_eq!(lb.content.size.width, 600.0);
@@ -88,7 +88,7 @@ fn empty_container() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     assert_eq!(lb.content.size.height, 0.0);
@@ -115,7 +115,7 @@ fn padding_border_on_container() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     assert_eq!(lb.padding.top, 10.0);
@@ -139,7 +139,7 @@ fn column_count_one_degenerate() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     assert_eq!(lb.content.size.width, 600.0);
@@ -180,7 +180,7 @@ fn float_context_resets_per_column() {
     let font_db = make_font_db();
     let input = make_input(&font_db);
     // Should not panic or produce invalid layout.
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     assert_eq!(lb.content.size.height, 100.0);
@@ -218,7 +218,7 @@ fn nested_content() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     assert!(lb.content.size.height > 0.0);
@@ -243,7 +243,7 @@ fn vertical_rl_columns() {
     let font_db = make_font_db();
     let mut input = make_input(&font_db);
     input.containing.height = Some(600.0);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let _lb = dom.world().get::<&LayoutBox>(container).unwrap();
     let info = dom.world().get::<&MulticolInfo>(container).unwrap();
@@ -268,7 +268,7 @@ fn vertical_lr_columns() {
     let font_db = make_font_db();
     let mut input = make_input(&font_db);
     input.containing.height = Some(600.0);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let info = dom.world().get::<&MulticolInfo>(container).unwrap();
     assert_eq!(info.writing_mode, WritingMode::VerticalLr);
@@ -291,7 +291,7 @@ fn explicit_width_content_box() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     assert_eq!(lb.content.size.width, 400.0);
@@ -320,7 +320,7 @@ fn explicit_width_border_box() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     // border-box: 400 - 20 - 20 (padding) = 360 content width
@@ -343,7 +343,7 @@ fn min_max_inline_size() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     assert_eq!(lb.content.size.width, 300.0);
@@ -378,7 +378,7 @@ fn absolute_children_excluded_from_columns() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     // Container height should be based on the in-flow child (50px), not the absolute child (200px)
@@ -402,7 +402,7 @@ fn column_gap_affects_geometry() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let info = dom.world().get::<&MulticolInfo>(container).unwrap();
     assert_eq!(info.column_gap, 20.0);
@@ -428,7 +428,7 @@ fn column_width_only_auto_count() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     assert_eq!(lb.content.size.width, 600.0);
@@ -460,7 +460,7 @@ fn children_positioned_at_correct_column_offsets() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb_a = dom.world().get::<&LayoutBox>(child_a).unwrap();
     let lb_b = dom.world().get::<&LayoutBox>(child_b).unwrap();
@@ -500,7 +500,7 @@ fn children_positioned_with_gap() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb_a = dom.world().get::<&LayoutBox>(child_a).unwrap();
     let lb_b = dom.world().get::<&LayoutBox>(child_b).unwrap();
@@ -550,7 +550,7 @@ fn percentage_max_height_distinguishes_zero_from_unavailable() {
         let mut input = make_input(&fonts);
         input.basis.size.height = reference;
         crate::fill::BALANCE_LIMIT.set((false, None));
-        let outcome = layout_multicol(&mut dom, owner, &input, layout_child_fn);
+        let outcome = layout_multicol(&mut dom, owner, &input, BLOCK_ONLY);
         assert_eq!(
             crate::fill::BALANCE_LIMIT.get(),
             (true, reference.map(|v| v / 2.))

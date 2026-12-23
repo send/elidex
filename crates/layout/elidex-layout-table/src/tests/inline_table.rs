@@ -47,7 +47,7 @@ fn inline_table_layout() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let lb = get_layout(&dom, table);
@@ -75,7 +75,7 @@ fn inline_table_baseline() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let table_lb = get_layout(&dom, table);

@@ -107,6 +107,9 @@ impl VmInner {
             ("any", native_promise_any as NativeFn),
         ] {
             let fn_id = self.create_native_function(name, func);
+            if name == "resolve" {
+                self.promise_resolve = Some(fn_id);
+            }
             let key = PropertyKey::String(self.strings.intern(name));
             self.define_shaped_property(
                 ctor_id,

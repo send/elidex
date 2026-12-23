@@ -34,7 +34,7 @@ fn grid_gap_between_items() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -84,7 +84,7 @@ fn grid_align_items_center() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_layout(&dom, child);
@@ -143,7 +143,7 @@ fn grid_with_padding_border() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_layout(&dom, child);
@@ -202,7 +202,7 @@ fn grid_item_margin() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_layout(&dom, child);
@@ -258,7 +258,7 @@ fn grid_box_sizing_border_box() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_layout(&dom, child);
@@ -313,7 +313,7 @@ fn grid_align_self_stretch_with_center_container() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_layout(&dom, child);
@@ -355,7 +355,7 @@ fn grid_negative_track_size_clamped() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -404,7 +404,7 @@ fn grid_rtl_reverses_column_order() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_layout(&dom, c0);

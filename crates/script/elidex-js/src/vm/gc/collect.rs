@@ -74,6 +74,7 @@ impl VmInner {
                 self.array_iterator_prototype,
                 self.string_iterator_prototype,
                 self.promise_species,
+                self.promise_resolve,
                 self.promise_then,
                 self.promise_constructor,
                 self.promise_prototype,

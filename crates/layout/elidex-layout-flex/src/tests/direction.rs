@@ -15,7 +15,7 @@ fn row_basic_layout() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     assert!((lb.content.size.width - 800.0).abs() < f32::EPSILON);
@@ -46,7 +46,7 @@ fn column_layout() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     assert!((lb.content.size.height - 120.0).abs() < f32::EPSILON);
@@ -76,7 +76,7 @@ fn column_reverse_layout() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -109,7 +109,7 @@ fn wrap_splits_lines() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     assert!((lb.content.size.height - 100.0).abs() < f32::EPSILON);
@@ -138,7 +138,7 @@ fn wrap_reverse_layout() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     assert!((lb.content.size.height - 100.0).abs() < f32::EPSILON);
@@ -176,7 +176,7 @@ fn display_none_skipped() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     assert!((lb.content.size.height - 50.0).abs() < f32::EPSILON);
@@ -194,7 +194,7 @@ fn empty_flex_container() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     assert!((lb.content.size.width - 800.0).abs() < f32::EPSILON);
@@ -231,7 +231,7 @@ fn nested_flex_containers() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
     assert!((outer_lb.content.size.width - 800.0).abs() < f32::EPSILON);
 
@@ -267,7 +267,7 @@ fn order_sorting() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]); // order=2

@@ -65,7 +65,7 @@ fn mixed_internal_dimensions_have_auto_geometry_without_changing_style() {
             Point::ZERO,
             &fonts,
             0,
-            test_layout_child,
+            BLOCK_ONLY,
         );
         for e in [cols, col, rows, row, first] {
             let style = dom.world().get::<&ComputedStyle>(e).unwrap();
@@ -123,7 +123,7 @@ fn comparison_of_percentages_sizes_the_first_fixed_column() {
         Point::ZERO,
         &FontDatabase::new(),
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     assert_eq!(get_layout(&dom, cells[0]).content.size.width, 50.);
     assert_eq!(get_layout(&dom, cells[1]).content.size.width, 150.);
@@ -141,7 +141,7 @@ fn table_basic_two_columns() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     let lb = get_layout(&dom, table);
     assert!(approx_eq(lb.content.size.width, 400.0));
@@ -172,7 +172,7 @@ fn table_three_rows() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     let lb = get_layout(&dom, table);
     // Table should have some height from 3 rows.
@@ -196,7 +196,7 @@ fn table_explicit_width() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     let lb = get_layout(&dom, table);
     assert!(approx_eq(lb.content.size.width, 500.0));
@@ -214,7 +214,7 @@ fn table_auto_width() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     let lb = get_layout(&dom, table);
     assert!(approx_eq(lb.content.size.width, 600.0));
@@ -238,7 +238,7 @@ fn table_border_spacing() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     let lb = get_layout(&dom, table);
     assert!(approx_eq(lb.content.size.width, 400.0));
@@ -262,7 +262,7 @@ fn table_border_spacing_two_values() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     let lb = get_layout(&dom, table);
     // Height should include vertical spacing.
@@ -294,7 +294,7 @@ fn table_auto_column_sizing() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     // All cells should have LayoutBoxes.
     for &cell in &cells {
@@ -314,7 +314,7 @@ fn table_column_distribution() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     let c0 = get_layout(&dom, cells[0]);
     let c1 = get_layout(&dom, cells[1]);
@@ -344,7 +344,7 @@ fn table_fixed_layout_basic() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     let lb = get_layout(&dom, table);
     assert!(approx_eq(lb.content.size.width, 400.0));
@@ -404,7 +404,7 @@ fn table_fixed_layout_explicit_widths() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     assert!(dom.world().get::<&LayoutBox>(td1).is_ok());
     assert!(dom.world().get::<&LayoutBox>(td2).is_ok());
@@ -439,7 +439,7 @@ fn table_fixed_layout_equal_distribution() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     let c0 = get_layout(&dom, cells[0]);
     let c1 = get_layout(&dom, cells[1]);
@@ -465,7 +465,7 @@ fn table_fixed_overflow() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     assert!(dom.world().get::<&LayoutBox>(table).is_ok());
 }
@@ -523,7 +523,7 @@ fn table_colspan_clamped_to_max() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     // Should not panic; layout succeeds with clamped colspan.
     assert!(dom.world().get::<&LayoutBox>(table).is_ok());
@@ -579,7 +579,7 @@ fn table_column_limit_overflow() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     // Should not panic; columns capped at MAX_TABLE_COLS.
     assert!(dom.world().get::<&LayoutBox>(table).is_ok());
@@ -789,7 +789,7 @@ fn col_element_width_integrated() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, td1);

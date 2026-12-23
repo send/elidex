@@ -9,6 +9,7 @@ mod document_root;
 mod fixup_walk;
 mod fixup_walk_sets;
 mod flex_assignment;
+mod formatting_contexts;
 mod fragmentation;
 mod grid_alignment;
 mod intrinsic_pr1;

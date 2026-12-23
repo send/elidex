@@ -6,8 +6,8 @@
 //! dispatches, so the dispatches of such a box are its fits.
 
 use super::*;
-use crate::intrinsic::compute_intrinsic_sizes;
 use elidex_ecs::{ImageData, InlineFlow};
+use elidex_layout_block::intrinsic::compute_intrinsic_sizes;
 use elidex_plugin::{BoxSizing, FlexDirection, FlexWrap, Float, JustifyItems, WritingMode};
 use elidex_text::FontDatabase;
 use std::sync::Arc;
@@ -70,7 +70,7 @@ fn ib(dom: &mut EcsDom, parent: Entity, w: f32) -> Entity {
 fn env(fonts: &FontDatabase) -> elidex_layout_block::LayoutEnv<'_> {
     elidex_layout_block::LayoutEnv {
         font_db: fonts,
-        layout_child: dispatch_layout_child,
+        dispatch: DISPATCH,
         depth: 0,
         scroll_limits: elidex_layout_block::ScrollLimits::default(),
         viewport: None,
@@ -558,4 +558,70 @@ fn case25_inline_block_placed_round_a_limited_image() {
     let mut case = Case::new("case 25 (layout)");
     case.eq("P placed width", border_width(&dom, p), 60.0);
     case.done();
+}
+
+/// The percentage reference reaches the block measure: in a block 200 high, an auto-width
+/// `inline-block` of `height: 50%` holds a 60×30 picture of `height: 100%`. The picture is 100
+/// high, so 200 wide through its ratio, and the inline-block is fitted to it.
+/// Without the reference the measure would give the picture's natural width, 60.
+#[test]
+fn block_measure_gets_the_percentage_reference() {
+    let mut dom = EcsDom::new();
+    let d = el(
+        &mut dom,
+        None,
+        "div",
+        with(Display::Block, |s| s.height = px(200.0)),
+    );
+    let p = el(
+        &mut dom,
+        Some(d),
+        "span",
+        with(Display::InlineBlock, |s| s.height = pct(50.0)),
+    );
+    let img = el(
+        &mut dom,
+        Some(p),
+        "img",
+        with(Display::InlineBlock, |s| s.height = pct(100.0)),
+    );
+    dom.world_mut().insert_one(
+        img,
+        ImageData {
+            pixels: Arc::new(vec![0u8; 60 * 30 * 4]),
+            width: 60,
+            height: 30,
+        },
+    );
+    layout_counting(&mut dom, None, 1024.0);
+    assert_eq!(content_size(&dom, img), (200.0, 100.0));
+    assert_eq!(content_size(&dom, p), (200.0, 100.0));
+}
+
+/// The fixed term of a mixed `column-gap` counts in the flex measure; its percentage is cyclic
+/// (CSS Sizing 3 §5.2.1).
+#[test]
+fn intrinsic_flex_gap_keeps_the_fixed_term() {
+    use elidex_plugin::{
+        css_resolve::resolve_non_negative_dimension, CalcExpr, CssValue, LengthUnit,
+    };
+    let gap = resolve_non_negative_dimension(
+        &CssValue::Calc(Box::new(CalcExpr::Add(
+            Box::new(CalcExpr::Percentage(10.)),
+            Box::new(CalcExpr::Length(10., LengthUnit::Px)),
+        ))),
+        &elidex_plugin::ResolveContext::default(),
+    );
+    let fonts = FontDatabase::new();
+    let mut dom = EcsDom::new();
+    let d = el(
+        &mut dom,
+        None,
+        "div",
+        with(Display::Flex, |s| s.column_gap = gap),
+    );
+    ib(&mut dom, d, 20.);
+    ib(&mut dom, d, 20.);
+    let sizes = compute_intrinsic_sizes(&mut dom, d, &env(&fonts));
+    assert_eq!((sizes.min_content, sizes.max_content), (50., 50.));
 }

@@ -17,9 +17,9 @@ use elidex_ecs::{EcsDom, Entity};
 
 use elidex_plugin::{ComputedStyle, Display, Size, WritingMode};
 
-use block::{compute_block_intrinsic, compute_flex_intrinsic};
+pub use block::{compute_block_intrinsic, compute_flex_intrinsic};
 pub use own::{own_sizing, OwnSizing, Stated};
-use table::compute_table_intrinsic;
+pub use table::compute_table_intrinsic;
 
 #[cfg(test)]
 thread_local! {
@@ -41,7 +41,39 @@ fn count_measure(entity: Entity) {
     });
 }
 
-pub type GridIntrinsicFn = fn(&mut EcsDom, Entity, &[Entity], &LayoutEnv<'_>) -> IntrinsicSizes;
+/// A box whose content sizes are asked on its own inline axis, after the depth check, the box
+/// rule and the replaced branch. Only `content_sizes_of` builds one.
+pub struct ContentQuestion<'a> {
+    entity: Entity,
+    style: &'a ComputedStyle,
+    children: &'a [Entity],
+    reference: Size<Option<f32>>,
+}
+
+impl<'a> ContentQuestion<'a> {
+    #[must_use]
+    pub fn entity(&self) -> Entity {
+        self.entity
+    }
+
+    #[must_use]
+    pub fn style(&self) -> &'a ComputedStyle {
+        self.style
+    }
+
+    /// The box's children that can contribute in-flow boxes or inline text
+    /// (`participating_children`).
+    #[must_use]
+    pub fn children(&self) -> &'a [Entity] {
+        self.children
+    }
+
+    /// The box's percentage reference, the asked axis already `None`.
+    #[must_use]
+    pub fn reference(&self) -> Size<Option<f32>> {
+        self.reference
+    }
+}
 
 /// Min-content and max-content sizes of `entity` (border box) on its own inline axis: the box
 /// rule over the content sizes, without margins.
@@ -53,7 +85,6 @@ pub fn compute_intrinsic_sizes(
     dom: &mut EcsDom,
     entity: Entity,
     env: &LayoutEnv<'_>,
-    grid: GridIntrinsicFn,
 ) -> IntrinsicSizes {
     if env.depth >= MAX_LAYOUT_DEPTH {
         return IntrinsicSizes::default();
@@ -67,7 +98,7 @@ pub fn compute_intrinsic_sizes(
         height: None,
     };
     own::own_sizing_of(dom, entity, &style, horizontal)
-        .border_box(|| content_sizes_of(dom, entity, &style, indefinite, env, grid))
+        .border_box(|| content_sizes_of(dom, entity, &style, indefinite, env))
 }
 
 /// Min-content and max-content sizes of `entity`'s content box on its own inline axis (CSS
@@ -80,7 +111,6 @@ pub fn content_sizes(
     entity: Entity,
     reference: Size<Option<f32>>,
     env: &LayoutEnv<'_>,
-    grid: GridIntrinsicFn,
 ) -> IntrinsicSizes {
     if env.depth >= MAX_LAYOUT_DEPTH {
         return IntrinsicSizes::default();
@@ -88,7 +118,7 @@ pub fn content_sizes(
     #[cfg(test)]
     count_measure(entity);
     let style = get_style(dom, entity);
-    content_sizes_of(dom, entity, &style, reference, env, grid)
+    content_sizes_of(dom, entity, &style, reference, env)
 }
 
 /// Outer contribution of `child` on its container's inline axis: the box rule over the content
@@ -102,7 +132,6 @@ pub fn intrinsic_contribution(
     container_mode: WritingMode,
     reference: Size<Option<f32>>,
     env: &LayoutEnv<'_>,
-    grid: GridIntrinsicFn,
 ) -> IntrinsicSizes {
     if env.depth >= MAX_LAYOUT_DEPTH {
         return IntrinsicSizes::default();
@@ -113,23 +142,23 @@ pub fn intrinsic_contribution(
     let horizontal = container_mode.is_horizontal();
     let own = own::own_sizing_of(dom, child, &style, horizontal);
     if style.writing_mode.is_horizontal() == horizontal {
-        return own.contribution(|| content_sizes_of(dom, child, &style, reference, env, grid));
+        return own.contribution(|| content_sizes_of(dom, child, &style, reference, env));
     }
-    let extent = orthogonal_extent(dom, child, container_mode, env, grid) + own.margins;
+    let extent = orthogonal_extent(dom, child, container_mode, env) + own.margins;
     IntrinsicSizes {
         min_content: extent,
         max_content: extent,
     }
 }
 
-/// The content measure of `entity`, with `style` its style, on its own inline axis.
+/// The content measure of `entity`, with `style` its style, on its own inline axis: a replaced
+/// box answers with its natural size, any other through the environment's dispatch.
 fn content_sizes_of(
     dom: &mut EcsDom,
     entity: Entity,
     style: &ComputedStyle,
     mut reference: Size<Option<f32>>,
     env: &LayoutEnv<'_>,
-    grid: GridIntrinsicFn,
 ) -> IntrinsicSizes {
     let horizontal = style.writing_mode.is_horizontal();
     if horizontal {
@@ -139,6 +168,10 @@ fn content_sizes_of(
     }
     // A replaced box: the solver's answer on the asked axis, with the other axis's stated size
     // and limits resolved against `reference` as layout resolves them (CSS 2 §10.4).
+    // Layout picks the formatter by `display` alone, so the two differ on a replaced box with
+    // a flex, grid, table or multicol formatter. For a `<button>` with flex or grid the
+    // measure is the wrong side, otherwise layout is (`#11-button-layout`,
+    // `#11-replaced-element-with-table-display`).
     if let Some(natural) = crate::helpers::replaced_size(dom, entity, None) {
         let axis = if horizontal {
             crate::block::ContentAxis::Width
@@ -162,16 +195,13 @@ fn content_sizes_of(
     }
 
     let children = participating_children(dom, entity);
-    match style.display {
-        Display::Flex | Display::InlineFlex => {
-            compute_flex_intrinsic(dom, entity, &children, env, grid)
-        }
-        Display::Grid | Display::InlineGrid => grid(dom, entity, &children, env),
-        Display::Table | Display::InlineTable => {
-            compute_table_intrinsic(dom, entity, &children, env, grid)
-        }
-        _ => compute_block_intrinsic(dom, entity, &children, reference, env, grid),
-    }
+    let question = ContentQuestion {
+        entity,
+        style,
+        children: &children,
+        reference,
+    };
+    env.dispatch.content_sizes(dom, &question, env)
 }
 
 /// Composed children that can contribute in-flow boxes or inline text.
@@ -196,16 +226,15 @@ pub fn intrinsic_on_parent_axis(
     entity: Entity,
     parent_mode: WritingMode,
     env: &LayoutEnv<'_>,
-    grid: GridIntrinsicFn,
 ) -> IntrinsicSizes {
     if env.depth >= MAX_LAYOUT_DEPTH {
         return IntrinsicSizes::default();
     }
     let style = get_style(dom, entity);
     if style.writing_mode.is_horizontal() == parent_mode.is_horizontal() {
-        return compute_intrinsic_sizes(dom, entity, env, grid);
+        return compute_intrinsic_sizes(dom, entity, env);
     }
-    let extent = orthogonal_extent(dom, entity, parent_mode, env, grid);
+    let extent = orthogonal_extent(dom, entity, parent_mode, env);
     IntrinsicSizes {
         min_content: extent,
         max_content: extent,
@@ -220,7 +249,6 @@ fn orthogonal_extent(
     entity: Entity,
     parent_mode: WritingMode,
     env: &LayoutEnv<'_>,
-    grid: GridIntrinsicFn,
 ) -> f32 {
     // Under the "no probe" mark the atomic term of a run reached this box: it counts zero,
     // as main's measure counted the whole atomic (plan §7.2; lifted by the block-extent
@@ -229,7 +257,7 @@ fn orthogonal_extent(
         return 0.0;
     }
     let horizontal = parent_mode.is_horizontal();
-    let inline = compute_intrinsic_sizes(dom, entity, env, grid).max_content;
+    let inline = compute_intrinsic_sizes(dom, entity, env).max_content;
     let mut input = crate::LayoutInput::probe(env, inline);
     input.item_context = crate::ItemContext::Independent;
     input.basis = crate::PercentageBasis::new(
@@ -240,7 +268,9 @@ fn orthogonal_extent(
     if horizontal {
         input.containing = elidex_plugin::CssSize::definite(0., inline);
     }
-    let size = (env.layout_child)(dom, entity, &input)
+    let size = env
+        .dispatch
+        .layout(dom, entity, &input)
         .layout_box
         .border_box()
         .size;
