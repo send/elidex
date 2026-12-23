@@ -381,3 +381,31 @@ fn new_bound_constructor_via_do_new_still_works() {
         10.0
     );
 }
+
+#[test]
+fn derived_completion_before_frame_teardown() {
+    for expr in ["new B()", "new C()"] {
+        for (body, want) in [
+            ("super(); return 1", "TypeError"),
+            ("return null", "TypeError"),
+            ("return undefined", "ReferenceError"),
+            ("super(); return undefined", "ok"),
+            ("try { super(); return } finally {}", "ok"),
+            ("return { x: 42 }", "ok"),
+        ] {
+            assert!(
+                super::eval_bool(&format!(
+                    "class A {{ constructor() {{ return {{ x: 42 }} }} }}
+                 class B extends A {{ constructor() {{ {body} }} }}
+                 class C extends B {{}}
+                 let result; try {{ result = ({expr}).x === 42 ? 'ok' : 'bad' }}
+                 catch (e) {{ result = e.name }} result === '{want}'"
+                )),
+                "{expr}: {body}"
+            );
+        }
+    }
+    assert!(super::eval_bool(
+        "class Base { constructor(){return 1} } new Base() instanceof Base"
+    ));
+}

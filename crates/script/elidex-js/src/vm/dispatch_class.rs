@@ -81,7 +81,10 @@ impl VmInner {
         // The receiver handed to the pre-allocation contract: the frame's
         // this-binding, read through its record (`vm/frame.rs`).
         let receiver = self.this_binding(&self.frames[frame_idx].this_env)??;
-        let pre_alloc = self.frames[frame_idx].new_instance;
+        let pre_alloc = match receiver {
+            JsValue::Object(id) => Some(id),
+            _ => None,
+        };
 
         let result = self.construct_synchronous(
             super_ctor,
@@ -197,13 +200,8 @@ impl VmInner {
     /// outer `with_call_mode` boundary that bakes `NativeContext::mode`
     /// for the entry frame) and the JS-call path (via the
     /// `push_js_call_frame` `mode` arg → `CallFrame::mode`), then
-    /// keeps an object result or falls back to the supplied instance.
-    /// For ECMAScript functions, §10.2.2 `[[Construct]]` steps 12–13
-    /// cover object returns and the base fallback. Extending this VM-defined
-    /// fallback to derived constructors is a conformance defect (R-JS-2).
-    /// Steps 14–17 require TypeError for a non-undefined primitive and
-    /// GetThisBinding for undefined, throwing ReferenceError for an
-    /// uninitialized binding (§9.1.1.3.3 step 2).
+    /// completes JS frames inside run before the receiver binding is lost.
+    /// Only native constructors need the fallback here.
     ///
     /// Always invoked with [`CallMode::Construct`] in current callers
     /// (`dispatch_super_inner` and the custom-element upgrade; `do_new`
@@ -331,12 +329,7 @@ impl VmInner {
         });
 
         let raw = raw_result?;
-        // Conformance defect (R-JS-2, C-4): this VM-defined snapshot
-        // predates the call and can lose the object installed by nested
-        // super(). For an explicit derived constructor returning undefined,
-        // §10.2.2 steps 14–17 read the callee's binding. VM-defined inline
-        // return uses the frame's updated new_instance.
-        let final_val = if matches!(raw, JsValue::Object(_)) {
+        let final_val = if is_js || matches!(raw, JsValue::Object(_)) {
             raw
         } else if let Some(id) = pre_alloc_instance {
             JsValue::Object(id)

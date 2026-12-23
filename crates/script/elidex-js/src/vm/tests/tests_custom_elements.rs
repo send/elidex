@@ -741,7 +741,7 @@ fn replace_child_fires_disconnected_for_replaced_element() {
         "globalThis.__log = []; \
          globalThis.__nextId = 0; \
          class MyEl extends HTMLElement { \
-             constructor() { globalThis.__nextId++; this._id = globalThis.__nextId; } \
+             constructor() { super(); globalThis.__nextId++; this._id = globalThis.__nextId; } \
              connectedCallback() { globalThis.__log.push('C' + this._id); } \
              disconnectedCallback() { globalThis.__log.push('D' + this._id); } \
          } \
