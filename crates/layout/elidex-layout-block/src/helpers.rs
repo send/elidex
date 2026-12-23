@@ -196,6 +196,15 @@ pub fn clamp_min_max(value: f32, min: f32, max: f32) -> f32 {
     value.max(min).min(max).max(min)
 }
 
+/// CSS Gaps 1 §2.3 and CSS Sizing 3 §5.2.1: a cyclic percentage contributes
+/// zero, but the fixed term still separates adjacent tracks or items.
+#[must_use]
+pub fn resolve_gap(gap: &Dimension, axis_size: Option<f32>) -> f32 {
+    gap.used_value(Some(axis_size.unwrap_or_default()))
+        .unwrap_or_default()
+        .max(0.)
+}
+
 /// Compute total gap size for `count` items with `gap` between each pair.
 ///
 /// Returns `gap * (count - 1)` when `count > 1`, otherwise `0.0`.

@@ -13,8 +13,8 @@ pub enum Stated {
     Auto,
     /// A finite length, as a content-box length.
     Length(f32),
-    /// A percentage of the size being measured: cyclic (CSS Sizing 3 §5.2.1).
-    Cyclic,
+    /// Content-box length with the cyclic percentage set to zero (CSS Sizing 3 §5.2.1).
+    Cyclic(f32),
 }
 
 /// A box's own sizing on one physical axis, as a contribution reads it. Every length is a
@@ -57,9 +57,8 @@ impl OwnSizing {
     /// The box rule without the margins: the border-box form of the contribution.
     ///
     /// Preferred size if it is a length, otherwise the content sizes (a cyclic percentage
-    /// behaves as `auto`, rule 1, except that a compressible box's min-content is zero, rule
-    /// 3); then the maximum (a cyclic maximum caps a compressible box's min-content at zero
-    /// and does nothing else); then, where a cyclic size made the min-content zero, the other
+    /// behaves as `auto`, rule 1). For a compressible box's min-content, resolve the
+    /// cyclic part of the preferred and maximum sizes against zero, then apply the other
     /// axis's minimum through the ratio (rule 3); then the minimum, which wins over the
     /// maximum (CSS 2 §10.4). The two sizes go through these steps apart, the max-content is
     /// floored by the min-content, and padding and border are added.
@@ -70,10 +69,10 @@ impl OwnSizing {
                 let c = content();
                 (c.min_content, c.max_content, false)
             }
-            Stated::Cyclic => {
+            Stated::Cyclic(fixed) => {
                 let c = content();
                 if self.compressible {
-                    (0.0, c.max_content, true)
+                    (fixed, c.max_content, true)
                 } else {
                     (c.min_content, c.max_content, false)
                 }
@@ -84,11 +83,11 @@ impl OwnSizing {
                 min = min.min(limit);
                 max = max.min(limit);
             }
-            Stated::Cyclic if self.compressible => {
-                min = 0.0;
+            Stated::Cyclic(limit) if self.compressible => {
+                min = min.min(limit);
                 compressed = true;
             }
-            Stated::Cyclic | Stated::Auto => {}
+            Stated::Cyclic(_) | Stated::Auto => {}
         }
         if compressed {
             if let Some(transferred) = self.transferred_min {
@@ -159,7 +158,10 @@ pub(super) fn own_sizing_of(
     };
     let stated = |dim: &Dimension| {
         if dim.depends_on_percentage() {
-            Stated::Cyclic
+            Stated::Cyclic(content_box(
+                dim.used_value(Some(0.)).unwrap_or_default(),
+                edges,
+            ))
         } else {
             dim.used_value(None)
                 .map_or(Stated::Auto, |px| Stated::Length(content_box(px, edges)))

@@ -17,6 +17,56 @@ fn page() -> PipelineResult {
     )
 }
 
+fn gap_geometry(p: &PipelineResult) -> (f32, f32) {
+    let geometry = p.dom.screen_geometry().unwrap();
+    let parent = geometry
+        .principal_fragment(p.dom.query_by_tag("div")[0])
+        .unwrap()
+        .content;
+    let second = geometry
+        .principal_fragment(p.dom.query_by_tag("i")[1])
+        .unwrap()
+        .content;
+    (parent.size.height, second.origin.y - parent.origin.y)
+}
+
+#[test]
+fn cyclic_grid_gap_uses_the_fixed_term_before_percentage_placement() {
+    let p = build_pipeline_interactive(
+        "<div id='parentBox'><i></i><i id='childBox'></i></div>",
+        "div{display:grid;grid-template-rows:50px 50px;row-gap:calc(10% + 10px)}",
+    );
+    assert_eq!(gap_geometry(&p), (110., 71.));
+}
+
+#[test]
+fn column_flex_gap_uses_height_even_when_indefinite() {
+    for (height, gap, offset) in [
+        ("auto", "calc(10% + 10px)", 30_u16),
+        ("100px", "calc(10% + 10px)", 40),
+        ("auto", "10%", 20),
+        ("100px", "10%", 30),
+    ] {
+        let p = build_pipeline_interactive(
+            "<div id='parentBox'><i></i><i id='childBox'></i></div>",
+            &format!("div{{display:flex;flex-direction:column;width:400px;height:{height};row-gap:{gap}}}i{{height:20px}}"),
+        );
+        assert_eq!(gap_geometry(&p).1, f32::from(offset), "{height} {gap}");
+    }
+}
+
+#[test]
+fn hidden_box_serializes_mixed_coefficients_to_six_decimal_places() {
+    let mut p = build_pipeline_interactive(
+        "<div id='childBox'></div>",
+        "div{display:none;width:calc(10% + 0.1px);height:calc(15% - 0.1234567px)}",
+    );
+    eval(
+        &mut p,
+        "check(cs.width,'calc(10% + 0.1px)');check(cs.height,'calc(15% - 0.123457px)')",
+    );
+}
+
 #[test]
 fn mixed_dimensions_follow_the_current_box_without_rewriting_computed_values() {
     let mut p = build_pipeline_interactive(

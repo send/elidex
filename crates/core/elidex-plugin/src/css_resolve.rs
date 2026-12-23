@@ -517,6 +517,15 @@ impl MixedLength {
     }
 }
 
+/// CSSOM §6.7.2: round only the public projection, including signed zero.
+fn css_decimal(value: f64) -> String {
+    let decimal = format!("{value:.6}");
+    match decimal.trim_end_matches('0').trim_end_matches('.') {
+        "-0" => "0".into(),
+        n => n.into(),
+    }
+}
+
 impl Dimension {
     /// CSS Values 4 §§10.11–12. Do not discard a present 0% or clamp
     /// individual terms of a sum whose basis is still unknown.
@@ -541,24 +550,25 @@ impl Dimension {
         }
     }
 
-    /// CSS Values 4 §5.3.1: sample compatible scalars in their
-    /// canonical unit. Mixed calculations still require discrete sampling.
+    /// CSS Values 4 §10.14: interpolate each coefficient of the computed
+    /// sum. The property range constrains the result after substitution.
     #[must_use]
-    pub fn interpolate_scalar(&self, other: &Self, t: f64, range: LengthRange) -> Option<Self> {
-        let (px, percent) = match (self, other) {
-            (Self::Length(a), Self::Length(b)) => (Some(crate::weighted_sum(*a, *b, t)), None),
-            (Self::Percentage(a), Self::Percentage(b)) => {
-                (None, Some(crate::weighted_sum(*a, *b, t)))
-            }
-            (Self::Length(0.), Self::Percentage(b)) => (None, Some(crate::weighted_sum(0., *b, t))),
-            (Self::Percentage(a), Self::Length(0.)) => (None, Some(crate::weighted_sum(*a, 0., t))),
-            (Self::Length(a), Self::Percentage(0.)) => (Some(crate::weighted_sum(*a, 0., t)), None),
-            (Self::Percentage(0.), Self::Length(b)) => (Some(crate::weighted_sum(0., *b, t)), None),
-            _ => return None,
+    pub fn interpolate(&self, other: &Self, t: f64, range: LengthRange) -> Option<Self> {
+        let components = |d: &Self| match d {
+            Self::Auto => None,
+            Self::Length(px) => Some((Some(*px), None)),
+            Self::Percentage(p) => Some((None, Some(*p))),
+            Self::Calc(v) => Some((v.terms().px, v.terms().percent)),
+        };
+        let (ax, ap) = components(self)?;
+        let (bx, bp) = components(other)?;
+        let sample = |a: Option<f64>, b: Option<f64>| {
+            a.or(b)
+                .map(|_| crate::weighted_sum(a.unwrap_or_default(), b.unwrap_or_default(), t))
         };
         Some(Self::from_computed(ComputedLengthPercentage {
-            px,
-            percent,
+            px: sample(ax, bx),
+            percent: sample(ap, bp),
             range,
         }))
     }
@@ -598,8 +608,12 @@ impl Dimension {
                 let terms = v.terms();
                 let px = terms.pixels().unwrap_or_default();
                 let p = terms.percentage().unwrap_or_default();
-                let sign = if px < 0. { "-" } else { "+" };
-                format!("calc({p}% {sign} {}px)", px.abs())
+                let px = css_decimal(px);
+                let p = css_decimal(p);
+                let (sign, magnitude) = px
+                    .strip_prefix('-')
+                    .map_or(("+", px.as_str()), |n| ("-", n));
+                format!("calc({p}% {sign} {magnitude}px)")
             }
         }
     }

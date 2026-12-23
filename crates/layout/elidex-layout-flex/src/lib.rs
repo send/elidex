@@ -295,17 +295,22 @@ pub fn layout_flex(
         .into();
     }
 
-    // Resolve gap: row-gap applies between rows, column-gap between columns.
-    // For flex-direction: row, main axis is horizontal → gap_main = column_gap, gap_cross = row_gap.
-    // For flex-direction: column, main axis is vertical → gap_main = row_gap, gap_cross = column_gap.
-    let resolve_gap = |dim: &elidex_plugin::Dimension| {
-        elidex_layout_block::resolve_dimension_value(dim, content_width, 0.0).max(0.0)
-    };
-    // #11-intrinsic-contribution-producer: vertical flex placement interchanges row and column gaps.
-    let (gap_main, gap_cross) = if horizontal {
-        (resolve_gap(&style.column_gap), resolve_gap(&style.row_gap))
+    // CSS Gaps 1 §2.3: column and row gaps use the inline and block
+    // references respectively, independent of the flex direction.
+    let (inline, block) = if style.writing_mode.is_horizontal() {
+        (resolved_width, resolved_height)
     } else {
-        (resolve_gap(&style.row_gap), resolve_gap(&style.column_gap))
+        (resolved_height, resolved_width)
+    };
+    let column_gap = elidex_layout_block::resolve_gap(&style.column_gap, inline);
+    let row_gap = elidex_layout_block::resolve_gap(&style.row_gap, block);
+    let (gap_main, gap_cross) = if matches!(
+        style.flex_direction,
+        FlexDirection::Row | FlexDirection::RowReverse
+    ) {
+        (column_gap, row_gap)
+    } else {
+        (row_gap, column_gap)
     };
 
     let ctx = FlexContext {

@@ -693,7 +693,7 @@ mod tests {
     }
 
     #[test]
-    fn dimension_transitions_publish_wide_scalars_and_selected_mixed_endpoints() {
+    fn dimension_transitions_publish_wide_scalars_and_mixed_samples() {
         use crate::apply::apply_animated_value;
         use elidex_plugin::{
             css_resolve::resolve_dimension, CalcExpr, ComputedStyle, Dimension, LengthUnit,
@@ -708,11 +708,27 @@ mod tests {
         );
         let px = Dimension::Length;
         for (from, to, time, expected) in [
+            (mixed.clone(), px(30.), 0.25, (16.5, 24.)),
+            (px(30.), mixed, 0.5, (21., 26.)),
+        ] {
+            let mut transition = TransitionInstance::new(
+                "width".into(),
+                from.to_css_value(),
+                to.to_css_value(),
+                1.,
+                0.,
+                TimingFunction::Linear,
+            );
+            transition.elapsed = time;
+            let mut style = ComputedStyle::default();
+            apply_animated_value(&mut style, "width", &transition.current_value().unwrap());
+            let used = |basis| style.width.used_value(Some(basis)).unwrap();
+            assert_eq!((used(100.), used(200.)), expected);
+        }
+        for (from, to, time, expected) in [
             (px(10.), px(30.), 0.25, px(15.)),
             (px(16_777_216.), px(16_777_218.), 0.5, px(16_777_217.)),
             (px(16_777_217.), px(16_777_219.), 0.25, px(16_777_217.5)),
-            (mixed.clone(), px(30.), 0.25, mixed.clone()),
-            (px(30.), mixed.clone(), 0.5, mixed),
         ] {
             let mut transition = TransitionInstance::new(
                 "width".into(),

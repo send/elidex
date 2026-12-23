@@ -107,6 +107,20 @@ fn revealing_an_initially_hidden_animation_starts_it_once() {
 }
 
 #[test]
+fn mixed_transition_interpolates_before_resolving_width() {
+    let mut p = build_pipeline_interactive(
+        "<div id='target'></div>",
+        "div{width:calc(0% + 10px);transition:width 1s linear}",
+    );
+    let origin = clock(&mut p);
+    let target = p.dom.query_by_tag("div")[0];
+    p.dom.set_attribute(target, "style", "width:30px");
+    re_render(&mut p);
+    p.advance_animation_frame(origin + Duration::from_millis(250));
+    eval(&mut p, "if (getComputedStyle(document.getElementById('target')).width !== '15px') throw Error('quarter frame')");
+}
+
+#[test]
 fn computed_width_changes_are_compared_before_narrowing_or_layout() {
     for (before, after, scheduled) in [
         ("calc(10% + 2px)", "calc(2px + 10%)", false),

@@ -17,7 +17,7 @@ use pair::{classify, Pair};
 pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Option<CssValue> {
     Some(match classify(property, from, to) {
         Pair::Computed(a, b, range) => a
-            .interpolate_scalar(&b, t, range)
+            .interpolate(&b, t, range)
             .map_or_else(|| discrete(from, to, t), |value| value.to_css_value()),
         Pair::Number(a, b) => CssValue::Number(lerp(a, b, t)),
         Pair::Integer(a, b) => {

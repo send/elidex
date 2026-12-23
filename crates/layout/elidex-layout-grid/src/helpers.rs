@@ -693,11 +693,7 @@ pub fn compute_grid_intrinsic(
     let col_defs =
         build_track_definitions(&col_section.tracks, &style.grid_auto_columns, actual_cols);
     let col_defs = percentage_tracks_to_auto(col_defs);
-    let gap = style
-        .column_gap
-        .used_value(None)
-        .unwrap_or_default()
-        .max(0.0);
+    let gap = elidex_layout_block::resolve_gap(&style.column_gap, None);
     let mut col_tracks = track::resolve_tracks(&col_defs, 0.0, gap, &col_contribs, false);
     if style.grid_template_columns.is_auto_fit() {
         crate::collapse_empty_auto_tracks(
