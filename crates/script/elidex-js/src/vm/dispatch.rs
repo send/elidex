@@ -7,10 +7,13 @@ use crate::bytecode::opcode::Op;
 
 use super::coerce::{abstract_eq, strict_eq, to_boolean, to_number, typeof_str};
 use super::coerce_ops::{op_bitnot, op_neg, op_not, op_pos, op_void, BitwiseOp, NumericBinaryOp};
-use super::dispatch_iter::CloseCompletion;
+use super::dispatch_iter::{CloseCompletion, DelegateStep};
 use super::frame::{FrameKind, HandlerEntry};
 use super::ops::{parse_array_index_u16, try_as_array_index, EndFinallyAction};
-use super::value::{JsValue, ObjectId, ObjectKind, PropertyKey, VmError, VmErrorKind};
+use super::value::{
+    FrameCompletion, GeneratorStatus, JsValue, ObjectId, ObjectKind, PropertyKey, VmError,
+    VmErrorKind,
+};
 use super::VmInner;
 
 /// ECMA-262 §13.5.1.2 Runtime Semantics: Evaluation, `UnaryExpression : delete
@@ -35,8 +38,17 @@ fn resolve_delete_base(vm: &mut VmInner, obj: JsValue) -> Result<super::value::O
 
 impl VmInner {
     /// Execute bytecode until the current call frame returns.
-    #[allow(clippy::too_many_lines)] // single dispatch loop, splitting would hurt readability
     pub(crate) fn run(&mut self) -> Result<JsValue, VmError> {
+        self.run_with_delegate(None)
+    }
+
+    /// Only a frame paused at YieldStar supplies a completion. Its first
+    /// instruction consumes it, so a nested call has its own independent input.
+    #[allow(clippy::too_many_lines)] // single dispatch loop
+    pub(super) fn run_with_delegate(
+        &mut self,
+        mut received: Option<FrameCompletion>,
+    ) -> Result<JsValue, VmError> {
         let entry_frame_depth = self.frames.len() - 1;
 
         loop {
@@ -905,8 +917,38 @@ impl VmInner {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
-                Op::UnpackIterator => {
-                    self.op_unpack_iterator()?;
+                Op::YieldStar => {
+                    let input = received
+                        .take()
+                        .unwrap_or(FrameCompletion::Normal(JsValue::Undefined));
+                    match self.delegate_step(input) {
+                        Ok(DelegateStep::Yield(result)) => {
+                            // Re-enter this instruction with the same record.
+                            self.frames[frame_idx].ip = ip;
+                            super::natives_generator::op_yield_suspend(
+                                self,
+                                frame_idx,
+                                JsValue::Object(result),
+                                GeneratorStatus::SuspendedDelegate,
+                            )?;
+                            return Ok(JsValue::Undefined);
+                        }
+                        Ok(DelegateStep::Complete(value)) => {
+                            self.pop()?;
+                            self.stack.push(value);
+                        }
+                        Ok(DelegateStep::Return(value)) => {
+                            if let Some(target) =
+                                self.route_to_next_finally(FrameCompletion::Return(value))
+                            {
+                                self.frames[frame_idx].ip = target;
+                            } else {
+                                self.pop_frame();
+                                return Ok(value);
+                            }
+                        }
+                        Err(e) => self.throw_error(e, entry_frame_depth)?,
+                    }
                 }
                 Op::IteratorNext => {
                     if let Err(e) = self.op_iterator_next() {
@@ -1068,7 +1110,12 @@ impl VmInner {
                     // `natives_generator::op_yield_suspend` so the
                     // dispatcher stays compact.
                     let value = self.pop()?;
-                    super::natives_generator::op_yield_suspend(self, frame_idx, value)?;
+                    super::natives_generator::op_yield_suspend(
+                        self,
+                        frame_idx,
+                        value,
+                        GeneratorStatus::SuspendedYield,
+                    )?;
                     if self.frames.len() <= entry_frame_depth {
                         // resume_generator takes `generator_yielded` out
                         // of the VM to decide yield vs return; the raw
