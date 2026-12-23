@@ -392,7 +392,9 @@ pub(super) fn in_scope(
 
 /// A new entry of the current scope: detach the cells of the scope's own
 /// bindings, and make those that start uninitialized uninitialized again.
-/// Temporaries and the slots of other scopes are never named.
+/// Only a captured binding can have a cell, so a function or catch parameter
+/// that is not captured needs nothing.  Temporaries and the slots of other
+/// scopes are never named.
 pub(super) fn emit_scope_entry(
     fc: &mut FunctionCompiler,
     analysis: &ScopeAnalysis,
@@ -400,10 +402,16 @@ pub(super) fn emit_scope_entry(
 ) {
     let scope_idx = fc.current_scope_idx;
     let locals = &func_scopes[fc.func_scope_idx].locals;
-    for binding in &analysis.scopes[scope_idx].bindings {
+    let scope = &analysis.scopes[scope_idx];
+    for binding in &scope.bindings {
         let op = match binding.kind {
             BindingKind::Let | BindingKind::Const | BindingKind::Class => Op::FreshLocal,
-            BindingKind::Function | BindingKind::CatchParam => Op::CloseLocal,
+            BindingKind::Function | BindingKind::CatchParam => {
+                if !scope.is_captured(binding.name) {
+                    continue;
+                }
+                Op::CloseLocal
+            }
             BindingKind::Var | BindingKind::Param | BindingKind::Implicit | BindingKind::Import => {
                 debug_assert!(false, "{:?} binding below a root scope", binding.kind);
                 continue;
@@ -626,9 +634,6 @@ mod tests {
         assert_eq!(
             fc.bytecode,
             [
-                Op::CloseLocal as u8,
-                0,
-                0,
                 Op::PushTrue as u8,
                 Op::Closure as u8,
                 0,
