@@ -18,7 +18,7 @@ use super::natives_promise::native_queue_microtask;
 use super::natives_timer::{
     native_clear_interval, native_clear_timeout, native_set_interval, native_set_timeout,
 };
-use super::shape::{self, PropertyAttrs};
+use super::shape::PropertyAttrs;
 use super::value::{JsValue, Object, ObjectKind, PropertyStorage, PropertyValue};
 #[cfg(all(test, feature = "engine"))]
 use super::value::{NativeContext, VmError};
@@ -64,13 +64,12 @@ impl VmInner {
         // `HostData::window_entity()` value on every bind; `Vm::unbind`
         // resets it back to `0`.
         //
-        // Writes through this object are mirrored into the `globals`
-        // HashMap, and reads fall back to `globals` so `this.<prop>`
-        // stays consistent with bare identifier access in non-strict
-        // functions (§10.2.1.2).
+        // Its own properties are the only place for global values. It starts
+        // as a dictionary: a shape for each of the names would copy the
+        // layout table once per registration.
         let global_obj = self.alloc_object(Object {
             kind: ObjectKind::HostObject { entity_bits: 0 },
-            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+            storage: PropertyStorage::dictionary(),
             prototype: None, // chain finalised after Window.prototype exists
             extensible: true,
         });
@@ -487,10 +486,8 @@ impl VmInner {
             // `Crypto.prototype.subtle` accessor can reference
             // `subtle_crypto_prototype` when it allocates the cached
             // wrapper via `alloc_or_cached_subtle_crypto`.  Crypto's
-            // `register_*` eagerly installs `globalThis.crypto` as a
-            // data property — must land before `register_window_prototype`
-            // for shape parity with the surrounding `navigator` /
-            // `performance` data-property neighbours.
+            // `register_*` eagerly installs `crypto` as a data property of
+            // the object `scope_member_holder` picks.
             self.register_subtle_crypto_global();
             self.register_crypto_key_global();
             self.register_crypto_global();
@@ -961,7 +958,7 @@ impl VmInner {
         // `cfg(test)`; real APIs stay `Modern` in A1 (no behavior change in
         // production builds).
         //   • seam-2 (direct `register_*_global`): `__a1LegacyProbe` via
-        //     `globals.insert` (F9's "direct table/global installs").
+        //     `define_global_property` (F9's "direct table/global installs").
         //   • seam-1 (method/accessor **table** install): `__a1LegacyAccessorProbe`
         //     via `install_ro_accessors` — the property-absence lever the
         //     window-storage / `document.cookie` / live-collection installs use.

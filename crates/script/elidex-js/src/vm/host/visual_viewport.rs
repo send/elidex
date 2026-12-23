@@ -60,8 +60,7 @@
 //! **no-setter RO accessor on `Window.prototype`** whose getter returns the
 //! cached singleton `ObjectId`,
 //! giving it the same treatment its sibling `[Replaceable]` Window
-//! attrs (`innerWidth` / `scrollX` / `devicePixelRatio`) already use — replacing
-//! the anomalous writable `globals.insert`. (Proper `[Replaceable]`
+//! attrs (`innerWidth` / `scrollX` / `devicePixelRatio`) already use. (Proper `[Replaceable]`
 //! value-shadowing is implemented for NONE of the family → deferred engine-wide,
 //! `#11-window-platform-object-rigor-engine-wide`.) The singleton is cached in
 //! `VmInner::visual_viewport_instance` (rooted via the GC proto-roots, SameObject

@@ -318,7 +318,7 @@ impl VmInner {
     /// Allocate one subclass `Xxx.prototype → %TypedArray%.prototype`
     /// + constructor `Xxx → %TypedArray%` (via prototype link),
     ///   install `BYTES_PER_ELEMENT` on both ctor and prototype, and
-    ///   expose the ctor on `globals`.
+    ///   expose the ctor on the global object.
     ///
     /// Per PR5b D4 per-interface brand wrappers lesson, each
     /// subclass gets its own static native fn so error messages

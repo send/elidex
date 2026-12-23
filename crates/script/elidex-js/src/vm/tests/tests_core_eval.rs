@@ -7,7 +7,7 @@
 //! `StringPool` / object-heap / globals plumbing, ES2020 spec
 //! corners, TDZ, `instanceof` / `in`, `delete`, prefix/postfix
 //! property mutation, spread, prototype-chain `for-in`, function
-//! hoisting, and the `globalThis` ↔ globals-HashMap fallback.
+//! hoisting, and `globalThis` members read as identifiers.
 
 use super::super::pools::StringPool;
 use super::super::shape::ROOT_SHAPE;
@@ -801,14 +801,13 @@ fn eval_function_hoisting() {
 }
 
 #[test]
-fn eval_global_object_property_lookup_falls_back_to_globals() {
-    // Explicit `globalThis` receiver exercises the globals HashMap → global
-    // object property-lookup fallback.
+fn eval_global_object_member_reads_a_builtin() {
+    // A builtin is an own property of the global object.
     assert_eq!(eval_string("typeof globalThis.Math;"), "object",);
 }
 
 #[test]
-fn eval_global_object_set_property_syncs_to_globals() {
+fn eval_global_object_member_write_is_read_by_identifier() {
     // Writing to `globalThis.<prop>` must be visible via bare identifier
     // lookup (GetGlobal).
     assert_eq!(eval_number("globalThis.testGlobal = 42; testGlobal;"), 42.0,);

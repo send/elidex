@@ -139,7 +139,7 @@ fn build_decoder(encoding: &'static Encoding, ignore_bom: bool) -> encoding_rs::
 impl VmInner {
     /// Allocate `TextEncoder.prototype`, install its accessor /
     /// method suite, and expose the `TextEncoder` constructor on
-    /// `globals`.  Runs during `register_globals()` after
+    /// the global object.  Runs during `register_globals()` after
     /// `register_typed_array_prototype_global` (TextEncoder.encode
     /// allocates `Uint8Array` instances).
     ///
@@ -210,7 +210,7 @@ impl VmInner {
 
     /// Allocate `TextDecoder.prototype`, install its accessor /
     /// method suite, and expose the `TextDecoder` constructor on
-    /// `globals`.  Must run during `register_globals()` after
+    /// the global object.  Must run during `register_globals()` after
     /// `register_text_encoder_global` — ordering is cosmetic; the
     /// two interfaces are independent.
     ///

@@ -30,6 +30,7 @@ mod dispatch_objects;
 mod error;
 pub mod frame;
 pub(crate) mod gc;
+mod global_env;
 mod globals;
 mod globals_async;
 mod globals_errors;
@@ -216,7 +217,6 @@ pub(crate) struct VmInner {
     pub(crate) compiled_functions: Vec<CompiledFunction>,
     pub(crate) upvalues: Vec<frame::Upvalue>,
     pub(crate) free_upvalues: Vec<u32>,
-    pub(crate) globals: HashMap<StringId, JsValue>,
     /// Symbol table: indexed by `SymbolId`.
     pub(crate) symbols: Vec<SymbolRecord>,
     /// Global Symbol registry for `Symbol.for()` / `Symbol.keyFor()`.

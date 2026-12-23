@@ -528,7 +528,7 @@ impl VmInner {
         // Extensions to the Window Interface) — `[SameObject, Replaceable]`
         // readonly attributes installed as no-setter RO accessors returning the
         // cached singleton, NOT a
-        // writable `globals.insert`. This normalizes them onto the same
+        // writable data property. This normalizes them onto the same
         // treatment their sibling `[Replaceable]` Window attrs above
         // (`innerWidth` / `scrollX` / `devicePixelRatio`) already use; assigning
         // `screen = …` hits the inherited-no-setter branch (a silent no-op in

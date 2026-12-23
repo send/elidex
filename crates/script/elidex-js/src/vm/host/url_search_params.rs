@@ -71,7 +71,7 @@ use super::pair_iterator::{Kind, Source};
 impl VmInner {
     /// Allocate `URLSearchParams.prototype`, install its method
     /// suite + `[Symbol.iterator]`, and expose the
-    /// `URLSearchParams` constructor on `globals`.
+    /// `URLSearchParams` constructor on the global object.
     ///
     /// Called from `register_globals()` after `register_prototypes`
     /// (which populates `object_prototype`).

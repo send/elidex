@@ -149,7 +149,7 @@ pub(crate) enum HeadersGuard {
 impl VmInner {
     /// Allocate `Headers.prototype`, install its native methods +
     /// `[Symbol.iterator]`, and expose the `Headers` constructor
-    /// on `globals`.
+    /// on the global object.
     ///
     /// Called from `register_globals()` after `register_prototypes`
     /// (which populates `object_prototype`).

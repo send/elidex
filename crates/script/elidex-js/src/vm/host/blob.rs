@@ -80,7 +80,7 @@ pub(crate) struct BlobData {
 
 impl VmInner {
     /// Allocate `Blob.prototype`, install its accessor / method
-    /// suite, and expose the `Blob` constructor on `globals`.
+    /// suite, and expose the `Blob` constructor on the global object.
     ///
     /// Runs during `register_globals()` after `register_prototypes`.
     ///

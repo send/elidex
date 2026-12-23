@@ -91,7 +91,7 @@ pub(crate) struct UrlState {
 
 impl VmInner {
     /// Allocate `URL.prototype`, install its method suite, and
-    /// expose the `URL` constructor on `globals`.
+    /// expose the `URL` constructor on the global object.
     ///
     /// Called from `register_globals()` after
     /// `register_url_search_params_global()` (with

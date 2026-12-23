@@ -11,13 +11,6 @@
 //! classes + `validate` + `compile` (sync wrapper resolving a
 //! Promise).  Stage 3 wires `instantiate` + `Instance` ctor + exports
 //! exotic.  Stage 4 wires `Memory` / `Table` / `Global` ctors.
-//!
-//! `WebAssembly` ships via the `globals` bag, which gives it the
-//! writable + configurable + enumerable shape that bag uses for all
-//! native namespaces (`Math` / `JSON` share the same enumerable diff
-//! vs the §5 IDL — `{enumerable: false}` requires a separate global-
-//! object property descriptor walk and is deferred to a future polish
-//! pass; see the in-fn comment near `globals.insert` for context).
 
 use super::super::super::error::VmError;
 use super::super::super::natives_promise::{create_promise, settle_promise};
@@ -41,19 +34,13 @@ impl VmInner {
     /// Allocates the namespace as a plain `ObjectKind::Ordinary`
     /// chained to `Object.prototype`, populates it with the 3 static
     /// methods + `Module` constructor + 3 error class constructors,
-    /// then exposes on `globals["WebAssembly"]`.
+    /// then exposes it as the `WebAssembly` global.
     ///
     /// Runs during [`Self::register_globals`] after both:
     /// - `register_error_constructors` (for `error_prototype` — wasm
     ///   error subclasses chain to it)
     /// - `register_array_buffer_global` (for `extract_buffer_source_bytes`
     ///   detached-check reachable at Module ctor)
-    ///
-    /// Per §5 IDL the namespace itself is writable + configurable +
-    /// `{enumerable: false}`; we install via the `globals` bag (same
-    /// path `Math` / `JSON` take in this VM) which is enumerable.  The
-    /// enumerable diff is accepted in v1 — see the in-fn comment by
-    /// `globals.insert` for the polish-pass deferral.
     ///
     /// # Panics
     ///
@@ -361,13 +348,8 @@ impl VmInner {
         // on the namespace + populate `wasm_*_error_prototype` slots.
         self.install_wasm_error_classes(namespace_id);
 
-        // §5 IDL — WebAssembly namespace is writable + configurable but
-        // NOT enumerable.  `globals` is the writable-configurable
-        // enumerable bag; for an enumerable=false attr we'd need to
-        // walk the global-object property descriptor.  Most native
-        // namespaces (Math / JSON) land via `globals` and accept the
-        // enumerable diff in v1 (deferred to a future polish pass —
-        // matches boa parity at `register_wasm`).
+        // A namespace object is { W, ¬E, C } on the global object (Web IDL
+        // §3.8, define the global property references, step 5).
         let webassembly_sid = self.strings.intern("WebAssembly");
         self.define_global_property(
             webassembly_sid,

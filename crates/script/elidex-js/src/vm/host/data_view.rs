@@ -43,7 +43,7 @@ use super::super::{NativeFn, VmInner};
 
 impl VmInner {
     /// Allocate `DataView.prototype`, install the accessor / method
-    /// suite, and expose the `DataView` constructor on `globals`.
+    /// suite, and expose the `DataView` constructor on the global object.
     /// Must run during `register_globals()` after
     /// `register_array_buffer_global` (DataView's backing store IS
     /// ArrayBuffer — `array_buffer_byte_length` helper is consumed

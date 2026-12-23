@@ -88,7 +88,7 @@ pub(crate) struct FormDataEntry {
 impl VmInner {
     /// Allocate `FormData.prototype`, install its method suite +
     /// `[Symbol.iterator]`, and expose the `FormData` constructor
-    /// on `globals`.
+    /// on the global object.
     ///
     /// Called from `register_globals()` after `register_blob_global`
     /// so that the Blob fast path inside `append` / `set` can rely

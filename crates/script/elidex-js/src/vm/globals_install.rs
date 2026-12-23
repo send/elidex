@@ -8,8 +8,11 @@
 
 use super::shape::{self, PropertyAttrs};
 use super::value::{
-    JsValue, Object, ObjectKind, PropertyKey, PropertyStorage, PropertyValue, StringId,
+    JsValue, Object, ObjectId, ObjectKind, Property, PropertyKey, PropertyStorage, PropertyValue,
+    StringId,
 };
+#[cfg(feature = "engine")]
+use super::GlobalScopeKind;
 use super::{NativeFn, VmInner};
 #[cfg(feature = "engine")]
 use elidex_plugin::{DomSpecLevel, WebApiSpecLevel};
@@ -21,22 +24,56 @@ impl VmInner {
         &mut self,
         name: StringId,
         value: PropertyValue,
-        _attrs: PropertyAttrs,
+        attrs: PropertyAttrs,
     ) {
-        let PropertyValue::Data(value) = value else {
-            unreachable!("the global value map holds data only");
-        };
-        self.globals.insert(name, value);
+        self.define_on_scope_object(self.global_object, name, value, attrs);
     }
 
-    /// Define a member of the scope interface every kind of global shares.
+    /// Define a member of WindowOrWorkerGlobalScope or WorkerGlobalScope on
+    /// the object that holds it ([`Self::scope_member_holder`]).
     pub(super) fn define_scope_member(
         &mut self,
         name: StringId,
         value: PropertyValue,
         attrs: PropertyAttrs,
     ) {
-        self.define_global_property(name, value, attrs);
+        self.define_on_scope_object(self.scope_member_holder(), name, value, attrs);
+    }
+
+    /// The object that has the members of the scope interfaces. Web IDL §3.8
+    /// defines the regular members of an interface on the global object itself
+    /// when the interface is declared `[Global]`: `Window` is, while
+    /// `WorkerGlobalScope` is not, so a worker's are on the scope prototype.
+    fn scope_member_holder(&self) -> ObjectId {
+        #[cfg(feature = "engine")]
+        {
+            let holder = match self.global_scope_kind {
+                GlobalScopeKind::Window => Some(self.global_object),
+                GlobalScopeKind::DedicatedWorker { .. } => self.worker_scope_prototype,
+                GlobalScopeKind::ServiceWorker { .. } => self.service_worker_scope_prototype,
+            };
+            holder.expect("alloc_scope_prototype ran first")
+        }
+        #[cfg(not(feature = "engine"))]
+        self.global_object
+    }
+
+    /// Write a complete property, new or over the one stored. A new name on a
+    /// non-extensible object is refused silently.
+    fn define_on_scope_object(
+        &mut self,
+        holder: ObjectId,
+        name: StringId,
+        value: PropertyValue,
+        attrs: PropertyAttrs,
+    ) {
+        let key = PropertyKey::String(name);
+        let object = self.get_object(holder);
+        if !object.extensible && object.storage.get(key, &self.shapes).is_none() {
+            return;
+        }
+        self.write_own_property(holder, key, Property::from_attrs(value, attrs))
+            .expect("only an array's own properties can refuse a write");
     }
 
     /// Helper: register a native function as a property of the global object.

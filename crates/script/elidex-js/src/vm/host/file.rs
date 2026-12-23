@@ -76,7 +76,7 @@ pub(crate) struct FileSideData {
 impl VmInner {
     /// Allocate `File.prototype` (chains through `Blob.prototype` per
     /// FileAPI §4 inheritance), install the `name` + `lastModified`
-    /// accessors, and expose the `File` constructor on `globals`.
+    /// accessors, and expose the `File` constructor on the global object.
     ///
     /// Must run after `register_blob_global` because the prototype
     /// chains on `blob_prototype`.

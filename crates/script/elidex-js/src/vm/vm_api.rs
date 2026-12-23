@@ -7,7 +7,10 @@
 use crate::bytecode::compiled::CompiledFunction;
 
 use super::frame::Upvalue;
-use super::value::{FuncId, JsValue, Object, ObjectId, StringId, UpvalueId, VmError};
+use super::shape::PropertyAttrs;
+use super::value::{
+    FuncId, JsValue, Object, ObjectId, PropertyValue, StringId, UpvalueId, VmError,
+};
 use super::{host_data, Vm};
 
 impl Vm {
@@ -746,7 +749,7 @@ impl Vm {
         self.inner.idb_backend = Some(backend);
     }
 
-    /// Install a new global variable.
+    /// Define a property of the global object ([`Vm::set_global_checked`]).
     ///
     /// Reusing a name is normally a bug — shell host globals and JS-visible
     /// built-ins must not collide — so this convenience method ignores any
@@ -756,16 +759,23 @@ impl Vm {
         let _ = self.set_global_checked(name, value);
     }
 
-    /// Install a new global variable and return the previous value, if any.
+    /// Define a writable, enumerable, configurable data property of the global
+    /// object and return the value of the own data property it replaces, if
+    /// any. Does nothing for a new name once script has made the global object
+    /// non-extensible.
     pub fn set_global_checked(&mut self, name: &str, value: JsValue) -> Option<JsValue> {
         let id = self.inner.strings.intern(name);
-        self.inner.globals.insert(id, value)
+        let previous = self.inner.own_global_data(id);
+        self.inner
+            .define_global_property(id, PropertyValue::Data(value), PropertyAttrs::DATA);
+        previous
     }
 
-    /// Get a global variable.
+    /// The value of an own data property of the global object. `None` for an
+    /// absent name and for an accessor, whose getter is not run.
     pub fn get_global(&self, name: &str) -> Option<JsValue> {
         let sid = self.inner.strings.lookup(name)?;
-        self.inner.globals.get(&sid).copied()
+        self.inner.own_global_data(sid)
     }
 }
 

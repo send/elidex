@@ -127,7 +127,7 @@ pub(crate) struct FileReaderSideData {
 impl VmInner {
     /// Allocate `FileReader.prototype` (chains to
     /// `EventTarget.prototype`), install accessor / method suite,
-    /// expose `FileReader` constructor on `globals` along with EMPTY
+    /// expose `FileReader` constructor on the global object along with EMPTY
     /// / LOADING / DONE constants on both ctor and prototype.
     pub(in crate::vm) fn register_file_reader_global(&mut self) {
         let et_proto = self
