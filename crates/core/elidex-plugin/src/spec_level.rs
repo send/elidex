@@ -138,10 +138,9 @@ impl EngineMode {
 /// Derived once at VM construction from an [`EngineMode`]
 /// ([`EngineMode::spec_level_policy`]) and asked, at each install seam,
 /// whether an API of a given spec level installs for this session. Shared by
-/// the Web-API ([`installs`](SpecLevelPolicy::installs)) and DOM
-/// ([`installs_dom`](SpecLevelPolicy::installs_dom)) surfaces, which gate
-/// `Legacy` identically; the struct can grow fields if a future mode needs the
-/// two surfaces to diverge.
+/// the Web API ([`Self::installs`]), DOM ([`Self::installs_dom`]) and
+/// ECMAScript ([`Self::installs_es`]) surfaces. All three use the same
+/// policy for legacy features.
 ///
 /// The field is phrased as an *exclusion* (`exclude_legacy`) so the derived
 /// [`Default`] (all-false = nothing excluded) equals
