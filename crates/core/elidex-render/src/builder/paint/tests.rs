@@ -544,3 +544,23 @@ fn column_rule_single_column_no_rule() {
     emit_column_rules(&lb, &style, &info, &mut dl);
     assert!(dl.is_empty());
 }
+
+#[test]
+fn column_rule_of_zero_length_no_output() {
+    for (rule_style, writing_mode) in [
+        (BorderStyle::Solid, elidex_plugin::WritingMode::HorizontalTb),
+        (
+            BorderStyle::Dotted,
+            elidex_plugin::WritingMode::HorizontalTb,
+        ),
+        (BorderStyle::Dotted, elidex_plugin::WritingMode::VerticalRl),
+    ] {
+        let segments = vec![(3, 0.0, 0.0), (2, 0.0, 50.0)];
+        let (lb, style, mut info) =
+            make_column_rule_fixtures(rule_style, 4.0, CssColor::BLACK, segments);
+        info.writing_mode = writing_mode;
+        let mut dl = DisplayList::default();
+        emit_column_rules(&lb, &style, &info, &mut dl);
+        assert_eq!(dl.len(), 1, "only the segment with a length has its rule");
+    }
+}
