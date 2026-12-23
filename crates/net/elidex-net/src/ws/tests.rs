@@ -5,6 +5,44 @@
 use super::io_loop::{send_close_frame, send_frame, SendFrameOutcome};
 use super::*;
 
+fn spawn_loopback(url: url::Url, protocols: Vec<String>, origin: String) -> WsHandle {
+    let (_, port) = ws_command_channel();
+    spawn_with_dial(
+        url,
+        protocols,
+        origin,
+        port,
+        crate::connector::TcpDial::LOOPBACK,
+    )
+}
+
+#[test]
+fn streaming_policy_applies_before_both_upgrades() {
+    for scheme in ["ws", "wss"] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url =
+            url::Url::parse(&format!("{scheme}://{}/", listener.local_addr().unwrap())).unwrap();
+        let worker = spawn_ws_thread(url, vec![], "http://example.com".into());
+        assert!(matches!(
+            worker
+                .event_rx
+                .recv_timeout(std::time::Duration::from_secs(3)),
+            Ok(WsEvent::Closed {
+                code: 1006,
+                failed: true,
+                was_clean: false,
+                ..
+            })
+        ));
+        worker.thread.unwrap().join().unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+}
+
 #[test]
 fn ws_id_unique() {
     let a = WsId::next();
@@ -150,7 +188,7 @@ fn ws_worker_exits_on_cancel_during_silent_handshake() {
     });
 
     let url = url::Url::parse(&format!("ws://127.0.0.1:{}/", addr.port())).unwrap();
-    let mut handle = spawn_ws_thread(url, Vec::new(), "http://example.com".to_string());
+    let mut handle = spawn_loopback(url, Vec::new(), "http://example.com".to_string());
 
     // Yield so the worker reaches the response-read await
     // (TCP connect + request write happen synchronously
@@ -393,7 +431,7 @@ fn feedback_order_close_during_pending_upgrade() {
     use std::time::Duration;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = url::Url::parse(&format!("wss://{}/", listener.local_addr().unwrap())).unwrap();
-    let handle = spawn_ws_thread(url, vec![], "https://example.com".into());
+    let handle = spawn_loopback(url, vec![], "https://example.com".into());
     let (_silent_peer, _) = listener.accept().unwrap();
     handle
         .command_tx
@@ -456,7 +494,7 @@ fn connected_loopback_pair() -> (
 ) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = url::Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
-    let handle = spawn_ws_thread(url, vec![], "http://example.com".into());
+    let handle = spawn_loopback(url, vec![], "http://example.com".into());
     let (stream, _) = listener.accept().unwrap();
     stream
         .set_read_timeout(Some(std::time::Duration::from_secs(3)))

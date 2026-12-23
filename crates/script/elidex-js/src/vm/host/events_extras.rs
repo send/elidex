@@ -141,8 +141,114 @@ fn read_uint16(
 }
 
 // ---------------------------------------------------------------------------
-// VmInner: registration glue
+// Trusted events at the global
 // ---------------------------------------------------------------------------
+
+impl VmInner {
+    /// HTML §8.1.4.7 and §8.1.6.4. Only unhandledrejection is cancelable.
+    pub(in crate::vm) fn fire_rejection_event(
+        &mut self,
+        promise: ObjectId,
+        unhandled: bool,
+    ) -> bool {
+        let Some(host) = self.host_data.as_deref().filter(|host| host.is_bound()) else {
+            return false;
+        };
+        let Some(target) =
+            host.window_entity()
+                .or_else(|| match self.get_object(self.global_object).kind {
+                    ObjectKind::HostObject { entity_bits } => {
+                        elidex_ecs::Entity::from_bits(entity_bits)
+                    }
+                    _ => None,
+                })
+        else {
+            return false;
+        };
+        let ObjectKind::Promise(state) = &self.get_object(promise).kind else {
+            return false;
+        };
+        let reason = state.result;
+        let ty = if unhandled {
+            self.well_known.unhandledrejection
+        } else {
+            self.strings.intern("rejectionhandled")
+        };
+        let shape = self
+            .precomputed_event_shapes
+            .as_ref()
+            .expect("event shapes")
+            .promise_rejection_event;
+        self.fire_global_event(
+            target,
+            ty,
+            EventInit {
+                bubbles: false,
+                cancelable: unhandled,
+                composed: false,
+            },
+            shape,
+            self.promise_rejection_event_prototype,
+            vec![
+                PropertyValue::Data(JsValue::Object(promise)),
+                PropertyValue::Data(reason),
+            ],
+        )
+    }
+
+    /// Dispatch a trusted event at the global and return whether it was canceled.
+    pub(super) fn fire_global_event(
+        &mut self,
+        target: elidex_ecs::Entity,
+        type_sid: StringId,
+        init: EventInit,
+        shape: ShapeId,
+        proto_override: Option<ObjectId>,
+        payload_slots: Vec<PropertyValue>,
+    ) -> bool {
+        // Build + GC-root the event inside a `push_stack_scope`: pin any
+        // Object-valued payload slot (a 5c `history.state` object; 5b's null +
+        // hashchange strings have none) across `create_fresh_event_object`'s
+        // internal alloc, then release once the event holds the slots AND is
+        // bracketed in `dispatched_events` (a real GC root). Mirrors
+        // `fire_vm_event_unchecked`.
+        let event_id = {
+            let mut frame = self.push_stack_scope();
+            for slot in &payload_slots {
+                if let PropertyValue::Data(v @ JsValue::Object(_)) = slot {
+                    frame.stack.push(*v);
+                }
+            }
+            // Call-mode + `Undefined` receiver allocates a fresh trusted `Event`
+            // (`is_trusted = true`) and appends `payload_slots` in `shape` order.
+            let id = frame.create_fresh_event_object(
+                JsValue::Undefined,
+                type_sid,
+                init,
+                shape,
+                payload_slots,
+                true,
+                super::super::value::CallMode::Call,
+            );
+            if let Some(proto) = proto_override {
+                frame.get_object_mut(id).prototype = Some(proto);
+            }
+            // §2.9 step 1 dispatch flag + GC root for the dispatch window.
+            frame.dispatched_events.insert(id);
+            id
+        };
+
+        // `dispatch_script_event` seeds `target`/`currentTarget` to the global
+        // wrapper and clears them at finalize, so the `Null` seed is correct.
+        let mut ctx = NativeContext::new_call(self);
+        let canceled = matches!(
+            super::event_target_dispatch::dispatch_script_event(&mut ctx, event_id, target),
+            Ok(false)
+        );
+        self.dispatched_events.remove(&event_id);
+        canceled
+    }
+}
 
 impl VmInner {
     pub(in crate::vm) fn register_promise_rejection_event_global(&mut self) {

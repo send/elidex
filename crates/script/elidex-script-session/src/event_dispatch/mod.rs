@@ -59,9 +59,8 @@ pub struct DispatchEvent {
     ///
     /// Contains all entities in the event propagation path, including shadow
     /// root entities for composed events. Set by `script_dispatch_event_core()`
-    /// and the VM dispatch walk from [`DispatchPlan::path`], and by hand
-    /// (`[document]`) for the VM's `unhandledrejection` dispatch; empty before a
-    /// dispatch and not cleared after it. Script does not read this field: the
+    /// and the VM dispatch walk from [`DispatchPlan::path`]. Empty before a
+    /// dispatch and retained afterward. Script does not read this field: the
     /// VM's `composedPath()` reads the Event object's own path slot, seeded
     /// from it. The script `dispatchEvent` walk clears that slot on return, so
     /// a kept Event then gives an empty list (§2.2 `composedPath()` step 3); the

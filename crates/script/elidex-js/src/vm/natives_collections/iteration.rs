@@ -127,18 +127,7 @@ impl VmInner {
             prototype: Some(parent),
             extensible: true,
         });
-        let tag = self
-            .strings
-            .intern(if MAP { "Map Iterator" } else { "Set Iterator" });
-        self.define_shaped_property(
-            iter,
-            PropertyKey::Symbol(self.well_known_symbols.to_string_tag),
-            PropertyValue::Data(JsValue::String(tag)),
-            PropertyAttrs {
-                writable: false,
-                ..PropertyAttrs::METHOD
-            },
-        );
+        self.install_builtin_tag(iter, if MAP { "Map Iterator" } else { "Set Iterator" });
         let mut install = |target, name: &str, func: NativeFn| {
             let sid = self.strings.intern(name);
             let id = self.install_native_method(target, sid, func, PropertyAttrs::METHOD);

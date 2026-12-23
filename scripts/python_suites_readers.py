@@ -1,7 +1,9 @@
 """Readers for `.github/workflows/ci.yml` and `mise.toml` (slice A-iii; python-pin PR-1).
 
 Used only by `test_python_suites_ci.py` (which also pins the `changes` job and the path-filter file,
-`gate_problems`, and the record of the real dorny run, `e4_problems`). `ci.yml` is read as text (no stdlib YAML parser exists
+`gate_problems`, and the record of the real dorny run, `e4_problems`) and `test_python_suites_gates.py`
+(the jobs that end with the comparison,
+`gate_job_problems` and `nextest_problems`). `ci.yml` is read as text (no stdlib YAML parser exists
 on any version): the YAML reader models a stated subset and raises `ReaderError` naming the line
 on anything else inside the regions it reads; its grammar is stated on the reader. `mise.toml` is
 read with `tomllib`, which every interpreter the driver admits has. Not a set member, no tests,
@@ -657,6 +659,10 @@ def _plain(v):
     return isinstance(v, YScalar) and v.style in ("plain", "quoted")
 
 
+def _is(value, text):
+    return _plain(value) and str(value) == text
+
+
 DORNY_PREFIX = "dorny/paths-filter@"
 
 
@@ -728,9 +734,9 @@ def gate_problems(text, filter_text):
             job = wf.job(n)
             if not isinstance(job, YMap):
                 continue
-            if not (_plain(job.get("needs")) and str(job["needs"]) == CHANGES_JOB):
+            if not _is(job.get("needs"), CHANGES_JOB):
                 out.append("job %s: `needs` is not exactly `changes`" % n)
-            if not (_plain(job.get("if")) and str(job["if"]) == _gate_if(output)):
+            if not _is(job.get("if"), _gate_if(output)):
                 out.append("job %s: `if` is not exactly %r" % (n, _gate_if(output)))
         for n in UNGATED:
             job = wf.job(n)
@@ -786,4 +792,117 @@ def e4_problems(text, record, expected):
     obs = record["observed"]
     if not (isinstance(obs, dict) and all(isinstance(v, bool) for v in obs.values())) or obs != expected:
         out.append("DORNY_E4_RUN observed %r differs from E4_EXPECTED %r" % (record["observed"], expected))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------
+# Each `[[job]]` of the gate table is a job that ends with the comparison of its test results (plan of
+# record: docs/plans/2026-12-gc1-gate-table-and-known-failures.md, 4.5). Only `name` and `legs` of a job
+# are read here; the form of the table is `gate_files`'s.
+
+GATE_JOB_KEYS = {"name", "needs", "if", "timeout-minutes", "strategy", "runs-on", "steps"}
+GATE_TEST_RUN = "cargo nextest run --workspace --all-features --profile ci"
+GATE_COMPARE_RUN = "python scripts/gate_results.py --job %s --leg ${{ runner.os }}"
+
+
+def _runs(step, command):
+    return isinstance(step, YMap) and _is(step.get("run"), command)
+
+
+def _installs_the_pin(step):
+    if not (set(step) == {"uses", "with"} and str(step["uses"]).startswith("actions/setup-python@")):
+        return False
+    with_ = step["with"]
+    return isinstance(with_, YMap) and set(with_) == {"python-version-file"} and _is(with_["python-version-file"], ".tool-versions")
+
+
+def _matrix_problems(job, images):
+    strategy = job.get("strategy")
+    if not (isinstance(strategy, YMap) and set(strategy) == {"fail-fast", "matrix"}):
+        return ["`strategy` is not exactly `fail-fast` and `matrix`"]
+    out = []
+    fail_fast = strategy["fail-fast"]
+    if not (isinstance(fail_fast, YScalar) and fail_fast.style == "plain" and fail_fast == "false"):
+        out.append("`fail-fast` is not false")
+    matrix = strategy["matrix"]
+    if not (isinstance(matrix, YMap) and set(matrix) == {"os"} and isinstance(matrix["os"], YSeq)
+            and sorted(matrix["os"]) == sorted(images)):
+        out.append("`matrix` is not the one axis `os` with the images of the table's legs %s" % sorted(images))
+    return out
+
+
+def _gate_job_shape(name, job, images):
+    """W1 to W4 for one job."""
+    if not isinstance(job, YMap):
+        return ["W1: job %s is not in ci.yml" % name]
+    out = ["W1: job %s: key %r is outside %s" % (name, k, sorted(GATE_JOB_KEYS)) for k in sorted(set(job) - GATE_JOB_KEYS)]
+    steps = job.get("steps")
+    if not (isinstance(steps, YSeq) and steps and all(isinstance(s, YMap) for s in steps)):
+        return out + ["W1: job %s: `steps` is not a list of steps" % name]
+    tests = [s for s in steps if _runs(s, GATE_TEST_RUN)]
+    if len(tests) != 1 or set(tests[0]) - {"name", "run"}:
+        out.append("W2: job %s: not exactly one step, of `name` and `run` alone, that runs %r" % (name, GATE_TEST_RUN))
+    compare = GATE_COMPARE_RUN % name
+    if not (_runs(steps[-1], compare) and set(steps[-1]) == {"name", "run"}):
+        out.append("W3: job %s: the last step is not `name` and `run: %s`" % (name, compare))
+    if not (len(steps) > 1 and _installs_the_pin(steps[-2])):
+        out.append("W3: job %s: the last but one step is not exactly `actions/setup-python` reading .tool-versions" % name)
+    out += ["W4: job %s: %s" % (name, p) for p in _matrix_problems(job, images)]
+    if not _is(job.get("runs-on"), "${{ matrix.os }}"):
+        out.append("W4: job %s: `runs-on` is not the matrix axis" % name)
+    if any("continue-on-error" in s for s in steps):
+        out.append("W4: job %s: a step has `continue-on-error`" % name)
+    return out
+
+
+def gate_job_problems(ci_text, table_text):
+    """W1 to W4 for each `[[job]]` of the table over ci.yml's text, and W6 (the table has `check`)."""
+    try:
+        jobs = tomllib.loads(table_text).get("job", [])
+        wf = Workflow(ci_text)
+        out = []
+        for entry in jobs:
+            name = entry.get("name")
+            out += _gate_job_shape(name, wf.job(name), list(entry.get("legs", {}).values()))
+    except (ReaderError, tomllib.TOMLDecodeError) as e:
+        return [str(e)]
+    if "check" not in [entry.get("name") for entry in jobs]:
+        out.append("W6: the table has no [[job]] named `check`")
+    return out
+
+
+# The keys the nextest configuration may have. The list is closed: nextest has keys that change which tests
+# run or what counts as passed, and gains more, so a new key needs somebody to look at it.
+NEXTEST_KEYS = {
+    "profile.default.fail-fast",
+    "profile.default.test-threads",
+    "profile.default.slow-timeout.period",
+    "profile.default.slow-timeout.terminate-after",
+    "profile.ci.fail-fast",
+    "profile.ci.junit.path",
+}
+
+
+def _leaves(node, path=()):
+    """(path, value) for each value that holds no further key. An array of tables adds `[]` to its path."""
+    if isinstance(node, dict) and node:
+        for key, value in node.items():
+            yield from _leaves(value, path + (key,))
+    elif isinstance(node, list) and any(isinstance(v, dict) for v in node):
+        for value in node:
+            yield from _leaves(value, path + ("[]",))
+    else:
+        yield path, node
+
+
+def nextest_problems(text):
+    """W5 over the nextest configuration: no key outside `NEXTEST_KEYS`, and the report's path."""
+    try:
+        leaves = dict(_leaves(tomllib.loads(text)))
+    except tomllib.TOMLDecodeError as e:
+        return [str(e)]
+    allowed = {tuple(key.split(".")) for key in NEXTEST_KEYS}
+    out = ["W5: the key `%s` is not in NEXTEST_KEYS" % ".".join(p) for p in sorted(set(leaves) - allowed) if p]
+    if leaves.get(("profile", "ci", "junit", "path")) != "junit.xml":
+        out.append("W5: `profile.ci.junit.path` is not junit.xml")
     return out

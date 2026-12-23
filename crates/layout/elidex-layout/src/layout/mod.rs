@@ -116,7 +116,7 @@ pub fn dispatch_layout_child(
     if !input.is_probe
         && input.depth == 0
         && input.viewport.is_some()
-        && dom.document_root() == Some(entity)
+        && dom.is_document_root(entity)
     {
         finish_initial_positions(dom, entity, &input, &outcome.static_positions);
         outcome.static_positions = std::collections::HashMap::new();
@@ -306,6 +306,14 @@ pub struct PageFragment {
     pub is_blank: bool,
 }
 
+/// The Document that both print entries lay out: the document root, if it has a child.
+/// An empty Document has no pages.
+#[must_use]
+pub fn document_to_print(dom: &EcsDom) -> Option<Entity> {
+    dom.document_root()
+        .filter(|&document| dom.get_first_child(document).is_some())
+}
+
 /// Layout content for paged media, producing one [`PageFragment`] per page.
 ///
 /// CSS Paged Media Level 3: fragments content across pages using the
@@ -325,16 +333,12 @@ pub fn layout_paged(
     page_ctx: &PreparedPages,
     font_db: &FontDatabase,
 ) -> Vec<PageFragment> {
-    let roots = find_roots(dom);
-    if roots.is_empty() {
+    let Some(document) = document_to_print(dom) else {
         return Vec::new();
-    }
-
-    // Use the first root for layout (typically the document root).
-    let root = roots[0];
+    };
 
     let mode = principal_writing_mode(dom);
-    let (fragments, _) = layout_pages_with_tokens(dom, root, page_ctx, font_db, mode);
+    let (fragments, _) = layout_pages_with_tokens(dom, document, page_ctx, font_db, mode);
 
     let mut pages = Vec::with_capacity(fragments.len());
     for (i, frag) in fragments.into_iter().enumerate() {
@@ -565,53 +569,29 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
     // `FragmentTree::publish_completed_screen` is `pub(crate)` to `elidex-ecs`
     // (Codex PR#488 R6).
     dom.screen_layout_pass(|dom| {
-        if let Some(document) = dom.document_root() {
-            let _ = dom
-                .world_mut()
-                .insert_one(document, ScreenViewport(viewport));
-        }
-        let roots = find_roots(dom);
+        let Some(document) = dom.document_root() else {
+            return;
+        };
+        let _ = dom
+            .world_mut()
+            .insert_one(document, ScreenViewport(viewport));
         // CSS Tables 3 §2.2.1: fixup is part of box generation, so it ends before any
         // size is measured.
-        for &root in &roots {
-            fixup_walk::fixup_before_layout(dom, root, fixup_walk::Entry::Screen);
-        }
+        fixup_walk::fixup_before_layout(dom, document, fixup_walk::Entry::Screen);
         let _after_walk = elidex_layout_table::LayoutAfterWalk::begin();
         let mode = principal_writing_mode(dom);
-        for root in roots {
-            layout_root(dom, root, viewport, font_db, mode);
-        }
+        layout_document(dom, document, viewport, font_db, mode);
     });
 }
 
-/// Find root entities for layout: parentless entities with styles or children.
-fn find_roots(dom: &EcsDom) -> Vec<Entity> {
-    dom.root_entities()
-        .into_iter()
-        .filter(|&e| {
-            dom.world().get::<&ComputedStyle>(e).is_ok() || dom.get_first_child(e).is_some()
-        })
-        .collect()
-}
-
-/// Layout starting from a root entity.
-///
-/// If the root has a `ComputedStyle` (is an element), layout it directly
-/// via the display-type dispatcher. Otherwise (document root), layout its
-/// children as block-level elements.
-fn layout_root(
+/// Lay out the children of the Document as block-level boxes in the initial BFC.
+fn layout_document(
     dom: &mut EcsDom,
-    root: Entity,
+    document: Entity,
     viewport: Size,
     font_db: &FontDatabase,
     mode: elidex_plugin::WritingMode,
 ) {
-    let root_display = dom
-        .world()
-        .get::<&ComputedStyle>(root)
-        .map(|s| s.display)
-        .ok();
-
     let root_input = LayoutInput {
         available_height_if_indefinite: None,
         basis: elidex_layout_block::PercentageBasis::from_size(
@@ -627,7 +607,7 @@ fn layout_root(
         float_ctx: None,
         scroll_limits: elidex_layout_block::ScrollLimits::root(
             mode,
-            &elidex_layout_block::get_style(dom, root),
+            &elidex_layout_block::get_style(dom, document),
             elidex_plugin::Rect::from_origin_size(elidex_plugin::Point::ZERO, viewport),
         ),
         viewport: Some(viewport),
@@ -638,19 +618,9 @@ fn layout_root(
         is_probe: false,
     };
 
-    match root_display {
-        Some(Display::None) => return,
-        None | Some(Display::Contents) => {}
-        Some(_) => {
-            dispatch_layout_child(dom, root, &root_input);
-            return;
-        }
-    }
-
-    // Both a document and a boxless root stack their children in the initial BFC.
-    let children = elidex_layout_block::composed_children_flat(dom, root);
-    let stack = stack_block_children(dom, &children, &root_input, DISPATCH, true, root);
-    finish_initial_positions(dom, root, &root_input, &stack.static_positions);
+    let children = elidex_layout_block::composed_children_flat(dom, document);
+    let stack = stack_block_children(dom, &children, &root_input, DISPATCH, true, document);
+    finish_initial_positions(dom, document, &root_input, &stack.static_positions);
 }
 
 // CSS Position 3 §2.1 and CSS Display 3 #initial-containing-block.

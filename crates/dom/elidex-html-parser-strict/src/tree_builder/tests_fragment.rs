@@ -185,7 +185,7 @@ fn fragment_roots_are_detached() {
     }
     // No synthetic `<html>` root survives in the dom.
     assert!(
-        !dom.root_entities().iter().any(|&e| dom.has_tag(e, "html")),
+        dom.query_by_tag("html").is_empty(),
         "synthetic root is despawned after detaching its children"
     );
 }

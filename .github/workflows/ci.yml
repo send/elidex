@@ -103,6 +103,16 @@ jobs:
       - name: Fixture boundary (fixtures enabled from dev-dependencies only)
         run: bash scripts/check-fixture-boundary.sh
 
+      # The comparison of the test results with `gates/table.toml`: every test a row requires of
+      # this job passed. These two stay the last steps, so no cargo step sees this Python; the
+      # shape is pinned by `scripts/test_python_suites_gates.py`.
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .tool-versions
+
+      - name: Compare the results with the gate table
+        run: python scripts/gate_results.py --job check --leg ${{ runner.os }}
+
   # Every feature-profile row, on three OS: for each workspace member, its
   # `default` row and each profile it declares, `cargo clippy -p <member> <flags>
   # -- -D warnings` and `cargo doc -p <member> --no-deps --document-private-items
@@ -266,7 +276,7 @@ jobs:
   #     if it is a command-shaped self-test (the contract is in the script header).
   #
   # The leg: one, the pin. The driver's Step 1 admits only the interpreter
-  # `.tool-versions` names, so this job's one leg is the only CI measurement of it.
+  # `.tool-versions` names, so this job's one leg is the only CI run of the suites on it.
   #
   # Timeout: a PR that adds suite cost re-derives `timeout-minutes` in the same PR
   # from its own run of this job (the job's one leg), e.g.
@@ -316,6 +326,8 @@ jobs:
   # Tooling review PR-4 (the K2 wire cut to its check) added one member
   # (`.claude/tools/test_webref_generic_core_trip_wire.py`; it builds two scratch git repos and waits on nothing)
   # and measured its run 48604151050: the one leg 64 s end to end; ceil(4 x 1.07 min) = 5, not above 24, so the value stays 24.
+  # PR #1191 (GC-1 PR-1) added two members and measured its run 51337764924: the one leg 97 s end to end;
+  # ceil(4 x 1.62 min) = 7, not above 24, so the value stays 24.
   #
   # Members are found, not listed; e.g. `.claude/tools/test_ecs_mission_ratchet.py`
   # (the whole-tree half of CLAUDE.md's supreme directive) is one like any other --
