@@ -117,8 +117,9 @@ pub(crate) fn collect_flex_items(
         // A vertical main axis: at most one measurement for the base size, the automatic
         // minimum and the contribution, made when the first of them needs it.
         let mut measured = None;
-        let hypo_main = if let Some(px) = basis {
-            sanitize(px).max(0.0)
+        // Flex base size is pre-clamp (CSS Flexbox §9.2 step 3).
+        let flex_base_size = if let Some(px) = basis {
+            sanitize(px)
         } else if !ctx.horizontal {
             main_size::measured(&mut measured, dom, child, &child_style, ctx, env).base
         } else {
@@ -168,10 +169,8 @@ pub(crate) fn collect_flex_items(
                 min_main = (min_main - pb_main).max(0.);
             }
         }
-        // Flex base size is pre-clamp (CSS Flexbox §9.2 step 3).
-        let flex_base_size = hypo_main;
-        // Clamp hypothetical main size by min/max (CSS §9.5 step 5).
-        let hypo_main = clamp_min_max(hypo_main, min_main, max_main);
+        // The hypothetical main size: clamped, and floored at zero (CSS Flexbox §9.2 step 3).
+        let hypo_main = clamp_min_max(flex_base_size, min_main, max_main).max(0.0);
 
         let cross = AxisSizing::new(&child_style, !ctx.horizontal);
         let reference = if ctx.horizontal {

@@ -96,6 +96,7 @@ impl FlexContext {
 
 /// CSS Flexbox §9.2: percentages use the physical inner main size.
 /// An unresolved percentage needs content sizing even when iteration uses a finite bound.
+/// The content-box size is not floored at zero, so `border-box` edges can make it negative.
 fn resolve_flex_basis(
     style: &ComputedStyle,
     horizontal: bool,
@@ -103,11 +104,11 @@ fn resolve_flex_basis(
     pb: f32,
 ) -> Option<f32> {
     if style.flex_basis.is_auto() {
-        return AxisSizing::new(style, horizontal).specified(reference, pb);
+        return AxisSizing::new(style, horizontal).specified_without_floor(reference, pb);
     }
     let size = style.flex_basis.used_value(reference)?;
     Some(if style.box_sizing == BoxSizing::BorderBox {
-        (size - pb).max(0.)
+        size - pb
     } else {
         size
     })
@@ -138,7 +139,8 @@ pub(crate) struct FlexItem {
     pub(crate) entity: Entity,
     pub(crate) source_order: usize,
     pub(crate) order: i32,
-    /// Flex base size before min/max clamping (CSS Flexbox §9.2 step 3).
+    /// Flex base size before min/max clamping (CSS Flexbox §9.2 step 3). It is negative where
+    /// `border-box` edges are larger than the specified size.
     pub(crate) flex_base_size: f32,
     /// Hypothetical main size: flex base size clamped by min/max (§9.5 step 5).
     pub(crate) hypo_main: f32,

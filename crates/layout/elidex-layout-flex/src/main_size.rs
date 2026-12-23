@@ -69,7 +69,9 @@ pub(crate) fn max_content_size(items: &[FlexItem], gap_main: f32) -> f32 {
             } else {
                 shrink_factor(item)
             };
-            // A zero factor does not flex, also when the fraction is infinite.
+            // A zero factor does not flex, also when the fraction is infinite. A negative
+            // shrink factor (a negative base size) comes only with a fraction of zero, because
+            // a contribution is not negative.
             let flexed = if factor > 0.0 { factor * fraction } else { 0.0 };
             (f64::from(item.flex_base_size) + flexed)
                 .min(f64::from(item.max_main))

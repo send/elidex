@@ -89,7 +89,8 @@ pub(crate) fn resolve_flexible_lengths(items: &mut [FlexItem], container_main: f
         // Step 5.3: distribute the remaining free space. A remaining space of zero is shared
         // too: an item unfrozen since an earlier round (max 400 beside a base of 200 in 600)
         // then has its flex base size, as it counts in step 5.2, not that round's target.
-        // The scaled flex shrink factor uses the inner flex base size.
+        // The scaled flex shrink factor uses the inner flex base size. That is not negative
+        // here: step 3 froze the items with a base size below the hypothetical size.
         let weight = |item: &FlexItem| {
             if grows {
                 factor(item)
