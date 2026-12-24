@@ -141,7 +141,7 @@ pub(super) fn instantiate_functions(
             FunctionCreation::Ordinary,
         )?;
         let const_idx = fc.add_constant(Constant::Function(Box::new(compiled)))?;
-        fc.emit_u32(Op::Closure, const_idx);
+        fc.emit_u32_span(Op::Closure, const_idx, prog.stmts.get(stmt_id).span);
         if is_script_top {
             declarations
                 .functions
@@ -174,6 +174,13 @@ pub(super) fn instantiate_functions(
         }
         if !declarations.functions.is_empty() || !declarations.vars.is_empty() {
             let table = fc.add_constant(Constant::GlobalDeclarations(Box::new(declarations)))?;
+            // One op checks every name, so its span is that of the whole
+            // script, from its first statement to its last.
+            let span = |id: &NodeId<Stmt>| prog.stmts.get(*id).span;
+            if let (Some(first), Some(last)) = (statements.first(), statements.last()) {
+                let script = Span::new(span(first).start, span(last).end);
+                fc.source_map.add(fc.pc(), script);
+            }
             fc.emit_u32(Op::GlobalDeclarationInstantiation, table);
         }
     }

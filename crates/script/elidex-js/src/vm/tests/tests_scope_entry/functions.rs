@@ -219,6 +219,26 @@ fn entry_bytecode_of_scripts_and_functions() {
 }
 
 #[test]
+fn source_map_of_the_declaration_ops() {
+    let script = compile_script("0;\nfunction undefined(){}").unwrap();
+    let top = &script.top_level;
+    assert_eq!(top.bytecode[0], Op::Closure as u8);
+    assert_eq!(top.bytecode[5], Op::GlobalDeclarationInstantiation as u8);
+    let line = |function: &CompiledFunction, pc| {
+        let span = function.source_map.lookup(pc).expect("a span");
+        script.location(span.start).line
+    };
+    assert_eq!(line(top, 0), 2);
+    assert_eq!(line(top, 5), 1);
+
+    let script = compile_script("function f() {\n0;\nfunction g() {} }").unwrap();
+    let function = first_function(&script.top_level);
+    assert_eq!(function.bytecode[0], Op::Closure as u8);
+    let span = function.source_map.lookup(0).expect("a span");
+    assert_eq!(script.location(span.start).line, 3);
+}
+
+#[test]
 fn bytecode_of_an_expression_bodied_arrow() {
     let script = compile_script("(a) => a;").unwrap();
     assert_eq!(
