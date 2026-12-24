@@ -479,6 +479,8 @@ pub(crate) struct VmInner {
     #[cfg(feature = "engine")]
     pub(crate) svg_element_prototype: Option<ObjectId>,
     #[cfg(feature = "engine")]
+    pub(crate) svg_animated_string_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
     pub(crate) svg_graphics_prototype: Option<ObjectId>,
     #[cfg(feature = "engine")]
     pub(crate) svg_a_prototype: Option<ObjectId>,

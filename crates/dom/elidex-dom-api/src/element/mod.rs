@@ -14,6 +14,7 @@ mod option_disabled;
 mod props;
 pub(crate) mod rendered_text;
 pub(crate) mod select;
+pub mod svg_string;
 pub mod table_mutation;
 pub(crate) mod tree;
 

@@ -13,8 +13,6 @@ impl VmInner {
         let element = self.element_prototype.expect("Element registered");
         let (svg, svg_ctor) = self.foreign_interface("SVGElement", element, None);
         self.svg_element_prototype = Some(svg);
-        // Spec defect (#11-svg-animated-string): className still inherits
-        // Element's string accessor and SVGScriptElement.href is missing.
         self.install_element_mixins(svg);
         let (math, _) = self.foreign_interface("MathMLElement", element, None);
         self.mathml_element_prototype = Some(math);
@@ -40,9 +38,10 @@ impl VmInner {
         let (script, _) = self.foreign_interface("SVGScriptElement", svg, Some(svg_ctor));
         self.svg_script_prototype = Some(script);
         self.install_script_members(script);
+        self.install_svg_strings(svg, anchor, script);
     }
 
-    fn foreign_interface(
+    pub(super) fn foreign_interface(
         &mut self,
         name: &str,
         parent: ObjectId,

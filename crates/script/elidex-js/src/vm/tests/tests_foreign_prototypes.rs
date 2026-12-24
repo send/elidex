@@ -70,15 +70,15 @@ fn svg_members_keep_their_values_and_html_specific_members_are_absent() {
         vm.eval(PAGE).unwrap();
         vm.eval(
             r"
-        a.href='https://example.org:8080/p?q#h';
-        eq(a.href,'https://example.org:8080/p?q#h');
+        a.href.baseVal='https://example.org:8080/p?q#h';
+        eq(a.href.animVal,'https://example.org:8080/p?q#h');
         eq(a.origin,'https://example.org:8080');
         eq(a.host,'example.org:8080');
         eq(a.hostname,'example.org');
         eq(a.port,'8080'); eq(a.protocol,'https:');
         eq(a.pathname,'/p'); eq(a.search,'?q'); eq(a.hash,'#h');
         eq(a.username,''); eq(a.password,'');
-        for(var key of ['target','download','ping','hreflang','type']) {
+        for(var key of ['download','ping','hreflang','type']) {
             a[key]='x'; eq(a.getAttribute(key),'x'); eq(a[key],'x');
         }
         for(var link of [a,document.createElement('a'),document.createElement('area'),
@@ -100,5 +100,101 @@ fn svg_members_keep_their_values_and_html_specific_members_are_absent() {
         ",
         )
         .unwrap();
+    });
+}
+
+#[test]
+fn animated_strings_survive_collection_and_track_their_owner() {
+    with_page(|vm| {
+        vm.eval(PAGE).unwrap();
+        vm.eval("globalThis.link=a.href; globalThis.cls=s.className; a.remove()")
+            .unwrap();
+        vm.inner.collect_garbage();
+        assert_eq!(
+            eval_str(
+                vm,
+                r"
+          (function(){try{
+            eq(cls,s.className); eq(link,a.href);
+            eq(link instanceof SVGAnimatedString,true);
+            eq(link===a.target,false); eq(link===sc.href,false);
+            eq(link.baseVal,''); eq(cls.baseVal,'');
+            eq(a.target.baseVal,'_self'); a.target.baseVal='';
+            eq(a.target.animVal,''); eq(a.getAttribute('target'),'');
+            a.removeAttribute('target'); eq(a.target.animVal,'_self');
+            cls.baseVal='one'; eq(s.classList.contains('one'),true);
+            s.classList.add('two'); eq(cls.animVal,'one two');
+            sc.href.baseVal='next.js'; eq(sc.getAttribute('href'),'next.js');
+            link.baseVal='\uD800'; eq(a.getAttribute('href'),'\uD800');
+            a.removeAttribute('href'); eq(link.baseVal,'');
+            a.setAttribute('href','relative'); eq(link.animVal,'relative'); eq(link,a.href);
+            return 'ok';
+          }catch(e){return String(e)}})()
+        "
+            ),
+            "ok"
+        );
+    });
+}
+
+#[test]
+fn animated_strings_are_readonly_and_brand_checked() {
+    with_page(|vm| {
+        vm.eval(PAGE).unwrap();
+        assert_eq!(
+            eval_str(
+                vm,
+                r"
+          (function(){'use strict';try{
+            function rejects(f){
+              try { f() } catch(e){ eq(e instanceof TypeError,true); return }
+              throw Error('expected TypeError: '+f);
+            }
+            rejects(function(){new SVGAnimatedString()});
+            rejects(function(){SVGAnimatedString()});
+            rejects(function(){s.className='x'});
+            rejects(function(){a.target='x'});
+            rejects(function(){a.href='x'});
+            rejects(function(){a.href.animVal='x'});
+            eq(s.hasAttribute('class'),false); eq(a.hasAttribute('target'),false);
+            eq(a.hasAttribute('href'),false);
+            rejects(function(){Object.getOwnPropertyDescriptor(SVGElement.prototype,'className').get.call(el)});
+            rejects(function(){Object.create(SVGAnimatedString.prototype).baseVal='x'});
+            return 'ok';
+          }catch(e){return String(e)}})()
+        "
+            ),
+            "ok"
+        );
+    });
+}
+
+#[test]
+fn animated_href_selects_attribute_after_conversion_and_notifies_observers() {
+    with_page(|vm| {
+        vm.eval(PAGE).unwrap();
+        assert_eq!(
+            eval_str(
+                vm,
+                r"
+          (function(){try{
+            var link=a.href;
+            a.setAttribute('xlink:href','old'); eq(link.animVal,'old');
+            var observer=new MutationObserver(function(){});
+            observer.observe(a,{attributes:true,attributeOldValue:true});
+            link.baseVal='next';
+            var changes=observer.takeRecords();
+            eq(changes.length,1); eq(changes[0].attributeName,'xlink:href');
+            eq(changes[0].oldValue,'old'); eq(a.getAttribute('xlink:href'),'next');
+            eq(a.hasAttribute('href'),false);
+            link.baseVal={toString:function(){a.setAttribute('href','');eq(link.baseVal,'');return 'new'}};
+            eq(a.getAttribute('href'),'new'); eq(a.getAttribute('xlink:href'),'next');
+            a.removeAttribute('href'); eq(link.animVal,'next'); eq(link,a.href);
+            return 'ok';
+          }catch(e){return String(e)}})()
+        "
+            ),
+            "ok"
+        );
     });
 }

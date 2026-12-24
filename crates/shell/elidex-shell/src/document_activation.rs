@@ -115,7 +115,7 @@ pub(crate) fn build_url_with_handle(
         UrlLoadTarget::TopLevel => None,
         UrlLoadTarget::Framed(inputs) => Some(inputs.into_pre_eval_state(&loaded.url)),
     };
-    let font_db = Arc::new(elidex_text::FontDatabase::new());
+    let font_db = Arc::clone(elidex_text::FontDatabase::system());
     // Standalone mode is still a real browser window: persist `localStorage` to
     // the default on-disk profile (origin-scoped) rather than the per-VM in-memory
     // fallback (F14 / §4.3.3).

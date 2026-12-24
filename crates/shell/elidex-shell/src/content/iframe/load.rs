@@ -343,7 +343,7 @@ pub(in crate::content) fn make_out_of_process_entry(
         // Build pipeline on this thread (PipelineResult is !Send).
         // Use the already-fetched LoadedDocument — no redundant HTTP request.
         let network_handle = std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected());
-        let font_db = std::sync::Arc::new(elidex_text::FontDatabase::new());
+        let font_db = std::sync::Arc::clone(elidex_text::FontDatabase::system());
         // OOP iframe initial build at DEFAULT *size* — box delivered later via
         // SetViewport (slot #11-iframe-build-viewport, same as the in-process path). As
         // there, C1 now seeds the bridge from this DEFAULT size before initial scripts
