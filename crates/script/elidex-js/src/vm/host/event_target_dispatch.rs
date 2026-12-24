@@ -19,7 +19,7 @@ use elidex_script_session::event_dispatch::phases::{
     run_phases, Checkpoint, ListenerDriver, PhaseDriver,
 };
 use elidex_script_session::event_dispatch::{
-    build_dispatch_plan, DispatchEvent, DispatchFlags, EventPathItem, ListenerPlanEntry,
+    build_propagation_path, DispatchEvent, DispatchFlags, EventPathItem, ListenerPlanEntry,
 };
 use elidex_script_session::{ListenerId, ScriptFailure};
 
@@ -111,20 +111,18 @@ pub(super) fn dispatch_script_event(
     local.composed = composed;
     local.flags = initial_flags;
 
-    // ---- C. Build dispatch plan + composed path ----
-    // The VM freezes listeners for the whole dispatch. DOM §2.9 invoke step 8
-    // clones each invocation target's list when reached (#11-event-dispatch-listener-list-per-invocation).
+    // Freeze the path before callbacks. Each invocation reads its own listeners.
     let active = ctx.host().active_document();
-    let plan = {
+    let path = {
         let dom = ctx.host().dom();
-        build_dispatch_plan(dom, &local, active, related)
+        build_propagation_path(dom, &local, active, related)
     };
     // DOM §2.9 step 6 may leave the path empty. In that case no
     // invocation assigns a target, but the flags still need cleanup.
-    if plan.at_target.is_none() {
+    if path.is_empty() {
         return Ok(finish_dispatch(ctx.vm, event_id));
     }
-    local.composed_path = plan.path;
+    local.composed_path = path.iter().map(|item| item.invocation).collect();
 
     // ---- D. Seed the user event's `composed_path` internal slot ----
     // The VM caches one JS array. DOM §2.2 and WebIDL §3.2.21 require a fresh
@@ -162,9 +160,7 @@ pub(super) fn dispatch_script_event(
             event_id,
             state,
         },
-        &plan.capture,
-        plan.at_target.as_ref(),
-        &plan.bubble,
+        &path,
         bubbles,
     );
 
@@ -242,6 +238,18 @@ impl PhaseDriver<EventPathItem> for VmDriver<'_, '_, NodeState> {
     fn halted(&self) -> bool {
         let flags = self.state.local.flags;
         flags.propagation_stopped || flags.immediate_propagation_stopped
+    }
+
+    fn at_target(item: EventPathItem, _: bool) -> bool {
+        item.at_target
+    }
+
+    fn snapshot(&mut self, item: EventPathItem, capture: bool) -> Vec<ListenerPlanEntry> {
+        DispatchTarget::Node(item.invocation)
+            .with_listeners(self.ctx, |listeners| {
+                listeners.snapshot_listeners(&self.state.local.event_type, capture)
+            })
+            .unwrap_or_default()
     }
 
     fn enter(&mut self, item: EventPathItem, phase: EventPhase) -> Self::Target {
