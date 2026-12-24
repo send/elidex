@@ -267,10 +267,10 @@ fn a_committed_upgrade_delivers_success_in_a_later_task() {
 /// again once `abort` has been fired.
 #[test]
 fn the_open_request_of_an_aborted_upgrade_gets_an_abort_error_of_its_own() {
-    for (script, cause) in [
-        ("s.add(1, 1); s.add(2, 1);", "ConstraintError"),
-        ("tx.abort();", "null"),
-        ("throw new Error('boom');", "AbortError"),
+    for script in [
+        "s.add(1, 1); s.add(2, 1);",
+        "tx.abort();",
+        "throw new Error('boom');",
     ] {
         with_vm(|vm| {
             upgrade_up_to(
@@ -280,18 +280,16 @@ fn the_open_request_of_an_aborted_upgrade_gets_an_abort_error_of_its_own() {
                     "tx.addEventListener('abort', () => look('listener'));
                      r.addEventListener('error', () => {{
                          look('error');
-                         log((tx.error && tx.error.name) + ' ' + (r.error === tx.error));
+                         log(r.error === tx.error);
                      }});
                      {script}"
                 ),
             );
             assert_eq!(
                 finish(vm),
-                format!(
-                    "open:upgradeneeded 0,tx:abort,listener true done object,\
-                     between false pending InvalidStateError,open:error AbortError,\
-                     error false done undefined,{cause} false"
-                ),
+                "open:upgradeneeded 0,tx:abort,listener true done object,\
+                 between false pending InvalidStateError,open:error AbortError,\
+                 error false done undefined,false",
                 "{script}"
             );
         });

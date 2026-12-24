@@ -288,8 +288,8 @@ pub(crate) fn dispatch_abort_done(vm: &mut VmInner, txn_id: ObjectId) {
 /// connection was closed during the upgrade (step 10.7) or the upgrade was
 /// aborted (step 10.8).  [`abort_transaction`] closes the connection, so one
 /// question covers both.  VM-defined: a `close()` in a listener of `complete` is
-/// still in time; the specification runs steps 10.7 to 11 in parallel with that
-/// event.
+/// still in time, since the specification runs steps 10.7 to 11 in parallel with
+/// that event; and an upgrade that could not begin gives the backend's error.
 ///
 /// Until this has run, the request is not processed: the next one in its
 /// connection queue waits, so what that one does to the connection comes after
@@ -301,11 +301,14 @@ fn settle_open_request(vm: &mut VmInner, txn_id: ObjectId, aborted: bool) {
     let (Some(request_id), Some(db)) = (st.upgrade_request.take(), st.db) else {
         return;
     };
+    let begin_error = st.error.filter(|_| !st.start.has_begun());
     // The transaction no longer keeps the request.
     let mut scope = vm.push_stack_scope();
     scope.stack.push(JsValue::Object(request_id));
     let vm = &mut *scope;
-    let outcome = if vm.idb_close_pending(db) {
+    let outcome = if let Some(error) = begin_error {
+        DeferredOutcome::Error(error)
+    } else if vm.idb_close_pending(db) {
         DeferredOutcome::Error(request::build_abort_error(
             vm,
             "the upgrade was aborted, or the connection was closed during it",
