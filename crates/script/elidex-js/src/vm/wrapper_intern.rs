@@ -69,6 +69,7 @@ pub(crate) enum WrapperKind {
     ClosedWorker,
     /// `Attr` per (element, attribute-name) — `subkey = Name(qname)`.
     Attr,
+    SvgAnimatedString,
     ClassList,
     Dataset,
     RelList,
@@ -324,6 +325,7 @@ impl WrapperKind {
             | Self::Client => MarkAgent::NoProactiveMark,
             // All other entity-owned secondaries.
             Self::Attr
+            | Self::SvgAnimatedString
             | Self::ClassList
             | Self::Dataset
             | Self::RelList
