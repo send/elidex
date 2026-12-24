@@ -416,7 +416,9 @@ impl VmInner {
             self.register_dom_string_map_prototype();
             // CSSOM §§6.1.2, 6.4.1, 6.4.3 and 6.2.2 — CSSStyleSheet,
             // CSSRuleList, CSSStyleRule, StyleSheetList prototypes.
-            self.register_cssom_sheet_prototypes();
+            if matches!(self.global_scope_kind, GlobalScopeKind::Window) {
+                self.register_cssom_sheet_prototypes();
+            }
             // CSS namespace global (`CSS.escape` / `CSS.supports`) —
             // CSSOM §6.7.  Plain object on globalThis; chains to
             // `Object.prototype`.

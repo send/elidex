@@ -605,6 +605,18 @@ impl VmInner {
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]
+                self.css_media_rule_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.css_supports_rule_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.css_media_list_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
                 self.style_sheet_list_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,

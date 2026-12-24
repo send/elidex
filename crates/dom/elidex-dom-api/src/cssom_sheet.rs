@@ -24,12 +24,7 @@
 //! childList mutation — CSSOM edits are invisible to `MutationObserver`); for `<link>`
 //! into the `LinkStylesheet` component (the void element has no text node).
 //!
-//! ## CSSMediaRule deferral
-//!
-//! Conditional groups remain in the sheet for edits. Until grouping wrappers
-//! land (#11-css-media-rule), expose only top-level style rules.
-
-use elidex_css::{parse_single_rule_with_registry, serialize_stylesheet, Stylesheet};
+use elidex_css::{serialize_stylesheet, Stylesheet};
 use elidex_ecs::{EcsDom, Entity, LinkStylesheet};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
@@ -227,11 +222,7 @@ fn with_rule<R>(
     let Some(rule_id) = rule_id_arg(args) else {
         return default;
     };
-    let parsed = if let Some(tree) = session.detached_rules.get(sheet, rule_id) {
-        tree
-    } else {
-        &sync_and_get_state(sheet, session, dom).parsed
-    };
+    let parsed = rule_sheet(sheet, Some(rule_id), session, dom);
     parsed
         .rules
         .iter()
@@ -254,72 +245,94 @@ fn index_size_error(message: impl Into<String>) -> DomApiError {
 }
 
 // ---------------------------------------------------------------------------
-// CSSOM-visible rule view (excludes flattened `@media` rules)
-// ---------------------------------------------------------------------------
-//
-// Map visible CSSOM indices to the flattened cascade list.
-
-/// Number of CSSOM-visible (unconditional) rules.
-fn cssom_visible_count(rules: &[elidex_css::CssRule]) -> usize {
-    rules.iter().filter(|r| r.parent.is_none()).count()
-}
-
-/// The actual `Stylesheet::rules` index of the `cssom_index`-th visible rule.
-/// `None` when `cssom_index` is past the last visible rule (callers handle the
-/// `insertRule` append case — `cssom_index == cssom_visible_count` — separately).
-fn cssom_actual_index(rules: &[elidex_css::CssRule], cssom_index: usize) -> Option<usize> {
-    rules
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| r.parent.is_none())
-        .nth(cssom_index)
-        .map(|(actual, _)| actual)
-}
-
-/// The actual `Stylesheet::rules` insert position for CSSOM `insertRule(_, index)`:
-/// before the `index`-th visible rule, or at the end of `rules` when `index`
-/// equals the visible count (append). Caller validates `index <= visible count`.
-fn cssom_insert_position(rules: &[elidex_css::CssRule], cssom_index: usize) -> usize {
-    cssom_actual_index(rules, cssom_index).unwrap_or(rules.len())
-}
-
-// ---------------------------------------------------------------------------
-// Sheet-level handlers
-// ---------------------------------------------------------------------------
-
-/// `CSSStyleSheet.cssRules.length` — number of rules in the sheet.
-pub struct CssRulesLength;
-
-impl DomApiHandler for CssRulesLength {
-    fn method_name(&self) -> &str {
-        "cssRules.length"
+/// CSSOM §6.4. All reads follow the original rule ID after removal.
+pub fn rule_sheet<'a>(
+    owner: Entity,
+    parent: Option<u64>,
+    session: &'a mut SessionCore,
+    dom: &mut EcsDom,
+) -> &'a Stylesheet {
+    if let Some(id) = parent.filter(|&id| session.detached_rules.get(owner, id).is_some()) {
+        return session
+            .detached_rules
+            .get(owner, id)
+            .expect("membership checked");
     }
+    &sync_and_get_state(owner, session, dom).parsed
+}
 
-    fn invoke(
-        &self,
-        this: Entity,
-        _args: &[JsValue],
-        session: &mut SessionCore,
-        dom: &mut EcsDom,
-    ) -> Result<JsValue, DomApiError> {
-        let state = sync_and_get_state(this, session, dom);
-        #[allow(clippy::cast_precision_loss)]
-        Ok(JsValue::Number(
-            cssom_visible_count(&state.parsed.rules) as f64
-        ))
+/// CSSOM §6.4.2. Deletion severs the parent sheet connection even
+/// though the detached rule remains readable through `rule_sheet`.
+#[must_use]
+pub fn parent_style_sheet(owner: Entity, id: u64, session: &SessionCore) -> Option<Entity> {
+    session
+        .detached_rules
+        .get(owner, id)
+        .is_none()
+        .then_some(owner)
+}
+
+/// CSS Conditional 3 §7.3. Only an attached rule can match the given
+/// document's Window. A matching query alone is insufficient.
+pub fn media_rule_matches(
+    document: Entity,
+    owner: Entity,
+    id: u64,
+    environment: &elidex_css::media::MediaEnvironment,
+    session: &mut SessionCore,
+    dom: &mut EcsDom,
+) -> bool {
+    dom.is_connected(owner)
+        && dom.owner_document(owner) == Some(document)
+        && parent_style_sheet(owner, id, session).is_some()
+        && sync_and_get_state(owner, session, dom)
+            .parsed
+            .condition_matches(id, Some(environment))
+}
+
+fn edit_sheet<R>(
+    owner: Entity,
+    parent: Option<u64>,
+    session: &mut SessionCore,
+    dom: &mut EcsDom,
+    edit: impl FnOnce(&mut Stylesheet, &mut u64) -> Result<R, DomApiError>,
+) -> Result<R, DomApiError> {
+    if let Some(id) = parent.filter(|&id| session.detached_rules.get(owner, id).is_some()) {
+        let ids = &mut session.cssom_next_rule_id;
+        return session
+            .detached_rules
+            .edit(owner, id, |tree| edit(tree, ids))
+            .expect("detached membership checked");
+    }
+    let (state, ids) = sync_with_ids(owner, session, dom);
+    let result = edit(&mut state.parsed, ids)?;
+    flush_sheet_mutation(owner, session, dom);
+    Ok(result)
+}
+
+fn edit_error(error: &elidex_css::RuleEditError) -> DomApiError {
+    use elidex_css::RuleEditError;
+    match error {
+        RuleEditError::IndexSize => index_size_error("Rule index out of range"),
+        RuleEditError::Syntax => syntax_error("Expected a single CSS rule"),
+        RuleEditError::MissingParent => DomApiError::not_found("Missing grouping rule"),
     }
 }
 
-/// `CSSStyleSheet.cssRules.item(index)` — returns the stable `rule_id` of the
-/// rule at `index`, or `-1` when out-of-range.  The host wraps this id into a
-/// `CSSStyleRule` JS object; encoding the id as a number lets the dom-api
-/// layer stay JS-engine-agnostic (the alternative would require returning an
-/// engine-specific wrapper handle).
-pub struct CssRulesItemId;
+/// CSSOM §4.4. Dispatch through the same edit path for detached groups.
+pub enum MediaEdit {
+    Set,
+    Append,
+    Delete,
+}
 
-impl DomApiHandler for CssRulesItemId {
+impl DomApiHandler for MediaEdit {
     fn method_name(&self) -> &str {
-        "cssRules.itemId"
+        match self {
+            Self::Set => "media.set",
+            Self::Append => "media.append",
+            Self::Delete => "media.delete",
+        }
     }
 
     fn invoke(
@@ -329,27 +342,38 @@ impl DomApiHandler for CssRulesItemId {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let JsValue::Number(idx_f) = args.first().cloned().unwrap_or(JsValue::Undefined) else {
-            return Ok(JsValue::Number(-1.0));
+        let Some(id) = rule_id_arg(args) else {
+            return Ok(JsValue::Undefined);
         };
-        if !idx_f.is_finite() || idx_f < 0.0 {
-            return Ok(JsValue::Number(-1.0));
-        }
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let idx = idx_f as usize;
-        let state = sync_and_get_state(this, session, dom);
-        // CSSOM-visible (unconditional) rules only — flattened `@media` rules
-        // are not surfaced (`#11-css-media-rule`).
-        let id = cssom_actual_index(&state.parsed.rules, idx)
-            .and_then(|actual| state.parsed.rules.get(actual))
-            .map(|r| r.rule_id)
-            .map_or(-1.0, |id| {
-                #[allow(clippy::cast_precision_loss)]
-                {
-                    id as f64
+        let text = require_string_arg(args, 1)?;
+        let mut list = elidex_css::media::parse_media_query_list(&text);
+        let Some(current) = rule_sheet(this, Some(id), session, dom).media_list(id) else {
+            return Ok(JsValue::Undefined);
+        };
+        if !matches!(self, Self::Set) {
+            if list.0.len() != 1 {
+                return Ok(JsValue::Undefined);
+            }
+            // CSSOM §4.2 compares serialized queries, including implicit "all".
+            let query = list.0.remove(0);
+            let serialized = query.to_string();
+            list = current.clone();
+            if matches!(self, Self::Append) {
+                if list.0.iter().any(|q| q.to_string() == serialized) {
+                    return Ok(JsValue::Undefined);
                 }
-            });
-        Ok(JsValue::Number(id))
+                list.0.push(query);
+            } else {
+                list.0.retain(|q| q.to_string() != serialized);
+                if &list == current {
+                    return Err(DomApiError::not_found("Medium not found"));
+                }
+            }
+        }
+        edit_sheet(this, Some(id), session, dom, |sheet, _| {
+            sheet.tree.replace_media(id, &list);
+            Ok(JsValue::Undefined)
+        })
     }
 }
 
@@ -385,27 +409,13 @@ impl DomApiHandler for InsertRule {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let index = index_f as usize;
 
-        let (state, next_rule_id) = sync_with_ids(this, session, dom);
-        // Bounds + insert position are in the CSSOM-visible index space
-        // (excludes flattened `@media` rules — `#11-css-media-rule`).
-        let visible = cssom_visible_count(&state.parsed.rules);
-        if index > visible {
-            return Err(index_size_error(format!(
-                "Failed to execute 'insertRule' on 'CSSStyleSheet': index {index} is larger than rule count {visible}"
-            )));
-        }
-        let new_rule =
-            parse_single_rule_with_registry(&rule_text, state.parsed.grammar_registry.as_deref())
-                .ok_or_else(|| {
-                syntax_error(
-                "Failed to execute 'insertRule' on 'CSSStyleSheet': the rule could not be parsed",
-            )
-            })?;
-        let actual = cssom_insert_position(&state.parsed.rules, index);
-        state.parsed.insert_style(actual, new_rule, next_rule_id);
-        flush_sheet_mutation(this, session, dom);
-        #[allow(clippy::cast_precision_loss)]
-        Ok(JsValue::Number(index_f))
+        let parent = rule_id_arg(args.get(2..).unwrap_or_default());
+        edit_sheet(this, parent, session, dom, |sheet, ids| {
+            sheet
+                .insert_rule_at(parent, index, &rule_text, ids)
+                .map_err(|error| edit_error(&error))?;
+            Ok(JsValue::Number(index_f))
+        })
     }
 }
 
@@ -439,18 +449,16 @@ impl DomApiHandler for DeleteRule {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let index = idx_f as usize;
 
-        let state = sync_and_get_state(this, session, dom);
-        // Bounds + removal target are in the CSSOM-visible index space
-        // (excludes flattened `@media` rules — `#11-css-media-rule`).
-        let Some(actual) = cssom_actual_index(&state.parsed.rules, index) else {
-            return Err(index_size_error(format!(
-                "Failed to execute 'deleteRule' on 'CSSStyleSheet': index {index} is out of range",
-            )));
-        };
-        let root = state.parsed.rules[actual].rule_id;
-        let detached = state.parsed.remove_style(actual);
+        let parent = rule_id_arg(&args[1..]);
+        let detached = edit_sheet(this, parent, session, dom, |sheet, _| {
+            sheet
+                .remove_rule_at(parent, index)
+                .map_err(|error| edit_error(&error))
+        })?;
+        let root = detached
+            .single_rule_id()
+            .expect("only exposed rules can be deleted");
         session.detached_rules.insert(this, root, detached);
-        flush_sheet_mutation(this, session, dom);
         // Internal return for the binding to discard unobserved subtrees.
         #[allow(clippy::cast_precision_loss)]
         Ok(JsValue::Number(root as f64))
@@ -484,34 +492,43 @@ fn push_declaration(out: &mut String, decl: &elidex_css::Declaration) {
     }
 }
 
-/// CSSOM §6.6.1 supported-property-name list: one [`Declaration`](elidex_css::Declaration) per
-/// distinct property name, ordered by first-occurrence index, with the
-/// value taken from the last occurrence (cascade-wins semantics —
-/// matches Chrome's `style.cssText` for `div{a:1; a:2}` returning
-/// `a: 2;` and `style.length === 1`).  Backs `length` / `item` /
-/// `cssText` for both Inline and Rule sources.
-///
-/// O(n) via a `HashMap<&str, slot>` mapping each property name to its
-/// position in the result vector. Naive `position`-search would be
-/// O(n²) — deep shorthand expansion (`border` / `font` / etc.) inflates
-/// declaration counts past the point where that matters.
-fn unique_properties_last_wins(decls: &[elidex_css::Declaration]) -> Vec<&elidex_css::Declaration> {
-    let mut name_to_slot: std::collections::HashMap<&str, usize> =
-        std::collections::HashMap::with_capacity(decls.len());
-    let mut last_index: Vec<usize> = Vec::with_capacity(decls.len());
-    for (i, d) in decls.iter().enumerate() {
-        let name: &str = &d.property;
-        if let Some(&slot) = name_to_slot.get(name) {
-            last_index[slot] = i;
-        } else {
-            name_to_slot.insert(name, last_index.len());
-            last_index.push(i);
-        }
+// CSS Cascade 5 §6.1. Within a declaration block, later declarations
+// win ties, but normal declarations cannot displace important ones.
+fn winner<'a>(
+    old: &'a elidex_css::Declaration,
+    new: &'a elidex_css::Declaration,
+) -> &'a elidex_css::Declaration {
+    if old.important && !new.important {
+        old
+    } else {
+        new
     }
-    last_index.into_iter().map(|i| &decls[i]).collect()
 }
 
-/// `CSSStyleRule.cssText` (read) — full source text of the rule.
+fn winning_property<'a>(
+    decls: &'a [elidex_css::Declaration],
+    name: &str,
+) -> Option<&'a elidex_css::Declaration> {
+    decls.iter().filter(|d| d.property == name).reduce(winner)
+}
+
+/// CSSOM §6.6.1. Keep first-occurrence order for enumeration and
+/// serialization. InlineStyle already resolves priority at parse time.
+fn unique_properties(decls: &[elidex_css::Declaration]) -> Vec<&elidex_css::Declaration> {
+    let mut slots = std::collections::HashMap::with_capacity(decls.len());
+    let mut result = Vec::with_capacity(decls.len());
+    for d in decls {
+        let slot = *slots.entry(d.property.as_str()).or_insert(result.len());
+        if slot == result.len() {
+            result.push(d);
+        } else {
+            result[slot] = winner(result[slot], d);
+        }
+    }
+    result
+}
+
+/// CSSOM §6.4.2. Group serialization includes direct children.
 pub struct RuleCssText;
 
 impl DomApiHandler for RuleCssText {
@@ -526,9 +543,25 @@ impl DomApiHandler for RuleCssText {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let text = with_rule(this, args, session, dom, String::new(), |r, _| {
-            r.source_text.clone()
-        });
+        let text = rule_id_arg(args)
+            .and_then(|id| {
+                let sheet = rule_sheet(this, Some(id), session, dom);
+                if let Some(rule) = sheet.rules.iter().find(|r| r.rule_id == id) {
+                    return Some(rule.source_text.clone());
+                }
+                sheet.rule_css_text(id, |rule| {
+                    let mut out = String::new();
+                    for declaration in unique_properties(&rule.declarations) {
+                        if !out.is_empty() {
+                            out.push(' ');
+                        }
+                        push_declaration(&mut out, declaration);
+                        out.push(';');
+                    }
+                    out
+                })
+            })
+            .unwrap_or_default();
         Ok(JsValue::String(text.into()))
     }
 }
@@ -580,24 +613,20 @@ impl DomApiHandler for RuleStyleGetPropertyValue {
         let property = require_string_arg(args, 1)?;
         let normalized = crate::util::normalize_property_name(&property);
         let value = with_rule(this, args, session, dom, String::new(), |r, registry| {
-            // Last declaration wins (mirrors the cascade). A shorthand
-            // reconstructs from its longhands via the same canonical
+            // A shorthand reconstructs from its longhands via the same canonical
             // `elidex_style::serialize_shorthand_value` the inline path
             // uses — rules are always parser-expanded, so a shorthand key
             // never appears in `declarations` directly.
-            let last = |name: &str| {
-                r.declarations
-                    .iter()
-                    .rev()
-                    .find(|d| d.property == name)
+            let value_of = |name: &str| {
+                winning_property(&r.declarations, name)
                     .map(|d| (d.value.to_css_string(), d.important))
             };
             elidex_style::serialize_shorthand_value(
                 registry.unwrap_or_else(|| elidex_style::default_css_property_registry()),
                 &normalized,
-                |lh| last(lh),
+                value_of,
             )
-            .or_else(|| last(&normalized).map(|(value, _)| value))
+            .or_else(|| value_of(&normalized).map(|(value, _)| value))
             .unwrap_or_default()
         });
         Ok(JsValue::String(value.into()))
@@ -607,7 +636,7 @@ impl DomApiHandler for RuleStyleGetPropertyValue {
 /// `CSSStyleRule.style.getPropertyPriority(name)` — returns `"important"`
 /// when the rule's declaration for the named property carries the
 /// `!important` flag, the empty string otherwise (CSSOM §6.6.1). The
-/// last matching declaration wins, mirroring `getPropertyValue`.
+/// highest priority wins, mirroring `getPropertyValue`.
 pub struct RuleStyleGetPropertyPriority;
 
 impl DomApiHandler for RuleStyleGetPropertyPriority {
@@ -629,20 +658,15 @@ impl DomApiHandler for RuleStyleGetPropertyPriority {
             // "important" iff every mapped longhand does (the parser
             // stores rules longhand-expanded, so the shorthand key
             // itself never appears in `declarations`).
-            let last_is_important = |name: &str| {
-                r.declarations
-                    .iter()
-                    .rev()
-                    .find(|d| d.property == name)
-                    .is_some_and(|d| d.important)
-            };
+            let is_important =
+                |name: &str| winning_property(&r.declarations, name).is_some_and(|d| d.important);
             let longhands = elidex_css::shorthand_family(&normalized, registry)
                 .map(|family| family.members)
                 .unwrap_or_default();
             if longhands.is_empty() || r.declarations.iter().any(|d| d.property == normalized) {
-                last_is_important(&normalized)
+                is_important(&normalized)
             } else {
-                longhands.iter().all(|lh| last_is_important(lh))
+                longhands.iter().all(|name| is_important(name))
             }
         });
         Ok(JsValue::String(
@@ -669,7 +693,7 @@ impl DomApiHandler for RuleStyleLength {
     ) -> Result<JsValue, DomApiError> {
         #[allow(clippy::cast_precision_loss)]
         let len = with_rule(this, args, session, dom, 0.0, |r, _| {
-            unique_properties_last_wins(&r.declarations).len() as f64
+            unique_properties(&r.declarations).len() as f64
         });
         Ok(JsValue::Number(len))
     }
@@ -698,7 +722,7 @@ impl DomApiHandler for RuleStyleItem {
         };
         let idx = crate::util::webidl_unsigned_long(idx_f);
         let name = with_rule(this, args, session, dom, String::new(), |r, _| {
-            unique_properties_last_wins(&r.declarations)
+            unique_properties(&r.declarations)
                 .get(idx)
                 .map_or_else(String::new, |d| d.property.clone())
         });
@@ -709,7 +733,7 @@ impl DomApiHandler for RuleStyleItem {
 /// `CSSStyleRule.style.cssText` (read) — concatenated declaration block
 /// as CSS text (`property: value; …`).  Per CSSOM §6.6.1.4 "serialize
 /// a CSS declaration block": each property name appears at most once;
-/// duplicates collapse to the cascade-winning (last) declaration.
+/// duplicates collapse to the cascade-winning declaration.
 pub struct RuleStyleCssText;
 
 impl DomApiHandler for RuleStyleCssText {
@@ -726,10 +750,7 @@ impl DomApiHandler for RuleStyleCssText {
     ) -> Result<JsValue, DomApiError> {
         let text = with_rule(this, args, session, dom, String::new(), |r, _| {
             let mut out = String::new();
-            for (i, d) in unique_properties_last_wins(&r.declarations)
-                .iter()
-                .enumerate()
-            {
+            for (i, d) in unique_properties(&r.declarations).iter().enumerate() {
                 if i > 0 {
                     out.push_str("; ");
                 }
@@ -812,19 +833,10 @@ fn walk_styles_inner(entity: Entity, dom: &EcsDom, visit: &mut impl FnMut(Entity
 }
 
 #[cfg(test)]
+mod media_tests;
+
+#[cfg(test)]
 mod tests {
-    use super::{cssom_actual_index, cssom_insert_position, cssom_visible_count};
-    use elidex_css::{parse_stylesheet, Origin};
-
-    /// `div{}` (0) / `@media screen{p{}}` (1, flattened+conditioned) / `span{}` (2).
-    /// The CSSOM view is `[div, span]` — the `@media`-flattened `p` is hidden.
-    fn mixed() -> elidex_css::Stylesheet {
-        parse_stylesheet(
-            "div { color: red } @media screen { p { color: blue } } span { color: green }",
-            Origin::Author,
-        )
-    }
-
     #[test]
     fn rule_priority_for_registered_transition_uses_the_sheet_registry() {
         use super::{
@@ -903,34 +915,5 @@ mod tests {
                 JsValue::String(priority.into())
             );
         }
-    }
-
-    #[test]
-    fn visible_count_excludes_media_rules() {
-        let ss = mixed();
-        assert_eq!(ss.rules.len(), 3, "all three rules are in the cascade list");
-        assert_eq!(
-            cssom_visible_count(&ss.rules),
-            2,
-            "cssRules hides the flattened @media rule"
-        );
-    }
-
-    #[test]
-    fn actual_index_skips_media_rules() {
-        let ss = mixed();
-        // CSSOM index 0 → `div` (actual 0); CSSOM index 1 → `span` (actual 2,
-        // skipping the @media `p` at actual 1).
-        assert_eq!(cssom_actual_index(&ss.rules, 0), Some(0));
-        assert_eq!(cssom_actual_index(&ss.rules, 1), Some(2));
-        assert_eq!(cssom_actual_index(&ss.rules, 2), None); // past the last visible
-    }
-
-    #[test]
-    fn insert_position_maps_visible_to_actual() {
-        let ss = mixed();
-        assert_eq!(cssom_insert_position(&ss.rules, 0), 0); // before `div`
-        assert_eq!(cssom_insert_position(&ss.rules, 1), 2); // before `span`
-        assert_eq!(cssom_insert_position(&ss.rules, 2), 3); // append (end of rules)
     }
 }

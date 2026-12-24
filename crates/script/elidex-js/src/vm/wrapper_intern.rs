@@ -84,6 +84,8 @@ pub(crate) enum WrapperKind {
     RuleStyle,
     /// Child list keyed by the enclosing conditional rule.
     ChildRuleList,
+    RootRuleList,
+    MediaList,
     ValidityState,
     OptionsCollection,
     FormControlsCollection,
@@ -306,7 +308,7 @@ impl WrapperKind {
     pub(crate) fn mark_agent(self) -> MarkAgent {
         match self {
             Self::Node | Self::CharacterDataNode => MarkAgent::StrongRoot,
-            Self::CssStyleRule | Self::RuleStyle | Self::ChildRuleList => {
+            Self::CssStyleRule | Self::RuleStyle | Self::ChildRuleList | Self::MediaList => {
                 MarkAgent::WeakViaOwnerEntityAndRuleId
             }
             Self::FileList => MarkAgent::ViaOwnerTrace,
@@ -329,6 +331,7 @@ impl WrapperKind {
             | Self::LinkSizes
             | Self::OutputHtmlFor
             | Self::InlineStyle
+            | Self::RootRuleList
             | Self::StyleSheet
             | Self::ValidityState
             | Self::OptionsCollection

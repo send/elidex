@@ -17,6 +17,7 @@ pub(in crate::vm) fn supports(kind: &ObjectKind) -> bool {
         | ObjectKind::CSSStyleDeclaration { .. }
         | ObjectKind::CSSRuleStyleDeclaration { .. }
         | ObjectKind::CSSRuleList { .. }
+        | ObjectKind::MediaList { .. }
         | ObjectKind::StyleSheetList { .. } => true,
         #[cfg(feature = "compat-webapi")]
         ObjectKind::Storage { .. } => true,
@@ -107,6 +108,7 @@ fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmEr
             super::css_style_declaration::native_style_length_get
         }
         ObjectKind::CSSRuleList { .. } => super::cssom_sheet::native_rule_list_length_get,
+        ObjectKind::MediaList { .. } => super::cssom_sheet::media_length,
         ObjectKind::StyleSheetList { .. } => super::cssom_sheet::native_style_sheet_list_length_get,
         _ => unreachable!(),
     };
