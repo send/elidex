@@ -261,6 +261,35 @@ pub fn rule_sheet<'a>(
     &sync_and_get_state(owner, session, dom).parsed
 }
 
+/// CSSOM §6.4.2. Deletion severs the parent sheet connection even
+/// though the detached rule remains readable through `rule_sheet`.
+#[must_use]
+pub fn parent_style_sheet(owner: Entity, id: u64, session: &SessionCore) -> Option<Entity> {
+    session
+        .detached_rules
+        .get(owner, id)
+        .is_none()
+        .then_some(owner)
+}
+
+/// CSS Conditional 3 §7.3. Only an attached rule can match the given
+/// document's Window. A matching query alone is insufficient.
+pub fn media_rule_matches(
+    document: Entity,
+    owner: Entity,
+    id: u64,
+    environment: &elidex_css::media::MediaEnvironment,
+    session: &mut SessionCore,
+    dom: &mut EcsDom,
+) -> bool {
+    dom.is_connected(owner)
+        && dom.owner_document(owner) == Some(document)
+        && parent_style_sheet(owner, id, session).is_some()
+        && sync_and_get_state(owner, session, dom)
+            .parsed
+            .condition_matches(id, Some(environment))
+}
+
 fn edit_sheet<R>(
     owner: Entity,
     parent: Option<u64>,
@@ -802,6 +831,9 @@ fn walk_styles_inner(entity: Entity, dom: &EcsDom, visit: &mut impl FnMut(Entity
         walk_styles_inner(child, dom, visit);
     }
 }
+
+#[cfg(test)]
+mod media_tests;
 
 #[cfg(test)]
 mod tests {

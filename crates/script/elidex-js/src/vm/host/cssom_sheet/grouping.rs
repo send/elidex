@@ -2,8 +2,8 @@
 use super::{
     coerce_first_arg_to_string_id, delete_rule, insert_rule, media, native_style_rule_css_text_get,
     native_style_rule_parent_style_sheet_get, native_style_rule_selector_text_get,
-    native_style_rule_style_get, read, require_branded, rule_sheet, shape, Entity, JsValue,
-    NativeContext, ObjectId, ObjectKind, RuleKind, VmError, VmInner,
+    native_style_rule_style_get, read, require_branded, shape, Entity, JsValue, NativeContext,
+    ObjectId, ObjectKind, RuleKind, VmError, VmInner,
 };
 use crate::vm::value::{PropertyKey, PropertyValue};
 use shape::PropertyAttrs as Attrs;
@@ -244,10 +244,7 @@ fn media_matches(
     let matched = ctx.host_if_bound().is_some_and(|hd| {
         let doc = hd.document();
         hd.with_session_and_dom(|session, dom| {
-            dom.is_connected(owner)
-                && dom.owner_document(owner) == Some(doc)
-                && session.detached_rules.get(owner, id).is_none()
-                && rule_sheet(owner, Some(id), session, dom).condition_matches(id, Some(&env))
+            elidex_dom_api::cssom_sheet::media_rule_matches(doc, owner, id, &env, session, dom)
         })
     });
     Ok(JsValue::Boolean(matched))

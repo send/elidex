@@ -735,12 +735,11 @@ fn native_style_rule_parent_style_sheet_get(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let (sheet, rule_id, _) = grouping::rule(ctx, this, "parentStyleSheet")?;
-    if ctx
-        .host_if_bound()
-        .is_none_or(|hd| hd.session().detached_rules.get(sheet, rule_id).is_some())
-    {
+    let Some(sheet) = ctx.host_if_bound().and_then(|hd| {
+        elidex_dom_api::cssom_sheet::parent_style_sheet(sheet, rule_id, hd.session())
+    }) else {
         return Ok(JsValue::Null);
-    }
+    };
     let id = ctx.vm.alloc_or_cached_stylesheet(sheet);
     Ok(JsValue::Object(id))
 }
