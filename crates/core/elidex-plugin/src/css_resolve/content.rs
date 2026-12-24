@@ -101,11 +101,11 @@ pub fn parse_place(
     let second = if input.is_exhausted() {
         let keyword = first.as_keyword().unwrap_or_default();
         let default = place_default(name, keyword);
-        if default != keyword {
-            CssValue::Keyword(default.into())
-        } else {
+        if default == keyword {
             input.reset(&start);
             parse(justify, input)?
+        } else {
+            CssValue::Keyword(default.into())
         }
     } else {
         parse(justify, input)?
