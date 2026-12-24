@@ -94,7 +94,8 @@ pub struct CompiledFunction {
     /// `FunctionCompiler::push_op`).  `false` for every non-arrow function,
     /// which has its own record.  `create_closure` boxes the record for it.
     pub observes_this_environment: bool,
-    /// Inline cache slots for property access (GetProp/SetProp/GetGlobal).
+    /// Inline cache slots for property access (GetProp/SetProp) and the
+    /// global names (GetGlobal/SetGlobal/IncGlobal/DecGlobal).
     /// Allocated by the compiler; populated at runtime.
     pub ic_slots: Vec<Option<crate::vm::ic::PropertyIC>>,
     /// Inline cache slots for call sites (Call/CallMethod).

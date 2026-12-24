@@ -69,7 +69,8 @@ pub fn compile_stmt(
                     super::resolve::VarLocation::Global => {
                         let name_u16 = prog.interner.get(*name);
                         let name_idx = fc.add_name_u16(name_u16)?;
-                        fc.emit_u32(Op::SetGlobal, name_idx);
+                        let ic = fc.alloc_ic_slot()?;
+                        fc.emit_u32_u32(Op::SetGlobal, name_idx, ic);
                         fc.emit(Op::Pop);
                     }
                     _ => {

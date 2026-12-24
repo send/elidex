@@ -218,6 +218,11 @@ impl FunctionCompiler {
         self.bytecode.extend_from_slice(&ic.to_le_bytes());
     }
 
+    pub fn emit_u32_u32_u8(&mut self, op: Op, name: u32, ic: u32, flag: u8) {
+        self.emit_u32_u32(op, name, ic);
+        self.bytecode.push(flag);
+    }
+
     /// Whether the last emitted op is a return (`Return` / `ReturnUndefined`).
     pub fn ends_with_return(&self) -> bool {
         matches!(

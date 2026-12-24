@@ -6,7 +6,7 @@
 //! `const` and `class` are frame locals
 //! (`#11-vm-script-global-declaration-instantiation`).
 
-use super::coerce::{self, FoundProperty};
+use super::coerce::{self, FoundProperty, PropertyResult};
 use super::shape::PropertyAttrs;
 use super::value::{FuncId, JsValue, Property, PropertyKey, PropertyValue, StringId, VmError};
 use super::VmInner;
@@ -55,14 +55,19 @@ impl VmInner {
     /// PutValue (ECMA-262 §6.2.5.6) to a global identifier. Step 2.a throws a
     /// ReferenceError when no binding was found (strict code); step 6 is
     /// SetMutableBinding (§9.1.1.2.5), whose step 4 is Set with `throw` true.
+    ///
+    /// `cache` is the inline cache of the place in the code. It records an own
+    /// data property, before a setter can run.
     pub(super) fn set_global_binding(
         &mut self,
         name: StringId,
         value: JsValue,
+        cache: (FuncId, usize),
     ) -> Result<(), VmError> {
         let global = self.global_object;
-        if coerce::get_property(self, global, PropertyKey::String(name)).is_none() {
-            return Err(self.global_not_defined(name));
+        let found = self.get_global_binding(name)?;
+        if found.hops == 0 && matches!(found.result, PropertyResult::Data(_)) {
+            self.fill_get_prop_ic(global, &found, cache.0, cache.1);
         }
         self.set_property_val(JsValue::Object(global), name, value)
     }
@@ -75,6 +80,7 @@ impl VmInner {
         name: StringId,
         increment: bool,
         prefix: bool,
+        cache: (FuncId, usize),
     ) -> Result<JsValue, VmError> {
         let value = match self.own_global_data(name) {
             Some(value) => value,
@@ -83,7 +89,7 @@ impl VmInner {
                 .ok_or_else(|| self.global_not_defined(name))?,
         };
         let (old, new) = self.update_numeric(value, increment)?;
-        self.set_global_binding(name, new)?;
+        self.set_global_binding(name, new, cache)?;
         Ok(if prefix { new } else { old })
     }
 

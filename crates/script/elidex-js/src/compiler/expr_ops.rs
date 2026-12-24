@@ -251,7 +251,8 @@ pub(super) fn compile_update_expr(
                     UpdateOp::Increment => Op::IncGlobal,
                     UpdateOp::Decrement => Op::DecGlobal,
                 };
-                fc.emit_u32_u8(update_op, name_idx, u8::from(prefix));
+                let ic = fc.alloc_ic_slot()?;
+                fc.emit_u32_u32_u8(update_op, name_idx, ic, u8::from(prefix));
                 return Ok(());
             }
             VarLocation::Upvalue(uv_idx) => {

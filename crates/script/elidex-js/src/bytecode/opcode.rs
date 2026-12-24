@@ -100,7 +100,8 @@ pub enum Op {
     // ── Global access ───────────────────────────────────────────────
     /// Operands: u32 (constant index for name), u32 (inline cache slot). `[ -- value]`
     GetGlobal,
-    /// Operand: u32 (constant index for name). `[value -- value]`
+    /// Operands: u32 (constant index for name), u32 (inline cache slot).
+    /// `[value -- value]`
     SetGlobal,
     /// Operand: u32 (constant index of a `GlobalDeclarations`).
     /// `[function... -- ]`  ECMA-262 §16.1.7 GlobalDeclarationInstantiation;
@@ -205,7 +206,8 @@ pub enum Op {
     /// Operand: u16 (local index), u8 (0=postfix, 1=prefix). `[ -- value]`
     IncLocal,
     DecLocal,
-    /// Operand: u32 (name constant), u8 (prefix flag). `[ -- value]`
+    /// Operands: u32 (name constant), u32 (inline cache slot), u8 (prefix
+    /// flag). `[ -- value]`
     IncGlobal,
     DecGlobal,
     /// Operand: u32 (name constant), u8 (prefix flag). `[object -- value]`
@@ -760,7 +762,6 @@ impl Op {
             | Self::FreshLocal => 2,
             Self::IncLocal | Self::DecLocal => 3,
             Self::PushConst
-            | Self::SetGlobal
             | Self::GlobalDeclarationInstantiation
             | Self::DeleteProp
             | Self::GetPrivate
@@ -784,14 +785,17 @@ impl Op {
             | Self::DefaultIfUndefined => 4,
             Self::Call
             | Self::CallMethod
-            | Self::IncGlobal
-            | Self::DecGlobal
             | Self::IncProp
             | Self::DecProp
             | Self::DefineMethod
             | Self::DefineGetter
             | Self::DefineSetter => 5,
-            Self::GetGlobal | Self::GetProp | Self::SetProp | Self::PushExceptionHandler => 8,
+            Self::GetGlobal
+            | Self::SetGlobal
+            | Self::GetProp
+            | Self::SetProp
+            | Self::PushExceptionHandler => 8,
+            Self::IncGlobal | Self::DecGlobal => 9,
         }
     }
 }

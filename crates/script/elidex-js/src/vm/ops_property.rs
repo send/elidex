@@ -239,7 +239,7 @@ impl VmInner {
         }
     }
 
-    /// Record in the inline cache where a read of `obj_id` found a property. A
+    /// Record in the inline cache where a lookup on `obj_id` found a property. A
     /// property further than the immediate prototype, outside the named storage
     /// or at a position that does not fit leaves the cache as it is.
     pub(super) fn fill_get_prop_ic(

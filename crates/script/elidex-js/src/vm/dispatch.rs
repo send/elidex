@@ -204,9 +204,9 @@ impl VmInner {
                 }
                 Op::SetGlobal => {
                     let name_idx = self.read_u32_op();
-                    let name_id = self.constant_to_string_id(func_id, name_idx)?;
+                    let ic_idx = self.read_u32_op() as usize;
                     let val = self.peek()?;
-                    if let Err(e) = self.set_global_binding(name_id, val) {
+                    if let Err(e) = self.ic_set_global(func_id, name_idx, ic_idx, val) {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
@@ -408,9 +408,9 @@ impl VmInner {
                 }
                 Op::IncGlobal | Op::DecGlobal => {
                     let name_idx = self.read_u32_op();
-                    let prefix = self.read_u8_op() != 0;
-                    let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                    match self.update_global_binding(name_id, op == Op::IncGlobal, prefix) {
+                    let ic_idx = self.read_u32_op() as usize;
+                    let (inc, prefix) = (op == Op::IncGlobal, self.read_u8_op() != 0);
+                    match self.ic_update_global(func_id, name_idx, ic_idx, inc, prefix) {
                         Ok(val) => self.stack.push(val),
                         Err(e) => self.throw_error(e, entry_frame_depth)?,
                     }

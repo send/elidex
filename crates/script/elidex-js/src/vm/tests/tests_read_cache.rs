@@ -32,7 +32,7 @@ fn native_collect(
     Ok(JsValue::Undefined)
 }
 
-fn vm() -> Vm {
+pub(super) fn vm() -> Vm {
     let mut vm = Vm::new();
     let collect = vm.inner.create_native_function("collect", native_collect);
     vm.set_global("collect", JsValue::Object(collect));
@@ -47,7 +47,7 @@ fn check(source: &str, expected: &str) {
 // ── What is cached ────────────────────────────────────────
 
 /// The caches of the function named `name`.
-fn caches(vm: &Vm, name: &str) -> Vec<Option<PropertyIC>> {
+pub(super) fn caches(vm: &Vm, name: &str) -> Vec<Option<PropertyIC>> {
     let functions = &vm.inner.compiled_functions;
     let mut found = functions.iter().filter(|f| f.name.as_deref() == Some(name));
     found
@@ -65,7 +65,7 @@ fn object(vm: &mut Vm, source: &str) -> ObjectId {
 }
 
 /// The layout number of a dictionary, which must have one.
-fn layout_number(vm: &mut Vm, source: &str) -> u64 {
+pub(super) fn layout_number(vm: &mut Vm, source: &str) -> u64 {
     let id = object(vm, source);
     let storage = &vm.inner.get_object(id).storage;
     let number =

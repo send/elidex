@@ -126,6 +126,7 @@ mod tests_gc_host_objects;
 mod tests_generator;
 mod tests_generator_exits;
 mod tests_global_object_record;
+mod tests_global_write_cache;
 mod tests_headers;
 mod tests_history;
 mod tests_history_events;
