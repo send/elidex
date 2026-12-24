@@ -57,7 +57,7 @@ pub fn current_focus(dom: &EcsDom, document: Entity) -> Option<Entity> {
 }
 
 /// The target node of a key event routed to `document` (WHATWG HTML §6.6.4,
-/// "When a key event is to be routed to a top-level traversable", steps 1-4):
+/// "When a key event is to be routed in a top-level traversable", steps 1-4):
 /// the focused element, else the body element, else the document element, else
 /// the document itself.
 ///

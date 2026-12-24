@@ -1,5 +1,5 @@
 //! Delivery of a key event to one document (HTML §6.6.4, "When a key event is
-//! to be routed to a top-level traversable").
+//! to be routed in a top-level traversable").
 
 use elidex_dom_api::focus::{current_focus, key_event_target};
 use elidex_ecs::Entity;
