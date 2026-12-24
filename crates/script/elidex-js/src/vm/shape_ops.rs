@@ -296,7 +296,10 @@ impl VmInner {
         key: value::PropertyKey,
         new: value::Property,
     ) -> Result<(), VmError> {
-        if self.define_exotic(obj_id, key, &new.into())?.or_throw()? {
+        // Public fields on ordinary instances need no descriptor conversion.
+        if !matches!(self.get_object(obj_id).kind, ObjectKind::Ordinary)
+            && self.define_exotic(obj_id, key, &new.into())?.or_throw()?
+        {
             return Ok(());
         }
         self.define_regular_or_throw(obj_id, key, new)
