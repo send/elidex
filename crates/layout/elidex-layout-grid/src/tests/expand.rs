@@ -2,7 +2,7 @@
 
 use crate::helpers::percentage_tracks_to_auto;
 use crate::track::{resolve_tracks, total_track_size, TrackContribution, TrackInput};
-use elidex_plugin::{TrackBreadth, TrackSize};
+use elidex_plugin::{Dimension, TrackBreadth, TrackSize};
 
 fn minmax(min: TrackBreadth, max: TrackBreadth) -> TrackSize {
     TrackSize::MinMax(Box::new(min), Box::new(max))
@@ -52,7 +52,7 @@ fn only_auto_maxima_are_stretched() {
         minmax(TrackBreadth::Length(10.0), TrackBreadth::Auto),
         minmax(TrackBreadth::Auto, TrackBreadth::MinContent),
         minmax(TrackBreadth::Auto, TrackBreadth::MaxContent),
-        TrackSize::FitContent(50.0),
+        TrackSize::FitContent(Dimension::Length(50.0)),
         TrackSize::Length(20.0),
         TrackSize::Auto,
     ];
@@ -70,7 +70,13 @@ fn only_auto_maxima_are_stretched() {
 #[test]
 fn an_empty_fit_content_track_has_no_size() {
     assert_eq!(
-        sizes(&[TrackSize::FitContent(50.0)], None, &[false], 300.0, true),
+        sizes(
+            &[TrackSize::FitContent(Dimension::Length(50.0))],
+            None,
+            &[false],
+            300.0,
+            true
+        ),
         [0.0]
     );
 }
@@ -215,7 +221,7 @@ fn rows_in_the_size_of_their_sum() {
         [up_to(fixed.clone(), 100.0), TrackSize::Auto],
         [TrackSize::Auto, TrackSize::Fr(1.0)],
         [
-            TrackSize::FitContent(20.0),
+            TrackSize::FitContent(Dimension::Length(20.0)),
             minmax(fixed, TrackBreadth::Fr(3.0)),
         ],
         [percentage[0].clone(), TrackSize::Length(20.0)],

@@ -88,6 +88,28 @@ pub(super) fn wrap_entities_as_array(vm: &mut VmInner, entities: &[Entity]) -> J
     JsValue::Object(vm.create_array_object(elements))
 }
 
+/// Web IDL §3.7.6 `[PutForwards]`, after the caller checks the receiver.
+pub(super) fn put_forwards(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+    attribute: &str,
+    forward: &str,
+) -> Result<JsValue, VmError> {
+    let id = ctx.vm.strings.intern(attribute);
+    let target = ctx.vm.get_property_val(this, id)?;
+    if !matches!(target, JsValue::Object(_)) {
+        return Err(VmError::type_error("PutForwards requires an object"));
+    }
+    let key = ctx.vm.strings.intern(forward);
+    ctx.vm.set_named::<false>(
+        target,
+        key,
+        args.first().copied().unwrap_or(JsValue::Undefined),
+    )?;
+    Ok(JsValue::Undefined)
+}
+
 /// Coerce the first argument to a string and hand back its UTF-8
 /// materialisation — the shape every selector-accepting native
 /// (querySelector, matches, closest, …) starts with.
@@ -420,6 +442,9 @@ fn dom_api_error_to_vm_error(vm: &VmInner, err: DomApiError) -> VmError {
         }
         DomApiErrorKind::InvalidCharacterError => {
             VmError::dom_exception(wk.dom_exc_invalid_character_error, message)
+        }
+        DomApiErrorKind::NoModificationAllowedError => {
+            VmError::dom_exception(wk.dom_exc_no_modification_allowed_error, message)
         }
         DomApiErrorKind::InUseAttributeError => {
             VmError::dom_exception(wk.dom_exc_in_use_attribute_error, message)

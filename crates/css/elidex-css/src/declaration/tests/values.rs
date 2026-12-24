@@ -923,3 +923,25 @@ fn parse_content_counters() {
         CssValue::Keyword("counters:section:.:decimal".into())
     );
 }
+
+#[test]
+fn content_alignment_cssom_round_trip() {
+    for (property, input, expected) in [
+        ("justify-content", "SAFE right", "safe right"),
+        ("align-content", "UNSAFE flow-end", "unsafe flow-end"),
+        ("align-content", "flow-end", "flow-end"),
+        ("align-content", "first baseline", "baseline"),
+        ("align-content", "last BASELINE", "last baseline"),
+        ("align-content", "baseline FIRST", "baseline"),
+        ("align-content", "BASELINE last", "last baseline"),
+    ] {
+        let parsed = parse_value_for_property(property, input, None).unwrap();
+        let stored = serialize_declaration_value_for_storage(property, &parsed[0].value, None);
+        assert_eq!(stored, expected);
+        let reparsed = parse_value_for_property(property, &stored, None).unwrap();
+        assert_eq!(reparsed[0].value, parsed[0].value);
+    }
+    for input in ["safe stretch", "center end", "first", "unsafe space-around"] {
+        assert!(parse_value_for_property("align-content", input, None).is_none());
+    }
+}

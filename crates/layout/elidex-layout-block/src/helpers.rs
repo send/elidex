@@ -7,6 +7,22 @@ use elidex_plugin::{
 
 use super::MAX_LAYOUT_DEPTH;
 
+/// Whether adjacent unstyled text nodes contribute an anonymous item.
+/// CSS Flexbox 1 §4 and CSS Grid 2 §6 discard whitespace-only sequences
+/// regardless of the container's white-space property.
+#[must_use]
+pub fn text_sequence_has_content(dom: &EcsDom, text: &[Entity]) -> bool {
+    text.iter().any(|&node| {
+        dom.world()
+            .get::<&elidex_ecs::TextContent>(node)
+            .is_ok_and(|t| {
+                !t.0.to_scalar()
+                    .trim_matches([' ', '\t', '\r', '\n', '\x0c'])
+                    .is_empty()
+            })
+    })
+}
+
 /// Replace non-finite f32 values (NaN, infinity) with 0.0.
 #[must_use]
 pub fn sanitize(v: f32) -> f32 {

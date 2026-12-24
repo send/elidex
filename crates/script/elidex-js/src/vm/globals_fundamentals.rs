@@ -86,6 +86,8 @@ impl VmInner {
                 func: native_function_prototype_noop,
                 shape: super::value::CallShape::CallableOnly,
                 bound_key: None,
+                #[cfg(feature = "engine")]
+                realm_object: None,
             }),
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: Some(obj_proto),
@@ -449,6 +451,16 @@ impl VmInner {
             ("imul", native_math_imul),
             ("fround", native_math_fround),
         ]);
+        for &(name, func) in super::natives_math::UNARY_MATH_METHODS {
+            let id = self.create_native_with_arity(name, func, 1);
+            let key = PropertyKey::String(self.strings.intern(name));
+            self.define_shaped_property(
+                obj_id,
+                key,
+                PropertyValue::Data(JsValue::Object(id)),
+                PropertyAttrs::METHOD,
+            );
+        }
         // Math constants
         let consts: &[(&str, f64)] = &[
             ("PI", std::f64::consts::PI),

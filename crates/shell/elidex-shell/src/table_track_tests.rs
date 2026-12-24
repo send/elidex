@@ -643,13 +643,8 @@ fn an_element_that_begins_on_a_later_page_has_its_box_there() {
         sheet: Size::new(400., 40.),
         margins: EdgeSizes::uniform(0.),
     };
-    let (printed, _) = build_paged_pipeline(
-        &mut p.dom,
-        &p.stylesheets,
-        &p.font_db,
-        device,
-        p.engine_mode,
-    );
+    let sheets = p.print_sheets();
+    let (printed, _) = build_paged_pipeline(&mut p.dom, &sheets, &p.font_db, device, p.engine_mode);
     assert_eq!(printed.pages.len(), 2);
     assert_eq!(place(&p), (0., 40.));
 }
@@ -878,13 +873,8 @@ fn split_table_keeps_text_and_background_of_a_cell_together() {
         sheet: Size::new(400., 130.),
         margins: EdgeSizes::uniform(0.),
     };
-    let (printed, _) = build_paged_pipeline(
-        &mut p.dom,
-        &p.stylesheets,
-        &p.font_db,
-        device,
-        p.engine_mode,
-    );
+    let sheets = p.print_sheets();
+    let (printed, _) = build_paged_pipeline(&mut p.dom, &sheets, &p.font_db, device, p.engine_mode);
     assert!(printed.pages.len() > 1);
     let mut count = 0;
     for page in &printed.pages {
@@ -914,13 +904,8 @@ fn print_paints_text_and_backgrounds_in_the_cells() {
         sheet: Size::new(400., 300.),
         margins: EdgeSizes::uniform(0.),
     };
-    let (printed, _) = build_paged_pipeline(
-        &mut p.dom,
-        &p.stylesheets,
-        &p.font_db,
-        device,
-        p.engine_mode,
-    );
+    let sheets = p.print_sheets();
+    let (printed, _) = build_paged_pipeline(&mut p.dom, &sheets, &p.font_db, device, p.engine_mode);
     assert_eq!(printed.pages.len(), 1);
     assert_text_in(&printed.pages[0], &four_cells());
     let cells = four_cells().map(|cell| cell.1);

@@ -868,6 +868,19 @@ pub(crate) enum PropertyResult {
     Getter(ObjectId),
 }
 
+/// A property found on a prototype chain and where it is stored, for the
+/// inline caches.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FoundProperty {
+    pub(super) result: PropertyResult,
+    pub(super) holder: ObjectId,
+    /// Prototype links from the start of the walk to `holder`.
+    pub(super) hops: usize,
+    /// The position in the named storage of `holder`. `None` for an element or
+    /// the length of an array and for a host value.
+    pub(super) position: Option<usize>,
+}
+
 /// Maximum prototype-chain depth walked by any VM prototype traversal
 /// (property lookup, `instanceof`, iterator-protocol probing, host brand
 /// checks). The canonical VM-wide limit — a hop cap that doubles as the
@@ -881,6 +894,15 @@ pub(crate) fn get_property(
     obj_id: ObjectId,
     key: PropertyKey,
 ) -> Option<PropertyResult> {
+    locate_property(vm, obj_id, key).map(|found| found.result)
+}
+
+/// [`get_property`] with the place of the property.
+pub(super) fn locate_property(
+    vm: &VmInner,
+    obj_id: ObjectId,
+    key: PropertyKey,
+) -> Option<FoundProperty> {
     let Ok(found) = super::ops_property::walk_property(vm, obj_id, key, |_, _| {
         Ok::<_, std::convert::Infallible>(None)
     });

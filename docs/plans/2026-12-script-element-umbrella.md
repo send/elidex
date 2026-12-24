@@ -142,6 +142,7 @@ Each lands green and right alone:
 - From S3 to S5 there are two schedules. Parser scripts are still walked by the loop in `run_initial_scripts`, inserted ones come from the lists. Both call S3's one entry, so `currentScript` and the events are right for both.
   I2 holds in full when S5 lands, and **S5 closes `#11-script-element-prepare-lifecycle`**.
 - Between S4 and S5, the `load` event does not wait for an inserted script, because the events after the parse still fire in one go. It is no worse than today, when the script never runs.
+- `#11-window-load-does-not-wait-for-frames` needs the same split of the end of loading as S5, with one wait for everything that delays the `load` event. Whichever comes first builds it, and the other adds its reason.
 
 ## §7. Cells
 

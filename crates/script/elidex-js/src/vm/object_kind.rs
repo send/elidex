@@ -606,6 +606,12 @@ pub enum ObjectKind {
     DOMStringMap {
         entity_bits: u64,
     },
+    /// SVG 2 §4.6.7. Entity and attribute only, no JS edges.
+    #[cfg(feature = "engine")]
+    SvgAnimatedString {
+        owner: elidex_ecs::Entity,
+        source: elidex_dom_api::element::svg_string::SvgString,
+    },
     /// `CSSStyleDeclaration` instance (CSSOM §6.6.1) — backs both
     /// `Element.style` (mutable inline-style) and the read-only
     /// declaration returned by `window.getComputedStyle(el)`.
@@ -642,9 +648,7 @@ pub enum ObjectKind {
         entity_bits: u64,
     },
     /// `CSSRuleList` instance (CSSOM §6.4.1) — `[[Indexed]]` legacy
-    /// platform object backing `CSSStyleSheet.cssRules`.  Fresh-alloc
-    /// on every `cssRules` read. CSSOM §6.1.2 requires repeated reads
-    /// to return the same list object.
+    /// platform object for a sheet or grouping rule.
     ///
     /// GC contract: same as [`Self::CSSStyleSheet`] — payload-free.
     #[cfg(feature = "engine")]
@@ -652,7 +656,7 @@ pub enum ObjectKind {
         sheet_entity_bits: u64,
         parent: Option<u64>,
     },
-    /// `CSSStyleRule` instance (CSSOM §6.4.3) — opaque rule wrapper
+    /// `CSSRule` instance (CSSOM §6.4.2) — opaque rule wrapper
     /// keyed by `(sheet entity, rule_id)` where `rule_id` is the stable
     /// id issued by the session’s CSSOM counter at parse /
     /// `insertRule` time. The shared wrapper interner uses both parts of the key.
@@ -660,7 +664,13 @@ pub enum ObjectKind {
     /// GC contract: the rule key carries no object reference. Sweep removes
     /// collected wrappers as described for [`Self::CSSStyleSheet`].
     #[cfg(feature = "engine")]
-    CSSStyleRule {
+    CSSRule {
+        kind: elidex_css::RuleKind,
+        sheet_entity_bits: u64,
+        rule_id: u64,
+    },
+    #[cfg(feature = "engine")]
+    MediaList {
         sheet_entity_bits: u64,
         rule_id: u64,
     },

@@ -979,6 +979,106 @@ fn device_facts_restyle_open_pages_without_resizing() {
     }
 }
 
+#[test]
+fn grouping_media_matches_and_repaint_style() {
+    check_grouping_repaint(false);
+}
+
+#[test]
+fn grouping_media_matches_and_repaint_link() {
+    check_grouping_repaint(true);
+}
+
+fn check_grouping_repaint(link: bool) {
+    use super::test_support::{count_display_lists, drain_browser, eval};
+    use elidex_css::media::ColorScheme;
+    use elidex_plugin::{ComputedStyle, CssColor};
+    use elidex_script_session::HostDriver;
+    let css = "div{color:red} @media (prefers-color-scheme:dark) and (resolution:2dppx){
+        @supports (display:grid){div{color:blue}}
+    }";
+    let (mut state, browser) = if link {
+        build_test_content_state("<link rel='stylesheet'><div id='probe'></div>", "")
+    } else {
+        build_test_content_state("<div id='probe'></div>", css)
+    };
+    if link {
+        let owner = state.pipeline.dom.query_by_tag("link")[0];
+        state
+            .pipeline
+            .dom
+            .world_mut()
+            .insert_one(
+                owner,
+                elidex_ecs::LinkStylesheet {
+                    source: css.into(),
+                    href: "https://example.com/a.css".into(),
+                    version: 1,
+                },
+            )
+            .unwrap();
+        state.re_render();
+    }
+    let id = state
+        .pipeline
+        .dom
+        .find_by_id(state.pipeline.document, "probe")
+        .unwrap();
+    eval(
+        &mut state.pipeline,
+        if link {
+            "globalThis.rule=document.getElementsByTagName('link')[0].sheet.cssRules[1];"
+        } else {
+            "globalThis.rule=document.styleSheets[0].cssRules[1];"
+        },
+    );
+    let check = |p: &mut crate::PipelineResult, expected: bool, color| {
+        eval(
+            p,
+            &format!("if(rule.matches!=={expected}) throw Error('wrong matches')"),
+        );
+        assert_eq!(
+            p.dom.world().get::<&ComputedStyle>(id).unwrap().color,
+            color
+        );
+    };
+    check(&mut state.pipeline, false, CssColor::RED);
+    super::message_dispatch::handle_message_public(
+        BrowserToContent::SetDeviceFacts {
+            color_scheme: ColorScheme::Dark,
+            dppx: 2.,
+            facts_seq: 1,
+        },
+        &mut state,
+    );
+    check(&mut state.pipeline, true, CssColor::BLUE);
+    let mut last_frame = std::time::Instant::now();
+    for (edit, expected, color) in [
+        ("rule.media.mediaText='print'", false, CssColor::RED),
+        ("rule.media='screen'", true, CssColor::BLUE),
+        (
+            "rule.cssRules[0].insertRule('div{color:red}',1)",
+            true,
+            CssColor::RED,
+        ),
+        ("rule.cssRules[0].deleteRule(1)", true, CssColor::BLUE),
+    ] {
+        drain_browser(&browser);
+        eval(
+            &mut state.pipeline,
+            &format!("setTimeout(()=>{{{edit}}},0)"),
+        );
+        for _ in 0..10 {
+            assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+            if state.pipeline.runtime.next_timer_deadline().is_none() {
+                break;
+            }
+        }
+        assert!(count_display_lists(&browser) > 0, "{link} {edit}");
+        check(&mut state.pipeline, expected, color);
+    }
+}
+
 /// C3: a `SetDeviceFacts` delivery flips a live `MediaQueryList` and fires its
 /// `change` event (CSSOM View §4.2.1) — the matchMedia/MQL surface, reading the new fact
 /// through the canonical evaluator (D4). The change listener records `event.matches`

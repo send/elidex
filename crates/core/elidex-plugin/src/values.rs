@@ -33,11 +33,15 @@ pub fn escape_css_string(s: &str) -> String {
 pub enum CssValue {
     /// A CSS keyword (e.g. `block`, `inline`, `none`).
     Keyword(String),
-    /// CSS Align 3 §§6–8: explicit overflow position and self-position.
+    /// CSS Align 3 §§5–8: explicit overflow position and content or self position.
     ItemAlignment {
         safety: crate::AlignmentSafety,
         position: String,
     },
+    /// CSS Grid 2 §7.2. One track, even when it appears in a track list.
+    GridMinMax(Box<[CssValue; 2]>),
+    /// CSS Grid 2 §7.2. A fit-content track with a length-percentage cap.
+    GridFitContent(Box<CssValue>),
     /// A length with a unit (e.g. `10px`, `2em`).
     Length(f32, LengthUnit),
     /// An RGBA color value.
@@ -643,6 +647,12 @@ impl CssValue {
             // string (`;`, `:`) shred the declaration block when the
             // serialized text is re-parsed (style-attribute write-back).
             Self::String(s) => format!("\"{}\"", escape_css_string(s)),
+            Self::GridMinMax(pair) => format!(
+                "minmax({}, {})",
+                pair[0].to_css_string(),
+                pair[1].to_css_string()
+            ),
+            Self::GridFitContent(cap) => format!("fit-content({})", cap.to_css_string()),
             Self::Length(n, unit) => format!("{n}{}", unit.as_str()),
             Self::Color(c) => c.to_string(),
             Self::Integer(n) => n.to_string(),

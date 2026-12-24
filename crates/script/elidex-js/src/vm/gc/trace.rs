@@ -590,7 +590,7 @@ pub(super) fn trace_work_list(
             // `dataset_wrapper_cache`) are scanned in mark-roots
             // step `(e3)` and pruned in the sweep tail.
             #[cfg(feature = "engine")]
-            ObjectKind::DOMTokenList { .. } | ObjectKind::DOMStringMap { .. } => {}
+            ObjectKind::DOMTokenList { .. } | ObjectKind::DOMStringMap { .. } | ObjectKind::SvgAnimatedString { .. } => {}
             // `CSSStyleDeclaration` carries only `(source, key_bits)`
             // inline — no `ObjectId` references and no side table.
             // Inline-source identity is tracked by
@@ -604,7 +604,8 @@ pub(super) fn trace_work_list(
             #[cfg(feature = "engine")]
             ObjectKind::CSSStyleSheet { .. }
             | ObjectKind::CSSRuleList { .. }
-            | ObjectKind::CSSStyleRule { .. }
+            | ObjectKind::CSSRule { .. }
+            | ObjectKind::MediaList { .. }
             | ObjectKind::CSSRuleStyleDeclaration { .. }
             | ObjectKind::StyleSheetList { .. } => {}
             // Observer-family (MutationObserver / ResizeObserver /

@@ -74,7 +74,7 @@ fn several_rows() {
         = B3-center
         G;min-height:300px;align-content:center;grid-template-rows:20px 20px{10}{10}
         0 0 300 300 | 0 130 300 20 | 0 150 300 20
-        = B3-end: #11-content-alignment-start-end-keywords-dropped
+        = B3-end
         G;min-height:300px;align-content:end;grid-template-rows:20px 20px{10}{10}
         0 0 300 300 | 0 260 300 20 | 0 280 300 20
         = B3-space-between

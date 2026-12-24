@@ -59,7 +59,12 @@ impl CssomEdges {
                     sheet_entity_bits,
                     parent,
                 } => (sheet_entity_bits, parent),
-                ObjectKind::CSSStyleRule {
+                ObjectKind::CSSRule {
+                    sheet_entity_bits,
+                    rule_id,
+                    ..
+                }
+                | ObjectKind::MediaList {
                     sheet_entity_bits,
                     rule_id,
                 }
@@ -88,11 +93,7 @@ impl CssomEdges {
             if let Some(root) = component {
                 let id = ObjectId(u32::try_from(index).expect("VM object index fits ObjectId"));
                 edges.roots.insert(id, root);
-                // A fresh root list can reach its sheet, but the sheet
-                // cannot retrieve a previous, uncached list.
-                if !matches!(object.kind, ObjectKind::CSSRuleList { parent: None, .. }) {
-                    edges.wrappers.entry(root).or_default().push(id);
-                }
+                edges.wrappers.entry(root).or_default().push(id);
             }
         }
         edges

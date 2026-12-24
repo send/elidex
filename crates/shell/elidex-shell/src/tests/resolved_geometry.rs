@@ -226,9 +226,10 @@ fn screen_read_after_print_and_box_removal() {
         &mut p,
         "check(cs.width,'100px'); check(cs.getPropertyValue('transform-origin'),'25px, 20px')",
     );
+    let sheets = p.print_sheets();
     let _ = crate::pipeline::build_paged_pipeline(
         &mut p.dom,
-        &p.stylesheets,
+        &sheets,
         &p.font_db,
         elidex_plugin::PageGeometry {
             sheet: Size::new(600., 800.),
@@ -293,4 +294,15 @@ fn origin_is_local_to_the_box_while_the_matrix_uses_its_position() {
         assert_eq!(&matrix[4..], &[-f64::from(x + 25.), -f64::from(y + 20.)]);
     }
     eval(&mut p,"box.setAttribute('style','width:400px');child.setAttribute('style','height:80px');check(cs.getPropertyValue('transform-origin'),'50px, 40px')");
+}
+
+#[test]
+fn svg_class_base_value_updates_style_matching() {
+    let mut p = build_pipeline_interactive(
+        "<svg id='childBox'></svg>",
+        "#childBox{display:block}#childBox.hidden{display:none}",
+    );
+    eval(&mut p,"check(cs.display,'block');child.className.baseVal='hidden';check(child.classList.contains('hidden'),true)");
+    crate::re_render(&mut p);
+    eval(&mut p, "check(cs.display,'none')");
 }

@@ -125,6 +125,14 @@ impl PropertyAttrs {
         is_accessor: true,
     };
 
+    /// The accessor of a `[LegacyUnforgeable]` attribute: `{E, ¬C}`.
+    pub const WEBIDL_UNFORGEABLE_ACCESSOR: Self = Self {
+        writable: false,
+        enumerable: true,
+        configurable: false,
+        is_accessor: true,
+    };
+
     /// ES-spec built-in accessor (non-WebIDL) — matches
     /// `%TypedArray%.prototype.buffer` / `.byteOffset` / `.byteLength`
     /// / `.length`, `DataView.prototype` accessors, `@@toStringTag`,

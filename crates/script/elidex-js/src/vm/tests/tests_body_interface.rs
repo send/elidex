@@ -19,7 +19,8 @@ fn t19_non_html_body_is_not_an_html_body_element() {
             vm,
             "var BP = Object.getPrototypeOf(document.createElement('body')); \
              var D = Object.getOwnPropertyDescriptor(BP, 'onhashchange'); \
-             r.push(Object.getPrototypeOf(svgBody) === BP); \
+             r.push(Object.getPrototypeOf(svgBody) === SVGElement.prototype, \
+                    Object.getPrototypeOf(mathBody) === MathMLElement.prototype); \
              svgBody.onhashchange = fn; \
              svgBody.dispatchEvent(new Event('hashchange')); \
              r.push(fnRan === 0, window.onhashchange === null); \
@@ -34,7 +35,7 @@ fn t19_non_html_body_is_not_an_html_body_element() {
                  && brand(function () { D.get.call(mathBody) }))",
         );
         assert_eq!(
-            got, "false,true,true,true,true",
+            got, "true,true,true,true,true,true",
             "T-19: a foreign `body` does not take the body prototype, its on<T> is an \
              ordinary property, and the body pair's accessor (descriptor present; getter and setter on \
              svgBody, getter on mathBody) rejects it with the brand-check TypeError (Illegal invocation)"
