@@ -9,12 +9,9 @@ use std::collections::HashSet;
 use super::escape::class_atom_char;
 use super::{
     AssertionKind, CharClassAtom, CharRange, EscapeKind, GroupKind, RegExpError, RegExpFlags,
-    RegExpNode,
+    RegExpNode, MAX_REGEXP_DEPTH,
 };
 use crate::lexer::{is_id_continue, is_id_start};
-
-/// Maximum nesting depth for regexp groups.
-const MAX_REGEXP_DEPTH: u32 = 1024;
 
 /// Maximum number of elements (alternatives, terms, ranges) in a single regexp construct.
 pub(super) const MAX_REGEXP_PARTS: usize = 65536;

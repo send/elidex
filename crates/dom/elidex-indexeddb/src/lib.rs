@@ -33,5 +33,5 @@ pub use key_range::IdbKeyRange;
 pub use ops::PutRecord;
 pub use request_op::{RequestOperation, RequestResult, RetrievalKind};
 pub use retrieve::{retrieve_multiple_items, Record};
-pub use source::{KeyQuery, RecordSource};
+pub use source::{KeyQuery, RecordSource, SourceId};
 pub use transaction::{IdbTransaction, IdbTransactionMode, TransactionState};

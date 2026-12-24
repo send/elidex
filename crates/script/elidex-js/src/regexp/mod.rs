@@ -10,6 +10,9 @@ mod unicode_property;
 
 use std::fmt;
 
+/// Maximum nesting depth for regexp groups.
+pub(crate) const MAX_REGEXP_DEPTH: u32 = 1024;
+
 /// A node in the `RegExp` pattern AST.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RegExpNode {

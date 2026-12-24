@@ -84,7 +84,7 @@ fn create_request_to_retrieve_multiple_items(
     let (handle_id, txn, source) = match handle {
         SourceHandle::Store(id) => {
             let (db_name, store_name, txn) = object_store::store_ctx(ctx, id)?;
-            object_store::require_store_live(ctx, &db_name, &store_name, method)?;
+            object_store::require_live(ctx, id, method)?;
             object_store::require_active(ctx, txn, method)?;
             let source = RecordSource::ObjectStore {
                 db_name,
@@ -94,7 +94,7 @@ fn create_request_to_retrieve_multiple_items(
         }
         SourceHandle::Index(id) => {
             let (db_name, store_name, index_name, txn) = index::index_ctx(ctx, id)?;
-            index::require_index_live(ctx, &db_name, &store_name, &index_name, method)?;
+            object_store::require_live(ctx, id, method)?;
             object_store::require_active(ctx, txn, method)?;
             let source = RecordSource::Index {
                 db_name,
