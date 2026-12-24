@@ -37,10 +37,18 @@ impl VmInner {
         });
         self.html_anchor_prototype = Some(proto_id);
 
+        self.install_anchor_members(proto_id);
+        self.install_html_anchor_text_accessor(proto_id);
+    }
+
+    // SVG2 SVGAElement shares HyperlinkElementUtils with HTML §4.6.5.
+    // Spec defect in this implementation (#11-svg-animated-string):
+    // SVG href and target still expose strings instead of SVGAnimatedString.
+    pub(super) fn install_anchor_members(&mut self, proto_id: ObjectId) {
         super::html_hyperlink_mixin::install_hyperlink_url_accessors(self, proto_id);
+        self.install_rel(proto_id);
         self.install_html_anchor_string_reflect(proto_id);
         self.install_html_anchor_enumerated_reflect(proto_id);
-        self.install_html_anchor_text_accessor(proto_id);
         self.install_html_anchor_rel_list(proto_id);
     }
 

@@ -44,6 +44,10 @@ impl VmInner {
         let proto_id = self.alloc_html_subclass_prototype(parent);
         self.html_style_prototype = Some(proto_id);
 
+        self.install_style_members(proto_id);
+    }
+
+    pub(super) fn install_style_members(&mut self, proto_id: super::super::value::ObjectId) {
         let media_sid = self.strings.intern("media");
         self.install_accessor_pair(
             proto_id,
