@@ -138,7 +138,7 @@ pub(crate) struct IdbRequestState {
     pub(crate) source: Option<ObjectId>,
     /// Owning `IDBTransaction` `ObjectId`.  `None` for a factory open request,
     /// except from the task that fires `upgradeneeded` (§5.7 step 10.2) until
-    /// the upgrade transaction finishes.
+    /// the upgrade transaction has fired `complete` or `abort`.
     pub(crate) transaction: Option<ObjectId>,
     /// Staged backend outcome awaiting its `IdbDeliver` database task.  A
     /// recorded cursor open has its `CursorIteration` here already, which names
@@ -197,9 +197,11 @@ pub(crate) struct IdbTransactionState {
     /// order.  Drives auto-commit: emptied list after event dispatch →
     /// commit (§5.9 step 8.3).
     pub(crate) request_list: Vec<ObjectId>,
-    /// The `DOMException` that caused an abort (§4.10 `error`), else `None`.
+    /// What the transaction was aborted with (§5.5 step 5).  `None` does not mean
+    /// that it was not aborted: `abort()` gives no error.
     pub(crate) error: Option<ObjectId>,
-    /// The open request associated with an upgrade transaction, if any.
+    /// The open request associated with an upgrade transaction, until the end of
+    /// the upgrade has given it its outcome.
     pub(crate) upgrade_request: Option<ObjectId>,
     /// Backend database handle of an upgrade transaction: what `begin_upgrade`
     /// writes to, and the version it writes.  `None` for a normal txn.
@@ -353,7 +355,9 @@ impl VmInner {
             .ok_or_else(|| VmError::type_error("IndexedDB backend unavailable"))
     }
 
-    /// Abort every still-pending `IDBRequest` IN PLACE with an `AbortError`:
+    /// Abort every `IDBRequest` that is pending or whose outcome has not been
+    /// delivered (the open request of a committed upgrade is done before that)
+    /// IN PLACE with an `AbortError`:
     /// set `readyState = "done"`, `error = AbortError`, and clear any staged
     /// outcome (so its queued `IdbDeliver` task no-ops) and transaction link.
     /// The request states are RETAINED — a held wrapper then resolves to
@@ -371,7 +375,7 @@ impl VmInner {
         let pending: Vec<ObjectId> = self
             .idb_request_states
             .iter()
-            .filter(|(_, s)| s.ready_state == IdbReadyState::Pending)
+            .filter(|(_, s)| s.ready_state == IdbReadyState::Pending || s.deferred.is_some())
             .map(|(id, _)| *id)
             .collect();
         if pending.is_empty() {

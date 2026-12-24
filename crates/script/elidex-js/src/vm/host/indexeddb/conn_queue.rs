@@ -133,10 +133,11 @@ impl VmInner {
         ids
     }
 
+    /// Whether an upgrade still owes `request_id` its outcome.
     fn has_running_upgrade(&self, request_id: ObjectId) -> bool {
         self.idb_transaction_states
             .values()
-            .any(|t| t.upgrade_request == Some(request_id) && t.state != IdbTxnState::Finished)
+            .any(|t| t.upgrade_request == Some(request_id))
     }
 
     /// The close pending flag of a connection (§5.2 step 1); true for one that is

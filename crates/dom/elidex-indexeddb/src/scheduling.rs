@@ -238,7 +238,7 @@ pub struct ConnQueueFacts<'a> {
     pub course: HeadCourse,
     /// The connections to its database.
     pub connections: OpenConnections<'a>,
-    /// Whether the request has an upgrade transaction that is not finished.
+    /// Whether the request has an upgrade that has not given it its outcome.
     pub upgrade_running: bool,
 }
 
@@ -254,7 +254,8 @@ pub enum ConnQueueStage {
     Notified,
     /// Waits for the connections to close (§5.1 step 10.5, §5.3 step 9).
     AwaitingClose,
-    /// An open whose upgrade transaction has not finished (§5.1 step 10.6).
+    /// An open whose upgrade has not given it its outcome (§5.1 steps 10.6 to
+    /// 11).
     Upgrading,
     /// A deletion waiting to occupy the backend.
     AwaitingBackend {
