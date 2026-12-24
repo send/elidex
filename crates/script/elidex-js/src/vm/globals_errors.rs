@@ -10,6 +10,8 @@ use super::natives::{
     native_type_error_constructor, native_uri_error_constructor,
 };
 use super::shape::{self, PropertyAttrs};
+#[cfg(feature = "engine")]
+use super::value::ObjectId;
 use super::value::{JsValue, Object, ObjectKind, PropertyKey, PropertyStorage, PropertyValue};
 use super::{NativeFn, VmInner};
 
@@ -135,5 +137,58 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(agg_ctor)),
             PropertyAttrs::METHOD,
         );
+    }
+}
+
+/// The names an error can be serialized under (HTML §2.7.4
+/// StructuredSerializeInternal step 18.2): one for each intrinsic prototype that
+/// §2.7.7 StructuredDeserialize steps 22.1-22.7 can choose.
+#[cfg(feature = "engine")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ErrorName {
+    Error,
+    EvalError,
+    RangeError,
+    ReferenceError,
+    SyntaxError,
+    TypeError,
+    UriError,
+}
+
+/// HTML §2.7.4 StructuredSerializeInternal step 18.2: a value that is not one of
+/// the seven names, a value that is not a String included, gives "Error". The
+/// value is compared, never converted.
+#[cfg(feature = "engine")]
+pub(super) fn serialized_error_name(vm: &VmInner, name: JsValue) -> ErrorName {
+    let JsValue::String(sid) = name else {
+        return ErrorName::Error;
+    };
+    match vm.strings.get_utf8(sid).as_str() {
+        "EvalError" => ErrorName::EvalError,
+        "RangeError" => ErrorName::RangeError,
+        "ReferenceError" => ErrorName::ReferenceError,
+        "SyntaxError" => ErrorName::SyntaxError,
+        "TypeError" => ErrorName::TypeError,
+        "URIError" => ErrorName::UriError,
+        _ => ErrorName::Error,
+    }
+}
+
+#[cfg(feature = "engine")]
+impl VmInner {
+    /// HTML §2.7.7 StructuredDeserialize steps 22.1-22.7: the prototype of the
+    /// error deserialized under `name`. Every arm is `Error.prototype` while the
+    /// native errors share it (`#11-vm-native-error-prototypes`).
+    #[allow(clippy::match_same_arms)] // one arm per step
+    pub(super) fn error_intrinsic_prototype(&self, name: ErrorName) -> Option<ObjectId> {
+        match name {
+            ErrorName::Error => self.error_prototype,
+            ErrorName::EvalError => self.error_prototype,
+            ErrorName::RangeError => self.error_prototype,
+            ErrorName::ReferenceError => self.error_prototype,
+            ErrorName::SyntaxError => self.error_prototype,
+            ErrorName::TypeError => self.error_prototype,
+            ErrorName::UriError => self.error_prototype,
+        }
     }
 }

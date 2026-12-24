@@ -328,7 +328,7 @@ pub(super) fn area_input<'a>(
     let basis = elidex_layout_block::PercentageBasis::new(width, height, owner_flow);
     let mut sizing = elidex_layout_block::block::GridItemSizing {
         stretch: physical_axes(inline_stretch, block_stretch),
-        subgridded: physical_axes(item.is_subgrid_cols, item.is_subgrid_rows),
+        subgridded: item.subgridded(is_horizontal_wm),
         inner_inline: elidex_layout_block::IntrinsicSizes::default(),
         replaced: natural.is_some(),
         measured: Size {
