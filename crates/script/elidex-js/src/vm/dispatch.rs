@@ -196,8 +196,8 @@ impl VmInner {
                 // ── Global access ───────────────────────────────────
                 Op::GetGlobal => {
                     let name_idx = self.read_u32_op();
-                    let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                    match self.get_global_binding(name_id) {
+                    let ic_idx = self.read_u32_op() as usize;
+                    match self.ic_get_global(func_id, name_idx, ic_idx) {
                         Ok(val) => self.stack.push(val),
                         Err(e) => self.throw_error(e, entry_frame_depth)?,
                     }
