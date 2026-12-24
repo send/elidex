@@ -30,6 +30,7 @@ fn paged_consume_paints_only_matching_generation() {
             fragments: vec![
                 InlineFragment {
                     generation: 1,
+                    column: None,
                     lines: vec![InlineFlowLine {
                         block_start: 0.0,
                         block_size: 20.0,
@@ -43,6 +44,7 @@ fn paged_consume_paints_only_matching_generation() {
                 },
                 InlineFragment {
                     generation: 2,
+                    column: None,
                     lines: vec![InlineFlowLine {
                         block_start: 0.0,
                         block_size: 20.0,

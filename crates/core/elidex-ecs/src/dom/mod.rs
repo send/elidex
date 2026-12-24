@@ -22,6 +22,7 @@ mod classify;
 mod document_loading;
 pub(crate) mod equality;
 mod geometry;
+mod global_root;
 mod iframe_connection;
 mod mutation_event;
 mod node_document;
@@ -617,68 +618,6 @@ impl EcsDom {
         self.world.spawn((NodeKind::OffscreenCanvas,));
         self.world.spawn((Private,));
         elements
-    }
-
-    /// Create a Window root entity (WHATWG HTML §7.2.2).
-    ///
-    /// The Window entity is **not** a Node and does **not** participate in
-    /// the DOM tree: it carries only the [`NodeKind::Window`] component and
-    /// has no `TreeRelation`. It exists purely as a stable ECS address so
-    /// that the scripting layer can attach `EventListeners` / other
-    /// window-scoped component data to a single entity per `Vm`.
-    pub fn create_window_root(&mut self) -> Entity {
-        self.world.spawn((NodeKind::Window,))
-    }
-
-    /// Locate the single [`NodeKind::Window`] entity, if one exists.
-    ///
-    /// One Window entity is created per `Vm` (via [`Self::create_window_root`]
-    /// at bind time). Engine-independent consumers (e.g. the inline
-    /// event-handler detector routing `<body>` WindowEventHandlers content
-    /// attributes to the Window per WHATWG HTML §8.1.8.2) need it without a
-    /// VM-side handle. Linear scan — only invoked off the hot path (a body
-    /// element gaining a WindowEventHandlers `on*` attribute).
-    #[must_use]
-    pub fn window_entity(&self) -> Option<Entity> {
-        self.world
-            .query::<(Entity, &NodeKind)>()
-            .iter()
-            .find(|(_, kind)| matches!(**kind, NodeKind::Window))
-            .map(|(entity, _)| entity)
-    }
-
-    /// Create a worker global scope root entity (WHATWG HTML §10.2.1.1).
-    ///
-    /// The worker realm's analog of [`create_window_root`](Self::create_window_root):
-    /// the entity carries only the [`NodeKind::Worker`] component, has no
-    /// `TreeRelation`, and exists purely as a stable ECS address for the
-    /// worker scope's `EventListeners`. One per worker `Vm`.
-    pub fn create_worker_global_scope_root(&mut self) -> Entity {
-        self.world.spawn((NodeKind::Worker,))
-    }
-
-    /// Locate the worker-global-scope entity, if one exists **unambiguously**.
-    ///
-    /// **Worker-VM DOMs only**: a worker `Vm`'s `EcsDom` holds exactly one
-    /// [`NodeKind::Worker`] entity (the worker scope, created at bind time), so
-    /// the lookup is unambiguous and returns it. A *main*-VM DOM may hold many
-    /// `NodeKind::Worker` entities (one per main-side `Worker` object) — this
-    /// helper is not meant for that DOM, so rather than return an arbitrary one
-    /// it returns `None` when zero **or more than one** `Worker` entity exists.
-    /// Misuse on a main DOM therefore fails safe (no silent misrouting) instead
-    /// of resolving to a random `Worker` handle. Linear scan (stops after the
-    /// second hit) — only invoked off the hot path (worker bind / WEH routing).
-    #[must_use]
-    pub fn worker_scope_entity(&self) -> Option<Entity> {
-        let mut query = self.world.query::<(Entity, &NodeKind)>();
-        let mut workers = query
-            .iter()
-            .filter(|(_, kind)| matches!(**kind, NodeKind::Worker))
-            .map(|(entity, _)| entity);
-        match (workers.next(), workers.next()) {
-            (Some(entity), None) => Some(entity),
-            _ => None,
-        }
     }
 
     /// Create an ownerless text node.
