@@ -171,11 +171,14 @@ impl VmInner {
     }
 
     /// CreateGlobalVarBinding (ECMA-262 §9.1.1.4.16). Its `deletable` argument
-    /// is true only for the `var`s of a sloppy direct eval, which core does
-    /// not have; the same holds for the function form below.
+    /// is true for the `var`s and functions of any eval whose code is not
+    /// strict, direct or indirect (§19.2.1.4; §19.2.1.1 steps 13, 14 and 19
+    /// decide strictEval and the variable environment). Core code is always
+    /// strict, so its evals create no global bindings, and neither this nor the
+    /// function form below takes the argument.
     fn create_global_var_binding(&mut self, name: StringId) {
         if self.own_global_attrs(name).is_none() {
-            // Does nothing if the object is not extensible, as step 6 asks.
+            // Does nothing if the object is not extensible: step 5 asks for it.
             let value = PropertyValue::Data(JsValue::Undefined);
             self.define_global_property(name, value, PropertyAttrs::GLOBAL_BINDING);
         }
