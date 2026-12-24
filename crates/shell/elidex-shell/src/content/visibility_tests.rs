@@ -479,12 +479,12 @@ fn a_reconnected_lazy_frame_does_not_resume_its_old_reservation() {
     let (mut state, _browser) = build_test_content_state_with_url("<div></div>", base());
     let url = base().join("child").unwrap();
     serve_page(&mut state, &url, FIRST);
-    eval(&mut state.pipeline, "globalThis.made=[]; for(let n=0;n<2;n++){let f=document.createElement('iframe');f.loading='lazy';f.src='/child';f.setAttribute('style','display:block;width:100px;height:100px');document.body.appendChild(f);made.push(f);}");
+    eval(&mut state.pipeline, "for(let n=0;n<2;n++){let f=document.createElement('iframe');f.id='f'+n;f.loading='lazy';f.src='/child';f.setAttribute('style','display:block;width:100px;height:100px');document.body.appendChild(f);}");
     iframe::rescan_iframes_by_diff(&mut state);
     crate::re_render(&mut state.pipeline);
     eval(
         &mut state.pipeline,
-        "document.body.removeChild(made[1]); document.body.appendChild(made[1]);",
+        "const f=document.getElementById('f1'); document.body.removeChild(f); document.body.appendChild(f);",
     );
     assert!(iframe::check_lazy_iframes(&mut state));
     assert_eq!(
@@ -495,7 +495,7 @@ fn a_reconnected_lazy_frame_does_not_resume_its_old_reservation() {
             .len(),
         1
     );
-    let second = state.pipeline.dom.query_by_tag("iframe")[1];
+    let second = super::test_support::entity(&state, "f1");
     assert!(iframe::rescan_iframes_by_diff(&mut state));
     assert!(state.iframes.lazy_pending_iter().any(|e| *e == second));
     assert!(state
