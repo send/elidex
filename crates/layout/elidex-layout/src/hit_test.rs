@@ -98,8 +98,7 @@ struct HitTestPass {
     columns: ColumnEffects,
 }
 
-/// Walk the subtree of a child. If the current box is broken over columns, the child is under
-/// the matrices of its own column.
+/// Walk the subtree of a child, under the matrices of its own column if the box is broken.
 fn hit_test_subtree(
     dom: &EcsDom,
     entity: Entity,
@@ -108,6 +107,9 @@ fn hit_test_subtree(
     depth: u32,
     mut ctx: TransformContext,
 ) {
+    if elidex_layout_block::helpers::is_text_node(dom, entity) {
+        return;
+    }
     let Some((part, columns)) = pass.columns.of_child(dom, entity) else {
         return;
     };

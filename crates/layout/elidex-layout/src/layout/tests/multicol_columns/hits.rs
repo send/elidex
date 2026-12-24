@@ -33,3 +33,21 @@ fn a_box_in_a_line_is_hit_where_it_is_painted() {
     assert_eq!(page.hit(234.0, 10.0), "hit 234,10: D");
     assert_eq!(page.hit(204.0, 10.0), "hit 204,10: P");
 }
+
+/// A text has no box, so the box around it is hit. A `::before` holds its text itself, but is a
+/// box.
+#[test]
+fn a_click_on_text_hits_the_box_around_it() {
+    let content = [text("11"), span("S", "", text("11")), text("11")].concat();
+    let mut page = Page::new(&div("P", "", content));
+    let css = "div::before{content:'1';display:block;height:20px}";
+    let sheet = elidex_css::parse_stylesheet(css, elidex_css::Origin::Author);
+    elidex_style::resolve_styles(&mut page.dom, &[&sheet], VIEWPORT);
+    layout_tree(&mut page.dom, VIEWPORT, &page.fonts);
+    let before = page.dom.get_first_child(page.named("P"));
+    let hit = crate::hit_test(&page.dom, Point::new(5.0, 10.0));
+    assert_eq!(hit.map(|hit| hit.entity), before);
+    assert_eq!(page.hit(5.0, 30.0), "hit 5,30: P");
+    assert_eq!(page.hit(25.0, 30.0), "hit 25,30: S");
+    assert_eq!(page.hit(45.0, 30.0), "hit 45,30: P");
+}
