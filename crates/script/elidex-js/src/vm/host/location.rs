@@ -277,6 +277,8 @@ impl VmInner {
     ///
     /// The object is an ordinary plain object with accessors + methods, all of
     /// them `[LegacyUnforgeable]` (HTML §7.2.4): own and non-configurable.
+    /// Its internal methods are the ordinary ones, not those of HTML §7.2.4
+    /// (`#11-location-exotic-internal-methods`).
     /// It does **not** live on an ECS entity because Location is not
     /// an EventTarget in Phase 2 scope.  (The spec defines `Location`
     /// as a distinct non-EventTarget interface; a future change that

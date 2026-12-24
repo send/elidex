@@ -154,6 +154,9 @@ fn setters_replace_while_the_document_loads() {
     assert_eq!(request.unwrap().nav_type, NavigationType::Replace);
 }
 
+/// The missing `C` is not the value of the specification: `[[GetOwnProperty]]` (HTML
+/// §7.2.4.5) step 1.2 answers `configurable: true` for the members that the object is
+/// created with. That is `#11-location-exotic-internal-methods`.
 #[test]
 fn members_are_own_and_unforgeable() {
     let mut vm = Vm::new();
@@ -172,6 +175,8 @@ fn members_are_own_and_unforgeable() {
     );
 }
 
+/// The current behaviour. The internal methods of HTML §7.2.4 are not implemented
+/// (`#11-location-exotic-internal-methods`).
 #[test]
 fn members_cannot_be_replaced_or_deleted() {
     let mut vm = Vm::new();
