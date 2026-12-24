@@ -43,7 +43,7 @@ use url::Url;
 
 use super::super::coerce;
 use super::super::shape;
-use super::super::value::{JsValue, NativeContext, PropertyKey, PropertyValue, VmError};
+use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, PropertyValue, VmError};
 use super::super::VmInner;
 
 /// Resolve `input` against the current document URL.  `Url::join`
