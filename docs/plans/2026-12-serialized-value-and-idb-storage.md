@@ -467,10 +467,12 @@ pub enum Converted { Key(IdbKey), InvalidValue, InvalidType }   // (NEW)
   runs at the same point; a getter that shortens the Array makes a later index a hole, "invalid value".
 - *Exceptions.* Both source calls return `Result` and the function passes an `Err` through unchanged, so a
   getter's exception leaves `put` as the value it threw. The multiEntry form ignores an abrupt Get (its step
-  1.5.2); only a clone is read with it (`JsonReader` until S2b, then the record), and a clone has no getters. The record
-  source gives its present indices, so a sparse Array costs its entries and not its length.
+  1.5.2); only a clone is read with it (`JsonReader` until S2b, then the record), and a clone has no getters. A second
+  trait that only the clone sources implement, `present_indices(array)` (NEW), gives it the indices, so a sparse
+  Array costs its entries and not its length.
 - *Lists.* A list key path converts its results as one Array does its entries: one `seen` for all, and one level of
-  depth, as `convert` does today, so one Array found at two paths is "invalid value".
+  depth, so one Array found at two paths is "invalid value". `convert` does this today for the VM reader only;
+  `JsonReader` has no identity, so index keys change in two steps (§5.2, §5.4).
 - *Roots.* The VM source holds one stack scope and pushes the input and every value `get_index` returns, so an Array in `seen`
   cannot be collected and have its id reused before the conversion returns.
 - *KEY and S2b.* KEY writes the function and the VM source, removes the branches of `js_to_idb_key`, and deletes
@@ -508,7 +510,7 @@ serializing the injected clone would give, and hand the index-key extraction wha
 or more names of missing hops, then the last name. It returns `InjectedKey { holder: NodeId, tail: Vec<Str>, key:
 f64 }` (NEW) and has changed nothing. The write goes through one operation of the record,
 `define_own_property(holder, name, value)` (NEW, added to the crate by S2b): it replaces a property of that name
-in place, or appends, so `{id: undefined}` with key path `id` keeps `id` where it was. A missing hop is one new
+in place, or appends (in an Error's `extra` a new `cause` or `errors` goes to its fixed place), so `{id: undefined}` with key path `id` keeps `id` where it was. A missing hop is one new
 `Node::Object`, the property of the one before.
 
 | Holder | What the stored record gets | Index keys also get the `InjectedKey` |
@@ -533,7 +535,9 @@ index on `d.x.y` gets 7; an index on `d.x` gets no entry; the bytes decode under
 the cursor's current entry; `outcome_of` and `create_record` deserialize it before the result
 is staged, so a failure becomes the request's error and never a value. For a cursor this moves work: today
 `commit_iteration` makes the values at delivery, after the delivery has looked for an error. `outcome_of` makes
-the key, the primary key and the value and stages them in `DeferredOutcome::CursorIteration`, traced there;
+the key, the primary key and the value and stages them in `DeferredOutcome::CursorIteration`, traced there and optional: none for an exhausted cursor and for an
+open that has not run (`outcome_of` roots each part while it makes the next, and `continuePrimaryKey` reads the value
+by primary key once it knows where it stops);
 `commit_iteration` only writes them, so the cursor's attributes keep their old values until delivery. `json_to_js` and its fallback to
 `undefined` are deleted. A record can decode and still not deserialize: an interface the realm does not
 know, a missing mandatory field, a RegExp source that does not compile.
@@ -751,7 +755,8 @@ None is a change this program makes unless the row says so.
 - **Acceptance, with today's result** (Appendix A, keys). The first row of that table passes every explicit
   operation and reads back as a Date or an ArrayBuffer. A key string with an unpaired surrogate is a key. An
   invalid Date and a detached buffer stay `DataError`. `[a, a]`, one Array twice in a key array, is accepted today
-  and is `DataError` after (step 2); `[[1], [1]]`, two equal Arrays, stays a key. A key array whose getters log
+  and is `DataError` after (step 2); `[[1], [1]]`, two equal Arrays, stays a key. An index with key path `['a', 'a']` over `{a: [1]}`
+  has an entry today and none after. A key array whose getters log
   gives the same log before and after, also when a getter shortens the array; a getter that throws leaves `put`
   with the value it threw, and a 65-deep array is `DataError` before any element of the innermost is read.
   Backend: the key table test of the U+0000 PR extended with binary keys holding 0x00 and 0xFF, alone and in
@@ -842,7 +847,8 @@ None is a change this program makes unless the row says so.
 - **Acceptance, with today's result** (Appendix A, values). Every row marked S2b is stored and read back equal, in
   a store without and with an index; a Blob row reads `size` and `type` through a key path. Keys: in-line and
   index key paths yielding Date, a buffer, a view, Infinity; a multiEntry index over an Array with a hole, a
-  non-key and a repeat. Injection: a generated key into an Array's named property; through one and through two
+  non-key and a repeat; an index with key path `['a', 'b']` where `a` and `b` are one Array (an entry today, none
+  after). Injection: a generated key into an Array's named property; through one and through two
   missing hops under a plain object; `{id: undefined}` with key path `id`; an Error with key path `message` and
   one with key path `name`, each with an index on that path (the index has the Number, the value read back has
   the message `"7"`, or the name `Error` and no own `name`); and the `d.x.y` case of §4.3 with `d` a Date — the
