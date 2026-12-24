@@ -55,7 +55,18 @@ pub(super) fn resolve(
     if !tile.origin.x.is_finite() || !tile.origin.y.is_finite() {
         return None;
     }
-    Some((clip, TilePattern::new(tile, Size::new(sx, sy), radii)))
+    // After the slice offset, only a neighbour that can enter the clip
+    // needs a repeating brush. A single covering tile needs no raster cache.
+    let mut step = Size::new(sx, sy);
+    if step != Size::ZERO {
+        if tile.origin.x <= clip.origin.x && tile.right() >= clip.right() {
+            step.width = 0.;
+        }
+        if tile.origin.y <= clip.origin.y && tile.bottom() >= clip.bottom() {
+            step.height = 0.;
+        }
+    }
+    Some((clip, TilePattern::new(tile, step, radii)))
 }
 
 fn valid(size: Size) -> bool {
@@ -107,6 +118,31 @@ mod tests {
         assert_eq!(axis(Round, 33_554_432., 3., 6.), (2., 3.));
         assert_eq!(axis(Repeat, f32::MAX, 16., 100.), (0., 16.));
         assert_eq!(axis(Repeat, f32::MIN, 16., 100.), (-0., 16.));
+    }
+
+    fn default_pattern(offset: Vector) -> TilePattern {
+        let lb = LayoutBox {
+            content: Rect::new(10., 20., 100., 70.),
+            ..LayoutBox::default()
+        };
+        let layer = BackgroundLists::initial().layers().next().unwrap();
+        resolve(&lb, [0.; 4], None, &layer, None, offset).unwrap().1
+    }
+
+    #[test]
+    fn one_covering_tile_needs_no_cache() {
+        let pattern = default_pattern(Vector::<f32>::ZERO);
+        assert_eq!(pattern.step, Size::ZERO);
+        assert!(pattern.raster.is_none());
+    }
+
+    #[test]
+    fn one_pixel_short_after_offset_keeps_the_repeat() {
+        for dx in [-1., 1.] {
+            let pattern = default_pattern(Vector::new(dx, 0.));
+            assert_eq!(pattern.step, Size::new(100., 0.));
+            assert!(pattern.raster.is_some());
+        }
     }
 
     #[test]

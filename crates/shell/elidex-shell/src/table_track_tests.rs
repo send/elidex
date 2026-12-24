@@ -764,7 +764,7 @@ fn a_spanning_cell_is_filled_by_the_image_of_its_row() {
     let image = "#r1 { background-image: linear-gradient(red, blue) } \
                  table { border-spacing: 0; width: 80px }";
     for (css, step) in [
-        ("", Size::new(80., 30.)),
+        ("", Size::new(0., 30.)),
         ("#r1 { background-repeat: no-repeat }", Size::ZERO),
     ] {
         let p = page(SPANNING, &format!("{image} {css}"));
@@ -786,7 +786,7 @@ fn a_spanning_cell_is_filled_by_the_image_of_its_row() {
             layers,
             [
                 (Rect::new(0., 0., 40., 60.), tile, step),
-                (Rect::new(40., 0., 40., 30.), tile, step)
+                (Rect::new(40., 0., 40., 30.), tile, Size::ZERO)
             ],
             "{css}"
         );
