@@ -46,9 +46,11 @@ fn set_rendered_text(
     name: &'static str,
 ) -> Result<JsValue, VmError> {
     let entity = rendered_text_receiver(ctx, this, name)?;
-    let value = super::super::super::coerce::to_string(
-        ctx.vm,
-        args.first().copied().unwrap_or(JsValue::Undefined),
-    )?;
+    // HTML §3.2.7 uses [LegacyNullToEmptyString] for both attributes.
+    let value = if matches!(args.first(), Some(JsValue::Null)) {
+        ctx.vm.well_known.empty
+    } else {
+        super::super::dom_bridge::coerce_first_arg_to_string_id(ctx, args)?
+    };
     super::super::dom_bridge::invoke_dom_api(ctx, name, entity, &[JsValue::String(value)])
 }

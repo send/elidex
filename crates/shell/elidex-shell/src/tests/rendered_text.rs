@@ -52,7 +52,9 @@ fn inner_text_creates_owned_nodes_and_handles_crlf_as_one_break() {
         box.innerText='';
         eq(box.firstChild,null);
         box.innerText=null;
-        eq(box.textContent,'null');
+        eq(box.firstChild,null);
+        box.innerText=undefined;
+        eq(box.textContent,'undefined');
         box.innerText='\uD800';
         eq(box.textContent.charCodeAt(0),0xD800);
     ",
@@ -74,9 +76,12 @@ fn outer_text_merges_both_edges_in_order_and_retains_an_empty_text() {
         try { old.outerText='bad' } catch(e) { name=e.name }
         eq(name,'NoModificationAllowedError');
         box.innerHTML='<i></i>';
-        box.firstChild.outerText='';
+        box.firstChild.outerText=null;
         eq(box.firstChild.nodeType,3);
         eq(box.firstChild.data,'');
+        box.innerHTML='<i></i>';
+        box.firstChild.outerText=undefined;
+        eq(box.textContent,'undefined');
         box.innerHTML='L<i></i>R';
         box.firstElementChild.outerText='a\nb';
         eq(box.innerHTML,'La<br>bR');
@@ -121,5 +126,41 @@ fn known_deviation_inner_text_lone_surrogate() {
         box.textContent='\uD800';
         eq(box.innerText.charCodeAt(0),0xFFFD);
     ",
+    );
+}
+
+#[test]
+fn detached_inner_text_keeps_the_tail_after_ten_thousand_breaks() {
+    check(
+        "<div id=box></div>",
+        "",
+        r"
+        var detached=document.createElement('div');
+        detached.innerText='\n'.repeat(10000)+'Z';
+        eq(detached.innerText,'Z');
+        ",
+    );
+}
+
+#[test]
+fn known_deviation_outer_text_loses_first_merge_notification() {
+    // #11-mutation-record-observers-resolved-late. DOM §4.3.2 requires
+    // five records. The first merged Text has been detached at drain time.
+    check(
+        "<div id=box>L<i></i>R</div>",
+        "",
+        r"
+        var o=new MutationObserver(()=>{});
+        o.observe(box,{subtree:true,childList:true,characterData:true,characterDataOldValue:true});
+        box.children[0].outerText='M';
+        var records=o.takeRecords();
+        eq(records.length,4);
+        eq(records[0].type,'childList');
+        eq(records[1].type,'childList');
+        eq(records[2].type,'characterData');
+        eq(records[2].oldValue,'L');
+        eq(records[3].type,'childList');
+        eq(box.textContent,'LMR');
+        ",
     );
 }

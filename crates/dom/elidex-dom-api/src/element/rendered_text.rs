@@ -7,7 +7,7 @@ use elidex_script_session::{
     DomApiError, DomApiErrorKind, DomApiHandler, SessionCore,
 };
 
-use crate::child_node::ensure_replace_validity;
+use crate::child_node::{destroy_temp_fragment, ensure_replace_validity, FragmentContents};
 use crate::util::require_dom_string_arg;
 
 pub(crate) enum RenderedText {
@@ -58,13 +58,18 @@ impl DomApiHandler for RenderedText {
         } else {
             None
         };
-        let fragment = rendered_text_fragment(dom, this, &value, outer.is_some())?;
-        let (complete, records) = if let Some((parent, ..)) = outer {
-            ensure_replace_validity(parent, fragment, this, dom)?;
-            apply_replace_child_checked(dom, parent, fragment, this)
-        } else {
-            apply_replace_all_checked(dom, this, Some(fragment))
-        };
+        let owner = dom.node_document_for_new_nodes(this);
+        let fragment = dom.create_document_fragment_with_owner(owner);
+        let result = fill_fragment(dom, fragment, &value, outer.is_some()).and_then(|()| {
+            if let Some((parent, ..)) = outer {
+                ensure_replace_validity(parent, fragment, this, dom)?;
+                Ok(apply_replace_child_checked(dom, parent, fragment, this))
+            } else {
+                Ok(apply_replace_all_checked(dom, this, Some(fragment)))
+            }
+        });
+        destroy_temp_fragment(dom, fragment, FragmentContents::Private);
+        let (complete, records) = result?;
         for record in records {
             session.push_notify_record(record);
         }
@@ -117,14 +122,13 @@ fn hierarchy_error() -> DomApiError {
 }
 
 // Only CR and LF split the input. Preserve all other UTF-16 units verbatim.
-fn rendered_text_fragment(
+fn fill_fragment(
     dom: &mut EcsDom,
-    this: Entity,
+    fragment: Entity,
     value: &DomString,
     outer: bool,
-) -> Result<Entity, DomApiError> {
-    let owner = dom.node_document_for_new_nodes(this);
-    let fragment = dom.create_document_fragment_with_owner(owner);
+) -> Result<(), DomApiError> {
+    let owner = dom.node_document_for_new_nodes(fragment);
     let mut units = value.units().peekable();
     loop {
         let mut text = Vec::new();
@@ -134,6 +138,7 @@ fn rendered_text_fragment(
         if !text.is_empty() || (outer && value.is_empty()) {
             let node = dom.create_text_with_owner(DomString::from_units(text), owner);
             if !dom.append_child(fragment, node) {
+                let _ = dom.destroy_entity(node);
                 return Err(hierarchy_error());
             }
         }
@@ -143,10 +148,11 @@ fn rendered_text_fragment(
         }
         let br = dom.create_element_with_owner("br", Attributes::default(), owner);
         if !dom.append_child(fragment, br) {
+            let _ = dom.destroy_entity(br);
             return Err(hierarchy_error());
         }
     }
-    Ok(fragment)
+    Ok(())
 }
 
 fn merge_next(dom: &mut EcsDom, session: &mut SessionCore, parent: Entity, node: Entity) {
@@ -191,5 +197,25 @@ mod tests {
             text,
             JsValue::String(DomString::from_units(vec![0xD800, 0xDC00]))
         );
+    }
+
+    #[test]
+    fn private_fragment_is_reclaimed_on_success_and_validation_failure() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let owner = dom.node_document_for_new_nodes(doc);
+        let root = dom.create_element_with_owner("html", Attributes::default(), owner);
+        assert!(dom.append_child(doc, root));
+        let mut session = SessionCore::new();
+        let before = dom.world().len();
+        RenderedText::SetInner
+            .invoke(root, &[JsValue::String("".into())], &mut session, &mut dom)
+            .unwrap();
+        assert_eq!(dom.world().len(), before);
+        assert!(RenderedText::SetOuter
+            .invoke(root, &[JsValue::String("x".into())], &mut session, &mut dom)
+            .is_err());
+        assert_eq!(dom.world().len(), before);
+        assert_eq!(dom.get_parent(root), Some(doc));
     }
 }
