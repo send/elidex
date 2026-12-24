@@ -254,6 +254,7 @@ impl Vm {
                     }
                 },
                 shapes: vec![shape::Shape::root()],
+                next_dictionary_layout: 1,
                 shape_transition_limit: None,
                 gc_object_marks: Vec::new(),
                 gc_upvalue_marks: Vec::new(),

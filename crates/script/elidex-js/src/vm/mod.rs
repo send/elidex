@@ -290,6 +290,8 @@ pub(crate) struct VmInner {
     pub(crate) rng_state: u64,
     /// Hidden class (Shape) table.  `shapes[0]` is always the root (empty) shape.
     pub(crate) shapes: Vec<shape::Shape>,
+    /// The next layout number of a [`value::PropertyDictionary`], from 1.
+    next_dictionary_layout: u64,
     /// Fixed intrinsic layouts are installed before charging transitions.
     shape_transition_limit: Option<u16>,
     // -- GC state --
