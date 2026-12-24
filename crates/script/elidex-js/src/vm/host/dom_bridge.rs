@@ -88,7 +88,7 @@ pub(super) fn wrap_entities_as_array(vm: &mut VmInner, entities: &[Entity]) -> J
     JsValue::Object(vm.create_array_object(elements))
 }
 
-/// Web IDL §3.7.6 [PutForwards], after the caller checks the receiver.
+/// Web IDL §3.7.6 `[PutForwards]`, after the caller checks the receiver.
 pub(super) fn put_forwards(
     ctx: &mut NativeContext<'_>,
     this: JsValue,

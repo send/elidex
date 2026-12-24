@@ -361,7 +361,7 @@ fn grouping_operation_lengths() {
         "@media screen{}",
         "var g=document.styleSheets[0].cssRules[0], q=g.media;
          [g.insertRule,g.deleteRule,q.item,q.appendMedium,q.deleteMedium,q.toString]
-          .map(f=>Object.hasOwn(f,'length')?f.length:-1).join(',');",
+          .map(f=>Object.getOwnPropertyDescriptor(f,'length').value).join(',');",
     );
     assert_eq!(out, "1,1,1,1,1,0");
 }
