@@ -1,8 +1,7 @@
 //! `RegExpParser` — internal regexp pattern parser.
 //!
-//! Implements ECMA-262 §22.2.1 (main spec) WITHOUT Annex B extensions.
-//! Non-unicode mode does NOT relax identity escapes, control escapes,
-//! backreference validation, or `\0` + digit handling. See `docs/design`.
+//! Dynamic non-Unicode patterns use the core grammar (ECMA-262 §22.2.1).
+//! The standalone AST API retains its historical permissive forms.
 
 use std::collections::HashSet;
 
@@ -27,6 +26,8 @@ pub(super) struct RegExpParser<'a> {
     pub(super) backreferences: Vec<(u32, usize)>,
     /// B4: collect named backreferences for post-parse validation.
     pub(super) named_backreferences: Vec<(String, usize)>,
+    pub(super) validate_core: bool,
+    pub(super) limit_reached: bool,
     depth: u32,
 }
 
@@ -40,6 +41,8 @@ impl<'a> RegExpParser<'a> {
             seen_group_names: HashSet::new(),
             backreferences: Vec::new(),
             named_backreferences: Vec::new(),
+            validate_core: false,
+            limit_reached: false,
             depth: 0,
         }
     }
@@ -88,12 +91,27 @@ impl<'a> RegExpParser<'a> {
 
     /// Parse a disjunction: alternative (| alternative)*
     pub(super) fn parse_disjunction(&mut self) -> Result<RegExpNode, RegExpError> {
+        // This is the recursive entry for groups and lookarounds. The
+        // compiler's stack estimate covers regress, not this parser.
+        if self.validate_core && crate::stack_guard::ensure_stack().is_err() {
+            self.limit_reached = true;
+            return Err(self.err("Insufficient stack for RegExp validation"));
+        }
         self.depth += 1;
-        if self.depth > MAX_REGEXP_DEPTH {
+        if self.depth > MAX_REGEXP_DEPTH + u32::from(self.validate_core) {
+            self.limit_reached = true;
             self.depth -= 1;
             return Err(self.err("RegExp pattern nesting too deep"));
         }
-        let result = self.parse_disjunction_inner();
+        // Validation needs the parser's capture tables, not a recursive AST.
+        // Release each group body here so dropping it also has bounded depth.
+        let result = self.parse_disjunction_inner().map(|body| {
+            if self.validate_core {
+                RegExpNode::Alternative(Vec::new())
+            } else {
+                body
+            }
+        });
         self.depth -= 1;
         result
     }
@@ -183,6 +201,8 @@ impl<'a> RegExpParser<'a> {
             '\\' => self.parse_escape(),
             // Quantifiers (pipe and closing paren are handled by callers)
             '*' | '+' | '?' => Err(self.err(format!("Nothing to repeat ('{c}')"))),
+            // §22.2.1 PatternCharacter excludes unescaped SyntaxCharacters.
+            '{' | '}' | ']' if self.validate_core => Err(self.err("Unexpected syntax character")),
             // A10/B8: `{` — in unicode mode, lone `{` is an error;
             // in non-unicode mode, `{` not forming a valid quantifier is a literal
             '{' => {
@@ -250,7 +270,7 @@ impl<'a> RegExpParser<'a> {
                 kind,
                 AssertionKind::Lookahead(_) | AssertionKind::NegativeLookahead(_)
             );
-            if !is_quantifiable {
+            if self.validate_core || !is_quantifiable {
                 return Err(self.err("Cannot quantify assertion"));
             }
         }
@@ -313,7 +333,7 @@ impl<'a> RegExpParser<'a> {
     /// Parse a character class `[...]`.
     pub(super) fn parse_char_class(&mut self) -> Result<RegExpNode, RegExpError> {
         self.depth += 1;
-        if self.depth > MAX_REGEXP_DEPTH {
+        if !self.validate_core && self.depth > MAX_REGEXP_DEPTH {
             self.depth -= 1;
             return Err(self.err("Character class nesting too deep"));
         }
@@ -356,7 +376,7 @@ impl<'a> RegExpParser<'a> {
                         if let (Some(start_c), Some(end_c)) =
                             (class_atom_char(&atom), class_atom_char(&end))
                         {
-                            if start_c > end_c {
+                            if !self.validate_core && start_c > end_c {
                                 return Err(self.err("Range out of order in character class"));
                             }
                         } else {
@@ -415,6 +435,17 @@ impl<'a> RegExpParser<'a> {
             match self.peek() {
                 Some(':') => {
                     self.advance();
+                    GroupKind::NonCapturing
+                }
+                // Modifiers do not change the capture count. The matcher
+                // validates their spelling and applies their effects.
+                Some('i' | 'm' | 's' | '-') if self.validate_core => {
+                    while matches!(self.peek(), Some('i' | 'm' | 's' | '-')) {
+                        self.advance();
+                    }
+                    if !self.eat(':') {
+                        return Err(self.err("Invalid group modifier"));
+                    }
                     GroupKind::NonCapturing
                 }
                 Some('=') => {

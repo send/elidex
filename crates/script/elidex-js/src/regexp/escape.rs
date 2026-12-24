@@ -194,6 +194,10 @@ impl RegExpParser<'_> {
                 EscapeKind::Unicode(char::from_u32(val).unwrap_or('\u{FFFD}'))
             }
             _ => {
+                // §22.2.1 IdentityEscape[~UnicodeMode] excludes UnicodeIDContinue.
+                if self.validate_core && unicode_ident::is_xid_continue(c) {
+                    return Err(self.err("Invalid identity escape"));
+                }
                 // A20: in unicode mode, only SyntaxCharacter and `/` may be identity-escaped
                 if self.is_unicode() && !is_regexp_syntax_char(c) && c != '/' {
                     return Err(

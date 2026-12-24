@@ -170,3 +170,30 @@ fn constructor_rejects_legacy_escapes_but_allows_core_forms() {
         "
     ));
 }
+
+#[test]
+fn core_validation_preserves_utf16_and_escape_boundaries() {
+    assert!(eval_bool(
+        r"
+        const lone = '\uD800', next = '\uD801';
+        const r = RegExp('[' + lone + '-' + next + ']');
+        let caught = false;
+        try { RegExp(lone + '\\01') } catch(e) { caught = e.name === 'SyntaxError' }
+        caught && r.test(lone) && r.test(next) && !r.test('\uFFFD') &&
+        RegExp('\\uD800').test(lone) && RegExp('\\$').test('$') &&
+        RegExp('(?i:abc)').test('ABC') && RegExp('(?<a>x)\\k<a>').test('xx')
+        "
+    ));
+}
+
+#[test]
+fn legacy_pattern_forms_are_not_core_syntax() {
+    assert!(eval_bool(
+        r"
+        ['a{b}', '}', ']', '(?=x)?', '[\\8]', '[\\a]'].every(pattern => {
+            try { RegExp(pattern) } catch(e) { return e.name === 'SyntaxError' }
+            return false
+        })
+        "
+    ));
+}
