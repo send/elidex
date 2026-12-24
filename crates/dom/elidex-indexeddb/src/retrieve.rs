@@ -207,6 +207,27 @@ mod tests {
 
     use CursorDirection::{Next, NextUnique, Prev, PrevUnique};
 
+    /// A key that cannot be read is an error, not a record that is missing.
+    #[test]
+    fn a_record_whose_key_cannot_be_read_is_an_error() {
+        let b = setup();
+        let bad = [0x03_u8, 0x00];
+        let data = b.data_table("db", "s");
+        let by_tag_table = crate::util::index_table_name("db", "s", "by_tag");
+        for sql in [
+            format!("UPDATE [{data}] SET key_data = ?1 WHERE rowid = 3"),
+            format!("UPDATE [{by_tag_table}] SET primary_key = ?1 WHERE rowid = 3"),
+        ] {
+            assert_eq!(b.conn().execute(&sql, [&bad[..]]).unwrap(), 1);
+        }
+        for source in [store(), by_tag()] {
+            let got = select_records(&b, &source, None, Next, None, None, false);
+            assert!(matches!(got, Err(BackendError::Internal(_))));
+        }
+        let got = index::index_get_key(&b, "db", "s", "by_tag", &IdbKey::String("b".into()));
+        assert!(matches!(got, Err(BackendError::Internal(_))));
+    }
+
     /// Records 1 to 5, with the index keys "a" (1, 2), "b" (3) and "c" (4, 5).
     fn setup() -> IdbBackend {
         let b = IdbBackend::open_in_memory().unwrap();

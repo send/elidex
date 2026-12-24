@@ -390,6 +390,55 @@ mod tests {
         }
     }
 
+    /// Strings with U+0000 and U+FFFF, by themselves and in arrays, in key
+    /// order: the bytes read back as the same key and sort in the same order.
+    #[test]
+    fn a_string_that_holds_u0000_reads_back_and_sorts() {
+        let s = |v: &str| IdbKey::String(v.into());
+        let strings = [
+            "",
+            "\0",
+            "\0\0",
+            "\0\u{1}",
+            "\0a",
+            "\0\u{FFFF}",
+            "\u{1}",
+            "a",
+            "a\0",
+            "a\0\0",
+            "a\0b",
+            "a\0\u{FFFF}",
+            "a\u{1}",
+            "a\u{FFFF}",
+            "a\u{FFFF}\0",
+            "b",
+            "\u{FFFF}",
+        ];
+        let mut keys: Vec<_> = strings.iter().map(|v| s(v)).collect();
+        for v in strings {
+            keys.push(IdbKey::Array(vec![s(v)]));
+            keys.push(IdbKey::Array(vec![s(v), IdbKey::Array(vec![])]));
+            keys.push(IdbKey::Array(vec![s(v), IdbKey::Number(1.0)]));
+            keys.push(IdbKey::Array(vec![s(v), s("")]));
+            keys.push(IdbKey::Array(vec![IdbKey::Array(vec![s(v)]), s("\0")]));
+        }
+        for a in &keys {
+            assert_eq!(IdbKey::deserialize(&a.serialize()).as_ref(), Some(a));
+            for b in &keys {
+                assert_eq!(
+                    a.serialize().cmp(&b.serialize()),
+                    a.cmp(b),
+                    "byte order mismatch: {a:?} and {b:?}"
+                );
+            }
+        }
+        // §2.4: by code unit, and a shorter array before a longer one.
+        for (less, greater) in [("a", "a\0"), ("a\0", "a\0b"), ("a\0b", "a\u{1}")] {
+            assert!(s(less) < s(greater), "{less:?} {greater:?}");
+        }
+        assert!(IdbKey::Array(vec![s("a"), IdbKey::Number(1.0)]) < IdbKey::Array(vec![s("a\0")]));
+    }
+
     #[test]
     fn deserialize_trailing_bytes_rejected() {
         let key = IdbKey::Number(1.0);
