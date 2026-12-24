@@ -128,13 +128,16 @@ fn writes_to_dictionaries_leave_the_cache_empty() {
     vm.eval(
         "function write(o) { o.x = 2; }
          function add(o) { o.x += 1; }
+         function and(o) { o.x &&= 3; }
          globalThis.a = dict({x: 1});
-         twice((o) => o.x, a); twice(write, a); twice(add, a);",
+         twice((o) => o.x, a); twice(write, a); twice(add, a); twice(and, a);",
     )
     .unwrap();
     assert!(caches(&vm, "write")[0].is_none());
-    let filled: Vec<bool> = caches(&vm, "add").iter().map(Option::is_some).collect();
-    assert_eq!(filled, [true, false], "the read and the write");
+    for name in ["add", "and"] {
+        let filled: Vec<bool> = caches(&vm, name).iter().map(Option::is_some).collect();
+        assert_eq!(filled, [true, false], "{name}: the read and the write");
+    }
 }
 
 /// Numbers go up and are not used again, also when the dictionary is garbage.
@@ -492,6 +495,25 @@ fn a_cached_read_does_not_let_a_write_through() {
          out.push(twice(addTo), Object.getPrototypeOf(heir).x);
          out.join()",
         "3,TypeError,TypeError,3,5,6/6,TypeError,TypeError,5,3,1",
+    );
+}
+
+#[test]
+fn a_cached_read_does_not_let_a_logical_assignment_through() {
+    check(
+        "const o = dict({a: 0, x: 1}), and = () => { o.x &&= 7; return o.x; }, out = [];
+         const calls = [];
+         out.push(twice(and));
+         Object.defineProperty(o, 'x', {writable: false});
+         out.push(thrown(and), thrown(and), o.x);
+         Object.defineProperty(o, 'x', {get() { return 5; }, set(v) { calls.push(v); }});
+         out.push(twice(and), calls.join('/'));
+         Object.defineProperty(o, 'x', {set: undefined});
+         out.push(thrown(and), thrown(and), o.x);
+         const heir = dict({b: 0}, dict({x: 1})), andTo = () => { heir.x &&= 2; return heir.x; };
+         out.push(twice(andTo), Object.getPrototypeOf(heir).x);
+         out.join()",
+        "7,TypeError,TypeError,7,5,7/7,TypeError,TypeError,5,2,1",
     );
 }
 
