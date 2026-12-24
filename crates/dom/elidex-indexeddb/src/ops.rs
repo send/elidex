@@ -77,10 +77,10 @@ fn store_record<'a>(
         let (key, value) = resolve()?;
         backend
             .conn()
-            .execute(
-                &format!("{insert} INTO [{table}] (key_data, value) VALUES (?1, ?2)"),
-                params![key.serialize(), value],
-            )
+            .prepare_cached(&format!(
+                "{insert} INTO [{table}] (key_data, value) VALUES (?1, ?2)"
+            ))?
+            .execute(params![key.serialize(), value])
             .map_err(|e| match e {
                 rusqlite::Error::SqliteFailure(err, _)
                     if no_overwrite && err.code == rusqlite::ErrorCode::ConstraintViolation =>

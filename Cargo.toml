@@ -237,11 +237,11 @@ elidex-custom-elements = { path = "crates/dom/elidex-custom-elements" }
 elidex-indexeddb = { path = "crates/dom/elidex-indexeddb" }
 # rusqlite 0.41 needs rustc 1.89 (`rust-toolchain.toml`).
 #
-# Default features are off: the defaults are `cache` (no consumer calls
-# `prepare_cached`) and `ffi-sqlite-wasm-rs`; no consumer targets wasm, and
+# Default features are off: the defaults are `cache`, which elidex-indexeddb uses
+# (`prepare_cached`), and `ffi-sqlite-wasm-rs`; no consumer targets wasm, and
 # that default would build a second, separately versioned SQLite
 # (sqlite-wasm-rs). Add a feature here when a consumer uses it.
-rusqlite = { version = "0.41", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.41", default-features = false, features = ["bundled", "cache"] }
 egui = "0.34"
 egui-wgpu = "0.34"
 egui-winit = "0.34"
