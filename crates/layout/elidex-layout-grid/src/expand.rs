@@ -1,18 +1,17 @@
 //! The steps of the track sizing algorithm that hand out free space: maximize tracks,
 //! expand flexible tracks and stretch `auto` tracks (CSS Grid 2 §12.6 to §12.8).
 
-use crate::track::ResolvedTrack;
-use elidex_layout_block::total_gap;
+use crate::track::{total_gutters, ResolvedTrack};
 
-/// Phase 3: Maximize tracks (§12.5).
+/// Maximize tracks (§12.6).
 ///
 /// If free space is positive, grow non-fr track bases up to their growth limits.
 #[allow(clippy::cast_precision_loss)]
 pub(crate) fn maximize_tracks(tracks: &mut [ResolvedTrack], available: f32, gap: f32) {
-    let total_gap = total_gap(tracks.len(), gap);
+    let gutters = total_gutters(tracks, gap);
 
     let used: f32 = tracks.iter().map(|t| t.base).sum();
-    let mut free = available - used - total_gap;
+    let mut free = available - used - gutters;
     if free <= 0.0 {
         return;
     }
@@ -47,13 +46,13 @@ pub(crate) fn maximize_tracks(tracks: &mut [ResolvedTrack], available: f32, gap:
     }
 }
 
-/// Phase 4: Stretch auto tracks (§12.6).
+/// Stretch auto tracks (§12.8).
 ///
 /// When `align-content`/`justify-content` is `normal` or `stretch`,
 /// auto tracks are expanded equally to fill remaining space.
 #[allow(clippy::cast_precision_loss)]
 pub(crate) fn stretch_auto_tracks(tracks: &mut [ResolvedTrack], available: f32, gap: f32) {
-    let total_gap = total_gap(tracks.len(), gap);
+    let gutters = total_gutters(tracks, gap);
 
     let used: f32 = tracks
         .iter()
@@ -65,7 +64,7 @@ pub(crate) fn stretch_auto_tracks(tracks: &mut [ResolvedTrack], available: f32, 
             }
         })
         .sum();
-    let free = available - used - total_gap;
+    let free = available - used - gutters;
     if free <= 0.0 {
         return;
     }
@@ -95,7 +94,7 @@ pub(crate) fn stretch_auto_tracks(tracks: &mut [ResolvedTrack], available: f32, 
 /// 4. Each fr track gets: (remaining / `effective_fr`) * `fr_value`.
 /// 5. If a track's fr-size < base, freeze it at base and redistribute.
 pub(crate) fn distribute_fr(tracks: &mut [ResolvedTrack], available: f32, gap: f32) {
-    let total_gap = total_gap(tracks.len(), gap);
+    let gutters = total_gutters(tracks, gap);
 
     let non_fr_sum: f32 = tracks
         .iter()
@@ -103,7 +102,7 @@ pub(crate) fn distribute_fr(tracks: &mut [ResolvedTrack], available: f32, gap: f
         .map(ResolvedTrack::effective_non_fr_size)
         .sum();
 
-    let remaining = (available - non_fr_sum - total_gap).max(0.0);
+    let remaining = (available - non_fr_sum - gutters).max(0.0);
 
     let total_fr: f32 = tracks.iter().map(|t| t.fr).sum();
     if total_fr <= 0.0 {

@@ -92,7 +92,7 @@ struct GridItem {
 // Helpers
 // ---------------------------------------------------------------------------
 
-use helpers::{add_subgrid_axis_mbp, inherited_parent_tracks};
+use helpers::inherited_parent_tracks;
 
 // ---------------------------------------------------------------------------
 // Entry point
@@ -277,35 +277,7 @@ pub fn layout_grid(
         );
 
         // --- Build per-item intrinsic size contributions ---
-        let mut col_contribs = column_contributions(&items, is_horizontal_wm);
-
-        // CSS Grid L2 §2.5: subgrid m/b/p contributes to parent track sizing.
-        // A subgrid's margin, border, and padding on the subgridded axis are
-        // added to the first and last tracks it spans. The edges must be
-        // mapped through writing mode: columns = inline axis, rows = block axis.
-        for item in &items {
-            if item.is_subgrid_cols {
-                // Inline-axis (column) m/b/p: horizontal→left/right, vertical→top/bottom.
-                let (mbp_start, mbp_end) = if is_horizontal_wm {
-                    (
-                        item.margin.left + item.pb.left,
-                        item.margin.right + item.pb.right,
-                    )
-                } else {
-                    (
-                        item.margin.top + item.pb.top,
-                        item.margin.bottom + item.pb.bottom,
-                    )
-                };
-                add_subgrid_axis_mbp(
-                    &mut col_contribs,
-                    item.col_start,
-                    item.col_span,
-                    mbp_start,
-                    mbp_end,
-                );
-            }
-        }
+        let col_contribs = column_contributions(&items, is_horizontal_wm);
 
         // --- 9. Resolve column tracks ---
         // If this grid is itself a subgrid on columns, use parent track sizes.
@@ -315,24 +287,22 @@ pub fn layout_grid(
             } else {
                 let col_defs =
                     build_track_definitions(expanded_cols, &style.grid_auto_columns, actual_cols);
-                let mut ct = track::resolve_tracks(
-                    &col_defs,
+                let collapsed = collapsed_auto_fit_tracks(
+                    col_track_list,
                     container_inline_size,
                     gap_col,
-                    &col_contribs,
-                    false,
+                    &items,
+                    true,
+                    actual_cols,
                 );
-                if col_track_list.is_auto_fit() {
-                    collapse_empty_auto_tracks(
-                        &mut ct,
-                        col_track_list,
-                        container_inline_size,
-                        gap_col,
-                        &items,
-                        true,
-                    );
-                }
-                ct
+                track::resolve_tracks(&track::TrackInput {
+                    definitions: &col_defs,
+                    contributions: &col_contribs,
+                    collapsed: &collapsed,
+                    available: Some(container_inline_size),
+                    gap: gap_col,
+                    stretch: false,
+                })
             };
 
         col_positions = track::compute_track_positions(&col_tracks, gap_col);
@@ -348,7 +318,7 @@ pub fn layout_grid(
                 style.justify_content_safety,
             );
         }
-        let mut row_contribs = row_contributions(
+        let row_contribs = row_contributions(
             dom,
             &mut items,
             item_flow,
@@ -357,20 +327,6 @@ pub fn layout_grid(
             &col_tracks,
             &col_positions,
         );
-        for item in items.iter().filter(|item| item.is_subgrid_rows) {
-            let inline = position::cell_span_size(
-                &col_tracks,
-                &col_positions,
-                item.col_start,
-                item.col_span,
-            );
-            let (start, end) = helpers::subgrid_edges(
-                &elidex_layout_block::get_style(dom, item.entity),
-                inline,
-                !is_horizontal_wm,
-            );
-            add_subgrid_axis_mbp(&mut row_contribs, item.row_start, item.row_span, start, end);
-        }
         // --- 10. Resolve row tracks ---
         row_tracks =
             if let Some(parent) = inherited_parent_tracks(row_track_list, input.subgrid, false) {
@@ -383,24 +339,22 @@ pub fn layout_grid(
                 } else {
                     row_defs
                 };
-                let mut rt = track::resolve_tracks(
-                    &row_defs,
+                let collapsed = collapsed_auto_fit_tracks(
+                    row_track_list,
                     block_available.unwrap_or(0.0),
                     gap_row,
-                    &row_contribs,
+                    &items,
                     false,
+                    actual_rows,
                 );
-                if row_track_list.is_auto_fit() {
-                    collapse_empty_auto_tracks(
-                        &mut rt,
-                        row_track_list,
-                        block_available.unwrap_or(0.0),
-                        gap_row,
-                        &items,
-                        false,
-                    );
-                }
-                rt
+                track::resolve_tracks(&track::TrackInput {
+                    definitions: &row_defs,
+                    contributions: &row_contribs,
+                    collapsed: &collapsed,
+                    available: block_available,
+                    gap: gap_row,
+                    stretch: false,
+                })
             };
 
         row_positions = track::compute_track_positions(&row_tracks, gap_row);
@@ -631,41 +585,32 @@ pub fn layout_grid(
 // Auto-fit collapse
 // ---------------------------------------------------------------------------
 
-/// Collapse empty auto-repeated tracks to zero size (CSS Grid Level 1 §7.2.3.2).
+/// The tracks that `auto-fit` collapses, one flag for each of the `count` tracks of the axis:
+/// the repeated tracks that no item is placed into or spans across (CSS Grid 2 §7.2.3.2).
 ///
-/// For `auto-fit`, tracks in the auto-repeat range that contain no items
-/// are collapsed: their size is set to 0 and they don't contribute to the
-/// grid container's intrinsic size.
-fn collapse_empty_auto_tracks(
-    tracks: &mut [track::ResolvedTrack],
+/// `available` and `gap` are those that `track_list` was expanded with.
+fn collapsed_auto_fit_tracks(
     track_list: &GridTrackList,
     available: f32,
     gap: f32,
     items: &[GridItem],
     is_column: bool,
-) {
-    let Some(range) = track_list.auto_repeat_range(available, gap) else {
-        return;
-    };
-
-    for idx in range {
-        if idx >= tracks.len() {
-            break;
-        }
-        // Check if any item occupies this track.
-        let occupied = items.iter().any(|item| {
-            let (start, span) = if is_column {
-                (item.col_start, item.col_span)
-            } else {
-                (item.row_start, item.row_span)
-            };
-            idx >= start && idx < start + span
-        });
-        if !occupied {
-            tracks[idx].size = 0.0;
-            tracks[idx].base = 0.0;
-            tracks[idx].limit = 0.0;
-            tracks[idx].collapsed = true;
-        }
+    count: usize,
+) -> Vec<bool> {
+    let mut collapsed = vec![false; count];
+    if !track_list.is_auto_fit() {
+        return collapsed;
     }
+    if let Some(range) = track_list.auto_repeat_range(available, gap) {
+        collapsed[range].fill(true);
+    }
+    for item in items {
+        let (start, span) = if is_column {
+            (item.col_start, item.col_span)
+        } else {
+            (item.row_start, item.row_span)
+        };
+        collapsed[start..start + span].fill(false);
+    }
+    collapsed
 }
