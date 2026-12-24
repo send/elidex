@@ -416,42 +416,39 @@ fn internalize(
             if depth >= MAX_JSON_DEPTH {
                 return Err(depth_exceeded());
             }
-            match &ctx.get_object(obj_id).kind {
-                kind @ ObjectKind::Array { .. } => {
-                    let len = kind.array_len().expect("Array");
-                    for i in 0..len {
-                        #[allow(clippy::cast_precision_loss)]
-                        let elem = ctx
-                            .vm
-                            .get_element(JsValue::Object(obj_id), JsValue::Number(i as f64))?;
-                        let new_val = internalize(ctx, elem, reviver, index_buf, depth + 1)?;
-                        index_buf.clear();
-                        let _ = write!(index_buf, "{i}");
-                        let key_str = ctx.intern(index_buf);
-                        let result = ctx.call_function(
-                            reviver,
-                            JsValue::Object(obj_id),
-                            &[JsValue::String(key_str), new_val],
-                        )?;
-                        write_revived(ctx, obj_id, PropertyKey::String(key_str), result)?;
-                    }
+            if let Some(len) = ctx.get_object(obj_id).kind.array_len() {
+                for i in 0..len {
+                    #[allow(clippy::cast_precision_loss)]
+                    let elem = ctx
+                        .vm
+                        .get_element(JsValue::Object(obj_id), JsValue::Number(i as f64))?;
+                    let new_val = internalize(ctx, elem, reviver, index_buf, depth + 1)?;
+                    index_buf.clear();
+                    let _ = write!(index_buf, "{i}");
+                    let key_str = ctx.intern(index_buf);
+                    let result = ctx.call_function(
+                        reviver,
+                        JsValue::Object(obj_id),
+                        &[JsValue::String(key_str), new_val],
+                    )?;
+                    write_revived(ctx, obj_id, PropertyKey::String(key_str), result)?;
                 }
-                ObjectKind::Ordinary | ObjectKind::Arguments { .. } => {
-                    // Snapshot keys in ES spec order (§25.5.2.4 step 5.c.i).
-                    let keys = collect_own_keys_es_order(ctx.vm, obj_id)?;
+            } else {
+                // Snapshot keys in ES spec order (§25.5.2.4 step 5.c.i).
+                let keys = collect_own_keys_es_order(ctx.vm, obj_id)?;
 
-                    for key_sid in keys {
-                        let child = ctx.get_property_value(obj_id, PropertyKey::String(key_sid))?;
-                        let new_val = internalize(ctx, child, reviver, index_buf, depth + 1)?;
-                        let result = ctx.call_function(
-                            reviver,
-                            JsValue::Object(obj_id),
-                            &[JsValue::String(key_sid), new_val],
-                        )?;
-                        write_revived(ctx, obj_id, PropertyKey::String(key_sid), result)?;
-                    }
+                for key_sid in keys {
+                    // §25.5.2.4 step 1: read the current value, including
+                    // virtual indices and Web IDL named properties.
+                    let child = ctx.vm.get_element(val, JsValue::String(key_sid))?;
+                    let new_val = internalize(ctx, child, reviver, index_buf, depth + 1)?;
+                    let result = ctx.call_function(
+                        reviver,
+                        JsValue::Object(obj_id),
+                        &[JsValue::String(key_sid), new_val],
+                    )?;
+                    write_revived(ctx, obj_id, PropertyKey::String(key_sid), result)?;
                 }
-                _ => {}
             }
             Ok(val)
         }
