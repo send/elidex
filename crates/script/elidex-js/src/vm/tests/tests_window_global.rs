@@ -532,6 +532,11 @@ fn assigning_location_forwards_to_href() {
             ("location = '#w4'", "https://example.com/page#w4"),
             ("location = '/a'", "https://example.com/a"),
             ("window.location = '/b'", "https://example.com/b"),
+            // Web IDL §3.7.6, attribute setter, step 4.5.1.
+            (
+                "Object.getOwnPropertyDescriptor(window, 'location').set.call(undefined, '/c')",
+                "https://example.com/c",
+            ),
         ] {
             check(
                 vm,
@@ -561,6 +566,27 @@ fn location_setter_checks_its_receiver() {
              catch (e) { e instanceof TypeError && other.location.href === undefined }",
         );
         assert!(vm.inner.navigation.pending_navigation.is_none());
+    });
+}
+
+/// Web IDL §3.7.6, attribute getter: a nullish receiver is the global object,
+/// any other non-Window a TypeError.
+#[test]
+fn document_and_location_getters_check_their_receiver() {
+    with_bound_window(|vm| {
+        for name in ["document", "location"] {
+            check(
+                vm,
+                &format!(
+                    "(() => {{
+                         const get = Object.getOwnPropertyDescriptor(window, '{name}').get;
+                         if (get.call(undefined) !== {name} || get.call(window) !== {name}) return false;
+                         try {{ get.call({{}}); return false; }}
+                         catch (e) {{ return e instanceof TypeError; }}
+                     }})()"
+                ),
+            );
+        }
     });
 }
 

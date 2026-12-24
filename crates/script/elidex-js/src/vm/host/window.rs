@@ -465,11 +465,30 @@ pub(super) fn native_window_get_closed(
     Ok(JsValue::Boolean(false))
 }
 
+/// Web IDL §3.7.6, for the getter and the setter of a regular attribute: a null
+/// or undefined receiver is the global object, any other non-Window is a
+/// TypeError. The other Window accessors of this file do not check yet
+/// (`#11-vm-host-receiver-brand-check-unification`).
+fn require_window_receiver(
+    ctx: &NativeContext<'_>,
+    this: JsValue,
+    attribute: &str,
+) -> Result<JsValue, VmError> {
+    let global = JsValue::Object(ctx.vm.global_object);
+    if this.is_nullish() || this == global {
+        return Ok(global);
+    }
+    Err(VmError::type_error(format!(
+        "Failed to access '{attribute}' on 'Window': Illegal invocation"
+    )))
+}
+
 fn native_window_get_document(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "document")?;
     // `undefined` before the first bind is VM-defined.
     Ok(ctx
         .vm
@@ -479,30 +498,24 @@ fn native_window_get_document(
 
 fn native_window_get_location(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "location")?;
     Ok(ctx
         .vm
         .location_instance
         .map_or(JsValue::Undefined, JsValue::Object))
 }
 
-/// `[PutForwards=href]` (HTML §7.2.2 IDL; Web IDL §3.7.6, attribute setter):
-/// a null or undefined receiver is the global object (step 4.5.1), any other
-/// non-Window is a TypeError (steps 4.5.3-4.5.4), and step 4.5.8 forwards with
-/// `Set(Q, "href", V, false)`.
+/// `[PutForwards=href]` (HTML §7.2.2 IDL): Web IDL §3.7.6, attribute setter,
+/// step 4.5.8 forwards with `Set(Q, "href", V, false)`.
 fn native_window_set_location(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let global = JsValue::Object(ctx.vm.global_object);
-    if !this.is_nullish() && this != global {
-        return Err(VmError::type_error(
-            "Failed to set 'location' on 'Window': Illegal invocation",
-        ));
-    }
+    let global = require_window_receiver(ctx, this, "location")?;
     super::dom_bridge::put_forwards(ctx, global, args, "location", "href")
 }
 

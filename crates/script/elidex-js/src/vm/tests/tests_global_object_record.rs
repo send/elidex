@@ -6,7 +6,10 @@
 
 use elidex_ecs::EcsDom;
 use elidex_net::CredentialsMode;
-use elidex_script_session::{HandlerScope, SessionCore, EVENT_HANDLER_ATTRS};
+use elidex_plugin::WebApiSpecLevel;
+use elidex_script_session::{
+    event_handler_attr_spec_level, HandlerScope, SessionCore, EVENT_HANDLER_ATTRS,
+};
 use url::Url;
 
 use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
@@ -231,12 +234,17 @@ const WORKER_SCOPE_HANDLERS: &str =
 const DEDICATED_HANDLERS: &str = "onmessage onmessageerror";
 const SERVICE_HANDLERS: &str = "oninstall onactivate onfetch onmessage";
 
-/// The Window's event handler attributes, with the test probe of the gate.
+/// The Window's event handler attributes; the legacy ones and the test probe
+/// only with `compat-webapi`.
 fn window_handlers() -> String {
     let mut names: Vec<&str> = EVENT_HANDLER_ATTRS
         .iter()
         .filter(|(_, scope)| matches!(scope, HandlerScope::Global | HandlerScope::Window))
         .map(|(name, _)| *name)
+        .filter(|name| {
+            cfg!(feature = "compat-webapi")
+                || event_handler_attr_spec_level(name) != WebApiSpecLevel::Legacy
+        })
         .collect();
     if cfg!(feature = "compat-webapi") {
         names.push("__a1LegacyHandlerProbe");

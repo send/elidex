@@ -1303,9 +1303,8 @@ pub(crate) struct VmInner {
     /// `Window.prototype` — prototype for the `globalThis` / `window`
     /// `HostObject` (WHATWG HTML §7.2).  Inherits from
     /// `EventTarget.prototype` so `window.addEventListener` resolves
-    /// without a per-entity method install; own-property slots for
-    /// window-specific APIs (`innerWidth`, `scrollTo`, `navigator`,
-    /// `location`, …) land on this prototype in later PR4b commits.
+    /// without a per-entity method install.  Which members are here and
+    /// which are own properties of the global object: `host/window.rs`.
     ///
     /// `None` until `register_window_prototype()` runs during
     /// `register_globals()` (right after `register_event_target_prototype`

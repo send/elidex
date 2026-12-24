@@ -67,8 +67,8 @@ use crate::compiler::compile_function_expression;
 
 impl VmInner {
     /// Install the event-handler IDL attribute accessors whose
-    /// [`HandlerScope`] is in `scopes` onto `target` (a prototype or a
-    /// per-entity wrapper). Each attribute installs one real accessor
+    /// [`HandlerScope`] is in `scopes` onto `target` (a prototype, a
+    /// per-entity wrapper, or the Window's global object). Each attribute installs one real accessor
     /// over the shared [`native_event_handler_get`] /
     /// [`native_event_handler_set`] backend pair, keyed by its event
     /// type SID (the bound key). WHATWG HTML §8.1.8.2 / §8.1.8.2.1

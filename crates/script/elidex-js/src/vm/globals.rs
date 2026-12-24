@@ -614,8 +614,8 @@ impl VmInner {
             } => {
                 // `ServiceWorkerGlobalScope.prototype` (SW §4.1) — chains to
                 // `EventTarget.prototype`; carries `skipWaiting` /
-                // `importScripts` + `oninstall`/`onactivate`/`onfetch`/
-                // `onmessage`.  The `clients` singleton + the SW event /
+                // `importScripts`.  The handler attributes go on the global
+                // object.  The `clients` singleton + the SW event /
                 // `Client` interface prototypes need `Event.prototype` /
                 // `Object.prototype` (registered after this match), so they
                 // are installed by `register_service_worker_globals` below.
