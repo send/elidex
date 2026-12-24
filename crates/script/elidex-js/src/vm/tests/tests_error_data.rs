@@ -11,6 +11,7 @@
 use elidex_ecs::{Attributes, EcsDom};
 use elidex_script_session::SessionCore;
 
+use super::super::globals_errors::{serialized_error_name, ErrorName};
 use super::super::test_helpers::bind_vm;
 use super::super::value::JsValue;
 use super::super::Vm;
@@ -410,6 +411,30 @@ fn an_aggregate_error_clones_as_an_error() {
 // ---------------------------------------------------------------------------
 // Structured clone: the name (HTML §2.7.4 steps 18.1-18.2)
 // ---------------------------------------------------------------------------
+
+/// T-NAME-UNIT. While the native errors share one prototype, no script sees which
+/// name was chosen.
+#[test]
+fn seven_names_are_serialized_and_every_other_value_is_error() {
+    let mut vm = Vm::new();
+    for (text, want) in [
+        ("Error", ErrorName::Error),
+        ("EvalError", ErrorName::EvalError),
+        ("RangeError", ErrorName::RangeError),
+        ("ReferenceError", ErrorName::ReferenceError),
+        ("SyntaxError", ErrorName::SyntaxError),
+        ("TypeError", ErrorName::TypeError),
+        ("URIError", ErrorName::UriError),
+        ("AggregateError", ErrorName::Error),
+        ("CompileError", ErrorName::Error),
+    ] {
+        let name = JsValue::String(vm.inner.strings.intern(text));
+        assert_eq!(serialized_error_name(&vm.inner, name), want, "{text}");
+    }
+    for name in [JsValue::Undefined, JsValue::Number(1.0)] {
+        assert_eq!(serialized_error_name(&vm.inner, name), ErrorName::Error);
+    }
+}
 
 /// T-CLONE-NAME-GET.
 #[test]
