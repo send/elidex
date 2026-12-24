@@ -21,7 +21,8 @@ use super::super::super::value::{
 use super::super::super::VmInner;
 use super::value;
 use super::{cursor, object_store, request, IdbIndexState};
-use elidex_indexeddb::{KeyQuery, RecordSource, RequestOperation};
+use elidex_indexeddb::cursor::CursorDirection;
+use elidex_indexeddb::{KeyQuery, RecordSource, RequestOperation, RetrievalKind};
 
 /// Allocate a bare `IDBIndex` wrapper + side-store state (no caching).  Used
 /// directly by the `createIndex` async-abort path (DR-4): the index was rolled
@@ -289,7 +290,9 @@ pub(crate) fn native_index_get_all(
             store_name: store,
             index_name: index,
         },
+        kind: RetrievalKind::Value,
         range,
+        direction: CursorDirection::Next,
         count,
     };
     request::issue(ctx, index_id, txn, op, None)
@@ -306,13 +309,15 @@ pub(crate) fn native_index_get_all_keys(
     let query = args.first().copied().unwrap_or(JsValue::Undefined);
     let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
     let count = object_store::optional_count(ctx, args.get(1).copied())?;
-    let op = RequestOperation::GetAllKeys {
+    let op = RequestOperation::GetAll {
         source: RecordSource::Index {
             db_name: db,
             store_name: store,
             index_name: index,
         },
+        kind: RetrievalKind::Key,
         range,
+        direction: CursorDirection::Next,
         count,
     };
     request::issue(ctx, index_id, txn, op, None)

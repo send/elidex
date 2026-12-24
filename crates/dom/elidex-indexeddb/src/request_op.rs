@@ -13,15 +13,25 @@
 //! starts.
 //!
 //! `execute` is a thin dispatch onto the existing `ops::*` / `index::*` /
-//! `cursor::*` algorithms; it adds no behaviour of its own.
+//! `cursor::*` / `retrieve` algorithms; it adds no behaviour of its own.
 
 use crate::backend::{BackendError, IdbBackend};
-use crate::cursor::IdbCursorState;
+use crate::cursor::{CursorDirection, IdbCursorState};
 use crate::key::IdbKey;
 use crate::key_range::IdbKeyRange;
 use crate::ops::{self, PutRecord};
+use crate::retrieve::{retrieve_multiple_items, Record};
 use crate::source::{KeyQuery, RecordSource};
 use crate::{cursor, index};
+
+/// What a "retrieve multiple items" request yields for each record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetrievalKind {
+    /// `getAllKeys()`: the record's key in the object store.
+    Key,
+    /// `getAll()`: the record's value.
+    Value,
+}
 
 /// The backend-touching part of one request, as owned data.
 ///
@@ -58,20 +68,13 @@ pub enum RequestOperation {
         source: RecordSource,
         query: KeyQuery,
     },
-    /// `IDBObjectStore.getAll()` (§4.5) / `IDBIndex.getAll()` (§4.6): §6.2
-    /// retrieve multiple values from an object store / §6.3 retrieve multiple
-    /// referenced values from an index.
+    /// `getAll()` / `getAllKeys()` on an object store or an index: "retrieve
+    /// multiple items".
     GetAll {
         source: RecordSource,
+        kind: RetrievalKind,
         range: Option<IdbKeyRange>,
-        count: Option<u32>,
-    },
-    /// `IDBObjectStore.getAllKeys()` (§4.5) / `IDBIndex.getAllKeys()` (§4.6):
-    /// §6.2 retrieve multiple keys from an object store / §6.3 retrieve
-    /// multiple keys from an index.
-    GetAllKeys {
-        source: RecordSource,
-        range: Option<IdbKeyRange>,
+        direction: CursorDirection,
         count: Option<u32>,
     },
     /// `IDBObjectStore.delete()` (§4.5): §6.4 delete records from an object
@@ -117,9 +120,9 @@ pub enum RequestResult {
     Value(Option<String>),
     /// `getKey` / `index.getKey`: the first matching record's key, if any.
     Key(Option<IdbKey>),
-    /// `getAll` / `index.getAll`: the matching values (JSON).
+    /// [`RetrievalKind::Value`]: the values (JSON).
     Values(Vec<String>),
-    /// `getAllKeys` / `index.getAllKeys`: the matching keys.
+    /// [`RetrievalKind::Key`]: the primary keys.
     Keys(Vec<IdbKey>),
     /// `count` / `index.count`.
     Count(u64),
@@ -162,14 +165,11 @@ impl RequestOperation {
             Self::GetKey { source, query } => read_key(backend, source, query),
             Self::GetAll {
                 source,
+                kind,
                 range,
+                direction,
                 count,
-            } => read_all_values(backend, source, range.as_ref(), *count),
-            Self::GetAllKeys {
-                source,
-                range,
-                count,
-            } => read_all_keys(backend, source, range.as_ref(), *count),
+            } => read_multiple(backend, source, *kind, range.as_ref(), *direction, *count),
             Self::Delete {
                 db_name,
                 store_name,
@@ -242,8 +242,8 @@ fn read_value(
         ) => {
             index::index_get(backend, db_name, store_name, index_name, k).map(RequestResult::Value)
         }
-        (_, KeyQuery::Range(r)) => values(backend, source, Some(r), Some(1))
-            .map(|v| RequestResult::Value(v.into_iter().next())),
+        (_, KeyQuery::Range(r)) => first_in_range(backend, source, r, true)
+            .map(|record| RequestResult::Value(record.and_then(|r| r.value))),
     }
 }
 
@@ -270,70 +270,48 @@ fn read_key(
             KeyQuery::Key(k),
         ) => index::index_get_key(backend, db_name, store_name, index_name, k)
             .map(RequestResult::Key),
-        (_, KeyQuery::Range(r)) => keys(backend, source, Some(r), Some(1))
-            .map(|k| RequestResult::Key(k.into_iter().next())),
+        (_, KeyQuery::Range(r)) => first_in_range(backend, source, r, false)
+            .map(|record| RequestResult::Key(record.map(|r| r.primary_key))),
     }
 }
 
-/// `getAll` / `index.getAll`.
-fn read_all_values(
+/// The first record of `source` in `range`, for `get` / `getKey` with a range.
+fn first_in_range(
     backend: &IdbBackend,
     source: &RecordSource,
+    range: &IdbKeyRange,
+    with_value: bool,
+) -> Result<Option<Record>, BackendError> {
+    let records = retrieve_multiple_items(
+        backend,
+        source,
+        Some(range),
+        CursorDirection::Next,
+        Some(1),
+        with_value,
+    )?;
+    Ok(records.into_iter().next())
+}
+
+fn read_multiple(
+    backend: &IdbBackend,
+    source: &RecordSource,
+    kind: RetrievalKind,
     range: Option<&IdbKeyRange>,
+    direction: CursorDirection,
     count: Option<u32>,
 ) -> Result<RequestResult, BackendError> {
-    values(backend, source, range, count).map(RequestResult::Values)
-}
-
-/// `getAllKeys` / `index.getAllKeys`.
-fn read_all_keys(
-    backend: &IdbBackend,
-    source: &RecordSource,
-    range: Option<&IdbKeyRange>,
-    count: Option<u32>,
-) -> Result<RequestResult, BackendError> {
-    keys(backend, source, range, count).map(RequestResult::Keys)
-}
-
-/// The values (JSON) of the records of `source` in `range`, in key order.
-fn values(
-    backend: &IdbBackend,
-    source: &RecordSource,
-    range: Option<&IdbKeyRange>,
-    count: Option<u32>,
-) -> Result<Vec<String>, BackendError> {
-    let rows = match source {
-        RecordSource::ObjectStore {
-            db_name,
-            store_name,
-        } => ops::get_all(backend, db_name, store_name, range, count)?,
-        RecordSource::Index {
-            db_name,
-            store_name,
-            index_name,
-        } => index::index_get_all(backend, db_name, store_name, index_name, range, count)?,
-    };
-    Ok(rows.into_iter().map(|(_, json)| json).collect())
-}
-
-/// The (primary) keys of the records of `source` in `range`, in key order.
-fn keys(
-    backend: &IdbBackend,
-    source: &RecordSource,
-    range: Option<&IdbKeyRange>,
-    count: Option<u32>,
-) -> Result<Vec<IdbKey>, BackendError> {
-    match source {
-        RecordSource::ObjectStore {
-            db_name,
-            store_name,
-        } => ops::get_all_keys(backend, db_name, store_name, range, count),
-        RecordSource::Index {
-            db_name,
-            store_name,
-            index_name,
-        } => index::index_get_all_keys(backend, db_name, store_name, index_name, range, count),
-    }
+    let with_value = kind != RetrievalKind::Key;
+    let records = retrieve_multiple_items(backend, source, range, direction, count, with_value)?;
+    Ok(match kind {
+        // For an index this is the index record's value.
+        RetrievalKind::Key => {
+            RequestResult::Keys(records.into_iter().map(|r| r.primary_key).collect())
+        }
+        RetrievalKind::Value => {
+            RequestResult::Values(records.into_iter().filter_map(|r| r.value).collect())
+        }
+    })
 }
 
 /// `count` / `index.count`.
@@ -359,7 +337,6 @@ fn count_records(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cursor::CursorDirection;
     use crate::ops::test_support;
 
     fn setup() -> IdbBackend {
@@ -400,6 +377,21 @@ mod tests {
             db_name: "db".into(),
             store_name: "people".into(),
             index_name: "by_age".into(),
+        }
+    }
+
+    fn get_all(
+        source: RecordSource,
+        kind: RetrievalKind,
+        range: Option<IdbKeyRange>,
+        count: Option<u32>,
+    ) -> RequestOperation {
+        RequestOperation::GetAll {
+            source,
+            kind,
+            range,
+            direction: CursorDirection::Next,
+            count,
         }
     }
 
@@ -490,26 +482,14 @@ mod tests {
         );
         let got = run(
             &b,
-            &RequestOperation::GetAll {
-                source: store(),
-                range: Some(range()),
-                count: None,
-            },
+            &get_all(store(), RetrievalKind::Value, Some(range()), None),
         )
         .unwrap();
         assert_eq!(
             got,
             RequestResult::Values(vec![r#"{"v":1}"#.into(), r#"{"v":2}"#.into()])
         );
-        let got = run(
-            &b,
-            &RequestOperation::GetAllKeys {
-                source: store(),
-                range: None,
-                count: Some(2),
-            },
-        )
-        .unwrap();
+        let got = run(&b, &get_all(store(), RetrievalKind::Key, None, Some(2))).unwrap();
         assert_eq!(got, RequestResult::Keys(vec![k(1), k(2)]));
         let got = run(
             &b,
@@ -534,20 +514,14 @@ mod tests {
             run(&b, &del(KeyQuery::Key(k(3)))).unwrap(),
             RequestResult::Done
         );
-        assert_eq!(
-            ops::get_all_keys(&b, "db", "s", None, None).unwrap(),
-            [k(1), k(2)]
-        );
+        assert_eq!(test_support::keys(&b, "db", "s"), [k(1), k(2)]);
         let b = setup();
         let range = IdbKeyRange::bound(k(1), k(2), false, false).unwrap();
         assert_eq!(
             run(&b, &del(KeyQuery::Range(range))).unwrap(),
             RequestResult::Done
         );
-        assert_eq!(
-            ops::get_all_keys(&b, "db", "s", None, None).unwrap(),
-            [k(3)]
-        );
+        assert_eq!(test_support::keys(&b, "db", "s"), [k(3)]);
         let clear = RequestOperation::Clear {
             db_name: "db".into(),
             store_name: "s".into(),
@@ -586,15 +560,7 @@ mod tests {
             run(&b, &get_key(KeyQuery::Range(range))).unwrap(),
             RequestResult::Key(Some(k(2)))
         );
-        let keys = run(
-            &b,
-            &RequestOperation::GetAllKeys {
-                source: by_age(),
-                range: None,
-                count: None,
-            },
-        )
-        .unwrap();
+        let keys = run(&b, &get_all(by_age(), RetrievalKind::Key, None, None)).unwrap();
         assert_eq!(keys, RequestResult::Keys(vec![k(1), k(2), k(3)]));
         let n = run(
             &b,
@@ -608,11 +574,7 @@ mod tests {
         let range = IdbKeyRange::lower_bound(k(20), false);
         let vals = run(
             &b,
-            &RequestOperation::GetAll {
-                source: by_age(),
-                range: Some(range),
-                count: None,
-            },
+            &get_all(by_age(), RetrievalKind::Value, Some(range), None),
         )
         .unwrap();
         assert_eq!(
@@ -622,15 +584,7 @@ mod tests {
                 r#"{"id":3,"age":30}"#.into()
             ])
         );
-        let limited = run(
-            &b,
-            &RequestOperation::GetAll {
-                source: by_age(),
-                range: None,
-                count: Some(1),
-            },
-        )
-        .unwrap();
+        let limited = run(&b, &get_all(by_age(), RetrievalKind::Value, None, Some(1))).unwrap();
         assert_eq!(
             limited,
             RequestResult::Values(vec![r#"{"id":1,"age":10}"#.into()])

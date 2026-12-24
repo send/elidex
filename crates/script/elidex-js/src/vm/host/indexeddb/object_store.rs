@@ -20,9 +20,10 @@ use super::super::super::VmInner;
 use super::value::{self, JsCloneValue};
 use super::{cursor, index, request, txn, IdbTxnState};
 use crate::lexer::{is_id_continue, is_id_start};
+use elidex_indexeddb::cursor::CursorDirection;
 use elidex_indexeddb::key_path::{could_inject, extract_key, storage_can_inject, KeyPath};
 use elidex_indexeddb::ops::KeyPathReading;
-use elidex_indexeddb::{KeyQuery, RecordSource, RequestOperation};
+use elidex_indexeddb::{KeyQuery, RecordSource, RequestOperation, RetrievalKind};
 
 /// Allocate an `IDBObjectStore` wrapper bound to `txn` (§4.5).
 pub(crate) fn create_object_store_wrapper(
@@ -443,7 +444,9 @@ pub(crate) fn native_os_get_all(
             db_name: db,
             store_name: store,
         },
+        kind: RetrievalKind::Value,
         range,
+        direction: CursorDirection::Next,
         count,
     };
     request::issue(ctx, store_id, txn, op, None)
@@ -460,12 +463,14 @@ pub(crate) fn native_os_get_all_keys(
     let query = args.first().copied().unwrap_or(JsValue::Undefined);
     let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
     let count = optional_count(ctx, args.get(1).copied())?;
-    let op = RequestOperation::GetAllKeys {
+    let op = RequestOperation::GetAll {
         source: RecordSource::ObjectStore {
             db_name: db,
             store_name: store,
         },
+        kind: RetrievalKind::Key,
         range,
+        direction: CursorDirection::Next,
         count,
     };
     request::issue(ctx, store_id, txn, op, None)
