@@ -14,7 +14,7 @@ use super::iframe::{
 };
 use super::test_support::{
     base, build_test_content_state_with_url, capture_routes, count_display_lists, entity, eval,
-    probe_body_attr, serve_page, url,
+    fire_frame_loads, probe_body_attr, serve_page, url,
 };
 use super::ContentState;
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
@@ -47,11 +47,6 @@ fn log(state: &ContentState) -> String {
 
 fn turn(state: &mut ContentState) {
     assert!(pump_turn(state, &mut Instant::now()).is_continue());
-}
-
-/// The consumer alone, as a turn calls it.
-fn fire(state: &mut ContentState) {
-    iframe::fire_finished_frame_loads(state, &mut crate::task_turn::TurnRender::default());
 }
 
 fn drain_frames(state: &mut ContentState) {
@@ -120,7 +115,7 @@ fn a_frame_thread_document_loads_after_its_initial_scripts() {
     eval(&mut state.pipeline, SETUP);
     eval(
         &mut state.pipeline,
-        "addEventListener('message', (e) => record(e.data));
+        "window.addEventListener('message', (e) => record(e.data));
          const f = frame('load'); f.src = 'https://example.com/child';
          document.body.appendChild(f);",
     );
@@ -183,7 +178,7 @@ fn a_frame_removed_before_the_turn_does_not_load() {
         &mut state.pipeline,
         "document.getElementById('a').remove();",
     );
-    fire(&mut state);
+    fire_frame_loads(&mut state);
     assert_eq!(log(&state), "");
 }
 
@@ -196,9 +191,9 @@ fn a_frame_loaded_again_before_the_turn_loads_only_the_new_document() {
         "document.getElementById('a').srcdoc = '<p>y</p>';",
     );
     assert!(iframe::rescan_iframes_by_diff(&mut state));
-    fire(&mut state);
+    fire_frame_loads(&mut state);
     assert_eq!(log(&state), "a;");
-    fire(&mut state);
+    fire_frame_loads(&mut state);
     assert_eq!(log(&state), "a;");
 }
 
@@ -208,11 +203,11 @@ fn a_report_of_another_generation_does_not_load() {
     let (child, generation) = threaded_frame(&mut state);
     report(&child, crate::DocumentActivation::new(true).generation);
     drain_frames(&mut state);
-    fire(&mut state);
+    fire_frame_loads(&mut state);
     assert_eq!(log(&state), "");
     report(&child, generation);
     drain_frames(&mut state);
-    fire(&mut state);
+    fire_frame_loads(&mut state);
     assert_eq!(log(&state), "a;");
 }
 
@@ -228,7 +223,7 @@ fn a_report_for_a_removed_and_reinserted_frame_does_not_load() {
         }
         remove_and_reinsert(&mut state);
         drain_frames(&mut state);
-        fire(&mut state);
+        fire_frame_loads(&mut state);
         assert_eq!(log(&state), "", "drained first: {drained_first}");
     }
 }
@@ -244,7 +239,7 @@ fn a_frame_thread_report_queued_before_a_reload_does_not_load() {
         "document.getElementById('a').srcdoc = '<p>y</p>';",
     );
     assert!(iframe::rescan_iframes_by_diff(&mut state));
-    fire(&mut state);
+    fire_frame_loads(&mut state);
     assert_eq!(log(&state), "a;");
 }
 
@@ -262,7 +257,7 @@ fn a_load_listener_that_removes_a_frame_suppresses_its_load() {
          }",
     );
     assert!(iframe::rescan_iframes_by_diff(&mut state));
-    fire(&mut state);
+    fire_frame_loads(&mut state);
     assert_eq!(log(&state), "a;");
 }
 

@@ -479,12 +479,12 @@ fn a_reconnected_lazy_frame_does_not_resume_its_old_reservation() {
     let (mut state, _browser) = build_test_content_state_with_url("<div></div>", base());
     let url = base().join("child").unwrap();
     serve_page(&mut state, &url, FIRST);
-    eval(&mut state.pipeline, "var frames=[]; for(let n=0;n<2;n++){let f=document.createElement('iframe');f.loading='lazy';f.src='/child';f.setAttribute('style','display:block;width:100px;height:100px');document.body.appendChild(f);frames.push(f);}");
+    eval(&mut state.pipeline, "globalThis.made=[]; for(let n=0;n<2;n++){let f=document.createElement('iframe');f.loading='lazy';f.src='/child';f.setAttribute('style','display:block;width:100px;height:100px');document.body.appendChild(f);made.push(f);}");
     iframe::rescan_iframes_by_diff(&mut state);
     crate::re_render(&mut state.pipeline);
     eval(
         &mut state.pipeline,
-        "document.body.removeChild(frames[1]); document.body.appendChild(frames[1]);",
+        "document.body.removeChild(made[1]); document.body.appendChild(made[1]);",
     );
     assert!(iframe::check_lazy_iframes(&mut state));
     assert_eq!(
@@ -786,6 +786,7 @@ fn idle_and_timer_turns_skip_control_snapshots() {
             .dom
             .set_attribute(frame, "srcdoc", "<body><textarea></textarea></body>");
         iframe::rescan_iframes_by_diff(&mut state);
+        super::test_support::fire_frame_loads(&mut state);
         state.re_render();
         let mut last = Instant::now();
         crate::task_turn::SNAPSHOTS.with(|n| n.set(0));

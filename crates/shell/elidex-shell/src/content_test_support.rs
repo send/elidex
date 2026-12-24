@@ -208,6 +208,11 @@ pub(super) fn serve_page(state: &mut ContentState, url: &url::Url, html: &'stati
         crate::net_test_support::redirected_page_handle(std::slice::from_ref(url), html);
 }
 
+/// Fire the `load` events that wait for the next turn, without a turn.
+pub(super) fn fire_frame_loads(state: &mut ContentState) {
+    super::iframe::fire_finished_frame_loads(state, &mut crate::task_turn::TurnRender::default());
+}
+
 /// Serve one HTML response whose **final** URL (`landed`) differs from the requested
 /// one (a single redirect, [`crate::net_test_support::redirected_page_handle`] with
 /// the two-URL chain).
@@ -405,8 +410,8 @@ pub(super) fn run_oop_and_collect_posts(entry: IframeEntry) -> Vec<(String, Stri
                     .unwrap();
             }
             Ok(IframeToBrowser::DisplayListReady { .. }) => frames += 1,
-            Ok(IframeToBrowser::DocumentLoaded(_)) => {}
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+            Ok(IframeToBrowser::DocumentLoaded(_))
+            | Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
         }
     }
