@@ -125,7 +125,7 @@ HTML runs the attribute change steps at once; the shell sees a change later. So 
 | WHATWG HTML §6.4.2 Processing model | notification 2–5.1; consume 1–5 | the window, its ancestors, same-origin descendants | U | ✗ (5.2–5.4: §0; the shell dispatches no pointer or touch event) | yes |
 | WHATWG HTML §7.3.1.7 Navigable target names | choosing a navigable 8, third case, 8.1 | a new top-level traversable | U | ✗ (first case: no popup blocker is configured) | yes |
 | WHATWG HTML §7.2.2.1 Opening and closing windows | window open steps 13, 16.1 | consumption inside the call; a blocked navigation | U | ✗ (16.1's exception: §0) | yes |
-| WHATWG HTML §7.4.2.4 Preventing navigation | allowed by sandboxing to navigate 3.1, 3.2 | the two top-navigation flags × activation | U (the argument) | ✓ | yes |
+| WHATWG HTML §7.4.2.4 Preventing navigation | allowed by sandboxing to navigate 3.1, 3.2 | the two top-navigation flags × activation | U (the argument) | ✗ (1, 2, 4–6: N2b of the sandbox umbrella) | yes |
 
 **Breadth**: K=1, M=21. Eight PRs.
 
