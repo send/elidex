@@ -381,3 +381,28 @@ fn index_storage_tracks_text_bytes_and_source_count() {
         std::mem::size_of_val(&*index) + std::mem::size_of_val(&*index.entries) + index.text.len();
     eprintln!("inline index retained {bytes} bytes");
 }
+
+#[test]
+fn indexed_inline_text_matches_scoped_collection_in_tree_order() {
+    let (mut dom, root) = fixture();
+    let span = element(&mut dom, root, "span", Display::Inline);
+    let last = dom.create_text_ownerless_fixture(" 終😄");
+    text(&mut dom, span, "日🌊本 ");
+    element(&mut dom, span, "br", Display::Inline);
+    let block = element(&mut dom, root, "div", Display::Block);
+    text(&mut dom, block, "別");
+    let tail = element(&mut dom, root, "span", Display::Inline);
+    text(&mut dom, tail, "最初");
+    let atomic = element(&mut dom, tail, "span", Display::InlineBlock);
+    text(&mut dom, atomic, "箱🌕");
+    assert!(dom.append_child(tail, last));
+
+    // Without a published generation the same collector filters by scope.
+    let expected = [span, tail].map(|e| rendered_text_items(&mut dom, e).unwrap());
+    assert!(expected[0].contains(&LineFeed));
+    assert!(expected[1].contains(&Text("箱🌕".into())));
+    dom.screen_layout_pass(|_| ());
+    for (e, items) in [span, tail].into_iter().zip(expected) {
+        assert_eq!(rendered_text_items(&mut dom, e).unwrap(), items);
+    }
+}

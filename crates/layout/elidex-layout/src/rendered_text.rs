@@ -18,7 +18,8 @@ pub use elidex_plugin::RenderedTextItem;
 use RenderedTextItem::{LineFeed, Required, Tab, Text};
 
 /// Collect the rendered contributions of the children of `root` in DOM
-/// order. Call after layout (including table fixup). None means the root
+/// order. A screen pass for the current content (including table fixup)
+/// must have completed before this call. None means the root
 /// itself is not rendered and the caller needs descendant text content.
 /// A rendered root with no contributions yields an empty list.
 #[must_use]
