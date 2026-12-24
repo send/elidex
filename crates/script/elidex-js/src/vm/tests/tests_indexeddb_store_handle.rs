@@ -43,7 +43,8 @@ fn a_transaction_has_one_handle_for_each_store() {
 fn a_handle_that_script_dropped_survives_a_collection() {
     with_vm(|vm| {
         vm.eval(
-            "const o = indexedDB.open('store_handle', 1);
+            "globalThis.L = '';
+             const o = indexedDB.open('store_handle', 1);
              o.onupgradeneeded = () => o.result.createObjectStore('s');
              o.onsuccess = () => { globalThis.db = o.result; };",
         )
