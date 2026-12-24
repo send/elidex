@@ -499,7 +499,7 @@ names. So the descriptor must be right before GDI-2 starts creating properties. 
 |---|---|---|
 | `window` | accessor { E, ¬C } | returns the global object; no setter |
 | `document` | accessor { E, ¬C } | returns `VmInner::associated_document` (NEW, `Option<ObjectId>`, a GC root like `screen_instance`); `undefined` before the first bind (VM-defined); no setter |
-| `location` | accessor { E, ¬C } | returns `VmInner::location_instance` (NEW, same kind of field); the setter is [PutForwards=href]: Get `location`, TypeError if not an object, Set `href` (Web IDL §3.7.6, attribute setter step 4.5.8) |
+| `location` | accessor { E, ¬C } | returns `VmInner::location_instance` (NEW, same kind of field); the setter is [PutForwards=href]: Get `location`, TypeError if not an object, `Set(Q, "href", V, false)` (Web IDL §3.7.6, attribute setter step 4.5.8) |
 | `top` | accessor { E, ¬C } | today's getter, moved off `Window.prototype`; no setter |
 | `name` | accessor { E, C } | today's getter and setter (`vm/host/window.rs:510-525`), moved off `Window.prototype` |
 | the event handler attributes | accessor { E, C } | today's pair; `install_event_handler_attrs` gets the global object as its target instead of `Window.prototype` |

@@ -205,7 +205,7 @@ conditions and definition of done.
   `install_event_handler_attrs` gets `global_object` as its target. `PropertyAttrs::WEBIDL_UNFORGEABLE_ACCESSOR` (NEW,
   `vm/shape.rs`, { E, ¬C }, accessor).
 - `vm/host/location.rs:324-326`: the map insert becomes `VmInner::location_instance` (NEW); the `location` setter (NEW)
-  does the [PutForwards] steps: Get `location`, TypeError if not an object, Set `href` on it with throw. A worker's
+  does the [PutForwards] steps: Get `location`, TypeError if not an object, `Set(Q, "href", V, false)`. A worker's
   `location` stays GDI-1a's data property (plain `readonly` in the IDL, R-1).
 - `vm/host/globals.rs:39-50` `install_document_global` and its call (`vm/vm_api.rs:361`) removed. `Vm::bind` instead writes
   `VmInner::associated_document` (NEW) = the wrapper from `create_element_wrapper`. `bind_worker` writes nothing.

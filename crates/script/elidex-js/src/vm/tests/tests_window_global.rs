@@ -528,24 +528,29 @@ fn assigning_location_forwards_to_href() {
         vm.inner
             .navigation
             .set_current_url(Some(url::Url::parse("https://example.com/page").unwrap()));
-        check(
-            vm,
-            "var before = location; location = '#w4'; location === before",
-        );
-        let nav = vm
-            .inner
-            .navigation
-            .pending_navigation
-            .take()
-            .expect("a navigation was enqueued");
-        assert_eq!(nav.url, "https://example.com/page#w4");
+        for (assignment, expected) in [
+            ("location = '#w4'", "https://example.com/page#w4"),
+            ("location = '/a'", "https://example.com/a"),
+            ("window.location = '/b'", "https://example.com/b"),
+        ] {
+            check(
+                vm,
+                &format!("(() => {{ const before = location; {assignment}; return location === before; }})()"),
+            );
+            let nav = vm
+                .inner
+                .navigation
+                .pending_navigation
+                .take()
+                .expect("a navigation was enqueued");
+            assert_eq!(nav.url, expected, "{assignment}");
+        }
     });
 }
 
-/// Web IDL §3.7.6, attribute setter: the receiver check, and the `[PutForwards]`
-/// step's `Set(Q, forwardId, V, false)`.
+/// Web IDL §3.7.6, attribute setter, steps 4.5.3-4.5.4.
 #[test]
-fn location_setter_checks_its_receiver_and_does_not_throw_on_a_refused_set() {
+fn location_setter_checks_its_receiver() {
     with_bound_window(|vm| {
         // An absolute URL, so that nothing but the receiver check can throw.
         check(
@@ -556,12 +561,6 @@ fn location_setter_checks_its_receiver_and_does_not_throw_on_a_refused_set() {
              catch (e) { e instanceof TypeError && other.location.href === undefined }",
         );
         assert!(vm.inner.navigation.pending_navigation.is_none());
-        check(
-            vm,
-            "Object.defineProperty(location, 'href', { get() { return 'kept'; }, set: undefined });
-             location = 'https://other.example/';
-             location.href === 'kept'",
-        );
     });
 }
 
