@@ -396,10 +396,10 @@ impl VmInner {
         )
     }
 
-    /// The names of the object record that the fast path leaves: an own accessor, an inherited property
-    /// (HasBinding, §9.1.1.2.1 step 2, asks the prototype chain too), or
-    /// `None`. The lookup result is copied out before a getter runs, so the
-    /// getter may change or delete the property.
+    /// The names of the object record that the fast path leaves: an own
+    /// accessor, an inherited property (HasBinding, §9.1.1.2.1 step 2, asks the
+    /// prototype chain too), or `None`. The lookup result is copied out before a
+    /// getter runs, so the getter may change or delete the property.
     #[inline(never)]
     fn find_global_binding(&mut self, name: StringId) -> Result<Option<JsValue>, VmError> {
         let global = self.global_object;
