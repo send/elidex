@@ -278,7 +278,8 @@ means `git show 39cc365a:docs/plans/2026-07-vm-p4-es-language-completeness.md`. 
     allocated to 1b alone, so 0bb could land the receiver-binding fix it owns with **no test asserting
     `this === o`**, and the regression would surface only in a later slice that rewrites the same call
     compiler. `(o.m)()` asserting `this === o` is therefore **part of 0bb's own acceptance suite**; that child
-    keeps edge 31 as its regression guard.
+    keeps edge 31 as its regression guard. **Owner now: 3m** (row 3's child), which has `peel_paren` and
+    asserts `this` in `tests_member_reference.rs`.
 15. **`expr.rs:186-189` prefix `Spread` — layer mismatch.** §2.2 originally assigned it to the I-1 discharge, whose rule (§9
     dec. 5) is *runtime throw*; but `var y = ...x` is an **early SyntaxError** per spec, so a runtime
     throw lets preceding side effects run and lets `if (false) { var y = ...x }` execute the whole
