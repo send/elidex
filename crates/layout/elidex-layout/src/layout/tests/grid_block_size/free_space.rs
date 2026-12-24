@@ -89,3 +89,15 @@ fn flex_factors_below_one() {
         ",
     );
 }
+
+#[test]
+fn place_shorthands_position_tracks_and_items() {
+    check("
+        = center the track and the item
+        G;height:300px;grid-template-columns:200px;grid-template-rows:100px;place-content:center;place-items:center{width:100px;height:20px}
+        0 0 300 300 | 100 140 100 20
+        = override item alignment on both axes
+        G;height:300px;grid-template-columns:200px;grid-template-rows:100px;place-content:end start;place-items:center{width:100px;height:20px;place-self:start end}
+        0 0 300 300 | 100 200 100 20
+    ");
+}
