@@ -6,7 +6,8 @@ use super::{invalid, valid, Goal::Script, Group};
 pub(super) const ROWS: &[Group] = &[
     valid("13.1", Script, &[
         "yield_ = 1", "x = await", "await = 1", "var await; await++", "await: ;",
-        "function* f(){ x = function await(){} }", "function f(){ var await }",
+        "function* f(){ x = function await(){} }", "async function f(){ x = function await(){} }",
+        "class C { static { (function await(){}) } }", "function f(){ var await }",
         "async function f(){ (function(await){}) }", "async function f(){ x = { await: 1 } }",
         "async function f(){ o.await }", "function* f(){ x = { yield: 1 } }",
         "function* f(){ o.yield }",
@@ -23,7 +24,7 @@ pub(super) const ROWS: &[Group] = &[
         "function* f(){ x = { yield } }", "function* f(){ yield: ; }",
         "function* f(){ x = function yield(){} }", "async function f(){ var await }",
         "async function f(){ x = { await } }", "async function f(){ await: ; }",
-        "async function f(){ x = function await(){} }", "async function f(await){}",
+        "async function f(await){}",
         "async await => 1", "async (await) => 1", "(async function await(){})",
         "x = { async m(await){} }",
     ]),
@@ -68,7 +69,7 @@ pub(super) const ROWS: &[Group] = &[
         "x = {get \"a\"(){ return 1 }}", "x = {set \"a b\"(v){}}", "x = {get [a](){ return 1 }}",
         "x = {set [a](v){}}", "x = {set a({b, c}){}}", "x = {set a([b]){}}", "x = {set a(v = 1){}}",
         "x = {get get(){ return 1 }, set set(v){}}", "x = {get: 1, set: 2, async: 3, static: 4}",
-        "x = {get, set, async, static, of}", "x = {get(){}, set(){}, async(){}, static(){}}",
+        "x = {get, set, async, of}", "x = {get(){}, set(){}, async(){}, static(){}}",
         "x = {async async(){}}", "x = {*async(){}}", "x = {async get(){}}",
         "x = {async set(a,b){}}", "x = {*get(){}}", "x = {get\na(){ return 1 }}",
         "x = {__proto__: 1}", "x = {__proto__: 1, \"__proto__\"(){}}", "x = {__proto__, __proto__}",
