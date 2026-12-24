@@ -2091,6 +2091,7 @@ dependencies = [
  "encoding_rs",
  "getrandom 0.4.4",
  "hashbrown 0.17.2",
+ "icu_properties",
  "libc",
  "num-bigint",
  "num-traits",

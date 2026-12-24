@@ -24,6 +24,7 @@ pub(super) struct RegExpParser<'a> {
     pub(super) flags: &'a RegExpFlags,
     /// A14: track seen group names for duplicate detection.
     pub(super) seen_group_names: HashSet<String>,
+    name_log: Vec<String>,
     /// B3: collect numeric backreferences for post-parse validation.
     pub(super) backreferences: Vec<(u32, usize)>,
     /// B4: collect named backreferences for post-parse validation.
@@ -42,6 +43,7 @@ impl<'a> RegExpParser<'a> {
             group_count: 0,
             flags,
             seen_group_names: HashSet::new(),
+            name_log: Vec::new(),
             backreferences: Vec::new(),
             named_backreferences: Vec::new(),
             name_pairs: HashMap::new(),
@@ -121,38 +123,34 @@ impl<'a> RegExpParser<'a> {
     }
 
     fn parse_disjunction_inner(&mut self) -> Result<RegExpNode, RegExpError> {
-        // B30: ES2025 — duplicate named groups allowed across different alternatives.
-        // Snapshot names *before* first alternative so each alt starts from the same base.
-        let outer_names = self.seen_group_names.clone();
-
+        // §22.2.1.1 MightBothParticipate. Only names introduced since
+        // entry can be reused by a sibling alternative. The common case
+        // (no |) needs just the log position, regardless of outer names.
+        let base = self.name_log.len();
         let first = self.parse_alternative()?;
-
         if !self.eat('|') {
             return Ok(first);
         }
-
-        // R11: Merge names from first alternative.
-        let mut merged = self.seen_group_names.clone();
         let mut alternatives = vec![first];
-
+        let mut earlier = Vec::new();
         loop {
-            // Reset to outer scope for each alternative.
-            if outer_names.is_empty() {
-                self.seen_group_names.clear();
-            } else {
-                self.seen_group_names.clone_from(&outer_names);
+            for name in self.name_log.drain(base..) {
+                self.seen_group_names.remove(&name);
+                earlier.push(name);
             }
             if alternatives.len() >= MAX_REGEXP_PARTS {
                 return Err(self.err("Too many elements in regexp"));
             }
             alternatives.push(self.parse_alternative()?);
-            merged.extend(self.seen_group_names.iter().cloned());
             if !self.eat('|') {
                 break;
             }
         }
-
-        self.seen_group_names = merged;
+        for name in earlier {
+            if self.seen_group_names.insert(name.clone()) {
+                self.name_log.push(name);
+            }
+        }
         Ok(RegExpNode::Disjunction(alternatives))
     }
 
@@ -528,6 +526,7 @@ impl<'a> RegExpParser<'a> {
         if !self.seen_group_names.insert(name.clone()) {
             return Err(self.err(format!("Duplicate group name '{name}'")));
         }
+        self.name_log.push(name.clone());
         Ok(name)
     }
 

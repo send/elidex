@@ -14,7 +14,7 @@ impl RegExpParser<'_> {
         if self.peek() == Some('{') {
             self.advance();
             let mut val = 0u32;
-            let mut count = 0u32;
+            let mut has_digit = false;
             let mut found_close = false;
             while let Some(c) = self.peek() {
                 if c == '}' {
@@ -23,19 +23,18 @@ impl RegExpParser<'_> {
                     break;
                 }
                 if let Some(d) = hex_val(c) {
-                    // M4: limit to 6 hex digits (max valid codepoint 10FFFF)
-                    if count >= 6 {
-                        val = u32::MAX;
-                    } else {
-                        val = val * 16 + d;
+                    // CodePoint bounds the value, including for zero-padded input.
+                    has_digit = true;
+                    val = val * 16 + d;
+                    if val > 0x10_FFFF {
+                        return None;
                     }
-                    count += 1;
                     self.advance();
                 } else {
                     break;
                 }
             }
-            if !found_close || count == 0 {
+            if !found_close || !has_digit {
                 return None;
             }
             Some(val)
@@ -195,7 +194,10 @@ impl RegExpParser<'_> {
             }
             _ => {
                 // §22.2.1 IdentityEscape[~UnicodeMode] excludes UnicodeIDContinue.
-                if self.validate_core && unicode_ident::is_xid_continue(c) {
+                if self.validate_core
+                    && icu_properties::CodePointSetData::new::<icu_properties::props::IdContinue>()
+                        .contains(c)
+                {
                     return Err(self.err("Invalid identity escape"));
                 }
                 // A20: in unicode mode, only SyntaxCharacter and `/` may be identity-escaped
