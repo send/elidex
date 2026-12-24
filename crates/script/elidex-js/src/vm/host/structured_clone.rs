@@ -57,7 +57,7 @@ use std::sync::Arc;
 use super::super::array_index::{own_property, OwnKey, OwnSnapshot};
 use super::super::coerce;
 use super::super::globals_errors::serialized_error_name;
-use super::super::shape::{self, PropertyAttrs};
+use super::super::shape;
 use super::super::value::{
     JsValue, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, PropertyValue, VmError,
 };
@@ -613,37 +613,7 @@ fn clone_regexp(vm: &mut VmInner, src: ObjectId) -> Result<JsValue, VmError> {
     let compiled = regress::Regex::with_flags(&pattern_str, regex_flags).map_err(|e| {
         VmError::type_error(format!("structuredClone: failed to re-compile RegExp: {e}"))
     })?;
-    let proto = vm.regexp_prototype;
-    let new_id = vm.alloc_object(Object {
-        kind: ObjectKind::RegExp {
-            pattern,
-            flags,
-            compiled: Box::new(compiled),
-        },
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: proto,
-        extensible: true,
-    });
-    // Match the `Constant::RegExp` literal layout in `dispatch_helpers`.
-    vm.define_shaped_property(
-        new_id,
-        PropertyKey::String(vm.well_known.source),
-        PropertyValue::Data(JsValue::String(pattern)),
-        PropertyAttrs::BUILTIN,
-    );
-    vm.define_shaped_property(
-        new_id,
-        PropertyKey::String(vm.well_known.flags),
-        PropertyValue::Data(JsValue::String(flags)),
-        PropertyAttrs::BUILTIN,
-    );
-    vm.define_shaped_property(
-        new_id,
-        PropertyKey::String(vm.well_known.last_index),
-        PropertyValue::Data(JsValue::Number(0.0)),
-        PropertyAttrs::WRITABLE_HIDDEN,
-    );
-    Ok(JsValue::Object(new_id))
+    Ok(vm.new_regexp(pattern, flags, compiled))
 }
 
 /// The own properties of an error that its clone gets first, whether or not

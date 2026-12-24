@@ -5,6 +5,9 @@
 //! UTF-8 ↔ UTF-16 round-trip conversions and ensures that `lastIndex`,
 //! `.index`, and capture ranges are correct UTF-16 code unit indices.
 
+mod accessors;
+pub(super) use accessors::ordinary_flags;
+
 use super::value::{JsValue, NativeContext, ObjectKind, PropertyKey, VmError};
 
 #[cfg(test)]
@@ -228,13 +231,11 @@ pub(super) fn native_regexp_to_string(
             "RegExp.prototype.toString called on non-object",
         ));
     };
-    let (pattern_sid, flags_sid) = {
-        let obj = ctx.get_object(obj_id);
-        let ObjectKind::RegExp { pattern, flags, .. } = &obj.kind else {
-            return Err(VmError::type_error("not a RegExp"));
-        };
-        (*pattern, *flags)
-    };
+    // ECMA-262 §22.2.6.17. Read and convert source before reading flags.
+    let source = ctx.get_property_value(obj_id, PropertyKey::String(ctx.vm.well_known.source))?;
+    let pattern_sid = ctx.to_string_val(source)?;
+    let flags = ctx.get_property_value(obj_id, PropertyKey::String(ctx.vm.well_known.flags))?;
+    let flags_sid = ctx.to_string_val(flags)?;
     // Build `/<pattern>/<flags>` in WTF-16 so the pattern source's lone
     // surrogates are preserved.
     let mut units: Vec<u16> = Vec::new();
