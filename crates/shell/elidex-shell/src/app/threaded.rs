@@ -12,6 +12,7 @@ use super::render::{handle_redraw, handle_redraw_with_tabs};
 use super::{winit_button_to_dom, App, ContentAreaPlacement};
 use crate::chrome::ChromeAction;
 use crate::ipc::{BrowserToContent, ContentToBrowser};
+use crate::shortcuts::{browser_shortcut, BrowserShortcut};
 
 impl App {
     pub(super) fn handle_window_event_threaded(
@@ -391,31 +392,16 @@ impl App {
         key_event: &winit::event::KeyEvent,
         address_focused: bool,
     ) {
+        let (key, code) =
+            crate::key_map::winit_key_to_dom(&key_event.logical_key, key_event.physical_key);
+        let mods = Self::to_modifier_state(self.modifiers.state());
+
         let mut handled = false;
         if key_event.state == ElementState::Pressed {
-            let mods = self.modifiers.state();
-
-            // Tab keyboard shortcuts (Cmd/Ctrl+T/W, Ctrl+Tab, Ctrl+1-9).
-            if let Some(action) = self.check_tab_shortcut(key_event, mods) {
+            let action = browser_shortcut(&key, mods).and_then(|s| self.shortcut_action(s));
+            if let Some(action) = action {
                 self.handle_chrome_action_threaded(event_loop, action);
                 handled = true;
-            }
-
-            // Alt+Left/Right: back/forward navigation.
-            if !handled && mods.alt_key() {
-                let nav_msg = match &key_event.logical_key {
-                    winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowLeft) => {
-                        Some(BrowserToContent::GoBack)
-                    }
-                    winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowRight) => {
-                        Some(BrowserToContent::GoForward)
-                    }
-                    _ => None,
-                };
-                if let Some(msg) = nav_msg {
-                    self.send_to_content(msg);
-                    handled = true;
-                }
             }
         }
 
@@ -429,91 +415,42 @@ impl App {
             } else {
                 "keyup"
             };
-            let (key, code) =
-                crate::key_map::winit_key_to_dom(&key_event.logical_key, key_event.physical_key);
-            let ipc_mods = Self::to_modifier_state(self.modifiers.state());
-
             let msg = if event_type == "keydown" {
                 BrowserToContent::KeyDown {
                     key,
                     code,
                     repeat: key_event.repeat,
-                    mods: ipc_mods,
+                    mods,
                 }
             } else {
                 BrowserToContent::KeyUp {
                     key,
                     code,
                     repeat: key_event.repeat,
-                    mods: ipc_mods,
+                    mods,
                 }
             };
             self.send_to_content(msg);
         }
     }
 
-    /// Check for tab-related keyboard shortcuts.
-    fn check_tab_shortcut(
-        &self,
-        key_event: &winit::event::KeyEvent,
-        mods: winit::keyboard::ModifiersState,
-    ) -> Option<ChromeAction> {
-        // Cmd (macOS) or Ctrl (other) as the primary modifier.
-        let cmd_or_ctrl = if cfg!(target_os = "macos") {
-            mods.super_key()
-        } else {
-            mods.control_key()
-        };
-
-        if cmd_or_ctrl {
-            match &key_event.logical_key {
-                winit::keyboard::Key::Character(c) if c.as_str() == "t" => {
-                    return Some(ChromeAction::NewTab);
-                }
-                winit::keyboard::Key::Character(c) if c.as_str() == "w" => {
-                    let mgr = self.tab_manager.as_ref()?;
-                    let id = mgr.active_id()?;
-                    return Some(ChromeAction::CloseTab(id));
-                }
-                // Ctrl/Cmd+1-8: switch to nth tab. Ctrl/Cmd+9: last tab
-                // (Chrome/Firefox convention). [evidence]
-                winit::keyboard::Key::Character(c) => {
-                    if let Some(digit) = c.as_str().chars().next().and_then(|ch| ch.to_digit(10)) {
-                        if (1..=9).contains(&digit) {
-                            let mgr = self.tab_manager.as_ref()?;
-                            let id = if digit == 9 {
-                                // Cmd/Ctrl+9 always selects the last tab.
-                                let count = mgr.tabs().len();
-                                mgr.nth_tab_id(count.saturating_sub(1))?
-                            } else {
-                                mgr.nth_tab_id((digit - 1) as usize)?
-                            };
-                            return Some(ChromeAction::SwitchTab(id));
-                        }
-                    }
-                }
-                _ => {}
+    /// The action of `shortcut`, or `None` when it has no effect now.
+    fn shortcut_action(&self, shortcut: BrowserShortcut) -> Option<ChromeAction> {
+        let tabs = self.tab_manager.as_ref();
+        Some(match shortcut {
+            BrowserShortcut::NewTab => ChromeAction::NewTab,
+            BrowserShortcut::CloseTab => ChromeAction::CloseTab(tabs?.active_id()?),
+            BrowserShortcut::NthTab(index) => ChromeAction::SwitchTab(tabs?.nth_tab_id(index)?),
+            BrowserShortcut::LastTab => {
+                let mgr = tabs?;
+                let last = mgr.tabs().len().saturating_sub(1);
+                ChromeAction::SwitchTab(mgr.nth_tab_id(last)?)
             }
-        }
-
-        // Ctrl+Tab / Ctrl+Shift+Tab: cycle tabs.
-        // NOTE: macOS HIG uses Cmd+Shift+]/[ for tab cycling, but Chrome/Firefox [evidence]
-        // use Ctrl+Tab on all platforms. We follow the Chrome/Firefox convention. [evidence]
-        if mods.control_key() {
-            if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Tab) =
-                &key_event.logical_key
-            {
-                let mgr = self.tab_manager.as_ref()?;
-                let id = if mods.shift_key() {
-                    mgr.prev_tab_id()?
-                } else {
-                    mgr.next_tab_id()?
-                };
-                return Some(ChromeAction::SwitchTab(id));
-            }
-        }
-
-        None
+            BrowserShortcut::NextTab => ChromeAction::SwitchTab(tabs?.next_tab_id()?),
+            BrowserShortcut::PreviousTab => ChromeAction::SwitchTab(tabs?.prev_tab_id()?),
+            BrowserShortcut::Back => ChromeAction::Back,
+            BrowserShortcut::Forward => ChromeAction::Forward,
+        })
     }
 
     /// Handle chrome actions in threaded mode.

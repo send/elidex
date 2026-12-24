@@ -732,7 +732,7 @@ fn error_constructors_callable_without_new() {
     // it).  Strict mode is the top-level default (PR1.5).
     assert!(eval_bool(
         "Error('leak-check'); \
-         name === '' && !globalThis.hasOwnProperty('message');"
+         (globalThis.name ?? '') === '' && !globalThis.hasOwnProperty('message');"
     ));
 }
 

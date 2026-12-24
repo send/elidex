@@ -39,6 +39,8 @@ pub(super) use render::{
     next_iframe_timer_deadline, re_render_all_iframes, tick_iframe_timers,
 };
 pub(super) use thread::{click_event_types, mouse_event_init_from_click};
+#[cfg(test)]
+pub(super) use thread::{dispatch_click_in_pipeline, dispatch_key_in_pipeline};
 pub use types::*;
 
 use lifecycle::unload_iframe_handle;

@@ -21,7 +21,7 @@ mod whitespace;
 
 use std::collections::HashMap;
 
-use elidex_ecs::{ColumnFlowSlice, EcsDom, Entity, InlineFlow, InlineFlowRun};
+use elidex_ecs::{ColumnFlowSlice, EcsDom, Entity, InColumn, InlineFlow, InlineFlowRun};
 use elidex_plugin::Point;
 // Kept as its own statement: the C-3a LayoutBox reader-audit allowlist tracks this
 // line verbatim, so folding the other test-only re-exports into it would show up as
@@ -167,6 +167,14 @@ pub fn layout_inline_context_fragmented(
         inline_reference,
         frag_constraint.is_some(),
     );
+    // The columns that an earlier layout recorded for the boxes of this run: every one of them
+    // is in the list, as the child of an element of the run. Not in the collection itself,
+    // which also serves callers that only read.
+    if !env.is_probe {
+        for &child in &candidate_keys {
+            let _ = dom.world_mut().remove_one::<InColumn>(child);
+        }
+    }
     let progress = frag_constraint.and_then(|c| c.progress.as_ref());
     let source_index = progress.map(crate::source_progress::SourceProgress::index);
     if let Some(cursor) = &source_index {
@@ -403,7 +411,7 @@ pub fn layout_inline_context_fragmented(
     // base and does not know the column inline offset). It is captured into the
     // transient `ColumnFlowSlice` carrier on `parent_entity`, drained by multicol
     // fill, and folded into the run-start's `InlineFlow` (offset per column) by
-    // `position_column_fragments` (Z-1b, Option D). The dichotomy is definitional:
+    // `commit_columns` (Z-1b, Option D). The dichotomy is definitional:
     // `do_carrier = !persist_flow` (by De Morgan, exactly the mid-break condition
     // `frag_is_column && !column_is_whole`), so persist-vs-carry is one bit and no
     // both-true or neither state exists.
@@ -482,7 +490,10 @@ pub fn layout_inline_context_fragmented(
     );
     if do_carrier {
         if let Ok(mut slice) = dom.world_mut().get::<&mut ColumnFlowSlice>(parent_entity) {
-            slice.line_rects = line_rects;
+            // A column without a recorded line or place leaves its rectangles where they are.
+            if !slice.flow_groups.is_empty() || !slice.atomic_repositions.is_empty() {
+                slice.line_rects = line_rects;
+            }
         }
     }
 
@@ -517,7 +528,7 @@ pub fn layout_inline_context_fragmented(
 /// `None` (atomic absent from the map — should not happen for a laid-out atomic)
 /// skips the reposition.
 ///
-/// Exposed `pub` so the multicol definitive seam (`position_column_fragments`) can
+/// Exposed `pub` so the multicol definitive seam (`commit_columns`) can
 /// reuse the SAME reposition for a **mid-break** atomic — there the basis is carried
 /// out via the per-column [`ColumnFlowSlice`] carrier (terminal-Z C-2), so a static
 /// or relpos atomic logically in column *i* lands at its per-column on-line position

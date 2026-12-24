@@ -54,7 +54,7 @@ pub(super) fn native_symbol_key_for(
 
 /// §20.4.3.4.1 `ThisSymbolValue(value)`: a Symbol primitive, or the
 /// `[[SymbolData]]` of a Symbol wrapper object; `TypeError` otherwise. Shared by
-/// `toString` / `valueOf` / `@@toPrimitive` (`method` names the caller for the
+/// `description` / `toString` / `valueOf` / `@@toPrimitive` (`method` names the caller for the
 /// error text).
 fn this_symbol_value(
     ctx: &NativeContext<'_>,
@@ -76,6 +76,18 @@ fn this_symbol_value(
             "Symbol.prototype.{method} requires a symbol value"
         ))),
     }
+}
+
+/// ECMA-262 §20.4.3.2 returns the original `[[Description]]` string or undefined.
+pub(super) fn description(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let sid = this_symbol_value(ctx, this, "description")?;
+    Ok(ctx.vm.symbols[sid.0 as usize]
+        .description
+        .map_or(JsValue::Undefined, JsValue::String))
 }
 
 pub(super) fn native_symbol_prototype_to_string(
@@ -245,13 +257,13 @@ pub(super) fn native_object_prototype_to_string(
                 ObjectKind::Function(_)
                 | ObjectKind::NativeFunction(_)
                 | ObjectKind::BoundFunction { .. } => "Function", // step 7 ([[Call]])
-                ObjectKind::Error { .. } => "Error", // step 8 ([[ErrorData]])
+                ObjectKind::Error => "Error", // step 8 ([[ErrorData]])
                 ObjectKind::BooleanWrapper(_) => "Boolean", // step 9 ([[BooleanData]])
                 ObjectKind::NumberWrapper(_) => "Number", // step 10 ([[NumberData]])
                 ObjectKind::StringWrapper(_) => "String", // step 11 ([[StringData]])
-                ObjectKind::Date(_) => "Date",       // step 12 ([[DateValue]])
+                ObjectKind::Date(_) => "Date", // step 12 ([[DateValue]])
                 ObjectKind::RegExp { .. } => "RegExp", // step 13 ([[RegExpMatcher]])
-                _ => "Object",                       // step 14 default
+                _ => "Object",                // step 14 default
             }
         }
     };

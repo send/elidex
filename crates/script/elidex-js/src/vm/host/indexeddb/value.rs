@@ -175,6 +175,26 @@ fn js_to_idb_key_depth(
     }
 }
 
+/// "Is a potentially valid key range" (W3C IDB): a key range, or a value of a
+/// type that "convert a value to a key" does not call "invalid type".  Decided
+/// by the type alone: VM-defined, where step 2 converts the value, which would
+/// run an array's getters once more than the conversion that follows.
+pub(super) fn is_potentially_valid_key_range(vm: &VmInner, val: JsValue) -> bool {
+    match val {
+        JsValue::Number(_) | JsValue::String(_) => true,
+        JsValue::Object(id) => matches!(
+            vm.get_object(id).kind,
+            ObjectKind::IdbKeyRange
+                | ObjectKind::Array { .. }
+                | ObjectKind::Date(_)
+                | ObjectKind::ArrayBuffer
+                | ObjectKind::TypedArray { .. }
+                | ObjectKind::DataView { .. }
+        ),
+        _ => false,
+    }
+}
+
 /// The [`KeyPathValue`] reader over a structured clone, which holds own data
 /// properties only: no read runs script.
 pub(crate) struct JsCloneValue<'a>(pub(crate) &'a mut VmInner);
@@ -432,19 +452,16 @@ fn reject_non_json_storable(
         return Ok(());
     }
     let obj = ctx.vm.get_object(id);
-    let proto = obj.prototype;
     let kind = match &obj.kind {
         // JSON-representable containers: recurse their stored data values.
         // The JSON copy holds an Array's elements only, so an Array with
         // another own enumerable string-keyed property is refused below.
         kind @ ObjectKind::Array { .. } => Kind::Array(kind.array_len().expect("Array")),
-        // An ordinary object is JSON-representable UNLESS it is error-like (its
-        // meaningful state — `message` / `name` — lives in non-enumerable
-        // properties that `JSON.stringify` drops); decided below via `proto`.
         ObjectKind::Ordinary => Kind::Ordinary,
         // Cloneable but not JSON-representable → silent corruption under
         // `JSON.stringify`.  Reject upfront with the spec-correct type name.
-        ObjectKind::Error { .. } => Kind::Reject("an Error"),
+        // An error's `name` and `message` are non-enumerable.
+        ObjectKind::Error => Kind::Reject("an Error"),
         // A Date is structured-cloneable but not JSON-representable: the JSON
         // copy would store `{}`.  Reject upfront — same stance as the other
         // cloneable-but-not-JSON kinds here — until
@@ -491,28 +508,21 @@ fn reject_non_json_storable(
             }
             return Ok(());
         }
-        Kind::Ordinary => {
-            // `new Error(...)` / `new TypeError(...)` allocate `Ordinary` with
-            // an error prototype (not `ObjectKind::Error`), so detect them by
-            // walking the prototype chain to `Error.prototype`.
-            if is_error_like(ctx.vm, proto) {
-                return Err(reject_unstorable(ctx, "an Error"));
-            }
-            ctx.vm
-                .get_object(id)
-                .storage
-                .iter_properties(&ctx.vm.shapes)
-                .filter_map(|(_, val, attrs)| {
-                    if !attrs.enumerable || attrs.is_accessor {
-                        return None;
-                    }
-                    match val {
-                        PropertyValue::Data(v) => Some(*v),
-                        PropertyValue::Accessor { .. } => None,
-                    }
-                })
-                .collect()
-        }
+        Kind::Ordinary => ctx
+            .vm
+            .get_object(id)
+            .storage
+            .iter_properties(&ctx.vm.shapes)
+            .filter_map(|(_, val, attrs)| {
+                if !attrs.enumerable || attrs.is_accessor {
+                    return None;
+                }
+                match val {
+                    PropertyValue::Data(v) => Some(*v),
+                    PropertyValue::Accessor { .. } => None,
+                }
+            })
+            .collect(),
         Kind::Leaf => return Ok(()),
     };
     for child in children {
@@ -521,7 +531,8 @@ fn reject_non_json_storable(
     Ok(())
 }
 
-/// Build the `DataCloneError` for a cloneable-but-not-JSON-storable value.
+/// Build the `DataCloneError` for a cloneable-but-not-JSON-storable value.  The
+/// refusal and its message are VM-defined: the spec stores every such value.
 pub(super) fn reject_unstorable(ctx: &mut NativeContext<'_>, label: &str) -> VmError {
     dom_exc(
         ctx,
@@ -531,19 +542,6 @@ pub(super) fn reject_unstorable(ctx: &mut NativeContext<'_>, label: &str) -> VmE
              (structured-clone storage of this type is deferred)"
         ),
     )
-}
-
-/// Whether `proto`'s prototype chain reaches `Error.prototype` (or
-/// `AggregateError.prototype`) — i.e. the object is an `Error` instance or a
-/// subclass thereof.
-fn is_error_like(vm: &VmInner, mut proto: Option<ObjectId>) -> bool {
-    while let Some(p) = proto {
-        if vm.error_prototype == Some(p) || vm.aggregate_error_prototype == Some(p) {
-            return true;
-        }
-        proto = vm.get_object(p).prototype;
-    }
-    false
 }
 
 /// W3C IDB §5.11 "clone a value" steps 3-4 (the caller does steps 2 and 5,

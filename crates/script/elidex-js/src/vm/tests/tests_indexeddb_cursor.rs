@@ -394,6 +394,41 @@ fn index_open_cursor_is_ordered_by_index_key() {
 }
 
 #[test]
+fn prevunique_cursor_visits_the_lowest_primary_key_of_each_index_key() {
+    with_vm(|vm| {
+        vm.eval(
+            "globalThis.__log = [];
+             const open = indexedDB.open('prevunique', 1);
+             open.onupgradeneeded = (e) => {
+                 const store = e.target.result.createObjectStore('s', { keyPath: 'id' });
+                 store.createIndex('by_tag', 'tag');
+                 ['a', 'a', 'a', 'b', 'c', 'c'].forEach((tag, i) => store.add({ id: i + 1, tag }));
+             };
+             open.onsuccess = (e) => {
+                 const tx = e.target.result.transaction(['s'], 'readonly');
+                 const index = tx.objectStore('s').index('by_tag');
+                 const walk = (log, step) => {
+                     const req = index.openCursor(null, 'prevunique');
+                     req.onsuccess = () => {
+                         const c = req.result;
+                         if (!c) { __log.push(log.join(' ')); return; }
+                         log.push(c.key + c.primaryKey + ':' + c.value.id);
+                         step(c);
+                     };
+                 };
+                 walk([], (c) => c.continue());
+                 walk([], (c) => c.advance(2));
+             };",
+        )
+        .unwrap();
+        assert_eq!(
+            eval_string(vm, "globalThis.__log.sort().join(',')"),
+            "c5:5 a1:1,c5:5 b4:4 a1:1"
+        );
+    });
+}
+
+#[test]
 fn index_get_all_returns_all_values() {
     with_vm(|vm| {
         vm.eval(&index_fixture(

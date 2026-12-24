@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use hecs::Entity;
 use indexmap::IndexMap;
+use linebender_resource_handle::Blob;
 
 use elidex_plugin::{DomString, Size, Vector};
 
@@ -172,6 +173,9 @@ pub use inline_flow::{ColumnFlowSlice, InlineFlow, InlineFlowLine, InlineFlowRun
 // 1000-line limit; re-exported so `components::InlineStyle` still resolves.
 mod inline_style;
 pub use inline_style::InlineStyle;
+
+mod layout_records;
+pub use layout_records::InColumn;
 
 /// Marker component for pseudo-element entities (`::before`, `::after`).
 ///
@@ -411,9 +415,9 @@ pub struct OutputValueOverride(pub Option<elidex_plugin::DomString>);
 pub struct ImageData {
     /// RGBA8 pixel data (width × height × 4 bytes).
     ///
-    /// Wrapped in `Arc` so that the display list can share the data
-    /// without cloning the entire pixel buffer every frame.
-    pub pixels: Arc<Vec<u8>>,
+    /// The display list and the renderer share the buffer. Its id names the
+    /// contents, so new pixels need a new `Blob`.
+    pub pixels: Blob<u8>,
     /// Image width in pixels.
     pub width: u32,
     /// Image height in pixels.

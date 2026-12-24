@@ -16,8 +16,13 @@ mod link_nav;
 mod message_dispatch;
 mod navigation;
 #[cfg(test)]
+mod place_alignment_tests;
+#[cfg(test)]
 mod pointer_events_tests;
 pub(crate) mod scroll;
+pub(crate) mod user_activation;
+#[cfg(test)]
+mod user_activation_tests;
 #[cfg(test)]
 mod visibility_tests;
 
@@ -776,6 +781,10 @@ mod test_support;
 #[cfg(test)]
 #[path = "../content_tests.rs"]
 mod content_tests;
+
+#[cfg(test)]
+#[path = "../content_key_target_tests.rs"]
+mod key_target_tests;
 
 #[cfg(test)]
 #[path = "../content_button_tests.rs"]

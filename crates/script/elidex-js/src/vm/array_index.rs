@@ -281,8 +281,13 @@ impl OwnKey {
     ) -> Result<JsValue, VmError> {
         let source = JsValue::Object(id);
         match vm.get_object(id).kind {
-            ObjectKind::Array { .. } | ObjectKind::Ordinary => vm.resolve_slot(prop.slot, source),
-            ref kind if kind.has_virtual_names() => vm.resolve_slot(prop.slot, source),
+            ref kind
+                if matches!(kind, ObjectKind::Array { .. })
+                    || kind.has_plain_own_properties()
+                    || kind.has_virtual_names() =>
+            {
+                vm.resolve_slot(prop.slot, source)
+            }
             _ => {
                 let raw = self.as_value(vm, id);
                 vm.get_element(source, raw)
@@ -393,10 +398,13 @@ impl OwnSnapshot {
     }
 
     fn ordered(vm: &VmInner, source: ObjectId, slots: &[JsValue], virtual_len: usize) -> Self {
-        let strategy = match vm.get_object(source).kind {
-            ObjectKind::Ordinary | ObjectKind::Array { .. } => KeySource::Ordinary,
-            _ => KeySource::Exotic,
-        };
+        let kind = &vm.get_object(source).kind;
+        let strategy =
+            if kind.has_plain_own_properties() || matches!(kind, ObjectKind::Array { .. }) {
+                KeySource::Ordinary
+            } else {
+                KeySource::Exotic
+            };
         #[cfg(feature = "engine")]
         if vm.remote_window(source).is_some() {
             return Self {
@@ -469,7 +477,7 @@ impl OwnSnapshot {
     ) -> Result<Vec<super::value::StringId>, VmError> {
         // Ordinary named keys need no descriptor copy. Enumeration
         // observes attributes only, with no Get between these checks.
-        if matches!(vm.get_object(self.source).kind, ObjectKind::Ordinary) {
+        if vm.get_object(self.source).kind.has_plain_own_properties() {
             let obj = vm.get_object(self.source);
             let mut result = Vec::with_capacity(self.remaining.len());
             for (pos, key) in self.remaining.enumerate() {

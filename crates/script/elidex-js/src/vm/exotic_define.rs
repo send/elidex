@@ -54,7 +54,7 @@ impl VmInner {
         key: PropertyKey,
         desc: &Descriptor,
     ) -> Result<Definition, VmError> {
-        if matches!(self.get_object(id).kind, ObjectKind::Ordinary) {
+        if self.get_object(id).kind.has_plain_own_properties() {
             return Ok(Definition::Ordinary);
         }
         #[cfg(feature = "engine")]

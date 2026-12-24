@@ -91,7 +91,7 @@ fn inline_image_reconciles_its_auto_axis_with_the_authored_opposite_axis() {
                         elidex_ecs::ImageData {
                             width: 60,
                             height: 30,
-                            pixels: std::sync::Arc::new(vec![0; 60 * 30 * 4]),
+                            pixels: vec![0; 60 * 30 * 4].into(),
                         },
                     ),
                 )

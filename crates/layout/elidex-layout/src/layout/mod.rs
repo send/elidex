@@ -424,8 +424,10 @@ pub fn layout_pages_with_tokens(
     font_db: &FontDatabase,
     flow: WritingModeContext,
 ) -> FragmentChain {
-    // Fixup runs once per paged pass, if the first page lays out anything.
+    // Once per paged pass, if the first page lays out anything: fixup, and the fragments of
+    // the pass before go. A container that is no multicol in print does not remove its own.
     if !page_area_is_empty(page_ctx.select(1, false).geometry.area()) {
+        dom.fragment_tree_mut().clear();
         fixup_walk::fixup_before_layout(dom, root, fixup_walk::Entry::Paged);
     }
     let _after_walk = elidex_layout_table::LayoutAfterWalk::begin();
@@ -554,11 +556,7 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
     // populator is multicol box fragments, and this screen pass is the only path
     // the Z-1b render fragment-walk consumer reads; screen render always runs
     // `layout_tree` first (shell pipeline), so it sees a freshly-rebuilt tree.
-    // The paged render path (`build_paged_display_lists_interleaved` →
-    // `layout_fragmented_with_tokens` + per-page `dispatch_layout_child`) does
-    // NOT clear here and may leave incidental dark fragments; folding paged media
-    // into the store (and its hygiene) is committed-next, per the
-    // `FragmentNode::fragmentainer` docstring.
+    // `layout_pages_with_tokens` clears it for the pages.
     // Provenance (terminal-Z C-3a §2): a stale `CompletedScreen` from a prior pass must
     // not be readable while this pass's store is empty/partial (the re-entrant-screen
     // soundness hole). `screen_layout_pass` owns the whole window — it clears (which

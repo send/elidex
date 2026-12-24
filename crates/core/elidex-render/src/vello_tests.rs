@@ -29,7 +29,7 @@ fn image_builds_scene() {
     let mut scene = Scene::new();
     let dl = DisplayList(vec![DisplayItem::Image {
         painting_area: Rect::new(10.0, 20.0, 100.0, 50.0),
-        pixels: Arc::new(vec![255u8; 4 * 2 * 2]), // 2×2 white
+        pixels: vec![255u8; 4 * 2 * 2].into(), // 2×2 white
         image_width: 2,
         image_height: 2,
         position: Point::ZERO,
@@ -43,6 +43,38 @@ fn image_builds_scene() {
     }]);
     build_scene(&mut scene, &dl);
     // Should not panic — smoke test.
+}
+
+#[test]
+fn an_image_is_painted_from_the_buffer_of_its_component() {
+    use elidex_ecs::{Attributes, Blob, EcsDom, ImageData};
+    let bytes = Arc::new(vec![255u8; 4]);
+    let mut dom = EcsDom::new();
+    let root = dom.create_document_root();
+    let img = dom.create_element_ownerless_fixture("img", Attributes::default());
+    assert!(dom.append_child(root, img));
+    let style = elidex_plugin::ComputedStyle {
+        display: elidex_plugin::Display::Block,
+        ..Default::default()
+    };
+    let layout = elidex_plugin::LayoutBox {
+        content: Rect::new(0.0, 0.0, 10.0, 10.0),
+        ..Default::default()
+    };
+    let image = ImageData {
+        pixels: Blob::new(bytes.clone()),
+        width: 1,
+        height: 1,
+    };
+    dom.world_mut().insert(img, (style, layout, image)).unwrap();
+
+    let fonts = elidex_text::FontDatabase::from_fixtures(&[LATIN], "");
+    let mut scenes = [Scene::new(), Scene::new()];
+    for scene in &mut scenes {
+        build_scene(scene, &crate::build_display_list(&dom, &fonts));
+    }
+    // Held here, by the component and by each scene.
+    assert_eq!(Arc::strong_count(&bytes), 4);
 }
 
 #[test]
@@ -108,7 +140,7 @@ fn image_repeat_builds_scene() {
     let mut scene = Scene::new();
     let dl = DisplayList(vec![DisplayItem::Image {
         painting_area: Rect::new(0.0, 0.0, 200.0, 200.0),
-        pixels: Arc::new(vec![255u8; 4 * 2 * 2]),
+        pixels: vec![255u8; 4 * 2 * 2].into(),
         image_width: 2,
         image_height: 2,
         position: Point::ZERO,
@@ -233,7 +265,7 @@ fn background_of_a_block_is_filled_to_its_end() {
         ..Default::default()
     };
     let image = ImageData {
-        pixels: Arc::new(vec![255; 4]),
+        pixels: vec![255; 4].into(),
         width: 1,
         height: 1,
     };

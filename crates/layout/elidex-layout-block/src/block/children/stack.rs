@@ -646,7 +646,10 @@ pub fn stack_block_children(
         content_end = content_end.map(|end| end.max(floats.bottom()));
     }
 
-    if !column_runs.flow_groups.is_empty() || !column_runs.atomic_repositions.is_empty() {
+    if !column_runs.flow_groups.is_empty()
+        || !column_runs.atomic_repositions.is_empty()
+        || !column_runs.atomics.is_empty()
+    {
         let _ = dom.world_mut().insert_one(parent_entity, column_runs);
     }
 

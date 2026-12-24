@@ -289,6 +289,10 @@ impl VmInner {
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]
+                self.document_unforgeables,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
                 self.shadow_root_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
@@ -1061,7 +1065,7 @@ impl VmInner {
                 self.intersection_observer_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
-                // M4-12 slot #11-indexed-db-vm: the 11 IndexedDB interface
+                // M4-12 slot #11-indexed-db-vm: the 12 IndexedDB interface
                 // prototypes are cached in `VmInner` and reused for every
                 // host-created IDB object, so they must be rooted here —
                 // otherwise deleting/severing a global IDB constructor could
@@ -1094,6 +1098,10 @@ impl VmInner {
                 None,
                 #[cfg(feature = "engine")]
                 self.idb_key_range_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.idb_record_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]
@@ -1515,6 +1523,8 @@ impl VmInner {
             &self.idb_index_states,
             #[cfg(feature = "engine")]
             &self.idb_cursor_states,
+            #[cfg(feature = "engine")]
+            &self.idb_record_states,
             #[cfg(feature = "engine")]
             &self.crypto_key_js_cache,
             #[cfg(feature = "engine")]

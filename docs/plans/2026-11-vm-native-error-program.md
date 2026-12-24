@@ -32,6 +32,14 @@ unit (§1.1); the order is stated in §1 and the edge to E0 in §2; A3/A4 are ho
 now summarises the external unit with the facts VM P4 measured (A1-A4), and no longer calls the walk a
 single axis. The InternalizeJSONProperty row leaves §3, and E0's
 closing leaves §5's landing obligations. No design of F, E1 or E2 changes.
+**Rev 6** (2026-12-24; PM 3203 / 3204) — only the sentences that became false, with E1 memo Rev 6:
+both prereqs have landed (Slice F as #1018, E0 as #1281, `cb9d4d6fe`); E1 lands in today's
+`vm/host/structured_clone.rs` and does not wait for the layering-seam derivation (§1.2); E1 is two PRs, E1a
+and E1b (§1); the snapshot-staleness hand-off is withdrawn (§5). Line cites below stay at `f9cf8c40`; the E1
+memo cites by symbol at its own baseline.
+**Rev 7** (2026-12-24; PM 3273), with E1 memo Rev 7: E1 lands before R-NAT of the native construct umbrella
+(`docs/plans/2026-11-vm-native-construct-contract.md`, which E1b's PR corrects; E1 memo §1.7); the clone's
+own-property rule is E1's (§1); §2's F → E1 edge and §5's SR-1 corrected.
 
 ## §0. Frame, premises, decisions
 
@@ -107,8 +115,8 @@ Full statements in the E1 memo §0.3. The ones that touch the program:
   `ObjectKind::Ordinary` (JSON.parse's reviver walk, `vm/natives_json/parse.rs:444` / `:469`), and the clone's
   prototype rule is the source's, so two clone rows change. Both were decided by PM 365: the JSON consumer is
   E0 (decision 1; since PM 385 an external prereq unit, §1.1), the clone's prototype rule is E1's (decision 3).
-- **Map / Set do not exist in the VM** (E1 P-3), so they are no precedent; the precedent is `Date`'s
-  `create_date` / `promote_to_date` (E1 §1.2).
+- **The precedent for the receiver step** (E1 P-3) is `Date`'s `create_date` / `promote_to_date` (E1 §1.2).
+  Map / Set did not exist at `f9cf8c40`; they do now, and allocate their own object.
 
 ## §1. Shape and verdict
 
@@ -118,19 +126,20 @@ implementation. A per-PR plan that passes plan-review under this umbrella is a t
 
 | PR | Scope | Depends on | Closes | Plan-review |
 |---|---|---|---|---|
-| E0 (external) | prereq = its own unit `#11-vm-json-internalize-non-array-objects` (PM 385, §1.1); not this program's row | — | `#11-vm-json-internalize-non-array-objects` (E0's) | E0's own (§1.1) |
-| F (VM P4) | prereq = VM P4 Slice F, per its row in `docs/plans/2026-07-vm-p4-slice-plan.md` §5 (§1.2); not this program's row | — | `#11-vm-structured-clone-file-split` (F's) | F's own, per its row (§1.2) |
-| E1 | Axis C: every `[[ErrorData]]` creator makes `ObjectKind::Error` (payload dropped); every classifier keys on it (structured clone, IndexedDB; toString already does); and the clone's prototype by serialized name through `error_intrinsic_prototype(name)` (PM 365) | E0 (external; edge: §2), F | `#11-error-object-builtintag-dual-representation`; axis C of `#11-vm-native-error-prototypes` | required — `docs/plans/2026-11-vm-native-error-e1-errordata.md` |
+| E0 (external) | **landed, #1281.** prereq = its own unit `#11-vm-json-internalize-non-array-objects` (PM 385, §1.1); not this program's row | — | `#11-vm-json-internalize-non-array-objects` (E0's) | E0's own (§1.1) |
+| F (VM P4) | **landed, #1018.** prereq = VM P4 Slice F, per its row in `docs/plans/2026-07-vm-p4-slice-plan.md` §5 (§1.2); not this program's row | — | `#11-vm-structured-clone-file-split` (F's) | F's own, per its row (§1.2) |
+| E1 | Axis C: every `[[ErrorData]]` creator makes `ObjectKind::Error` (payload dropped); every classifier keys on it (structured clone, IndexedDB; toString already does; the uncaught-exception text stops asking); and the clone's prototype by serialized name through `error_intrinsic_prototype(name)` (PM 365), with its own-property rule (E1 memo §1.6). Two PRs, E1a (the text) then E1b (E1 memo, summary) | E0 (external; edge: §2), F | `#11-error-object-builtintag-dual-representation`; axis C of `#11-vm-native-error-prototypes` | required — `docs/plans/2026-11-vm-native-error-e1-errordata.md` |
 | E2 | Axes A + B (§4): own NativeError prototypes and EvalError, every remaining construction site's prototype, constructor `[[Prototype]]` = %Error%, and the contents of `error_intrinsic_prototype`'s table | E1 | `#11-vm-native-error-prototypes` | required — **its own per-PR plan and its own `/elidex-plan-review` before E2 is implemented**, which also gives E2's split verdict (§0.2); not planned here |
 
 **Order**: F → E1 → E2 (PM 385; F in E1-pre's place, PM 370), with E1's place after F stated in §1.2
-(PM 374). This is the one statement of the program's order; every other site refers here. E1's one edge
+(PM 3203). This is the one statement of the program's order; every other site refers here. E1's one edge
 outside the program, to the external unit E0, is §2's (§1.1 summarises the unit). E0 and F have no code
 dependency on each other, and this program orders neither against the other.
 
 ### §1.1 E0 — external prereq unit (`#11-vm-json-internalize-non-array-objects`; PM 385)
 
-E0 is not a PR of this program. It is its own unit, and this program's one edge to it is §2's. This
+**Landed as #1281 (`cb9d4d6fe`).** The bullets below record the unit as it was measured at `f9cf8c40`, not
+today's tree. E0 is not a PR of this program. It is its own unit, and this program's one edge to it is §2's. This
 section summarises the unit for that edge. E0's design, cells,
 mutants and plan-review are its own unit's, not this memo's. The four slots' rows are on the live ledger
 (path in §1.2).
@@ -185,17 +194,19 @@ refers here. This memo draws no seam and states no acceptance of its own for the
 "plan-review not required" are withdrawn); what follows only points at what F's row already says
 (`git grep -n '^| \*\*F\*\* |' -- docs/plans/2026-07-vm-p4-slice-plan.md`), plus E1's place after it:
 
-- **E1's order (PM 374)**: E1 comes after the layering-seam derivation's ordering output (PM 1765 Q3;
-  `#11-vm-structured-clone-layering-seam`); E1's cites follow wherever the clone-algorithm half lands.
+- **E1's order (PM 3203, replacing PM 374's)**: F has landed (#1018), and E1 lands after it in today's
+  `vm/host/structured_clone.rs`, without waiting for the layering-seam derivation.
+  `#11-vm-structured-clone-layering-seam` stays open and is VM P4's (PM 3203); a later move takes over E1's
+  landed code and its acceptance cells (E1 memo §5), and is not landed in parallel with E1.
   The PM recorded the edge F → E1 on both rows of the live ledger
   (`/Users/kazuaki/.claude/projects/-Users-kazuaki-repos-send-sh-elidex/memory/project_open-defer-slots.md`,
   the pointer rows of `#11-vm-structured-clone-file-split` and `#11-vm-structured-clone-layering-seam`).
 
 - **Seam**: the file's own banners — the clone algorithm (`clone_value` through `data_clone_error`) vs
   `// Global registration` plus the WebIDL binding layer (`register_structured_clone_global`,
-  `native_structured_clone`, `validate_transfer`, `ensure_empty_transfer_list`). F's row names no post-split
-  file paths, so E1 cites the structured-clone sites by function, "(after Slice F)", and names no
-  post-split path (pre-split lines at `f9cf8c40` appear only as locators, E1 memo §1.8).
+  `native_structured_clone`, `validate_transfer`, `ensure_empty_transfer_list`). As landed, the binding
+  layer is `vm/host/structured_clone_binding.rs` and the algorithm stayed in `vm/host/structured_clone.rs`;
+  E1 cites its sites there by function.
 - **Process**: F is a §5 row with a mandatory `/elidex-plan-review` of its own; its acceptance is F's (the
   suite passes unchanged, the two halves compile as separate modules, the diff is hunk- and
   line-conserving with the hunk count recorded), and so is its declared green guard (zero content delta on
@@ -212,7 +223,8 @@ refers here. This memo draws no seam and states no acceptance of its own for the
   landed first, every new own prototype would be one more prototype that the identity classifiers
   (`is_error_like_proto`, `is_error_like`) do not know, so a `new RangeError()` would clone as `{}` and store
   in IndexedDB silently — the regression PM 364 named.
-- **F → E1** (F in E1-pre's place, PM 370; the order against the layering-seam derivation, PM 374): §1.2.
+- **F → E1** (F in E1-pre's place, PM 370): satisfied, F has landed. E1 does not wait for the layering-seam
+  derivation (PM 3203, replacing PM 374's order): §1.2.
 - **E0 → E1** (PM 365; kept by PM 385 as this program's only edge to E0, which is an external prereq unit,
   §1.1). This is the one statement of the edge; every other site refers here. E1 moves constructed errors
   out of `ObjectKind::Ordinary`; E0 removes the one consumer that treats that kind as "walkable object".
@@ -304,9 +316,10 @@ facts it must not lose.
 
 - **Rev 1's stop-and-report items, all settled by PM 365** (one line each, where it went):
   - SR-1 (clone fidelity beyond the prototype) → registered `#11-structured-clone-error-record-fidelity`,
-    whose decision surface is `#11-vm-structured-clone-layering-seam`'s umbrella forum (not a second one), and
-    which also owns the mid-walk `Get(name)` snapshot staleness (E1 memo §1.6; PM 370); the prototype half is
-    E1's (E1 memo §1.6).
+    whose decision surface is `#11-vm-structured-clone-layering-seam`'s umbrella forum (not a second one). E1
+    takes the prototype and the own-property rule; the gap to the spec that stays is the slot's (both E1 memo
+    §1.6). The mid-walk `Get(name)` snapshot staleness PM 370 added to the slot is withdrawn: no snapshot of
+    values is left.
   - SR-2 (DOMException's `[[ErrorData]]`, a predicate admitting a platform object) → chartered in
     `#11-vm-error-iserror` (its consumer, `Error.isError`; PM 370), not in `#11-domexception-serializable`,
     which owns DOMException's structured clone (E1 memo SD-4). E1 still does not change DOMException's

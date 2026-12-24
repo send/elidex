@@ -50,7 +50,7 @@ pub(crate) fn create_object_store_wrapper(
 }
 
 /// Brand-check that `this` is an `IDBObjectStore`.
-fn require_store_this(
+pub(super) fn require_store_this(
     ctx: &NativeContext<'_>,
     this: JsValue,
     method: &str,
@@ -66,7 +66,7 @@ fn require_store_this(
 }
 
 /// `(db_name, store_name, transaction_id)` for a store wrapper.
-fn store_ctx(
+pub(super) fn store_ctx(
     ctx: &NativeContext<'_>,
     store_id: ObjectId,
 ) -> Result<(String, String, ObjectId), VmError> {
@@ -410,67 +410,6 @@ pub(crate) fn native_os_get_key(
     request::issue(ctx, store_id, txn, op, None)
 }
 
-/// Optional `count` argument for `getAll` / `getAllKeys` (§4.5).  The WebIDL
-/// type is `unsigned long` (ECMAScript ToUint32 — so a negative argument wraps
-/// rather than meaning "none"), and §6.2 step 1 maps a count of `0` (or an
-/// absent argument) to infinity, i.e. "all records" → no backend `LIMIT`.
-pub(super) fn optional_count(
-    ctx: &mut NativeContext<'_>,
-    arg: Option<JsValue>,
-) -> Result<Option<u32>, VmError> {
-    match arg {
-        None | Some(JsValue::Undefined) => Ok(None),
-        Some(v) => {
-            let n = super::super::super::coerce::to_uint32(ctx.vm, v)?;
-            Ok(if n == 0 { None } else { Some(n) })
-        }
-    }
-}
-
-pub(crate) fn native_os_get_all(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let store_id = require_store_this(ctx, this, "getAll")?;
-    let (db, store, txn) = store_ctx(ctx, store_id)?;
-    require_active(ctx, txn, "getAll")?;
-    let query = args.first().copied().unwrap_or(JsValue::Undefined);
-    let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
-    let count = optional_count(ctx, args.get(1).copied())?;
-    let op = RequestOperation::GetAll {
-        source: RecordSource::ObjectStore {
-            db_name: db,
-            store_name: store,
-        },
-        range,
-        count,
-    };
-    request::issue(ctx, store_id, txn, op, None)
-}
-
-pub(crate) fn native_os_get_all_keys(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let store_id = require_store_this(ctx, this, "getAllKeys")?;
-    let (db, store, txn) = store_ctx(ctx, store_id)?;
-    require_active(ctx, txn, "getAllKeys")?;
-    let query = args.first().copied().unwrap_or(JsValue::Undefined);
-    let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
-    let count = optional_count(ctx, args.get(1).copied())?;
-    let op = RequestOperation::GetAllKeys {
-        source: RecordSource::ObjectStore {
-            db_name: db,
-            store_name: store,
-        },
-        range,
-        count,
-    };
-    request::issue(ctx, store_id, txn, op, None)
-}
-
 /// `delete(query)` (§6.4): key or range.
 pub(crate) fn native_os_delete(
     ctx: &mut NativeContext<'_>,
@@ -536,7 +475,7 @@ pub(crate) fn native_os_count(
 /// §4.5: throw `InvalidStateError` if the store has been deleted (its backend
 /// schema row is gone) — the cursor/index openers must not run a backend op
 /// against a dropped store (which would surface a raw `UnknownError`).
-fn require_store_live(
+pub(super) fn require_store_live(
     ctx: &mut NativeContext<'_>,
     db: &str,
     store: &str,

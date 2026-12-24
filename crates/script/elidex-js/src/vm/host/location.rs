@@ -6,8 +6,8 @@
 //! - All getters (`href`, `protocol`, `host`, `hostname`, `port`,
 //!   `pathname`, `search`, `hash`, `origin`) read `current_url` from
 //!   [`VmInner::navigation`].
-//! - Setters (`href`, `assign`, `replace`) and `reload()` are
-//!   **enqueue-only** (WHATWG HTML §7.4.2.2 "Beginning navigation"): they
+//! - Setters (`href` and the URL components), `assign`, `replace` and
+//!   `reload()` are **enqueue-only** (WHATWG HTML §7.4.2.2 "Beginning navigation"): they
 //!   synchronously parse and validate the URL (throwing `SyntaxError` on a bad
 //!   URL) then record a [`NavigationRequest`] for the shell to load.  They do
 //!   **not** mutate `current_url` — the navigation commits asynchronously when
@@ -16,11 +16,11 @@
 //!
 //! # URL parsing
 //!
-//! PR5a wires the [`url`] crate in — every getter reads component
-//! slices via [`url::Url`] (`scheme()`, `host_str()`, `port()`,
-//! `path()`, `query()`, `fragment()`) and setters resolve relative
-//! URLs with [`Url::join`] so `location.href = "foo"` against
-//! `https://site/a/` lands at `https://site/a/foo`.
+//! The component getters are the functions of
+//! [`elidex_dom_api::element::url_components`]; the URL that a component setter
+//! navigates to comes from [`elidex_dom_api::location_url`]. `href`, `assign` and
+//! `replace` resolve relative URLs with [`Url::join`], so `location.href = "foo"`
+//! against `https://site/a/` lands at `https://site/a/foo`.
 //!
 //! Canonicalisation notes (inherited from the `url` crate):
 //! - Default ports are stripped (`http://host:80/` → `http://host/`).
@@ -36,12 +36,16 @@
 
 #![cfg(feature = "engine")]
 
+use std::time::Instant;
+
+use elidex_dom_api::element::url_components;
+use elidex_dom_api::location_url;
 use elidex_script_session::{location_navigation_type, NavigationRequest, NavigationType};
 use url::Url;
 
 use super::super::coerce;
 use super::super::shape;
-use super::super::value::{JsValue, NativeContext, PropertyKey, PropertyValue, VmError};
+use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, PropertyValue, VmError};
 use super::super::VmInner;
 
 /// Resolve `input` against the current document URL.  `Url::join`
@@ -77,6 +81,29 @@ pub(super) fn resolve_url_or_syntax_error(
 // Accessors
 // ---------------------------------------------------------------------------
 
+/// Web IDL §3.7.6 and §3.7.7: a member runs only on the Location object, also
+/// before its arguments are converted. A null or undefined receiver is the global
+/// object, which is not a Location.
+fn require_location_receiver(
+    ctx: &NativeContext<'_>,
+    this: JsValue,
+    member: &str,
+) -> Result<(), VmError> {
+    match this {
+        JsValue::Object(id) if ctx.vm.location_instance == Some(id) => Ok(()),
+        _ => Err(VmError::type_error(format!(
+            "Failed to access '{member}' on 'Location': Illegal invocation"
+        ))),
+    }
+}
+
+/// The first argument, converted to a string.
+fn string_arg(ctx: &mut NativeContext<'_>, args: &[JsValue]) -> Result<String, VmError> {
+    let arg = args.first().copied().unwrap_or(JsValue::Undefined);
+    let sid = coerce::to_string(ctx.vm, arg)?;
+    Ok(ctx.vm.strings.get_utf8(sid))
+}
+
 fn intern_current(ctx: &mut NativeContext<'_>, s: &str) -> JsValue {
     let sid = ctx.vm.strings.intern(s);
     JsValue::String(sid)
@@ -99,19 +126,20 @@ fn url_component(
     Ok(intern_current(ctx, &s))
 }
 
-pub(super) fn native_location_get_href(
+fn native_location_get_href(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    require_location_receiver(ctx, this, "href")?;
     url_component(ctx, |u| u.as_str().to_string())
 }
 
-/// *Location-object navigate* (HTML §7.2.4) — used by `href = …`, `assign(url)`, and
-/// `replace(url)`. `nav_type` is [`NavigationType::Replace`] for `replace`
-/// (overwrite the current session-history entry), [`NavigationType::Push`] for
-/// `href=`/`assign` (push a new one). `new_url` is the already-parsed + validated
-/// absolute target.
+/// *Location-object navigate* (HTML §7.2.4) — used by `href = …`, `assign(url)`,
+/// `replace(url)` and the component setters. `nav_type` is
+/// [`NavigationType::Replace`] for `replace` (overwrite the current session-history
+/// entry), [`NavigationType::Push`] for the others (push a new one). `new_url` is
+/// the already-parsed + validated absolute target.
 ///
 /// Step 3 is [`location_navigation_type`].
 ///
@@ -121,151 +149,158 @@ pub(super) fn native_location_get_href(
 /// `NavigationController` owns the session-history stack, so the VM does not
 /// push/replace an entry here.
 fn set_location(ctx: &mut NativeContext<'_>, new_url: &Url, nav_type: NavigationType) {
-    let completely_loaded = ctx
-        .host_if_bound()
-        .is_none_or(|host| host.dom_shared().is_completely_loaded(host.document()));
+    let now = Instant::now();
+    let (completely_loaded, active) = ctx.host_if_bound().map_or((true, false), |host| {
+        let dom = host.dom_shared();
+        let active = host
+            .window_entity()
+            .is_some_and(|window| dom.has_transient_activation(window, now));
+        (dom.is_completely_loaded(host.document()), active)
+    });
     ctx.vm.navigation.enqueue_navigation(NavigationRequest {
         url: new_url.to_string(),
-        nav_type: location_navigation_type(nav_type, completely_loaded),
+        nav_type: location_navigation_type(nav_type, completely_loaded, active),
     });
 }
 
-pub(super) fn native_location_set_href(
+fn native_location_set_href(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let arg = args.first().copied().unwrap_or(JsValue::Undefined);
-    let sid = coerce::to_string(ctx.vm, arg)?;
-    let input = ctx.vm.strings.get_utf8(sid);
+    require_location_receiver(ctx, this, "href")?;
+    let input = string_arg(ctx, args)?;
     let parsed = resolve_url_or_syntax_error(ctx, &input, "set 'href' on 'Location'")?;
     set_location(ctx, &parsed, NavigationType::Push);
     Ok(JsValue::Undefined)
 }
 
-pub(super) fn native_location_get_protocol(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    // `scheme()` returns the scheme without the trailing `:` — spec
-    // `location.protocol` includes it (`"http:"`).
-    url_component(ctx, |u| format!("{}:", u.scheme()))
+macro_rules! component_getter {
+    ($name:ident, $member:literal, $get:path) => {
+        fn $name(
+            ctx: &mut NativeContext<'_>,
+            this: JsValue,
+            _args: &[JsValue],
+        ) -> Result<JsValue, VmError> {
+            require_location_receiver(ctx, this, $member)?;
+            url_component(ctx, $get)
+        }
+    };
 }
 
-pub(super) fn native_location_get_host(
+component_getter!(
+    native_location_get_protocol,
+    "protocol",
+    url_components::protocol
+);
+component_getter!(native_location_get_host, "host", url_components::host);
+component_getter!(
+    native_location_get_hostname,
+    "hostname",
+    url_components::hostname
+);
+component_getter!(native_location_get_port, "port", url_components::port);
+component_getter!(
+    native_location_get_pathname,
+    "pathname",
+    url_components::pathname
+);
+component_getter!(native_location_get_search, "search", url_components::search);
+component_getter!(native_location_get_hash, "hash", url_components::hash);
+component_getter!(native_location_get_origin, "origin", url_components::origin);
+
+/// `protocol` setter (HTML §7.2.4). Step 5: a value that is not a scheme throws.
+fn native_location_set_protocol(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    _args: &[JsValue],
+    this: JsValue,
+    args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    url_component(ctx, |u| match (u.host_str(), u.port()) {
-        (Some(h), Some(p)) => format!("{h}:{p}"),
-        (Some(h), None) => h.to_string(),
-        (None, _) => String::new(),
-    })
+    require_location_receiver(ctx, this, "protocol")?;
+    let input = string_arg(ctx, args)?;
+    let url = location_url::with_protocol(&ctx.vm.navigation.current_url, &input).map_err(
+        |location_url::InvalidScheme| {
+            VmError::dom_exception(
+                ctx.vm.well_known.dom_exc_syntax_error,
+                format!("Failed to set 'protocol' on 'Location': '{input}' is not a scheme."),
+            )
+        },
+    )?;
+    if let Some(url) = url {
+        set_location(ctx, &url, NavigationType::Push);
+    }
+    Ok(JsValue::Undefined)
 }
 
-pub(super) fn native_location_get_hostname(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    url_component(ctx, |u| u.host_str().unwrap_or("").to_string())
+macro_rules! component_setter {
+    ($name:ident, $member:literal, $with:path) => {
+        fn $name(
+            ctx: &mut NativeContext<'_>,
+            this: JsValue,
+            args: &[JsValue],
+        ) -> Result<JsValue, VmError> {
+            require_location_receiver(ctx, this, $member)?;
+            let input = string_arg(ctx, args)?;
+            if let Some(url) = $with(&ctx.vm.navigation.current_url, &input) {
+                set_location(ctx, &url, NavigationType::Push);
+            }
+            Ok(JsValue::Undefined)
+        }
+    };
 }
 
-pub(super) fn native_location_get_port(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    // Default ports are stripped by the `url` crate (`port()`
-    // returns None for `http://host/` even though the semantic port
-    // is 80) — the URL port state stores null for the default port.
-    url_component(ctx, |u| match u.port() {
-        Some(p) => p.to_string(),
-        None => String::new(),
-    })
-}
-
-pub(super) fn native_location_get_pathname(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    url_component(ctx, |u| u.path().to_string())
-}
-
-pub(super) fn native_location_get_search(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    // `query()` strips the leading `?` — spec `location.search`
-    // includes it for non-empty queries, and is the empty string
-    // for a missing/empty query.
-    url_component(ctx, |u| match u.query() {
-        Some(q) if !q.is_empty() => format!("?{q}"),
-        _ => String::new(),
-    })
-}
-
-pub(super) fn native_location_get_hash(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    // `fragment()` strips the leading `#` — spec `location.hash`
-    // includes it for non-empty fragments, empty string for
-    // missing/empty.
-    url_component(ctx, |u| match u.fragment() {
-        Some(f) if !f.is_empty() => format!("#{f}"),
-        _ => String::new(),
-    })
-}
-
-pub(super) fn native_location_get_origin(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    url_component(ctx, |u| u.origin().unicode_serialization())
-}
+component_setter!(native_location_set_host, "host", location_url::with_host);
+component_setter!(
+    native_location_set_hostname,
+    "hostname",
+    location_url::with_hostname
+);
+component_setter!(native_location_set_port, "port", location_url::with_port);
+component_setter!(
+    native_location_set_pathname,
+    "pathname",
+    location_url::with_pathname
+);
+component_setter!(
+    native_location_set_search,
+    "search",
+    location_url::with_search
+);
+component_setter!(native_location_set_hash, "hash", location_url::with_hash);
 
 // ---------------------------------------------------------------------------
 // Methods
 // ---------------------------------------------------------------------------
 
-pub(super) fn native_location_assign(
+fn native_location_assign(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let arg = args.first().copied().unwrap_or(JsValue::Undefined);
-    let sid = coerce::to_string(ctx.vm, arg)?;
-    let input = ctx.vm.strings.get_utf8(sid);
+    require_location_receiver(ctx, this, "assign")?;
+    let input = string_arg(ctx, args)?;
     let parsed = resolve_url_or_syntax_error(ctx, &input, "execute 'assign' on 'Location'")?;
     set_location(ctx, &parsed, NavigationType::Push);
     Ok(JsValue::Undefined)
 }
 
-pub(super) fn native_location_replace(
+fn native_location_replace(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let arg = args.first().copied().unwrap_or(JsValue::Undefined);
-    let sid = coerce::to_string(ctx.vm, arg)?;
-    let input = ctx.vm.strings.get_utf8(sid);
+    require_location_receiver(ctx, this, "replace")?;
+    let input = string_arg(ctx, args)?;
     let parsed = resolve_url_or_syntax_error(ctx, &input, "execute 'replace' on 'Location'")?;
     set_location(ctx, &parsed, NavigationType::Replace);
     Ok(JsValue::Undefined)
 }
 
-pub(super) fn native_location_reload(
+fn native_location_reload(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    require_location_receiver(ctx, this, "reload")?;
     // `location.reload()` (WHATWG HTML §7.4.3 Reloading and traversing) is a DISTINCT nav-type,
     // not a fragment/replace navigation — `isSameDocument=false`, so the shell
     // rebuilds even for a fragment-URL page (the drain maps `Reload` → no cursor
@@ -278,14 +313,14 @@ pub(super) fn native_location_reload(
     Ok(JsValue::Undefined)
 }
 
-pub(super) fn native_location_to_string(
+fn native_location_to_string(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // Spec: `Location.prototype.toString` returns the URL (same as
-    // `href`'s getter).
-    native_location_get_href(ctx, JsValue::Undefined, &[])
+    require_location_receiver(ctx, this, "toString")?;
+    // The stringifier is on `href` (HTML §7.2.4 IDL).
+    native_location_get_href(ctx, this, &[])
 }
 
 // ---------------------------------------------------------------------------
@@ -295,39 +330,66 @@ pub(super) fn native_location_to_string(
 impl VmInner {
     /// Make the Window's `Location` object (HTML §7.2.2, `Window.location` IDL).
     ///
-    /// The object is an ordinary plain object with accessors + methods;
-    /// it does **not** live on an ECS entity because Location is not
+    /// The object is an ordinary plain object with accessors + methods, all of
+    /// them `[LegacyUnforgeable]` (HTML §7.2.4): own and non-configurable.
+    /// Its internal methods are the ordinary ones, not those of HTML §7.2.4
+    /// (`#11-location-exotic-internal-methods`).
+    /// It does **not** live on an ECS entity because Location is not
     /// an EventTarget in Phase 2 scope.  (The spec defines `Location`
     /// as a distinct non-EventTarget interface; a future change that
     /// adds events on Location would upgrade this to a `HostObject`.)
     pub(in crate::vm) fn register_location_global(&mut self) {
-        let obj_id = self.create_object_with_methods(LOCATION_METHODS);
-
-        // `href` — RW accessor.  `writable` is irrelevant for accessors
-        // but the structure requires a value; WebIDL defaults to
-        // `{enumerable, configurable}`.
-        let rw_attrs = shape::PropertyAttrs {
-            writable: false,
-            enumerable: true,
-            configurable: true,
-            is_accessor: true,
-        };
-        let gid_href = self.create_native_function("get href", native_location_get_href);
-        let sid_href = self.create_native_function("set href", native_location_set_href);
-        let href_key = PropertyKey::String(self.strings.intern("href"));
-        self.define_shaped_property(
-            obj_id,
-            href_key,
-            PropertyValue::Accessor {
-                getter: Some(gid_href),
-                setter: Some(sid_href),
-            },
-            rw_attrs,
-        );
-
-        self.install_ro_accessors(obj_id, LOCATION_RO_ACCESSORS);
+        let obj_id = self.create_object_with_methods(&[]);
+        for &(name, method) in LOCATION_METHODS {
+            let function = self.create_native_function(name, method);
+            let key = PropertyKey::String(self.strings.intern(name));
+            self.define_shaped_property(
+                obj_id,
+                key,
+                PropertyValue::Data(JsValue::Object(function)),
+                shape::PropertyAttrs::WEBIDL_RO_PERMANENT,
+            );
+        }
+        for &(name, getter, setter) in LOCATION_ATTRIBUTES {
+            let getter = self.create_native_function(&format!("get {name}"), getter);
+            let setter =
+                setter.map(|setter| self.create_native_function(&format!("set {name}"), setter));
+            let key = PropertyKey::String(self.strings.intern(name));
+            self.define_shaped_property(
+                obj_id,
+                key,
+                PropertyValue::Accessor {
+                    getter: Some(getter),
+                    setter,
+                },
+                shape::PropertyAttrs::WEBIDL_UNFORGEABLE_ACCESSOR,
+            );
+        }
+        self.define_location_conversion_properties(obj_id);
 
         self.location_instance = Some(obj_id);
+    }
+
+    /// *Create a `Location` object* steps 2–4 (HTML §7.2.4): with these own
+    /// properties, a conversion of the object to a primitive always gives `href`.
+    fn define_location_conversion_properties(&mut self, location: ObjectId) {
+        let value_of = PropertyKey::String(self.strings.intern("valueOf"));
+        let intrinsic = self
+            .object_prototype
+            .and_then(|proto| {
+                self.get_object(proto)
+                    .storage
+                    .get(value_of, &self.shapes)
+                    .map(|(slot, _)| *slot)
+            })
+            .expect("Object.prototype.valueOf exists before the globals of the host");
+        self.define_shaped_property(location, value_of, intrinsic, shape::PropertyAttrs::BUILTIN);
+        self.define_shaped_property(
+            location,
+            PropertyKey::Symbol(self.well_known_symbols.to_primitive),
+            PropertyValue::Data(JsValue::Undefined),
+            shape::PropertyAttrs::BUILTIN,
+        );
     }
 }
 
@@ -338,13 +400,53 @@ const LOCATION_METHODS: &[(&str, super::super::NativeFn)] = &[
     ("toString", native_location_to_string),
 ];
 
-const LOCATION_RO_ACCESSORS: &[(&str, super::super::NativeFn)] = &[
-    ("protocol", native_location_get_protocol),
-    ("host", native_location_get_host),
-    ("hostname", native_location_get_hostname),
-    ("port", native_location_get_port),
-    ("pathname", native_location_get_pathname),
-    ("search", native_location_get_search),
-    ("hash", native_location_get_hash),
-    ("origin", native_location_get_origin),
+/// `(name, getter, setter)`.
+type Attribute = (
+    &'static str,
+    super::super::NativeFn,
+    Option<super::super::NativeFn>,
+);
+
+const LOCATION_ATTRIBUTES: &[Attribute] = &[
+    (
+        "href",
+        native_location_get_href,
+        Some(native_location_set_href),
+    ),
+    (
+        "protocol",
+        native_location_get_protocol,
+        Some(native_location_set_protocol),
+    ),
+    (
+        "host",
+        native_location_get_host,
+        Some(native_location_set_host),
+    ),
+    (
+        "hostname",
+        native_location_get_hostname,
+        Some(native_location_set_hostname),
+    ),
+    (
+        "port",
+        native_location_get_port,
+        Some(native_location_set_port),
+    ),
+    (
+        "pathname",
+        native_location_get_pathname,
+        Some(native_location_set_pathname),
+    ),
+    (
+        "search",
+        native_location_get_search,
+        Some(native_location_set_search),
+    ),
+    (
+        "hash",
+        native_location_get_hash,
+        Some(native_location_set_hash),
+    ),
+    ("origin", native_location_get_origin, None),
 ];

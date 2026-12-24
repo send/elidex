@@ -228,6 +228,9 @@ pub struct UsedAssignment {
     /// that the box is sized without them: the main axis of a flex item while its base size is
     /// measured (CSS Flexbox 1 §9.2 step 3).
     pub limits_by_parent: Size<bool>,
+    /// The physical axes on which the box is a subgrid of its parent grid: its preferred size
+    /// and its limits are ignored there (CSS Grid 2 §9).
+    pub subgridded: Size<bool>,
 }
 
 impl Default for UsedAssignment {
@@ -244,6 +247,10 @@ impl Default for UsedAssignment {
             },
             margin: EdgeSizes::default(),
             limits_by_parent: Size {
+                width: false,
+                height: false,
+            },
+            subgridded: Size {
                 width: false,
                 height: false,
             },
@@ -537,7 +544,7 @@ pub struct LayoutInput<'a> {
     /// multicol balanced-fill search probe. Inherited by every child input
     /// (threaded like `layout_generation`), so a multicol nested inside an
     /// ancestor's probe sees `is_probe == true` and **suppresses its standalone
-    /// fragment-tree store write** (`position_column_fragments` is the only store
+    /// fragment-tree store write** (`commit_columns` is the only store
     /// writer; the F1 own-probe invariant covers a multicol's OWN search probe,
     /// this flag covers an ANCESTOR's). `false` on the real (definitive) layout.
     pub is_probe: bool,

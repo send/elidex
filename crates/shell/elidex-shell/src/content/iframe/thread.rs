@@ -1,11 +1,14 @@
 //! Cross-origin iframe thread event loop.
 
+use std::time::{Duration, Instant};
+
 use elidex_plugin::{SecurityOrigin, Size};
 use elidex_script_session::HostDriver;
 
 use super::load::error_document;
 use super::types::{BrowserToIframe, IframeToBrowser};
 
+use crate::content::user_activation::key_activates;
 use crate::document_activation::UrlLoadTarget;
 use crate::ipc::LocalChannel;
 
@@ -55,23 +58,12 @@ pub(super) fn iframe_thread_main(
     routes: &elidex_script_session::WindowRoutes,
     parent_origin: &SecurityOrigin,
 ) {
-    use std::time::{Duration, Instant};
-
     let mut last_frame = Instant::now();
     let mut awaiting_frame = false;
     let frame_interval = Duration::from_millis(16);
 
     loop {
-        let timeout = pipeline
-            .runtime
-            .next_timer_deadline()
-            .map_or(Duration::from_millis(100), |d| {
-                d.saturating_duration_since(Instant::now())
-                    .max(Duration::from_millis(1))
-            })
-            .min(frame_interval);
-
-        match channel.recv_timeout(timeout) {
+        match channel.recv_timeout(message_wait(&pipeline).min(frame_interval)) {
             Ok(msg) => match msg {
                 BrowserToIframe::Shutdown => break,
                 BrowserToIframe::Activate { .. } => {}
@@ -111,6 +103,11 @@ pub(super) fn iframe_thread_main(
                 }
                 BrowserToIframe::SetViewport { width, height } => {
                     pipeline.viewport = Size::new(width, height);
+                }
+                BrowserToIframe::ConsumeUserActivation => pipeline.consume_user_activation(),
+                #[cfg(test)]
+                BrowserToIframe::TestTransientActivation(answer) => {
+                    let _ = answer.send(pipeline.has_transient_activation());
                 }
                 #[cfg(test)]
                 BrowserToIframe::TestWindowMessage { data, origin } => {
@@ -160,11 +157,23 @@ pub(super) fn iframe_thread_main(
     }
 }
 
+/// How long the loop waits for a message: until the next timer is due.
+fn message_wait(pipeline: &crate::PipelineResult) -> Duration {
+    pipeline
+        .runtime
+        .next_timer_deadline()
+        .map_or(Duration::from_millis(100), |deadline| {
+            deadline
+                .saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(1))
+        })
+}
+
 // ---------------------------------------------------------------------------
 // Internal dispatch helpers
 // ---------------------------------------------------------------------------
 
-fn dispatch_click_in_pipeline(
+pub(in crate::content) fn dispatch_click_in_pipeline(
     pipeline: &mut crate::PipelineResult,
     click: &crate::ipc::MouseClickEvent,
 ) {
@@ -175,6 +184,7 @@ fn dispatch_click_in_pipeline(
     let Some(hit) = pipeline.hit_test(&query) else {
         return;
     };
+    pipeline.notify_user_activation();
     // Move focus to the clicked element before dispatching the mouse events,
     // mirroring the parent `handle_click` order (a non-focusable target blurs the
     // current focus inside `set_focus`). Without this an OOP iframe's
@@ -192,7 +202,7 @@ fn dispatch_click_in_pipeline(
     }
 }
 
-fn dispatch_key_in_pipeline(
+pub(in crate::content) fn dispatch_key_in_pipeline(
     pipeline: &mut crate::PipelineResult,
     event_type: &str,
     key: &str,
@@ -200,6 +210,9 @@ fn dispatch_key_in_pipeline(
     repeat: bool,
     mods: crate::ipc::ModifierState,
 ) {
+    if key_activates(event_type, key, mods) {
+        pipeline.notify_user_activation();
+    }
     let init = elidex_plugin::KeyboardEventInit {
         key: key.to_string(),
         code: code.to_string(),
@@ -209,15 +222,7 @@ fn dispatch_key_in_pipeline(
         meta_key: mods.meta,
         shift_key: mods.shift,
     };
-    // Route the key event to the focused element (fallback: the document) so a
-    // focused control in the OOP iframe receives keystrokes, instead of the event
-    // always hard-targeting the document root. `current_focus` applies its own
-    // connectedness filter, so a stale-detached holder never wins.
-    let target = elidex_dom_api::focus::current_focus(&pipeline.dom, pipeline.document)
-        .unwrap_or(pipeline.document);
-    let mut event = elidex_script_session::DispatchEvent::new_composed(event_type, target);
-    event.payload = elidex_plugin::EventPayload::Keyboard(init);
-    pipeline.dispatch_event(&mut event);
+    pipeline.dispatch_key_event(event_type, init);
 }
 
 /// Handle Navigate in OOP iframe: rebuild pipeline, applying sandbox origin (B1 fix).

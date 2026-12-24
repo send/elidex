@@ -1561,10 +1561,11 @@ pub(crate) struct WellKnownSymbols {
     pub(crate) is_concat_spreadable: SymbolId,
     pub(crate) replace: SymbolId,
     pub(crate) r#match: SymbolId,
+    pub(crate) unscopables: SymbolId,
 }
 
 impl WellKnownSymbols {
-    /// Allocate the 9 well-known Symbol records at fixed SymbolIds 0-8
+    /// Allocate the well-known Symbol records in a fixed order
     /// and return the populated table alongside the symbol Vec (which
     /// the caller stores on `VmInner.symbols`).  Returning the Vec
     /// avoids a second `SymbolId` round-trip during VM construction —
@@ -1588,6 +1589,7 @@ impl WellKnownSymbols {
             is_concat_spreadable: alloc("Symbol.isConcatSpreadable"),
             replace: alloc("Symbol.replace"),
             r#match: alloc("Symbol.match"),
+            unscopables: alloc("Symbol.unscopables"),
         };
         (well_known, symbols)
     }

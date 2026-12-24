@@ -7,7 +7,7 @@ use super::{
 use elidex_css::media::MediaEnvironment;
 use elidex_css_anim::engine::ActiveAnimations;
 use elidex_custom_elements::{CEState, CustomElementState};
-use elidex_ecs::{ElementState, IframeData, ImageData, LinkStylesheet};
+use elidex_ecs::{Blob, ElementState, IframeData, ImageData, LinkStylesheet};
 use elidex_form::{FormControlKind, FormControlState};
 use elidex_plugin::CssPropertyRegistry;
 use std::sync::Arc;
@@ -43,69 +43,94 @@ impl<T: ?Sized> PartialEq for Identity<T> {
     }
 }
 
+// Attaching derived components can move entities between archetypes. Compare
+// by full entity identity, never by query order. The count catches additions
+// and lookup catches removals, including a replacement at the same count.
+struct Snapshot<C, V> {
+    rows: Vec<(Entity, V)>,
+    project: fn(&C) -> V,
+}
+
+impl<C: Send + Sync + 'static, V: PartialEq> Snapshot<C, V> {
+    fn read(dom: &EcsDom, project: fn(&C) -> V) -> Self {
+        let rows = dom
+            .world()
+            .query::<(Entity, &C)>()
+            .iter()
+            .map(|(entity, component)| (entity, project(component)))
+            .collect();
+        Self { rows, project }
+    }
+
+    fn matches(&self, dom: &EcsDom) -> bool {
+        let mut query = dom.world().query::<&C>();
+        if query.iter().len() != self.rows.len() {
+            return false;
+        }
+        if self.rows.is_empty() {
+            return true;
+        }
+        let view = query.view();
+        self.rows.iter().all(|(entity, value)| {
+            view.get(*entity)
+                .is_some_and(|component| (self.project)(component) == *value)
+        })
+    }
+}
+
 // New component reads in selector/matching, style/walk or layout must
-// either advance authored_revision or have a row here. The ECS queries
-// include entity generations and also detect insertion and removal.
-#[derive(PartialEq)]
+// either advance authored_revision or have a row here.
 struct Inputs {
     revision: u64,
     scripting_disabled: bool,
-    states: Vec<(Entity, ElementState)>,
-    defined: Vec<(Entity, bool)>,
-    controls: Vec<(Entity, FormControlKind, Size)>,
-    frames: Vec<(Entity, u32, u32)>,
-    images: Vec<(Entity, u32, u32, Identity<Vec<u8>>)>,
-    links: Vec<(Entity, u64, Identity<str>)>,
+    states: Snapshot<ElementState, ElementState>,
+    defined: Snapshot<CustomElementState, bool>,
+    controls: Snapshot<FormControlState, (FormControlKind, Size)>,
+    frames: Snapshot<IframeData, (u32, u32)>,
+    images: Snapshot<ImageData, (u32, u32, Blob<u8>)>,
+    links: Snapshot<LinkStylesheet, (u64, Identity<str>)>,
 }
 
 impl Inputs {
-    fn read(dom: &EcsDom, document: Entity) -> Option<Self> {
-        let w = dom.world();
-        let revision = dom.authored_revision();
-        if revision == u64::MAX
-            || dom.document_root() != Some(document)
-            || w.query::<&ActiveAnimations>()
+    fn eligible(dom: &EcsDom, document: Entity) -> bool {
+        dom.authored_revision() != u64::MAX
+            && dom.document_root() == Some(document)
+            && !dom
+                .world()
+                .query::<&ActiveAnimations>()
                 .iter()
                 .any(ActiveAnimations::has_active)
-        {
-            return None;
-        }
-        Some(Self {
-            revision,
-            scripting_disabled: w
-                .get::<&elidex_style::ua::ScriptingDisabled>(document)
-                .is_ok(),
-            states: w
-                .query::<(Entity, &ElementState)>()
-                .iter()
-                .map(|(e, s)| (e, *s))
-                .collect(),
-            defined: w
-                .query::<(Entity, &CustomElementState)>()
-                .iter()
-                .map(|(e, s)| (e, matches!(s.state, CEState::Custom)))
-                .collect(),
-            controls: w
-                .query::<(Entity, &FormControlState)>()
-                .iter()
-                .map(|(e, c)| (e, c.kind, elidex_form::form_intrinsic_size(c)))
-                .collect(),
-            frames: w
-                .query::<(Entity, &IframeData)>()
-                .iter()
-                .map(|(e, f)| (e, f.width, f.height))
-                .collect(),
-            images: w
-                .query::<(Entity, &ImageData)>()
-                .iter()
-                .map(|(e, i)| (e, i.width, i.height, Identity(Arc::clone(&i.pixels))))
-                .collect(),
-            links: w
-                .query::<(Entity, &LinkStylesheet)>()
-                .iter()
-                .map(|(e, l)| (e, l.version, Identity(Arc::clone(&l.source))))
-                .collect(),
+    }
+
+    fn scripting_disabled(dom: &EcsDom, document: Entity) -> bool {
+        dom.world()
+            .get::<&elidex_style::ua::ScriptingDisabled>(document)
+            .is_ok()
+    }
+
+    fn read(dom: &EcsDom, document: Entity) -> Option<Self> {
+        Self::eligible(dom, document).then(|| Self {
+            revision: dom.authored_revision(),
+            scripting_disabled: Self::scripting_disabled(dom, document),
+            states: Snapshot::read(dom, |s| *s),
+            defined: Snapshot::read(dom, |s| matches!(s.state, CEState::Custom)),
+            controls: Snapshot::read(dom, |c| (c.kind, elidex_form::form_intrinsic_size(c))),
+            frames: Snapshot::read(dom, |f| (f.width, f.height)),
+            images: Snapshot::read(dom, |i| (i.width, i.height, i.pixels.clone())),
+            links: Snapshot::read(dom, |l| (l.version, Identity(Arc::clone(&l.source)))),
         })
+    }
+
+    fn matches(&self, dom: &EcsDom, document: Entity) -> bool {
+        self.revision == dom.authored_revision()
+            && Self::eligible(dom, document)
+            && self.scripting_disabled == Self::scripting_disabled(dom, document)
+            && self.states.matches(dom)
+            && self.defined.matches(dom)
+            && self.controls.matches(dom)
+            && self.frames.matches(dom)
+            && self.images.matches(dom)
+            && self.links.matches(dom)
     }
 }
 
@@ -134,8 +159,7 @@ impl Screen {
             && self.media == last.screen.media
             && Arc::ptr_eq(&self.fonts, &last.screen.fonts)
             && Arc::ptr_eq(&self.registry, &last.screen.registry)
-            && last.inputs.revision == dom.authored_revision()
-            && Inputs::read(dom, self.document).as_ref() == Some(&last.inputs)
+            && last.inputs.matches(dom, self.document)
     }
 
     pub fn begin(&self, dom: &mut EcsDom, animations: &mut AnimationEngine) -> Pass {
@@ -167,7 +191,7 @@ impl Pass {
         let Some(generation) = dom.published_screen_generation() else {
             return;
         };
-        if Inputs::read(dom, screen.document).as_ref() == Some(&inputs) {
+        if inputs.matches(dom, screen.document) {
             let _ = dom.world_mut().insert_one(
                 screen.document,
                 Published {
@@ -201,7 +225,7 @@ pub(super) struct Observation {
 }
 
 #[cfg(test)]
-pub(super) fn observe(dom: &EcsDom, document: Entity, target: Entity) -> Observation {
+pub(super) fn observe(dom: &mut EcsDom, document: Entity, target: Entity) -> Observation {
     let geometry = dom.screen_geometry().expect("completed screen");
     let mut nodes = Vec::new();
     for (e, style) in &mut dom

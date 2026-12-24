@@ -348,6 +348,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 document_prototype: None,
                 #[cfg(feature = "engine")]
+                document_unforgeables: None,
+                #[cfg(feature = "engine")]
                 html_slot_prototype: None,
                 #[cfg(feature = "engine")]
                 pending_slot_change_signals: std::collections::VecDeque::new(),
@@ -776,6 +778,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 idb_cursor_states: HashMap::new(),
                 #[cfg(feature = "engine")]
+                idb_record_states: HashMap::new(),
+                #[cfg(feature = "engine")]
                 idb_factory_prototype: None,
                 #[cfg(feature = "engine")]
                 idb_request_prototype: None,
@@ -789,6 +793,8 @@ impl Vm {
                 idb_transaction_prototype: None,
                 #[cfg(feature = "engine")]
                 idb_key_range_prototype: None,
+                #[cfg(feature = "engine")]
+                idb_record_prototype: None,
                 #[cfg(feature = "engine")]
                 idb_index_prototype: None,
                 #[cfg(feature = "engine")]

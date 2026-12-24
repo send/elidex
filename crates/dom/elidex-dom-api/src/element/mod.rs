@@ -17,6 +17,7 @@ pub(crate) mod select;
 pub mod svg_string;
 pub mod table_mutation;
 pub(crate) mod tree;
+pub mod url_components;
 
 pub use attrs::{camel_to_data_attr, data_attr_to_camel, decode_dataset_keys};
 pub use attrs::{

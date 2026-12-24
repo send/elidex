@@ -20,7 +20,7 @@
 //! - `readyState` — brand-checked, answers `"complete"` for every Document
 //!   (slot proposal `#11-document-readiness-one-source`: the bound
 //!   document's readiness has a second, unused source).
-//! - Browsing-context facts (`defaultView`, `cookie`, `referrer`, `hidden`,
+//! - Browsing-context facts (`defaultView`, `location`, `cookie`, `referrer`, `hidden`,
 //!   `visibilityState`, `hasFocus`, `getSelection`) consult
 //!   [`document_has_browsing_context`].
 //! - `cookie` / `referrer` — `elidex-net::CookieJar` /
@@ -46,8 +46,8 @@ use elidex_ecs::Entity;
 /// ↔ Document association is read; its storage stays per-VM until B1
 /// (`#11-browsing-context-state-ecs-components`).
 ///
-/// Reached only from `Document.prototype` natives, which exist only on Window
-/// VMs (G1).  On a worker / SW VM the internal bound document would wrongly
+/// Reached only from the natives of Document's members, which exist only on
+/// Window VMs (G1).  On a worker / SW VM the internal bound document would wrongly
 /// answer `true`, so no non-Window path may call this.
 pub(super) fn document_has_browsing_context(ctx: &NativeContext<'_>, doc: Entity) -> bool {
     ctx.vm
@@ -274,6 +274,37 @@ pub(super) fn native_document_get_default_view(
         return Ok(JsValue::Null);
     }
     Ok(JsValue::Object(ctx.vm.global_object))
+}
+
+/// `document.location` getter (HTML §7.2.4): the Window's `Location` object if
+/// the Document is fully active, else `null`. The bound document is the one
+/// fully active Document of a VM.
+pub(super) fn native_document_get_location(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let Some(doc) = document_receiver(ctx, this, "location")? else {
+        return Ok(JsValue::Null);
+    };
+    if !document_has_browsing_context(ctx, doc) {
+        return Ok(JsValue::Null);
+    }
+    Ok(ctx.vm.realm_object(super::window::RealmObject::Location))
+}
+
+/// `[PutForwards=href]` (HTML §3.1.1 IDL): Web IDL §3.7.6, attribute setter,
+/// step 4.5.8. A Document that is not fully active has no `Location` to forward
+/// to, which is a `TypeError`.
+pub(super) fn native_document_set_location(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    if document_receiver(ctx, this, "location")?.is_none() {
+        return Ok(JsValue::Undefined);
+    }
+    super::dom_bridge::put_forwards(ctx, this, args, "location", "href")
 }
 
 /// `document.doctype` — WHATWG §4.5.  The first child whose

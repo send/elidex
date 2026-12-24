@@ -42,19 +42,22 @@ fn subgrids() {
         0 0 300 40 | 0 10 300 30 | 0 0 300 10
         = padding on the columns
         G;grid-template-columns:auto auto{display:grid;grid-template-columns:subgrid;width:80px;padding:0 5px{~height:10px}}{width:50px;height:10px}
-        0 0 300 10 | 0 0 90 10 | 90 0 50 10
+        0 0 300 10 | 0 0 170 10 | 170 0 50 10
         = min-height
         G;{SUBROWS;min-height:100px{~height:20px}}
         0 0 300 20 | 0 0 300 20
-        = height: G2
+        = height
         G;{SUBROWS;height:50px{~height:20px}}
-        0 0 300 50 | 0 0 300 50
-        = height, on the columns of a vertical subgrid: G2
-        G;{display:grid;grid-template-columns:subgrid;writing-mode:vertical-rl;height:50px{~width:10px;height:20px}}
-        0 0 300 50 | 0 0 10 50
-        = no parent grid: G2
-        G;grid-template-rows:subgrid;min-height:100px{20}
         0 0 300 20 | 0 0 300 20
+        = height, on the columns of a vertical subgrid
+        G;{display:grid;grid-template-columns:subgrid;writing-mode:vertical-rl;height:50px{~width:10px;height:20px}}
+        0 0 300 20 | 0 0 300 20
+        = width, on the rows of a vertical subgrid
+        G;grid-template-columns:auto auto{SUBROWS;writing-mode:vertical-rl;width:80px{~width:20px;height:10px}}{width:50px;height:10px}
+        0 0 300 10 | 0 0 135 10 | 135 0 50 10
+        = no parent grid
+        G;grid-template-rows:subgrid;min-height:100px{20}
+        0 0 300 100 | 0 0 300 100
         ",
     );
 }
@@ -118,4 +121,106 @@ fn a_percentage_cap_needs_a_definite_axis() {
     assert_eq!(actual.split_whitespace().nth(2), Some("90"), "{actual}");
     let rows = super::boxes("G;grid-template-rows:fit-content(50%) 20px{70}{}");
     assert_eq!(rows.split_whitespace().nth(3), Some("90"), "{rows}");
+}
+
+#[test]
+fn named_grid_lines_place_items_through_the_cascade() {
+    for (css, placement, x, width) in [
+        (
+            "grid-template-columns:[a] 100px [b] 1fr [c]",
+            "a / b",
+            0,
+            100,
+        ),
+        ("grid:auto / [a] 100px [b] 1fr [c]", "b / c", 100, 200),
+        (
+            "grid-template:auto / [a] 100px [b] 1fr [c]",
+            "a / b",
+            0,
+            100,
+        ),
+        (
+            "grid-template-columns:repeat(2, [a] 100px [b])",
+            "a 2 / b 2",
+            100,
+            100,
+        ),
+        (
+            "grid-template-columns:repeat(2, [a] 100px [b])",
+            "1 / span a",
+            0,
+            100,
+        ),
+        (
+            "grid-template-columns:[a] repeat(auto-fill,100px) [b]",
+            "a / b",
+            0,
+            300,
+        ),
+        (
+            "grid-template-columns:[a] repeat(auto-fill,[x] 100px [y]) [b]",
+            "x 2 / y 2",
+            100,
+            100,
+        ),
+        (
+            "grid-template-columns:repeat(auto-fit,[x] 100px [y])",
+            "x / y",
+            0,
+            100,
+        ),
+        (
+            "grid-template-columns:[a] 100px [b] 1fr [c];grid-template-areas:'one two'",
+            "b / two-end",
+            100,
+            200,
+        ),
+        ("grid-template-columns:100px 1fr", "2 / 3", 100, 200),
+    ] {
+        let page = format!("G;{css}{{grid-column:{placement};height:10px}}");
+        assert_eq!(
+            super::boxes(&page),
+            format!("0 0 300 10 | {x} 0 {width} 10"),
+            "{page}"
+        );
+    }
+}
+
+#[test]
+fn area_edges_and_adjacent_row_names() {
+    check("
+        = main
+        G;grid-template-columns:[full-start] 20px [main-start] 1fr [main-end] 20px [full-end]{grid-column:main;height:10px}
+        0 0 300 10 | 20 0 260 10
+        = full
+        G;grid-template-columns:[full-start] 20px [main-start] 1fr [main-end] 20px [full-end]{grid-column:full;height:10px}
+        0 0 300 10 | 0 0 300 10
+        = prefer area edge to bare column name
+        G;grid-template-columns:[main] 50px [main-start] 100px [main-end]{grid-column-start:main;height:10px}
+        0 0 300 10 | 50 0 100 10
+        = prefer area edge to bare row name
+        G;grid-template-rows:[main] 50px [main-start] 100px [main-end]{grid-row:main}
+        0 0 300 150 | 0 50 300 100
+        = adjacent names meet at the second row
+        G;grid-template:[a] 'x' 20px [b] [c] 'y' 40px [d] / 300px{grid-row:a / b}{grid-row:c / d}
+        0 0 300 60 | 0 0 300 20 | 0 20 300 40
+        = known deviation #11-grid-missing-line-names uses auto for an absent line
+        G;grid-template-columns:[a] 50px 100px{grid-column-start:a 5;height:10px}
+        0 0 300 10 | 0 0 50 10
+    ");
+}
+
+#[test]
+fn grid_names_count_each_physical_line_once() {
+    check("
+        = repeated name on an integer repeat boundary
+        G;grid-template-columns:repeat(3,[x] 100px [x]){grid-column-start:x 3;height:10px}
+        0 0 300 10 | 200 0 100 10
+        = repeated name on an automatic repeat boundary
+        G;grid-template-columns:repeat(auto-fill,[x] 100px [x]){grid-column-start:x 3;height:10px}
+        0 0 300 10 | 200 0 100 10
+        = an area contributes an earlier line than an explicit name
+        G;grid-template-columns:100px [x-start] 200px;grid-template-areas:'x y'{grid-column-start:x-start 2;height:10px}
+        0 0 300 10 | 100 0 200 10
+    ");
 }

@@ -65,6 +65,12 @@ pub(crate) fn build_line_name_map(
         }
     }
 
+    // CSS Grid 2 §§7.2.3.1, 7.3.2, 8.3 count matching lines in grid order.
+    // Repeat boundaries can share a name and area edges can precede explicit names.
+    for lines in map.values_mut() {
+        lines.sort_unstable();
+        lines.dedup();
+    }
     map
 }
 
@@ -131,24 +137,10 @@ pub(crate) fn resolve_line(
             std::cmp::Ordering::Equal => None,
         },
         GridLine::Named(name) => {
-            // Direct lookup
-            if let Some(indices) = name_map.get(name.as_str()) {
-                if !indices.is_empty() {
-                    return Some(indices[0]);
-                }
-            }
-            // Try area-derived suffix
-            let suffix = if is_end {
-                format!("{name}-end")
-            } else {
-                format!("{name}-start")
-            };
-            if let Some(indices) = name_map.get(&suffix) {
-                if !indices.is_empty() {
-                    return Some(indices[0]);
-                }
-            }
-            None
+            // CSS Grid 2 §8.3 gives the area edge precedence over a bare name.
+            let edge = if is_end { "end" } else { "start" };
+            let first = |key: &str| name_map.get(key).and_then(|lines| lines.first()).copied();
+            first(&format!("{name}-{edge}")).or_else(|| first(name))
         }
         GridLine::NamedWithIndex(name, n) => {
             let indices = name_map.get(name.as_str())?;
@@ -560,17 +552,16 @@ mod tests {
     }
 
     #[test]
-    fn resolve_named_with_area_suffix_fallback() {
+    fn resolve_named_prefers_area_edge() {
         let mut map = LineNameMap::new();
         map.insert("header-start".to_string(), vec![0]);
         map.insert("header-end".to_string(), vec![2]);
 
-        // Named("header") with is_end=false → tries "header" first (not found), then "header-start"
+        map.insert("header".to_string(), vec![1]);
         assert_eq!(
             resolve_line(&GridLine::Named("header".into()), 3, &map, false),
             Some(0)
         );
-        // Named("header") with is_end=true → tries "header" first (not found), then "header-end"
         assert_eq!(
             resolve_line(&GridLine::Named("header".into()), 3, &map, true),
             Some(2)

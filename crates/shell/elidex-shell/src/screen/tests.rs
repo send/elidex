@@ -166,7 +166,7 @@ fn intrinsic_inputs_are_compared_even_without_a_tree_edit() {
             ImageData {
                 width: 1,
                 height: 1,
-                pixels: Arc::new(vec![0; 4]),
+                pixels: vec![0; 4].into(),
             },
         )
         .unwrap();
@@ -238,4 +238,29 @@ fn same_viewport_does_not_hide_media_mode_or_font_changes() {
     let mut changed = screen;
     changed.fonts = Arc::new(FontDatabase::from_fixtures(&[], "fixture"));
     assert!(!changed.current(&p.dom));
+}
+
+#[test]
+fn indexing_button_contents_preserves_the_screen_generation() {
+    // Verification mode deliberately runs a new pass on every hit.
+    if std::env::var_os("ELIDEX_VERIFY_LAYOUT").is_some() {
+        return;
+    }
+    let mut page = build_pipeline_interactive(
+        &"<button><span>x</span></button>".repeat(6),
+        "button { display: block }",
+    );
+    re_render(&mut page);
+    let generation = page.dom.published_screen_generation().unwrap();
+    let result = page.eval_script(
+        r"
+        var spans = document.querySelectorAll('span');
+        if (spans.length !== 6) throw Error('expected six spans');
+        for (var i = 0; i < spans.length; i++) {
+            if (spans[i].innerText !== 'x') throw Error('button text');
+        }
+    ",
+    );
+    assert!(result.error.is_none(), "{:?}", result.error);
+    assert_eq!(page.dom.published_screen_generation(), Some(generation));
 }

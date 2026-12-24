@@ -62,7 +62,7 @@ pub struct DispatchEvent {
     ///
     /// Contains all entities in the event propagation path, including shadow
     /// root entities for composed events. Set by `script_dispatch_event_core()`
-    /// and the VM dispatch walk from [`DispatchPlan::path`]. Empty before a
+    /// and the VM dispatch walk from [`build_propagation_path`]. Empty before a
     /// dispatch and retained afterward. Script does not read this field: the
     /// VM's `composedPath()` reads the Event object's own path slot, seeded
     /// from it. The script `dispatchEvent` walk clears that slot on return, so
@@ -171,6 +171,8 @@ pub fn get_the_parent(
 pub struct EventPathItem {
     /// Entity whose listener list is invoked.
     pub invocation: Entity,
+    /// Non-null shadow-adjusted target in the path (§2.9 steps 6.3 and 6.9.8).
+    pub at_target: bool,
     /// Target visible from this invocation.
     pub target: Entity,
     /// Other endpoint visible from this invocation.
@@ -200,6 +202,7 @@ pub fn build_propagation_path(
 ) -> Vec<EventPathItem> {
     let mut path = Vec::new();
     let mut invocation = event.target;
+    let mut at_target = true;
     let mut target = event.target;
     let mut related_target = related.map(|r| retarget(dom, r, invocation));
     if related_target == Some(target) && related != related_target {
@@ -208,6 +211,7 @@ pub fn build_propagation_path(
     loop {
         path.push(EventPathItem {
             invocation,
+            at_target,
             target,
             related_target,
         });
@@ -219,7 +223,8 @@ pub fn build_propagation_path(
         };
         // Until assigned-slot traversal, only leaving a shadow root
         // crosses out of the target's tree (§2.9 steps 6.9.6–8).
-        if dom.is_shadow_root(invocation) {
+        at_target = dom.is_shadow_root(invocation);
+        if at_target {
             related_target = related.map(|r| retarget(dom, r, parent));
             if related_target == Some(parent) {
                 break;
@@ -232,7 +237,25 @@ pub fn build_propagation_path(
     path
 }
 
-/// Pre-collected metadata for a single listener in a dispatch plan.
+/// Whether any entry on the event's path (DOM §2.9 *dispatch*) has a listener
+/// for the event's type, in either phase. Event handlers count: each is an
+/// entry in the listener list (HTML §8.1.8.1).
+#[must_use]
+pub fn has_listener_on_path(
+    dom: &EcsDom,
+    event: &DispatchEvent,
+    active: Option<ActiveDocument>,
+) -> bool {
+    build_propagation_path(dom, event, active, None)
+        .iter()
+        .any(|item| {
+            dom.world()
+                .get::<&EventListeners>(item.invocation)
+                .is_ok_and(|listeners| listeners.iter_matching(&event.event_type).next().is_some())
+        })
+}
+
+/// Registration metadata captured at the start of one invocation.
 #[derive(Clone, Debug)]
 pub struct ListenerPlanEntry {
     /// The listener's unique ID.
@@ -254,15 +277,11 @@ pub struct ListenerPlanEntry {
 
 impl EventListeners {
     /// Snapshot the matching registrations in list order, releasing the
-    /// store borrow before any user code runs. None selects both phases.
+    /// store borrow before any user code runs. Capture and bubble are separate invocations.
     #[must_use]
-    pub fn snapshot_listeners(
-        &self,
-        event_type: &str,
-        capture: Option<bool>,
-    ) -> Vec<ListenerPlanEntry> {
+    pub fn snapshot_listeners(&self, event_type: &str, capture: bool) -> Vec<ListenerPlanEntry> {
         self.iter_matching(event_type)
-            .filter(|e| capture.is_none_or(|cap| e.capture == cap))
+            .filter(|e| e.capture == capture)
             .map(|e| ListenerPlanEntry {
                 id: e.id,
                 once: e.once,
@@ -271,98 +290,6 @@ impl EventListeners {
             })
             .collect()
     }
-}
-
-/// Pre-collected dispatch plan: propagation path with listener entries per entity.
-///
-/// Built from `&EcsDom` before invoking any callbacks, so the DOM borrow
-/// is released before listener functions execute (enabling DOM mutation
-/// from callbacks).
-pub struct DispatchPlan {
-    /// The event's path (WHATWG DOM §2.2 *path*, a list of event path items;
-    /// here their invocation targets only), stored root first
-    /// (`[root, ..., target]`, the reverse of the spec's order), built once per
-    /// dispatch from the parents §2.9 *dispatch* step 6 appends (see
-    /// [`build_propagation_path`]). The callers store this projection as
-    /// `event.composed_path` and invoke the frozen items below.
-    pub path: Vec<Entity>,
-    /// `(item, capture_listeners)` for capture phase (root → target exclusive).
-    pub capture: Vec<(EventPathItem, Vec<ListenerPlanEntry>)>,
-    /// `(item, all_listeners)` for at-target phase.
-    pub at_target: Option<(EventPathItem, Vec<ListenerPlanEntry>)>,
-    /// `(item, bubble_listeners)` for bubble phase (target exclusive → root).
-    pub bubble: Vec<(EventPathItem, Vec<ListenerPlanEntry>)>,
-}
-
-/// Build a dispatch plan by pre-collecting all listener IDs from the DOM.
-/// DOM §2.9 invoke step 8 instead snapshots each invocation target when reached
-/// (#11-event-dispatch-listener-list-per-invocation).
-///
-/// This releases the `&EcsDom` borrow *before* any listener callbacks run,
-/// allowing callbacks to safely mutate the DOM via the bridge.
-pub fn build_dispatch_plan(
-    dom: &EcsDom,
-    event: &DispatchEvent,
-    active: Option<ActiveDocument>,
-    related: Option<Entity>,
-) -> DispatchPlan {
-    let path = build_propagation_path(dom, event, active, related);
-    if path.is_empty() {
-        return DispatchPlan {
-            path: Vec::new(),
-            capture: Vec::new(),
-            at_target: None,
-            bubble: Vec::new(),
-        };
-    }
-
-    let target_idx = path.len() - 1;
-    let event_type = &event.event_type;
-
-    // Capture: root → target (exclusive).
-    let capture: Vec<_> = path[..target_idx]
-        .iter()
-        .map(|&entity| {
-            let ids = collect_listeners(dom, entity.invocation, event_type, Some(true));
-            (entity, ids)
-        })
-        .collect();
-
-    // At-target: all listeners on target.
-    let target = path[target_idx];
-    let at_target_ids = collect_listeners(dom, target.invocation, event_type, None);
-    let at_target = Some((target, at_target_ids));
-
-    // Bubble: target (exclusive) → root (reversed).
-    let bubble: Vec<_> = path[..target_idx]
-        .iter()
-        .rev()
-        .map(|&entity| {
-            let ids = collect_listeners(dom, entity.invocation, event_type, Some(false));
-            (entity, ids)
-        })
-        .collect();
-
-    DispatchPlan {
-        path: path.iter().map(|item| item.invocation).collect(),
-        capture,
-        at_target,
-        bubble,
-    }
-}
-
-/// Collect listener entries matching (`event_type`, `capture`) on an entity.
-fn collect_listeners(
-    dom: &EcsDom,
-    entity: Entity,
-    event_type: &str,
-    capture: Option<bool>,
-) -> Vec<ListenerPlanEntry> {
-    dom.world()
-        .get::<&EventListeners>(entity)
-        .ok()
-        .map(|listeners| listeners.snapshot_listeners(event_type, capture))
-        .unwrap_or_default()
 }
 
 /// Core 3-phase dispatch loop without post-dispatch drains.
@@ -394,19 +321,19 @@ pub fn script_dispatch_event_core(
     // when the engine is unbound (`None` — boa's self-binding shell path). Each
     // resolved dom borrow is DROPPED before the next `engine.call_listener` /
     // `engine.run_microtasks` so it never coexists with an engine-method call.
-    let plan = {
+    let path = {
         let dom: &mut EcsDom = match engine.bound_dom_mut() {
             Some(d) => d,
             None => ctx.dom,
         };
-        build_dispatch_plan(
+        build_propagation_path(
             dom,
             event,
             active,
             saved_related.and_then(Entity::from_bits),
         )
     };
-    event.composed_path = plan.path;
+    event.composed_path = path.iter().map(|item| item.invocation).collect();
     let saved_target = event.target;
 
     let bubbles = event.bubbles;
@@ -417,9 +344,7 @@ pub fn script_dispatch_event_core(
             ctx,
             saved_target,
         },
-        &plan.capture,
-        plan.at_target.as_ref(),
-        &plan.bubble,
+        &path,
         bubbles,
     );
 
@@ -514,3 +439,5 @@ mod test_support;
 mod tests;
 #[cfg(test)]
 mod tests_get_the_parent;
+#[cfg(test)]
+mod tests_listener_path;
