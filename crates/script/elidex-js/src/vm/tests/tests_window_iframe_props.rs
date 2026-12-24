@@ -1,11 +1,12 @@
-//! PR5d: Window.prototype iframe-related accessor tests
+//! PR5d: iframe-related Window accessor tests
 //! (`self` / `parent` / `top` / `frames` / `frameElement` / `opener` /
 //! `length` / `closed` / `name`, WHATWG HTML §7.2.2 / §7.2.2.4).
 //!
 //! All accessors are deferred stubs (`#11-windowproxy-browsing-context`;
 //! trigger: `world_id` / cross-DOM program + S5/boa removal).  These
-//! tests pin the top-level-window surface so that installing
-//! `Window.prototype` resolves these reads deterministically.  The
+//! tests pin the top-level-window surface so that these reads resolve
+//! deterministically (`top` and `name` are own properties of the global
+//! object, the others are on `Window.prototype`).  The
 //! test contract `parent === window` / `frameElement === null` / etc.
 //! should still hold for the top-level window when the real
 //! implementation lands (same-origin child frames will diverge).
@@ -166,12 +167,9 @@ fn name_persists_across_evals() {
 }
 
 #[test]
-fn name_accessor_lives_on_window_prototype() {
+fn name_accessor_is_not_inherited() {
     assert!(eval_bool(
-        "var p = Object.getPrototypeOf(window);
-         var d = Object.getOwnPropertyDescriptor(p, 'name');
-         d !== undefined &&
-         typeof d.get === 'function' &&
-         typeof d.set === 'function'"
+        "Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window), 'name') === undefined &&
+         Object.getOwnPropertyDescriptor(window, 'name') !== undefined"
     ));
 }

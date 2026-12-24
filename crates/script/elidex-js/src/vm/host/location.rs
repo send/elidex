@@ -293,7 +293,7 @@ pub(super) fn native_location_to_string(
 // ---------------------------------------------------------------------------
 
 impl VmInner {
-    /// Install `globalThis.location` (HTML §7.2.2, `Window.location` IDL).
+    /// Make the Window's `Location` object (HTML §7.2.2, `Window.location` IDL).
     ///
     /// The object is an ordinary plain object with accessors + methods;
     /// it does **not** live on an ECS entity because Location is not
@@ -327,15 +327,7 @@ impl VmInner {
 
         self.install_ro_accessors(obj_id, LOCATION_RO_ACCESSORS);
 
-        let name = self.well_known.location;
-        // `[LegacyUnforgeable]` in HTML §7.2.2, so an accessor that cannot be
-        // redefined; a writable data property until the Window part of
-        // `#11-vm-script-global-declaration-instantiation`.
-        self.define_global_property(
-            name,
-            PropertyValue::Data(JsValue::Object(obj_id)),
-            shape::PropertyAttrs::DATA,
-        );
+        self.location_instance = Some(obj_id);
     }
 }
 

@@ -782,6 +782,10 @@ pub struct NativeFunction {
     /// property it serves, instead of one monomorphized fn per property.
     /// `None` for ordinary natives. WebIDL §3.7.6 (Attributes).
     pub bound_key: Option<StringId>,
+    /// Set on a getter that only answers one object of the realm: a read may
+    /// take that answer without the call (`VmInner::call_getter`).
+    #[cfg(feature = "engine")]
+    pub(crate) realm_object: Option<super::host::window::RealmObject>,
 }
 
 /// Context passed to native functions, providing mutable access to the VM.
