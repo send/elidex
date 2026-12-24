@@ -664,8 +664,8 @@ fn is_equal_node_deep_tree_no_overflow_js() {
     // stack.  Pre-PR the VM-side iterative walker handled this; the
     // post-PR delegation must keep the property end-to-end.
     let (mut vm, mut session, mut dom, doc) = setup();
-    // Built here, leaf first: `appendChild` walks up to the root several times,
-    // so building the trees took almost all of this test.
+    // Linked leaf first: an insertion walks up to the root, so linking root
+    // first costs the square of the depth.
     let host = dom.create_element_ownerless_fixture("div", Attributes::default());
     assert!(dom.append_child(doc, host));
     for _ in 0..2 {
