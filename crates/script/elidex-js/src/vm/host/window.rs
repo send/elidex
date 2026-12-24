@@ -465,6 +465,27 @@ pub(super) fn native_window_get_closed(
     Ok(JsValue::Boolean(false))
 }
 
+/// An object of the realm that a Window getter answers.
+#[derive(Clone, Copy)]
+pub(crate) enum RealmObject {
+    Global,
+    Document,
+    Location,
+}
+
+impl VmInner {
+    #[inline]
+    pub(in crate::vm) fn realm_object(&self, which: RealmObject) -> JsValue {
+        let id = match which {
+            RealmObject::Global => Some(self.global_object),
+            // `undefined` before the first bind is VM-defined.
+            RealmObject::Document => self.associated_document,
+            RealmObject::Location => self.location_instance,
+        };
+        id.map_or(JsValue::Undefined, JsValue::Object)
+    }
+}
+
 /// Web IDL §3.7.6, for the getter and the setter of a regular attribute: a null
 /// or undefined receiver is the global object, any other non-Window is a
 /// TypeError. The other Window accessors of this file do not check yet
@@ -489,11 +510,7 @@ fn native_window_get_document(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     require_window_receiver(ctx, this, "document")?;
-    // `undefined` before the first bind is VM-defined.
-    Ok(ctx
-        .vm
-        .associated_document
-        .map_or(JsValue::Undefined, JsValue::Object))
+    Ok(ctx.vm.realm_object(RealmObject::Document))
 }
 
 fn native_window_get_location(
@@ -502,10 +519,7 @@ fn native_window_get_location(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     require_window_receiver(ctx, this, "location")?;
-    Ok(ctx
-        .vm
-        .location_instance
-        .map_or(JsValue::Undefined, JsValue::Object))
+    Ok(ctx.vm.realm_object(RealmObject::Location))
 }
 
 /// `[PutForwards=href]` (HTML §7.2.2 IDL): Web IDL §3.7.6, attribute setter,
@@ -614,23 +628,44 @@ impl VmInner {
     /// `[Global]` interface on the object itself; these are own so that a
     /// script's global declaration meets the real descriptor.
     pub(in crate::vm) fn install_window_own_members(&mut self) {
-        let unforgeable: [(&str, super::super::NativeFn, Option<super::super::NativeFn>); 4] = [
-            ("window", native_window_get_self, None),
-            ("document", native_window_get_document, None),
+        type Unforgeable = (
+            &'static str,
+            super::super::NativeFn,
+            Option<super::super::NativeFn>,
+            Option<RealmObject>,
+        );
+        let unforgeable: [Unforgeable; 4] = [
+            (
+                "window",
+                native_window_get_self,
+                None,
+                Some(RealmObject::Global),
+            ),
+            (
+                "document",
+                native_window_get_document,
+                None,
+                Some(RealmObject::Document),
+            ),
             (
                 "location",
                 native_window_get_location,
                 Some(native_window_set_location),
+                Some(RealmObject::Location),
             ),
-            ("top", native_window_get_top, None),
+            // Its answer depends on the embedding, not on one field.
+            ("top", native_window_get_top, None, None),
         ];
-        for (name, getter, setter) in unforgeable {
-            self.define_window_accessor(
+        for (name, getter, setter, answer) in unforgeable {
+            let getter = self.define_window_accessor(
                 name,
                 getter,
                 setter,
                 shape::PropertyAttrs::WEBIDL_UNFORGEABLE_ACCESSOR,
             );
+            if let ObjectKind::NativeFunction(native) = &mut self.get_object_mut(getter).kind {
+                native.realm_object = answer;
+            }
         }
         self.define_window_accessor(
             "name",
@@ -659,7 +694,7 @@ impl VmInner {
         getter: super::super::NativeFn,
         setter: Option<super::super::NativeFn>,
         attrs: shape::PropertyAttrs,
-    ) {
+    ) -> ObjectId {
         let getter = self.create_native_function(&format!("get {name}"), getter);
         let setter = setter.map(|f| self.create_native_function(&format!("set {name}"), f));
         let key = self.strings.intern(name);
@@ -671,6 +706,7 @@ impl VmInner {
             },
             attrs,
         );
+        getter
     }
 }
 

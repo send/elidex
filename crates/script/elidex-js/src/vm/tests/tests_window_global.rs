@@ -590,6 +590,58 @@ fn document_and_location_getters_check_their_receiver() {
     });
 }
 
+/// The same reads, warmed on one document, answer the next one's; a receiver
+/// that is not the global object still fails at a warmed place.
+#[test]
+fn warmed_reads_answer_the_bound_document_and_check_the_receiver() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let first = dom.create_document_root();
+    let second = dom.create_document_root();
+    let reads = "[0, 1, 2].map(() => read(globalThis))[2].every(d => d === expected())
+                 && readType() === 'object'";
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, first);
+    }
+    vm.eval(
+        "globalThis.read = w => [document, window.document, globalThis.document, w.document];
+         globalThis.readType = () => typeof document;
+         globalThis.expected =
+             Object.getOwnPropertyDescriptor(globalThis, 'document').get.bind(undefined);
+         globalThis.firstDocument = document;",
+    )
+    .unwrap();
+    check(&mut vm, reads);
+    vm.unbind();
+    vm.inner.collect_garbage();
+
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, second);
+    }
+    vm.inner.collect_garbage();
+    check(&mut vm, reads);
+    let wrapper = JsValue::Object(vm.inner.create_element_wrapper(second));
+    assert_eq!(vm.eval("read(window)[0]").unwrap(), wrapper);
+    check(&mut vm, "read(window)[3] !== firstDocument");
+    check(
+        &mut vm,
+        "['document', 'location'].every(name => {
+             const at = o => o[name];
+             at(window); at(window);
+             try { at(Object.create(window)); return false; }
+             catch (e) { return e instanceof TypeError; }
+         })",
+    );
+    check(
+        &mut vm,
+        "try { read(Object.create(window)); false } catch (e) { e instanceof TypeError }",
+    );
+    vm.unbind();
+}
+
 #[test]
 fn assigning_window_document_or_top_throws() {
     with_bound_window(|vm| {

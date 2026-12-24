@@ -155,7 +155,7 @@ impl VmInner {
     ) -> Result<JsValue, VmError> {
         match result {
             PropertyResult::Data(v) => Ok(v),
-            PropertyResult::Getter(g) => self.call(g, receiver, &[]),
+            PropertyResult::Getter(g) => self.call_getter(g, receiver),
         }
     }
 
