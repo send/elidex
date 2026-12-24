@@ -513,43 +513,16 @@ builtin_properties! {
     "flex-wrap" => {
         |name, input| parse_keyword_property(input, name, &["nowrap", "wrap", "wrap-reverse"])
     },
-    "justify-content" => |name, input| {
-        parse_keyword_property(
-            input,
-            name,
-            &[
-                "normal",
-                "flex-start",
-                "flex-end",
-                "center",
-                "space-between",
-                "space-around",
-                "space-evenly",
-            ],
-        )
+    "justify-content" | "align-content" => |name, input| {
+        elidex_plugin::css_resolve::parse_content_alignment(name, input)
+            .map(|value| single_decl(name, value))
+            .unwrap_or_default()
     },
     "align-items" | "align-self" | "justify-items" | "justify-self" => |name, input| {
         elidex_plugin::css_resolve::parse_item_alignment(name, input)
             .map(|value| single_decl(name, value))
             .unwrap_or_default()
     },
-    "align-content" => |name, input| {
-        parse_keyword_property(
-            input,
-            name,
-            &[
-                "normal",
-                "stretch",
-                "flex-start",
-                "flex-end",
-                "center",
-                "space-between",
-                "space-around",
-                "space-evenly",
-            ],
-        )
-    },
-
     // --- Flex number properties ---
     "flex-grow" | "flex-shrink" => |name, input| {
         parse_value_property(input, name, elidex_plugin::css_resolve::parse_flex_factor)

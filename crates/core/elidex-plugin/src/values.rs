@@ -33,7 +33,7 @@ pub fn escape_css_string(s: &str) -> String {
 pub enum CssValue {
     /// A CSS keyword (e.g. `block`, `inline`, `none`).
     Keyword(String),
-    /// CSS Align 3 §§6–8: explicit overflow position and self-position.
+    /// CSS Align 3 §§5–8: explicit overflow position and content or self position.
     ItemAlignment {
         safety: crate::AlignmentSafety,
         position: String,

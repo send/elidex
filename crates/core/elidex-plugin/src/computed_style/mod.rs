@@ -271,10 +271,10 @@ pub struct ComputedStyle {
     pub column_gap: Dimension,
 
     // --- Alignment safety (non-inherited) ---
-    /// Justify-content alignment safety. Initial: `Unsafe`.
-    pub justify_content_safety: AlignmentSafety,
-    /// Align-content alignment safety. Initial: `Unsafe`.
-    pub align_content_safety: AlignmentSafety,
+    /// Justify-content alignment safety. `None` preserves an omitted modifier.
+    pub justify_content_safety: Option<AlignmentSafety>,
+    /// Align-content alignment safety. `None` preserves an omitted modifier.
+    pub align_content_safety: Option<AlignmentSafety>,
 
     // --- Flex container properties (non-inherited) ---
     /// Flex direction. Initial: `Row`.
@@ -554,8 +554,8 @@ impl Default for ComputedStyle {
             align_self_safety: None,
 
             // Alignment safety
-            justify_content_safety: AlignmentSafety::default(),
-            align_content_safety: AlignmentSafety::default(),
+            justify_content_safety: None,
+            align_content_safety: None,
 
             // Grid container
             grid_template_columns: GridTrackList::default(),
