@@ -290,6 +290,8 @@ pub(crate) struct VmInner {
     pub(crate) rng_state: u64,
     /// Hidden class (Shape) table.  `shapes[0]` is always the root (empty) shape.
     pub(crate) shapes: Vec<shape::Shape>,
+    /// The next layout number of a [`value::PropertyDictionary`], from 1.
+    next_dictionary_layout: u64,
     /// Fixed intrinsic layouts are installed before charging transitions.
     shape_transition_limit: Option<u16>,
     // -- GC state --
@@ -2289,11 +2291,12 @@ pub(crate) struct VmInner {
     /// [`Vm::unbind`] (handler `ObjectId`s are cross-DOM-aliasing).
     #[cfg(feature = "engine")]
     pub(crate) idb_request_states: HashMap<ObjectId, host::indexeddb::IdbRequestState>,
-    /// False only if no entry of `idb_request_states` has an `open_step`, so
-    /// that a checkpoint need not look through all requests.  Set with every
-    /// new `open_step`; cleared by `idb_schedule`.
+    /// At least the number of entries of `idb_request_states` that have a
+    /// `conn_queue`, so that a checkpoint need not look through all requests.
+    /// Goes up with every new `conn_queue`; corrected by
+    /// [`VmInner::conn_queue_requests`].
     #[cfg(feature = "engine")]
-    pub(crate) idb_may_have_open_steps: bool,
+    pub(crate) idb_conn_queue_bound: usize,
     /// IDBDatabase per-`ObjectId` state (§4.4).  Side-store as above.
     #[cfg(feature = "engine")]
     pub(crate) idb_database_states: HashMap<ObjectId, host::indexeddb::IdbDatabaseState>,

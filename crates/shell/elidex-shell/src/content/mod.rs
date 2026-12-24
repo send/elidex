@@ -790,6 +790,9 @@ mod iframe_error_document_tests;
 mod iframe_framing_tests;
 
 #[cfg(test)]
+mod iframe_load_event_tests;
+
+#[cfg(test)]
 mod top_level_framing_header_tests;
 
 #[cfg(test)]

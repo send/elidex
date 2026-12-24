@@ -10,8 +10,8 @@ use elidex_script_session::HostDriver;
 
 use super::iframe::{self, IframeToBrowser};
 use super::test_support::{
-    base, build_test_content_state_with_url, capture_routes, eval, in_process_entry,
-    probe_body_attr, url,
+    base, build_test_content_state_with_url, capture_routes, eval, fire_frame_loads,
+    in_process_entry, probe_body_attr, url,
 };
 use super::ContentState;
 use crate::net_test_support::{page_with_headers, sent_requests};
@@ -38,6 +38,7 @@ pub(super) fn load_frame_with(state: &mut ContentState, src: &str, setup: &str) 
         ),
     );
     assert!(iframe::rescan_iframes_by_diff(state));
+    fire_frame_loads(state);
 }
 
 /// What a page can tell about the frame, and the frame's own origin and URL.
@@ -216,6 +217,10 @@ pub(super) fn assert_failed_navigation(
     assert!(matches!(
         parent.try_recv(),
         Ok(IframeToBrowser::DisplayListReady { .. })
+    ));
+    assert!(matches!(
+        parent.try_recv(),
+        Ok(IframeToBrowser::DocumentLoaded(generation)) if generation == activation.generation
     ));
     assert!(parent.try_recv().is_err());
 }

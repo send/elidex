@@ -10,7 +10,7 @@ pub struct Wtf16Interner {
     buffer: Vec<u16>,
     spans: Vec<(u32, u32)>, // (offset, length) in u16 units
     table: HashTable<u32>,
-    /// Reusable hasher state (ahash via hashbrown::DefaultHashBuilder).
+    /// Reusable hasher state (foldhash via hashbrown::DefaultHashBuilder).
     hash_builder: hashbrown::DefaultHashBuilder,
 }
 

@@ -19,6 +19,7 @@ enum Why {
 use Why::{Other, Pruned};
 
 /// Fields the mark phase does not read, as `(struct, field, reason)`.
+#[rustfmt::skip]
 const UNTRACED: &[(&str, &str, Why)] = &[
     ("VmInner", "generator_yielded", Other("held from Op::Yield to the take in resume_generator, with no allocation between")),
     ("VmInner", "outstanding_rejections", Other("weak set, filtered in collect_garbage before the sweep")),
@@ -42,7 +43,6 @@ const UNTRACED: &[(&str, &str, Why)] = &[
     ("VmInner", "text_decoder_states", Pruned("key is the wrapper")),
     ("VmInner", "url_search_params_states", Pruned("key is the wrapper")),
     ("VmInner", "live_collection_states", Pruned("key is the wrapper")),
-    ("VmInner", "idb_database_states", Pruned("key is the wrapper; upgrade_txn is cleared when that transaction finishes and an unfinished one is a root")),
     ("VmInner", "idb_key_range_states", Pruned("key is the wrapper")),
     ("VmInner", "cache_handle_states", Pruned("key is the wrapper")),
     ("VmInner", "client_states", Pruned("key is the wrapper")),

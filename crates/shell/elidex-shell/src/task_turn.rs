@@ -53,6 +53,13 @@ impl TurnRender {
         }
     }
 
+    /// Call before running script that is not a queued task.
+    pub(crate) fn before_script(&mut self, pipeline: &PipelineResult) {
+        if matches!(self, Self::Idle) {
+            *self = Self::Compare(pipeline.render_inputs());
+        }
+    }
+
     pub(crate) fn needs_render(self, pipeline: &PipelineResult) -> bool {
         match self {
             Self::Idle => false,
