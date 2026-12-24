@@ -590,6 +590,11 @@ pub(crate) struct VmInner {
     /// `PrototypeKind::Document`.
     #[cfg(feature = "engine")]
     pub(crate) document_prototype: Option<ObjectId>,
+    /// Document's `[[Unforgeables]]` (Web IDL §3.7.1), never seen by script:
+    /// `create_element_wrapper` defines its properties on each Document
+    /// wrapper, so all of them have the same getter and setter functions.
+    #[cfg(feature = "engine")]
+    pub(crate) document_unforgeables: Option<ObjectId>,
     /// `HTMLSlotElement.prototype` — shared prototype for every
     /// `<slot>` element wrapper (WHATWG HTML §4.12.4).  Carries the
     /// `name` reflected attribute + `assign` / `assignedNodes` /

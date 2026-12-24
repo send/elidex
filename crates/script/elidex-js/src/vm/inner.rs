@@ -232,6 +232,29 @@ impl VmInner {
         self.get_object_mut(obj_id).kind = ObjectKind::Date(tv);
     }
 
+    /// Allocate an object with an `[[ErrorData]]` slot (ECMA-262 §20.5.4) on
+    /// `prototype`.
+    pub(crate) fn create_error_object(&mut self, prototype: Option<ObjectId>) -> ObjectId {
+        self.alloc_object(Object {
+            kind: ObjectKind::Error,
+            storage: value::PropertyStorage::shaped(shape::ROOT_SHAPE),
+            prototype,
+            extensible: true,
+        })
+    }
+
+    /// Give a constructor's receiver its `[[ErrorData]]` slot, leaving its
+    /// prototype alone (a subclass keeps newTarget's).  Only an `Ordinary`
+    /// receiver takes it: a derived constructor can hand over an object that
+    /// `do_new` did not allocate, such as an element under upgrade, whose kind
+    /// is its identity.
+    pub(crate) fn promote_to_error(&mut self, obj_id: ObjectId) {
+        let obj = self.get_object_mut(obj_id);
+        if matches!(obj.kind, ObjectKind::Ordinary) {
+            obj.kind = ObjectKind::Error;
+        }
+    }
+
     /// Allocate a `BooleanWrapper` (`new Boolean(b)`) with `Boolean.prototype`.
     pub(crate) fn create_boolean_wrapper(&mut self, b: bool) -> ObjectId {
         self.alloc_object(Object {

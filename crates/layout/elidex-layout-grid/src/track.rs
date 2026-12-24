@@ -5,8 +5,8 @@
 //! Implements the track sizing algorithm of CSS Grid 2 §12.3 with multi-span item support;
 //! the steps that hand out free space are in `expand`.
 
-use crate::expand::{distribute_fr, maximize_tracks, stretch_auto_tracks};
-use elidex_plugin::TrackSize;
+use crate::expand::{distribute_fr, grow_bases, maximize_tracks, stretch_auto_tracks};
+use elidex_plugin::{TrackBreadth, TrackSize};
 
 // ---------------------------------------------------------------------------
 // ResolvedTrack
@@ -19,28 +19,68 @@ pub(crate) struct ResolvedTrack {
     pub(crate) base: f32,
     /// Growth limit — the maximum the track can grow to.
     pub(crate) limit: f32,
-    /// Whether this track uses an `fr` unit (for later flex distribution).
-    pub(crate) fr: f32,
+    /// The min track sizing function (CSS Grid 2 §12.2).
+    pub(crate) min_fn: TrackBreadth,
+    /// The max track sizing function (CSS Grid 2 §12.2).
+    pub(crate) max_fn: TrackBreadth,
+    /// A flexible track whose intrinsic minimum is written in `minmax()`. Only such a flexible
+    /// track takes a base size from its items (#11-grid-track-ignores-minimum-contribution).
+    pub(crate) written_minimum: bool,
     /// Final resolved size in pixels.
     pub(crate) size: f32,
     /// Whether this track was collapsed by auto-fit (CSS Grid §7.2.3.2).
     /// Collapsed tracks have size 0 and their adjacent gutters are also collapsed.
     pub(crate) collapsed: bool,
-    /// Whether this track has an intrinsic sizing function (Auto/MinContent/MaxContent/FitContent).
-    pub(crate) intrinsic: bool,
 }
 
 impl ResolvedTrack {
-    /// Create a resolved track with a fixed size (used for subgrid parent tracks).
+    /// A track with a fixed size.
     pub(crate) fn from_fixed_size(size: f32) -> Self {
         Self {
             base: size,
             limit: size,
-            fr: 0.0,
+            min_fn: TrackBreadth::Length(size),
+            max_fn: TrackBreadth::Length(size),
+            written_minimum: false,
             size,
             collapsed: false,
-            intrinsic: false,
         }
+    }
+
+    /// The flex factor; `None` where the track is not flexible.
+    pub(crate) fn flex_factor(&self) -> Option<f32> {
+        match self.max_fn {
+            TrackBreadth::Fr(factor) => Some(factor),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_flexible(&self) -> bool {
+        self.flex_factor().is_some()
+    }
+
+    /// Whether the items in the track give it a size.
+    fn is_sized_by_items(&self) -> bool {
+        if self.is_flexible() {
+            self.written_minimum
+        } else {
+            is_intrinsic_breadth(&self.min_fn) || is_intrinsic_breadth(&self.max_fn)
+        }
+    }
+
+    /// The base size (§12.5 step 2) that the track, with an `auto` minimum, takes from an item in
+    /// it with the minimum contribution `minimum`. In an indefinite space this is the limited
+    /// min-content contribution: at most the fixed max track sizing function or the argument of
+    /// `fit-content()`, and at least the minimum contribution.
+    fn base_for_minimum(&self, minimum: f32, min_content: f32, definite: bool) -> f32 {
+        if definite {
+            return minimum;
+        }
+        let cap = match self.max_fn {
+            TrackBreadth::Length(px) | TrackBreadth::FitContent(px) => px,
+            _ => f32::INFINITY,
+        };
+        min_content.min(cap).max(minimum)
     }
 
     /// Effective size for a non-fr track: `max(base, limit)` when limit is
@@ -72,6 +112,10 @@ pub(crate) struct TrackContribution {
     pub(crate) min_content: f32,
     /// Max-content contribution (full-width layout).
     pub(crate) max_content: f32,
+    /// The minimum contribution (CSS Grid 2 §12.5 step 2) where the caller knows it. `None`: the
+    /// min-content contribution stands in for it, and for the limited min-content contribution
+    /// of an indefinite space (#11-grid-track-ignores-minimum-contribution).
+    pub(crate) minimum: Option<f32>,
 }
 
 // ---------------------------------------------------------------------------
@@ -89,7 +133,14 @@ pub(crate) struct TrackInput<'a> {
     /// The available grid space (CSS Grid 2 §12.2); `None` where it is indefinite.
     pub(crate) available: Option<f32>,
     pub(crate) gap: f32,
-    /// Whether `auto` tracks take the space that is left (CSS Grid 2 §12.8).
+    /// Whether tracks that are not flexible grow in a definite `available` as CSS Grid 2 §12.6
+    /// says. `false`, for the columns: each has its growth limit as its size
+    /// (#11-grid-maximize-tracks-takes-the-growth-limit).
+    pub(crate) equal_shares: bool,
+    /// Whether a flexible track, too, takes [`TrackContribution::minimum`] as its base size.
+    pub(crate) flexible_minimum: bool,
+    /// Whether the content distribution of the axis is `normal` or `stretch`: `auto` tracks then
+    /// take the space that is left of a definite `available` (CSS Grid 2 §12.8).
     pub(crate) stretch: bool,
 }
 
@@ -104,6 +155,8 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
         collapsed,
         available,
         gap,
+        equal_shares,
+        flexible_minimum,
         stretch,
     } = input;
     debug_assert_eq!(definitions.len(), collapsed.len());
@@ -124,13 +177,18 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
                     ..ResolvedTrack::from_fixed_size(0.0)
                 }
             } else {
-                initialize_track(def, available)
+                initialize_track(def, input.available)
             }
         })
         .collect();
 
     // §12.5.
-    resolve_intrinsic_sizes(&mut tracks, contributions);
+    resolve_intrinsic_sizes(
+        &mut tracks,
+        contributions,
+        input.available.is_some(),
+        flexible_minimum,
+    );
 
     // The growth limit of a fit-content() track is at most its argument.
     for (track, def) in tracks.iter_mut().zip(definitions) {
@@ -141,20 +199,25 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
         }
     }
 
-    maximize_tracks(&mut tracks, available, gap);
-
-    if stretch {
-        stretch_auto_tracks(&mut tracks, available, gap);
+    // §12.6. In an indefinite space the free space is infinite.
+    let shared = equal_shares && input.available.is_some();
+    if shared {
+        complete_spanned_bases(&mut tracks, contributions);
+        maximize_tracks(&mut tracks, available, gap);
+    }
+    for track in tracks.iter_mut().filter(|track| !track.is_flexible()) {
+        track.size = if shared {
+            track.base
+        } else {
+            track.effective_non_fr_size()
+        }
+        .max(0.0);
     }
 
     distribute_fr(&mut tracks, available, gap);
 
-    // Finalize: non-fr tracks get their effective size.
-    for track in &mut tracks {
-        if track.fr == 0.0 {
-            track.size = track.effective_non_fr_size();
-        }
-        track.size = track.size.max(0.0);
+    if let (true, Some(space)) = (stretch, input.available) {
+        stretch_auto_tracks(&mut tracks, space, gap);
     }
 
     tracks
@@ -164,74 +227,46 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
 ///
 /// Sets base size to the track minimum and growth limit to the track maximum.
 /// Intrinsic tracks start at 0 base / infinity limit (before item contributions).
-fn initialize_track(def: &TrackSize, available: f32) -> ResolvedTrack {
+fn initialize_track(def: &TrackSize, available: Option<f32>) -> ResolvedTrack {
+    let percentage_basis = available.unwrap_or(0.0);
+    let track = |base, limit, min_fn, max_fn| ResolvedTrack {
+        base,
+        limit,
+        min_fn,
+        max_fn,
+        written_minimum: false,
+        size: 0.0,
+        collapsed: false,
+    };
+    // §12.2: a `<flex>` or `fit-content()` track has the minimum `auto`.
+    let unbounded = |max_fn| track(0.0, f32::INFINITY, TrackBreadth::Auto, max_fn);
     match def {
-        TrackSize::Length(px) => ResolvedTrack {
-            base: *px,
-            limit: *px,
-            fr: 0.0,
-            size: *px,
-            collapsed: false,
-            intrinsic: false,
-        },
+        TrackSize::Length(px) => ResolvedTrack::from_fixed_size(*px),
         TrackSize::Percentage(pct) => {
-            let resolved = available * pct / 100.0;
-            ResolvedTrack {
-                base: resolved,
-                limit: resolved,
-                fr: 0.0,
-                size: resolved,
-                collapsed: false,
-                intrinsic: false,
-            }
+            ResolvedTrack::from_fixed_size(percentage_basis * pct / 100.0)
         }
-        TrackSize::Fr(f) => ResolvedTrack {
-            base: 0.0,
-            limit: f32::INFINITY,
-            fr: *f,
-            size: 0.0,
-            collapsed: false,
-            intrinsic: false,
+        TrackSize::Fr(f) => unbounded(TrackBreadth::Fr(*f)),
+        TrackSize::Auto => unbounded(TrackBreadth::Auto),
+        // §7.2.1: a percentage of an indefinite space is no limit.
+        TrackSize::FitContent(cap) => unbounded(
+            cap.used_value(available)
+                .map_or(TrackBreadth::MaxContent, TrackBreadth::FitContent),
+        ),
+        TrackSize::MinMax(min_breadth, max_breadth) => ResolvedTrack {
+            written_minimum: matches!(**max_breadth, TrackBreadth::Fr(_))
+                && is_intrinsic_breadth(min_breadth),
+            ..track(
+                resolve_breadth_as_min(min_breadth, percentage_basis, 0.0, 0.0),
+                resolve_breadth_as_max(max_breadth, percentage_basis, 0.0, 0.0),
+                (**min_breadth).clone(),
+                (**max_breadth).clone(),
+            )
         },
-        TrackSize::Auto => ResolvedTrack {
-            base: 0.0,
-            limit: f32::INFINITY,
-            fr: 0.0,
-            size: 0.0,
-            collapsed: false,
-            intrinsic: true,
-        },
-        TrackSize::FitContent(_limit) => ResolvedTrack {
-            base: 0.0,
-            limit: f32::INFINITY,
-            fr: 0.0,
-            size: 0.0,
-            collapsed: false,
-            intrinsic: true,
-        },
-        TrackSize::MinMax(min_breadth, max_breadth) => {
-            let min_val = resolve_breadth_as_min(min_breadth, available, 0.0, 0.0);
-            let max_val = resolve_breadth_as_max(max_breadth, available, 0.0, 0.0);
-            let fr_val = match **max_breadth {
-                elidex_plugin::TrackBreadth::Fr(f) => f,
-                _ => 0.0,
-            };
-            let intrinsic = is_intrinsic_breadth(min_breadth) || is_intrinsic_breadth(max_breadth);
-            ResolvedTrack {
-                base: min_val,
-                limit: if fr_val > 0.0 { f32::INFINITY } else { max_val },
-                fr: fr_val,
-                size: 0.0,
-                collapsed: false,
-                intrinsic,
-            }
-        }
     }
 }
 
 /// Check if a track breadth is intrinsic (Auto/MinContent/MaxContent/FitContent).
-fn is_intrinsic_breadth(breadth: &elidex_plugin::TrackBreadth) -> bool {
-    use elidex_plugin::TrackBreadth;
+fn is_intrinsic_breadth(breadth: &TrackBreadth) -> bool {
     matches!(
         breadth,
         TrackBreadth::Auto
@@ -246,11 +281,15 @@ fn is_intrinsic_breadth(breadth: &elidex_plugin::TrackBreadth) -> bool {
 /// Processes items in order of increasing span:
 /// 1. span=1 items set base/limit directly from min/max-content contributions
 /// 2. span>1 items distribute extra space across spanned intrinsic tracks
-fn resolve_intrinsic_sizes(tracks: &mut [ResolvedTrack], contributions: &[TrackContribution]) {
-    if contributions.is_empty() {
-        return;
-    }
-
+///
+/// A track with an `auto` minimum reads the minimum contribution of an item where that is known
+/// (`base_for_minimum`), a flexible track only with `flexible_minimum`.
+fn resolve_intrinsic_sizes(
+    tracks: &mut [ResolvedTrack],
+    contributions: &[TrackContribution],
+    definite: bool,
+    flexible_minimum: bool,
+) {
     // Separate span=1 and span>1 contributions.
     let mut multi_span: Vec<&TrackContribution> = Vec::new();
 
@@ -259,12 +298,26 @@ fn resolve_intrinsic_sizes(tracks: &mut [ResolvedTrack], contributions: &[TrackC
         if contrib.span == 1 {
             if contrib.start < tracks.len() {
                 let track = &mut tracks[contrib.start];
-                if track.intrinsic {
-                    track.base = track.base.max(contrib.min_content);
+                if track.is_sized_by_items() {
+                    let minimum = contrib.minimum.filter(|_| {
+                        track.min_fn == TrackBreadth::Auto
+                            && (flexible_minimum || !track.is_flexible())
+                    });
+                    let base = minimum.map_or(contrib.min_content, |minimum| {
+                        track.base_for_minimum(minimum, contrib.min_content, definite)
+                    });
+                    track.base = track.base.max(base);
+                    let fixed_maximum = matches!(
+                        track.max_fn,
+                        TrackBreadth::Length(_) | TrackBreadth::Percentage(_)
+                    );
                     // Set limit from max-content. For infinity limits (uninitialized),
-                    // directly replace; for finite limits, take the max.
+                    // directly replace; for finite limits, take the max. A fixed limit only
+                    // follows the base size, where the minimum contribution is known.
                     if track.limit == f32::INFINITY {
                         track.limit = contrib.max_content;
+                    } else if minimum.is_some() && fixed_maximum {
+                        track.limit = track.limit.max(track.base);
                     } else {
                         track.limit = track.limit.max(contrib.max_content);
                     }
@@ -278,7 +331,7 @@ fn resolve_intrinsic_sizes(tracks: &mut [ResolvedTrack], contributions: &[TrackC
     // §12.4 step 2.3: If a track's growth limit is infinity after span=1,
     // set it equal to its base size.
     for track in tracks.iter_mut() {
-        if track.intrinsic && track.limit == f32::INFINITY && track.fr == 0.0 {
+        if !track.is_flexible() && track.limit == f32::INFINITY {
             track.limit = track.base;
         }
     }
@@ -301,6 +354,31 @@ fn resolve_intrinsic_sizes(tracks: &mut [ResolvedTrack], contributions: &[TrackC
     }
 }
 
+/// Distribute what is left of the contribution of a spanning item to the base sizes, up to the
+/// growth limits: first of the tracks that items give a size, then of the other tracks that are
+/// not flexible (§12.5.1 steps 2.2 and 2.3).
+///
+/// `resolve_intrinsic_sizes` stops at growth limits that the same item raises afterwards.
+fn complete_spanned_bases(tracks: &mut [ResolvedTrack], contributions: &[TrackContribution]) {
+    let mut spanning: Vec<_> = contributions.iter().filter(|item| item.span > 1).collect();
+    spanning.sort_by_key(|item| item.span);
+    for item in spanning {
+        let end = (item.start + item.span).min(tracks.len());
+        let Some(spanned) = tracks.get_mut(item.start..end) else {
+            continue;
+        };
+        if !spanned.iter().any(ResolvedTrack::is_sized_by_items) {
+            continue;
+        }
+        let bases: f32 = spanned.iter().map(|track| track.base).sum();
+        let affected = |track: &ResolvedTrack| track.is_sized_by_items() && !track.is_flexible();
+        let left = grow_bases(spanned, item.min_content - bases, affected);
+        grow_bases(spanned, left, |track| {
+            !track.is_sized_by_items() && !track.is_flexible()
+        });
+    }
+}
+
 /// Distribute extra min-content space across spanned track bases (§12.5).
 ///
 /// Extra space = item contribution - sum of spanned track bases.
@@ -318,7 +396,10 @@ fn distribute_extra_to_bases(
         return;
     }
 
-    let intrinsic_count = tracks[start..end].iter().filter(|t| t.intrinsic).count();
+    let intrinsic_count = tracks[start..end]
+        .iter()
+        .filter(|t| t.is_sized_by_items())
+        .count();
 
     if intrinsic_count > 0 {
         distribute_evenly_with_freeze(tracks, start, end, extra, true, true);
@@ -348,7 +429,10 @@ fn distribute_extra_to_limits(
         return;
     }
 
-    let intrinsic_count = tracks[start..end].iter().filter(|t| t.intrinsic).count();
+    let intrinsic_count = tracks[start..end]
+        .iter()
+        .filter(|t| t.is_sized_by_items())
+        .count();
 
     if intrinsic_count > 0 {
         distribute_evenly_with_freeze(tracks, start, end, extra, true, false);
@@ -376,7 +460,7 @@ fn distribute_evenly_with_freeze(
     // Each iteration freezes at least one track, so at most `count` iterations.
     for _ in 0..count {
         let eligible: usize = (0..count)
-            .filter(|&i| !frozen[i] && (!intrinsic_only || tracks[start + i].intrinsic))
+            .filter(|&i| !frozen[i] && (!intrinsic_only || tracks[start + i].is_sized_by_items()))
             .count();
         if eligible == 0 || remaining <= 0.0 {
             break;
@@ -387,7 +471,7 @@ fn distribute_evenly_with_freeze(
         let mut newly_frozen = false;
 
         for i in 0..count {
-            if frozen[i] || (intrinsic_only && !tracks[start + i].intrinsic) {
+            if frozen[i] || (intrinsic_only && !tracks[start + i].is_sized_by_items()) {
                 continue;
             }
             let track = &tracks[start + i];
@@ -407,7 +491,7 @@ fn distribute_evenly_with_freeze(
         if !newly_frozen {
             // No freezing needed — distribute evenly.
             for i in 0..count {
-                if frozen[i] || (intrinsic_only && !tracks[start + i].intrinsic) {
+                if frozen[i] || (intrinsic_only && !tracks[start + i].is_sized_by_items()) {
                     continue;
                 }
                 if to_base {
@@ -429,12 +513,11 @@ fn distribute_evenly_with_freeze(
 
 /// Resolve a `TrackBreadth` as a minimum value (CSS Grid §12.3).
 fn resolve_breadth_as_min(
-    breadth: &elidex_plugin::TrackBreadth,
+    breadth: &TrackBreadth,
     available: f32,
     min_content: f32,
     max_content: f32,
 ) -> f32 {
-    use elidex_plugin::TrackBreadth;
     match breadth {
         TrackBreadth::Length(px) => *px,
         TrackBreadth::Percentage(pct) => available * pct / 100.0,
@@ -450,12 +533,11 @@ fn resolve_breadth_as_min(
 
 /// Resolve a `TrackBreadth` as a maximum value (CSS Grid §12.3).
 fn resolve_breadth_as_max(
-    breadth: &elidex_plugin::TrackBreadth,
+    breadth: &TrackBreadth,
     available: f32,
     min_content: f32,
     max_content: f32,
 ) -> f32 {
-    use elidex_plugin::TrackBreadth;
     match breadth {
         TrackBreadth::Length(px) => *px,
         TrackBreadth::Percentage(pct) => available * pct / 100.0,
@@ -532,6 +614,7 @@ mod tests {
             span,
             min_content: min,
             max_content: max,
+            minimum: None,
         }
     }
 
@@ -547,6 +630,8 @@ mod tests {
             collapsed: &vec![false; definitions.len()],
             available: Some(available),
             gap: 0.0,
+            equal_shares: false,
+            flexible_minimum: true,
             stretch,
         })
     }

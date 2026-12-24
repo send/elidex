@@ -6,7 +6,7 @@
 //!
 //! Object-related built-ins are in `natives_object.rs`.
 
-use super::value::{JsValue, NativeContext, ObjectKind, PropertyKey, VmError};
+use super::value::{JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, VmError};
 use super::VmInner;
 
 // -- Global functions -------------------------------------------------------
@@ -436,63 +436,71 @@ pub(super) fn native_error_to_string(
     Ok(JsValue::String(result_id))
 }
 
-/// Initialize `.name` / `.message` on an already-resolved error
-/// instance (given `this` as `JsValue::Object`).  The receiver is
-/// resolved by each native ctor wrapper via
-/// `VmInner::ensure_instance_or_alloc` so this helper is a pure init
-/// step regardless of `new` vs call-mode.
+/// Initialize `.name` / `.message` on `receiver`, which each constructor gets
+/// from [`error_receiver`], and return it.
 fn error_ctor_impl(
     ctx: &mut NativeContext<'_>,
-    this: JsValue,
+    receiver: ObjectId,
     args: &[JsValue],
     error_name: &str,
 ) -> Result<JsValue, VmError> {
-    if let JsValue::Object(id) = this {
-        // §20.5.1.1 step 3/4 specifies own `.name` and `.message` as
-        // `{W, ¬E, C}` (CreateNonEnumerableDataPropertyOrThrow); that
-        // matches `PropertyAttrs::METHOD`.  Observable via
-        // `JSON.stringify(new Error(...))` and `Object.keys(...)`.
-        let name_key = PropertyKey::String(ctx.vm.well_known.name);
-        let name_val = JsValue::String(ctx.intern(error_name));
-        ctx.vm.define_shaped_property(
-            id,
-            name_key,
-            super::value::PropertyValue::Data(name_val),
-            super::shape::PropertyAttrs::METHOD,
-        );
-        // §20.5.1.1 step 4: only set `message` when the argument is not
-        // undefined.  Otherwise, `.message` falls through to
-        // Error.prototype.message (which is the empty string).
-        if let Some(&msg) = args.first() {
-            if !matches!(msg, JsValue::Undefined) {
-                let msg_id = ctx.to_string_val(msg)?;
-                let msg_key = PropertyKey::String(ctx.vm.well_known.message);
-                ctx.vm.define_shaped_property(
-                    id,
-                    msg_key,
-                    super::value::PropertyValue::Data(JsValue::String(msg_id)),
-                    super::shape::PropertyAttrs::METHOD,
-                );
-            }
+    // §20.5.1.1 step 3 defines `message` as `{W, ¬E, C}`
+    // (CreateNonEnumerableDataPropertyOrThrow), which is
+    // `PropertyAttrs::METHOD`.  The own `name` is the VM's: the spec defines
+    // `name` on the prototypes only (`#11-vm-native-error-prototypes`).
+    let name_key = PropertyKey::String(ctx.vm.well_known.name);
+    let name_val = JsValue::String(ctx.intern(error_name));
+    ctx.vm.define_shaped_property(
+        receiver,
+        name_key,
+        super::value::PropertyValue::Data(name_val),
+        super::shape::PropertyAttrs::METHOD,
+    );
+    // §20.5.1.1 step 3: only set `message` when the argument is not
+    // undefined.  Otherwise, `.message` falls through to
+    // Error.prototype.message (which is the empty string).
+    if let Some(&msg) = args.first() {
+        if !matches!(msg, JsValue::Undefined) {
+            let msg_id = ctx.to_string_val(msg)?;
+            let msg_key = PropertyKey::String(ctx.vm.well_known.message);
+            ctx.vm.define_shaped_property(
+                receiver,
+                msg_key,
+                super::value::PropertyValue::Data(JsValue::String(msg_id)),
+                super::shape::PropertyAttrs::METHOD,
+            );
         }
     }
-    Ok(this)
+    Ok(JsValue::Object(receiver))
 }
 
-/// Entry wrapper shared by all plain Error-family ctors.  Resolves the
-/// receiver via `ensure_instance_or_alloc` (reusing `new`-mode's
-/// pre-allocated receiver, allocating fresh in call-mode with
-/// `Error.prototype` — all plain subclasses share that prototype in
-/// elidex; AggregateError has its own and uses a different entry).
+/// The receiver step of every error constructor, OrdinaryCreateFromConstructor
+/// with « `[[ErrorData]]` » (§20.5.1.1, §20.5.6.1.1 and §20.5.7.1.1, step 2 of
+/// each): in construct mode the object `do_new` allocated, in call mode a fresh
+/// one on `prototype`.
+fn error_receiver(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    prototype: Option<ObjectId>,
+) -> ObjectId {
+    let JsValue::Object(id) = ctx.vm.ensure_instance_or_alloc(this, prototype, ctx.mode) else {
+        unreachable!("ensure_instance_or_alloc always returns an Object");
+    };
+    ctx.vm.promote_to_error(id);
+    id
+}
+
+/// Entry wrapper shared by all plain Error-family ctors.  In call mode they all
+/// allocate on `Error.prototype`, which the plain subclasses share in elidex;
+/// AggregateError has its own prototype and uses a different entry.
 fn error_entry(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
     error_name: &str,
 ) -> Result<JsValue, VmError> {
-    let receiver = ctx
-        .vm
-        .ensure_instance_or_alloc(this, ctx.vm.error_prototype, ctx.mode);
+    let prototype = ctx.vm.error_prototype;
+    let receiver = error_receiver(ctx, this, prototype);
     error_ctor_impl(ctx, receiver, args, error_name)
 }
 
@@ -555,9 +563,8 @@ pub(super) fn native_wasm_compile_error_constructor(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let receiver =
-        ctx.vm
-            .ensure_instance_or_alloc(this, ctx.vm.wasm_compile_error_prototype, ctx.mode);
+    let prototype = ctx.vm.wasm_compile_error_prototype;
+    let receiver = error_receiver(ctx, this, prototype);
     error_ctor_impl(ctx, receiver, args, "CompileError")
 }
 
@@ -570,9 +577,8 @@ pub(super) fn native_wasm_link_error_constructor(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let receiver =
-        ctx.vm
-            .ensure_instance_or_alloc(this, ctx.vm.wasm_link_error_prototype, ctx.mode);
+    let prototype = ctx.vm.wasm_link_error_prototype;
+    let receiver = error_receiver(ctx, this, prototype);
     error_ctor_impl(ctx, receiver, args, "LinkError")
 }
 
@@ -585,13 +591,12 @@ pub(super) fn native_wasm_runtime_error_constructor(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let receiver =
-        ctx.vm
-            .ensure_instance_or_alloc(this, ctx.vm.wasm_runtime_error_prototype, ctx.mode);
+    let prototype = ctx.vm.wasm_runtime_error_prototype;
+    let receiver = error_receiver(ctx, this, prototype);
     error_ctor_impl(ctx, receiver, args, "RuntimeError")
 }
 
-/// `AggregateError(errors, message)` — §20.5.7.1.
+/// `AggregateError(errors, message)` — ECMA-262 §20.5.7.1.1.
 ///
 /// Differs from the other error constructors by taking `errors` (an
 /// iterable) as its *first* argument and `message` as its second; sets
@@ -610,8 +615,9 @@ pub(super) fn native_aggregate_error_constructor(
     };
     let message_arg = args.get(1).copied();
 
-    // Collect errors via the iterator protocol (§20.5.7.1 step 3:
-    // IteratorToList on the errors argument).
+    // Collect errors via the iterator protocol (ECMA-262 §20.5.7.1.1 step 5:
+    // IteratorToList on the errors argument).  Run here before step 3's
+    // `message`, unlike the spec (`#11-vm-aggregate-error-step-order`).
     let Some(iter) = ctx.vm.resolve_iterator(errors_arg)? else {
         return Err(VmError::type_error(
             "AggregateError errors argument is not iterable",
@@ -620,11 +626,11 @@ pub(super) fn native_aggregate_error_constructor(
     let list = ctx.vm.collect_iterator(iter)?;
     let errors_array = ctx.vm.create_array_object(list);
 
-    // §20.5.7.1 step 1-2: AggregateError is callable — in call-mode
+    // ECMA-262 §20.5.7.1.1 steps 1-2: AggregateError is callable — in call-mode
     // `this` is globalThis / undefined, so allocate a fresh instance
     // with the AggregateError prototype (chained to Error.prototype).
     //
-    // Root `errors_array` *before* calling `ensure_instance_or_alloc`
+    // Root `errors_array` *before* calling `error_receiver`
     // — that call may hit `alloc_object` for a fresh instance in
     // call-mode, and if GC fires the Rust-local `errors_array` is
     // otherwise unreachable.  Then root the receiver across
@@ -634,16 +640,12 @@ pub(super) fn native_aggregate_error_constructor(
     // don't leak temp roots on the VM stack when ToString throws.
     let stack_root = ctx.vm.stack.len();
     ctx.vm.stack.push(JsValue::Object(errors_array));
-    let receiver =
-        ctx.vm
-            .ensure_instance_or_alloc(this, ctx.vm.aggregate_error_prototype, ctx.mode);
-    ctx.vm.stack.push(receiver);
+    let prototype = ctx.vm.aggregate_error_prototype;
+    let receiver = error_receiver(ctx, this, prototype);
+    ctx.vm.stack.push(JsValue::Object(receiver));
 
-    let JsValue::Object(id) = receiver else {
-        unreachable!("ensure_instance_or_alloc always returns an Object");
-    };
-    // §20.5.7.1 step 4-5: set .name + optional .message via the shared
-    // Error constructor path (with "AggregateError").
+    // ECMA-262 §20.5.7.1.1 step 3: optional .message, via the shared Error
+    // constructor path, which also sets the VM's own .name.
     let init_result = error_ctor_impl(
         ctx,
         receiver,
@@ -654,17 +656,18 @@ pub(super) fn native_aggregate_error_constructor(
         ctx.vm.stack.truncate(stack_root);
         return Err(e);
     }
-    // .errors — non-enumerable, writable, configurable per §20.5.7.3.
+    // .errors — non-enumerable, writable, configurable per ECMA-262
+    // §20.5.7.1.1 step 6.
     // `METHOD` encodes `{W, ¬E, C}`, which matches the spec descriptor.
     let errors_key = PropertyKey::String(ctx.vm.well_known.errors);
     ctx.vm.define_shaped_property(
-        id,
+        receiver,
         errors_key,
         super::value::PropertyValue::Data(JsValue::Object(errors_array)),
         super::shape::PropertyAttrs::METHOD,
     );
     ctx.vm.stack.truncate(stack_root);
-    Ok(receiver)
+    Ok(JsValue::Object(receiver))
 }
 
 // -- Array constructor & static methods --------------------------------------

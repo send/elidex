@@ -34,6 +34,17 @@ impl ObjectKind {
             false
         }
     }
+
+    /// Whether an object of this kind has exactly the own properties in its
+    /// `storage`, with the ordinary internal methods (ECMA-262 §10.1), so that
+    /// a fast path may use the storage directly. An error instance is an
+    /// ordinary object (§20.5.4). The membership is VM-defined: it lists the
+    /// kinds whose fast paths have been checked, not every kind this is true
+    /// of. `Array` keeps its own arm where a site has one.
+    #[inline]
+    pub(super) fn has_plain_own_properties(&self) -> bool {
+        matches!(self, Self::Ordinary | Self::Error)
+    }
 }
 
 #[cfg(feature = "engine")]

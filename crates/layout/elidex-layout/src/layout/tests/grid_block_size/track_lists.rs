@@ -42,19 +42,22 @@ fn subgrids() {
         0 0 300 40 | 0 10 300 30 | 0 0 300 10
         = padding on the columns
         G;grid-template-columns:auto auto{display:grid;grid-template-columns:subgrid;width:80px;padding:0 5px{~height:10px}}{width:50px;height:10px}
-        0 0 300 10 | 0 0 90 10 | 90 0 50 10
+        0 0 300 10 | 0 0 170 10 | 170 0 50 10
         = min-height
         G;{SUBROWS;min-height:100px{~height:20px}}
         0 0 300 20 | 0 0 300 20
-        = height: G2
+        = height
         G;{SUBROWS;height:50px{~height:20px}}
-        0 0 300 50 | 0 0 300 50
-        = height, on the columns of a vertical subgrid: G2
-        G;{display:grid;grid-template-columns:subgrid;writing-mode:vertical-rl;height:50px{~width:10px;height:20px}}
-        0 0 300 50 | 0 0 10 50
-        = no parent grid: G2
-        G;grid-template-rows:subgrid;min-height:100px{20}
         0 0 300 20 | 0 0 300 20
+        = height, on the columns of a vertical subgrid
+        G;{display:grid;grid-template-columns:subgrid;writing-mode:vertical-rl;height:50px{~width:10px;height:20px}}
+        0 0 300 20 | 0 0 300 20
+        = width, on the rows of a vertical subgrid
+        G;grid-template-columns:auto auto{SUBROWS;writing-mode:vertical-rl;width:80px{~width:20px;height:10px}}{width:50px;height:10px}
+        0 0 300 10 | 0 0 135 10 | 135 0 50 10
+        = no parent grid
+        G;grid-template-rows:subgrid;min-height:100px{20}
+        0 0 300 100 | 0 0 300 100
         ",
     );
 }
