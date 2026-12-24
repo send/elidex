@@ -310,6 +310,18 @@ impl VmInner {
             ("toString", native_symbol_prototype_to_string),
             ("valueOf", native_symbol_prototype_value_of),
         ]);
+        let getter =
+            self.create_native_with_arity("get description", super::natives_symbol::description, 0);
+        let key = PropertyKey::String(self.strings.intern("description"));
+        self.define_shaped_property(
+            proto_id,
+            key,
+            PropertyValue::Accessor {
+                getter: Some(getter),
+                setter: None,
+            },
+            PropertyAttrs::ES_BUILTIN_ACCESSOR,
+        );
         // §20.4.3.5 `Symbol.prototype [ %Symbol.toPrimitive% ]` — `{ ¬W, ¬E, C }`,
         // a symbol-keyed property, so it is defined explicitly (as for Date).
         let to_prim_fn = self
@@ -374,6 +386,7 @@ impl VmInner {
             ("isConcatSpreadable", wk.is_concat_spreadable),
             ("replace", wk.replace),
             ("match", wk.r#match),
+            ("unscopables", wk.unscopables), // ECMA-262 §20.4.2.18
         ];
         for (prop_name, sid) in well_known_props {
             let key = PropertyKey::String(self.strings.intern(prop_name));

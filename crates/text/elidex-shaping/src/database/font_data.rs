@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use linebender_resource_handle::{Blob, FontData};
+use linebender_resource_handle::Blob;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum FileKey {
@@ -61,14 +61,14 @@ impl FontFiles {
         Self { slot_of, slots }
     }
 
-    pub(super) fn get(&self, db: &fontdb::Database, id: fontdb::ID) -> Option<FontData> {
+    pub(super) fn get(&self, db: &fontdb::Database, id: fontdb::ID) -> Option<(&Blob<u8>, u32)> {
         let index = db.face(id)?.index;
         let slot = &self.slots[*self.slot_of.get(&id)?];
         let blob = slot.blob.get_or_init(|| match &slot.origin {
             Origin::Path(path) => std::fs::read(path).ok().map(Blob::from),
             Origin::Binary(data) => Some(Blob::new(Arc::clone(data))),
         });
-        Some(FontData::new(blob.clone()?, index))
+        Some((blob.as_ref()?, index))
     }
 }
 

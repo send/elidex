@@ -6,11 +6,14 @@
 //! [`super::VmInner::install_url_members`]; the matching write
 //! halves live in [`super::setters`].
 //!
-//! All functions delegate the formatting + intern dance to
+//! The component strings come from
+//! [`elidex_dom_api::element::url_components`]; interning them is left to
 //! [`super::url_component`], which holds the shared GC-safe
 //! borrow-then-intern pattern.  The brand check
 //! [`super::require_url_this`] runs first and converts the
 //! receiver to a `URL`-typed `ObjectId` before any state read.
+
+use elidex_dom_api::element::url_components;
 
 use super::super::super::value::{JsValue, NativeContext, VmError};
 use super::{require_url_this, url_component};
@@ -38,7 +41,7 @@ pub(super) fn native_url_get_origin(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_url_this(ctx, this, "origin")?;
-    url_component(ctx, id, |u| u.origin().ascii_serialization())
+    url_component(ctx, id, url_components::origin)
 }
 
 pub(super) fn native_url_get_protocol(
@@ -48,7 +51,7 @@ pub(super) fn native_url_get_protocol(
 ) -> Result<JsValue, VmError> {
     let id = require_url_this(ctx, this, "protocol")?;
     // Spec mandates the trailing `:` (WHATWG URL §6.1 "protocol getter").
-    url_component(ctx, id, |u| format!("{}:", u.scheme()))
+    url_component(ctx, id, url_components::protocol)
 }
 
 pub(super) fn native_url_get_username(
@@ -57,7 +60,7 @@ pub(super) fn native_url_get_username(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_url_this(ctx, this, "username")?;
-    url_component(ctx, id, |u| u.username().to_string())
+    url_component(ctx, id, url_components::username)
 }
 
 pub(super) fn native_url_get_password(
@@ -66,7 +69,7 @@ pub(super) fn native_url_get_password(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_url_this(ctx, this, "password")?;
-    url_component(ctx, id, |u| u.password().unwrap_or("").to_string())
+    url_component(ctx, id, url_components::password)
 }
 
 /// `host` IDL attribute — `hostname[:port]`.  Port is omitted when
@@ -78,11 +81,7 @@ pub(super) fn native_url_get_host(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_url_this(ctx, this, "host")?;
-    url_component(ctx, id, |u| match (u.host_str(), u.port()) {
-        (Some(h), Some(p)) => format!("{h}:{p}"),
-        (Some(h), None) => h.to_string(),
-        (None, _) => String::new(),
-    })
+    url_component(ctx, id, url_components::host)
 }
 
 pub(super) fn native_url_get_hostname(
@@ -91,7 +90,7 @@ pub(super) fn native_url_get_hostname(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_url_this(ctx, this, "hostname")?;
-    url_component(ctx, id, |u| u.host_str().unwrap_or("").to_string())
+    url_component(ctx, id, url_components::hostname)
 }
 
 pub(super) fn native_url_get_port(
@@ -100,9 +99,7 @@ pub(super) fn native_url_get_port(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_url_this(ctx, this, "port")?;
-    url_component(ctx, id, |u| {
-        u.port().map_or(String::new(), |p| p.to_string())
-    })
+    url_component(ctx, id, url_components::port)
 }
 
 pub(super) fn native_url_get_pathname(
@@ -111,7 +108,7 @@ pub(super) fn native_url_get_pathname(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_url_this(ctx, this, "pathname")?;
-    url_component(ctx, id, |u| u.path().to_string())
+    url_component(ctx, id, url_components::pathname)
 }
 
 /// `search` IDL attribute — `?`-prefixed query when non-empty,
@@ -123,10 +120,7 @@ pub(super) fn native_url_get_search(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_url_this(ctx, this, "search")?;
-    url_component(ctx, id, |u| match u.query() {
-        Some(q) if !q.is_empty() => format!("?{q}"),
-        _ => String::new(),
-    })
+    url_component(ctx, id, url_components::search)
 }
 
 /// `searchParams` IDL attribute (read-only) — return the linked
@@ -167,8 +161,5 @@ pub(super) fn native_url_get_hash(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_url_this(ctx, this, "hash")?;
-    url_component(ctx, id, |u| match u.fragment() {
-        Some(f) if !f.is_empty() => format!("#{f}"),
-        _ => String::new(),
-    })
+    url_component(ctx, id, url_components::hash)
 }
