@@ -39,8 +39,8 @@ pub struct StackResult {
     /// Whether the content laid out here, up to `break_token` if there is one, is larger
     /// than the space the fragmentainer has. No token says only that no content is left.
     pub overflows: bool,
-    /// Where the content laid out here ends, from the content start. Unlike `height` it
-    /// counts the part of a broken child that is here. `None` if that child does not say.
+    /// Where the content laid out here ends, from the content start. `None` if a broken
+    /// child does not say where its part ends.
     pub extent: Option<f32>,
     /// Propagated forced break-before from first child (CSS Frag L3 §3.1.1).
     pub propagated_break_before: Option<BreakValue>,
