@@ -1,6 +1,8 @@
 //! In which column of a multicol container a part of a broken box lies.
 
-use elidex_ecs::{EcsDom, Entity, InColumn, MAX_ANCESTOR_DEPTH};
+use std::collections::HashSet;
+
+use elidex_ecs::{EcsDom, Entity, InColumn, PseudoElementMarker, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{ComputedStyle, Display};
 
 use super::{containing_box_of, is_absolutely_positioned};
@@ -65,6 +67,37 @@ pub fn column_of(dom: &EcsDom, mut part: ColumnPart, container: Entity) -> Optio
         way.push(parent);
     }
     None
+}
+
+/// Prepare the checked child lists of all parents in the boxes that are broken over columns.
+///
+/// [`column_of`] asks for the parent of each part and of the boxes around it. With a current
+/// list each question is one lookup; without one it reads all siblings. Layout calls this after
+/// its last change of the tree, because such a change makes the lists out of date. Children of
+/// a shadow root, a shadow host or a slot have no such list and are asked for as before.
+pub fn prepare_parents_in_columns(dom: &mut EcsDom) {
+    if dom.fragment_tree().is_empty() {
+        return;
+    }
+    let nodes = dom.fragment_tree().nodes();
+    let mut open: Vec<Entity> = nodes.iter().filter_map(|node| node.entity).collect();
+    // A broken box can be in another one, and each has a node for each of its columns.
+    let mut seen = HashSet::new();
+    while let Some(parent) = open.pop() {
+        if !seen.insert(parent) {
+            continue;
+        }
+        let children = dom.composed_children(parent);
+        // One child is enough, but not a `::before` or `::after`: it is not asked for by list.
+        let world = dom.world();
+        let ordinary = children
+            .iter()
+            .find(|&&child| !world.satisfies::<&PseudoElementMarker>(child));
+        if let Some(&child) = ordinary {
+            let _ = dom.prepare_flat_tree_parent(child);
+        }
+        open.extend(children);
+    }
 }
 
 fn is_absolute(dom: &EcsDom, node: Entity) -> bool {

@@ -14,6 +14,7 @@ use elidex_text::FontDatabase;
 use std::fmt::Write as _;
 
 mod blocks;
+mod changes;
 mod paper;
 
 mod records;
