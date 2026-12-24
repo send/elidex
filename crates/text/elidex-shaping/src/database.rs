@@ -168,7 +168,16 @@ impl FontDatabase {
     /// Returns `None` if the ID is invalid or the file could not be read.
     #[must_use]
     pub fn font_data(&self, id: fontdb::ID) -> Option<FontData> {
-        self.files.get(&self.db, id)
+        let (file, index) = self.files.get(&self.db, id)?;
+        Some(FontData::new(file.clone(), index))
+    }
+
+    /// The same file as [`font_data`](Self::font_data), borrowed: from the
+    /// [`system`](Self::system) database it lives as long as the process.
+    #[must_use]
+    pub fn font_file(&self, id: fontdb::ID) -> Option<(&[u8], u32)> {
+        let (file, index) = self.files.get(&self.db, id)?;
+        Some((file.data(), index))
     }
 
     /// Provides raw font data access for a given font ID.

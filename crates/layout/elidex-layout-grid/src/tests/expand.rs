@@ -239,7 +239,7 @@ fn a_cap_limits_the_contribution_of_an_item_with_a_known_minimum() {
         for available in [None, Some(300.0)] {
             assert_eq!(
                 rows(
-                    &[definition.clone()],
+                    std::slice::from_ref(definition),
                     &[(0, 1, content, minimum)],
                     available
                 ),

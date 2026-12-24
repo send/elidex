@@ -222,7 +222,7 @@ fn multicol_whole_in_column_block_has_no_box_fragment() {
 fn multicol_balanced_midbreak_no_probe_leftover() {
     // F1 (definitive-pass-only write): balanced fill re-lays via ≤12 probe passes
     // (`probe_total_height` + binary search), but box fragments are committed ONLY
-    // in `position_column_fragments`, which runs ONLY on the definitive pass — so a
+    // in `commit_columns`, which runs ONLY on the definitive pass — so a
     // mid-break div ends with EXACTLY its 2 real per-column fragments, no probe
     // garbage accumulated in the append-only fragment tree. (The store analogue of
     // `multicol_balanced_persists_one_fragment_per_run`.)

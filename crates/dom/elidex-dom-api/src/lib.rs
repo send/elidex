@@ -30,6 +30,7 @@ pub mod document;
 pub mod element;
 pub mod focus;
 pub mod live_collection;
+pub mod location_url;
 pub mod node_methods;
 pub mod range;
 pub mod registry;

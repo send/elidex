@@ -102,7 +102,8 @@ impl PropertyAttrs {
     /// reachability + identity must be carried by the property itself
     /// (`ImageData` `data`/`width`/`height`): non-configurable so `delete` /
     /// redefine cannot corrupt the instance's invariant the way `WEBIDL_RO`
-    /// (configurable) would.
+    /// (configurable) would.  Also the attributes of a `[LegacyUnforgeable]`
+    /// operation (Web IDL §3.7.7).
     pub const WEBIDL_RO_PERMANENT: Self = Self {
         writable: false,
         enumerable: true,
@@ -125,7 +126,8 @@ impl PropertyAttrs {
         is_accessor: true,
     };
 
-    /// The accessor of a `[LegacyUnforgeable]` attribute: `{E, ¬C}`.
+    /// Accessor of a `[LegacyUnforgeable]` attribute (Web IDL §3.7.6): enumerable
+    /// and **non-configurable**. The operations use [`Self::WEBIDL_RO_PERMANENT`].
     pub const WEBIDL_UNFORGEABLE_ACCESSOR: Self = Self {
         writable: false,
         enumerable: true,

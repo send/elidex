@@ -174,6 +174,7 @@ mod tests_json_shortcut_date;
 #[cfg(feature = "engine")]
 mod tests_live_pairs;
 mod tests_location;
+mod tests_location_setters;
 mod tests_m4_10_2;
 mod tests_m4_11;
 mod tests_markup_scripts;
