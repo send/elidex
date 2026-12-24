@@ -78,7 +78,7 @@ fn this_symbol_value(
     }
 }
 
-/// ECMA-262 §20.4.3.2 returns the original [[Description]] string or undefined.
+/// ECMA-262 §20.4.3.2 returns the original `[[Description]]` string or undefined.
 pub(super) fn description(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
