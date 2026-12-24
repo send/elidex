@@ -53,6 +53,7 @@ mod abspos_area;
 mod alignment_box;
 mod baseline;
 mod blockification;
+mod expand;
 mod fragmentation;
 mod placement;
 mod references;

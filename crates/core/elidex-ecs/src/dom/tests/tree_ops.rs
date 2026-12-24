@@ -266,13 +266,7 @@ fn for_each_shadow_inclusive_descendant_deep_tree_no_overflow() {
     // mutation, so an adversarial deep DOM was a reachable
     // stack-overflow vector before this fix.
     let mut dom = EcsDom::new();
-    let root = elem(&mut dom, "div");
-    let mut current = root;
-    for _ in 0..5000 {
-        let child = elem(&mut dom, "span");
-        let _ = dom.append_child(current, child);
-        current = child;
-    }
+    let root = deep_tree_root(&mut dom, 5000);
     let mut visited = 0usize;
     dom.for_each_shadow_inclusive_descendant(root, &mut |_entity| {
         visited += 1;

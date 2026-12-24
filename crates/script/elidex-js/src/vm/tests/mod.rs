@@ -36,6 +36,7 @@ mod tests_callframe_construct_mode;
 #[cfg(feature = "engine")]
 mod tests_canvas;
 mod tests_captured_bindings;
+mod tests_catch_pattern;
 mod tests_character_data;
 mod tests_child_node_mixin;
 mod tests_class_fields_gc;
