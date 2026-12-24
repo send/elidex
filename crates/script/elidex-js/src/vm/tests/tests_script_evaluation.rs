@@ -5,7 +5,7 @@
 //! (§13.4), which those declarations now are.
 
 use super::super::Vm;
-use super::{arm_gc_at_alloc, armed_gc_fired, assert_eval_string};
+use super::{arm_gc_at_alloc, armed_gc_fired, assert_eval_number, assert_eval_string};
 use crate::bytecode::disasm::disassemble_script;
 
 /// The attributes of an own property of the global object: `WEC`, `-` for a
@@ -196,9 +196,9 @@ fn the_last_duplicate_function_wins() {
         format!("(() => {{ return d(); {twice} }})()"),
         format!("class C {{ static {{ {twice} this.n = d() }} }} C.n"),
     ] {
-        assert_eval_string(&mut Vm::new(), &source, "2");
+        assert_eval_number(&mut Vm::new(), &source, 2.0);
     }
-    assert_refused(&mut Vm::new(), &format!("{{ {twice} }}"), "SyntaxError");
+    assert_refused(&mut Vm::new(), &format!("{{ {twice} }}"), "CompileError");
 }
 
 /// S11: the function is created first, then the `var` statement assigns.
@@ -274,7 +274,7 @@ fn var_through_a_lexical_binding_is_a_syntax_error() {
     ] {
         let mut vm = Vm::new();
         let script = format!("globalThis.ran = 1; {source}");
-        assert_refused(&mut vm, &script, "SyntaxError");
+        assert_refused(&mut vm, &script, "CompileError");
         assert_true(&mut vm, "!('ran' in globalThis) && !('x' in globalThis)");
     }
     for source in [
