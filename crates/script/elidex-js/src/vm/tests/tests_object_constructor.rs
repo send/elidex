@@ -102,15 +102,10 @@ fn generic_object_prototype_tostring_builtin_tags() {
         eval_string("Object.prototype.toString.call(function () {})"),
         "[object Function]" // step 7
     );
-    // NB: `new Error('e')` tags "[object Object]", NOT "[object Error]", because
-    // a user-constructed Error is an ordinary object on `Error.prototype`, not
-    // `ObjectKind::Error` (only the throw path at `ops.rs` produces that kind).
-    // That Error-object dual-representation gap is pre-existing and out of this
-    // builtin-tag slice's scope (step 8, not the wrapper/Arguments residual);
-    // tracked as a candidate slot in this PR's plan-memo §7.
+    // An object made by an Error constructor has [[ErrorData]] (§20.5.4).
     assert_eq!(
         eval_string("Object.prototype.toString.call(new Error('e'))"),
-        "[object Object]"
+        "[object Error]" // step 8
     );
     assert_eq!(
         eval_string("Object.prototype.toString.call(/re/)"),

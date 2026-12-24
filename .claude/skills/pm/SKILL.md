@@ -139,6 +139,7 @@ N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.
 - PM の答えは名指ししたものだけを許可する。driver session の harness 許可ダイアログは PM が答えられない。
 - lane への答えは方向だけ。文面を PM が書かない (PM 282)。
 - **lens が全行一致した判断は決めて事後に報告する** (PM 1361、PM と architect の判断に効く)。事前に聞くものの一覧の正は memory の `feedback_consult-pm-before-asking-user.md` (ここに書き写さない)。
+- 頁に触れない物 (道具・検査・安全の備え・測定の仕組み) を作る・足す依頼は、次のどれかで作る前に architect に回す: (1) 見込みが 300 行を越える、(2) 行数か範囲の上限を 1 度でも上げた、(3) それが通るまで lane か user の作業が止まる。
 - **architect の出力の扱いは種類で分かれる**: 裁定 → `/architect` §5.3、構造 review の verdict → `/architect` §4、依存の順序の改訂 → `/architect` §6。`/architect` §2 の user gate の付いた効果は、user の承認が出るまで効かず、lane への指示として中継しない。user の答えを architect に返す時に書くこと (対象の版と認めた効果) は `/architect` §5.3 が正。architect と PM が割れて残った件は user (`/architect` §5.3)。
 
 ### 3.3 決める前・聞く前 (毎回)

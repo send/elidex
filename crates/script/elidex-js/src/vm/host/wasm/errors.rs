@@ -198,12 +198,7 @@ pub(crate) fn wasm_error_to_js_value(ctx: &mut NativeContext<'_>, err: &WasmErro
     let proto = proto.expect(
         "wasm error prototypes populated by install_wasm_error_classes during register_globals",
     );
-    let instance = ctx.vm.alloc_object(Object {
-        kind: ObjectKind::Ordinary,
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: Some(proto),
-        extensible: true,
-    });
+    let instance = ctx.vm.create_error_object(Some(proto));
     let message_sid = ctx.intern(err.message());
     let message_key = PropertyKey::String(ctx.vm.well_known.message);
     ctx.vm.define_shaped_property(

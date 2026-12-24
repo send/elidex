@@ -42,7 +42,10 @@
 #![cfg(feature = "engine")]
 
 use super::super::shape;
-use super::super::value::{JsValue, NativeContext, Object, ObjectKind, PropertyStorage, VmError};
+use super::super::value::{
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
+    PropertyValue, VmError,
+};
 use super::dom_bridge::{
     coerce_first_arg_to_string, coerce_first_arg_to_string_id, invoke_dom_api,
     query_selector_all_snapshot,
@@ -53,10 +56,10 @@ use super::document_accessors::{
     native_document_get_compat_mode, native_document_get_default_view, native_document_get_doctype,
     native_document_get_document_element, native_document_get_document_uri,
     native_document_get_forms, native_document_get_head, native_document_get_hidden,
-    native_document_get_images, native_document_get_links, native_document_get_ready_state,
-    native_document_get_referrer, native_document_get_selection, native_document_get_title,
-    native_document_get_url, native_document_get_visibility_state, native_document_has_focus,
-    native_document_set_title,
+    native_document_get_images, native_document_get_links, native_document_get_location,
+    native_document_get_ready_state, native_document_get_referrer, native_document_get_selection,
+    native_document_get_title, native_document_get_url, native_document_get_visibility_state,
+    native_document_has_focus, native_document_set_location, native_document_set_title,
 };
 #[cfg(feature = "compat-webapi")]
 use super::document_accessors::{native_document_get_cookie, native_document_set_cookie};
@@ -296,6 +299,7 @@ impl super::super::VmInner {
             extensible: true,
         });
         self.document_prototype = Some(proto_id);
+        self.register_document_unforgeables();
         self.install_methods(proto_id, DOCUMENT_METHODS_PRE_LIVE_COLLECTION);
         // Seam-1c (A1 core/compat gate): the live-collection getters route through
         // the general `installs_dom(level)` predicate reading the family's SINGLE
@@ -343,6 +347,49 @@ impl super::super::VmInner {
                 elidex_script_session::HandlerScope::DocumentOnly,
             ],
         );
+    }
+}
+
+impl super::super::VmInner {
+    /// Web IDL §3.7.1 *create an interface object* steps 7–10, for Document:
+    /// `location` is its one `[LegacyUnforgeable]` member (HTML §3.1.1 IDL).
+    fn register_document_unforgeables(&mut self) {
+        let unforgeables = self.alloc_object(Object {
+            kind: ObjectKind::Ordinary,
+            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+            prototype: None,
+            extensible: true,
+        });
+        self.document_unforgeables = Some(unforgeables);
+        let getter = self.create_native_function("get location", native_document_get_location);
+        let setter = self.create_native_function("set location", native_document_set_location);
+        let key = PropertyKey::String(self.strings.intern("location"));
+        self.define_shaped_property(
+            unforgeables,
+            key,
+            PropertyValue::Accessor {
+                getter: Some(getter),
+                setter: Some(setter),
+            },
+            shape::PropertyAttrs::WEBIDL_UNFORGEABLE_ACCESSOR,
+        );
+    }
+
+    /// Web IDL §3.8 *internally create a new object implementing the
+    /// interface*: copy Document's unforgeable properties to a new wrapper.
+    pub(in crate::vm) fn define_document_unforgeables(&mut self, wrapper: ObjectId) {
+        let unforgeables = self
+            .document_unforgeables
+            .expect("create_element_wrapper called before register_document_prototype");
+        let properties: Vec<_> = self
+            .get_object(unforgeables)
+            .storage
+            .iter_properties(&self.shapes)
+            .map(|(key, value, attrs)| (key, *value, attrs))
+            .collect();
+        for (key, value, attrs) in properties {
+            self.define_shaped_property(wrapper, key, value, attrs);
+        }
     }
 }
 
