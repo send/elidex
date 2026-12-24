@@ -195,6 +195,20 @@ impl VmInner {
         );
         self.wire_constructor_global("Number", ctor_id, proto_id);
 
+        // ECMA-262 §21.1.2.12–13: copy the original functions before user code runs.
+        for name in ["parseFloat", "parseInt"] {
+            let key = self.strings.intern(name);
+            let value = self
+                .own_global_data(key)
+                .expect("parser installed before Number");
+            self.define_shaped_property(
+                ctor_id,
+                PropertyKey::String(key),
+                PropertyValue::Data(value),
+                PropertyAttrs::METHOD,
+            );
+        }
+
         // Static methods
         let statics: &[(&str, NativeFn)] = &[
             ("isFinite", native_number_is_finite),
