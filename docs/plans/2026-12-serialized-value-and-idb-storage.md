@@ -315,10 +315,10 @@ takes values as well.
 | a. has an interface object, built by a host allocation | Clients; DOMException, DOMRect, DOMRectReadOnly and ImageData made by the engine | the site must pick a constructor | by constructor |
 | b. has an interface object, receiver made by `do_new` | CountQueuingStrategy, ByteLengthQueuingStrategy; `new` of DOMException, DOMRect, DOMRectReadOnly, ImageData | not seen: the allocation is `do_new`'s, correctly an ordinary object | by constructor: a constructible interface object is a global |
 | c. no interface object, reachable from the global object | Navigator, PluginArray, MimeTypeArray, WorkerNavigator, WorkerLocation, Location, History, Performance | the site must pick | by value |
-| d. no interface object, handed out by a method or a callback | ResizeObserverEntry, ResizeObserverSize, IntersectionObserverEntry, MutationRecord, TextMetrics | the site must pick | blind |
+| d. no interface object, handed out by a method or a callback | ResizeObserverEntry, ResizeObserverSize, IntersectionObserverEntry, MutationRecord, TextMetrics | the site must pick | these five through the recipes of `PlatformInterface::ALL`; blind for a later interface of this class |
 
-What remains is class d, and there it is not a forgotten mark but a wrong word: a site that calls an interface
-instance a dictionary or an ordinary object. It is written at the site, in one of two function names. S2a's review
+What remains is an interface of class d that is added later, and there it is not a forgotten mark but a wrong word:
+a site that calls an interface instance a dictionary or an ordinary object. It is written at the site, in one of two function names. S2a's review
 reads every call of `alloc_dictionary_object` and every `alloc_ordinary_object` under `vm/host/` once and lists them in
 the PR. The class disappears when its members get interface objects (§7.2), after which the census sees them.
 
@@ -521,8 +521,8 @@ main over the other's edit to `classify`'s visibility. **DOMException's kind** i
 object", so both hold if E2's predicate accepts that kind. That answer is VM P4's, and having it is an entry
 condition of S2a (§5.4). **Labels**: the connection-queue plan
 (`docs/plans/2026-12-idb-connection-transaction-queue.md`) uses "K1" for an item of its own; here K1 is the key PR.
-**P0 and every lane that edits `vm/`**: it touches the files counted in §4.2, one call per literal, so its landing slot is agreed with
-the other lanes first, and a branch that is open then rewrites its own new literals when it merges main.
+**P0 and every lane that edits `vm/`**: it touches the files counted in §4.2, one call per literal, so it lands in a slot agreed with
+the other lanes, when few open PRs touch `vm/`, and a branch that is open then rewrites its own new literals when it merges main.
 
 ## §5. The PRs
 
@@ -564,9 +564,9 @@ the other lanes first, and a branch that is open then rewrites its own new liter
   (the counts are in §4.2) becomes a constructor call; the ten sites that name the variant without building
   it match `Ordinary(_)`. No behaviour changes: the twenty still have the `Ordinary` kind after P0.
 - **Lines.** 280 added (the module 110, one call per site), 1,000 deleted (each literal is five to six lines).
-- **How.** A scripted rewrite where the literal has the standard four fields, by hand elsewhere; which constructor
-  a site gets is decided per site and is the content of the review. Other lanes edit the same files, so main is
-  merged in often and the PR is kept open briefly; a new literal that arrives with main does not compile, so none is
+- **How.** A rewrite by a script kept in the PR's notes, which holds the choice per site as data; when main moves, the
+  script is run again on the new main instead of repairing by hand. The PR opens and closes within a day; which constructor
+  a site gets is decided per site and is the content of the review. Other lanes edit the same files; a new literal that arrives with main does not compile, so none is
   missed.
 - **Acceptance.** (1) `git grep -n 'ObjectKind::Ordinary' -- crates/script/elidex-js/src/vm` shows construction in
   `vm/ordinary.rs` only. (2) A compile-fail check: a literal written outside that module does not build (a
@@ -693,7 +693,7 @@ Until the second and third land, a platform object in `history.state` or a worke
 | `#11-structured-clone-error-record-fidelity` | unchanged: `Node::Error` carries what `clone_error` copies | E2 | per live ledger |
 | `#11-untrusted-parsers-without-fuzz-check` | no harness in the repository | S1 landed: add the decoder to its list | per live ledger |
 | `#11-idb-origin-backend-not-installed` | must land after S2b and K1; receives: the on-disk format starts at version 1 bytes in a BLOB column and freezes then, `Secret` sealing, Blob bytes out of line or not | its own plan | per live ledger |
-| `#11-interfaces-without-interface-object` (new; Owner CI/tools) | S2a gives the thirteen the kind and keeps their properties; an interface object with accessors on its prototype is a WebIDL-shape fix per interface, and it is what lets the census see class d | S2a landed | 2027-01-31 |
+| `#11-navigator-interface-object-branding` (one program for the whole VM) | S2a gives the thirteen the kind and keeps their properties; an interface object with accessors on its prototype is a WebIDL-shape fix per interface, and it is what lets the census see class d | S2a landed | per live ledger |
 | resizable buffers and length-tracking views in the record | the VM has neither (§4.1) | the PR that adds them to the VM | with that PR |
 | shared buffers and transfer in the record | not in the VM | `#11-messageport-transfer` | per live ledger |
 
