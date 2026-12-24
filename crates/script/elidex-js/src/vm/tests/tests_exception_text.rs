@@ -1,6 +1,8 @@
 //! `VmInner::exception_text` — the text of a reported exception
-//! (`VmInner::report_exception`): a thrown value reads as its Error-like text
-//! or primitive form, and building it runs no user script.
+//! (`VmInner::report_exception`): a thrown object reads as its `name` /
+//! `message`, whether or not it is an error, and a thrown primitive as itself;
+//! building the text runs no user script.  The text is VM-defined ([spec] HTML
+//! §8.1.4.6 *extract error information* step 3).
 
 use super::super::value::{JsValue, VmError};
 use super::super::Vm;
@@ -142,11 +144,83 @@ fn accessors_and_to_string_are_never_called() {
          throw e",
     );
     assert!(text.starts_with("VmError { kind: ThrowValue("), "{text}");
-    // A non-Error object takes the Debug form, its `message` / `toString` unread.
-    let text = thrown_text(
-        &mut vm,
-        "throw { message: 'plain', toString() { hit++; return 's'; } }",
+    // A non-Error object reads like any other: its `message`, and no
+    // `toString`.
+    assert_eq!(
+        thrown_text(
+            &mut vm,
+            "throw { message: 'plain', toString() { hit++; return 's'; } }",
+        ),
+        "Uncaught Error: plain"
     );
-    assert!(text.starts_with("VmError { kind: ThrowValue("), "{text}");
     assert_eq!(hits(&mut vm), 0.0, "no user script ran");
+}
+
+/// A constructor function whose prototype inherits `Error.prototype` or is an
+/// error: how an exception was defined before class syntax.  The thrown object
+/// has no `[[ErrorData]]`.
+#[test]
+fn text_of_a_pre_class_exception() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        thrown_text(
+            &mut vm,
+            "function MyErr(m) { this.message = m; } \
+             MyErr.prototype = Object.create(Error.prototype); \
+             MyErr.prototype.name = 'MyErr'; \
+             throw new MyErr('x')"
+        ),
+        "Uncaught MyErr: x"
+    );
+    assert_eq!(
+        thrown_text(
+            &mut vm,
+            "function OwnErr(m) { this.name = 'OwnErr'; this.message = m; } \
+             OwnErr.prototype = new Error(); \
+             throw new OwnErr('y')"
+        ),
+        "Uncaught OwnErr: y"
+    );
+}
+
+#[test]
+fn text_of_an_object_created_on_an_error_prototype() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        thrown_text(&mut vm, "throw Object.create(TypeError.prototype)"),
+        "Uncaught Error"
+    );
+}
+
+#[test]
+fn text_of_any_object_with_a_readable_name_or_message() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        thrown_text(&mut vm, "throw { name: 'n', message: 'm' }"),
+        "Uncaught n: m"
+    );
+    assert_eq!(thrown_text(&mut vm, "throw Math.max"), "Uncaught max");
+    assert_eq!(
+        thrown_text(&mut vm, "throw class { static name = 'N' }"),
+        "Uncaught N"
+    );
+}
+
+/// Nothing readable, or nothing left after the empty parts are dropped: the
+/// `Debug` form, which says more than an empty line.
+#[test]
+fn text_of_an_object_with_nothing_to_print_is_the_debug_form() {
+    let mut vm = Vm::new();
+    for source in [
+        "throw {}",
+        "throw [1]",
+        "throw { name: '' }",
+        "var e = new Error(''); e.name = ''; throw e",
+    ] {
+        let text = thrown_text(&mut vm, source);
+        assert!(
+            text.starts_with("VmError { kind: ThrowValue("),
+            "{source}: {text}"
+        );
+    }
 }
