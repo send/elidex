@@ -1,7 +1,7 @@
 //! ECMA-262 §§22.1.3.19–20. Positions and template tokens use UTF-16 code units.
 
 use super::coerce::to_object;
-use super::ops::STRING_LEN_LIMIT;
+use super::natives_string::{append_units as append, stringify_result};
 use super::value::{JsValue, NativeContext, ObjectId, PropertyKey, StringId, VmError};
 use crate::wtf16::find_u16;
 
@@ -158,29 +158,6 @@ pub(super) fn replace_string(
     }
     append(&mut output, &ctx.get_u16(string)[end..])?;
     Ok(JsValue::String(ctx.intern_utf16(&output)))
-}
-
-// Prefix and suffix substitutions can grow the output quadratically.
-fn append(output: &mut Vec<u16>, units: &[u16]) -> Result<(), VmError> {
-    if units.len() > STRING_LEN_LIMIT - output.len() {
-        return Err(VmError::range_error("Invalid string length"));
-    }
-    output
-        .try_reserve(units.len())
-        .map_err(|_| VmError::range_error("String allocation failed"))?;
-    output.extend_from_slice(units);
-    Ok(())
-}
-
-// A callback or groups getter can return an otherwise unreachable object.
-// Keep it live through ToString, which can call back into script.
-fn stringify_result(ctx: &mut NativeContext<'_>, value: JsValue) -> Result<StringId, VmError> {
-    if matches!(value, JsValue::Object(_)) {
-        let mut roots = ctx.vm.push_stack_scope();
-        roots.stack.push(value);
-        return NativeContext::new_call(&mut roots).to_string_val(value);
-    }
-    ctx.to_string_val(value)
 }
 
 fn replacement_for_match(

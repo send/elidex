@@ -81,8 +81,19 @@ pub(super) fn idle_wait_timeout(
 /// replay channel. Returns
 /// [`ControlFlow::Break`] to stop the loop (Shutdown / channel disconnect),
 /// [`ControlFlow::Continue`] otherwise.
-#[allow(clippy::too_many_lines)] // Event loop with iframe integration.
 pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> ControlFlow<()> {
+    // `idle_wait_timeout` never exceeds the poll interval, so this caps nothing.
+    pump_turn_within(state, last_frame, DEFAULT_POLL_INTERVAL)
+}
+
+/// [`pump_turn`] that waits at most `max_wait` for a message. A test that sends no
+/// message passes zero, so that its turns do not each wait out the poll interval.
+#[allow(clippy::too_many_lines)] // Event loop with iframe integration.
+fn pump_turn_within(
+    state: &mut ContentState,
+    last_frame: &mut Instant,
+    max_wait: Duration,
+) -> ControlFlow<()> {
     {
         // === Step 0: entry invariant (DOCUMENTED, not a live guard) ===
         // Teardown safety is enforced at the SEAM BOUNDARY, not by the post-drain checks
@@ -123,7 +134,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // Phase-2 apply (step 3, before it) and the R9 bottom drain (step 6, after it)
         // — retiring the old top-of-turn replay batch (a 2nd dispatch channel; §0).
         let msg: Option<BrowserToContent> = if state.deferred_reentrant_messages.is_empty() {
-            let timeout = idle_wait_timeout(state, *last_frame, Instant::now());
+            let timeout = idle_wait_timeout(state, *last_frame, Instant::now()).min(max_wait);
             match state.channel.recv_timeout(timeout) {
                 Ok(m) => Some(m),
                 Err(RecvTimeoutError::Timeout) => None,
