@@ -190,6 +190,10 @@ pub(super) fn trace_work_list(
         ObjectId,
         super::super::host::indexeddb::IdbCursorState,
     >,
+    #[cfg(feature = "engine")] idb_record_states: &std::collections::HashMap<
+        ObjectId,
+        super::super::host::indexeddb::IdbRecordState,
+    >,
     // `#11-crypto-subtle-full` — CryptoKey cached `algorithm` / `usages`
     // wrappers (`[[algorithm_cached]]` / `[[usages_cached]]`, §13.4).  The
     // `ObjectKind::CryptoKey` arm marks both cached `ObjectId`s so they
@@ -453,6 +457,10 @@ pub(super) fn trace_work_list(
             #[cfg(feature = "engine")]
             ObjectKind::IdbIndex => {
                 host::idb_index(obj_idx, idb_index_states, obj_marks, work);
+            }
+            #[cfg(feature = "engine")]
+            ObjectKind::IdbRecord => {
+                host::idb_record(obj_idx, idb_record_states, obj_marks, work);
             }
             #[cfg(feature = "engine")]
             ObjectKind::IdbCursor => {

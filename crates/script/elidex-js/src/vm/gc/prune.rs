@@ -312,6 +312,7 @@ impl VmInner {
             .retain(|id, _| bit_get(marks, id.0));
         self.idb_index_states.retain(|id, _| bit_get(marks, id.0));
         self.idb_cursor_states.retain(|id, _| bit_get(marks, id.0));
+        self.idb_record_states.retain(|id, _| bit_get(marks, id.0));
         // Cache API (D-19 PR-1): prune `Cache` handle-name tuples whose
         // wrapper `ObjectId` was collected (mirrors the IDB side-stores
         // / `headers_states`).

@@ -1325,6 +1325,9 @@ pub enum ObjectKind {
     /// `VmInner::idb_key_range_states`.
     #[cfg(feature = "engine")]
     IdbKeyRange,
+    /// `IDBRecord`; its attribute values are in `VmInner::idb_record_states`.
+    #[cfg(feature = "engine")]
+    IdbRecord,
     /// `IDBIndex` handle (§4.6).  Payload-free brand; the identity tuple
     /// (db / store / index name + owning store handle) lives in
     /// `VmInner::idb_index_states`.  Per-store-instance handle identity is
