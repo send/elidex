@@ -80,7 +80,7 @@ pub(crate) struct BlobData {
 
 impl VmInner {
     /// Allocate `Blob.prototype`, install its accessor / method
-    /// suite, and expose the `Blob` constructor on `globals`.
+    /// suite, and expose the `Blob` constructor on the global object.
     ///
     /// Runs during `register_globals()` after `register_prototypes`.
     ///
@@ -118,7 +118,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name_sid = self.well_known.blob_global;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     fn install_blob_members(&mut self, proto_id: ObjectId) {

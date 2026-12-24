@@ -75,6 +75,7 @@ mod response_install;
 
 pub(super) use response_install::create_response_from_net;
 
+use super::super::shape::PropertyAttrs;
 use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, VmError};
 use super::super::VmInner;
 use super::blob::reject_promise_sync;
@@ -90,10 +91,7 @@ impl VmInner {
     /// after `register_response_global` (so `response_prototype` is
     /// populated when the first fetch response is constructed).
     pub(in crate::vm) fn register_fetch_global(&mut self) {
-        let name = "fetch";
-        let fn_id = self.create_native_function(name, native_fetch);
-        let name_sid = self.strings.intern(name);
-        self.globals.insert(name_sid, JsValue::Object(fn_id));
+        self.register_scope_function("fetch", native_fetch, PropertyAttrs::DATA);
     }
 }
 

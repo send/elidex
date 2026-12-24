@@ -665,7 +665,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name_sid = self.strings.intern(name);
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
         ctor
     }
 }

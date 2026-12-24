@@ -325,11 +325,12 @@ fn an_unhandled_rejection_and_its_microtasks_stay_outside_a_request_event() {
              r.addEventListener('success', () => { log.push('b'); });",
             format!("a,b,{refused}"),
         ),
-        // In the script that made the request: the event comes after it.
+        // In the script that made the request, which runs in a later task: the
+        // transaction starts in one of its own first (IndexedDB §2.7.1 step 2).
         (
             "s.get(1).onsuccess = () => log.push('a');
              Promise.reject(1);",
-            format!("a,{refused}"),
+            format!("{refused},a"),
         ),
         // Between two requests of one transaction, so that it has not ended.
         (
@@ -482,5 +483,37 @@ fn deferred_post_does_not_split_request_and_complete() {
         assert_eq!(vm.get_global("phase"), Some(JsValue::Number(2.0)));
         vm.inner.settle_tasks_and_reactions();
         assert_eq!(vm.get_global("phase"), Some(JsValue::Number(3.0)));
+    });
+}
+
+#[test]
+fn commit_on_inactive_transaction_throws_invalid_state() {
+    with_vm(|vm| {
+        // §4.10 commit() step 1: the transaction must be active.  The second
+        // open's `success` task is queued before `tx` exists, so it runs while
+        // the put is outstanding and after the checkpoint that set `tx`
+        // inactive.  `complete` is logged to tell inactive from finished,
+        // which throws the same exception.
+        vm.eval(
+            "globalThis.__log = [];
+             const open = indexedDB.open('db_commit_inactive', 1);
+             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
+             open.onsuccess = (e) => {
+                 const db = e.target.result;
+                 let tx;
+                 indexedDB.open('db_commit_inactive', 1).onsuccess = () => {
+                     try { tx.commit(); __log.push('no throw'); }
+                     catch (err) { __log.push(err.name); }
+                 };
+                 tx = db.transaction(['s'], 'readwrite');
+                 tx.oncomplete = () => { __log.push('complete'); };
+                 tx.objectStore('s').put('a', 1);
+             };",
+        )
+        .unwrap();
+        assert_eq!(
+            eval_string(vm, "__log.join(',')"),
+            "InvalidStateError,complete"
+        );
     });
 }

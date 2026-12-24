@@ -399,9 +399,10 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(reader_ctor)),
             PropertyAttrs::METHOD,
         );
-        self.globals.insert(
+        self.define_global_property(
             self.well_known.readable_stream_default_reader_global,
-            JsValue::Object(reader_ctor),
+            PropertyValue::Data(JsValue::Object(reader_ctor)),
+            PropertyAttrs::METHOD,
         );
 
         // Install `getReader` on the stream prototype now that the

@@ -1,11 +1,14 @@
 //! Insertion order and keyed access after leaving shared shapes.
 use super::{Property, PropertyKey};
-use std::collections::HashMap;
+use hashbrown::HashMap;
 
 /// Positions never escape this storage. Removal leaves a hole so the next
 /// insertion of the same key appears at the end (OrdinaryOwnPropertyKeys).
 #[derive(Default)]
 pub struct PropertyDictionary {
+    /// Hashes the number of an interned name or a symbol, never the text. A page
+    /// can choose which of those numbers become keys. The hasher is seeded but
+    /// claims no resistance to chosen collisions, so do not use it for strings.
     positions: HashMap<PropertyKey, usize>,
     entries: Vec<Option<(PropertyKey, Property)>>,
 }
@@ -43,7 +46,7 @@ impl PropertyDictionary {
     }
 
     pub(crate) fn insert(&mut self, key: PropertyKey, prop: Property) {
-        use std::collections::hash_map::Entry;
+        use hashbrown::hash_map::Entry;
         match self.positions.entry(key) {
             Entry::Occupied(e) => self.entries[*e.get()] = Some((key, prop)),
             Entry::Vacant(e) => {

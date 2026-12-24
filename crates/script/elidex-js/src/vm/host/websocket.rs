@@ -135,7 +135,7 @@ impl VmInner {
         self.install_websocket_members(proto_id);
 
         let global_sid = self.well_known.websocket_global;
-        install_ctor(
+        let ctor_id = install_ctor(
             self,
             proto_id,
             "WebSocket",
@@ -144,7 +144,7 @@ impl VmInner {
             super::super::value::CallShape::ConstructorOnly,
         );
 
-        install_ws_readystate_constants(self, proto_id, global_sid);
+        install_ws_readystate_constants(self, proto_id, ctor_id);
     }
 
     fn install_websocket_members(&mut self, proto_id: ObjectId) {
@@ -213,10 +213,7 @@ impl VmInner {
 /// Per MIN-3 (plan v1.1): instances do NOT receive own-property
 /// copies — they inherit through the proto chain.  Two install
 /// sites only.
-fn install_ws_readystate_constants(vm: &mut VmInner, proto_id: ObjectId, global_sid: StringId) {
-    let Some(JsValue::Object(ctor_id)) = vm.globals.get(&global_sid).copied() else {
-        return;
-    };
+fn install_ws_readystate_constants(vm: &mut VmInner, proto_id: ObjectId, ctor_id: ObjectId) {
     let constants: [(StringId, u8); 4] = [
         (vm.well_known.ws_connecting_const, 0),
         (vm.well_known.ws_open_const, 1),

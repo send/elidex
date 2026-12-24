@@ -823,7 +823,7 @@ pub enum ObjectKind {
     /// `resize` listener across batch rebinds, Codex R4-B), so it is never
     /// listener-only-rooted (S5-2).  The `window.visualViewport` accessor is
     /// a no-setter RO accessor returning this cached singleton — not a
-    /// writable `globals` entry.
+    /// writable property of the global object.
     ///
     /// GC contract: payload-free — nothing to trace or prune (the
     /// `MediaQueryList`-prototype / `TextEncoder` precedent; per-MQL

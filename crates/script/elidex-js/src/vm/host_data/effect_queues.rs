@@ -21,7 +21,7 @@ use super::engine_feature::HostData;
 ///   rest of the Web Storage family.
 /// - `idb_versionchange_requests` — cross-context IndexedDB version-change
 ///   requests (IndexedDB-3 §4.2, dfn *fire a version change event*),
-///   enqueued by the `indexedDB.open()` upgrade branch.
+///   enqueued for an upgrade that has begun and for a database deletion.
 /// - `window_focus` — `window.focus()` request flag (WHATWG HTML §6.6.6,
 ///   `#dom-window-focus`), set by the `window.focus()` native.
 #[derive(Default)]
@@ -61,8 +61,8 @@ impl HostData {
     }
 
     /// Enqueue a cross-context IndexedDB version-change request
-    /// (IndexedDB-3 §4.2, dfn *fire a version change event*) — called by
-    /// the `indexedDB.open()` upgrade branch.
+    /// (IndexedDB-3 §4.2, dfn *fire a version change event*) — called for an
+    /// upgrade that has begun and for a database deletion.
     pub(crate) fn enqueue_idb_versionchange_request(
         &mut self,
         request: elidex_script_session::IdbVersionChangeRequest,

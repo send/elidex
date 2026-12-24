@@ -121,24 +121,18 @@ impl VmInner {
             shape::PropertyAttrs::METHOD,
         );
         let name_sid = self.well_known.crypto_global;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            shape::PropertyAttrs::METHOD,
+        );
 
-        // `globalThis.crypto` — install eagerly as a data property.
-        // Matches the `navigator` / `performance` precedent of
-        // exposing the singleton on `globalThis` rather than via a
-        // Window getter.  This is the chosen design (not a temporary
-        // shim): there is no concrete trigger to migrate to a
-        // `Window.prototype` accessor, and doing so would be a
-        // JS-observable change to the descriptor shape (data prop
-        // `{value, writable, configurable}` vs accessor
-        // `{get, enumerable, configurable}`) that
-        // `Object.getOwnPropertyDescriptor(globalThis, 'crypto')`
-        // consumers would notice.
+        // `crypto` (Web Cryptography §10, WindowOrWorkerGlobalScope) is
+        // installed eagerly. Read-only accessor in Web IDL §3.7.6; a read-only
+        // data property until `#11-webidl-global-interface-members-own`.
         let instance_id = self.alloc_or_cached_crypto();
-        let crypto_key = PropertyKey::String(self.well_known.crypto_accessor);
-        self.define_shaped_property(
-            self.global_object,
-            crypto_key,
+        self.define_scope_member(
+            self.well_known.crypto_accessor,
             PropertyValue::Data(JsValue::Object(instance_id)),
             shape::PropertyAttrs::WEBIDL_RO,
         );
