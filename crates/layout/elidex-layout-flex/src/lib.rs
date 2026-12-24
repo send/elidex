@@ -55,6 +55,16 @@ pub(crate) fn is_reversed(dir: FlexDirection) -> bool {
     )
 }
 
+/// Whether the cross-axis start of this box is at the right or bottom.
+fn cross_start_is_far(main_horizontal: bool, mode: WritingMode, direction: Direction) -> bool {
+    let flow = WritingModeContext::new(mode, direction);
+    if main_horizontal == flow.is_horizontal() {
+        flow.is_block_reversed()
+    } else {
+        flow.is_inline_reversed() ^ (mode == WritingMode::SidewaysLr)
+    }
+}
+
 impl FlexContext {
     /// CSS Flexbox §9.2: the flex content box owns item percentages even
     /// when an intrinsic probe uses a different available width.
@@ -66,20 +76,15 @@ impl FlexContext {
         )
     }
 
-    /// Whether the cross axis is the inline axis of a horizontal writing mode (a column).
-    fn cross_is_inline_width(&self) -> bool {
-        !self.horizontal && self.writing_mode.is_horizontal()
-    }
-
-    /// Whether the inline-start edge is the right edge of a column's cross axis.
-    fn cross_is_rtl(&self) -> bool {
-        self.cross_is_inline_width() && self.css_direction == Direction::Rtl
+    /// Logical start follows the writing mode, independently of wrapping.
+    fn cross_start_is_far(&self) -> bool {
+        cross_start_is_far(self.horizontal, self.writing_mode, self.css_direction)
     }
 
     /// Whether the lines are placed from the right or bottom edge: `wrap-reverse` swaps
     /// cross-start and cross-end (CSS Flexbox 1 §5.2).
     fn reversed_cross(&self) -> bool {
-        (self.wrap == FlexWrap::WrapReverse) ^ self.cross_is_rtl()
+        (self.wrap == FlexWrap::WrapReverse) ^ self.cross_start_is_far()
     }
 
     /// CSS Align 3 §4.1: rows use line-left/right, horizontal columns
@@ -174,6 +179,8 @@ pub(crate) struct FlexItem {
     pub(crate) final_main: f32,
     pub(crate) final_cross: f32,
     pub(crate) align: AlignItems,
+    pub(crate) align_safety: Option<AlignmentSafety>,
+    pub(crate) self_start_is_far: bool,
     /// Whether the item's own inline axis is the cross axis of the container.
     pub(crate) cross_is_own_inline: bool,
     /// Whether the item's cross-size dimension is `auto` (stretch only applies when true).
@@ -236,6 +243,7 @@ pub(crate) struct FlexContext {
     pub(crate) wrap: FlexWrap,
     pub(crate) justify: JustifyContent,
     pub(crate) align_items: AlignItems,
+    pub(crate) align_items_safety: Option<AlignmentSafety>,
     pub(crate) align_content: AlignContent,
     pub(crate) main_sizing: main_size::ContainerSizing,
     pub(crate) cross_sizing: main_size::ContainerSizing,
@@ -408,6 +416,7 @@ pub fn layout_flex(
         wrap: style.flex_wrap,
         justify: style.justify_content,
         align_items: style.align_items,
+        align_items_safety: style.align_items_safety,
         align_content: style.align_content,
         main_sizing,
         cross_sizing,

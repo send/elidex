@@ -535,6 +535,19 @@ mod tests {
     }
 
     #[test]
+    fn item_alignment_grammar() {
+        for name in ["align-items", "align-self"] {
+            for (value, expected) in [
+                ("baseline last", "last baseline"),
+                ("safe flow-start", "safe flow-start"),
+                ("unsafe flex-end", "unsafe flex-end"),
+            ] {
+                assert_eq!(parse(name, value)[0].value.to_css_string(), expected);
+            }
+        }
+    }
+
+    #[test]
     fn parse_safe_justify_content() {
         let result = parse("justify-content", "safe center");
         assert_eq!(

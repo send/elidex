@@ -441,6 +441,11 @@ keyword_enum! {
         Start => "start",
         End => "end",
         Center => "center",
+        FlowStart => "flow-start",
+        FlowEnd => "flow-end",
+        FlexStart => "flex-start",
+        FlexEnd => "flex-end",
+        LastBaseline => "last baseline",
         Baseline => "baseline",
     }
 }
@@ -454,6 +459,11 @@ keyword_enum! {
         End => "end",
         Center => "center",
         Stretch => "stretch",
+        FlowStart => "flow-start",
+        FlowEnd => "flow-end",
+        FlexStart => "flex-start",
+        FlexEnd => "flex-end",
+        LastBaseline => "last baseline",
         Baseline => "baseline",
     }
 }

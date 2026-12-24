@@ -514,3 +514,123 @@ fn row_reverse_rtl_restores_ltr_order() {
         lb1.content.origin.x,
     );
 }
+
+#[test]
+fn item_alignment_overflow_uses_the_effective_safety() {
+    use elidex_plugin::AlignSelf;
+    for (own, modifier, expected) in [
+        (AlignSelf::Auto, None, 0.),
+        (AlignSelf::Center, None, -10.),
+        (AlignSelf::Center, Some(AlignmentSafety::Unsafe), -10.),
+        (AlignSelf::End, Some(AlignmentSafety::Safe), 0.),
+        (AlignSelf::End, Some(AlignmentSafety::Unsafe), -20.),
+    ] {
+        let style = ComputedStyle {
+            display: Display::Flex,
+            height: Dimension::Length(40.),
+            align_items: AlignItems::Center,
+            align_items_safety: Some(AlignmentSafety::Safe),
+            ..Default::default()
+        };
+        let child = ComputedStyle {
+            align_self: own,
+            align_self_safety: modifier,
+            ..flex_item(20., 60.)
+        };
+        let (mut dom, container, items) = make_flex_dom(style, &[child]);
+        do_layout_flex(
+            &mut dom,
+            container,
+            100.,
+            None,
+            Point::ZERO,
+            &FontDatabase::new(),
+            0,
+            BLOCK_ONLY,
+        );
+        let y = get_lb(&dom, items[0]).content.origin.y;
+        assert!((y - expected).abs() < 0.01, "{own:?} {modifier:?} at {y}");
+    }
+}
+
+#[test]
+fn item_alignment_flow_and_last_baseline() {
+    for (keyword, wrap, height, expected) in [
+        ("last baseline", FlexWrap::Nowrap, 20., 20.),
+        ("last baseline", FlexWrap::Nowrap, 60., 0.),
+        ("flow-start", FlexWrap::WrapReverse, 20., 40.),
+        ("flex-start", FlexWrap::WrapReverse, 20., 40.),
+        ("start", FlexWrap::WrapReverse, 20., 0.),
+        ("flow-end", FlexWrap::WrapReverse, 20., 0.),
+        ("flex-end", FlexWrap::WrapReverse, 20., 0.),
+        ("end", FlexWrap::WrapReverse, 20., 40.),
+    ] {
+        let container_height = if wrap == FlexWrap::WrapReverse {
+            60.
+        } else {
+            40.
+        };
+        let style = ComputedStyle {
+            display: Display::Flex,
+            height: Dimension::Length(f64::from(container_height)),
+            flex_wrap: wrap,
+            align_items: AlignItems::from_keyword(keyword).unwrap(),
+            ..Default::default()
+        };
+        let (mut dom, container, items) = make_flex_dom(
+            style,
+            &[flex_item(20., height), flex_item(20., container_height)],
+        );
+        do_layout_flex(
+            &mut dom,
+            container,
+            100.,
+            None,
+            Point::ZERO,
+            &FontDatabase::new(),
+            0,
+            BLOCK_ONLY,
+        );
+        let y = get_lb(&dom, items[0]).content.origin.y;
+        assert!((y - expected).abs() < 0.01, "{keyword} {height} at {y}");
+    }
+}
+
+#[test]
+fn item_alignment_baseline_fallback_uses_self_edges_but_overflow_uses_flow_start() {
+    use elidex_plugin::AlignSelf;
+    use Direction::{Ltr, Rtl};
+    for (align_self, parent_direction, child_direction, width, expected) in [
+        (AlignSelf::Baseline, Ltr, Rtl, 20., 20.),
+        (AlignSelf::Baseline, Ltr, Rtl, 60., 0.),
+        (AlignSelf::LastBaseline, Rtl, Ltr, 20., 20.),
+        (AlignSelf::LastBaseline, Rtl, Ltr, 60., -20.),
+    ] {
+        let style = ComputedStyle {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Column,
+            direction: parent_direction,
+            width: Dimension::Length(40.),
+            height: Dimension::Length(100.),
+            ..Default::default()
+        };
+        let child = ComputedStyle {
+            direction: child_direction,
+            align_self,
+            ..flex_item(width, 20.)
+        };
+        let (mut dom, container, items) = make_flex_dom(style, &[child]);
+        do_layout_flex(
+            &mut dom,
+            container,
+            40.,
+            None,
+            Point::ZERO,
+            &FontDatabase::new(),
+            0,
+            BLOCK_ONLY,
+        );
+        let x = get_lb(&dom, items[0]).content.origin.x;
+        assert!((x - expected).abs() < 0.01, "{align_self:?} {width} at {x}");
+    }
+}

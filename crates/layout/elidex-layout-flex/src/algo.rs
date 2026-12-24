@@ -214,8 +214,7 @@ pub(crate) fn stretch_items(
 /// Based on the item's `align-self` (resolved to `AlignItems`), returns the
 /// offset within the line's cross space. For baseline alignment, `line_max_baseline`
 /// is the maximum baseline among baseline-participating items in the line.
-/// In a column the start edges can be on the right: `start` follows the `direction` of the
-/// container, `flex-start` (also for `stretch` and `baseline`) its cross-start edge.
+/// CSS Align 3 §4.1 distinguishes logical start, flow-start and the item's own start.
 fn cross_align_offset(
     item: &FlexItem,
     ctx: &FlexContext,
@@ -226,23 +225,36 @@ fn cross_align_offset(
         line_cross >= 0.0,
         "line_cross must be non-negative: {line_cross}"
     );
-    let item_outer_cross = item.final_cross + item.margin_cross;
-    let start_at_far_edge = ctx.cross_is_rtl();
-    let flex_start_at_far_edge = ctx.cross_is_inline_width() && ctx.reversed_cross();
-    let at_far_edge = match item.align {
-        AlignItems::Start => start_at_far_edge,
-        AlignItems::End => !start_at_far_edge,
-        AlignItems::FlexEnd => !flex_start_at_far_edge,
-        _ => flex_start_at_far_edge,
-    };
-    match item.align {
-        AlignItems::Center => (line_cross - item_outer_cross) / 2.0,
-        AlignItems::Baseline if ctx.horizontal => {
-            // CSS Flexbox §9.4: align item's baseline with the line's max baseline.
-            (line_max_baseline - item.baseline_or_synthesized()).max(0.0)
+    let free = line_cross - (item.final_cross + item.margin_cross);
+    let flow_start = ctx.reversed_cross();
+    // CSS Flexbox §9.4: keep the shared first baseline on horizontal lines.
+    if item.align == AlignItems::Baseline && ctx.horizontal {
+        return (line_max_baseline - item.baseline_or_synthesized()).max(0.0);
+    }
+    // CSS Align 3 §4.4: safe overflow falls back to flow-start.
+    let at_far_edge = if free < 0.0
+        && (item.align_safety == Some(elidex_plugin::AlignmentSafety::Safe)
+            || matches!(item.align, AlignItems::Baseline | AlignItems::LastBaseline))
+    {
+        flow_start
+    } else {
+        match item.align {
+            AlignItems::Start => ctx.cross_start_is_far(),
+            AlignItems::End => !ctx.cross_start_is_far(),
+            AlignItems::FlexEnd | AlignItems::FlowEnd => !flow_start,
+            AlignItems::Center => return free / 2.0,
+            // CSS Align 3 §§4.2, 9.3: safe self-start/end. Last baseline
+            // uses the fallback even for potential sharing groups until
+            // #11-last-baseline-alignment-missing.
+            AlignItems::Baseline => item.self_start_is_far,
+            AlignItems::LastBaseline => !item.self_start_is_far,
+            _ => flow_start,
         }
-        _ if at_far_edge => line_cross - item_outer_cross,
-        _ => 0.0,
+    };
+    if at_far_edge {
+        free
+    } else {
+        0.0
     }
 }
 

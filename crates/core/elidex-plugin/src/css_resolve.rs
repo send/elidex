@@ -699,49 +699,43 @@ pub fn parse_item_alignment(
         .expect_ident_cloned()
         .map_err(|_| ParseError::simple("expected alignment"))?
         .to_ascii_lowercase();
-    let (modifier, keyword) = if matches!(first.as_str(), "safe" | "unsafe") {
-        let keyword =
-            crate::parse_css_keyword(input, &["start", "end", "flex-start", "flex-end", "center"])?;
-        (Some(first), keyword)
+    let safety = match first.as_str() {
+        "safe" => Some(crate::AlignmentSafety::Safe),
+        "unsafe" => Some(crate::AlignmentSafety::Unsafe),
+        _ => None,
+    };
+    let position = if safety.is_some() {
+        let ident = input
+            .expect_ident()
+            .map_err(|_| ParseError::simple("expected self position"))?
+            .to_ascii_lowercase();
+        if !content::is_position(&ident) {
+            return Err(ParseError::simple("invalid self position"));
+        }
+        ident
+    } else if matches!(first.as_str(), "first" | "last" | "baseline")
+        && matches!(
+            name,
+            "align-items" | "align-self" | "justify-items" | "justify-self"
+        )
+    {
+        return content::parse_baseline(&first, input);
     } else {
-        (None, CssValue::Keyword(first))
+        first
     };
     let supported = match name {
-        "align-self" => keyword
-            .as_keyword()
-            .and_then(crate::AlignSelf::from_keyword)
-            .is_some(),
-        "align-items" => keyword
-            .as_keyword()
-            .and_then(crate::AlignItems::from_keyword)
-            .is_some(),
-        "justify-self" => keyword
-            .as_keyword()
-            .and_then(crate::JustifySelf::from_keyword)
-            .is_some(),
-        "justify-items" => keyword
-            .as_keyword()
-            .and_then(crate::JustifyItems::from_keyword)
-            .is_some(),
+        "align-self" => crate::AlignSelf::from_keyword(&position).is_some(),
+        "align-items" => crate::AlignItems::from_keyword(&position).is_some(),
+        "justify-self" => crate::JustifySelf::from_keyword(&position).is_some(),
+        "justify-items" => crate::JustifyItems::from_keyword(&position).is_some(),
         _ => false,
     };
-    if !supported {
+    if !supported || position.contains(' ') {
         return Err(ParseError::simple("invalid item alignment"));
     }
-    Ok(if let Some(m) = modifier {
-        CssValue::ItemAlignment {
-            safety: if m == "safe" {
-                crate::AlignmentSafety::Safe
-            } else {
-                crate::AlignmentSafety::Unsafe
-            },
-            position: keyword
-                .as_keyword()
-                .expect("validated alignment keyword")
-                .to_owned(),
-        }
-    } else {
-        keyword
+    Ok(match safety {
+        Some(safety) => CssValue::ItemAlignment { safety, position },
+        None => CssValue::Keyword(position),
     })
 }
 

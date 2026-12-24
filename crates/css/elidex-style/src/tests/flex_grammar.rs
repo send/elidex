@@ -112,6 +112,10 @@ fn computed_self_alignment_preserves_own_keyword_and_safety() {
         for (declaration, expected) in [
             ("auto", "auto"),
             ("unsafe end", "unsafe end"),
+            ("safe flow-end", "safe flow-end"),
+            ("unsafe flex-start", "unsafe flex-start"),
+            ("baseline last", "last baseline"),
+            ("baseline first", "baseline"),
             ("safe stretch", "start"),
             ("unsafe stretch", "start"),
         ] {

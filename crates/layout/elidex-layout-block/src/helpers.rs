@@ -260,7 +260,10 @@ pub fn effective_align(item_align: AlignSelf, container_align: AlignItems) -> Al
         AlignSelf::FlexStart => AlignItems::FlexStart,
         AlignSelf::FlexEnd => AlignItems::FlexEnd,
         AlignSelf::Center => AlignItems::Center,
+        AlignSelf::FlowStart => AlignItems::FlowStart,
+        AlignSelf::FlowEnd => AlignItems::FlowEnd,
         AlignSelf::Baseline => AlignItems::Baseline,
+        AlignSelf::LastBaseline => AlignItems::LastBaseline,
     }
 }
 
