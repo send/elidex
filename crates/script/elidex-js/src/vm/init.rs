@@ -309,6 +309,18 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 html_element_prototype: None,
                 #[cfg(feature = "engine")]
+                svg_element_prototype: None,
+                #[cfg(feature = "engine")]
+                svg_graphics_prototype: None,
+                #[cfg(feature = "engine")]
+                svg_a_prototype: None,
+                #[cfg(feature = "engine")]
+                svg_style_prototype: None,
+                #[cfg(feature = "engine")]
+                svg_script_prototype: None,
+                #[cfg(feature = "engine")]
+                mathml_element_prototype: None,
+                #[cfg(feature = "engine")]
                 html_collection_prototype: None,
                 #[cfg(feature = "engine")]
                 node_list_prototype: None,

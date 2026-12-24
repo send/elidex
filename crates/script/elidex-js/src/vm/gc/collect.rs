@@ -139,6 +139,30 @@ impl VmInner {
                 // will chain here via the same pattern.
                 #[cfg(feature = "engine")]
                 self.html_element_prototype,
+                #[cfg(feature = "engine")]
+                self.svg_element_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.svg_graphics_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.svg_a_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.svg_style_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.svg_script_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.mathml_element_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
                 #[cfg(not(feature = "engine"))]
                 None,
                 // 26 + 1 (DOMException) = 27.

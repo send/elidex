@@ -474,6 +474,18 @@ pub(crate) struct VmInner {
     /// before `register_html_iframe_prototype`).
     #[cfg(feature = "engine")]
     pub(crate) html_element_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_element_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_graphics_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_a_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_style_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_script_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) mathml_element_prototype: Option<ObjectId>,
     /// `HTMLCollection.prototype` — shared prototype for every
     /// `ObjectKind::HtmlCollection` wrapper (WHATWG DOM §4.2.10).
     /// Chains to `Object.prototype`; carries `length` (getter),

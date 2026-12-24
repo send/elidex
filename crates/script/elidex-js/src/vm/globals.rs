@@ -510,6 +510,7 @@ impl VmInner {
                 // `new HTMLElement()` via super()). Window scope
                 // only — Worker scope has no HTMLElement.
                 self.register_html_element_constructor();
+                self.register_foreign_element_prototypes();
             }
             // D-12 `#11-net-ws-sse` — realtime constructors
             // (WebSocket / EventSource).  Both chain directly to
