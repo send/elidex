@@ -763,7 +763,7 @@ fn the_automatic_minimum_of_an_image_follows_its_ratio() {
         let image = elidex_ecs::ImageData {
             width: 60,
             height: 40,
-            pixels: std::sync::Arc::new(vec![0; 9600]),
+            pixels: vec![0; 9600].into(),
         };
         page.dom.world_mut().insert_one(item, image).unwrap();
         page.layout();

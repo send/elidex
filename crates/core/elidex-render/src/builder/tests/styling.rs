@@ -483,7 +483,7 @@ fn image_data_emits_image_item() {
     let _ = dom.world_mut().insert_one(
         img,
         elidex_ecs::ImageData {
-            pixels: Arc::new(vec![255u8; 4]), // 1x1 white pixel
+            pixels: vec![255u8; 4].into(), // 1x1 white pixel
             width: 1,
             height: 1,
         },
@@ -551,7 +551,7 @@ fn image_opacity_zero_skipped() {
     let _ = dom.world_mut().insert_one(
         img,
         elidex_ecs::ImageData {
-            pixels: Arc::new(vec![255u8; 4]),
+            pixels: vec![255u8; 4].into(),
             width: 1,
             height: 1,
         },

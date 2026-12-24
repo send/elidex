@@ -26,7 +26,7 @@ fn page(html: &str, css: &str, pictures: &[(&str, u32, u32)]) -> PipelineResult 
         let image = node(&p, name);
         let pixels = vec![255; usize::try_from(width * height * 4).unwrap()];
         let picture = ImageData {
-            pixels: Arc::new(pixels),
+            pixels: pixels.into(),
             width,
             height,
         };

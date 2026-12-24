@@ -16,6 +16,7 @@ hecs.workspace = true
 hashbrown = { version = "0.17", default-features = false }
 indexmap = "2"
 url.workspace = true
+linebender_resource_handle.workspace = true
 elidex-plugin.workspace = true
 
 [features]
