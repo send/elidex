@@ -145,3 +145,28 @@ fn subclass_and_alternate_target_order() {
     );
     assert_eq!(vm.eval("log === 'mtpf'").unwrap(), JsValue::Boolean(true));
 }
+
+#[test]
+fn constructor_uses_core_pattern_grammar() {
+    assert!(eval_bool(
+        r"
+        try { RegExp('\\01').test('\x01'); false }
+        catch (e) { e.name === 'SyntaxError' }
+        "
+    ));
+}
+
+#[test]
+fn constructor_rejects_legacy_escapes_but_allows_core_forms() {
+    assert!(eval_bool(
+        r"
+        function rejected(p) {
+            try { new RegExp(p) } catch (e) { return e.name === 'SyntaxError' }
+            return false
+        }
+        ['[\\01]', '\\8', '(x)\\2', '\\a', '\\c1'].every(rejected) &&
+        RegExp('\\0').test('\x00') && RegExp('(x)\\1').test('xx') &&
+        RegExp('\\\\01').test('\\01') && RegExp('\uD800').test('\uD800')
+        "
+    ));
+}
