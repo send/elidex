@@ -48,10 +48,9 @@ impl Page {
 
     /// The box that `column_of` names for this part, and the column.
     fn place(&self, part: ColumnPart, container: &str) -> String {
-        column_of(&self.dom, part, self.named(container))
-            .map_or("none".into(), |(broken, column)| {
-                format!("{} {column}", self.label(broken))
-            })
+        column_of(&self.dom, part, self.named(container)).map_or("none".into(), |place| {
+            format!("{} {}", self.label(place.block), place.column)
+        })
     }
 
     fn places<const N: usize>(&self, names: [&str; N]) -> [String; N] {
@@ -341,6 +340,17 @@ fn the_column_of_a_part_in_a_run() {
     // `P` has no such fragment.
     page.record("B", Some(9));
     assert_eq!(page.places(["B"]), ["P 1"]);
+    // The last column is recorded for `A`, and for `B` it is the one that is left. What is in
+    // `S` can be in other columns than `S`.
+    page.record("A", Some(1));
+    let answers = ["A", "B", "S"].map(|name| {
+        let place = column_of(&page.dom, At(page.named(name)), page.named("M")).unwrap();
+        (place.column, place.recorded, place.is_open)
+    });
+    assert_eq!(
+        answers,
+        [(1, true, false), (1, false, false), (0, true, true)]
+    );
 
     // What is in an atomic is in its column, also an absolute box that it contains.
     let mut atomic = inline_block("A", "position:relative");
@@ -348,6 +358,16 @@ fn the_column_of_a_part_in_a_run() {
     atomic[0].children = [div("Y", "height:5px", Tree::new()), absolute].concat();
     let page = laid_out(&filled(2), div("P", "", run(10, vec![(2, atomic)])));
     assert_eq!(page.places(["A", "Y", "X", "K"]), ["P 0"; 4]);
+}
+
+/// The lines of a run that begins with an atomic are not all in the column of that one.
+#[test]
+fn the_column_of_a_line_after_an_atomic() {
+    let content = [inline_block("A", ""), lines(10)].concat();
+    let page = laid_out(&filled(2), div("P", "", content));
+    let line = |column| page.place(ColumnPart::Line(page.named("A"), column), "M");
+    assert_eq!([Some(0), Some(1)].map(line), ["P 0", "P 1"]);
+    assert_eq!(page.places(["A"]), ["P 0"]);
 }
 
 #[test]

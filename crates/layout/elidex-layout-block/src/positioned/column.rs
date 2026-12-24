@@ -12,19 +12,33 @@ use crate::inline::{inline_child, InlineChild};
 pub enum ColumnPart {
     /// A box, or a text that is in no recorded line.
     Node(Entity),
-    /// A line, by a node that has content on it and the `column` of its
+    /// A line, by the first node of its run and the `column` of its
     /// [`InlineFragment`](elidex_ecs::InlineFragment).
     Line(Entity, Option<u32>),
 }
 
+/// What [`column_of`] answers.
+#[derive(Clone, Copy, Debug)]
+pub struct ColumnPlace {
+    /// The innermost broken block box that contains the part.
+    pub block: Entity,
+    /// The column in which the part lies. `block` has a fragment there.
+    pub column: u32,
+    /// Whether layout recorded that column. If not, it is the last one of `block`, and the
+    /// part was laid out against the `LayoutBox` of `block`, which can be beside the columns.
+    pub recorded: bool,
+    /// Whether the part is a box whose content can be in other columns than the box: an
+    /// inline box in a run, or an element with `display: contents`.
+    pub is_open: bool,
+}
+
 /// The innermost broken block box of the multicol `container` that contains `part`, and the
-/// column of the fragment of that box in which the part lies. `None` if no such box contains
-/// it: then no effect of a fragment reaches it.
+/// column in which the part lies. `None` if no such box contains it: then no effect of a
+/// fragment reaches it.
 ///
-/// The records in the tree can be older than the last layout. The box always has a fragment
-/// in the column that this returns.
+/// The records in the tree can be older than the last layout.
 #[must_use]
-pub fn column_of(dom: &EcsDom, mut part: ColumnPart, container: Entity) -> Option<(Entity, u32)> {
+pub fn column_of(dom: &EcsDom, mut part: ColumnPart, container: Entity) -> Option<ColumnPlace> {
     let (ColumnPart::Node(node) | ColumnPart::Line(node, _)) = part;
     // The part and the boxes around it.
     let mut way = vec![node];
@@ -34,7 +48,7 @@ pub fn column_of(dom: &EcsDom, mut part: ColumnPart, container: Entity) -> Optio
         if let Some(ContainingBlock(block)) = containing_block(dom, current) {
             let block = block?;
             if is_broken_block(dom, block, container) {
-                return fragment_column(dom, block, container, None);
+                return place_in(dom, block, container, None);
             }
             // The part is where the box is that contains it.
             part = ColumnPart::Node(block);
@@ -43,7 +57,11 @@ pub fn column_of(dom: &EcsDom, mut part: ColumnPart, container: Entity) -> Optio
         }
         let parent = dom.flat_tree_parent(current)?;
         if is_broken_block(dom, parent, container) {
-            return fragment_column(dom, parent, container, recorded(dom, &way, part));
+            let (column, is_open) = recorded(dom, &way, part);
+            let mut place = place_in(dom, parent, container, column)?;
+            // Not if the part is an absolute box in the box that this says it of.
+            place.is_open = is_open && way[0] == node;
+            return Some(place);
         }
         way.push(parent);
     }
@@ -80,13 +98,13 @@ fn is_broken_block(dom: &EcsDom, node: Entity, container: Entity) -> bool {
         })
 }
 
-/// `broken` with this column if it has a fragment there, else with its last one.
-fn fragment_column(
+/// The place in `broken` in this column if it has a fragment there, else in its last one.
+fn place_in(
     dom: &EcsDom,
     broken: Entity,
     container: Entity,
     column: Option<u32>,
-) -> Option<(Entity, u32)> {
+) -> Option<ColumnPlace> {
     let mut last = None;
     for fragment in dom.fragment_tree().fragments_for(broken) {
         if fragment.container == container {
@@ -97,29 +115,39 @@ fn fragment_column(
             last = last.max(Some(fragment.fragmentainer));
         }
     }
-    Some((broken, last?))
+    let last = last?;
+    Some(ColumnPlace {
+        block: broken,
+        column: last,
+        recorded: column == Some(last),
+        is_open: false,
+    })
 }
 
-/// The column that layout recorded for `part`, the first node of `way`. The last node is a
-/// child of the broken box.
-fn recorded(dom: &EcsDom, way: &[Entity], part: ColumnPart) -> Option<u32> {
+/// The column that layout recorded for `part`, the first node of `way`, and whether that node
+/// is an open box ([`ColumnPlace::is_open`]). The last node is a child of the broken box.
+fn recorded(dom: &EcsDom, way: &[Entity], part: ColumnPart) -> (Option<u32>, bool) {
     let world = dom.world();
     let record = |node| world.get::<&InColumn>(node).ok().map(|column| column.0);
     let style = |node| world.get::<&ComputedStyle>(node).ok();
+    let is_contents = |node| style(node).is_some_and(|style| style.display == Display::Contents);
+    let is_open = is_contents(way[0]);
     // A box with `display: contents` is no box, so what is in it counts as a child.
-    let nodes = way.iter().rev().copied();
-    let mut boxes =
-        nodes.filter(|&node| style(node).is_none_or(|style| style.display != Display::Contents));
-    let child = boxes.next()?;
+    let mut boxes = way.iter().rev().copied().filter(|&node| !is_contents(node));
+    let Some(child) = boxes.next() else {
+        return (None, is_open);
+    };
     if style(child).is_some_and(|style| is_block_level(style.display)) {
-        return record(child);
+        return (record(child), is_open);
     }
     // The part is in a run of inline content.
     let mut inline = None;
     for node in std::iter::once(child).chain(boxes) {
         let Some(style) = style(node) else { continue };
         match inline_child(dom, node, &style) {
-            InlineChild::Atomic => return record(node).or_else(|| record(child)),
+            // A line is not in the atomic with which its run begins.
+            InlineChild::Atomic if matches!(part, ColumnPart::Line(first, _) if first == node) => {}
+            InlineChild::Atomic => return (record(node).or_else(|| record(child)), is_open),
             InlineChild::Inline => inline = Some(node),
             _ => {}
         }
@@ -128,5 +156,6 @@ fn recorded(dom: &EcsDom, way: &[Entity], part: ColumnPart) -> Option<u32> {
         ColumnPart::Line(_, column) => column,
         ColumnPart::Node(_) => inline.and_then(record),
     };
-    own.or_else(|| record(child))
+    let is_open = is_open || inline == Some(way[0]);
+    (own.or_else(|| record(child)), is_open)
 }
