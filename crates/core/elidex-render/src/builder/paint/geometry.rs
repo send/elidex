@@ -59,10 +59,12 @@ pub(super) fn resolve(
     // needs a repeating brush. A single covering tile needs no raster cache.
     let mut step = Size::new(sx, sy);
     if step != Size::ZERO {
-        if tile.origin.x <= clip.origin.x && tile.right() >= clip.right() {
+        let (x0, y0, x1, y1) = tile.to_f64_bounds();
+        let (left, top, right, bottom) = clip.to_f64_bounds();
+        if x0 <= left && x1 >= right {
             step.width = 0.;
         }
-        if tile.origin.y <= clip.origin.y && tile.bottom() >= clip.bottom() {
+        if y0 <= top && y1 >= bottom {
             step.height = 0.;
         }
     }

@@ -534,3 +534,27 @@ fn a_font_loaded_after_another_was_dropped_is_not_mistaken_for_it() {
         assert_eq!(painted.data.data(), bytes.as_slice());
     }
 }
+
+#[test]
+fn review_1316_one_pixel_image_survives_a_distant_scroll_origin() {
+    let y = 16_777_216.;
+    let dl = DisplayList(vec![DisplayItem::Image {
+        painting_area: Rect::new(0., y, 100., 100.),
+        pixels: vec![255u8; 4].into(),
+        image_width: 1,
+        image_height: 1,
+        pattern: crate::TilePattern::new(Rect::new(0., y, 1., 1.), Size::ZERO, [0.; 4]),
+        opacity: 1.,
+    }]);
+    let mut scene = Scene::new();
+    build_scene_with_transform(
+        &mut scene,
+        &dl,
+        Affine::translate((0., -f64::from(y))),
+        VelloRect::new(0., 0., 100., 100.),
+    );
+    assert_eq!(scene.encoding().draw_tags.len(), 1);
+    for t in &scene.encoding().transforms {
+        assert_eq!(t.matrix, [1., 0., 0., 1.]);
+    }
+}

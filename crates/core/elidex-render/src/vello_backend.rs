@@ -241,8 +241,8 @@ fn gradient_line_from_angle(
     } else {
         0.0
     };
-    let cx = f64::from(ax + aw / 2.0);
-    let cy = f64::from(ay + ah / 2.0);
+    let cx = f64::from(ax) + f64::from(aw) / 2.0;
+    let cy = f64::from(ay) + f64::from(ah) / 2.0;
     let w = f64::from(aw);
     let h = f64::from(ah);
 
@@ -442,8 +442,8 @@ fn build_scene_with_transform(
                     let tile = to_vello_rect(&pattern.tile);
                     let brush = Affine::translate((tile.x0, tile.y0))
                         * Affine::scale_non_uniform(
-                            tile.width() / f64::from(*image_width),
-                            tile.height() / f64::from(*image_height),
+                            f64::from(pattern.tile.size.width) / f64::from(*image_width),
+                            f64::from(pattern.tile.size.height) / f64::from(*image_height),
                         );
                     pattern::draw(
                         scene,

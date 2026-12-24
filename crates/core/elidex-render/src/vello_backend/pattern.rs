@@ -11,6 +11,11 @@ use vello_cpu::{Pixmap, RenderContext};
 /// usually cover the viewport in a few vector draws and can stay sharp.
 const MAX_PERIOD_SIDE: f64 = 512.;
 
+/// Keep ordinary stripes sharp (500 columns at 2px). Above this cost use
+/// one sampled period, never a prefix of the visible tiles. An inverse
+/// transform can expand even a small viewport to billions of local pixels.
+const MAX_VECTOR_DRAWS: u64 = 4096;
+
 #[derive(Clone, Copy)]
 struct Axis {
     first: f64,
@@ -52,7 +57,7 @@ impl Axis {
 
     // For the vector fallback a very tall tile can have a subpixel width
     // (and vice versa). Sample at device resolution on the short axis
-    // instead of enumerating an unbounded number of invisible periods.
+    // instead of drawing multiple invisible periods per pixel.
     fn device_samples(self, pixel: f64) -> Self {
         if self.repeats() && self.step < pixel {
             Self {
@@ -66,7 +71,7 @@ impl Axis {
     }
 
     fn repeats(self) -> bool {
-        self.step > 0. && self.first + self.step < self.end
+        self.count() > 1
     }
     fn period(self) -> f64 {
         if self.step > 0. {
@@ -82,11 +87,60 @@ impl Axis {
             Extend::Pad
         }
     }
-    #[allow(clippy::cast_precision_loss)] // use the integer tile index, not accumulated f32 steps
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn count(self) -> u64 {
+        if self.step == 0. {
+            1
+        } else {
+            // Float-to-integer casts saturate for extreme zoom or subpixel steps.
+            ((self.end - self.first) / self.step).ceil() as u64
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)] // at most MAX_VECTOR_DRAWS on the direct path
     fn positions(self) -> impl Iterator<Item = f64> {
-        std::iter::successors(Some(0_u64), move |&i| (self.step > 0.).then(|| i + 1))
-            .map(move |i| self.first + i as f64 * self.step)
-            .take_while(move |&x| x < self.end)
+        (0..self.count()).map(move |i| self.first + i as f64 * self.step)
+    }
+}
+
+// vello_cpu accepts only u16 source dimensions. For a larger spaced image
+// sample straight from the decoded RGBA pixels into one bounded period.
+// Leave the gap transparent instead of falling back to per-tile draws.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn sample_large_image(
+    source: &PenikoImageData,
+    dims: (u16, u16),
+    x: Axis,
+    y: Axis,
+) -> PenikoImageData {
+    let (w, h) = dims;
+    let mut data = vec![0; usize::from(w) * usize::from(h) * 4];
+    let sample = |axis: Axis, i: u16, n: u16, extent: u32| {
+        let offset = (f64::from(i) + 0.5) / f64::from(n) * axis.period();
+        (offset < axis.length).then(|| (offset / axis.length * f64::from(extent)) as usize)
+    };
+    let (pixels, _) = source.data.data().as_chunks::<4>();
+    for row in 0..h {
+        let Some(sy) = sample(y, row, h, source.height) else {
+            break;
+        };
+        for col in 0..w {
+            let Some(sx) = sample(x, col, w, source.width) else {
+                break;
+            };
+            let src = sy.saturating_mul(source.width as usize).saturating_add(sx);
+            let Some(pixel) = pixels.get(src) else {
+                break;
+            };
+            let dst = (usize::from(row) * usize::from(w) + usize::from(col)) * 4;
+            data[dst..dst + 4].copy_from_slice(pixel);
+        }
+    }
+    PenikoImageData {
+        width: w.into(),
+        height: h.into(),
+        data: data.into(),
+        ..source.clone()
     }
 }
 
@@ -136,20 +190,18 @@ fn texture(
         if x.period() == x.length && y.period() == y.length {
             return Some(image.image.clone());
         }
-        if image.image.width > u32::from(u16::MAX) || image.image.height > u32::from(u16::MAX) {
-            return None;
-        }
     }
-    let cache = pattern.raster.as_ref()?;
     let [xx, yx, xy, yy, _, _] = transform.as_coeffs();
     let w = (xx.hypot(yx) * x.period()).ceil().max(1.);
     let h = (xy.hypot(yy) * y.period()).ceil().max(1.);
-    if w.max(h) > MAX_PERIOD_SIDE {
+    if w.max(h) > MAX_PERIOD_SIDE && x.count().saturating_mul(y.count()) <= MAX_VECTOR_DRAWS {
         return None;
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let dims = (w as u16, h as u16);
-    let mut slot = cache
+    let dims = (w.min(MAX_PERIOD_SIDE) as u16, h.min(MAX_PERIOD_SIDE) as u16);
+    let mut slot = pattern
+        .raster
+        .as_ref()?
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(image) = slot.as_ref() {
@@ -157,13 +209,18 @@ fn texture(
             return Some(image.clone());
         }
     }
-    let image = rasterize(
-        to_vello_rect(&pattern.tile),
-        (x.period(), y.period()),
-        dims,
-        paint,
-        brush,
-    );
+    let image = match paint {
+        Brush::Image(img) if img.image.width.max(img.image.height) > u32::from(u16::MAX) => {
+            sample_large_image(&img.image, dims, x, y)
+        }
+        _ => rasterize(
+            to_vello_rect(&pattern.tile),
+            (x.period(), y.period()),
+            dims,
+            paint,
+            brush,
+        ),
+    };
     *slot = Some(image.clone());
     Some(image)
 }

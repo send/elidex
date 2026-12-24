@@ -129,3 +129,77 @@ fn cached_and_direct_gradient_pixels_agree_at_the_cutover() {
         }
     }
 }
+
+#[test]
+fn review_1316_near_singular_transform_repeats_one_bounded_period() {
+    let tile = Rect::new(0., 0., 600., 600.);
+    let pattern = TilePattern::new(tile, tile.size, [0.; 4]);
+    let transform = Affine::new([1., 1., -1., -0.999_999, 0., 0.]);
+    let viewport = VelloRect::new(0., 0., 1000., 1000.);
+    let clip = VelloRect::new(0., 0., 1e9, 1e9);
+    let visible = clip.intersect(transform.inverse().transform_rect_bbox(viewport));
+    let x = Axis::visible(0., 600., 600., visible.x0, visible.x1).unwrap();
+    let y = Axis::visible(0., 600., 600., visible.y0, visible.y1).unwrap();
+    let paint = bands(Gradient::new_linear((0., 0.), (600., 0.)));
+    // Check the selection before drawing: enumerating this box would take trillions of fills.
+    let image = texture(&pattern, transform, &paint, Affine::IDENTITY, x, y).unwrap();
+    assert!(image.width <= 512 && image.height <= 512);
+    let at = placement(x, y, &image)
+        * vello::kurbo::Point::new(
+            f64::from(image.width) * 1_000_000.,
+            f64::from(image.height) * 1_000_000.,
+        );
+    assert_eq!((at.x, at.y), (600_000_000., 600_000_000.));
+    let mut scene = Scene::new();
+    draw(
+        &mut scene,
+        transform,
+        viewport,
+        clip,
+        &pattern,
+        1.,
+        &paint,
+        Affine::IDENTITY,
+    );
+    assert_eq!(scene.encoding().draw_tags.len(), 1);
+}
+
+#[test]
+fn review_1316_vector_budget_preserves_the_last_repeat() {
+    let tile = Rect::new(0., 0., 2., 5000.);
+    let pattern = TilePattern::new(tile, tile.size, [0.; 4]);
+    let paint = bands(Gradient::new_linear((0., 0.), (2., 0.)));
+    let y = Axis::visible(0., 5000., 5000., 0., 5000.).unwrap();
+    for (columns, cached) in [(500, false), (4096, false), (4097, true)] {
+        let x = Axis::visible(0., 2., 2., 0., 2. * f64::from(columns)).unwrap();
+        let image = texture(&pattern, Affine::IDENTITY, &paint, Affine::IDENTITY, x, y);
+        assert_eq!(image.is_some(), cached, "{columns}");
+    }
+}
+
+#[test]
+fn review_1316_wide_spaced_image_is_bounded_too() {
+    let tile = Rect::new(0., 0., 600., 1.);
+    let pattern = TilePattern::new(tile, elidex_plugin::Size::new(800., 0.), [0.; 4]);
+    let image = PenikoImageData {
+        data: vec![255u8; 65536 * 4].into(),
+        format: ImageFormat::Rgba8,
+        alpha_type: ImageAlphaType::Alpha,
+        width: 65536,
+        height: 1,
+    };
+    let x = Axis::visible(0., 600., 800., 0., 1e9).unwrap();
+    let y = Axis::visible(0., 1., 0., 0., 1.).unwrap();
+    let paint = Brush::Image(ImageBrush::new(image));
+    let cached = texture(
+        &pattern,
+        Affine::IDENTITY,
+        &paint,
+        Affine::scale_non_uniform(600. / 65536., 1.),
+        x,
+        y,
+    )
+    .unwrap();
+    assert_eq!(cached.data.data()[3], 255);
+    assert_eq!(cached.data.data().last(), Some(&0));
+}
