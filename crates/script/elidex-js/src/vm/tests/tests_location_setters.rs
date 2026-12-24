@@ -214,3 +214,22 @@ fn setters_survive_a_collection() {
         assert_eq!(request.url, "https://x.test:81/a?q#g");
     });
 }
+
+/// The `origin` getter returns the serialization of the URL's origin (HTML §7.1.1),
+/// whose host is ASCII. The origin of a `blob:` URL is the one of its inner URL.
+#[test]
+fn origin_is_the_serialization_of_the_urls_origin() {
+    for (url, expected) in [
+        (
+            "https://xn--mnchen-3ya.test:81/a",
+            "https://xn--mnchen-3ya.test:81",
+        ),
+        ("blob:https://x.test/id", "https://x.test"),
+        ("about:blank", "null"),
+    ] {
+        with_document_at(url, |vm| {
+            assert_eq!(eval_string(vm, "location.origin"), expected);
+            assert_eq!(eval_string(vm, "new URL(location.href).origin"), expected);
+        });
+    }
+}
