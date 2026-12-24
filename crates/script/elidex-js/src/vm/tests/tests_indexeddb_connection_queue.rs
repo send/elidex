@@ -284,6 +284,25 @@ fn y12_a_connection_that_another_listener_closed_gets_no_event() {
     });
 }
 
+/// §5.1 step 10.3: `blocked` comes after the events of all connections, not after
+/// the first.
+#[test]
+fn every_open_connection_gets_its_event_before_blocked() {
+    with_vm(|vm| {
+        open_n(vm);
+        vm.eval("indexedDB.open('n', 1).onsuccess = (e) => { globalThis.m = e.target.result; };")
+            .unwrap();
+        let log = run_logged(
+            vm,
+            "hear('c', n); hear('c', m); follow('open', indexedDB.open('n', 2));",
+        );
+        assert_eq!(
+            log,
+            "c:versionchange 1>2,c:versionchange 1>2,open:blocked 1>2"
+        );
+    });
+}
+
 /// §5.1 step 10.4 queues a task: what happens before that runs does not take the
 /// event back.
 #[test]
