@@ -632,11 +632,11 @@ fn layer_geometry_gradients_size_and_position_one_tile() {
     use elidex_plugin::background::{ColorStop, ConicGradient, LinearGradient, RadialGradient};
     let stops = vec![
         ColorStop {
-            color: CssColor::RED,
+            color: Some(CssColor::RED),
             position: 0.,
         },
         ColorStop {
-            color: CssColor::BLUE,
+            color: Some(CssColor::BLUE),
             position: 1.,
         },
     ];
@@ -684,11 +684,11 @@ fn layer_geometry_full_page_pattern_is_one_command() {
             angle: 90.,
             stops: vec![
                 ColorStop {
-                    color: CssColor::RED,
+                    color: Some(CssColor::RED),
                     position: 0.,
                 },
                 ColorStop {
-                    color: CssColor::BLUE,
+                    color: Some(CssColor::BLUE),
                     position: 1.,
                 },
             ],
