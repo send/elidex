@@ -15,6 +15,8 @@ mod ime;
 mod link_nav;
 mod message_dispatch;
 mod navigation;
+#[cfg(test)]
+mod pointer_events_tests;
 pub(crate) mod scroll;
 #[cfg(test)]
 mod visibility_tests;
@@ -790,10 +792,16 @@ mod iframe_error_document_tests;
 mod iframe_framing_tests;
 
 #[cfg(test)]
+mod iframe_load_event_tests;
+
+#[cfg(test)]
 mod top_level_framing_header_tests;
 
 #[cfg(test)]
 mod iframe_message_tests;
+
+#[cfg(test)]
+mod location_replace_tests;
 
 #[cfg(test)]
 #[path = "../content_eh_attrs_bind_tests.rs"]

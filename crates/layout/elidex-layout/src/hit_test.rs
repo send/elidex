@@ -203,9 +203,15 @@ fn hit_test_subtree(
 }
 
 /// Whether a box with this style takes hits. An invisible one does not (CSS Display 4 §6),
-/// but its descendants have their own `visibility`. A box without a style is visible.
+/// and CSS UI 4 §6.2 excludes only this box. Descendants can override both properties.
+/// CSS UI 4 §6.2 leaves SVG keywords undefined outside SVG. Elidex uses
+/// normal box hits for every value except none. SVG fill, stroke and
+/// visibility exceptions belong to #11-svg-layout-model.
 fn can_be_hit(style: Option<&ComputedStyle>) -> bool {
-    style.is_none_or(|style| style.visibility == Visibility::Visible)
+    style.is_none_or(|style| {
+        style.visibility == Visibility::Visible
+            && style.pointer_events != elidex_plugin::PointerEvents::None
+    })
 }
 
 /// Whether the hit so far is in a cell of the table that `track`, a row or a row group,

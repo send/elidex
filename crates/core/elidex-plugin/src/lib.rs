@@ -50,10 +50,10 @@ pub use computed_style::{
     EmptyCells, FlexBasis, FlexDirection, FlexWrap, Float, FontStyle, GridAutoFlow, GridLine,
     GridTemplateAreas, GridTrackList, JustifyContent, JustifyItems, JustifySelf, LineHeight,
     ListStylePosition, ListStyleType, MarginBoxContent, MulticolInfo, NamedPageSize, Overflow,
-    PageGeometry, PageSelector, Position, PreparedPage, PreparedPages, TableLayout, TextAlign,
-    TextDecorationLine, TextDecorationStyle, TextOrientation, TextTransform, TrackBreadth,
-    TrackSection, TrackSize, UnicodeBidi, VerticalAlign, ViewportOverflow, Visibility, WhiteSpace,
-    WritingMode,
+    PageGeometry, PageSelector, PointerEvents, Position, PreparedPage, PreparedPages, TableLayout,
+    TextAlign, TextDecorationLine, TextDecorationStyle, TextOrientation, TextTransform,
+    TrackBreadth, TrackSection, TrackSize, UnicodeBidi, VerticalAlign, ViewportOverflow,
+    Visibility, WhiteSpace, WritingMode,
 };
 pub use dom_string::DomString;
 pub use error::ParseError;

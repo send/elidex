@@ -48,7 +48,8 @@ pub(super) fn compile_identifier_load(
         VarLocation::Global => {
             let name = prog.interner.get(atom);
             let idx = fc.add_name_u16(name)?;
-            fc.emit_u32(Op::GetGlobal, idx);
+            let ic = fc.alloc_ic_slot()?;
+            fc.emit_u32_u32(Op::GetGlobal, idx, ic);
         }
         VarLocation::Module(idx) => fc.emit_u16(Op::GetModuleVar, idx),
     }

@@ -25,7 +25,7 @@ mod transaction;
 pub(crate) mod util;
 
 pub use backend::{BackendError, IdbBackend};
-pub use database::{IdbDatabaseHandle, IdbOpenResult};
+pub use database::{HeadDecision, IdbDatabaseHandle};
 pub use index::IndexMeta;
 pub use key::IdbKey;
 pub use key_range::IdbKeyRange;

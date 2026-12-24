@@ -3,9 +3,9 @@
 //! Uses the scope analysis output to determine whether each identifier
 //! is a local, upvalue (closure capture), global, or module variable.
 
-use std::collections::HashMap;
+use hashbrown::HashMap;
 
-use super::CompileError;
+use super::{CompileError, CompileErrorKind};
 use crate::atom::Atom;
 use crate::scope::{BindingKind, ScopeAnalysis, ScopeKind};
 
@@ -143,17 +143,11 @@ impl FunctionScope {
         scope_idx: usize,
         analysis: &ScopeAnalysis,
     ) -> Option<(usize, &LocalInfo)> {
-        let mut current = Some(scope_idx);
-        while let Some(idx) = current {
-            if analysis.scope_to_func.get(idx) != Some(&self.owner) {
-                break;
-            }
-            if let Some(info) = self.locals.get(&(idx, name)) {
-                return Some((idx, info));
-            }
-            current = analysis.scopes[idx].parent;
+        let found = analysis.binding_scope(name, scope_idx)?;
+        if analysis.scope_to_func[found] != self.owner {
+            return None;
         }
-        None
+        self.locals.get(&(found, name)).map(|info| (found, info))
     }
 
     /// Add an upvalue capture, returning its index. Deduplicates.
@@ -269,43 +263,36 @@ pub fn resolve_identifier(
     func_scopes: &mut [FunctionScope],
     analysis: &ScopeAnalysis,
 ) -> Result<VarLocation, CompileError> {
-    // 1. Check current function's locals, walking from current scope upward.
+    // 1. Find the binding, from the current scope outward.  The scope
+    //    analysis marks captured bindings by the same search.
     //    `in_scope` updates `current_scope_idx` on entry to and exit from a
-    //    scope, so `get_local_from_scope` correctly limits resolution to the
-    //    current scope chain.
-    if let Some(info) =
-        func_scopes[current_func_idx].get_local_from_scope(name, current_scope_idx, analysis)
-    {
-        return Ok(VarLocation::Local(info.slot));
-    }
-
-    // 2. Walk enclosing functions outward.
-    // Keep the path for capture installation instead of walking it again.
-    let mut owner = current_func_idx;
-    let mut captures = Vec::new();
-    while let Some(enc_scope_idx) = analysis.scopes[analysis.function_roots[owner]].parent {
-        captures.push(owner);
-        let enc_func_idx = analysis.scope_to_func[enc_scope_idx];
-        // `enc_scope_idx` is the closure's lexical position in the enclosing
-        // function: the closure's `[[Environment]]` is the LexicalEnvironment
-        // running at its creation (OrdinaryFunctionCreate's env argument), so
-        // resolve from there outward over `[[OuterEnv]]` (GetIdentifierReference;
-        // same walk as step 1), and key the upvalue chain on the binding's own
-        // scope.
-        if let Some((binding_scope_idx, info)) =
-            func_scopes[enc_func_idx].find_local_from_scope(name, enc_scope_idx, analysis)
-        {
-            return create_upvalue_chain(
-                name,
-                &captures,
-                binding_scope_idx,
-                info.slot,
-                info.kind,
-                func_scopes,
-                analysis,
-            );
+    //    scope, so it is the reference's lexical position.
+    if let Some(found) = analysis.binding_scope(name, current_scope_idx) {
+        let owner = analysis.scope_to_func[found];
+        let info = func_scopes[owner].locals[&(found, name)];
+        if owner == current_func_idx {
+            return Ok(VarLocation::Local(info.slot));
         }
-        owner = enc_func_idx;
+        // 2. It belongs to an enclosing function: capture it through every
+        //    function from this one out to that one.  A closure's
+        //    `[[Environment]]` is the LexicalEnvironment running at its
+        //    creation (OrdinaryFunctionCreate's env argument), so the parent
+        //    of a function's root scope is where the closure was made.
+        let captures: Vec<usize> = std::iter::successors(Some(current_func_idx), |&func| {
+            let parent = analysis.scopes[analysis.function_roots[func]].parent?;
+            Some(analysis.scope_to_func[parent])
+        })
+        .take_while(|&func| func != owner)
+        .collect();
+        return create_upvalue_chain(
+            name,
+            &captures,
+            found,
+            info.slot,
+            info.kind,
+            func_scopes,
+            analysis,
+        );
     }
 
     // 3. Check for module scope.
@@ -337,6 +324,15 @@ fn create_upvalue_chain(
     analysis: &ScopeAnalysis,
 ) -> Result<VarLocation, CompileError> {
     let source_scope = &analysis.scopes[source_scope_idx];
+    // No `CloseLocal` is emitted for an unmarked binding, so a capture of one
+    // would leave its cell shared between entries.  This says the analysis and
+    // the compiler disagree; it is not a verdict about the source.
+    if !source_scope.is_captured(name) {
+        return Err(CompileError {
+            kind: CompileErrorKind::Syntax,
+            message: "the scope analysis did not mark a captured binding".to_string(),
+        });
+    }
     let one_binding = !source_scope.body_redeclares(name);
 
     // First link: capture from source function's local.
@@ -360,8 +356,10 @@ fn create_upvalue_chain(
 
 #[cfg(test)]
 mod tests {
+    use super::super::function::FunctionCompiler;
     use super::*;
     use crate::{analyze_scopes, parse_script};
+    use std::collections::HashSet;
 
     /// Helper: parse JS, analyze scopes, build function scopes.
     fn setup(source: &str) -> (ScopeAnalysis, Vec<FunctionScope>) {
@@ -433,6 +431,114 @@ mod tests {
         let root_scope = analysis.function_roots[2];
         let loc = resolve_identifier(x_atom, 2, root_scope, &mut func_scopes, &analysis).unwrap();
         assert!(matches!(loc, VarLocation::Upvalue(_)));
+    }
+
+    #[test]
+    fn capture_of_an_unmarked_binding_is_an_error() {
+        let source = "let x; (() => x);";
+        let output = parse_script(source);
+        let mut analysis = analyze_scopes(&output.program);
+        for scope in &mut analysis.scopes {
+            for binding in &mut scope.bindings {
+                binding.captured = false;
+            }
+        }
+        let error = super::super::compile(&output.program, &analysis, source).unwrap_err();
+        assert_eq!(error.kind, super::super::CompileErrorKind::Syntax);
+    }
+
+    /// The bindings the analysis marked, and those the compiled script captures.
+    fn marked_and_captured(source: &str) -> [HashSet<(usize, Atom)>; 2] {
+        let (program, analysis, mut func_scopes) = {
+            let output = parse_script(source);
+            assert!(output.errors.is_empty(), "{source}: {:?}", output.errors);
+            let analysis = analyze_scopes(&output.program);
+            assert!(
+                analysis.errors.is_empty(),
+                "{source}: {:?}",
+                analysis.errors
+            );
+            let func_scopes = build_function_scopes(&analysis).unwrap();
+            (output.program, analysis, func_scopes)
+        };
+        let mut fc = FunctionCompiler::new(0, 0, true);
+        super::super::initialize_var_slots(&mut fc, &func_scopes, 0);
+        super::super::compile_body(
+            &mut fc,
+            &program,
+            &analysis,
+            &mut func_scopes,
+            &program.body,
+        )
+        .unwrap_or_else(|e| panic!("{source}: {e}"));
+        let marked = analysis
+            .scopes
+            .iter()
+            .enumerate()
+            .flat_map(|(index, scope)| {
+                scope
+                    .binding_index
+                    .keys()
+                    .filter(|&&name| scope.is_captured(name))
+                    .map(move |&name| (index, name))
+            })
+            .collect();
+        let captured = func_scopes
+            .iter()
+            .flat_map(|func| func.upvalue_map.keys().copied())
+            .collect();
+        [marked, captured]
+    }
+
+    /// Every construct that the compiler resolves names in, apart from those
+    /// that are marked without being compiled: a tagged template, a dynamic
+    /// import, a destructuring assignment, a private instance field, and a
+    /// function declaration that a later one of the same name replaces.
+    #[test]
+    fn the_marked_bindings_are_the_captured_ones() {
+        let sources = [
+            "let y, z; (() => y);",
+            "let y; (() => { y = 1; });",
+            "let y; (() => { y += 1; y ??= 1; y &&= 1; y++; --y; });",
+            "let y, z; (() => [typeof y, delete z.p]);",
+            "let y, z, k; (() => ({ y, ...z, [k]: 1 }));",
+            "let y, z, f; (() => [`${y}`, z?.p, z?.[y], f?.(y), f(...z), new f(y)]);",
+            "let y, k; (() => { const [a = y] = []; const { [k]: b } = {}; });",
+            "let y, z; (a = y, [b = z] = []) => a;",
+            "let y, t, u; (() => { for (let i = y; i < t; i = u) {} });",
+            "let y, z; (() => { for (const k in y) {} for (const v of z) {} });",
+            "let y; (async () => { for await (const v of y) {} });",
+            "let y; for (const v of [() => y]) {}",
+            "let y, k, m; class C extends (() => y)() { [(() => k)()]() { return m; } }",
+            "let y, k; (class { [k] = y; });",
+            "let y, k, z; (class { static [k] = y; static { z; } });",
+            "(class C { static me() { return C; } });",
+            "let y; class D { m() { return D; } } (() => y);",
+            "(() => y); let y;",
+            "let y; (() => () => y);",
+            "let y; for (;;) { try { break; } finally { (() => y); } }",
+            "{ function g() {} (() => g); }",
+            "try {} catch (e) { (() => e); }",
+            "let y; try {} catch ({ a, b = () => y }) { (() => a); }",
+            "let y, k; (() => { try {} catch ([{ [k]: a = y }]) {} });",
+            "function f() { return () => arguments; }",
+            "{ let y; (() => y); } { let y; }",
+            "let y; ((y) => y);",
+            "var y; var y; (() => y);",
+            "function f(a, b) { var a; return () => a; }",
+            "(function g() { return () => g; });",
+            "function f() { function g() {} return function () { g(); f(); }; }",
+        ];
+        let mut wrong = Vec::new();
+        for source in sources {
+            let [marked, captured] = marked_and_captured(source);
+            if marked != captured {
+                wrong.push(format!(
+                    "marked {marked:?}, captured {captured:?}: {source}"
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]
