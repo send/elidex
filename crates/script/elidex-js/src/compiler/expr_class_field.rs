@@ -20,6 +20,7 @@ use super::expr::{compile_expr, compile_property_key};
 use super::expr_assign::emit_type_error;
 use super::expr_class::compile_class;
 use super::expr_function::{find_func_scope_for_span, initialize_var_slots, parameter_count};
+use super::expr_member::peel_paren;
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
 use super::{CompileError, CompileErrorKind};
@@ -330,19 +331,14 @@ enum AnonymousDefinition<'a> {
 
 /// §8.4.3 IsAnonymousFunctionDefinition, looking through parentheses as
 /// NamedEvaluation does (§8.4.5, ParenthesizedExpression).
-fn anonymous_definition(prog: &Program, mut expr: NodeId<Expr>) -> Option<AnonymousDefinition<'_>> {
-    loop {
-        match &prog.exprs.get(expr).kind {
-            ExprKind::Paren(inner) => expr = *inner,
-            ExprKind::Class(class) if class.name.is_none() => {
-                return Some(AnonymousDefinition::Class(class));
-            }
-            ExprKind::Function(function) if function.name.is_none() => {
-                return Some(AnonymousDefinition::Function);
-            }
-            ExprKind::Arrow(_) => return Some(AnonymousDefinition::Function),
-            _ => return None,
+fn anonymous_definition(prog: &Program, expr: NodeId<Expr>) -> Option<AnonymousDefinition<'_>> {
+    match &prog.exprs.get(peel_paren(prog, expr)).kind {
+        ExprKind::Class(class) if class.name.is_none() => Some(AnonymousDefinition::Class(class)),
+        ExprKind::Function(function) if function.name.is_none() => {
+            Some(AnonymousDefinition::Function)
         }
+        ExprKind::Arrow(_) => Some(AnonymousDefinition::Function),
+        _ => None,
     }
 }
 
