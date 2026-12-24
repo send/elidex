@@ -271,6 +271,32 @@ fn absolute_and_fixed_boxes_in_a_broken_paragraph() {
     pages.done();
 }
 
+/// Pages 57 and 58. `C` contains `X`, also through `B`, which is positioned but not transformed.
+/// Layout puts `X` at its place in the viewport
+/// (`#11-fixed-box-in-positioned-box-ignores-outer-transform`).
+#[test]
+fn a_fixed_box_in_a_positioned_box_in_a_transformed_one() {
+    let mut pages = Differences::default();
+    let laid_out = |css: &str| {
+        let fixed = "position:fixed;left:5px;top:5px;width:20px;height:20px";
+        let fixed = div("X", fixed, Tree::new());
+        let positioned = div("B", "height:40px;position:relative", fixed);
+        let content = [positioned, lines(8)].concat();
+        Page::laid_out(&filled(2), div("C", css, content))
+    };
+    let page = laid_out("transform:rotateY(180deg);backface-visibility:hidden");
+    pages.check("57", &report(&page.paint()), &[]);
+    pages.check("57, hit", &[page.hit(210.0, 10.0).into()], &["-"]);
+    let page = laid_out("transform:translateX(10px)");
+    let want = "no clip: C 10,0 200x100; C 210,0 200x100; t 10: 40 60 80 210: 0 20 40 60 80; \
+                B 210,0 200x40; X 215,5 20x20;";
+    pages.check("58", &report(&page.paint()), &[want]);
+    // The second point is in `X`, but not in `X` without the translation.
+    let hits = [212.0, 230.0].map(|x| page.hit(x, 10.0).to_owned());
+    pages.check("58, hits", &hits, &["B", "X"]);
+    pages.done();
+}
+
 /// Derived from page 47. Each part paints its content as a whole box at its place does. The two
 /// parts do not give the same 200px apart: `project_to_2d` linearises the perspective at the
 /// corner of the page.
