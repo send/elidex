@@ -20,7 +20,8 @@
 
 #![cfg(feature = "engine")]
 
-use super::super::value::JsValue;
+use super::super::shape::PropertyAttrs;
+use super::super::value::{JsValue, PropertyKey, PropertyValue};
 use super::super::Vm;
 
 impl Vm {
@@ -42,11 +43,28 @@ impl Vm {
             .expect("install_document_global requires bound HostData")
             .document();
         let wrapper = self.inner.create_element_wrapper(entity);
-        // Use the pre-interned StringId from `WellKnownStrings`
-        // instead of `set_global("document", …)` (which interns the
-        // literal each call) — `Vm::bind` runs this on every JS
-        // execution boundary.
         let key = self.inner.well_known.document;
-        self.inner.globals.insert(key, JsValue::Object(wrapper));
+        // Page script can redefine `document`; a data property keeps the
+        // attributes it was given. A read-only, non-configurable one is
+        // written too, which the invariants of ECMA-262 §6.1.7.3 forbid:
+        // `#11-vm-script-global-declaration-instantiation` makes `document` an
+        // accessor and removes this write.
+        let global = self.inner.global_object;
+        let shapes = &self.inner.shapes;
+        let object = self.inner.objects[global.0 as usize]
+            .as_mut()
+            .expect("the global object is a root");
+        let own = object.storage.get_mut(PropertyKey::String(key), shapes);
+        if let Some((PropertyValue::Data(value), _)) = own {
+            *value = JsValue::Object(wrapper);
+            return;
+        }
+        // `[LegacyUnforgeable]` in HTML §7.2.2, so an accessor that cannot be
+        // redefined; a writable data property until then.
+        self.inner.define_global_property(
+            key,
+            PropertyValue::Data(JsValue::Object(wrapper)),
+            PropertyAttrs::DATA,
+        );
     }
 }

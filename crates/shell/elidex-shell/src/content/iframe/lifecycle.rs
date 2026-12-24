@@ -474,6 +474,50 @@ mod tests {
         );
     }
 
+    /// Each document has its own global object with the operations of the scope
+    /// interface as own properties (Web IDL §3.8, define the regular operations
+    /// of a `[Global]` interface): deleting one from the parent leaves the
+    /// child's.
+    #[test]
+    fn a_child_document_has_its_own_global_properties() {
+        let (mut state, _browser) = build_test_content_state(
+            "<iframe></iframe><div id='p'></div><script>
+             delete window.fetch;
+             document.getElementById('p').setAttribute('fetch', String('fetch' in window));
+             </script>",
+            "",
+        );
+        assert_eq!(
+            crate::content::test_support::probe_attr(&state.pipeline, "p", "fetch").as_deref(),
+            Some("false")
+        );
+        let entity = single_iframe_entity(&state);
+        state.iframes.remove(entity).unwrap();
+        let origin = state.pipeline.runtime.origin();
+        let ctx = build_load_context(&state, entity, &origin);
+        let data = elidex_ecs::IframeData {
+            srcdoc: Some(
+                "<div id='x'></div><script>
+                 const d = Object.getOwnPropertyDescriptor(self, 'fetch') || {};
+                 document.getElementById('x').setAttribute('fetch', ['fetch' in self,
+                   typeof d.value, d.writable, d.enumerable, d.configurable].join('|'));
+                 </script>"
+                    .into(),
+            ),
+            ..elidex_ecs::IframeData::default()
+        };
+        let source = IframeSource::from_attributes(&data, ctx.parent_url.as_ref());
+        let entry = load_iframe(source, &data, &ctx);
+        register_iframe_entry(&mut state, entity, &data, entry, true);
+        let IframeHandle::InProcess(child) = &state.iframes.get(entity).unwrap().handle else {
+            panic!("expected in-process child")
+        };
+        assert_eq!(
+            crate::content::test_support::probe_attr(&child.pipeline, "x", "fetch").as_deref(),
+            Some("true|function|true|true|true")
+        );
+    }
+
     /// An iframe in the parsed document is loaded after the initial scripts: its
     /// relative `src` resolves against the URL that a `pushState` in them set.
     #[test]

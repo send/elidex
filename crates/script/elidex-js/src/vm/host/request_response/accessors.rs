@@ -88,7 +88,7 @@ pub(super) fn native_request_get_body(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_request_this(ctx, this, "body")?;
-    Ok(get_or_create_body_stream(ctx.vm, id))
+    super::super::body_mixin::stream(ctx.vm, id)
 }
 
 pub(super) fn native_request_get_body_used(
@@ -97,7 +97,7 @@ pub(super) fn native_request_get_body_used(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_request_this(ctx, this, "bodyUsed")?;
-    Ok(JsValue::Boolean(ctx.vm.disturbed.contains(&id)))
+    Ok(JsValue::Boolean(super::super::body_mixin::used(ctx.vm, id)))
 }
 
 pub(super) fn native_request_get_redirect(
@@ -192,7 +192,7 @@ pub(super) fn native_request_clone(
     // user-reachable: body-mixin consumers (`text()` /
     // `arrayBuffer()` / …) set disturbed, and
     // `r.body.getReader()` sets locked.
-    if ctx.vm.disturbed.contains(&id) || super::super::body_mixin::is_body_locked(ctx.vm, id) {
+    if super::super::body_mixin::unusable(ctx.vm, id) {
         return Err(VmError::type_error(
             "Failed to execute 'clone' on 'Request': Request body is already used",
         ));
@@ -213,7 +213,6 @@ pub(super) fn native_request_clone(
             state.cache,
         )
     };
-    let body = ctx.vm.body_data.get(&id).cloned();
     let new_headers = ctx.vm.create_headers(HeadersGuard::None);
     // Root `new_headers` across the subsequent allocations — the
     // `copy_headers_entries` entry-splice path and the cloned
@@ -246,9 +245,7 @@ pub(super) fn native_request_clone(
         prototype: proto,
         extensible: true,
     });
-    if let Some(bytes) = body {
-        ctx.vm.body_data.insert(new_id, bytes);
-    }
+    super::super::body_mixin::clone_body(ctx.vm, id, new_id)?;
     ctx.vm.request_states.insert(
         new_id,
         RequestState {
@@ -377,47 +374,7 @@ pub(super) fn native_response_get_body(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_response_this(ctx, this, "body")?;
-    Ok(get_or_create_body_stream(ctx.vm, id))
-}
-
-/// Phase-2 lazy adapter: create (or return cached) ReadableStream
-/// from this Request / Response's `body_data` entry.  Identity is
-/// preserved across calls via `body_streams[receiver_id]`, so
-/// `r.body === r.body` per WHATWG Fetch §5 internal-slot
-/// semantics.  Returns `JsValue::Null` only when the receiver
-/// has truly never carried a body — `body_data` *presence*
-/// (even an empty `Vec`) is the "had a body" marker.  The body
-/// mixin's `take_body_bytes` uses `mem::take` so a consumed
-/// receiver still has a (now empty) `body_data` entry, while
-/// receivers constructed with no body (e.g. `new Response()`,
-/// status 204/205/304) have no entry at all and stay
-/// `.body === null` regardless of disturbed (Copilot R9
-/// finding: previously `disturbed` alone gated stream
-/// materialisation, which incorrectly flipped null bodies to
-/// non-null after `.text()`).
-///
-/// Materialising the stream removes the bytes from `body_data`
-/// (single-chunk emit) and marks the receiver as `disturbed`.
-/// Subsequent `body_mixin` consumers (`.text()` / `.json()` /
-/// …) on the same receiver throw because the disturbed bit is
-/// set.
-pub(super) fn get_or_create_body_stream(
-    vm: &mut super::super::super::VmInner,
-    id: ObjectId,
-) -> JsValue {
-    if let Some(&stream_id) = vm.body_streams.get(&id) {
-        return JsValue::Object(stream_id);
-    }
-    // `body_data` *presence* (even empty Vec) means "had a body".
-    // Absent entry means "no body, ever" — return null without
-    // setting disturbed.
-    let Some(bytes) = vm.body_data.remove(&id) else {
-        return JsValue::Null;
-    };
-    let stream_id = super::super::readable_stream::create_body_backed_stream(vm, bytes);
-    vm.body_streams.insert(id, stream_id);
-    vm.disturbed.insert(id);
-    JsValue::Object(stream_id)
+    super::super::body_mixin::stream(ctx.vm, id)
 }
 
 pub(super) fn native_response_get_body_used(
@@ -426,7 +383,7 @@ pub(super) fn native_response_get_body_used(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_response_this(ctx, this, "bodyUsed")?;
-    Ok(JsValue::Boolean(ctx.vm.disturbed.contains(&id)))
+    Ok(JsValue::Boolean(super::super::body_mixin::used(ctx.vm, id)))
 }
 
 pub(super) fn native_response_get_redirected(
@@ -449,7 +406,7 @@ pub(super) fn native_response_clone(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_response_this(ctx, this, "clone")?;
-    if ctx.vm.disturbed.contains(&id) || super::super::body_mixin::is_body_locked(ctx.vm, id) {
+    if super::super::body_mixin::unusable(ctx.vm, id) {
         return Err(VmError::type_error(
             "Failed to execute 'clone' on 'Response': Response body is already used",
         ));
@@ -469,7 +426,6 @@ pub(super) fn native_response_clone(
             state.redirected,
         )
     };
-    let body = ctx.vm.body_data.get(&id).cloned();
 
     // New companion Headers: start mutable, splice source
     // entries, flip to Immutable to match the original.
@@ -493,9 +449,7 @@ pub(super) fn native_response_clone(
         prototype: proto,
         extensible: true,
     });
-    if let Some(bytes) = body {
-        ctx.vm.body_data.insert(new_id, bytes);
-    }
+    super::super::body_mixin::clone_body(ctx.vm, id, new_id)?;
     ctx.vm.response_states.insert(
         new_id,
         ResponseState {

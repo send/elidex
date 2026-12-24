@@ -13,9 +13,14 @@
 
 #![cfg(feature = "engine")]
 
+use std::rc::Rc;
+
 use elidex_ecs::{Attributes, EcsDom};
+use elidex_indexeddb::{database, IdbBackend, IdbOpenResult, IdbTransaction, IdbTransactionMode};
 use elidex_script_session::SessionCore;
 
+use super::super::host::indexeddb::IdbTransactionState;
+use super::super::host::pending_tasks::PendingTask;
 use super::super::test_helpers::bind_vm;
 use super::super::value::JsValue;
 use super::super::Vm;
@@ -41,15 +46,22 @@ pub(crate) fn with_vm<F, R>(f: F) -> R
 where
     F: FnOnce(&mut Vm) -> R,
 {
-    let mut vm = Vm::new();
+    with_bound(&mut Vm::new(), f)
+}
+
+/// Runs `f` in a bind bracket of `vm` over a new document.
+pub(crate) fn with_bound<F, R>(vm: &mut Vm, f: F) -> R
+where
+    F: FnOnce(&mut Vm) -> R,
+{
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
     let doc = build_min_fixture(&mut dom);
     #[allow(unsafe_code)]
     unsafe {
-        bind_vm(&mut vm, &mut session, &mut dom, doc);
+        bind_vm(vm, &mut session, &mut dom, doc);
     }
-    let guard = UnbindOnDrop(&mut vm);
+    let guard = UnbindOnDrop(vm);
     f(guard.0)
 }
 
@@ -87,3 +99,144 @@ pub(crate) const ATTEMPT: &str = "globalThis.attempt = (label, fn) => {
         };
     } catch (e) { __log.push(label + ':' + (e.name || e)); }
 };";
+
+/// Defines `log(s)`, which appends to the string `L`, and `watch(tag, target)`,
+/// which logs the events of a request or transaction as `tag:type` and returns
+/// it.  An `error` carries the error's name, `upgradeneeded` the old version.
+/// The listeners do not refer to the target: a listener is a root of the
+/// collector, so what it refers to would never be collected.
+const WATCH: &str = "globalThis.L = '';
+globalThis.log = (s) => { L += (L && ',') + s; };
+globalThis.watch = (tag, target) => {
+    for (const type of ['success', 'error', 'complete', 'abort', 'upgradeneeded']) {
+        target.addEventListener(type, (e) => {
+            if (e.target !== e.currentTarget) return;
+            const more = { error: () => ' ' + e.target.error.name,
+                           upgradeneeded: () => ' ' + e.oldVersion }[type];
+            log(tag + ':' + type + (more ? more() : ''));
+        });
+    }
+    return target;
+};";
+
+/// Creates database `name` at version 1 with `stores` (a JS list of names or of
+/// `[name, options]`),
+/// leaves its connection in the global `name`, and defines [`WATCH`]'s helpers
+/// with an empty log.
+pub(crate) fn open_stores(vm: &mut Vm, name: &str, stores: &str) {
+    vm.eval(&format!(
+        "{WATCH}
+         {{ const o = indexedDB.open('{name}', 1);
+            o.onupgradeneeded = () => {{
+                for (const s of [{stores}]) o.result.createObjectStore(...[].concat(s));
+            }};
+            o.onsuccess = () => {{ globalThis.{name} = o.result; }}; }}"
+    ))
+    .unwrap();
+    assert!(
+        eval_bool(vm, &format!("typeof {name} === 'object'")),
+        "control: {name} opened"
+    );
+}
+
+/// The log of [`open_stores`], read without running any task.
+pub(crate) fn logged(vm: &Vm) -> String {
+    match vm.get_global("L") {
+        Some(JsValue::String(id)) => vm.get_string(id),
+        other => panic!("no log: {other:?}"),
+    }
+}
+
+/// Runs `script` to the end of its tasks and returns what it logged.
+pub(crate) fn run_logged(vm: &mut Vm, script: &str) -> String {
+    vm.eval(&format!("L = ''; {{ {script} }}")).unwrap();
+    logged(vm)
+}
+
+/// Runs `script` as a function: neither a microtask checkpoint nor a task
+/// follows it.
+pub(crate) fn call_only(vm: &mut Vm, script: &str) {
+    let JsValue::Object(f) = vm.eval(&format!("L = ''; () => {{ {script} }}")).unwrap() else {
+        panic!("function expected");
+    };
+    vm.call(f, JsValue::Undefined, &[]).unwrap();
+}
+
+/// Runs the queued tasks and returns the whole log.
+pub(crate) fn finish(vm: &mut Vm) -> String {
+    vm.inner.settle_tasks_and_reactions();
+    logged(vm)
+}
+
+/// [`call_only`] and then its tasks, as [`run_logged`] but with nothing between
+/// the calls of `script`: no checkpoint and no task.
+pub(crate) fn call_logged(vm: &mut Vm, script: &str) -> String {
+    call_only(vm, script);
+    finish(vm)
+}
+
+/// The transaction that has `store` first in its scope; the scope of an upgrade
+/// is empty, and `store` is then `""`.
+pub(crate) fn txn_on<'a>(vm: &'a Vm, store: &str) -> &'a IdbTransactionState {
+    let mut found = vm
+        .inner
+        .idb_transaction_states
+        .values()
+        .filter(|t| t.scope.first().map_or("", String::as_str) == store);
+    let txn = found.next().expect("no such transaction");
+    assert!(
+        found.next().is_none(),
+        "more than one transaction on {store}"
+    );
+    txn
+}
+
+/// Whether the next `IdbStartTransaction` is queued.
+pub(crate) fn start_queued(vm: &Vm) -> bool {
+    vm.inner
+        .pending_tasks
+        .iter()
+        .any(|t| matches!(t, PendingTask::IdbStartTransaction { .. }))
+}
+
+/// A backend of the test's own, installed on `vm`.
+pub(crate) fn install_backend(vm: &mut Vm) -> Rc<IdbBackend> {
+    let backend = Rc::new(IdbBackend::open_in_memory().unwrap());
+    vm.install_idb_backend(backend.clone());
+    backend
+}
+
+/// The backend of `vm`, made now if it has none yet.
+pub(crate) fn backend(vm: &mut Vm) -> Rc<IdbBackend> {
+    vm.inner.ensure_idb_backend().unwrap()
+}
+
+/// Makes the next `BEGIN` fail until the result is aborted.
+pub(crate) fn hold_backend(backend: &IdbBackend) -> IdbTransaction {
+    let mode = IdbTransactionMode::ReadWrite;
+    IdbTransaction::begin(backend.conn(), "other", Vec::new(), mode).unwrap()
+}
+
+/// Calls `run` on a new VM for each `k` from 1 while it returns true, which is
+/// whether the collection it armed at allocation `k` has run.  Returns the
+/// first `k` past the last allocation.
+pub(crate) fn sweep_allocations(run: impl Fn(&mut Vm, usize) -> bool) -> usize {
+    let mut k = 1;
+    while with_vm(|vm| run(vm, k)) {
+        k += 1;
+    }
+    k
+}
+
+/// Brings `name` to `version` in the backend, with no connection left open.
+pub(crate) fn create_version(backend: &IdbBackend, name: &str, version: u64) {
+    let Ok(IdbOpenResult::UpgradeNeeded { handle, .. }) =
+        database::decide_open(backend, name, Some(version))
+    else {
+        panic!("{name} is at version {version} already");
+    };
+    let mut upgrade = database::begin_upgrade(backend, &handle)
+        .map_err(elidex_indexeddb::BackendError::from)
+        .unwrap();
+    upgrade.commit(backend.conn()).unwrap();
+}

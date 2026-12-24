@@ -116,19 +116,18 @@ pub fn compile_script(source: &str) -> Result<CompiledScript, CompileError> {
 #[cfg(feature = "engine")]
 pub(crate) fn compile_function_expression(source: &str) -> Result<CompiledScript, CompileError> {
     compile_script_if(source, |program| {
-        let mut expr = match program.body.as_slice() {
+        let expr = match program.body.as_slice() {
             [only] => match program.stmts.get(*only).kind {
                 StmtKind::Expression(expr) => Some(expr),
                 _ => None,
             },
             _ => None,
         };
-        while let Some(id) = expr {
-            expr = match program.exprs.get(id).kind {
-                ExprKind::Paren(inner) => Some(inner),
-                ExprKind::Function(_) => return Ok(()),
-                _ => None,
-            };
+        if let Some(id) = expr {
+            let kind = &program.exprs.get(expr_member::peel_paren(program, id)).kind;
+            if matches!(kind, ExprKind::Function(_)) {
+                return Ok(());
+            }
         }
         Err(CompileError {
             kind: CompileErrorKind::Syntax,

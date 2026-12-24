@@ -54,7 +54,7 @@
 
 use super::super::shape;
 use super::super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, PropertyValue, VmError,
 };
 use super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::super::{NativeFn, VmInner};
@@ -740,7 +740,11 @@ impl VmInner {
             self.install_native_method(ns_id, name_sid, func, shape::PropertyAttrs::METHOD);
         }
         let key = self.well_known.css_namespace;
-        self.globals.insert(key, JsValue::Object(ns_id));
+        self.define_global_property(
+            key,
+            PropertyValue::Data(JsValue::Object(ns_id)),
+            shape::PropertyAttrs::METHOD,
+        );
     }
 }
 

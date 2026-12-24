@@ -142,17 +142,19 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let ctor_name_sid = self.well_known.custom_element_registry_global;
-        self.globals.insert(ctor_name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            ctor_name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
 
         // The Window getter returns the associated Document's registry
         // (HTML §4.13.4). The VM installs the cached wrapper as a data
         // property here. Web IDL §3.7.6 requires a readonly accessor
-        // (`#11-window-platform-object-rigor-engine-wide`).
+        // (`#11-webidl-global-interface-members-own`).
         let instance_id = self.alloc_or_cached_custom_element_registry();
-        let cer_key = PropertyKey::String(self.well_known.custom_elements_accessor);
-        self.define_shaped_property(
-            self.global_object,
-            cer_key,
+        self.define_global_property(
+            self.well_known.custom_elements_accessor,
             PropertyValue::Data(JsValue::Object(instance_id)),
             PropertyAttrs::WEBIDL_RO,
         );

@@ -113,6 +113,7 @@ fn string_trim_start_no_whitespace() {
     assert_eq!(eval_string("'hello'.trimStart();"), "hello");
 }
 
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
 #[test]
 fn string_trim_left_alias() {
     assert_eq!(eval_string("'  hello'.trimLeft();"), "hello");
@@ -125,6 +126,7 @@ fn string_trim_end_basic() {
     assert_eq!(eval_string("'  hello  '.trimEnd();"), "  hello");
 }
 
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
 #[test]
 fn string_trim_right_alias() {
     assert_eq!(eval_string("'hello  '.trimRight();"), "hello");
@@ -925,4 +927,69 @@ fn uri_error_constructor() {
         eval_string("var e = new URIError('malformed'); e.message;"),
         "malformed"
     );
+}
+
+#[test]
+fn string_compat_installation() {
+    const ABSENT: &str = r"
+        !('substr' in String.prototype) &&
+        !('trimLeft' in String.prototype) &&
+        !('trimRight' in String.prototype) &&
+        typeof String.prototype.trimStart === 'function' &&
+        typeof String.prototype.trimEnd === 'function'
+    ";
+    #[cfg(feature = "engine")]
+    for mode in [
+        elidex_plugin::EngineMode::BrowserCore,
+        elidex_plugin::EngineMode::App,
+    ] {
+        let mut vm = crate::vm::Vm::new_with_mode(mode);
+        assert_eq!(
+            vm.eval(ABSENT).unwrap(),
+            crate::vm::value::JsValue::Boolean(true),
+            "{mode:?}"
+        );
+    }
+    #[cfg(not(all(feature = "engine", feature = "compat-webapi")))]
+    assert!(eval_bool(ABSENT));
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    assert!(eval_bool(
+        r"
+        const p = String.prototype;
+        p.trimLeft === p.trimStart && p.trimLeft.name === 'trimStart' &&
+        p.trimRight === p.trimEnd && p.trimRight.name === 'trimEnd' &&
+        p.substr.length === 2 && !p.propertyIsEnumerable('substr')
+    "
+    ));
+}
+
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+#[test]
+fn string_compat_substr() {
+    assert!(eval_bool(
+        r"
+        'abcd'.substr(-2.9) === 'cd' &&
+        'abcd'.substr(-Infinity, 2.9) === 'ab' &&
+        'abcd'.substr(Infinity) === '' &&
+        'abcd'.substr(1, -1) === '' &&
+        'abcd'.substr(NaN, Infinity) === 'abcd' &&
+        'abcd'.substr(1, undefined) === 'bcd' &&
+        '😀'.substr(1, 1).charCodeAt(0) === 0xde00 &&
+        String.prototype.substr.call(123, 1, 1) === '2'
+    "
+    ));
+    assert_eq!(
+        eval_string(
+            r"
+        let log = '';
+        const receiver = {toString(){log+='s';return 'a'}};
+        const start = {valueOf(){log+='i';return 7}};
+        const len = {valueOf(){log+='l';throw 42}};
+        try { String.prototype.substr.call(receiver, start, len) } catch(e){log+=e}
+        log
+    "
+        ),
+        "sil42"
+    );
+    eval_throws("String.prototype.substr.call(null, 0)");
 }

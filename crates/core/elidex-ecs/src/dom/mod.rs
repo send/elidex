@@ -17,6 +17,7 @@
 
 mod attribute;
 mod attribute_reconcile;
+mod children_version;
 mod classify;
 pub(crate) mod equality;
 mod geometry;
@@ -72,6 +73,14 @@ enum ProjectionChange {
     VerifiedPseudoEdit,
 }
 
+#[derive(Default)]
+struct TreeVersions {
+    /// Last inclusive-descendant version issued, including for detached trees.
+    descendants: u64,
+    /// Once enabled, stays set even after the last tracked parent is removed.
+    tracks_children: bool,
+}
+
 /// ECS-backed DOM storage.
 ///
 /// Each DOM node is an `Entity` in the `hecs::World`, with component data
@@ -108,8 +117,7 @@ pub struct EcsDom {
     /// [`crate::FragmentTree`].
     fragment_tree: crate::FragmentTree,
     screen_generation: u64,
-    /// Last inclusive-descendant version issued, including for detached trees.
-    descendants_version: u64,
+    versions: TreeVersions,
     last_dispatch_edit: u64,
     projection_recovery_pending: bool,
     /// When set, [`rev_version`](Self::rev_version) is a no-op. Scoped on by
@@ -201,7 +209,7 @@ impl EcsDom {
             dispatch_depth: 0,
             fragment_tree: crate::FragmentTree::default(),
             screen_generation: 0,
-            descendants_version: 0,
+            versions: TreeVersions::default(),
             last_dispatch_edit: 0,
             projection_recovery_pending: false,
             version_propagation_suppressed: false,
@@ -285,6 +293,9 @@ impl EcsDom {
     /// builds when this is violated; release builds silently no-op
     /// (nested dispatch sees an empty dispatcher slot and skips).
     fn dispatch_event(&mut self, event: &MutationEvent<'_>) {
+        if self.versions.tracks_children {
+            self.record_text_change(event);
+        }
         debug_assert_eq!(
             self.dispatch_depth, 0,
             "EcsDom mutation primitive called from inside \
@@ -308,10 +319,10 @@ impl EcsDom {
         // Disjoint borrows of the guard's two fields: the callback gets the
         // dom, the guard keeps the dispatcher to restore.
         if let Some(d) = guard.pending.as_mut() {
-            let before = guard.dom.descendants_version;
+            let before = guard.dom.versions.descendants;
             d.dispatch(event, guard.dom);
-            if before != guard.dom.descendants_version {
-                guard.dom.last_dispatch_edit = guard.dom.descendants_version;
+            if before != guard.dom.versions.descendants {
+                guard.dom.last_dispatch_edit = guard.dom.versions.descendants;
             }
         }
     }
@@ -791,8 +802,8 @@ impl EcsDom {
             self.defer_teardown_version(entity);
             return;
         }
-        self.descendants_version = self.descendants_version.wrapping_add(1);
-        let new_version = self.descendants_version;
+        self.versions.descendants = self.versions.descendants.wrapping_add(1);
+        let new_version = self.versions.descendants;
 
         // Set the same version on entity and all ancestors.
         // When the parent chain ends at a ShadowRoot (no parent), jump to the
