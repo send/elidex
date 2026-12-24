@@ -20,6 +20,9 @@ use super::ContentState;
 pub(super) enum HistoryCursorOp {
     /// Fresh navigation: push a new entry (cursor → the new last entry).
     Push,
+    /// Fresh navigation with history handling "replace" (`location.replace()`): the new
+    /// document takes the place of the current entry.
+    Replace,
     /// JS traversal (`back`/`forward`/`go`): commit the peeked target index — the
     /// atomic half of peek-then-commit, moved INSIDE `handle_navigate` (before
     /// `notify_navigation`) so the chrome sees the committed position.
@@ -42,8 +45,9 @@ pub(super) struct OngoingNavigation {
     /// This navigation's number; the navigable's ongoing navigation is the one whose
     /// number equals [`ContentState::last_navigation`].
     id: u64,
-    /// The existing entry a reload or a traversal commits; `None` for a navigation
-    /// that pushes one.
+    /// The existing entry a reload or a traversal commits; `None` for a fresh
+    /// navigation. One that replaces an entry replaces the entry that is current when it
+    /// commits (HTML §7.4.2.3.1 *finalize a cross-document navigation* step 5).
     target: Option<TargetEntry>,
 }
 
@@ -62,7 +66,7 @@ impl OngoingNavigation {
     fn begin(state: &mut ContentState, cursor_op: HistoryCursorOp) -> Self {
         end_ongoing_navigation(state);
         let index = match cursor_op {
-            HistoryCursorOp::Push => None,
+            HistoryCursorOp::Push | HistoryCursorOp::Replace => None,
             HistoryCursorOp::Commit(index) => Some(index),
             HistoryCursorOp::Keep => Some(state.nav_controller.current_index()),
         };
@@ -144,7 +148,7 @@ pub(super) fn handle_navigate(
     capture_scroll_on_leave(state);
 
     // The no-rebuild same-document path, split by `cursor_op`:
-    //   - `Push` (a FRESH navigation) → the URL-based fragment classifier
+    //   - `Push` / `Replace` (a FRESH navigation) → the URL-based fragment classifier
     //     (`classify_navigation`, navigate step 16): a `/a` → `/a#x` fragment nav.
     //     `request.is_none()` = `documentResource is null` (a POST body ⇒ rebuild).
     //   - `Commit` (a TRAVERSAL) → the DOCUMENT-IDENTITY classifier
@@ -154,12 +158,18 @@ pub(super) fn handle_navigate(
     //     OR a `go(0)` reload falls through to the rebuild + seed.
     //   - `Keep` (a reload) → always rebuilds.
     // A same-document step does NO fetch, so it never reaches the SW check below.
-    if request.is_none() && matches!(cursor_op, HistoryCursorOp::Push) {
+    let replace = matches!(cursor_op, HistoryCursorOp::Replace);
+    if request.is_none() && (replace || matches!(cursor_op, HistoryCursorOp::Push)) {
         if let Some(current) = state.pipeline.url.clone() {
             if elidex_navigation::classify_navigation(&current, url)
                 == elidex_navigation::NavClass::SameDocument
             {
-                return same_document_step(state, &current, url, SameDocStep::FragmentNav);
+                return same_document_step(
+                    state,
+                    &current,
+                    url,
+                    SameDocStep::FragmentNav { replace },
+                );
             }
         }
     }
@@ -357,7 +367,7 @@ pub(super) fn handle_navigate(
             // (HTML §7.4.6.2 step 7.5.2, scrollRestoration=auto). `capture_scroll_on_leave`
             // stored it on the departing entry; the return trip reapplies it — for a
             // cross-document Commit traversal (the PEEKED TARGET entry — DR-1) and a
-            // reload (the current entry). A fresh navigation (`Push`) lands at the top
+            // reload (the current entry). A fresh navigation lands at the top
             // (a new entry, no captured offset). Without this, a cross-document Back
             // rebuilds at the top even though the offset was captured (F3).
             let restored_scroll = target_index
@@ -407,7 +417,7 @@ pub(super) fn handle_navigate(
             // `can_go_back`/`can_go_forward` (Codex R5). A JS traversal commits
             // here (the peeked target), symmetric with the fresh-nav push — the
             // caller no longer commits after we return.
-            commit_document(state, target_index);
+            commit_document(state, target_index, replace);
             state.pipeline.runtime.set_session_history(
                 state.nav_controller.current_index(),
                 state.nav_controller.len(),
@@ -447,13 +457,14 @@ pub(super) fn handle_navigate(
 /// identity is re-stamped (§7.4.6.1 — a reload / traversal populates a new
 /// Document): without it a neighbor entry that shared the pre-rebuild
 /// `document_sequence` would mis-classify same-document on a later traversal. `None`
-/// pushes an entry for a fresh navigation.
-fn commit_document(state: &mut ContentState, target_index: Option<usize>) {
+/// is a fresh navigation: it replaces the current entry if `replace`, else pushes one.
+fn commit_document(state: &mut ContentState, target_index: Option<usize>, replace: bool) {
     let Some(committed_url) = state.pipeline.url.clone() else {
         return;
     };
     let redirected = state.pipeline.redirected;
     match target_index {
+        None if replace => state.nav_controller.replace(committed_url),
         None => state.nav_controller.push(committed_url),
         Some(index) => {
             state
@@ -471,11 +482,11 @@ fn commit_document(state: &mut ContentState, target_index: Option<usize>) {
 /// source. One primitive, incrementally parameterized — NOT a fork
 /// (One-issue-one-way).
 enum SameDocStep {
-    /// For a fresh fragment navigation, content mode replaces an identical
-    /// URL and otherwise pushes. Popstate carries null state
+    /// A fresh fragment navigation replaces the current entry if `replace` or if the
+    /// URL is identical, and otherwise pushes. Popstate carries null state
     /// (§7.4.2.3.3 step 12.1 for push); scroll resolved from the target fragment against
     /// the live (un-rebuilt) layout (§7.4.6.4).
-    FragmentNav,
+    FragmentNav { replace: bool },
     /// A same-document traversal (`back`/`forward`/`go`): commit the cursor to the
     /// peeked target index; popstate `state` = the target entry's serialized state
     /// (§7.4.6.2 step 7.3 → 7.4.3, the general form — a `None`-state entry ⇒
@@ -513,18 +524,18 @@ fn same_document_step(
     // `document.URL`). No fetch, no pipeline rebuild.
     state.pipeline.url = Some(target.clone());
     state.pipeline.runtime.set_current_url(Some(target.clone()));
-    // For fresh fragment navigations, content mode replaces on URL equality
-    // (including the fragment) and otherwise pushes. A traversal commits the
+    // A fresh fragment navigation replaces when its history handling is "replace" or
+    // on URL equality (including the fragment), and otherwise pushes. A traversal commits the
     // peeked entry. HTML §7.4.2.2 step 14.1 applies only to automatic history
     // handling. It requires a match with the active document's URL plus either
     // browser UI involvement or an initiator of the same origin as that
     // document. An explicit push skips step 14.
     match &step {
-        SameDocStep::FragmentNav => {
+        SameDocStep::FragmentNav { replace } => {
             // A fragment navigation stays in the CURRENT document, so it inherits
             // its `document_sequence` (same-document push/replace) — a later
             // traversal between it and its document-siblings restores in place.
-            if current == target {
+            if *replace || current == target {
                 state.nav_controller.replace_same_document(target.clone());
             } else {
                 state.nav_controller.push_same_document(target.clone());
@@ -555,7 +566,7 @@ fn same_document_step(
     // the current layout (§7.4.6.4); a TRAVERSAL restores the target entry's
     // persisted `scroll_position` (§7.4.6.2 step 7.4.4).
     let offset = match &step {
-        SameDocStep::FragmentNav => super::scroll::scroll_offset_for_fragment(
+        SameDocStep::FragmentNav { .. } => super::scroll::scroll_offset_for_fragment(
             &state.pipeline.dom,
             state.pipeline.document,
             target.fragment().unwrap_or_default(),
@@ -577,7 +588,7 @@ fn same_document_step(
     // until S5-6.
     // Consume `step` here (moving the serialized state out — no clone).
     let popstate_state = match step {
-        SameDocStep::FragmentNav => None,
+        SameDocStep::FragmentNav { .. } => None,
         SameDocStep::Traversal { popstate_state, .. } => popstate_state,
     };
     state

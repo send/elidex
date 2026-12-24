@@ -160,6 +160,8 @@ pub(crate) mod file_list;
 #[cfg(feature = "engine")]
 pub(crate) mod file_reader;
 #[cfg(feature = "engine")]
+mod foreign_elements;
+#[cfg(feature = "engine")]
 pub(crate) mod form_data;
 pub(super) mod globals;
 #[cfg(feature = "engine")]

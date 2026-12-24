@@ -188,6 +188,7 @@ const EVERY_SCOPE: &str =
 const WINDOW_ONLY: &str =
     "CSSConditionRule CSSGroupingRule CSSMediaRule CSSRule CSSRuleList CSSStyleRule CSSSupportsRule MediaList \
     CustomElementRegistry DOMParser HTMLElement MediaQueryList MediaQueryListEvent Screen \
+    SVGElement SVGGraphicsElement SVGAElement SVGStyleElement SVGScriptElement MathMLElement \
     VisualViewport XMLSerializer Worker ServiceWorker ServiceWorkerContainer \
     ServiceWorkerRegistration";
 

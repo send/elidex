@@ -531,12 +531,9 @@ pub(super) fn event_log(p: &crate::PipelineResult) -> String {
 
 /// The shared JS event-logger prelude: resets `__log` and defines
 /// `listen(el, t, fmt?)`, which appends `fmt(t, e)` (default: `t`) to `__log` and
-/// mirrors it into `<body data-log>`. `listen` takes `t` as a parameter so each
-/// listener closes over its own type: the VM's `for (const …)` loop shares one
-/// binding across iterations, `#11-vm-per-iteration-loop-environment`; inline
-/// the loop body again when that slot lands. A macro so test modules can
-/// `concat!` it into their own `const` logger strings (each keeps only its list
-/// of watched event types).
+/// mirrors it into `<body data-log>`. A macro so test modules can `concat!` it
+/// into their own `const` logger strings (each keeps only its list of watched
+/// event types).
 macro_rules! log_listener_js {
     () => {
         "globalThis.__log = []; \
