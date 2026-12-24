@@ -22,10 +22,9 @@ pub(super) fn get_regexp_last_index(
     obj_id: super::value::ObjectId,
 ) -> Result<f64, VmError> {
     let last_index_key = PropertyKey::String(ctx.vm.well_known.last_index);
-    let raw = match ctx.try_get_property_value(obj_id, last_index_key)? {
-        Some(val) => ctx.to_number(val)?,
-        None => 0.0,
-    };
+    // A missing value already becomes zero through ToNumber and ToLength.
+    let value = ctx.get_property_value(obj_id, last_index_key)?;
+    let raw = ctx.to_number(value)?;
     Ok(to_length(raw))
 }
 
