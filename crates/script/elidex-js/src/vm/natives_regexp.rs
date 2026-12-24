@@ -10,38 +10,6 @@ pub(super) use accessors::ordinary_flags;
 
 use super::value::{JsValue, NativeContext, ObjectKind, PropertyKey, VmError};
 
-/// ECMA-262 §22.2.3.3 steps 14–15 and 22. All VM pattern compilation
-/// passes here. The stack guard's nesting limit belongs before parsing.
-/// Keep Unicode sets disabled until nested class sets are covered by that
-/// guard (#11-vm-regexp-v-flag-dropped).
-pub(super) fn compile_regexp(pattern: &[u16], flags: &[u16]) -> Result<regress::Regex, VmError> {
-    let mut options = regress::Flags::default();
-    for &unit in flags {
-        match u8::try_from(unit) {
-            Ok(b'i') => options.icase = true,
-            Ok(b'm') => options.multiline = true,
-            Ok(b's') => options.dot_all = true,
-            Ok(b'u') => options.unicode = true,
-            _ => {}
-        }
-    }
-    // §22.2.3.3 steps 12–13. Preserve lone surrogates in either mode.
-    // Existing v literals retain their decoder without enabling set syntax.
-    let result = if code_points(flags) {
-        let points = char::decode_utf16(pattern.iter().copied())
-            .map(|c| c.map_or_else(|e| u32::from(e.unpaired_surrogate()), u32::from));
-        regress::Regex::from_unicode(points, options)
-    } else {
-        regress::Regex::from_unicode(pattern.iter().copied().map(u32::from), options)
-    };
-    // Step 15 specifies SyntaxError. The diagnostic text is VM-defined.
-    result.map_err(|e| VmError::syntax_error(format!("Invalid RegExp: {e}")))
-}
-
-fn code_points(flags: &[u16]) -> bool {
-    flags.contains(&u16::from(b'u')) || flags.contains(&u16::from(b'v'))
-}
-
 #[cfg(test)]
 thread_local! { pub(super) static SUBJECT_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
@@ -74,7 +42,7 @@ pub(super) fn run_regexp(
             (
                 f.contains(&u16::from(b'g')),
                 f.contains(&u16::from(b'y')),
-                code_points(f),
+                super::regexp_compile::code_points(f),
             )
         } else {
             return Err(VmError::type_error("not a RegExp"));

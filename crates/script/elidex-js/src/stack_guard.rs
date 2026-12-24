@@ -39,11 +39,17 @@ thread_local! {
 /// interpreter.
 #[inline]
 pub(crate) fn ensure_stack() -> Result<(), StackExhausted> {
+    ensure_stack_with_extra(0)
+}
+
+/// Require additional space for work that cannot probe again while recursing.
+#[inline]
+pub(crate) fn ensure_stack_with_extra(extra: usize) -> Result<(), StackExhausted> {
     let low = match LOW.with(Cell::get) {
         0 => init_low(),
         low => low,
     };
-    if stack_pointer().saturating_sub(low) < reserve() {
+    if stack_pointer().saturating_sub(low) < reserve().saturating_add(extra) {
         Err(StackExhausted)
     } else {
         Ok(())
@@ -185,5 +191,18 @@ pub(crate) mod test_seam {
     /// The bound the OS reports for this thread.
     pub(crate) fn os_bound() -> Option<usize> {
         super::os_low()
+    }
+}
+
+#[cfg(test)]
+mod extra_tests {
+    #[test]
+    fn additional_reserve_is_checked_without_wrapping() {
+        assert!(super::ensure_stack_with_extra(32).is_ok());
+        assert_eq!(
+            super::ensure_stack_with_extra(usize::MAX),
+            Err(super::StackExhausted)
+        );
+        assert!(super::ensure_stack().is_ok());
     }
 }

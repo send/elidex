@@ -70,3 +70,20 @@ fn pattern_and_subject_use_the_same_units() {
     "
     ));
 }
+
+#[test]
+fn group_limit_is_catchable_and_script_continues() {
+    let over = crate::regexp::MAX_REGEXP_DEPTH as usize + 1;
+    let pattern = format!("{}x{}", "(".repeat(over), ")".repeat(over));
+    for expr in [
+        format!("/{pattern}/"),
+        format!("'x'.search('{pattern}')"),
+        format!("'x'.match('{pattern}')"),
+    ] {
+        assert!(eval_bool(&format!(
+            "let caught = false; try {{ {expr} }} catch(e) {{ caught = e.name === 'RangeError' }} caught && /y/.test('y')"
+        )));
+    }
+    let shallow = format!("{}x{}", "(".repeat(100), ")".repeat(100));
+    assert!(eval_bool(&format!("'x'.search('{shallow}') === 0")));
+}

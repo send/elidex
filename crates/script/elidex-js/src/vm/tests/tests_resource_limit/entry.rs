@@ -341,7 +341,7 @@ fn rl_vm_eval_compile_resource_limit_kind() {
 fn rl_regexp_literal_error_is_catchable() {
     let mut vm = Vm::new();
     assert!(
-        crate::vm::natives_regexp::compile_regexp(
+        crate::vm::regexp_compile::compile_regexp(
             &"a{2,1}".encode_utf16().collect::<Vec<_>>(),
             &[]
         )

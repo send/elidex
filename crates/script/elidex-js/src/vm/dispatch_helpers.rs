@@ -146,9 +146,12 @@ impl VmInner {
                 Ok(JsValue::String(id))
             }
             Constant::RegExp { pattern, flags } => {
+                // VM-defined resource limits can throw here despite the infallible
+                // RegExpCreate in §13.2.7.3 step 3. Syntax errors are also still
+                // detected lazily instead of during §13.2.7.1 early errors.
                 let pat_id = self.strings.intern(pattern);
                 let flags_id = self.strings.intern(flags);
-                let compiled = super::natives_regexp::compile_regexp(
+                let compiled = super::regexp_compile::compile_regexp(
                     self.strings.get(pat_id), self.strings.get(flags_id),
                 )?;
                 Ok(self.new_regexp(pat_id, flags_id, compiled))
