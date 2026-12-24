@@ -294,3 +294,14 @@ fn origin_is_local_to_the_box_while_the_matrix_uses_its_position() {
     }
     eval(&mut p,"box.setAttribute('style','width:400px');child.setAttribute('style','height:80px');check(cs.getPropertyValue('transform-origin'),'50px, 40px')");
 }
+
+#[test]
+fn svg_class_base_value_updates_style_matching() {
+    let mut p = build_pipeline_interactive(
+        "<svg id='childBox'></svg>",
+        "#childBox{display:block}#childBox.hidden{display:none}",
+    );
+    eval(&mut p,"check(cs.display,'block');child.className.baseVal='hidden';check(child.classList.contains('hidden'),true)");
+    crate::re_render(&mut p);
+    eval(&mut p, "check(cs.display,'none')");
+}

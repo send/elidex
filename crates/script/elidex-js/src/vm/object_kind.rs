@@ -606,6 +606,12 @@ pub enum ObjectKind {
     DOMStringMap {
         entity_bits: u64,
     },
+    /// SVG 2 §4.6.7. Entity and attribute only, no JS edges.
+    #[cfg(feature = "engine")]
+    SvgAnimatedString {
+        owner: elidex_ecs::Entity,
+        source: elidex_dom_api::element::svg_string::SvgString,
+    },
     /// `CSSStyleDeclaration` instance (CSSOM §6.6.1) — backs both
     /// `Element.style` (mutable inline-style) and the read-only
     /// declaration returned by `window.getComputedStyle(el)`.
