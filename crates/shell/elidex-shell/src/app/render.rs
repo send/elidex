@@ -94,6 +94,7 @@ pub(super) fn try_init_render_state(event_loop: &ActiveEventLoop) -> Option<Rend
         egui_ctx,
         egui_state,
         egui_renderer,
+        chrome_fonts: super::chrome_fonts::ChromeFonts::default(),
         a11y_adapter,
     })
 }
@@ -299,6 +300,14 @@ fn with_frame<T: Default>(
     state
         .repaint
         .after_frame(&full_output, std::time::Instant::now());
+    if state
+        .chrome_fonts
+        .add_missing(&state.egui_ctx, &full_output.shapes, || {
+            elidex_text::FontDatabase::system()
+        })
+    {
+        state.window.request_redraw();
+    }
     render_egui_output(state, &mut encoder, &frame_view, full_output);
 
     state.gpu.queue.submit(std::iter::once(encoder.finish()));
