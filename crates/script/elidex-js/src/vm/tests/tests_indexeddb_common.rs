@@ -16,7 +16,7 @@
 use std::rc::Rc;
 
 use elidex_ecs::{Attributes, EcsDom};
-use elidex_indexeddb::{database, IdbBackend, IdbOpenResult, IdbTransaction, IdbTransactionMode};
+use elidex_indexeddb::{database, HeadDecision, IdbBackend, IdbTransaction, IdbTransactionMode};
 use elidex_script_session::SessionCore;
 
 use super::super::host::indexeddb::IdbTransactionState;
@@ -230,8 +230,7 @@ pub(crate) fn sweep_allocations(run: impl Fn(&mut Vm, usize) -> bool) -> usize {
 
 /// Brings `name` to `version` in the backend, with no connection left open.
 pub(crate) fn create_version(backend: &IdbBackend, name: &str, version: u64) {
-    let Ok(IdbOpenResult::UpgradeNeeded { handle, .. }) =
-        database::decide_open(backend, name, Some(version))
+    let HeadDecision::Upgrade { handle, .. } = HeadDecision::for_open(backend, name, Some(version))
     else {
         panic!("{name} is at version {version} already");
     };

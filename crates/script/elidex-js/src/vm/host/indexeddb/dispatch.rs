@@ -23,8 +23,8 @@ use super::super::super::VmInner;
 use super::super::event_target_dispatch_vm::{dispatch_vm_event, vm_path_has_listener};
 use super::super::events::EventInit;
 use super::super::pending_tasks::PendingTask;
-use super::conn_queue::HeadDecision;
 use elidex_indexeddb::scheduling::{should_fire_versionchange, ConnQueueTask};
+use elidex_indexeddb::HeadDecision;
 
 /// Outcome of dispatching an IDB event, consumed by the §5.9 / §5.10
 /// transaction lifecycle steps.

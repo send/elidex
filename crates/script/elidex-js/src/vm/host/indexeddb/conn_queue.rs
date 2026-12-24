@@ -12,9 +12,9 @@
 
 use elidex_indexeddb::scheduling::{
     conn_queue_heads, ConnFact, ConnQueueAction, ConnQueueDesc, ConnQueueFacts, ConnQueueStage,
-    ConnQueueTask, HeadCourse, OpenConnections,
+    ConnQueueTask, OpenConnections,
 };
-use elidex_indexeddb::{database as backend_database, BackendError, IdbBackend, IdbOpenResult};
+use elidex_indexeddb::{HeadDecision, IdbBackend, IdbDatabaseHandle};
 
 use super::super::super::value::{JsValue, ObjectId};
 use super::super::super::VmInner;
@@ -53,49 +53,14 @@ impl OpenRequestKind {
             Self::Open { name, .. } | Self::Delete { name } => name,
         }
     }
-}
 
-/// §5.1 steps 4 to 7 and the condition of step 10, or §5.3 step 4.
-#[derive(Debug)]
-pub(crate) enum HeadDecision {
-    Open(Result<IdbOpenResult, BackendError>),
-    /// The version of the database, `None` if there is none.
-    Delete(Result<Option<u64>, BackendError>),
-}
-
-impl HeadDecision {
     /// Reads the backend, so it need not wait for the transaction that holds it:
     /// no other transaction, and no other name's upgrade, writes what this
     /// reads.
-    fn read(backend: &IdbBackend, kind: &OpenRequestKind) -> Self {
-        match kind {
-            OpenRequestKind::Open { name, version } => {
-                Self::Open(backend_database::decide_open(backend, name, *version))
-            }
-            OpenRequestKind::Delete { name } => {
-                Self::Delete(backend_database::database_version(backend, name))
-            }
-        }
-    }
-
-    fn course(&self) -> HeadCourse {
+    fn decide(&self, backend: &IdbBackend) -> HeadDecision {
         match self {
-            Self::Open(Ok(IdbOpenResult::UpgradeNeeded { .. })) => HeadCourse::Upgrade,
-            Self::Delete(Ok(Some(_))) => HeadCourse::Delete,
-            Self::Open(_) | Self::Delete(_) => HeadCourse::Result,
-        }
-    }
-
-    /// The old and the new version for the `versionchange` and `blocked` events
-    /// of a request that changes the database.
-    pub(super) fn versions(&self) -> Option<(u64, Option<u64>)> {
-        match self {
-            Self::Open(Ok(IdbOpenResult::UpgradeNeeded {
-                handle,
-                old_version,
-            })) => Some((*old_version, Some(handle.version()))),
-            Self::Delete(Ok(Some(version))) => Some((*version, None)),
-            Self::Open(_) | Self::Delete(_) => None,
+            Self::Open { name, version } => HeadDecision::for_open(backend, name, *version),
+            Self::Delete { name } => HeadDecision::for_deletion(backend, name),
         }
     }
 }
@@ -197,7 +162,7 @@ fn advance_head(vm: &mut VmInner, backend: &IdbBackend, request_id: ObjectId) ->
     };
     let decision = &*entry
         .decision
-        .get_or_insert_with(|| HeadDecision::read(backend, &entry.kind));
+        .get_or_insert_with(|| entry.kind.decide(backend));
     let (connections, facts) = vm.connections_to(entry.kind.name());
     let facts = ConnQueueFacts {
         course: decision.course(),
@@ -224,7 +189,16 @@ fn advance_head(vm: &mut VmInner, backend: &IdbBackend, request_id: ObjectId) ->
             }
         }
         ConnQueueAction::SendBlocked => vm.queue_task(PendingTask::IdbBlocked { request_id }),
-        ConnQueueAction::BeginUpgrade => start_upgrade(vm, backend, request_id, decision),
+        ConnQueueAction::BeginUpgrade => {
+            let HeadDecision::Upgrade {
+                handle,
+                old_version,
+            } = decision
+            else {
+                unreachable!("only the course of an upgrade has this action");
+            };
+            start_upgrade(vm, backend, request_id, handle, *old_version);
+        }
     }
     if let Some(stage) = step.next {
         if let Some(st) = vm.idb_request_states.get_mut(&request_id) {
@@ -238,17 +212,17 @@ fn advance_head(vm: &mut VmInner, backend: &IdbBackend, request_id: ObjectId) ->
 /// `open()` step 5.3, `deleteDatabase()` step 4.3).
 fn deliver_result(vm: &mut VmInner, request_id: ObjectId, decision: &HeadDecision) {
     let outcome = match decision {
-        HeadDecision::Open(Ok(IdbOpenResult::Success(handle))) => {
+        HeadDecision::Opened(handle) => {
             let db = database::create_database_wrapper(vm, handle.name(), handle.version());
             DeferredOutcome::Success(JsValue::Object(db))
         }
-        HeadDecision::Delete(Ok(None)) => DeferredOutcome::Deleted { old_version: 0 },
-        HeadDecision::Open(Err(e)) | HeadDecision::Delete(Err(e)) => {
+        HeadDecision::NoDatabase => DeferredOutcome::Deleted { old_version: 0 },
+        HeadDecision::Failed(e) => {
             DeferredOutcome::Error(value::backend_error_to_dom_exception(vm, e))
         }
-        // `HeadDecision::course` does not call these results.
-        HeadDecision::Open(Ok(IdbOpenResult::UpgradeNeeded { .. }))
-        | HeadDecision::Delete(Ok(Some(_))) => return,
+        HeadDecision::Upgrade { .. } | HeadDecision::Delete { .. } => {
+            unreachable!("a request that changes the database has no result yet")
+        }
     };
     request::stage_outcome(vm, request_id, outcome);
 }
@@ -260,18 +234,12 @@ fn start_upgrade(
     vm: &mut VmInner,
     backend: &IdbBackend,
     request_id: ObjectId,
-    decision: &HeadDecision,
+    handle: &IdbDatabaseHandle,
+    old_version: u64,
 ) {
-    let HeadDecision::Open(Ok(IdbOpenResult::UpgradeNeeded {
-        handle,
-        old_version,
-    })) = decision
-    else {
-        return;
-    };
     let db = database::create_database_wrapper(vm, handle.name(), handle.version());
     // The stack scope of `advance_head` ends this.
     vm.stack.push(JsValue::Object(db));
     let seq = backend.next_occupant_seq();
-    factory::create_upgrade_transaction(vm, db, request_id, handle.clone(), *old_version, seq);
+    factory::create_upgrade_transaction(vm, db, request_id, handle.clone(), old_version, seq);
 }

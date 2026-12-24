@@ -7,20 +7,102 @@
 //! - version == current → success
 
 use crate::backend::{BackendError, IdbBackend};
+use crate::scheduling::HeadCourse;
 use crate::transaction::{IdbTransaction, IdbTransactionMode};
 
-/// Result of [`decide_open`].
+/// What an open request (an open or a deletion) comes to when it is first in its
+/// connection queue (§5.1 steps 4, 5 and 7 and the condition of step 10, §5.3
+/// step 4).
 #[derive(Debug)]
-pub enum IdbOpenResult {
-    /// Database opened successfully at the requested version.
-    Success(IdbDatabaseHandle),
-    /// An upgrade is needed: [`begin_upgrade`], then the `upgradeneeded`
-    /// callback, then the commit of that transaction.  The new version is the
-    /// handle's.
-    UpgradeNeeded {
+pub enum HeadDecision {
+    /// An open at the version that the database has (§5.1 step 11).
+    Opened(IdbDatabaseHandle),
+    /// A deletion of a database that does not exist (§5.3 step 4).
+    NoDatabase,
+    /// An open that upgrades the database: [`begin_upgrade`], then the
+    /// `upgradeneeded` callback, then the commit of that transaction.  The new
+    /// version is the handle's.
+    Upgrade {
         handle: IdbDatabaseHandle,
         old_version: u64,
     },
+    /// A deletion of a database that exists, at `version`.
+    Delete { version: u64 },
+    /// An error, of the request or of the backend.
+    Failed(BackendError),
+}
+
+impl HeadDecision {
+    /// Decide an open, writing nothing: on `Upgrade` the database is neither
+    /// created nor re-versioned yet, which [`begin_upgrade`] does.
+    ///
+    /// - If `version` is `None`, opens at the current version (or 1 if new).
+    /// - If `version` is `Some(0)`, fails with `DataError`.
+    /// - If `version` is lower than the current one, fails with `VersionError`.
+    #[must_use]
+    pub fn for_open(backend: &IdbBackend, db_name: &str, version: Option<u64>) -> Self {
+        // Spec: version 0 is not allowed
+        if version == Some(0) {
+            return Self::Failed(BackendError::DataError("version must not be 0".into()));
+        }
+
+        let current = match database_version(backend, db_name) {
+            Ok(current) => current,
+            Err(e) => return Self::Failed(e),
+        };
+        let requested = version.unwrap_or_else(|| current.unwrap_or(1));
+        // A database that does not exist has version 0 (step 6).
+        let old_version = current.unwrap_or(0);
+        let handle = IdbDatabaseHandle {
+            db_name: db_name.to_owned(),
+            version: requested,
+        };
+
+        match old_version.cmp(&requested) {
+            std::cmp::Ordering::Greater => Self::Failed(BackendError::VersionError(format!(
+                "requested version {requested} < current version {old_version}"
+            ))),
+            std::cmp::Ordering::Less => Self::Upgrade {
+                handle,
+                old_version,
+            },
+            std::cmp::Ordering::Equal => Self::Opened(handle),
+        }
+    }
+
+    /// Decide a deletion, writing nothing.
+    #[must_use]
+    pub fn for_deletion(backend: &IdbBackend, db_name: &str) -> Self {
+        match database_version(backend, db_name) {
+            Ok(Some(version)) => Self::Delete { version },
+            Ok(None) => Self::NoDatabase,
+            Err(e) => Self::Failed(e),
+        }
+    }
+
+    /// How the request goes on.
+    #[must_use]
+    pub fn course(&self) -> HeadCourse {
+        match self {
+            Self::Opened(_) | Self::NoDatabase | Self::Failed(_) => HeadCourse::Result,
+            Self::Upgrade { .. } => HeadCourse::Upgrade,
+            Self::Delete { .. } => HeadCourse::Delete,
+        }
+    }
+
+    /// The old and the new version for the `versionchange` and `blocked` events
+    /// of a request that changes the database.
+    #[must_use]
+    pub fn versions(&self) -> Option<(u64, Option<u64>)> {
+        match self {
+            Self::Upgrade {
+                handle,
+                old_version,
+            } => Some((*old_version, Some(handle.version()))),
+            Self::Delete { version } => Some((*version, None)),
+            Self::Opened(_) | Self::NoDatabase | Self::Failed(_) => None,
+        }
+    }
 }
 
 /// A handle to an opened `IndexedDB` database.
@@ -47,46 +129,6 @@ impl IdbDatabaseHandle {
     }
 }
 
-/// Decide what an open request comes to, writing nothing (§5.1 steps 4, 5, 7
-/// and the condition of step 10).
-///
-/// - If `version` is `None`, opens at the current version (or 1 if new).
-/// - If `version` is `Some(0)`, returns `DataError`.
-/// - If `version` is `Some(v)` where `v < current`, returns `VersionError`.
-///
-/// On `UpgradeNeeded` the database is neither created nor re-versioned yet:
-/// that is [`begin_upgrade`].
-pub fn decide_open(
-    backend: &IdbBackend,
-    db_name: &str,
-    version: Option<u64>,
-) -> Result<IdbOpenResult, BackendError> {
-    // Spec: version 0 is not allowed
-    if version == Some(0) {
-        return Err(BackendError::DataError("version must not be 0".into()));
-    }
-
-    let current = database_version(backend, db_name)?;
-    let requested = version.unwrap_or_else(|| current.unwrap_or(1));
-    // A database that does not exist has version 0 (step 6).
-    let old_version = current.unwrap_or(0);
-    let handle = IdbDatabaseHandle {
-        db_name: db_name.to_owned(),
-        version: requested,
-    };
-
-    match old_version.cmp(&requested) {
-        std::cmp::Ordering::Greater => Err(BackendError::VersionError(format!(
-            "requested version {requested} < current version {old_version}"
-        ))),
-        std::cmp::Ordering::Less => Ok(IdbOpenResult::UpgradeNeeded {
-            handle,
-            old_version,
-        }),
-        std::cmp::Ordering::Equal => Ok(IdbOpenResult::Success(handle)),
-    }
-}
-
 /// The stage at which [`begin_upgrade`] failed.  No transaction is left open.
 #[derive(Debug)]
 pub enum BeginUpgradeError {
@@ -108,7 +150,7 @@ impl From<BeginUpgradeError> for BackendError {
     }
 }
 
-/// Start the upgrade that [`decide_open`] asked for: create the database if it
+/// Start the upgrade of [`HeadDecision::Upgrade`]: create the database if it
 /// does not exist, begin the upgrade transaction and write the new version in
 /// it.
 ///
@@ -182,91 +224,109 @@ mod tests {
         IdbBackend::open_in_memory().unwrap()
     }
 
-    #[test]
-    fn open_new_database_triggers_upgrade() {
+    /// A backend where database `mydb` is at `version`, or does not exist.
+    fn backend_at(version: Option<u64>) -> IdbBackend {
         let b = mem_backend();
-        let result = decide_open(&b, "mydb", Some(1)).unwrap();
-        match result {
-            IdbOpenResult::UpgradeNeeded {
+        if let Some(version) = version {
+            b.set_version("mydb", version).unwrap();
+        }
+        b
+    }
+
+    fn describe(decision: &HeadDecision) -> String {
+        match decision {
+            HeadDecision::Opened(handle) => format!("open {} {}", handle.name(), handle.version()),
+            HeadDecision::NoDatabase => "no database".to_owned(),
+            HeadDecision::Upgrade {
                 handle,
                 old_version,
-            } => {
-                assert_eq!(handle.name(), "mydb");
-                assert_eq!(handle.version(), 1);
-                assert_eq!(old_version, 0);
-            }
-            IdbOpenResult::Success(_) => panic!("expected UpgradeNeeded"),
+            } => format!(
+                "upgrade {} {old_version}>{}",
+                handle.name(),
+                handle.version()
+            ),
+            HeadDecision::Delete { version } => format!("delete {version}"),
+            HeadDecision::Failed(BackendError::VersionError(_)) => "VersionError".to_owned(),
+            HeadDecision::Failed(BackendError::DataError(_)) => "DataError".to_owned(),
+            HeadDecision::Failed(e) => format!("{e:?}"),
         }
     }
 
     #[test]
-    fn open_new_database_default_version() {
-        let b = mem_backend();
-        let result = decide_open(&b, "mydb", None).unwrap();
-        match result {
-            IdbOpenResult::UpgradeNeeded { handle, .. } => {
-                assert_eq!(handle.version(), 1);
-            }
-            IdbOpenResult::Success(_) => panic!("expected UpgradeNeeded"),
+    fn an_open_is_decided_by_the_two_versions() {
+        use HeadCourse::{Result, Upgrade};
+        for (current, requested, expected, course, versions) in [
+            (None, None, "upgrade mydb 0>1", Upgrade, Some((0, Some(1)))),
+            (
+                None,
+                Some(3),
+                "upgrade mydb 0>3",
+                Upgrade,
+                Some((0, Some(3))),
+            ),
+            // Version 0: what an aborted first upgrade leaves.
+            (Some(0), None, "open mydb 0", Result, None),
+            (
+                Some(0),
+                Some(1),
+                "upgrade mydb 0>1",
+                Upgrade,
+                Some((0, Some(1))),
+            ),
+            (Some(3), None, "open mydb 3", Result, None),
+            (Some(3), Some(3), "open mydb 3", Result, None),
+            (Some(3), Some(2), "VersionError", Result, None),
+            (
+                Some(3),
+                Some(5),
+                "upgrade mydb 3>5",
+                Upgrade,
+                Some((3, Some(5))),
+            ),
+            (None, Some(0), "DataError", Result, None),
+            (Some(3), Some(0), "DataError", Result, None),
+        ] {
+            let b = backend_at(current);
+            let decision = HeadDecision::for_open(&b, "mydb", requested);
+            let case = format!("{current:?} {requested:?}");
+            assert_eq!(describe(&decision), expected, "{case}");
+            assert_eq!(decision.course(), course, "{case}");
+            assert_eq!(decision.versions(), versions, "{case}");
+            let after = database_version(&b, "mydb").unwrap();
+            assert_eq!(after, current, "written: {case}");
         }
     }
 
     #[test]
-    fn open_existing_same_version() {
-        let b = mem_backend();
-        b.set_version("mydb", 3).unwrap();
-        let result = decide_open(&b, "mydb", Some(3)).unwrap();
-        match result {
-            IdbOpenResult::Success(handle) => {
-                assert_eq!(handle.version(), 3);
-            }
-            IdbOpenResult::UpgradeNeeded { .. } => panic!("expected Success"),
+    fn a_deletion_is_decided_by_whether_the_database_exists() {
+        use HeadCourse::{Delete, Result};
+        for (current, expected, course, versions) in [
+            (None, "no database", Result, None),
+            (Some(0), "delete 0", Delete, Some((0, None))),
+            (Some(3), "delete 3", Delete, Some((3, None))),
+        ] {
+            let b = backend_at(current);
+            let decision = HeadDecision::for_deletion(&b, "mydb");
+            assert_eq!(describe(&decision), expected);
+            assert_eq!(decision.course(), course, "{current:?}");
+            assert_eq!(decision.versions(), versions, "{current:?}");
+            let after = database_version(&b, "mydb").unwrap();
+            assert_eq!(after, current, "written");
         }
     }
 
     #[test]
-    fn open_existing_no_version_returns_current() {
-        let b = mem_backend();
-        b.set_version("mydb", 5).unwrap();
-        let result = decide_open(&b, "mydb", None).unwrap();
-        match result {
-            IdbOpenResult::Success(handle) => {
-                assert_eq!(handle.version(), 5);
-            }
-            IdbOpenResult::UpgradeNeeded { .. } => panic!("expected Success"),
+    fn a_backend_failure_is_the_result_of_either() {
+        let b = backend_at(Some(3));
+        b.conn().execute_batch("DROP TABLE _idb_meta").unwrap();
+        for decision in [
+            HeadDecision::for_open(&b, "mydb", Some(5)),
+            HeadDecision::for_deletion(&b, "mydb"),
+        ] {
+            assert!(matches!(decision, HeadDecision::Failed(_)), "{decision:?}");
+            assert_eq!(decision.course(), HeadCourse::Result);
+            assert_eq!(decision.versions(), None);
         }
-    }
-
-    #[test]
-    fn open_existing_higher_version_triggers_upgrade() {
-        let b = mem_backend();
-        b.set_version("mydb", 2).unwrap();
-        let result = decide_open(&b, "mydb", Some(5)).unwrap();
-        match result {
-            IdbOpenResult::UpgradeNeeded {
-                handle,
-                old_version,
-            } => {
-                assert_eq!(old_version, 2);
-                assert_eq!(handle.version(), 5);
-            }
-            IdbOpenResult::Success(_) => panic!("expected UpgradeNeeded"),
-        }
-    }
-
-    #[test]
-    fn open_existing_lower_version_is_error() {
-        let b = mem_backend();
-        b.set_version("mydb", 5).unwrap();
-        let err = decide_open(&b, "mydb", Some(3));
-        assert!(matches!(err, Err(BackendError::VersionError(_))));
-    }
-
-    #[test]
-    fn open_version_zero_is_error() {
-        let b = mem_backend();
-        let err = decide_open(&b, "mydb", Some(0));
-        assert!(matches!(err, Err(BackendError::DataError(_))));
     }
 
     #[test]
@@ -308,30 +368,9 @@ mod tests {
     }
 
     fn upgrade_handle(b: &IdbBackend, name: &str, version: u64) -> IdbDatabaseHandle {
-        match decide_open(b, name, Some(version)).unwrap() {
-            IdbOpenResult::UpgradeNeeded { handle, .. } => handle,
-            IdbOpenResult::Success(_) => panic!("expected UpgradeNeeded"),
-        }
-    }
-
-    #[test]
-    fn decide_open_writes_nothing() {
-        let b = mem_backend();
-        upgrade_handle(&b, "new", 3);
-        assert_eq!(database_version(&b, "new").unwrap(), None);
-
-        b.set_version("old", 2).unwrap();
-        upgrade_handle(&b, "old", 3);
-        assert_eq!(database_version(&b, "old").unwrap(), Some(2));
-    }
-
-    #[test]
-    fn decide_open_version_zero_database_needs_no_upgrade_without_version() {
-        let b = mem_backend();
-        b.set_version("mydb", 0).unwrap();
-        match decide_open(&b, "mydb", None).unwrap() {
-            IdbOpenResult::Success(handle) => assert_eq!(handle.version(), 0),
-            IdbOpenResult::UpgradeNeeded { .. } => panic!("expected Success"),
+        match HeadDecision::for_open(b, name, Some(version)) {
+            HeadDecision::Upgrade { handle, .. } => handle,
+            other => panic!("expected Upgrade, got {other:?}"),
         }
     }
 
