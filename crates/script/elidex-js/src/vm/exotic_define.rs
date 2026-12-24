@@ -54,6 +54,9 @@ impl VmInner {
         key: PropertyKey,
         desc: &Descriptor,
     ) -> Result<Definition, VmError> {
+        if matches!(self.get_object(id).kind, ObjectKind::Ordinary) {
+            return Ok(Definition::Ordinary);
+        }
         #[cfg(feature = "engine")]
         {
             self.check_window_write(id)?;
