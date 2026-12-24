@@ -20,6 +20,7 @@ mod formatting_contexts;
 mod fragmentation;
 mod grid_alignment;
 mod intrinsic_pr1;
+mod multicol_columns;
 mod multicol_fit;
 mod multicol_zero_height;
 mod positioned_root;
