@@ -92,9 +92,7 @@ to if E1 only changed the kind:
 
 So spread would be about 1.7 times slower without §1.4. With §1.4 a constructed error stays on the path it is
 on today and a thrown error moves onto it. Error construction gains one kind write; a clone of an error gains
-one `Get` and four own-property lookups. **What E1b measures** (§4.3): the same twelve scripts on release
-builds of E1b's base and head; the constructed rows within run-to-run noise of base, the thrown rows of spread
-and `Object.assign` not slower.
+one `Get` and four own-property lookups. **What E1b measures** is in §4.3.
 
 ### (ii) The split: two PRs
 
@@ -766,10 +764,10 @@ The payload removal has no mutant: the compiler checks every pattern site, and n
 
 ### §4.3 Measurements and greps in the DoD
 
-- **Speed (E1b)**: the twelve scripts of the summary's table, release builds of E1b's base and head on one
-  machine, three runs each, the table in the PR body. Pass: every constructed-error row within the base's own
-  run-to-run spread; the thrown-error rows of spread and `Object.assign` not slower than base. One build at a
-  time, under the PM's cargo slot.
+- **Speed (E1b)**: release builds of E1b's base and head on one machine, 11 rounds with the order swapped every
+  round, over the paths E1b touches (PM 3318, PM 3319): `new TypeError('m')`, throw and catch,
+  `structuredClone` and `{...o}` of a plain object with eight properties; the table in the PR body. Pass: each
+  median at most 1.05 times base. One build at a time, under the PM's cargo slot.
 - **No recogniser by prototype remains (E1b, after E1a)**, two commands under `crates/script/elidex-js/src`
   outside tests. `git grep -n -i 'error_like'` → no output (control: at `b79835d35` it prints the three
   predicates, their callers and the text function). `git grep -l -P
