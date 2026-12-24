@@ -93,7 +93,7 @@ fn get_all_records_of_a_store_and_an_index() {
          logged('i all', () => i.getAllRecords(undefined));
          logged('i unique', () => i.getAllRecords({ direction: 'prevunique' }));
          logged('i range', () => i.getAllRecords({ query: 'a', count: 1 }));");
-    let store = r#"[[1,1,1],[2,2,2],[3,3,3],[4,4,4],[5,5,5]]"#;
+    let store = "[[1,1,1],[2,2,2],[3,3,3],[4,4,4],[5,5,5]]";
     assert_eq!(
         got,
         sorted(&[
