@@ -196,3 +196,116 @@ fn reading_a_row_uses_its_own_table_and_omits_the_row_separator() {
         ]
     );
 }
+
+#[test]
+fn preformatted_whitespace_between_table_boxes_has_no_text_box() {
+    let (mut dom, root) = fixture();
+    let table = element(&mut dom, root, "table", Display::Table);
+    let group = element(&mut dom, table, "tbody", Display::TableRowGroup);
+    let row = element(&mut dom, group, "tr", Display::TableRow);
+    let a = element(&mut dom, row, "td", Display::TableCell);
+    text(&mut dom, a, "A");
+    text(&mut dom, row, "  ");
+    let b = element(&mut dom, row, "td", Display::TableCell);
+    text(&mut dom, b, "B");
+    text(&mut dom, group, "\n  ");
+    let next = element(&mut dom, group, "tr", Display::TableRow);
+    let c = element(&mut dom, next, "td", Display::TableCell);
+    text(&mut dom, c, "C");
+    text(&mut dom, table, "\n");
+    for node in [root, table, group, row, a, b, next, c] {
+        dom.world_mut()
+            .get::<&mut ComputedStyle>(node)
+            .unwrap()
+            .white_space = elidex_plugin::WhiteSpace::Pre;
+    }
+    elidex_layout_table::fixup_table(&mut dom, table).unwrap();
+    assert_eq!(
+        rendered_text_items(&dom, table).unwrap(),
+        [
+            Text("A".into()),
+            Tab,
+            Text("B".into()),
+            LineFeed,
+            Text("C".into())
+        ]
+    );
+}
+
+#[test]
+fn columns_do_not_render_child_boxes() {
+    let (mut dom, root) = fixture();
+    let table = element(&mut dom, root, "table", Display::Table);
+    let group = element(&mut dom, table, "colgroup", Display::TableColumnGroup);
+    let column = element(&mut dom, group, "col", Display::TableColumn);
+    let block = element(&mut dom, column, "div", Display::Block);
+    text(&mut dom, block, "not rendered");
+    assert!(rendered_text_items(&dom, table).unwrap().is_empty());
+    assert_eq!(rendered_text_items(&dom, block), None);
+}
+
+#[test]
+fn flex_and_grid_skip_only_whitespace_sequences_even_in_pre() {
+    for display in [Display::Flex, Display::Grid] {
+        let (mut dom, root) = fixture();
+        let container = element(&mut dom, root, "div", display);
+        dom.world_mut()
+            .get::<&mut ComputedStyle>(container)
+            .unwrap()
+            .white_space = elidex_plugin::WhiteSpace::Pre;
+        text(&mut dom, container, " ");
+        text(&mut dom, container, "Hello");
+        let first = element(&mut dom, container, "span", Display::Inline);
+        text(&mut dom, first, "A");
+        text(&mut dom, container, "\n");
+        let second = element(&mut dom, container, "span", Display::Inline);
+        text(&mut dom, second, "B");
+        assert_eq!(
+            rendered_text_items(&dom, container).unwrap(),
+            [
+                Text(" ".into()),
+                Text("Hello".into()),
+                Text("A".into()),
+                Text("B".into())
+            ],
+            "{display:?}"
+        );
+    }
+}
+
+#[test]
+fn generated_before_and_after_are_never_authored_text() {
+    use elidex_plugin::Position;
+    for (display, position) in [
+        (Display::Inline, Position::Static),
+        (Display::Block, Position::Static),
+        (Display::InlineBlock, Position::Static),
+        (Display::Inline, Position::Absolute),
+    ] {
+        let (mut dom, root) = fixture();
+        for value in ["before", "authored", "after"] {
+            let node = dom.create_text_ownerless_fixture(value);
+            assert!(dom.append_child(root, node));
+            if value != "authored" {
+                dom.world_mut()
+                    .insert(
+                        node,
+                        (
+                            elidex_ecs::PseudoElementMarker,
+                            ComputedStyle {
+                                display,
+                                position,
+                                ..Default::default()
+                            },
+                        ),
+                    )
+                    .unwrap();
+            }
+        }
+        assert_eq!(
+            rendered_text_items(&dom, root).unwrap(),
+            [Text("authored".into())],
+            "{display:?} {position:?}"
+        );
+    }
+}

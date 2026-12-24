@@ -6,9 +6,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use elidex_ecs::{EcsDom, Entity, PseudoElementMarker};
+use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::block::{flow_child, is_block_level};
-use elidex_layout_block::helpers::is_replaced;
+use elidex_layout_block::helpers::{is_replaced, text_sequence_has_content};
 use elidex_layout_block::inline::rendered_text::{rendered_inline_items, RenderedInline};
 use elidex_layout_block::inline::{inline_child, InlineChild};
 use elidex_layout_block::{composed_children_flat, try_get_style};
@@ -38,18 +38,24 @@ use RenderedTextItem::{LineFeed, Required, Tab, Text};
 pub fn rendered_text_items(dom: &EcsDom, root: Entity) -> Option<Vec<RenderedTextItem>> {
     let context = read_context(dom, root)?;
     let mut scope = HashSet::from([root]);
-    dom.traverse_descendants(root, |node| scope.insert(node));
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        dom.visit_authored_children(node, |child| {
+            if scope.insert(child) {
+                pending.push(child);
+            }
+        });
+    }
     let mut boxes = Contributions::default();
     if context != root {
         // Read only the surrounding IFC or enclosing table. Sibling
         // formatting contexts do not contribute to this subtree.
-        let children = composed_children_flat(dom, context);
-        if try_get_style(dom, context)
-            .is_some_and(|s| matches!(s.display, Display::Table | Display::InlineTable))
-        {
+        let display = elidex_layout_block::get_style(dom, context).display;
+        if matches!(display, Display::Table | Display::InlineTable) {
             boxes.table(dom, context);
-        } else {
-            boxes.inline_runs(dom, context, &children, &scope);
+        } else if hosts_inline_runs(display) {
+            let children = composed_children_flat(dom, context);
+            boxes.inline_runs(dom, context, display, &children, &scope);
         }
     }
     boxes.collect(dom, root, &scope);
@@ -58,6 +64,15 @@ pub fn rendered_text_items(dom: &EcsDom, root: Entity) -> Option<Vec<RenderedTex
 
 fn html(dom: &EcsDom, node: Entity, tag: &str) -> bool {
     dom.has_tag(node, tag) && dom.is_html_namespace(node)
+}
+
+// After table fixup, residual text outside cells and captions has no CSS text box.
+fn hosts_inline_runs(display: Display) -> bool {
+    !display.is_table_internal() && !matches!(display, Display::Table | Display::InlineTable)
+}
+
+fn is_column(display: Display) -> bool {
+    matches!(display, Display::TableColumn | Display::TableColumnGroup)
 }
 
 fn substitutes(dom: &EcsDom, node: Entity) -> bool {
@@ -79,7 +94,7 @@ fn read_context(dom: &EcsDom, root: Entity) -> Option<Entity> {
         let style = dom.world().get::<&ComputedStyle>(node).ok()?;
         if style.display == Display::None
             || (node == root && style.display == Display::Contents)
-            || (node != root && substitutes(dom, node))
+            || (node != root && (is_column(style.display) || substitutes(dom, node)))
         {
             return None;
         }
@@ -131,13 +146,10 @@ impl Contributions {
     fn collect(&mut self, dom: &EcsDom, root: Entity, scope: &HashSet<Entity>) {
         let mut pending = vec![(root, false)];
         while let Some((node, options_only)) = pending.pop() {
-            if dom.world().get::<&PseudoElementMarker>(node).is_ok() {
-                continue;
-            }
             let Some(style) = try_get_style(dom, node) else {
                 continue;
             };
-            if style.display == Display::None {
+            if style.display == Display::None || is_column(style.display) {
                 continue;
             }
             let children = composed_children_flat(dom, node);
@@ -159,8 +171,12 @@ impl Contributions {
             if substitutes(dom, node) || html(dom, node, "br") {
                 continue;
             }
-            if !select && !group && starts_context(dom, node, &style) {
-                self.inline_runs(dom, node, &children, scope);
+            if !select
+                && !group
+                && hosts_inline_runs(style.display)
+                && starts_context(dom, node, &style)
+            {
+                self.inline_runs(dom, node, style.display, &children, scope);
             }
             pending.extend(children.into_iter().map(|child| (child, select || group)));
         }
@@ -170,22 +186,33 @@ impl Contributions {
         &mut self,
         dom: &EcsDom,
         parent: Entity,
+        display: Display,
         children: &[Entity],
         scope: &HashSet<Entity>,
     ) {
+        let items = matches!(
+            display,
+            Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+        );
         // Use the block stack's boundaries. The inline collector skips
         // hidden nodes and keeps absolute placeholders out of collapsing.
         for run in children
             .split(|&child| flow_child(try_get_style(dom, child).as_ref()).ends_inline_run())
         {
-            if run.is_empty() {
-                continue;
-            }
-            for item in rendered_inline_items(dom, parent, run, |source| scope.contains(&source)) {
-                // The box walk handles br and separate boxes at their
-                // source positions, including a br styled as a block.
-                if let RenderedInline::Text(source, value) = item {
-                    self.strings.insert(source, Text(value.into()));
+            // Every styled child starts a separate item, even an inline.
+            let unstyled = |node| try_get_style(dom, node).is_none();
+            for sequence in run.chunk_by(|&a, &b| !items || (unstyled(a) && unstyled(b))) {
+                if items && unstyled(sequence[0]) && !text_sequence_has_content(dom, sequence) {
+                    continue;
+                }
+                for item in
+                    rendered_inline_items(dom, parent, sequence, |source| scope.contains(&source))
+                {
+                    // The box walk handles br and separate boxes at their
+                    // source positions, including a br styled as a block.
+                    if let RenderedInline::Text(source, value) = item {
+                        self.strings.insert(source, Text(value.into()));
+                    }
                 }
             }
         }
@@ -222,10 +249,13 @@ impl Contributions {
     fn in_tree_order(mut self, dom: &EcsDom, root: Entity) -> Vec<RenderedTextItem> {
         // Step 1, with an explicit exit visit for the post-order suffix.
         let mut result = Vec::new();
-        let mut stack: Vec<_> = dom
-            .children_iter_rev(root)
-            .map(|child| (child, false))
-            .collect();
+        let mut stack = Vec::new();
+        let push_children = |node, stack: &mut Vec<(Entity, bool)>| {
+            let start = stack.len();
+            dom.visit_authored_children(node, |child| stack.push((child, false)));
+            stack[start..].reverse();
+        };
+        push_children(root, &mut stack);
         while let Some((node, exiting)) = stack.pop() {
             if exiting {
                 if let Some(value) = self.strings.remove(&node) {
@@ -233,7 +263,7 @@ impl Contributions {
                 }
             } else {
                 stack.push((node, true));
-                stack.extend(dom.children_iter_rev(node).map(|child| (child, false)));
+                push_children(node, &mut stack);
             }
             if let Some(&count) = self.breaks.get(&node) {
                 result.push(Required(count));
