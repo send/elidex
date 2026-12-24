@@ -8,7 +8,7 @@ use crate::scope::{ScopeAnalysis, ScopePart};
 
 use super::exit::Region;
 use super::expr::{compile_class, compile_expr};
-use super::expr_assign::{emit_reference_for_store, emit_set_global_ref, StoreVia};
+use super::expr_assign::{emit_reference_for_store, emit_set_global_ref, Store, StoreVia};
 use super::function::{with_scope, FunctionCompiler};
 use super::resolve::FunctionScope;
 use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store};
@@ -349,7 +349,7 @@ pub(super) fn compile_declarators(
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
     kind: VarKind,
-    declarators: &[VarDeclarator],
+    declarators: &[Declarator],
 ) -> Result<(), CompileError> {
     for decl in declarators {
         if decl.init.is_none() && kind == VarKind::Var {

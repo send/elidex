@@ -82,8 +82,8 @@ impl GlobalReference {
     /// The reference as the value that the operand stack holds between the two
     /// ends of an assignment. No script can read it.
     #[inline]
+    #[allow(clippy::cast_precision_loss)] // a position is far below 2^53
     pub(super) fn to_stack_value(self) -> JsValue {
-        #[allow(clippy::cast_precision_loss)] // a position is far below 2^53
         JsValue::Number(match self {
             Self::Unresolvable => 0.0,
             Self::Object => 1.0,
@@ -250,7 +250,7 @@ impl VmInner {
 
     /// PutValue (ECMA-262 §6.2.5.6) through a reference to a global identifier.
     /// Step 2.a throws a ReferenceError when no binding was found (strict
-    /// code); step 4.c is SetMutableBinding. For the object record that is
+    /// code); step 6 is SetMutableBinding. For the object record that is
     /// §9.1.1.2.5, which asks for the property again (steps 2 and 3) and then
     /// does Set with `throw` true.
     ///

@@ -5,6 +5,8 @@
 //! The declarative binding that appears in between comes from a script that the
 //! right side loads with `importScripts`.
 
+#![cfg(feature = "engine")]
+
 use std::rc::Rc;
 
 use elidex_net::broker::NetworkHandle;
@@ -180,7 +182,7 @@ fn a_constant_and_an_uninitialized_name_throw_after_the_right_side() {
             "try { early = (log.push('ran'), 2) } catch (e) { log.push(e.name) }
              let early = 1;",
         ],
-        "log.join() === 'ran,TypeError,ran,TypeError' && c === 1",
+        "log.join() === 'ran,TypeError,ran,TypeError,ran,ReferenceError' && c === 1",
     );
     let mut vm = Vm::new();
     assert_refused(
