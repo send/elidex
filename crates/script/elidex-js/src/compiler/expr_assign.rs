@@ -9,7 +9,7 @@ use crate::bytecode::opcode::Op;
 use crate::scope::{BindingKind, ScopeAnalysis};
 
 use super::expr::compile_expr;
-use super::expr_member::compile_member_property;
+use super::expr_member::compile_member_key;
 use super::expr_ops::compound_op_to_opcode;
 use super::function::FunctionCompiler;
 use super::resolve::{resolve_identifier, FunctionScope, VarLocation};
@@ -508,7 +508,7 @@ fn compile_member_assignment(
     compile_expr(fc, prog, analysis, func_scopes, object)?;
     if op != AssignOp::Assign {
         fc.emit(Op::Dup);
-        compile_member_property(fc, prog, analysis, func_scopes, property, false)?;
+        compile_member_key(fc, prog, analysis, func_scopes, property, false)?.emit_get(fc, prog)?;
     }
     compile_expr(fc, prog, analysis, func_scopes, right)?;
     if op != AssignOp::Assign {
