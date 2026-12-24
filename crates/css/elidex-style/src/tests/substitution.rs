@@ -671,3 +671,31 @@ fn inline_and_stylesheet_members_compare_at_their_original_priority() {
         );
     }
 }
+
+#[test]
+fn place_substitution_and_css_wide_values() {
+    for (name, value, expected) in [
+        ("place-items", "safe center", "safe center"),
+        ("place-self", "auto end", "auto end"),
+        ("place-content", "last baseline", "last baseline"),
+        ("place-content", "baseline start", "baseline"),
+        (
+            "place-content",
+            "space-around center",
+            "space-around center",
+        ),
+        ("place-items", "center end start", "normal"),
+    ] {
+        assert_eq!(
+            computed_custom(&format!("--p:{value};{name}:end;{name}:var(--p)"), name),
+            expected,
+            "{value}"
+        );
+    }
+    let (_,_,style)=resolve_single("body{place-content:safe center end} div{place-content:inherit;place-self:end;place-self:initial}");
+    assert_eq!(
+        serialize_resolved_value("place-content", &style),
+        "safe center end"
+    );
+    assert_eq!(serialize_resolved_value("place-self", &style), "auto");
+}

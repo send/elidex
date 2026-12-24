@@ -174,6 +174,9 @@ pub use inline_flow::{ColumnFlowSlice, InlineFlow, InlineFlowLine, InlineFlowRun
 mod inline_style;
 pub use inline_style::InlineStyle;
 
+mod layout_records;
+pub use layout_records::InColumn;
+
 /// Marker component for pseudo-element entities (`::before`, `::after`).
 ///
 /// Pseudo-element entities are generated during style resolution and
