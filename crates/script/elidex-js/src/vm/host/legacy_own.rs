@@ -249,7 +249,7 @@ pub(in crate::vm) fn try_set_index(
             return set_option(vm, id, index, value);
         }
     } else if supports_key(vm, id, sid)? {
-        return Err(VmError::type_error("Cannot assign to read only property"));
+        return Err(vm.read_only_error(key));
     }
     Ok(false)
 }

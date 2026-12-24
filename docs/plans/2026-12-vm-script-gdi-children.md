@@ -65,11 +65,11 @@ The Global Environment Record's operations live in one core module (not `vm/host
 
 ### §1.2 The declarations table (GDI-2, filled by GDI-3)
 
-`GlobalDeclarations` (NEW, `bytecode/compiled.rs`) — `lexical: Vec<(name, is_const)>` (LexicallyDeclaredNames with
-IsConstantDeclaration, step 1 / 15.b.i), `var_names: Vec<name>` (declaredVariableNames, steps 2 / 10, source order,
-deduplicated, minus function names), `functions: Vec<name>` (funcsToInitialize's names in its order, step 8) — carried
+`GlobalDeclarations` (NEW, `bytecode/compiled.rs`) — `vars: Vec<name>` (declaredVariableNames, steps 2 / 10, source order,
+deduplicated, minus function names), `functions: Vec<name>` (funcsToInitialize's names in its order, step 8), and from GDI-3
+`lexical: Vec<(name, is_const)>` (LexicallyDeclaredNames with IsConstantDeclaration, step 1 / 15.b.i) — carried
 as `Constant::GlobalDeclarations(Box<GlobalDeclarations>)` (NEW) in the script's top-level constant pool. The compiler
-builds it from scope analysis's root scope when the root is `ScopeKind::Global`: `Var` bindings → `var_names`,
+builds it from scope analysis's root scope when the root is `ScopeKind::Global`: `Var` bindings → `vars`,
 top-level `StmtKind::FunctionDeclaration`s → step 8's order (scan in reverse, keep the first seen per name, insert at
 the front), `Let` / `Const` / `Class` → `lexical` (GDI-3). Names are `Wtf16` like the other name constants.
 
@@ -78,7 +78,7 @@ the front), `Let` / `Const` / `Class` → `lexical` (GDI-3). Names are `Wtf16` l
 At its base B(a)'s `compile_body` compiles every body as `instantiate_functions`, the statements, `ReturnUndefined`, and
 the script root goes through it too. GDI-2 gives `instantiate_functions` one more case: when the current scope is a
 `ScopeKind::Global` root it emits one `Op::Closure <idx>` per entry of §1.2's `functions`, in that order, then
-`Op::GlobalDeclarationInstantiation <table idx>` (also when the list is empty). The script-only `Op::SetGlobal` it emits at
+`Op::GlobalDeclarationInstantiation <table idx>` (nothing for a script without a top-level declaration). The script-only `Op::SetGlobal` it emits at
 B(a)'s base goes: no other scope's function resolves to a global. A module root, a function, an arrow, a static block and
 every block keep B(a)'s form. `initialize_var_slots` still runs first; for a script it then sees only the functions of nested
 blocks, which are frame locals, so nothing outside the frame happens before the instantiation. At run time the op peeks the `functions.len()` closures below its own top-of-stack, runs every check, then
@@ -271,23 +271,21 @@ diff: no call is reachable from `Vm::bind` or `bind_worker`. `mise run ci` green
   name it.
 - `compiler/resolve.rs` `build_function_scopes` (`:233-253`): no local for a `Var` or `Function` binding of scope 0 when
   `scopes[0].kind == ScopeKind::Global`. Doc: GlobalDeclarationInstantiation steps 16-17 put them in the object record.
-- `compiler/mod.rs` `compile`: §1.2's table (vars, functions; `lexical` empty until GDI-3);
-  `compiler/expr_function.rs` `instantiate_functions` (B(a)'s): §1.3's script-root case; `Constant::GlobalDeclarations` (NEW) and `GlobalDeclarations` (NEW) in
+- `compiler/expr_function.rs` `instantiate_functions` (B(a)'s): §1.3's script-root case, which builds §1.2's table; `Constant::GlobalDeclarations` (NEW) and `GlobalDeclarations` (NEW) in
   `bytecode/compiled.rs`; `bytecode/disasm.rs` prints it.
-- `bytecode/opcode.rs`: `Op::GlobalDeclarationInstantiation` (NEW), u16 operand (`operand_size`), and its row in every
+- `bytecode/opcode.rs`: `Op::GlobalDeclarationInstantiation` (NEW), u32 operand (`operand_size`), and its row in every
   exhaustive classification at the base (R-JS-1's `Op::reads_this_environment` (R-JS-1 surface): does not read the this-environment).
 - `vm/dispatch.rs`: the arm calls `global_declaration_instantiation(func_id, idx)`.
 - `vm/global_env.rs`: §1.1's GDI-2 functions. `global_declaration_instantiation`: steps 8.a.iv (over `functions`) and
-  10.a.i.1 (over `var_names`) — checks only, all before step 16; then step 16 (for each name, CreateGlobalFunctionBinding
+  10.a.i.1 (over `vars`) — checks only, all before step 16; then step 16 (for each name, CreateGlobalFunctionBinding
   with the matching closure from the stack, attributes `{value, W, E, ¬C}` or `{value}`, then Set) and step 17
   (CreateGlobalVarBinding: own or non-extensible → nothing, else `{undefined, W, E, ¬C}`); then pops the closures.
   `PropertyAttrs::GLOBAL_BINDING` (NEW) (`vm/shape.rs`, `{W, E, ¬C}`). Each AO's `deletable` argument is not a
   parameter: core passes `false` only (umbrella D-6); the doc names the sloppy-eval caller that would add it.
-- `scope/mod.rs` `ScopeState::add_binding` (`:295-303`): D-5 — `Function` against `Function` conflicts only when the
-  scope is not a `Global` root, a `Function` scope or a `StaticBlock` (the module root keeps the conflict: a Module's
-  top-level functions are lexical). Doc cites step 8.a.ii and §16.1.1.
+- D-5's duplicate-function rule is on main already (`scope/mod.rs` `ScopeState::add_binding`); S10 and S19 guard it.
 - `scope/mod.rs`, `scope/visitor.rs:586-602`: umbrella D-5's walk. `ScopeState::declare_var` (NEW) goes from the current
-  scope to `var_scope()`, errors on a lexical binding of the name in a scope it passes, records the name in
+  scope to `var_scope()`, errors on a lexical binding of the name in a scope it passes (it replaces `check_var_catch_conflict`,
+  whose exception for a catch parameter that is one identifier it keeps), records the name in
   `Scope::var_names_through` (NEW), then calls `add_binding` on the target. `add_binding` of a lexical kind checks the set
   of its own scope.
 - `compiler/stmt.rs` (the `var` arm) and `compiler/stmt_destructure.rs` `compile_pattern_store`: a `Var` target that resolves
@@ -383,8 +381,8 @@ diff: no call is reachable from `Vm::bind` or `bind_worker`. `mise run ci` green
 - M2-5 D-5 not applied (the conflict at every scope) → S10.
 - M2-6 step 8 scanned forward (first declaration wins) → S10 (`d()` → 1).
 - M2-7 `build_function_scopes` keeps root var locals → S1, S15.
-- M2-8 the closures popped before step 16 (not rooted across its allocations) → S9b (to confirm red at the
-  implementation head; if it stays green, the GC point is not reached and the cell is re-built).
+- M2-8 the closures popped before step 16: survives, no cell can tell. Steps 16 and 17 allocate no object, so nothing collects
+  there; S9b's collections are at the `Op::Closure`s, whose earlier results are on the stack.
 - M2-9 the duplicate rule lifted for the script root only → S10 (function body), S19.
 - M2-10 the script root keeps B(a)'s `Op::Closure` / `Op::SetGlobal` form → S3, S4.
 - M2-11 the walk checks only the block that holds the `var` → S21 (`{ let x21; { var x21 } }`). M2-12 the set is not
@@ -564,9 +562,19 @@ does not land while one fails. A script-level form of C-3 (`for (let i = 0; i < 
 function) is reported beside it. The control that shows the failure needs
 a base before `PropertyDictionary`.
 
+**The write cache (GDI-2, PM 3282).** A top-level `var` was a frame local, and the loops of a script now read and write
+the global object. `Op::SetGlobal`, `Op::IncGlobal` and `Op::DecGlobal` carry an inline cache slot, as `Op::GetGlobal`
+does. The slot is filled by a miss that found an own data property. A hit needs the layout guard shared with reads
+(`ic_guard`) and, read at each hit, that the property is still a writable data property: a dictionary keeps its layout
+number when only attributes change. A hit writes the value in place and leaves the layout number alone. An update of a
+Number checks the guard once; any other old value can run script in ToNumeric, so the write looks the name up again.
+
+Limits, against the PR's base (time / instructions): a top-level `s = s + i` loop 1.7 / 1.8, a top-level `s = f(s)` loop
+1.5 / 1.5, an ordinary inline script and the same loops inside a function 1.03 / 1.03. What remains above a frame local is
+`#11-vm-global-var-access-cost`. Tests: `vm/tests/tests_global_write_cache.rs`.
+
 **Reading, not a gate (each child).** `cargo bench -p elidex-js --bench dom_collection` before and after, in the PR body
-(the toolchain version printed in the same command). The PM opens the inline cache of umbrella D-3 "Cost" on a measured
-regression.
+(the toolchain version printed in the same command). The limits above are the gate.
 
 ## §7. Overlaps
 

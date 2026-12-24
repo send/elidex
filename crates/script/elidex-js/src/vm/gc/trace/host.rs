@@ -99,6 +99,9 @@ pub(super) fn idb_transaction(
         for &req in &state.request_list {
             mark_object(req, obj_marks, work);
         }
+        for &store in state.store_handles.values() {
+            mark_object(store, obj_marks, work);
+        }
         if let Some(req) = state.upgrade_request {
             mark_object(req, obj_marks, work);
         }

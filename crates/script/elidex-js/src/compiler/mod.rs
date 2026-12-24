@@ -218,7 +218,11 @@ mod tests {
     #[test]
     fn compile_var_decl() {
         let output = compile_and_disasm("var x = 10;");
+        assert!(output.contains("SetGlobal"));
+        assert!(!output.contains("SetLocal"));
+        let output = compile_and_disasm("function f() { var x = 10; }");
         assert!(output.contains("SetLocal"));
+        assert!(!output.contains("SetGlobal"));
     }
 
     #[test]
@@ -245,7 +249,7 @@ mod tests {
 
     #[test]
     fn compile_for_loop() {
-        let output = compile_and_disasm("for (var i = 0; i < 10; i++) { x; }");
+        let output = compile_and_disasm("for (let i = 0; i < 10; i++) { x; }");
         assert!(output.contains("SetLocal"));
         assert!(output.contains("Lt"));
         assert!(output.contains("JumpIfFalse"));
@@ -333,13 +337,13 @@ mod tests {
 
     #[test]
     fn compile_assignment() {
-        let output = compile_and_disasm("var x; x = 10;");
+        let output = compile_and_disasm("(() => { var x; x = 10; });");
         assert!(output.contains("SetLocal"));
     }
 
     #[test]
     fn compile_compound_assignment() {
-        let output = compile_and_disasm("var x = 1; x += 2;");
+        let output = compile_and_disasm("(() => { var x = 1; x += 2; });");
         assert!(output.contains("GetLocal"));
         assert!(output.contains("Add"));
         assert!(output.contains("SetLocal"));

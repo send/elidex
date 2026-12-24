@@ -5,9 +5,10 @@
 
 use super::coerce::FoundProperty;
 use super::frame::{FrameThisEnv, ThisEnvId};
-use super::ic::{ICHolder, LayoutId};
+use super::ic::{ICHolder, LayoutId, PropertyIC};
 use super::value::{
-    FuncId, JsCalleeInfo, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyValue, VmError,
+    FuncId, JsCalleeInfo, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
+    PropertyValue, VmError,
 };
 use super::VmInner;
 
@@ -71,6 +72,59 @@ impl VmInner {
         self.ic_get_found(func_id, ic_idx, global, &found)
     }
 
+    /// SetGlobal with IC: the hit is Set (ECMA-262 §7.3.4) of an own writable
+    /// data property of the global object, an ordinary object for this.
+    pub(super) fn ic_set_global(
+        &mut self,
+        func_id: FuncId,
+        name_idx: u32,
+        ic_idx: usize,
+        value: JsValue,
+    ) -> Result<(), VmError> {
+        if let Some(stored) = self.ic_global_data(func_id, ic_idx) {
+            *stored = value;
+            return Ok(());
+        }
+        let name_id = self.constant_to_string_id(func_id, name_idx)?;
+        self.set_global_binding(name_id, value, (func_id, ic_idx))
+    }
+
+    /// IncGlobal and DecGlobal with IC. ToNumeric of a Number runs no script, so
+    /// one check of the guard serves the read and the write. For any other old
+    /// value it can, and the write looks for the property again.
+    pub(super) fn ic_update_global(
+        &mut self,
+        func_id: FuncId,
+        name_idx: u32,
+        ic_idx: usize,
+        increment: bool,
+        prefix: bool,
+    ) -> Result<JsValue, VmError> {
+        if let Some(stored) = self.ic_global_data(func_id, ic_idx) {
+            if let JsValue::Number(old) = *stored {
+                let new = if increment { old + 1.0 } else { old - 1.0 };
+                *stored = JsValue::Number(new);
+                return Ok(JsValue::Number(if prefix { new } else { old }));
+            }
+        }
+        let name_id = self.constant_to_string_id(func_id, name_idx)?;
+        self.update_global_binding(name_id, increment, prefix, (func_id, ic_idx))
+    }
+
+    /// The value of the cached property, if every guard holds and it is an own
+    /// writable data property of the global object.
+    #[inline]
+    fn ic_global_data(&mut self, func_id: FuncId, ic_idx: usize) -> Option<&mut JsValue> {
+        let global = self.global_object;
+        let (ic, _) = self.ic_guard(func_id, ic_idx, global)?;
+        let ICHolder::Own = ic.holder else {
+            return None;
+        };
+        let position = ic.slot;
+        let object = self.objects[global.0 as usize].as_mut()?;
+        object.storage.writable_data_at(position, &self.shapes)
+    }
+
     /// Finish a read that missed: fill the cache with the place the walk found,
     /// then answer with what the walk copied out. A getter runs last.
     fn ic_get_found(
@@ -87,6 +141,19 @@ impl VmInner {
     /// What the holder stores at the cached position, if every guard holds.
     #[inline]
     fn ic_hit(&self, func_id: FuncId, ic_idx: usize, obj_id: ObjectId) -> Option<PropertyValue> {
+        let (ic, holder) = self.ic_guard(func_id, ic_idx, obj_id)?;
+        Some(holder.value_at(ic.slot))
+    }
+
+    /// The cache and the storage its position is in, if every guard holds. The
+    /// guards say where the property is, not what it is now.
+    #[inline]
+    fn ic_guard(
+        &self,
+        func_id: FuncId,
+        ic_idx: usize,
+        obj_id: ObjectId,
+    ) -> Option<(&PropertyIC, &PropertyStorage)> {
         let ic = self.compiled_functions[func_id.0 as usize]
             .ic_slots
             .get(ic_idx)?
@@ -111,7 +178,7 @@ impl VmInner {
                 proto
             }
         };
-        Some(holder.value_at(ic.slot))
+        Some((ic, holder))
     }
 
     /// SetProp with IC. Returns the value that was set (to push on stack).

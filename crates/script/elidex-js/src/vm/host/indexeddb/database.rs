@@ -150,8 +150,9 @@ pub(crate) fn native_db_create_object_store(
     let (key_path, auto_increment) = parse_create_store_options(ctx, args.get(1).copied())?;
     let backend = ctx.vm.require_idb_backend()?;
     match backend.create_object_store(&db_name, &name, key_path.as_deref(), auto_increment) {
-        Ok(()) => object_store::create_object_store_wrapper(ctx, &db_name, &name, txn)
-            .map(JsValue::Object),
+        Ok(()) => {
+            object_store::get_or_create_store_handle(ctx, &db_name, &name, txn).map(JsValue::Object)
+        }
         Err(e) => Err(value::backend_error_as_throw(ctx, &e)),
     }
 }

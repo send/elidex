@@ -182,6 +182,12 @@ impl FunctionCompiler {
         self.emit(op);
     }
 
+    /// [`Self::emit_u32`] with source span tracking.
+    pub fn emit_u32_span(&mut self, op: Op, val: u32, span: Span) {
+        self.source_map.add(self.pc(), span);
+        self.emit_u32(op, val);
+    }
+
     /// Emit an opcode with a u8 operand.
     pub fn emit_u8(&mut self, op: Op, val: u8) {
         self.push_op(op, None);
@@ -216,6 +222,11 @@ impl FunctionCompiler {
     pub fn emit_u32_u32(&mut self, op: Op, name: u32, ic: u32) {
         self.emit_u32(op, name);
         self.bytecode.extend_from_slice(&ic.to_le_bytes());
+    }
+
+    pub fn emit_u32_u32_u8(&mut self, op: Op, name: u32, ic: u32, flag: u8) {
+        self.emit_u32_u32(op, name, ic);
+        self.bytecode.push(flag);
     }
 
     /// Whether the last emitted op is a return (`Return` / `ReturnUndefined`).

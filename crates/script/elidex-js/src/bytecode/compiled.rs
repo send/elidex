@@ -37,7 +37,11 @@ impl CompiledScript {
 }
 
 /// A single compiled function (or script body, class initializer, eval).
-#[derive(Debug, Clone)]
+///
+/// Not `Clone`: once registered, its inline caches and `RegisteredFunction` ids
+/// mean something only in the VM that ran it, so a copy could be registered in
+/// another VM and write to the wrong global.
+#[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct CompiledFunction {
     /// The bytecode instruction stream.
@@ -94,7 +98,8 @@ pub struct CompiledFunction {
     /// `FunctionCompiler::push_op`).  `false` for every non-arrow function,
     /// which has its own record.  `create_closure` boxes the record for it.
     pub observes_this_environment: bool,
-    /// Inline cache slots for property access (GetProp/SetProp/GetGlobal).
+    /// Inline cache slots for property access (GetProp/SetProp) and the
+    /// global names (GetGlobal/SetGlobal/IncGlobal/DecGlobal).
     /// Allocated by the compiler; populated at runtime.
     pub ic_slots: Vec<Option<crate::vm::ic::PropertyIC>>,
     /// Inline cache slots for call sites (Call/CallMethod).
@@ -136,8 +141,21 @@ impl Default for CompiledFunction {
     }
 }
 
+/// The names that a script declares on the global object, for
+/// `Op::GlobalDeclarationInstantiation`.  Lexical names are not here: they are
+/// still locals of the script (`#11-vm-script-global-declaration-instantiation`).
+#[derive(Debug, Default)]
+pub struct GlobalDeclarations {
+    /// The names of funcsToInitialize, in its order (ECMA-262 §16.1.7 step 8):
+    /// each name once, at the place of its last declaration.
+    pub functions: Vec<Vec<u16>>,
+    /// declaredVariableNames (step 10): each name once, in source order,
+    /// without those of `functions`.
+    pub vars: Vec<Vec<u16>>,
+}
+
 /// Constant pool entry.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum Constant {
     /// f64 number literal.
     Number(f64),
@@ -158,6 +176,8 @@ pub enum Constant {
         cooked: Vec<Option<Vec<u16>>>,
         raw: Vec<Vec<u16>>,
     },
+    /// Operand of `Op::GlobalDeclarationInstantiation`.
+    GlobalDeclarations(Box<GlobalDeclarations>),
 }
 
 /// Describes how an upvalue is captured.

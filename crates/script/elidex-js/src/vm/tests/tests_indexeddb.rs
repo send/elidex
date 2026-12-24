@@ -655,6 +655,7 @@ fn cleanup_takes_only_transactions_whose_cleanup_event_loop_is_set() {
             db: None,
             backend_txn: None,
             request_list,
+            store_handles: std::collections::HashMap::new(),
             error: None,
             upgrade_request,
             upgrade_handle: None,

@@ -458,9 +458,6 @@ fn base_element_reparented_mid_document_updates_first_base_winner() {
     // a.  Move a after b (appendChild on already-attached node = move
     // to end) → tree order picks b.  Exercises the recompute when the
     // first-base shifts mid-document.
-    //
-    // All JS in a single eval call (vm.eval is a fresh program each
-    // call; `var` declarations don't persist across calls).
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -480,8 +477,6 @@ fn base_element_reparented_mid_document_updates_first_base_winner() {
         b.setAttribute('href', 'https://b.example/');
         document.head.appendChild(a);
         document.head.appendChild(b);
-        globalThis.__phase1_a = a;
-        globalThis.__phase1_b = b;
         ",
     )
     .unwrap();
@@ -490,10 +485,8 @@ fn base_element_reparented_mid_document_updates_first_base_winner() {
         "https://a.example/"
     );
 
-    // Phase 2: move a to end via stashed reference on globalThis →
-    // b is now first → baseURI = b.
-    vm.eval("document.head.appendChild(globalThis.__phase1_a);")
-        .unwrap();
+    // Phase 2: move a to end → b is now first → baseURI = b.
+    vm.eval("document.head.appendChild(a);").unwrap();
     assert_eq!(
         eval_string(&mut vm, "document.baseURI;"),
         "https://b.example/"

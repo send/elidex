@@ -63,11 +63,6 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     (Script, "for (let [a]; ; ) ;", Accepted),
     (Script, "for (var {a}; ; ) ;", Accepted),
     // a lexical and a var declaration of one name are accepted
-    (Script, "{ let a; var a }", Accepted),
-    (Script, "{ var a; let a }", Accepted),
-    (Script, "{ { var a } let a }", Accepted),
-    (Script, "for (let a;;) { var a }", Accepted),
-    (Script, "for (let a of b) { var a }", Accepted),
     (Module, "var f; function f(){}", Accepted),
     // a method prefix without a method is accepted
     (Script, "x = {async a: 1}", Accepted),
