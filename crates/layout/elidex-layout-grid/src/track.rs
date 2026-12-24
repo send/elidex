@@ -121,6 +121,8 @@ pub(crate) struct TrackInput<'a> {
     /// says. `false`, for the columns: each has its growth limit as its size
     /// (#11-grid-maximize-tracks-takes-the-growth-limit).
     pub(crate) equal_shares: bool,
+    /// Whether a flexible track, too, takes [`TrackContribution::minimum`] as its base size.
+    pub(crate) flexible_minimum: bool,
     /// Whether the content distribution of the axis is `normal` or `stretch`: `auto` tracks then
     /// take the space that is left of a definite `available` (CSS Grid 2 §12.8).
     pub(crate) stretch: bool,
@@ -138,6 +140,7 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
         available,
         gap,
         equal_shares,
+        flexible_minimum,
         stretch,
     } = input;
     debug_assert_eq!(definitions.len(), collapsed.len());
@@ -164,7 +167,12 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
         .collect();
 
     // §12.5.
-    resolve_intrinsic_sizes(&mut tracks, contributions, input.available.is_some());
+    resolve_intrinsic_sizes(
+        &mut tracks,
+        contributions,
+        input.available.is_some(),
+        flexible_minimum,
+    );
 
     // The growth limit of a fit-content() track is at most its argument.
     for (track, def) in tracks.iter_mut().zip(definitions) {
@@ -250,11 +258,12 @@ fn is_intrinsic_breadth(breadth: &TrackBreadth) -> bool {
 /// 2. span>1 items distribute extra space across spanned intrinsic tracks
 ///
 /// In a `definite` space a track with an `auto` minimum takes the minimum contribution of an
-/// item where that is known.
+/// item where that is known, a flexible track only with `flexible_minimum`.
 fn resolve_intrinsic_sizes(
     tracks: &mut [ResolvedTrack],
     contributions: &[TrackContribution],
     definite: bool,
+    flexible_minimum: bool,
 ) {
     // Separate span=1 and span>1 contributions.
     let mut multi_span: Vec<&TrackContribution> = Vec::new();
@@ -265,9 +274,11 @@ fn resolve_intrinsic_sizes(
             if contrib.start < tracks.len() {
                 let track = &mut tracks[contrib.start];
                 if track.is_sized_by_items() {
-                    let minimum = contrib
-                        .minimum
-                        .filter(|_| definite && track.min_fn == TrackBreadth::Auto);
+                    let minimum = contrib.minimum.filter(|_| {
+                        definite
+                            && track.min_fn == TrackBreadth::Auto
+                            && (flexible_minimum || !track.is_flexible())
+                    });
                     track.base = track.base.max(minimum.unwrap_or(contrib.min_content));
                     // Set limit from max-content. For infinity limits (uninitialized),
                     // directly replace; for finite limits, take the max.
@@ -586,6 +597,7 @@ mod tests {
             available: Some(available),
             gap: 0.0,
             equal_shares: false,
+            flexible_minimum: true,
             stretch,
         })
     }

@@ -768,6 +768,7 @@ pub fn compute_grid_intrinsic(
         available: Some(0.0),
         gap,
         equal_shares: false,
+        flexible_minimum: true,
         stretch: false,
     });
     for track in &mut col_tracks {

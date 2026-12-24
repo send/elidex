@@ -35,6 +35,7 @@ fn sizes(
         available: Some(available),
         gap: 0.0,
         equal_shares: false,
+        flexible_minimum: true,
         stretch,
     })
     .iter()
@@ -121,6 +122,7 @@ fn flexible_tracks_take_the_space_of_collapsed_tracks() {
             available: Some(300.0),
             gap: 10.0,
             equal_shares: false,
+            flexible_minimum: true,
             stretch: false,
         });
         let sizes: Vec<_> = tracks.iter().map(|track| track.size).collect();
@@ -152,6 +154,7 @@ fn rows(
         available,
         gap: 0.0,
         equal_shares: true,
+        flexible_minimum: true,
         stretch: true,
     })
     .iter()

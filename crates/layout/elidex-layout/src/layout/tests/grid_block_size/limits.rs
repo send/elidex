@@ -136,6 +136,30 @@ fn scroll_containers_above_max_height() {
     );
 }
 
+/// The rows keep the whole contributions unless the grid is lower than its rows.
+#[test]
+fn scroll_containers_in_flexible_rows() {
+    check(
+        "
+        = minmax(auto, 1fr) twice: G3
+        G;grid-template-rows:minmax(auto,1fr) minmax(auto,1fr){overflow:hidden{~height:20px}}{overflow:hidden{~height:50px}}
+        0 0 300 70 | 0 0 300 20 | 0 20 300 50
+        = minmax(auto, 1fr) twice, a stretched grid item: G3
+        ~G;{G;grid-template-rows:minmax(auto,1fr) minmax(auto,1fr){overflow:hidden{~height:20px}}{overflow:hidden{~height:50px}}}
+        0 0 300 70 | 0 0 300 20 | 0 20 300 50
+        = max-height
+        G;max-height:40px;grid-template-rows:minmax(auto,1fr) minmax(auto,1fr){overflow:hidden{~height:20px}}{overflow:hidden{~height:50px}}
+        0 0 300 40 | 0 0 300 20 | 0 20 300 20
+        = min-height
+        G;min-height:300px;grid-template-rows:minmax(auto,1fr) minmax(auto,1fr){overflow:hidden{~height:20px}}{overflow:hidden{~height:50px}}
+        0 0 300 300 | 0 0 300 150 | 0 150 300 150
+        = minmax(auto, 0fr): G3
+        G;grid-template-rows:minmax(auto,0fr){overflow:hidden{~height:40px}}
+        0 0 300 40 | 0 0 300 40
+        ",
+    );
+}
+
 #[test]
 fn a_flexible_row_above_max_height() {
     check(
