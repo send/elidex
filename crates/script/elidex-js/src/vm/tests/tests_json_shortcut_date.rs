@@ -35,23 +35,25 @@ const NEW_NOOP_WORKER: &str =
 
 #[test]
 fn worker_post_message_rejects_a_date() {
-    for (payload, expected) in [
-        // A Date as a plain data property.
-        ("{ d: new Date(0) }", "DataCloneError"),
-        // Nested behind an array and a plain object: wherever the JSON walk reaches,
-        // the check reaches.
-        ("[{ inner: [new Date(0)] }]", "DataCloneError"),
-        // A Date-free payload still serializes — the check must not over-reject.
-        ("{ a: [1, 'x', { b: true }] }", "ok"),
-    ] {
-        with_main_vm(|vm| {
+    // One VM for all cases, so that a send also works after a refusal in it.
+    with_main_vm(|vm| {
+        for (payload, expected) in [
+            // A Date as a plain data property.
+            ("{ d: new Date(0) }", "DataCloneError"),
+            // Nested behind an array and a plain object: wherever the JSON walk
+            // reaches, the check reaches.
+            ("[{ inner: [new Date(0)] }]", "DataCloneError"),
+            // A Date-free payload still serializes — the check must not over-reject.
+            ("{ a: [1, 'x', { b: true }] }", "ok"),
+        ] {
+            // The block keeps `const w` local to its script.
             let script = format!(
-                "{NEW_NOOP_WORKER}
-                 try {{ w.postMessage({payload}); 'ok' }} catch (e) {{ e.name }}"
+                "{{ {NEW_NOOP_WORKER}
+                 try {{ w.postMessage({payload}); 'ok' }} catch (e) {{ e.name }} }}"
             );
             assert_eq!(eval_str_on(vm, &script), expected, "{payload}");
-        });
-    }
+        }
+    });
 }
 
 #[test]
@@ -99,18 +101,20 @@ fn worker_post_message_rejects_a_date_returned_by_an_accessor() {
 /// own method as data without invoking it.
 #[test]
 fn worker_post_message_propagates_a_user_throw_ahead_of_the_date_check() {
-    for payload in [
-        "{ d: new Date(0), toJSON() { throw new TypeError('x'); } }",
-        "{ get a() { throw new TypeError('x'); }, d: new Date(0) }",
-    ] {
-        with_main_vm(|vm| {
+    // One VM for all cases, so that one throw is followed by another send in it.
+    with_main_vm(|vm| {
+        for payload in [
+            "{ d: new Date(0), toJSON() { throw new TypeError('x'); } }",
+            "{ get a() { throw new TypeError('x'); }, d: new Date(0) }",
+        ] {
+            // The block keeps `const w` local to its script.
             let script = format!(
-                "{NEW_NOOP_WORKER}
-                 try {{ w.postMessage({payload}); 'no-throw' }} catch (e) {{ e.name }}"
+                "{{ {NEW_NOOP_WORKER}
+                 try {{ w.postMessage({payload}); 'no-throw' }} catch (e) {{ e.name }} }}"
             );
             assert_eq!(eval_str_on(vm, &script), "TypeError", "{payload}");
-        });
-    }
+        }
+    });
 }
 
 /// Codex R5: the Date check must not introduce a recursion of its own. A pre-scan
