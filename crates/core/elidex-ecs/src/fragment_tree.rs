@@ -133,6 +133,15 @@ pub struct FragmentNode {
     pub content: FragmentContent,
 }
 
+impl FragmentNode {
+    /// The border box of this fragment, in absolute coordinates.
+    #[must_use]
+    pub fn border_box(&self) -> Rect {
+        let FragmentContent::Box(fragment) = &self.content;
+        fragment.border_box()
+    }
+}
+
 /// What a [`FragmentNode`] carries. Z-1a / Z-1b need only [`Box`](Self::Box); the
 /// per-column IFC line fold (`InlineLines`) and the block / flex / grid / table
 /// specializations arrive in the committed-next program (the first render consumer
@@ -440,6 +449,33 @@ impl FragmentTree {
             .map(move |id| &self.nodes[id.0 as usize])
     }
 
+    /// The fragment of `entity` in this column of `container`, or its last one there if the
+    /// column is `None` or has none. The cost does not depend on the number of fragments.
+    ///
+    /// A layout of `container` pushes the fragments of a box in the order of the columns and
+    /// without a gap: a box that breaks out of a column is the first one laid out in the next.
+    /// All of them are of one container, the one that the box is a child of.
+    #[must_use]
+    pub fn fragment_or_last(
+        &self,
+        entity: Entity,
+        container: Entity,
+        column: Option<u32>,
+    ) -> Option<&FragmentNode> {
+        let ids = self.index.get(&entity)?;
+        let node = |id: &FragmentId| &self.nodes[id.0 as usize];
+        let (first, last) = (node(ids.first()?), node(ids.last()?));
+        debug_assert!(
+            first.container == last.container
+                && first.fragmentainer as usize + ids.len() == last.fragmentainer as usize + 1,
+            "the fragments of a box are in successive columns of one container"
+        );
+        let in_column = column
+            .and_then(|column| column.checked_sub(first.fragmentainer))
+            .and_then(|index| ids.get(index as usize));
+        Some(in_column.map_or(last, node)).filter(|node| node.container == container)
+    }
+
     /// Whether render consumes `entity`'s box fragments **per-fragment** (the C-1
     /// fragment-walk router signal). `true` iff a [`push_box`](Self::push_box) for
     /// this entity passed `consumable = true` (its mid-break IFC lines were drained
@@ -562,6 +598,27 @@ mod tests {
             0,
             "absent entity ⇒ no fragments (the positive-presence render router signal)"
         );
+    }
+
+    #[test]
+    fn fragment_or_last_finds_the_column_of_a_box() {
+        let mut w = hecs::World::new();
+        let [span, other, container] = [(); 3].map(|()| entity(&mut w));
+        let mut tree = FragmentTree::default();
+        for column in 3..900 {
+            tree.push_box(span, container, column, box_at(0.0), false);
+            tree.push_box(other, container, column + 1, box_at(0.0), false);
+        }
+        let column = |column| {
+            let node = tree.fragment_or_last(span, container, column)?;
+            assert_eq!(node.entity, Some(span));
+            Some(node.fragmentainer)
+        };
+        let asked = [Some(3), Some(400), Some(899), Some(2), Some(900), None];
+        let found = [3, 400, 899, 899, 899, 899].map(Some);
+        assert_eq!(asked.map(column), found);
+        assert!(tree.fragment_or_last(span, other, Some(3)).is_none());
+        assert!(tree.fragment_or_last(container, container, None).is_none());
     }
 
     #[test]

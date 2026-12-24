@@ -82,8 +82,6 @@ fn a_deleted_index_does_not_become_the_new_index_of_its_name() {
         "const s = db.createObjectStore('s');
          s.put({ t: 'old', u: 'new' }, 1);
          const i = s.createIndex('x', 't');
-         const other = tx.objectStore('s');
-         const cached = other.index('x');
          s.deleteIndex('x');
          s.createIndex('x', 'u');
          thrown('get', () => i.get('new'));
@@ -91,15 +89,13 @@ fn a_deleted_index_does_not_become_the_new_index_of_its_name() {
          thrown('getAllKeys', () => i.getAllKeys());
          thrown('count', () => i.count());
          thrown('openCursor', () => i.openCursor());
-         thrown('other handle', () => cached.count());
-         __log.push('same ' + (other.index('x') === cached));
-         logged('new index', other.index('x').getKey('new'));",
+         __log.push('same ' + (s.index('x') === i));
+         logged('new index', s.index('x').getKey('new'));",
     );
     assert_eq!(
         got,
         "get InvalidStateError\ngetKey InvalidStateError\ngetAllKeys InvalidStateError\n\
-         count InvalidStateError\nopenCursor InvalidStateError\nother handle InvalidStateError\n\
-         same false\nnew index 1"
+         count InvalidStateError\nopenCursor InvalidStateError\nsame false\nnew index 1"
     );
 }
 

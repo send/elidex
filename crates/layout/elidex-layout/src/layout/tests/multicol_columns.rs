@@ -8,6 +8,8 @@ use elidex_plugin::Rect;
 use std::fmt::Write as _;
 
 mod atomics;
+mod hits;
+mod lists;
 mod pages;
 mod records;
 

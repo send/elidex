@@ -24,9 +24,10 @@ use elidex_indexeddb::key_path::{could_inject, extract_key, storage_can_inject, 
 use elidex_indexeddb::ops::KeyPathReading;
 use elidex_indexeddb::{BackendError, IdbBackend, KeyQuery, RecordSource, RequestOperation};
 
-/// Allocate an `IDBObjectStore` wrapper bound to `txn` (§4.5), for the store of
-/// that name; `NotFoundError` if there is none.
-pub(crate) fn create_object_store_wrapper(
+/// The object store handle of `txn` for the store of that name now (§2.2.1: one
+/// for each store and transaction), made if there is none yet; `NotFoundError`
+/// without such a store.
+pub(crate) fn get_or_create_store_handle(
     ctx: &mut NativeContext<'_>,
     db_name: &str,
     store_name: &str,
@@ -40,6 +41,16 @@ pub(crate) fn create_object_store_wrapper(
     .id(&backend)
     .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
     let vm = &mut *ctx.vm;
+    let cached = vm
+        .idb_transaction_states
+        .get(&txn)
+        .and_then(|t| t.store_handles.get(store_name).copied());
+    if let Some(handle) = cached {
+        let made_for = vm.idb_object_store_states.get(&handle).and_then(|s| s.id);
+        if made_for == Some(source_id) {
+            return Ok(handle);
+        }
+    }
     let id = vm.alloc_object(Object {
         kind: ObjectKind::IdbObjectStore,
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
@@ -56,6 +67,9 @@ pub(crate) fn create_object_store_wrapper(
             ..Default::default()
         },
     );
+    if let Some(t) = vm.idb_transaction_states.get_mut(&txn) {
+        t.store_handles.insert(store_name.to_string(), id);
+    }
     Ok(id)
 }
 

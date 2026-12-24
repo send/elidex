@@ -1,6 +1,7 @@
 //! Inline run collection and emission.
 
 use elidex_ecs::{EcsDom, Entity, InlineFlow, PseudoElementMarker, TextContent};
+use elidex_layout_block::positioned::ColumnPart;
 use elidex_plugin::transform_math::Perspective;
 use elidex_plugin::{
     ComputedStyle, CssColor, Direction, Display, FontStyle as PluginFontStyle, LayoutBox,
@@ -161,6 +162,17 @@ pub(crate) fn emit_inline_run(
     let collapsed = collapse_segments(&segments, parent_style.white_space);
     if collapsed.is_empty() {
         return;
+    }
+
+    if !ctx.columns.effects.is_empty() {
+        // This text is painted at the box it is in, so it goes with that box.
+        let part = match run.first() {
+            Some(&first) if !ctx.columns.effects.in_open_box() => ColumnPart::Line(first, None),
+            _ => ColumnPart::Node(parent),
+        };
+        if ctx.open_effects(part).is_none() {
+            return;
+        }
     }
 
     let run_ctx = InlineRunContext {

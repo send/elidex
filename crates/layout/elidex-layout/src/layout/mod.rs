@@ -431,7 +431,7 @@ pub fn layout_pages_with_tokens(
         fixup_walk::fixup_before_layout(dom, root, fixup_walk::Entry::Paged);
     }
     let _after_walk = elidex_layout_table::LayoutAfterWalk::begin();
-    fragment_chain(|number, token| {
+    let chain = fragment_chain(|number, token| {
         layout_page_entry(
             dom,
             root,
@@ -441,7 +441,10 @@ pub fn layout_pages_with_tokens(
             0,
             flow,
         )
-    })
+    });
+    // Once for all pages: laying a page out again to paint it does not change the tree.
+    positioned::prepare_parents_in_columns(dom);
+    chain
 }
 
 /// Lay out a single page. Both counting and painting select the area before
@@ -582,6 +585,7 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
         let _after_walk = elidex_layout_table::LayoutAfterWalk::begin();
         let flow = principal_flow(dom);
         layout_document(dom, document, viewport, font_db, flow);
+        positioned::prepare_parents_in_columns(dom);
     });
 }
 

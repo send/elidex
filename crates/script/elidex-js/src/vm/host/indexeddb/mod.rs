@@ -200,6 +200,9 @@ pub(crate) struct IdbTransactionState {
     /// order.  Drives auto-commit: emptied list after event dispatch →
     /// commit (§5.9 step 8.3).
     pub(crate) request_list: Vec<ObjectId>,
+    /// The object store handles of this transaction (§2.2.1) by store name.  In an
+    /// upgrade the store of a name can be replaced, and its entry is then too.
+    pub(crate) store_handles: std::collections::HashMap<String, ObjectId>,
     /// What the transaction was aborted with (§5.5 step 5).  `None` does not mean
     /// that it was not aborted: `abort()` gives no error.
     pub(crate) error: Option<ObjectId>,
@@ -243,6 +246,7 @@ impl IdbTransactionState {
             start: elidex_indexeddb::scheduling::StartStage::Waiting,
             backend_txn: None,
             request_list: Vec::new(),
+            store_handles: std::collections::HashMap::new(),
             error: None,
             upgrade_request: None,
             upgrade_handle: None,
