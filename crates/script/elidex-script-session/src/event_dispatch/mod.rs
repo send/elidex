@@ -232,6 +232,24 @@ pub fn build_propagation_path(
     path
 }
 
+/// Whether any entry on the event's path (DOM §2.9 *dispatch*) has a listener
+/// for the event's type, in either phase. Event handlers count: each is an
+/// entry in the listener list (HTML §8.1.8.1).
+#[must_use]
+pub fn has_listener_on_path(
+    dom: &EcsDom,
+    event: &DispatchEvent,
+    active: Option<ActiveDocument>,
+) -> bool {
+    build_propagation_path(dom, event, active, None)
+        .iter()
+        .any(|item| {
+            dom.world()
+                .get::<&EventListeners>(item.invocation)
+                .is_ok_and(|listeners| listeners.iter_matching(&event.event_type).next().is_some())
+        })
+}
+
 /// Pre-collected metadata for a single listener in a dispatch plan.
 #[derive(Clone, Debug)]
 pub struct ListenerPlanEntry {
@@ -514,3 +532,5 @@ mod test_support;
 mod tests;
 #[cfg(test)]
 mod tests_get_the_parent;
+#[cfg(test)]
+mod tests_listener_path;

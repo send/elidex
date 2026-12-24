@@ -22,6 +22,7 @@ pub use document_activation::{build_pipeline_from_loaded, build_pipeline_from_ur
 use document_activation::{DocumentActivation, DocumentGeneration};
 mod gpu;
 pub mod ipc;
+mod key_dispatch;
 pub(crate) mod key_map;
 mod pipeline;
 mod task_turn;

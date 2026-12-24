@@ -917,3 +917,26 @@ fn focus_trigger_default_is_other() {
     assert_eq!(FocusTrigger::default(), FocusTrigger::Other);
     assert_ne!(FocusTrigger::Click, FocusTrigger::Other);
 }
+
+#[test]
+fn key_event_target_falls_back_from_focus_to_body_document_element_and_document() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    assert_eq!(key_event_target(&dom, doc), doc);
+    let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+    let head = dom.create_element_ownerless_fixture("head", Attributes::default());
+    let _ = dom.append_child(doc, html);
+    let _ = dom.append_child(html, head);
+    assert_eq!(key_event_target(&dom, doc), html);
+    for tag in ["body", "frameset"] {
+        let body = dom.create_element_ownerless_fixture(tag, Attributes::default());
+        let _ = dom.append_child(html, body);
+        assert_eq!(key_event_target(&dom, doc), body, "{tag}");
+        let focused = focusable_div(&mut dom);
+        let _ = dom.append_child(body, focused);
+        set_focus_bit(&mut dom, Some(focused));
+        assert_eq!(key_event_target(&dom, doc), focused);
+        set_focus_bit(&mut dom, None);
+        let _ = dom.remove_child(html, body);
+    }
+}
