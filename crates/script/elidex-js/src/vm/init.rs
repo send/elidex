@@ -347,6 +347,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 css_style_rule_prototype: None,
                 #[cfg(feature = "engine")]
+                next_cssom_id: 0,
+                #[cfg(feature = "engine")]
                 style_sheet_list_prototype: None,
                 #[cfg(feature = "engine")]
                 mutation_observer_prototype: None,
@@ -734,6 +736,8 @@ impl Vm {
                 idb_backend: None,
                 #[cfg(feature = "engine")]
                 idb_request_states: HashMap::new(),
+                #[cfg(feature = "engine")]
+                idb_may_have_open_steps: false,
                 #[cfg(feature = "engine")]
                 idb_database_states: HashMap::new(),
                 #[cfg(feature = "engine")]

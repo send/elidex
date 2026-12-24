@@ -124,6 +124,7 @@ mod engine_feature {
         /// World (PR #434 `docs/plans/2026-06-agent-scoped-ecsdom-world.md` §6);
         /// interim form unchanged until B1.
         pub(crate) wrapper_store: HashMap<WrapperKey, ObjectId>,
+        pub(crate) cssom_identity: std::sync::Weak<()>,
         /// Shared cookie storage owned by the embedding shell
         /// (PR6).  Populated via [`Self::install_cookie_jar`]
         /// (typically reached from the shell as
@@ -586,6 +587,7 @@ mod engine_feature {
                 bind_epoch: 0,
                 listener_store: HashMap::new(),
                 wrapper_store: HashMap::new(),
+                cssom_identity: std::sync::Weak::new(),
                 cookie_jar: None,
                 sandbox_flags: elidex_plugin::SandboxingFlagSet::unsandboxed(),
                 document_origin_override: None,

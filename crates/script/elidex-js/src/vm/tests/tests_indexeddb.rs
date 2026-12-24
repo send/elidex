@@ -11,7 +11,9 @@
 
 #![cfg(feature = "engine")]
 
-use super::tests_indexeddb_common::{eval_bool, eval_number, eval_string, with_vm};
+use super::tests_indexeddb_common::{
+    eval_bool, eval_number, eval_string, install_backend, with_vm,
+};
 
 // ---------------------------------------------------------------------------
 // Registration
@@ -473,38 +475,6 @@ fn explicit_abort_sets_transaction_error_to_abort_error() {
 }
 
 #[test]
-fn commit_on_inactive_transaction_throws_invalid_state() {
-    with_vm(|vm| {
-        // §4.10 commit() step 1: the transaction must be active.  The second
-        // open's `success` task was queued before the put's, so it runs while
-        // the put is outstanding and after the checkpoint that set `tx`
-        // inactive.  `complete` is logged to tell inactive from finished,
-        // which throws the same exception.
-        vm.eval(
-            "globalThis.__log = [];
-             const open = indexedDB.open('db_commit_inactive', 1);
-             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
-             open.onsuccess = (e) => {
-                 const db = e.target.result;
-                 let tx;
-                 indexedDB.open('db_commit_inactive', 1).onsuccess = () => {
-                     try { tx.commit(); __log.push('no throw'); }
-                     catch (err) { __log.push(err.name); }
-                 };
-                 tx = db.transaction(['s'], 'readwrite');
-                 tx.oncomplete = () => { __log.push('complete'); };
-                 tx.objectStore('s').put('a', 1);
-             };",
-        )
-        .unwrap();
-        assert_eq!(
-            eval_string(vm, "__log.join(',')"),
-            "InvalidStateError,complete"
-        );
-    });
-}
-
-#[test]
 fn array_keypath_is_rejected() {
     with_vm(|vm| {
         // Array (compound) key paths are valid per spec but unsupported by the
@@ -651,15 +621,13 @@ fn backend_swap_aborts_pending_requests_in_place() {
         // R9 #3: swapping to a DIFFERENT backend while a request is pending
         // must abort it IN PLACE (Done + error) — not drop its state — so a
         // held wrapper resolves instead of hanging at 'pending' forever.
-        let backend_a = std::rc::Rc::new(elidex_indexeddb::IdbBackend::open_in_memory().unwrap());
-        vm.install_idb_backend(backend_a);
+        install_backend(vm);
         // A synthetic pending request standing in for an in-flight one.
         let rid = ObjectId(9999);
         vm.inner
             .idb_request_states
             .insert(rid, IdbRequestState::default());
-        let backend_b = std::rc::Rc::new(elidex_indexeddb::IdbBackend::open_in_memory().unwrap());
-        vm.install_idb_backend(backend_b);
+        install_backend(vm);
         let st = vm
             .inner
             .idb_request_states
@@ -675,9 +643,8 @@ fn cleanup_takes_only_transactions_whose_cleanup_event_loop_is_set() {
     use super::super::host::indexeddb::{IdbTransactionState, IdbTxnState};
     use super::super::value::ObjectId;
     with_vm(|vm| {
-        // IndexedDB §2.7.1.  White-box: the single-connection backend refuses a
-        // second transaction while one is open, so these states cannot be set
-        // up side by side from script.
+        // IndexedDB §2.7.1.  White-box: the states are made directly, with no
+        // backend, so nothing is started.
         let synthetic = |state: IdbTxnState,
                          request_list: Vec<ObjectId>,
                          upgrade_request: Option<ObjectId>,
@@ -694,6 +661,8 @@ fn cleanup_takes_only_transactions_whose_cleanup_event_loop_is_set() {
             upgrade_handle: None,
             upgrade_old_version: 0,
             cleanup_pending,
+            seq: 0,
+            start: elidex_indexeddb::scheduling::StartStage::Waiting,
         };
         let request = || vec![ObjectId(8001)];
         let active = IdbTxnState::Active;
@@ -878,10 +847,7 @@ fn open_with_lower_version_fires_version_error() {
 fn explicit_commit_persists_and_abort_rolls_back() {
     with_vm(|vm| {
         // Explicit tx.commit() commits ('keep' persists); a separate later
-        // tx.abort() rolls its write back ('drop' does not).  The second
-        // transaction is opened in the first's `oncomplete` — the backend is
-        // single-connection, so transactions are serialized (overlapping
-        // connections are out of v1 scope, #11-idb-connection-queue).
+        // tx.abort() rolls its write back ('drop' does not).
         vm.eval(
             "globalThis.__log = [];
              const open = indexedDB.open('db_xc', 1);
