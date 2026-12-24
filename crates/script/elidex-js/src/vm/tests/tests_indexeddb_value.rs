@@ -492,7 +492,7 @@ fn an_object_the_storage_form_cannot_hold_is_refused() {
         )
         .unwrap();
         assert_eq!(
-            eval_string(vm, "globalThis.__log.join('\n')"),
+            eval_string(vm, "globalThis.__log.join('\\n')"),
             "stored {\"x\":1}\nstored [1]\nstored 1\nstored \"s\"\nstored false"
         );
     });
