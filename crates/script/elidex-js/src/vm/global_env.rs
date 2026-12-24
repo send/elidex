@@ -2,9 +2,9 @@
 //!
 //! The global object's own properties are the only place for the values of
 //! global names. The opcodes on global names do what the operations here do,
-//! and a script's `var` and function declarations create properties. No declarative record exists yet: script-level `let`,
-//! `const` and `class` are frame locals
-//! (`#11-vm-script-global-declaration-instantiation`).
+//! and a script's `var` and function declarations create properties. No
+//! declarative record exists yet: script-level `let`, `const` and `class` are
+//! frame locals (`#11-vm-script-global-declaration-instantiation`).
 
 use super::coerce::{self, FoundProperty, PropertyResult};
 use super::shape::PropertyAttrs;

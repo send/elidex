@@ -400,6 +400,7 @@ fn update_of_a_local_stays_a_local_op() {
 #[cfg(feature = "engine")]
 mod scopes {
     use super::super::super::test_helpers::with_page;
+    use super::super::super::value::JsValue;
     use super::super::tests_worker::{with_worker_vm, WORKER_URL};
     use super::{assert_refused, assert_true, run, ATTRS};
 
@@ -516,6 +517,102 @@ mod scopes {
                 "caught.startsWith('TypeError: ') && caught.includes('top')",
             );
             assert_true(vm, "top === window");
+        });
+    }
+
+    /// Every name a page can use for a `var`: the identifiers among the own
+    /// names of the global object and those of its prototype chain. Each one is
+    /// declared on a page of its own.
+    #[test]
+    fn var_of_every_window_name_with_an_initializer() {
+        let mut names = String::new();
+        with_page(|vm| {
+            let value = vm.eval(
+                "let names = new Set(), object = globalThis;
+                 while (object !== null) {
+                     for (const name of Object.getOwnPropertyNames(object)) names.add(name);
+                     object = Object.getPrototypeOf(object);
+                 }
+                 [...names].join()",
+            );
+            let Ok(JsValue::String(id)) = value else {
+                panic!("{value:?}")
+            };
+            names = vm.inner.strings.get_utf8(id);
+        });
+        let is_identifier = |name: &&str| {
+            name.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+                && !name.starts_with(|c: char| c.is_ascii_digit())
+        };
+        // Only test builds install the probes (`__a1LegacyProbe` is plain data).
+        let probes = ["__a1LegacyAccessorProbe", "__a1LegacyHandlerProbe"];
+        let names: Vec<&str> = names
+            .split(',')
+            .filter(|name| is_identifier(name) && !probes.contains(name))
+            .collect();
+        assert!(names.len() > 300, "{}", names.len());
+
+        let (mut throws, mut keeps) = (Vec::new(), Vec::new());
+        for name in names {
+            with_page(|vm| {
+                let url = url::Url::parse("https://example.com/page").unwrap();
+                vm.inner.navigation.set_current_url(Some(url));
+                if vm.eval(&format!("var {name} = 10")).is_err() {
+                    throws.push(name);
+                } else if !matches!(vm.eval(name), Ok(JsValue::Number(10.0))) {
+                    keeps.push(name);
+                }
+            });
+        }
+        throws.sort_unstable();
+        // `document`, `top` and `window` are accessors without a setter. `crypto`
+        // and `customElements` are readonly attributes without [Replaceable] in
+        // the IDL, and in this VM read-only data properties until
+        // `#11-webidl-global-interface-members-own`. `Infinity`, `NaN` and
+        // `undefined` are read-only values (ECMA-262 §19.1). Another name here is
+        // a page that stops working: a question for the PM, not an edit of this
+        // list.
+        assert_eq!(
+            throws,
+            [
+                "Infinity",
+                "NaN",
+                "crypto",
+                "customElements",
+                "document",
+                "top",
+                "undefined",
+                "window"
+            ]
+        );
+        // Setters that convert: `location` navigates, `name` makes a string, an
+        // event handler attribute takes 10 as null.
+        keeps.retain(|name| !name.starts_with("on"));
+        keeps.sort_unstable();
+        assert_eq!(keeps, ["location", "name"]);
+    }
+
+    /// Readonly attributes of that list keep their value without an initializer;
+    /// with one, the message names the attribute. `top` is an accessor without a
+    /// setter here, `crypto` and `customElements` are read-only data properties.
+    #[test]
+    fn var_of_a_readonly_attribute() {
+        with_page(|vm| {
+            for name in ["crypto", "customElements", "top"] {
+                run(
+                    vm,
+                    &[
+                        &format!("globalThis.before = {name}"),
+                        &format!("var {name};"),
+                    ],
+                );
+                let kept = format!("typeof {name} === 'object' && {name} === before");
+                assert_true(vm, &kept);
+                let text = assert_refused(vm, &format!("var {name} = 10"), "TypeError");
+                assert!(text.contains(name), "{text}");
+                assert_true(vm, &kept);
+            }
         });
     }
 
