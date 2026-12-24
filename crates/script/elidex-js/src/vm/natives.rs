@@ -475,7 +475,7 @@ fn error_ctor_impl(
 }
 
 /// The receiver step of every error constructor, OrdinaryCreateFromConstructor
-/// with « [[ErrorData]] » (§20.5.1.1, §20.5.6.1.1 and §20.5.7.1.1, step 2 of
+/// with « `[[ErrorData]]` » (§20.5.1.1, §20.5.6.1.1 and §20.5.7.1.1, step 2 of
 /// each): in construct mode the object `do_new` allocated, in call mode a fresh
 /// one on `prototype`.
 fn error_receiver(
