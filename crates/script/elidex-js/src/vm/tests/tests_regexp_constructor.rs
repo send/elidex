@@ -1,0 +1,147 @@
+use super::super::{value::JsValue, Vm};
+use super::eval_bool;
+
+#[test]
+fn constructor_and_species_descriptors() {
+    assert!(eval_bool(
+        r"
+        const R = RegExp, p = R.prototype;
+        const desc = Object.getOwnPropertyDescriptor;
+        const fixed = desc(R,'prototype'), ctor = desc(p,'constructor');
+        const len = desc(R,'length'), species = desc(R, Symbol.species);
+        const r = new R(), index = desc(r,'lastIndex');
+        R.name === 'RegExp' && len.value === 2 && len.configurable && !len.writable && !len.enumerable &&
+        fixed.value === p && !fixed.configurable && !fixed.enumerable && !fixed.writable &&
+        ctor.value === R && ctor.writable && ctor.configurable && !ctor.enumerable &&
+        /x/.constructor === R && R[Symbol.species] === R && species.get.call(p) === p &&
+        species.configurable && !species.enumerable && species.set === undefined &&
+        r instanceof R && r.source === '(?:)' && r.flags === '' &&
+        index.value === 0 && index.writable && !index.configurable && !index.enumerable
+        "
+    ));
+}
+
+#[test]
+fn call_identity_and_internal_copy() {
+    assert!(eval_bool(
+        r"
+        const R = RegExp, r = /x/ig;
+        globalThis.RegExp = null;
+        r.lastIndex = 2;
+        for (const k of ['source','flags']) Object.defineProperty(r,k,{get(){throw 1}});
+        const same = R(r) === r && R(r,undefined) === r;
+        const copy = new R(r), explicit = R(r,'');
+        r.constructor = null;
+        const other = R(r);
+        r[Symbol.match] = false;
+        Object.defineProperty(r,'constructor',{get(){throw 2}});
+        const real = R(r);
+        same && copy !== r && copy.lastIndex === 0 && r.lastIndex === 2 &&
+        copy.source === 'x' && copy.flags === 'gi' && copy.exec('X')[0] === 'X' &&
+        explicit !== r && explicit.flags === '' && other !== r &&
+        real !== r && real.source === 'x' && real.flags === 'gi'
+        "
+    ));
+}
+
+#[test]
+fn regexp_like_reads_then_converts() {
+    assert!(eval_bool(
+        r"
+        let log = '';
+        const obj = {
+            get [Symbol.match](){log += 'm'; return true},
+            get constructor(){log += 'c'; return null},
+            get source(){log += 's'; return {toString(){log += 'p'; return 'a'}}},
+            get flags(){log += 'f'; return {toString(){log += 'g'; return 'yi'}}}
+        };
+        const r = RegExp(obj);
+        const first = log === 'mcsfpg' && r.flags === 'iy' && r.test('A');
+        log = '';
+        const copy = new RegExp(obj);
+        const second = log === 'msfpg' && copy.source === 'a';
+        log = '';
+        first && second && RegExp(obj,'g').flags === 'g' && log === 'msp' &&
+        RegExp({[Symbol.match]:true,constructor:RegExp, get source(){throw 1}}) !== undefined
+        "
+    ));
+}
+
+#[test]
+fn abrupt_completion_stops_at_first_throw() {
+    assert!(eval_bool(
+        r"
+        const token = {};
+        function thrown(f){try{ f() }catch(e){return e === token} return false}
+        thrown(()=>RegExp({get [Symbol.match](){throw token}})) &&
+        thrown(()=>RegExp({[Symbol.match]:true,get constructor(){throw token},get source(){throw 1}})) &&
+        thrown(()=>new RegExp({[Symbol.match]:true,get source(){throw token},get flags(){throw 1}})) &&
+        thrown(()=>RegExp({[Symbol.match]:true,source:{toString(){throw 1}},get flags(){throw token}})) &&
+        thrown(()=>RegExp({toString(){throw token}}, {toString(){throw 1}})) &&
+        thrown(()=>RegExp('[', {toString(){throw token}}))
+        "
+    ));
+}
+
+#[test]
+fn flags_and_pattern_syntax() {
+    assert!(eval_bool(
+        r"
+        function syntax(f){try{ f() }catch(e){return e.name === 'SyntaxError'} return false}
+        ['xx','gg','uv','vu','v','é','\uD800','z'].every(f=>syntax(()=>new RegExp('x', f))) &&
+        syntax(()=>new RegExp(/x/v)) && syntax(()=>RegExp('[')) &&
+        new RegExp(/x/v,'i').test('X') && RegExp('a/b\n','ymigsud').flags === 'dgimsuy' &&
+        RegExp('a/b\n').source === 'a\\/b\\n'
+        "
+    ));
+}
+
+#[test]
+fn utf16_and_unicode_patterns() {
+    assert!(eval_bool(
+        r"
+        const s = '\uD83D\uDE00', lone = '\uD83D', cls = '^[' + s + ']$';
+        !RegExp('^.$').test(s) && RegExp('^.$','u').test(s) &&
+        !RegExp(cls).test(s) && RegExp(cls,'u').test(s) &&
+        RegExp(cls).test(lone) && !RegExp(cls,'u').test(lone) &&
+        ['', 'u'].every(f => RegExp(lone,f).exec(lone)[0] === lone)
+        "
+    ));
+}
+
+#[test]
+fn subclass_and_alternate_target_order() {
+    assert!(eval_bool(
+        r"
+        class R extends RegExp {constructor(){super('ab','i')}}
+        const r = new R();
+        r instanceof R && r instanceof RegExp && r.test('AB')
+        "
+    ));
+    let mut vm = Vm::new();
+    let JsValue::Object(ctor) = vm.eval("RegExp").unwrap() else {
+        panic!()
+    };
+    let JsValue::Object(target) = vm
+        .eval("globalThis.log = ''; ({get prototype(){log += 't'; return 42}})")
+        .unwrap()
+    else {
+        panic!()
+    };
+    let pattern = vm.eval(
+        "({get [Symbol.match](){log += 'm'; return false}, toString(){log += 'p'; return 'x'}})"
+    ).unwrap();
+    let flags = vm.eval("({toString(){log += 'f'; return 'i'}})").unwrap();
+    let JsValue::Object(out) = vm
+        .inner
+        .call_construct_native(ctor, JsValue::Undefined, &[pattern, flags], target)
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        vm.inner.get_object(out).prototype,
+        vm.inner.regexp_prototype
+    );
+    assert_eq!(vm.eval("log === 'mtpf'").unwrap(), JsValue::Boolean(true));
+}
