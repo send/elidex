@@ -31,7 +31,7 @@ use elidex_indexeddb::cursor_checks::{
     check_continue_primary_key_source, check_cursor_update_key,
 };
 use elidex_indexeddb::key_path::{extract_key, KeyPath};
-use elidex_indexeddb::{BackendError, IdbKey, RecordSource};
+use elidex_indexeddb::{BackendError, IdbKey};
 
 use super::super::super::shape;
 use super::super::super::value::{
@@ -219,45 +219,6 @@ fn cursor_txn(ctx: &NativeContext<'_>, cursor_id: ObjectId) -> Result<ObjectId, 
         .ok_or_else(|| VmError::type_error("IDBCursor has no transaction"))
 }
 
-/// §4.9: whether the cursor's source / effective object store still exists
-/// (`false` ⇒ deleted mid-transaction → InvalidStateError).  Only a backend
-/// `NotFoundError` counts as "deleted"; any OTHER backend error is treated as
-/// live so the caller's subsequent backend op surfaces the real error rather
-/// than being masked as a deletion.
-fn cursor_source_live(ctx: &mut NativeContext<'_>, cursor_id: ObjectId) -> bool {
-    let Some(backend) = ctx.vm.ensure_idb_backend() else {
-        return false;
-    };
-    let Some(st) = ctx.vm.idb_cursor_states.get(&cursor_id) else {
-        return false;
-    };
-    // `true` unless the probe specifically reports the store/index is gone
-    // (`NotFoundError`); a real backend error leaves the cursor "live" so the
-    // caller's backend op surfaces it.
-    match st.backend.source() {
-        RecordSource::ObjectStore {
-            db_name,
-            store_name,
-        } => !matches!(
-            backend.get_store_meta(db_name, store_name),
-            Err(elidex_indexeddb::BackendError::NotFoundError(_))
-        ),
-        RecordSource::Index {
-            db_name,
-            store_name,
-            index_name,
-        } => {
-            !matches!(
-                backend.get_store_meta(db_name, store_name),
-                Err(elidex_indexeddb::BackendError::NotFoundError(_))
-            ) && !matches!(
-                elidex_indexeddb::index::get_index_meta(&backend, db_name, store_name, index_name),
-                Err(elidex_indexeddb::BackendError::NotFoundError(_))
-            )
-        }
-    }
-}
-
 /// Throw an `InvalidStateError` `DOMException` (§4.9 cursor-state guards).
 fn invalid_state(ctx: &mut NativeContext<'_>, message: &str) -> VmError {
     value::dom_exc(ctx, "InvalidStateError", message.to_string())
@@ -357,18 +318,6 @@ pub(crate) fn native_cursor_get_value(
 // Iteration (re-fire) — continue / advance / continuePrimaryKey (§4.9 / §6.7)
 // ---------------------------------------------------------------------------
 
-/// §4.9: `InvalidStateError` when the cursor's source or effective object store
-/// has been deleted.
-fn require_source(ctx: &mut NativeContext<'_>, cursor_id: ObjectId) -> Result<(), VmError> {
-    if cursor_source_live(ctx, cursor_id) {
-        return Ok(());
-    }
-    Err(invalid_state(
-        ctx,
-        "IDBCursor: the cursor's source or effective object store has been deleted",
-    ))
-}
-
 /// §4.9: `InvalidStateError` when the got-value flag is false (the cursor is
 /// between iterations or exhausted — the double-`continue` guard, DR-2).
 fn require_got_value(ctx: &mut NativeContext<'_>, cursor_id: ObjectId) -> Result<(), VmError> {
@@ -394,7 +343,7 @@ fn require_iterable(
 ) -> Result<(), VmError> {
     let txn = cursor_txn(ctx, cursor_id)?;
     object_store::require_active(ctx, txn, method)?;
-    require_source(ctx, cursor_id)?;
+    object_store::require_live(ctx, cursor_id, method)?;
     require_got_value(ctx, cursor_id)
 }
 
@@ -487,7 +436,7 @@ pub(crate) fn native_cursor_continue_primary_key(
     // Steps 2 and 3.
     let txn = cursor_txn(ctx, cursor_id)?;
     object_store::require_active(ctx, txn, "continuePrimaryKey")?;
-    require_source(ctx, cursor_id)?;
+    object_store::require_live(ctx, cursor_id, "continuePrimaryKey")?;
     // Steps 4 and 5.
     run_check(ctx, cursor_id, check_continue_primary_key_source)?;
     // Step 6.
@@ -518,7 +467,7 @@ fn require_writable_cursor(
     let txn = cursor_txn(ctx, cursor_id)?;
     object_store::require_active(ctx, txn, method)?;
     object_store::require_writable(ctx, txn, method)?;
-    require_source(ctx, cursor_id)?;
+    object_store::require_live(ctx, cursor_id, method)?;
     let (got_value, key_only) = ctx
         .vm
         .idb_cursor_states

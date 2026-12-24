@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::backend::{
     Migration, OpenOptions, StorageBackend, StorageConnection, StorageOp, StorageResult,
@@ -93,27 +93,35 @@ impl StorageBackend for SqliteBackend {
              )",
         )?;
 
-        let current: u32 = conn
-            .query_row(
+        let current = || -> Result<u32, StorageError> {
+            Ok(conn.query_row(
                 "SELECT COALESCE(MAX(version), 0) FROM _schema_version",
                 [],
                 |row| row.get(0),
-            )
-            .unwrap_or(0);
+            )?)
+        };
 
         for m in migrations {
-            if m.version > current {
-                conn.execute_batch(m.sql).map_err(|e| {
+            if m.version <= current()? {
+                continue;
+            }
+            // A migration and its version are written together, so one that was
+            // interrupted runs again from its start.  The version is read again
+            // under the write lock: another connection may have migrated.
+            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+            if m.version > current()? {
+                tx.execute_batch(m.sql).map_err(|e| {
                     StorageError::new(
                         crate::error::StorageErrorKind::Migration,
                         format!("migration v{} failed: {e}", m.version),
                     )
                 })?;
-                conn.execute(
+                tx.execute(
                     "INSERT INTO _schema_version (version) VALUES (?1)",
                     [m.version],
                 )?;
             }
+            tx.commit()?;
         }
 
         Ok(())
@@ -561,6 +569,22 @@ mod tests {
 
         // Re-run migrations (should be idempotent)
         backend.migrate(&conn, &migrations).unwrap();
+    }
+
+    #[test]
+    fn a_failed_migration_leaves_nothing_and_can_run_again() {
+        let conn = SqliteConnection::open_in_memory().unwrap();
+        let backend = SqliteBackend::new();
+        let failing = [Migration {
+            version: 1,
+            sql: "CREATE TABLE t (a); INSERT INTO missing VALUES (1)",
+        }];
+        assert!(backend.migrate(&conn, &failing).is_err());
+        let fixed = [Migration {
+            version: 1,
+            sql: "CREATE TABLE t (a)",
+        }];
+        backend.migrate(&conn, &fixed).unwrap();
     }
 
     #[test]

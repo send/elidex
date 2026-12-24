@@ -64,7 +64,7 @@ pub fn create_index(
 
     with_savepoint(backend, || {
         backend.conn().execute(
-            "INSERT INTO _idb_indexes (db_name, store_name, index_name, key_path, is_unique, multi_entry) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO _idb_indexes (db_name, store_name, index_name, key_path, is_unique, multi_entry, id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, random())",
             params![db_name, store_name, index_name, key_path, i32::from(unique), i32::from(multi_entry)],
         )?;
 

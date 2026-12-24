@@ -79,6 +79,7 @@ mod ops;
 mod ops_element;
 mod ops_property;
 pub mod pools;
+mod regexp_compile;
 pub(crate) mod resource_limit;
 pub(crate) mod shape;
 mod shape_ops;

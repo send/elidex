@@ -1,7 +1,7 @@
 //! Native RegExp.prototype methods.
 //!
 //! All regex matching operates on WTF-16 code unit slices (the VM's native
-//! string representation) via `regress::Regex::find_from_utf16`. This avoids
+//! string representation), decoding surrogate pairs only in Unicode mode. This avoids
 //! UTF-8 ↔ UTF-16 round-trip conversions and ensures that `lastIndex`,
 //! `.index`, and capture ranges are correct UTF-16 code unit indices.
 
@@ -35,11 +35,15 @@ pub(super) fn run_regexp(
     subject: &[u16],
 ) -> Result<Option<regress::Match>, VmError> {
     // Extract flags.
-    let (is_global, is_sticky) = {
+    let (is_global, is_sticky, unicode) = {
         let obj = ctx.get_object(obj_id);
         if let ObjectKind::RegExp { flags, .. } = &obj.kind {
             let f = ctx.get_u16(*flags);
-            (f.contains(&u16::from(b'g')), f.contains(&u16::from(b'y')))
+            (
+                f.contains(&u16::from(b'g')),
+                f.contains(&u16::from(b'y')),
+                super::regexp_compile::code_points(f),
+            )
         } else {
             return Err(VmError::type_error("not a RegExp"));
         }
@@ -76,7 +80,11 @@ pub(super) fn run_regexp(
         let ObjectKind::RegExp { ref compiled, .. } = obj.kind else {
             return Err(VmError::type_error("not a RegExp"));
         };
-        let m = compiled.find_from_utf16(subject, start).next();
+        let m = if unicode {
+            compiled.find_from_utf16(subject, start).next()
+        } else {
+            compiled.find_from_ucs2(subject, start).next()
+        };
         if is_sticky {
             m.filter(|m| m.start() == start)
         } else {
