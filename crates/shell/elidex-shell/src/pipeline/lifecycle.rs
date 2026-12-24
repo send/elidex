@@ -51,6 +51,8 @@ fn dispatch_event_bracketed(
 /// 2. `DOMContentLoaded` — HTML parsing and script execution complete
 /// 3. `readystatechange` (Complete) — document transitions to "complete"
 /// 4. `load` — all sub-resources have loaded
+///
+/// The Document is completely loaded after that (HTML §13.2.7 *the end* step 11.12).
 pub(super) fn dispatch_lifecycle_events(
     runtime: &mut ElidexJsEngine,
     session: &mut SessionCore,
@@ -93,6 +95,8 @@ pub(super) fn dispatch_lifecycle_events(
     load_event.bubbles = false;
     load_event.cancelable = false;
     dispatch_event_bracketed(runtime, session, dom, document, &mut load_event);
+
+    dom.mark_completely_loaded(document);
 }
 
 /// Transition `document.readyState` and dispatch `readystatechange`.

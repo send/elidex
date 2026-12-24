@@ -65,9 +65,9 @@ pub use mutation::{
     SetInnerHtmlOptions,
 };
 pub use navigation::{
-    window_open_disposition, HistoryAction, HistoryStepEvents, NamedFrameNavigation,
-    NavigationRequest, NavigationType, OpenTabRequest, SerializedState, WindowOpenDisposition,
-    WindowOpenIntent,
+    location_navigation_type, window_open_disposition, HistoryAction, HistoryStepEvents,
+    NamedFrameNavigation, NavigationRequest, NavigationType, OpenTabRequest, SerializedState,
+    WindowOpenDisposition, WindowOpenIntent,
 };
 pub use outcome::ScriptFailure;
 pub use scripting::scripting_disabled_for_platform_object;
