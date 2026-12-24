@@ -205,6 +205,9 @@ pub enum Op {
     /// Operand: u16 (local index), u8 (0=postfix, 1=prefix). `[ -- value]`
     IncLocal,
     DecLocal,
+    /// Operand: u32 (name constant), u8 (prefix flag). `[ -- value]`
+    IncGlobal,
+    DecGlobal,
     /// Operand: u32 (name constant), u8 (prefix flag). `[object -- value]`
     IncProp,
     DecProp,
@@ -550,6 +553,8 @@ impl Op {
             | Self::Void
             | Self::IncLocal
             | Self::DecLocal
+            | Self::IncGlobal
+            | Self::DecGlobal
             | Self::IncProp
             | Self::DecProp
             | Self::IncElem
@@ -779,6 +784,8 @@ impl Op {
             | Self::DefaultIfUndefined => 4,
             Self::Call
             | Self::CallMethod
+            | Self::IncGlobal
+            | Self::DecGlobal
             | Self::IncProp
             | Self::DecProp
             | Self::DefineMethod

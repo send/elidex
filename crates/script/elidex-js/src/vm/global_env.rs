@@ -1,9 +1,8 @@
 //! Identifier operations on the Global Environment Record (ECMA-262 §9.1.1.4).
 //!
 //! The global object's own properties are the only place for the values of
-//! global names; `GetGlobal`, `SetGlobal` and `TypeOfGlobal` do what the first
-//! three operations here do, and a script's `var` and function declarations
-//! create properties. No declarative record exists yet: script-level `let`,
+//! global names. The opcodes on global names do what the operations here do,
+//! and a script's `var` and function declarations create properties. No declarative record exists yet: script-level `let`,
 //! `const` and `class` are frame locals
 //! (`#11-vm-script-global-declaration-instantiation`).
 
@@ -66,6 +65,26 @@ impl VmInner {
             return Err(self.global_not_defined(name));
         }
         self.set_property_val(JsValue::Object(global), name, value)
+    }
+
+    /// `++` and `--` of a global identifier (ECMA-262 §13.4.2.1 to §13.4.5.1):
+    /// GetValue, ToNumeric and the step, PutValue. The result is the new value
+    /// for a prefix operator, the converted old one for a postfix operator.
+    pub(super) fn update_global_binding(
+        &mut self,
+        name: StringId,
+        increment: bool,
+        prefix: bool,
+    ) -> Result<JsValue, VmError> {
+        let value = match self.own_global_data(name) {
+            Some(value) => value,
+            None => self
+                .find_global_binding(name)?
+                .ok_or_else(|| self.global_not_defined(name))?,
+        };
+        let (old, new) = self.update_numeric(value, increment)?;
+        self.set_global_binding(name, new)?;
+        Ok(if prefix { new } else { old })
     }
 
     /// GlobalDeclarationInstantiation (ECMA-262 §16.1.7) for the names of the

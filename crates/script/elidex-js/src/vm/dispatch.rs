@@ -344,7 +344,9 @@ impl VmInner {
                     let result = match op {
                         Op::Neg => op_neg(self, a),
                         Op::Pos => op_pos(self, a),
-                        _ => self.update_numeric(a, op == Op::IncrementNumeric),
+                        _ => self
+                            .update_numeric(a, op == Op::IncrementNumeric)
+                            .map(|(_, new)| new),
                     };
                     match result {
                         Ok(r) => self.stack.push(r),
@@ -401,6 +403,15 @@ impl VmInner {
                             let push_val = if prefix { new } else { old };
                             self.stack.push(JsValue::Number(push_val));
                         }
+                        Err(e) => self.throw_error(e, entry_frame_depth)?,
+                    }
+                }
+                Op::IncGlobal | Op::DecGlobal => {
+                    let name_idx = self.read_u32_op();
+                    let prefix = self.read_u8_op() != 0;
+                    let name_id = self.constant_to_string_id(func_id, name_idx)?;
+                    match self.update_global_binding(name_id, op == Op::IncGlobal, prefix) {
+                        Ok(val) => self.stack.push(val),
                         Err(e) => self.throw_error(e, entry_frame_depth)?,
                     }
                 }

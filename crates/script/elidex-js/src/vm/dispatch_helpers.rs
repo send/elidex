@@ -373,23 +373,22 @@ impl VmInner {
 
     /// ECMA-262 §7.1.3 and §13.4.2.1–§13.4.5.1. A BigInt result of
     /// ToPrimitive must bypass ToNumber, including when the input was boxed.
+    /// Returns the converted old value, which a postfix operator answers with,
+    /// and the new one.
     pub(super) fn update_numeric(
         &mut self,
         value: JsValue,
         increment: bool,
-    ) -> Result<JsValue, VmError> {
+    ) -> Result<(JsValue, JsValue), VmError> {
         let primitive = self.to_primitive(value, "number")?;
         if let JsValue::BigInt(id) = primitive {
             let old = self.bigints.get(id);
             let new = if increment { old + 1_u8 } else { old - 1_u8 };
-            return Ok(JsValue::BigInt(self.bigints.alloc(new)));
+            return Ok((primitive, JsValue::BigInt(self.bigints.alloc(new))));
         }
         let old = to_number(self, primitive)?;
-        Ok(JsValue::Number(if increment {
-            old + 1.0
-        } else {
-            old - 1.0
-        }))
+        let new = if increment { old + 1.0 } else { old - 1.0 };
+        Ok((JsValue::Number(old), JsValue::Number(new)))
     }
 
     /// Build a catchable TypeError only at the executed instruction.

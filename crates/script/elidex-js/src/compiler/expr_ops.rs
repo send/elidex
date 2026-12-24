@@ -246,19 +246,12 @@ pub(super) fn compile_update_expr(
             }
             VarLocation::Global => {
                 let name = prog.interner.get(*atom);
-                let load_idx = fc.add_name_u16(name)?;
-                let ic = fc.alloc_ic_slot()?;
-                let store_idx = fc.add_name_u16(name)?;
-                emit_update_sequence(
-                    fc,
-                    op,
-                    prefix,
-                    |f| f.emit_u32_u32(Op::GetGlobal, load_idx, ic),
-                    |f| {
-                        f.emit_u32(Op::SetGlobal, store_idx);
-                        f.emit(Op::Pop);
-                    },
-                );
+                let name_idx = fc.add_name_u16(name)?;
+                let update_op = match op {
+                    UpdateOp::Increment => Op::IncGlobal,
+                    UpdateOp::Decrement => Op::DecGlobal,
+                };
+                fc.emit_u32_u8(update_op, name_idx, u8::from(prefix));
                 return Ok(());
             }
             VarLocation::Upvalue(uv_idx) => {
