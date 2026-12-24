@@ -168,7 +168,8 @@ fn set_host_with(url: &mut Url, value: &str, set: fn(&mut Url, &str) -> Result<(
     }
     let path_has_prefix = needs_path_prefix(url);
     if set(url, &input).is_ok() && path_has_prefix {
-        reserialize(url);
+        // The host that was set is an authority.
+        reserialize(url, true);
     }
     true
 }
@@ -194,15 +195,16 @@ pub fn set_pathname(url: &mut Url, value: &str) -> bool {
         return false;
     }
     let input = without_tab_or_newline(value);
-    if input.is_empty() && !is_special(url) && url.has_authority() {
+    let has_authority = url.has_authority();
+    if input.is_empty() && !is_special(url) && has_authority {
         // Path start state step 5 adds a segment only when the host is null, and
         // `quirks` does it for an empty host too.
         url.set_path("");
     } else {
         quirks::set_pathname(url, &input);
     }
-    if !url.has_authority() && !is_special(url) {
-        reserialize(url);
+    if !has_authority && !is_special(url) {
+        reserialize(url, false);
     }
     true
 }
@@ -257,13 +259,14 @@ fn needs_path_prefix(url: &Url) -> bool {
 
 /// Serialize `url` from its components and parse the result. The setters of the
 /// `url` crate neither add nor remove the `/.` of [`needs_path_prefix`]. `url` has
-/// no credentials.
-fn reserialize(url: &mut Url) {
+/// no credentials. `has_authority` comes from the caller: after such a setter the
+/// path can read as an authority.
+fn reserialize(url: &mut Url, has_authority: bool) {
     let mut out = format!("{}:", url.scheme());
-    if url.has_authority() {
+    if has_authority {
         out.push_str("//");
         out.push_str(quirks::host(url));
-    } else if needs_path_prefix(url) {
+    } else if url.path().starts_with("//") {
         out.push_str("/.");
     }
     out.push_str(url.path());

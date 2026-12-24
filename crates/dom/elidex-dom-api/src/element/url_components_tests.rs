@@ -165,6 +165,8 @@ fn hostname_setter() {
             set_hostname(url, value);
         },
         &[
+            // An empty host is an authority, so the path needs no `/.`.
+            ("foo:/.//a", "", "foo:////a"),
             ("https://x.test:81/", "y.test", "https://y.test:81/"),
             ("https://x.test:81/", "y.test/q", "https://y.test:81/"),
             ("https://x.test:81/", "[::1]", "https://[::1]:81/"),
