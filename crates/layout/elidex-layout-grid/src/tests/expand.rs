@@ -35,7 +35,6 @@ fn sizes(
         available: Some(available),
         gap: 0.0,
         equal_shares: false,
-        flexible_minimum: true,
         stretch,
     })
     .iter()
@@ -128,7 +127,6 @@ fn flexible_tracks_take_the_space_of_collapsed_tracks() {
             available: Some(300.0),
             gap: 10.0,
             equal_shares: false,
-            flexible_minimum: true,
             stretch: false,
         });
         let sizes: Vec<_> = tracks.iter().map(|track| track.size).collect();
@@ -142,6 +140,15 @@ fn rows(
     definitions: &[TrackSize],
     items: &[(usize, usize, f32, Option<f32>)],
     available: Option<f32>,
+) -> Vec<f32> {
+    rows_with_gap(definitions, items, available, 0.0)
+}
+
+fn rows_with_gap(
+    definitions: &[TrackSize],
+    items: &[(usize, usize, f32, Option<f32>)],
+    available: Option<f32>,
+    gap: f32,
 ) -> Vec<f32> {
     let contributions: Vec<_> = items
         .iter()
@@ -158,9 +165,8 @@ fn rows(
         contributions: &contributions,
         collapsed: &vec![false; definitions.len()],
         available,
-        gap: 0.0,
+        gap,
         equal_shares: true,
-        flexible_minimum: true,
         stretch: true,
     })
     .iter()
@@ -261,7 +267,7 @@ fn rows_in_the_size_of_their_sum() {
         ],
         [percentage[0].clone(), TrackSize::Length(20.0)],
     ] {
-        let across = [(0, 2, 150.0, None)];
+        let across = [(0, 2, 150.0, Some(150.0))];
         let natural = rows(&definitions, &across, None);
         let sum = natural.iter().sum();
         assert_eq!(rows(&definitions, &across, Some(sum)), natural);
@@ -269,5 +275,159 @@ fn rows_in_the_size_of_their_sum() {
             let small: f32 = rows(&definitions, &across, Some(40.0)).iter().sum();
             assert_eq!(small, 150.0, "{definitions:?}");
         }
+    }
+}
+
+/// CSS Grid 2 §12.5 step 4 and §12.7 in an indefinite space: the items size the flexible rows.
+#[test]
+fn flexible_rows_in_an_indefinite_space() {
+    let fr = TrackSize::Fr;
+    let at_least = |base, factor| minmax(TrackBreadth::Length(base), TrackBreadth::Fr(factor));
+    let min_content = |factor| minmax(TrackBreadth::MinContent, TrackBreadth::Fr(factor));
+    let cases: Vec<(Vec<TrackSize>, Vec<_>, f32, Vec<f32>)> = vec![
+        (vec![fr(1.0)], vec![], 0.0, vec![0.0]),
+        (
+            vec![TrackSize::Auto, fr(1.0), TrackSize::Auto],
+            vec![(0, 1, 20.0), (1, 1, 100.0), (2, 1, 30.0)],
+            0.0,
+            vec![20.0, 100.0, 30.0],
+        ),
+        (
+            vec![fr(1.0), fr(2.0)],
+            vec![(0, 1, 20.0), (1, 1, 100.0)],
+            0.0,
+            vec![50.0, 100.0],
+        ),
+        (
+            vec![at_least(30.0, 1.0)],
+            vec![(0, 1, 10.0)],
+            0.0,
+            vec![30.0],
+        ),
+        // Factors that sum to 0.5: half of the space by factor, half in equal parts.
+        (
+            vec![fr(0.125), fr(0.375)],
+            vec![(0, 2, 80.0)],
+            0.0,
+            vec![30.0, 50.0],
+        ),
+        (
+            vec![fr(0.0), fr(0.0)],
+            vec![(0, 2, 80.0)],
+            0.0,
+            vec![40.0, 40.0],
+        ),
+        // The one track that grows has the factor 0 beside a sum of 1. Its base is the fraction.
+        (
+            vec![
+                minmax(TrackBreadth::Auto, TrackBreadth::Fr(0.0)),
+                at_least(0.0, 1.0),
+            ],
+            vec![(0, 2, 80.0)],
+            0.0,
+            vec![80.0, 80.0],
+        ),
+        // The crossed gutters, in step 4 and in the size of an fr.
+        (
+            vec![fr(1.0), fr(1.0), fr(1.0)],
+            vec![(0, 2, 90.0)],
+            10.0,
+            vec![40.0, 40.0, 40.0],
+        ),
+        (
+            vec![at_least(0.0, 1.0), at_least(0.0, 1.0)],
+            vec![(0, 2, 90.0)],
+            10.0,
+            vec![40.0, 40.0],
+        ),
+        // The items are taken together: the second adds nothing to the second row.
+        (
+            vec![fr(1.0), fr(1.0), fr(1.0)],
+            vec![(0, 2, 100.0), (1, 2, 60.0)],
+            0.0,
+            vec![50.0, 50.0, 50.0],
+        ),
+        // The bases of the `auto` rows are complete before the second item is counted.
+        (
+            vec![TrackSize::Auto, TrackSize::Auto, fr(1.0)],
+            vec![(0, 2, 200.0), (1, 2, 100.0)],
+            0.0,
+            vec![100.0, 100.0, 0.0],
+        ),
+        (
+            vec![min_content(1.0), fr(1.0)],
+            vec![(0, 2, 100.0)],
+            0.0,
+            vec![50.0, 50.0],
+        ),
+    ];
+    for (definitions, items, gap, want) in cases {
+        let items: Vec<_> = items
+            .iter()
+            .map(|&(start, span, content)| (start, span, content, None))
+            .collect();
+        let sizes = rows_with_gap(&definitions, &items, None, gap);
+        assert_eq!(sizes, want, "{definitions:?} {items:?}");
+    }
+}
+
+/// CSS Grid 2 §12.5 step 4 in a definite space: only a known minimum contribution, and the
+/// min-content contribution for a content-based minimum, give a flexible row its base size.
+#[test]
+fn flexible_rows_in_a_definite_space() {
+    let fr = TrackSize::Fr(1.0);
+    let min_content = minmax(TrackBreadth::MinContent, TrackBreadth::Fr(1.0));
+    let written = minmax(TrackBreadth::Auto, TrackBreadth::Fr(1.0));
+    for (first, span, minimum, want) in [
+        (&fr, 1, Some(80.0), [80.0, 20.0]),
+        (&fr, 1, Some(0.0), [50.0, 50.0]),
+        // #11-grid-track-ignores-minimum-contribution.
+        (&fr, 1, None, [50.0, 50.0]),
+        (&written, 1, None, [80.0, 20.0]),
+        (&TrackSize::Auto, 2, None, [80.0, 20.0]),
+        (&written, 1, Some(0.0), [50.0, 50.0]),
+        (&min_content, 1, Some(0.0), [80.0, 20.0]),
+        (&min_content, 2, Some(0.0), [80.0, 20.0]),
+        (&TrackSize::Auto, 2, Some(0.0), [0.0, 100.0]),
+    ] {
+        let definitions = [first.clone(), fr.clone()];
+        let sizes = rows(&definitions, &[(0, span, 80.0, minimum)], Some(100.0));
+        assert_eq!(sizes, want, "{first:?} {span} {minimum:?}");
+    }
+}
+
+/// CSS Grid 2 §12.7.1 step 2: the sum of the factors is at least 1, in every restart for an item
+/// in an indefinite space, and once in a definite space
+/// (#11-grid-track-ignores-minimum-contribution).
+#[test]
+fn factors_below_one_beside_a_track_at_its_base() {
+    let half = |base| minmax(TrackBreadth::Length(base), TrackBreadth::Fr(0.5));
+    let definitions = [half(80.0), half(0.0)];
+    let across = [(0, 2, 150.0, None)];
+    assert_eq!(rows(&definitions, &across, None), [80.0, 40.0]);
+    assert_eq!(rows(&definitions, &[], Some(100.0)), [80.0, 20.0]);
+}
+
+/// CSS Values 4 §5.1: a flex factor has no upper limit, and the rows stay finite.
+#[test]
+fn huge_flex_factors_give_finite_rows() {
+    for factor in [1e38, f32::MAX, f32::INFINITY] {
+        let definitions = [
+            TrackSize::Auto,
+            TrackSize::Fr(1.0),
+            TrackSize::Fr(factor),
+            TrackSize::Fr(factor),
+        ];
+        let items = [
+            (0, 1, 20.0, Some(20.0)),
+            (1, 1, 100.0, Some(100.0)),
+            (2, 2, 50.0, Some(50.0)),
+        ];
+        let natural = rows(&definitions, &items, None);
+        let sum: f32 = natural.iter().sum();
+        assert!(sum.is_finite(), "{factor}: {natural:?}");
+        assert_eq!(natural[..2], [20.0, 100.0], "{factor}");
+        let sized = rows(&definitions, &items, Some(sum));
+        assert!(sized.iter().sum::<f32>().is_finite(), "{factor}: {sized:?}");
     }
 }

@@ -50,11 +50,16 @@ pub(super) fn dispatch(
     let replacement = super::array_like::arg(args, 1);
     if let JsValue::Object(id) = search {
         if all && is_regexp(ctx, id)? {
-            let flags = ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.flags))?;
-            if matches!(flags, JsValue::Null | JsValue::Undefined) {
-                return Err(VmError::type_error("Missing RegExp flags"));
-            }
-            let flags = stringify_result(ctx, flags)?;
+            let flags = if let Some(f) = super::natives_regexp::ordinary_flags(ctx, id) {
+                f
+            } else {
+                let value =
+                    ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.flags))?;
+                if matches!(value, JsValue::Null | JsValue::Undefined) {
+                    return Err(VmError::type_error("Missing RegExp flags"));
+                }
+                stringify_result(ctx, value)?
+            };
             if !ctx.get_u16(flags).contains(&u16::from(b'g')) {
                 return Err(VmError::type_error("replaceAll requires a global RegExp"));
             }

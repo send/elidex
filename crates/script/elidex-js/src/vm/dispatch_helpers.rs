@@ -7,9 +7,7 @@ use num_bigint::BigInt;
 use crate::bytecode::compiled::Constant;
 
 use super::coerce::to_number;
-use super::value::{
-    FuncId, JsValue, Object, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
-};
+use super::value::{FuncId, JsValue, StringId, VmError};
 use super::VmInner;
 
 /// Parse a BigInt literal string that may have an optional sign and
@@ -70,21 +68,6 @@ fn read_u16(bytecode: &[u8], ip: &mut usize) -> u16 {
 #[inline]
 fn read_i8(bytecode: &[u8], ip: &mut usize) -> i8 {
     read_u8(bytecode, ip).cast_signed()
-}
-
-/// Convert a JS flags string (e.g. "gi") into `regress::Flags`.
-pub(super) fn regress_flags_from_str(flags: &str) -> regress::Flags {
-    let mut f = regress::Flags::default();
-    for ch in flags.chars() {
-        match ch {
-            'i' => f.icase = true,
-            'm' => f.multiline = true,
-            's' => f.dot_all = true,
-            'u' => f.unicode = true,
-            _ => {}
-        }
-    }
-    f
 }
 
 // ---------------------------------------------------------------------------
@@ -163,46 +146,15 @@ impl VmInner {
                 Ok(JsValue::String(id))
             }
             Constant::RegExp { pattern, flags } => {
-                let regex_flags = regress_flags_from_str(flags);
-                let compiled = regress::Regex::with_flags(pattern, regex_flags)
-                    .map_err(|e| VmError::type_error(format!("Invalid RegExp: {e}")))?;
+                // VM-defined resource limits can throw here despite the infallible
+                // RegExpCreate in §13.2.7.3 step 3. Syntax errors are also still
+                // detected lazily instead of during §13.2.7.1 early errors.
                 let pat_id = self.strings.intern(pattern);
                 let flags_id = self.strings.intern(flags);
-                let proto = self.regexp_prototype;
-                let obj_id = self.alloc_object(Object {
-                    kind: ObjectKind::RegExp {
-                        pattern: pat_id,
-                        flags: flags_id,
-                        compiled: Box::new(compiled),
-                    },
-                    storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
-                    prototype: proto,
-                    extensible: true,
-                });
-                // source and flags are non-enumerable, non-writable (§21.2.5.10, §21.2.5.3).
-                let source_key = PropertyKey::String(self.well_known.source);
-                self.define_shaped_property(
-                    obj_id,
-                    source_key,
-                    PropertyValue::Data(JsValue::String(pat_id)),
-                    super::shape::PropertyAttrs::BUILTIN,
-                );
-                let flags_key = PropertyKey::String(self.well_known.flags);
-                self.define_shaped_property(
-                    obj_id,
-                    flags_key,
-                    PropertyValue::Data(JsValue::String(flags_id)),
-                    super::shape::PropertyAttrs::BUILTIN,
-                );
-                // lastIndex: writable, non-enumerable, non-configurable (§21.2.5.3).
-                let last_index_key = PropertyKey::String(self.well_known.last_index);
-                self.define_shaped_property(
-                    obj_id,
-                    last_index_key,
-                    PropertyValue::Data(JsValue::Number(0.0)),
-                    super::shape::PropertyAttrs::WRITABLE_HIDDEN,
-                );
-                Ok(JsValue::Object(obj_id))
+                let compiled = super::regexp_compile::compile_regexp(
+                    self.strings.get(pat_id), self.strings.get(flags_id),
+                )?;
+                Ok(self.new_regexp(pat_id, flags_id, compiled))
             }
             Constant::BigInt(ref s) => {
                 let bi = parse_bigint_literal(s)

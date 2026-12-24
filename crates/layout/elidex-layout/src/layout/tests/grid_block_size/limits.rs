@@ -83,9 +83,9 @@ fn several_rows() {
         = B3-space-between
         G;min-height:300px;align-content:space-between;grid-template-rows:20px 20px{10}{10}
         0 0 300 300 | 0 0 300 20 | 0 280 300 20
-        = B5: G3
+        = B5
         G;min-height:100px;grid-template-rows:auto 1fr auto{20}{100}{30}
-        0 0 300 100 | 0 0 300 20 | 0 20 300 50 | 0 70 300 30
+        0 0 300 150 | 0 0 300 20 | 0 20 300 100 | 0 120 300 30
         = B6-two-auto
         G;min-height:300px;row-gap:10%{20}{50}
         0 0 300 300 | 0 0 300 120 | 0 150 300 150
@@ -101,9 +101,9 @@ fn several_rows() {
         = min-height, a percentage row: FB-2 of docs/plans/2026-12-flex-baselines.md
         G;min-height:300px;grid-template-rows:10% 20px{20}{20}
         0 0 300 300 | 0 0 300 20 | 0 20 300 20
-        = min-height, a 0fr row: G3
+        = min-height, a 0fr row
         G;min-height:300px;grid-template-rows:0fr 20px{40}{10}
-        0 0 300 300 | 0 0 300 0 | 0 0 300 20
+        0 0 300 300 | 0 0 300 40 | 0 40 300 20
         = max-height, an item across a flexible row
         G;max-height:60px;grid-template-rows:auto 1fr 20px{grid-row:1 / 3;height:100px}{10}
         0 0 300 60 | 0 0 300 100 | 0 100 300 20
@@ -155,26 +155,29 @@ fn scroll_containers_above_max_height() {
     );
 }
 
-/// The rows keep the whole contributions unless the grid is lower than its rows.
+/// CSS Grid 2 §12.5 step 2: the base size of the rows is 0 in the size that their contents give.
 #[test]
 fn scroll_containers_in_flexible_rows() {
     check(
         "
-        = minmax(auto, 1fr) twice: G3
+        = minmax(auto, 1fr) twice
         G;grid-template-rows:minmax(auto,1fr) minmax(auto,1fr){overflow:hidden{~height:20px}}{overflow:hidden{~height:50px}}
-        0 0 300 70 | 0 0 300 20 | 0 20 300 50
-        = minmax(auto, 1fr) twice, a stretched grid item: G3
+        0 0 300 100 | 0 0 300 50 | 0 50 300 50
+        = minmax(auto, 1fr) twice, a stretched grid item
         ~G;{G;grid-template-rows:minmax(auto,1fr) minmax(auto,1fr){overflow:hidden{~height:20px}}{overflow:hidden{~height:50px}}}
-        0 0 300 70 | 0 0 300 20 | 0 20 300 50
+        0 0 300 100 | 0 0 300 50 | 0 50 300 50
+        = height
+        G;height:70px;grid-template-rows:minmax(auto,1fr) minmax(auto,1fr){overflow:hidden{~height:20px}}{overflow:hidden{~height:50px}}
+        0 0 300 70 | 0 0 300 35 | 0 35 300 35
         = max-height
         G;max-height:40px;grid-template-rows:minmax(auto,1fr) minmax(auto,1fr){overflow:hidden{~height:20px}}{overflow:hidden{~height:50px}}
         0 0 300 40 | 0 0 300 20 | 0 20 300 20
         = min-height
         G;min-height:300px;grid-template-rows:minmax(auto,1fr) minmax(auto,1fr){overflow:hidden{~height:20px}}{overflow:hidden{~height:50px}}
         0 0 300 300 | 0 0 300 150 | 0 150 300 150
-        = minmax(auto, 0fr): G3
+        = minmax(auto, 0fr)
         G;grid-template-rows:minmax(auto,0fr){overflow:hidden{~height:40px}}
-        0 0 300 40 | 0 0 300 40
+        0 0 300 40 | 0 0 300 0
         ",
     );
 }
@@ -183,27 +186,27 @@ fn scroll_containers_in_flexible_rows() {
 fn a_flexible_row_above_max_height() {
     check(
         "
-        = B4-20-1fr-20: G3
+        = B4-20-1fr-20
         G;max-height:100px;grid-template-rows:20px 1fr 20px{10}{200}{10}
-        0 0 300 40 | 0 0 300 20 | 0 20 300 0 | 0 20 300 20
-        = B4-1fr: G3
+        0 0 300 100 | 0 0 300 20 | 0 20 300 200 | 0 220 300 20
+        = B4-1fr
         G;max-height:100px;grid-template-rows:1fr{200}
-        0 0 300 0 | 0 0 300 0
-        = a scroll container: G3
+        0 0 300 100 | 0 0 300 200
+        = a scroll container
         G;max-height:100px;grid-template-rows:20px 1fr 20px{10}{overflow:auto{~height:200px}}{10}
-        0 0 300 40 | 0 0 300 20 | 0 20 300 0 | 0 20 300 20
-        = a scroll container with a height: G3
+        0 0 300 100 | 0 0 300 20 | 0 20 300 60 | 0 80 300 20
+        = a scroll container with a height
         G;max-height:100px;grid-template-rows:20px 1fr 20px{10}{overflow:auto;height:200px}{10}
-        0 0 300 40 | 0 0 300 20 | 0 20 300 200 | 0 20 300 20
-        = a scroll container with padding: G3
+        0 0 300 100 | 0 0 300 20 | 0 20 300 200 | 0 220 300 20
+        = a scroll container with padding
         G;max-height:100px;grid-template-rows:20px 1fr 20px{10}{overflow:auto;padding:40px{~height:200px}}{10}
-        0 0 300 40 | 0 0 300 20 | 0 20 300 80 | 0 20 300 20
-        = a scroll container with a percentage height: G3
+        0 0 300 100 | 0 0 300 20 | 0 20 300 80 | 0 100 300 20
+        = a scroll container with a percentage height
         G;max-height:100px;grid-template-rows:20px 1fr 20px{10}{overflow:auto;height:100%{~height:200px}}{10}
-        0 0 300 40 | 0 0 300 20 | 0 20 300 0 | 0 20 300 20
-        = min-height 0: G3, G4
+        0 0 300 100 | 0 0 300 20 | 0 20 300 60 | 0 80 300 20
+        = min-height 0: G4
         G;max-height:100px;grid-template-rows:20px 1fr 20px{10}{min-height:0{~height:200px}}{10}
-        0 0 300 40 | 0 0 300 20 | 0 20 300 0 | 0 20 300 20
+        0 0 300 100 | 0 0 300 20 | 0 20 300 200 | 0 220 300 20
         ",
     );
 }
@@ -213,15 +216,15 @@ fn a_flexible_row_above_max_height() {
 fn vertical_grids() {
     check(
         "
-        = D-auto: G3, #11-intrinsic-contribution-producer
+        = D-auto: #11-intrinsic-contribution-producer
         display:grid;writing-mode:vertical-rl;grid-template-rows:auto 1fr auto{{~width:20px;height:40px}}{{~width:100px;height:40px}}{{~width:30px;height:40px}}
-        0 0 50 1200 | 30 0 20 1200 | 30 0 0 1200 | 0 0 30 1200
+        0 0 150 1200 | 130 0 20 1200 | 30 0 100 1200 | 0 0 30 1200
         = D-min-width: #11-intrinsic-contribution-producer
         display:grid;writing-mode:vertical-rl;grid-template-rows:auto 1fr auto;min-width:300px{{~width:20px;height:40px}}{{~width:100px;height:40px}}{{~width:30px;height:40px}}
         0 0 300 1200 | 280 0 20 1200 | 30 0 250 1200 | 0 0 30 1200
-        = D-auto-h100: G3
+        = D-auto-h100
         display:grid;writing-mode:vertical-rl;grid-template-rows:auto 1fr auto;height:100px{{~width:20px;height:40px}}{{~width:100px;height:40px}}{{~width:30px;height:40px}}
-        0 0 50 100 | 30 0 20 100 | 30 0 0 100 | 0 0 30 100
+        0 0 150 100 | 130 0 20 100 | 30 0 100 100 | 0 0 30 100
         = D-min-width-h100
         display:grid;writing-mode:vertical-rl;grid-template-rows:auto 1fr auto;min-width:300px;height:100px{{~width:20px;height:40px}}{{~width:100px;height:40px}}{{~width:30px;height:40px}}
         0 0 300 100 | 280 0 20 100 | 30 0 250 100 | 0 0 30 100
