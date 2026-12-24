@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use elidex_ecs::{EcsDom, Entity, InColumn, PseudoElementMarker, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{EcsDom, Entity, InColumn, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{ComputedStyle, Display};
 
 use super::{containing_box_of, is_absolutely_positioned};
@@ -88,12 +88,8 @@ pub fn prepare_parents_in_columns(dom: &mut EcsDom) {
             continue;
         }
         let children = dom.composed_children(parent);
-        // One child is enough, but not a `::before` or `::after`: it is not asked for by list.
-        let world = dom.world();
-        let ordinary = children
-            .iter()
-            .find(|&&child| !world.satisfies::<&PseudoElementMarker>(child));
-        if let Some(&child) = ordinary {
+        // One child prepares the list for all, but a `::before` does not, and it comes first.
+        for &child in children.iter().take(2) {
             let _ = dom.prepare_flat_tree_parent(child);
         }
         open.extend(children);

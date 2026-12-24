@@ -99,3 +99,21 @@ fn a_page_without_columns_has_no_lists() {
         assert!(!page.entries.iter().any(|entry| page.has_list(entry.entity)));
     }
 }
+
+/// The first child of `P` is then its `::before`, which is not in the list.
+#[test]
+fn a_box_with_a_before_has_a_list() {
+    let broken = node(Kind::Element("p"), "P", "display:block", lines(8));
+    let mut page = Page::new(&div("M", &filled(2), broken));
+    let css = "p::before{content:'1';display:block;height:20px}";
+    let sheet = elidex_css::parse_stylesheet(css, elidex_css::Origin::Author);
+    elidex_style::resolve_styles(&mut page.dom, &[&sheet], VIEWPORT);
+    layout_tree(&mut page.dom, VIEWPORT, &page.fonts);
+    assert!(page.is_broken("P"));
+    let children = page.dom.composed_children(page.named("P"));
+    assert_eq!(children.len(), 2);
+    assert_eq!(
+        [0, 1].map(|index| page.has_list(children[index])),
+        [false, true]
+    );
+}
