@@ -32,7 +32,6 @@ use elidex_script_session::{
     SessionCore,
 };
 
-use crate::element::collect_text_content;
 use crate::util::require_string_arg;
 
 // ---------------------------------------------------------------------------
@@ -71,7 +70,7 @@ pub(crate) fn with_owner_source<R>(
 ) -> R {
     match dom.world().get::<&LinkStylesheet>(owner) {
         Ok(link) => parse(&link.source),
-        Err(_) => parse(&collect_text_content(owner, dom).to_scalar()),
+        Err(_) => parse(&dom.child_text_content(owner).to_scalar()),
     }
 }
 

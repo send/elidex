@@ -19,6 +19,7 @@ elidex-layout-block = { path = "../elidex-layout-block" }
 [dev-dependencies]
 elidex-css = { workspace = true, features = ["fixtures"] }
 elidex-style.workspace = true
+elidex-shaping = { path = "../../text/elidex-shaping", features = ["fixtures"] }
 elidex-ecs = { workspace = true, features = ["fixtures"] }
 
 [lints]

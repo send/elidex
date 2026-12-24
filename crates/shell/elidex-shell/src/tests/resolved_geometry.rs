@@ -226,9 +226,10 @@ fn screen_read_after_print_and_box_removal() {
         &mut p,
         "check(cs.width,'100px'); check(cs.getPropertyValue('transform-origin'),'25px, 20px')",
     );
+    let sheets = p.print_sheets();
     let _ = crate::pipeline::build_paged_pipeline(
         &mut p.dom,
-        &p.stylesheets,
+        &sheets,
         &p.font_db,
         elidex_plugin::PageGeometry {
             sheet: Size::new(600., 800.),

@@ -430,4 +430,20 @@ mod tests {
         dom.rev_version(host);
         assert_eq!(dom.checked_composed_children(slot), (vec![link, a], Ok(())));
     }
+    #[test]
+    fn inline_css_joins_units_before_projection() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let style = dom.create_element_ownerless_fixture("style", Attributes::default());
+        assert!(dom.append_child(doc, style));
+        for unit in [0xd83d, 0xde00, 0xd800] {
+            let text =
+                dom.create_text_ownerless_fixture(elidex_plugin::DomString::from_units(vec![unit]));
+            assert!(dom.append_child(style, text));
+        }
+        assert_eq!(
+            crate::cssom_sheet::with_owner_source(style, &dom, str::to_owned),
+            "😀�"
+        );
+    }
 }

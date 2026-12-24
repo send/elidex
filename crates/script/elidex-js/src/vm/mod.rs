@@ -28,6 +28,7 @@ mod dispatch_ic;
 mod dispatch_iter;
 mod dispatch_objects;
 mod error;
+mod exotic_define;
 pub mod frame;
 pub(crate) mod gc;
 mod global_env;

@@ -2,7 +2,7 @@
 //! A frame always runs. A read can reuse only a stable, completed pass.
 use super::{
     screen_cascade, screen_sheets, AnimationEngine, EcsDom, EngineMode, Entity, FontDatabase,
-    PipelineResult, Size, Stylesheet, ViewportOverflow,
+    PipelineResult, Size, ViewportOverflow,
 };
 use elidex_css::media::MediaEnvironment;
 use elidex_css_anim::engine::ActiveAnimations;
@@ -113,7 +113,6 @@ struct Published {
     generation: u64,
     screen: Screen,
     inputs: Inputs,
-    _sheets: Vec<Arc<Stylesheet>>,
     #[cfg(test)]
     overflow: ViewportOverflow,
 }
@@ -121,7 +120,6 @@ struct Published {
 pub(super) struct Pass {
     screen: Screen,
     before: Option<Inputs>,
-    sheets: Vec<Arc<Stylesheet>>,
     pub overflow: ViewportOverflow,
 }
 
@@ -156,7 +154,6 @@ impl Screen {
         Pass {
             screen: self.clone(),
             before,
-            sheets,
             overflow,
         }
     }
@@ -177,7 +174,6 @@ impl Pass {
                     generation,
                     screen,
                     inputs,
-                    _sheets: self.sheets,
                     #[cfg(test)]
                     overflow: self.overflow,
                 },
