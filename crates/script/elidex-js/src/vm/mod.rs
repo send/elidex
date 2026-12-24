@@ -631,6 +631,12 @@ pub(crate) struct VmInner {
     /// `selectorText` accessors and `style` accessor.
     #[cfg(feature = "engine")]
     pub(crate) css_style_rule_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) css_media_rule_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) css_supports_rule_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) css_media_list_prototype: Option<ObjectId>,
     /// First rule ID available to the next bound session. Retained JS
     /// wrappers can outlive their original DOM and its entity numbers.
     #[cfg(feature = "engine")]

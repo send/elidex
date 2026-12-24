@@ -604,7 +604,8 @@ pub(super) fn trace_work_list(
             #[cfg(feature = "engine")]
             ObjectKind::CSSStyleSheet { .. }
             | ObjectKind::CSSRuleList { .. }
-            | ObjectKind::CSSStyleRule { .. }
+            | ObjectKind::CSSRule { .. }
+            | ObjectKind::MediaList { .. }
             | ObjectKind::CSSRuleStyleDeclaration { .. }
             | ObjectKind::StyleSheetList { .. } => {}
             // Observer-family (MutationObserver / ResizeObserver /
