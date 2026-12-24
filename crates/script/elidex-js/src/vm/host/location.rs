@@ -36,6 +36,8 @@
 
 #![cfg(feature = "engine")]
 
+use std::time::Instant;
+
 use elidex_dom_api::element::url_components;
 use elidex_dom_api::location_url;
 use elidex_script_session::{location_navigation_type, NavigationRequest, NavigationType};
@@ -147,12 +149,17 @@ fn native_location_get_href(
 /// `NavigationController` owns the session-history stack, so the VM does not
 /// push/replace an entry here.
 fn set_location(ctx: &mut NativeContext<'_>, new_url: &Url, nav_type: NavigationType) {
-    let completely_loaded = ctx
-        .host_if_bound()
-        .is_none_or(|host| host.dom_shared().is_completely_loaded(host.document()));
+    let now = Instant::now();
+    let (completely_loaded, active) = ctx.host_if_bound().map_or((true, false), |host| {
+        let dom = host.dom_shared();
+        let active = host
+            .window_entity()
+            .is_some_and(|window| dom.has_transient_activation(window, now));
+        (dom.is_completely_loaded(host.document()), active)
+    });
     ctx.vm.navigation.enqueue_navigation(NavigationRequest {
         url: new_url.to_string(),
-        nav_type: location_navigation_type(nav_type, completely_loaded),
+        nav_type: location_navigation_type(nav_type, completely_loaded, active),
     });
 }
 

@@ -262,6 +262,7 @@ mod tests_unbind_survivor;
 mod tests_upvalue_identity;
 mod tests_url;
 mod tests_url_search_params;
+mod tests_user_activation;
 mod tests_validity_state;
 mod tests_value_types;
 mod tests_visual_viewport;

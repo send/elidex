@@ -522,34 +522,3 @@ fn named_hit_empty_url_is_a_noop() {
         "an empty-url named HIT is a no-op — the existing iframe is not navigated"
     );
 }
-
-/// Link-target top-navigation re-key (edge E3, §4.3.3): the shell's
-/// `event_handlers.rs` `_top`/`_parent` link-click gate is re-keyed onto
-/// `elidex_plugin::sandbox::top_navigation_allowed(flags, true)` — a click IS a
-/// user gesture, so `activation = true`. This delivers the 2-flag fidelity: a
-/// sandboxed iframe with ONLY `allow-top-navigation-by-user-activation`
-/// permits a `_top` click (whereas the pre-S5-4c raw single-flag test
-/// would have blocked it), while a sandbox
-/// with no top-nav token blocks it.
-///
-/// **Harness gap**: there is no shell click-simulation harness for a real
-/// `<a target="_top">` click (blocked vs allowed both terminate in
-/// `send_display_list`, indistinguishable on the channel), so this pins the
-/// exact predicate decision the re-keyed site makes. Full end-to-end click
-/// coverage lands with a click harness (noted in the S5-4c report).
-#[test]
-fn link_top_nav_rekey_honours_user_activation_flag() {
-    use elidex_plugin::{parse_sandboxing_directive, SandboxingFlagSet};
-    // The re-keyed shell site passes activation=true (a click is a gesture).
-    assert!(
-        elidex_plugin::sandbox::top_navigation_allowed(
-            parse_sandboxing_directive("allow-top-navigation-by-user-activation"),
-            true,
-        ),
-        "allow-top-navigation-by-user-activation must permit a _top link CLICK (activation=true)"
-    );
-    assert!(
-        !elidex_plugin::sandbox::top_navigation_allowed(SandboxingFlagSet::all_represented(), true),
-        "a sandbox with no top-nav token blocks a _top link click"
-    );
-}

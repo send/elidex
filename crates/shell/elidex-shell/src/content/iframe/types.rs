@@ -58,6 +58,11 @@ pub enum BrowserToIframe {
         /// New height in logical pixels.
         height: f32,
     },
+    /// The user activation of the tree was consumed (HTML §6.4.2).
+    ConsumeUserActivation,
+    /// Ask whether the Window has transient activation.
+    #[cfg(test)]
+    TestTransientActivation(crossbeam_channel::Sender<bool>),
     /// Stimulate the child Window listener in visibility tests only.
     #[cfg(test)]
     TestWindowMessage {

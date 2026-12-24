@@ -5,6 +5,9 @@ use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit};
 use elidex_script_session::{DispatchEvent, NavigationType};
 
 use super::{winit_button_to_dom, App};
+use crate::content::user_activation::is_activation_triggering;
+use crate::ipc::ModifierState;
+use crate::shortcuts::{browser_shortcut, BrowserShortcut};
 
 impl App {
     /// Handle a mouse click event.
@@ -38,6 +41,8 @@ impl App {
                 return;
             };
             let hit_entity = hit.entity;
+
+            pipeline.notify_user_activation();
 
             // Update focus through the shared reconciler — the canonical
             // `ElementState::FOCUS` bit is the single source of truth, so the
@@ -171,6 +176,18 @@ impl App {
             return;
         };
         let pipeline = &mut interactive.pipeline;
+
+        let mods = ModifierState {
+            alt: init.alt_key,
+            ctrl: init.ctrl_key,
+            meta: init.meta_key,
+            shift: init.shift_key,
+        };
+        let reserved = browser_shortcut(&init.key, mods).is_some_and(BrowserShortcut::is_history);
+        if is_activation_triggering(event_type, &init.key, reserved) {
+            pipeline.notify_user_activation();
+        }
+
         if !pipeline.dispatch_key_event(event_type, init).dispatched {
             return;
         }
