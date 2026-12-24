@@ -323,8 +323,8 @@ fn add_or_put(
     // duplicate key, backend errors) are delivered through the request.
     //
     // The key conversion of step 8 runs script too, which in an upgrade can
-    // delete the store.  The specification then writes to the deleted store;
-    // here the request fails (a deviation, see `request::run_recorded`).
+    // delete the store.  The request then fails (VM-defined, see
+    // `request::run_recorded`).
     let checked = elidex_indexeddb::ops::check_put_key_post(
         key_path.as_deref(),
         auto_increment,

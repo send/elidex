@@ -374,10 +374,10 @@ fn a_new_backend_before_the_success_of_an_upgrade_fails_the_open() {
     });
 }
 
-/// A deviation from the specification: the key conversion of §4.5 add or put
-/// step 8 runs a getter, which here replaces the store with one of the same name.
-/// The request fails and nothing is written to the new store; by the
-/// specification the record goes to the deleted store and the request succeeds.
+/// VM-defined, as the specification does not say what an operation on a destroyed
+/// store does: the key conversion of §4.5 add or put step 8 runs a getter, which
+/// here replaces the store with one of the same name.  The request fails and
+/// nothing is written to the new store.
 #[test]
 fn a_store_replaced_during_the_key_conversion_fails_the_request() {
     for method in ["put", "add"] {

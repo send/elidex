@@ -133,8 +133,8 @@ pub(super) fn run_pending(vm: &mut VmInner, backend: &IdbBackend, request: Objec
 ///
 /// If the request's source has been deleted, by script that ran after the check
 /// of its method, the operation fails with `NotFoundError` and does not reach a
-/// store or index created with the same names (a deviation: by the
-/// specification it runs on the deleted one).
+/// store or index created with the same names.  VM-defined: the specification
+/// does not say what an operation on a destroyed store or index does.
 fn run_recorded(
     vm: &mut VmInner,
     backend: &IdbBackend,

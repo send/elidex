@@ -103,6 +103,23 @@ fn a_deleted_index_does_not_become_the_new_index_of_its_name() {
     );
 }
 
+/// A deletion does not fail the requests made before it.
+#[test]
+fn a_request_made_before_the_deletion_succeeds() {
+    let got = upgrade(
+        "const a = db.createObjectStore('s');
+         const i = a.createIndex('x', 't');
+         logged('put', a.put({ t: 'old' }, 1));
+         logged('get', a.get(1));
+         logged('index', i.getKey('old'));
+         a.deleteIndex('x');
+         logged('count', a.count());
+         db.deleteObjectStore('s');
+         logged('new', db.createObjectStore('s').count());",
+    );
+    assert_eq!(got, "put 1\nget {\"t\":\"old\"}\nindex 1\ncount 1\nnew 0");
+}
+
 /// The key conversion runs script after the check of the method's step 3.
 #[test]
 fn an_operation_does_not_reach_a_store_created_while_its_key_was_converted() {
