@@ -46,6 +46,7 @@ pub use dom::{
     AdoptedContents, AttributeWrite, CloneScope, DespawnCapture, EcsDom, FragmentInsertion,
     FragmentView, MutationDispatcher, MutationEvent, NewNodeOwner, ScreenGeometry, SlotExpansion,
     SlotOrigin, StructuralStop, SummarySlots, TemplateContentsWalk, MAX_ANCESTOR_DEPTH,
+    TRANSIENT_ACTIVATION_DURATION,
 };
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};
 pub use script_state::ScriptState;
