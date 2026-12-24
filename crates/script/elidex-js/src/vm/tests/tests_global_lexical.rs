@@ -3,7 +3,10 @@
 //! declarative record of the global environment (§9.1.1.4), which every script
 //! after them sees and which are no properties of the global object.
 
+use super::super::ic::LayoutId;
+use super::super::value::{JsValue, PropertyStorage};
 use super::super::Vm;
+use super::tests_read_cache::{caches, layout_number, vm as helper_vm};
 use super::tests_script_evaluation::{assert_refused, assert_true, check_after, run};
 
 /// A script that must be refused with a SyntaxError.
@@ -196,7 +199,10 @@ fn a_constant_cannot_be_written() {
     for script in ["c = 2", "c++", "--c", "c += 1", "c &&= 2", "[c] = [2]"] {
         assert_refused(&mut vm, script, "TypeError");
     }
-    assert_refused(&mut vm, "for (c of [2]) {}", "TypeError");
+    assert_true(
+        &mut vm,
+        "(() => { try { for (c of [2]) {} } catch (e) { return e.name } })() === 'TypeError'",
+    );
     assert_true(&mut vm, "c === 1 && (c || (c = 3)) === 1");
     assert_refused(&mut vm, "early = 2; const early = 1", "ReferenceError");
     // The class of a declaration can be written.
@@ -267,6 +273,259 @@ fn the_values_are_kept_by_the_collector() {
         );
         run(&mut vm, &[&format!("held = {{ tag: 42, round: {round} }}")]);
     }
+}
+
+// ── The inline caches (VM-defined) ────────────────────────
+
+/// Places that name `x`, each run twice while `x` is a property.
+const PLACES: &str = "
+    globalThis.x = 0;
+    function look() { return x; }
+    function write(v) { x = v; }
+    function up() { return x++; }
+    function down() { return --x; }
+    function kind() { return typeof x; }
+    function property() { return globalThis.x; }
+    globalThis.all = () =>
+        [look, () => write(5), up, down, kind, look].map((f) => thrown(f)).join();
+    all(); all();";
+const NAMES: [&str; 4] = ["look", "write", "up", "down"];
+const REFERENCE_ERRORS: &str = "ReferenceError,ReferenceError,ReferenceError,\
+     ReferenceError,ReferenceError,ReferenceError";
+
+fn filled_vm() -> Vm {
+    let mut vm = helper_vm();
+    run(&mut vm, &[PLACES]);
+    vm
+}
+
+/// The layout in the cache of each place in [`NAMES`].
+fn cached_layouts(vm: &Vm) -> Vec<LayoutId> {
+    let layout = |name| caches(vm, name)[0].clone().expect(name).receiver_layout;
+    NAMES.map(layout).to_vec()
+}
+
+fn assert_all(vm: &mut Vm, expected: &str) {
+    for _ in 0..2 {
+        assert_true(vm, &format!("all() === '{expected}'"));
+    }
+}
+
+/// Places that have cached the property reach the binding of a later script.
+#[test]
+fn a_cached_property_gives_way_to_a_later_lexical_name() {
+    let mut vm = filled_vm();
+    let object = LayoutId::Dictionary(layout_number(&mut vm, "globalThis"));
+    assert_eq!(cached_layouts(&vm), [object; 4]);
+    assert_true(&mut vm, "x === 5 && property() === 5");
+
+    // One place at a time, each from a cache of the property.
+    for (place, after) in [
+        ("look() === 10", "10"),
+        ("write(11) === undefined", "11"),
+        ("up() === 10", "11"),
+        ("down() === 9", "9"),
+        ("kind() === 'number'", "10"),
+    ] {
+        let mut vm = filled_vm();
+        run(&mut vm, &["let x = 10"]);
+        assert_true(
+            &mut vm,
+            &format!("{place} && x === {after} && globalThis.x === 5"),
+        );
+    }
+
+    run(&mut vm, &["let x = 10"]);
+    let expected = "value 10,value undefined,value 5,value 5,value number,value 5";
+    assert_true(&mut vm, &format!("all() === '{expected}'"));
+    assert_eq!(cached_layouts(&vm), [LayoutId::Declarative; 4]);
+    run(&mut vm, &["write({ tag: 'object' })"]);
+    vm.inner.collect_garbage();
+    run(
+        &mut vm,
+        &["for (let i = 0; i < 2000; i++) ({ tag: 'other' })"],
+    );
+    assert_true(
+        &mut vm,
+        "look().tag === 'object' && kind() === 'object' && property() === 5",
+    );
+    // The property goes on by itself.
+    run(&mut vm, &["globalThis.x = 'property'; write(1);"]);
+    assert_true(&mut vm, "property() === 'property' && look() === 1");
+    run(&mut vm, &["delete globalThis.x"]);
+    assert_true(
+        &mut vm,
+        "property() === undefined && up() === 1 && look() === 2",
+    );
+}
+
+/// The same for a cached read of an inherited property, and for a global
+/// object that still has a shape.
+#[test]
+fn other_cached_properties_give_way_too() {
+    let mut vm = helper_vm();
+    run(
+        &mut vm,
+        &[
+            "Object.getPrototypeOf(globalThis).far = 1; function look() { return far; }
+             look(); look();",
+            "let far = 2",
+        ],
+    );
+    assert_true(&mut vm, "look() === 2");
+
+    let mut vm = helper_vm();
+    run(&mut vm, &["function look() { return x; }"]);
+    let Ok(JsValue::Object(small)) = vm.eval("({ x: 1, look })") else {
+        panic!("an object")
+    };
+    let large = std::mem::replace(&mut vm.inner.global_object, small);
+    run(&mut vm, &["look(); look();"]);
+    let layout = caches(&vm, "look")[0].clone().unwrap().receiver_layout;
+    assert!(matches!(layout, LayoutId::Shape(_)));
+    run(&mut vm, &["let x = 2"]);
+    let value = vm.eval("look()");
+    vm.inner.global_object = large;
+    assert_eq!(value.unwrap(), JsValue::Number(2.0));
+    let storage = &vm.inner.get_object(small).storage;
+    assert!(matches!(storage, PropertyStorage::Dictionary(_)));
+}
+
+/// A cached place asks each time whether the binding is initialized.
+#[test]
+fn cached_places_throw_while_the_name_is_uninitialized() {
+    for keyword in ["let", "const"] {
+        let mut vm = filled_vm();
+        run(
+            &mut vm,
+            &[
+                "globalThis.log = [];",
+                &format!("{keyword} x = (log.push(all(), all()), 10);"),
+            ],
+        );
+        // An update caches at its write, which was not reached.
+        assert_eq!(cached_layouts(&vm)[..2], [LayoutId::Declarative; 2]);
+        assert_true(
+            &mut vm,
+            &format!("log.every((l) => l === '{REFERENCE_ERRORS}') && log.length === 2"),
+        );
+        assert_true(
+            &mut vm,
+            "look() === 10 && look() === 10 && property() === 5",
+        );
+
+        // An initializer that throws: for good.
+        let mut vm = filled_vm();
+        let script = format!("{keyword} x = (() => {{ throw all() }})()");
+        assert!(vm.eval(&script).is_err());
+        assert_all(&mut vm, REFERENCE_ERRORS);
+        refused(&mut vm, "let x = 1");
+        assert_all(&mut vm, REFERENCE_ERRORS);
+        assert_true(&mut vm, "property() === 5");
+    }
+}
+
+/// A cached place asks each time whether the binding can be written.
+#[test]
+fn cached_writes_of_a_constant_throw() {
+    let mut vm = filled_vm();
+    run(&mut vm, &["const x = 10"]);
+    assert_all(
+        &mut vm,
+        "value 10,TypeError,TypeError,TypeError,value number,value 10",
+    );
+    assert_eq!(cached_layouts(&vm), [LayoutId::Declarative; 4]);
+}
+
+/// ToNumeric of an old value that is no Number can run script.
+#[test]
+fn a_cached_update_converts() {
+    let mut vm = filled_vm();
+    run(&mut vm, &["let x = '7', calls = 0;"]);
+    assert_true(&mut vm, "up() === 7 && x === 8 && up() === 8");
+    run(&mut vm, &["write(4n)"]);
+    assert_true(&mut vm, "up() === 4n && down() === 4n");
+    run(
+        &mut vm,
+        &["write({ valueOf() { calls++; x = 'other'; return 1 } })"],
+    );
+    assert_true(&mut vm, "up() === 1 && x === 2 && calls === 1");
+}
+
+/// A script that is refused changes neither the record nor any cache.
+#[test]
+fn a_refused_script_leaves_the_caches() {
+    let mut vm = filled_vm();
+    run(
+        &mut vm,
+        &["let taken = 1; function readTaken() { return taken; } var held;"],
+    );
+    run(&mut vm, &["all(); readTaken();"]);
+    let state = |vm: &mut Vm| {
+        let entries: Vec<_> = NAMES
+            .iter()
+            .chain(&["readTaken"])
+            .map(|name| format!("{:?}", caches(vm, name)))
+            .collect();
+        let next = vm.inner.next_dictionary_layout;
+        (layout_number(vm, "globalThis"), next, entries)
+    };
+    let before = state(&mut vm);
+    assert_eq!(cached_layouts(&vm), [LayoutId::Dictionary(before.0); 4]);
+    for (script, error) in [
+        ("let fresh, x, taken;", "SyntaxError"),
+        ("let fresh, x, held;", "SyntaxError"),
+        ("let fresh, x; var taken;", "SyntaxError"),
+        ("let fresh, x; function taken() {}", "SyntaxError"),
+        ("let fresh, x; function undefined() {}", "TypeError"),
+    ] {
+        assert_refused(&mut vm, script, error);
+        for name in ["fresh", "x"] {
+            let name = vm.inner.strings.intern(name);
+            assert_eq!(vm.inner.global_declarative.position(name), None, "{script}");
+        }
+        assert_eq!(state(&mut vm), before, "{script}");
+    }
+    assert_true(&mut vm, "look() === 5 && readTaken() === 1");
+}
+
+/// A cached position is 16 bits wide.
+#[test]
+fn bindings_beyond_the_cached_positions() {
+    use std::fmt::Write as _;
+    let mut vm = helper_vm();
+    for script in 0..67 {
+        let mut declare = String::new();
+        for name in 0..1000 {
+            write!(declare, "let v{script}_{name} = {name};").unwrap();
+        }
+        run(&mut vm, &[&declare]);
+    }
+    run(
+        &mut vm,
+        &[
+            "function near() { return ++v65_500; } function far() { return ++v66_500; }
+           near(); near(); far(); far();",
+        ],
+    );
+    assert!(caches(&vm, "near")[0].is_some());
+    assert!(caches(&vm, "far")[0].is_none());
+    assert_true(
+        &mut vm,
+        "near() === 503 && far() === 503 && v0_0 === 0 && v0_964 === 964 && v66_999 === 999",
+    );
+}
+
+/// `Vm::get_global` asks in the same order.
+#[test]
+fn the_host_reads_lexical_names() {
+    let mut vm = Vm::new();
+    run(&mut vm, &["globalThis.x = 1"]);
+    assert_eq!(vm.get_global("x"), Some(JsValue::Number(1.0)));
+    run(&mut vm, &["let x = 2"]);
+    assert_eq!(vm.get_global("x"), Some(JsValue::Number(2.0)));
+    assert!(vm.eval("let y = (() => { throw 1 })()").is_err());
+    assert!(vm.get_global("y").is_none());
 }
 
 #[cfg(feature = "engine")]

@@ -137,9 +137,8 @@ impl Default for CompiledFunction {
     }
 }
 
-/// The names that a script declares on the global object, for
-/// `Op::GlobalDeclarationInstantiation`.  Lexical names are not here: they are
-/// still locals of the script (`#11-vm-script-global-declaration-instantiation`).
+/// The names that a script declares in the global environment, for
+/// `Op::GlobalDeclarationInstantiation`.
 #[derive(Debug, Clone, Default)]
 pub struct GlobalDeclarations {
     /// The names of funcsToInitialize, in its order (ECMA-262 §16.1.7 step 8):
@@ -148,6 +147,9 @@ pub struct GlobalDeclarations {
     /// declaredVariableNames (step 10): each name once, in source order,
     /// without those of `functions`.
     pub vars: Vec<Vec<u16>>,
+    /// LexicallyDeclaredNames (step 1) in source order, each with
+    /// IsConstantDeclaration (step 15), which is true for `const` only.
+    pub lexical: Vec<(Vec<u16>, bool)>,
 }
 
 /// Constant pool entry.

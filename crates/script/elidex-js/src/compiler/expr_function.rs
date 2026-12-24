@@ -101,9 +101,9 @@ pub(super) fn initialize_var_slots(
 /// one name only the last is (§10.2.11 step 14).  Leaves the stack as it was.
 ///
 /// At the top of a script this is the whole of GlobalDeclarationInstantiation
-/// (§16.1.7), `var` names included: the function objects are made first and
-/// stay on the stack, and one op checks every name before it creates any.
-/// Making them early cannot be observed: no user code runs, and a refused
+/// (§16.1.7), `var` and lexical names included: the function objects are made
+/// first and stay on the stack, and one op checks every name before it creates
+/// any.  Making them early cannot be observed: no user code runs, and a refused
 /// script leaves them unreachable.
 pub(super) fn instantiate_functions(
     fc: &mut FunctionCompiler,
@@ -168,11 +168,17 @@ pub(super) fn instantiate_functions(
         let mut seen = HashSet::new();
         for binding in &root.bindings {
             let name = binding.name;
-            if binding.kind == BindingKind::Var && !last.contains_key(&name) && seen.insert(name) {
-                declarations.vars.push(prog.interner.get(name).to_vec());
+            let text = || prog.interner.get(name).to_vec();
+            match binding.kind {
+                BindingKind::Var if !last.contains_key(&name) && seen.insert(name) => {
+                    declarations.vars.push(text());
+                }
+                BindingKind::Let | BindingKind::Class => declarations.lexical.push((text(), false)),
+                BindingKind::Const => declarations.lexical.push((text(), true)),
+                _ => {}
             }
         }
-        if !declarations.functions.is_empty() || !declarations.vars.is_empty() {
+        if !root.bindings.is_empty() {
             let table = fc.add_constant(Constant::GlobalDeclarations(Box::new(declarations)))?;
             fc.emit_u32(Op::GlobalDeclarationInstantiation, table);
         }

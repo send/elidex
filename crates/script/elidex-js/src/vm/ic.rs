@@ -25,6 +25,9 @@ pub enum LayoutId {
     /// One dictionary as its keys are placed now. The numbers come from one
     /// counter of the VM, start at 1 and are never used again.
     Dictionary(u64),
+    /// The declarative record of the global environment, whose positions never
+    /// change. No property storage has this layout.
+    Declarative,
 }
 
 /// Inline cache for a property access site (GetProp / SetProp) or a place
@@ -33,7 +36,8 @@ pub enum LayoutId {
 pub struct PropertyIC {
     /// Layout of the receiver at the time this IC was populated.
     pub receiver_layout: LayoutId,
-    /// Position of the property in the storage of its holder.
+    /// Position of the property in the storage of its holder, or of the binding
+    /// in the declarative record.
     pub slot: u16,
     /// Whether the property was found on the receiver itself or on a prototype.
     pub holder: ICHolder,

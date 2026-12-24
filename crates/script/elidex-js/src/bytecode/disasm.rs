@@ -164,10 +164,19 @@ fn format_constant(c: &Constant) -> String {
                 let names: Vec<_> = names.iter().map(|n| String::from_utf16_lossy(n)).collect();
                 names.join(", ")
             };
+            let lexical: Vec<_> = declarations
+                .lexical
+                .iter()
+                .map(|(name, constant)| {
+                    let kind = if *constant { "const " } else { "" };
+                    format!("{kind}{}", String::from_utf16_lossy(name))
+                })
+                .collect();
             format!(
-                "functions: [{}], vars: [{}]",
+                "functions: [{}], vars: [{}], lexical: [{}]",
                 list(&declarations.functions),
-                list(&declarations.vars)
+                list(&declarations.vars),
+                lexical.join(", ")
             )
         }
     }
