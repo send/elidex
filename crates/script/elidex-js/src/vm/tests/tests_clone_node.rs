@@ -204,16 +204,11 @@ fn clone_node_allocates_distinct_entity() {
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    // Clone must not share entity bits with the original.  Use
-    // globalThis assignment so the original wrapper survives into a
-    // second script eval — plain `var` in one script does not persist
-    // to the next eval.
-    vm.eval("globalThis.orig = document.createElement('p');")
-        .unwrap();
-    vm.eval("globalThis.clone = globalThis.orig.cloneNode(false);")
-        .unwrap();
-    let orig = vm.eval("globalThis.orig;").unwrap();
-    let clone = vm.eval("globalThis.clone;").unwrap();
+    // Clone must not share entity bits with the original.
+    vm.eval("var orig = document.createElement('p');").unwrap();
+    vm.eval("var clone = orig.cloneNode(false);").unwrap();
+    let orig = vm.eval("orig;").unwrap();
+    let clone = vm.eval("clone;").unwrap();
     let JsValue::Object(orig_id) = orig else {
         panic!()
     };

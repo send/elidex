@@ -416,6 +416,40 @@ fn import_scripts_fetches_validates_and_runs() {
     });
 }
 
+/// Run `source` in a worker whose only fetchable script is `helper.js`.
+fn with_helper_script(body: &'static [u8], source: &str) {
+    let helper = "https://example.com/app/helper.js";
+    let response = js_response(helper, "application/javascript", body);
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        let handle = Rc::new(NetworkHandle::mock_with_responses(vec![(
+            Url::parse(helper).unwrap(),
+            Ok(response),
+        )]));
+        vm.install_network_handle(handle);
+        assert!(eval_bool_on(vm, source), "{source}");
+    });
+}
+
+/// HTML §10.3.1 step 6.2 runs each one as a classic script of this global
+/// scope, so its `var`s and functions stay.
+#[test]
+fn import_scripts_keeps_the_declarations_of_the_script() {
+    with_helper_script(
+        b"var importedVar = 42; function importedFn() { return 7 }",
+        "importScripts('helper.js'); importedVar === 42 && importedFn() === 7",
+    );
+}
+
+/// The error of the script's GlobalDeclarationInstantiation is rethrown.
+#[test]
+fn import_scripts_rethrows_a_refused_declaration() {
+    with_helper_script(
+        b"globalThis.ran = 1; function undefined() {}",
+        "let caught; try { importScripts('helper.js') } catch (e) { caught = e } \
+         caught instanceof TypeError && !('ran' in globalThis)",
+    );
+}
+
 /// Every URL is converted and parsed before the first one is fetched (HTML §10.3.1 step 5).
 #[test]
 fn import_scripts_parses_every_url_first() {

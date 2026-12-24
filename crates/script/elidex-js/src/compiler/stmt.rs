@@ -69,7 +69,8 @@ pub fn compile_stmt(
                     super::resolve::VarLocation::Global => {
                         let name_u16 = prog.interner.get(*name);
                         let name_idx = fc.add_name_u16(name_u16)?;
-                        fc.emit_u32(Op::SetGlobal, name_idx);
+                        let ic = fc.alloc_ic_slot()?;
+                        fc.emit_u32_u32(Op::SetGlobal, name_idx, ic);
                         fc.emit(Op::Pop);
                     }
                     _ => {
@@ -145,7 +146,8 @@ pub fn compile_stmt(
                 if let Some(init) = decl.init {
                     compile_expr(fc, prog, analysis, func_scopes, init)?;
                 } else if *kind == VarKind::Var {
-                    // var without init: already initialized to undefined at function entry.
+                    // `var` without an initializer does nothing here: the binding was
+                    // made on entry to the function or script.
                     continue;
                 } else {
                     // let/const without init: push undefined (will be assigned).

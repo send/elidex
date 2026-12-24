@@ -64,6 +64,7 @@ pub fn build_paged_display_lists(
                 canvas_source: None,
                 expected_generation: None,
                 continuation_entities: None,
+                columns: super::columns::PaintColumns::default(),
             };
 
             if let Some(document) = document {
@@ -73,6 +74,7 @@ pub fn build_paged_display_lists(
                     0,
                     &elidex_plugin::transform_math::Perspective::default(),
                     false,
+                    None,
                 );
             }
             // Reclaim counter state after the walk completes.
@@ -195,6 +197,7 @@ pub fn build_paged_display_lists_interleaved(
                 } else {
                     Some(continuations)
                 },
+                columns: super::columns::PaintColumns::default(),
             };
 
             walk(
@@ -203,6 +206,7 @@ pub fn build_paged_display_lists_interleaved(
                 0,
                 &elidex_plugin::transform_math::Perspective::default(),
                 false,
+                None,
             );
             counter_state = ctx.counter_state;
         }

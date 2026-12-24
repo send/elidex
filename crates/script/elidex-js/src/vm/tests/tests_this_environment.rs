@@ -252,10 +252,10 @@ fn c1_6_observing_arrow_captures_once() {
 #[test]
 fn c1_7_arrow_cell_survives_after_constructor_returns() {
     with_vm(|vm| {
-        // The plan's `let f;` does not outlive its eval (neither does `var f;`:
-        // ReferenceError in the second eval), and the collection must run
-        // between the two, so the arrow is published through `globalThis.f`.
-        vm.eval("class A { constructor(){ this.tag = 42; globalThis.f = () => this } } new A();")
+        // The collection must run between the two scripts, and a top-level `let`
+        // does not outlive its own (GDI-3 of
+        // `#11-vm-script-global-declaration-instantiation`), so `f` is a `var`.
+        vm.eval("var f; class A { constructor(){ this.tag = 42; f = () => this } } new A();")
             .expect("setup");
         vm.inner.collect_garbage();
         assert_eq!(

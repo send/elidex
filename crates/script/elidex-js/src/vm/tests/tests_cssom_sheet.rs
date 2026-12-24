@@ -462,7 +462,8 @@ fn deleted_rule_wrapper_caches_drop_after_gc() {
 
     // Delete one rule + drop all JS-side references to the rule
     // wrappers; the cache entries should now be unreachable.
-    vm.eval("s.sheet.deleteRule(0);").unwrap();
+    vm.eval("s.sheet.deleteRule(0); _0 = _1 = _2 = undefined;")
+        .unwrap();
     vm.inner.collect_garbage();
 
     // After GC: the wrapper for the deleted rule_id (now stale) plus

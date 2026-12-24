@@ -191,10 +191,8 @@ fn entry_bytecode_of_scripts_and_functions() {
 
     let script = compile_script("function g() {}").unwrap();
     let expected = [
-        &undefined[..],
-        &set_and_pop(0),
-        &closure,
-        &set_and_pop(0),
+        &closure[..],
+        &[Op::GlobalDeclarationInstantiation as u8, 1, 0, 0, 0],
         &[Op::ReturnUndefined as u8],
     ]
     .concat();
@@ -218,6 +216,34 @@ fn entry_bytecode_of_scripts_and_functions() {
         "{:?} does not start with {expected:?}",
         function.bytecode
     );
+}
+
+#[test]
+fn source_map_of_the_declaration_ops() {
+    let script = compile_script("0;\nfunction undefined(){}").unwrap();
+    let top = &script.top_level;
+    assert_eq!(top.bytecode[0], Op::Closure as u8);
+    assert_eq!(top.bytecode[5], Op::GlobalDeclarationInstantiation as u8);
+    let line = |function: &CompiledFunction, pc| {
+        let span = function.source_map.lookup(pc).expect("a span");
+        script.location(span.start).line
+    };
+    assert_eq!(line(top, 0), 2);
+    assert_eq!(line(top, 5), 1);
+
+    let script = compile_script("function f() {\n0;\nfunction g() {} }").unwrap();
+    let function = first_function(&script.top_level);
+    // The slot of `g` is filled with undefined before the closure is made.
+    let closure = function
+        .bytecode
+        .iter()
+        .position(|&byte| byte == Op::Closure as u8)
+        .expect("a closure");
+    let span = function
+        .source_map
+        .lookup(u32::try_from(closure).unwrap())
+        .expect("a span");
+    assert_eq!(script.location(span.start).line, 3);
 }
 
 #[test]
