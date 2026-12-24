@@ -239,6 +239,8 @@ pub(super) mod pair_iterator;
 pub(super) mod shadow_root_proto;
 #[cfg(feature = "engine")]
 mod slottable;
+#[cfg(feature = "engine")]
+mod svg_animated_string;
 
 #[cfg(feature = "engine")]
 pub(crate) mod crypto_key;
