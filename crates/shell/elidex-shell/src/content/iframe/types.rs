@@ -80,6 +80,9 @@ pub enum IframeToBrowser {
         display_list: DisplayList,
         needs_animation_frame: bool,
     },
+    /// The document of this generation has run its initial scripts: it has
+    /// finished loading.
+    DocumentLoaded(crate::DocumentGeneration),
 }
 
 // ---------------------------------------------------------------------------
@@ -147,6 +150,14 @@ pub struct IframeEntry {
 }
 
 impl IframeEntry {
+    /// The generation of the frame's document.
+    pub(in crate::content) fn document_generation(&self) -> crate::DocumentGeneration {
+        match &self.handle {
+            IframeHandle::InProcess(ip) => ip.pipeline.generation,
+            IframeHandle::OutOfProcess(oop) => oop.generation,
+        }
+    }
+
     pub(in crate::content) fn is_current(
         &self,
         dom: &elidex_ecs::EcsDom,
