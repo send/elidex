@@ -342,6 +342,20 @@ fn grouping_put_forwards_observes_get_and_set() {
 }
 
 #[test]
+fn grouping_put_forwards_silently_rejects_read_only_global() {
+    let out = run_with_css(
+        "@media screen{}",
+        "var g=document.styleSheets[0].cssRules[0];
+         var setter=Object.getOwnPropertyDescriptor(CSSMediaRule.prototype,'media').set;
+         Object.defineProperty(globalThis,'mediaText',{value:'original',writable:false});
+         Object.defineProperty(g,'media',{get(){return globalThis}});
+         setter.call(g,'print');
+         [globalThis.mediaText,mediaText].join(',');",
+    );
+    assert_eq!(out, "original,original");
+}
+
+#[test]
 fn grouping_operation_lengths() {
     let out = run_with_css(
         "@media screen{}",

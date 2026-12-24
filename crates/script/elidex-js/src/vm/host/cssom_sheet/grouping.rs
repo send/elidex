@@ -45,7 +45,11 @@ impl VmInner {
                 ..Attrs::BUILTIN
             },
         );
-        self.globals.insert(sid, JsValue::Object(ctor));
+        self.define_global_property(
+            sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            Attrs::METHOD,
+        );
         (proto, ctor)
     }
 

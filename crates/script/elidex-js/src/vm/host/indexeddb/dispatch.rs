@@ -79,8 +79,8 @@ impl VmInner {
     /// IndexedDB-3 §4.2 Event interfaces, dfn *fire a version change
     /// event*): fire `versionchange` at every OPEN `IDBDatabase` connection
     /// to `db_name`, the receive half of the wire whose emit half is the
-    /// `indexedDB.open()` upgrade branch's cross-context request
-    /// (`factory.rs`).  `new_version` is `None` for a database-deletion
+    /// cross-context request that `factory.rs` stages for an upgrade that has
+    /// begun and for a deletion.  `new_version` is `None` for a database-deletion
     /// version change (`IDBVersionChangeEvent.newVersion` = null).
     ///
     /// Marshal-only: another context made the decision; this reuses the

@@ -112,10 +112,8 @@ fn instanceof_global_constructors() {
     };
 
     fn check(vm: &mut Vm) -> Vec<String> {
-        // Global bindings live in a separate table and need not appear
-        // in Object.getOwnPropertyNames(globalThis). Inspect both stores.
         let global = vm.inner.global_object;
-        let mut names: std::collections::HashSet<_> = vm.inner.globals.keys().copied().collect();
+        let mut names = Vec::new();
         for key in OwnSnapshot::capture(&mut vm.inner, global)
             .unwrap()
             .into_keys()
@@ -123,7 +121,7 @@ fn instanceof_global_constructors() {
             let PropertyKey::String(name) = key.materialize(&mut vm.inner) else {
                 continue;
             };
-            names.insert(name);
+            names.push(name);
         }
         let mut failures = Vec::new();
         let mut saw_object = false;

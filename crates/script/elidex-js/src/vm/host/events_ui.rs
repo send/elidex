@@ -533,6 +533,7 @@ impl VmInner {
     }
 }
 
+/// Install a `UIEvent` descendant and return its constructor.
 pub(super) fn register_descendant(
     vm: &mut VmInner,
     parent: Option<ObjectId>,
@@ -540,7 +541,7 @@ pub(super) fn register_descendant(
     func: NativeFn,
     global_sid: StringId,
     store: impl FnOnce(&mut VmInner, ObjectId),
-) {
+) -> ObjectId {
     let parent = parent.expect("UIEvent.prototype must be registered first");
     let proto_id = vm.alloc_object(Object {
         kind: ObjectKind::Ordinary,
@@ -556,7 +557,7 @@ pub(super) fn register_descendant(
         func,
         global_sid,
         super::super::value::CallShape::ConstructorOnly,
-    );
+    )
 }
 
 // ---------------------------------------------------------------------------

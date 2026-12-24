@@ -8,23 +8,97 @@
 
 use super::shape::{self, PropertyAttrs};
 use super::value::{
-    JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,
-    VmError,
+    JsValue, Object, ObjectId, ObjectKind, Property, PropertyKey, PropertyStorage, PropertyValue,
+    StringId,
 };
+#[cfg(feature = "engine")]
+use super::GlobalScopeKind;
 use super::{NativeFn, VmInner};
 #[cfg(feature = "engine")]
 use elidex_plugin::{DomSpecLevel, WebApiSpecLevel};
 
 impl VmInner {
-    /// Helper: register a native function as a global.
+    /// Define a property of the global object itself. The attributes have no
+    /// default: they depend on the kind of name (ECMA-262 §18, Web IDL §3.8).
+    pub(super) fn define_global_property(
+        &mut self,
+        name: StringId,
+        value: PropertyValue,
+        attrs: PropertyAttrs,
+    ) {
+        self.define_on_scope_object(self.global_object, name, value, attrs);
+    }
+
+    /// Define a member of WindowOrWorkerGlobalScope or WorkerGlobalScope on
+    /// the object that holds it ([`Self::scope_member_holder`]).
+    pub(super) fn define_scope_member(
+        &mut self,
+        name: StringId,
+        value: PropertyValue,
+        attrs: PropertyAttrs,
+    ) {
+        self.define_on_scope_object(self.scope_member_holder(), name, value, attrs);
+    }
+
+    /// The object that has the members of the scope interfaces. Web IDL §3.8
+    /// defines the regular members of an interface on the global object itself
+    /// when the interface is declared `[Global]`: `Window` is, while
+    /// `WorkerGlobalScope` is not, so a worker's are on the scope prototype.
+    fn scope_member_holder(&self) -> ObjectId {
+        #[cfg(feature = "engine")]
+        {
+            let holder = match self.global_scope_kind {
+                GlobalScopeKind::Window => Some(self.global_object),
+                GlobalScopeKind::DedicatedWorker { .. } => self.worker_scope_prototype,
+                GlobalScopeKind::ServiceWorker { .. } => self.service_worker_scope_prototype,
+            };
+            holder.expect("alloc_scope_prototype ran first")
+        }
+        #[cfg(not(feature = "engine"))]
+        self.global_object
+    }
+
+    /// Write a complete property, new or over the one stored. A new name on a
+    /// non-extensible object is refused silently.
+    fn define_on_scope_object(
+        &mut self,
+        holder: ObjectId,
+        name: StringId,
+        value: PropertyValue,
+        attrs: PropertyAttrs,
+    ) {
+        let key = PropertyKey::String(name);
+        let object = self.get_object(holder);
+        if !object.extensible && object.storage.get(key, &self.shapes).is_none() {
+            return;
+        }
+        self.write_own_property(holder, key, Property::from_attrs(value, attrs))
+            .expect("only an array's own properties can refuse a write");
+    }
+
+    /// Helper: register a native function as a property of the global object.
     pub(super) fn register_global_function(
         &mut self,
         name: &str,
-        func: fn(&mut NativeContext<'_>, JsValue, &[JsValue]) -> Result<JsValue, VmError>,
+        func: NativeFn,
+        attrs: PropertyAttrs,
     ) {
         let fn_id = self.create_native_function(name, func);
         let name_id = self.strings.intern(name);
-        self.globals.insert(name_id, JsValue::Object(fn_id));
+        self.define_global_property(name_id, PropertyValue::Data(JsValue::Object(fn_id)), attrs);
+    }
+
+    /// Helper: register a native function as an operation of the scope
+    /// interface ([`Self::define_scope_member`]).
+    pub(super) fn register_scope_function(
+        &mut self,
+        name: &str,
+        func: NativeFn,
+        attrs: PropertyAttrs,
+    ) {
+        let fn_id = self.create_native_function(name, func);
+        let name_id = self.strings.intern(name);
+        self.define_scope_member(name_id, PropertyValue::Data(JsValue::Object(fn_id)), attrs);
     }
 
     /// Helper: create a global object with named native methods.
@@ -56,7 +130,11 @@ impl VmInner {
     ) {
         self.link_constructor_prototype(ctor_id, proto_id);
         let name_id = self.strings.intern(name);
-        self.globals.insert(name_id, JsValue::Object(ctor_id));
+        self.define_global_property(
+            name_id,
+            PropertyValue::Data(JsValue::Object(ctor_id)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     /// Link the intrinsic pair independently of its global binding.

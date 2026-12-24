@@ -39,7 +39,7 @@
 use super::super::super::shape::{self, PropertyAttrs};
 use super::super::super::value::{
     native_illegal_constructor_unreachable, CallShape, JsValue, Object, ObjectId, ObjectKind,
-    PropertyStorage,
+    PropertyStorage, PropertyValue,
 };
 use super::super::super::{NativeFn, VmInner};
 use super::super::events::install_ctor;
@@ -287,8 +287,13 @@ impl VmInner {
             extensible: true,
         });
         let indexeddb_sid = self.strings.intern("indexedDB");
-        self.globals
-            .insert(indexeddb_sid, JsValue::Object(singleton));
+        // Read-only accessor in Web IDL §3.7.6; a data property until
+        // `#11-webidl-global-interface-members-own`.
+        self.define_scope_member(
+            indexeddb_sid,
+            PropertyValue::Data(JsValue::Object(singleton)),
+            PropertyAttrs::DATA,
+        );
 
         // --- IDBVersionChangeEvent : Event ---------------------------------
         // `oldVersion` / `newVersion` are installed as own data properties on
@@ -321,11 +326,7 @@ impl VmInner {
             native_illegal_constructor_unreachable,
             global_sid,
             CallShape::IllegalConstructor,
-        );
-        match self.globals.get(&global_sid).copied() {
-            Some(JsValue::Object(id)) => id,
-            _ => unreachable!("install_ctor did not insert the interface object"),
-        }
+        )
     }
 
     /// Install one read-only getter accessor keyed by `name`.

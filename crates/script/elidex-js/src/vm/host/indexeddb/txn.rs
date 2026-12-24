@@ -15,9 +15,10 @@ use super::super::super::value::{
 use super::super::super::VmInner;
 use super::super::pending_tasks::PendingTask;
 use super::{
-    fire_idb_event, object_store, request, value, DeferredOutcome, IdbReadyState,
+    factory, fire_idb_event, object_store, request, value, DeferredOutcome, IdbReadyState,
     IdbTransactionState, IdbTxnState,
 };
+use elidex_indexeddb::scheduling::StartStage;
 
 /// W3C IDB §5.4 "commit a transaction".  Sets `state = committing` eagerly
 /// (the de-dup predicate the auto-commit sweep reads, and the gate that blocks
@@ -47,30 +48,90 @@ pub(crate) fn commit_transaction(vm: &mut VmInner, txn_id: ObjectId) {
     // from `run_post_dispatch` once the list drains.
 }
 
+/// Start a transaction (§2.7.1 step 2, the task that
+/// [`PendingTask::IdbStartTransaction`] is): begin it in the backend, then run
+/// the operations recorded on it in the order they were placed.  An upgrade
+/// transaction has none yet: script first reaches it in `upgradeneeded`, whose
+/// task is queued here (§5.7 steps 6 to 10).
+///
+/// If the backend cannot begin it, the transaction aborts with that error; the
+/// open request of an upgrade fails without an `upgradeneeded`.
+pub(crate) fn dispatch_start_transaction(vm: &mut VmInner, txn_id: ObjectId) {
+    let Some(backend) = vm.idb_backend.clone() else {
+        return;
+    };
+    let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
+        return;
+    };
+    // Ended before it started.  A commit with no requests did not wait for this
+    // (§5.4 step 2.1); its `IdbCommitDone` is queued.
+    if st.state == IdbTxnState::Finished
+        || (st.state == IdbTxnState::Committing && st.request_list.is_empty())
+    {
+        return;
+    }
+    let begun = match &st.upgrade_handle {
+        Some(handle) => elidex_indexeddb::database::begin_upgrade(&backend, handle)
+            .map_err(elidex_indexeddb::BackendError::from),
+        None => elidex_indexeddb::IdbTransaction::begin(
+            backend.conn(),
+            &st.db_name,
+            st.scope.clone(),
+            st.mode,
+        ),
+    };
+    match begun {
+        Ok(backend_txn) => {
+            st.backend_txn = Some(backend_txn);
+            st.start = StartStage::Started;
+        }
+        Err(e) => {
+            let exc = value::backend_error_to_dom_exception(vm, &e);
+            abort_transaction(vm, txn_id, Some(exc));
+            return;
+        }
+    }
+    if let (Some(handle), Some(request_id)) = (&st.upgrade_handle, st.upgrade_request) {
+        let db_name = handle.name().to_owned();
+        let (old_version, new_version) = (st.upgrade_old_version, handle.version());
+        // Only an upgrade that has begun is announced to other contexts.
+        // `#11-idb-connection-queue` VM defect: see `enqueue_versionchange`.
+        factory::enqueue_versionchange(vm, request_id, &db_name, old_version, Some(new_version));
+        vm.queue_task(PendingTask::IdbUpgrade { txn_id });
+        return;
+    }
+    // The transaction is a root until it finishes, and keeps its requests.
+    for request_id in st.request_list.clone() {
+        request::run_pending(vm, &backend, request_id);
+    }
+}
+
 /// W3C IDB §5.4 steps 2.3-2.5: the durable backend write + the deferred
 /// [`PendingTask::IdbCommitDone`] (`complete` event).  Runs once the
 /// transaction is `Committing` AND its request list is empty.  A write failure
 /// aborts (§5.4 step 2.4).  Idempotent: a no-op unless the txn is still
 /// `Committing` (an abort in the wait window flips it to `Finished` first) and
-/// not written yet, so one commit queues one `complete`.
+/// not written yet, so one commit queues one `complete`.  A transaction that
+/// never started has nothing to write and does not wait to start.
 pub(super) fn finalize_commit(vm: &mut VmInner, txn_id: ObjectId) {
-    let mut backend_txn = {
+    let backend_txn = {
         let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
             return;
         };
         if st.state != IdbTxnState::Committing {
             return;
         }
-        // Written already: `commit()` from a listener of the last request's
-        // event found the list empty, and the dispatch has now ended.
-        let Some(backend_txn) = st.backend_txn.take() else {
-            return;
-        };
-        backend_txn
+        match st.backend_txn.take() {
+            Some(backend_txn) => Some(backend_txn),
+            None if !st.start.has_begun() => None,
+            // Written already: `commit()` from a listener of the last request's
+            // event found the list empty, and the dispatch has now ended.
+            None => return,
+        }
     };
     // Backend is synchronous, so the "in parallel" wait collapses to an
     // immediate commit here.
-    if let Some(backend) = vm.idb_backend.clone() {
+    if let (Some(mut backend_txn), Some(backend)) = (backend_txn, vm.idb_backend.clone()) {
         if let Err(e) = backend_txn.commit(backend.conn()) {
             // §5.4 step 2.4: write failed → roll back the still-open handle
             // FIRST (it was taken out of the state map above, so
@@ -96,7 +157,7 @@ pub(super) fn finalize_commit(vm: &mut VmInner, txn_id: ObjectId) {
 pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Option<ObjectId>) {
     let mut scope = vm.push_stack_scope();
     let vm = &mut *scope;
-    let (backend_txn, requests, upgrade_handle, upgrade_old_version, upgrade_request, db) = {
+    let (backend_txn, requests, upgrade_handle, upgrade_request, old_version, db) = {
         let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
             return;
         };
@@ -113,8 +174,8 @@ pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Optio
             st.backend_txn.take(),
             std::mem::take(&mut st.request_list),
             st.upgrade_handle.take(),
-            st.upgrade_old_version,
             st.upgrade_request,
+            st.upgrade_old_version,
             st.db,
         )
     };
@@ -133,18 +194,18 @@ pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Optio
             let _ = bt.abort(backend.conn());
         }
     }
-    // §5.8 abort an upgrade transaction: reset the version + clear the db
-    // back-ref so a re-open re-runs the upgrade.
-    if let Some(handle) = upgrade_handle {
-        if let Some(backend) = vm.idb_backend.clone() {
-            let _ =
-                elidex_indexeddb::database::abort_upgrade(&backend, &handle, upgrade_old_version);
-        }
+    // §5.8 abort an upgrade transaction: the rollback has restored the database;
+    // what is left is the connection.  Its object store set (step 4) is read
+    // from the backend, so the rollback has restored that too.
+    if upgrade_handle.is_some() {
         if let Some(dbid) = db {
             if let Some(dbs) = vm.idb_database_states.get_mut(&dbid) {
                 if dbs.upgrade_txn == Some(txn_id) {
                     dbs.upgrade_txn = None;
                 }
+                // §5.8 step 3: the version before the upgrade, 0 for a newly
+                // created database.
+                dbs.version = old_version;
                 // §5.1 step 10 / §5.8: a failed upgrade closes the connection —
                 // the version bump was rolled back, so the half-upgraded
                 // `IDBDatabase` (a script may have stashed `event.target.result`)
@@ -157,9 +218,9 @@ pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Optio
     }
     // §5.5 step 6: abort each still-pending request — done, with a newly created
     // `AbortError` (step 6.3; not the transaction's error), which is also staged
-    // as its delivery outcome so the request's already-queued `IdbDeliver` task
-    // fires the `error` event (every `request_list` entry has one —
-    // `stage_outcome` pushes + queues together).  The event bubbles to
+    // as its delivery outcome so the request's `IdbDeliver` task fires the
+    // `error` event.  That task is queued already, unless the operation was
+    // still waiting for the transaction to start.  The event bubbles to
     // `tx`/`db`; `run_post_dispatch` no-ops as the txn is already `Finished`.
     // The per-request `error` events drain before the `IdbAbortDone` `abort`
     // event queued below (step 7).
@@ -170,6 +231,9 @@ pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Optio
             rs.result = JsValue::Undefined;
             rs.error = Some(exc);
             rs.deferred = Some(DeferredOutcome::Error(exc));
+            if rs.pending_op.take().is_some() {
+                vm.queue_task(PendingTask::IdbDeliver { request_id: req });
+            }
         }
     }
     // An aborted upgrade transaction's open request fails with the error
@@ -202,10 +266,7 @@ pub(crate) fn dispatch_commit_done(vm: &mut VmInner, txn_id: ObjectId) {
         st.state = IdbTxnState::Finished;
         (st.upgrade_request, st.upgrade_handle.take(), st.db)
     };
-    if let Some(handle) = upgrade_handle {
-        if let Some(backend) = vm.idb_backend.clone() {
-            let _ = elidex_indexeddb::database::finish_upgrade(&backend, &handle);
-        }
+    if upgrade_handle.is_some() {
         // The version-change transaction is over — clear the db back-ref.
         if let Some(dbid) = db {
             if let Some(dbs) = vm.idb_database_states.get_mut(&dbid) {
@@ -270,14 +331,15 @@ pub(crate) fn dispatch_abort_done(vm: &mut VmInner, txn_id: ObjectId) {
 /// Allocate a normal (non-upgrade) `IDBTransaction` wrapper (created by
 /// `IDBDatabase.transaction`, §4.4).  Created `Active`, with its cleanup event
 /// loop set (§4.4 `transaction()`), so the next microtask checkpoint sets it
-/// inactive (`VmInner::idb_cleanup_transactions`).
+/// inactive (`VmInner::idb_cleanup_transactions`).  It waits to start: `seq` is
+/// its place in that order.
 pub(crate) fn create_transaction(
     vm: &mut VmInner,
     db: ObjectId,
     db_name: &str,
     scope: Vec<String>,
     mode: elidex_indexeddb::IdbTransactionMode,
-    backend_txn: elidex_indexeddb::IdbTransaction,
+    seq: u64,
 ) -> ObjectId {
     let id = vm.alloc_object(Object {
         kind: ObjectKind::IdbTransaction,
@@ -289,7 +351,7 @@ pub(crate) fn create_transaction(
         id,
         IdbTransactionState {
             cleanup_pending: true,
-            ..IdbTransactionState::new_active(mode, db, db_name, scope, backend_txn)
+            ..IdbTransactionState::new_active(mode, db, db_name, scope, seq)
         },
     );
     id

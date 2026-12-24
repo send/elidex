@@ -73,9 +73,9 @@ pub(super) fn parse_direction(
 }
 
 /// Allocate an `IDBCursor` (key-only) / `IDBCursorWithValue` wrapper over an
-/// unpositioned backend cursor, run the open operation (which positions it on
-/// its first record), stage its iteration outcome, and return the
-/// owning `IDBRequest` (plan §3 — the cursor + request are wired so
+/// unpositioned backend cursor, place the open operation (which positions it on
+/// its first record once the transaction has started), and return the owning
+/// `IDBRequest` (plan §3 — the cursor + request are wired so
 /// `cursor.source = request.source = source`, `cursor.request = request`, and
 /// `request.result = cursor` at delivery).  Shared by `IDBObjectStore` /
 /// `IDBIndex` `openCursor` / `openKeyCursor`; the key-only flag is the backend
@@ -97,12 +97,10 @@ pub(super) fn create_cursor(
         prototype: proto,
         extensible: true,
     });
-    // The request exists first (`source = source`, `transaction = txn`, so it
-    // joins the txn's request list at staging → auto-commit waits for the
-    // first iteration), so the cursor's side-store entry carries its real id.
-    // The open operation then runs against that entry and stages on the
-    // existing request (`stage_outcome`'s reuse path); its `CursorIteration`
-    // outcome roots the cursor across delivery (DR-3).  A failed open leaves
+    // The request exists first, so the cursor's side-store entry carries its
+    // real id.  The open operation runs against that entry; the request's
+    // `CursorIteration` outcome roots the cursor until delivery (DR-3), from
+    // here on if the transaction has yet to start.  A failed open leaves
     // the (unreachable) cursor state to `vm/gc/prune.rs`.
     let req = request::create_request(ctx.vm, Some(source), Some(txn), false);
     ctx.vm.idb_cursor_states.insert(
@@ -117,14 +115,7 @@ pub(super) fn create_cursor(
             value: JsValue::Undefined,
         },
     );
-    request::async_execute(
-        ctx,
-        Some(source),
-        Some(txn),
-        &RequestOperation::CursorOpen,
-        Some(cursor_id),
-        Some(req),
-    )?;
+    request::async_execute(ctx, req, txn, RequestOperation::CursorOpen, Some(cursor_id))?;
     Ok(JsValue::Object(req))
 }
 
@@ -427,8 +418,9 @@ fn run_check(
 fn refire(
     ctx: &mut NativeContext<'_>,
     cursor_id: ObjectId,
-    op: &RequestOperation,
+    op: RequestOperation,
 ) -> Result<JsValue, VmError> {
+    let txn = cursor_txn(ctx, cursor_id)?;
     let state = ctx
         .vm
         .idb_cursor_states
@@ -436,7 +428,7 @@ fn refire(
         .ok_or_else(|| VmError::type_error("IDBCursor state missing"))?;
     state.got_value = false;
     let request = state.request;
-    request::async_execute(ctx, None, None, op, Some(cursor_id), Some(request))?;
+    request::async_execute(ctx, request, txn, op, Some(cursor_id))?;
     Ok(JsValue::Undefined)
 }
 
@@ -459,7 +451,7 @@ pub(crate) fn native_cursor_continue(
             Some(key)
         }
     };
-    refire(ctx, cursor_id, &RequestOperation::CursorContinue { key })
+    refire(ctx, cursor_id, RequestOperation::CursorContinue { key })
 }
 
 /// `cursor.advance(count)` (§4.9).  `count` is `[EnforceRange] unsigned long`,
@@ -480,7 +472,7 @@ pub(crate) fn native_cursor_advance(
     }
     // Steps 3-5.
     require_iterable(ctx, cursor_id, "advance")?;
-    refire(ctx, cursor_id, &RequestOperation::CursorAdvance { count })
+    refire(ctx, cursor_id, RequestOperation::CursorAdvance { count })
 }
 
 /// `cursor.continuePrimaryKey(key, primaryKey)` (§4.9).
@@ -509,7 +501,7 @@ pub(crate) fn native_cursor_continue_primary_key(
         check_continue_primary_key(c, &key, &primary_key)
     })?;
     let op = RequestOperation::CursorContinuePrimaryKey { key, primary_key };
-    refire(ctx, cursor_id, &op)
+    refire(ctx, cursor_id, op)
 }
 
 // ---------------------------------------------------------------------------
@@ -548,22 +540,21 @@ fn require_writable_cursor(
 }
 
 /// The key path of the cursor's effective object store and the cursor's
-/// effective key, when the store uses in-line keys.  The inner `Err` is the
-/// backend's, for metadata that cannot be read (the clone can run
-/// `deleteDatabase`).
+/// effective key, when the store uses in-line keys.
 fn in_line_key(
     ctx: &mut NativeContext<'_>,
     cursor_id: ObjectId,
-) -> Result<Result<Option<(KeyPath, IdbKey)>, BackendError>, VmError> {
+) -> Result<Option<(KeyPath, IdbKey)>, VmError> {
     let backend = ctx.vm.require_idb_backend()?;
     let Some(state) = ctx.vm.idb_cursor_states.get(&cursor_id) else {
-        return Ok(Ok(None));
+        return Ok(None);
     };
     let (db_name, store_name) = state.backend.source().db_and_store();
     let effective_key = state.backend.current().map(|c| c.primary_key.clone());
-    Ok(backend
+    let (key_path, _) = backend
         .get_store_meta(db_name, store_name)
-        .map(|(key_path, _)| key_path.map(KeyPath::String).zip(effective_key)))
+        .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
+    Ok(key_path.map(KeyPath::String).zip(effective_key))
 }
 
 /// `cursor.update(value)` (§4.9) → `IDBRequest` (a new request whose result is
@@ -584,19 +575,7 @@ pub(crate) fn native_cursor_update(
     let clone = object_store::clone_value_guarded(ctx, txn, value_arg)?;
     object_store::require_active(ctx, txn, "update")?;
     // Step 9, on the clone and before the storage form's own limits.
-    let in_line = match in_line_key(ctx, cursor_id)? {
-        Ok(in_line) => in_line,
-        // As in add or put: a failed read is the request's error.
-        Err(e) => {
-            return Ok(JsValue::Object(request::failed_request(
-                ctx,
-                Some(cursor_id),
-                Some(txn),
-                &e,
-            )));
-        }
-    };
-    if let Some((key_path, effective_key)) = in_line {
+    if let Some((key_path, effective_key)) = in_line_key(ctx, cursor_id)? {
         let key = extract_key(&mut JsCloneValue(ctx.vm), clone, &key_path, false);
         check_cursor_update_key(&key, &effective_key)
             .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
@@ -605,14 +584,7 @@ pub(crate) fn native_cursor_update(
         value: value::clone_to_json(ctx, clone)?,
     };
     // The request's result is the record's primary key.
-    Ok(JsValue::Object(request::async_execute(
-        ctx,
-        Some(cursor_id),
-        Some(txn),
-        &op,
-        Some(cursor_id),
-        None,
-    )?))
+    request::issue(ctx, cursor_id, txn, op, Some(cursor_id))
 }
 
 /// `cursor.delete()` (§4.9) → `IDBRequest` (result `undefined`).
@@ -623,14 +595,13 @@ pub(crate) fn native_cursor_delete(
 ) -> Result<JsValue, VmError> {
     let cursor_id = require_cursor_this(ctx, this, "delete")?;
     let txn = require_writable_cursor(ctx, cursor_id, "delete")?;
-    Ok(JsValue::Object(request::async_execute(
+    request::issue(
         ctx,
+        cursor_id,
+        txn,
+        RequestOperation::CursorDelete,
         Some(cursor_id),
-        Some(txn),
-        &RequestOperation::CursorDelete,
-        Some(cursor_id),
-        None,
-    )?))
+    )
 }
 
 /// WebIDL `[EnforceRange] unsigned long` (§3.2.4.x): `ToNumber`, then reject

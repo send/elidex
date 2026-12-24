@@ -19,15 +19,6 @@ use super::VmInner;
 // Property access
 // ---------------------------------------------------------------------------
 
-/// Whether `ordinary_set` wrote or created an own data property.
-/// Used by `set_property_val` to decide whether to sync `globals`.
-/// Note: setter calls are ES2020-successful but do NOT produce a
-/// `DataWritten` result, because the setter controls its own writes.
-pub(super) enum SetOutcome {
-    DataWritten,
-    NoDataWrite,
-}
-
 impl ObjectKind {
     /// Virtual names can change without a shape transition.
     #[inline]
@@ -197,15 +188,6 @@ impl VmInner {
                         return result;
                     }
                 }
-                if id == self.global_object {
-                    if let Some(result) = self.lookup_property(id, pk)? {
-                        return self.resolve_property(result, obj);
-                    }
-                    if let Some(&val) = self.globals.get(&key) {
-                        return Ok(val);
-                    }
-                    return Ok(JsValue::Undefined);
-                }
                 match self.lookup_property(id, pk)? {
                     Some(result) => self.resolve_property(result, obj),
                     None => Ok(JsValue::Undefined),
@@ -245,7 +227,7 @@ impl VmInner {
         // Collect IC info BEFORE the full lookup (which may trigger getters).
         let ic_info = self.collect_get_prop_ic(obj_id, PropertyKey::String(name_id));
 
-        // Full property lookup including global object special path, prototype chain, etc.
+        // Full property lookup including the prototype chain.
         let val = self.get_property_val(obj_val, name_id)?;
 
         // Update IC
@@ -455,11 +437,6 @@ impl VmInner {
         }
         // Only convert to Dictionary when we're actually going to remove.
         self.convert_to_dictionary(id).remove(pk);
-        if id == self.global_object {
-            if let PropertyKey::String(sid) = pk {
-                self.globals.remove(&sid);
-            }
-        }
         Ok(true)
     }
 
@@ -478,7 +455,7 @@ impl VmInner {
         pk: PropertyKey,
         val: JsValue,
         receiver: JsValue,
-    ) -> Result<SetOutcome, VmError> {
+    ) -> Result<(), VmError> {
         self.ordinary_set_with_throw::<true>(id, pk, val, receiver)
     }
 
@@ -488,7 +465,7 @@ impl VmInner {
         pk: PropertyKey,
         val: JsValue,
         receiver: JsValue,
-    ) -> Result<SetOutcome, VmError> {
+    ) -> Result<(), VmError> {
         enum OwnDesc {
             DataWritable,
             DataReadOnly,
@@ -499,7 +476,7 @@ impl VmInner {
         if matches!(receiver, JsValue::Object(r) if r == id) {
             if let Some(slot) = self.argument_slot_mut(id, pk) {
                 *slot = val;
-                return Ok(SetOutcome::DataWritten);
+                return Ok(());
             }
         }
         if self.string_own_key(id, pk) {
@@ -507,7 +484,7 @@ impl VmInner {
         }
         if self.is_array_length(id, pk) && matches!(receiver, JsValue::Object(r) if r == id) {
             self.array_set_length(id, super::array_length::LengthWrite::Set(val))?;
-            return Ok(SetOutcome::DataWritten);
+            return Ok(());
         }
         // Unsupported indices can reach an inherited setter before
         // [[DefineOwnProperty]] is attempted on the receiver.
@@ -521,7 +498,7 @@ impl VmInner {
                 matches!(receiver,JsValue::Object(r) if r==id),
             )?
         {
-            return Ok(SetOutcome::DataWritten);
+            return Ok(());
         }
         // Step 1: read own descriptor on target (no mutation yet).
         let own = {
@@ -544,13 +521,13 @@ impl VmInner {
         if let Some(desc) = own {
             return match desc {
                 OwnDesc::DataWritable => self.write_data_to_receiver(pk, val, receiver),
-                OwnDesc::DataReadOnly | OwnDesc::NoSetter if !THROW => Ok(SetOutcome::NoDataWrite),
+                OwnDesc::DataReadOnly | OwnDesc::NoSetter if !THROW => Ok(()),
                 OwnDesc::DataReadOnly => {
                     Err(VmError::type_error("Cannot assign to read only property"))
                 }
                 OwnDesc::Setter(s) => {
                     self.call(s, receiver, &[val])?;
-                    Ok(SetOutcome::NoDataWrite)
+                    Ok(())
                 }
                 OwnDesc::NoSetter => Err(VmError::type_error(
                     "Cannot set property which has only a getter",
@@ -562,20 +539,20 @@ impl VmInner {
         match find_inherited_property(self, id, pk)? {
             // §10.4.5.6 step 1.b.ii: a different receiver gets no own property.
             #[cfg(feature = "engine")]
-            InheritedProperty::InvalidTypedIndex => Ok(SetOutcome::NoDataWrite),
+            InheritedProperty::InvalidTypedIndex => Ok(()),
             InheritedProperty::Setter(setter_id) => {
                 self.call(setter_id, receiver, &[val])?;
-                Ok(SetOutcome::NoDataWrite)
+                Ok(())
             }
             InheritedProperty::WritableFalse | InheritedProperty::AccessorNoSetter if !THROW => {
-                Ok(SetOutcome::NoDataWrite)
+                Ok(())
             }
             InheritedProperty::WritableFalse | InheritedProperty::AccessorNoSetter => Err(
                 VmError::type_error("Cannot set property: inherited descriptor prevents it"),
             ),
             InheritedProperty::None => {
                 if !THROW && !self.get_object(id).extensible {
-                    return Ok(SetOutcome::NoDataWrite);
+                    return Ok(());
                 }
                 // Step 3: nothing blocks — create an own data property on
                 // Receiver (§10.1.9.2 step 2.e CreateDataProperty).
@@ -596,7 +573,7 @@ impl VmInner {
         pk: PropertyKey,
         val: JsValue,
         receiver: JsValue,
-    ) -> Result<SetOutcome, VmError> {
+    ) -> Result<(), VmError> {
         let JsValue::Object(recv_id) = receiver else {
             return Err(VmError::type_error(
                 "Cannot set property on non-object receiver",
@@ -604,11 +581,11 @@ impl VmInner {
         };
         if let Some(i) = self.array_index_key(recv_id, pk) {
             self.set_receiver_index(recv_id, i, val)?;
-            return Ok(SetOutcome::DataWritten);
+            return Ok(());
         }
         if self.is_array_length(recv_id, pk) {
             self.array_set_length(recv_id, super::array_length::LengthWrite::Set(val))?;
-            return Ok(SetOutcome::DataWritten);
+            return Ok(());
         }
         // Fast path: existing own data slot → write in place.  (An accessor
         // slot on the receiver diverging from the target's data descriptor
@@ -619,7 +596,7 @@ impl VmInner {
             let obj_ref = self.objects[recv_id.0 as usize].as_mut().unwrap();
             if let Some((PropertyValue::Data(v), _)) = obj_ref.storage.get_mut(pk, shapes) {
                 *v = val;
-                return Ok(SetOutcome::DataWritten);
+                return Ok(());
             }
         }
         if !self.get_object(recv_id).extensible {
@@ -631,7 +608,7 @@ impl VmInner {
         if super::host::legacy_own::supports(&self.get_object(recv_id).kind)
             && super::host::legacy_own::try_define(self, recv_id, pk, Some(val))?
         {
-            return Ok(SetOutcome::DataWritten);
+            return Ok(());
         }
         self.try_define_shaped_property(
             recv_id,
@@ -639,7 +616,7 @@ impl VmInner {
             PropertyValue::Data(val),
             super::shape::PropertyAttrs::DATA,
         )?;
-        Ok(SetOutcome::DataWritten)
+        Ok(())
     }
 
     pub(crate) fn set_property_val(
@@ -696,14 +673,6 @@ impl VmInner {
                 return result;
             }
         }
-        let is_global = target_id == self.global_object;
-        let outcome = self.ordinary_set_with_throw::<THROW>(target_id, pk, val, obj)?;
-        // Sync the global variable table only when a data property was
-        // actually written or created.  Accessor calls (setter / no-setter)
-        // and non-writable rejections must NOT desynchronize the table.
-        if is_global && matches!(outcome, SetOutcome::DataWritten) {
-            self.globals.insert(key, val);
-        }
-        Ok(())
+        self.ordinary_set_with_throw::<THROW>(target_id, pk, val, obj)
     }
 }

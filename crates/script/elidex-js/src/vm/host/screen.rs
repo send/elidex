@@ -43,8 +43,7 @@
 //! `Window.prototype`** whose getter returns the cached singleton `ObjectId`,
 //! giving it the same
 //! treatment its sibling `[Replaceable]` Window attrs (`innerWidth` / `scrollX`
-//! / `devicePixelRatio`) already use — replacing the anomalous writable
-//! `globals.insert`. (Proper `[Replaceable]` value-shadowing is implemented for
+//! / `devicePixelRatio`) already use. (Proper `[Replaceable]` value-shadowing is implemented for
 //! NONE of the family → deferred engine-wide, `#11-window-platform-object-rigor-engine-wide`.)
 //! The singleton is cached in `VmInner::screen_instance` (rooted via the GC
 //! proto-roots, SameObject for free) and **survives `Vm::unbind`**. `unbind`
@@ -117,7 +116,11 @@ impl VmInner {
             shape::PropertyAttrs::METHOD,
         );
         let ctor_name = self.strings.intern("Screen");
-        self.globals.insert(ctor_name, JsValue::Object(ctor));
+        self.define_global_property(
+            ctor_name,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            shape::PropertyAttrs::METHOD,
+        );
     }
 
     /// Return the cached `Screen` singleton, allocating it on the first
