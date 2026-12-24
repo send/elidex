@@ -18,7 +18,7 @@ value worked out by hand and not run.
 |---|---|
 | G0 | Nothing but one repair: `repeat(auto-fit, minmax(100px, 1fr))` fills the grid. The layout also counts a subgrid's padding once (see below). |
 | G1 | `auto` rows and columns share the space that is left (`align-content` / `justify-content` of `normal` or `stretch`) where the size is definite; a `0fr` track takes none of it. `max-height` works beside `height`. |
-| G2 | `min-height` and `max-height` of a grid work; a scrolling item in a row that is too high for the grid scrolls. `1fr` and `auto` rows, `align-content` and a percentage `row-gap` use the limited height: `display: grid; align-items: center; justify-items: center; min-height: 100vh` centres its item in the window (the shorthand `place-items` is not parsed: `#11-place-alignment-shorthands-missing`). A vertical grid obeys `min-width` and `max-width`. |
+| G2 | `min-height` and `max-height` of a grid work; a scrolling item in a row that is too high for the grid scrolls. `1fr` and `auto` rows, `align-content` and a percentage `row-gap` use the limited height: `display: grid; align-items: center; justify-items: center; min-height: 100vh` centres its item in the window. A vertical grid obeys `min-width` and `max-width`. |
 | G3 | A `1fr` row in a grid with `height: auto` is as high as its content. Today it is 0 and the content overflows. |
 | G4 | A `1fr` track is not smaller than the content of an item with `min-width: auto` / `min-height: auto`: `1fr 1fr` columns of 100px with an 80px box give 80 and 20. |
 
@@ -92,9 +92,8 @@ are measured with `GridTrackList::Subgrid` written into the computed style by th
 ### §3.1 User-input touch audit
 
 Every site reads author CSS: track lists, limits, gaps, the content distribution properties and item sizes. Not
-changed beside them: the number of repetitions (AR of the baseline plan) and `compute_grid_fragmentation`. Not
-covered: `fit-content(<percentage>)`, which the style crate resolves against the viewport's width (resolve.rs of
-elidex-css-grid) before the grid sees it; its receiver is `#11-grid-fit-content-track-grammar` (L1).
+changed beside them: the number of repetitions (AR of the baseline plan) and `compute_grid_fragmentation`. A
+percentage in `fit-content()` comes to the grid as it is (#1280): of an unknown height it is `auto` (§4.6).
 
 Quoted from `webref body css-grid-2 <anchor>`:
 
@@ -534,10 +533,8 @@ high child. Columns:
 | the page of the column flex container above (`flex-grow: 1; min-height: 300px`): the item in the grid | item h 40 in a grid of 300 | item h 300 | G1 |
 | the `vertical-rl` subgrid on columns with `height: 50px` above: its width in the one `auto` column | subgrid w 10 | subgrid w 300 | G1. Its height: G2 |
 
-The parser drops `start` for `justify-content` and `align-content`, so the value stays `normal`, which G1
-stretches: the three pages with `start` need `#11-content-alignment-start-end-keywords-dropped` (L1). Without it G1
-would make the two controls worse than main, so that slot lands before G1. The parser drops `end` too: without the
-slot B3-end has the rows of `normal` after G2 (y 0, 20; measured).
+G1 waited for #1276 and #1285: before them the parser dropped `start` and `end` in `justify-content`,
+`align-content` and `place-content`, and the value stayed `normal`, which G1 stretches.
 
 ## §6. Tests
 
