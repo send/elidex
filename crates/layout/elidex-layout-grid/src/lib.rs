@@ -19,7 +19,7 @@ mod track;
 ///
 /// If the difference between the grid-resolved height and the layout-computed
 /// height exceeds this value, the `LayoutBox` is overwritten with the grid size. Sizes that
-/// differ by less also count as equal between passes, and where a grid is compared with its rows.
+/// differ by less also count as equal between passes.
 const LAYOUT_SIZE_EPSILON: f32 = 0.5;
 
 #[cfg(test)]
@@ -41,7 +41,7 @@ use elidex_plugin::{
 use helpers::{
     blockify_item_styles, build_track_definitions, collect_grid_items, column_contributions,
     distribute_tracks, measure_item_content, percentage_tracks_to_auto, resolve_grid_abspos_cb,
-    row_contributions, ContentDistribution,
+    row_contributions, set_row_minimums, ContentDistribution,
 };
 
 // ---------------------------------------------------------------------------
@@ -326,7 +326,6 @@ pub fn layout_grid(
                     available: Some(container_inline_size),
                     gap: gap_col,
                     equal_shares: false,
-                    flexible_minimum: true,
                     stretch: ContentDistribution::from(style.justify_content)
                         == ContentDistribution::Stretch,
                 })
@@ -345,7 +344,7 @@ pub fn layout_grid(
                 style.justify_content_safety,
             );
         }
-        let row_contribs = row_contributions(
+        let mut row_contribs = row_contributions(
             dom,
             &mut items,
             item_flow,
@@ -373,7 +372,15 @@ pub fn layout_grid(
                 false,
                 actual_rows,
             );
-            let resolve_rows = |definitions: &[TrackSize], available, gap, flexible_minimum| {
+            set_row_minimums(
+                dom,
+                &items,
+                &mut row_contribs,
+                &row_defs,
+                block_available.is_none(),
+                is_horizontal_wm,
+            );
+            let resolve_rows = |definitions: &[TrackSize], available, gap| {
                 track::resolve_tracks(&track::TrackInput {
                     definitions,
                     contributions: &row_contribs,
@@ -381,7 +388,6 @@ pub fn layout_grid(
                     available,
                     gap,
                     equal_shares: true,
-                    flexible_minimum,
                     stretch: ContentDistribution::from(style.align_content)
                         == ContentDistribution::Stretch,
                 })
@@ -389,21 +395,17 @@ pub fn layout_grid(
             // CSS Grid 2 §12 steps 2 and 3: find the size of the grid, then size the rows in it.
             let unsized_gap = row_gap_in(None);
             let natural = track::total_track_size(
-                &resolve_rows(&auto_row_defs, None, unsized_gap, false),
+                &resolve_rows(&auto_row_defs, None, unsized_gap),
                 unsized_gap,
             );
             content_block = used_block.unwrap_or_else(|| limited(natural));
             gap_row = row_gap_in(Some(content_block));
-            // A flexible row keeps the whole contributions of its items unless the grid is lower
-            // than its rows. This can go when `natural` has flexible rows sized from their items
-            // (#11-grid-flexible-rows-in-indefinite-height).
-            let lowered = content_block < natural - LAYOUT_SIZE_EPSILON;
             let final_defs = if block_available.is_none() {
                 &auto_row_defs
             } else {
                 &row_defs
             };
-            row_tracks = resolve_rows(final_defs, Some(content_block), gap_row, lowered);
+            row_tracks = resolve_rows(final_defs, Some(content_block), gap_row);
             row_positions = track::compute_track_positions(&row_tracks, gap_row);
             distribute_tracks(
                 &mut row_positions,

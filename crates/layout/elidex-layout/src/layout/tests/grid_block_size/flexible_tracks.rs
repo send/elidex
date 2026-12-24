@@ -7,78 +7,84 @@ use super::check;
 fn rows_of_an_auto_height() {
     check(
         "
-        = A1: G3
+        = A1
         G;grid-template-rows:1fr{20}
-        0 0 300 0 | 0 0 300 0
-        = A2: G3
+        0 0 300 20 | 0 0 300 20
+        = A2
         G;grid-template-rows:1fr 20px{20}
-        0 0 300 20 | 0 0 300 0
-        = A3: G3
+        0 0 300 40 | 0 0 300 20
+        = A3
         G;grid-template-rows:auto 1fr auto{20}{100}{30}
-        0 0 300 50 | 0 0 300 20 | 0 20 300 0 | 0 20 300 30
-        = A4: G3
+        0 0 300 150 | 0 0 300 20 | 0 20 300 100 | 0 120 300 30
+        = A4
         G;grid-template-rows:1fr 1fr{20}{50}
-        0 0 300 0 | 0 0 300 0 | 0 0 300 0
-        = A5: G3
+        0 0 300 100 | 0 0 300 50 | 0 50 300 50
+        = A5
         G;grid-template-rows:1fr 2fr{20}{100}
-        0 0 300 0 | 0 0 300 0 | 0 0 300 0
-        = A6: G3
+        0 0 300 150 | 0 0 300 50 | 0 50 300 100
+        = A6
         G;grid-template-rows:0.5fr{40}
-        0 0 300 0 | 0 0 300 0
-        = A7: G3
+        0 0 300 40 | 0 0 300 40
+        = A7
         G;grid-template-rows:0.25fr 0.25fr{40}{20}
-        0 0 300 0 | 0 0 300 0 | 0 0 300 0
-        = A8a: G3
+        0 0 300 60 | 0 0 300 40 | 0 40 300 20
+        = 0.5fr 0.5fr: G4
+        G;grid-template-rows:0.5fr 0.5fr{80}{10}
+        0 0 300 120 | 0 0 300 80 | 0 80 300 40
+        = A8a
         G;grid-template-rows:minmax(0,1fr){50}
-        0 0 300 0 | 0 0 300 0
-        = A8b: G3
+        0 0 300 50 | 0 0 300 50
+        = A8b
         G;grid-template-rows:minmax(0,1fr) minmax(0,1fr){20}{50}
-        0 0 300 0 | 0 0 300 0 | 0 0 300 0
+        0 0 300 100 | 0 0 300 50 | 0 50 300 50
         = A9
         G;grid-template-rows:minmax(30px,1fr){10}
         0 0 300 30 | 0 0 300 30
-        = A10: G3
+        = A10
         G;grid-template-rows:repeat(3,1fr);row-gap:5px{10}{20}{60}
-        0 0 300 10 | 0 0 300 0 | 0 5 300 0 | 0 10 300 0
-        = A12: G3
+        0 0 300 190 | 0 0 300 60 | 0 65 300 60 | 0 130 300 60
+        = A12
         G;grid-auto-rows:1fr{20}{50}
-        0 0 300 0 | 0 0 300 0 | 0 0 300 0
-        = A13: G3
+        0 0 300 100 | 0 0 300 50 | 0 50 300 50
+        = A13
         G;grid-template-rows:1fr 1fr{20}
-        0 0 300 0 | 0 0 300 0
-        = A14-flex-item: G3
+        0 0 300 40 | 0 0 300 20
+        = A14-flex-item
         ~display:flex;flex-direction:column;width:300px{G;grid-template-rows:auto 1fr auto{20}{100}{30}}
-        0 0 300 50 | 0 0 300 20 | 0 20 300 0 | 0 20 300 30
-        = A14-float: G3
+        0 0 300 150 | 0 0 300 20 | 0 20 300 100 | 0 120 300 30
+        = A14-float
         G;grid-template-rows:auto 1fr auto;float:left{20}{100}{30}
-        0 0 300 50 | 0 0 300 20 | 0 20 300 0 | 0 20 300 30
-        = A14-inline-grid: G3
+        0 0 300 150 | 0 0 300 20 | 0 20 300 100 | 0 120 300 30
+        = A14-inline-grid
         G;grid-template-rows:auto 1fr auto;display:inline-grid{20}{100}{30}
-        0 0 300 50 | 0 0 300 20 | 0 20 300 0 | 0 20 300 30
-        = A14-grid-item: G3
+        0 0 300 150 | 0 0 300 20 | 0 20 300 100 | 0 120 300 30
+        = A14-grid-item
         ~G;{G;grid-template-rows:auto 1fr auto{20}{100}{30}}
-        0 0 300 50 | 0 0 300 20 | 0 20 300 0 | 0 20 300 30
-        = minmax(50%, 1fr): G3
+        0 0 300 150 | 0 0 300 20 | 0 20 300 100 | 0 120 300 30
+        = minmax(50%, 1fr)
         G;grid-template-rows:minmax(50%,1fr){40}
-        0 0 300 0 | 0 0 300 0
-        = minmax(0, 0.5fr): G3
+        0 0 300 40 | 0 0 300 40
+        = minmax(0, 0.5fr)
         G;grid-template-rows:minmax(0,0.5fr){40}
-        0 0 300 0 | 0 0 300 0
-        = 0.5fr, a scroll container: G3
+        0 0 300 20 | 0 0 300 10
+        = 0.5fr, a scroll container
         G;grid-template-rows:0.5fr{overflow:auto{~height:40px}}
-        0 0 300 0 | 0 0 300 0
-        = 0fr: G3
+        0 0 300 40 | 0 0 300 20
+        = 0fr
         G;grid-template-rows:0fr{40}
-        0 0 300 0 | 0 0 300 0
-        = 0fr, a scroll container: G3
+        0 0 300 40 | 0 0 300 40
+        = 0fr, a scroll container
         G;grid-template-rows:0fr{overflow:hidden{~height:40px}}
-        0 0 300 0 | 0 0 300 0
+        0 0 300 40 | 0 0 300 0
         = minmax(0, 0fr), a scroll container
         G;grid-template-rows:minmax(0,0fr){overflow:hidden{~height:40px}}
         0 0 300 0 | 0 0 300 0
-        = 0fr 100px: G3
+        = 0fr 100px, a stretched grid item: G4
+        ~G;{G;grid-template-rows:0fr 100px{40}{10}}
+        0 0 300 140 | 0 0 300 0 | 0 0 300 100
+        = 0fr 100px
         G;grid-template-rows:0fr 100px{40}{10}
-        0 0 300 100 | 0 0 300 0 | 0 0 300 100
+        0 0 300 140 | 0 0 300 40 | 0 40 300 100
         ",
     );
 }
@@ -87,33 +93,56 @@ fn rows_of_an_auto_height() {
 fn items_across_a_flexible_row() {
     check(
         "
-        = A11a: G3
+        = A11a
         G;grid-template-rows:1fr 1fr{grid-row:span 2{~height:80px}}
-        0 0 300 0 | 0 0 300 0
-        = A11a with a gap: G3
+        0 0 300 80 | 0 0 300 80
+        = A11a with a gap
         G;grid-template-rows:1fr 1fr;row-gap:10px{grid-row:span 2{~height:80px}}
-        0 0 300 10 | 0 0 300 10
-        = A11b: G3
+        0 0 300 80 | 0 0 300 80
+        = A11b
         G;grid-template-rows:20px 1fr{grid-row:span 2{~height:80px}}
-        0 0 300 20 | 0 0 300 20
-        = 1fr 1fr, the higher item second: G3
+        0 0 300 80 | 0 0 300 80
+        = 1fr 1fr, the higher item second
         G;grid-template-rows:1fr 1fr{grid-area:1 / 1{~height:20px}}{grid-area:1 / 1 / 3{~height:100px}}
-        0 0 300 0 | 0 0 300 0 | 0 0 300 0
-        = 1fr 1fr, the higher item first: G3
+        0 0 300 100 | 0 0 300 50 | 0 0 300 100
+        = 1fr 1fr, the higher item first
         G;grid-template-rows:1fr 1fr{grid-area:1 / 1 / 3{~height:100px}}{grid-area:1 / 1{~height:20px}}
-        0 0 300 0 | 0 0 300 0 | 0 0 300 0
+        0 0 300 100 | 0 0 300 100 | 0 0 300 50
         = minmax(min-content, 1fr) 1fr
         G;position:relative;grid-template-rows:minmax(min-content,1fr) 1fr{grid-row:1 / 3{~height:100px}}{ABS;grid-row:1 / 2}{ABS;grid-row:2 / 3}
         0 0 300 100 | 0 0 300 100 | 0 0 300 100 | 0 100 300 0
         = auto 0fr
         G;position:relative;grid-template-rows:auto 0fr{grid-row:1 / 3{~height:40px}}{ABS;grid-row:1 / 2}{ABS;grid-row:2 / 3}
         0 0 300 40 | 0 0 300 40 | 0 0 300 40 | 0 40 300 0
-        = auto 1fr auto in a column flex container: G3
+        = auto 1fr auto in a column flex container
         ~display:flex;flex-direction:column;width:300px{G;grid-template-rows:auto 1fr auto;grid-template-columns:100px 100px{grid-area:1 / 1 / 3{~height:100px}}{grid-area:2 / 2 / 4{~height:100px}}}{height:10px}
-        0 0 300 200 | 0 0 100 100 | 100 100 100 100 | 0 200 300 10
-        = auto 1fr in a stated height: G3
+        0 0 300 100 | 0 0 100 100 | 100 0 100 100 | 0 100 300 10
+        = auto 1fr in a stated height
         G;height:300px;grid-template-rows:auto 1fr;grid-template-columns:100px 100px{grid-row:1 / 3{~height:100px}}{grid-row:2{~height:10px}}
-        0 0 300 300 | 0 0 100 300 | 100 100 100 200
+        0 0 300 300 | 0 0 100 300 | 100 0 100 300
+        ",
+    );
+}
+
+/// CSS Grid 2 §6.6: the automatic minimum size of an item across a flexible row is 0, so the
+/// content of the first item lies over the last row where the grid is lower than its content.
+/// The last two grids hold it.
+#[test]
+fn a_plain_item_across_a_flexible_row() {
+    check(
+        "
+        = max-height
+        G;max-height:60px;grid-template-rows:auto 1fr 20px{grid-row:1 / 3{height:100px}}{10}
+        0 0 300 60 | 0 0 300 40 | 0 0 300 100 | 0 40 300 20
+        = height
+        G;height:100px;grid-template-rows:auto 1fr 20px{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 100 | 0 0 300 80 | 0 0 300 200 | 0 80 300 20
+        = min-height
+        G;min-height:100px;grid-template-rows:auto 1fr 20px{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 220 | 0 0 300 200 | 0 0 300 200 | 0 200 300 20
+        = height, room for the content
+        G;height:300px;grid-template-rows:auto 1fr 20px{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 300 | 0 0 300 280 | 0 0 300 200 | 0 280 300 20
         ",
     );
 }
