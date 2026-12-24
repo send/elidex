@@ -272,8 +272,6 @@ pub enum ObjectKind {
     /// are immutable after construction — `preventDefault` silently
     /// no-ops when either is `false` (DOM "set the canceled flag" for
     /// passive listeners and non-cancelable events, WHATWG DOM §2.2).
-    ///
-    /// Cached JS array used by composedPath() (#11-event-composed-path-fresh-array).
     Event {
         default_prevented: bool,
         propagation_stopped: bool,
@@ -301,8 +299,8 @@ pub enum ObjectKind {
         /// property so `delete evt.composed` cannot change shadow
         /// boundary crossing behaviour mid-dispatch.
         composed: bool,
-        /// Lazily-allocated `[target, ...ancestors]` Array returned by
-        /// `composedPath()`.  `None` until the first call.
+        /// Private packed path of wrappers, copied by `composedPath()`.
+        /// `None` represents an empty path.
         composed_path: Option<ObjectId>,
         /// ECS bits for (constructor endpoint, last value written to the
         /// relatedTarget mirror). Both start at the original endpoint.

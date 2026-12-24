@@ -31,9 +31,9 @@ pub(crate) use components::ShadowHost;
 pub use components::{
     AnonymousTableMarker, AttrData, AttrEntityCache, AttributeKey, Attributes, BackgroundImages,
     BaseFrozenUrl, ColumnFlowSlice, CommentData, DialogReturnValue, DocTypeData, DocumentBaseUrl,
-    ElementState, IframeData, ImageData, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment,
-    InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute, Namespace,
-    NodeKind, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState,
+    ElementState, IframeData, ImageData, InColumn, InlineFlow, InlineFlowLine, InlineFlowRun,
+    InlineFragment, InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute,
+    Namespace, NodeKind, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState,
     ShadowRoot, ShadowRootMode, SlotAssignmentMode, TagType, TextContent,
 };
 pub use dom::equality::{
@@ -48,6 +48,8 @@ pub use dom::{
     SlotOrigin, StructuralStop, SummarySlots, TemplateContentsWalk, MAX_ANCESTOR_DEPTH,
 };
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};
+/// The shared bytes of [`ImageData`], not the `Blob` of the File API.
+pub use linebender_resource_handle::Blob;
 pub use script_state::ScriptState;
 
 // Re-export hecs Entity for downstream consumers.

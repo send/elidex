@@ -1,7 +1,7 @@
 //! `VmInner::exception_text` — the text of a reported exception
 //! (`VmInner::report_exception`): a thrown object reads as its `name` /
 //! `message`, whether or not it is an error, and a thrown primitive as itself;
-//! building the text runs no user script.  The text is VM-defined ([spec] HTML
+//! building the text runs no user script.  The text is VM-defined (HTML
 //! §8.1.4.6 *extract error information* step 3).
 
 use super::super::value::{JsValue, VmError};

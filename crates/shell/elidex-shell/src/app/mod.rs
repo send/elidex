@@ -10,6 +10,7 @@
 //! - **Legacy inline** (`InteractiveState`): all processing on the main
 //!   thread (used by `build_pipeline` test API).
 
+mod chrome_fonts;
 mod content_messages;
 mod drain_host;
 pub(crate) mod events;
@@ -26,6 +27,10 @@ mod viewport;
 #[cfg(test)]
 #[path = "../app_test_support.rs"]
 mod test_support;
+
+#[cfg(test)]
+#[path = "../app_key_target_tests.rs"]
+mod key_target_tests;
 
 #[cfg(test)]
 #[path = "../app_fragment_nav_tests.rs"]
@@ -178,6 +183,7 @@ pub(super) struct RenderState {
     pub(super) egui_ctx: egui::Context,
     pub(super) egui_state: egui_winit::State,
     pub(super) egui_renderer: egui_wgpu::Renderer,
+    chrome_fonts: chrome_fonts::ChromeFonts,
     pub(super) a11y_adapter: accesskit_winit::Adapter,
 }
 

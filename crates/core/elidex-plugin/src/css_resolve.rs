@@ -686,7 +686,7 @@ pub fn calc_length_percentage(expr: &CalcExpr, ctx: &ResolveContext) -> (Option<
 }
 
 mod content;
-pub use content::parse_content_alignment;
+pub use content::{parse_content_alignment, parse_place, place_default, place_members};
 mod math;
 use math::{resolve_calc_typed, CalcResolved};
 

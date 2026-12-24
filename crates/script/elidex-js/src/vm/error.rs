@@ -148,7 +148,7 @@ impl VmInner {
 
     /// The diagnostic text of `error`, running NO user script (the report
     /// path must not re-enter the script that just failed).  The text is
-    /// VM-defined ([spec] HTML §8.1.4.6 *extract error information* step 3
+    /// VM-defined (HTML §8.1.4.6 *extract error information* step 3
     /// asks for "implementation-defined values derived from exception").
     ///
     /// A non-`ThrowValue` error is its `Display` text.  A thrown primitive is

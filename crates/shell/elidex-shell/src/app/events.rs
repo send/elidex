@@ -171,17 +171,9 @@ impl App {
             return;
         };
         let pipeline = &mut interactive.pipeline;
-        // The focused element (canonical FOCUS bit); `current_focus` filters
-        // connectedness, subsuming the prior "still exists" check + reset.
-        let Some(target) = elidex_dom_api::focus::current_focus(&pipeline.dom, pipeline.document)
-        else {
+        if !pipeline.dispatch_key_event(event_type, init).dispatched {
             return;
-        };
-
-        let mut event = DispatchEvent::new_composed(event_type, target);
-        event.payload = EventPayload::Keyboard(init);
-
-        let _default_prevented = pipeline.dispatch_event(&mut event);
+        }
 
         crate::re_render(pipeline);
 

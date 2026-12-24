@@ -24,6 +24,9 @@ impl FlexHandler {
 impl CssPropertyHandler for FlexHandler {
     fn property_names(&self) -> &[&str] {
         &[
+            "place-content",
+            "place-items",
+            "place-self",
             "flex-direction",
             "flex-wrap",
             "justify-content",
@@ -37,11 +40,38 @@ impl CssPropertyHandler for FlexHandler {
         ]
     }
 
+    fn declaration_members<'a>(&'a self, property: &'a str) -> Vec<&'a str> {
+        match elidex_plugin::css_resolve::place_members(property) {
+            Some(members) => members.to_vec(),
+            None => vec![property],
+        }
+    }
+
+    fn serialize_shorthand(&self, property: &str, longhands: &[(&str, &str)]) -> Option<String> {
+        let [align, justify] = elidex_plugin::css_resolve::place_members(property)?;
+        let [(a, first), (j, second)] = longhands else {
+            return None;
+        };
+        if (*a, *j) != (align, justify) {
+            return None;
+        }
+        Some(
+            if *second == elidex_plugin::css_resolve::place_default(property, first) {
+                (*first).to_owned()
+            } else {
+                format!("{first} {second}")
+            },
+        )
+    }
+
     fn parse(
         &self,
         name: &str,
         input: &mut cssparser::Parser<'_, '_>,
     ) -> Result<Vec<PropertyDeclaration>, ParseError> {
+        if elidex_plugin::css_resolve::place_members(name).is_some() {
+            return elidex_plugin::css_resolve::parse_place(name, input);
+        }
         let value =
             match name {
                 "flex-direction" => {
@@ -143,11 +173,10 @@ impl CssPropertyHandler for FlexHandler {
             // CSS Box Alignment Level 3: initial value of justify-content and
             // align-content is `normal`, which behaves as `flex-start`/`stretch`
             // respectively in flex containers.
-            "justify-content" | "align-content" | "align-items" => {
-                CssValue::Keyword("normal".to_string())
-            }
+            "place-items" | "place-content" | "justify-content" | "align-content"
+            | "align-items" => CssValue::Keyword("normal".to_string()),
             "flex-basis" => CssValue::Auto,
-            "align-self" => CssValue::Keyword("auto".to_string()),
+            "place-self" | "align-self" => CssValue::Keyword("auto".to_string()),
             "flex-grow" => CssValue::Number(0.0),
             "order" => CssValue::Integer(0),
             "flex-shrink" => CssValue::Number(1.0),
@@ -218,7 +247,7 @@ mod tests {
     #[test]
     fn property_names_count() {
         let handler = FlexHandler;
-        assert_eq!(handler.property_names().len(), 10);
+        assert_eq!(handler.property_names().len(), 13);
     }
 
     #[test]

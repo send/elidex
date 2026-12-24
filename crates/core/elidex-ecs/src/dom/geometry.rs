@@ -145,7 +145,7 @@ impl EcsDom {
     pub fn set_layout_box(&mut self, entity: Entity, layout_box: LayoutBox) -> bool {
         // Invalidate only on a write that ACTUALLY HAPPENED. `insert_one` fails for a
         // despawned entity, and demoting there would be the spurious demotion this
-        // branch removed from `remove_entity` and from the paged early returns
+        // branch removed from `remove_made_by` and from the paged early returns
         // (Codex PR#488 R6).
         let written = self
             .world
@@ -268,7 +268,7 @@ impl ScreenGeometry<'_> {
         // for, since the raw component holds the G11 last-column box — so leaving the
         // order to producers would make the seam's headline guarantee depend on every
         // current and future producer's loop order, and the documented
-        // `remove_entity` + re-push re-commit path can already reorder them. Sorting
+        // `remove_made_by` + re-push re-commit path can already reorder them. Sorting
         // here makes the guarantee hold by construction and keeps the folds mutually
         // consistent: an order-independent reduction (the union) would otherwise
         // silently disagree with the one that takes `.next()`.
@@ -437,9 +437,9 @@ mod tests {
         // A 2-column mid-break: col 0 at (x=0,y=0,100×50), col 1 at (x=300,y=20,100×60).
         // The DIFFERING y exercises the union's min_y/max_y fold (not just x/right).
         dom.fragment_tree_mut()
-            .push_box(e, 0, box_fragment(0.0, 0.0, 100.0, 50.0), false);
+            .push_box(e, e, 0, box_fragment(0.0, 0.0, 100.0, 50.0), false);
         dom.fragment_tree_mut()
-            .push_box(e, 1, box_fragment(300.0, 20.0, 100.0, 60.0), false);
+            .push_box(e, e, 1, box_fragment(300.0, 20.0, 100.0, 60.0), false);
         dom.fragment_tree_mut().publish_completed_screen();
         let geom = dom.screen_geometry().unwrap();
 
@@ -476,15 +476,15 @@ mod tests {
         // column-1 box while claiming to be "the FIRST-COLUMN box (not the G11
         // last-column box the raw component holds)", which is the exact promise
         // C-3b (clientTop/scrollIntoView) and C-3d (ResizeObserver) migrate onto.
-        // Producers happen to commit ascending today; the documented `remove_entity`
+        // Producers happen to commit ascending today; the documented `remove_made_by`
         // + re-push re-commit path does not have to, so the guarantee must not rest
         // on producer loop order.
         let mut dom = EcsDom::new();
         let e = spawn(&mut dom);
         dom.fragment_tree_mut()
-            .push_box(e, 1, box_fragment(300.0, 20.0, 100.0, 60.0), false);
+            .push_box(e, e, 1, box_fragment(300.0, 20.0, 100.0, 60.0), false);
         dom.fragment_tree_mut()
-            .push_box(e, 0, box_fragment(0.0, 0.0, 100.0, 50.0), false);
+            .push_box(e, e, 0, box_fragment(0.0, 0.0, 100.0, 50.0), false);
         dom.fragment_tree_mut().publish_completed_screen();
         let geom = dom.screen_geometry().unwrap();
 
@@ -515,7 +515,7 @@ mod tests {
         let mut dom = EcsDom::new();
         let e = spawn(&mut dom);
         dom.fragment_tree_mut()
-            .push_box(e, 3, box_fragment(900.0, 0.0, 100.0, 50.0), false);
+            .push_box(e, e, 3, box_fragment(900.0, 0.0, 100.0, 50.0), false);
         dom.fragment_tree_mut().publish_completed_screen();
         let geom = dom.screen_geometry().unwrap();
 
@@ -535,7 +535,7 @@ mod tests {
         let mut dom = EcsDom::new();
         let e = spawn(&mut dom);
         dom.fragment_tree_mut()
-            .push_box(e, 0, box_fragment(0.0, 0.0, 10.0, 10.0), false);
+            .push_box(e, e, 0, box_fragment(0.0, 0.0, 10.0, 10.0), false);
         dom.fragment_tree_mut().publish_completed_screen();
         // Sanity: while live, it reads its fragment.
         assert_eq!(dom.screen_geometry().unwrap().box_fragments(e).count(), 1);

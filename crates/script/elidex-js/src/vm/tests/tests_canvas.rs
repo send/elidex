@@ -167,7 +167,7 @@ fn draw_then_sync_writes_image_data() {
             .expect("ImageData synced");
         assert_eq!((img.width, img.height), (4, 3));
         assert_eq!(img.pixels.len(), 4 * 3 * 4);
-        assert_eq!(&img.pixels[0..4], &[0, 0, 255, 255]);
+        assert_eq!(&img.pixels.data()[0..4], &[0, 0, 255, 255]);
     });
 }
 
@@ -193,7 +193,7 @@ fn width_attribute_change_resets_bitmap() {
             .expect("ImageData synced");
         assert_eq!((img.width, img.height), (8, 2));
         assert!(
-            img.pixels.iter().all(|&b| b == 0),
+            img.pixels.data().iter().all(|&b| b == 0),
             "bitmap reset to transparent black on width change"
         );
     });

@@ -195,3 +195,17 @@ fn implicit_track_patterns_round_trip_in_both_grid_axes() {
         }
     }
 }
+
+#[test]
+fn grid_names_in_area_strings_can_be_keywords() {
+    for name in ["revert", "revert-layer", "auto", "span", "initial"] {
+        let row = format!(r#""{name}""#);
+        let areas = parse_single("grid-template-areas", &row);
+        assert_eq!(areas.len(), 1, "{name}");
+        for property in ["grid-template", "grid"] {
+            let expanded = parse_single(property, &format!("{row} 20px / 100px"));
+            assert!(expanded.contains(&areas[0]), "{property}: {row}");
+        }
+        assert!(parse_single("grid-template-columns", &format!("[{name}] 100px")).is_empty());
+    }
+}

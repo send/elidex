@@ -1,5 +1,6 @@
 use super::*;
 use elidex_plugin::background::{BackgroundList, BackgroundLists, BgSizeDimension};
+use std::sync::Arc;
 
 fn area(w: f32, h: f32) -> Rect {
     Rect::new(0.0, 0.0, w, h)

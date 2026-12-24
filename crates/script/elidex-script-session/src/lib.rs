@@ -33,8 +33,8 @@ pub use cssom_api::CssomApiHandler;
 pub use dom_api::DomApiHandler;
 pub use engine::{EvalResult, HostDriver, ScriptContext, ScriptEngine};
 pub use event_dispatch::{
-    build_dispatch_plan, build_propagation_path, get_the_parent, retarget, script_dispatch_event,
-    script_dispatch_event_core, DispatchEvent, DispatchFlags, DispatchPlan, ListenerPlanEntry,
+    build_propagation_path, get_the_parent, has_listener_on_path, retarget, script_dispatch_event,
+    script_dispatch_event_core, DispatchEvent, DispatchFlags, ListenerPlanEntry,
 };
 pub use event_handler_consumer::{
     document_cookie_spec_level, event_handler_attr_event_type, event_handler_attr_spec_level,

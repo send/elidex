@@ -319,7 +319,7 @@ fn a_zero_write_paged_early_return_leaves_the_phase_alone() {
     // store still holds exactly that and `Some` is the truthful answer.
     //
     // Invalidating there would be a spurious demotion — the same defect this branch
-    // removed from `remove_entity` one round earlier (a mutator that writes nothing must
+    // removed from `remove_made_by` one round earlier (a mutator that writes nothing must
     // not demote a published store, pinned by
     // `every_content_mutator_invalidates_a_published_store`). Codex's patch would have
     // reintroduced it on the paged side and forced a full relayout before any

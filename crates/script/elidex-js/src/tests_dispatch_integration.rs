@@ -347,7 +347,7 @@ fn bound_dispatch_listener_dom_mutation_is_sound_and_visible() {
 /// kept it clear of a Stacked-Borrows bug in `EcsDom::dispatch_event`'s
 /// take-and-restore guard, since fixed
 /// (`#11-ecs-dispatch-depth-raw-ptr-soundness`). This isolates the fix under test: the full bound 3-phase walk
-/// (`build_dispatch_plan` / `call_listener`,
+/// (`build_propagation_path` / `call_listener`,
 /// plus the handler reconcile) runs entirely through the
 /// engine's bound `dom_ptr`, never a fresh `ctx.dom` reborrow. The raw
 /// `onclick` content attribute on `outer` is there to exercise the
@@ -607,5 +607,66 @@ fn keyboard_event_key_property_visible() {
             panic!("last_key must be a string");
         };
         assert_eq!(engine.vm().inner.strings.get_utf8(sid), "Escape");
+    });
+}
+
+#[test]
+fn invocation_snapshot_ua_dispatch_observes_additions_between_passes() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let target = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, target));
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        let wrapper = engine.vm().inner.create_element_wrapper(target);
+        engine.vm().set_global("el", JsValue::Object(wrapper));
+        engine
+            .vm()
+            .eval(
+                r"
+            globalThis.log=[];
+            el.addEventListener('click',()=>log.push('B'));
+            el.addEventListener('click',()=>{
+                log.push('C');
+                el.addEventListener('click',()=>log.push('late'),true);
+                el.addEventListener('click',()=>log.push('new'));
+            },true);
+        ",
+            )
+            .unwrap();
+        let mut event = DispatchEvent::new_composed("click", target);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
+        engine
+            .vm()
+            .eval("if(log.join(',')!=='C,B,new')throw Error(log.join(','))")
+            .unwrap();
+    });
+}
+
+#[test]
+fn composed_path_ua_reads_return_distinct_arrays() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let target = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, target));
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        let wrapper = engine.vm().inner.create_element_wrapper(target);
+        engine.vm().set_global("el", JsValue::Object(wrapper));
+        engine
+            .vm()
+            .eval(
+                r"
+            globalThis.independent=false;
+            el.addEventListener('click',e=>{
+                const first=e.composedPath();
+                first.length=0;
+                const second=e.composedPath();
+                globalThis.independent=first!==second && second[0]===el;
+            });
+        ",
+            )
+            .unwrap();
+        let mut event = DispatchEvent::new_composed("click", target);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
+        assert!(get_bool(engine, "independent"));
     });
 }

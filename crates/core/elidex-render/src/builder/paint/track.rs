@@ -1,7 +1,5 @@
 //! The backgrounds of table rows and row groups, drawn by the cells (CSS Tables 3 §5.3.2).
 
-use std::sync::Arc;
-
 use elidex_ecs::BackgroundImages;
 use elidex_plugin::background::{BackgroundImage, BackgroundLayer, BgRepeat, BgRepeatAxis};
 use elidex_plugin::{BoxModel, ComputedStyle, Point, Rect, Size, Vector};
@@ -102,7 +100,7 @@ fn emit_image(
     let (repeat_y, y, gap_y) = ys.in_part(from.y);
     dl.push(DisplayItem::Image {
         painting_area: part,
-        pixels: Arc::clone(&image.pixels),
+        pixels: image.pixels.clone(),
         image_width: image.width,
         image_height: image.height,
         position: Point::new(x, y),
