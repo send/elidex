@@ -82,6 +82,19 @@ impl FlexContext {
         (self.wrap == FlexWrap::WrapReverse) ^ self.cross_is_rtl()
     }
 
+    /// CSS Align 3 §4.1: rows use line-left/right, horizontal columns
+    /// use physical left/right. Only a vertical column has neither.
+    fn main_alignment_direction(&self) -> Option<Direction> {
+        match self.direction {
+            FlexDirection::Row | FlexDirection::RowReverse => Some(self.css_direction),
+            FlexDirection::Column | FlexDirection::ColumnReverse => match self.writing_mode {
+                WritingMode::HorizontalTb => None,
+                WritingMode::VerticalLr | WritingMode::SidewaysLr => Some(Direction::Ltr),
+                WritingMode::VerticalRl | WritingMode::SidewaysRl => Some(Direction::Rtl),
+            },
+        }
+    }
+
     fn reversed_main(&self) -> bool {
         let row = matches!(
             self.direction,
@@ -402,8 +415,8 @@ pub fn layout_flex(
         gap_main,
         gap_cross,
         css_direction: style.direction,
-        justify_content_safety: style.justify_content_safety,
-        align_content_safety: style.align_content_safety,
+        justify_content_safety: style.justify_content_safety.unwrap_or_default(),
+        align_content_safety: style.align_content_safety.unwrap_or_default(),
         writing_mode: style.writing_mode,
         item_flow: input.flow_for_children(dom, entity, &style),
     };
