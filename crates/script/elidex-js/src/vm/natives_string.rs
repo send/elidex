@@ -570,8 +570,7 @@ pub(super) fn native_string_match(
             };
             return build_match_result(ctx, &subject, &m, sid);
         };
-        let flags_str = ctx.vm.strings.get_utf8(*flags);
-        let is_global = flags_str.contains('g');
+        let is_global = ctx.get_u16(*flags).contains(&u16::from(b'g'));
 
         if is_global {
             // Use run_regexp loop for correct sticky (gy) semantics.
@@ -581,7 +580,9 @@ pub(super) fn native_string_match(
                 if matches.len() >= DENSE_ARRAY_LEN_LIMIT {
                     return Err(VmError::range_error("Array allocation failed"));
                 }
-                matches.push(ctx.vm.strings.intern_utf16(&subject[m.start()..m.end()]));
+                matches.push(JsValue::String(
+                    ctx.intern_utf16(&subject[m.start()..m.end()]),
+                ));
                 if m.start() == m.end() {
                     set_regexp_last_index(ctx, re_id, m.end() + 1)?;
                 }
@@ -608,8 +609,7 @@ pub(super) fn native_string_match(
     };
 
     // Global: array of match strings.
-    let elements: Vec<JsValue> = matches.into_iter().map(JsValue::String).collect();
-    Ok(create_array(ctx, elements))
+    Ok(create_array(ctx, matches))
 }
 
 pub(super) fn native_string_search(
