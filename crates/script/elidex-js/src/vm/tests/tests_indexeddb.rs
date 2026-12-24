@@ -449,27 +449,26 @@ fn open_version_out_of_range_throws_type_error() {
 }
 
 #[test]
-fn explicit_abort_sets_transaction_error_to_abort_error() {
+fn an_explicit_abort_leaves_the_transaction_without_an_error() {
     with_vm(|vm| {
-        // §5.5: a user-initiated abort() with no error aborts with a created
-        // AbortError, exposed via transaction.error (§4.10).
+        // §4.10 abort() step 2 aborts with null.  The request that was still
+        // pending has an AbortError of its own (§5.5 step 6.3).
         vm.eval(
             "globalThis.__log = [];
              const open = indexedDB.open('db_abort_err', 1);
              open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
              open.onsuccess = (e) => {
                  const tx = e.target.result.transaction(['s'], 'readwrite');
-                 tx.objectStore('s').put('v', 1);
-                 tx.onabort = () => {
-                     globalThis.__log.push('err:' + (tx.error && tx.error.name));
-                 };
+                 const put = tx.objectStore('s').put('v', 1);
+                 put.onerror = () => { globalThis.__log.push('put:' + put.error.name); };
+                 tx.onabort = () => { globalThis.__log.push('tx:' + tx.error); };
                  tx.abort();
              };",
         )
         .unwrap();
         assert_eq!(
             eval_string(vm, "globalThis.__log.join(',')"),
-            "err:AbortError"
+            "put:AbortError,tx:null"
         );
     });
 }

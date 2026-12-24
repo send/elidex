@@ -283,11 +283,11 @@ impl DrainHost for ContentState {
         // Pre-send the current display list (the pushState+nav common case's
         // single send), then the navigation ships its own via `notify_navigation`.
         self.send_display_list();
-        // `Reload` → `Keep` (rebuild, no cursor advance); `Push`/`Replace` → `Push`
-        // (thread-mode collapses `Replace` → `Push` for the cursor op, §10-D6).
+        // `Reload` → `Keep`: rebuild, no cursor advance.
         let cursor_op = match nav_req.nav_type {
             NavigationType::Reload => HistoryCursorOp::Keep,
-            NavigationType::Push | NavigationType::Replace => HistoryCursorOp::Push,
+            NavigationType::Push => HistoryCursorOp::Push,
+            NavigationType::Replace => HistoryCursorOp::Replace,
         };
         handle_navigate(self, &target_url, cursor_op, None);
         true

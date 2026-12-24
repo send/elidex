@@ -282,9 +282,9 @@ fn the_identifier_form_and_the_form_without_a_parameter() {
 }
 
 #[test]
-fn the_identifier_form_compiles_as_before() {
+fn the_identifier_form_stores_the_value_and_nothing_else() {
     let script = compile_script("try { throw 1; } catch (e) { e; }").expect("compile failed");
-    // Recorded before the pattern form was added.
+    // No `CloseLocal`: no closure captures `e`.
     assert_eq!(
         disassemble_script(&script),
         concat!(
@@ -294,14 +294,13 @@ fn the_identifier_form_compiles_as_before() {
             "  0009: PushI8 1\n",
             "  0011: Throw\n",
             "  0012: PopExceptionHandler\n",
-            "  0013: Jump 12 (-> 30)\n",
-            "  0018: CloseLocal 0\n",
-            "  0021: PushException\n",
-            "  0022: SetLocal 0\n",
-            "  0025: Pop\n",
-            "  0026: GetLocal 0\n",
-            "  0029: PopCompletion\n",
-            "  0030: ReturnUndefined\n",
+            "  0013: Jump 9 (-> 27)\n",
+            "  0018: PushException\n",
+            "  0019: SetLocal 0\n",
+            "  0022: Pop\n",
+            "  0023: GetLocal 0\n",
+            "  0026: PopCompletion\n",
+            "  0027: ReturnUndefined\n",
         )
     );
 }
