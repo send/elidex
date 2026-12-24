@@ -479,6 +479,16 @@ impl VmInner {
         val: JsValue,
         receiver: JsValue,
     ) -> Result<SetOutcome, VmError> {
+        self.ordinary_set_with_throw::<true>(id, pk, val, receiver)
+    }
+
+    fn ordinary_set_with_throw<const THROW: bool>(
+        &mut self,
+        id: ObjectId,
+        pk: PropertyKey,
+        val: JsValue,
+        receiver: JsValue,
+    ) -> Result<SetOutcome, VmError> {
         enum OwnDesc {
             DataWritable,
             DataReadOnly,
@@ -534,6 +544,7 @@ impl VmInner {
         if let Some(desc) = own {
             return match desc {
                 OwnDesc::DataWritable => self.write_data_to_receiver(pk, val, receiver),
+                OwnDesc::DataReadOnly | OwnDesc::NoSetter if !THROW => Ok(SetOutcome::NoDataWrite),
                 OwnDesc::DataReadOnly => {
                     Err(VmError::type_error("Cannot assign to read only property"))
                 }
@@ -556,10 +567,16 @@ impl VmInner {
                 self.call(setter_id, receiver, &[val])?;
                 Ok(SetOutcome::NoDataWrite)
             }
+            InheritedProperty::WritableFalse | InheritedProperty::AccessorNoSetter if !THROW => {
+                Ok(SetOutcome::NoDataWrite)
+            }
             InheritedProperty::WritableFalse | InheritedProperty::AccessorNoSetter => Err(
                 VmError::type_error("Cannot set property: inherited descriptor prevents it"),
             ),
             InheritedProperty::None => {
+                if !THROW && !self.get_object(id).extensible {
+                    return Ok(SetOutcome::NoDataWrite);
+                }
                 // Step 3: nothing blocks — create an own data property on
                 // Receiver (§10.1.9.2 step 2.e CreateDataProperty).
                 self.write_data_to_receiver(pk, val, receiver)
@@ -631,6 +648,17 @@ impl VmInner {
         key: StringId,
         val: JsValue,
     ) -> Result<(), VmError> {
+        self.set_named::<true>(obj, key, val)
+    }
+
+    /// ECMA-262 §7.3.4. A rejected assignment with Throw=false is
+    /// silent, but an exception raised by a setter still propagates.
+    pub(super) fn set_named<const THROW: bool>(
+        &mut self,
+        obj: JsValue,
+        key: StringId,
+        val: JsValue,
+    ) -> Result<(), VmError> {
         // §7.2.1 RequireObjectCoercible: writes on null/undefined throw.
         super::coerce::require_object_coercible(obj)?;
         let pk = PropertyKey::String(key);
@@ -669,7 +697,7 @@ impl VmInner {
             }
         }
         let is_global = target_id == self.global_object;
-        let outcome = self.ordinary_set(target_id, pk, val, obj)?;
+        let outcome = self.ordinary_set_with_throw::<THROW>(target_id, pk, val, obj)?;
         // Sync the global variable table only when a data property was
         // actually written or created.  Accessor calls (setter / no-setter)
         // and non-writable rejections must NOT desynchronize the table.

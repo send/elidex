@@ -84,7 +84,7 @@ impl VmInner {
     fn alloc_simple_prototype(
         &mut self,
         accessors: &[(super::super::value::StringId, NativeFn, Option<NativeFn>)],
-        methods: &[(super::super::value::StringId, NativeFn)],
+        methods: &[(super::super::value::StringId, NativeFn, u8)],
     ) -> ObjectId {
         let obj_proto = self.object_prototype;
         let proto = self.alloc_object(Object {
@@ -97,8 +97,16 @@ impl VmInner {
         for &(sid, getter, setter) in accessors {
             self.install_accessor_pair(proto, sid, getter, setter, ro);
         }
-        for &(name_sid, func) in methods {
-            self.install_native_method(proto, name_sid, func, shape::PropertyAttrs::DATA);
+        for &(name_sid, func, arity) in methods {
+            // Web IDL §3.7.7. Operation length counts required arguments.
+            let name = self.strings.get_utf8(name_sid);
+            let method = self.create_native_with_arity(&name, func, arity);
+            self.define_shaped_property(
+                proto,
+                super::super::value::PropertyKey::String(name_sid),
+                super::super::value::PropertyValue::Data(JsValue::Object(method)),
+                shape::PropertyAttrs::DATA,
+            );
         }
         proto
     }
@@ -121,8 +129,8 @@ impl VmInner {
                 (self.well_known.href, native_sheet_href_get, None),
             ],
             &[
-                (self.well_known.insert_rule, native_sheet_insert_rule),
-                (self.well_known.delete_rule, native_sheet_delete_rule),
+                (self.well_known.insert_rule, native_sheet_insert_rule, 1),
+                (self.well_known.delete_rule, native_sheet_delete_rule, 1),
             ],
         );
         self.css_stylesheet_prototype = Some(proto);
@@ -131,7 +139,7 @@ impl VmInner {
     fn install_css_rule_list_prototype(&mut self) {
         let proto = self.alloc_simple_prototype(
             &[(self.well_known.length, native_rule_list_length_get, None)],
-            &[(self.well_known.item, native_rule_list_item)],
+            &[(self.well_known.item, native_rule_list_item, 1)],
         );
         self.css_list_interface("CSSRuleList", proto);
         self.css_rule_list_prototype = Some(proto);
@@ -144,7 +152,7 @@ impl VmInner {
                 native_style_sheet_list_length_get,
                 None,
             )],
-            &[(self.well_known.item, native_style_sheet_list_item)],
+            &[(self.well_known.item, native_style_sheet_list_item, 1)],
         );
         self.style_sheet_list_prototype = Some(proto);
     }

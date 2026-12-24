@@ -109,8 +109,8 @@ impl VmInner {
         let group = self.alloc_simple_prototype(
             &[(self.well_known.css_rules, children, None)],
             &[
-                (self.well_known.insert_rule, group_insert),
-                (self.well_known.delete_rule, group_delete),
+                (self.well_known.insert_rule, group_insert, 1),
+                (self.well_known.delete_rule, group_delete, 1),
             ],
         );
         let grouping = self.css_interface("CSSGroupingRule", group, Some(base));

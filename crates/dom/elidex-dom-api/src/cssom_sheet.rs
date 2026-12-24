@@ -325,15 +325,17 @@ impl DomApiHandler for MediaEdit {
             if list.0.len() != 1 {
                 return Ok(JsValue::Undefined);
             }
+            // CSSOM §4.2 compares serialized queries, including implicit "all".
             let query = list.0.remove(0);
+            let serialized = query.to_string();
             list = current.clone();
             if matches!(self, Self::Append) {
-                if list.0.contains(&query) {
+                if list.0.iter().any(|q| q.to_string() == serialized) {
                     return Ok(JsValue::Undefined);
                 }
                 list.0.push(query);
             } else {
-                list.0.retain(|q| *q != query);
+                list.0.retain(|q| q.to_string() != serialized);
                 if &list == current {
                     return Err(DomApiError::not_found("Medium not found"));
                 }
@@ -461,31 +463,40 @@ fn push_declaration(out: &mut String, decl: &elidex_css::Declaration) {
     }
 }
 
-/// CSSOM §6.6.1 supported-property-name list: one [`Declaration`](elidex_css::Declaration) per
-/// distinct property name, ordered by first-occurrence index, with the
-/// value taken from the last occurrence (cascade-wins semantics —
-/// matches Chrome's `style.cssText` for `div{a:1; a:2}` returning
-/// `a: 2;` and `style.length === 1`).  Backs `length` / `item` /
-/// `cssText` for both Inline and Rule sources.
-///
-/// O(n) via a `HashMap<&str, slot>` mapping each property name to its
-/// position in the result vector. Naive `position`-search would be
-/// O(n²) — deep shorthand expansion (`border` / `font` / etc.) inflates
-/// declaration counts past the point where that matters.
-fn unique_properties_last_wins(decls: &[elidex_css::Declaration]) -> Vec<&elidex_css::Declaration> {
-    let mut name_to_slot: std::collections::HashMap<&str, usize> =
-        std::collections::HashMap::with_capacity(decls.len());
-    let mut last_index: Vec<usize> = Vec::with_capacity(decls.len());
-    for (i, d) in decls.iter().enumerate() {
-        let name: &str = &d.property;
-        if let Some(&slot) = name_to_slot.get(name) {
-            last_index[slot] = i;
+// CSS Cascade 5 §6.1. Within a declaration block, later declarations
+// win ties, but normal declarations cannot displace important ones.
+fn winner<'a>(
+    old: &'a elidex_css::Declaration,
+    new: &'a elidex_css::Declaration,
+) -> &'a elidex_css::Declaration {
+    if old.important && !new.important {
+        old
+    } else {
+        new
+    }
+}
+
+fn winning_property<'a>(
+    decls: &'a [elidex_css::Declaration],
+    name: &str,
+) -> Option<&'a elidex_css::Declaration> {
+    decls.iter().filter(|d| d.property == name).reduce(winner)
+}
+
+/// CSSOM §6.6.1. Keep first-occurrence order for enumeration and
+/// serialization. InlineStyle already resolves priority at parse time.
+fn unique_properties(decls: &[elidex_css::Declaration]) -> Vec<&elidex_css::Declaration> {
+    let mut slots = std::collections::HashMap::with_capacity(decls.len());
+    let mut result = Vec::with_capacity(decls.len());
+    for d in decls {
+        let slot = *slots.entry(d.property.as_str()).or_insert(result.len());
+        if slot == result.len() {
+            result.push(d);
         } else {
-            name_to_slot.insert(name, last_index.len());
-            last_index.push(i);
+            result[slot] = winner(result[slot], d);
         }
     }
-    last_index.into_iter().map(|i| &decls[i]).collect()
+    result
 }
 
 /// CSSOM §6.4.2. Group serialization includes direct children.
@@ -511,7 +522,7 @@ impl DomApiHandler for RuleCssText {
                 }
                 sheet.rule_css_text(id, |rule| {
                     let mut out = String::new();
-                    for declaration in unique_properties_last_wins(&rule.declarations) {
+                    for declaration in unique_properties(&rule.declarations) {
                         if !out.is_empty() {
                             out.push(' ');
                         }
@@ -573,24 +584,20 @@ impl DomApiHandler for RuleStyleGetPropertyValue {
         let property = require_string_arg(args, 1)?;
         let normalized = crate::util::normalize_property_name(&property);
         let value = with_rule(this, args, session, dom, String::new(), |r, registry| {
-            // Last declaration wins (mirrors the cascade). A shorthand
-            // reconstructs from its longhands via the same canonical
+            // A shorthand reconstructs from its longhands via the same canonical
             // `elidex_style::serialize_shorthand_value` the inline path
             // uses — rules are always parser-expanded, so a shorthand key
             // never appears in `declarations` directly.
-            let last = |name: &str| {
-                r.declarations
-                    .iter()
-                    .rev()
-                    .find(|d| d.property == name)
+            let value_of = |name: &str| {
+                winning_property(&r.declarations, name)
                     .map(|d| (d.value.to_css_string(), d.important))
             };
             elidex_style::serialize_shorthand_value(
                 registry.unwrap_or_else(|| elidex_style::default_css_property_registry()),
                 &normalized,
-                |lh| last(lh),
+                value_of,
             )
-            .or_else(|| last(&normalized).map(|(value, _)| value))
+            .or_else(|| value_of(&normalized).map(|(value, _)| value))
             .unwrap_or_default()
         });
         Ok(JsValue::String(value.into()))
@@ -600,7 +607,7 @@ impl DomApiHandler for RuleStyleGetPropertyValue {
 /// `CSSStyleRule.style.getPropertyPriority(name)` — returns `"important"`
 /// when the rule's declaration for the named property carries the
 /// `!important` flag, the empty string otherwise (CSSOM §6.6.1). The
-/// last matching declaration wins, mirroring `getPropertyValue`.
+/// highest priority wins, mirroring `getPropertyValue`.
 pub struct RuleStyleGetPropertyPriority;
 
 impl DomApiHandler for RuleStyleGetPropertyPriority {
@@ -622,20 +629,15 @@ impl DomApiHandler for RuleStyleGetPropertyPriority {
             // "important" iff every mapped longhand does (the parser
             // stores rules longhand-expanded, so the shorthand key
             // itself never appears in `declarations`).
-            let last_is_important = |name: &str| {
-                r.declarations
-                    .iter()
-                    .rev()
-                    .find(|d| d.property == name)
-                    .is_some_and(|d| d.important)
-            };
+            let is_important =
+                |name: &str| winning_property(&r.declarations, name).is_some_and(|d| d.important);
             let longhands = elidex_css::shorthand_family(&normalized, registry)
                 .map(|family| family.members)
                 .unwrap_or_default();
             if longhands.is_empty() || r.declarations.iter().any(|d| d.property == normalized) {
-                last_is_important(&normalized)
+                is_important(&normalized)
             } else {
-                longhands.iter().all(|lh| last_is_important(lh))
+                longhands.iter().all(|name| is_important(name))
             }
         });
         Ok(JsValue::String(
@@ -662,7 +664,7 @@ impl DomApiHandler for RuleStyleLength {
     ) -> Result<JsValue, DomApiError> {
         #[allow(clippy::cast_precision_loss)]
         let len = with_rule(this, args, session, dom, 0.0, |r, _| {
-            unique_properties_last_wins(&r.declarations).len() as f64
+            unique_properties(&r.declarations).len() as f64
         });
         Ok(JsValue::Number(len))
     }
@@ -691,7 +693,7 @@ impl DomApiHandler for RuleStyleItem {
         };
         let idx = crate::util::webidl_unsigned_long(idx_f);
         let name = with_rule(this, args, session, dom, String::new(), |r, _| {
-            unique_properties_last_wins(&r.declarations)
+            unique_properties(&r.declarations)
                 .get(idx)
                 .map_or_else(String::new, |d| d.property.clone())
         });
@@ -702,7 +704,7 @@ impl DomApiHandler for RuleStyleItem {
 /// `CSSStyleRule.style.cssText` (read) — concatenated declaration block
 /// as CSS text (`property: value; …`).  Per CSSOM §6.6.1.4 "serialize
 /// a CSS declaration block": each property name appears at most once;
-/// duplicates collapse to the cascade-winning (last) declaration.
+/// duplicates collapse to the cascade-winning declaration.
 pub struct RuleStyleCssText;
 
 impl DomApiHandler for RuleStyleCssText {
@@ -719,10 +721,7 @@ impl DomApiHandler for RuleStyleCssText {
     ) -> Result<JsValue, DomApiError> {
         let text = with_rule(this, args, session, dom, String::new(), |r, _| {
             let mut out = String::new();
-            for (i, d) in unique_properties_last_wins(&r.declarations)
-                .iter()
-                .enumerate()
-            {
+            for (i, d) in unique_properties(&r.declarations).iter().enumerate() {
                 if i > 0 {
                     out.push_str("; ");
                 }

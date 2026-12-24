@@ -17,10 +17,10 @@ impl VmInner {
                 (text, media_text, Some(set_text)),
             ],
             &[
-                (self.well_known.item, item),
-                (append, append_medium),
-                (delete, delete_medium),
-                (string, media_text),
+                (self.well_known.item, item, 1),
+                (append, append_medium, 1),
+                (delete, delete_medium, 1),
+                (string, media_text, 0),
             ],
         );
         self.css_list_interface("MediaList", proto);
@@ -147,7 +147,8 @@ pub(super) fn forward(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    change(ctx, require_media_rule(ctx, this)?, args, "media.set")
+    require_media_rule(ctx, this)?;
+    super::super::dom_bridge::put_forwards(ctx, this, args, "media", "mediaText")
 }
 fn set_text(
     ctx: &mut NativeContext<'_>,

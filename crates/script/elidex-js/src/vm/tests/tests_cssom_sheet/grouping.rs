@@ -292,3 +292,62 @@ fn grouping_window_prototypes_expose_webidl_operations() {
         "true,true,true,[object CSSMediaRule],[object MediaList],true,true"
     );
 }
+
+#[test]
+fn grouping_compares_serialized_queries() {
+    let out = run_with_css(
+        "@media (color){a{}}",
+        "var q=document.styleSheets[0].cssRules[0].media;
+         q.appendMedium('all and (color)');
+         var n=q.length;
+         q.deleteMedium('all and (color)');
+         [n,q.length].join(',');",
+    );
+    assert_eq!(out, "1,0");
+}
+
+#[test]
+fn grouping_priority_survives_css_text_reinsertion() {
+    let out = run_with_css(
+        "p{}",
+        "var s=document.styleSheets[0];
+         s.insertRule('@media all {p{color:green!important;color:red!important;color:blue}}',0);
+         var original=s.cssRules[0].cssRules[0].style;
+         var before=original.getPropertyValue('color')+'/'+original.getPropertyPriority('color');
+         var t=s.cssRules[0].cssText;
+         s.deleteRule(0); s.insertRule(t,0);
+         var d=s.cssRules[0].cssRules[0].style;
+         [before,d.length,d.item(0),d.getPropertyValue('color'),d.getPropertyPriority('color'),
+          d.cssText.includes('!important')].join(',');",
+    );
+    assert_eq!(out, "#ff0000/important,1,color,#ff0000,important,true");
+}
+
+#[test]
+fn grouping_put_forwards_observes_get_and_set() {
+    let out = run_with_css(
+        "@media screen{}",
+        "var g=document.styleSheets[0].cssRules[0], q=g.media, seen, v={};
+         Object.defineProperty(q,'mediaText',{set(x){seen=x}});
+         g.media=v;
+         var setter=Object.getOwnPropertyDescriptor(CSSMediaRule.prototype,'media').set;
+         var other={};
+         Object.defineProperty(g,'media',{get(){return other}});
+         setter.call(g, 'print');
+         Object.defineProperty(other,'mediaText',{writable:false});
+         setter.call(g,'screen');
+         [seen===v,g.conditionText,other.mediaText].join(',');",
+    );
+    assert_eq!(out, "true,screen,print");
+}
+
+#[test]
+fn grouping_operation_lengths() {
+    let out = run_with_css(
+        "@media screen{}",
+        "var g=document.styleSheets[0].cssRules[0], q=g.media;
+         [g.insertRule,g.deleteRule,q.item,q.appendMedium,q.deleteMedium,q.toString]
+          .map(f=>Object.hasOwn(f,'length')?f.length:-1).join(',');",
+    );
+    assert_eq!(out, "1,1,1,1,1,0");
+}
