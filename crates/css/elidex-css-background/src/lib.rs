@@ -184,13 +184,13 @@ fn bg_image_to_css_value(img: &BackgroundImage) -> CssValue {
     }
 }
 
-/// Format a color in the CSSOM resolved-value `rgb()` / `rgba()` form.
-///
-/// Delegates to the canonical [`CssColor::to_resolved_value_string`] so
-/// gradient color stops serialize identically (and with the exact §16.1
-/// alpha) to every other `getComputedStyle` color — One-issue-one-way.
-fn serialize_color(c: elidex_plugin::CssColor) -> String {
-    c.to_resolved_value_string()
+/// CSSOM §9 returns the computed background-image. CSS Color 4 §15.5
+/// keeps currentcolor as a keyword until the used value is needed.
+fn serialize_color(c: Option<CssColor>) -> String {
+    c.map_or_else(
+        || "currentcolor".into(),
+        |color| color.to_resolved_value_string(),
+    )
 }
 
 /// Format a float without unnecessary trailing zeros (e.g. `45` not `45.000`).

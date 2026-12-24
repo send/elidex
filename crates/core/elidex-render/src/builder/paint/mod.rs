@@ -92,6 +92,7 @@ pub(crate) fn emit_background(
             lb,
             border_radii,
             None,
+            style.color,
             opacity,
             bg_images,
             decoration_offset,
@@ -202,6 +203,7 @@ fn emit_bg_layer(
     lb: &dyn BoxModel,
     border_radii: [f32; 4],
     part: Option<Rect>,
+    current_color: CssColor,
     opacity: f32,
     bg_images: Option<&BackgroundImages>,
     decoration_offset: Vector,
@@ -241,14 +243,23 @@ fn emit_bg_layer(
         });
         return;
     }
+    // CSS Color 4 §15.5: an inherited stop still uses the background
+    // owner's color at paint time, including when a cell paints a row.
+    let paint_stops = |stops: &[elidex_plugin::background::ColorStop]| {
+        stops
+            .iter()
+            .map(|s| {
+                (
+                    s.position,
+                    apply_opacity(s.color.unwrap_or(current_color), opacity),
+                )
+            })
+            .collect()
+    };
     let painting_area = pattern.tile;
     match layer.image {
         BackgroundImage::LinearGradient(lg) => {
-            let stops: Vec<(f32, CssColor)> = lg
-                .stops
-                .iter()
-                .map(|s| (s.position, apply_opacity(s.color, opacity)))
-                .collect();
+            let stops = paint_stops(&lg.stops);
             dl.push(DisplayItem::LinearGradient {
                 painting_area: clip,
                 pattern,
@@ -272,11 +283,7 @@ fn emit_bg_layer(
             } else {
                 rx
             };
-            let stops: Vec<(f32, CssColor)> = rg
-                .stops
-                .iter()
-                .map(|s| (s.position, apply_opacity(s.color, opacity)))
-                .collect();
+            let stops = paint_stops(&rg.stops);
             dl.push(DisplayItem::RadialGradient {
                 painting_area: clip,
                 pattern,
@@ -289,11 +296,7 @@ fn emit_bg_layer(
         }
         BackgroundImage::ConicGradient(cg) => {
             let center = painting_area.point_at_pct(cg.center);
-            let stops: Vec<(f32, CssColor)> = cg
-                .stops
-                .iter()
-                .map(|s| (s.position, apply_opacity(s.color, opacity)))
-                .collect();
+            let stops = paint_stops(&cg.stops);
             dl.push(DisplayItem::ConicGradient {
                 painting_area: clip,
                 pattern,
