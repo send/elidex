@@ -13,6 +13,7 @@ pub mod numeric_reflect;
 mod option_disabled;
 mod props;
 pub(crate) mod select;
+pub mod svg_string;
 pub mod table_mutation;
 pub(crate) mod tree;
 

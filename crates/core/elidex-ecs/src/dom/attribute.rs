@@ -133,11 +133,21 @@ impl EcsDom {
     /// in its place (SVG 2 §16.1.6). An empty `href` is there, so it wins.
     #[must_use]
     pub fn href_reference(&self, entity: Entity) -> Option<DomString> {
-        self.get_attribute(entity, "href").or_else(|| {
-            (self.namespace_of(entity) == Namespace::Svg)
-                .then(|| self.get_attribute(entity, "xlink:href"))
-                .flatten()
-        })
+        self.get_attribute(entity, self.href_reference_name(entity))
+    }
+
+    /// SVG 2 §4.6.7 and §16.1.6 use the deprecated name for both reading
+    /// and writing only when it exists and the current name does not.
+    #[must_use]
+    pub fn href_reference_name(&self, entity: Entity) -> &'static str {
+        if !self.has_attribute(entity, "href")
+            && self.namespace_of(entity) == Namespace::Svg
+            && self.has_attribute(entity, "xlink:href")
+        {
+            "xlink:href"
+        } else {
+            "href"
+        }
     }
 
     /// Borrow attribute `name` on `entity` and project through `f`.

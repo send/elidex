@@ -311,6 +311,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 svg_element_prototype: None,
                 #[cfg(feature = "engine")]
+                svg_animated_string_prototype: None,
+                #[cfg(feature = "engine")]
                 svg_graphics_prototype: None,
                 #[cfg(feature = "engine")]
                 svg_a_prototype: None,
