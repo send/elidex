@@ -259,7 +259,8 @@ pub(crate) struct IdbDatabaseState {
     /// The active upgrade (`versionchange`) transaction `ObjectId` while an
     /// `upgradeneeded` handler runs, else `None` — `createObjectStore` /
     /// `deleteObjectStore` operate against it (§5.7).  Set by the factory
-    /// open flow; cleared when the upgrade transaction finishes.
+    /// open flow; cleared when the upgrade transaction finishes.  Not traced:
+    /// until then that transaction is a GC root itself.
     pub(crate) upgrade_txn: Option<ObjectId>,
 }
 
