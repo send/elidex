@@ -2337,6 +2337,7 @@ dependencies = [
  "elidex-render",
  "elidex-sandbox",
  "elidex-script-session",
+ "elidex-shaping",
  "elidex-storage-core",
  "elidex-style",
  "elidex-text",
