@@ -329,8 +329,9 @@ pub(super) fn row_contributions(
         .collect()
 }
 
-/// Set the minimum contributions (CSS Grid 2 §12.5 step 2) to the measured rows, where they do
-/// not depend on whether `min-height` is 0 or `auto`. The others stay `None`
+/// Set the minimum contributions (CSS Grid 2 §12.5 step 2) to the measured rows: where they do
+/// not depend on whether `min-height` is 0 or `auto`, and for the other items in one flexible
+/// row with `from_rows`, as if it were `auto`. The rest stay `None`
 /// (#11-grid-track-ignores-minimum-contribution).
 ///
 /// `from_rows`: the rows, or a parent, gave the grid its size, and no percentage resolves
@@ -368,7 +369,6 @@ pub(crate) fn set_row_minimums(
                 &style, item, lb, horizontal, extent,
             ))
         } else {
-            // The value of `min-height: auto`, which only a flexible row in such a grid needs.
             (item.row_span == 1 && across_flexible && from_rows).then_some(extent)
         };
     }

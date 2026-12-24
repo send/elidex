@@ -366,3 +366,27 @@ fn factors_below_one_beside_a_track_at_its_base() {
     assert_eq!(rows(&definitions, &across, None), [80.0, 40.0]);
     assert_eq!(rows(&definitions, &[], Some(100.0)), [80.0, 20.0]);
 }
+
+/// CSS Values 4 §5.1: a flex factor has no upper limit, and the rows stay finite.
+#[test]
+fn huge_flex_factors_give_finite_rows() {
+    for factor in [1e38, f32::MAX, f32::INFINITY] {
+        let definitions = [
+            TrackSize::Auto,
+            TrackSize::Fr(1.0),
+            TrackSize::Fr(factor),
+            TrackSize::Fr(factor),
+        ];
+        let items = [
+            (0, 1, 20.0, Some(20.0)),
+            (1, 1, 100.0, Some(100.0)),
+            (2, 2, 50.0, Some(50.0)),
+        ];
+        let natural = rows(&definitions, &items, None);
+        let sum: f32 = natural.iter().sum();
+        assert!(sum.is_finite(), "{factor}: {natural:?}");
+        assert_eq!(natural[..2], [20.0, 100.0], "{factor}");
+        let sized = rows(&definitions, &items, Some(sum));
+        assert!(sized.iter().sum::<f32>().is_finite(), "{factor}: {sized:?}");
+    }
+}

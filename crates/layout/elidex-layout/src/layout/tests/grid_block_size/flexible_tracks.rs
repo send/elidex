@@ -79,6 +79,12 @@ fn rows_of_an_auto_height() {
         = minmax(0, 0fr), a scroll container
         G;grid-template-rows:minmax(0,0fr){overflow:hidden{~height:40px}}
         0 0 300 0 | 0 0 300 0
+        = 0.5fr, a stretched grid item: G4
+        ~G;{G;grid-template-rows:0.5fr{40}}
+        0 0 300 40 | 0 0 300 20
+        = 0.25fr 0.25fr, a stretched grid item: G4
+        ~G;{G;grid-template-rows:0.25fr 0.25fr{40}{20}}
+        0 0 300 60 | 0 0 300 15 | 0 15 300 15
         = 0fr 100px, a stretched grid item: G4
         ~G;{G;grid-template-rows:0fr 100px{40}{10}}
         0 0 300 140 | 0 0 300 0 | 0 0 300 100
@@ -124,9 +130,8 @@ fn items_across_a_flexible_row() {
     );
 }
 
-/// CSS Grid 2 §6.6: the automatic minimum size of an item across a flexible row is 0, so the
-/// content of the first item lies over the last row where the grid is lower than its content.
-/// The last two grids hold it.
+/// CSS Grid 2 §6.6: the automatic minimum size of an item across a flexible row is 0. Where the
+/// rows of the first item end up lower than its content, the content lies over the next row.
 #[test]
 fn a_plain_item_across_a_flexible_row() {
     check(
@@ -137,14 +142,60 @@ fn a_plain_item_across_a_flexible_row() {
         = height
         G;height:100px;grid-template-rows:auto 1fr 20px{grid-row:1 / 3{height:200px}}{10}
         0 0 300 100 | 0 0 300 80 | 0 0 300 200 | 0 80 300 20
-        = min-height
+        = height, minmax(auto, 1fr) 20px
+        G;position:relative;height:50px;grid-template-rows:minmax(auto,1fr) 20px{grid-row:1 / 3{height:100px}}{ABS;grid-row:2 / 3}
+        0 0 300 50 | 0 0 300 50 | 0 0 300 100 | 0 30 300 20
+        = height with room, another flexible row
+        G;height:300px;grid-template-rows:auto 1fr 1fr{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 300 | 0 0 300 150 | 0 0 300 200 | 0 150 300 150
+        = the same, min-content 1fr 1fr
+        G;height:300px;grid-template-rows:min-content 1fr 1fr{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 300 | 0 0 300 150 | 0 0 300 200 | 0 150 300 150
+        = max-height with room, another flexible row
+        G;max-height:300px;grid-template-rows:auto 1fr 1fr{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 300 | 0 0 300 150 | 0 0 300 200 | 0 150 300 150
+        = an auto height, a factor below 1 beside another flexible row
+        G;grid-template-rows:auto 0.5fr 1fr{grid-row:1 / 3{height:120px}}{10}
+        0 0 300 240 | 0 0 300 80 | 0 0 300 120 | 0 80 300 160
+        = an auto height, a factor below 1
+        G;grid-template-rows:min-content 0.5fr 20px{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 220 | 0 0 300 100 | 0 0 300 200 | 0 100 300 20
+        = an auto height, a percentage gap
+        G;row-gap:10%;grid-template-rows:auto 1fr 20px 20px{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 240 | 0 0 300 152 | 0 0 300 200 | 0 176 300 20
+        ",
+    );
+}
+
+/// The next row is clear of the first item. The first two grids are so only because no other
+/// flexible row, no factor below 1 and no percentage gap takes the space.
+#[test]
+fn rows_that_hold_an_item_across_a_flexible_row() {
+    check(
+        "
+        = min-height on the grid
         G;min-height:100px;grid-template-rows:auto 1fr 20px{grid-row:1 / 3{height:200px}}{10}
         0 0 300 220 | 0 0 300 200 | 0 0 300 200 | 0 200 300 20
         = height, room for the content
         G;height:300px;grid-template-rows:auto 1fr 20px{grid-row:1 / 3{height:200px}}{10}
         0 0 300 300 | 0 0 300 280 | 0 0 300 200 | 0 280 300 20
+        = another flexible row, min-height on the item
+        G;height:300px;grid-template-rows:auto 1fr 1fr{grid-row:1 / 3;min-height:200px{height:200px}}{10}
+        0 0 300 300 | 0 0 300 200 | 0 0 300 200 | 0 200 300 100
+        = another flexible row, minmax(min-content, 1fr)
+        G;height:300px;grid-template-rows:auto minmax(min-content,1fr) 1fr{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 300 | 0 0 300 200 | 0 0 300 200 | 0 200 300 100
         ",
     );
+}
+
+#[test]
+fn a_huge_flex_factor_gives_finite_boxes() {
+    let page = super::boxes("G;grid-template-rows:auto 1fr 1e38fr{20}{100}{10}");
+    let sizes = page.split([' ', '|']).filter(|size| !size.is_empty());
+    let sizes: Vec<f32> = sizes.map(|size| size.parse().unwrap()).collect();
+    assert_eq!(sizes.len(), 16);
+    assert!(sizes.iter().all(|size| size.is_finite()), "{page}");
 }
 
 /// Row 2 of `#11-intrinsic-contribution-producer`: the width of these grids is their

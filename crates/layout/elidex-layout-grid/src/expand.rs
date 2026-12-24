@@ -149,6 +149,9 @@ fn grow_by_factors(
     }
 }
 
+/// 2^26 px, as for a flex base size: CSS Values 4 §5.1 allows a finite range.
+const MAX_FLEXIBLE_SUM: f32 = 67_108_864.0;
+
 /// Expand flexible tracks (§12.7), after the other tracks have their sizes. `items` are the items
 /// that cross a flexible track; only an indefinite space reads them.
 pub(crate) fn expand_flexible_tracks(
@@ -173,7 +176,13 @@ pub(crate) fn expand_flexible_tracks(
         let by_item = items
             .iter()
             .map(|item| fr_in(item.spanned(tracks), item.max_content));
-        by_track.chain(by_item).fold(0.0, f32::max)
+        let factors: f32 = tracks.iter().filter_map(ResolvedTrack::flex_factor).sum();
+        // The space does not bound the products here, so an author's factor could make them
+        // infinite. A track keeps its base size above this limit.
+        by_track
+            .chain(by_item)
+            .fold(0.0, f32::max)
+            .min(MAX_FLEXIBLE_SUM / factors)
     };
     for track in tracks {
         if let Some(factor) = track.flex_factor() {

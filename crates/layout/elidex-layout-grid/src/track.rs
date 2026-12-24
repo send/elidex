@@ -25,8 +25,9 @@ pub(crate) struct ResolvedTrack {
     pub(crate) min_fn: TrackBreadth,
     /// The max track sizing function (CSS Grid 2 §12.2).
     pub(crate) max_fn: TrackBreadth,
-    /// A flexible track whose intrinsic minimum is written in `minmax()`. Only such a flexible
-    /// track takes a base size from its items (#11-grid-track-ignores-minimum-contribution).
+    /// A flexible track whose intrinsic minimum is written in `minmax()`. Until
+    /// #11-grid-track-ignores-minimum-contribution only such a flexible track takes a base size
+    /// in §12.5 steps 2 and 3; step 4 does not read this.
     pub(crate) written_minimum: bool,
     /// Final resolved size in pixels.
     pub(crate) size: f32,
