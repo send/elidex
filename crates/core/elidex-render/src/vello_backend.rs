@@ -7,8 +7,7 @@ use std::num::NonZeroUsize;
 
 use vello::kurbo::{Affine, BezPath, Rect as VelloRect, Shape, Stroke};
 use vello::peniko::{
-    Blob, Color, Extend, Fill, Gradient, ImageAlphaType, ImageData as PenikoImageData, ImageFormat,
-    Mix,
+    Color, Extend, Fill, Gradient, ImageAlphaType, ImageData as PenikoImageData, ImageFormat, Mix,
 };
 use vello::{AaConfig, AaSupport, Glyph, RenderParams, Renderer, RendererOptions, Scene};
 use wgpu::{Device, Queue, Texture, TextureDescriptor, TextureFormat, TextureUsages};
@@ -553,9 +552,8 @@ fn build_scene_with_transform(
                         current_transform,
                         &clip,
                     );
-                    let blob = Blob::from(pixels.as_ref().clone());
                     let image = PenikoImageData {
-                        data: blob,
+                        data: pixels.clone(),
                         format: ImageFormat::Rgba8,
                         alpha_type: ImageAlphaType::Alpha,
                         width: *image_width,

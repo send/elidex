@@ -350,7 +350,7 @@ fn normal_replaced_and_auto_block_margin() {
                             elidex_ecs::ImageData {
                                 width: 60,
                                 height: 30,
-                                pixels: std::sync::Arc::new(vec![0; 7200]),
+                                pixels: vec![0; 7200].into(),
                             },
                         )
                         .unwrap();

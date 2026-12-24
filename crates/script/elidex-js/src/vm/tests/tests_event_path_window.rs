@@ -437,3 +437,28 @@ fn invocation_snapshot_vm_object_addition_reaches_second_pass() {
         "C,B,new"
     );
 }
+
+#[test]
+fn composed_path_mutations_do_not_reach_later_reads_or_listeners() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        const e=new Event('test',{bubbles:true}), log=[];
+        body.addEventListener('test',e=>{
+            const first=e.composedPath();
+            first[0]=null;
+            first.length=1;
+            Object.freeze(first);
+            const second=e.composedPath();
+            log.push(first!==second,second.length,second[0]===body);
+            second.pop();
+        });
+        window.addEventListener('test',e=>log.push(e.composedPath()[3]===window));
+        body.dispatchEvent(e);
+        log.push(e.composedPath().length,e.composedPath()!==e.composedPath());
+        log.join(',');
+    "
+        ),
+        "true,4,true,true,0,true"
+    );
+}
