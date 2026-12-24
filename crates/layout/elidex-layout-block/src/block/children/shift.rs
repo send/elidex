@@ -48,7 +48,7 @@ pub fn shift_descendants(dom: &mut EcsDom, children: &[Entity], delta: Vector, i
 
 /// Like [`shift_descendants`], but does **not** move the standalone box fragments
 /// of the entities in `own` — for a multicol positioning its OWN columns
-/// (`position_column_fragments`), where THIS multicol's mid-break box fragments
+/// (`commit_columns`), where THIS multicol's mid-break box fragments
 /// are **born-absolute** (the column offset is baked at commit, like a paged
 /// fragment), so re-shifting them here would double-apply the offset.
 ///
@@ -61,7 +61,7 @@ pub fn shift_descendants(dom: &mut EcsDom, children: &[Entity], delta: Vector, i
 ///
 /// `exclude_subtrees` — entity roots whose **entire subtree** is pruned from this
 /// walk (the `LayoutBox` shift, the persisted-state shift, AND the descent are all
-/// skipped). Used by `position_column_fragments` for a multicol's **mid-break
+/// skipped). Used by `commit_columns` for a multicol's **mid-break
 /// atomics** (terminal-Z C-2): an atomic is repositioned wholesale by
 /// `reposition_atomic_box` from its raw un-offset basis to a born-absolute target
 /// (the folded `inline_start` already carries the column inline offset), and that
@@ -132,7 +132,7 @@ pub fn shift_descendants_excluding_own_fragments(
 ///   shift is *redundant* here today — the probe's transient value is overwritten —
 ///   and skipping it changes only throwaway intermediate state. (Under Z-1b/#316 the
 ///   mid-break `InlineFlow`
-///   build moves into `position_column_fragments` and becomes `is_probe`-guarded
+///   build moves into `commit_columns` and becomes `is_probe`-guarded
 ///   too, at which point this arm holds a prior-definitive value exactly like the
 ///   box store — so skipping the probe shift is forward-compatible, not just inert.)
 ///

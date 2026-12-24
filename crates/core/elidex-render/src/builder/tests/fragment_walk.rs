@@ -69,9 +69,9 @@ fn make_consumable_midbreak(
 
     // The two per-column box fragments (column 0 at x=0, column 1 at x=150).
     dom.fragment_tree_mut()
-        .push_box(div, 0, col_fragment(0.0), consumable);
+        .push_box(div, div, 0, col_fragment(0.0), consumable);
     dom.fragment_tree_mut()
-        .push_box(div, 1, col_fragment(150.0), consumable);
+        .push_box(div, div, 1, col_fragment(150.0), consumable);
 
     // The converged InlineFlow on the run-start text child: one line per column at
     // the column's baked inline-start (x≈0 and x≈150).
@@ -228,9 +228,13 @@ fn bordered_col_fragment(x: f32) -> BoxFragment {
 }
 
 /// Build a non-clipping, fully-bordered consumable mid-break `div` spanning two
-/// columns with the given `box-decoration-break`, paint it, and return the count of
+/// columns with the given `box-decoration-break`, paint it, and return the
 /// border `SolidRect`s (transparent background ⇒ the only SolidRects are borders).
-fn bordered_midbreak_border_rects(decoration: BoxDecorationBreak) -> usize {
+/// `container` puts the `div` in place and says whose columns they are.
+fn bordered_midbreak_border_rects(
+    decoration: BoxDecorationBreak,
+    container: impl FnOnce(&mut elidex_ecs::EcsDom, elidex_ecs::Entity) -> elidex_ecs::Entity,
+) -> Vec<Rect> {
     let side = BorderSide {
         width: 2.0,
         style: BorderStyle::Solid,
@@ -253,10 +257,11 @@ fn bordered_midbreak_border_rects(decoration: BoxDecorationBreak) -> usize {
             ..Default::default()
         },
     );
+    let container = container(&mut dom, div);
     dom.fragment_tree_mut()
-        .push_box(div, 0, bordered_col_fragment(0.0), true);
+        .push_box(div, container, 0, bordered_col_fragment(0.0), true);
     dom.fragment_tree_mut()
-        .push_box(div, 1, bordered_col_fragment(150.0), true);
+        .push_box(div, container, 1, bordered_col_fragment(150.0), true);
     let node = dom.create_text_ownerless_fixture("ab");
     let _ = dom.append_child(div, node);
     let flow = InlineFlow::single(
@@ -276,8 +281,72 @@ fn bordered_midbreak_border_rects(decoration: BoxDecorationBreak) -> usize {
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
     dl.0.iter()
-        .filter(|i| matches!(i, DisplayItem::SolidRect { .. }))
-        .count()
+        .filter_map(|i| match i {
+            DisplayItem::SolidRect { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The fragments name the box whose columns they are in. Another box with a `MulticolInfo`
+/// that is nearer going up the node tree does not count: one with `display: contents` that was
+/// a multicol before, or the shadow host whose child is slotted into the container.
+#[test]
+fn slice_cuts_along_the_writing_mode_of_the_container() {
+    use elidex_ecs::Attributes;
+    use elidex_plugin::{
+        MulticolInfo,
+        WritingMode::{self, HorizontalTb, VerticalRl},
+    };
+    let info = |writing_mode: WritingMode| MulticolInfo {
+        column_width: 100.0,
+        column_gap: 50.0,
+        writing_mode,
+        segments: Vec::new(),
+    };
+    // How many borders are left and right ones, and how many are top and bottom ones.
+    for (container_mode, nearer_mode, slotted, want) in [
+        (HorizontalTb, VerticalRl, false, (4, 2)),
+        (VerticalRl, HorizontalTb, false, (2, 4)),
+        (HorizontalTb, VerticalRl, true, (4, 2)),
+        (VerticalRl, HorizontalTb, true, (2, 4)),
+    ] {
+        let rects = bordered_midbreak_border_rects(BoxDecorationBreak::Slice, |dom, div| {
+            let document = dom.get_parent(div).unwrap();
+            let displayed = |display| ComputedStyle {
+                display,
+                ..Default::default()
+            };
+            let container = dom.create_element_ownerless_fixture("div", Attributes::default());
+            let nearer = dom.create_element_ownerless_fixture("div", Attributes::default());
+            if slotted {
+                assert!(dom.append_child(document, nearer));
+                let shadow = dom.attach_shadow(nearer, elidex_ecs::ShadowRootMode::Open);
+                let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+                assert!(dom.append_child(shadow.unwrap(), container));
+                assert!(dom.append_child(container, slot));
+                let contents = displayed(Display::Contents);
+                dom.world_mut().insert_one(slot, contents).unwrap();
+            } else {
+                assert!(dom.append_child(document, container));
+                assert!(dom.append_child(container, nearer));
+            }
+            assert!(dom.append_child(nearer, div));
+            dom.world_mut()
+                .insert(container, (displayed(Display::Block), info(container_mode)))
+                .unwrap();
+            dom.world_mut()
+                .insert(nearer, (displayed(Display::Contents), info(nearer_mode)))
+                .unwrap();
+            container
+        });
+        let upright = rects.iter().filter(|rect| rect.size.width == 2.0).count();
+        assert_eq!(
+            (upright, rects.len() - upright),
+            want,
+            "{container_mode:?} {slotted}"
+        );
+    }
 }
 
 #[test]
@@ -288,8 +357,9 @@ fn box_decoration_break_clone_vs_slice_per_column_chrome() {
     //   - clone: 4 sides × 2 columns = 8 border rects
     //   - slice: each column omits one block-axis edge (col 0 the block-end, col 1 the
     //     block-start) ⇒ 3 sides × 2 = 6 border rects
-    let clone_rects = bordered_midbreak_border_rects(BoxDecorationBreak::Cloned);
-    let slice_rects = bordered_midbreak_border_rects(BoxDecorationBreak::Slice);
+    let clone_rects =
+        bordered_midbreak_border_rects(BoxDecorationBreak::Cloned, |_, div| div).len();
+    let slice_rects = bordered_midbreak_border_rects(BoxDecorationBreak::Slice, |_, div| div).len();
     assert_eq!(
         clone_rects, 8,
         "box-decoration-break: clone paints the full 4-side border on every column"
