@@ -437,7 +437,7 @@ pub struct ImageData {
 pub struct LinkStylesheet {
     /// Raw CSS source text as fetched (parsed lazily by the CSSOM cache,
     /// mirroring how `<style>` text content is parsed lazily).
-    pub source: String,
+    pub source: Arc<str>,
     /// Resolved absolute URL of the linked sheet (CSSOM §6.2
     /// `StyleSheet.href`).
     pub href: String,

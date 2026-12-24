@@ -156,7 +156,7 @@ pub(super) fn build_test_content_state_with_url(
     let pipeline = crate::build_pipeline_interactive_shared(
         html,
         Some(url),
-        std::sync::Arc::new(elidex_text::FontDatabase::new()),
+        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
         nh,
         std::sync::Arc::new(crate::create_css_property_registry()),
         None,
@@ -354,7 +354,6 @@ pub(super) fn synth_loaded(html: &str, url: &str) -> elidex_navigation::LoadedDo
     elidex_navigation::LoadedDocument {
         dom: parsed.dom,
         document: parsed.document,
-        stylesheets: Vec::new(),
         scripts,
         url: url::Url::parse(url).expect("test URL should parse"),
         redirected: false,
@@ -446,7 +445,7 @@ pub(super) fn build_main_document(
     let pipeline = crate::build_pipeline_from_loaded(
         synth_loaded(html, "https://example.com/"),
         std::rc::Rc::new(nh),
-        std::sync::Arc::new(elidex_text::FontDatabase::new()),
+        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
         Some(jar),
         None,
         elidex_plugin::Size::new(

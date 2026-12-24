@@ -26,9 +26,8 @@ pub enum TrackSize {
     Auto,
     /// `minmax(min, max)` function.
     MinMax(Box<TrackBreadth>, Box<TrackBreadth>),
-    /// `fit-content(<length>)` — clamped max-content (CSS Grid §7.2.4).
-    /// The argument is the resolved limit in pixels.
-    FitContent(f32),
+    /// CSS Grid 2 §7.2. The cap can depend on the grid's available space.
+    FitContent(crate::Dimension),
 }
 
 /// A track breadth value, used inside `minmax()`.
@@ -350,7 +349,8 @@ fn compute_auto_repeat_count(
 /// breadth if definite (CSS Grid §7.2.3.2). `Fr` and `Auto` contribute 0.
 fn track_size_fixed_contribution(ts: &TrackSize, available: f32) -> f32 {
     match ts {
-        TrackSize::Length(px) | TrackSize::FitContent(px) => *px,
+        TrackSize::Length(px) => *px,
+        TrackSize::FitContent(cap) => cap.used_value(Some(available)).unwrap_or_default(),
         TrackSize::Percentage(pct) => pct / 100.0 * available,
         TrackSize::MinMax(min, max) => {
             // Use max if definite length/percentage, else min if definite, else 0.

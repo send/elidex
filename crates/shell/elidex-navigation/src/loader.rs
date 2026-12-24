@@ -10,8 +10,6 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use elidex_css::{Origin, Stylesheet};
-use elidex_dom_compat::parse_compat_stylesheet_with_registry;
 use elidex_ecs::{BackgroundImages, EcsDom, Entity, ImageData, LinkStylesheet};
 use elidex_net::broker::NetworkHandle;
 use elidex_net::NetError;
@@ -27,8 +25,6 @@ pub struct LoadedDocument {
     pub dom: EcsDom,
     /// The document root entity.
     pub document: Entity,
-    /// Parsed stylesheets (`<style>` inline + external CSS).
-    pub stylesheets: Vec<Stylesheet>,
     /// Resolved scripts (inline source + fetched external source), in the order they run.
     pub scripts: Vec<ResolvedScript>,
     /// The final URL after redirects. The document and its history entry take it
@@ -312,50 +308,38 @@ pub fn publish_document(
     let document = parse_result.document;
 
     // 3. Extract and fetch stylesheets.
-    let registry = elidex_style::default_css_property_registry();
-    let parse_author =
-        |css: &str| parse_compat_stylesheet_with_registry(css, Origin::Author, registry);
-    let style_sources = extract_style_sources(&dom, document);
-    let mut stylesheets = Vec::new();
-    for source in &style_sources {
-        match source {
-            StyleSource::Inline(css) => {
-                stylesheets.push(parse_author(css));
-            }
-            StyleSource::External { href, entity } => {
-                match resolve_and_fetch_text(&response.url, href, network_handle) {
-                    Ok((css_text, sheet_url)) => {
-                        stylesheets.push(parse_author(&css_text));
-                        // HTML §4.6.8.23: a successfully fetched stylesheet
-                        // resource becomes the link's associated CSS style
-                        // sheet — store it on the `<link>` entity so the VM
-                        // CSSOM surface (`document.styleSheets` / `link.sheet`)
-                        // can reach it. Failed fetches attach nothing, so
-                        // component presence == associated sheet exists.
-                        // Warn (rather than `let _`) if the attach fails so a
-                        // dropped component — which would make `link.sheet`
-                        // wrongly read null — is not lost silently.
-                        if let Err(e) = dom.world_mut().insert_one(
-                            *entity,
-                            LinkStylesheet {
-                                source: css_text,
-                                href: sheet_url.to_string(),
-                                version: 1,
-                            },
-                        ) {
-                            tracing::warn!(
-                                "Failed to attach loaded stylesheet for {}: {e}",
-                                display_reference(&response.url, href)
-                            );
-                        }
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            "Failed to fetch stylesheet {}: {e}",
-                            display_reference(&response.url, href)
-                        );
-                    }
+    // The cascade parses the attached sources with its own property registry.
+    for StyleSource { href, entity } in &extract_style_sources(&dom, document) {
+        match resolve_and_fetch_text(&response.url, href, network_handle) {
+            Ok((css_text, sheet_url)) => {
+                // HTML §4.6.8.23: a successfully fetched stylesheet
+                // resource becomes the link's associated CSS style
+                // sheet — store it on the `<link>` entity so the VM
+                // CSSOM surface (`document.styleSheets` / `link.sheet`)
+                // can reach it. Failed fetches attach nothing, so
+                // component presence == associated sheet exists.
+                // Warn (rather than `let _`) if the attach fails so a
+                // dropped component — which would make `link.sheet`
+                // wrongly read null — is not lost silently.
+                if let Err(e) = dom.world_mut().insert_one(
+                    *entity,
+                    LinkStylesheet {
+                        source: css_text.into(),
+                        href: sheet_url.to_string(),
+                        version: 1,
+                    },
+                ) {
+                    tracing::warn!(
+                        "Failed to attach loaded stylesheet for {}: {e}",
+                        display_reference(&response.url, href)
+                    );
                 }
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "Failed to fetch stylesheet {}: {e}",
+                    display_reference(&response.url, href)
+                );
             }
         }
     }
@@ -387,7 +371,6 @@ pub fn publish_document(
     LoadedDocument {
         dom,
         document,
-        stylesheets,
         scripts,
         url: response.url,
         redirected: response.redirected,

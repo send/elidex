@@ -155,7 +155,7 @@ impl VmInner {
     ) -> Result<JsValue, VmError> {
         match result {
             PropertyResult::Data(v) => Ok(v),
-            PropertyResult::Getter(g) => self.call(g, receiver, &[]),
+            PropertyResult::Getter(g) => self.call_getter(g, receiver),
         }
     }
 
@@ -597,7 +597,7 @@ impl VmInner {
         }
         #[cfg(feature = "engine")]
         if super::host::legacy_own::supports(&self.get_object(recv_id).kind)
-            && super::host::legacy_own::try_define(self, recv_id, pk, Some(val))?
+            && super::host::legacy_own::try_define(self, recv_id, pk, Some(val))?.or_throw()?
         {
             return Ok(());
         }

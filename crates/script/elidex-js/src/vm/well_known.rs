@@ -168,8 +168,6 @@ define_well_known_strings! {
         capture => "capture",
         once => "once",
         passive => "passive",
-        document => "document",
-        window => "window",
         navigator => "navigator",
         performance => "performance",
         location => "location",

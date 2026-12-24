@@ -684,7 +684,7 @@ fn load_initial_document(
     let (viewport, build_seq, build_facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
     // Extract manifest URL before pipeline builder consumes LoadedDocument.
     let manifest_url = loaded.manifest_url.clone();
-    let font_db = std::sync::Arc::new(elidex_text::FontDatabase::new());
+    let font_db = std::sync::Arc::clone(elidex_text::FontDatabase::system());
     let pipeline = crate::build_pipeline_from_loaded(
         loaded,
         nh,
@@ -800,6 +800,8 @@ mod top_level_framing_header_tests;
 #[cfg(test)]
 mod iframe_message_tests;
 
+#[cfg(test)]
+mod loading_navigation_tests;
 #[cfg(test)]
 mod location_replace_tests;
 

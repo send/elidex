@@ -28,6 +28,7 @@ mod dispatch_ic;
 mod dispatch_iter;
 mod dispatch_objects;
 mod error;
+mod exotic_define;
 pub mod frame;
 pub(crate) mod gc;
 mod global_env;
@@ -805,6 +806,15 @@ pub(crate) struct VmInner {
     /// form unchanged until B1.
     #[cfg(feature = "engine")]
     pub(crate) screen_instance: Option<ObjectId>,
+    /// The `Location` object the Window's `location` getter returns. A realm
+    /// fact holding a per-VM `ObjectId` (CLAUDE.md side-store exception (a)).
+    #[cfg(feature = "engine")]
+    pub(crate) location_instance: Option<ObjectId>,
+    /// The wrapper of the last bound Document, what the Window's `document`
+    /// getter returns. A realm fact holding a per-VM `ObjectId` (CLAUDE.md
+    /// side-store exception (a)).
+    #[cfg(feature = "engine")]
+    pub(crate) associated_document: Option<ObjectId>,
     /// `VisualViewport.prototype` (CSSOM-View §12.1). Chains to
     /// `EventTarget.prototype`. `None` until `register_visual_viewport_global()`
     /// runs. S5-2.
@@ -1294,9 +1304,8 @@ pub(crate) struct VmInner {
     /// `Window.prototype` — prototype for the `globalThis` / `window`
     /// `HostObject` (WHATWG HTML §7.2).  Inherits from
     /// `EventTarget.prototype` so `window.addEventListener` resolves
-    /// without a per-entity method install; own-property slots for
-    /// window-specific APIs (`innerWidth`, `scrollTo`, `navigator`,
-    /// `location`, …) land on this prototype in later PR4b commits.
+    /// without a per-entity method install.  Which members are here and
+    /// which are own properties of the global object: `host/window.rs`.
     ///
     /// `None` until `register_window_prototype()` runs during
     /// `register_globals()` (right after `register_event_target_prototype`
