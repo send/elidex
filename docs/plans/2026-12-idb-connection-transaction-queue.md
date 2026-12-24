@@ -1097,7 +1097,7 @@ backend も VM も使わずに表で試せる。**[設計原則: Layering mandat
   (`Open { requested: Option<u64> }` / `Delete`)、queue の中の順 (`queue_seq: u64` (NEW) — backend の counter から取る。同じ名前の中の
   順だけに使う)、判定の結果 (先頭で一度だけ書く)、段 (`elidex_indexeddb::scheduling::ConnQueueStage` (NEW)
   — crate の型、D2。初期値は `ConnQueueStage::default()` (= `Queued`) で、host は段の variant を名指さない — §5.4 の DoD (4))。processed になった request は `conn_queue` を `None` にする (entry は request として残り、結果は `IdbDeliver` で届く)。
-  不変条件: `conn_queue` が `Some` ⇒ request は Pending (K4×K7)。C-2-queue の `open_step` はこの entry に、`open_step_heads` は `conn_queue_heads` に、`OpenStepStage` は `ConnQueueStage` に置き換わる
+  不変条件: `conn_queue` が `Some` ⇒ request は Pending、ただし `Upgrading` を除く (`upgradeneeded` で done になる — §5.4「実装の形」(2)) (K4×K7)。C-2-queue の `open_step` はこの entry に、`open_step_heads` は `conn_queue_heads` に、`OpenStepStage` は `ConnQueueStage` に置き換わる
   (名前ごとの先頭・delete の `AwaitingBackend` / `StepQueued`・upgrade の transaction の作り方は同じ形なので、C-3 が足すのは段の間のもの)。
 - **段** (§5.1 / §5.3 の step に 1 対 1。遷移はすべて crate の `ConnQueueStage::advance` (NEW) と `after_versionchange_task` — D7):
   - `Queued` — 同じ名前の、`queue_seq` がより小さい entry があれば待つ (§5.1 step 3、§5.3 step 3)。先頭かどうかは crate の
@@ -1107,11 +1107,11 @@ backend も VM も使わずに表で試せる。**[設計原則: Layering mandat
     までを飛ばして connection を作り processed。
   - `Notifying` — openConnections (§2.0 の定義) の「versionchange の相手」(close pending でないもの) ごとに versionchange の task
     (`PendingTask::IdbVersionChange` (NEW)) を queue し、S5-6a の `enqueue_versionchange` も呼ぶ (§5.1 step 10.1〜10.2、§5.3 step 5〜6)。
-    相手が 0 なら、そのまま `Notified` へ。
+    相手が 0 なら `Notifying` を通らず `Notified` へ (§5.4「実装の形」(1))。
     `IdbVersionChange` の task の dispatch は、相手の接続が close pending になっていれば送らない (`should_fire_versionchange`。§5.1 step
     10.2 の NOTE「the versionchange event is not fired at those objects」— 先の handler が閉じた場合)。送った (または飛ばした) 後、同じ
     request の `IdbVersionChange` の task が `pending_tasks` に残るかを `after_versionchange_task` に渡し、残っていなければ段は `Notified`。
-    **`advance` は `Notifying` から自分で `Notified` に進まない** (相手が 0 の時を除く) — `Notified` を書けるのは送った task だけ (U-C11 の
+    **`advance` は `Notifying` から自分で `Notified` に進まない** — `Notified` を書けるのは送った task だけ (U-C11 の
     判定。crate の unit test が固定する — §6)。
   - `Notified` (NEW、§10 U-C11 の決定) — 「すべての event が送られた」(§5.1 step 10.3、§5.3 step 7) が成り立った段。openConnections の
     「blocked の条件」(closed でないものが 1 つでもある — close pending で transaction が残る接続を含む) が成り立てば blocked の task
@@ -1791,6 +1791,16 @@ C-2-ops の X19〜X25・X29・X36 は同時に生きる 2 つの transaction を
   比較等) の backstop は review で D7 の表と突き合わせること。crate の
   unit test が `conn_queue_heads` の表 (名前が混ざる・同じ名前の中の最小の `queue_seq`・名前ごとに 1 つ。入力は processed でない entry だけ — D7) と段の遷移の全部を持つ。
   (5) Y1〜Y15 が緑、既存の test と X が緑。期待値を変える test は §5.3.2 の DoD (3) と同じく仕様の step を引く。
+- **実装の形** (C-3 の実装で、上の記述と変わった所):
+  (1) 相手が 0 の時は `Queued` から直接 `Notified` へ進み、`Notifying` は `advance` では決して終わらない。最後の event の listener が
+  `close()` すると、次の listener の前の checkpoint で相手が 0 になるため (§5.1 step 10.3)。
+  (2) `upgradeneeded` の後の request は done だが `Upgrading` で queue に残る。`abort_pending_idb_requests` は Pending に限らず全 request の
+  `conn_queue` を消す。
+  (3) `ConnQueueDesc` は名前と `queue_seq` だけ (processed の entry は無いので段は選択に要らない)。削除の順は crate の `request_order`。
+  (4) delete の `success` は `DeferredOutcome::Deleted { old_version }` で配送する。
+  (5) unbind・差し替えで走る削除は、まだ `versionchange` を送っていない時だけ他の context に送る (`ConnQueueStage::has_notified`)。
+  (6) C-2-queue の `idb_may_have_open_steps` は `idb_conn_queue_bound` (`conn_queue` を持つ request の数の上限) になった。upgrade の間は
+  その request が queue に残るので、真偽値では checkpoint のたびに全 request を探す。transaction から引けた数が上限に届けば探さない。
 - **`vm/lifecycle.rs` / prune**: 触らない (C-2-queue の呼び出しはそのまま — §2.3)。`gc/collect.rs` も触らない (keepalive の seam は `&VmInner` を読む)。
 - **大きさ**: 約 950〜1050 行 (crate 約 250、host 約 350〜400、test 約 350〜400)。
 - **後に残るもの** (受け手は §8): VM・agent をまたぐ接続 (§1.3 (1a)(1b))、並行 (§8 (2))、forced close (§8 (3))、bracket の終わりの blocked の
@@ -2161,8 +2171,8 @@ transaction は、その listener が返った時に inactive になる。test �
 - **crate (C-3)**: `conn_queue_heads` の表 (名前が混ざる列・同じ名前の中の最小の `queue_seq`・名前ごとに 1 つ、r2 の
   R2-IMP-1)、`ConnQueueStage::accepts` の表、`ConnQueueStage::advance` の全遷移の表 (段 × 判定 × openConnections の事実 × upgrade の finished)、`OpenConnections`
   の 3 つの問い (close pending の接続を含む集合で、versionchange の相手・blocked の条件・待ちの終わり — Y3 と同じ事実で blocked が真)、
-  `should_fire_versionchange`。**U-C11 の判定**: `advance` は `Notifying` から (相手が 1 つ以上なら) 自分で `Notified` に進まない、
-  `after_versionchange_task(remaining = true)` は `Notifying` のまま、`remaining = false` で `Notified`、相手 0 の `Notifying` は `advance`
+  `should_fire_versionchange`。**U-C11 の判定**: `advance` は `Notifying` から自分で `Notified` に進まない (相手が 0 になっていても)、
+  `after_versionchange_task(remaining = true)` は `Notifying` のまま、`remaining = false` で `Notified`、`Queued` は相手が 0 なら `advance`
   が `Notified` へ。`decide_open` / `database_version` / `delete_step` (version 0 の database を含む、削除の失敗が error を返す)。
 
 **共通**
