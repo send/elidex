@@ -10,9 +10,10 @@ use elidex_script_session::{HostDriver, NavigationType};
 use super::event_handlers::{handle_click, handle_key};
 use super::focus::set_focus;
 use super::iframe::{self, BrowserToIframe, IframeHandle, IframeToBrowser};
+use super::link_nav::link_source_has_activation;
 use super::test_support::{
     base, build_test_content_state_with_url, capture_routes, entity, eval, event_log,
-    log_listener_js, synth_loaded, Browser,
+    log_listener_js, serve_page, synth_loaded, Browser,
 };
 use super::ContentState;
 use crate::ipc::{ContentToBrowser, LocalChannel, ModifierState, MouseClickEvent};
@@ -34,6 +35,10 @@ const FRAMES: &str = concat!(
     button_page!(),
     "\"></iframe>"
 );
+
+/// A block link `#l` to `/y` in the top document.
+const LINK_TO_TOP: &str = "<a id=\"l\" href=\"/y\" target=\"_top\" \
+    style=\"display:block;width:100px;height:50px\"></a>";
 
 fn setup(body: &str) -> (ContentState, Browser) {
     build_test_content_state_with_url(&format!("<!DOCTYPE html><body>{body}</body>"), base())
@@ -268,6 +273,60 @@ fn an_event_that_a_script_makes_does_not_activate() {
         state.pipeline.pump_tasks_and_due_timers();
     }
     assert_eq!(active(&mut state), [false; 3]);
+}
+
+/// W18d, the value that the default action of a link reads.
+#[test]
+fn a_link_reads_the_activation_that_the_listeners_leave() {
+    for (listener, expected) in [
+        ("e.preventDefault()", true),
+        ("e.preventDefault(); window.open('/x')", false),
+    ] {
+        let (mut state, _browser) = setup(LINK_TO_TOP);
+        eval(
+            &mut state.pipeline,
+            &format!(
+                "document.getElementById('l').addEventListener('click', e => {{ {listener} }})"
+            ),
+        );
+        assert!(!link_source_has_activation(&state));
+        click(&mut state, "l");
+        assert_eq!(link_source_has_activation(&state), expected, "{listener}");
+    }
+}
+
+/// W18d, the default action: `window.open` in the listener takes the activation that the
+/// navigation of the top needs.
+#[test]
+fn a_link_to_the_top_needs_the_activation_that_an_open_consumes() {
+    let y = url::Url::parse("https://example.com/y").unwrap();
+    for (listener, tab, landed) in [
+        ("", None, y.clone()),
+        ("window.open('/x')", Some("https://example.com/x"), base()),
+    ] {
+        let (mut state, browser) = setup(LINK_TO_TOP);
+        serve_page(&mut state, &y, "<!DOCTYPE html><body></body>");
+        state.pipeline.runtime.set_iframe_depth(1);
+        state
+            .pipeline
+            .runtime
+            .set_sandbox_flags(parse_sandboxing_directive(
+                "allow-scripts allow-popups allow-top-navigation-by-user-activation",
+            ));
+        eval(
+            &mut state.pipeline,
+            &format!(
+                "document.getElementById('l').addEventListener('click', () => {{ {listener} }})"
+            ),
+        );
+        click(&mut state, "l");
+        assert_eq!(
+            opened_tabs(&browser),
+            tab.into_iter().collect::<Vec<_>>(),
+            "{listener}"
+        );
+        assert_eq!(state.pipeline.url.as_ref(), Some(&landed), "{listener}");
+    }
 }
 
 /// W20 b.

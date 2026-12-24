@@ -53,7 +53,6 @@ impl PipelineResult {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn has_transient_activation(&self) -> bool {
         self.runtime
             .window_entity()
