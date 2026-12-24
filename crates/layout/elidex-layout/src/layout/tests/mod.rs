@@ -19,6 +19,7 @@ mod flexible_lengths;
 mod formatting_contexts;
 mod fragmentation;
 mod grid_alignment;
+mod grid_block_size;
 mod intrinsic_pr1;
 mod multicol_columns;
 mod multicol_fit;
