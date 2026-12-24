@@ -389,7 +389,8 @@ fn an_object_on_an_error_prototype_is_stored_as_a_plain_object() {
 }
 
 /// T-IDB-SUB: every object with `[[ErrorData]]` is refused, whatever its
-/// prototype (VM-defined, until `#11-idb-structured-clone-storage`).
+/// prototype, by `add`, `put` and `IDBCursor.update` (VM-defined, until
+/// `#11-idb-structured-clone-storage`).
 #[test]
 fn no_error_object_is_stored() {
     with_vm(|vm| {
@@ -417,13 +418,24 @@ fn no_error_object_is_stored() {
                          globalThis.__log.push(name + ':' + err.name);
                      }
                  }
+                 const refused = (name, write) => {
+                     try { write(); globalThis.__log.push(name + ':STORED'); }
+                     catch (err) { globalThis.__log.push(name + ':' + err.name); }
+                 };
+                 refused('put', () => store.put({ wrapped: new E('m') }, 'put'));
+                 store.put(1, 'row');
+                 const r = store.openCursor();
+                 r.onsuccess = () => {
+                     refused('update', () => r.result.update({ wrapped: new E('m') }));
+                 };
              };",
         )
         .unwrap();
         assert_eq!(
             eval_string(vm, "globalThis.__log.join(',')"),
             "subclass:DataCloneError,reprototyped:DataCloneError,wasm:DataCloneError,\
-             aggregate:DataCloneError,caught:DataCloneError"
+             aggregate:DataCloneError,caught:DataCloneError,put:DataCloneError,\
+             update:DataCloneError"
         );
     });
 }

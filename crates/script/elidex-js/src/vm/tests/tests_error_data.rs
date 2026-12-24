@@ -315,7 +315,8 @@ fn an_object_that_only_inherits_from_an_error_prototype_clones_as_a_plain_object
         r"
         var forged = Object.create(Error.prototype);
         forged.k = 1;
-        for (const [name, o] of [['forged', forged], ['E.prototype', E.prototype]]) {
+        for (const [name, o] of [['forged', forged], ['E.prototype', E.prototype],
+            ['AggregateError.prototype', AggregateError.prototype]]) {
             row(name, () => {
                 var c = structuredClone(o);
                 return !(c instanceof Error) && proto(c) === Object.prototype
@@ -323,6 +324,23 @@ fn an_object_that_only_inherits_from_an_error_prototype_clones_as_a_plain_object
             });
         }
         row('enumerable property', () => structuredClone(forged).k === 1);
+        var forge = () => Object.create(Error.prototype);
+        row('enumerable accessor is copied as a value', () => {
+            var c = structuredClone(acc(forge(), 'g', () => 7, true));
+            return Object.getOwnPropertyDescriptor(c, 'g').value === 7;
+        });
+        row('throwing accessor', () =>
+            thrown(() => structuredClone(acc(forge(), 'g', () => { throw S; }, true))) === S);
+        row('stack set by script', () => {
+            var o = forge();
+            o.stack = 'x';
+            return structuredClone(o).stack === 'x';
+        });
+        row('function stack', () => {
+            var o = forge();
+            o.stack = fn;
+            return uncloneable(o);
+        });
         row('E.prototype has a hidden function', () =>
             typeof E.prototype.constructor === 'function'
             && !own(structuredClone(E.prototype), 'constructor'));
@@ -562,6 +580,13 @@ fn an_error_clones_the_enumerable_properties_a_plain_object_would() {
                 e.k = 1; e.cause = 2;
                 var keys = Object.keys(structuredClone(e)).join();
                 return keys === 'cause,k' || keys;
+            });
+            row(kind + ' 9 attributes of another name', () => {
+                var e = make();
+                Object.defineProperty(e, 'code',
+                    { value: 1, enumerable: true, writable: false, configurable: false });
+                var d = Object.getOwnPropertyDescriptor(structuredClone(e), 'code');
+                return d.value === 1 && d.writable && d.enumerable && d.configurable;
             });
         }
         ",

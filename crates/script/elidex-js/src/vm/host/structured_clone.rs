@@ -658,13 +658,15 @@ const ERROR_PROPERTIES: [&str; 4] = ["name", "message", "cause", "errors"];
 /// An accessor under one of the four names is not copied; for `message` that is
 /// steps 18.3-18.4. The rest is VM-defined, as step 18.7 leaves the accompanying
 /// data to the user agent: the choice of `cause`, `errors` and the enumerable
-/// properties, the kept attributes, and that a hidden property of another name
-/// or a Symbol-keyed one is dropped.
+/// properties, the attributes `cause` and `errors` keep, and that a hidden
+/// property of another name or a Symbol-keyed one is dropped.
 ///
 /// Defects, slot `#11-structured-clone-error-record-fidelity`: a `message` that
-/// is not a string is cloned where step 18.4 converts it, an accompanying value
-/// that cannot be cloned makes the whole clone throw, and the clone has an own
-/// `name`.
+/// is not a string is cloned where step 18.4 converts it (so a function there
+/// makes the clone throw), the clone's `message` keeps the source's attributes
+/// where steps 22.10-22.11 make it writable, non-enumerable and configurable,
+/// an accompanying value that cannot be cloned makes the whole clone throw, and
+/// the clone has an own `name`.
 fn clone_error(
     vm: &mut VmInner,
     src: ObjectId,

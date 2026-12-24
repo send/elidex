@@ -169,8 +169,9 @@ impl VmInner {
                 // a narrow bootstrap window).
                 let error_obj =
                     self.create_error_object(self.error_prototype.or(self.object_prototype));
-                // §20.5.1.1 step 3/4: own `.name` + `.message` are
-                // non-enumerable (`{W, ¬E, C}` = METHOD).
+                // §20.5.1.1 step 3 defines `message` only, as `{W, ¬E, C}`
+                // (METHOD); the own `name` is the VM's
+                // (`#11-vm-native-error-prototypes`).
                 self.define_shaped_property(
                     error_obj,
                     PropertyKey::String(self.well_known.name),

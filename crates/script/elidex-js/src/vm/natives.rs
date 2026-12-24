@@ -596,7 +596,7 @@ pub(super) fn native_wasm_runtime_error_constructor(
     error_ctor_impl(ctx, receiver, args, "RuntimeError")
 }
 
-/// `AggregateError(errors, message)` — §20.5.7.1.
+/// `AggregateError(errors, message)` — ECMA-262 §20.5.7.1.1.
 ///
 /// Differs from the other error constructors by taking `errors` (an
 /// iterable) as its *first* argument and `message` as its second; sets
@@ -615,8 +615,9 @@ pub(super) fn native_aggregate_error_constructor(
     };
     let message_arg = args.get(1).copied();
 
-    // Collect errors via the iterator protocol (§20.5.7.1 step 3:
-    // IteratorToList on the errors argument).
+    // Collect errors via the iterator protocol (ECMA-262 §20.5.7.1.1 step 5:
+    // IteratorToList on the errors argument).  Run here before step 3's
+    // `message`, unlike the spec (`#11-vm-aggregate-error-step-order`).
     let Some(iter) = ctx.vm.resolve_iterator(errors_arg)? else {
         return Err(VmError::type_error(
             "AggregateError errors argument is not iterable",
@@ -625,7 +626,7 @@ pub(super) fn native_aggregate_error_constructor(
     let list = ctx.vm.collect_iterator(iter)?;
     let errors_array = ctx.vm.create_array_object(list);
 
-    // §20.5.7.1 step 1-2: AggregateError is callable — in call-mode
+    // ECMA-262 §20.5.7.1.1 steps 1-2: AggregateError is callable — in call-mode
     // `this` is globalThis / undefined, so allocate a fresh instance
     // with the AggregateError prototype (chained to Error.prototype).
     //
@@ -643,8 +644,8 @@ pub(super) fn native_aggregate_error_constructor(
     let receiver = error_receiver(ctx, this, prototype);
     ctx.vm.stack.push(JsValue::Object(receiver));
 
-    // §20.5.7.1 step 4-5: set .name + optional .message via the shared
-    // Error constructor path (with "AggregateError").
+    // ECMA-262 §20.5.7.1.1 step 3: optional .message, via the shared Error
+    // constructor path, which also sets the VM's own .name.
     let init_result = error_ctor_impl(
         ctx,
         receiver,
@@ -655,7 +656,8 @@ pub(super) fn native_aggregate_error_constructor(
         ctx.vm.stack.truncate(stack_root);
         return Err(e);
     }
-    // .errors — non-enumerable, writable, configurable per §20.5.7.3.
+    // .errors — non-enumerable, writable, configurable per ECMA-262
+    // §20.5.7.1.1 step 6.
     // `METHOD` encodes `{W, ¬E, C}`, which matches the spec descriptor.
     let errors_key = PropertyKey::String(ctx.vm.well_known.errors);
     ctx.vm.define_shaped_property(
