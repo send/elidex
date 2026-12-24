@@ -64,7 +64,8 @@ pub struct StorageChange {
 /// An `indexedDB.open()` naming a version higher than the database's current
 /// one requires every OTHER context's open connection to the same database
 /// to receive a `versionchange` event (and close) before the upgrade can
-/// proceed.  The opening engine enqueues this request; the shell drains it,
+/// proceed (§5.1 step 10), and so does an `indexedDB.deleteDatabase()` (§5.3
+/// steps 5 to 9).  The engine enqueues this request; the shell drains it,
 /// broadcasts to the other same-origin contexts, and each receiving engine
 /// fires the event on its own open connections via
 /// [`HostDriver::deliver_idb_versionchange`](crate::HostDriver::deliver_idb_versionchange)
@@ -88,9 +89,11 @@ pub struct IdbVersionChangeRequest {
     /// `IdbConnectionsClosed` back to the opener; it must be minted HERE at the
     /// enqueue site (the request identity is gone by drain time), so the payload
     /// carries it rather than have the S5-6b wiring invent state after the fact.
-    /// (The blocking correlation that *consumes* it — wait-for-close before the
-    /// upgrade proceeds — is the deferred `#11-idb-connection-queue` work; the id
-    /// itself is a determinate value available now.)
+    /// Nothing consumes it yet: the engine makes an upgrade or a deletion wait
+    /// for the connections of its own VM to close (IndexedDB-3 §2.8.2), but not
+    /// for those of other tabs.  That wait is `TODO(M4-10)` in the shell, which
+    /// has to collect `IdbConnectionsClosed`, and slot
+    /// `#11-idb-cross-tab-versionchange-vm` in the engine.
     pub request_id: u64,
     /// The database name.
     pub db_name: String,

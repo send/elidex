@@ -182,6 +182,8 @@ fn an_aborted_upgrade_reverts_the_connection() {
         with_vm(|vm| {
             if existing {
                 open_stores(vm, "revert", "'s'");
+                // The upgrade waits for it (§5.1 step 10.5).
+                vm.eval("revert.close();").unwrap();
             }
             let version = if existing { 2 } else { 1 };
             vm.eval(&format!(

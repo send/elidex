@@ -15,7 +15,7 @@ use super::super::super::value::{
 use super::super::super::VmInner;
 use super::super::pending_tasks::PendingTask;
 use super::{
-    factory, fire_idb_event, object_store, request, value, DeferredOutcome, IdbReadyState,
+    fire_idb_event, object_store, request, value, DeferredOutcome, IdbReadyState,
     IdbTransactionState, IdbTxnState,
 };
 use elidex_indexeddb::scheduling::StartStage;
@@ -91,12 +91,7 @@ pub(crate) fn dispatch_start_transaction(vm: &mut VmInner, txn_id: ObjectId) {
             return;
         }
     }
-    if let (Some(handle), Some(request_id)) = (&st.upgrade_handle, st.upgrade_request) {
-        let db_name = handle.name().to_owned();
-        let (old_version, new_version) = (st.upgrade_old_version, handle.version());
-        // Only an upgrade that has begun is announced to other contexts.
-        // `#11-idb-connection-queue` VM defect: see `enqueue_versionchange`.
-        factory::enqueue_versionchange(vm, request_id, &db_name, old_version, Some(new_version));
+    if st.upgrade_handle.is_some() {
         vm.queue_task(PendingTask::IdbUpgrade { txn_id });
         return;
     }
@@ -236,11 +231,11 @@ pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Optio
             }
         }
     }
-    // An aborted upgrade transaction's open request fails with the error
-    // (its `error` event fires via the IdbDeliver path is N/A here — set
-    // directly + leave the open request's own error fire to the abort
-    // event the caller observes; the open request error is surfaced by the
-    // request `error` accessor).
+    // The open request of an upgrade fails too; `dispatch_abort_done` fires its
+    // `error` event.
+    // #11-idb-upgrade-open-request-result
+    // VM defect: it gets the transaction's error.  §5.1 step 10.8 gives it a
+    // newly created `AbortError`.
     if let Some(req) = upgrade_request {
         if let Some(rs) = vm.idb_request_states.get_mut(&req) {
             rs.ready_state = IdbReadyState::Done;
@@ -255,6 +250,10 @@ pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Optio
 /// #11-vm-idb-upgrade-open-success-same-task
 /// VM defect: upgrades deliver the open request's `success` in this task.
 /// The factory's `open` algorithm (§4.3 step 5.3) queues a separate task.
+///
+/// #11-idb-upgrade-open-request-result
+/// VM defect: the open request succeeds even if its connection was closed during
+/// the upgrade.  §5.1 step 10.7 ends it in an `AbortError`.
 pub(crate) fn dispatch_commit_done(vm: &mut VmInner, txn_id: ObjectId) {
     let (upgrade_request, upgrade_handle, db) = {
         let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
@@ -299,10 +298,12 @@ pub(crate) fn dispatch_commit_done(vm: &mut VmInner, txn_id: ObjectId) {
 
 /// Deferred phase of §5.5 (`PendingTask::IdbAbortDone`): fire `abort` at
 /// the transaction (bubbling, non-cancelable).  When the aborted transaction
-/// is an upgrade transaction, the open request also fails — fire `error` at it
-/// (§5.1 step 10.8: a failed upgrade returns an `"AbortError"` and the open
-/// request's `error` event fires) so an `openReq.onerror` handler runs, not
-/// just the transaction's `onabort`.
+/// is an upgrade transaction, the open request also fails: fire `error` at it
+/// (§4.3 `open()` step 5.3).
+///
+/// #11-idb-upgrade-open-request-result
+/// VM defect: that request has the transaction's error, not the newly created
+/// `AbortError` of §5.1 step 10.8 (see [`abort_transaction`]).
 pub(crate) fn dispatch_abort_done(vm: &mut VmInner, txn_id: ObjectId) {
     let upgrade_request = vm
         .idb_transaction_states

@@ -316,4 +316,5 @@ pub(in crate::content) fn handle_navigate(
         display_list: pipeline.display_list.clone(),
         needs_animation_frame: pipeline.needs_animation_frame(),
     });
+    let _ = channel.send(IframeToBrowser::DocumentLoaded(pipeline.generation));
 }
