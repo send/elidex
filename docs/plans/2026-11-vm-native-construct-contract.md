@@ -133,7 +133,7 @@ trip-wire extension, and the cells of §2.
 | `create_closure` arrow `captured_this` (`vm/ops.rs:832`) and its readers (`vm/dispatch_ic.rs:176-306`, `vm/ic.rs:59`, `vm/ops_property.rs:290`, `vm/interpreter_call.rs:39`, `vm/gc/trace.rs`'s `Function` arm) | an arrow reads the enclosing this-binding, not a snapshot (E-4) | R-JS |
 | `complete_inline_frame` (`vm/dispatch.rs:1087`) and `construct_synchronous`'s tail (`:378-389`) | one §10.2.2 steps 12-17 implementation | R-JS |
 | `call_construct_native` (`vm/interpreter.rs:95`) | its `this` parameter goes | R-JS |
-| `ensure_instance_or_alloc` (`vm/inner.rs:152`, 14 calls) and `promote_to_*` (`vm/inner.rs:213-277`, 6 calls) | deleted; Date's `store` setter (`vm/natives_date/mod.rs:115`) becomes a payload write | R-NAT |
+| `ensure_instance_or_alloc` (`vm/inner.rs`, 10 calls after E1b), `promote_to_*` (7 calls after E1b) and `error_receiver` (`vm/natives.rs`, the error constructors' receiver step, §6) | deleted; Date's `store` setter (`vm/natives_date/mod.rs:115`) becomes a payload write | R-NAT |
 | the 97 creating members | create through the helper at their creation step | R-NAT |
 | `invoke_upgrade`'s pre-construct `prototype` read (`vm/host/custom_elements/upgrade.rs:216-222`) | S-2's subject (§5.3): deleted, with Phase 3's `set_wrapper_prototype` call (`:245`) | R-JS |
 | `invoke_upgrade`'s step 11.4 failure (`upgrade.rs:321-328`, a NotSupportedError today) | TypeError, as HTML *upgrade an element* step 11.4 says; S-2's deletion would otherwise expose it (§4.2, PM 805) | R-JS |
@@ -427,7 +427,8 @@ derivation; it yields three children, R-JS-1 / R-JS-2 / R-JS-3 (that plan's §1.
   - **DoD.** The slot's test: a constructor returning another object fails the upgrade with a TypeError.
     The window's cell: a plain function `F`, defined, then `F.prototype = 1`, then upgraded: `F` runs (its
     side effect is observed) and the upgrade fails with a TypeError. The two tests whose comments name D-17b §6 (`vm/tests/tests_custom_elements.rs:904`, `:919`)
-    keep their assertions and pass: both read the prototype after the upgrade. A new cell pins the
+    keep their assertions and pass: both read the prototype after the upgrade. E1's T-PROMO-UPGRADE
+    (`vm/tests/tests_error_data.rs`) turns to the spec outcome, and its mutant M18 is retired with it (§6). A new cell pins the
     retraction: a constructor observing its element before `super()` sees the pre-upgrade prototype. A
     failure-path cell (E-6): a constructor that throws before `super()` leaves the element's prototype the
     pre-upgrade one (today Phase 3's write leaves `C.prototype`); one that throws after `super()` leaves
@@ -529,7 +530,8 @@ derivation; it yields three children, R-JS-1 / R-JS-2 / R-JS-3 (that plan's §1.
   (StringCreate), TypedArrays (`construct_typed_array`; AllocateTypedArray before the iteration), `Promise`
   (creation before the executor), Error family (`error_entry` / `error_ctor_impl`, AggregateError's SD-3 order
   unchanged), `Date` (after ToNumber; the `store` setter becomes a payload write).
-- **Deleted.** `ensure_instance_or_alloc`, `promote_to_*`, the 41 `.kind =` lines; wire #5 complete.
+- **Deleted.** `ensure_instance_or_alloc`, `promote_to_*`, `error_receiver`, the 43 `.kind =` lines (after E1b;
+  E1 memo §6's command); wire #5 complete.
 - **Cells driven from Rust (required of R-NAT's per-PR plan).** Three behaviours need a newTarget that
   script cannot pass before Reflect.construct exists. Each gets a cell that calls the entry,
   `Construct(ctor, args, newTarget)`, from Rust (the route P0a-1's planned cell
@@ -648,7 +650,7 @@ in the record are the same commits (only new shas add rows). The
 ### §4.6 Wire #5 (`.claude/tools/native-ctor-guard-trip-wire.sh`)
 Property: **an object's kind variant is written only in the `Object { kind: … }` literal at allocation**,
 and no construct path carries a receiver. Born in R-JS (`pre_alloc_instance`, `new_instance` → 0),
-completed in R-NAT (`ensure_instance_or_alloc`, `promote_to_\w+\(`, and assignments of an `ObjectKind::`
+completed in R-NAT (`ensure_instance_or_alloc`, `error_receiver`, `promote_to_\w+\(`, and assignments of an `ObjectKind::`
 value through `.kind =` or a `&mut` deref → 0, PR-0A review MIN-2), with a control mutant in the same
 commit.
 
@@ -665,7 +667,9 @@ spelling is not the test: the gate's own message is "Please use the 'new' operat
 
 ### §4.7 What must not ship
 - Natives migrated one at a time while the native arm still pre-allocates ("host first, ECMA-262 later").
-- Any receiver-admission gate (`AdmittedReceiver`-style), landed or planned to be deleted.
+- Any receiver-admission gate (`AdmittedReceiver`-style), landed or planned to be deleted. One exception (PM
+  3273): `promote_to_error` tests that its receiver is an `Ordinary`. It is one kind test in one function; R-JS
+  makes it always true and R-NAT deletes the function (§6).
 - R-NAT before R-JS: it would spread E-4's arrow breakage from three parents to every native parent until
   R-JS lands (PM 675).
 
@@ -677,7 +681,7 @@ Slot ids are exact matches in the repo ledger (`docs/plans/2026-07-vm-p4-slot-le
 ### §5.1 Closed
 | Slot | Ledger | Closed by | Note |
 |---|---|---|---|
-| `#11-vm-native-ctor-receiver-promotion-admission` | PM `:270` | R-NAT (the class) | R-JS already removes both vectors (§4.2). The PM 660 / 664 facets (`:271`; the 39 / 37 counts) concern a guard that is no longer written. |
+| `#11-vm-native-ctor-receiver-promotion-admission` | PM `:270` | R-NAT (the class) | R-JS already removes both vectors (§4.2). The PM 660 / 664 facets (`:271`; the 39 / 37 counts) concern a guard that is not written; the one kind test that is, `promote_to_error`'s, is §4.7's exception. |
 | `#11-vm-get-prototype-from-constructor-fallback` | PM `:268` | R-NAT | R-JS discharges the reachable facet (JS base, E-1); R-NAT gives every native its default, accepted by the Rust-driven cell (i) of §4.3. |
 | `#11-vm-derived-constructor-this-binding` | repo `:293` (PM pointer `:1330`) | R-JS (the derivation and its children) | R-JS's per-PR plan places the four regressions and base controls on its children as their acceptance (the row carries none). PM 660 facet (PM `:1331`): the Worker / OffscreenCanvas guard is not written, because R-JS gives natives fresh objects; the upgrade path it names fails at step 11.4 with a TypeError (R-JS, PM 805). PM 664 facet: the brand-check §6.2 cell expects ReferenceError (`super()` path, R-JS). |
 
@@ -691,8 +695,8 @@ Slot ids are exact matches in the repo ledger (`docs/plans/2026-07-vm-p4-slot-le
 | `#11-vm-typed-array-create-construct` | PM `:249` | unblocked: TypedArrayCreateFromConstructor calls the entry |
 | Array.from / Array.of (row 9a), PromiseResolve(C) (row 9da) | PM `:248` | unblocked the same way |
 | `#11-vm-function-constructor-global`, `#11-vm-map-set-collections`, `#11-vm-regexp-constructor-and-flags`, `#11-vm-float16array-global`, `#11-vm-weakref-finalization-registry` | repo `:318` / PM `:328` / PM `:329` / repo `:315` / repo `:317` | each future constructor is born on (R): it creates through the helper |
-| `#11-vm-native-error-prototypes` | PM `:250` | E1 rebases onto R-NAT (§6) |
-| `#11-error-object-builtintag-dual-representation` | PM `:228` | unchanged owner (E1); E1 writes `ObjectKind::Error` through the helper |
+| `#11-vm-native-error-prototypes` | PM `:250` | E1 lands before R-NAT, which replaces `error_receiver`'s body (§6); E2 closes the slot |
+| `#11-error-object-builtintag-dual-representation` | PM `:228` | closed by E1b, which writes `ObjectKind::Error` through `error_receiver` and `create_error_object`; R-NAT moves the first onto the helper |
 | `#11-vm-value-reexport-shim-retirement` | PM `:1548` | placement §9.2 |
 | `#11-http-token-predicate-unification` (PM 786, owner VM P4) | PM `:1681` | R-0d leaves it two spellings: the host copy (`vm/host/headers/validation.rs`) and `elidex-net`'s `validate_method` matcher; R-0d moves only the WebSocket spelling onto `is_valid_header_name` (§4.1). Whichever of R-0d and this slot's PR lands second rebases |
 | `#11-dom-interface-objects-exposure` (PM 780, owner VM P4), `#11-htmlframesetelement-interface` (PM 783, compat) | PM `:1670`, `:1677` | they add interface objects. Constructors (they join P): `Document` (`constructor()`, Web IDL §3.7.1) and the `HTML*Element` interfaces, `HTMLFrameSetElement` included (`[HTMLConstructor]`, HTML §3.2.3, the `HTMLElement` path of §4.4 item 5; P-4). Not constructors: `Node`, `Element` (no constructor operation: `CallShape::IllegalConstructor`, refused at admission, `vm/construct_admission.rs:146`; outside P). Each constructor is born on (R): no constructor member is installed before R-NAT (a member on the pre-allocation contract that R-NAT would then migrate, §4.7); the `IllegalConstructor` objects can land at any time |
@@ -729,7 +733,7 @@ Slot ids are exact matches in the repo ledger (`docs/plans/2026-07-vm-p4-slot-le
 
 - PM `:270`: owner "native construct protocol program" already reads R-NAT (PM 675); add "R-JS removes
   both vectors". PM `:268`: add "R-JS: reachable facet".
-- PM `:271` and PM `:1331` (the PM 660 / 664 facets of the admission slot and of the derived-this pointer) still say that brand-check PR-1 closes Worker / OffscreenCanvas with a guard ("`this` must be an unminted Ordinary, else TypeError"). §5.1 retracts that guard, so both are restated: "no guard is written; R-JS gives a native a fresh object and R-NAT creates from NewTarget", keeping PM 660's upgrade path (step 11.4 fails with a TypeError, R-JS, PM 805) and PM 664's cell (ReferenceError on `super()`).
+- PM `:271` and PM `:1331` (the PM 660 / 664 facets of the admission slot and of the derived-this pointer) still say that brand-check PR-1 closes Worker / OffscreenCanvas with a guard ("`this` must be an unminted Ordinary, else TypeError"). §5.1 retracts that guard, so both are restated: "no guard is written but `promote_to_error`'s kind test (§4.7); R-JS gives a native a fresh object and R-NAT creates from NewTarget", keeping PM 660's upgrade path (step 11.4 fails with a TypeError, R-JS, PM 805) and PM 664's cell (ReferenceError on `super()`).
 - PM `:1049` (PM 805), old: "`#11-ce-upgrade-returned-object-typeerror` — **open (registered 2026-11-05, PM 373; found by L3's RC-2a citation pass, DoD 11)**. **Wrong error type**: when a custom element constructor returns an object other than the element during upgrade, `vm/host/custom_elements/upgrade.rs:313-319` throws a "NotSupportedError" DOMException, where HTML *upgrade an element* step 10.4 throws a TypeError (L3: `webref body html concept-upgrade-an-element`). The code comment quoted the old wording; RC-2a re-numbered the step but left the type (JS-observable, outside RC-2a's reviewed scope). **Fix**: route it through the VM's TypeError path, plus one test. **Owner** L3. **Trigger**: the next PR touching `upgrade.rs` after RC-2a, or a small standalone PR. **Re-eval** 2026-12-01."
   New: "`#11-ce-upgrade-returned-object-typeerror` — **open (registered 2026-11-05, PM 373; found by L3's RC-2a citation pass, DoD 11; narrowed by PM 805; facets per PM 808)**. Two facets in `crates/dom/elidex-custom-elements/src`, one PR (same files). **(1) Stale step cites**: 11 lines of `crates/dom/elidex-custom-elements/src` cite HTML *upgrade an element* (`webref body html concept-upgrade-an-element`) by a number that is not today's: `upgrade.rs:163`, `:168`, `:208`, `:210`, `:211`, `registry.rs:40`, `:233`, `:282`, `:294`, `reaction.rs:52`, `tests.rs:194` (at `4b723d4b`; 8 by PM 749, 3 by PM 784 (5); the native-construct umbrella's P-11). **Fix**: re-number each against today's algorithm (comments only). **(2) State after a failed upgrade**: `finalize_failure` (`upgrade.rs`) sets `CEState::Failed` whatever threw; HTML *upgrade an element* sets "failed" at step 3 and "precustomized" at step 11.2, and its exception tail leaves the state "failed" or "precustomized" by where the throw happened, so a throw from the constructor (after 11.2) must leave "precustomized" (observable: `attachInternals()` accepts "precustomized", rejects "failed"). **Fix**: keep the state the algorithm reached, plus a cell. **Overlap with R-JS (PM 808 note)**: the state change is in the crate (`finalize_failure`), but the host side that cites this slot is `vm/host/custom_elements/upgrade.rs` (`invoke_upgrade`, `finalize_failure_shim`) — the file R-JS rewrites; L3 fixes (2) in the crate and only the comment cites on the host side, and if the plan finds the host deciding the state, L3 raises the order against R-JS to the PM at plan time. **Moved out (PM 805)**: the wrong error type at step 11.4 (`vm/host/custom_elements/upgrade.rs:321-328` at `4b723d4b` throws a NotSupportedError DOMException, the spec a TypeError) and its test go to R-JS (umbrella §4.2), whose deletion of the pre-construct `prototype` read would otherwise expose it. **Owner** L3. **Trigger**: the next PR touching a file of `crates/dom/elidex-custom-elements/src` that carries a facet (`upgrade.rs`, `registry.rs`, `reaction.rs`, `tests.rs`), or a small standalone PR; the host `vm/host/custom_elements/upgrade.rs` is not in the trigger set (R-JS rewrites it, §4.2). **Re-eval** 2026-12-01."
 - New orderings of §5.2 (Rev 1.5 / 1.6), one note each: PM `:1670` / `:1677`, "constructors born on (R): none installed before R-NAT"; PM `:1681`, "R-0d moves only the WebSocket spelling; of R-0d and this slot's PR, the later rebases"; PM `:1697`, "fires on R's PRs that touch listed files (umbrella §5.2)"; PM `:241`, "`new F(...xs)` calls the single entry; before R-JS it edits `do_new`, the later rebases", and a correction: `new X(...a)` does not work either (its "all WORK" is wrong): `compile_arguments` compiles a spread as one value (`compiler/expr_member.rs:70-75` at `4b723d4b`) and `Op::New` takes it.
@@ -738,9 +742,8 @@ Slot ids are exact matches in the repo ledger (`docs/plans/2026-07-vm-p4-slot-le
 - **Done (PM 789, 11-18)**: D-17b's plan memo (PM memory `m4-12-pr-d17b-html-element-constructor-base-plan.md`): annotate §6's pre-publication invariant as retracted by PM 789 (user, 11-18), effective at R-JS (§5.3 O-1); the note is that memo's `:584`.
 - **Re-eval dates that §9.1 passes** (the slot's date is earlier than the day the schedule acts on it; the new date is proposed, the PM sets it): PM `:1330` (derived-this), `:1315` / `:1316` (N / S)
   and `:289` (`#11-step9-class-extras`) carry 2026-12-01, and R-JS lands 12-05 → 12-05; PM `:250`
-  (`#11-vm-native-error-prototypes`) carries 12-05, and `#11-error-object-builtintag-dual-representation`
-  carries 12-01 (PM 489; it closes on E1's landing), and E1 follows R-NAT (12-15) and Slice F → Slice F's
-  date for both; PM `:1548` (shim retirement) carries 12-15, and its PR is 12-16 → 12-16.
+  (`#11-vm-native-error-prototypes`, closed by E2) and `#11-error-object-builtintag-dual-representation`
+  (closed by E1b) wait for no step of §9.1, so this schedule proposes no date for them; PM `:1548` (shim retirement) carries 12-15, and its PR is 12-16 → 12-16.
 
 **For VM P4, in this umbrella's plan PR (PM 787: the PR that ratifies the R-JS / R-NAT terms writes the
 row once) — done:** repo `:293` (its trigger read "with umbrella 2ab's derivation … or the next call-frame
@@ -755,24 +758,20 @@ for `#11-vm-native-ctor-receiver-promotion-admission` (`grep -c` → 0): PM 665'
 **For VM P4, in R-JS's plan PR — done (PM 880):** the "Used by" cells of [C11] / [C13] (§4.2, family homes).
 
 ## §6. E1 (NativeError `[[ErrorData]]`)
-E1 (`docs/plans/2026-11-vm-native-error-e1-errordata.md`, not landed: `git grep -n
-'promote_to_error\|error_receiver' 4b723d4b -- crates` → 0) lands **after R-NAT**, rebased onto the helper.
-M18 is withdrawn (PM 675). Its ratified surface changes as follows; E1 gets a focused plan-review on these
-lines when it resumes.
+E1 (`docs/plans/2026-11-vm-native-error-e1-errordata.md`) lands **before R-NAT** (PM 3273), on the
+pre-allocation contract, under three conditions: the receiver step of all ten error constructors is one
+function, `error_receiver` (`vm/natives.rs`); its promotion takes only an `Ordinary` receiver (§4.7); and that
+function is on R-NAT's list of what is deleted (§1.2, §4.3, §4.6). R-JS and R-NAT change E1's code and cells:
 
-| E1 site | Today's text | After R-NAT |
-|---|---|---|
-| §1.1 creation census, the ten constructor rows (`:198-201`) | `error_receiver` (NEW) | the helper with `ObjectKind::Error { name }` and the default prototype; `error_receiver` is not written |
-| §1.2 mechanism (`:211-300`) | `promote_to_error` promotes an `Ordinary` receiver in place; the census paragraph "every native constructor with a slot promotes that receiver's kind in place" | not written; the paragraph becomes history; the four engine creators keep `create_error_object`, which is the helper's phase 2 with the default prototype |
-| §1.2 (a) upgrade path | a known deviation pinned by T-PROMO-UPGRADE | the spec outcome: step 11.4 fails (TypeError, R-JS; PM 805), `el.name === undefined` |
-| §1.2 (b) double `super()` and its slot text ("E1 does not change", "takes neither", no cell because it panics) | false after R-JS | a cell: fresh object, then ReferenceError (`class E extends TypeError`, second `super()`), PR-0A review IMP-3 |
-| §1.2 "Subclass" paragraph (`:288-292`) | the derived frame's receiver is promoted | the native creates from NewTarget; `E.prototype` comes from phase 1 |
-| §2 the receiver-admission axis (`:518-522`, `:534-540`) | a fourth axis, M18 | removed |
-| §3 OrdinaryCreateFromConstructor row (`:596`) | "do_new's pre-allocation, promote_to_error" | the helper at step 2 |
-| §4 T-PROMO-UPGRADE (`:662`) | pins base behaviour | expects the spec outcome above |
-| §4.2 M1 / M2 / M4 / M5 / M18 (`:690-716`) | mutants of `error_receiver` / `promote_to_error` | M18 withdrawn; the rest re-expressed on the helper call (wrong kind, wrong default prototype, bypassing the helper); new mutant "the constructor reuses `this`", which turns T-PROMO-UPGRADE and the double-`super()` cell red |
-| §5 hand-off bullets (`:744-758`) | receiver admission → its slot; trigger restated with `promote_to_error` | closed by R-NAT; nothing to restate |
-| §1.2 / §4.1 / §5 upgrade step numbers (`:245`, `:247`, `:662` (T-PROMO-UPGRADE's "steps 10.3-10.4"), `:755`) | 10.3 / 10.4 | 11.3 / 11.4 (P-11) |
+| E1 site | Landed code | After R-JS | After R-NAT |
+|---|---|---|---|
+| the ten constructors (E1 §1.1) | `error_receiver`: `ensure_instance_or_alloc`, then `promote_to_error` | unchanged | the helper with `ObjectKind::Error` and the member's default prototype, at step 2 of each constructor; `error_receiver` and `promote_to_error` are deleted |
+| the four engine creators (E1 §1.1) | `create_error_object` on a given prototype | unchanged | the helper's phase 2 with that prototype |
+| a subclass instance (E1 §1.1) | the derived frame's receiver, promoted in place; its prototype is `E.prototype` already | the native arm's fresh `Ordinary`, promoted | the native creates from NewTarget; `E.prototype` comes from phase 1 |
+| the upgrade path (E1 §1.2 (a)), T-PROMO-UPGRADE | a known deviation: the element's wrapper reaches the constructor and keeps its kind; `el.name === 'TypeError'` | the cell expects the spec outcome: step 11.4 fails (TypeError, PM 805) and `el.name === undefined` | as after R-JS |
+| double `super()` (E1 §1.2 (b), (c)) | no cell: it panics in debug builds | a cell: a fresh object, then ReferenceError (`class E extends TypeError`, second `super()`), PR-0A review IMP-3 | as after R-JS |
+| mutant M18, `promote_to_error` promotes every kind (E1 §4.2) | killed by T-PROMO-UPGRADE | retired with that cell's flip: every receiver is a fresh `Ordinary`, so it is equivalent | — |
+| mutants M1-M5 of `error_receiver` / `promote_to_error` (E1 §4.2) | as E1 states them | unchanged | re-expressed on the helper call (wrong kind, wrong default prototype, bypassing the helper), with a new mutant, "the constructor reuses `this`", which turns T-PROMO-UPGRADE and the double-`super()` cell red |
 
 ## §7. 1000-line touch-time verdicts
 `wc -l` at `4b723d4b` of every file R-JS or R-NAT touches, by property (M-12: **82** files; Rev 1.2's
@@ -872,7 +871,7 @@ Order, with the reason for each edge (dependency or regression):
    11-23, plan-review 11-24 … 11-27, implementation 11-28 … 12-04. The implementation starts at the later
    of P0a-1's landing (11-28, step 5) and the end of the R-JS plan's own review (seven days after the
    umbrella's ratification), so 11-28 holds while the umbrella is ratified by 11-20. Each day past 11-20
-   moves this row, steps 10-15 (10 and 11 wait on R-JS; 12-15 on step 11, as its contingency lists them;
+   moves this row, steps 10-14 (10 and 11 wait on R-JS; 12-14 on step 11, as its contingency lists them;
    7-9 do not) and §5.4's Re-eval proposals keyed to R-JS's 12-05 by a day; no date moves at the estimate. After P0a-1 (above); before
    R-NAT (PM 675, E-4); before P0a-2a's PR, so P0a-2a's measured report sees the final construct entries.
 7. PR-D — **12-04** (unchanged; doc links only; whichever lands second rebases trivially).
@@ -890,13 +889,13 @@ Order, with the reason for each edge (dependency or regression):
    of ta (a slice of L3's tree-model umbrella, PM 758; ~12-01) and the PM decides then (PM 790); if ta has
    not landed by 12-03 (this step's plan-review), L3 reports then (PM 808). *Contingency, stated, not
    decided (PM 799):* if L3 lacks the capacity, this step moves by the slip, and so do the steps after it
-   that wait on it — 12 (shim retirement), 13 (the classification → P0a-2b), 14 (Slice F, after P0a-2b)
-   and 15 (E1); steps 1-10 wait on nothing in this step and do not move. Dated slots that wait on R-NAT
+   that wait on it — 12 (shim retirement), 13 (the classification → P0a-2b) and 14 (Slice F, after
+   P0a-2b); step 15 (E1) and steps 1-10 wait on nothing in this step and do not move. Dated slots that wait on R-NAT
    pass their dates: PM `:330` (`#11-vm-proxy-reflect`) and `:329` (the `RegExp` constructor, born on
    (R)) carry 12-15, and the 12-31 backstops of PM `:268` / `:270` (closed by R-NAT); VM P4 proposes the
    new dates to the PM with the slip. R-NAT stays one joint PR (§4.5): the slip is not
    absorbed by landing the core chapter alone (§4.7). In §5.4's Re-eval proposals, the shim retirement's
-   (12-16) and the two E1 slots' (Slice F's date) move; those keyed to R-JS's 12-05 do not. After R-JS;
+   (12-16) moves; those keyed to R-JS's 12-05 do not. After R-JS;
    independent of P0a-2a's PR. `#11-vm-proxy-reflect` and the other new callers of the entry (§5.2) start
    after this step (§4.2, the R-JS-stage fallback).
 12. Shim retirement — **12-16** (§9.2).
@@ -905,7 +904,7 @@ Order, with the reason for each edge (dependency or regression):
     stack-safety program's.
 14. Slice F — unchanged relative order (after P0a-2b); it shares no function with this program
     (`vm/host/structured_clone.rs` has no `.kind =` line and no constructor).
-15. E1 — after R-NAT **and** Slice F (§6).
+15. E1 — before R-NAT; it waits for no step here (§6).
 
 Effect on the current queue: P0a-2a's PR moves behind R-JS by about a week, and the classification behind
 R-NAT and the retirement. Nothing regresses in the window: R-JS keeps the native contract (centralised),
@@ -930,8 +929,8 @@ R-NAT each classify their own rows in their PRs (no `# pending` left, which is P
 
 - **Conflict.** Before or during R, the retirement would force R-JS, `rnat-core` and `rnat-host` (two lanes
   in parallel) to rebase over 309 files, 76 of them their own. After R-NAT no R branch is in flight, and
-  the next users of those files (L3's brand-check PR-1, E1) start after R-NAT, so they start on the
-  retired base and rebase nothing.
+  the next user of those files (L3's brand-check PR-1) starts after R-NAT, so it starts on the
+  retired base and rebases nothing.
 - **Decision surface.** Bundled into R-NAT, a joint semantic PR would carry import-only hunks in 309 files
   beside the contract hunks in its own files (76 of them shared); every reviewer of either chapter would have to sort each hunk
   into "contract" or "import". As its own PR, the retirement has one reviewable artifact: the script, run
