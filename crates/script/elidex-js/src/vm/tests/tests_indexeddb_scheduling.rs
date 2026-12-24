@@ -4,6 +4,8 @@
 
 #![cfg(feature = "engine")]
 
+use std::rc::Rc;
+
 use super::super::host::indexeddb::{IdbReadyState, IdbTransactionState, IdbTxnState};
 use super::super::host::pending_tasks::PendingTask;
 use super::super::value::ObjectId;
@@ -11,8 +13,7 @@ use super::super::Vm;
 use super::helpers::{arm_gc_at_alloc, armed_gc_fired};
 use super::tests_indexeddb_common::{
     backend, call_logged, call_only, create_version, eval_bool, eval_string, finish, hold_backend,
-    install_backend, logged, open_stores, run_logged, start_queued, sweep_allocations, txn_on,
-    with_vm,
+    logged, open_stores, run_logged, start_queued, sweep_allocations, txn_on, with_vm,
 };
 use elidex_indexeddb::scheduling::StartStage;
 use elidex_indexeddb::{IdbBackend, IdbKey};
@@ -613,7 +614,7 @@ fn x15_iii_a_data_error_is_synchronous_while_waiting() {
     });
 }
 
-pub(super) fn waiting_requests(vm: &Vm) -> Vec<ObjectId> {
+fn waiting_requests(vm: &Vm) -> Vec<ObjectId> {
     vm.inner
         .idb_request_states
         .iter()
@@ -623,7 +624,7 @@ pub(super) fn waiting_requests(vm: &Vm) -> Vec<ObjectId> {
 
 /// X10 and Y13: what a replacement of the backend leaves of `waiting` requests,
 /// and of the one task queued for them: nothing that touches the new `backend`.
-pub(super) fn assert_replaced(vm: &mut Vm, backend: &IdbBackend, waiting: &[ObjectId]) {
+fn assert_replaced(vm: &mut Vm, backend: &IdbBackend, waiting: &[ObjectId]) {
     assert!(vm.inner.idb_transaction_states.is_empty());
     for id in waiting {
         let request = &vm.inner.idb_request_states[id];
@@ -654,6 +655,28 @@ pub(super) fn assert_replaced(vm: &mut Vm, backend: &IdbBackend, waiting: &[Obje
     assert_eq!(log, "put:success,t:complete");
 }
 
+/// X10 and Y13: gives `vm` a new backend while `count` requests wait, and checks
+/// what that leaves.  `deleted` is the database that a waiting deletion names:
+/// it is gone from the old backend at once, and one of that name in the new
+/// backend stays.
+pub(super) fn replace_backend(vm: &mut Vm, count: usize, deleted: Option<&str>) {
+    let waiting = waiting_requests(vm);
+    assert_eq!(waiting.len(), count, "control");
+    let old = backend(vm);
+    let new = Rc::new(IdbBackend::open_in_memory().unwrap());
+    if let Some(name) = deleted {
+        create_version(&new, name, 1);
+    }
+    vm.install_idb_backend(new.clone());
+    if let Some(name) = deleted {
+        assert_eq!(old.get_version(name).unwrap(), None);
+    }
+    assert_replaced(vm, &new, &waiting);
+    if let Some(name) = deleted {
+        assert_eq!(new.get_version(name).unwrap(), Some(1));
+    }
+}
+
 /// X10 (a): a start that was queued for the old backend.
 #[test]
 fn x10_a_a_queued_start_does_not_reach_a_new_backend() {
@@ -676,11 +699,7 @@ fn x10_a_a_queued_start_does_not_reach_a_new_backend() {
         starts.sort_by_key(|(seq, _)| *seq);
         let starts: Vec<_> = starts.into_iter().map(|(_, start)| start).collect();
         assert_eq!(starts, [StartStage::StartQueued, StartStage::Waiting]);
-        let waiting = waiting_requests(vm);
-        assert_eq!(waiting.len(), 2);
-
-        let new = install_backend(vm);
-        assert_replaced(vm, &new, &waiting);
+        replace_backend(vm, 2, None);
     });
 }
 
@@ -691,8 +710,7 @@ fn x10_a_a_queued_start_does_not_reach_a_new_backend() {
 fn x10_b_a_queued_deletion_does_not_reach_a_new_backend() {
     with_vm(|vm| {
         open_stores(vm, "x10", "'s'");
-        let old = backend(vm);
-        create_version(&old, "m", 1);
+        create_version(&backend(vm), "m", 1);
         call_only(
             vm,
             "watch('delete', indexedDB.deleteDatabase('m')); watch('open', indexedDB.open('m', 1));",
@@ -701,15 +719,7 @@ fn x10_b_a_queued_deletion_does_not_reach_a_new_backend() {
             vm.inner.pending_tasks.front(),
             Some(PendingTask::IdbDeleteStep { .. })
         ));
-        let waiting = waiting_requests(vm);
-        assert_eq!(waiting.len(), 2);
-
-        let new = std::rc::Rc::new(IdbBackend::open_in_memory().unwrap());
-        create_version(&new, "m", 1);
-        vm.install_idb_backend(new.clone());
-        assert_eq!(old.get_version("m").unwrap(), None);
-        assert_replaced(vm, &new, &waiting);
-        assert_eq!(new.get_version("m").unwrap(), Some(1));
+        replace_backend(vm, 2, Some("m"));
     });
 }
 
@@ -730,16 +740,8 @@ fn x10_d_a_waiting_deletion_happens_in_the_old_backend() {
         let one = IdbKey::Number(1.0);
         let stored = || elidex_indexeddb::ops::get(&old, "x10", "s", &one).unwrap();
         assert!(stored().is_some() && !old.conn().is_autocommit(), "control");
-        let waiting = waiting_requests(vm);
-        assert_eq!(waiting.len(), 1);
-
-        let new = std::rc::Rc::new(IdbBackend::open_in_memory().unwrap());
-        create_version(&new, "m", 1);
-        vm.install_idb_backend(new.clone());
-        assert_eq!(old.get_version("m").unwrap(), None);
+        replace_backend(vm, 1, Some("m"));
         assert_eq!(stored(), None);
-        assert_replaced(vm, &new, &waiting);
-        assert_eq!(new.get_version("m").unwrap(), Some(1));
     });
 }
 

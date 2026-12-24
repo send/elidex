@@ -12,11 +12,12 @@ use super::super::host::pending_tasks::PendingTask;
 use super::super::Vm;
 use super::helpers::{arm_gc_at_alloc, armed_gc_fired};
 use super::tests_indexeddb_common::{
-    backend, call_logged, call_only, create_version, eval_number, finish, install_backend, logged,
-    open_stores, run_logged, sweep_allocations, txn_on, with_bound, with_vm,
+    announced, backend, call_logged, call_only, create_version, eval_number, finish,
+    install_backend, logged, open_stores, run_logged, sweep_allocations, txn_on, with_bound,
+    with_vm,
 };
 use super::tests_indexeddb_open_step::stages;
-use super::tests_indexeddb_scheduling::{assert_replaced, waiting_requests};
+use super::tests_indexeddb_scheduling::replace_backend;
 
 /// Defines `follow(tag, request)`, which is `watch` with `blocked` and the
 /// versions that a `success` has, and `hear(tag, db, act)`, which logs the
@@ -51,17 +52,6 @@ fn log_with_n(script: &str) -> String {
         open_n(vm);
         run_logged(vm, script)
     })
-}
-
-/// The database name, old version and new version of what other contexts have
-/// been told since the last call.
-fn announced(vm: &mut Vm) -> Vec<(String, u64, Option<u64>)> {
-    vm.host_data()
-        .unwrap()
-        .take_pending_idb_versionchange_requests()
-        .into_iter()
-        .map(|r| (r.db_name, r.old_version, r.new_version))
-        .collect()
 }
 
 /// Y1.
@@ -338,10 +328,7 @@ fn y13_a_queued_versionchange_does_nothing_after_a_new_backend() {
             ),
             "control"
         );
-        let waiting = waiting_requests(vm);
-        assert_eq!(waiting.len(), 1, "control");
-        let new = install_backend(vm);
-        assert_replaced(vm, &new, &waiting);
+        replace_backend(vm, 1, None);
     });
 }
 
@@ -352,10 +339,7 @@ fn y13_a_queued_blocked_does_nothing_after_a_new_backend() {
         open_n(vm);
         call_only(vm, "follow('open', indexedDB.open('n', 2));");
         run_until_blocked_is_queued(vm);
-        let waiting = waiting_requests(vm);
-        assert_eq!(waiting.len(), 1, "control");
-        let new = install_backend(vm);
-        assert_replaced(vm, &new, &waiting);
+        replace_backend(vm, 1, None);
     });
 }
 
@@ -375,12 +359,7 @@ fn y13_a_queued_deletion_does_nothing_after_a_new_backend() {
             ),
             "control"
         );
-        let waiting = waiting_requests(vm);
-        assert_eq!(waiting.len(), 1, "control");
-        let new = install_backend(vm);
-        create_version(&new, "n", 1);
-        assert_replaced(vm, &new, &waiting);
-        assert_eq!(new.get_version("n").unwrap(), Some(1));
+        replace_backend(vm, 1, Some("n"));
     });
 }
 

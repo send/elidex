@@ -12,8 +12,8 @@ use super::super::host::pending_tasks::PendingTask;
 use super::super::Vm;
 use super::helpers::{arm_gc_at_alloc, armed_gc_fired};
 use super::tests_indexeddb_common::{
-    backend, call_logged, call_only, create_version, finish, hold_backend, install_backend,
-    open_stores, run_logged, sweep_allocations, with_bound, with_vm,
+    announced, backend, call_logged, call_only, create_version, finish, hold_backend,
+    install_backend, open_stores, run_logged, sweep_allocations, with_bound, with_vm,
 };
 use elidex_indexeddb::scheduling::ConnQueueStage;
 use elidex_indexeddb::{IdbBackend, IdbKey};
@@ -243,9 +243,7 @@ fn x32_a_first_open_is_decided_in_the_call() {
 fn x32_the_deletion_of_an_absent_database_does_not_wait() {
     with_vm(|vm| {
         open_stores(vm, "x32", "'s'");
-        vm.host_data()
-            .unwrap()
-            .take_pending_idb_versionchange_requests();
+        announced(vm);
         call_only(
             vm,
             &format!(
@@ -271,11 +269,7 @@ fn x32_the_deletion_of_an_absent_database_does_not_wait() {
             finish(vm),
             "delete:success,t:complete,open:upgradeneeded 0,open:success"
         );
-        let announced = vm
-            .host_data()
-            .unwrap()
-            .take_pending_idb_versionchange_requests();
-        assert!(announced.iter().all(|r| r.new_version.is_some()));
+        assert!(announced(vm).iter().all(|(_, _, new)| new.is_some()));
     });
 }
 
@@ -289,9 +283,7 @@ fn unbind_with_waiting(started: bool, script: &str) -> (Vm, Rc<IdbBackend>) {
         let backend = install_backend(vm);
         open_stores(vm, "a", "'s'");
         create_version(&backend, "b", 1);
-        vm.host_data()
-            .unwrap()
-            .take_pending_idb_versionchange_requests();
+        announced(vm);
         // Defined first: an `eval` would run the tasks.
         let go = super::helpers::signal_id(
             vm,
@@ -343,15 +335,7 @@ fn x33_a_waiting_deletion_happens_at_unbind() {
     let (mut vm, backend) = unbind_with_waiting(false, DELETE_B);
     assert_eq!(backend.get_version("b").unwrap(), None);
     assert_eq!(backend.get_version("a").unwrap(), Some(1));
-    let announced = vm
-        .host_data()
-        .unwrap()
-        .take_pending_idb_versionchange_requests();
-    let announced: Vec<_> = announced
-        .iter()
-        .map(|r| (r.db_name.as_str(), r.old_version, r.new_version))
-        .collect();
-    assert_eq!(announced, [("b", 1, None)]);
+    assert_eq!(announced(&mut vm), [("b".to_owned(), 1, None)]);
     with_bound(&mut vm, |vm| assert_eq!(finish(vm), "", "no event"));
 }
 
@@ -410,9 +394,8 @@ fn x33_a_deletion_is_announced_to_the_origin_of_the_call() {
         let backend = install_backend(vm);
         open_stores(vm, "a", "'s'");
         create_version(&backend, "b", 1);
-        let host = vm.host_data().unwrap();
-        host.take_pending_idb_versionchange_requests();
-        host.set_origin(before.clone());
+        announced(vm);
+        vm.host_data().unwrap().set_origin(before.clone());
         call_only(vm, &format!("indexedDB.open('b', 2); {DELETE_B}"));
         vm.host_data().unwrap().set_origin(after);
     });

@@ -239,3 +239,14 @@ pub(crate) fn create_version(backend: &IdbBackend, name: &str, version: u64) {
         .unwrap();
     upgrade.commit(backend.conn()).unwrap();
 }
+
+/// The database name, old version and new version of what other contexts have
+/// been told since the last call.
+pub(crate) fn announced(vm: &mut Vm) -> Vec<(String, u64, Option<u64>)> {
+    vm.host_data()
+        .unwrap()
+        .take_pending_idb_versionchange_requests()
+        .into_iter()
+        .map(|r| (r.db_name, r.old_version, r.new_version))
+        .collect()
+}
