@@ -33,18 +33,18 @@ fn one_row() {
         = B2-abspos: G2
         ~position:relative;width:300px{G;min-height:300px;position:absolute{20}}
         0 0 300 300 | 0 0 300 20
-        = B2-flex-item: G1
+        = B2-flex-item
         ~display:flex;flex-direction:column;width:300px{G;min-height:300px{20}}
-        0 0 300 300 | 0 0 300 20
-        = B2-grid-item: G1
+        0 0 300 300 | 0 0 300 300
+        = B2-grid-item
         ~G;{G;min-height:300px{20}}
-        0 0 300 300 | 0 0 300 20
+        0 0 300 300 | 0 0 300 300
         = an item of a row that is not stretched: G2
         ~display:flex;align-items:flex-start;width:300px{G;min-height:300px{20}}
         0 0 300 20 | 0 0 300 20
         = a growing item of a column
         display:flex;flex-direction:column;width:300px{G;flex-grow:1;min-height:300px{40}}{flex-grow:1{~height:20px}}
-        0 0 300 580 | 0 0 300 300 | 0 0 300 40 | 0 300 300 280
+        0 0 300 580 | 0 0 300 300 | 0 0 300 300 | 0 300 300 280
         = max-height, a scroll container: G2
         ~{G;max-height:100px{overflow:auto{~height:200px}}}{height:10px}
         0 0 300 200 | 0 0 300 200 | 0 200 1200 10
