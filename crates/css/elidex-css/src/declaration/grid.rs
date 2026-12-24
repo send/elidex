@@ -89,6 +89,16 @@ impl TrackListParts {
         self.tracks.is_empty()
     }
 
+    /// CSS Grid 2 §7.3. Longhands and area rows share a space-separated
+    /// track list so CSSOM can write them back and recover the same value.
+    pub(crate) fn into_template_value(mut self) -> CssValue {
+        if self.has_names() {
+            self.to_css_value()
+        } else {
+            CssValue::SpaceList(self.tracks)
+        }
+    }
+
     /// Encode as `CssValue`. If there are named lines, use the named-tracks marker.
     #[allow(clippy::wrong_self_convention)] // Consumes fields via mem::take
     pub(crate) fn to_css_value(&mut self) -> CssValue {
@@ -200,11 +210,7 @@ pub(crate) fn parse_grid_template(input: &mut Parser, name: &str) -> Vec<Declara
         return Vec::new();
     }
 
-    if before.has_names() {
-        single_decl(name, before.to_css_value())
-    } else {
-        single_decl(name, CssValue::SpaceList(before.tracks))
-    }
+    single_decl(name, before.into_template_value())
 }
 
 /// Maximum repeat count to prevent OOM from malicious CSS (e.g. `repeat(999999999, 1fr)`).

@@ -374,7 +374,7 @@ fn parse_grid_template_with_areas(input: &mut Parser) -> Result<Vec<Declaration>
     }
 
     // Build row track value
-    let row_value = row_parts.to_css_value();
+    let row_value = row_parts.into_template_value();
 
     // Build areas value
     let areas_value = CssValue::List(
