@@ -588,7 +588,7 @@ run records the measured result.
 | C1 × B-clone | one call in `clone_error`: `create_error_object` on `error_intrinsic_prototype(name)` | M9 (T-CLONE-KIND fails, prototype rows pass) vs M13 (the reverse) |
 | C1 × receiver admission | `promote_to_error`: it makes the kind, and tests `Ordinary` | M1 (T-TAG fails, T-PROMO-UPGRADE passes) vs M18 (the reverse) |
 | C2 × B-clone | no shared site (`clone_recursive`'s guard and IndexedDB's branch vs inside `clone_error`) | M8 vs M13 |
-| B-clone × memo order | `clone_error`'s steps 2 and 5: the `Get` runs script before the memo entry exists | M15 (T-CLONE-NAME-GET fails, T-CLONE-MEMO passes) vs M20 (the reverse) |
+| B-clone × memo order | `clone_error`'s steps 2 and 6: the `Get` runs script before the memo entry exists | M15 (T-CLONE-NAME-GET fails, T-CLONE-MEMO passes) vs M20 (the reverse) |
 | C1 × own properties | a subclass, Wasm or re-prototyped error moves from the plain walk to `clone_error`, so what it keeps and what throws is now (a) + (b)'s | M1 (T-TAG fails; T-CLONE-OWN's subclass rows but 8 pass) vs M22 (the reverse) |
 | own properties × B-clone, × memo order | `clone_error`'s steps 2, 4, 7, 8: `name` is read by Get for the prototype and as a data property for the copy; (a) and (b) recurse after the memo entry | M13 / M20 vs M23 / M24 |
 | C1 × memo order | a constructed error now reaches `clone_error`, so its cycles depend on `remember` there instead of in `clone_properties` | M1 (T-TAG fails; T-CLONE-MEMO's identity rows pass through the plain walk) vs M20, M25 |
@@ -640,9 +640,9 @@ Every input is script-controlled: the constructor's newTarget, the message, the 
 `structuredClone`, `postMessage`, `IDBObjectStore.add` / `put` and `IDBCursor.update` (any object, any
 prototype), the inputs `Promise.any` aggregates, and any thrown value. After E1 the error / not-error decision
 depends only on how the object was created, never on a prototype the script can choose. Script that E1 newly
-runs: in `clone_error`, a `name` getter, enumerable accessors of other names and getters inside a hidden
-`cause` / `errors` (§1.6 steps 2, 7 and 6), which may throw, change the graph being cloned or drop the last
-reference to the error; steps 1 and 5 are what holds then. The report text keeps running none.
+runs: in `clone_error`, a `name` getter, a `message`'s `toString`, enumerable accessors of other names and getters inside a hidden
+`cause` / `errors` (§1.6 steps 2, 4, 8 and 7), which may throw, change the graph being cloned or drop the last
+reference to the error; steps 1 and 6 are what holds then. The report text keeps running none.
 
 ## §4. Tests
 
