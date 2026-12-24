@@ -217,6 +217,8 @@ css-break-3 §5.5: "Such effects are applied per fragment"; "calculate a rotatio
    or both, and also through a multicol in a multicol. Only backgrounds and borders of a broken box are emitted n times, once per fragment. Pushes: at most one per part and per box with effects
    around it, so parts times depth (`MAX_ANCESTOR_DEPTH`), not a power. The fragments of a box are in successive columns, so the one of a column is found by its index. The way up from a part asks
    for one parent per step; that is one lookup, because layout ends with `prepare_parents_in_columns`. So the cost of a part does not grow with the number of columns.
+   Three kinds of part are excepted, and still read all siblings: children of a shadow root or a slot, a `::before` or `::after`, and an absolute box that is placed against a box outside the broken
+   one (`#11-flat-tree-parent-without-list-reads-siblings`).
 7. **Paper**: the gate `!ctx.paged` and `paged_union_clip` go. Their reason was a store that is not rebuilt per page. After §4.1 it is: each page is laid out, then painted, and a multicol is on
    one page. Each box is still walked once, so counters count as on main ([principle] One issue, one way). [spec] §5.5 wants a turned fragment that crosses a page "sliced at the page breaks", not
    clipped: A3 changes only the origin of each fragment there, so this is as on main (derived).
