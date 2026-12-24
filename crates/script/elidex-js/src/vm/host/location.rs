@@ -308,8 +308,31 @@ impl VmInner {
                 shape::PropertyAttrs::WEBIDL_UNFORGEABLE_ACCESSOR,
             );
         }
+        self.define_location_conversion_properties(obj_id);
 
         self.location_instance = Some(obj_id);
+    }
+
+    /// *Create a `Location` object* steps 2–4 (HTML §7.2.4): with these own
+    /// properties, a conversion of the object to a primitive always gives `href`.
+    fn define_location_conversion_properties(&mut self, location: ObjectId) {
+        let value_of = PropertyKey::String(self.strings.intern("valueOf"));
+        let intrinsic = self
+            .object_prototype
+            .and_then(|proto| {
+                self.get_object(proto)
+                    .storage
+                    .get(value_of, &self.shapes)
+                    .map(|(slot, _)| *slot)
+            })
+            .expect("Object.prototype.valueOf exists before the globals of the host");
+        self.define_shaped_property(location, value_of, intrinsic, shape::PropertyAttrs::BUILTIN);
+        self.define_shaped_property(
+            location,
+            PropertyKey::Symbol(self.well_known_symbols.to_primitive),
+            PropertyValue::Data(JsValue::Undefined),
+            shape::PropertyAttrs::BUILTIN,
+        );
     }
 }
 

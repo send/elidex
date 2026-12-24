@@ -168,7 +168,7 @@ fn members_are_own_and_unforgeable() {
     assert_eq!(
         members,
         "assign:E hash:gsE host:gsE hostname:gsE href:gsE origin:gE pathname:gsE port:gsE \
-         protocol:gsE reload:E replace:E search:gsE toString:E"
+         protocol:gsE reload:E replace:E search:gsE toString:E valueOf:"
     );
 }
 
@@ -232,4 +232,24 @@ fn origin_is_the_serialization_of_the_urls_origin() {
             assert_eq!(eval_string(vm, "new URL(location.href).origin"), expected);
         });
     }
+}
+
+/// *Create a `Location` object* steps 2–4: later changes to `Object.prototype` do
+/// not change what the object converts to.
+#[test]
+fn conversion_to_a_primitive_gives_the_url() {
+    with_document_at(PAGE, |vm| {
+        let results = eval_string(
+            vm,
+            "(() => { \
+               const same = location.valueOf === Object.prototype.valueOf; \
+               const d = Object.getOwnPropertyDescriptor(location, Symbol.toPrimitive); \
+               const own = d.value === undefined && !d.writable && !d.enumerable && !d.configurable; \
+               Object.prototype.valueOf = () => 'other'; \
+               Object.prototype[Symbol.toPrimitive] = () => 'other'; \
+               return [same, own, location + '', `${location}`].join(' '); \
+             })()",
+        );
+        assert_eq!(results, format!("true true {PAGE} {PAGE}"));
+    });
 }
