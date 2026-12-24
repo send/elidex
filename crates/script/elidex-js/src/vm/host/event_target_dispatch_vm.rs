@@ -4,7 +4,7 @@
 //! get-the-parent provider + plan builder for the
 //! `VmObject` half of the dispatch core; the per-listener invocation loop
 //! is the SAME shared inner invoke the Node path uses
-//! ([`super::event_target_dispatch::invoke_listeners_shared`]).
+//! ([`run_phases`]).
 //!
 //! Split from [`super::event_target_dispatch`] to keep both files under the
 //! repo's ~1000-line convention.  A `VmObject` has no DOM-tree / shadow
@@ -20,8 +20,8 @@
 #![cfg(feature = "engine")]
 
 use elidex_plugin::EventPhase;
+use elidex_script_session::event_dispatch::phases::{run_phases, Checkpoint, PhaseDriver};
 use elidex_script_session::event_dispatch::ListenerPlanEntry;
-use elidex_script_session::ListenerKind;
 
 use super::super::shape::ShapeId;
 use super::super::value::{
@@ -29,7 +29,7 @@ use super::super::value::{
 };
 use super::super::VmInner;
 use super::dispatch_target::DispatchTarget;
-use super::event_target_dispatch::invoke_listeners_shared;
+use super::event_target_dispatch::VmDriver;
 use super::events::{
     set_event_slot_raw, EventInit, EVENT_SLOT_CURRENT_TARGET, EVENT_SLOT_EVENT_PHASE,
     EVENT_SLOT_TARGET,
@@ -59,7 +59,7 @@ fn vm_event_parent(vm: &VmInner, id: ObjectId) -> Option<ObjectId> {
 /// Whether a listener (normal or event-handler) that WOULD actually run for
 /// an `event_type` dispatch is registered anywhere on `target_id`'s
 /// get-the-parent path.  A faithful predicate for the firing set of
-/// [`build_vm_dispatch_plan`] + [`invoke_listeners_shared`], so a UA-fire can
+/// [`build_vm_dispatch_plan`] + [`run_phases`], so a UA-fire can
 /// skip allocating an event object for a target where nothing would fire
 /// (W3C IDB fires `success` on every request; most are unobserved).  An
 /// entry counts iff BOTH:
@@ -131,18 +131,7 @@ fn vm_collect_listeners(
 ) -> Vec<ListenerPlanEntry> {
     vm.vm_event_listeners
         .get(&id)
-        .map(|listeners| {
-            listeners
-                .iter_matching(event_type)
-                .filter(|e| capture.is_none_or(|cap| e.capture == cap))
-                .map(|e| ListenerPlanEntry {
-                    id: e.id,
-                    once: e.once,
-                    passive: e.passive,
-                    is_handler: matches!(e.kind, ListenerKind::EventHandler { .. }),
-                })
-                .collect()
-        })
+        .map(|listeners| listeners.snapshot_listeners(event_type, capture))
         .unwrap_or_default()
 }
 
@@ -211,43 +200,18 @@ fn vm_propagation_halted(vm: &VmInner, event_id: ObjectId) -> bool {
     )
 }
 
-/// Walk one VM dispatch phase: for each path node set `currentTarget`
-/// (the VM object itself — no element wrapper) + `eventPhase`, then run
-/// the shared §2.9 inner invoke over its listener entries.  Returns
-/// whether any listener threw (OR-accumulated across nodes).
-fn vm_walk_phase(
-    ctx: &mut NativeContext<'_>,
-    event_id: ObjectId,
-    entries: &[(ObjectId, Vec<ListenerPlanEntry>)],
-    phase: EventPhase,
-) -> bool {
-    let mut threw = false;
-    for (node_id, listener_entries) in entries {
-        if vm_propagation_halted(ctx.vm, event_id) {
-            break;
-        }
-        set_event_slot_raw(
-            ctx.vm,
-            event_id,
-            EVENT_SLOT_CURRENT_TARGET,
-            JsValue::Object(*node_id),
-        );
-        set_event_slot_raw(
-            ctx.vm,
-            event_id,
-            EVENT_SLOT_EVENT_PHASE,
-            JsValue::Number(f64::from(phase as u8)),
-        );
-        threw |= invoke_listeners_shared(
-            ctx,
-            event_id,
-            JsValue::Object(*node_id),
-            DispatchTarget::VmObject(*node_id),
-            listener_entries,
-            false,
-        );
+impl PhaseDriver<ObjectId> for VmDriver<'_, '_, ()> {
+    const CHECKPOINT: Checkpoint = Checkpoint::CallbackOnly;
+    const ENTER_EMPTY: bool = true;
+
+    fn halted(&self) -> bool {
+        vm_propagation_halted(self.ctx.vm, self.event_id)
     }
-    threw
+
+    fn enter(&mut self, item: ObjectId, phase: EventPhase) -> Self::Target {
+        self.set_current(item, phase);
+        (DispatchTarget::VmObject(item), item)
+    }
 }
 
 /// Outcome of a `VmObject` dispatch.
@@ -290,24 +254,17 @@ pub(super) fn dispatch_vm_event(
         JsValue::Object(target_id),
     );
 
-    let mut threw = false;
-    // Phase 1: Capture (root → target, exclusive).
-    threw |= vm_walk_phase(ctx, event_id, &plan.capture, EventPhase::Capturing);
-    // Phase 2: At-target.
-    if !vm_propagation_halted(ctx.vm, event_id) {
-        if let Some(at_target) = plan.at_target.as_ref() {
-            threw |= vm_walk_phase(
-                ctx,
-                event_id,
-                std::slice::from_ref(at_target),
-                EventPhase::AtTarget,
-            );
-        }
-    }
-    // Phase 3: Bubble (target → root, exclusive, reversed).
-    if bubbles && !vm_propagation_halted(ctx.vm, event_id) {
-        threw |= vm_walk_phase(ctx, event_id, &plan.bubble, EventPhase::Bubbling);
-    }
+    let threw = run_phases(
+        &mut VmDriver {
+            ctx,
+            event_id,
+            state: (),
+        },
+        &plan.capture,
+        plan.at_target.as_ref(),
+        &plan.bubble,
+        bubbles,
+    );
 
     // Finalize (§2.9 dispatch steps 7–10): clear `currentTarget` + `eventPhase` +
     // the propagation flags so a captured event reads "not dispatching"

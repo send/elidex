@@ -359,7 +359,11 @@ fn cache_put_outcome(
     }
     let resp_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let (url, method, headers) = marshal::resolve_request(ctx, args.first(), "'put' on 'Cache'")?;
-    // §5.4.5: only GET requests can be cached.
+    // §5.4.5 step 4 precedes body consumption. resolve_request returns
+    // the URL serialization, including the normalized scheme.
+    if !url.starts_with("https:") && !url.starts_with("http:") {
+        return Err(VmError::type_error("Cache.put: expected an HTTP(S) URL"));
+    }
     if !method.eq_ignore_ascii_case("GET") {
         return Err(VmError::type_error(
             "Cache.put: request method must be 'GET'",

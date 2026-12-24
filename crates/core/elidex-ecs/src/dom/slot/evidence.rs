@@ -30,8 +30,8 @@ impl EcsDom {
         #[cfg(any(test, feature = "fixtures"))]
         RECOVERY_SWEEPS.with(|count| count.set(count.get() + 1));
         self.projection_recovery_pending = true;
-        self.descendants_version = self.descendants_version.wrapping_add(1);
-        let stamp = self.descendants_version;
+        self.versions.descendants = self.versions.descendants.wrapping_add(1);
+        let stamp = self.versions.descendants;
         let nodes: Vec<_> = self.world.iter().map(|e| e.entity()).collect();
         for node in nodes {
             self.set_descendant_version(node, stamp);

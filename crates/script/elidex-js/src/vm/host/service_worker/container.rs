@@ -21,6 +21,7 @@
 #![cfg(feature = "engine")]
 
 use elidex_api_sw::{SwClientRequest, UpdateViaCache};
+use elidex_api_workers::{validate_worker_type, WorkerScriptError};
 use url::Url;
 
 use super::super::super::coerce::to_string;
@@ -96,7 +97,7 @@ fn require_container(ctx: &NativeContext<'_>, this: JsValue) -> Result<(), VmErr
 
 /// `navigator.serviceWorker.register(scriptURL, options?)` →
 /// `Promise<ServiceWorkerRegistration>` (SW §3.4.3).  The promise is left
-/// pending and settled by a later `Registered` deliver (DR-B'); the four
+/// pending and settled by a later `Registered` deliver (DR-B'); the
 /// client-side validation failures reject it synchronously.
 fn native_container_register(
     ctx: &mut NativeContext<'_>,
@@ -163,16 +164,26 @@ fn register_outcome(ctx: &mut NativeContext<'_>, args: &[JsValue]) -> Result<Obj
     Ok(promise)
 }
 
-/// Read the `RegistrationOptions` dictionary (SW §3.4.3): `scope` (a
-/// `USVString`, default `None`) + `updateViaCache` (default `"imports"`).
+/// Service Workers §3.4.3 step 7. Web IDL §3.2.17 steps 3–4 convert
+/// inherited dictionaries first, then members in lexicographical order.
 fn read_register_options(
     ctx: &mut NativeContext<'_>,
     options: JsValue,
 ) -> Result<(Option<String>, UpdateViaCache), VmError> {
-    let JsValue::Object(opts_id) = options else {
-        return Ok((None, UpdateViaCache::default()));
+    let opts_id = match options {
+        JsValue::Object(id) => id,
+        JsValue::Undefined | JsValue::Null => return Ok((None, UpdateViaCache::default())),
+        _ => return Err(VmError::type_error("Expected RegistrationOptions")),
     };
     let scope = read_string_member(ctx, opts_id, "scope")?;
+    let worker_type = read_string_member(ctx, opts_id, "type")?;
+    // Web IDL §3.2.18 rejects invalid enum values immediately. A module
+    // is valid, so finish converting the dictionary before refusing it.
+    let unsupported = match validate_worker_type(worker_type.as_deref()) {
+        Ok(()) => None,
+        Err(e @ WorkerScriptError::UnsupportedType) => Some(e),
+        Err(e) => return Err(VmError::type_error(e.to_string())),
+    };
     let update_via_cache = match read_string_member(ctx, opts_id, "updateViaCache")? {
         Some(s) => UpdateViaCache::parse(&s).ok_or_else(|| {
             VmError::type_error(
@@ -182,10 +193,13 @@ fn read_register_options(
         })?,
         None => UpdateViaCache::default(),
     };
+    if let Some(e) = unsupported {
+        return Err(VmError::type_error(e.to_string()));
+    }
     Ok((scope, update_via_cache))
 }
 
-/// Read a `USVString` dictionary member, `None` when absent/nullish.
+/// Only undefined selects the default. A null member converts to "null".
 fn read_string_member(
     ctx: &mut NativeContext<'_>,
     opts_id: ObjectId,
@@ -193,7 +207,7 @@ fn read_string_member(
 ) -> Result<Option<String>, VmError> {
     let key = PropertyKey::String(ctx.vm.strings.intern(name));
     let val = ctx.get_property_value(opts_id, key)?;
-    if matches!(val, JsValue::Undefined | JsValue::Null) {
+    if matches!(val, JsValue::Undefined) {
         return Ok(None);
     }
     let sid = to_string(ctx.vm, val)?;
