@@ -408,9 +408,7 @@ pub(crate) fn native_txn_object_store(
             format!("IDBTransaction.objectStore: '{name}' is not in the transaction's scope"),
         ));
     }
-    Ok(JsValue::Object(object_store::create_object_store_wrapper(
-        ctx.vm, &db_name, &name, txn_id,
-    )))
+    object_store::create_object_store_wrapper(ctx, &db_name, &name, txn_id).map(JsValue::Object)
 }
 
 /// `transaction.commit()` (§4.10) — request an explicit commit.

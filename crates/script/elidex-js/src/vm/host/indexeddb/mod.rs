@@ -277,6 +277,8 @@ pub(crate) struct IdbDatabaseState {
 pub(crate) struct IdbObjectStoreState {
     pub(crate) db_name: String,
     pub(crate) store_name: String,
+    /// The store the handle was made for.
+    pub(crate) id: Option<elidex_indexeddb::SourceId>,
     /// Owning `IDBTransaction` `ObjectId`.
     pub(crate) transaction: Option<ObjectId>,
     /// Per-store-instance `IDBIndex` handle cache (§4.5 `index()` NOTE:
@@ -296,6 +298,8 @@ pub(crate) struct IdbIndexState {
     pub(crate) db_name: String,
     pub(crate) store_name: String,
     pub(crate) index_name: String,
+    /// The index the handle was made for; `None` if its creation failed.
+    pub(crate) id: Option<elidex_indexeddb::SourceId>,
     /// The `IDBObjectStore` handle that vended this index (`index.objectStore`
     /// + the source store for cursors opened on the index).
     pub(crate) object_store: ObjectId,

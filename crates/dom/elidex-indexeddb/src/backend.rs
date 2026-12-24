@@ -17,9 +17,10 @@ use rusqlite::{params, OptionalExtension};
 use crate::IdbKey;
 
 /// IDB schema migrations.
-const IDB_MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    sql: "\
+const IDB_MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        sql: "\
 CREATE TABLE IF NOT EXISTS _idb_meta (
     db_name TEXT PRIMARY KEY,
     version INTEGER NOT NULL DEFAULT 0
@@ -41,7 +42,17 @@ CREATE TABLE IF NOT EXISTS _idb_indexes (
     multi_entry INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (db_name, store_name, index_name)
 );",
-}];
+    },
+    // The `SourceId` of each store and index.
+    Migration {
+        version: 2,
+        sql: "\
+ALTER TABLE _idb_stores ADD COLUMN id INTEGER;
+UPDATE _idb_stores SET id = random();
+ALTER TABLE _idb_indexes ADD COLUMN id INTEGER;
+UPDATE _idb_indexes SET id = random();",
+    },
+];
 
 /// Wrapper around a `SqliteConnection` providing IDB operations.
 ///
@@ -279,7 +290,7 @@ impl IdbBackend {
         }
 
         self.conn().execute(
-            "INSERT INTO _idb_stores (db_name, store_name, key_path, auto_increment) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO _idb_stores (db_name, store_name, key_path, auto_increment, id) VALUES (?1, ?2, ?3, ?4, random())",
             params![db_name, store_name, key_path, i32::from(auto_increment)],
         )?;
 
@@ -557,6 +568,33 @@ mod tests {
         let b = mem_backend();
         let err = b.delete_object_store("db", "nope");
         assert!(matches!(err, Err(BackendError::NotFoundError(_))));
+    }
+
+    /// The first version of the schema had no ids.
+    #[test]
+    fn a_stored_database_keeps_its_records_and_gets_ids() {
+        use crate::ops::test_support;
+        let b = mem_backend();
+        let source = |name: &str| crate::RecordSource::ObjectStore {
+            db_name: "db".into(),
+            store_name: name.into(),
+        };
+        for name in ["s", "t"] {
+            b.create_object_store("db", name, None, false).unwrap();
+        }
+        let key = IdbKey::Number(1.0);
+        test_support::put(&b, "db", "s", Some(key.clone()), "1").unwrap();
+        b.conn()
+            .execute_batch(
+                "ALTER TABLE _idb_stores DROP COLUMN id;
+                 ALTER TABLE _idb_indexes DROP COLUMN id;
+                 DELETE FROM _schema_version WHERE version = 2;",
+            )
+            .unwrap();
+        assert!(source("s").id(&b).is_err());
+        let b = IdbBackend::new(b.storage_conn).unwrap();
+        assert_ne!(source("s").id(&b).unwrap(), source("t").id(&b).unwrap());
+        assert_eq!(test_support::keys(&b, "db", "s"), [key]);
     }
 
     #[test]
