@@ -1,6 +1,7 @@
 //! Web IDL §3.9.1, §3.9.6 and §3.9.7. Snapshot keys, never live values.
 use super::super::array_index::OwnKey;
 use super::super::coerce_format::parse_array_index_u32;
+use super::super::exotic_define::Definition;
 use super::super::value::{
     JsValue, NativeContext, ObjectId, ObjectKind, Property, PropertyKey, StringId, VmError,
 };
@@ -17,6 +18,7 @@ pub(in crate::vm) fn supports(kind: &ObjectKind) -> bool {
         | ObjectKind::CSSStyleDeclaration { .. }
         | ObjectKind::CSSRuleStyleDeclaration { .. }
         | ObjectKind::CSSRuleList { .. }
+        | ObjectKind::MediaList { .. }
         | ObjectKind::StyleSheetList { .. } => true,
         #[cfg(feature = "compat-webapi")]
         ObjectKind::Storage { .. } => true,
@@ -107,6 +109,7 @@ fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmEr
             super::css_style_declaration::native_style_length_get
         }
         ObjectKind::CSSRuleList { .. } => super::cssom_sheet::native_rule_list_length_get,
+        ObjectKind::MediaList { .. } => super::cssom_sheet::media_length,
         ObjectKind::StyleSheetList { .. } => super::cssom_sheet::native_style_sheet_list_length_get,
         _ => unreachable!(),
     };
@@ -258,35 +261,40 @@ pub(in crate::vm) fn try_define(
     id: ObjectId,
     key: PropertyKey,
     value: Option<JsValue>,
-) -> Result<bool, VmError> {
+) -> Result<Definition, VmError> {
     let PropertyKey::String(sid) = key else {
-        return Ok(false);
+        return Ok(Definition::Ordinary);
     };
     let data = || value.ok_or_else(|| VmError::type_error("Expected a data descriptor"));
     let obj = vm.get_object(id);
     if !named_only(&obj.kind) {
         if let Some(index) = parse_array_index_u32(vm.strings.get(sid)) {
             if !has_indexed_setter(vm, id) {
-                return Err(VmError::type_error("Cannot define read-only index"));
+                return Ok(Definition::Refused("Cannot define read-only index"));
             }
-            return set_option(vm, id, index, data()?);
+            set_option(vm, id, index, data()?)?;
+            return Ok(Definition::Accepted);
         }
     }
     let raw = JsValue::String(sid);
     let result = match obj.kind {
         ObjectKind::DOMStringMap { .. } => super::dataset::try_set(vm, id, raw, data()?),
-        _ if obj.storage.get(key, &vm.shapes).is_some() => return Ok(false),
+        _ if obj.storage.get(key, &vm.shapes).is_some() => return Ok(Definition::Ordinary),
         #[cfg(feature = "compat-webapi")]
         ObjectKind::Storage { .. } => super::storage::try_set(vm, id, raw, data()?),
         ObjectKind::HtmlCollection | ObjectKind::NamedNodeMap => {
             if supports_key(vm, id, sid)? {
-                return Err(VmError::type_error(
+                return Ok(Definition::Refused(
                     "Cannot define read-only named property",
                 ));
             }
-            return Ok(false);
+            return Ok(Definition::Ordinary);
         }
-        _ => return Ok(false),
+        _ => return Ok(Definition::Ordinary),
     };
-    Ok(result.transpose()?.is_some())
+    Ok(if result.transpose()?.is_some() {
+        Definition::Accepted
+    } else {
+        Definition::Ordinary
+    })
 }

@@ -139,6 +139,34 @@ impl VmInner {
                 // will chain here via the same pattern.
                 #[cfg(feature = "engine")]
                 self.html_element_prototype,
+                #[cfg(feature = "engine")]
+                self.svg_element_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.svg_animated_string_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.svg_graphics_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.svg_a_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.svg_style_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.svg_script_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.mathml_element_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
                 #[cfg(not(feature = "engine"))]
                 None,
                 // 26 + 1 (DOMException) = 27.
@@ -486,6 +514,16 @@ impl VmInner {
                 self.screen_instance,
                 #[cfg(not(feature = "engine"))]
                 None,
+                // The Window's `location` and `document` getters answer from
+                // these two; no property holds the objects.
+                #[cfg(feature = "engine")]
+                self.location_instance,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.associated_document,
+                #[cfg(not(feature = "engine"))]
+                None,
                 #[cfg(feature = "engine")]
                 self.visual_viewport_prototype,
                 #[cfg(not(feature = "engine"))]
@@ -602,6 +640,18 @@ impl VmInner {
                 None,
                 #[cfg(feature = "engine")]
                 self.css_style_rule_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.css_media_rule_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.css_supports_rule_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.css_media_list_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]

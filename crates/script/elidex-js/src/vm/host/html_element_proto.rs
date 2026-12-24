@@ -70,11 +70,14 @@
 
 #![cfg(feature = "engine")]
 
+mod rendered_text;
+
 use super::super::shape;
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::{NativeFn, VmInner};
+use rendered_text::{inner_text_set, outer_text_set, rendered_text_get};
 
 impl VmInner {
     /// Allocate `HTMLElement.prototype` with `Element.prototype` as
@@ -98,8 +101,39 @@ impl VmInner {
             extensible: true,
         });
         self.html_element_prototype = Some(proto_id);
-        self.install_html_element_methods(proto_id);
         self.install_html_element_idl_attrs(proto_id);
+        self.install_element_mixins(proto_id);
+    }
+
+    // HTMLOrSVGOrMathMLElement, GlobalEventHandlers and CSSOM §6.6
+    // ElementCSSInlineStyle on each of the three interface prototypes.
+    pub(super) fn install_element_mixins(&mut self, proto_id: ObjectId) {
+        self.install_html_element_methods(proto_id);
+        for (name, get, set) in [
+            (
+                self.well_known.nonce,
+                native_nonce_get as NativeFn,
+                native_nonce_set as NativeFn,
+            ),
+            (
+                self.well_known.autofocus,
+                native_autofocus_get,
+                native_autofocus_set,
+            ),
+            (
+                self.well_known.tab_index,
+                native_tab_index_get,
+                native_tab_index_set,
+            ),
+        ] {
+            self.install_accessor_pair(
+                proto_id,
+                name,
+                get,
+                Some(set),
+                shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+            );
+        }
         // `dataset` accessor — returns an identity-preserving
         // `DOMStringMap` wrapper backed by the element's `data-*`
         // attributes (WHATWG HTML §3.2.6).
@@ -152,7 +186,7 @@ impl VmInner {
         }
     }
 
-    /// Install the 16 HTMLElement IDL attribute accessors (§3.2.8 /
+    /// Install the HTMLElement-specific IDL attribute accessors (§3.2.8 /
     /// §6.6 / §6.7).  Read/write attrs install as `WEBIDL_RO_ACCESSOR`
     /// (accessor pair, configurable=true, enumerable=true matching
     /// WebIDL `[Unscopable]` defaults — same shape category as
@@ -168,8 +202,17 @@ impl VmInner {
                 native_access_key_set as NativeFn,
             ),
             (self.well_known.lang, native_lang_get, native_lang_set),
+            (
+                self.well_known.inner_text,
+                rendered_text_get,
+                inner_text_set,
+            ),
+            (
+                self.well_known.outer_text,
+                rendered_text_get,
+                outer_text_set,
+            ),
             (self.well_known.title, native_title_get, native_title_set),
-            (self.well_known.nonce, native_nonce_get, native_nonce_set),
             // Enumerated / limited-to-known-values — getter
             // canonicalises (empty / lowercase), setter is verbatim.
             (self.well_known.dir, native_dir_get, native_dir_set),
@@ -195,11 +238,6 @@ impl VmInner {
             ),
             // Boolean reflect (attr presence ↔ IDL boolean).
             (self.well_known.hidden, native_hidden_get, native_hidden_set),
-            (
-                self.well_known.autofocus,
-                native_autofocus_get,
-                native_autofocus_set,
-            ),
             // Boolean attrs driven by content value (not presence).
             (
                 self.well_known.draggable,
@@ -215,13 +253,6 @@ impl VmInner {
                 self.well_known.spellcheck,
                 native_spellcheck_get,
                 native_spellcheck_set,
-            ),
-            // Long reflect with per-element default (link / form
-            // controls / contenteditable → 0; others → −1).
-            (
-                self.well_known.tab_index,
-                native_tab_index_get,
-                native_tab_index_set,
             ),
         ] {
             self.install_accessor_pair(
@@ -499,14 +530,14 @@ fn native_lang_set(
 }
 
 // ---- title ----
-fn native_title_get(
+pub(super) fn native_title_get(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     string_reflect_get(ctx, this, "title", "title")
 }
-fn native_title_set(
+pub(super) fn native_title_set(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],

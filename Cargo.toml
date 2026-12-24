@@ -293,6 +293,12 @@ elidex-wpt = { path = "crates/tools/elidex-wpt" }
 [profile.dev]
 debug = 0
 
+# The RSA tests spend nearly all their time in its arithmetic: without this
+# those of elidex-api-crypto take ten times as long. Overflow checks and debug
+# assertions stay on.
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+
 [profile.release]
 lto = true
 codegen-units = 1

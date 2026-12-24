@@ -42,6 +42,8 @@ pub struct CollectedStylesheet {
     pub parsed: Arc<Stylesheet>,
     /// The owner's `sheet_version` at parse time.
     pub version: u64,
+    source: Option<Arc<str>>,
+    registry: Option<Arc<elidex_plugin::CssPropertyRegistry>>,
 }
 
 /// Assemble the document's cascade-input stylesheets from the DOM —
@@ -76,15 +78,35 @@ pub fn collect_document_stylesheets(
     dom: &mut EcsDom,
     parse_fn: impl Fn(&str) -> Arc<Stylesheet>,
 ) -> Vec<Arc<Stylesheet>> {
+    collect_with_registry(document, dom, None, parse_fn)
+}
+
+/// Include the author parser's registry in the cache key. Loader replacement
+/// can install a different link source with the same initial version.
+pub fn collect_with_registry(
+    document: Entity,
+    dom: &mut EcsDom,
+    registry: Option<&Arc<elidex_plugin::CssPropertyRegistry>>,
+    parse_fn: impl Fn(&str) -> Arc<Stylesheet>,
+) -> Vec<Arc<Stylesheet>> {
     let owners = collect_stylesheet_owners(document, dom);
     let mut sheets = Vec::with_capacity(owners.len());
     for owner in owners {
         let version = sheet_version(owner, dom);
+        let source = dom
+            .world()
+            .get::<&elidex_ecs::LinkStylesheet>(owner)
+            .ok()
+            .map(|link| Arc::clone(&link.source));
         let cached = dom
             .world()
             .get::<&CollectedStylesheet>(owner)
             .ok()
-            .filter(|c| c.version == version)
+            .filter(|c| {
+                c.version == version
+                    && c.source.as_ref().map(Arc::as_ptr) == source.as_ref().map(Arc::as_ptr)
+                    && c.registry.as_ref().map(Arc::as_ptr) == registry.map(Arc::as_ptr)
+            })
             .map(|c| Arc::clone(&c.parsed));
         if let Some(parsed) = cached {
             sheets.push(parsed);
@@ -100,9 +122,15 @@ pub fn collect_document_stylesheets(
         // very versions the collect compares (and the document-root change
         // signal) on every re-parse — self-triggering re-parse + spurious
         // renders (E11 false-positive direction).
-        let _ = dom
-            .world_mut()
-            .insert_one(owner, CollectedStylesheet { parsed, version });
+        let _ = dom.world_mut().insert_one(
+            owner,
+            CollectedStylesheet {
+                parsed,
+                version,
+                source,
+                registry: registry.cloned(),
+            },
+        );
     }
     sheets
 }
@@ -149,7 +177,7 @@ mod tests {
         let _ = dom.world_mut().insert_one(
             link,
             LinkStylesheet {
-                source: css.to_string(),
+                source: css.into(),
                 href: "https://example.test/sheet.css".to_string(),
                 version: 1,
             },
@@ -162,18 +190,10 @@ mod tests {
     /// returns the sentinel; a re-parse would return the real rules again.
     fn sentinel_swap_cached(dom: &mut EcsDom, owners: &[Entity]) {
         for &owner in owners {
-            let version = dom
-                .world()
-                .get::<&CollectedStylesheet>(owner)
+            dom.world_mut()
+                .get::<&mut CollectedStylesheet>(owner)
                 .expect("stamped by a prior collect")
-                .version;
-            let _ = dom.world_mut().insert_one(
-                owner,
-                CollectedStylesheet {
-                    parsed: Arc::new(Stylesheet::default()),
-                    version,
-                },
-            );
+                .parsed = Arc::new(Stylesheet::default());
         }
     }
 
@@ -409,5 +429,21 @@ mod tests {
         assert_eq!(dom.slot_projection_work_fixture()[0], fresh);
         dom.rev_version(host);
         assert_eq!(dom.checked_composed_children(slot), (vec![link, a], Ok(())));
+    }
+    #[test]
+    fn inline_css_joins_units_before_projection() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let style = dom.create_element_ownerless_fixture("style", Attributes::default());
+        assert!(dom.append_child(doc, style));
+        for unit in [0xd83d, 0xde00, 0xd800] {
+            let text =
+                dom.create_text_ownerless_fixture(elidex_plugin::DomString::from_units(vec![unit]));
+            assert!(dom.append_child(style, text));
+        }
+        assert_eq!(
+            crate::cssom_sheet::with_owner_source(style, &dom, str::to_owned),
+            "😀�"
+        );
     }
 }

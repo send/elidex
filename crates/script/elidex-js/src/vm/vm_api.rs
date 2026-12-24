@@ -358,12 +358,12 @@ impl Vm {
                 *entity_bits = target_bits;
             }
         }
-        // Refresh the `document` global so JS code (and listener
-        // bodies) sees the just-bound document entity.  Wrapper
-        // identity is preserved across bind/unbind cycles via
-        // `HostData::wrapper_cache` — repeated binds with the
-        // same document entity return the same ObjectId.
-        self.install_document_global();
+        // What the `document` getter answers from now on. Wrapper identity is
+        // preserved across bind/unbind cycles via `HostData::wrapper_cache` —
+        // repeated binds with the same document entity return the same
+        // ObjectId. A bind writes no property of the global object.
+        let wrapper = self.inner.create_element_wrapper(document);
+        self.inner.associated_document = Some(wrapper);
 
         // S5-2 (Codex R6-D): seed the VisualViewport producer's diff prior to the
         // load-time viewport on the FIRST bind — BEFORE any resize turn mutates

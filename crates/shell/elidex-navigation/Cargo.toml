@@ -11,11 +11,8 @@ keywords = ["browser-engine", "navigation"]
 categories = ["web-programming"]
 
 [dependencies]
-elidex-style.workspace = true
 elidex-ecs.workspace = true
 elidex-html-parser.workspace = true
-elidex-css.workspace = true
-elidex-dom-compat.workspace = true
 elidex-net.workspace = true
 elidex-plugin.workspace = true
 elidex-script-element.workspace = true
@@ -27,7 +24,6 @@ url.workspace = true
 
 [dev-dependencies]
 elidex-net = { workspace = true, features = ["test-hooks"] }
-elidex-css-anim.workspace = true
 elidex-ecs = { workspace = true, features = ["fixtures"] }
 
 [lints]

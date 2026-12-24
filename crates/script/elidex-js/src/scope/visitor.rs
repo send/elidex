@@ -154,7 +154,15 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             if let Some(h) = handler {
                 state.push_stmt_scope(stmt_id, ScopePart::Catch, ScopeKind::Catch, h.span);
                 if let Some(p) = h.param {
-                    visit_pattern_binding(prog, state, p, BindingKind::CatchParam);
+                    // ECMA-262 §14.15.2 creates every name of a pattern
+                    // uninitialized, and §14.15.1 rejects a repeated name and
+                    // one that the block declares again: the rules of `let`.
+                    // `CatchParam` is the parameter that is one identifier.
+                    let kind = match prog.patterns.get(p).kind {
+                        PatternKind::Identifier(_) => BindingKind::CatchParam,
+                        _ => BindingKind::Let,
+                    };
+                    visit_pattern_binding(prog, state, p, kind);
                 }
                 for &s in &h.body {
                     visit_stmt(prog, state, s);
@@ -237,6 +245,9 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
     }
 
     let expr = prog.exprs.get(expr_id);
+    if let ExprKind::Identifier(name) = expr.kind {
+        state.record_reference(name);
+    }
     match &expr.kind {
         // ECMA-262 §15.7.1: ContainsArguments (§15.7.9) of a
         // ClassStaticBlockStatementList or of a field's Initializer is a
@@ -719,7 +730,7 @@ fn visit_pattern_binding(
             let pat_span = pat.span;
             let scope = if kind == BindingKind::Var {
                 let vs = state.var_scope();
-                // S7: var declarations must not shadow catch parameters when hoisted
+                // S7: the catch scopes that a hoisted var passes through
                 state.check_var_catch_conflict(prog, name, pat_span, vs);
                 vs
             } else {

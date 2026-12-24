@@ -150,7 +150,7 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
                     ..ResolvedTrack::from_fixed_size(0.0)
                 }
             } else {
-                initialize_track(def, available)
+                initialize_track(def, input.available)
             }
         })
         .collect();
@@ -161,7 +161,9 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
     // The growth limit of a fit-content() track is at most its argument.
     for (track, def) in tracks.iter_mut().zip(definitions) {
         if let TrackSize::FitContent(cap) = def {
-            track.limit = track.limit.min(*cap).max(track.base);
+            if let Some(limit) = cap.used_value(input.available) {
+                track.limit = track.limit.min(limit).max(track.base);
+            }
         }
     }
 
@@ -188,7 +190,8 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
 ///
 /// Sets base size to the track minimum and growth limit to the track maximum.
 /// Intrinsic tracks start at 0 base / infinity limit (before item contributions).
-fn initialize_track(def: &TrackSize, available: f32) -> ResolvedTrack {
+fn initialize_track(def: &TrackSize, available: Option<f32>) -> ResolvedTrack {
+    let percentage_basis = available.unwrap_or(0.0);
     let track = |base, limit, min_fn, max_fn| ResolvedTrack {
         base,
         limit,
@@ -202,16 +205,22 @@ fn initialize_track(def: &TrackSize, available: f32) -> ResolvedTrack {
     let unbounded = |max_fn| track(0.0, f32::INFINITY, TrackBreadth::Auto, max_fn);
     match def {
         TrackSize::Length(px) => ResolvedTrack::from_fixed_size(*px),
-        TrackSize::Percentage(pct) => ResolvedTrack::from_fixed_size(available * pct / 100.0),
+        TrackSize::Percentage(pct) => {
+            ResolvedTrack::from_fixed_size(percentage_basis * pct / 100.0)
+        }
         TrackSize::Fr(f) => unbounded(TrackBreadth::Fr(*f)),
         TrackSize::Auto => unbounded(TrackBreadth::Auto),
-        TrackSize::FitContent(limit) => unbounded(TrackBreadth::FitContent(*limit)),
+        // §7.2.1: a percentage of an indefinite space is no limit.
+        TrackSize::FitContent(cap) => unbounded(
+            cap.used_value(available)
+                .map_or(TrackBreadth::MaxContent, TrackBreadth::FitContent),
+        ),
         TrackSize::MinMax(min_breadth, max_breadth) => ResolvedTrack {
             written_minimum: matches!(**max_breadth, TrackBreadth::Fr(_))
                 && is_intrinsic_breadth(min_breadth),
             ..track(
-                resolve_breadth_as_min(min_breadth, available, 0.0, 0.0),
-                resolve_breadth_as_max(max_breadth, available, 0.0, 0.0),
+                resolve_breadth_as_min(min_breadth, percentage_basis, 0.0, 0.0),
+                resolve_breadth_as_max(max_breadth, percentage_basis, 0.0, 0.0),
                 (**min_breadth).clone(),
                 (**max_breadth).clone(),
             )
@@ -636,8 +645,25 @@ mod tests {
     }
 
     #[test]
+    fn fit_content_uses_the_available_axis() {
+        use elidex_plugin::Dimension;
+        for cap in [Dimension::Length(50.), Dimension::Percentage(25.)] {
+            let tracks = sized(
+                &[TrackSize::FitContent(cap)],
+                200.,
+                &[contrib(0, 1, 10., 120.)],
+                false,
+            );
+            assert_eq!(tracks[0].size, 50.);
+        }
+    }
+
+    #[test]
     fn fit_content_spanning() {
-        let defs = vec![TrackSize::FitContent(150.0), TrackSize::Auto];
+        let defs = vec![
+            TrackSize::FitContent(elidex_plugin::Dimension::Length(150.0)),
+            TrackSize::Auto,
+        ];
         let contribs = vec![contrib(0, 1, 30.0, 200.0), contrib(1, 1, 20.0, 60.0)];
         let tracks = sized(&defs, 500.0, &contribs, false);
         // FitContent(150) is intrinsic: base=30 (min-content), limit capped at min(150, 200)=150.

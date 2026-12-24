@@ -310,6 +310,52 @@ impl PropertyStorage {
         }
     }
 
+    /// Whether positions cached for `layout` hold in this storage.
+    #[inline]
+    pub(super) fn has_layout(&self, layout: super::ic::LayoutId) -> bool {
+        use super::ic::LayoutId;
+        match (self, layout) {
+            (Self::Shaped { shape, .. }, LayoutId::Shape(cached)) => *shape == cached,
+            (Self::Dictionary(dict), LayoutId::Dictionary(cached)) => dict.layout() == cached,
+            _ => false,
+        }
+    }
+
+    /// The layout an inline cache records. A dictionary without a number takes
+    /// the next one.
+    pub(super) fn layout_id(&mut self, next_dictionary: &mut u64) -> super::ic::LayoutId {
+        match self {
+            Self::Shaped { shape, .. } => super::ic::LayoutId::Shape(*shape),
+            Self::Dictionary(dict) => {
+                super::ic::LayoutId::Dictionary(dict.assign_layout(next_dictionary))
+            }
+        }
+    }
+
+    /// The value of `key` and the position where [`Self::value_at`] finds it.
+    pub(super) fn find(
+        &self,
+        key: PropertyKey,
+        shapes: &[super::shape::Shape],
+    ) -> Option<(usize, &PropertyValue)> {
+        match self {
+            Self::Shaped { shape, slots, .. } => {
+                let position = usize::from(shapes[*shape as usize].lookup(key)?.0);
+                Some((position, &slots[position]))
+            }
+            Self::Dictionary(dict) => dict.find(key).map(|(position, p)| (position, &p.slot)),
+        }
+    }
+
+    /// The value at a position that holds in this storage.
+    #[inline]
+    pub(super) fn value_at(&self, position: u16) -> PropertyValue {
+        match self {
+            Self::Shaped { slots, .. } => slots[usize::from(position)],
+            Self::Dictionary(dict) => dict.at(usize::from(position)).slot,
+        }
+    }
+
     /// Iterate all properties in insertion order as `(key, &value, attrs)`.
     pub fn iter_properties<'a>(
         &'a self,
@@ -736,6 +782,10 @@ pub struct NativeFunction {
     /// property it serves, instead of one monomorphized fn per property.
     /// `None` for ordinary natives. WebIDL §3.7.6 (Attributes).
     pub bound_key: Option<StringId>,
+    /// Set on a getter that only answers one object of the realm: a read may
+    /// take that answer without the call (`VmInner::call_getter`).
+    #[cfg(feature = "engine")]
+    pub(crate) realm_object: Option<super::host::window::RealmObject>,
 }
 
 /// Context passed to native functions, providing mutable access to the VM.

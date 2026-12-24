@@ -18,7 +18,7 @@ fn auto_rows() {
         = align-content center
         G;height:300px;align-content:center{20}{50}
         0 0 300 300 | 0 115 300 20 | 0 135 300 50
-        = align-content start: #11-content-alignment-start-end-keywords-dropped
+        = align-content start
         G;height:300px;align-content:start{20}{50}
         0 0 300 300 | 0 0 300 20 | 0 20 300 50
         = height above max-height
@@ -38,7 +38,7 @@ fn auto_columns() {
         = justify-content stretch
         G;grid-template-columns:auto auto;justify-content:stretch{width:20px;height:10px}{width:50px;height:10px}
         0 0 300 10 | 0 0 20 10 | 135 0 50 10
-        = justify-content start: #11-content-alignment-start-end-keywords-dropped
+        = justify-content start
         G;grid-template-columns:auto auto;justify-content:start{width:20px;height:10px}{width:50px;height:10px}
         0 0 300 10 | 0 0 20 10 | 20 0 50 10
         = no item
@@ -88,4 +88,16 @@ fn flex_factors_below_one() {
         0 0 0 10 | 0 0 80 10
         ",
     );
+}
+
+#[test]
+fn place_shorthands_position_tracks_and_items() {
+    check("
+        = center the track and the item
+        G;height:300px;grid-template-columns:200px;grid-template-rows:100px;place-content:center;place-items:center{width:100px;height:20px}
+        0 0 300 300 | 100 140 100 20
+        = override item alignment on both axes
+        G;height:300px;grid-template-columns:200px;grid-template-rows:100px;place-content:end start;place-items:center{width:100px;height:20px;place-self:start end}
+        0 0 300 300 | 100 200 100 20
+    ");
 }

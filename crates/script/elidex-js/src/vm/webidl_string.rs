@@ -8,10 +8,5 @@ pub(super) fn to_usv_string(
     value: JsValue,
 ) -> Result<StringId, VmError> {
     let id = super::coerce::to_string(ctx.vm, value)?;
-    let units = ctx.vm.strings.get(id);
-    if char::decode_utf16(units.iter().copied()).all(|unit| unit.is_ok()) {
-        return Ok(id);
-    }
-    let scalar = ctx.vm.strings.get_utf8(id);
-    Ok(ctx.vm.strings.intern(&scalar))
+    Ok(ctx.vm.strings.intern_well_formed(id))
 }

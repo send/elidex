@@ -31,14 +31,18 @@ pub(super) fn run_event_loop(state: &mut ContentState) {
 /// animation/timer timeout inputs. A pending in-process child rendering update
 /// (an iframe registered after this turn's `re_render_all_iframes`) folds in the
 /// same way, and so is an in-process child's earliest timer deadline, so step 5 renders /
-/// ticks it without a poll-interval delay. Timer deadlines only shorten the wait: the poll
+/// ticks it without a poll-interval delay. A frame element's `load` event that is
+/// still to fire folds in too. Timer deadlines only shorten the wait: the poll
 /// interval is an upper bound because periodic work (caret blink) runs on poll turns.
 pub(super) fn idle_wait_timeout(
     state: &mut ContentState,
     last_frame: Instant,
     now: Instant,
 ) -> Duration {
-    if state.traversal_queue.is_empty() && !iframe::any_iframe_needs_render(state) {
+    if state.traversal_queue.is_empty()
+        && !iframe::any_iframe_needs_render(state)
+        && !state.iframes.has_finished_documents()
+    {
         // Parent and in-process child timers share one earliest deadline.
         let timer_timeout = [
             state.pipeline.runtime.next_timer_deadline(),
@@ -77,8 +81,19 @@ pub(super) fn idle_wait_timeout(
 /// replay channel. Returns
 /// [`ControlFlow::Break`] to stop the loop (Shutdown / channel disconnect),
 /// [`ControlFlow::Continue`] otherwise.
-#[allow(clippy::too_many_lines)] // Event loop with iframe integration.
 pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> ControlFlow<()> {
+    // `idle_wait_timeout` never exceeds the poll interval, so this caps nothing.
+    pump_turn_within(state, last_frame, DEFAULT_POLL_INTERVAL)
+}
+
+/// [`pump_turn`] that waits at most `max_wait` for a message. A test that sends no
+/// message passes zero, so that its turns do not each wait out the poll interval.
+#[allow(clippy::too_many_lines)] // Event loop with iframe integration.
+fn pump_turn_within(
+    state: &mut ContentState,
+    last_frame: &mut Instant,
+    max_wait: Duration,
+) -> ControlFlow<()> {
     {
         // === Step 0: entry invariant (DOCUMENTED, not a live guard) ===
         // Teardown safety is enforced at the SEAM BOUNDARY, not by the post-drain checks
@@ -119,7 +134,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // Phase-2 apply (step 3, before it) and the R9 bottom drain (step 6, after it)
         // — retiring the old top-of-turn replay batch (a 2nd dispatch channel; §0).
         let msg: Option<BrowserToContent> = if state.deferred_reentrant_messages.is_empty() {
-            let timeout = idle_wait_timeout(state, *last_frame, Instant::now());
+            let timeout = idle_wait_timeout(state, *last_frame, Instant::now()).min(max_wait);
             match state.channel.recv_timeout(timeout) {
                 Ok(m) => Some(m),
                 Err(RecvTimeoutError::Timeout) => None,
@@ -284,6 +299,9 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
             .iframes
             .inbox
             .deliver(&mut state.pipeline, &mut render);
+        // After the delivery: what a frame posted in its initial scripts arrives
+        // before its element's `load`.
+        iframe::fire_finished_frame_loads(state, &mut render);
 
         for change in state.pipeline.runtime.take_pending_storage_changes() {
             let _ = state.channel.send(ContentToBrowser::StorageChanged {

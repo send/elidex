@@ -1,10 +1,11 @@
 //! Resolution helpers for CSS grid properties.
 
+pub(crate) use elidex_plugin::css_resolve::grid::resolve_auto_track_list;
+use elidex_plugin::css_resolve::grid::resolve_track_size;
 use elidex_plugin::{
-    css_resolve::resolve_length, CssValue, GridLine, GridTemplateAreas, GridTrackList,
-    ResolveContext, TrackBreadth, TrackSection, TrackSize,
+    AutoRepeatMode, CssValue, GridLine, GridTemplateAreas, GridTrackList, ResolveContext,
+    TrackSection,
 };
-use elidex_plugin::{AutoRepeatMode, LengthUnit};
 
 /// Resolve a track list `CssValue` to `GridTrackList`.
 pub(crate) fn resolve_track_list(value: &CssValue, ctx: &ResolveContext) -> GridTrackList {
@@ -52,28 +53,17 @@ pub(crate) fn resolve_track_list(value: &CssValue, ctx: &ResolveContext) -> Grid
                 after,
             }))
         }
-        // Single fit-content() or minmax() — these are CssValue::List but represent one track.
-        CssValue::List(items)
-            if items
-                .first()
-                .and_then(|v| v.as_keyword())
-                .is_some_and(|k| k == "fit-content" || k == "minmax") =>
-        {
-            GridTrackList::Explicit(TrackSection::from_tracks(vec![resolve_single_track(
-                value, ctx,
-            )]))
-        }
         // Check for named-tracks marker
         CssValue::List(items)
             if items.first() == Some(&CssValue::Keyword("named-tracks".to_string())) =>
         {
             GridTrackList::Explicit(resolve_named_track_section(items, ctx))
         }
-        CssValue::List(items) => GridTrackList::Explicit(TrackSection::from_tracks(
-            items.iter().map(|v| resolve_single_track(v, ctx)).collect(),
-        )),
+        CssValue::List(items) | CssValue::SpaceList(items) => GridTrackList::Explicit(
+            TrackSection::from_tracks(items.iter().map(|v| resolve_track_size(v, ctx)).collect()),
+        ),
         // Single track size (grid-template-columns: 100px)
-        other => GridTrackList::Explicit(TrackSection::from_tracks(vec![resolve_single_track(
+        other => GridTrackList::Explicit(TrackSection::from_tracks(vec![resolve_track_size(
             other, ctx,
         )])),
     }
@@ -88,7 +78,7 @@ fn resolve_track_section(value: &CssValue, ctx: &ResolveContext) -> TrackSection
             resolve_named_track_section(items, ctx)
         }
         CssValue::List(items) => {
-            TrackSection::from_tracks(items.iter().map(|v| resolve_single_track(v, ctx)).collect())
+            TrackSection::from_tracks(items.iter().map(|v| resolve_track_size(v, ctx)).collect())
         }
         _ => TrackSection::default(),
     }
@@ -118,7 +108,7 @@ fn resolve_named_track_section(items: &[CssValue], ctx: &ResolveContext) -> Trac
             if line_names.len() == tracks.len() {
                 line_names.push(vec![]);
             }
-            tracks.push(resolve_single_track(&rest[i], ctx));
+            tracks.push(resolve_track_size(&rest[i], ctx));
             i += 1;
         }
     }
@@ -128,91 +118,6 @@ fn resolve_named_track_section(items: &[CssValue], ctx: &ResolveContext) -> Trac
     }
 
     TrackSection { tracks, line_names }
-}
-
-/// Resolve a single `CssValue` to `TrackSize`.
-fn resolve_single_track(value: &CssValue, ctx: &ResolveContext) -> TrackSize {
-    match value {
-        CssValue::Length(v, LengthUnit::Fr) => TrackSize::Fr(*v),
-        CssValue::Calc(expr) => elidex_plugin::css_resolve::absolute_calc(expr, ctx)
-            .map_or(TrackSize::Auto, |px| TrackSize::Length(px.max(0.))),
-        CssValue::Length(v, unit) => TrackSize::Length(resolve_length(*v, *unit, ctx)),
-        CssValue::Percentage(p) => TrackSize::Percentage(*p),
-        CssValue::Keyword(k) => match k.as_str() {
-            "min-content" => TrackSize::MinMax(
-                Box::new(TrackBreadth::MinContent),
-                Box::new(TrackBreadth::MinContent),
-            ),
-            "max-content" => TrackSize::MinMax(
-                Box::new(TrackBreadth::MaxContent),
-                Box::new(TrackBreadth::MaxContent),
-            ),
-            _ => TrackSize::Auto,
-        },
-        CssValue::List(items)
-            if items.first() == Some(&CssValue::Keyword("fit-content".to_string())) =>
-        {
-            // fit-content(<length-percentage>): resolve the limit argument.
-            let limit = items.get(1).map_or(0.0, |v| match v {
-                CssValue::Length(px, unit) => resolve_length(*px, *unit, ctx),
-                CssValue::Percentage(pct) => {
-                    // Percentage resolved against viewport width as approximation.
-                    // Correct resolution against the grid container's available space
-                    // happens in track sizing (CSS Grid §7.2.4).
-                    ctx.viewport.width * pct / 100.0
-                }
-                _ => 0.0,
-            });
-            TrackSize::FitContent(limit)
-        }
-        CssValue::List(items)
-            if items.first() == Some(&CssValue::Keyword("minmax".to_string())) =>
-        {
-            let min = items
-                .get(1)
-                .map_or(TrackBreadth::Auto, |v| resolve_breadth(v, ctx));
-            let max = items
-                .get(2)
-                .map_or(TrackBreadth::Auto, |v| resolve_breadth(v, ctx));
-            TrackSize::MinMax(Box::new(min), Box::new(max))
-        }
-        _ => TrackSize::Auto,
-    }
-}
-
-/// Resolve a breadth value inside `minmax()`.
-fn resolve_breadth(value: &CssValue, ctx: &ResolveContext) -> TrackBreadth {
-    match value {
-        CssValue::Length(v, LengthUnit::Fr) => TrackBreadth::Fr(*v),
-        CssValue::Calc(expr) => elidex_plugin::css_resolve::absolute_calc(expr, ctx)
-            .map_or(TrackBreadth::Auto, |px| TrackBreadth::Length(px.max(0.))),
-        CssValue::Length(v, unit) => TrackBreadth::Length(resolve_length(*v, *unit, ctx)),
-        CssValue::Percentage(p) => TrackBreadth::Percentage(*p),
-        CssValue::Keyword(k) => match k.as_str() {
-            "min-content" => TrackBreadth::MinContent,
-            "max-content" => TrackBreadth::MaxContent,
-            _ => TrackBreadth::Auto,
-        },
-        CssValue::List(items)
-            if items.first() == Some(&CssValue::Keyword("fit-content".to_string())) =>
-        {
-            let limit = items.get(1).map_or(0.0, |v| match v {
-                CssValue::Length(px, unit) => resolve_length(*px, *unit, ctx),
-                CssValue::Percentage(pct) => ctx.viewport.width * pct / 100.0,
-                _ => 0.0,
-            });
-            TrackBreadth::FitContent(limit)
-        }
-        _ => TrackBreadth::Auto,
-    }
-}
-
-/// Resolve a `CssValue` to a `Vec<TrackSize>` for grid-auto-columns/rows.
-pub(crate) fn resolve_auto_track_list(value: &CssValue, ctx: &ResolveContext) -> Vec<TrackSize> {
-    match value {
-        CssValue::List(items) => items.iter().map(|v| resolve_single_track(v, ctx)).collect(),
-        _ => vec![resolve_single_track(value, ctx)],
-    }
 }
 
 /// Resolve a grid line value.

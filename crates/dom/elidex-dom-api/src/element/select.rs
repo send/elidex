@@ -260,17 +260,22 @@ fn append_blank_options(select: Entity, n: usize, session: &mut SessionCore, dom
     let options: Vec<_> = (0..n)
         .map(|_| dom.create_element_with_owner("option", Attributes::default(), owner))
         .collect();
-    let _ = dom.insert_children_before(fragment, &options, None);
-    let records = apply_append_child(dom, select, fragment);
-    for record in records {
-        session.push_notify_record(record);
+    if dom.insert_children_before(fragment, &options, None) {
+        for record in apply_append_child(dom, select, fragment) {
+            session.push_notify_record(record);
+        }
+    } else {
+        for option in options {
+            if dom.get_parent(option).is_none() {
+                let _ = dom.destroy_entity(option);
+            }
+        }
     }
-    // Free the now-empty transient fragment (B1.2b leak discipline — the
-    // fragment-expand leaves it childless; never destroy one still holding
-    // nodes, e.g. if the append failed).
-    if dom.children_iter(fragment).next().is_none() {
-        let _ = dom.destroy_entity(fragment);
-    }
+    crate::child_node::destroy_temp_fragment(
+        dom,
+        fragment,
+        crate::child_node::FragmentContents::Private,
+    );
 }
 
 /// HTML §2.6.4.3 setting new and existing indexed properties.
@@ -401,5 +406,26 @@ impl DomApiHandler for OptionsSetLength {
             });
         }
         Ok(JsValue::Undefined)
+    }
+}
+
+#[cfg(test)]
+mod fragment_tests {
+    use super::*;
+
+    #[test]
+    fn blank_options_reclaim_the_private_fragment_even_if_append_fails() {
+        let mut dom = EcsDom::new();
+        let document = dom.create_document_root();
+        let owner = dom.node_document_for_new_nodes(document);
+        let select = dom.create_element_with_owner("select", Attributes::default(), owner);
+        let mut session = SessionCore::new();
+        let before = dom.world().len();
+        append_blank_options(select, 2, &mut session, &mut dom);
+        assert_eq!(dom.world().len(), before + 2);
+        assert!(dom.despawn_subtree(select));
+        let before = dom.world().len();
+        append_blank_options(select, 2, &mut session, &mut dom);
+        assert_eq!(dom.world().len(), before);
     }
 }

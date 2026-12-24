@@ -119,6 +119,13 @@ pub trait LayoutReader: std::fmt::Debug + Send + Sync {
     /// box (`width`: CSS 2 §10.2; `transform-origin`: CSS Transforms 1 §4), which decides
     /// whether its resolved value is the used value (CSSOM §9).
     fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool;
+
+    /// Refresh screen layout and collect HTML §3.2.7 text for a rendered target.
+    fn rendered_text(
+        &mut self,
+        dom: &mut EcsDom,
+        target: Entity,
+    ) -> Option<Vec<elidex_plugin::RenderedTextItem>>;
 }
 
 impl SessionCore {
@@ -142,6 +149,16 @@ impl SessionCore {
         property: &str,
     ) -> Option<bool> {
         Some(self.layout_reader.as_mut()?.refresh(dom, target, property))
+    }
+
+    /// HTML §3.2.7. Without a renderer or a rendered target the caller
+    /// falls back to descendant text content.
+    pub fn rendered_text(
+        &mut self,
+        dom: &mut EcsDom,
+        target: Entity,
+    ) -> Option<Vec<elidex_plugin::RenderedTextItem>> {
+        self.layout_reader.as_mut()?.rendered_text(dom, target)
     }
 
     /// Read delivered visibility for the receiver Document (HTML §6.2).

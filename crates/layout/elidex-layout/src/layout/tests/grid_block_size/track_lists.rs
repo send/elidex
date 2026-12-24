@@ -58,3 +58,64 @@ fn subgrids() {
         ",
     );
 }
+
+#[test]
+fn implicit_sizes_repeat_in_source_order() {
+    for (flow, axis, horizontal) in [("column", "columns", true), ("row", "rows", false)] {
+        for (pattern, offsets) in [
+            ("10px 20px", [0., 10., 30., 40., 60.]),
+            ("minmax(100px, auto)", [0., 100., 200., 300., 400.]),
+            ("minmax(30px, auto) 15px", [0., 30., 45., 75., 90.]),
+        ] {
+            let source = format!(
+                "G;justify-content:start;grid-auto-flow:{flow};grid-auto-{axis}:{pattern}{}",
+                "{width:5px;height:5px}".repeat(5)
+            );
+            let (mut page, shown) = super::build(&source);
+            super::layout_tree(&mut page.dom, super::VIEWPORT, &super::FontDatabase::new());
+            assert_eq!(shown.len(), 6);
+            for (&item, want) in shown[1..].iter().zip(offsets) {
+                let point = super::get_layout(&page.dom, item).border_box().origin;
+                assert_eq!(if horizontal { point.x } else { point.y }, want, "{source}");
+            }
+        }
+    }
+}
+
+#[test]
+fn fit_content_caps_reach_both_track_axes() {
+    use elidex_plugin::{ComputedStyle, Dimension, TrackSize};
+    for (input, limit) in [
+        ("50px", Dimension::Length(50.)),
+        ("25%", Dimension::Percentage(25.)),
+    ] {
+        let track = format!("fit-content({input})");
+        for (css, rows, implicit) in [
+            (format!("grid-template-rows:{track}"), true, false),
+            (format!("grid-template-columns:{track}"), false, false),
+            (format!("grid:auto-flow {track} / 1fr"), true, true),
+            (format!("grid:1fr / auto-flow {track}"), false, true),
+        ] {
+            let (page, shown) = super::build(&format!("G;height:200px;{css}{{}}"));
+            let style = page.dom.world().get::<&ComputedStyle>(shown[0]).unwrap();
+            let sizes = match (rows, implicit) {
+                (true, true) => style.grid_auto_rows.clone(),
+                (false, true) => style.grid_auto_columns.clone(),
+                (true, false) => style.grid_template_rows.expand(200., 0.),
+                (false, false) => style.grid_template_columns.expand(300., 0.),
+            };
+            assert_eq!(sizes, vec![TrackSize::FitContent(limit.clone())], "{css}");
+        }
+    }
+}
+
+#[test]
+fn a_percentage_cap_needs_a_definite_axis() {
+    // CSS Grid 2 §7.2.1: the intrinsic width includes the entire 70px
+    // max-content contribution plus the empty second column.
+    let page="~position:relative;width:300px{display:inline-grid;grid-template-columns:fit-content(50%) 20px{{~text:AAA AAA}}}";
+    let actual = super::boxes(page);
+    assert_eq!(actual.split_whitespace().nth(2), Some("90"), "{actual}");
+    let rows = super::boxes("G;grid-template-rows:fit-content(50%) 20px{70}{}");
+    assert_eq!(rows.split_whitespace().nth(3), Some("90"), "{rows}");
+}

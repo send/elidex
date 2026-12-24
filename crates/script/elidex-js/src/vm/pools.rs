@@ -26,6 +26,18 @@ impl StringPool {
         StringId(self.0.intern(s))
     }
 
+    pub(crate) fn is_well_formed(&self, id: StringId) -> bool {
+        char::decode_utf16(self.get(id).iter().copied()).all(|unit| unit.is_ok())
+    }
+
+    /// Preserve valid pairs and replace each unpaired surrogate with U+FFFD.
+    pub(crate) fn intern_well_formed(&mut self, id: StringId) -> StringId {
+        if self.is_well_formed(id) {
+            return id;
+        }
+        self.intern(&self.get_utf8(id))
+    }
+
     /// Copy the pool's exact UTF-16 units into a DOM value.
     #[cfg(feature = "engine")]
     pub(crate) fn dom_string(&self, id: StringId) -> elidex_plugin::DomString {

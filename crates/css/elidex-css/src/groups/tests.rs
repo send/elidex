@@ -263,3 +263,29 @@ fn edits_and_reparse_share_ids_across_detached_and_cloned_trees() {
         ids.len()
     );
 }
+
+#[test]
+fn direct_children_preserve_order_and_skip_unsupported_leaves() {
+    use crate::RuleKind::{Media, Style, Supports};
+    let sheet=parse("div{} @page{} @media print{p{} @supports (display:grid){}} @keyframes k{to{opacity:0}} span{}");
+    let top = sheet.visible_rules(None).collect::<Vec<_>>();
+    assert_eq!(
+        top,
+        [
+            (sheet.rules[0].rule_id, Style),
+            (group(&sheet, 0), Media),
+            (sheet.rules[2].rule_id, Style)
+        ]
+    );
+    let children = sheet.visible_rules(Some(top[1].0)).collect::<Vec<_>>();
+    assert_eq!(
+        children,
+        [
+            (sheet.rules[1].rule_id, Style),
+            (group(&sheet, 1), Supports)
+        ]
+    );
+    assert_eq!(sheet.parent_rule(children[0].0), Some(top[1]));
+    assert_eq!(sheet.parent_rule(children[1].0), Some(top[1]));
+    assert_eq!(sheet.visible_rules(Some(u64::MAX)).count(), 0);
+}

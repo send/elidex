@@ -216,3 +216,66 @@ fn warmed_absent_page_skips_fallback_file() {
     assert_eq!(missing().runs[0].glyphs[0].glyph_id, 0);
     assert!(!READS.with_borrow(|ids| ids.contains(&latin)));
 }
+
+/// `KANA` under a family name that sorts before it, with a cmap that maps every
+/// character to one glyph, as the last-resort font of a system does.
+fn last_resort_font() -> Vec<u8> {
+    let mut font = KANA.to_vec();
+    let name = b"\0K\0a\0n\0a";
+    for at in 0..font.len() - name.len() {
+        if font[at..].starts_with(name) {
+            font[at + 1] = b'A';
+        }
+    }
+    let mut cmap = Vec::new();
+    for half in [0_u16, 1, 0, 4] {
+        cmap.extend_from_slice(&half.to_be_bytes());
+    }
+    cmap.extend_from_slice(&12_u32.to_be_bytes());
+    cmap.extend_from_slice(&[0, 13, 0, 0]);
+    for word in [28_u32, 0, 1, 0, 0x0010_ffff, 3] {
+        cmap.extend_from_slice(&word.to_be_bytes());
+    }
+    let offset = u32::try_from(font.len()).unwrap();
+    let length = u32::try_from(cmap.len()).unwrap();
+    let record = (12..)
+        .step_by(16)
+        .find(|&at| font[at..].starts_with(b"cmap"))
+        .unwrap();
+    font[record + 8..record + 12].copy_from_slice(&offset.to_be_bytes());
+    font[record + 12..record + 16].copy_from_slice(&length.to_be_bytes());
+    font.extend(cmap);
+    font
+}
+
+#[test]
+fn a_last_resort_font_is_not_a_fallback_match() {
+    let last = last_resort_font();
+    let db = FontDatabase::from_fixtures(&[LATIN, &last, KANA], "Straße Å");
+    let shape = |families: &[&str], text: &str| {
+        let p = TextMeasureParams {
+            families,
+            ..params()
+        };
+        let run = shape_runs(&db, &p, text, ShapeAxis::Horizontal)
+            .unwrap()
+            .runs
+            .remove(0);
+        (run.font_id, run.glyphs[0].glyph_id)
+    };
+    let id = |name: &str| db.query(&[name], 400, FontStyle::Normal).unwrap();
+    let placeholder = id("Aana");
+    // Another installed font has the character.
+    assert_eq!(shape(&["serif"], "漢").0, id("Kana"));
+    assert_eq!(shape(&["serif"], "漢\u{301}").0, id("Kana"));
+    // No font has it: the missing glyph of the first available font.
+    assert_eq!(shape(&["serif"], "ก"), (id("serif"), 0));
+    // It does not supply the first available font either.
+    assert_ne!(shape(&["absent"], "ก").0, placeholder);
+    // An author who names the font gets it.
+    assert_eq!(shape(&["Aana"], "ก"), (placeholder, 3));
+
+    let only = FontDatabase::from_fixtures(&[&last], "");
+    let shaped = shape_runs(&only, &params(), "ก", ShapeAxis::Horizontal).unwrap();
+    assert_eq!(shaped.runs[0].glyphs[0].glyph_id, 3);
+}

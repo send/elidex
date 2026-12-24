@@ -33,14 +33,14 @@ use elidex_layout_block::{
     SubgridContext, MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
-    AlignItems, EdgeSizes, GridAutoFlow, GridLine, GridTrackList, JustifyItems, LayoutBox, Point,
-    Rect, Size, WritingModeContext,
+    AlignContent, AlignItems, EdgeSizes, GridAutoFlow, GridLine, GridTrackList, JustifyContent,
+    JustifyItems, LayoutBox, Point, Rect, Size, WritingModeContext,
 };
 
 use helpers::{
     blockify_item_styles, build_track_definitions, collect_grid_items, column_contributions,
     distribute_tracks, measure_item_content, percentage_tracks_to_auto, resolve_grid_abspos_cb,
-    row_contributions, ContentDistribution,
+    row_contributions,
 };
 
 // ---------------------------------------------------------------------------
@@ -302,8 +302,10 @@ pub fn layout_grid(
                     collapsed: &collapsed,
                     available: Some(container_inline_size),
                     gap: gap_col,
-                    stretch: ContentDistribution::from(style.justify_content)
-                        == ContentDistribution::Stretch,
+                    stretch: matches!(
+                        style.justify_content,
+                        JustifyContent::Normal | JustifyContent::Stretch
+                    ),
                 })
             };
 
@@ -316,8 +318,11 @@ pub fn layout_grid(
                 &col_tracks,
                 gap_col,
                 container_inline_size,
-                style.justify_content,
-                style.justify_content_safety,
+                elidex_layout_block::content_alignment::ContentAlignment::Justify(
+                    style.justify_content,
+                    Some(style.direction),
+                ),
+                style.justify_content_safety.unwrap_or_default(),
             );
         }
         let row_contribs = row_contributions(
@@ -355,8 +360,10 @@ pub fn layout_grid(
                     collapsed: &collapsed,
                     available: block_available,
                     gap: gap_row,
-                    stretch: ContentDistribution::from(style.align_content)
-                        == ContentDistribution::Stretch,
+                    stretch: matches!(
+                        style.align_content,
+                        AlignContent::Normal | AlignContent::Stretch
+                    ),
                 })
             };
 
@@ -370,8 +377,10 @@ pub fn layout_grid(
                     &row_tracks,
                     gap_row,
                     h,
-                    style.align_content,
-                    style.align_content_safety,
+                    elidex_layout_block::content_alignment::ContentAlignment::Align(
+                        style.align_content,
+                    ),
+                    style.align_content_safety.unwrap_or_default(),
                 );
             }
         }

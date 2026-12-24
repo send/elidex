@@ -98,30 +98,47 @@ pub(crate) fn collect_all_rows(
     row_groups: &[Entity],
     direct_rows: &[Entity],
 ) -> Vec<RowInfo> {
-    let mut rows: Vec<RowInfo> = Vec::new();
+    let groups = sort_row_groups(dom, row_groups);
+    collect_sorted_rows(groups, direct_rows, |rg, rows| {
+        // CSS 2.1 §17.2.1 Stage 2 Rule 2: wrap non-row children in anonymous rows.
+        fixup(dom, rg, Container::RowGroup);
+        append_group_rows(dom, rg, rows);
+    })
+}
 
-    let (headers, bodies, footers) = sort_row_groups(dom, row_groups);
+/// Read the row boxes after layout, without repeating fixup.
+pub(crate) fn fixed_rows(
+    dom: &EcsDom,
+    row_groups: &[Entity],
+    direct_rows: &[Entity],
+) -> Vec<RowInfo> {
+    collect_sorted_rows(sort_row_groups(dom, row_groups), direct_rows, |rg, rows| {
+        append_group_rows(dom, rg, rows);
+    })
+}
 
-    // Headers first, then bodies, then footers.
-    for groups in [&headers, &bodies, &footers] {
-        for &rg in groups {
-            // CSS 2.1 §17.2.1 Stage 2 Rule 2: wrap non-row children in anonymous rows.
-            fixup(dom, rg, Container::RowGroup);
+fn append_group_rows(dom: &EcsDom, rg: Entity, rows: &mut Vec<RowInfo>) {
+    for child in dom.composed_children(rg) {
+        if elidex_layout_block::get_style(dom, child).display == Display::TableRow {
+            rows.push(RowInfo {
+                entity: child,
+                group: Some(rg),
+                group_end_row: 0,
+            });
+        }
+    }
+}
 
-            // Re-read children after potential wrapping.
-            let rg_children = dom.composed_children(rg);
+fn collect_sorted_rows(
+    (headers, bodies, footers): (Vec<Entity>, Vec<Entity>, Vec<Entity>),
+    direct_rows: &[Entity],
+    mut append: impl FnMut(Entity, &mut Vec<RowInfo>),
+) -> Vec<RowInfo> {
+    let mut rows = Vec::new();
+    for groups in [headers, bodies, footers] {
+        for rg in groups {
             let group_start = rows.len();
-            for &child in &rg_children {
-                let child_style = elidex_layout_block::get_style(dom, child);
-                if child_style.display == Display::TableRow {
-                    // group_end_row is a placeholder; we fix it after collecting all rows in this group.
-                    rows.push(RowInfo {
-                        entity: child,
-                        group: Some(rg),
-                        group_end_row: 0,
-                    });
-                }
-            }
+            append(rg, &mut rows);
             // Set group_end_row for all rows in this group.
             let group_end = rows.len();
             for row_info in &mut rows[group_start..group_end] {

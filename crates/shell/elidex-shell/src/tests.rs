@@ -1,5 +1,6 @@
 mod animation;
 mod hidden_elements;
+mod rendered_text;
 mod resolved_geometry;
 mod script_this;
 
@@ -711,7 +712,7 @@ fn pipeline_construction_installs_web_storage_manager() {
     let installed = build_pipeline_interactive_shared(
         "<script>localStorage.setItem('k', 'v');</script>",
         Some(url.clone()),
-        std::sync::Arc::new(elidex_text::FontDatabase::new()),
+        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
         std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected()),
         std::sync::Arc::new(crate::create_css_property_registry()),
         None, // cookie jar

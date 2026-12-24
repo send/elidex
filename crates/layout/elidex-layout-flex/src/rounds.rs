@@ -70,17 +70,11 @@ pub(crate) fn layout_lines(
     }
     #[cfg(test)]
     super::tests::LINE_SIZES.with_borrow_mut(|sizes| sizes.clone_from(&line_cross_sizes));
-    let align_content = align::apply_align_content_safety(
-        ctx.align_content,
-        container_cross,
-        &line_cross_sizes,
-        ctx.gap_cross,
-        ctx.align_content_safety,
-    );
     let aligned = align::compute_align_content_offsets(
         &line_cross_sizes,
         container_cross,
-        align_content,
+        ctx.align_content,
+        ctx.align_content_safety,
         ctx.wrap,
         ctx.gap_cross,
     );

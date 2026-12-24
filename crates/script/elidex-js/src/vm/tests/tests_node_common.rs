@@ -3,7 +3,7 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_ecs::EcsDom;
+use elidex_ecs::{Attributes, EcsDom};
 use elidex_script_session::SessionCore;
 
 use super::super::test_helpers::bind_vm;
@@ -664,23 +664,30 @@ fn is_equal_node_deep_tree_no_overflow_js() {
     // stack.  Pre-PR the VM-side iterative walker handled this; the
     // post-PR delegation must keep the property end-to-end.
     let (mut vm, mut session, mut dom, doc) = setup();
+    // Linked leaf first: an insertion walks up to the root, so linking root
+    // first costs the square of the depth.
+    let host = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, host));
+    for _ in 0..2 {
+        let mut top = dom.create_element_ownerless_fixture("span", Attributes::default());
+        for _ in 1..3000 {
+            let parent = dom.create_element_ownerless_fixture("span", Attributes::default());
+            assert!(dom.append_child(parent, top));
+            top = parent;
+        }
+        let root = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(dom.append_child(root, top));
+        assert!(dom.append_child(host, root));
+    }
     #[allow(unsafe_code)]
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
     let JsValue::Boolean(b) = vm
         .eval(
-            "var build = function() {\n\
-               var root = document.createElement('div');\n\
-               var cur = root;\n\
-               for (var i = 0; i < 3000; i++) {\n\
-                 var child = document.createElement('span');\n\
-                 cur.appendChild(child);\n\
-                 cur = child;\n\
-               }\n\
-               return root;\n\
-             };\n\
-             build().isEqualNode(build());",
+            "var host = document.documentElement;\n\
+             host.childNodes.length === 2 && host.firstChild !== host.lastChild\n\
+               && host.firstChild.isEqualNode(host.lastChild);",
         )
         .unwrap()
     else {

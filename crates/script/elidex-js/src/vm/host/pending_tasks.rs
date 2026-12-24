@@ -100,6 +100,17 @@ pub(crate) enum PendingTask {
     /// is reserved for it from then on.
     #[cfg(feature = "engine")]
     IdbStartTransaction { txn_id: ObjectId },
+    /// Fire `versionchange` at a connection that an open or a deletion waits for
+    /// (IndexedDB §5.1 step 10.2, §5.3 step 6).
+    #[cfg(feature = "engine")]
+    IdbVersionChange {
+        request_id: ObjectId,
+        db_id: ObjectId,
+    },
+    /// Fire `blocked` at an open request (IndexedDB §5.1 step 10.4, §5.3 step
+    /// 8).
+    #[cfg(feature = "engine")]
+    IdbBlocked { request_id: ObjectId },
     /// Delete the database of a `deleteDatabase()` request (IndexedDB §5.3 steps
     /// 10 to 12).  Reserves the backend like [`PendingTask::IdbStartTransaction`].
     #[cfg(feature = "engine")]
@@ -107,9 +118,8 @@ pub(crate) enum PendingTask {
     /// W3C IndexedDB §5.4 step 2.5 "queue a database task" — the second
     /// (deferred) phase of committing a transaction: set state `finished`,
     /// fire `complete`, and (for an upgrade transaction) clear the open
-    /// request's `transaction`. The VM also fires open success here, although
-    /// §4.3 requires a separate task (#11-vm-idb-upgrade-open-success-same-task). The synchronous
-    /// first phase (`state = committing` + the durable backend write) ran
+    /// request's `transaction` and queue its [`PendingTask::IdbDeliver`]. The
+    /// synchronous first phase (`state = committing` + the durable backend write) ran
     /// in `txn::commit_transaction`; deferring the event keeps the
     /// auto-commit sweep's map iteration safe (no user JS mid-iteration).
     #[cfg(feature = "engine")]
@@ -390,6 +400,14 @@ impl VmInner {
             #[cfg(feature = "engine")]
             PendingTask::IdbStartTransaction { txn_id } => {
                 super::indexeddb::txn::dispatch_start_transaction(self, txn_id);
+            }
+            #[cfg(feature = "engine")]
+            PendingTask::IdbVersionChange { request_id, db_id } => {
+                super::indexeddb::dispatch::dispatch_idb_version_change(self, request_id, db_id);
+            }
+            #[cfg(feature = "engine")]
+            PendingTask::IdbBlocked { request_id } => {
+                super::indexeddb::dispatch::dispatch_idb_blocked(self, request_id);
             }
             #[cfg(feature = "engine")]
             PendingTask::IdbDeleteStep { request_id } => {

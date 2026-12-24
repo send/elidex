@@ -298,11 +298,10 @@ fn gc_invalidates_proto_ic() {
         .first_mut()
         .expect("compiled_functions must not be empty");
     cf.ic_slots.push(Some(super::super::ic::PropertyIC {
-        receiver_shape: shape::ROOT_SHAPE,
+        receiver_layout: super::super::ic::LayoutId::Shape(shape::ROOT_SHAPE),
         slot: 0,
         holder: super::super::ic::ICHolder::Proto {
-            proto_shape: shape::ROOT_SHAPE,
-            proto_slot: 0,
+            proto_layout: super::super::ic::LayoutId::Shape(shape::ROOT_SHAPE),
             proto_id: proto,
         },
     }));
@@ -699,6 +698,19 @@ fn gc_collects_the_value_of_a_deleted_global() {
     assert!(!collect_and_alive(&mut vm, id));
 }
 
+/// `associated_document` roots its object by itself, not only through the
+/// wrapper cache.
+#[cfg(feature = "engine")]
+#[test]
+fn associated_document_is_a_root() {
+    let mut vm = test_vm();
+    let id = vm.inner.alloc_object(ordinary(None));
+    vm.inner.associated_document = Some(id);
+    assert!(collect_and_alive(&mut vm, id));
+    vm.inner.associated_document = None;
+    assert!(!collect_and_alive(&mut vm, id));
+}
+
 /// Every field of `VmInner` that is one optional object id, with its value.
 #[cfg(feature = "engine")]
 fn single_object_fields(vm: &super::super::VmInner) -> Vec<(&'static str, Option<ObjectId>)> {
@@ -717,17 +729,21 @@ fn single_object_fields(vm: &super::super::VmInner) -> Vec<(&'static str, Option
         promise_prototype, error_prototype, aggregate_error_prototype, generator_prototype,
         event_target_prototype, node_prototype, element_prototype, character_data_prototype,
         text_prototype, cdata_section_prototype, document_type_prototype,
-        html_element_prototype, html_collection_prototype, node_list_prototype,
+        html_element_prototype, svg_element_prototype, svg_animated_string_prototype, svg_graphics_prototype,
+        svg_a_prototype, svg_style_prototype, svg_script_prototype, mathml_element_prototype,
+        html_collection_prototype, node_list_prototype,
         named_node_map_prototype, dom_token_list_prototype, dom_string_map_prototype,
         attr_prototype, shadow_root_prototype, document_fragment_prototype, document_prototype,
         html_slot_prototype, css_style_declaration_prototype, css_stylesheet_prototype,
-        css_rule_list_prototype, css_style_rule_prototype, style_sheet_list_prototype,
+        css_rule_list_prototype, css_style_rule_prototype, css_media_rule_prototype,
+        css_supports_rule_prototype, css_media_list_prototype, style_sheet_list_prototype,
         mutation_observer_prototype, resize_observer_prototype, intersection_observer_prototype,
         range_prototype, static_range_prototype, tree_walker_prototype, node_iterator_prototype,
         selection_prototype, storage_prototype, storage_event_prototype, storage_local_instance,
         storage_session_instance, crypto_prototype, subtle_crypto_prototype,
         crypto_key_prototype, websocket_prototype, event_source_prototype, crypto_instance,
-        subtle_crypto_instance, screen_prototype, screen_instance, visual_viewport_prototype,
+        subtle_crypto_instance, screen_prototype, screen_instance, location_instance, associated_document,
+        visual_viewport_prototype,
         visual_viewport_instance, custom_element_registry_prototype,
         custom_element_registry_instance, html_iframe_prototype, html_label_prototype,
         html_optgroup_prototype, html_legend_prototype, html_option_prototype,
@@ -839,8 +855,10 @@ fn gc_keeps_vm_held_objects_after_all_globals_are_deleted() {
                  })()",
             )
             .unwrap();
-        // `undefined`, `NaN` and `Infinity`.
-        assert!(matches!(left, JsValue::Number(3.0)), "{kind}: {left:?}");
+        // `undefined`, `NaN` and `Infinity`, and a Window's `window`,
+        // `document`, `location` and `top`.
+        let expected = if kind == "window" { 7.0 } else { 3.0 };
+        assert_eq!(left, JsValue::Number(expected), "{kind}");
         vm.inner.completion_value = JsValue::Undefined;
         vm.inner.gc_enabled = true;
         vm.inner.collect_garbage();

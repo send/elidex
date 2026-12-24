@@ -5,9 +5,9 @@ use elidex_plugin::{
     css_resolve::{
         keyword_from, parse_flex_basis, parse_flex_factor, resolve_flex_basis, resolve_flex_factor,
     },
-    parse_css_keyword as parse_keyword, AlignContent, AlignItems, AlignSelf, AlignmentSafety,
-    ComputedStyle, CssPropertyHandler, CssValue, FlexDirection, FlexWrap, JustifyContent,
-    ParseError, PropertyDeclaration, ResolveContext,
+    parse_css_keyword as parse_keyword, AlignContent, AlignItems, AlignSelf, ComputedStyle,
+    CssPropertyHandler, CssValue, FlexDirection, FlexWrap, JustifyContent, ParseError,
+    PropertyDeclaration, ResolveContext,
 };
 
 /// CSS flexbox property handler.
@@ -24,6 +24,9 @@ impl FlexHandler {
 impl CssPropertyHandler for FlexHandler {
     fn property_names(&self) -> &[&str] {
         &[
+            "place-content",
+            "place-items",
+            "place-self",
             "flex-direction",
             "flex-wrap",
             "justify-content",
@@ -37,46 +40,50 @@ impl CssPropertyHandler for FlexHandler {
         ]
     }
 
+    fn declaration_members<'a>(&'a self, property: &'a str) -> Vec<&'a str> {
+        match elidex_plugin::css_resolve::place_members(property) {
+            Some(members) => members.to_vec(),
+            None => vec![property],
+        }
+    }
+
+    fn serialize_shorthand(&self, property: &str, longhands: &[(&str, &str)]) -> Option<String> {
+        let [align, justify] = elidex_plugin::css_resolve::place_members(property)?;
+        let [(a, first), (j, second)] = longhands else {
+            return None;
+        };
+        if (*a, *j) != (align, justify) {
+            return None;
+        }
+        Some(
+            if *second == elidex_plugin::css_resolve::place_default(property, first) {
+                (*first).to_owned()
+            } else {
+                format!("{first} {second}")
+            },
+        )
+    }
+
     fn parse(
         &self,
         name: &str,
         input: &mut cssparser::Parser<'_, '_>,
     ) -> Result<Vec<PropertyDeclaration>, ParseError> {
+        if elidex_plugin::css_resolve::place_members(name).is_some() {
+            return elidex_plugin::css_resolve::parse_place(name, input);
+        }
         let value =
             match name {
                 "flex-direction" => {
                     parse_keyword(input, &["row", "row-reverse", "column", "column-reverse"])?
                 }
                 "flex-wrap" => parse_keyword(input, &["nowrap", "wrap", "wrap-reverse"])?,
-                "justify-content" => parse_alignment_with_safety(
-                    input,
-                    &[
-                        "normal",
-                        "flex-start",
-                        "flex-end",
-                        "center",
-                        "space-between",
-                        "space-around",
-                        "space-evenly",
-                        "stretch",
-                    ],
-                )?,
+                "justify-content" | "align-content" => {
+                    elidex_plugin::css_resolve::parse_content_alignment(name, input)?
+                }
                 "align-items" | "align-self" => {
                     elidex_plugin::css_resolve::parse_item_alignment(name, input)?
                 }
-                "align-content" => parse_alignment_with_safety(
-                    input,
-                    &[
-                        "normal",
-                        "stretch",
-                        "flex-start",
-                        "flex-end",
-                        "center",
-                        "space-between",
-                        "space-around",
-                        "space-evenly",
-                    ],
-                )?,
                 "flex-grow" | "flex-shrink" => parse_flex_factor(input)
                     .map_err(|()| ParseError::simple("invalid flex factor"))?,
                 "flex-basis" => parse_flex_basis(input)
@@ -102,9 +109,13 @@ impl CssPropertyHandler for FlexHandler {
                 elidex_plugin::resolve_keyword!(value, style.flex_wrap, FlexWrap);
             }
             "justify-content" => {
-                let (kw, safety) = extract_safety(value);
-                elidex_plugin::resolve_keyword!(kw, style.justify_content, JustifyContent);
-                style.justify_content_safety = safety;
+                if let Some((keyword, safety)) = elidex_plugin::css_resolve::resolve_item_alignment(
+                    value,
+                    JustifyContent::from_keyword,
+                ) {
+                    style.justify_content = keyword;
+                    style.justify_content_safety = safety;
+                }
             }
             "align-items" => {
                 if let Some((keyword, safety)) = elidex_plugin::css_resolve::resolve_item_alignment(
@@ -116,9 +127,13 @@ impl CssPropertyHandler for FlexHandler {
                 }
             }
             "align-content" => {
-                let (kw, safety) = extract_safety(value);
-                elidex_plugin::resolve_keyword!(kw, style.align_content, AlignContent);
-                style.align_content_safety = safety;
+                if let Some((keyword, safety)) = elidex_plugin::css_resolve::resolve_item_alignment(
+                    value,
+                    AlignContent::from_keyword,
+                ) {
+                    style.align_content = keyword;
+                    style.align_content_safety = safety;
+                }
             }
             "align-self" => {
                 if let Some((keyword, safety)) = elidex_plugin::css_resolve::resolve_item_alignment(
@@ -158,11 +173,10 @@ impl CssPropertyHandler for FlexHandler {
             // CSS Box Alignment Level 3: initial value of justify-content and
             // align-content is `normal`, which behaves as `flex-start`/`stretch`
             // respectively in flex containers.
-            "justify-content" | "align-content" | "align-items" => {
-                CssValue::Keyword("normal".to_string())
-            }
+            "place-items" | "place-content" | "justify-content" | "align-content"
+            | "align-items" => CssValue::Keyword("normal".to_string()),
             "flex-basis" => CssValue::Auto,
-            "align-self" => CssValue::Keyword("auto".to_string()),
+            "place-self" | "align-self" => CssValue::Keyword("auto".to_string()),
             "flex-grow" => CssValue::Number(0.0),
             "order" => CssValue::Integer(0),
             "flex-shrink" => CssValue::Number(1.0),
@@ -182,16 +196,16 @@ impl CssPropertyHandler for FlexHandler {
         match name {
             "flex-direction" => keyword_from(&style.flex_direction),
             "flex-wrap" => keyword_from(&style.flex_wrap),
-            "justify-content" => format_with_safety(
-                keyword_from(&style.justify_content),
+            "justify-content" => elidex_plugin::css_resolve::computed_item_alignment(
+                &style.justify_content,
                 style.justify_content_safety,
             ),
             "align-items" => elidex_plugin::css_resolve::computed_item_alignment(
                 &style.align_items,
                 style.align_items_safety,
             ),
-            "align-content" => format_with_safety(
-                keyword_from(&style.align_content),
+            "align-content" => elidex_plugin::css_resolve::computed_item_alignment(
+                &style.align_content,
                 style.align_content_safety,
             ),
             "align-self" => elidex_plugin::css_resolve::computed_item_alignment(
@@ -204,56 +218,6 @@ impl CssPropertyHandler for FlexHandler {
             "order" => CssValue::Integer(style.order),
             _ => CssValue::Initial,
         }
-    }
-}
-
-/// Parse an alignment keyword with optional `safe`/`unsafe` modifier.
-///
-/// CSS Box Alignment Level 3 §5.4: `[safe | unsafe]? <keyword>`.
-fn parse_alignment_with_safety(
-    input: &mut cssparser::Parser<'_, '_>,
-    allowed: &[&str],
-) -> Result<CssValue, ParseError> {
-    // Try safe/unsafe prefix
-    let safety = input
-        .try_parse(|i| {
-            let ident = i.expect_ident().map_err(|_| ())?;
-            match ident.as_ref() {
-                "safe" | "unsafe" => Ok(ident.to_string()),
-                _ => Err(()),
-            }
-        })
-        .ok();
-
-    let kw = parse_keyword(input, allowed)?;
-
-    if let Some(safety_kw) = safety {
-        Ok(CssValue::List(vec![CssValue::Keyword(safety_kw), kw]))
-    } else {
-        Ok(kw)
-    }
-}
-
-/// Extract the alignment keyword and safety from a possibly-wrapped value.
-fn extract_safety(value: &CssValue) -> (&CssValue, AlignmentSafety) {
-    match value {
-        CssValue::List(items) if items.len() == 2 => {
-            let safety = match items[0].as_keyword() {
-                Some("safe") => AlignmentSafety::Safe,
-                // "unsafe" keyword or any unrecognized value
-                _ => AlignmentSafety::Unsafe,
-            };
-            (&items[1], safety)
-        }
-        _ => (value, AlignmentSafety::Unsafe),
-    }
-}
-
-/// Format a computed alignment value with safety modifier.
-fn format_with_safety(kw: CssValue, safety: AlignmentSafety) -> CssValue {
-    match safety {
-        AlignmentSafety::Safe => CssValue::List(vec![CssValue::Keyword("safe".to_string()), kw]),
-        AlignmentSafety::Unsafe => kw,
     }
 }
 
@@ -271,7 +235,7 @@ fn parse_order(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ParseE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elidex_plugin::{FlexBasis, LengthUnit};
+    use elidex_plugin::{AlignmentSafety, FlexBasis, LengthUnit};
 
     fn parse(name: &str, css: &str) -> Vec<PropertyDeclaration> {
         let handler = FlexHandler;
@@ -283,7 +247,7 @@ mod tests {
     #[test]
     fn property_names_count() {
         let handler = FlexHandler;
-        assert_eq!(handler.property_names().len(), 10);
+        assert_eq!(handler.property_names().len(), 13);
     }
 
     #[test]
@@ -536,14 +500,49 @@ mod tests {
     }
 
     #[test]
+    fn content_alignment_grammar_and_serialization() {
+        let mut style = ComputedStyle::default();
+        for (name, input, expected) in [
+            ("justify-content", "SaFe LEFT", "safe left"),
+            ("justify-content", "UNSAFE Flow-End", "unsafe flow-end"),
+            ("justify-content", "stretch", "stretch"),
+            ("align-content", "first BASELINE", "baseline"),
+            ("align-content", "Last baseline", "last baseline"),
+            ("align-content", "Unsafe center", "unsafe center"),
+            ("align-content", "center", "center"),
+        ] {
+            let value = &parse(name, input)[0].value;
+            assert_eq!(value.to_css_string(), expected);
+            FlexHandler.resolve(name, value, &ResolveContext::default(), &mut style);
+            assert_eq!(
+                FlexHandler.get_computed(name, &style).to_css_string(),
+                expected
+            );
+        }
+        for (name, value) in [
+            ("align-content", "safe space-between"),
+            ("align-content", "left"),
+            ("justify-content", "baseline"),
+            ("justify-content", "unsafe stretch"),
+            ("align-content", "safe last baseline"),
+            ("align-content", "safe normal"),
+        ] {
+            let mut input = cssparser::ParserInput::new(value);
+            assert!(FlexHandler
+                .parse(name, &mut cssparser::Parser::new(&mut input))
+                .is_err());
+        }
+    }
+
+    #[test]
     fn parse_safe_justify_content() {
         let result = parse("justify-content", "safe center");
         assert_eq!(
             result[0].value,
-            CssValue::List(vec![
-                CssValue::Keyword("safe".to_string()),
-                CssValue::Keyword("center".to_string()),
-            ])
+            CssValue::ItemAlignment {
+                safety: AlignmentSafety::Safe,
+                position: "center".into()
+            }
         );
     }
 
@@ -552,10 +551,10 @@ mod tests {
         let result = parse("align-content", "unsafe flex-end");
         assert_eq!(
             result[0].value,
-            CssValue::List(vec![
-                CssValue::Keyword("unsafe".to_string()),
-                CssValue::Keyword("flex-end".to_string()),
-            ])
+            CssValue::ItemAlignment {
+                safety: AlignmentSafety::Unsafe,
+                position: "flex-end".into()
+            }
         );
     }
 
@@ -564,13 +563,13 @@ mod tests {
         let handler = FlexHandler;
         let ctx = ResolveContext::default();
         let mut style = ComputedStyle::default();
-        let val = CssValue::List(vec![
-            CssValue::Keyword("safe".into()),
-            CssValue::Keyword("center".into()),
-        ]);
+        let val = CssValue::ItemAlignment {
+            safety: AlignmentSafety::Safe,
+            position: "center".into(),
+        };
         handler.resolve("justify-content", &val, &ctx, &mut style);
         assert_eq!(style.justify_content, JustifyContent::Center);
-        assert_eq!(style.justify_content_safety, AlignmentSafety::Safe);
+        assert_eq!(style.justify_content_safety, Some(AlignmentSafety::Safe));
     }
 
     #[test]
@@ -578,13 +577,13 @@ mod tests {
         let handler = FlexHandler;
         let ctx = ResolveContext::default();
         let mut style = ComputedStyle::default();
-        let val = CssValue::List(vec![
-            CssValue::Keyword("safe".into()),
-            CssValue::Keyword("flex-end".into()),
-        ]);
+        let val = CssValue::ItemAlignment {
+            safety: AlignmentSafety::Safe,
+            position: "flex-end".into(),
+        };
         handler.resolve("align-content", &val, &ctx, &mut style);
         assert_eq!(style.align_content, AlignContent::FlexEnd);
-        assert_eq!(style.align_content_safety, AlignmentSafety::Safe);
+        assert_eq!(style.align_content_safety, Some(AlignmentSafety::Safe));
     }
 
     #[test]
@@ -592,15 +591,15 @@ mod tests {
         let handler = FlexHandler;
         let style = ComputedStyle {
             justify_content: JustifyContent::Center,
-            justify_content_safety: AlignmentSafety::Safe,
+            justify_content_safety: Some(AlignmentSafety::Safe),
             ..ComputedStyle::default()
         };
         assert_eq!(
             handler.get_computed("justify-content", &style),
-            CssValue::List(vec![
-                CssValue::Keyword("safe".into()),
-                CssValue::Keyword("center".into()),
-            ])
+            CssValue::ItemAlignment {
+                safety: AlignmentSafety::Safe,
+                position: "center".into()
+            }
         );
     }
 
@@ -631,7 +630,7 @@ mod tests {
     }
 
     #[test]
-    fn resolve_no_safety_is_unsafe() {
+    fn resolve_no_safety_is_unspecified() {
         let handler = FlexHandler;
         let ctx = ResolveContext::default();
         let mut style = ComputedStyle::default();
@@ -642,7 +641,7 @@ mod tests {
             &mut style,
         );
         assert_eq!(style.justify_content, JustifyContent::Center);
-        assert_eq!(style.justify_content_safety, AlignmentSafety::Unsafe);
+        assert_eq!(style.justify_content_safety, None);
     }
 
     #[test]

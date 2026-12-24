@@ -4,12 +4,12 @@
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
+    content_alignment::{ContentAlignment, ContentDistribution},
     effective_align, sanitize_border, FormattingDispatch, LayoutEnv, LayoutInput,
 };
 use elidex_plugin::{
-    AlignContent, AlignmentSafety, ComputedStyle, CssSize, Display, EdgeSizes, GridAutoFlow,
-    GridLine, JustifyContent, JustifyItems, JustifySelf, Rect, Size, TrackBreadth, TrackSize,
-    WritingModeContext,
+    AlignmentSafety, ComputedStyle, CssSize, Display, EdgeSizes, GridAutoFlow, GridLine,
+    JustifyItems, JustifySelf, Rect, Size, TrackBreadth, TrackSize, WritingModeContext,
 };
 
 use elidex_layout_block::block::resolve_margin;
@@ -322,12 +322,16 @@ pub(super) fn row_contributions(
 /// are treated as auto so that intrinsic content sizing takes over. Their maximum is written
 /// `max-content`, which §12.5 treats like `auto`: such a track is not stretched (§12.8).
 pub(crate) fn percentage_tracks_to_auto(defs: Vec<TrackSize>) -> Vec<TrackSize> {
+    let auto = || {
+        TrackSize::MinMax(
+            Box::new(TrackBreadth::Auto),
+            Box::new(TrackBreadth::MaxContent),
+        )
+    };
     defs.into_iter()
         .map(|def| match def {
-            TrackSize::Percentage(_) => TrackSize::MinMax(
-                Box::new(TrackBreadth::Auto),
-                Box::new(TrackBreadth::MaxContent),
-            ),
+            TrackSize::Percentage(_) => auto(),
+            TrackSize::FitContent(cap) if cap.used_value(None).is_none() => auto(),
             other => other,
         })
         .collect()
@@ -355,58 +359,16 @@ pub(crate) fn build_track_definitions(
         .collect()
 }
 
-/// Content distribution mode for track alignment.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ContentDistribution {
-    Start,
-    End,
-    Center,
-    SpaceBetween,
-    SpaceAround,
-    SpaceEvenly,
-    Stretch,
-}
-
-impl From<JustifyContent> for ContentDistribution {
-    fn from(jc: JustifyContent) -> Self {
-        match jc {
-            JustifyContent::FlexStart => Self::Start,
-            JustifyContent::FlexEnd => Self::End,
-            JustifyContent::Center => Self::Center,
-            JustifyContent::SpaceBetween => Self::SpaceBetween,
-            JustifyContent::SpaceAround => Self::SpaceAround,
-            JustifyContent::SpaceEvenly => Self::SpaceEvenly,
-            // CSS Grid §10.5: normal behaves as stretch for grid containers.
-            JustifyContent::Stretch | JustifyContent::Normal => Self::Stretch,
-        }
-    }
-}
-
-impl From<AlignContent> for ContentDistribution {
-    fn from(ac: AlignContent) -> Self {
-        match ac {
-            AlignContent::FlexStart => Self::Start,
-            AlignContent::FlexEnd => Self::End,
-            AlignContent::Center => Self::Center,
-            AlignContent::SpaceBetween => Self::SpaceBetween,
-            AlignContent::SpaceAround => Self::SpaceAround,
-            AlignContent::SpaceEvenly => Self::SpaceEvenly,
-            // CSS Grid §10.6: normal behaves as stretch for grid containers.
-            AlignContent::Stretch | AlignContent::Normal => Self::Stretch,
-        }
-    }
-}
-
 #[allow(clippy::cast_precision_loss)]
 /// Distribute tracks along the container axis (CSS Grid §10.5 / §10.6).
 ///
 /// Adjusts track positions based on `justify-content` / `align-content`.
-pub(crate) fn distribute_tracks<D: Into<ContentDistribution>>(
+pub(crate) fn distribute_tracks(
     positions: &mut [f32],
     tracks: &[track::ResolvedTrack],
     gap: f32,
     container_size: f32,
-    distribution: D,
+    distribution: ContentAlignment,
     safety: AlignmentSafety,
 ) {
     if positions.is_empty() || tracks.is_empty() {
@@ -415,27 +377,19 @@ pub(crate) fn distribute_tracks<D: Into<ContentDistribution>>(
     let used_space = track::total_track_size(tracks, gap);
     let free_space = container_size - used_space;
 
-    let dist = distribution.into();
-
-    // Safety fallback: if free_space < 0 and safe, fall back to start.
-    let dist = if safety == AlignmentSafety::Safe && free_space < 0.0 {
-        ContentDistribution::Start
-    } else {
-        dist
-    };
-
+    let dist = distribution.resolve(false, safety, free_space);
     match dist {
         ContentDistribution::Start | ContentDistribution::Stretch => {
             // No adjustment needed. Stretch is handled in track sizing phase.
         }
         ContentDistribution::End => {
-            let offset = free_space.max(0.0);
+            let offset = free_space;
             for pos in positions.iter_mut() {
                 *pos += offset;
             }
         }
         ContentDistribution::Center => {
-            let offset = (free_space / 2.0).max(0.0);
+            let offset = free_space / 2.0;
             for pos in positions.iter_mut() {
                 *pos += offset;
             }

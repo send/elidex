@@ -6,6 +6,20 @@ use crate::components::{
 };
 use crate::dom::shadow::{ShadowAttachError, ShadowInit, SlotAssignError};
 
+/// A `div` over `depth` nested `span`s, linked leaf first: an insertion walks up
+/// to the root, so linking root first costs the square of the depth.
+fn deep_tree_root(dom: &mut EcsDom, depth: usize) -> Entity {
+    let mut top = elem(dom, "span");
+    for _ in 1..depth {
+        let parent = elem(dom, "span");
+        assert!(dom.append_child(parent, top));
+        top = parent;
+    }
+    let root = elem(dom, "div");
+    assert!(dom.append_child(root, top));
+    root
+}
+
 fn elem(dom: &mut EcsDom, tag: &'static str) -> Entity {
     dom.create_element_ownerless_fixture(tag, Attributes::default())
 }
