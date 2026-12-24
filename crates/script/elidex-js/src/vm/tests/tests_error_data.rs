@@ -612,6 +612,105 @@ fn an_accessor_under_one_of_the_four_names_is_not_copied() {
     );
 }
 
+/// T-CLONE-MSG. HTML §2.7.4 steps 18.3-18.4: an own data `message` is converted
+/// with ToString; the clone keeps the source's attributes (a defect). Only a
+/// String `name` is copied (VM-defined).
+#[test]
+fn a_message_is_converted_and_only_a_string_name_is_copied() {
+    check(
+        r"
+        function msg(e, v, hidden) {
+            if (hidden) return hid(e, 'message', v);
+            Object.defineProperty(e, 'message',
+                { value: v, enumerable: true, writable: true, configurable: true });
+            return e;
+        }
+        function converts(label, e, expected, hidden) {
+            row(label, () => {
+                var d = Object.getOwnPropertyDescriptor(structuredClone(e), 'message');
+                return d !== undefined && d.value === expected && d.enumerable === !hidden
+                    && d.writable && d.configurable || 'got ' + (d && String(d.value));
+            });
+        }
+        for (const [kind, make] of plainAndSub) {
+            for (const hidden of [false, true]) {
+                var at = kind + (hidden ? ' hidden ' : ' own ');
+                converts(at + 'function', msg(make(), fn, hidden), String(fn), hidden);
+                converts(at + 'object', msg(make(), { toString() { return 't'; } }, hidden),
+                    't', hidden);
+                converts(at + 'undefined', msg(make(), undefined, hidden), 'undefined', hidden);
+                row(at + 'Symbol', () => {
+                    var x = thrown(() => structuredClone(msg(make(), Symbol('s'), hidden)));
+                    return x.name === 'TypeError' && !(x instanceof DOMException) || String(x.name);
+                });
+                row(at + 'toString throws', () => thrown(() => structuredClone(
+                    msg(make(), { toString() { throw S; } }, hidden))) === S);
+                row(at + 'order and count', () => {
+                    var log = [], e = make();
+                    e.cause = { get g() { log.push('cause'); return 1; } };
+                    msg(e, { toString() { log.push('toString'); return 'm'; } }, hidden);
+                    acc(e, 'name', () => { log.push('name'); return 'Error'; }, false);
+                    structuredClone(e);
+                    return log.join() === 'name,toString,cause' || log.join();
+                });
+                row(at + 'function name', () => {
+                    var e = make();
+                    if (hidden) hid(e, 'name', fn); else e.name = fn;
+                    var c = structuredClone(e);
+                    return !own(c, 'name') && proto(c) === Error.prototype;
+                });
+            }
+            row(kind + ' number name', () => {
+                var e = make();
+                e.name = 5;
+                return !own(structuredClone(e), 'name');
+            });
+        }
+        row('no message', () => !own(structuredClone(new TypeError()), 'message'));
+        ",
+    );
+}
+
+/// T-CLONE-MSG-GC: the source survives a `toString` that drops every script
+/// reference to it and collects.
+#[test]
+fn a_message_to_string_may_drop_the_error_and_collect() {
+    let mut vm = Vm::new();
+    let gc = vm.inner.create_native_function("gc", |ctx, _, _| {
+        ctx.vm.collect_garbage();
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("gc", JsValue::Object(gc));
+    let got = vm
+        .eval(
+            "class E extends TypeError {}
+             var out = [];
+             for (const Ctor of [TypeError, E]) {
+                 for (const enumerable of [false, true]) {
+                     const o = {};
+                     o.e = new Ctor('m');
+                     o.e.cause = { n: 1 };
+                     o.e.code = 7;
+                     Object.defineProperty(o.e, 'message', { enumerable, configurable: true,
+                         value: { toString() {
+                             delete o.e;
+                             gc();
+                             for (let i = 0; i < 100; i++) ({ filler: [i] });
+                             return 'text';
+                         } } });
+                     const c = structuredClone(o.e);
+                     out.push(c.message + ':' + c.cause.n + ':' + c.code);
+                 }
+             }
+             out.join()",
+        )
+        .unwrap();
+    let JsValue::String(id) = got else {
+        panic!("expected a string, got {got:?}");
+    };
+    assert_eq!(vm.get_string(id), "text:1:7,text:1:7,text:1:7,text:1:7");
+}
+
 /// T-CLONE-CAUSE.
 #[test]
 fn cause_and_errors_are_cloned_deeply_whether_hidden_or_not() {

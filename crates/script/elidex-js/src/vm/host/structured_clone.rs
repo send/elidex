@@ -55,6 +55,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::super::array_index::{own_property, OwnKey, OwnSnapshot};
+use super::super::coerce;
 use super::super::globals_errors::serialized_error_name;
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
@@ -655,18 +656,18 @@ const ERROR_PROPERTIES: [&str; 4] = ["name", "message", "cause", "errors"];
 /// Of the source's own properties, the clone gets [`ERROR_PROPERTIES`] where
 /// they are data properties, with their attributes, and then what the clone of
 /// a plain object would get of the others ([`clone_enumerable_properties`]).
-/// An accessor under one of the four names is not copied; for `message` that is
-/// steps 18.3-18.4. The rest is VM-defined, as step 18.7 leaves the accompanying
-/// data to the user agent: the choice of `cause`, `errors` and the enumerable
-/// properties, the attributes `cause` and `errors` keep, and that a hidden
-/// property of another name or a Symbol-keyed one is dropped.
+/// An accessor under one of the four names is not copied, and `message` is
+/// converted with ToString (steps 18.3-18.4). `name` is copied only where its
+/// value is a String. The rest is VM-defined, as step 18.7 leaves the
+/// accompanying data to the user agent: the choice of `cause`, `errors` and the
+/// enumerable properties, the attributes `cause` and `errors` keep, and that a
+/// hidden property of another name or a Symbol-keyed one is dropped.
 ///
-/// Defects, slot `#11-structured-clone-error-record-fidelity`: a `message` that
-/// is not a string is cloned where step 18.4 converts it (so a function there
-/// makes the clone throw), the clone's `message` keeps the source's attributes
-/// where steps 22.10-22.11 make it writable, non-enumerable and configurable,
-/// an accompanying value that cannot be cloned makes the whole clone throw, and
-/// the clone has an own `name`.
+/// Defects, slot `#11-structured-clone-error-record-fidelity`: the clone has a
+/// string own `name`, its `message` keeps the source's attributes where steps
+/// 22.10-22.11 make it writable, non-enumerable and configurable, and an
+/// accompanying value (`cause`, `errors` or another copied property) that
+/// cannot be cloned makes the whole clone throw.
 fn clone_error(
     vm: &mut VmInner,
     src: ObjectId,
@@ -677,18 +678,40 @@ fn clone_error(
     // Steps 18.1-18.2.
     let name = vm.get_property_value(src, PropertyKey::String(vm.well_known.name))?;
     let name = serialized_error_name(vm, name);
+    // Steps 18.3-18.4, before `dest` exists. ToString runs page code, which can
+    // drop the last reference to the value. The attributes are read before it.
+    let name_key = PropertyKey::String(vm.well_known.name);
+    let message_key = PropertyKey::String(vm.well_known.message);
+    let mut message = None;
+    if let Some(prop) = own_property(vm, src, message_key) {
+        let attrs = prop.attrs();
+        if let PropertyValue::Data(value) = prop.slot {
+            vm.stack.push(value);
+            message = Some((coerce::to_string(vm, value)?, attrs));
+        }
+    }
     let dest = vm.create_error_object(vm.error_intrinsic_prototype(name));
     // Before any property is visited, so that a cycle through the error
     // resolves to `dest`; after the name, as step 27 follows step 18.1.
     remember(vm, memo, src, dest);
     let four = ERROR_PROPERTIES.map(|key| PropertyKey::String(vm.strings.intern(key)));
     for key in four {
+        if key == message_key {
+            if let Some((text, attrs)) = message {
+                let text = PropertyValue::Data(JsValue::String(text));
+                vm.define_shaped_property(dest, key, text, attrs);
+            }
+            continue;
+        }
         let Some(prop) = own_property(vm, src, key) else {
             continue;
         };
         let PropertyValue::Data(value) = prop.slot else {
             continue;
         };
+        if key == name_key && !matches!(value, JsValue::String(_)) {
+            continue;
+        }
         let cloned = clone_recursive(vm, value, memo)?;
         vm.define_shaped_property(dest, key, PropertyValue::Data(cloned), prop.attrs());
     }

@@ -439,3 +439,29 @@ fn no_error_object_is_stored() {
         );
     });
 }
+
+/// T-IDB-MSG: the clone step converts a `message` that is a function, so the
+/// refusal is that of the storable check.
+#[test]
+fn a_function_message_reaches_the_storable_check() {
+    with_vm(|vm| {
+        vm.eval(
+            "globalThis.__out = 'pending';
+             const open = indexedDB.open('db_error_message', 1);
+             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
+             open.onsuccess = (e) => {
+                 const store = e.target.result.transaction(['s'], 'readwrite').objectStore('s');
+                 const err = new Error();
+                 Object.defineProperty(err, 'message', { value: function () {} });
+                 try { store.add(err, 1); globalThis.__out = 'STORED'; }
+                 catch (x) { globalThis.__out = x.name + ': ' + x.message; }
+             };",
+        )
+        .unwrap();
+        let out = eval_string(vm, "globalThis.__out");
+        assert!(
+            out.starts_with("DataCloneError: ") && out.contains("an Error is not yet storable"),
+            "{out}"
+        );
+    });
+}
