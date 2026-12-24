@@ -520,9 +520,15 @@ impl VmInner {
                     self.call(s, receiver, &[val])?;
                     Ok(())
                 }
-                OwnDesc::NoSetter => Err(VmError::type_error(
-                    "Cannot set property which has only a getter",
-                )),
+                OwnDesc::NoSetter => {
+                    let name = match pk {
+                        PropertyKey::String(id) => self.strings.get_utf8(id),
+                        PropertyKey::Symbol(_) => "[symbol]".to_string(),
+                    };
+                    Err(VmError::type_error(format!(
+                        "Cannot set property {name} which has only a getter"
+                    )))
+                }
             };
         }
 

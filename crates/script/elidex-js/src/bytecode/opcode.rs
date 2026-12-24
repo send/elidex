@@ -102,6 +102,10 @@ pub enum Op {
     GetGlobal,
     /// Operand: u32 (constant index for name). `[value -- value]`
     SetGlobal,
+    /// Operand: u32 (constant index of a `GlobalDeclarations`).
+    /// `[function... -- ]`  ECMA-262 §16.1.7 GlobalDeclarationInstantiation;
+    /// the function objects are in the order of the table's names.
+    GlobalDeclarationInstantiation,
 
     // ── Property access ─────────────────────────────────────────────
     /// Operand: u32 (constant index for name), u32 (property IC index). `[object -- value]`
@@ -504,6 +508,7 @@ impl Op {
             | Self::SetUpvalue
             | Self::GetGlobal
             | Self::SetGlobal
+            | Self::GlobalDeclarationInstantiation
             | Self::GetProp
             | Self::SetProp
             | Self::GetElem
@@ -751,6 +756,7 @@ impl Op {
             Self::IncLocal | Self::DecLocal => 3,
             Self::PushConst
             | Self::SetGlobal
+            | Self::GlobalDeclarationInstantiation
             | Self::DeleteProp
             | Self::GetPrivate
             | Self::SetPrivate

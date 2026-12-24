@@ -145,7 +145,8 @@ pub fn compile_stmt(
                 if let Some(init) = decl.init {
                     compile_expr(fc, prog, analysis, func_scopes, init)?;
                 } else if *kind == VarKind::Var {
-                    // var without init: already initialized to undefined at function entry.
+                    // `var` without an initializer does nothing here: the binding was
+                    // made on entry to the function or script.
                     continue;
                 } else {
                     // let/const without init: push undefined (will be assigned).

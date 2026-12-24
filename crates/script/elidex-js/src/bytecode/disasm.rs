@@ -156,6 +156,17 @@ fn format_constant(c: &Constant) -> String {
         Constant::Function(_) | Constant::RegisteredFunction(_) => "<function>".to_string(),
         Constant::RegExp { pattern, flags } => format!("/{pattern}/{flags}"),
         Constant::TemplateObject { .. } => "<template>".to_string(),
+        Constant::GlobalDeclarations(declarations) => {
+            let list = |names: &[Vec<u16>]| {
+                let names: Vec<_> = names.iter().map(|n| String::from_utf16_lossy(n)).collect();
+                names.join(", ")
+            };
+            format!(
+                "functions: [{}], vars: [{}]",
+                list(&declarations.functions),
+                list(&declarations.vars)
+            )
+        }
     }
 }
 

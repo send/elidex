@@ -212,7 +212,8 @@ impl VmInner {
             }
             Constant::Function(_) // loaded via Closure opcode, not PushConst
             | Constant::RegisteredFunction(_)
-            | Constant::TemplateObject { .. } => Ok(JsValue::Undefined),
+            | Constant::TemplateObject { .. }
+            | Constant::GlobalDeclarations(_) => Ok(JsValue::Undefined),
         }
     }
 

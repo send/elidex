@@ -136,6 +136,19 @@ impl Default for CompiledFunction {
     }
 }
 
+/// The names that a script declares on the global object, for
+/// `Op::GlobalDeclarationInstantiation`.  Lexical names are not here: they are
+/// still locals of the script (`#11-vm-script-global-declaration-instantiation`).
+#[derive(Debug, Clone, Default)]
+pub struct GlobalDeclarations {
+    /// The names of funcsToInitialize, in its order (ECMA-262 §16.1.7 step 8):
+    /// each name once, at the place of its last declaration.
+    pub functions: Vec<Vec<u16>>,
+    /// declaredVariableNames (step 10): each name once, in source order,
+    /// without those of `functions`.
+    pub vars: Vec<Vec<u16>>,
+}
+
 /// Constant pool entry.
 #[derive(Debug, Clone)]
 pub enum Constant {
@@ -158,6 +171,8 @@ pub enum Constant {
         cooked: Vec<Option<Vec<u16>>>,
         raw: Vec<Vec<u16>>,
     },
+    /// Operand of `Op::GlobalDeclarationInstantiation`.
+    GlobalDeclarations(Box<GlobalDeclarations>),
 }
 
 /// Describes how an upvalue is captured.

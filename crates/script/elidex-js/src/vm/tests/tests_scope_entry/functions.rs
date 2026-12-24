@@ -191,10 +191,8 @@ fn entry_bytecode_of_scripts_and_functions() {
 
     let script = compile_script("function g() {}").unwrap();
     let expected = [
-        &undefined[..],
-        &set_and_pop(0),
-        &closure,
-        &set_and_pop(0),
+        &closure[..],
+        &[Op::GlobalDeclarationInstantiation as u8, 1, 0, 0, 0],
         &[Op::ReturnUndefined as u8],
     ]
     .concat();

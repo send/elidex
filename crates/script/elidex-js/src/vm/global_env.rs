@@ -1,14 +1,17 @@
 //! Identifier operations on the Global Environment Record (ECMA-262 §9.1.1.4).
 //!
 //! The global object's own properties are the only place for the values of
-//! global names; these three functions are what `GetGlobal`, `SetGlobal` and
-//! `TypeOfGlobal` do. No declarative record exists yet: script-level `let`,
+//! global names; `GetGlobal`, `SetGlobal` and `TypeOfGlobal` do what the first
+//! three operations here do, and a script's `var` and function declarations
+//! create properties. No declarative record exists yet: script-level `let`,
 //! `const` and `class` are frame locals
 //! (`#11-vm-script-global-declaration-instantiation`).
 
 use super::coerce::{self, FoundProperty};
-use super::value::{JsValue, PropertyKey, PropertyValue, StringId, VmError};
+use super::shape::PropertyAttrs;
+use super::value::{FuncId, JsValue, Property, PropertyKey, PropertyValue, StringId, VmError};
 use super::VmInner;
+use crate::bytecode::compiled::Constant;
 
 impl VmInner {
     /// The value of an own data property of the global object. `None` for an
@@ -65,6 +68,113 @@ impl VmInner {
         self.set_property_val(JsValue::Object(global), name, value)
     }
 
+    /// GlobalDeclarationInstantiation (ECMA-262 §16.1.7) for the names of the
+    /// constant `table`, whose function objects are the top of the stack; pops
+    /// them. Every check comes before the first binding, so a script that is
+    /// refused leaves nothing behind.
+    ///
+    /// Steps 3, 4 and 15 are for lexical names, which are not global yet (see
+    /// the module). Step 12 is for sloppy code, which core does not have.
+    pub(super) fn global_declaration_instantiation(
+        &mut self,
+        func_id: FuncId,
+        table: u32,
+    ) -> Result<(), VmError> {
+        let constants = &self.compiled_functions[func_id.0 as usize].constants;
+        let Some(Constant::GlobalDeclarations(declarations)) = constants.get(table as usize) else {
+            return Err(VmError::internal("expected global declarations"));
+        };
+        let strings = &mut self.strings;
+        let mut intern = |names: &[Vec<u16>]| -> Vec<StringId> {
+            names.iter().map(|n| strings.intern_utf16(n)).collect()
+        };
+        let functions = intern(&declarations.functions);
+        let vars = intern(&declarations.vars);
+
+        // Step 8.a.iv, in reverse order.
+        for &name in functions.iter().rev() {
+            if !self.can_declare_global_function(name) {
+                return Err(self.cannot_declare("function", name));
+            }
+        }
+        // Step 10.a.i.1.
+        for &name in &vars {
+            if !self.can_declare_global_var(name) {
+                return Err(self.cannot_declare("variable", name));
+            }
+        }
+
+        // Step 16. The function objects stay on the stack, where a collection
+        // finds them, until they are bound.
+        let first = self
+            .stack
+            .len()
+            .checked_sub(functions.len())
+            .ok_or_else(|| VmError::internal("global function objects missing"))?;
+        for (offset, &name) in functions.iter().enumerate() {
+            let function = self.stack[first + offset];
+            self.create_global_function_binding(name, function)?;
+        }
+        self.stack.truncate(first);
+        // Step 17.
+        for name in vars {
+            self.create_global_var_binding(name);
+        }
+        Ok(())
+    }
+
+    /// The attributes of an own property of the global object.
+    fn own_global_attrs(&self, name: StringId) -> Option<PropertyAttrs> {
+        self.get_object(self.global_object)
+            .storage
+            .get(PropertyKey::String(name), &self.shapes)
+            .map(|(_, attrs)| attrs)
+    }
+
+    /// CanDeclareGlobalVar (ECMA-262 §9.1.1.4.14).
+    fn can_declare_global_var(&self, name: StringId) -> bool {
+        self.own_global_attrs(name).is_some() || self.get_object(self.global_object).extensible
+    }
+
+    /// CanDeclareGlobalFunction (ECMA-262 §9.1.1.4.15).
+    fn can_declare_global_function(&self, name: StringId) -> bool {
+        match self.own_global_attrs(name) {
+            None => self.get_object(self.global_object).extensible,
+            Some(attrs) => {
+                attrs.configurable || (!attrs.is_accessor && attrs.writable && attrs.enumerable)
+            }
+        }
+    }
+
+    /// CreateGlobalVarBinding (ECMA-262 §9.1.1.4.16). Its `deletable` argument
+    /// is true only for the `var`s of a sloppy direct eval, which core does
+    /// not have; the same holds for the function form below.
+    fn create_global_var_binding(&mut self, name: StringId) {
+        if self.own_global_attrs(name).is_none() {
+            // Does nothing if the object is not extensible, as step 6 asks.
+            let value = PropertyValue::Data(JsValue::Undefined);
+            self.define_global_property(name, value, PropertyAttrs::GLOBAL_BINDING);
+        }
+    }
+
+    /// CreateGlobalFunctionBinding (ECMA-262 §9.1.1.4.17), after
+    /// [`Self::can_declare_global_function`] answered true. The property of
+    /// step 5, which keeps its attributes, then has the ones that step 4 gives,
+    /// so both write one complete property. It holds the value then, and the
+    /// Set of step 7 could not be observed.
+    fn create_global_function_binding(
+        &mut self,
+        name: StringId,
+        function: JsValue,
+    ) -> Result<(), VmError> {
+        let value = PropertyValue::Data(function);
+        self.define_own_property_or_throw(
+            self.global_object,
+            PropertyKey::String(name),
+            Property::from_attrs(value, PropertyAttrs::GLOBAL_BINDING),
+        )
+    }
+
     /// The names the fast path leaves: an own accessor, an inherited property
     /// (HasBinding, §9.1.1.2.1 step 2, asks the prototype chain too), or
     /// `None`. The lookup result is copied out before a getter runs, so the
@@ -78,6 +188,14 @@ impl VmInner {
                 .map(Some),
             None => Ok(None),
         }
+    }
+
+    /// The message is VM-defined.
+    #[cold]
+    #[inline(never)]
+    fn cannot_declare(&self, kind: &str, name: StringId) -> VmError {
+        let name = self.strings.get_utf8(name);
+        VmError::type_error(format!("Cannot declare global {kind} '{name}'"))
     }
 
     #[cold]

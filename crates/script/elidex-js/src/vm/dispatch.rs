@@ -210,6 +210,12 @@ impl VmInner {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
+                Op::GlobalDeclarationInstantiation => {
+                    let table = self.read_u32_op();
+                    if let Err(e) = self.global_declaration_instantiation(func_id, table) {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
 
                 // ── Arithmetic ──────────────────────────────────────
                 Op::Add => {
