@@ -24,7 +24,7 @@ pub enum IdbOpenResult {
 }
 
 /// A handle to an opened `IndexedDB` database.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct IdbDatabaseHandle {
     db_name: String,
     version: u64,
@@ -150,11 +150,13 @@ pub fn database_version(backend: &IdbBackend, db_name: &str) -> Result<Option<u6
     backend.get_version(db_name)
 }
 
-/// Delete a database (§5.3 steps 10–12): returns the version it had, 0 if it
-/// did not exist.  The caller must hold the backend.
-pub fn delete_step(backend: &IdbBackend, db_name: &str) -> Result<u64, BackendError> {
-    let version = database_version(backend, db_name)?.unwrap_or(0);
-    backend.delete_database(db_name)?;
+/// Delete a database (§5.3 steps 10–12): returns the version it had, or `None`
+/// if there is no such database.  The caller must hold the backend.
+pub fn delete_step(backend: &IdbBackend, db_name: &str) -> Result<Option<u64>, BackendError> {
+    let version = database_version(backend, db_name)?;
+    if version.is_some() {
+        backend.delete_database(db_name)?;
+    }
     Ok(version)
 }
 
@@ -275,7 +277,7 @@ mod tests {
             .unwrap();
 
         let old_ver = delete_step(&b, "mydb").unwrap();
-        assert_eq!(old_ver, 3);
+        assert_eq!(old_ver, Some(3));
         assert_eq!(b.get_version("mydb").unwrap(), None);
     }
 
@@ -283,7 +285,7 @@ mod tests {
     fn delete_nonexistent_database() {
         let b = mem_backend();
         let old_ver = delete_step(&b, "nope").unwrap();
-        assert_eq!(old_ver, 0);
+        assert_eq!(old_ver, None);
     }
 
     #[test]
@@ -344,10 +346,13 @@ mod tests {
     #[test]
     fn delete_step_returns_the_version_it_removed() {
         let b = mem_backend();
-        b.set_version("mydb", 4).unwrap();
-        assert_eq!(delete_step(&b, "mydb").unwrap(), 4);
-        assert_eq!(database_version(&b, "mydb").unwrap(), None);
-        assert_eq!(delete_step(&b, "mydb").unwrap(), 0);
+        // Version 0: what an aborted first upgrade leaves, a database all the same.
+        for version in [4, 0] {
+            b.set_version("mydb", version).unwrap();
+            assert_eq!(delete_step(&b, "mydb").unwrap(), Some(version));
+            assert_eq!(database_version(&b, "mydb").unwrap(), None);
+            assert_eq!(delete_step(&b, "mydb").unwrap(), None);
+        }
     }
 
     #[test]

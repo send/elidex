@@ -22,6 +22,9 @@ use super::super::super::value::{
 use super::super::super::VmInner;
 use super::super::event_target_dispatch_vm::{dispatch_vm_event, vm_path_has_listener};
 use super::super::events::EventInit;
+use super::super::pending_tasks::PendingTask;
+use super::conn_queue::HeadDecision;
+use elidex_indexeddb::scheduling::{should_fire_versionchange, ConnQueueTask};
 
 /// Outcome of dispatching an IDB event, consumed by the §5.9 / §5.10
 /// transaction lifecycle steps.
@@ -52,8 +55,8 @@ pub(crate) fn fire_idb_event(
 /// Fire an `IDBVersionChangeEvent` (§4.2) at `target` — a base `Event`
 /// with own `oldVersion` / `newVersion` data properties + the
 /// `IDBVersionChangeEvent.prototype`.  Used for `upgradeneeded` /
-/// `versionchange` / `blocked`.  `new_version` is `null` for a
-/// `deleteDatabase` versionchange.
+/// `versionchange` / `blocked`, and the `success` of `deleteDatabase()`.
+/// `new_version` is `null` for a deletion.
 pub(crate) fn fire_version_change_event(
     ctx: &mut NativeContext<'_>,
     target: ObjectId,
@@ -74,13 +77,74 @@ pub(crate) fn fire_version_change_event(
     fire_idb_event_with_props(ctx, target, event_type, false, false, proto, &props)
 }
 
+/// The versions for an event that `request_id` queued `task` for; `None` if the
+/// task no longer applies.
+fn queued_event_versions(
+    vm: &VmInner,
+    request_id: ObjectId,
+    task: ConnQueueTask,
+) -> Option<(u64, Option<u64>)> {
+    let entry = vm.conn_queue_entry_for(request_id, task)?;
+    entry.decision.as_ref().and_then(HeadDecision::versions)
+}
+
+/// Drain step for [`PendingTask::IdbVersionChange`]: fire `versionchange` at the
+/// connection `db_id` that the request `request_id` waits for (§5.1 step 10.2,
+/// §5.3 step 6).  Does nothing if the request is gone or no longer waits
+/// (unbind, backend swap).
+pub(crate) fn dispatch_idb_version_change(vm: &mut VmInner, request_id: ObjectId, db_id: ObjectId) {
+    let Some((old_version, new_version)) =
+        queued_event_versions(vm, request_id, ConnQueueTask::VersionChange)
+    else {
+        return;
+    };
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(db_id));
+    let vm = &mut *scope;
+    if should_fire_versionchange(vm.idb_close_pending(db_id)) {
+        let versionchange_sid = vm.well_known.versionchange;
+        let mut ctx = NativeContext::new_call(vm);
+        fire_version_change_event(&mut ctx, db_id, versionchange_sid, old_version, new_version);
+    }
+    // Only now has the event been fired (§5.1 step 10.3, §5.3 step 7): the
+    // checkpoints between its listeners must not find that it has.
+    let remaining = vm.pending_tasks.iter().any(
+        |t| matches!(t, PendingTask::IdbVersionChange { request_id: r, .. } if *r == request_id),
+    );
+    if let Some(entry) = vm
+        .idb_request_states
+        .get_mut(&request_id)
+        .and_then(|st| st.conn_queue.as_mut())
+    {
+        entry.stage = entry.stage.after_versionchange_task(remaining);
+    }
+}
+
+/// Drain step for [`PendingTask::IdbBlocked`]: fire `blocked` at the request
+/// (§5.1 step 10.4, §5.3 step 8).  Does nothing if the request is gone or no
+/// longer waits (unbind, backend swap).
+pub(crate) fn dispatch_idb_blocked(vm: &mut VmInner, request_id: ObjectId) {
+    let Some((old_version, new_version)) =
+        queued_event_versions(vm, request_id, ConnQueueTask::Blocked)
+    else {
+        return;
+    };
+    // In its connection queue, so a root until the dispatch; a checkpoint
+    // between two listeners may take it out.
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(request_id));
+    let blocked_sid = scope.well_known.blocked;
+    let mut ctx = NativeContext::new_call(&mut scope);
+    fire_version_change_event(&mut ctx, request_id, blocked_sid, old_version, new_version);
+}
+
 impl VmInner {
     /// Deliver a cross-context version change to this VM (S5-6a, B21 —
     /// IndexedDB-3 §4.2 Event interfaces, dfn *fire a version change
     /// event*): fire `versionchange` at every OPEN `IDBDatabase` connection
     /// to `db_name`, the receive half of the wire whose emit half is the
-    /// cross-context request that `factory.rs` stages for an upgrade that has
-    /// begun and for a deletion.  `new_version` is `None` for a database-deletion
+    /// cross-context request that `factory.rs` stages for an upgrade and for a
+    /// deletion.  `new_version` is `None` for a database-deletion
     /// version change (`IDBVersionChangeEvent.newVersion` = null).
     ///
     /// Marshal-only: another context made the decision; this reuses the
@@ -103,7 +167,7 @@ impl VmInner {
         let targets: Vec<ObjectId> = self
             .idb_database_states
             .iter()
-            .filter(|(_, s)| s.db_name == db_name && !s.closed)
+            .filter(|(_, s)| s.db_name == db_name && should_fire_versionchange(s.closed))
             .map(|(id, _)| *id)
             .collect();
         let versionchange_sid = self.well_known.versionchange;
@@ -118,12 +182,7 @@ impl VmInner {
             for db_id in targets {
                 // §5.1 step 10.2 NOTE: a connection that an earlier event has
                 // closed gets none.
-                if ctx
-                    .vm
-                    .idb_database_states
-                    .get(&db_id)
-                    .is_none_or(|s| s.closed)
-                {
+                if !should_fire_versionchange(ctx.vm.idb_close_pending(db_id)) {
                     continue;
                 }
                 // Dispatch catches listener exceptions and continues to other connections

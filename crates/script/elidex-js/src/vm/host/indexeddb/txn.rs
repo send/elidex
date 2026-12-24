@@ -15,7 +15,7 @@ use super::super::super::value::{
 use super::super::super::VmInner;
 use super::super::pending_tasks::PendingTask;
 use super::{
-    factory, fire_idb_event, object_store, request, value, DeferredOutcome, IdbReadyState,
+    fire_idb_event, object_store, request, value, DeferredOutcome, IdbReadyState,
     IdbTransactionState, IdbTxnState,
 };
 use elidex_indexeddb::scheduling::StartStage;
@@ -91,12 +91,7 @@ pub(crate) fn dispatch_start_transaction(vm: &mut VmInner, txn_id: ObjectId) {
             return;
         }
     }
-    if let (Some(handle), Some(request_id)) = (&st.upgrade_handle, st.upgrade_request) {
-        let db_name = handle.name().to_owned();
-        let (old_version, new_version) = (st.upgrade_old_version, handle.version());
-        // Only an upgrade that has begun is announced to other contexts.
-        // `#11-idb-connection-queue` VM defect: see `enqueue_versionchange`.
-        factory::enqueue_versionchange(vm, request_id, &db_name, old_version, Some(new_version));
+    if st.upgrade_handle.is_some() {
         vm.queue_task(PendingTask::IdbUpgrade { txn_id });
         return;
     }

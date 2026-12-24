@@ -613,23 +613,23 @@ fn x15_iii_a_data_error_is_synchronous_while_waiting() {
     });
 }
 
-fn waiting_requests(vm: &Vm) -> Vec<ObjectId> {
+pub(super) fn waiting_requests(vm: &Vm) -> Vec<ObjectId> {
     vm.inner
         .idb_request_states
         .iter()
-        .filter_map(|(id, r)| (r.pending_op.is_some() || r.open_step.is_some()).then_some(*id))
+        .filter_map(|(id, r)| (r.pending_op.is_some() || r.conn_queue.is_some()).then_some(*id))
         .collect()
 }
 
-/// X10: what a replacement of the backend leaves of `waiting` requests, and of
-/// the one task queued for them: nothing that touches the new `backend`.
-fn assert_replaced(vm: &mut Vm, backend: &IdbBackend, waiting: &[ObjectId]) {
+/// X10 and Y13: what a replacement of the backend leaves of `waiting` requests,
+/// and of the one task queued for them: nothing that touches the new `backend`.
+pub(super) fn assert_replaced(vm: &mut Vm, backend: &IdbBackend, waiting: &[ObjectId]) {
     assert!(vm.inner.idb_transaction_states.is_empty());
     for id in waiting {
         let request = &vm.inner.idb_request_states[id];
         assert_eq!(request.ready_state, IdbReadyState::Done);
         assert!(request.error.is_some());
-        assert!(request.pending_op.is_none() && request.open_step.is_none());
+        assert!(request.pending_op.is_none() && request.conn_queue.is_none());
     }
     assert_eq!(vm.inner.pending_tasks.len(), 1, "control: a task is left");
     assert!(vm.inner.run_next_task());
@@ -916,9 +916,29 @@ fn requests_are_not_searched_when_no_open_request_waits() {
              watch('b', many.transaction('s', 'readwrite').objectStore('s').put('v', 2));
              indexedDB.deleteDatabase('absent');",
         );
-        assert!(vm.inner.idb_may_have_open_steps, "control");
+        assert_eq!(vm.inner.idb_conn_queue_bound, 1, "control");
         vm.inner.drain_microtasks();
-        assert!(!vm.inner.idb_may_have_open_steps);
+        assert_eq!(vm.inner.idb_conn_queue_bound, 0);
         assert_eq!(finish(vm), "put:success,b:success");
+    });
+}
+
+/// Likewise during an upgrade, whose own open request is still in its queue: it
+/// is found through the transaction.
+#[test]
+fn requests_are_not_searched_during_an_upgrade() {
+    with_vm(|vm| {
+        open_stores(vm, "many", "'s'");
+        call_only(
+            vm,
+            "watch('0', indexedDB.open('n', 1)); watch('1', indexedDB.open('n', 1));",
+        );
+        assert_eq!(vm.inner.conn_queue_requests().len(), 2, "control");
+        // Too low, to see that there is no search: it would find the second.
+        vm.inner.idb_conn_queue_bound = 1;
+        assert_eq!(vm.inner.conn_queue_requests().len(), 1);
+        vm.inner.idb_conn_queue_bound = 2;
+        assert_eq!(finish(vm), "0:upgradeneeded 0,0:success,1:success");
+        assert_eq!(vm.inner.idb_conn_queue_bound, 0);
     });
 }
