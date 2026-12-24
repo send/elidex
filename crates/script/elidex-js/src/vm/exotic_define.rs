@@ -57,6 +57,9 @@ impl VmInner {
         #[cfg(feature = "engine")]
         {
             self.check_window_write(id)?;
+            if let Some(index) = self.typed_index(id, key) {
+                return self.define_typed_index(id, index, desc);
+            }
             if super::host::legacy_own::supports(&self.get_object(id).kind) {
                 let data = desc.value.is_some() || desc.writable.is_some();
                 return super::host::legacy_own::try_define(
@@ -93,5 +96,53 @@ impl VmInner {
             }
         }
         Ok(Definition::Ordinary)
+    }
+
+    /// ECMA-262 §10.4.5.4 step 1.b. Only explicitly false attributes
+    /// prevent definition. An absent value leaves the bytes untouched.
+    #[cfg(feature = "engine")]
+    fn define_typed_index(
+        &mut self,
+        id: ObjectId,
+        index: super::ops_element::TypedIndex,
+        desc: &Descriptor,
+    ) -> Result<Definition, VmError> {
+        let super::ops_element::TypedIndex::Valid(index) = index else {
+            return Ok(Definition::Refused("Invalid TypedArray index"));
+        };
+        if desc.configurable == Some(false)
+            || desc.enumerable == Some(false)
+            || desc.get.is_some()
+            || desc.set.is_some()
+            || desc.writable == Some(false)
+        {
+            return Ok(Definition::Refused(
+                "Incompatible TypedArray element descriptor",
+            ));
+        }
+        if let Some(value) = desc.value {
+            let ObjectKind::TypedArray {
+                buffer_id,
+                byte_offset,
+                element_kind,
+                ..
+            } = self.get_object(id).kind
+            else {
+                unreachable!("typed_index requires a TypedArray");
+            };
+            // TypedArraySetElement runs user code. Detachment during conversion
+            // skips the write but the definition still succeeds (step 1.b.vii).
+            let mut roots = self.push_stack_scope();
+            roots.stack.extend([JsValue::Object(id), value]);
+            super::host::typed_array::write_element_raw(
+                &mut super::value::NativeContext::new_call(&mut roots),
+                buffer_id,
+                byte_offset,
+                index,
+                element_kind,
+                value,
+            )?;
+        }
+        Ok(Definition::Accepted)
     }
 }

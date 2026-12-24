@@ -90,3 +90,109 @@ fn legacy_definitions_use_the_host_or_refuse() {
         .unwrap());
     vm.unbind();
 }
+
+#[cfg(feature = "engine")]
+#[test]
+fn typed_index_preserves_omissions_and_uses_view_offset() {
+    assert!(eval_bool(
+        r"
+        const bytes = new Uint8Array(3), a = new Uint8Array(bytes.buffer,1,1);
+        Object.defineProperties(a, {'01':{value:3},0:{value:257}});
+        Object.preventExtensions(a);
+        Object.defineProperty(a, 0, {});
+        Object.defineProperty(a, 0, {enumerable:true, configurable:true, writable:true});
+        const before = bytes[1];
+        Object.defineProperty(a, 0, {value:undefined});
+        before === 1 && bytes[0] === 0 && bytes[1] === 0 && a['01'] === 3 &&
+        Object.keys(a).join() === '0'
+    "
+    ));
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn typed_index_rejects_before_conversion() {
+    assert!(eval_bool(
+        r"
+        const a = new Uint8Array([9]);
+        let calls = 0;
+        const value = {valueOf(){calls++; return 1}};
+        function refuses(key,d) {
+            try { Object.defineProperty(a,key,d); return false } catch(e) { return e instanceof TypeError }
+        }
+        ['1','-0','-1','1.5','NaN','Infinity','4294967296'].every(k => refuses(k,{value})) &&
+        [{value,writable:false},{value,configurable:false},{value,enumerable:false},
+         {get:undefined},{set:undefined}].every(d => refuses('0',d)) &&
+        calls === 0 && a[0] === 9 && Object.getOwnPropertyNames(a).join() === '0'
+    "
+    ));
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn typed_index_handles_create_field_and_abrupt_conversion() {
+    let mut vm = Vm::new();
+    let JsValue::Object(id) = vm.eval("globalThis.a = new Uint8Array(1); a").unwrap() else {
+        panic!()
+    };
+    for (name, accepted) in [("0", true), ("1", false)] {
+        let key = PropertyKey::String(vm.inner.strings.intern(name));
+        assert_eq!(
+            vm.inner
+                .create_data_property(id, key, JsValue::Number(19.0))
+                .unwrap(),
+            accepted
+        );
+        assert!(vm
+            .inner
+            .get_object(id)
+            .storage
+            .get(key, &vm.inner.shapes)
+            .is_none());
+    }
+    assert_eq!(
+        vm.eval(
+            r"
+        const unchanged = a[0] === 19;
+        class Base {constructor(){return a}}
+        class Child extends Base { [0] = 7 }
+        new Child();
+        const b = new BigInt64Array(1);
+        Object.defineProperty(b,'0',{value:9n});
+        let caught = false;
+        try { Object.defineProperty(b,'0',{value:3}) } catch(e) { caught = e instanceof TypeError }
+        unchanged && a[0] === 7 && caught && b[0] === 9n
+    "
+        )
+        .unwrap(),
+        JsValue::Boolean(true)
+    );
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn typed_index_detach_during_conversion_succeeds_once() {
+    let mut vm = Vm::new();
+    let detach = vm.inner.create_native_function("detach", |ctx, _, args| {
+        let JsValue::Object(buffer) = args[0] else {
+            unreachable!()
+        };
+        crate::vm::host::array_buffer::array_buffer_detach(ctx.vm, buffer);
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("detach", JsValue::Object(detach));
+    assert_eq!(
+        vm.eval(
+            r"
+        const a = new Uint8Array(1);
+        let calls = 0, refused = false;
+        const value = {valueOf(){calls++; detach(a.buffer); return 9}};
+        const first = Object.defineProperty(a,0,{value});
+        try { Object.defineProperty(a,0,{value}) } catch(e) { refused = e instanceof TypeError }
+        first === a && refused && calls === 1 && a.buffer.detached
+    "
+        )
+        .unwrap(),
+        JsValue::Boolean(true)
+    );
+}
