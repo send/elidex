@@ -7,6 +7,7 @@ use elidex_ecs::{FragmentContent, ImageData, InlineFlow, ShadowRootMode};
 use elidex_plugin::Rect;
 use std::fmt::Write as _;
 
+mod atomics;
 mod pages;
 
 const VIEWPORT: Size = Size {
