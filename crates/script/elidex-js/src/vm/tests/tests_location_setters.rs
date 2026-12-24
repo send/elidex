@@ -258,3 +258,36 @@ fn conversion_to_a_primitive_gives_the_url() {
         assert_eq!(results, format!("true true {PAGE} {PAGE}"));
     });
 }
+
+/// Web IDL §3.7.6 and §3.7.7: another receiver throws before the argument is
+/// converted, and nothing navigates.
+#[test]
+fn members_check_their_receiver() {
+    with_document_at(PAGE, |vm| {
+        let results = eval_string(
+            vm,
+            "(() => { \
+               let converted = 0; \
+               const arg = { toString() { converted++; return 'http'; } }; \
+               const wrong = []; \
+               const attempt = (name, f, receiver) => { \
+                 try { f.call(receiver, arg); wrong.push(name); } \
+                 catch (e) { if (e.name !== 'TypeError') { wrong.push(name + e.name); } } }; \
+               let members = 0; \
+               for (const name of Object.getOwnPropertyNames(location)) { \
+                 if (name === 'valueOf') { continue; } \
+                 const d = Object.getOwnPropertyDescriptor(location, name); \
+                 for (const f of [d.value, d.get, d.set]) { \
+                   if (!f) { continue; } \
+                   members++; \
+                   for (const receiver of [{}, Object.create(location), undefined, null, 1]) { \
+                     attempt(name, f, receiver); } } } \
+               attempt('inherited', () => { Object.create(location).hash = 'x'; }); \
+               return [members, converted, wrong.join()].join(' '); \
+             })()",
+        );
+        // 9 getters, 8 setters and 4 methods.
+        assert_eq!(results, "21 0 ");
+        assert!(vm.inner.navigation.pending_navigation.is_none());
+    });
+}

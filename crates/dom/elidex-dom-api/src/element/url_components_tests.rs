@@ -53,6 +53,18 @@ fn protocol_setter_reports_an_invalid_scheme() {
     }
 }
 
+/// The other components stay. (Parsing `file://localhost/a` gives an empty host.)
+#[test]
+fn protocol_setter_to_file_keeps_the_host() {
+    let mut url = Url::parse("https://localhost/a?q#f").unwrap();
+    set_protocol(&mut url, "file").unwrap();
+    assert_eq!(url.as_str(), "file://localhost/a?q#f");
+    assert_eq!(
+        (hostname(&url).as_str(), pathname(&url).as_str()),
+        ("localhost", "/a")
+    );
+}
+
 #[test]
 fn protocol_setter_after_an_emptied_file_host() {
     let mut url = Url::parse("file://h/a").unwrap();
@@ -215,6 +227,10 @@ fn pathname_setter() {
             ("foo://h/a?q", "", "foo://h?q"),
             ("foo://h/a", "\\b", "foo://h/\\b"),
             ("foo://h/a", "?b", "foo://h/%3Fb"),
+            // An empty host.
+            ("foo:///a", "b", "foo:///b"),
+            ("foo:///a?q#f", "", "foo://?q#f"),
+            ("foo:///a", "//b", "foo:////b"),
             // A null host.
             ("foo:/a", "", "foo:/"),
             ("foo:/a", "b", "foo:/b"),

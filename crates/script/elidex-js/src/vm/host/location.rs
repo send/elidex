@@ -79,6 +79,22 @@ pub(super) fn resolve_url_or_syntax_error(
 // Accessors
 // ---------------------------------------------------------------------------
 
+/// Web IDL §3.7.6 and §3.7.7: a member runs only on the Location object, also
+/// before its arguments are converted. A null or undefined receiver is the global
+/// object, which is not a Location.
+fn require_location_receiver(
+    ctx: &NativeContext<'_>,
+    this: JsValue,
+    member: &str,
+) -> Result<(), VmError> {
+    match this {
+        JsValue::Object(id) if ctx.vm.location_instance == Some(id) => Ok(()),
+        _ => Err(VmError::type_error(format!(
+            "Failed to access '{member}' on 'Location': Illegal invocation"
+        ))),
+    }
+}
+
 /// The first argument, converted to a string.
 fn string_arg(ctx: &mut NativeContext<'_>, args: &[JsValue]) -> Result<String, VmError> {
     let arg = args.first().copied().unwrap_or(JsValue::Undefined);
@@ -110,9 +126,10 @@ fn url_component(
 
 fn native_location_get_href(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    require_location_receiver(ctx, this, "href")?;
     url_component(ctx, |u| u.as_str().to_string())
 }
 
@@ -141,9 +158,10 @@ fn set_location(ctx: &mut NativeContext<'_>, new_url: &Url, nav_type: Navigation
 
 fn native_location_set_href(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    require_location_receiver(ctx, this, "href")?;
     let input = string_arg(ctx, args)?;
     let parsed = resolve_url_or_syntax_error(ctx, &input, "set 'href' on 'Location'")?;
     set_location(ctx, &parsed, NavigationType::Push);
@@ -151,32 +169,46 @@ fn native_location_set_href(
 }
 
 macro_rules! component_getter {
-    ($name:ident, $get:path) => {
+    ($name:ident, $member:literal, $get:path) => {
         fn $name(
             ctx: &mut NativeContext<'_>,
-            _this: JsValue,
+            this: JsValue,
             _args: &[JsValue],
         ) -> Result<JsValue, VmError> {
+            require_location_receiver(ctx, this, $member)?;
             url_component(ctx, $get)
         }
     };
 }
 
-component_getter!(native_location_get_protocol, url_components::protocol);
-component_getter!(native_location_get_host, url_components::host);
-component_getter!(native_location_get_hostname, url_components::hostname);
-component_getter!(native_location_get_port, url_components::port);
-component_getter!(native_location_get_pathname, url_components::pathname);
-component_getter!(native_location_get_search, url_components::search);
-component_getter!(native_location_get_hash, url_components::hash);
-component_getter!(native_location_get_origin, url_components::origin);
+component_getter!(
+    native_location_get_protocol,
+    "protocol",
+    url_components::protocol
+);
+component_getter!(native_location_get_host, "host", url_components::host);
+component_getter!(
+    native_location_get_hostname,
+    "hostname",
+    url_components::hostname
+);
+component_getter!(native_location_get_port, "port", url_components::port);
+component_getter!(
+    native_location_get_pathname,
+    "pathname",
+    url_components::pathname
+);
+component_getter!(native_location_get_search, "search", url_components::search);
+component_getter!(native_location_get_hash, "hash", url_components::hash);
+component_getter!(native_location_get_origin, "origin", url_components::origin);
 
 /// `protocol` setter (HTML §7.2.4). Step 5: a value that is not a scheme throws.
 fn native_location_set_protocol(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    require_location_receiver(ctx, this, "protocol")?;
     let input = string_arg(ctx, args)?;
     let url = location_url::with_protocol(&ctx.vm.navigation.current_url, &input).map_err(
         |location_url::InvalidScheme| {
@@ -193,12 +225,13 @@ fn native_location_set_protocol(
 }
 
 macro_rules! component_setter {
-    ($name:ident, $with:path) => {
+    ($name:ident, $member:literal, $with:path) => {
         fn $name(
             ctx: &mut NativeContext<'_>,
-            _this: JsValue,
+            this: JsValue,
             args: &[JsValue],
         ) -> Result<JsValue, VmError> {
+            require_location_receiver(ctx, this, $member)?;
             let input = string_arg(ctx, args)?;
             if let Some(url) = $with(&ctx.vm.navigation.current_url, &input) {
                 set_location(ctx, &url, NavigationType::Push);
@@ -208,12 +241,24 @@ macro_rules! component_setter {
     };
 }
 
-component_setter!(native_location_set_host, location_url::with_host);
-component_setter!(native_location_set_hostname, location_url::with_hostname);
-component_setter!(native_location_set_port, location_url::with_port);
-component_setter!(native_location_set_pathname, location_url::with_pathname);
-component_setter!(native_location_set_search, location_url::with_search);
-component_setter!(native_location_set_hash, location_url::with_hash);
+component_setter!(native_location_set_host, "host", location_url::with_host);
+component_setter!(
+    native_location_set_hostname,
+    "hostname",
+    location_url::with_hostname
+);
+component_setter!(native_location_set_port, "port", location_url::with_port);
+component_setter!(
+    native_location_set_pathname,
+    "pathname",
+    location_url::with_pathname
+);
+component_setter!(
+    native_location_set_search,
+    "search",
+    location_url::with_search
+);
+component_setter!(native_location_set_hash, "hash", location_url::with_hash);
 
 // ---------------------------------------------------------------------------
 // Methods
@@ -221,9 +266,10 @@ component_setter!(native_location_set_hash, location_url::with_hash);
 
 fn native_location_assign(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    require_location_receiver(ctx, this, "assign")?;
     let input = string_arg(ctx, args)?;
     let parsed = resolve_url_or_syntax_error(ctx, &input, "execute 'assign' on 'Location'")?;
     set_location(ctx, &parsed, NavigationType::Push);
@@ -232,9 +278,10 @@ fn native_location_assign(
 
 fn native_location_replace(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    require_location_receiver(ctx, this, "replace")?;
     let input = string_arg(ctx, args)?;
     let parsed = resolve_url_or_syntax_error(ctx, &input, "execute 'replace' on 'Location'")?;
     set_location(ctx, &parsed, NavigationType::Replace);
@@ -243,9 +290,10 @@ fn native_location_replace(
 
 fn native_location_reload(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    require_location_receiver(ctx, this, "reload")?;
     // `location.reload()` (WHATWG HTML §7.4.3 Reloading and traversing) is a DISTINCT nav-type,
     // not a fragment/replace navigation — `isSameDocument=false`, so the shell
     // rebuilds even for a fragment-URL page (the drain maps `Reload` → no cursor
@@ -260,12 +308,12 @@ fn native_location_reload(
 
 fn native_location_to_string(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // Spec: `Location.prototype.toString` returns the URL (same as
-    // `href`'s getter).
-    native_location_get_href(ctx, JsValue::Undefined, &[])
+    require_location_receiver(ctx, this, "toString")?;
+    // The stringifier is on `href` (HTML §7.2.4 IDL).
+    native_location_get_href(ctx, this, &[])
 }
 
 // ---------------------------------------------------------------------------

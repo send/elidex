@@ -7,7 +7,8 @@
 //! override, and handles the inputs for which it is not. Two differences come from
 //! the representation of [`Url`] itself and stay:
 //!
-//! - empty segments at the start of a `file` path are dropped;
+//! - a `file` path is normalized also when only the scheme changes to `file`: empty
+//!   segments at its start are dropped, and a drive letter's `|` becomes `:`;
 //! - spaces at the end of an opaque path are dropped when the query and the
 //!   fragment become null.
 //!
@@ -104,7 +105,12 @@ pub fn set_protocol(url: &mut Url, value: &str) -> Result<(), InvalidScheme> {
         // Scheme state step 2.1.3. `quirks` refuses every URL that has an
         // authority; parse the URL with the new scheme instead.
         if !includes_credentials(url) && url.port().is_none() {
-            if let Ok(parsed) = Url::parse(&format!("file{}", &url[Position::AfterScheme..])) {
+            if let Ok(mut parsed) = Url::parse(&format!("file{}", &url[Position::AfterScheme..])) {
+                // The setter changes only the scheme, and the parser drops a
+                // `localhost` host.
+                if parsed.host_str() != url.host_str() {
+                    let _ = parsed.set_host(url.host_str());
+                }
                 *url = parsed;
             }
         }
@@ -187,8 +193,15 @@ pub fn set_pathname(url: &mut Url, value: &str) -> bool {
     if url.cannot_be_a_base() {
         return false;
     }
-    quirks::set_pathname(url, &without_tab_or_newline(value));
-    if !url.has_host() && !is_special(url) {
+    let input = without_tab_or_newline(value);
+    if input.is_empty() && !is_special(url) && url.has_authority() {
+        // Path start state step 5 adds a segment only when the host is null, and
+        // `quirks` does it for an empty host too.
+        url.set_path("");
+    } else {
+        quirks::set_pathname(url, &input);
+    }
+    if !url.has_authority() && !is_special(url) {
         reserialize(url);
     }
     true
@@ -239,7 +252,7 @@ fn without_tab_or_newline(value: &str) -> String {
 /// Whether the *URL serializer* (URL §4.5) writes `/.` before the path, which would
 /// otherwise read as an authority (step 4).
 fn needs_path_prefix(url: &Url) -> bool {
-    !url.has_host() && url.path().starts_with("//")
+    !url.has_authority() && url.path().starts_with("//")
 }
 
 /// Serialize `url` from its components and parse the result. The setters of the
@@ -247,7 +260,7 @@ fn needs_path_prefix(url: &Url) -> bool {
 /// no credentials.
 fn reserialize(url: &mut Url) {
     let mut out = format!("{}:", url.scheme());
-    if url.has_host() {
+    if url.has_authority() {
         out.push_str("//");
         out.push_str(quirks::host(url));
     } else if needs_path_prefix(url) {
