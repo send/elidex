@@ -25,8 +25,9 @@
 //! ## GC contract
 //!
 //! Native entry disables automatic GC, but getters can re-enter JS.
-//! One stack scope protects both sides of every memo entry and pending
-//! collection and error snapshots until the entire clone returns.
+//! One stack scope protects both sides of every memo entry, pending
+//! collection snapshots and an error whose name is being read until the
+//! entire clone returns.
 //!
 //! ## Deferred types
 //!
@@ -53,7 +54,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::super::shape::{self, PropertyAttrs};
+use super::super::array_index::{own_property, OwnKey, OwnSnapshot};
+use super::super::coerce;
+use super::super::globals_errors::serialized_error_name;
+use super::super::shape;
 use super::super::value::{
     JsValue, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, PropertyValue, VmError,
 };
@@ -156,26 +160,7 @@ fn clone_recursive(
         return Ok(JsValue::Object(cloned));
     }
 
-    // Snapshot the fields we need from the source object up-front so
-    // the subsequent `alloc_object` (which takes `&mut vm`) does not
-    // run while we still hold a `&Object` borrow.
-    let src_obj = vm.get_object(src_id);
-    let src_proto = src_obj.prototype;
-    let kind_kind = classify(&src_obj.kind);
-
-    match kind_kind {
-        // An `Ordinary` object whose prototype is `error_prototype`
-        // (or any Error-subclass prototype that chains to it) is a
-        // user-constructed `new Error(...) / new TypeError(...)` —
-        // the elidex ctors allocate Ordinary with `ObjectKind::Ordinary`
-        // rather than `ObjectKind::Error`, so we detect them by
-        // prototype identity.  Routing through `clone_error`
-        // preserves the proto chain so `instanceof TypeError` holds
-        // on the clone; a plain `{}` still falls through to
-        // `clone_properties`.
-        CloneKind::Ordinary if is_error_like_proto(vm, src_proto) => {
-            clone_error(vm, src_id, src_proto, memo)
-        }
+    match classify(&vm.get_object(src_id).kind) {
         CloneKind::Ordinary | CloneKind::Array => clone_properties(vm, src_id, memo),
         CloneKind::Collection => clone_collection(vm, src_id, memo),
         CloneKind::RegExp => {
@@ -185,7 +170,7 @@ fn clone_recursive(
             }
             Ok(new_id)
         }
-        CloneKind::Error => clone_error(vm, src_id, src_proto, memo),
+        CloneKind::Error => clone_error(vm, src_id, memo),
         CloneKind::NumberWrapper(n) => Ok(JsValue::Object(alloc_memoized_wrapper(
             vm,
             src_id,
@@ -284,7 +269,7 @@ fn classify(kind: &ObjectKind) -> CloneKind {
         ObjectKind::WeakCollection(_) => CloneKind::Unclonable("Weak collection"),
         ObjectKind::Array { .. } => CloneKind::Array,
         ObjectKind::RegExp { .. } => CloneKind::RegExp,
-        ObjectKind::Error { .. } => CloneKind::Error,
+        ObjectKind::Error => CloneKind::Error,
         ObjectKind::NumberWrapper(n) => CloneKind::NumberWrapper(*n),
         ObjectKind::Date(t) => CloneKind::Date(*t),
         ObjectKind::StringWrapper(s) => CloneKind::StringWrapper(*s),
@@ -523,15 +508,13 @@ fn classify(kind: &ObjectKind) -> CloneKind {
 // Per-kind clone helpers
 // ---------------------------------------------------------------------------
 
-/// HTML §§2.7.4 and 2.7.7. Snapshot enumerable string keys and the
-/// original length. Re-check ownership before Get, without testing
-/// enumerability again after an earlier getter has run.
+/// Clone a plain object or an Array (HTML §2.7.4 steps 19 and 25, §2.7.7).
+/// An Array keeps the length it has here.
 fn clone_properties(
     vm: &mut VmInner,
     src: ObjectId,
     memo: &mut HashMap<ObjectId, ObjectId>,
 ) -> Result<JsValue, VmError> {
-    use crate::vm::array_index::{OwnKey, OwnSnapshot};
     let dest = if let Some(len) = vm.get_object(src).kind.array_len() {
         let id = vm.create_array_object(Vec::new());
         vm.array_set_length(id, crate::vm::array_length::LengthWrite::Resize(len))?;
@@ -545,9 +528,28 @@ fn clone_properties(
         })
     };
     remember(vm, memo, src, dest);
+    clone_enumerable_properties(vm, src, dest, memo, &[])?;
+    Ok(JsValue::Object(dest))
+}
+
+/// Copy `src`'s own enumerable string-keyed properties to `dest`, a fresh
+/// object, leaving out the names in `skip` (HTML §2.7.4 step 28.4, §2.7.7).
+/// Snapshot the keys, not the values. Re-check ownership before Get, without
+/// testing enumerability again after an earlier getter has run.
+fn clone_enumerable_properties(
+    vm: &mut VmInner,
+    src: ObjectId,
+    dest: ObjectId,
+    memo: &mut HashMap<ObjectId, ObjectId>,
+    skip: &[PropertyKey],
+) -> Result<(), VmError> {
     let keys: Vec<_> = OwnSnapshot::new(vm, src)?
         .into_keys()
-        .filter(|key| !matches!(key, OwnKey::Named(PropertyKey::Symbol(_))))
+        .filter(|key| match key {
+            OwnKey::Named(PropertyKey::Symbol(_)) => false,
+            OwnKey::Named(name) => !skip.contains(name),
+            OwnKey::Dense(_) => true,
+        })
         .filter(|key| key.ordinary(vm, src).is_some_and(|p| p.enumerable))
         .collect();
     for key in keys {
@@ -565,7 +567,7 @@ fn clone_properties(
             }
         }
     }
-    Ok(JsValue::Object(dest))
+    Ok(())
 }
 
 /// HTML §§2.7.4, 2.7.7. A nested getter can clear the source collection
@@ -612,84 +614,79 @@ fn clone_regexp(vm: &mut VmInner, src: ObjectId) -> Result<JsValue, VmError> {
     Ok(vm.new_regexp(pattern, flags, compiled))
 }
 
-/// Clone an Error — preserve both the `ObjectKind::Error { name }`
-/// payload and the source `.prototype` (so `new TypeError(...)`
-/// round-trips as a TypeError), or use `error_prototype` when that is
-/// `None`.  HTML §2.7.7 step 22 picks the intrinsic by the serialized name
-/// instead: a defect, slot `#11-vm-native-error-prototypes`.  `stack` is
-/// non-standard and is deliberately dropped.
+/// The own properties of an error that its clone gets first, whether or not
+/// they are enumerable: those the error constructors define, and `cause`.
+const ERROR_PROPERTIES: [&str; 4] = ["name", "message", "cause", "errors"];
+
+/// Clone an object with an `[[ErrorData]]` slot (HTML §2.7.4
+/// StructuredSerializeInternal step 18, §2.7.7 StructuredDeserialize step 22).
+/// The clone's prototype is the intrinsic that the serialized name selects,
+/// whatever the source's prototype is.
 ///
-/// As in `clone_properties`, install the memo entry **before**
-/// recursive value walks, so an Error participating in a cycle
-/// (`err.cause === err`, or `obj.err = err; err.obj = obj`) resolves
-/// to the just-allocated placeholder rather than re-cloning.  Own
-/// data property values (notably `cause`) are recursively cloned so
-/// the clone graph shares no object references with the source.
+/// Of the source's own properties, the clone gets [`ERROR_PROPERTIES`] where
+/// they are data properties, with their attributes, and then what the clone of
+/// a plain object would get of the others ([`clone_enumerable_properties`]).
+/// An accessor under one of the four names is not copied, and `message` is
+/// converted with ToString (steps 18.3-18.4). `name` is copied only where its
+/// value is a String. The rest is VM-defined, as step 18.7 leaves the
+/// accompanying data to the user agent: the choice of `cause`, `errors` and the
+/// enumerable properties, the attributes `cause` and `errors` keep, and that a
+/// hidden property of another name or a Symbol-keyed one is dropped.
+///
+/// Defects, slot `#11-structured-clone-error-record-fidelity`: the clone has a
+/// string own `name`, its `message` keeps the source's attributes where steps
+/// 22.10-22.11 make it writable, non-enumerable and configurable, and an
+/// accompanying value (`cause`, `errors` or another copied property) that
+/// cannot be cloned makes the whole clone throw.
 fn clone_error(
     vm: &mut VmInner,
     src: ObjectId,
-    src_proto: Option<ObjectId>,
     memo: &mut HashMap<ObjectId, ObjectId>,
 ) -> Result<JsValue, VmError> {
-    // `new TypeError(...)` allocates an Ordinary with
-    // `error_prototype`; the VM-internal thrown path allocates
-    // `ObjectKind::Error { name }`.  The clone carries the kind
-    // through so JSON / toString / typeof agree with the source.
-    let kind = match &vm.get_object(src).kind {
-        ObjectKind::Error { name } => ObjectKind::Error { name: *name },
-        ObjectKind::Ordinary => ObjectKind::Ordinary,
-        _ => unreachable!("classify dispatched non-Error to clone_error"),
-    };
-    let new_id = vm.alloc_object(Object {
-        kind,
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: src_proto.or(vm.error_prototype),
-        extensible: true,
-    });
-    // Install memo BEFORE recursive walks so self-referencing Errors
-    // (`err.cause = err`) resolve to `new_id` instead of re-cloning.
-    remember(vm, memo, src, new_id);
-    // §20.5.1.1 replicates: copy own `.name` and `.message` data
-    // properties with METHOD attrs, matching the ctor.  Any other
-    // own data properties (incl. `cause`) also copy through —
-    // recursively cloned so object values do not leak references
-    // back to the source graph.
-    let entries: Vec<(PropertyKey, JsValue, PropertyAttrs)> = vm
-        .get_object(src)
-        .storage
-        .iter_properties(&vm.shapes)
-        .filter_map(|(key, val, attrs)| {
-            if attrs.is_accessor {
-                return None;
+    // The name getter can drop the last reference to the error.
+    vm.stack.push(JsValue::Object(src));
+    // Steps 18.1-18.2.
+    let name = vm.get_property_value(src, PropertyKey::String(vm.well_known.name))?;
+    let name = serialized_error_name(vm, name);
+    // Steps 18.3-18.4, before `dest` exists. ToString runs page code, which can
+    // drop the last reference to the value. The attributes are read before it.
+    let name_key = PropertyKey::String(vm.well_known.name);
+    let message_key = PropertyKey::String(vm.well_known.message);
+    let mut message = None;
+    if let Some(prop) = own_property(vm, src, message_key) {
+        let attrs = prop.attrs();
+        if let PropertyValue::Data(value) = prop.slot {
+            vm.stack.push(value);
+            message = Some((coerce::to_string(vm, value)?, attrs));
+        }
+    }
+    let dest = vm.create_error_object(vm.error_intrinsic_prototype(name));
+    // Before any property is visited, so that a cycle through the error
+    // resolves to `dest`; after the name, as step 27 follows step 18.1.
+    remember(vm, memo, src, dest);
+    let four = ERROR_PROPERTIES.map(|key| PropertyKey::String(vm.strings.intern(key)));
+    for key in four {
+        if key == message_key {
+            if let Some((text, attrs)) = message {
+                let text = PropertyValue::Data(JsValue::String(text));
+                vm.define_shaped_property(dest, key, text, attrs);
             }
-            match val {
-                PropertyValue::Data(v) => Some((key, *v, attrs)),
-                PropertyValue::Accessor { .. } => None,
-            }
-        })
-        .collect();
-    vm.stack.extend(entries.iter().map(|(_, v, _)| *v));
-    let stack_sid = vm.strings.intern("stack");
-    for (key, v, attrs) in entries {
-        if matches!(key, PropertyKey::String(sid) if sid == stack_sid) {
             continue;
         }
-        let cloned = clone_recursive(vm, v, memo)?;
-        vm.define_shaped_property(new_id, key, PropertyValue::Data(cloned), attrs);
+        let Some(prop) = own_property(vm, src, key) else {
+            continue;
+        };
+        let PropertyValue::Data(value) = prop.slot else {
+            continue;
+        };
+        if key == name_key && !matches!(value, JsValue::String(_)) {
+            continue;
+        }
+        let cloned = clone_recursive(vm, value, memo)?;
+        vm.define_shaped_property(dest, key, PropertyValue::Data(cloned), prop.attrs());
     }
-    Ok(JsValue::Object(new_id))
-}
-
-/// Returns `true` if `proto` is the Error-family prototype chain
-/// (Error.prototype or AggregateError.prototype).  In elidex every
-/// subclass ctor (TypeError / RangeError / …) shares
-/// `error_prototype`, so a user `new TypeError(...)` instance's
-/// prototype is exactly that value.
-fn is_error_like_proto(vm: &VmInner, proto: Option<ObjectId>) -> bool {
-    match proto {
-        Some(p) => vm.error_prototype == Some(p) || vm.aggregate_error_prototype == Some(p),
-        None => false,
-    }
+    clone_enumerable_properties(vm, src, dest, memo, &four)?;
+    Ok(JsValue::Object(dest))
 }
 
 fn alloc_wrapper(vm: &mut VmInner, kind: ObjectKind, proto: Option<ObjectId>) -> ObjectId {

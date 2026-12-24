@@ -509,7 +509,7 @@ pub(super) fn trace_work_list(
             ObjectKind::Ordinary
             | ObjectKind::NativeFunction(_)
             | ObjectKind::RegExp { .. }
-            | ObjectKind::Error { .. }
+            | ObjectKind::Error
             | ObjectKind::StringIterator(_)
             | ObjectKind::NumberWrapper(_)
             // `Date`'s `[[DateValue]]` is a plain `f64` — no GC edges.

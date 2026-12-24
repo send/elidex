@@ -155,10 +155,8 @@ pub enum ObjectKind {
         flags: StringId,
         compiled: Box<regress::Regex>,
     },
-    /// An Error instance.
-    Error {
-        name: StringId,
-    },
+    /// An object with an `[[ErrorData]]` slot (ECMA-262 §20.5.4).
+    Error,
     /// ECMA-262 §7.4 Iterator Record kept across bytecode steps and suspension.
     /// Internal only. Never expose this object to script.
     IteratorRecord {

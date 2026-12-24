@@ -4,27 +4,44 @@
 use crate::track::{total_gutters, total_track_size, ResolvedTrack};
 use elidex_plugin::TrackBreadth;
 
-/// Maximize tracks (§12.6).
-///
-/// If free space is positive, grow the bases of tracks that are not flexible up to their growth
-/// limits, which are finite after §12.5.
+/// Maximize tracks (§12.6) in a definite `available`: the free space grows the base sizes of the
+/// tracks that are not flexible, up to their growth limits.
 pub(crate) fn maximize_tracks(tracks: &mut [ResolvedTrack], available: f32, gap: f32) {
-    let gutters = total_gutters(tracks, gap);
+    let bases: f32 = tracks.iter().map(|track| track.base).sum();
+    let free = available - (bases + total_gutters(tracks, gap));
+    grow_bases(tracks, free, |track| !track.is_flexible());
+}
 
-    let used: f32 = tracks.iter().map(|t| t.base).sum();
-    let mut free = available - used - gutters;
-    if free <= 0.0 {
-        return;
-    }
-
-    for track in tracks.iter_mut() {
-        if track.is_flexible() || free <= 0.0 {
-            continue;
+/// Distribute `space` equally to the base sizes of the tracks that `grows` selects, freezing each
+/// at its growth limit. Returns the space that is left.
+#[allow(clippy::cast_precision_loss)]
+pub(crate) fn grow_bases(
+    tracks: &mut [ResolvedTrack],
+    mut space: f32,
+    grows: impl Fn(&ResolvedTrack) -> bool,
+) -> f32 {
+    let unfrozen = |track: &ResolvedTrack| grows(track) && track.base < track.limit;
+    // Each round but the last freezes at least one track.
+    loop {
+        let count = tracks.iter().filter(|track| unfrozen(track)).count();
+        if space <= 0.0 || count == 0 {
+            return space;
         }
-        if track.base < track.limit {
-            let grow = (track.limit - track.base).min(free);
-            track.base += grow;
-            free -= grow;
+        let share = space / count as f32;
+        let mut frozen = false;
+        for track in tracks.iter_mut().filter(|track| unfrozen(track)) {
+            let room = track.limit - track.base;
+            if room <= share {
+                track.base = track.limit;
+                space -= room;
+                frozen = true;
+            }
+        }
+        if !frozen {
+            for track in tracks.iter_mut().filter(|track| unfrozen(track)) {
+                track.base += share;
+            }
+            return 0.0;
         }
     }
 }
@@ -48,7 +65,7 @@ pub(crate) fn stretch_auto_tracks(tracks: &mut [ResolvedTrack], available: f32, 
 /// Distribute remaining space among `fr` tracks.
 ///
 /// Implements CSS Grid §12.7.1 "Finding the Size of an fr":
-/// 1. Sum non-fr track sizes + gaps.
+/// 1. Sum non-fr track sizes, which are final here, + gaps.
 /// 2. Remaining = available - `non_fr_sum`.
 /// 3. Sum all fr values. If sum < 1, clamp to 1 (§12.7.1 step 2).
 /// 4. Each fr track gets: (remaining / `effective_fr`) * `fr_value`.
@@ -56,15 +73,13 @@ pub(crate) fn stretch_auto_tracks(tracks: &mut [ResolvedTrack], available: f32, 
 ///
 /// A flexible track ends at no less than its base, also where all factors are 0.
 pub(crate) fn distribute_fr(tracks: &mut [ResolvedTrack], available: f32, gap: f32) {
-    let gutters = total_gutters(tracks, gap);
-
     let non_fr_sum: f32 = tracks
         .iter()
         .filter(|t| !t.is_flexible())
-        .map(ResolvedTrack::effective_non_fr_size)
+        .map(|t| t.size)
         .sum();
 
-    let remaining = (available - non_fr_sum - gutters).max(0.0);
+    let remaining = (available - (non_fr_sum + total_gutters(tracks, gap))).max(0.0);
 
     let total_fr: f32 = tracks.iter().filter_map(ResolvedTrack::flex_factor).sum();
     let effective_fr = total_fr.max(1.0);
