@@ -6,9 +6,9 @@ use super::check;
 fn auto_rows() {
     check(
         "
-        = centred in the viewport: G2
+        = centred in the viewport
         display:grid;align-items:center;justify-items:center;min-height:100vh{width:100px;height:20px}
-        0 0 1200 20 | 550 0 100 20
+        0 0 1200 768 | 550 374 100 20
         = one row
         G;height:300px{20}
         0 0 300 300 | 0 0 300 300

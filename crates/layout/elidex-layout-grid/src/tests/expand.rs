@@ -24,6 +24,7 @@ fn sizes(
                 span: 1,
                 min_content: size,
                 max_content: size,
+                minimum: None,
             })
         })
         .collect();
@@ -33,6 +34,7 @@ fn sizes(
         collapsed,
         available: Some(available),
         gap: 0.0,
+        equal_shares: false,
         stretch,
     })
     .iter()
@@ -118,10 +120,110 @@ fn flexible_tracks_take_the_space_of_collapsed_tracks() {
             collapsed: &collapsed,
             available: Some(300.0),
             gap: 10.0,
+            equal_shares: false,
             stretch: false,
         });
         let sizes: Vec<_> = tracks.iter().map(|track| track.size).collect();
         assert_eq!(sizes, want);
         assert_eq!(total_track_size(&tracks, 10.0), 300.0);
+    }
+}
+
+/// The row sizes in `available`, with items of (start, span, content, minimum contribution).
+fn rows(
+    definitions: &[TrackSize],
+    items: &[(usize, usize, f32, Option<f32>)],
+    available: Option<f32>,
+) -> Vec<f32> {
+    let contributions: Vec<_> = items
+        .iter()
+        .map(|&(start, span, content, minimum)| TrackContribution {
+            start,
+            span,
+            min_content: content,
+            max_content: content,
+            minimum,
+        })
+        .collect();
+    resolve_tracks(&TrackInput {
+        definitions,
+        contributions: &contributions,
+        collapsed: &vec![false; definitions.len()],
+        available,
+        gap: 0.0,
+        equal_shares: true,
+        stretch: true,
+    })
+    .iter()
+    .map(|track| track.size)
+    .collect()
+}
+
+/// CSS Grid 2 §12.6: equal shares, frozen at the growth limits.
+#[test]
+fn rows_share_the_free_space_up_to_their_growth_limits() {
+    let up_to = |limit| minmax(TrackBreadth::Length(10.0), TrackBreadth::Length(limit));
+    let definitions = [up_to(30.0), up_to(100.0), up_to(100.0)];
+    for (available, want) in [
+        (Some(20.0), [10.0, 10.0, 10.0]),
+        (Some(60.0), [20.0, 20.0, 20.0]),
+        (Some(130.0), [30.0, 50.0, 50.0]),
+        (Some(300.0), [30.0, 100.0, 100.0]),
+        (None, [30.0, 100.0, 100.0]),
+    ] {
+        assert_eq!(rows(&definitions, &[], available), want, "{available:?}");
+    }
+    // #11-grid-maximize-tracks-takes-the-growth-limit: columns take their growth limits.
+    assert_eq!(
+        sizes(&definitions, None, &[false; 3], 60.0, true),
+        [30.0, 100.0, 100.0]
+    );
+}
+
+/// CSS Grid 2 §12.5 step 2: the base size of a track with an `auto` minimum is the minimum
+/// contribution in a definite space, and the min-content contribution under a constraint.
+#[test]
+fn a_known_minimum_contribution_is_the_base_size_in_a_definite_space() {
+    let min_content = minmax(TrackBreadth::MinContent, TrackBreadth::Auto);
+    for (first, minimum, available, want) in [
+        (&TrackSize::Auto, Some(0.0), Some(60.0), 40.0),
+        (&TrackSize::Auto, Some(0.0), Some(300.0), 190.0),
+        (&TrackSize::Auto, Some(0.0), None, 100.0),
+        (&TrackSize::Auto, Some(100.0), Some(60.0), 100.0),
+        (&TrackSize::Auto, None, Some(60.0), 100.0),
+        (&min_content, Some(0.0), Some(60.0), 100.0),
+    ] {
+        let definitions = [first.clone(), TrackSize::Auto];
+        let items = [(0, 1, 100.0, minimum), (1, 1, 20.0, None)];
+        let sizes = rows(&definitions, &items, available);
+        assert_eq!(sizes[0], want, "{first:?} {minimum:?} {available:?}");
+    }
+}
+
+/// In the size that they give the grid, rows keep their sizes, and in a smaller one they still
+/// hold an item that crosses them.
+#[test]
+fn rows_in_the_size_of_their_sum() {
+    let up_to = |min, max| minmax(min, TrackBreadth::Length(max));
+    let fixed = TrackBreadth::Length(10.0);
+    let percentage = percentage_tracks_to_auto(vec![up_to(TrackBreadth::Percentage(80.0), 100.0)]);
+    for definitions in [
+        [TrackSize::Auto, TrackSize::Auto],
+        [up_to(fixed.clone(), 100.0), TrackSize::Auto],
+        [TrackSize::Auto, TrackSize::Fr(1.0)],
+        [
+            TrackSize::FitContent(20.0),
+            minmax(fixed, TrackBreadth::Fr(3.0)),
+        ],
+        [percentage[0].clone(), TrackSize::Length(20.0)],
+    ] {
+        let across = [(0, 2, 150.0, None)];
+        let natural = rows(&definitions, &across, None);
+        let sum = natural.iter().sum();
+        assert_eq!(rows(&definitions, &across, Some(sum)), natural);
+        if definitions[0] == TrackSize::Auto || definitions[1] == TrackSize::Auto {
+            let small: f32 = rows(&definitions, &across, Some(40.0)).iter().sum();
+            assert_eq!(small, 150.0, "{definitions:?}");
+        }
     }
 }

@@ -5,7 +5,7 @@
 //! Implements the track sizing algorithm of CSS Grid 2 §12.3 with multi-span item support;
 //! the steps that hand out free space are in `expand`.
 
-use crate::expand::{distribute_fr, maximize_tracks, stretch_auto_tracks};
+use crate::expand::{distribute_fr, grow_bases, maximize_tracks, stretch_auto_tracks};
 use elidex_plugin::{TrackBreadth, TrackSize};
 
 // ---------------------------------------------------------------------------
@@ -97,6 +97,9 @@ pub(crate) struct TrackContribution {
     pub(crate) min_content: f32,
     /// Max-content contribution (full-width layout).
     pub(crate) max_content: f32,
+    /// The minimum contribution (CSS Grid 2 §12.5 step 2) where the caller knows it. `None`: the
+    /// min-content contribution stands in for it (#11-grid-track-ignores-minimum-contribution).
+    pub(crate) minimum: Option<f32>,
 }
 
 // ---------------------------------------------------------------------------
@@ -114,6 +117,10 @@ pub(crate) struct TrackInput<'a> {
     /// The available grid space (CSS Grid 2 §12.2); `None` where it is indefinite.
     pub(crate) available: Option<f32>,
     pub(crate) gap: f32,
+    /// Whether tracks that are not flexible grow in a definite `available` as CSS Grid 2 §12.6
+    /// says. `false`, for the columns: each has its growth limit as its size
+    /// (#11-grid-maximize-tracks-takes-the-growth-limit).
+    pub(crate) equal_shares: bool,
     /// Whether the content distribution of the axis is `normal` or `stretch`: `auto` tracks then
     /// take the space that is left of a definite `available` (CSS Grid 2 §12.8).
     pub(crate) stretch: bool,
@@ -130,6 +137,7 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
         collapsed,
         available,
         gap,
+        equal_shares,
         stretch,
     } = input;
     debug_assert_eq!(definitions.len(), collapsed.len());
@@ -156,7 +164,7 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
         .collect();
 
     // §12.5.
-    resolve_intrinsic_sizes(&mut tracks, contributions);
+    resolve_intrinsic_sizes(&mut tracks, contributions, input.available.is_some());
 
     // The growth limit of a fit-content() track is at most its argument.
     for (track, def) in tracks.iter_mut().zip(definitions) {
@@ -165,17 +173,22 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
         }
     }
 
-    maximize_tracks(&mut tracks, available, gap);
+    // §12.6. In an indefinite space the free space is infinite.
+    let shared = equal_shares && input.available.is_some();
+    if shared {
+        complete_spanned_bases(&mut tracks, contributions);
+        maximize_tracks(&mut tracks, available, gap);
+    }
+    for track in tracks.iter_mut().filter(|track| !track.is_flexible()) {
+        track.size = if shared {
+            track.base
+        } else {
+            track.effective_non_fr_size()
+        }
+        .max(0.0);
+    }
 
     distribute_fr(&mut tracks, available, gap);
-
-    // Finalize: non-fr tracks get their effective size.
-    for track in &mut tracks {
-        if !track.is_flexible() {
-            track.size = track.effective_non_fr_size();
-        }
-        track.size = track.size.max(0.0);
-    }
 
     if let (true, Some(space)) = (stretch, input.available) {
         stretch_auto_tracks(&mut tracks, space, gap);
@@ -235,7 +248,14 @@ fn is_intrinsic_breadth(breadth: &TrackBreadth) -> bool {
 /// Processes items in order of increasing span:
 /// 1. span=1 items set base/limit directly from min/max-content contributions
 /// 2. span>1 items distribute extra space across spanned intrinsic tracks
-fn resolve_intrinsic_sizes(tracks: &mut [ResolvedTrack], contributions: &[TrackContribution]) {
+///
+/// In a `definite` space a track with an `auto` minimum takes the minimum contribution of an
+/// item where that is known.
+fn resolve_intrinsic_sizes(
+    tracks: &mut [ResolvedTrack],
+    contributions: &[TrackContribution],
+    definite: bool,
+) {
     // Separate span=1 and span>1 contributions.
     let mut multi_span: Vec<&TrackContribution> = Vec::new();
 
@@ -245,7 +265,10 @@ fn resolve_intrinsic_sizes(tracks: &mut [ResolvedTrack], contributions: &[TrackC
             if contrib.start < tracks.len() {
                 let track = &mut tracks[contrib.start];
                 if track.is_sized_by_items() {
-                    track.base = track.base.max(contrib.min_content);
+                    let minimum = contrib
+                        .minimum
+                        .filter(|_| definite && track.min_fn == TrackBreadth::Auto);
+                    track.base = track.base.max(minimum.unwrap_or(contrib.min_content));
                     // Set limit from max-content. For infinity limits (uninitialized),
                     // directly replace; for finite limits, take the max.
                     if track.limit == f32::INFINITY {
@@ -283,6 +306,31 @@ fn resolve_intrinsic_sizes(tracks: &mut [ResolvedTrack], contributions: &[TrackC
 
         // Distribute max-content contribution to growth limits.
         distribute_extra_to_limits(tracks, contrib.start, end, contrib.max_content);
+    }
+}
+
+/// Distribute what is left of the contribution of a spanning item to the base sizes, up to the
+/// growth limits: first of the tracks that items give a size, then of the other tracks that are
+/// not flexible (§12.5.1 steps 2.2 and 2.3).
+///
+/// `resolve_intrinsic_sizes` stops at growth limits that the same item raises afterwards.
+fn complete_spanned_bases(tracks: &mut [ResolvedTrack], contributions: &[TrackContribution]) {
+    let mut spanning: Vec<_> = contributions.iter().filter(|item| item.span > 1).collect();
+    spanning.sort_by_key(|item| item.span);
+    for item in spanning {
+        let end = (item.start + item.span).min(tracks.len());
+        let Some(spanned) = tracks.get_mut(item.start..end) else {
+            continue;
+        };
+        if !spanned.iter().any(ResolvedTrack::is_sized_by_items) {
+            continue;
+        }
+        let bases: f32 = spanned.iter().map(|track| track.base).sum();
+        let affected = |track: &ResolvedTrack| track.is_sized_by_items() && !track.is_flexible();
+        let left = grow_bases(spanned, item.min_content - bases, affected);
+        grow_bases(spanned, left, |track| {
+            !track.is_sized_by_items() && !track.is_flexible()
+        });
     }
 }
 
@@ -521,6 +569,7 @@ mod tests {
             span,
             min_content: min,
             max_content: max,
+            minimum: None,
         }
     }
 
@@ -536,6 +585,7 @@ mod tests {
             collapsed: &vec![false; definitions.len()],
             available: Some(available),
             gap: 0.0,
+            equal_shares: false,
             stretch,
         })
     }
