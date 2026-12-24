@@ -236,6 +236,7 @@ impl Vm {
                 string_iterator_prototype: None,
                 // Placeholder — immediately replaced by register_globals().
                 global_object: ObjectId(0),
+                global_declarative: super::global_env::GlobalDeclarativeRecord::default(),
                 completion_value: JsValue::Undefined,
                 saved_completion_stack: Vec::new(),
                 current_exception: JsValue::Undefined,

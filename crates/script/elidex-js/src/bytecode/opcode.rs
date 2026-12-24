@@ -103,6 +103,10 @@ pub enum Op {
     /// Operands: u32 (constant index for name), u32 (inline cache slot).
     /// `[value -- value]`
     SetGlobal,
+    /// Operand: u32 (constant index for name). `[value -- value]`  ECMA-262
+    /// §9.1.1.4.4 InitializeBinding for a top-level `let`, `const` or `class`.
+    /// It runs once for each declaration, so it has no inline cache.
+    InitializeGlobalBinding,
     /// Operand: u32 (constant index of a `GlobalDeclarations`).
     /// `[function... -- ]`  ECMA-262 §16.1.7 GlobalDeclarationInstantiation;
     /// the function objects are in the order of the table's names.
@@ -513,6 +517,7 @@ impl Op {
             | Self::SetUpvalue
             | Self::GetGlobal
             | Self::SetGlobal
+            | Self::InitializeGlobalBinding
             | Self::GlobalDeclarationInstantiation
             | Self::GetProp
             | Self::SetProp
@@ -762,6 +767,7 @@ impl Op {
             | Self::FreshLocal => 2,
             Self::IncLocal | Self::DecLocal => 3,
             Self::PushConst
+            | Self::InitializeGlobalBinding
             | Self::GlobalDeclarationInstantiation
             | Self::DeleteProp
             | Self::GetPrivate

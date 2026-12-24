@@ -771,10 +771,14 @@ impl Vm {
         previous
     }
 
-    /// The value of an own data property of the global object. `None` for an
-    /// absent name and for an accessor, whose getter is not run.
+    /// The value of a global name: a top-level `let`, `const` or `class`, or an
+    /// own data property of the global object. `None` for an absent name, for a
+    /// declaration that has not run and for an accessor, whose getter is not run.
     pub fn get_global(&self, name: &str) -> Option<JsValue> {
         let sid = self.inner.strings.lookup(name)?;
+        if self.inner.global_declarative.position(sid).is_some() {
+            return self.inner.global_declarative.initialized(sid);
+        }
         self.inner.own_global_data(sid)
     }
 }

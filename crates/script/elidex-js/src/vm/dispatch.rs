@@ -210,6 +210,12 @@ impl VmInner {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
+                Op::InitializeGlobalBinding => {
+                    let name_idx = self.read_u32_op();
+                    let name = self.constant_to_string_id(func_id, name_idx)?;
+                    let value = self.peek()?;
+                    self.initialize_global_binding(name, value)?;
+                }
                 Op::GlobalDeclarationInstantiation => {
                     let table = self.read_u32_op();
                     if let Err(e) = self.global_declaration_instantiation(func_id, table) {
