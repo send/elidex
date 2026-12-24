@@ -110,6 +110,12 @@ pub fn layout_multicol(
         content_origin,
     );
 
+    // Before the first segment, not in each: every segment counts its columns from 0, and the
+    // nodes of the ones before it must stay.
+    if !input.is_probe {
+        dom.fragment_tree_mut().remove_made_by(entity);
+    }
+
     // --- Lay out segments ---
     let mut block_cursor: f32 = 0.0;
     let mut multicol_segments: Vec<(u32, f32, f32)> = Vec::new();
@@ -311,6 +317,7 @@ fn layout_normal_segment(
             // an ancestor probe leaves no garbage fragments (P1).
             position_column_fragments(
                 dom,
+                env.parent_entity,
                 &frags,
                 env.geom,
                 env.col_ctx.wm,
@@ -348,6 +355,7 @@ fn layout_normal_segment(
 /// physical position (writing-mode aware).
 fn position_column_fragments(
     dom: &mut EcsDom,
+    container: Entity,
     frags: &[fill::ColumnFragment],
     geom: &ColumnGeometry,
     wm: WritingModeContext,
@@ -397,25 +405,6 @@ fn position_column_fragments(
         .flat_map(|f| f.box_snapshots.iter())
         .flat_map(|s| s.atomic_repositions.iter().map(|(e, _, _, _)| *e))
         .collect();
-    // Drop any prior-lay store fragments for this multicol's direct children before
-    // re-committing (Codex PR#321 R4-F4 + R6-F1): a same-pass definitive re-lay can
-    // SHRINK an entity's span (3 columns → 2 — orphaned higher-column nodes), or
-    // COLLAPSE it from spanning to whole-in-one-column (it then drops out of
-    // `box_snapshots`/`own` entirely). `push_box`'s upsert can't clear either, and the
-    // render router ORs over `fragments_for`, so a stale node paints a phantom column.
-    // Removing every direct child (the superset of `own` + collapsed children;
-    // `remove_entity` is a cheap no-op for the non-store ones) rebuilds each spanning
-    // entity from scratch and de-indexes any that collapsed. Deeper (nested-multicol)
-    // fragments are keyed on THEIR own children, not these direct children, so they are
-    // untouched. (`!is_probe` only — a probe never commits, so it must not disturb the
-    // live store.)
-    if !is_probe {
-        for frag in frags {
-            for &child in &frag.children {
-                dom.fragment_tree_mut().remove_entity(child);
-            }
-        }
-    }
     // Per-run-start accumulator for the mid-break IFC lines (Z-1b, Option D): each
     // column's drained `flow_groups` are folded here, offset to the column's inline
     // position, then written as ONE `InlineFlow::single` per run-start AFTER the
@@ -464,6 +453,7 @@ fn position_column_fragments(
                 #[allow(clippy::cast_possible_truncation)]
                 dom.fragment_tree_mut().push_box(
                     snap.entity,
+                    container,
                     i as u32,
                     bf,
                     !snap.flow_groups.is_empty(),

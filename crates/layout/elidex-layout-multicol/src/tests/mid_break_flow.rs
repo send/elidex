@@ -666,9 +666,9 @@ fn multicol_relay_collapsing_a_span_to_whole_drops_stale_store_fragments() {
     // between) can COLLAPSE a child from spanning multiple columns to fitting whole in
     // one column. It then drops out of `box_snapshots`/`own`, so an `own`-only cleanup
     // would leave its prior per-column store fragments behind — and the render router
-    // (which ORs over `fragments_for`) would paint phantom columns. The committer now
-    // `remove_entity`s every direct child before re-committing, so the collapsed child
-    // is de-indexed: no stale fragments, not consumable.
+    // (which ORs over `fragments_for`) would paint phantom columns. The container removes
+    // the nodes it made before it fills its columns, so the collapsed child is de-indexed:
+    // no stale fragments, not consumable.
     let font_db = make_font_db();
     if !fonts_available(&font_db) {
         return;
