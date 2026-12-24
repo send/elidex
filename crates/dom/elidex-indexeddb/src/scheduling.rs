@@ -218,15 +218,28 @@ pub enum HeadCourse {
     Delete,
 }
 
-/// What [`ConnQueueStage::advance`] goes by.
+/// What the host has to look up for [`ConnQueueStage::advance`], besides the
+/// course.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FactsNeeded {
+    /// Neither of the two.
+    Nothing,
+    /// [`ConnQueueFacts::connections`].
+    Connections,
+    /// [`ConnQueueFacts::upgrade_running`].
+    UpgradeTransaction,
+}
+
+/// What [`ConnQueueStage::advance`] goes by.  A fact that
+/// [`ConnQueueStage::facts_needed`] does not name may be left empty or false.
 #[derive(Debug, Clone, Copy)]
 pub struct ConnQueueFacts<'a> {
     /// What the request comes to.
     pub course: HeadCourse,
     /// The connections to its database.
     pub connections: OpenConnections<'a>,
-    /// Whether no upgrade transaction of the request is unfinished.
-    pub upgrade_finished: bool,
+    /// Whether the request has an upgrade transaction that is not finished.
+    pub upgrade_running: bool,
 }
 
 /// How far a request in a connection queue has got.
@@ -327,6 +340,21 @@ impl ConnQueueStep {
 }
 
 impl ConnQueueStage {
+    /// The facts that [`Self::advance`] goes by at this stage.
+    #[must_use]
+    pub fn facts_needed(self, course: HeadCourse) -> FactsNeeded {
+        if course == HeadCourse::Result {
+            return FactsNeeded::Nothing;
+        }
+        match self {
+            Self::Queued | Self::Notified | Self::AwaitingClose => FactsNeeded::Connections,
+            Self::Upgrading => FactsNeeded::UpgradeTransaction,
+            Self::Notifying | Self::AwaitingBackend { .. } | Self::StepQueued { .. } => {
+                FactsNeeded::Nothing
+            }
+        }
+    }
+
     /// One step of the first request of a queue.  `next_seq` gives a deletion
     /// its place among the occupants of the backend, when it is ready for it.
     ///
@@ -365,7 +393,7 @@ impl ConnQueueStage {
                 let seq = next_seq();
                 ConnQueueStep::to(Self::AwaitingBackend { seq }, ConnQueueAction::Nothing)
             }
-            (Self::Upgrading, _) if facts.upgrade_finished => {
+            (Self::Upgrading, _) if !facts.upgrade_running => {
                 ConnQueueStep::processed(ConnQueueAction::Nothing)
             }
             _ => ConnQueueStep::stay(self),
@@ -682,7 +710,7 @@ mod tests {
                 for facts in CONNECTIONS {
                     let target = facts == [OPEN];
                     let closed = !target && facts != [CLOSING];
-                    for upgrade_finished in [false, true] {
+                    for upgrade_running in [false, true] {
                         let expected = match (stage, course) {
                             (_, Result) => Some((None, A::DeliverResult)),
                             (S::Queued, _) if target => {
@@ -699,14 +727,14 @@ mod tests {
                             (S::AwaitingClose, Delete) if closed => {
                                 Some((Some(AWAITING), A::Nothing))
                             }
-                            (S::Upgrading, _) if upgrade_finished => Some((None, A::Nothing)),
+                            (S::Upgrading, _) if !upgrade_running => Some((None, A::Nothing)),
                             _ => None,
                         };
                         let step = stage.advance(
                             &ConnQueueFacts {
                                 course,
                                 connections: OpenConnections::from_facts(facts),
-                                upgrade_finished,
+                                upgrade_running,
                             },
                             || 7,
                         );
@@ -716,10 +744,41 @@ mod tests {
                                 expected.is_some(),
                                 expected.unwrap_or((Some(stage), A::Nothing))
                             ),
-                            "{stage:?} {course:?} {facts:?} {upgrade_finished}"
+                            "{stage:?} {course:?} {facts:?} {upgrade_running}"
                         );
                     }
                 }
+            }
+        }
+    }
+
+    /// For every stage and course: a fact that is not needed changes nothing, and
+    /// one that is needed does.
+    #[test]
+    fn facts_needed_are_those_that_advance_goes_by() {
+        for stage in STAGES {
+            for course in [HeadCourse::Result, HeadCourse::Upgrade, HeadCourse::Delete] {
+                let step = |connections: &[ConnFact], upgrade_running: bool| {
+                    let facts = ConnQueueFacts {
+                        course,
+                        connections: OpenConnections::from_facts(connections),
+                        upgrade_running,
+                    };
+                    stage.advance(&facts, || 7)
+                };
+                let by_connections = [false, true].into_iter().any(|running| {
+                    CONNECTIONS
+                        .iter()
+                        .any(|c| step(c, running) != step(&[], running))
+                });
+                let by_upgrade = CONNECTIONS.iter().any(|c| step(c, true) != step(c, false));
+                let expected = match (by_connections, by_upgrade) {
+                    (false, false) => FactsNeeded::Nothing,
+                    (true, false) => FactsNeeded::Connections,
+                    (false, true) => FactsNeeded::UpgradeTransaction,
+                    (true, true) => panic!("{stage:?} {course:?} goes by both"),
+                };
+                assert_eq!(stage.facts_needed(course), expected, "{stage:?} {course:?}");
             }
         }
     }
@@ -732,7 +791,7 @@ mod tests {
             let facts = ConnQueueFacts {
                 course: HeadCourse::Upgrade,
                 connections: OpenConnections::from_facts(facts),
-                upgrade_finished: true,
+                upgrade_running: false,
             };
             let step = ConnQueueStage::Notifying.advance(&facts, || 0);
             assert!(!step.progressed());

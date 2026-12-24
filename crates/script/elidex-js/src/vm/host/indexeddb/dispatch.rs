@@ -106,8 +106,9 @@ pub(crate) fn dispatch_idb_version_change(vm: &mut VmInner, request_id: ObjectId
         let mut ctx = NativeContext::new_call(vm);
         fire_version_change_event(&mut ctx, db_id, versionchange_sid, old_version, new_version);
     }
-    // Only now has the event been fired (§5.1 step 10.3, §5.3 step 7): the
-    // checkpoints between its listeners must not find that it has.
+    // The event has been fired once its last listener has returned (§5.1 step
+    // 10.3, §5.3 step 7), so the stage changes here and not at a checkpoint,
+    // which also runs between two listeners.
     let remaining = vm.pending_tasks.iter().any(
         |t| matches!(t, PendingTask::IdbVersionChange { request_id: r, .. } if *r == request_id),
     );
@@ -164,12 +165,7 @@ impl VmInner {
         if !self.is_bound() {
             return;
         }
-        let targets: Vec<ObjectId> = self
-            .idb_database_states
-            .iter()
-            .filter(|(_, s)| s.db_name == db_name && should_fire_versionchange(s.closed))
-            .map(|(id, _)| *id)
-            .collect();
+        let targets = self.connections_named(db_name);
         let versionchange_sid = self.well_known.versionchange;
         {
             // A listener may close the other connections and drop them.  The
@@ -180,8 +176,8 @@ impl VmInner {
                 .extend(targets.iter().map(|&id| JsValue::Object(id)));
             let mut ctx = NativeContext::new_call(&mut scope);
             for db_id in targets {
-                // §5.1 step 10.2 NOTE: a connection that an earlier event has
-                // closed gets none.
+                // §5.1 step 10.2: a connection that is closing gets none, also
+                // if a listener of an earlier event closed it (the NOTE).
                 if !should_fire_versionchange(ctx.vm.idb_close_pending(db_id)) {
                     continue;
                 }

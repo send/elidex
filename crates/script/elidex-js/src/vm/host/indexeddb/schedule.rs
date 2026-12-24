@@ -47,7 +47,8 @@ impl VmInner {
     ///
     /// One whose upgrade is running is found through its transaction.  Only if
     /// there are others does this look through all requests: every checkpoint
-    /// calls it, and an upgrade often makes a great many requests.
+    /// calls it, and an upgrade often makes a great many requests.  So while a
+    /// request is blocked, every checkpoint looks through all requests.
     pub(crate) fn conn_queue_requests(&mut self) -> Vec<ObjectId> {
         if self.idb_conn_queue_bound == 0 {
             return Vec::new();

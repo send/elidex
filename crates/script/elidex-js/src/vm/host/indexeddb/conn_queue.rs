@@ -10,9 +10,11 @@
 
 #![cfg(feature = "engine")]
 
+use std::collections::HashSet;
+
 use elidex_indexeddb::scheduling::{
     conn_queue_heads, ConnFact, ConnQueueAction, ConnQueueDesc, ConnQueueFacts, ConnQueueStage,
-    ConnQueueTask, OpenConnections,
+    ConnQueueTask, FactsNeeded, OpenConnections,
 };
 use elidex_indexeddb::{HeadDecision, IdbBackend, IdbDatabaseHandle};
 
@@ -100,27 +102,41 @@ impl VmInner {
     /// One without an entry is closed: it was collected (§4.4), or its document
     /// or backend is gone.
     fn connections_to(&self, db_name: &str) -> (Vec<ObjectId>, Vec<ConnFact>) {
-        let mut ids: Vec<u32> = self
+        let in_use: HashSet<ObjectId> = self
+            .idb_transaction_states
+            .values()
+            .filter(|t| t.state != IdbTxnState::Finished)
+            .filter_map(|t| t.db)
+            .collect();
+        let ids = self.connections_named(db_name);
+        let facts = ids
+            .iter()
+            .map(|id| ConnFact {
+                close_pending: self.idb_close_pending(*id),
+                has_unfinished_txn: in_use.contains(id),
+            })
+            .collect();
+        (ids, facts)
+    }
+
+    /// The connections to `db_name` that have an entry, closing ones included,
+    /// in the order in which they get their events.
+    pub(super) fn connections_named(&self, db_name: &str) -> Vec<ObjectId> {
+        let mut ids: Vec<ObjectId> = self
             .idb_database_states
             .iter()
-            .filter_map(|(id, st)| (st.db_name == db_name).then_some(id.0))
+            .filter_map(|(id, st)| (st.db_name == db_name).then_some(*id))
             .collect();
-        // VM-defined: the specification states no order for the events.  This
-        // one does not change from run to run, as that of the table does.
-        ids.sort_unstable();
-        ids.into_iter()
-            .map(|id| {
-                let id = ObjectId(id);
-                let fact = ConnFact {
-                    close_pending: self.idb_close_pending(id),
-                    has_unfinished_txn: self
-                        .idb_transaction_states
-                        .values()
-                        .any(|t| t.db == Some(id) && t.state != IdbTxnState::Finished),
-                };
-                (id, fact)
-            })
-            .unzip()
+        // VM-defined: the specification gives the events no order.  By id,
+        // because the order of the table differs from run to run.
+        ids.sort_unstable_by_key(|id| id.0);
+        ids
+    }
+
+    fn has_running_upgrade(&self, request_id: ObjectId) -> bool {
+        self.idb_transaction_states
+            .values()
+            .any(|t| t.upgrade_request == Some(request_id) && t.state != IdbTxnState::Finished)
     }
 
     /// The close pending flag of a connection (§5.2 step 1); true for one that is
@@ -163,14 +179,20 @@ fn advance_head(vm: &mut VmInner, backend: &IdbBackend, request_id: ObjectId) ->
     let decision = &*entry
         .decision
         .get_or_insert_with(|| entry.kind.decide(backend));
-    let (connections, facts) = vm.connections_to(entry.kind.name());
+    let course = decision.course();
+    // Only what is needed: every checkpoint comes here while a request waits.
+    let (mut connections, mut conn_facts, mut upgrade_running) = (Vec::new(), Vec::new(), false);
+    match entry.stage.facts_needed(course) {
+        FactsNeeded::Nothing => {}
+        FactsNeeded::Connections => {
+            (connections, conn_facts) = vm.connections_to(entry.kind.name());
+        }
+        FactsNeeded::UpgradeTransaction => upgrade_running = vm.has_running_upgrade(request_id),
+    }
     let facts = ConnQueueFacts {
-        course: decision.course(),
-        connections: OpenConnections::from_facts(&facts),
-        upgrade_finished: !vm
-            .idb_transaction_states
-            .values()
-            .any(|t| t.upgrade_request == Some(request_id) && t.state != IdbTxnState::Finished),
+        course,
+        connections: OpenConnections::from_facts(&conn_facts),
+        upgrade_running,
     };
     let step = entry.stage.advance(&facts, || backend.next_occupant_seq());
     match step.action {
