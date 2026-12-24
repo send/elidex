@@ -47,7 +47,7 @@ fn disassemble_function(func: &CompiledFunction, name: &str, out: &mut String, i
         let mut operand_str = String::new();
 
         match operand_size {
-            0 | 6..=7 | 9.. => {}
+            0 | 6..=7 | 10.. => {}
             1 => {
                 if pc + 1 < func.bytecode.len() {
                     let val = func.bytecode[pc + 1];
@@ -84,11 +84,21 @@ fn disassemble_function(func: &CompiledFunction, name: &str, out: &mut String, i
                     }
                 }
             }
-            8 if matches!(op, Op::GetGlobal | Op::GetProp | Op::SetProp) => {
+            8 if op == Op::PushExceptionHandler => {
                 if pc + 9 <= func.bytecode.len() {
+                    let catch = handler_pc(word(&func.bytecode, pc + 1));
+                    let finally = handler_pc(word(&func.bytecode, pc + 5));
+                    operand_str = format!(" catch={catch:?}, finally={finally:?}");
+                }
+            }
+            8 | 9 => {
+                if pc + operand_size < func.bytecode.len() {
                     let name = word(&func.bytecode, pc + 1);
                     let ic = word(&func.bytecode, pc + 5);
                     operand_str = format!(" {name}, ic={ic}");
+                    if operand_size == 9 {
+                        let _ = write!(operand_str, ", {}", func.bytecode[pc + 9]);
+                    }
                     if let Some(constant) = func.constants.get(name as usize) {
                         let _ = write!(operand_str, " ; {}", format_constant(constant));
                     }
@@ -123,13 +133,6 @@ fn disassemble_function(func: &CompiledFunction, name: &str, out: &mut String, i
                     }
                 }
             }
-            8 => {
-                if pc + 9 <= func.bytecode.len() {
-                    let catch = handler_pc(word(&func.bytecode, pc + 1));
-                    let finally = handler_pc(word(&func.bytecode, pc + 5));
-                    operand_str = format!(" catch={catch:?}, finally={finally:?}");
-                }
-            }
         }
 
         let _ = writeln!(out, "{prefix}  {pc:04}: {op:?}{operand_str}");
@@ -156,6 +159,17 @@ fn format_constant(c: &Constant) -> String {
         Constant::Function(_) | Constant::RegisteredFunction(_) => "<function>".to_string(),
         Constant::RegExp { pattern, flags } => format!("/{pattern}/{flags}"),
         Constant::TemplateObject { .. } => "<template>".to_string(),
+        Constant::GlobalDeclarations(declarations) => {
+            let list = |names: &[Vec<u16>]| {
+                let names: Vec<_> = names.iter().map(|n| String::from_utf16_lossy(n)).collect();
+                names.join(", ")
+            };
+            format!(
+                "functions: [{}], vars: [{}]",
+                list(&declarations.functions),
+                list(&declarations.vars)
+            )
+        }
     }
 }
 
@@ -242,7 +256,13 @@ mod tests {
         code.extend_from_slice(&[1, Op::IncLocal as u8, 2, 0, 1, Op::GetGlobal as u8]);
         code.extend_from_slice(&65_540u32.to_le_bytes());
         code.extend_from_slice(&65_541u32.to_le_bytes());
-        code.push(Op::Return as u8);
+        code.push(Op::SetGlobal as u8);
+        code.extend_from_slice(&65_542u32.to_le_bytes());
+        code.extend_from_slice(&65_543u32.to_le_bytes());
+        code.push(Op::DecGlobal as u8);
+        code.extend_from_slice(&65_544u32.to_le_bytes());
+        code.extend_from_slice(&65_545u32.to_le_bytes());
+        code.extend_from_slice(&[1, Op::Return as u8]);
         let script = CompiledScript {
             top_level: simple_function(code, vec![]),
             source: String::new(),
@@ -255,7 +275,9 @@ mod tests {
             "0015: DefineGetter 65539, 1",
             "0021: IncLocal 2, 1",
             "0025: GetGlobal 65540, ic=65541",
-            "0034: Return",
+            "0034: SetGlobal 65542, ic=65543",
+            "0043: DecGlobal 65544, ic=65545, 1",
+            "0053: Return",
         ] {
             assert!(output.contains(line), "{output}");
         }

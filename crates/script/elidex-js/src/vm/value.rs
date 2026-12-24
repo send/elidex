@@ -356,6 +356,32 @@ impl PropertyStorage {
         }
     }
 
+    /// The value of the property at a position that holds in this storage, to
+    /// be replaced. `None` if it is read-only or an accessor. The attributes
+    /// are read here because a dictionary keeps its layout when they change.
+    #[inline]
+    pub(super) fn writable_data_at(
+        &mut self,
+        position: u16,
+        shapes: &[super::shape::Shape],
+    ) -> Option<&mut JsValue> {
+        let position = usize::from(position);
+        let (slot, writable) = match self {
+            Self::Shaped { shape, slots, .. } => {
+                let attrs = shapes[*shape as usize].ordered_entries[position].1;
+                (&mut slots[position], attrs.writable)
+            }
+            Self::Dictionary(dict) => {
+                let property = dict.at_mut(position);
+                (&mut property.slot, property.writable)
+            }
+        };
+        match slot {
+            PropertyValue::Data(value) if writable => Some(value),
+            _ => None,
+        }
+    }
+
     /// Iterate all properties in insertion order as `(key, &value, attrs)`.
     pub fn iter_properties<'a>(
         &'a self,

@@ -58,6 +58,15 @@ impl PropertyAttrs {
         is_accessor: false,
     };
 
+    /// Attributes of a global `var` or function binding (`{W, E, ¬C}`,
+    /// ECMA-262 §9.1.1.4.16 and §9.1.1.4.17).
+    pub const GLOBAL_BINDING: Self = Self {
+        writable: true,
+        enumerable: true,
+        configurable: false,
+        is_accessor: false,
+    };
+
     /// Attributes for a built-in property (`{¬W, ¬E, ¬C}`).
     pub const BUILTIN: Self = Self {
         writable: false,

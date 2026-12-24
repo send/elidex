@@ -58,6 +58,13 @@ impl PropertyDictionary {
         &entry.expect("removal clears the layout number").1
     }
 
+    /// [`Self::at`], to change the property. It keeps its position.
+    #[inline]
+    pub(super) fn at_mut(&mut self, position: usize) -> &mut Property {
+        let entry = self.entries[position].as_mut();
+        &mut entry.expect("removal clears the layout number").1
+    }
+
     #[inline]
     pub(super) fn layout(&self) -> u64 {
         self.layout

@@ -672,13 +672,11 @@ fn gc_prunes_wasm_side_store_when_unreachable() {
     assert!(!vm.inner.wasm_instance_storage.is_empty());
     assert!(!vm.inner.wasm_memory_storage.is_empty());
     assert!(!vm.inner.wasm_backed_buffers.is_empty());
-    // Drop all JS references by removing the top-level `var` bindings
-    // and any cached exports namespace they reach.  After this the
+    // Drop all JS references by clearing the top-level `var` bindings (they
+    // cannot be deleted) and any cached exports namespace they reach.  After this the
     // only path back to the wasm side-store payloads is through their
     // ObjectIds; if trace + sweep is correct the sweep prunes them.
-    for name in ["m", "i", "b"] {
-        vm.eval(&format!("delete globalThis.{name};")).unwrap();
-    }
+    vm.eval("m = i = b = undefined;").unwrap();
     vm.inner.gc_enabled = true;
     vm.inner.collect_garbage();
     assert!(
@@ -788,7 +786,7 @@ fn gc_retains_wasm_memory_via_buffer_alias() {
         )
         .unwrap();
     // Drop `m`; Uint8Array `__buf` is still rooted via globalThis.
-    vm.eval("delete globalThis.m;").unwrap();
+    vm.eval("m = undefined;").unwrap();
     vm.inner.gc_enabled = true;
     vm.inner.collect_garbage();
     // After GC the Memory payload must still be alive (kept via

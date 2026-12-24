@@ -20,10 +20,10 @@ CP-1 / CP-2 (§5.1), with the `rt_*`, bound and reserve cells of §8, mutants M-
 (P0a-2a, P0a-2b, P0b-VM-1, P0b-VM-2, P0b-L3): the precondition above holds for the rest of PR-1 only.
 Reason: a consumer that turns the error into a lasting wrong fact is first reached where the process aborts
 today, so no working result gets worse, and ordinary recursive code stops killing the renderer now.
-Everything else here (the walkers, the regexp front door, the cut check, the CI leg) is the rest of PR-1,
+Everything else here (the walkers, the regexp trip-wire, the cut check, the CI leg) is the rest of PR-1,
 after those slices. Until then a deep JSON value or regexp handled near the limit can still abort, and a long
 left-deep chain still does. In PR-1a `ensure_stack` takes no argument, since both callers ask for the same
-reserve; the regexp front door adds the parameter when it needs it. `From<StackExhausted> for CompileError` and
+reserve; the regexp front door, which the CS lane's RegExp PR makes (§6), adds the parameter. `From<StackExhausted> for CompileError` and
 the parser's error kind come with their first producer.
 
 **Base-case reason (single PR).** PR-1 is a narrowly scoped per-PR slice under the approved
@@ -48,9 +48,9 @@ PR-1 delivers, in one PR:
    structuredClone, `flat_into` (replacing `MAX_FLAT_DEPTH`), the parser / scope analyser /
    compiler recursive entries, the IndexedDB storable pre-check; the scope analyser's cap branch
    gets an error exit and stops leaking depth (W-8).
-4. The regexp-compile front door, the routing of the five compile sites that stay compile sites
-   (the sixth, structuredClone's re-compile, becomes a copy of the compiled matcher, §6.3), and the
-   I-7 trip-wire (§6).
+4. The I-7 trip-wire (§6.4). The regexp-compile front door, the routing of the five compile sites that
+   stay compile sites and the copy of the compiled matcher in structuredClone (§6.1 to §6.3) are the
+   CS lane's RegExp PR (PM 3302).
 5. The PM 424 rewording of the `MAX_JSON_DEPTH` docstring (§7).
 6. Cells, mutants, the explicit-thread rule, the hot-path measurement (§8–§10), the release
    test leg on the three CI OSes with its description in the `check` job's comment, and the local
@@ -400,7 +400,7 @@ at all, so neither verdict is owned elsewhere; this plan states both.)
   grows past ~1500 LoC") has fired (it was written at 1116 lines). Recorded for the ledger (§12 L-17): a
   separate `VmInner` sub-struct proposal (`vm-inner-substruct-deferral` trigger 1) is owed after
   this plan's re-review; it is not designed here and is not a PR-1 prerequisite, since PR-1 adds no
-  field. **The touch**: one `mod
+  field. **The touch** (the CS lane's RegExp PR makes it, §6): one `mod
   regexp_compile;` line. It is avoidable only by homing the front door outside `vm/` — e.g. as
   a `compile` submodule of `crate::regexp` beside `MAX_REGEXP_DEPTH` — and that is worse: `crate::regexp` is the
   front end's static-semantics module (the lexer's flag parser, the unconnected pattern parser),
@@ -587,6 +587,8 @@ PR-1 records these on the seam's live entry at landing (§12 L-11).
 
 ## §6. Regexp-compile front door (PM 436 R1)
 
+§6.1 to §6.3 are implemented in the CS lane's RegExp PR (PM 3302), which also makes the front door; §6.4 and the rest of PR-1 stay here.
+
 ### §6.1 Compile sites
 
 Re-derive at PR-1's base:
@@ -596,9 +598,9 @@ Re-derive at PR-1's base:
 lands (it rewrites `natives_string.rs` :466-543) and Slice F lands (it splits `structured_clone.rs`),
 these anchors are re-derived on PR-1's own base by the command above; the numbers here are
 `47b6c934`'s and are not carried into the PR.
-PR-1 routes **5** of them through the front door (the table); the sixth, `structured_clone.rs:585`
+The RegExp PR routes **5** of them through the front door (the table); the sixth, `structured_clone.rs:585`
 (`clone_regexp`'s re-compile), is not routed but **removed**: `clone_regexp` copies the compiled
-matcher (D-SC, §6.3), so after PR-1 the same command reports no hit outside the front door:
+matcher (D-SC, §6.3), so after that PR the same command reports no hit outside the front door:
 
 | Site | Path |
 |---|---|

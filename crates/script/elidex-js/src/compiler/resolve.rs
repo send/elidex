@@ -16,7 +16,9 @@ pub enum VarLocation {
     Local(u16),
     /// Captured from an enclosing scope via upvalue chain.
     Upvalue(u16),
-    /// Global variable (looked up by name at runtime).
+    /// A name of the global environment, looked up at runtime: a `var` or
+    /// function that a script declares at its top, or a name that nothing in
+    /// the source declares.
     Global,
     /// Module-level binding (import or top-level module declaration).
     Module(u16),
@@ -173,7 +175,8 @@ impl FunctionScope {
 ///
 /// Walks the scope tree and groups scopes into function boundaries.
 /// Each function scope gets local slot assignments for all bindings
-/// declared within it.
+/// declared within it, except the names that a script puts on the global
+/// object (`ScopeAnalysis::is_global_object_binding`).
 ///
 /// Scope analysis assigns each scope to its function before emission.
 pub fn build_function_scopes(analysis: &ScopeAnalysis) -> Result<Vec<FunctionScope>, CompileError> {
@@ -226,7 +229,9 @@ pub fn build_function_scopes(analysis: &ScopeAnalysis) -> Result<Vec<FunctionSco
             // visit_pattern_binding has already hoisted every var to its
             // function root. Parameters are also there, and nested lexical
             // bindings with the same name belong to different slots.
-            if func.locals.contains_key(&(scope_idx, binding.name)) {
+            if func.locals.contains_key(&(scope_idx, binding.name))
+                || analysis.is_global_object_binding(scope_idx, binding.name)
+            {
                 continue;
             }
             func.add_local(scope_idx, binding.name, binding.kind)?;
@@ -268,6 +273,9 @@ pub fn resolve_identifier(
     //    `in_scope` updates `current_scope_idx` on entry to and exit from a
     //    scope, so it is the reference's lexical position.
     if let Some(found) = analysis.binding_scope(name, current_scope_idx) {
+        if analysis.is_global_object_binding(found, name) {
+            return Ok(VarLocation::Global);
+        }
         let owner = analysis.scope_to_func[found];
         let info = func_scopes[owner].locals[&(found, name)];
         if owner == current_func_idx {
@@ -386,11 +394,13 @@ mod tests {
     }
 
     #[test]
-    fn local_var() {
-        let (_analysis, func_scopes) = setup("var x = 1;");
-        assert_eq!(func_scopes.len(), 1);
-        assert_eq!(func_scopes[0].locals.len(), 1);
-        assert_eq!(func_scopes[0].next_local, 1);
+    fn var_and_function_of_a_script_take_no_slot() {
+        let (_analysis, func_scopes) = setup("var x = 1; function f() { var y; }");
+        assert_eq!(func_scopes.len(), 2);
+        assert!(func_scopes[0].locals.is_empty());
+        assert_eq!(func_scopes[0].next_local, 0);
+        // `y` and `arguments`.
+        assert_eq!(func_scopes[1].locals.len(), 2);
     }
 
     #[test]
@@ -525,6 +535,7 @@ mod tests {
             "{ let y; (() => y); } { let y; }",
             "let y; ((y) => y);",
             "var y; var y; (() => y);",
+            "(() => { var y; var y; (() => y); });",
             "function f(a, b) { var a; return () => a; }",
             "(function g() { return () => g; });",
             "function f() { function g() {} return function () { g(); f(); }; }",
@@ -543,8 +554,9 @@ mod tests {
 
     #[test]
     fn var_not_tdz() {
-        let (_, func_scopes) = setup("var x = 1;");
-        for info in func_scopes[0].locals.values() {
+        let (_, func_scopes) = setup("(() => { var x = 1; });");
+        assert_eq!(func_scopes[1].locals.len(), 1);
+        for info in func_scopes[1].locals.values() {
             assert!(!info.needs_tdz);
         }
     }

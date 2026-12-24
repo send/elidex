@@ -89,10 +89,10 @@ fn t_a4_non_applicable_name_does_not_defeat_the_write_entry() {
         let got = run(
             vm,
             "el.innerHTML = '<div onclick=\"window.c = 1\" onhashchange=\"window.h = 1\"></div>'; \
-             var c = el.firstChild.cloneNode(); \
-             c.onclick = fn; \
-             el.append(c); \
-             c.dispatchEvent(new Event('click')); \
+             var copy = el.firstChild.cloneNode(); \
+             copy.onclick = fn; \
+             el.append(copy); \
+             copy.dispatchEvent(new Event('click')); \
              r.push(fnRan === 1, window.c === undefined);",
         );
         assert_eq!(
