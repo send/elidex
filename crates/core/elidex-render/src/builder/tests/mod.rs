@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use super::*;
 use elidex_ecs::Attributes;
 use elidex_plugin::{EdgeSizes, Rect};

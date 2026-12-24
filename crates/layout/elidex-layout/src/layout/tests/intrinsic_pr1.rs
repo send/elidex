@@ -10,7 +10,6 @@ use elidex_ecs::{ImageData, InlineFlow};
 use elidex_layout_block::intrinsic::compute_intrinsic_sizes;
 use elidex_plugin::{BoxSizing, FlexDirection, FlexWrap, Float, JustifyItems, WritingMode};
 use elidex_text::FontDatabase;
-use std::sync::Arc;
 
 const FAMILIES: &[&str] = &[
     "Arial",
@@ -549,7 +548,7 @@ fn case25_inline_block_placed_round_a_limited_image() {
     dom.world_mut().insert_one(
         img,
         ImageData {
-            pixels: Arc::new(vec![0u8; 60 * 30 * 4]),
+            pixels: vec![0u8; 60 * 30 * 4].into(),
             width: 60,
             height: 30,
         },
@@ -588,7 +587,7 @@ fn block_measure_gets_the_percentage_reference() {
     dom.world_mut().insert_one(
         img,
         ImageData {
-            pixels: Arc::new(vec![0u8; 60 * 30 * 4]),
+            pixels: vec![0u8; 60 * 30 * 4].into(),
             width: 60,
             height: 30,
         },

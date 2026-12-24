@@ -7,7 +7,7 @@ use super::{
 use elidex_css::media::MediaEnvironment;
 use elidex_css_anim::engine::ActiveAnimations;
 use elidex_custom_elements::{CEState, CustomElementState};
-use elidex_ecs::{ElementState, IframeData, ImageData, LinkStylesheet};
+use elidex_ecs::{Blob, ElementState, IframeData, ImageData, LinkStylesheet};
 use elidex_form::{FormControlKind, FormControlState};
 use elidex_plugin::CssPropertyRegistry;
 use std::sync::Arc;
@@ -54,7 +54,7 @@ struct Inputs {
     defined: Vec<(Entity, bool)>,
     controls: Vec<(Entity, FormControlKind, Size)>,
     frames: Vec<(Entity, u32, u32)>,
-    images: Vec<(Entity, u32, u32, Identity<Vec<u8>>)>,
+    images: Vec<(Entity, u32, u32, Blob<u8>)>,
     links: Vec<(Entity, u64, Identity<str>)>,
 }
 
@@ -98,7 +98,7 @@ impl Inputs {
             images: w
                 .query::<(Entity, &ImageData)>()
                 .iter()
-                .map(|(e, i)| (e, i.width, i.height, Identity(Arc::clone(&i.pixels))))
+                .map(|(e, i)| (e, i.width, i.height, i.pixels.clone()))
                 .collect(),
             links: w
                 .query::<(Entity, &LinkStylesheet)>()
