@@ -4,7 +4,7 @@ use elidex_ecs::BackgroundImages;
 
 use elidex_plugin::{BoxModel, ComputedStyle, Vector};
 
-use super::{apply_opacity, emit_bg_layer};
+use super::{apply_opacity, background_layer};
 use crate::display_list::{DisplayItem, DisplayList};
 
 /// Draw the background of a table row or row group in one of its cells. The images are
@@ -26,17 +26,18 @@ pub(crate) fn emit_track_background(
         return;
     };
     for (i, layer) in lists.layers().enumerate().rev() {
-        emit_bg_layer(
+        if let Some(item) = background_layer(
             &layer,
             i,
             track,
             [0.; 4],
-            Some(part),
+            || Some(part),
             style.color,
             style.opacity,
             bg_images,
             Vector::<f32>::ZERO,
-            dl,
-        );
+        ) {
+            dl.push(item);
+        }
     }
 }

@@ -1,5 +1,5 @@
 //! Screen canvas backgrounds (CSS Backgrounds 3 §2.11).
-use super::paint::{apply_opacity, emit_bg_layer};
+use super::paint::{apply_opacity, background_layer};
 use crate::display_list::{DisplayItem, DisplayList};
 use elidex_ecs::{BackgroundImages, BoxFragment, EcsDom, Entity};
 use elidex_layout::ScreenViewport;
@@ -10,7 +10,7 @@ use elidex_plugin::{
 
 /// Select one source for color and images, and return it so the walk skips
 /// its box background. A missing resource does not turn a URL into none.
-pub(super) fn paint(dom: &EcsDom, scroll: Vector, dl: &mut DisplayList) -> Option<Entity> {
+pub(super) fn paint(dom: &EcsDom, scroll: Option<Vector>, dl: &mut DisplayList) -> Option<Entity> {
     let document = dom.document_root()?;
     let viewport = dom.world().get::<&ScreenViewport>(document).ok()?.0;
     let root = dom.first_element_child(document)?;
@@ -61,29 +61,55 @@ pub(super) fn paint(dom: &EcsDom, scroll: Vector, dl: &mut DisplayList) -> Optio
             margin: EdgeSizes::default(),
             first_baseline: None,
         };
+        let mut canvas = None;
         let resources = dom.world().get::<&BackgroundImages>(source).ok();
         for (i, layer) in style.backgrounds().layers().enumerate().rev() {
-            // Before PushScrollOffset: translate only scrolling layers.
             // §2.8: fixed layers use the initial containing block for all origins.
+            // Keep scroll out of tile coordinates. The shell patches only
+            // PushScrollOffset on subsequent wheel events and on clamping.
             let (area, offset) = if layer.attachment == BgAttachment::Fixed {
-                (&initial, Vector::<f32>::ZERO)
+                (&initial, None)
             } else if let Some(area) = &root_box {
-                (area, -scroll)
+                (area, scroll)
             } else {
                 continue;
             };
-            emit_bg_layer(
+            // Only walk the flat tree once, and never for a fixed layer,
+            // a missing URL resource or an empty layer.
+            let clip = || {
+                if layer.attachment == BgAttachment::Fixed {
+                    return Some(viewport);
+                }
+                Some(*canvas.get_or_insert_with(|| {
+                    let extent = elidex_layout::content_extent(dom);
+                    Rect::new(
+                        0.,
+                        0.,
+                        viewport.size.width.max(extent.width),
+                        viewport.size.height.max(extent.height),
+                    )
+                }))
+            };
+            let Some(item) = background_layer(
                 &layer,
                 i,
                 area,
                 [0.; 4],
-                Some(viewport),
+                clip,
                 root_style.color,
                 root_style.opacity,
                 resources.as_deref(),
-                offset,
-                dl,
-            );
+                Vector::<f32>::ZERO,
+            ) else {
+                continue;
+            };
+            if let Some(scroll_offset) = offset {
+                dl.push(DisplayItem::PushScrollOffset { scroll_offset });
+            }
+            dl.push(item);
+            if offset.is_some() {
+                dl.push(DisplayItem::PopScrollOffset);
+            }
         }
     }
     Some(source)

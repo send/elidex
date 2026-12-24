@@ -134,6 +134,7 @@ test	crates/layout/elidex-layout/src/hit_test.rs	let bb = dom.world().get::<&Lay
 pending-migration:C-3c	crates/layout/elidex-layout/src/hit_test.rs	let layout_box_opt = dom.world().get::<&LayoutBox>(entity).ok();
 test	crates/layout/elidex-layout/src/hit_test.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout/src/hit_test.rs	use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector, Visibility};
+pending-migration:C-3d	crates/layout/elidex-layout/src/layout/mod.rs	if let Ok(layout_box) = dom.world().get::<&LayoutBox>(entity) {
 import	crates/layout/elidex-layout/src/layout/mod.rs	ComputedStyle, CssSize, Display, LayoutBox, PageSelector, Position, PreparedPages, Size,
 producer	crates/layout/elidex-layout/src/layout/mod.rs	FormattingContext::Contents => LayoutBox {
 producer	crates/layout/elidex-layout/src/layout/mod.rs	lb: &LayoutBox,
@@ -148,10 +149,9 @@ import	crates/shell/elidex-shell/src/content/event_handlers.rs	use elidex_plugin
 pending-migration:C-3d	crates/shell/elidex-shell/src/content/event_handlers.rs	w.get::<&LayoutBox>(target).ok().and_then(|lb| {
 pending-migration:C-3d	crates/shell/elidex-shell/src/content/iframe/lifecycle.rs	.get::<&elidex_plugin::LayoutBox>(entity)
 test	crates/shell/elidex-shell/src/content/scroll.rs	..LayoutBox::default()
-pending-migration:C-3d	crates/shell/elidex-shell/src/content/scroll.rs	if let Ok(layout_box) = dom.world().get::<&LayoutBox>(entity) {
 pending-migration:C-3d	crates/shell/elidex-shell/src/content/scroll.rs	let border_box = dom.world().get::<&LayoutBox>(element).ok()?.border_box();
 test	crates/shell/elidex-shell/src/content/scroll.rs	let lb = LayoutBox {
-import	crates/shell/elidex-shell/src/content/scroll.rs	use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Size, Vector};
+import	crates/shell/elidex-shell/src/content/scroll.rs	use elidex_plugin::{LayoutBox, Point, Vector};
 import	crates/shell/elidex-shell/src/content/scroll.rs	use elidex_plugin::{ComputedStyle, LayoutBox, Point, Rect, Size};
 test	crates/shell/elidex-shell/src/render_constructs_cells/bx1.rs	let has_box = p.dom.world().get::<&LayoutBox>(e).is_ok();
 import	crates/shell/elidex-shell/src/render_constructs_cells/mod.rs	use elidex_plugin::{LayoutBox, Point, Rect};

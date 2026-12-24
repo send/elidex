@@ -5,8 +5,9 @@
 //! scrolling only; element-level scroll containers will be added in Step 5.
 
 use elidex_ecs::{Attributes, EcsDom, Entity};
+pub(super) use elidex_layout::content_extent;
 use elidex_layout::HitTestQuery;
-use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Size, Vector};
+use elidex_plugin::{LayoutBox, Point, Vector};
 
 use super::ContentState;
 
@@ -122,30 +123,6 @@ fn apply_viewport_scroll(
     state.viewport_scroll.clamp_scroll();
     let new = state.viewport_scroll.scroll_offset;
     (new.x - old.x).abs() > f32::EPSILON || (new.y - old.y).abs() > f32::EPSILON
-}
-
-/// The far edges of the page's content: the greatest right and bottom edge of the border boxes
-/// in the flat tree of the document root (CSSOM View §2 "scrolling area" counts the boxes of
-/// the viewport's descendants). A `display: none` element has no box and no descendant with
-/// one, so the walk stops there, as paint does. A box that an element kept from an earlier
-/// layout, while it was in the page, is not reached.
-pub(super) fn content_extent(dom: &EcsDom) -> Size {
-    let mut extent = Size::new(0.0, 0.0);
-    let mut pending: Vec<Entity> = dom.document_root().into_iter().collect();
-    while let Some(entity) = pending.pop() {
-        if let Ok(style) = dom.world().get::<&ComputedStyle>(entity) {
-            if style.display == Display::None {
-                continue;
-            }
-            if let Ok(layout_box) = dom.world().get::<&LayoutBox>(entity) {
-                let border_box = layout_box.border_box();
-                extent.width = extent.width.max(border_box.right());
-                extent.height = extent.height.max(border_box.bottom());
-            }
-        }
-        pending.extend(dom.composed_children(entity));
-    }
-    extent
 }
 
 /// Update `viewport_scroll` dimensions after re-render.
@@ -467,6 +444,43 @@ mod tests {
     }
 
     const PAGE_CSS: &str = "body { margin: 0 } div { display: block; height: 600px }";
+
+    #[test]
+    fn wheel_keeps_canvas_layers_in_sync_through_the_last_scroll() {
+        use elidex_plugin::{Point, Vector};
+        use elidex_render::{build_display_list_with_scroll, DisplayItem};
+
+        let (mut state, _browser) = build_test_content_state(
+            "<html><body><div></div></body></html>",
+            "html { height: 100px } body { margin: 0; background-image: linear-gradient(red,blue),linear-gradient(blue,red); background-size: 4px 4px; background-attachment: fixed, scroll } div { height: 5000px }",
+        );
+        state.re_render();
+        for delta in [13., 47., 10000.] {
+            super::handle_wheel(&mut state, Vector::new(0., delta), Point::new(5., 5.));
+            let offset = state.viewport_scroll.scroll_offset;
+            let p = &state.pipeline;
+            let fresh = build_display_list_with_scroll(&p.dom, &p.font_db, p.caret_visible, offset);
+            assert_eq!(format!("{:?}", p.display_list), format!("{fresh:?}"));
+        }
+        let p = &state.pipeline;
+        assert_eq!(
+            state.viewport_scroll.scroll_offset.y,
+            5000. - p.viewport.height
+        );
+        let layers: Vec<_> = p
+            .display_list
+            .iter()
+            .filter_map(|item| match item {
+                DisplayItem::LinearGradient {
+                    painting_area,
+                    pattern,
+                    ..
+                } => Some((painting_area.bottom(), pattern.step.height)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(layers, [(5000., 4.), (p.viewport.height, 4.)]);
+    }
 
     #[test]
     fn removing_the_last_element_scrolls_back() {

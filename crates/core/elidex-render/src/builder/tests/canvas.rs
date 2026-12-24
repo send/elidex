@@ -206,19 +206,18 @@ fn canvas_image_repeats_from_the_root_box_through_the_margin_after_scroll() {
         .padding_box()
         .origin;
     assert!(origin.x > 0.);
-    let [DisplayItem::LinearGradient {
+    let [DisplayItem::PushScrollOffset { scroll_offset }, DisplayItem::LinearGradient {
         painting_area,
         pattern,
         ..
-    }, DisplayItem::PushScrollOffset { .. }, DisplayItem::PopScrollOffset] = list.0.as_slice()
+    }, DisplayItem::PopScrollOffset, DisplayItem::PushScrollOffset { .. }, DisplayItem::PopScrollOffset] =
+        list.0.as_slice()
     else {
         panic!("{list:?}")
     };
-    assert_eq!(
-        *painting_area,
-        Rect::from_origin_size(Point::ZERO, viewport)
-    );
-    assert_eq!(pattern.tile.origin, origin - scroll);
+    assert_eq!(*scroll_offset, scroll);
+    assert_eq!(*painting_area, Rect::new(0., 0., 300., origin.y + 1400.));
+    assert_eq!(pattern.tile.origin, origin);
     assert_eq!(pattern.step, Size::new(20., 30.));
     assert_eq!(pattern.radii, [0.; 4]);
 }
@@ -252,11 +251,11 @@ fn canvas_image_uses_body_resources_and_root_geometry_in_layer_order() {
         .principal_fragment(root)
         .unwrap()
         .content;
-    let [DisplayItem::Image {
+    let [DisplayItem::PushScrollOffset { scroll_offset }, DisplayItem::Image {
         painting_area,
         pattern: url,
         ..
-    }, DisplayItem::LinearGradient {
+    }, DisplayItem::PopScrollOffset, DisplayItem::LinearGradient {
         pattern: fixed,
         stops,
         ..
@@ -264,13 +263,14 @@ fn canvas_image_uses_body_resources_and_root_geometry_in_layer_order() {
     else {
         panic!("{list:?}")
     };
+    assert_eq!(*scroll_offset, scroll);
     assert_eq!(
         *painting_area,
-        Rect::from_origin_size(Point::ZERO, viewport)
+        Rect::new(0., 0., 300., origin.bottom() + 12.)
     );
     assert_eq!(
         url.tile,
-        Rect::new(origin.right() - 10., origin.bottom() - 20. - 850., 10., 20.)
+        Rect::new(origin.right() - 10., origin.bottom() - 20., 10., 20.)
     );
     assert_eq!(fixed.tile, Rect::new(290., 180., 10., 20.));
     assert_eq!(stops[0].1, CssColor::RED);

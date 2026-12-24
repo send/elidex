@@ -86,18 +86,19 @@ pub(crate) fn emit_background(
         return;
     }
     for (i, layer) in lists.layers().enumerate().rev() {
-        emit_bg_layer(
+        if let Some(item) = background_layer(
             &layer,
             i,
             lb,
             border_radii,
-            None,
+            || None,
             style.color,
             opacity,
             bg_images,
             decoration_offset,
-            dl,
-        );
+        ) {
+            dl.push(item);
+        }
     }
 }
 
@@ -197,43 +198,38 @@ fn resolve_position_axis(axis: &BgPositionAxis, area_dim: f32, img_dim: f32) -> 
 
 /// Backgrounds 3 §§2.4, 2.6–2.9. Tracks and the canvas supply their own clip.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn emit_bg_layer(
+pub(super) fn background_layer(
     layer: &BackgroundLayer<'_>,
     index: usize,
     lb: &dyn BoxModel,
     border_radii: [f32; 4],
-    part: Option<Rect>,
+    part: impl FnOnce() -> Option<Rect>,
     current_color: CssColor,
     opacity: f32,
     bg_images: Option<&BackgroundImages>,
     decoration_offset: Vector,
-    dl: &mut DisplayList,
-) {
+) -> Option<DisplayItem> {
     let image = match layer.image {
-        BackgroundImage::None => return,
+        BackgroundImage::None => return None,
         BackgroundImage::Url(_) => {
-            let Some(Some(image)) = bg_images.and_then(|bg| bg.layers.get(index)) else {
-                return;
-            };
+            let image = bg_images?.layers.get(index)?.as_ref()?;
             if image.width == 0 || image.height == 0 {
-                return;
+                return None;
             }
             Some(image)
         }
         _ => None,
     };
-    let Some((clip, pattern)) = geometry::resolve(
+    let (clip, pattern) = geometry::resolve(
         lb,
         border_radii,
-        part,
+        part(),
         layer,
         image.map(|im| (im.width, im.height)),
         decoration_offset,
-    ) else {
-        return;
-    };
+    )?;
     if let Some(img) = image {
-        dl.push(DisplayItem::Image {
+        return Some(DisplayItem::Image {
             painting_area: clip,
             pattern,
             pixels: img.pixels.clone(),
@@ -241,7 +237,6 @@ pub(super) fn emit_bg_layer(
             image_height: img.height,
             opacity,
         });
-        return;
     }
     // CSS Color 4 §15.5: an inherited stop still uses the background
     // owner's color at paint time, including when a cell paints a row.
@@ -260,14 +255,14 @@ pub(super) fn emit_bg_layer(
     match layer.image {
         BackgroundImage::LinearGradient(lg) => {
             let stops = paint_stops(&lg.stops);
-            dl.push(DisplayItem::LinearGradient {
+            Some(DisplayItem::LinearGradient {
                 painting_area: clip,
                 pattern,
                 angle: lg.angle,
                 stops,
                 repeating: lg.repeating,
                 opacity,
-            });
+            })
         }
         BackgroundImage::RadialGradient(rg) => {
             let center = painting_area.point_at_pct(rg.center);
@@ -284,7 +279,7 @@ pub(super) fn emit_bg_layer(
                 rx
             };
             let stops = paint_stops(&rg.stops);
-            dl.push(DisplayItem::RadialGradient {
+            Some(DisplayItem::RadialGradient {
                 painting_area: clip,
                 pattern,
                 center,
@@ -292,12 +287,12 @@ pub(super) fn emit_bg_layer(
                 stops,
                 repeating: rg.repeating,
                 opacity,
-            });
+            })
         }
         BackgroundImage::ConicGradient(cg) => {
             let center = painting_area.point_at_pct(cg.center);
             let stops = paint_stops(&cg.stops);
-            dl.push(DisplayItem::ConicGradient {
+            Some(DisplayItem::ConicGradient {
                 painting_area: clip,
                 pattern,
                 center,
@@ -306,9 +301,9 @@ pub(super) fn emit_bg_layer(
                 stops,
                 repeating: cg.repeating,
                 opacity,
-            });
+            })
         }
-        _ => {}
+        _ => None,
     }
 }
 
