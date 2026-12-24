@@ -100,7 +100,7 @@ impl VmInner {
     /// value for as long as it runs.  `frames` would not do: a built-in function
     /// pushes none.
     #[cfg(feature = "engine")]
-    fn execution_context_stack_is_empty(&self) -> bool {
+    pub(crate) fn execution_context_stack_is_empty(&self) -> bool {
         self.saved_completion_stack.is_empty()
     }
 

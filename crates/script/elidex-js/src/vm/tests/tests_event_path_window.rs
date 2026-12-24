@@ -507,3 +507,25 @@ fn retained_event_clears_both_focus_endpoints_before_redispatch() {
         "true,true,true,true"
     );
 }
+
+#[test]
+fn retained_event_script_dispatch_does_not_invoke_or_replace_accessors() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        const e=new MouseEvent('over',{relatedTarget:body,bubbles:true});
+        delete e.type;
+        let calls=0;
+        for (const k of ['target','currentTarget','relatedTarget']) {
+            Object.defineProperty(e,k,{get(){calls++;return 27;},configurable:true});
+        }
+        const log=[];
+        body.addEventListener('over',ev=>log.push(ev.currentTarget,ev.target,ev.relatedTarget,ev.composedPath()[0]===el));
+        el.dispatchEvent(e);
+        log.push(e.currentTarget,e.target,e.relatedTarget,calls,e.composedPath().length);
+        log.join(',');
+    "
+        ),
+        "27,27,27,true,27,27,27,6,0"
+    );
+}

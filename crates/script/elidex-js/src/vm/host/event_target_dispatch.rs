@@ -235,10 +235,6 @@ impl super::super::VmInner {
         set_event_passive(self, id, passive);
     }
 
-    pub(crate) fn read_event_flags(&self, id: ObjectId, event: &mut DispatchEvent) {
-        sync_flags_from_event(self, id, event);
-    }
-
     pub(crate) fn leave_ua_listener(&mut self, id: ObjectId, event: &mut DispatchEvent) {
         set_event_passive(self, id, false);
         sync_flags_from_event(self, id, event);

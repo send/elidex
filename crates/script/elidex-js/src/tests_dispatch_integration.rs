@@ -779,17 +779,100 @@ fn retained_event_ua_checkpoint_and_nested_dispatch() {
                 el.dispatchEvent(new Event('inner'));
                 Promise.resolve().then(()=>e.preventDefault());
             },{passive:true,once:true});
-            el.addEventListener('click',e=>{ globalThis.back=e===outer && e.defaultPrevented; });
+            el.addEventListener('click',e=>{ globalThis.back=e===outer && !e.defaultPrevented; });
         ",
             )
             .unwrap();
         let active = engine.active_document();
         let mut event = DispatchEvent::new_composed("click", target);
         event.cancelable = true;
-        assert!(script_dispatch_event(engine, &mut event, ctx, active));
+        assert!(!script_dispatch_event(engine, &mut event, ctx, active));
         for flag in ["blocked", "nested", "back"] {
             assert!(get_bool(engine, flag), "{flag}");
         }
         engine.vm().eval("el.dispatchEvent(outer);").unwrap();
+    });
+}
+
+#[test]
+fn retained_event_passive_keydown_covers_callback_cleanup() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let target = dom.create_element_ownerless_fixture("input", Attributes::default());
+    assert!(dom.append_child(doc, target));
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        let wrapper = engine.vm().inner.create_element_wrapper(target);
+        engine.vm().set_global("el", JsValue::Object(wrapper));
+        engine
+            .vm()
+            .eval(
+                r"
+            el.addEventListener('keydown',e=>{
+                Promise.resolve().then(()=>{
+                    e.preventDefault();
+                    globalThis.passiveIgnored=!e.defaultPrevented;
+                });
+            },{passive:true});
+        ",
+            )
+            .unwrap();
+        let active = engine.active_document();
+        let mut key = DispatchEvent::new_composed("keydown", target);
+        key.cancelable = true;
+        key.payload = EventPayload::Keyboard(KeyboardEventInit {
+            key: "Tab".into(),
+            ..Default::default()
+        });
+        assert!(!script_dispatch_event(engine, &mut key, ctx, active));
+        assert!(!key.flags.default_prevented);
+        assert!(get_bool(engine, "passiveIgnored"));
+        engine
+            .vm()
+            .eval(
+                r"
+            el.addEventListener('keydown',e=>{
+                globalThis.uncanceled=!e.defaultPrevented;
+                e.preventDefault();
+            });
+        ",
+            )
+            .unwrap();
+        assert!(script_dispatch_event(engine, &mut key, ctx, active));
+        assert!(get_bool(engine, "uncanceled"));
+    });
+}
+
+#[test]
+fn retained_event_preserves_page_descriptors() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let target = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, target));
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        let wrapper = engine.vm().inner.create_element_wrapper(target);
+        engine.vm().set_global("el", JsValue::Object(wrapper));
+        engine.vm().eval(r"
+            globalThis.reads=0;
+            el.addEventListener('click',e=>{
+                globalThis.kept=e;
+                Object.defineProperty(e,'currentTarget',{value:42,writable:false,configurable:false});
+                Object.defineProperty(e,'eventPhase',{get(){reads++;return 73;},configurable:true});
+            },true);
+            el.addEventListener('click',e=>{
+                globalThis.during=e.currentTarget===42 && e.eventPhase===73 && e.target===el;
+            });
+        ").unwrap();
+        let active = engine.active_document();
+        let mut event = DispatchEvent::new_composed("click", target);
+        script_dispatch_event(engine, &mut event, ctx, active);
+        engine
+            .vm()
+            .eval(
+                r"
+            globalThis.after=kept.currentTarget===42 && kept.eventPhase===73 && reads===2 &&
+                kept.target===el && kept.composedPath().length===0;
+        ",
+            )
+            .unwrap();
+        assert!(get_bool(engine, "during"));
+        assert!(get_bool(engine, "after"));
     });
 }

@@ -109,19 +109,14 @@ impl VmInner {
         let value = entity.map_or(JsValue::Null, |e| {
             JsValue::Object(self.create_element_wrapper(e))
         });
-        let Some(obj) = self.objects[event.0 as usize].as_mut() else {
-            return;
-        };
-        if let (
-            Some((slot, _)),
-            ObjectKind::Event {
+        if write_event_data(self, event, key, None, value) {
+            if let ObjectKind::Event {
                 related_target_bits,
                 ..
-            },
-        ) = (obj.storage.get_mut(key, &self.shapes), &mut obj.kind)
-        {
-            *slot = PropertyValue::Data(value);
-            *related_target_bits = next.map(|bits| (bits, bits));
+            } = &mut self.get_object_mut(event).kind
+            {
+                *related_target_bits = next.map(|bits| (bits, bits));
+            }
         }
     }
 
@@ -859,96 +854,71 @@ pub(crate) const EVENT_SLOT_TARGET: usize = 4;
 /// propagation path; `null` outside a dispatch.
 pub(crate) const EVENT_SLOT_CURRENT_TARGET: usize = 5;
 
-/// Overwrite one core-9 slot on an `ObjectKind::Event` in place.
-///
-/// Script-initiated dispatch needs to advance `currentTarget` /
-/// `eventPhase` / `target` on a user-constructed event object
-/// without changing its shape — `define_shaped_property` would
-/// treat each write as a shape transition (allocating a fresh
-/// shape to record attr changes) and defeat the precomputed-shape
-/// fast path.
-///
-/// Storage modes:
-/// - **Shaped** (common case): direct slot index write, zero
-///   shape-transition overhead.
-/// - **Dictionary** (after user-side `delete evt.target` etc.):
-///   WebIDL core attributes are `WEBIDL_RO` (configurable=true),
-///   so deletion is legal and triggers the Shaped → Dictionary
-///   transition.  Spec-wise dispatch must still set the
-///   attribute; fall back to a keyed set with two sub-cases:
-///   - the key still exists in the dictionary (e.g. the user
-///     re-assigned `evt.target = 'x'` after deleting) → update
-///     the slot value in place, **preserving the existing
-///     attrs** so a user's `Object.defineProperty(evt,
-///     'target', …)` custom descriptor isn't clobbered by
-///     dispatch.
-///   - the key is absent (pure delete, no subsequent write) →
-///     append a fresh entry with the `WEBIDL_RO` attrs the ctor
-///     originally installed.
-///     Rationale: an IDL attribute accessor reads the
-///     internal slot even post-delete; dispatch re-installs the
-///     property but respects any custom descriptor already in
-///     place.
+/// Refresh an Event mirror without invoking page code or changing a
+/// non-configurable property. Until #11-event-attributes-are-own-data-properties
+/// moves the attributes to getters, both dispatch paths use this check.
+fn write_event_data(
+    vm: &mut VmInner,
+    event: ObjectId,
+    key: PropertyKey,
+    core: Option<usize>,
+    value: JsValue,
+) -> bool {
+    let Some(obj) = vm.objects[event.0 as usize].as_mut() else {
+        return false;
+    };
+    // The core keys have stable indices until dictionary conversion.
+    let entry = match (&mut obj.storage, core) {
+        (PropertyStorage::Shaped { shape, slots, .. }, Some(index)) => {
+            let (name, attrs) = vm.shapes[*shape as usize].ordered_entries[index];
+            debug_assert_eq!(name, key);
+            Some((&mut slots[index], attrs))
+        }
+        (storage, _) => storage.get_mut(key, &vm.shapes),
+    };
+    match entry {
+        Some((PropertyValue::Data(slot), attrs)) if attrs.configurable => {
+            *slot = value;
+            true
+        }
+        Some(_) => false,
+        None => {
+            // A deleted core attribute is restored on the next dispatch.
+            // relatedTarget has a separate identity check before this call.
+            let PropertyStorage::Dictionary(dict) = &mut obj.storage else {
+                return false;
+            };
+            dict.insert(
+                key,
+                super::super::value::Property::from_attrs(
+                    PropertyValue::Data(value),
+                    PropertyAttrs::WEBIDL_RO,
+                ),
+            );
+            true
+        }
+    }
+}
+
 pub(crate) fn set_event_slot_raw(
     vm: &mut VmInner,
     event_id: ObjectId,
     slot_idx: usize,
     new_val: JsValue,
 ) {
-    debug_assert!(
-        slot_idx < CORE_KEY_COUNT,
-        "set_event_slot_raw: slot index {slot_idx} ≥ CORE_KEY_COUNT={CORE_KEY_COUNT} — \
-         payload slots are variant-specific and must not be touched by dispatch"
-    );
-    // Pre-capture the StringId for Dictionary fallback so the
-    // subsequent `&mut obj.storage` borrow doesn't race with
-    // `vm.well_known`.  Only target / currentTarget / eventPhase
-    // are mutated during dispatch; other slot indices are
-    // unreachable from C5 + C5/walk_phase call sites.
-    let key_sid_opt = match slot_idx {
-        EVENT_SLOT_EVENT_PHASE => Some(vm.well_known.event_phase),
-        EVENT_SLOT_TARGET => Some(vm.well_known.target),
-        EVENT_SLOT_CURRENT_TARGET => Some(vm.well_known.current_target),
-        _ => None,
+    let key = match slot_idx {
+        EVENT_SLOT_EVENT_PHASE => vm.well_known.event_phase,
+        EVENT_SLOT_TARGET => vm.well_known.target,
+        EVENT_SLOT_CURRENT_TARGET => vm.well_known.current_target,
+        _ => unreachable!("unsupported event slot"),
     };
-    let obj = vm.get_object_mut(event_id);
-    debug_assert!(
-        matches!(obj.kind, ObjectKind::Event { .. }),
-        "set_event_slot_raw: object is not ObjectKind::Event"
+    write_event_data(
+        vm,
+        event_id,
+        PropertyKey::String(key),
+        Some(slot_idx),
+        new_val,
     );
-    match &mut obj.storage {
-        PropertyStorage::Shaped { slots, .. } => {
-            slots[slot_idx] = PropertyValue::Data(new_val);
-        }
-        PropertyStorage::Dictionary(dict) => {
-            // User-invoked `delete e.target` (or similar) flipped
-            // the object to Dictionary storage; restore the slot
-            // semantically.  Caller must provide a slot_idx that
-            // maps to a known well-known key (target /
-            // currentTarget / eventPhase) — other indices would
-            // indicate a new call site added to dispatch that
-            // doesn't have a Dictionary fallback mapped yet.
-            let Some(key_sid) = key_sid_opt else {
-                debug_assert!(
-                    false,
-                    "set_event_slot_raw: Dictionary fallback missing for slot index {slot_idx}"
-                );
-                return;
-            };
-            let key = PropertyKey::String(key_sid);
-            if let Some(entry) = dict.get_mut(key) {
-                entry.slot = PropertyValue::Data(new_val);
-            } else {
-                dict.insert(
-                    key,
-                    super::super::value::Property::from_attrs(
-                        PropertyValue::Data(new_val),
-                        PropertyAttrs::WEBIDL_RO,
-                    ),
-                );
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------------------------

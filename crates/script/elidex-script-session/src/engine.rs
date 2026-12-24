@@ -75,8 +75,11 @@ pub trait ScriptEngine {
         invoke(self);
     }
 
-    /// Read changes made by a microtask to a retained Event.
-    fn sync_event_flags(&self, _event: &mut DispatchEvent) {}
+    /// DOM §2.9 inner invoke 2.11–14. Finish callback cleanup before
+    /// clearing the passive flag and reading back the cancellation state.
+    fn finish_event_listener(&mut self, _event: &mut DispatchEvent, ctx: &mut ScriptContext<'_>) {
+        self.run_microtasks(ctx);
+    }
 
     /// Invoke a single event listener by ID.
     ///

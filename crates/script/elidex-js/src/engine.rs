@@ -315,9 +315,14 @@ impl ScriptEngine for ElidexJsEngine {
         invoke(frame.0);
     }
 
-    fn sync_event_flags(&self, event: &mut DispatchEvent) {
+    fn finish_event_listener(&mut self, event: &mut DispatchEvent, ctx: &mut ScriptContext<'_>) {
+        // HTML §8.1.4.4 clean up after running script, step 3. The callback's
+        // Promise jobs still run in the passive listener when the stack empties.
+        if self.vm.inner.execution_context_stack_is_empty() {
+            self.run_microtasks(ctx);
+        }
         if let Some(&Some(id)) = self.dispatches.last() {
-            self.vm.inner.read_event_flags(id, event);
+            self.vm.inner.leave_ua_listener(id, event);
         }
     }
 
@@ -405,7 +410,10 @@ impl ScriptEngine for ElidexJsEngine {
             &[JsValue::Object(event_obj_id)],
         );
         drop(g);
-        self.vm.inner.leave_ua_listener(event_obj_id, event);
+        // A standalone call has no dispatch frame or listener checkpoint.
+        if self.dispatches.is_empty() {
+            self.vm.inner.leave_ua_listener(event_obj_id, event);
+        }
         // WHATWG DOM §2.9 *inner invoke* step 2.13.1: a listener that throws
         // is reported through `VmInner::report_exception`.
         called.map(|_| ()).map_err(|err| {
