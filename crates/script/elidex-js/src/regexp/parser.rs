@@ -1,6 +1,8 @@
 //! `RegExpParser` — internal regexp pattern parser.
 //!
-//! Dynamic non-Unicode patterns use the core grammar (ECMA-262 §22.2.1).
+//! With `validate_core`, the parser accepts only the core grammar (ECMA-262
+//! §22.2.1). For non-Unicode patterns, `compile_regexp` requests this check
+//! when the realm does not install Annex B (§B.1.2).
 //! The standalone AST API retains its historical permissive forms.
 
 use std::collections::{HashMap, HashSet};
