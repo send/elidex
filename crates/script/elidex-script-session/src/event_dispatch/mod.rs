@@ -51,11 +51,6 @@ pub struct DispatchEvent {
     /// Most UA events (click, input, etc.) are composed. Custom events
     /// default to `false`. Non-composed events stop at shadow boundaries.
     pub composed: bool,
-    /// The original target before retargeting across shadow boundaries.
-    ///
-    /// Set when a shadow-internal target is retargeted to the shadow host
-    /// for listeners outside the shadow tree.
-    pub original_target: Option<Entity>,
     /// The event's path (WHATWG DOM §2.2 *path*), read by `composedPath()`.
     /// Stored root first, `[root, ..., target]`: the reverse of the spec's
     /// order, whose first item is the target (§2.9 *dispatch* step 6.3).
@@ -99,7 +94,6 @@ impl DispatchEvent {
             current_target: None,
             flags: DispatchFlags::default(),
             composed: false,
-            original_target: None,
             composed_path: Vec::new(),
             is_trusted: true,
         }
@@ -133,7 +127,6 @@ impl DispatchEvent {
             current_target: None,
             flags: DispatchFlags::default(),
             composed: false,
-            original_target: None,
             composed_path: Vec::new(),
             is_trusted: false,
         }
@@ -149,7 +142,7 @@ pub fn get_the_parent(
     event: &DispatchEvent,
     active: Option<ActiveDocument>,
 ) -> Option<Entity> {
-    debug_assert!(event.original_target.is_none());
+    debug_assert!(event.current_target.is_none());
     if let Ok(root) = dom.world().get::<&ShadowRoot>(node) {
         let stops = !event.composed && dom.find_tree_root(event.target) == node;
         return (!stops).then_some(root.host);
@@ -181,10 +174,9 @@ pub struct EventPathItem {
 
 impl EventPathItem {
     /// Apply the frozen values without consulting the possibly mutated tree.
-    pub fn apply(self, event: &mut DispatchEvent, original: Entity) {
+    pub fn apply(self, event: &mut DispatchEvent) {
         event.current_target = Some(self.invocation);
         event.target = self.target;
-        event.original_target = (self.target != original).then_some(original);
         if let EventPayload::Focus(focus) = &mut event.payload {
             focus.related_target = self.related_target.map(|e| e.to_bits().get());
         }
@@ -337,23 +329,13 @@ pub fn script_dispatch_event_core(
     let saved_target = event.target;
 
     let bubbles = event.bubbles;
-    run_phases(
-        &mut ShellDriver {
-            engine,
-            event,
-            ctx,
-            saved_target,
-        },
-        &path,
-        bubbles,
-    );
+    run_phases(&mut ShellDriver { engine, event, ctx }, &path, bubbles);
 
     event.phase = EventPhase::None;
     event.current_target = None;
     // Unconditional target restoration differs from DOM §2.9 dispatch cleanup
     // (#11-event-dispatch-post-dispatch-target).
     event.target = saved_target;
-    event.original_target = None;
 
     if let EventPayload::Focus(focus) = &mut event.payload {
         focus.related_target = saved_related;
