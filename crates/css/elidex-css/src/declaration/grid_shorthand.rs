@@ -8,7 +8,7 @@ use elidex_plugin::CssValue;
 
 use super::grid::{
     is_forbidden_grid_ident, parse_grid_line_value, parse_grid_template, parse_line_names,
-    parse_track_size, TrackListParts,
+    parse_track_size, push_names,
 };
 use super::{single_decl, Declaration};
 
@@ -304,13 +304,13 @@ pub(super) fn parse_grid_template_shorthand(input: &mut Parser) -> Vec<Declarati
 /// ```
 fn parse_grid_template_with_areas(input: &mut Parser) -> Result<Vec<Declaration>, ()> {
     let mut area_rows: Vec<Vec<String>> = Vec::new();
-    let mut row_parts = TrackListParts::new();
+    let mut row_parts = Vec::new();
 
     // Parse rows: each row is optional [line-names], then a string, then optional track-size, then optional [line-names]
     loop {
         // Try leading [line-names]
         if let Ok(names) = input.try_parse(parse_line_names) {
-            row_parts.push_names(names);
+            push_names(&mut row_parts, names);
         }
 
         // Try area string
@@ -345,11 +345,11 @@ fn parse_grid_template_with_areas(input: &mut Parser) -> Result<Vec<Declaration>
 
         // Optional track size after the area string
         let track = input.try_parse(parse_track_size).unwrap_or(CssValue::Auto);
-        row_parts.push_track(track);
+        row_parts.push(track);
 
         // Try trailing [line-names]
         if let Ok(names) = input.try_parse(parse_line_names) {
-            row_parts.push_names(names);
+            push_names(&mut row_parts, names);
         }
     }
 
@@ -374,7 +374,7 @@ fn parse_grid_template_with_areas(input: &mut Parser) -> Result<Vec<Declaration>
     }
 
     // Build row track value
-    let row_value = row_parts.into_template_value();
+    let row_value = CssValue::SpaceList(row_parts);
 
     // Build areas value
     let areas_value = CssValue::List(

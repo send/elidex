@@ -27,7 +27,11 @@ pub(crate) fn parse_track_list(
         return Ok(CssValue::List(line_names_list));
     }
 
-    parse_auto_track_list(input)
+    let value = elidex_plugin::css_resolve::grid::parse_template_tracks(input)?;
+    match value {
+        CssValue::SpaceList(mut items) if items.len() == 1 => Ok(items.pop().expect("one track")),
+        other => Ok(other),
+    }
 }
 
 /// Parse `grid-auto-flow`: `row`, `column`, `row dense`, `column dense`.

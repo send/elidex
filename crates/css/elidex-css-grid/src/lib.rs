@@ -665,6 +665,40 @@ mod tests {
     }
 
     #[test]
+    fn named_lines_round_trip_through_the_handler() {
+        for (source, expected) in [
+            ("[a] 100px [b] 1fr [c]", "[a] 100px [b] 1fr [c]"),
+            ("repeat(2, [a] 100px [b])", "[a] 100px [b a] 100px [b]"),
+            (
+                "[a] repeat(auto-fill, [x] 100px [y]) [b]",
+                "[a] repeat(auto-fill, [x] 100px [y]) [b]",
+            ),
+            (
+                "repeat(auto-fit, [a] 100px [b])",
+                "repeat(auto-fit, [a] 100px [b])",
+            ),
+            ("100px 1fr", "100px 1fr"),
+        ] {
+            for name in ["grid-template-rows", "grid-template-columns"] {
+                let mut style = ComputedStyle::default();
+                let value = &parse_prop(name, source)[0].value;
+                assert_eq!(value.to_css_string(), expected);
+                GridHandler.resolve(name, value, &ResolveContext::default(), &mut style);
+                let computed = GridHandler.get_computed(name, &style);
+                assert_eq!(computed.to_css_string(), expected);
+                assert_eq!(
+                    resolve_track_list(&computed, &ResolveContext::default()),
+                    if name == "grid-template-columns" {
+                        style.grid_template_columns
+                    } else {
+                        style.grid_template_rows
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
     fn explicit_parse_regression() {
         // Ensure existing explicit track list parsing still works.
         let result = parse_prop("grid-template-columns", "100px 1fr");
