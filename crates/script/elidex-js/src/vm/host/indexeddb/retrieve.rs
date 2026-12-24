@@ -25,12 +25,14 @@ enum SourceHandle {
     Index(ObjectId),
 }
 
-/// WebIDL `unsigned long` of a `count`; `undefined` is an absent one.
+/// WebIDL `[EnforceRange] unsigned long` of a `count`; `undefined` is an absent
+/// one.
 fn convert_count(ctx: &mut NativeContext<'_>, val: JsValue) -> Result<Option<u32>, VmError> {
     if val == JsValue::Undefined {
         return Ok(None);
     }
-    coerce::to_uint32(ctx.vm, val).map(Some)
+    let n = coerce::to_number(ctx.vm, val)?;
+    coerce::enforce_range_unsigned(n, u32::MAX, "unsigned long", "IDB count").map(Some)
 }
 
 /// WebIDL conversion to `IDBGetAllOptions`, reading the members in

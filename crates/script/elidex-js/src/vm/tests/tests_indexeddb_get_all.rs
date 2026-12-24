@@ -146,10 +146,16 @@ fn arguments_that_do_not_convert_throw() {
          thrown('nan', () => s.getAllKeys(NaN));
          thrown('array hole', () => s.getAll([ , 1]));
          thrown('query nan', () => i.getAll({ query: NaN }));
+         thrown('count arg', () => s.getAll(null, -1));
+         thrown('count big', () => i.getAllKeys(null, 4294967296));
+         thrown('count nan', () => i.getAll(null, NaN));
+         thrown('count member', () => s.getAll({ count: -1 }));
+         thrown('count member records', () => s.getAllRecords({ count: Infinity }));
          thrown('direction', () => s.getAll({ direction: 'up' }));
          thrown('direction null', () => i.getAllRecords({ direction: null }));
          thrown('boolean', () => s.getAll(true));
-         thrown('records number', () => s.getAllRecords(1));");
+         thrown('records number', () => s.getAllRecords(1));
+         logged('truncated', () => s.getAllKeys(null, -0.5));");
     assert_eq!(
         got,
         sorted(&[
@@ -157,10 +163,36 @@ fn arguments_that_do_not_convert_throw() {
             "nan DataError",
             "array hole DataError",
             "query nan DataError",
+            "count arg TypeError",
+            "count big TypeError",
+            "count nan TypeError",
+            "count member TypeError",
+            "count member records TypeError",
             "direction TypeError",
             "direction null TypeError",
             "boolean TypeError",
             "records number TypeError",
+            "truncated [1,2,3,4,5]",
+        ])
+    );
+}
+
+/// WebIDL converts `count`, and the options of `getAllRecords()`, before the
+/// method steps; the options of `getAll()` are converted by step 9.
+#[test]
+fn conversion_happens_on_either_side_of_the_state_checks() {
+    let got = run("tx.commit();
+         thrown('count', () => s.getAll(null, -1));
+         thrown('records', () => s.getAllRecords({ count: -1 }));
+         thrown('options', () => s.getAll({ count: -1 }));
+         thrown('index options', () => i.getAllKeys({ count: -1 }));");
+    assert_eq!(
+        got,
+        sorted(&[
+            "count TypeError",
+            "records TypeError",
+            "options TransactionInactiveError",
+            "index options TransactionInactiveError",
         ])
     );
 }
