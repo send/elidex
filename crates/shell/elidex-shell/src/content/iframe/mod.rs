@@ -57,8 +57,9 @@ pub struct IframeRegistry {
     pub(in crate::content) inbox: messages::WindowInbox,
     /// Entities awaiting lazy load (`loading="lazy"` iframes not yet in viewport).
     lazy_pending: Vec<(Entity, u64)>,
-    /// Frame documents that finished loading and whose element's `load` event is
-    /// still to fire, oldest first.
+    /// Frame documents that finished loading, oldest first.
+    /// `fire_finished_frame_loads` takes them, and skips one that its element no
+    /// longer shows.
     finished_documents: Vec<(Entity, crate::DocumentGeneration)>,
 }
 
@@ -169,9 +170,7 @@ impl IframeRegistry {
                                 oop.needs_animation_frame = needs_animation_frame;
                             }
                             IframeToBrowser::DocumentLoaded(generation) => {
-                                if oop.generation == generation && current {
-                                    self.finished_documents.push((entity, generation));
-                                }
+                                self.finished_documents.push((entity, generation));
                             }
                         }
                     }

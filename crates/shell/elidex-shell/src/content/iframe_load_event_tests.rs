@@ -5,7 +5,6 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use elidex_ecs::Entity;
 use elidex_plugin::SecurityOrigin;
 
 use super::event_loop::{idle_wait_timeout, pump_turn};
@@ -51,6 +50,15 @@ fn turn(state: &mut ContentState) {
 
 fn drain_frames(state: &mut ContentState) {
     state.iframes.drain_frames(&state.pipeline.dom, true);
+}
+
+/// The frame `a` asks for no rendering update of its own.
+fn clear_child_render(state: &mut ContentState) {
+    let element = entity(state, "a");
+    let IframeHandle::InProcess(ip) = &mut state.iframes.get_mut(element).unwrap().handle else {
+        panic!("expected an in-process frame");
+    };
+    ip.needs_render = false;
 }
 
 /// Appends a frame `a` with `attribute` and registers its document.
@@ -159,6 +167,8 @@ fn a_navigated_frame_loads_in_the_next_turn() {
         state.pipeline.network_handle = page_with_headers(&child, &[], "<p>x</p>");
         append(&mut state, attribute);
         assert_eq!(log(&state), "", "{attribute}");
+        // Only the event that waits can shorten the wait.
+        clear_child_render(&mut state);
         assert_eq!(
             idle_wait_timeout(&mut state, Instant::now(), Instant::now()),
             Duration::ZERO
@@ -262,30 +272,30 @@ fn a_load_listener_that_removes_a_frame_suppresses_its_load() {
 }
 
 /// A change that no document version records is painted in the turn of the
-/// event.
+/// event, and an event that changes nothing paints nothing.
 #[test]
 fn a_change_made_by_a_load_listener_is_rendered_in_that_turn() {
-    let (mut state, browser) = page();
-    eval(
-        &mut state.pipeline,
-        "const i = document.createElement('input'); i.id = 'i'; document.body.appendChild(i);",
-    );
-    append(&mut state, "srcdoc = '<p>x</p>'");
-    eval(
-        &mut state.pipeline,
-        "document.getElementById('a').addEventListener('load',
-             () => { document.getElementById('i').value = 'changed'; });",
-    );
-    state.re_render();
-    // Only the parent's own change can ask for a frame.
-    let child: Entity = entity(&state, "a");
-    if let IframeHandle::InProcess(ip) = &mut state.iframes.get_mut(child).unwrap().handle {
-        ip.needs_render = false;
+    for (value, painted) in [("changed", 1), ("", 0)] {
+        let (mut state, browser) = page();
+        // `record` writes an attribute, so this listener does not use it.
+        eval(
+            &mut state.pipeline,
+            &format!(
+                "const i = document.createElement('input'); document.body.appendChild(i);
+                 const f = document.createElement('iframe'); f.id = 'a'; f.srcdoc = '<p>x</p>';
+                 globalThis.loads = 0;
+                 f.addEventListener('load', () => {{ loads += 1; i.value = '{value}'; }});
+                 document.body.appendChild(f);"
+            ),
+        );
+        assert!(iframe::rescan_iframes_by_diff(&mut state));
+        state.re_render();
+        clear_child_render(&mut state);
+        count_display_lists(&browser);
+        turn(&mut state);
+        assert_eq!(state.pipeline.runtime.eval_string("String(loads)"), "1");
+        assert_eq!(count_display_lists(&browser), painted, "{value:?}");
     }
-    count_display_lists(&browser);
-    turn(&mut state);
-    assert_eq!(log(&state), "a;");
-    assert_eq!(count_display_lists(&browser), 1);
 }
 
 #[test]
