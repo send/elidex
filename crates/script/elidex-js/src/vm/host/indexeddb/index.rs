@@ -22,7 +22,7 @@ use super::super::super::value::{
 use super::super::super::VmInner;
 use super::value;
 use super::{cursor, object_store, request, IdbIndexState};
-use elidex_indexeddb::{KeyQuery, RecordSource, RequestOperation};
+use elidex_indexeddb::{KeyQuery, RecordSource, RequestOperation, SourceId};
 
 /// Allocate a bare `IDBIndex` wrapper + side-store state (no caching).  Used
 /// directly by the `createIndex` async-abort path (DR-4): the index was rolled
@@ -33,6 +33,7 @@ pub(super) fn alloc_index_handle(
     db_name: &str,
     store_name: &str,
     index_name: &str,
+    source_id: Option<SourceId>,
 ) -> ObjectId {
     let id = vm.alloc_object(Object {
         kind: ObjectKind::IdbIndex,
@@ -46,34 +47,64 @@ pub(super) fn alloc_index_handle(
             db_name: db_name.to_string(),
             store_name: store_name.to_string(),
             index_name: index_name.to_string(),
+            id: source_id,
             object_store: store_id,
         },
     );
     id
 }
 
-/// Return the cached `IDBIndex` handle for `(store, index_name)`, creating +
-/// caching one if absent (§4.5 same-instance identity).  The caller has
-/// already established that the index exists.
+/// The index a handle was made for, by its names.
+pub(super) fn record_source(st: &IdbIndexState) -> RecordSource {
+    RecordSource::Index {
+        db_name: st.db_name.clone(),
+        store_name: st.store_name.clone(),
+        index_name: st.index_name.clone(),
+    }
+}
+
+/// The store handle's `IDBIndex` handle for the index of that name
+/// (`NotFoundError` if there is none): the cached one if it is for this index
+/// (§4.5 same-instance identity), else a new one, which is cached.
 pub(super) fn get_or_create_index_handle(
-    vm: &mut VmInner,
+    ctx: &mut NativeContext<'_>,
     store_id: ObjectId,
     db_name: &str,
     store_name: &str,
     index_name: &str,
-) -> ObjectId {
-    if let Some(&existing) = vm
+) -> Result<JsValue, VmError> {
+    let backend = ctx.vm.require_idb_backend()?;
+    let source = RecordSource::Index {
+        db_name: db_name.to_string(),
+        store_name: store_name.to_string(),
+        index_name: index_name.to_string(),
+    };
+    let source_id = source
+        .id(&backend)
+        .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
+    let vm = &mut *ctx.vm;
+    let cached = vm
         .idb_object_store_states
         .get(&store_id)
-        .and_then(|s| s.index_handles.get(index_name))
-    {
-        return existing;
+        .and_then(|s| s.index_handles.get(index_name).copied());
+    if let Some(handle) = cached {
+        let made_for = vm.idb_index_states.get(&handle).and_then(|s| s.id);
+        if made_for == Some(source_id) {
+            return Ok(JsValue::Object(handle));
+        }
     }
-    let id = alloc_index_handle(vm, store_id, db_name, store_name, index_name);
+    let id = alloc_index_handle(
+        vm,
+        store_id,
+        db_name,
+        store_name,
+        index_name,
+        Some(source_id),
+    );
     if let Some(s) = vm.idb_object_store_states.get_mut(&store_id) {
         s.index_handles.insert(index_name.to_string(), id);
     }
-    id
+    Ok(JsValue::Object(id))
 }
 
 /// Brand-check that `this` is an `IDBIndex`.
@@ -121,41 +152,17 @@ pub(super) fn index_ctx(
 }
 
 /// Resolve `(db, store, index, txn)` for a retrieval / cursor operation and run
-/// its shared §4.6 guards: the transaction must be active
-/// (`TransactionInactiveError`), and the index (and its store) must not have
-/// been deleted (`InvalidStateError`) — else a backend op would hit a dropped
-/// table and surface a raw `UnknownError`.
+/// steps 3 and 4 of its method (§4.6): the index and its store must not have
+/// been deleted, and the transaction must be active.
 fn op_ctx(
     ctx: &mut NativeContext<'_>,
     index_id: ObjectId,
     method: &str,
 ) -> Result<(String, String, String, ObjectId), VmError> {
     let (db, store, index, txn) = index_ctx(ctx, index_id)?;
+    object_store::require_live(ctx, index_id, method)?;
     object_store::require_active(ctx, txn, method)?;
-    require_index_live(ctx, &db, &store, &index, method)?;
     Ok((db, store, index, txn))
-}
-
-/// Throw `InvalidStateError` if the index or its object store has been deleted.
-pub(super) fn require_index_live(
-    ctx: &mut NativeContext<'_>,
-    db: &str,
-    store: &str,
-    index: &str,
-    method: &str,
-) -> Result<(), VmError> {
-    let backend = ctx.vm.require_idb_backend()?;
-    // A `NotFoundError` from either probe is the store/index-deleted case
-    // (→ InvalidStateError); any other backend error is a real failure that
-    // must surface as itself rather than be masked as a deletion.
-    let deleted_msg = format!("IDBIndex.{method}: the index or its object store has been deleted");
-    if let Err(e) = backend.get_store_meta(db, store) {
-        return Err(value::deleted_or_throw(ctx, &e, &deleted_msg));
-    }
-    if let Err(e) = elidex_indexeddb::index::get_index_meta(&backend, db, store, index) {
-        return Err(value::deleted_or_throw(ctx, &e, &deleted_msg));
-    }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -185,6 +192,7 @@ fn index_meta(
 ) -> Option<elidex_indexeddb::IndexMeta> {
     let (db, store, index, _) = index_ctx(ctx, index_id).ok()?;
     let backend = ctx.vm.ensure_idb_backend()?;
+    object_store::check_source(ctx.vm, &backend, index_id).ok()?;
     elidex_indexeddb::index::get_index_meta(&backend, &db, &store, &index).ok()
 }
 

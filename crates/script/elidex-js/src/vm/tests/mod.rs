@@ -153,6 +153,7 @@ mod tests_indexeddb;
 mod tests_indexeddb_common;
 mod tests_indexeddb_connection_queue;
 mod tests_indexeddb_cursor;
+mod tests_indexeddb_deleted_source;
 mod tests_indexeddb_events;
 mod tests_indexeddb_failed_operations;
 mod tests_indexeddb_gc;
