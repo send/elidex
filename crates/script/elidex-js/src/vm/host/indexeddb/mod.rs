@@ -9,6 +9,7 @@
 //! IDBTransaction (ObjectKind::IdbTransaction) → ... → EventTarget.prototype
 //! IDBObjectStore (ObjectKind::IdbObjectStore)
 //! IDBKeyRange  (ObjectKind::IdbKeyRange)
+//! IDBRecord    (ObjectKind::IdbRecord)
 //! ```
 //!
 //! ## Layering (CLAUDE.md Layering mandate)
@@ -52,8 +53,10 @@ pub(crate) mod factory;
 pub(crate) mod index;
 pub(crate) mod key_range;
 pub(crate) mod object_store;
+mod record;
 mod register;
 pub(crate) mod request;
+mod retrieve;
 mod schedule;
 pub(crate) mod txn;
 pub(crate) mod value;
@@ -296,6 +299,14 @@ pub(crate) struct IdbIndexState {
     /// The `IDBObjectStore` handle that vended this index (`index.objectStore`
     /// + the source store for cursors opened on the index).
     pub(crate) object_store: ObjectId,
+}
+
+/// The attribute values of an `IDBRecord`, keyed in
+/// [`super::super::VmInner::idb_record_states`].
+pub(crate) struct IdbRecordState {
+    pub(crate) key: JsValue,
+    pub(crate) primary_key: JsValue,
+    pub(crate) value: JsValue,
 }
 
 /// Per-`IDBCursor` / `IDBCursorWithValue` state, keyed in

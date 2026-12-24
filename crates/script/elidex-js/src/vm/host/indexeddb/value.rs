@@ -175,6 +175,26 @@ fn js_to_idb_key_depth(
     }
 }
 
+/// "Is a potentially valid key range" (W3C IDB): a key range, or a value of a
+/// type that "convert a value to a key" does not call "invalid type".  Decided
+/// by the type alone: VM-defined, where step 2 converts the value, which would
+/// run an array's getters once more than the conversion that follows.
+pub(super) fn is_potentially_valid_key_range(vm: &VmInner, val: JsValue) -> bool {
+    match val {
+        JsValue::Number(_) | JsValue::String(_) => true,
+        JsValue::Object(id) => matches!(
+            vm.get_object(id).kind,
+            ObjectKind::IdbKeyRange
+                | ObjectKind::Array { .. }
+                | ObjectKind::Date(_)
+                | ObjectKind::ArrayBuffer
+                | ObjectKind::TypedArray { .. }
+                | ObjectKind::DataView { .. }
+        ),
+        _ => false,
+    }
+}
+
 /// The [`KeyPathValue`] reader over a structured clone, which holds own data
 /// properties only: no read runs script.
 pub(crate) struct JsCloneValue<'a>(pub(crate) &'a mut VmInner);

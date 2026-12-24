@@ -2352,6 +2352,12 @@ pub(crate) struct VmInner {
     /// snapshots; sweep prunes dead keys; cleared on [`Vm::unbind`].
     #[cfg(feature = "engine")]
     pub(crate) idb_cursor_states: HashMap<ObjectId, host::indexeddb::IdbCursorState>,
+    /// IDBRecord per-`ObjectId` attribute values.
+    ///
+    /// GC contract: trace marks all three; sweep prunes dead keys; cleared on
+    /// [`Vm::unbind`].
+    #[cfg(feature = "engine")]
+    pub(crate) idb_record_states: HashMap<ObjectId, host::indexeddb::IdbRecordState>,
     /// IDB interface prototypes (installed once at global registration).
     #[cfg(feature = "engine")]
     pub(crate) idb_factory_prototype: Option<ObjectId>,
@@ -2367,6 +2373,8 @@ pub(crate) struct VmInner {
     pub(crate) idb_transaction_prototype: Option<ObjectId>,
     #[cfg(feature = "engine")]
     pub(crate) idb_key_range_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) idb_record_prototype: Option<ObjectId>,
     #[cfg(feature = "engine")]
     pub(crate) idb_index_prototype: Option<ObjectId>,
     #[cfg(feature = "engine")]

@@ -54,8 +54,7 @@ fn sorted(mut lines: Vec<String>) -> Vec<String> {
 
 /// The flag is not given for `openCursor`, `openKeyCursor` and `count`; for
 /// `getAll` / `getAllKeys`, null is converted as the options dictionary, whose
-/// `query` is undefined ("create a request to retrieve multiple items", step
-/// 9.1).
+/// `query` is null ("create a request to retrieve multiple items", step 9.1).
 #[test]
 fn null_undefined_and_an_omitted_query_are_unbounded() {
     let got = run("const s = db.transaction('s').objectStore('s');

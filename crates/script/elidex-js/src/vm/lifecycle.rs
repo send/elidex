@@ -208,6 +208,7 @@ impl Vm {
             self.inner.idb_key_range_states.clear();
             self.inner.idb_index_states.clear();
             self.inner.idb_cursor_states.clear();
+            self.inner.idb_record_states.clear();
             // Cache API (D-19 PR-1): drop the per-`Cache`-handle name
             // tuples.  The shared origin backend handle (`HostData::cache_backend`)
             // is origin-keyed / cross-thread, so retained `Cache` wrappers

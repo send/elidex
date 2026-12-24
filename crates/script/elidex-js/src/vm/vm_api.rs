@@ -746,6 +746,7 @@ impl Vm {
             self.inner.idb_key_range_states.clear();
             self.inner.idb_index_states.clear();
             self.inner.idb_cursor_states.clear();
+            self.inner.idb_record_states.clear();
         }
         self.inner.idb_backend = Some(backend);
     }

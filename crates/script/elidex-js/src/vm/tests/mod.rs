@@ -154,6 +154,7 @@ mod tests_indexeddb_cursor;
 mod tests_indexeddb_events;
 mod tests_indexeddb_failed_operations;
 mod tests_indexeddb_gc;
+mod tests_indexeddb_get_all;
 mod tests_indexeddb_key_path;
 mod tests_indexeddb_microtasks;
 mod tests_indexeddb_null_query;

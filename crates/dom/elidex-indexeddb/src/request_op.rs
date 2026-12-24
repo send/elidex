@@ -31,6 +31,8 @@ pub enum RetrievalKind {
     Key,
     /// `getAll()`: the record's value.
     Value,
+    /// `getAllRecords()`: key, primary key and value.
+    Record,
 }
 
 /// The backend-touching part of one request, as owned data.
@@ -68,8 +70,8 @@ pub enum RequestOperation {
         source: RecordSource,
         query: KeyQuery,
     },
-    /// `getAll()` / `getAllKeys()` on an object store or an index: "retrieve
-    /// multiple items".
+    /// `getAll()` / `getAllKeys()` / `getAllRecords()` on an object store or
+    /// an index: "retrieve multiple items".
     GetAll {
         source: RecordSource,
         kind: RetrievalKind,
@@ -124,6 +126,8 @@ pub enum RequestResult {
     Values(Vec<String>),
     /// [`RetrievalKind::Key`]: the primary keys.
     Keys(Vec<IdbKey>),
+    /// [`RetrievalKind::Record`]: the records, each with its value.
+    Records(Vec<Record>),
     /// `count` / `index.count`.
     Count(u64),
     /// `delete` / `clear` / `cursor.delete`: no result.
@@ -311,6 +315,7 @@ fn read_multiple(
         RetrievalKind::Value => {
             RequestResult::Values(records.into_iter().filter_map(|r| r.value).collect())
         }
+        RetrievalKind::Record => RequestResult::Records(records),
     })
 }
 
