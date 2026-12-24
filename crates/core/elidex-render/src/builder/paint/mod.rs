@@ -603,14 +603,14 @@ fn emit_border_side(
 /// The marker is positioned in the element's left padding area, vertically
 /// centered on the first line (approximated by font ascent).
 pub(crate) fn emit_list_marker_with_counter(
-    lb: &LayoutBox,
+    content: Rect,
     style: &ComputedStyle,
     marker_text: &str,
     font_db: &FontDatabase,
     dl: &mut DisplayList,
 ) {
     let marker_size = style.font_size * MARKER_SIZE_FACTOR;
-    let marker_x = lb.content.origin.x - style.font_size * MARKER_X_OFFSET_FACTOR;
+    let marker_x = content.origin.x - style.font_size * MARKER_X_OFFSET_FACTOR;
 
     let families = families_as_refs(&style.font_family);
     let font_style = to_fontdb_style(style.font_style);
@@ -618,8 +618,8 @@ pub(crate) fn emit_list_marker_with_counter(
         .query(&families, style.font_weight, font_style)
         .and_then(|fid| font_db.font_metrics(fid, style.font_size))
         .map_or(style.font_size, |m| m.ascent);
-    let marker_y = lb.content.origin.y + ascent * MARKER_Y_CENTER_FACTOR
-        - marker_size * MARKER_Y_CENTER_FACTOR;
+    let marker_y =
+        content.origin.y + ascent * MARKER_Y_CENTER_FACTOR - marker_size * MARKER_Y_CENTER_FACTOR;
 
     let color = apply_opacity(style.color, style.opacity);
 
@@ -654,7 +654,7 @@ pub(crate) fn emit_list_marker_with_counter(
         // Decimal and all other variants: render as "N." text marker.
         _ => {
             emit_text_marker(
-                lb,
+                content,
                 style,
                 marker_text,
                 &families,
@@ -674,7 +674,7 @@ pub(crate) fn emit_list_marker_with_counter(
 /// A trailing period is appended for display.
 #[allow(clippy::too_many_arguments)]
 fn emit_text_marker(
-    lb: &LayoutBox,
+    content: Rect,
     style: &ComputedStyle,
     marker_text: &str,
     families: &[&str],
@@ -698,8 +698,8 @@ fn emit_text_marker(
     if !text_width.is_finite() {
         return;
     }
-    let baseline_y = lb.content.origin.y + ascent;
-    let mut text_x = lb.content.origin.x - text_width - style.font_size * DECIMAL_MARKER_GAP_FACTOR;
+    let baseline_y = content.origin.y + ascent;
+    let mut text_x = content.origin.x - text_width - style.font_size * DECIMAL_MARKER_GAP_FACTOR;
     let glyphs = place_glyphs(
         &shaped.glyphs,
         &mut text_x,
