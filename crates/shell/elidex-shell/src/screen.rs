@@ -205,7 +205,7 @@ pub(super) struct Observation {
 }
 
 #[cfg(test)]
-pub(super) fn observe(dom: &EcsDom, document: Entity, target: Entity) -> Observation {
+pub(super) fn observe(dom: &mut EcsDom, document: Entity, target: Entity) -> Observation {
     let geometry = dom.screen_geometry().expect("completed screen");
     let mut nodes = Vec::new();
     for (e, style) in &mut dom

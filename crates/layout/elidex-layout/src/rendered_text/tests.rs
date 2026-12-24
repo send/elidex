@@ -38,9 +38,12 @@ fn anonymous_block_before_a_block_sibling_trims_its_last_space() {
     let block = element(&mut dom, root, "div", Display::Block);
     text(&mut dom, block, " c ");
     text(&mut dom, root, " d ");
-    assert_eq!(rendered_text_items(&dom, span).unwrap(), [Text("b".into())]);
     assert_eq!(
-        rendered_text_items(&dom, root).unwrap(),
+        rendered_text_items(&mut dom, span).unwrap(),
+        [Text("b".into())]
+    );
+    assert_eq!(
+        rendered_text_items(&mut dom, root).unwrap(),
         [
             Text("a ".into()),
             Text("b".into()),
@@ -60,7 +63,7 @@ fn inline_read_keeps_spaces_inside_the_parent_context() {
     text(&mut dom, span, " b ");
     text(&mut dom, root, "c");
     assert_eq!(
-        rendered_text_items(&dom, span).unwrap(),
+        rendered_text_items(&mut dom, span).unwrap(),
         [Text(" b ".into())]
     );
 }
@@ -72,17 +75,17 @@ fn absent_box_differs_from_rendered_empty_and_contents_passes_children_through()
     dom.world_mut()
         .insert_one(detached, ComputedStyle::default())
         .unwrap();
-    assert_eq!(rendered_text_items(&dom, detached), None);
+    assert_eq!(rendered_text_items(&mut dom, detached), None);
     let hidden = element(&mut dom, root, "div", Display::None);
     let child = element(&mut dom, hidden, "div", Display::Block);
     text(&mut dom, child, "hidden");
-    assert_eq!(rendered_text_items(&dom, child), None);
-    assert!(rendered_text_items(&dom, root).unwrap().is_empty());
+    assert_eq!(rendered_text_items(&mut dom, child), None);
+    assert!(rendered_text_items(&mut dom, root).unwrap().is_empty());
     let contents = element(&mut dom, root, "span", Display::Contents);
     text(&mut dom, contents, "shown");
-    assert_eq!(rendered_text_items(&dom, contents), None);
+    assert_eq!(rendered_text_items(&mut dom, contents), None);
     assert_eq!(
-        rendered_text_items(&dom, root).unwrap(),
+        rendered_text_items(&mut dom, root).unwrap(),
         [Text("shown".into())]
     );
 }
@@ -101,7 +104,7 @@ fn visibility_preserves_visible_children_and_br_is_literal() {
     element(&mut dom, p, "br", Display::Inline);
     text(&mut dom, p, " b");
     assert_eq!(
-        rendered_text_items(&dom, root).unwrap(),
+        rendered_text_items(&mut dom, root).unwrap(),
         [
             Required(2),
             Text("a".into()),
@@ -127,7 +130,7 @@ fn select_only_exposes_options_and_textarea_does_not_supply_text() {
     let area = element(&mut dom, root, "textarea", Display::InlineBlock);
     text(&mut dom, area, "initial");
     assert_eq!(
-        rendered_text_items(&dom, root).unwrap(),
+        rendered_text_items(&mut dom, root).unwrap(),
         [
             Required(1),
             Text("A".into()),
@@ -155,7 +158,7 @@ fn anonymous_row_supplies_cell_and_row_boundaries_after_fixup() {
     elidex_layout_table::fixup_table(&mut dom, table).unwrap();
     let children = dom.children(table);
     assert_eq!(
-        rendered_text_items(&dom, table).unwrap(),
+        rendered_text_items(&mut dom, table).unwrap(),
         [
             Text("A".into()),
             Tab,
@@ -182,11 +185,11 @@ fn reading_a_row_uses_its_own_table_and_omits_the_row_separator() {
     text(&mut dom, cell, "C");
     elidex_layout_table::fixup_table(&mut dom, table).unwrap();
     assert_eq!(
-        rendered_text_items(&dom, row).unwrap(),
+        rendered_text_items(&mut dom, row).unwrap(),
         [Text("A".into()), Tab, Text("B".into())]
     );
     assert_eq!(
-        rendered_text_items(&dom, group).unwrap(),
+        rendered_text_items(&mut dom, group).unwrap(),
         [
             Text("A".into()),
             Tab,
@@ -221,7 +224,7 @@ fn preformatted_whitespace_between_table_boxes_has_no_text_box() {
     }
     elidex_layout_table::fixup_table(&mut dom, table).unwrap();
     assert_eq!(
-        rendered_text_items(&dom, table).unwrap(),
+        rendered_text_items(&mut dom, table).unwrap(),
         [
             Text("A".into()),
             Tab,
@@ -240,8 +243,8 @@ fn columns_do_not_render_child_boxes() {
     let column = element(&mut dom, group, "col", Display::TableColumn);
     let block = element(&mut dom, column, "div", Display::Block);
     text(&mut dom, block, "not rendered");
-    assert!(rendered_text_items(&dom, table).unwrap().is_empty());
-    assert_eq!(rendered_text_items(&dom, block), None);
+    assert!(rendered_text_items(&mut dom, table).unwrap().is_empty());
+    assert_eq!(rendered_text_items(&mut dom, block), None);
 }
 
 #[test]
@@ -261,7 +264,7 @@ fn flex_and_grid_skip_only_whitespace_sequences_even_in_pre() {
         let second = element(&mut dom, container, "span", Display::Inline);
         text(&mut dom, second, "B");
         assert_eq!(
-            rendered_text_items(&dom, container).unwrap(),
+            rendered_text_items(&mut dom, container).unwrap(),
             [
                 Text(" ".into()),
                 Text("Hello".into()),
@@ -303,9 +306,78 @@ fn generated_before_and_after_are_never_authored_text() {
             }
         }
         assert_eq!(
-            rendered_text_items(&dom, root).unwrap(),
+            rendered_text_items(&mut dom, root).unwrap(),
             [Text("authored".into())],
             "{display:?} {position:?}"
         );
     }
+}
+
+#[test]
+fn siblings_share_one_index_until_the_next_screen_pass() {
+    let (mut dom, root) = fixture();
+    let left = element(&mut dom, root, "span", Display::Inline);
+    let right = element(&mut dom, root, "span", Display::Inline);
+    text(&mut dom, left, "a ");
+    text(&mut dom, right, " b ");
+    dom.screen_layout_pass(|_| ());
+    assert!(dom.world().get::<&super::InlineText>(root).is_err());
+    assert_eq!(
+        rendered_text_items(&mut dom, right).unwrap(),
+        [Text("b".into())]
+    );
+    let first = {
+        dom.world()
+            .get::<&super::InlineText>(root)
+            .unwrap()
+            .entries
+            .as_ptr()
+    };
+
+    assert_eq!(
+        rendered_text_items(&mut dom, left).unwrap(),
+        [Text("a ".into())]
+    );
+    assert_eq!(
+        first,
+        dom.world()
+            .get::<&super::InlineText>(root)
+            .unwrap()
+            .entries
+            .as_ptr()
+    );
+    text(&mut dom, root, "c");
+    dom.screen_layout_pass(|_| ());
+    assert_eq!(
+        rendered_text_items(&mut dom, right).unwrap(),
+        [Text("b ".into())]
+    );
+    assert_eq!(
+        dom.world()
+            .get::<&super::InlineText>(root)
+            .unwrap()
+            .generation,
+        dom.published_screen_generation().unwrap()
+    );
+}
+
+#[test]
+fn index_storage_tracks_text_bytes_and_source_count() {
+    let (mut dom, root) = fixture();
+    let mut last = root;
+    for _ in 0..2_000 {
+        last = element(&mut dom, root, "span", Display::Inline);
+        text(&mut dom, last, "x");
+    }
+    dom.screen_layout_pass(|_| ());
+    assert_eq!(
+        rendered_text_items(&mut dom, last).unwrap(),
+        [Text("x".into())]
+    );
+    let index = dom.world().get::<&super::InlineText>(root).unwrap();
+    assert_eq!(index.entries.len(), 2_000);
+    assert_eq!(index.text.len(), 2_000);
+    let bytes =
+        std::mem::size_of_val(&*index) + std::mem::size_of_val(&*index.entries) + index.text.len();
+    eprintln!("inline index retained {bytes} bytes");
 }
