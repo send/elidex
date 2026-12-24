@@ -30,6 +30,7 @@ mod dispatch_objects;
 mod error;
 pub mod frame;
 pub(crate) mod gc;
+mod global_env;
 mod globals;
 mod globals_async;
 mod globals_errors;
@@ -217,7 +218,6 @@ pub(crate) struct VmInner {
     pub(crate) compiled_functions: Vec<CompiledFunction>,
     pub(crate) upvalues: Vec<frame::Upvalue>,
     pub(crate) free_upvalues: Vec<u32>,
-    pub(crate) globals: HashMap<StringId, JsValue>,
     /// Symbol table: indexed by `SymbolId`.
     pub(crate) symbols: Vec<SymbolRecord>,
     /// Global Symbol registry for `Symbol.for()` / `Symbol.keyFor()`.
@@ -629,6 +629,10 @@ pub(crate) struct VmInner {
     /// `selectorText` accessors and `style` accessor.
     #[cfg(feature = "engine")]
     pub(crate) css_style_rule_prototype: Option<ObjectId>,
+    /// First rule ID available to the next bound session. Retained JS
+    /// wrappers can outlive their original DOM and its entity numbers.
+    #[cfg(feature = "engine")]
+    pub(crate) next_cssom_id: u64,
     /// `StyleSheetList.prototype` (CSSOM §6.2.2) — `length` accessor +
     /// `item` method.
     #[cfg(feature = "engine")]
@@ -2279,6 +2283,11 @@ pub(crate) struct VmInner {
     /// [`Vm::unbind`] (handler `ObjectId`s are cross-DOM-aliasing).
     #[cfg(feature = "engine")]
     pub(crate) idb_request_states: HashMap<ObjectId, host::indexeddb::IdbRequestState>,
+    /// False only if no entry of `idb_request_states` has an `open_step`, so
+    /// that a checkpoint need not look through all requests.  Set with every
+    /// new `open_step`; cleared by `idb_schedule`.
+    #[cfg(feature = "engine")]
+    pub(crate) idb_may_have_open_steps: bool,
     /// IDBDatabase per-`ObjectId` state (§4.4).  Side-store as above.
     #[cfg(feature = "engine")]
     pub(crate) idb_database_states: HashMap<ObjectId, host::indexeddb::IdbDatabaseState>,

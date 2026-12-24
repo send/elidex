@@ -187,14 +187,25 @@ impl VmInner {
         })
     }
 
-    /// Allocate a fresh `CSSRuleList` wrapper.
-    pub(crate) fn alloc_css_rule_list(&mut self, owner: Entity) -> ObjectId {
+    /// Child lists participate in the same lifetime as their parent rule.
+    pub(crate) fn alloc_css_rule_list(&mut self, owner: Entity, parent: Option<u64>) -> ObjectId {
+        if let Some(id) = parent {
+            return self.intern_wrapper(
+                WrapperKey::entity_rule(owner, WrapperKind::ChildRuleList, id),
+                |vm| vm.new_css_rule_list(owner, parent),
+            );
+        }
+        self.new_css_rule_list(owner, None)
+    }
+
+    fn new_css_rule_list(&mut self, owner: Entity, parent: Option<u64>) -> ObjectId {
         let proto = self
             .css_rule_list_prototype
             .expect("alloc_css_rule_list before register_cssom_sheet_prototypes");
         self.alloc_object(Object {
             kind: ObjectKind::CSSRuleList {
                 sheet_entity_bits: owner.to_bits().get(),
+                parent,
             },
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: Some(proto),
@@ -313,7 +324,10 @@ fn require_rule_list_receiver(
     method: &'static str,
 ) -> Result<Entity, VmError> {
     require_branded(ctx, this, "CSSRuleList", method, |kind| {
-        if let ObjectKind::CSSRuleList { sheet_entity_bits } = kind {
+        if let ObjectKind::CSSRuleList {
+            sheet_entity_bits, ..
+        } = kind
+        {
             Entity::from_bits(*sheet_entity_bits)
         } else {
             None
@@ -366,7 +380,7 @@ fn native_sheet_css_rules_get(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let entity = require_sheet_receiver(ctx, this, "cssRules")?;
-    let id = ctx.vm.alloc_css_rule_list(entity);
+    let id = ctx.vm.alloc_css_rule_list(entity, None);
     Ok(JsValue::Object(id))
 }
 
@@ -491,12 +505,42 @@ fn native_sheet_delete_rule(
     if ctx.host_if_bound().is_none() {
         return Ok(JsValue::Undefined);
     }
-    invoke_dom_api(
+    let result = invoke_dom_api(
         ctx,
         "stylesheet.deleteRule",
         entity,
         &[JsValue::Number(f64::from(idx))],
-    )
+    )?;
+    if let JsValue::Number(root) = result {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        discard_unobserved(ctx, entity, root as u64);
+    }
+    Ok(JsValue::Undefined)
+}
+
+/// Do not wait for a VM allocation or GC to reclaim never-wrapped rules.
+fn discard_unobserved(ctx: &mut NativeContext<'_>, owner: Entity, root: u64) {
+    let Some(hd) = ctx.host_if_bound() else {
+        return;
+    };
+    let Some(tree) = hd.session().detached_rules.get(owner, root) else {
+        return;
+    };
+    let ids = tree.rule_ids().collect::<Vec<_>>();
+    if !ids.into_iter().any(|id| {
+        [
+            WrapperKind::CssStyleRule,
+            WrapperKind::RuleStyle,
+            WrapperKind::ChildRuleList,
+        ]
+        .into_iter()
+        .any(|kind| {
+            hd.wrapper_store
+                .contains_key(&WrapperKey::entity_rule(owner, kind, id))
+        })
+    }) {
+        hd.session().detached_rules.discard(owner, root);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -553,7 +597,10 @@ pub(crate) fn try_indexed_get_rule_list(
     id: ObjectId,
     key: JsValue,
 ) -> Option<Result<JsValue, VmError>> {
-    let ObjectKind::CSSRuleList { sheet_entity_bits } = vm.get_object(id).kind else {
+    let ObjectKind::CSSRuleList {
+        sheet_entity_bits, ..
+    } = vm.get_object(id).kind
+    else {
         return None;
     };
     let entity = Entity::from_bits(sheet_entity_bits)?;
@@ -653,7 +700,13 @@ fn native_style_rule_parent_style_sheet_get(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let (sheet, _rule_id) = require_style_rule_receiver(ctx, this, "parentStyleSheet")?;
+    let (sheet, rule_id) = require_style_rule_receiver(ctx, this, "parentStyleSheet")?;
+    if ctx
+        .host_if_bound()
+        .is_none_or(|hd| hd.session().detached_rules.get(sheet, rule_id).is_some())
+    {
+        return Ok(JsValue::Null);
+    }
     let id = ctx.vm.alloc_or_cached_stylesheet(sheet);
     Ok(JsValue::Object(id))
 }

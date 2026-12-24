@@ -138,10 +138,9 @@ impl EngineMode {
 /// Derived once at VM construction from an [`EngineMode`]
 /// ([`EngineMode::spec_level_policy`]) and asked, at each install seam,
 /// whether an API of a given spec level installs for this session. Shared by
-/// the Web-API ([`installs`](SpecLevelPolicy::installs)) and DOM
-/// ([`installs_dom`](SpecLevelPolicy::installs_dom)) surfaces, which gate
-/// `Legacy` identically; the struct can grow fields if a future mode needs the
-/// two surfaces to diverge.
+/// the Web API ([`Self::installs`]), DOM ([`Self::installs_dom`]) and
+/// ECMAScript ([`Self::installs_es`]) surfaces. All three use the same
+/// policy for legacy features.
 ///
 /// The field is phrased as an *exclusion* (`exclude_legacy`) so the derived
 /// [`Default`] (all-false = nothing excluded) equals
@@ -164,6 +163,15 @@ impl SpecLevelPolicy {
             WebApiSpecLevel::Modern => true,
             WebApiSpecLevel::Legacy => !self.exclude_legacy,
             WebApiSpecLevel::Deprecated => false,
+        }
+    }
+
+    /// Whether an ECMAScript builtin belongs in this realm.
+    #[must_use]
+    pub fn installs_es(&self, level: EsSpecLevel) -> bool {
+        match level {
+            EsSpecLevel::Modern => true,
+            EsSpecLevel::LegacySemantics | EsSpecLevel::AnnexB => !self.exclude_legacy,
         }
     }
 
@@ -233,6 +241,22 @@ impl StyleCompatPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn es_compat_requires_browser_compat_and_legacy_support() {
+        for mode in [
+            EngineMode::BrowserCompat,
+            EngineMode::BrowserCore,
+            EngineMode::App,
+        ] {
+            let p = mode.spec_level_policy();
+            assert!(p.installs_es(EsSpecLevel::Modern));
+            for level in [EsSpecLevel::LegacySemantics, EsSpecLevel::AnnexB] {
+                assert_eq!(p.installs_es(level), mode == EngineMode::BrowserCompat);
+                assert!(!p.with_legacy_excluded().installs_es(level));
+            }
+        }
+    }
 
     #[test]
     fn engine_mode_default_is_browser_compat() {

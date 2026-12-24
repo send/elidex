@@ -157,11 +157,6 @@ impl VmInner {
                     let entry = &shapes[*shape as usize].ordered_entries[slot as usize];
                     if entry.1.writable && !entry.1.is_accessor {
                         slots[slot as usize] = super::value::PropertyValue::Data(val);
-                        // Sync global object
-                        if obj_id == self.global_object {
-                            let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                            self.globals.insert(name_id, val);
-                        }
                         return Ok(val);
                     }
                 }

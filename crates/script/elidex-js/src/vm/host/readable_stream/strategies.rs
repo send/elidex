@@ -204,9 +204,10 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(count_ctor)),
             PropertyAttrs::METHOD,
         );
-        self.globals.insert(
+        self.define_global_property(
             self.well_known.count_queuing_strategy_global,
-            JsValue::Object(count_ctor),
+            PropertyValue::Data(JsValue::Object(count_ctor)),
+            PropertyAttrs::METHOD,
         );
 
         // ByteLengthQueuingStrategy
@@ -239,9 +240,10 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(byte_ctor)),
             PropertyAttrs::METHOD,
         );
-        self.globals.insert(
+        self.define_global_property(
             self.well_known.byte_length_queuing_strategy_global,
-            JsValue::Object(byte_ctor),
+            PropertyValue::Data(JsValue::Object(byte_ctor)),
+            PropertyAttrs::METHOD,
         );
     }
 }

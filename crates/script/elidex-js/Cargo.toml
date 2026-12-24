@@ -204,6 +204,7 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
+elidex-css = { workspace = true, features = ["fixtures"] }
 elidex-ecs = { workspace = true, features = ["fixtures"] }
 criterion = { workspace = true }
 # Mock `NetworkHandle` for fetch tests.  Separate from the

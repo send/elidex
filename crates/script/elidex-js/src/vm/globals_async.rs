@@ -113,7 +113,11 @@ impl VmInner {
                     .map(|(slot, _)| (shape, slot))
             });
         let name = self.strings.intern("Promise");
-        self.globals.insert(name, JsValue::Object(ctor_id));
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(ctor_id)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     /// ECMA-262 §27.5.4. Install before recording the final species slot.

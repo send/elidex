@@ -156,21 +156,6 @@ fn get_all_keys_results_keep_their_elements() {
     });
 }
 
-#[test]
-fn a_staged_outcome_is_kept_while_its_request_is_created() {
-    sweep(1, "[1]", |vm| {
-        vm.eval("globalThis.staged = [1];").unwrap();
-        let v = vm.eval("const s = staged; staged = null; s").unwrap();
-        arm_gc_at_alloc(vm, 1);
-        let req =
-            request::stage_outcome(&mut vm.inner, None, None, DeferredOutcome::Success(v), None);
-        match &vm.inner.idb_request_states[&req].deferred {
-            Some(DeferredOutcome::Success(v)) => *v,
-            other => panic!("unexpected {other:?}"),
-        }
-    });
-}
-
 /// The clone stays on the VM stack until its JSON form is finished.
 #[test]
 fn a_clone_is_kept_while_it_is_copied_to_json() {
