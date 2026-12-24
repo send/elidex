@@ -113,19 +113,18 @@ fn w1_generic_path_document_wrapper_is_a_document() {
 }
 
 #[test]
-fn w2_document_members_are_not_own_properties() {
+fn w2_only_the_unforgeable_document_member_is_an_own_property() {
     with_page(|vm| {
         vm.eval(DP).unwrap();
         let got = eval_str(
             vm,
-            "L(function () { return Object.getOwnPropertyNames(document).length; }, \
+            "L(function () { return Object.getOwnPropertyNames(document).join(); }, \
                function () { return 'createElement' in Object.getPrototypeOf(document); }, \
-               function () { return Object.getOwnPropertyNames(dp).length; }, \
-               function () { return Object.getOwnPropertyNames(document.cloneNode()).length; });",
+               function () { return Object.getOwnPropertyNames(dp).join(); }, \
+               function () { return Object.getOwnPropertyNames(document.cloneNode()).join(); });",
         );
-        // Legs 3/4 (rev 2.6.2 R8): a DOMParser document and a clone carry no
-        // own installs either (before bd89a35f / 43e350c7: own installs, > 0).
-        assert_eq!(got, "0|true|0|0");
+        // A DOMParser document and a clone too.
+        assert_eq!(got, "\"location\"|true|\"location\"|\"location\"");
     });
 }
 
