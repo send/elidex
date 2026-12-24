@@ -1,11 +1,11 @@
 //! Nested function and arrow function compilation.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 use crate::ast::*;
-use crate::bytecode::compiled::Constant;
+use crate::bytecode::compiled::{Constant, GlobalDeclarations};
 use crate::bytecode::opcode::Op;
 
 use super::function::FunctionCompiler;
@@ -99,6 +99,12 @@ pub(super) fn initialize_var_slots(
 /// Initialize the functions declared directly in `statements`, whose scope is
 /// the current one (ECMA-262 §10.2.11 step 37, §14.2.3 step 3.b).  Of several with
 /// one name only the last is (§10.2.11 step 14).  Leaves the stack as it was.
+///
+/// At the top of a script this is the whole of GlobalDeclarationInstantiation
+/// (§16.1.7), `var` and lexical names included: the function objects are made
+/// first and stay on the stack, and one op checks every name before it creates
+/// any.  Making them early cannot be observed: no user code runs, and a refused
+/// script leaves them unreachable.
 pub(super) fn instantiate_functions(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -110,6 +116,9 @@ pub(super) fn instantiate_functions(
         StmtKind::FunctionDeclaration(func) => func.name.map(|name| (name, func)),
         _ => None,
     };
+    let root = &analysis.scopes[0];
+    let is_script_top = fc.current_scope_idx == 0 && root.kind == ScopeKind::Global;
+    let mut declarations = GlobalDeclarations::default();
     let mut last = HashMap::new();
     for &stmt_id in statements {
         if let Some((name, _)) = declaration(stmt_id) {
@@ -132,22 +141,54 @@ pub(super) fn instantiate_functions(
             FunctionCreation::Ordinary,
         )?;
         let const_idx = fc.add_constant(Constant::Function(Box::new(compiled)))?;
-        fc.emit_u32(Op::Closure, const_idx);
-        match resolve_identifier(
+        fc.emit_u32_span(Op::Closure, const_idx, prog.stmts.get(stmt_id).span);
+        if is_script_top {
+            declarations
+                .functions
+                .push(prog.interner.get(name).to_vec());
+            continue;
+        }
+        let location = resolve_identifier(
             name,
             fc.func_scope_idx,
             fc.current_scope_idx,
             func_scopes,
             analysis,
-        )? {
-            VarLocation::Local(slot) => fc.emit_u16(Op::SetLocal, slot),
-            VarLocation::Global => {
-                let name_idx = fc.add_name_u16(prog.interner.get(name))?;
-                fc.emit_u32(Op::SetGlobal, name_idx);
-            }
-            VarLocation::Upvalue(_) | VarLocation::Module(_) => {}
-        }
+        )?;
+        let VarLocation::Local(slot) = location else {
+            return Err(CompileError {
+                kind: CompileErrorKind::Syntax,
+                message: format!("no slot found for the function at {:?}", func.span),
+            });
+        };
+        fc.emit_u16(Op::SetLocal, slot);
         fc.emit(Op::Pop);
+    }
+    if is_script_top {
+        let mut seen = HashSet::new();
+        for binding in &root.bindings {
+            let name = binding.name;
+            let text = || prog.interner.get(name).to_vec();
+            match binding.kind {
+                BindingKind::Var if !last.contains_key(&name) && seen.insert(name) => {
+                    declarations.vars.push(text());
+                }
+                BindingKind::Let | BindingKind::Class => declarations.lexical.push((text(), false)),
+                BindingKind::Const => declarations.lexical.push((text(), true)),
+                _ => {}
+            }
+        }
+        if !root.bindings.is_empty() {
+            let table = fc.add_constant(Constant::GlobalDeclarations(Box::new(declarations)))?;
+            // One op checks every name, so its span is that of the whole
+            // script, from its first statement to its last.
+            let span = |id: &NodeId<Stmt>| prog.stmts.get(*id).span;
+            if let (Some(first), Some(last)) = (statements.first(), statements.last()) {
+                let script = Span::new(span(first).start, span(last).end);
+                fc.source_map.add(fc.pc(), script);
+            }
+            fc.emit_u32(Op::GlobalDeclarationInstantiation, table);
+        }
     }
     Ok(())
 }

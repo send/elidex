@@ -703,14 +703,22 @@ const BLOCKED_NAV_SCHEMES: &[&str] = &["javascript", "vbscript"];
 /// Returns `None` if the URL cannot be parsed or has a blocked scheme
 /// (e.g. `javascript:`, `vbscript:`).
 pub(crate) fn resolve_nav_url(base: Option<&url::Url>, url_str: &str) -> Option<url::Url> {
-    let url = if let Some(base_url) = base {
-        base_url.join(url_str).ok()?
-    } else {
-        url::Url::parse(url_str).ok()?
-    };
-    if BLOCKED_NAV_SCHEMES.contains(&url.scheme()) {
-        eprintln!("Blocked navigation to {}: scheme not allowed", url.scheme());
-        return None;
+    parse_nav_url(base, url_str).filter(nav_scheme_allowed)
+}
+
+/// Parse a navigation URL string against the current page URL.
+pub(crate) fn parse_nav_url(base: Option<&url::Url>, url_str: &str) -> Option<url::Url> {
+    match base {
+        Some(base_url) => base_url.join(url_str).ok(),
+        None => url::Url::parse(url_str).ok(),
     }
-    Some(url)
+}
+
+/// Whether the shell navigates to the scheme of `url`. Logs a refusal.
+pub(crate) fn nav_scheme_allowed(url: &url::Url) -> bool {
+    let allowed = !BLOCKED_NAV_SCHEMES.contains(&url.scheme());
+    if !allowed {
+        eprintln!("Blocked navigation to {}: scheme not allowed", url.scheme());
+    }
+    allowed
 }

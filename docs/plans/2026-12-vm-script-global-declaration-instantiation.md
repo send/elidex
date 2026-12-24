@@ -208,7 +208,7 @@ before GlobalDeclarationInstantiation can be written over it (GDI-1a, §5), and 
 | A2×A4 | declarative first: a `let p` shadows an earlier `globalThis.p`, and a later script's `p` sees the `let` |
 | A2×A5 | step 15 creates the bindings uninitialized after every check passed; steps 3.a and 4.a read the record before |
 | A2×A6 | the record's binding state is the TDZ: `Uninitialized` until InitializeBinding at the declaration's evaluation |
-| A2×A7 | the record's values are marked by root (c) (`vm/gc/roots.rs:280`), re-pointed from the map to the record |
+| A2×A7 | the record's values are marked by root (d) (`vm/gc/roots.rs:298`), re-pointed from the map to the record |
 | A2×A8 | the record lives exactly as long as the realm's global object (one `VmInner`); no reset of its own (§9 S-4) |
 | A3×A4 | resolution moves from compile time (slot) to run time (name) for root-scope names only; reads, writes and `typeof` go through D-3's and D-9's by-name opcodes and nothing else |
 | A3×A5 | the compiler supplies the step 1 / 2 / 5 lists (LexicallyDeclaredNames, VarDeclaredNames, VarScopedDeclarations) from scope analysis's root scope, and the step-8 order (last declaration wins, first-element insert); the early errors of §14.2.1 must reject the script before these lists exist (D-5) |
@@ -364,8 +364,10 @@ ReferenceError (PutValue step 2.a); `typeof` of an unresolvable name answers `"u
 
 **Cost.** A global read is one hash probe in the global object's index (D-8), then the prototype chain on a miss; GDI-3 adds
 one probe of the declarative record before it. Today the same op probes the `globals` map first, so a read stays in the
-same cost class. A per-op inline cache (declarative hits never move: core never deletes a declarative binding; an
-object-record hit is invalidated when the declarative record grows — a version counter) is stated and not built. The cost
+same cost class. The object record has a per-op inline cache for reads (#1257) and writes (GDI-2, per-PR memo §6). GDI-3
+extends both to the declarative record, whose positions never change, as core never deletes a declarative binding. When a
+script adds names to it, the global object gets a new layout number, so that no cached property answers for a name that is
+now declarative; no version counter is compared at a hit (per-PR memo §4.3). The cost
 conditions that must hold are D-8's; each child also records the `dom_collection` benchmark reading (per-PR memo §6).
 
 - Spec: decides the order (§9.1.1.4.1) and that global names resolve at run time (other scripts' declarations are not
@@ -412,8 +414,8 @@ there. At the script root the same call emits D-4's instantiation instead.
 early error (§14.2.1; §14.12.1 for `switch`; §14.7.4.1 and §14.7.5.1 for a `for` head against its body). `Scope` gains the
 set `var_names_through` (NEW). Declaring a `var` walks the scope stack from the current scope to the var scope: in each
 scope passed, a `let`, `const`, `class` or function binding of that name is the error, and the name is added to the set.
-`add_binding` of a lexical name to a block scope whose set has the name is the same error. That covers both orders. The
-catch parameter keeps its own rule (`check_var_catch_conflict`). The error is a compile-time one, so no statement runs and
+`add_binding` of a lexical name to a block scope whose set has the name is the same error. That covers both orders. A
+catch parameter that is one identifier is no conflict (§14.15.1). The error is a compile-time one, so no statement runs and
 no binding is created.
 
 ### D-6 `eval`: out, with the contract stated

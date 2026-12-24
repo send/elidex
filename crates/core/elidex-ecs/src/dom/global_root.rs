@@ -1,11 +1,22 @@
 //! The entities that stand for the global objects: the Window and a worker's global
 //! scope. Neither is a Node.
 
+use std::time::{Duration, Instant};
+
 use hecs::Entity;
 
 use crate::components::NodeKind;
 
 use super::EcsDom;
+
+/// The *transient activation duration* (HTML §6.4.1). The specification leaves the
+/// number open ("at most a few seconds").
+pub const TRANSIENT_ACTIVATION_DURATION: Duration = Duration::from_secs(5);
+
+/// A Window's *last activation timestamp* (HTML §6.4.1). A Window without it was never
+/// activated or its activation was consumed: the timestamp is an infinity, for which
+/// there is no transient activation.
+struct UserActivation(Instant);
 
 impl EcsDom {
     /// Create a Window root entity (WHATWG HTML §7.2.2).
@@ -68,5 +79,32 @@ impl EcsDom {
             (Some(entity), None) => Some(entity),
             _ => None,
         }
+    }
+
+    /// Set the last activation timestamp of `window` to `now` (HTML §6.4.2,
+    /// *activation notification* step 5.1).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `window` is not alive.
+    pub fn notify_user_activation(&mut self, window: Entity, now: Instant) {
+        debug_assert_eq!(self.node_kind(window), Some(NodeKind::Window));
+        self.world
+            .insert_one(window, UserActivation(now))
+            .expect("live window");
+    }
+
+    /// Whether `window` has *transient activation* at `now` (HTML §6.4.1).
+    #[must_use]
+    pub fn has_transient_activation(&self, window: Entity, now: Instant) -> bool {
+        self.world
+            .get::<&UserActivation>(window)
+            .is_ok_and(|last| last.0 <= now && now < last.0 + TRANSIENT_ACTIVATION_DURATION)
+    }
+
+    /// *Consume user activation* of this one `window` (HTML §6.4.2, step 5). The caller
+    /// walks the Windows of the tree (steps 2 to 4).
+    pub fn consume_user_activation(&mut self, window: Entity) {
+        let _ = self.world.remove_one::<UserActivation>(window);
     }
 }

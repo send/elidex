@@ -99,6 +99,9 @@ pub(super) fn idb_transaction(
         for &req in &state.request_list {
             mark_object(req, obj_marks, work);
         }
+        for &store in state.store_handles.values() {
+            mark_object(store, obj_marks, work);
+        }
         if let Some(req) = state.upgrade_request {
             mark_object(req, obj_marks, work);
         }
@@ -137,6 +140,19 @@ pub(super) fn idb_index(
 ) {
     if let Some(state) = idb_index_states.get(&ObjectId(obj_idx)) {
         mark_object(state.object_store, obj_marks, work);
+    }
+}
+
+pub(super) fn idb_record(
+    obj_idx: u32,
+    idb_record_states: &HashMap<ObjectId, crate::vm::host::indexeddb::IdbRecordState>,
+    obj_marks: &mut [u64],
+    work: &mut Vec<u32>,
+) {
+    if let Some(state) = idb_record_states.get(&ObjectId(obj_idx)) {
+        mark_value(state.key, obj_marks, work);
+        mark_value(state.primary_key, obj_marks, work);
+        mark_value(state.value, obj_marks, work);
     }
 }
 

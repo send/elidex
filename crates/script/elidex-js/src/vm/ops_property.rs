@@ -34,6 +34,17 @@ impl ObjectKind {
             false
         }
     }
+
+    /// Whether an object of this kind has exactly the own properties in its
+    /// `storage`, with the ordinary internal methods (ECMA-262 §10.1), so that
+    /// a fast path may use the storage directly. An error instance is an
+    /// ordinary object (§20.5.4). The membership is VM-defined: it lists the
+    /// kinds whose fast paths have been checked, not every kind this is true
+    /// of. `Array` keeps its own arm where a site has one.
+    #[inline]
+    pub(super) fn has_plain_own_properties(&self) -> bool {
+        matches!(self, Self::Ordinary | Self::Error)
+    }
 }
 
 #[cfg(feature = "engine")]
@@ -239,7 +250,7 @@ impl VmInner {
         }
     }
 
-    /// Record in the inline cache where a read of `obj_id` found a property. A
+    /// Record in the inline cache where a lookup on `obj_id` found a property. A
     /// property further than the immediate prototype, outside the named storage
     /// or at a position that does not fit leaves the cache as it is.
     pub(super) fn fill_get_prop_ic(
@@ -431,6 +442,21 @@ impl VmInner {
         Ok(true)
     }
 
+    /// A property key as the text of an error message.
+    fn key_message_text(&self, key: PropertyKey) -> String {
+        match key {
+            PropertyKey::String(id) => self.strings.get_utf8(id),
+            PropertyKey::Symbol(_) => "[symbol]".to_string(),
+        }
+    }
+
+    /// The TypeError of a refused write to a read-only property. The text
+    /// is VM-defined and names the property.
+    pub(super) fn read_only_error(&self, key: PropertyKey) -> VmError {
+        let name = self.key_message_text(key);
+        VmError::type_error(format!("Cannot assign to read only property '{name}'"))
+    }
+
     /// §10.1.9.2 OrdinarySetWithOwnDescriptor: dispatch a set based on the own
     /// descriptor on the target, falling back to the prototype chain.  Writes
     /// funnel through `write_data_to_receiver`, which enforces §10.1.9.2
@@ -471,7 +497,7 @@ impl VmInner {
             }
         }
         if self.string_own_key(id, pk) {
-            return Err(VmError::type_error("Cannot assign to read only property"));
+            return Err(self.read_only_error(pk));
         }
         if self.is_array_length(id, pk) && matches!(receiver, JsValue::Object(r) if r == id) {
             self.array_set_length(id, super::array_length::LengthWrite::Set(val))?;
@@ -513,16 +539,17 @@ impl VmInner {
             return match desc {
                 OwnDesc::DataWritable => self.write_data_to_receiver(pk, val, receiver),
                 OwnDesc::DataReadOnly | OwnDesc::NoSetter if !THROW => Ok(()),
-                OwnDesc::DataReadOnly => {
-                    Err(VmError::type_error("Cannot assign to read only property"))
-                }
+                OwnDesc::DataReadOnly => Err(self.read_only_error(pk)),
                 OwnDesc::Setter(s) => {
                     self.call(s, receiver, &[val])?;
                     Ok(())
                 }
-                OwnDesc::NoSetter => Err(VmError::type_error(
-                    "Cannot set property which has only a getter",
-                )),
+                OwnDesc::NoSetter => {
+                    let name = self.key_message_text(pk);
+                    Err(VmError::type_error(format!(
+                        "Cannot set property {name} which has only a getter"
+                    )))
+                }
             };
         }
 

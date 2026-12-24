@@ -40,7 +40,8 @@ pub struct DispatchEvent {
     pub payload: EventPayload,
     /// Current propagation phase.
     pub phase: EventPhase,
-    /// The original target entity.
+    /// Outside a dispatch, the routing entity: the one the event is dispatched
+    /// at. During a dispatch, the adjusted target of the current path item.
     pub target: Entity,
     /// The entity whose listeners are currently being invoked.
     pub current_target: Option<Entity>,
@@ -51,11 +52,11 @@ pub struct DispatchEvent {
     /// Most UA events (click, input, etc.) are composed. Custom events
     /// default to `false`. Non-composed events stop at shadow boundaries.
     pub composed: bool,
-    /// The original target before retargeting across shadow boundaries.
-    ///
-    /// Set when a shadow-internal target is retargeted to the shadow host
-    /// for listeners outside the shadow tree.
-    pub original_target: Option<Entity>,
+    /// The *legacy target override flag* of this dispatch (WHATWG DOM §2.9
+    /// *dispatch* step 2), which only HTML uses, for events fired at a Window.
+    /// If it is set and `target` is the Window of the active document, the
+    /// Window's listeners see that Document as `event.target`.
+    pub legacy_target_override: bool,
     /// The event's path (WHATWG DOM §2.2 *path*), read by `composedPath()`.
     /// Stored root first, `[root, ..., target]`: the reverse of the spec's
     /// order, whose first item is the target (§2.9 *dispatch* step 6.3).
@@ -95,7 +96,7 @@ impl DispatchEvent {
             current_target: None,
             flags: DispatchFlags::default(),
             composed: false,
-            original_target: None,
+            legacy_target_override: false,
             composed_path: Vec::new(),
             is_trusted: true,
         }
@@ -129,7 +130,7 @@ impl DispatchEvent {
             current_target: None,
             flags: DispatchFlags::default(),
             composed: false,
-            original_target: None,
+            legacy_target_override: false,
             composed_path: Vec::new(),
             is_trusted: false,
         }
@@ -161,7 +162,7 @@ fn parent_step(
     event: &DispatchEvent,
     active: Option<ActiveDocument>,
 ) -> Option<ParentStep> {
-    debug_assert!(event.original_target.is_none());
+    debug_assert!(event.current_target.is_none());
     let kind = dom.node_kind(node)?;
     let parent = match kind {
         NodeKind::Document => {
@@ -209,10 +210,9 @@ pub struct EventPathItem {
 
 impl EventPathItem {
     /// Apply the frozen values without consulting the possibly mutated tree.
-    pub fn apply(self, event: &mut DispatchEvent, original: Entity) {
+    pub fn apply(self, event: &mut DispatchEvent) {
         event.current_target = Some(self.invocation);
         event.target = self.target;
-        event.original_target = (self.target != original).then_some(original);
         if let EventPayload::Focus(focus) = &mut event.payload {
             focus.related_target = self.related_target.map(|e| e.to_bits().get());
         }
@@ -257,7 +257,7 @@ pub fn final_targets(dom: &EcsDom, path: &[EventPathItem], bubbles: bool) -> Opt
     })
 }
 
-/// DOM §2.9 dispatch steps 4–6.9, stored in capture order. The tree
+/// DOM §2.9 dispatch steps 2 and 4–6.9, stored in capture order. The tree
 /// cannot change until all target adjustments have been computed.
 #[must_use]
 pub fn build_propagation_path(
@@ -274,6 +274,10 @@ pub fn build_propagation_path(
     let mut related_target = related.map(|r| retarget(dom, r, invocation));
     if related_target == Some(target) && related != related_target {
         return path;
+    }
+    // Step 2: the first item's target, when the flag names a Window target.
+    if let Some(a) = active.filter(|a| event.legacy_target_override && a.window == event.target) {
+        target = a.document;
     }
     loop {
         path.push(EventPathItem {
@@ -411,16 +415,7 @@ pub fn script_dispatch_event_core(
         let saved_target = event.target;
         let bubbles = event.bubbles;
         engine.with_event_dispatch(targets, |engine| {
-            run_phases(
-                &mut ShellDriver {
-                    engine,
-                    event,
-                    ctx,
-                    saved_target,
-                },
-                &path,
-                bubbles,
-            );
+            run_phases(&mut ShellDriver { engine, event, ctx }, &path, bubbles);
         });
         // The caller needs its routing entity even if the JS target is null.
         event.target = saved_target;
@@ -430,7 +425,6 @@ pub fn script_dispatch_event_core(
     }
     event.phase = EventPhase::None;
     event.current_target = None;
-    event.original_target = None;
     event.composed_path.clear();
     event.flags.propagation_stopped = false;
     event.flags.immediate_propagation_stopped = false;

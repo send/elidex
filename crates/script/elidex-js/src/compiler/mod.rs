@@ -218,14 +218,26 @@ mod tests {
     #[test]
     fn compile_var_decl() {
         let output = compile_and_disasm("var x = 10;");
+        assert!(output.contains("SetGlobal"));
+        assert!(!output.contains("SetLocal"));
+        let output = compile_and_disasm("function f() { var x = 10; }");
         assert!(output.contains("SetLocal"));
+        assert!(!output.contains("SetGlobal"));
     }
 
     #[test]
     fn compile_let_decl() {
-        let output = compile_and_disasm("let x = 10;");
+        let output = compile_and_disasm("function f() { let x = 10; }");
         assert!(output.contains("InitLocal"));
         assert!(output.contains("SetLocal"));
+        let output = compile_and_disasm("let x = 10; const c = 1;");
+        assert!(output.contains("lexical: [x, const c]"), "{output}");
+        assert_eq!(output.matches("InitializeGlobalBinding").count(), 2);
+        assert!(!output.contains("Local"), "{output}");
+        // The class has a second binding of its name, for its own body.
+        let output = compile_and_disasm("class K {}");
+        assert!(output.contains("lexical: [K]"), "{output}");
+        assert_eq!(output.matches("InitializeGlobalBinding").count(), 1);
     }
 
     #[test]
@@ -245,7 +257,7 @@ mod tests {
 
     #[test]
     fn compile_for_loop() {
-        let output = compile_and_disasm("for (var i = 0; i < 10; i++) { x; }");
+        let output = compile_and_disasm("for (let i = 0; i < 10; i++) { x; }");
         assert!(output.contains("SetLocal"));
         assert!(output.contains("Lt"));
         assert!(output.contains("JumpIfFalse"));
@@ -333,13 +345,13 @@ mod tests {
 
     #[test]
     fn compile_assignment() {
-        let output = compile_and_disasm("var x; x = 10;");
+        let output = compile_and_disasm("(() => { var x; x = 10; });");
         assert!(output.contains("SetLocal"));
     }
 
     #[test]
     fn compile_compound_assignment() {
-        let output = compile_and_disasm("var x = 1; x += 2;");
+        let output = compile_and_disasm("(() => { var x = 1; x += 2; });");
         assert!(output.contains("GetLocal"));
         assert!(output.contains("Add"));
         assert!(output.contains("SetLocal"));

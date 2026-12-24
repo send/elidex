@@ -19,20 +19,25 @@ use super::value::{FuncId, ObjectId, ThisMode, UpvalueId};
 
 /// Names the positions of the keys in a property storage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LayoutId {
+pub(crate) enum LayoutId {
     /// The shape, which objects share.
     Shape(ShapeId),
     /// One dictionary as its keys are placed now. The numbers come from one
     /// counter of the VM, start at 1 and are never used again.
     Dictionary(u64),
+    /// The declarative record of the global environment, whose positions never
+    /// change. No property storage has this layout.
+    Declarative,
 }
 
-/// Inline cache for a property access site (GetProp / SetProp / GetGlobal).
+/// Inline cache for a property access site (GetProp / SetProp) or a place
+/// that names a global (GetGlobal / SetGlobal / IncGlobal / DecGlobal).
 #[derive(Clone, Debug)]
-pub struct PropertyIC {
+pub(crate) struct PropertyIC {
     /// Layout of the receiver at the time this IC was populated.
     pub receiver_layout: LayoutId,
-    /// Position of the property in the storage of its holder.
+    /// Position of the property in the storage of its holder, or of the binding
+    /// in the declarative record.
     pub slot: u16,
     /// Whether the property was found on the receiver itself or on a prototype.
     pub holder: ICHolder,
@@ -40,7 +45,7 @@ pub struct PropertyIC {
 
 /// Where the cached property was found.
 #[derive(Clone, Copy, Debug)]
-pub enum ICHolder {
+pub(crate) enum ICHolder {
     /// Own property of the receiver.
     Own,
     /// Property found on the immediate prototype.
@@ -62,7 +67,7 @@ pub enum ICHolder {
 /// Caches all resolved function metadata so that IC-hit calls skip the
 /// object-table lookup entirely.
 #[derive(Clone, Debug)]
-pub struct CallIC {
+pub(crate) struct CallIC {
     pub callee: ObjectId,
     pub func_id: FuncId,
     pub this_mode: ThisMode,

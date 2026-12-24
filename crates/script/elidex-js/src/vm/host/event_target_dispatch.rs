@@ -153,7 +153,6 @@ pub(super) fn dispatch_script_event(
     // Step E seeded the slot. Only crossing a target boundary needs another write.
     let state = NodeState {
         local,
-        saved: target_entity,
         written: target_entity,
     };
     run_phases(
@@ -250,7 +249,6 @@ pub(super) struct VmDriver<'a, 'vm, S> {
 
 struct NodeState {
     local: DispatchEvent,
-    saved: elidex_ecs::Entity,
     written: elidex_ecs::Entity,
 }
 
@@ -282,7 +280,7 @@ impl PhaseDriver<EventPathItem> for VmDriver<'_, '_, NodeState> {
 
     fn enter(&mut self, item: EventPathItem, phase: EventPhase) -> Self::Target {
         let state = &mut self.state;
-        item.apply(&mut state.local, state.saved);
+        item.apply(&mut state.local);
         if let Some(related) = item.related_target {
             self.ctx
                 .vm

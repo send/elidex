@@ -37,7 +37,7 @@ global name with `Op::SetGlobal` where §4.2 and §4.3 name `Op::ResolveGlobal` 
 | **GDI-1a** object record | A1, A4 (object arm), A7 (built-ins) | every `globals` entry an own property of the global object with its attributes; the map, its syncs, its fallback read and its root deleted; the three global opcodes over the object record (`vm/global_env.rs` (NEW)); storage is the existing `PropertyDictionary` | umbrella D-1, D-8; its own memo `docs/plans/2026-12-vm-global-object-record.md` | **3 days** |
 | **GDI-1b** Window names, held reference | A1 (host descriptors, re-bind), A4 (assignment) | `install_window_own_members` (NEW); `Vm::bind` without a property write; `Op::ResolveGlobal`, `Op::SetGlobalRef`, `Op::IncGlobal`, `Op::DecGlobal` (NEW) | umbrella D-9, D-10; cells W1-W12 | **2 days** |
 | **GDI-2** ScriptEvaluation, var / function | A3 (var, function), A5 (steps 5-10, 16-17), A8 | `run_script` = ScriptEvaluation with the global `this`; root var / function names off the frame; `Op::GlobalDeclarationInstantiation` (NEW) with steps 8 / 10's TypeErrors; D-5's two early-error rules; the pinning tests re-expected | the real-page silent-wrong (var, function, `this`); cells S1-S25 (no S20) | **3.5 days** |
-| **GDI-3** declarative record | A2, A3 (lexical), A4 (declarative arm), A5 (steps 1-4, 15), A6, A7 (record) | `GlobalDeclarativeRecord` / `DeclarativeBinding` (NEW); root let / const / class off the frame; `Op::InitializeGlobalBinding` (NEW); steps 3 / 4's SyntaxErrors; TDZ, const TypeError, `typeof`; root (c) re-pointed | the slot (umbrella §6 close); cells L1-L22 | **3 days** |
+| **GDI-3** declarative record | A2, A3 (lexical), A4 (declarative arm), A5 (steps 1-4, 15), A6, A7 (record) | `GlobalDeclarativeRecord` / `DeclarativeBinding` (NEW); root let / const / class off the frame; `Op::InitializeGlobalBinding` (NEW); steps 3 / 4's SyntaxErrors; TDZ, const TypeError, `typeof`; root (d) re-pointed | the slot (umbrella §6 close); cells L1-L22 | **3 days** |
 
 Each size includes the child's red-cell commit, its `/pre-push` and its one Codex code gate. Sized here: 3 + 2 + 3.5 + 3 =
 11.5 days (§8).
@@ -65,11 +65,11 @@ The Global Environment Record's operations live in one core module (not `vm/host
 
 ### §1.2 The declarations table (GDI-2, filled by GDI-3)
 
-`GlobalDeclarations` (NEW, `bytecode/compiled.rs`) — `lexical: Vec<(name, is_const)>` (LexicallyDeclaredNames with
-IsConstantDeclaration, step 1 / 15.b.i), `var_names: Vec<name>` (declaredVariableNames, steps 2 / 10, source order,
-deduplicated, minus function names), `functions: Vec<name>` (funcsToInitialize's names in its order, step 8) — carried
+`GlobalDeclarations` (NEW, `bytecode/compiled.rs`) — `vars: Vec<name>` (declaredVariableNames, steps 2 / 10, source order,
+deduplicated, minus function names), `functions: Vec<name>` (funcsToInitialize's names in its order, step 8), and from GDI-3
+`lexical: Vec<(name, is_const)>` (LexicallyDeclaredNames with IsConstantDeclaration, step 1 / 15.b.i) — carried
 as `Constant::GlobalDeclarations(Box<GlobalDeclarations>)` (NEW) in the script's top-level constant pool. The compiler
-builds it from scope analysis's root scope when the root is `ScopeKind::Global`: `Var` bindings → `var_names`,
+builds it from scope analysis's root scope when the root is `ScopeKind::Global`: `Var` bindings → `vars`,
 top-level `StmtKind::FunctionDeclaration`s → step 8's order (scan in reverse, keep the first seen per name, insert at
 the front), `Let` / `Const` / `Class` → `lexical` (GDI-3). Names are `Wtf16` like the other name constants.
 
@@ -78,7 +78,7 @@ the front), `Let` / `Const` / `Class` → `lexical` (GDI-3). Names are `Wtf16` l
 At its base B(a)'s `compile_body` compiles every body as `instantiate_functions`, the statements, `ReturnUndefined`, and
 the script root goes through it too. GDI-2 gives `instantiate_functions` one more case: when the current scope is a
 `ScopeKind::Global` root it emits one `Op::Closure <idx>` per entry of §1.2's `functions`, in that order, then
-`Op::GlobalDeclarationInstantiation <table idx>` (also when the list is empty). The script-only `Op::SetGlobal` it emits at
+`Op::GlobalDeclarationInstantiation <table idx>` (nothing for a script without a top-level declaration). The script-only `Op::SetGlobal` it emits at
 B(a)'s base goes: no other scope's function resolves to a global. A module root, a function, an arrow, a static block and
 every block keep B(a)'s form. `initialize_var_slots` still runs first; for a script it then sees only the functions of nested
 blocks, which are frame locals, so nothing outside the frame happens before the instantiation. At run time the op peeks the `functions.len()` closures below its own top-of-stack, runs every check, then
@@ -103,7 +103,7 @@ by the child's red-cell commit (the #650 practice) — none was run for this mem
 | A2×A4 (declarative first) | L5 | GDI-3 |
 | A2×A5 (step 15 after checks) | L7 | GDI-3 |
 | A2×A6 / A5×A6 (TDZ; permanent TDZ) | L8, L9 | GDI-3 |
-| A2×A7 (root (c)) | L13 | GDI-3 |
+| A2×A7 (root (d)) | L13 | GDI-3 |
 | A3×A5 (step 8 order; early errors before any list) | S10, S11, S19, S21 | GDI-2 |
 | A3×A6 (nested scopes entered, B(a)) | L18-L20 | GDI-3 |
 | A3×A8 (module roots unchanged) | S14b | GDI-2 |
@@ -271,23 +271,21 @@ diff: no call is reachable from `Vm::bind` or `bind_worker`. `mise run ci` green
   name it.
 - `compiler/resolve.rs` `build_function_scopes` (`:233-253`): no local for a `Var` or `Function` binding of scope 0 when
   `scopes[0].kind == ScopeKind::Global`. Doc: GlobalDeclarationInstantiation steps 16-17 put them in the object record.
-- `compiler/mod.rs` `compile`: §1.2's table (vars, functions; `lexical` empty until GDI-3);
-  `compiler/expr_function.rs` `instantiate_functions` (B(a)'s): §1.3's script-root case; `Constant::GlobalDeclarations` (NEW) and `GlobalDeclarations` (NEW) in
+- `compiler/expr_function.rs` `instantiate_functions` (B(a)'s): §1.3's script-root case, which builds §1.2's table; `Constant::GlobalDeclarations` (NEW) and `GlobalDeclarations` (NEW) in
   `bytecode/compiled.rs`; `bytecode/disasm.rs` prints it.
-- `bytecode/opcode.rs`: `Op::GlobalDeclarationInstantiation` (NEW), u16 operand (`operand_size`), and its row in every
+- `bytecode/opcode.rs`: `Op::GlobalDeclarationInstantiation` (NEW), u32 operand (`operand_size`), and its row in every
   exhaustive classification at the base (R-JS-1's `Op::reads_this_environment` (R-JS-1 surface): does not read the this-environment).
 - `vm/dispatch.rs`: the arm calls `global_declaration_instantiation(func_id, idx)`.
 - `vm/global_env.rs`: §1.1's GDI-2 functions. `global_declaration_instantiation`: steps 8.a.iv (over `functions`) and
-  10.a.i.1 (over `var_names`) — checks only, all before step 16; then step 16 (for each name, CreateGlobalFunctionBinding
+  10.a.i.1 (over `vars`) — checks only, all before step 16; then step 16 (for each name, CreateGlobalFunctionBinding
   with the matching closure from the stack, attributes `{value, W, E, ¬C}` or `{value}`, then Set) and step 17
   (CreateGlobalVarBinding: own or non-extensible → nothing, else `{undefined, W, E, ¬C}`); then pops the closures.
   `PropertyAttrs::GLOBAL_BINDING` (NEW) (`vm/shape.rs`, `{W, E, ¬C}`). Each AO's `deletable` argument is not a
   parameter: core passes `false` only (umbrella D-6); the doc names the sloppy-eval caller that would add it.
-- `scope/mod.rs` `ScopeState::add_binding` (`:295-303`): D-5 — `Function` against `Function` conflicts only when the
-  scope is not a `Global` root, a `Function` scope or a `StaticBlock` (the module root keeps the conflict: a Module's
-  top-level functions are lexical). Doc cites step 8.a.ii and §16.1.1.
+- D-5's duplicate-function rule is on main already (`scope/mod.rs` `ScopeState::add_binding`); S10 and S19 guard it.
 - `scope/mod.rs`, `scope/visitor.rs:586-602`: umbrella D-5's walk. `ScopeState::declare_var` (NEW) goes from the current
-  scope to `var_scope()`, errors on a lexical binding of the name in a scope it passes, records the name in
+  scope to `var_scope()`, errors on a lexical binding of the name in a scope it passes (it replaces `check_var_catch_conflict`,
+  whose exception for a catch parameter that is one identifier it keeps), records the name in
   `Scope::var_names_through` (NEW), then calls `add_binding` on the target. `add_binding` of a lexical kind checks the set
   of its own scope.
 - `compiler/stmt.rs` (the `var` arm) and `compiler/stmt_destructure.rs` `compile_pattern_store`: a `Var` target that resolves
@@ -383,8 +381,8 @@ diff: no call is reachable from `Vm::bind` or `bind_worker`. `mise run ci` green
 - M2-5 D-5 not applied (the conflict at every scope) → S10.
 - M2-6 step 8 scanned forward (first declaration wins) → S10 (`d()` → 1).
 - M2-7 `build_function_scopes` keeps root var locals → S1, S15.
-- M2-8 the closures popped before step 16 (not rooted across its allocations) → S9b (to confirm red at the
-  implementation head; if it stays green, the GC point is not reached and the cell is re-built).
+- M2-8 the closures popped before step 16: survives, no cell can tell. Steps 16 and 17 allocate no object, so nothing collects
+  there; S9b's collections are at the `Op::Closure`s, whose earlier results are on the stack.
 - M2-9 the duplicate rule lifted for the script root only → S10 (function body), S19.
 - M2-10 the script root keeps B(a)'s `Op::Closure` / `Op::SetGlobal` form → S3, S4.
 - M2-11 the walk checks only the block that holds the `var` → S21 (`{ let x21; { var x21 } }`). M2-12 the set is not
@@ -407,44 +405,57 @@ GDI-1a, so GDI-3 waits for GDI-2 only. It relies on B(a) entering every scope: o
 `finally` body would be resolved from the root scope and become a global binding by accident (umbrella §1.1; guards L18-L20).
 
 **Changes.**
-- `vm/global_env.rs`: `GlobalDeclarativeRecord` (NEW): `StringId` → `DeclarativeBinding`; `DeclarativeBinding`
-  (NEW): `{ value: Option<JsValue> (None = uninitialized), mutable: bool }` with `get_value` (§9.1.1.1.6 steps 2-3),
-  `set_mutable` (§9.1.1.1.5 steps 2-5; every binding here is strict — a `const` was created with `strict = true` and
-  core code is strict — so step 5.b always throws), `initialize` (InitializeBinding). The type's doc states umbrella
-  D-2's edge: this is the first form of the cell umbrella C takes over, C extends it, and module environments (unit M1,
-  after GDI-3) hold their bindings in it; neither mints a second binding state. It names no global-record concept, so
-  both can use it as it is. `get_global_binding`,
-  `resolve_global_binding`, `typeof_global_binding` ask the record first (§9.1.1.4.1 / .5 / .6 step 2);
-  `GlobalReference::Declarative` (NEW) is written through `set_mutable`, which checks TDZ and `const` at the write;
-  `initialize_global_binding` (NEW) is §9.1.1.4.4 step 2. `global_declaration_instantiation` gains steps 3 (3.a
-  HasLexicalDeclaration, 3.b HasRestrictedGlobalProperty — an own `[[GetOwnProperty]]` read of `global_object`, absent
-  or configurable → false — 3.d SyntaxError), 4 (4.a over var and function names) and 15, in the spec's order: 3, 4,
-  then GDI-2's 8 and 10, then 15, 16, 17.
+- `vm/global_env.rs`: `GlobalDeclarativeRecord` (NEW): a `Vec` of `DeclarativeBinding`s and a map from `StringId` to the
+  position; `DeclarativeBinding` (NEW): `{ value: Option<JsValue> (None = uninitialized), mutable: bool }` with
+  `get_value` (§9.1.1.1.6 steps 2-3), `set_mutable` (§9.1.1.1.5 steps 3-5; every binding here is strict — a `const` was
+  created with `strict = true` and core code is strict — so step 5 always throws), `initialize` (InitializeBinding). The
+  first two answer with `BindingRefusal` (NEW), which `VmInner` turns into the ReferenceError or the TypeError that
+  names the binding. The type's doc states umbrella D-2's edge: this is the first form of the cell umbrella C takes
+  over, C extends it, and module environments (unit M1, after GDI-3) hold their bindings in it; neither mints a second
+  binding state. It names no global-record concept, so both can use it as it is. `get_global_binding`,
+  `set_global_binding`, `update_global_binding` and `typeof_global_binding` ask the record first (§9.1.1.4.1 / .5 / .6
+  step 2); a write goes through `set_mutable`, which checks TDZ and `const` at the write. (1b-R adds
+  `resolve_global_binding` and `GlobalReference::Declarative` (NEW).) `initialize_global_binding` (NEW) is §9.1.1.4.4
+  step 2. `global_declaration_instantiation` gains steps 3 (3.a HasLexicalDeclaration, 3.b HasRestrictedGlobalProperty —
+  an own `[[GetOwnProperty]]` read of `global_object`, absent or configurable → false — 3.d SyntaxError), 4 (4.a over
+  var and function names) and 15, in the spec's order: 3, 4, then GDI-2's 8 and 10, then 15, 16, 17.
+- **The inline caches of global names.** Core never deletes a declarative binding and the record's `Vec` only grows, so
+  a position (an index, never a pointer) names one binding for the life of the VM. `LayoutId::Declarative` (NEW,
+  `vm/ic.rs`) stands for the record: a miss that finds the name there caches that layout, the position and
+  `ICHolder::Own`; a position above `u16` is not cached. No property storage has that layout, so no property cache can
+  hit on such an entry. A hit (`ic_declarative` (NEW), the one guard of the record, for reads, writes and updates) reads
+  the binding itself: an uninitialized one, and for a write an immutable one, leaves the fast path, which throws. An
+  entry for the object record has to stop hitting when the declarative record gains its name. Step 15 sees to that: when
+  it creates at least one binding, which is after every check of §16.1.7, the global object loses its layout number (a
+  global object that still has a shape becomes a dictionary). A hit on the object record therefore needs no guard for
+  shadowing, only the comparison that tells the two records apart, and a refused script changes neither the record nor
+  a cache. `Op::InitializeGlobalBinding` runs once for each declaration and has no cache. `typeof` has none either.
 - `vm/mod.rs`: `VmInner::global_declarative: GlobalDeclarativeRecord` (NEW) + doc; `vm/init.rs`: its init.
-- `vm/gc/roots.rs`: `GcRoots::global_declarative` (NEW) and root (c) (`:280`) marks every initialized binding's value;
+- `vm/gc/roots.rs`: `GcRoots::global_declarative` (NEW); root (d), which marks the global object, marks every
+  initialized binding's value too;
   `vm/gc/collect.rs`: the literal's field.
 - `compiler/resolve.rs` `build_function_scopes`: no local for any binding of a `Global` root (GDI-2's rule widened to
-  `Let`, `Const`, `Class`).
-- `compiler/mod.rs` `compile`: §1.2's `lexical` filled from the root's `Let` / `Const` / `Class` bindings
-  (`is_const` for `Const`).
-- `compiler/stmt_destructure.rs` `compile_pattern_store` (`:189-232`), `Global` arm: `Let` / `Const` →
+  `Let`, `Const`, `Class`, so that the scope alone decides: `ScopeAnalysis::declares_globals` (NEW)).
+- `compiler/expr_function.rs` `instantiate_functions`: §1.2's `lexical` filled from the root's `Let` / `Const` / `Class`
+  bindings (`is_const` for `Const`).
+- `compiler/expr_assign.rs` `compile_identifier_store`, `Global` arm, for an initialization: `Let` / `Const` →
   `Op::InitializeGlobalBinding` (InitializeReferencedBinding §6.2.5.8, from LexicalDeclaration evaluation §14.3.1.2);
-  `Var` → `Op::SetGlobalRef` (GDI-2's, unchanged). `compiler/stmt.rs` class declaration, `Global` arm (`:60-65`) →
-  `Op::InitializeGlobalBinding` (BindingClassDeclarationEvaluation §15.7.15 steps 4-5). Every other `Global` store is an
-  assignment and is unchanged: D-9's ops, and `Op::SetGlobal` for a `for` head (`compiler/stmt_loop.rs:348`), which asks the
+  `Var` → `Op::SetGlobal` (GDI-2's, unchanged). `compiler/stmt.rs` class declaration → `compile_pattern_store` as for a
+  `let` (BindingClassDeclarationEvaluation §15.7.15), so its own copy of the store goes. Every other `Global` store is an
+  assignment and is unchanged: `Op::SetGlobal`, also for a `for` head (`compiler/stmt_loop.rs:348`), which asks the
   record first through the same function. A `for (let …)` head is a loop-scope local, not a root binding.
-- `bytecode/opcode.rs`: `Op::InitializeGlobalBinding` (NEW), u16 operand, its classification rows; `vm/dispatch.rs`
+- `bytecode/opcode.rs`: `Op::InitializeGlobalBinding` (NEW), u32 operand, its classification rows; `vm/dispatch.rs`
   arm → `initialize_global_binding`.
 - `vm/vm_api.rs` `Vm::get_global`: the declarative record first (an uninitialized binding → `None`).
 - Re-expected: `vm/tests/tests_url.rs:829-831` (the `searchParams` back-edge test) declares `let p` and reads it in the
-  later eval; the comment goes. The census of §9 Q-5: each test that reuses one VM with a repeated top-level `let` /
-  `const` / `class` name (or `let` after `var`) is fixed in its fixture (distinct names or a fresh VM), listed in the PR
-  body with the reason "cross-script redeclaration is a SyntaxError (GlobalDeclarationInstantiation step 3.a / 3.d /
-  4.a)".
+  later eval; the comment goes. `vm/tests/tests_this_environment.rs` C1-7 uses a top-level `let`. The census of §9 Q-5:
+  each test that reuses one VM with a repeated top-level `let` / `const` / `class` name (or `let` after `var`) is fixed
+  in its fixture (distinct names or a fresh VM), listed in the PR body with the reason "cross-script redeclaration is a
+  SyntaxError (GlobalDeclarationInstantiation step 3.a / 3.d / 4.a)".
 - Re-expected: `compiler/resolve.rs:489` `local_let_const` and `compiler/mod.rs:248` `compile_let_decl` (locals only inside a
   function now); `vm/tests/tests_closure_resolution.rs:147` (`let top = 3` at top level is a SyntaxError on a Window: the
   name changes).
-- New file `vm/tests/tests_global_lexical.rs` (NEW) + `mod` line.
+- New file `vm/tests/tests_global_lexical.rs` (NEW) + `mod` line: the cells, and the tests of the caches.
 
 **Cells**:
 - L1 `let L1 = 1` / `typeof L1 === 'number' && L1 === 1 && globalThis.L1 === undefined` — red (`L1` unresolvable) →
@@ -469,8 +480,8 @@ GDI-1a, so GDI-3 waits for GDI-2 only. It relies on B(a) entering every scope: o
   `#11-vm-const-assignment-runtime-throw` has landed (a CompileError before it) and is then a guard.
 - L11 `typeof notDeclaredAnywhere === 'undefined'` — both (guard).
 - L12 `class K {}` / `typeof K === 'function' && globalThis.K === undefined` — red → green.
-- L13 (GC) `let held = { tag: 42 }`; `vm.inner.collect_garbage()` and allocation churn; `held.tag === 42` — red
-  (unresolvable) → green; mutant M3-5.
+- L13 (GC; also a `const` and a class) `let held = { tag: 42 }`; `vm.inner.collect_garbage()` and allocation churn;
+  `held.tag === 42` — red (unresolvable) → green; mutant M3-5.
 - L14 `let n = 1; function get(){ return n }` / `n = 5; get()` → 5 — red → green.
 - L15 the re-expected `tests_url.rs` test — green; red under M3-7.
 - L16 `function useLater(){ return later }` / `let later = 9; useLater()` → 9 — red → green.
@@ -495,16 +506,29 @@ GDI-1a, so GDI-3 waits for GDI-2 only. It relies on B(a) entering every scope: o
 - M3-2 step 4 skipped → L4.
 - M3-3 step 15 creates initialized `undefined` bindings → L8, L9.
 - M3-4 `const` created mutable → L10.
-- M3-5 root (c) skips the record → L13 (to confirm red at the implementation head with forced reuse; precedent C1-9).
+- M3-5 root (d) skips the record → L13 (to confirm red at the implementation head with forced reuse; precedent C1-9).
 - M3-6 step 15 before step 3's checks → L7.
 - M3-7 `build_function_scopes` keeps root lexical locals → L1, L15.
 - M3-8 `Op::SetGlobalRef` asks the declarative record again instead of using the reference → L22.
 - M3-9 the `switch` arm or `compile_finalizer` does not enter its scope (B(a) undone) → L18-L20.
+- For the caches: the layout number kept in step 15; the initialized check, or the `mutable` check, left out at a hit;
+  the number taken away before the checks; step 15 before step 8; a position cut to `u16`.
+
+**Cells of the caches** (one function's places, warm from `globalThis.x`): a later `let x` is what its read, write, `++`,
+`--` and `typeof` reach, and `globalThis.x` keeps its value and still reads and writes by itself; every place throws in
+the TDZ and for good after an initializer that threw; a write to a `const` throws each time; a value that only a cached
+write put in the record survives a collection; the same for an inherited property and for a global object with a shape; a
+refused script leaves the record, the layout number and the filled entries as they were; adding names changes no
+position (a unit test in `vm/global_env.rs`).
+
+**Limits**, against the PR's base (time / instructions): a top-level `s = s + i` loop with `let` 1.7 / 1.8, a top-level
+`s = f(s)` loop with `let` 1.5 / 1.5, an ordinary inline script and the same loops inside a function 1.03 / 1.03.
 
 **DoD.** All cells green; GDI-2's S16 re-expected. `/usr/bin/grep -rn -i -e 'script-local' -e 'not persist' -e "don't
 persist" -e 'own script scope' crates/script/elidex-js` → 0 (umbrella §6 close check; control at base: the four P-8
-sites); `git grep -n 'vm-script-global-declaration-instantiation' -- crates` → 0; `git grep -n -w DeclarativeBinding --
-crates/script/elidex-js/src` → `vm/global_env.rs` and the root code only; the census list in the PR body; the benchmark
+sites); `git grep -n 'vm-script-global-declaration-instantiation' -- crates` → only what 1b-R is to do (none at GDI-3:
+0; the slot stays open until 1b-R); `git grep -n -w DeclarativeBinding -- crates/script/elidex-js/src` →
+`vm/global_env.rs` and the cache guard in `vm/dispatch_ic.rs` only; the census list in the PR body; the benchmark
 reading (§6); `mise run ci` green.
 
 ## §5. Files and 1000-line verdicts
@@ -564,9 +588,19 @@ does not land while one fails. A script-level form of C-3 (`for (let i = 0; i < 
 function) is reported beside it. The control that shows the failure needs
 a base before `PropertyDictionary`.
 
+**The write cache (GDI-2, PM 3282).** A top-level `var` was a frame local, and the loops of a script now read and write
+the global object. `Op::SetGlobal`, `Op::IncGlobal` and `Op::DecGlobal` carry an inline cache slot, as `Op::GetGlobal`
+does. The slot is filled by a miss that found an own data property. A hit needs the layout guard shared with reads
+(`ic_guard`) and, read at each hit, that the property is still a writable data property: a dictionary keeps its layout
+number when only attributes change. A hit writes the value in place and leaves the layout number alone. An update of a
+Number checks the guard once; any other old value can run script in ToNumeric, so the write looks the name up again.
+
+Limits, against the PR's base (time / instructions): a top-level `s = s + i` loop 1.7 / 1.8, a top-level `s = f(s)` loop
+1.5 / 1.5, an ordinary inline script and the same loops inside a function 1.03 / 1.03. What remains above a frame local is
+`#11-vm-global-var-access-cost`. Tests: `vm/tests/tests_global_write_cache.rs`.
+
 **Reading, not a gate (each child).** `cargo bench -p elidex-js --bench dom_collection` before and after, in the PR body
-(the toolchain version printed in the same command). The PM opens the inline cache of umbrella D-3 "Cost" on a measured
-regression.
+(the toolchain version printed in the same command). The limits above are the gate.
 
 ## §7. Overlaps
 

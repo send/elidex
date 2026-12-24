@@ -671,6 +671,9 @@ pub(crate) struct WindowOpenOutcome {
 ///
 /// Per intent:
 /// - **`WindowOpenIntent::Popup`** → `OpenNewTab` (blocked-scheme-filtered).
+///   It consumes the user activation of the tree, and so does a named MISS that
+///   opens a tab: §7.3.1.7 step 8.1, before the navigation, so also when the
+///   scheme is then refused.
 /// - **`WindowOpenIntent::NamedFrame`** resolved against the current
 ///   document's iframe tree:
 ///   - **HIT** (`find_iframe_by_name` matches a descendant iframe) →
@@ -701,6 +704,7 @@ pub(crate) fn route_window_opens(
     for intent in intents {
         match intent {
             WindowOpenIntent::Popup(req) => {
+                state.consume_user_activation();
                 if let Some(url) = resolve_nav_url(base.as_ref(), &req.url) {
                     state.notify_browser(crate::ipc::ContentToBrowser::OpenNewTab(url));
                     any_effect = true;
@@ -722,6 +726,7 @@ pub(crate) fn route_window_opens(
                         any_effect = true;
                     }
                 } else if nav.aux_nav_allowed {
+                    state.consume_user_activation();
                     // MISS — new navigable: a null urlRecord defaults to
                     // about:blank (§7.2.2.1 step 15.3).
                     let url_str = nav.url.as_deref().unwrap_or("about:blank");

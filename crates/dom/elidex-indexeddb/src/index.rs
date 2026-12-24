@@ -64,7 +64,7 @@ pub fn create_index(
 
     with_savepoint(backend, || {
         backend.conn().execute(
-            "INSERT INTO _idb_indexes (db_name, store_name, index_name, key_path, is_unique, multi_entry) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO _idb_indexes (db_name, store_name, index_name, key_path, is_unique, multi_entry, id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, random())",
             params![db_name, store_name, index_name, key_path, i32::from(unique), i32::from(multi_entry)],
         )?;
 
@@ -178,84 +178,7 @@ pub fn index_get_key(
             |row| row.get(0),
         )
         .optional()?;
-    Ok(result.and_then(|b| IdbKey::deserialize(&b)))
-}
-
-/// Get all records matching an index key range.
-pub fn index_get_all(
-    backend: &IdbBackend,
-    db_name: &str,
-    store_name: &str,
-    index_name: &str,
-    range: Option<&IdbKeyRange>,
-    count: Option<u32>,
-) -> Result<Vec<(IdbKey, String)>, BackendError> {
-    let idx_table = util::index_table_name(db_name, store_name, index_name);
-    let data_table = backend.data_table(db_name, store_name);
-    let (where_clause, where_params) = range_to_index_where(range);
-    let limit_clause = count.map_or_else(String::new, |c| format!(" LIMIT {c}"));
-
-    let sql = format!(
-        "SELECT i.primary_key, d.value FROM [{idx_table}] i JOIN [{data_table}] d ON i.primary_key = d.key_data WHERE {where_clause} ORDER BY i.index_key ASC, i.primary_key ASC{limit_clause}"
-    );
-
-    let mut stmt = backend.conn().prepare(&sql)?;
-    let param_refs: Vec<&dyn rusqlite::types::ToSql> = where_params
-        .iter()
-        .map(|p| p as &dyn rusqlite::types::ToSql)
-        .collect();
-
-    let rows = stmt
-        .query_map(param_refs.as_slice(), |row| {
-            let pk_bytes: Vec<u8> = row.get(0)?;
-            let value: String = row.get(1)?;
-            Ok((pk_bytes, value))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let mut results = Vec::with_capacity(rows.len());
-    for (pk, val) in rows {
-        if let Some(key) = IdbKey::deserialize(&pk) {
-            results.push((key, val));
-        }
-    }
-    Ok(results)
-}
-
-/// Get all primary keys matching an index key range.
-pub fn index_get_all_keys(
-    backend: &IdbBackend,
-    db_name: &str,
-    store_name: &str,
-    index_name: &str,
-    range: Option<&IdbKeyRange>,
-    count: Option<u32>,
-) -> Result<Vec<IdbKey>, BackendError> {
-    let idx_table = util::index_table_name(db_name, store_name, index_name);
-    let (where_clause, where_params) = range_to_plain_where(range);
-    let limit_clause = count.map_or_else(String::new, |c| format!(" LIMIT {c}"));
-
-    let sql = format!(
-        "SELECT primary_key FROM [{idx_table}] WHERE {where_clause} ORDER BY index_key ASC{limit_clause}"
-    );
-
-    let mut stmt = backend.conn().prepare(&sql)?;
-    let param_refs: Vec<&dyn rusqlite::types::ToSql> = where_params
-        .iter()
-        .map(|p| p as &dyn rusqlite::types::ToSql)
-        .collect();
-
-    let rows = stmt
-        .query_map(param_refs.as_slice(), |row| {
-            let pk_bytes: Vec<u8> = row.get(0)?;
-            Ok(pk_bytes)
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    Ok(rows
-        .into_iter()
-        .filter_map(|b| IdbKey::deserialize(&b))
-        .collect())
+    result.map(|b| util::stored_key(&b)).transpose()
 }
 
 /// Count index entries matching a key range.
@@ -533,11 +456,6 @@ fn populate_index(
     Ok(())
 }
 
-/// Public accessor for the index table name (used by cursor module).
-pub fn index_table_name_for(db_name: &str, store_name: &str, index_name: &str) -> String {
-    util::index_table_name(db_name, store_name, index_name)
-}
-
 /// W3C `IndexedDB` 3.0 §2.5 Key path, "valid key path" (string form): the empty
 /// string (the whole value is the key) or one or more `.`-separated ECMAScript
 /// `IdentifierName`s.  The grammar is here, beside [`crate::key_path`]; the
@@ -595,13 +513,6 @@ fn unicode_escape(text: &str) -> Option<(char, &str)> {
     }
     let code_point = u32::from_str_radix(hex, 16).ok()?;
     Some((char::from_u32(code_point)?, rest))
-}
-
-fn range_to_index_where(range: Option<&IdbKeyRange>) -> (String, Vec<Vec<u8>>) {
-    range.map_or_else(
-        || ("1=1".to_owned(), Vec::new()),
-        |r| r.to_sql_clause("i.index_key"),
-    )
 }
 
 /// For queries on the index table without a table alias.
@@ -696,34 +607,6 @@ mod tests {
         let pk =
             index_get_key(&b, "db", "users", "by_name", &IdbKey::String("eve".into())).unwrap();
         assert_eq!(pk, Some(IdbKey::Number(42.0)));
-    }
-
-    #[test]
-    fn index_get_all_with_range() {
-        let b = setup();
-        create_index(&b, "db", "users", "by_age", "age", false, false).unwrap();
-
-        insert_user(&b, 1.0, "alice", 30.0);
-        insert_user(&b, 2.0, "bob", 25.0);
-        insert_user(&b, 3.0, "charlie", 35.0);
-
-        let range =
-            IdbKeyRange::bound(IdbKey::Number(25.0), IdbKey::Number(30.0), false, false).unwrap();
-        let results = index_get_all(&b, "db", "users", "by_age", Some(&range), None).unwrap();
-        assert_eq!(results.len(), 2);
-    }
-
-    #[test]
-    fn index_get_all_keys_ordered() {
-        let b = setup();
-        create_index(&b, "db", "users", "by_age", "age", false, false).unwrap();
-
-        insert_user(&b, 1.0, "alice", 30.0);
-        insert_user(&b, 2.0, "bob", 25.0);
-
-        let keys = index_get_all_keys(&b, "db", "users", "by_age", None, None).unwrap();
-        // Ordered by index key (age): 25 (id=2) then 30 (id=1)
-        assert_eq!(keys, vec![IdbKey::Number(2.0), IdbKey::Number(1.0)]);
     }
 
     #[test]

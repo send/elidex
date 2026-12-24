@@ -352,6 +352,15 @@ pub(crate) fn flatten_contents_impl(dom: &EcsDom, children: &[Entity], depth: u3
     result
 }
 
+/// Whether this is a text node. It has no style and no box; its text is in the lines of the box
+/// around it. A `::before` or `::after` holds its text itself, but has a style and can have a box.
+#[must_use]
+pub fn is_text_node(dom: &EcsDom, entity: Entity) -> bool {
+    let world = dom.world();
+    world.satisfies::<&elidex_ecs::TextContent>(entity)
+        && !world.satisfies::<&ComputedStyle>(entity)
+}
+
 /// Get the computed style for an entity, or a default if none is attached.
 #[must_use]
 pub fn get_style(dom: &EcsDom, entity: Entity) -> ComputedStyle {

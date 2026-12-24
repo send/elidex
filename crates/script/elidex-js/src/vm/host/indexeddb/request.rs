@@ -13,8 +13,9 @@ use super::super::super::value::{
 };
 use super::super::super::VmInner;
 use super::super::pending_tasks::PendingTask;
+use super::object_store::check_source;
 use super::{
-    fire_idb_event, fire_version_change_event, txn, value, DeferredOutcome, FireResult,
+    fire_idb_event, fire_version_change_event, record, txn, value, DeferredOutcome, FireResult,
     IdbReadyState, IdbRequestState, IdbTxnState,
 };
 use elidex_indexeddb::{IdbBackend, RequestOperation, RequestResult};
@@ -129,6 +130,11 @@ pub(super) fn run_pending(vm: &mut VmInner, backend: &IdbBackend, request: Objec
 /// Perform `op` and queue the delivery of its result at `request` (§5.6 steps
 /// 5.2 and 5.6).  The request is in its transaction's request list, which keeps
 /// it while the result is converted.
+///
+/// If the request's source has been deleted, by script that ran after the check
+/// of its method, the operation fails with `NotFoundError` and does not reach a
+/// store or index created with the same names.  VM-defined: the specification
+/// does not say what an operation on a destroyed store or index does.
 fn run_recorded(
     vm: &mut VmInner,
     backend: &IdbBackend,
@@ -136,11 +142,13 @@ fn run_recorded(
     op: &RequestOperation,
     cursor: Option<ObjectId>,
 ) {
+    let source = vm.idb_request_states.get(&request).and_then(|r| r.source);
+    let live = source.map_or(Ok(()), |s| check_source(vm, backend, s));
     let result = {
         let cursor_state = cursor
             .and_then(|c| vm.idb_cursor_states.get_mut(&c))
             .map(|st| &mut st.backend);
-        op.execute(backend, cursor_state)
+        live.and_then(|()| op.execute(backend, cursor_state))
     };
     let outcome = match result {
         Ok(r) => outcome_of(vm, r, cursor),
@@ -171,6 +179,9 @@ pub(crate) fn outcome_of(
         }
         RequestResult::Keys(keys) => {
             DeferredOutcome::Success(value::converted_array(vm, &keys, value::idb_key_to_js))
+        }
+        RequestResult::Records(records) => {
+            DeferredOutcome::Success(value::converted_array(vm, &records, record::create_record))
         }
         #[allow(clippy::cast_precision_loss)]
         RequestResult::Count(n) => DeferredOutcome::Success(JsValue::Number(n as f64)),

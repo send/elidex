@@ -155,10 +155,8 @@ pub enum ObjectKind {
         flags: StringId,
         compiled: Box<regress::Regex>,
     },
-    /// An Error instance.
-    Error {
-        name: StringId,
-    },
+    /// An object with an `[[ErrorData]]` slot (ECMA-262 §20.5.4).
+    Error,
     /// ECMA-262 §7.4 Iterator Record kept across bytecode steps and suspension.
     /// Internal only. Never expose this object to script.
     IteratorRecord {
@@ -1327,6 +1325,9 @@ pub enum ObjectKind {
     /// `VmInner::idb_key_range_states`.
     #[cfg(feature = "engine")]
     IdbKeyRange,
+    /// `IDBRecord`; its attribute values are in `VmInner::idb_record_states`.
+    #[cfg(feature = "engine")]
+    IdbRecord,
     /// `IDBIndex` handle (§4.6).  Payload-free brand; the identity tuple
     /// (db / store / index name + owning store handle) lives in
     /// `VmInner::idb_index_states`.  Per-store-instance handle identity is

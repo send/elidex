@@ -435,3 +435,46 @@ fn vertical_grid_distinguishes_area_from_used_height_on_both_passes() {
     );
     assert_eq!(SEEN.get(), (true, true));
 }
+
+/// A grid at the depth limit has no tracks; its block size obeys its limits.
+#[test]
+fn limits_apply_at_the_depth_limit() {
+    use Dimension::{Auto, Length};
+    use WritingMode::{HorizontalTb, VerticalRl};
+    for (writing_mode, preferred, min, max, want) in [
+        (HorizontalTb, Auto, Length(80.0), Auto, 80.0),
+        (HorizontalTb, Length(90.0), Auto, Length(50.0), 50.0),
+        (VerticalRl, Auto, Length(80.0), Auto, 80.0),
+        (VerticalRl, Length(90.0), Auto, Length(50.0), 50.0),
+    ] {
+        let mut dom = elidex_ecs::EcsDom::new();
+        let grid = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let mut style = ComputedStyle {
+            display: Display::Grid,
+            writing_mode,
+            ..Default::default()
+        };
+        let horizontal = writing_mode == HorizontalTb;
+        if horizontal {
+            (style.height, style.min_height, style.max_height) = (preferred, min, max);
+        } else {
+            (style.width, style.min_width, style.max_width) = (preferred, min, max);
+        }
+        let _ = dom.world_mut().insert_one(grid, style);
+        make_grid_child(&mut dom, grid, 30.0);
+        let size = do_layout_grid(
+            &mut dom,
+            grid,
+            600.0,
+            None,
+            Point::ZERO,
+            &elidex_text::FontDatabase::new(),
+            elidex_layout_block::MAX_LAYOUT_DEPTH,
+            BLOCK_ONLY,
+        )
+        .content
+        .size;
+        let block_size = if horizontal { size.height } else { size.width };
+        assert_eq!(block_size, want, "{writing_mode:?}");
+    }
+}

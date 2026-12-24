@@ -153,3 +153,69 @@ fn listener_observes_the_dispatch_plan_path() {
         assert_eq!(engine.calls[0].4, want);
     }
 }
+
+fn overridden(event_type: &str, target: Entity) -> DispatchEvent {
+    let mut event = DispatchEvent::new(event_type, target);
+    event.legacy_target_override = true;
+    event
+}
+
+#[test]
+fn legacy_target_override_makes_the_document_the_target_of_the_window_item() {
+    let (dom, a, _, _, _) = tree();
+    let items = build_propagation_path(&dom, &overridden("load", a.window), Some(a), None);
+    assert_eq!(
+        items,
+        [EventPathItem {
+            invocation: a.window,
+            at_target: true,
+            target: a.document,
+            related_target: None,
+        }]
+    );
+}
+
+#[test]
+fn legacy_target_override_is_at_target_twice_and_the_routing_target_returns() {
+    let (mut dom, a, _, _, _) = tree();
+    add_listener(&mut dom, a.window, "load", true);
+    add_listener(&mut dom, a.window, "load", false);
+    let mut session = SessionCore::new();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, a.document);
+    let mut engine = RecordingEngine::default();
+    let mut event = overridden("load", a.window);
+    let _ = script_dispatch_event_core(&mut engine, &mut event, &mut ctx, Some(a));
+    let calls: Vec<_> = engine
+        .calls
+        .iter()
+        .map(|c| (c.1, c.2, c.3, c.4.clone()))
+        .collect();
+    let call = (a.window, EventPhase::AtTarget, a.document, vec![a.window]);
+    assert_eq!(calls, [call.clone(), call]);
+    assert_eq!(event.target, a.window);
+}
+
+#[test]
+fn legacy_target_override_applies_only_to_the_window_of_the_active_document() {
+    let (dom, a, _, _, t) = tree();
+    let items = |target, active| {
+        build_propagation_path(&dom, &overridden("unload", target), active, None)
+            .iter()
+            .map(|item| (item.invocation, item.target, item.at_target))
+            .collect::<Vec<_>>()
+    };
+    // The Document as the target, as before the first bind.
+    assert_eq!(
+        items(a.document, Some(a)),
+        [
+            (a.window, a.document, false),
+            (a.document, a.document, true)
+        ]
+    );
+    // An element of that document.
+    let element_path = items(t, Some(a));
+    assert_eq!(element_path.len(), 5);
+    assert!(element_path.iter().all(|&(_, target, _)| target == t));
+    // No active document.
+    assert_eq!(items(a.window, None), [(a.window, a.window, true)]);
+}

@@ -248,19 +248,6 @@ fn open_top_allow_top_navigation_enqueues_navigation() {
 }
 
 #[test]
-fn open_top_by_user_activation_only_is_blocked_for_script() {
-    // `allow-top-navigation-by-user-activation` grants the WITH-activation
-    // arm only (§7.4.2.4 step 3.2); a script-initiated `window.open` passes
-    // the conservative no-activation constant (no user-activation tracking
-    // yet — carve `#11-transient-activation-tracking`), so step 3.3 blocks.
-    let mut vm = vm_with_flags(parse_sandboxing_directive(
-        "allow-top-navigation-by-user-activation",
-    ));
-    assert!(eval_bool(&mut vm, "window.open('/x', '_top') === null;"));
-    assert_no_intents(&mut vm);
-}
-
-#[test]
 fn open_self_is_never_popup_gated() {
     // §7.3.1.7 resolves `_self` to the current navigable before any flag
     // check — maximum restriction still navigates the own context.

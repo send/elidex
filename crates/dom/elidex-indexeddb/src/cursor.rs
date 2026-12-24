@@ -7,6 +7,7 @@ use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
 use crate::key_range::IdbKeyRange;
 use crate::ops;
+use crate::retrieve::{select_records, Record, Start};
 use crate::source::{KeyQuery, RecordSource};
 
 /// Cursor iteration direction (W3C `IndexedDB` 3.0 §2.10).
@@ -42,7 +43,7 @@ impl CursorDirection {
         matches!(self, Self::NextUnique | Self::PrevUnique)
     }
 
-    fn order_clause(self) -> &'static str {
+    pub(crate) fn order_clause(self) -> &'static str {
         if self.is_forward() {
             "ASC"
         } else {
@@ -51,30 +52,19 @@ impl CursorDirection {
     }
 }
 
-/// A single cursor position entry.
-#[derive(Debug, Clone)]
-pub struct CursorEntry {
-    /// The key at the current position (index key for index cursors).
-    pub key: IdbKey,
-    /// The primary key (same as `key` for object store cursors).
-    pub primary_key: IdbKey,
-    /// The record value (only for value cursors, `None` for key-only cursors).
-    pub value: Option<String>,
-}
-
 /// Cursor state — tracks position, direction, and whether the cursor is exhausted.
 pub struct IdbCursorState {
     source: RecordSource,
     direction: CursorDirection,
     range: Option<IdbKeyRange>,
     key_only: bool,
-    current: Option<CursorEntry>,
+    current: Option<Record>,
 }
 
 impl IdbCursorState {
     /// Returns the entry the cursor moved to, or `None` if it is unpositioned or
     /// exhausted.  The entry stays when its record is changed or deleted.
-    pub fn current(&self) -> Option<&CursorEntry> {
+    pub fn current(&self) -> Option<&Record> {
         self.current.as_ref()
     }
 
@@ -123,7 +113,7 @@ impl IdbCursorState {
         primary_key: IdbKey,
     ) -> Self {
         Self {
-            current: Some(CursorEntry {
+            current: Some(Record {
                 key,
                 primary_key,
                 value: None,
@@ -247,323 +237,31 @@ fn advance_one(
     state: &mut IdbCursorState,
     target_key: Option<&IdbKey>,
 ) -> Result<(), BackendError> {
-    let (after, after_pk) = if let Some(target) = target_key {
-        (Some(target.clone()), None)
-    } else {
+    let start = match target_key {
+        Some(key) => Some(Start {
+            key,
+            primary_key: None,
+            inclusive: true,
+        }),
         // "Iterate a cursor" step 9.1: the unique directions compare only the
         // record's key with the position, so they leave the whole key behind.
-        let key = state.current.as_ref().map(|e| e.key.clone());
-        let pk = state
-            .current
-            .as_ref()
-            .filter(|_| !state.direction.is_unique())
-            .map(|e| e.primary_key.clone());
-        (key, pk)
+        None => state.current.as_ref().map(|at| Start {
+            key: &at.key,
+            primary_key: (!state.direction.is_unique()).then_some(&at.primary_key),
+            inclusive: false,
+        }),
     };
-
-    let rows = match &state.source {
-        RecordSource::ObjectStore {
-            db_name,
-            store_name,
-        } => {
-            if target_key.is_some() {
-                fetch_store_rows_from(
-                    backend,
-                    db_name,
-                    store_name,
-                    state.range.as_ref(),
-                    state.direction,
-                    1,
-                    after.as_ref(),
-                    true,
-                )?
-            } else {
-                fetch_store_rows(
-                    backend,
-                    db_name,
-                    store_name,
-                    state.range.as_ref(),
-                    state.direction,
-                    1,
-                    after.as_ref(),
-                )?
-            }
-        }
-        RecordSource::Index {
-            db_name,
-            store_name,
-            index_name,
-        } => {
-            if target_key.is_some() {
-                fetch_index_rows_from(
-                    backend,
-                    db_name,
-                    store_name,
-                    index_name,
-                    state.range.as_ref(),
-                    state.direction,
-                    1,
-                    after.as_ref(),
-                    None, // targeted continue uses key-only boundary
-                    true,
-                )?
-            } else {
-                fetch_index_rows(
-                    backend,
-                    db_name,
-                    store_name,
-                    index_name,
-                    state.range.as_ref(),
-                    state.direction,
-                    1,
-                    after.as_ref(),
-                    after_pk.as_ref(),
-                )?
-            }
-        }
-    };
-
-    state.current = rows.into_iter().next();
+    let records = select_records(
+        backend,
+        &state.source,
+        state.range.as_ref(),
+        state.direction,
+        start,
+        Some(1),
+        true,
+    )?;
+    state.current = records.into_iter().next();
     Ok(())
-}
-
-/// Fetch rows from an object store with optional "after" boundary (exclusive).
-fn fetch_store_rows(
-    backend: &IdbBackend,
-    db_name: &str,
-    store_name: &str,
-    range: Option<&IdbKeyRange>,
-    direction: CursorDirection,
-    limit: u32,
-    after: Option<&IdbKey>,
-) -> Result<Vec<CursorEntry>, BackendError> {
-    fetch_store_rows_from(
-        backend, db_name, store_name, range, direction, limit, after, false,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn fetch_store_rows_from(
-    backend: &IdbBackend,
-    db_name: &str,
-    store_name: &str,
-    range: Option<&IdbKeyRange>,
-    direction: CursorDirection,
-    limit: u32,
-    after: Option<&IdbKey>,
-    inclusive: bool,
-) -> Result<Vec<CursorEntry>, BackendError> {
-    let table = backend.data_table(db_name, store_name);
-    let order = direction.order_clause();
-
-    let mut conditions = Vec::new();
-    let mut params: Vec<Vec<u8>> = Vec::new();
-
-    // Range conditions
-    if let Some(r) = range {
-        let (clause, rp) = r.to_sql_clause("key_data");
-        if clause != "1=1" {
-            conditions.push(clause);
-            params.extend(rp);
-        }
-    }
-
-    // After-cursor condition
-    if let Some(after_key) = after {
-        let op = if inclusive {
-            if direction.is_forward() {
-                ">="
-            } else {
-                "<="
-            }
-        } else if direction.is_forward() {
-            ">"
-        } else {
-            "<"
-        };
-        conditions.push(format!("key_data {op} ?"));
-        params.push(after_key.serialize());
-    }
-
-    let where_clause = if conditions.is_empty() {
-        "1=1".to_owned()
-    } else {
-        conditions.join(" AND ")
-    };
-
-    let sql = format!(
-        "SELECT key_data, value FROM [{table}] WHERE {where_clause} ORDER BY key_data {order} LIMIT {limit}"
-    );
-
-    let mut stmt = backend.conn().prepare(&sql)?;
-    let param_refs: Vec<&dyn rusqlite::types::ToSql> = params
-        .iter()
-        .map(|p| p as &dyn rusqlite::types::ToSql)
-        .collect();
-
-    let rows = stmt
-        .query_map(param_refs.as_slice(), |row| {
-            let kb: Vec<u8> = row.get(0)?;
-            let val: String = row.get(1)?;
-            Ok((kb, val))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let mut entries = Vec::new();
-    for (kb, val) in rows {
-        if let Some(key) = IdbKey::deserialize(&kb) {
-            entries.push(CursorEntry {
-                key: key.clone(),
-                primary_key: key,
-                value: Some(val),
-            });
-        }
-    }
-    Ok(entries)
-}
-
-/// Fetch rows from an index with optional "after" boundary (exclusive).
-#[allow(clippy::too_many_arguments)]
-fn fetch_index_rows(
-    backend: &IdbBackend,
-    db_name: &str,
-    store_name: &str,
-    index_name: &str,
-    range: Option<&IdbKeyRange>,
-    direction: CursorDirection,
-    limit: u32,
-    after: Option<&IdbKey>,
-    after_pk: Option<&IdbKey>,
-) -> Result<Vec<CursorEntry>, BackendError> {
-    fetch_index_rows_from(
-        backend, db_name, store_name, index_name, range, direction, limit, after, after_pk, false,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn fetch_index_rows_from(
-    backend: &IdbBackend,
-    db_name: &str,
-    store_name: &str,
-    index_name: &str,
-    range: Option<&IdbKeyRange>,
-    direction: CursorDirection,
-    limit: u32,
-    after: Option<&IdbKey>,
-    after_pk: Option<&IdbKey>,
-    inclusive: bool,
-) -> Result<Vec<CursorEntry>, BackendError> {
-    let idx_table = crate::index::index_table_name_for(db_name, store_name, index_name);
-    let data_table = backend.data_table(db_name, store_name);
-    let order = direction.order_clause();
-
-    let mut conditions = Vec::new();
-    let mut params: Vec<Vec<u8>> = Vec::new();
-
-    if let Some(r) = range {
-        let (clause, rp) = r.to_sql_clause("i.index_key");
-        if clause != "1=1" {
-            conditions.push(clause);
-            params.extend(rp);
-        }
-    }
-
-    if let Some(after_key) = after {
-        let key_bytes = after_key.serialize();
-        if let Some(pk) = after_pk {
-            // Composite (index_key, primary_key) boundary for non-unique cursors.
-            // (key > ?) OR (key = ? AND pk > ?)  [forward, exclusive]
-            // (key > ?) OR (key = ? AND pk >= ?) [forward, inclusive]
-            let (strict_op, pk_op) = if direction.is_forward() {
-                (">", if inclusive { ">=" } else { ">" })
-            } else {
-                ("<", if inclusive { "<=" } else { "<" })
-            };
-            conditions.push(format!(
-                "(i.index_key {strict_op} ? OR (i.index_key = ? AND i.primary_key {pk_op} ?))"
-            ));
-            params.push(key_bytes.clone());
-            params.push(key_bytes);
-            params.push(pk.serialize());
-        } else {
-            // Key-only boundary (unique cursors or targeted continue)
-            let op = if inclusive {
-                if direction.is_forward() {
-                    ">="
-                } else {
-                    "<="
-                }
-            } else if direction.is_forward() {
-                ">"
-            } else {
-                "<"
-            };
-            conditions.push(format!("i.index_key {op} ?"));
-            params.push(key_bytes);
-        }
-    }
-
-    let where_clause = if conditions.is_empty() {
-        "1=1".to_owned()
-    } else {
-        conditions.join(" AND ")
-    };
-
-    let sql = if direction.is_unique() {
-        // "Iterate a cursor" step 9.1: both unique directions find the first
-        // record of an index key, the one with the lowest primary key.
-        format!(
-            "SELECT u.index_key, u.primary_key, d.value \
-             FROM ( \
-               SELECT i.index_key, MIN(i.primary_key) AS primary_key \
-               FROM [{idx_table}] i \
-               WHERE {where_clause} \
-               GROUP BY i.index_key \
-               ORDER BY i.index_key {order} \
-               LIMIT {limit} \
-             ) u \
-             JOIN [{data_table}] d ON u.primary_key = d.key_data \
-             ORDER BY u.index_key {order}"
-        )
-    } else {
-        format!(
-            "SELECT i.index_key, i.primary_key, d.value \
-             FROM [{idx_table}] i \
-             JOIN [{data_table}] d ON i.primary_key = d.key_data \
-             WHERE {where_clause} \
-             ORDER BY i.index_key {order}, i.primary_key {order} \
-             LIMIT {limit}"
-        )
-    };
-
-    let mut stmt = backend.conn().prepare(&sql)?;
-    let param_refs: Vec<&dyn rusqlite::types::ToSql> = params
-        .iter()
-        .map(|p| p as &dyn rusqlite::types::ToSql)
-        .collect();
-
-    let rows = stmt
-        .query_map(param_refs.as_slice(), |row| {
-            let ik: Vec<u8> = row.get(0)?;
-            let pk: Vec<u8> = row.get(1)?;
-            let val: String = row.get(2)?;
-            Ok((ik, pk, val))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let mut entries = Vec::new();
-    for (ik, pk, val) in rows {
-        if let (Some(index_key), Some(primary_key)) =
-            (IdbKey::deserialize(&ik), IdbKey::deserialize(&pk))
-        {
-            entries.push(CursorEntry {
-                key: index_key,
-                primary_key,
-                value: Some(val),
-            });
-        }
-    }
-    Ok(entries)
 }
 
 #[cfg(test)]
@@ -767,7 +465,7 @@ mod tests {
             index::create_index(&b, "db", "items", name, "val", false, false).unwrap();
         }
         let cur = open_store_cursor(&b, "db", "items", None, CursorDirection::Next, false).unwrap();
-        let table = index::index_table_name_for("db", "items", "z");
+        let table = crate::util::index_table_name("db", "items", "z");
         b.conn()
             .execute_batch(&format!("DROP TABLE [{table}]"))
             .unwrap();

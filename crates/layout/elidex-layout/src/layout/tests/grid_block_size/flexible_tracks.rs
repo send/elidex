@@ -7,78 +7,90 @@ use super::check;
 fn rows_of_an_auto_height() {
     check(
         "
-        = A1: G3
+        = A1
         G;grid-template-rows:1fr{20}
-        0 0 300 0 | 0 0 300 0
-        = A2: G3
+        0 0 300 20 | 0 0 300 20
+        = A2
         G;grid-template-rows:1fr 20px{20}
-        0 0 300 20 | 0 0 300 0
-        = A3: G3
+        0 0 300 40 | 0 0 300 20
+        = A3
         G;grid-template-rows:auto 1fr auto{20}{100}{30}
-        0 0 300 50 | 0 0 300 20 | 0 20 300 0 | 0 20 300 30
-        = A4: G3
+        0 0 300 150 | 0 0 300 20 | 0 20 300 100 | 0 120 300 30
+        = A4
         G;grid-template-rows:1fr 1fr{20}{50}
-        0 0 300 0 | 0 0 300 0 | 0 0 300 0
-        = A5: G3
+        0 0 300 100 | 0 0 300 50 | 0 50 300 50
+        = A5
         G;grid-template-rows:1fr 2fr{20}{100}
-        0 0 300 0 | 0 0 300 0 | 0 0 300 0
-        = A6: G3
+        0 0 300 150 | 0 0 300 50 | 0 50 300 100
+        = A6
         G;grid-template-rows:0.5fr{40}
-        0 0 300 0 | 0 0 300 0
-        = A7: G3
+        0 0 300 40 | 0 0 300 40
+        = A7
         G;grid-template-rows:0.25fr 0.25fr{40}{20}
-        0 0 300 0 | 0 0 300 0 | 0 0 300 0
-        = A8a: G3
+        0 0 300 60 | 0 0 300 40 | 0 40 300 20
+        = 0.5fr 0.5fr: G4
+        G;grid-template-rows:0.5fr 0.5fr{80}{10}
+        0 0 300 120 | 0 0 300 80 | 0 80 300 40
+        = A8a
         G;grid-template-rows:minmax(0,1fr){50}
-        0 0 300 0 | 0 0 300 0
-        = A8b: G3
+        0 0 300 50 | 0 0 300 50
+        = A8b
         G;grid-template-rows:minmax(0,1fr) minmax(0,1fr){20}{50}
-        0 0 300 0 | 0 0 300 0 | 0 0 300 0
+        0 0 300 100 | 0 0 300 50 | 0 50 300 50
         = A9
         G;grid-template-rows:minmax(30px,1fr){10}
         0 0 300 30 | 0 0 300 30
-        = A10: G3
+        = A10
         G;grid-template-rows:repeat(3,1fr);row-gap:5px{10}{20}{60}
-        0 0 300 10 | 0 0 300 0 | 0 5 300 0 | 0 10 300 0
-        = A12: G3
+        0 0 300 190 | 0 0 300 60 | 0 65 300 60 | 0 130 300 60
+        = A12
         G;grid-auto-rows:1fr{20}{50}
-        0 0 300 0 | 0 0 300 0 | 0 0 300 0
-        = A13: G3
+        0 0 300 100 | 0 0 300 50 | 0 50 300 50
+        = A13
         G;grid-template-rows:1fr 1fr{20}
-        0 0 300 0 | 0 0 300 0
-        = A14-flex-item: G3
+        0 0 300 40 | 0 0 300 20
+        = A14-flex-item
         ~display:flex;flex-direction:column;width:300px{G;grid-template-rows:auto 1fr auto{20}{100}{30}}
-        0 0 300 50 | 0 0 300 20 | 0 20 300 0 | 0 20 300 30
-        = A14-float: G3
+        0 0 300 150 | 0 0 300 20 | 0 20 300 100 | 0 120 300 30
+        = A14-float
         G;grid-template-rows:auto 1fr auto;float:left{20}{100}{30}
-        0 0 300 50 | 0 0 300 20 | 0 20 300 0 | 0 20 300 30
-        = A14-inline-grid: G3
+        0 0 300 150 | 0 0 300 20 | 0 20 300 100 | 0 120 300 30
+        = A14-inline-grid
         G;grid-template-rows:auto 1fr auto;display:inline-grid{20}{100}{30}
-        0 0 300 50 | 0 0 300 20 | 0 20 300 0 | 0 20 300 30
-        = A14-grid-item: G3
+        0 0 300 150 | 0 0 300 20 | 0 20 300 100 | 0 120 300 30
+        = A14-grid-item
         ~G;{G;grid-template-rows:auto 1fr auto{20}{100}{30}}
-        0 0 300 50 | 0 0 300 20 | 0 20 300 0 | 0 20 300 30
-        = minmax(50%, 1fr): G3
+        0 0 300 150 | 0 0 300 20 | 0 20 300 100 | 0 120 300 30
+        = minmax(50%, 1fr)
         G;grid-template-rows:minmax(50%,1fr){40}
-        0 0 300 0 | 0 0 300 0
-        = minmax(0, 0.5fr): G3
+        0 0 300 40 | 0 0 300 40
+        = minmax(0, 0.5fr)
         G;grid-template-rows:minmax(0,0.5fr){40}
-        0 0 300 0 | 0 0 300 0
-        = 0.5fr, a scroll container: G3
+        0 0 300 20 | 0 0 300 10
+        = 0.5fr, a scroll container
         G;grid-template-rows:0.5fr{overflow:auto{~height:40px}}
-        0 0 300 0 | 0 0 300 0
-        = 0fr: G3
+        0 0 300 40 | 0 0 300 20
+        = 0fr
         G;grid-template-rows:0fr{40}
-        0 0 300 0 | 0 0 300 0
-        = 0fr, a scroll container: G3
+        0 0 300 40 | 0 0 300 40
+        = 0fr, a scroll container
         G;grid-template-rows:0fr{overflow:hidden{~height:40px}}
-        0 0 300 0 | 0 0 300 0
+        0 0 300 40 | 0 0 300 0
         = minmax(0, 0fr), a scroll container
         G;grid-template-rows:minmax(0,0fr){overflow:hidden{~height:40px}}
         0 0 300 0 | 0 0 300 0
-        = 0fr 100px: G3
+        = 0.5fr, a stretched grid item: G4
+        ~G;{G;grid-template-rows:0.5fr{40}}
+        0 0 300 40 | 0 0 300 20
+        = 0.25fr 0.25fr, a stretched grid item: G4
+        ~G;{G;grid-template-rows:0.25fr 0.25fr{40}{20}}
+        0 0 300 60 | 0 0 300 15 | 0 15 300 15
+        = 0fr 100px, a stretched grid item: G4
+        ~G;{G;grid-template-rows:0fr 100px{40}{10}}
+        0 0 300 140 | 0 0 300 0 | 0 0 300 100
+        = 0fr 100px
         G;grid-template-rows:0fr 100px{40}{10}
-        0 0 300 100 | 0 0 300 0 | 0 0 300 100
+        0 0 300 140 | 0 0 300 40 | 0 40 300 100
         ",
     );
 }
@@ -87,35 +99,103 @@ fn rows_of_an_auto_height() {
 fn items_across_a_flexible_row() {
     check(
         "
-        = A11a: G3
+        = A11a
         G;grid-template-rows:1fr 1fr{grid-row:span 2{~height:80px}}
-        0 0 300 0 | 0 0 300 0
-        = A11a with a gap: G3
+        0 0 300 80 | 0 0 300 80
+        = A11a with a gap
         G;grid-template-rows:1fr 1fr;row-gap:10px{grid-row:span 2{~height:80px}}
-        0 0 300 10 | 0 0 300 10
-        = A11b: G3
+        0 0 300 80 | 0 0 300 80
+        = A11b
         G;grid-template-rows:20px 1fr{grid-row:span 2{~height:80px}}
-        0 0 300 20 | 0 0 300 20
-        = 1fr 1fr, the higher item second: G3
+        0 0 300 80 | 0 0 300 80
+        = 1fr 1fr, the higher item second
         G;grid-template-rows:1fr 1fr{grid-area:1 / 1{~height:20px}}{grid-area:1 / 1 / 3{~height:100px}}
-        0 0 300 0 | 0 0 300 0 | 0 0 300 0
-        = 1fr 1fr, the higher item first: G3
+        0 0 300 100 | 0 0 300 50 | 0 0 300 100
+        = 1fr 1fr, the higher item first
         G;grid-template-rows:1fr 1fr{grid-area:1 / 1 / 3{~height:100px}}{grid-area:1 / 1{~height:20px}}
-        0 0 300 0 | 0 0 300 0 | 0 0 300 0
+        0 0 300 100 | 0 0 300 100 | 0 0 300 50
         = minmax(min-content, 1fr) 1fr
         G;position:relative;grid-template-rows:minmax(min-content,1fr) 1fr{grid-row:1 / 3{~height:100px}}{ABS;grid-row:1 / 2}{ABS;grid-row:2 / 3}
         0 0 300 100 | 0 0 300 100 | 0 0 300 100 | 0 100 300 0
         = auto 0fr
         G;position:relative;grid-template-rows:auto 0fr{grid-row:1 / 3{~height:40px}}{ABS;grid-row:1 / 2}{ABS;grid-row:2 / 3}
         0 0 300 40 | 0 0 300 40 | 0 0 300 40 | 0 40 300 0
-        = auto 1fr auto in a column flex container: G3
+        = auto 1fr auto in a column flex container
         ~display:flex;flex-direction:column;width:300px{G;grid-template-rows:auto 1fr auto;grid-template-columns:100px 100px{grid-area:1 / 1 / 3{~height:100px}}{grid-area:2 / 2 / 4{~height:100px}}}{height:10px}
-        0 0 300 200 | 0 0 100 100 | 100 100 100 100 | 0 200 300 10
-        = auto 1fr in a stated height: G3
+        0 0 300 100 | 0 0 100 100 | 100 0 100 100 | 0 100 300 10
+        = auto 1fr in a stated height
         G;height:300px;grid-template-rows:auto 1fr;grid-template-columns:100px 100px{grid-row:1 / 3{~height:100px}}{grid-row:2{~height:10px}}
-        0 0 300 300 | 0 0 100 300 | 100 100 100 200
+        0 0 300 300 | 0 0 100 300 | 100 0 100 300
         ",
     );
+}
+
+/// CSS Grid 2 §6.6: the automatic minimum size of an item across a flexible row is 0. Where the
+/// rows of the first item end up lower than its content, the content lies over the next row.
+#[test]
+fn a_plain_item_across_a_flexible_row() {
+    check(
+        "
+        = max-height
+        G;max-height:60px;grid-template-rows:auto 1fr 20px{grid-row:1 / 3{height:100px}}{10}
+        0 0 300 60 | 0 0 300 40 | 0 0 300 100 | 0 40 300 20
+        = height
+        G;height:100px;grid-template-rows:auto 1fr 20px{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 100 | 0 0 300 80 | 0 0 300 200 | 0 80 300 20
+        = height, minmax(auto, 1fr) 20px
+        G;position:relative;height:50px;grid-template-rows:minmax(auto,1fr) 20px{grid-row:1 / 3{height:100px}}{ABS;grid-row:2 / 3}
+        0 0 300 50 | 0 0 300 50 | 0 0 300 100 | 0 30 300 20
+        = height with room, another flexible row
+        G;height:300px;grid-template-rows:auto 1fr 1fr{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 300 | 0 0 300 150 | 0 0 300 200 | 0 150 300 150
+        = the same, min-content 1fr 1fr
+        G;height:300px;grid-template-rows:min-content 1fr 1fr{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 300 | 0 0 300 150 | 0 0 300 200 | 0 150 300 150
+        = max-height with room, another flexible row
+        G;max-height:300px;grid-template-rows:auto 1fr 1fr{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 300 | 0 0 300 150 | 0 0 300 200 | 0 150 300 150
+        = an auto height, a factor below 1 beside another flexible row
+        G;grid-template-rows:auto 0.5fr 1fr{grid-row:1 / 3{height:120px}}{10}
+        0 0 300 240 | 0 0 300 80 | 0 0 300 120 | 0 80 300 160
+        = an auto height, a factor below 1
+        G;grid-template-rows:min-content 0.5fr 20px{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 220 | 0 0 300 100 | 0 0 300 200 | 0 100 300 20
+        = an auto height, a percentage gap
+        G;row-gap:10%;grid-template-rows:auto 1fr 20px 20px{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 240 | 0 0 300 152 | 0 0 300 200 | 0 176 300 20
+        ",
+    );
+}
+
+/// The next row is clear of the first item. The first two grids are so only because no other
+/// flexible row, no factor below 1 and no percentage gap takes the space.
+#[test]
+fn rows_that_hold_an_item_across_a_flexible_row() {
+    check(
+        "
+        = min-height on the grid
+        G;min-height:100px;grid-template-rows:auto 1fr 20px{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 220 | 0 0 300 200 | 0 0 300 200 | 0 200 300 20
+        = height, room for the content
+        G;height:300px;grid-template-rows:auto 1fr 20px{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 300 | 0 0 300 280 | 0 0 300 200 | 0 280 300 20
+        = another flexible row, min-height on the item
+        G;height:300px;grid-template-rows:auto 1fr 1fr{grid-row:1 / 3;min-height:200px{height:200px}}{10}
+        0 0 300 300 | 0 0 300 200 | 0 0 300 200 | 0 200 300 100
+        = another flexible row, minmax(min-content, 1fr)
+        G;height:300px;grid-template-rows:auto minmax(min-content,1fr) 1fr{grid-row:1 / 3{height:200px}}{10}
+        0 0 300 300 | 0 0 300 200 | 0 0 300 200 | 0 200 300 100
+        ",
+    );
+}
+
+#[test]
+fn a_huge_flex_factor_gives_finite_boxes() {
+    let page = super::boxes("G;grid-template-rows:auto 1fr 1e38fr{20}{100}{10}");
+    let sizes = page.split([' ', '|']).filter(|size| !size.is_empty());
+    let sizes: Vec<f32> = sizes.map(|size| size.parse().unwrap()).collect();
+    assert_eq!(sizes.len(), 16);
+    assert!(sizes.iter().all(|size| size.is_finite()), "{page}");
 }
 
 /// Row 2 of `#11-intrinsic-contribution-producer`: the width of these grids is their
@@ -241,8 +321,27 @@ fn the_automatic_minimum_of_a_definite_space() {
         = rows minmax(auto, 50px): G4
         G;grid-template-rows:minmax(auto,50px){80}
         0 0 300 80 | 0 0 300 80
-        = rows fit-content(20px), a scroll container: G4, #11-css-property-handler-dual-implementation
+        = rows fit-content(20px), a scroll container
         G;grid-template-rows:fit-content(20px){overflow:auto{~height:40px}}
+        0 0 300 20 | 0 0 300 20
+        ",
+    );
+}
+
+/// CSS Grid 2 §12.5 step 2: the grid finds its size from max(minimum, min(content, cap)), here
+/// min(80, 50). In that size the row grows from its minimum of 0 to its growth limit, the cap.
+#[test]
+fn a_scroll_container_in_a_row_with_a_fixed_maximum() {
+    check(
+        "
+        = minmax(auto, 50px)
+        G;grid-template-rows:minmax(auto,50px){overflow:auto{~height:80px}}
+        0 0 300 50 | 0 0 300 50
+        = beside a higher row
+        G;grid-template-rows:minmax(auto,50px) auto{overflow:auto{~height:80px}}{overflow:auto{~height:100px}}
+        0 0 300 150 | 0 0 300 50 | 0 50 300 100
+        = minmax(auto, 50%), auto for the size of the grid: FB-2 of docs/plans/2026-12-flex-baselines.md
+        G;grid-template-rows:minmax(auto,50%){overflow:auto{~height:40px}}
         0 0 300 40 | 0 0 300 40
         ",
     );

@@ -79,6 +79,7 @@ mod ops;
 mod ops_element;
 mod ops_property;
 pub mod pools;
+mod regexp_compile;
 pub(crate) mod resource_limit;
 pub(crate) mod shape;
 mod shape_ops;
@@ -254,6 +255,8 @@ pub(crate) struct VmInner {
     pub(crate) regexp_prototype: Option<ObjectId>,
     /// Identity of the original exec even after RegExp.prototype.exec changes.
     pub(crate) regexp_exec: Option<ObjectId>,
+    // Keep the original flags accessor identities live even after replacement.
+    pub(crate) regexp_flag_getters: [Option<ObjectId>; 9],
     pub(crate) regexp_initial_shape: Option<shape::ShapeId>,
     pub(crate) map_iterator_prototype: Option<ObjectId>,
     pub(crate) set_iterator_prototype: Option<ObjectId>,
@@ -271,6 +274,10 @@ pub(crate) struct VmInner {
     /// The global object (`globalThis`). Used for `this` coercion in
     /// non-strict functions (§10.2.1.2).
     pub(crate) global_object: ObjectId,
+    /// The `[[DeclarativeRecord]]` of the global environment (ECMA-262
+    /// §9.1.1.4); the global object is its `[[ObjectRecord]]`. It lives as long
+    /// as the realm, which is this VM.
+    global_declarative: global_env::GlobalDeclarativeRecord,
     /// Completion value for eval: the last value popped by a PopCompletion
     /// opcode at the script (entry) frame level.
     pub(crate) completion_value: JsValue,
@@ -590,6 +597,11 @@ pub(crate) struct VmInner {
     /// `PrototypeKind::Document`.
     #[cfg(feature = "engine")]
     pub(crate) document_prototype: Option<ObjectId>,
+    /// Document's `[[Unforgeables]]` (Web IDL §3.7.1), never seen by script:
+    /// `create_element_wrapper` defines its properties on each Document
+    /// wrapper, so all of them have the same getter and setter functions.
+    #[cfg(feature = "engine")]
+    pub(crate) document_unforgeables: Option<ObjectId>,
     /// `HTMLSlotElement.prototype` — shared prototype for every
     /// `<slot>` element wrapper (WHATWG HTML §4.12.4).  Carries the
     /// `name` reflected attribute + `assign` / `assignedNodes` /
@@ -2335,6 +2347,9 @@ pub(crate) struct VmInner {
     pub(crate) idb_transaction_states: HashMap<ObjectId, host::indexeddb::IdbTransactionState>,
     /// IDBKeyRange per-`ObjectId` state (§4.7) — the backend range value
     /// stored directly (no JS-side wrapper state needed).
+    ///
+    /// GC contract: nothing to trace; sweep prunes dead keys.  Not cleared on
+    /// [`Vm::unbind`]: the value refers to no entity or connection.
     #[cfg(feature = "engine")]
     pub(crate) idb_key_range_states: HashMap<ObjectId, elidex_indexeddb::IdbKeyRange>,
     /// IDBIndex per-`ObjectId` handle state (§4.6).  Identity tuple +
@@ -2352,6 +2367,13 @@ pub(crate) struct VmInner {
     /// snapshots; sweep prunes dead keys; cleared on [`Vm::unbind`].
     #[cfg(feature = "engine")]
     pub(crate) idb_cursor_states: HashMap<ObjectId, host::indexeddb::IdbCursorState>,
+    /// IDBRecord per-`ObjectId` attribute values.
+    ///
+    /// GC contract: trace marks all three; sweep prunes dead keys.  Not cleared
+    /// on [`Vm::unbind`]: the values are copies that refer to no entity or
+    /// connection.
+    #[cfg(feature = "engine")]
+    pub(crate) idb_record_states: HashMap<ObjectId, host::indexeddb::IdbRecordState>,
     /// IDB interface prototypes (installed once at global registration).
     #[cfg(feature = "engine")]
     pub(crate) idb_factory_prototype: Option<ObjectId>,
@@ -2367,6 +2389,8 @@ pub(crate) struct VmInner {
     pub(crate) idb_transaction_prototype: Option<ObjectId>,
     #[cfg(feature = "engine")]
     pub(crate) idb_key_range_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) idb_record_prototype: Option<ObjectId>,
     #[cfg(feature = "engine")]
     pub(crate) idb_index_prototype: Option<ObjectId>,
     #[cfg(feature = "engine")]

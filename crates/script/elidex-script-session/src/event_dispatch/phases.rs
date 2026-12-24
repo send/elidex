@@ -137,7 +137,6 @@ pub(super) struct ShellDriver<'a, 'ctx> {
     pub engine: &'a mut dyn ScriptEngine,
     pub event: &'a mut DispatchEvent,
     pub ctx: &'a mut ScriptContext<'ctx>,
-    pub saved_target: Entity,
 }
 
 impl PhaseDriver<EventPathItem> for ShellDriver<'_, '_> {
@@ -164,7 +163,7 @@ impl PhaseDriver<EventPathItem> for ShellDriver<'_, '_> {
     }
 
     fn enter(&mut self, item: EventPathItem, phase: EventPhase) -> Entity {
-        item.apply(self.event, self.saved_target);
+        item.apply(self.event);
         self.event.phase = phase;
         item.invocation
     }

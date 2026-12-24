@@ -9,6 +9,7 @@
 //! IDBTransaction (ObjectKind::IdbTransaction) → ... → EventTarget.prototype
 //! IDBObjectStore (ObjectKind::IdbObjectStore)
 //! IDBKeyRange  (ObjectKind::IdbKeyRange)
+//! IDBRecord    (ObjectKind::IdbRecord)
 //! ```
 //!
 //! ## Layering (CLAUDE.md Layering mandate)
@@ -52,8 +53,10 @@ pub(crate) mod factory;
 pub(crate) mod index;
 pub(crate) mod key_range;
 pub(crate) mod object_store;
+mod record;
 mod register;
 pub(crate) mod request;
+mod retrieve;
 mod schedule;
 pub(crate) mod txn;
 pub(crate) mod value;
@@ -197,6 +200,9 @@ pub(crate) struct IdbTransactionState {
     /// order.  Drives auto-commit: emptied list after event dispatch →
     /// commit (§5.9 step 8.3).
     pub(crate) request_list: Vec<ObjectId>,
+    /// The object store handles of this transaction (§2.2.1) by store name.  In an
+    /// upgrade the store of a name can be replaced, and its entry is then too.
+    pub(crate) store_handles: std::collections::HashMap<String, ObjectId>,
     /// What the transaction was aborted with (§5.5 step 5).  `None` does not mean
     /// that it was not aborted: `abort()` gives no error.
     pub(crate) error: Option<ObjectId>,
@@ -240,6 +246,7 @@ impl IdbTransactionState {
             start: elidex_indexeddb::scheduling::StartStage::Waiting,
             backend_txn: None,
             request_list: Vec::new(),
+            store_handles: std::collections::HashMap::new(),
             error: None,
             upgrade_request: None,
             upgrade_handle: None,
@@ -274,6 +281,8 @@ pub(crate) struct IdbDatabaseState {
 pub(crate) struct IdbObjectStoreState {
     pub(crate) db_name: String,
     pub(crate) store_name: String,
+    /// The store the handle was made for.
+    pub(crate) id: Option<elidex_indexeddb::SourceId>,
     /// Owning `IDBTransaction` `ObjectId`.
     pub(crate) transaction: Option<ObjectId>,
     /// Per-store-instance `IDBIndex` handle cache (§4.5 `index()` NOTE:
@@ -293,9 +302,20 @@ pub(crate) struct IdbIndexState {
     pub(crate) db_name: String,
     pub(crate) store_name: String,
     pub(crate) index_name: String,
+    /// The index the handle was made for; `None` if its creation failed.
+    pub(crate) id: Option<elidex_indexeddb::SourceId>,
     /// The `IDBObjectStore` handle that vended this index (`index.objectStore`
     /// + the source store for cursors opened on the index).
     pub(crate) object_store: ObjectId,
+}
+
+/// The attribute values of an `IDBRecord`, keyed in
+/// [`super::super::VmInner::idb_record_states`].  A copy that refers to no
+/// connection or document, so neither an unbind nor a new backend clears it.
+pub(crate) struct IdbRecordState {
+    pub(crate) key: JsValue,
+    pub(crate) primary_key: JsValue,
+    pub(crate) value: JsValue,
 }
 
 /// Per-`IDBCursor` / `IDBCursorWithValue` state, keyed in

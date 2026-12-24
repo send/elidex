@@ -726,17 +726,12 @@ fn visit_pattern_binding(
     match &pat.kind {
         PatternKind::Error => {}
         PatternKind::Identifier(name) => {
-            let name = *name;
-            let pat_span = pat.span;
-            let scope = if kind == BindingKind::Var {
-                let vs = state.var_scope();
-                // S7: the catch scopes that a hoisted var passes through
-                state.check_var_catch_conflict(prog, name, pat_span, vs);
-                vs
+            if kind == BindingKind::Var {
+                state.declare_var(prog, *name, pat.span);
             } else {
-                state.current_scope()
-            };
-            state.add_binding(prog, scope, name, kind, pat_span, kind == BindingKind::Var);
+                let scope = state.current_scope();
+                state.add_binding(prog, scope, *name, kind, pat.span, false);
+            }
         }
         PatternKind::Expression(e) => visit_expr(prog, state, *e),
         PatternKind::Assign { left, right } => {

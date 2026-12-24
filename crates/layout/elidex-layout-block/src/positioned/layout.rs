@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
-use elidex_plugin::{Point, Rect, Size, Vector, WritingModeContext};
+use elidex_plugin::{Point, Position, Rect, Size, Vector, WritingModeContext};
 
 use crate::{
     adjust_min_max_for_border_box, clamp_min_max, get_style, horizontal_pb, resolve_min_max,
@@ -110,24 +110,40 @@ pub fn lays_out_fixed_descendants(dom: &EcsDom, entity: Entity, has_viewport: bo
         || try_get_style(dom, entity).is_some_and(|style| style.has_transform)
 }
 
-/// The box that contains a box with this `position` which `owner` lays out: `owner`, but for a
-/// fixed box only if it is transformed (CSS Transforms 1 §2). `None` is the viewport or the
-/// initial containing block.
+/// Whether an owner of positioned descendants with this style contains a box with this
+/// `position`: a fixed one only if the owner is transformed (CSS Transforms 1 §2).
+fn contains_position(owner: &elidex_plugin::ComputedStyle, position: Position) -> bool {
+    position != Position::Fixed || owner.has_transform
+}
+
+/// The box against which layout places a box with this `position` that `owner` lays out:
+/// `owner`, or `None` for the viewport or the initial containing block.
 fn containing_box(
     owner: Option<(Entity, &elidex_plugin::ComputedStyle)>,
-    position: elidex_plugin::Position,
+    position: Position,
 ) -> Option<(Entity, &elidex_plugin::ComputedStyle)> {
-    owner.filter(|(_, style)| position != elidex_plugin::Position::Fixed || style.has_transform)
+    owner.filter(|(_, style)| contains_position(style, position))
 }
 
 /// The box that contains this absolutely positioned box; `None` for the viewport and the
-/// initial containing block. It is for readers after layout, and finds the box that layout
-/// used: the way up from [`collect_positioned_descendants`](super::collect_positioned_descendants),
-/// which goes down the node tree to the first owners.
+/// initial containing block. It is for readers after layout. It goes up the node tree: an
+/// absolute box is in the first owner of positioned descendants, a fixed one in the first that
+/// is also transformed. Layout uses the same box, but for a fixed box in a positioned box
+/// without a transform: layout places that one against the viewport, also if a box further out
+/// is transformed (`#11-fixed-box-in-positioned-box-ignores-outer-transform`).
 #[must_use]
 pub fn containing_box_of(dom: &EcsDom, entity: Entity) -> Option<Entity> {
+    let position = dom
+        .world()
+        .get::<&elidex_plugin::ComputedStyle>(entity)
+        .ok()?
+        .position;
+    containing_box_around(dom, entity, position)
+}
+
+/// The nearest box around `entity`, not itself, that contains a box with this `position`.
+fn containing_box_around(dom: &EcsDom, entity: Entity, position: Position) -> Option<Entity> {
     let style = |node| dom.world().get::<&elidex_plugin::ComputedStyle>(node).ok();
-    let position = style(entity)?.position;
     let mut current = entity;
     for _ in 0..MAX_ANCESTOR_DEPTH {
         current = dom.get_parent(current)?;
@@ -137,11 +153,33 @@ pub fn containing_box_of(dom: &EcsDom, entity: Entity) -> Option<Entity> {
         let Some(style) = style(current) else {
             continue;
         };
-        if super::owns_positioned_descendants(&style) || dom.get_parent(current).is_none() {
-            return containing_box(Some((current, &style)), position).map(|(owner, _)| owner);
+        let is_owner =
+            super::owns_positioned_descendants(&style) || dom.get_parent(current).is_none();
+        if is_owner && contains_position(&style, position) {
+            return Some(current);
         }
     }
     None
+}
+
+/// Whether `found`, the answer of [`containing_box_of`] for a box with this `position`, agrees
+/// with the box that layout uses for it.
+fn agrees_with_layout(
+    dom: &EcsDom,
+    found: Option<Entity>,
+    owner: Option<(Entity, &elidex_plugin::ComputedStyle)>,
+    position: Position,
+) -> bool {
+    let used = containing_box(owner, position).map(|(entity, _)| entity);
+    // #11-fixed-box-in-positioned-box-ignores-outer-transform: `owner` is not transformed, so
+    // layout uses the viewport, but a box around `owner` is transformed.
+    let is_that_slot = || {
+        position == Position::Fixed
+            && used.is_none()
+            && found.is_some()
+            && owner.is_some_and(|(owner, _)| found == containing_box_around(dom, owner, position))
+    };
+    found == used || is_that_slot()
 }
 
 /// CSS Writing Modes 4 §8.1: the initial containing block and viewport
@@ -178,10 +216,11 @@ pub fn layout_absolutely_positioned(
 ) {
     let style = get_style(dom, entity);
     let containing = containing_box(owner, style.position);
-    debug_assert_eq!(
+    debug_assert!(
+        agrees_with_layout(dom, containing_box_of(dom, entity), owner, style.position),
+        "the containing block that readers find is the one of this layout: {:?}, {:?}",
         containing_box_of(dom, entity),
         containing.map(|(entity, _)| entity),
-        "the containing block that readers find is the one of this layout"
     );
     let owner_flow = containing_block_flow(dom, containing, env);
     let wm = WritingModeContext::new(style.writing_mode, style.direction);

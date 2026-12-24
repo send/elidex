@@ -100,8 +100,17 @@ pub enum Op {
     // ── Global access ───────────────────────────────────────────────
     /// Operands: u32 (constant index for name), u32 (inline cache slot). `[ -- value]`
     GetGlobal,
-    /// Operand: u32 (constant index for name). `[value -- value]`
+    /// Operands: u32 (constant index for name), u32 (inline cache slot).
+    /// `[value -- value]`
     SetGlobal,
+    /// Operand: u32 (constant index for name). `[value -- value]`  ECMA-262
+    /// §9.1.1.4.4 InitializeBinding for a top-level `let`, `const` or `class`.
+    /// It runs once for each declaration, so it has no inline cache.
+    InitializeGlobalBinding,
+    /// Operand: u32 (constant index of a `GlobalDeclarations`).
+    /// `[function... -- ]`  ECMA-262 §16.1.7 GlobalDeclarationInstantiation;
+    /// the function objects are in the order of the table's names.
+    GlobalDeclarationInstantiation,
 
     // ── Property access ─────────────────────────────────────────────
     /// Operand: u32 (constant index for name), u32 (property IC index). `[object -- value]`
@@ -201,6 +210,10 @@ pub enum Op {
     /// Operand: u16 (local index), u8 (0=postfix, 1=prefix). `[ -- value]`
     IncLocal,
     DecLocal,
+    /// Operands: u32 (name constant), u32 (inline cache slot), u8 (prefix
+    /// flag). `[ -- value]`
+    IncGlobal,
+    DecGlobal,
     /// Operand: u32 (name constant), u8 (prefix flag). `[object -- value]`
     IncProp,
     DecProp,
@@ -504,6 +517,8 @@ impl Op {
             | Self::SetUpvalue
             | Self::GetGlobal
             | Self::SetGlobal
+            | Self::InitializeGlobalBinding
+            | Self::GlobalDeclarationInstantiation
             | Self::GetProp
             | Self::SetProp
             | Self::GetElem
@@ -545,6 +560,8 @@ impl Op {
             | Self::Void
             | Self::IncLocal
             | Self::DecLocal
+            | Self::IncGlobal
+            | Self::DecGlobal
             | Self::IncProp
             | Self::DecProp
             | Self::IncElem
@@ -750,7 +767,8 @@ impl Op {
             | Self::FreshLocal => 2,
             Self::IncLocal | Self::DecLocal => 3,
             Self::PushConst
-            | Self::SetGlobal
+            | Self::InitializeGlobalBinding
+            | Self::GlobalDeclarationInstantiation
             | Self::DeleteProp
             | Self::GetPrivate
             | Self::SetPrivate
@@ -778,7 +796,12 @@ impl Op {
             | Self::DefineMethod
             | Self::DefineGetter
             | Self::DefineSetter => 5,
-            Self::GetGlobal | Self::GetProp | Self::SetProp | Self::PushExceptionHandler => 8,
+            Self::GetGlobal
+            | Self::SetGlobal
+            | Self::GetProp
+            | Self::SetProp
+            | Self::PushExceptionHandler => 8,
+            Self::IncGlobal | Self::DecGlobal => 9,
         }
     }
 }

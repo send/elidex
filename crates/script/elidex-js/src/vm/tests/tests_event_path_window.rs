@@ -529,3 +529,20 @@ fn retained_event_script_dispatch_does_not_invoke_or_replace_accessors() {
         "27,27,27,true,27,27,27,6,0"
     );
 }
+
+#[test]
+fn script_load_at_the_window_targets_the_window() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        let result='';
+        window.addEventListener('load',e=>{
+            result=[e.target===window,e.currentTarget===window].join(',');
+        });
+        window.dispatchEvent(new Event('load'));
+        result;
+    "
+        ),
+        "true,true"
+    );
+}

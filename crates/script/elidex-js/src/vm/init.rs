@@ -221,6 +221,7 @@ impl Vm {
                 function_has_instance: None,
                 regexp_prototype: None,
                 regexp_exec: None,
+                regexp_flag_getters: [None; 9],
                 regexp_initial_shape: None,
                 map_iterator_prototype: None,
                 set_iterator_prototype: None,
@@ -235,6 +236,7 @@ impl Vm {
                 string_iterator_prototype: None,
                 // Placeholder — immediately replaced by register_globals().
                 global_object: ObjectId(0),
+                global_declarative: super::global_env::GlobalDeclarativeRecord::default(),
                 completion_value: JsValue::Undefined,
                 saved_completion_stack: Vec::new(),
                 current_exception: JsValue::Undefined,
@@ -347,6 +349,8 @@ impl Vm {
                 document_fragment_prototype: None,
                 #[cfg(feature = "engine")]
                 document_prototype: None,
+                #[cfg(feature = "engine")]
+                document_unforgeables: None,
                 #[cfg(feature = "engine")]
                 html_slot_prototype: None,
                 #[cfg(feature = "engine")]
@@ -776,6 +780,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 idb_cursor_states: HashMap::new(),
                 #[cfg(feature = "engine")]
+                idb_record_states: HashMap::new(),
+                #[cfg(feature = "engine")]
                 idb_factory_prototype: None,
                 #[cfg(feature = "engine")]
                 idb_request_prototype: None,
@@ -789,6 +795,8 @@ impl Vm {
                 idb_transaction_prototype: None,
                 #[cfg(feature = "engine")]
                 idb_key_range_prototype: None,
+                #[cfg(feature = "engine")]
+                idb_record_prototype: None,
                 #[cfg(feature = "engine")]
                 idb_index_prototype: None,
                 #[cfg(feature = "engine")]

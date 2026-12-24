@@ -57,6 +57,7 @@ impl VmInner {
             completion_value: self.completion_value,
             saved_completion_stack: &self.saved_completion_stack,
             current_exception: self.current_exception,
+            regexp_flag_getters: &self.regexp_flag_getters,
             proto_roots: [
                 self.string_prototype,
                 self.symbol_prototype,
@@ -286,6 +287,10 @@ impl VmInner {
                 None,
                 #[cfg(feature = "engine")]
                 self.document_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.document_unforgeables,
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]
@@ -1061,7 +1066,7 @@ impl VmInner {
                 self.intersection_observer_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
-                // M4-12 slot #11-indexed-db-vm: the 11 IndexedDB interface
+                // M4-12 slot #11-indexed-db-vm: the 12 IndexedDB interface
                 // prototypes are cached in `VmInner` and reused for every
                 // host-created IDB object, so they must be rooted here —
                 // otherwise deleting/severing a global IDB constructor could
@@ -1094,6 +1099,10 @@ impl VmInner {
                 None,
                 #[cfg(feature = "engine")]
                 self.idb_key_range_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.idb_record_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]
@@ -1228,6 +1237,7 @@ impl VmInner {
             #[cfg(not(feature = "engine"))]
             subclass_array_ctor_roots: &[],
             global_object: self.global_object,
+            global_declarative: &self.global_declarative,
             html_element_constructor: self.html_element_constructor,
             object_constructor: self.object_constructor,
             upvalues: &self.upvalues,
@@ -1515,6 +1525,8 @@ impl VmInner {
             &self.idb_index_states,
             #[cfg(feature = "engine")]
             &self.idb_cursor_states,
+            #[cfg(feature = "engine")]
+            &self.idb_record_states,
             #[cfg(feature = "engine")]
             &self.crypto_key_js_cache,
             #[cfg(feature = "engine")]

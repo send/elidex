@@ -4,12 +4,13 @@
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
+    block::AxisSizing,
     content_alignment::{ContentAlignment, ContentDistribution},
-    effective_align, sanitize_border, FormattingDispatch, LayoutEnv, LayoutInput,
+    effective_align, sanitize_border, FormattingDispatch, LayoutEnv, LayoutInput, UsedAssignment,
 };
 use elidex_plugin::{
     AlignmentSafety, ComputedStyle, CssSize, Display, EdgeSizes, GridAutoFlow, GridLine,
-    JustifyItems, JustifySelf, Rect, Size, TrackSize, WritingModeContext,
+    JustifyItems, JustifySelf, LayoutBox, Rect, Size, TrackBreadth, TrackSize, WritingModeContext,
 };
 
 use elidex_layout_block::block::resolve_margin;
@@ -189,6 +190,18 @@ pub(crate) fn measure_item_content(
         } else {
             None
         };
+        // The item's own inline axis keeps its stated size and limits
+        // (#11-intrinsic-contribution-producer).
+        let mut subgridded = item.subgridded(owner_flow.is_horizontal());
+        if child_style.writing_mode.is_horizontal() {
+            subgridded.width = false;
+        } else {
+            subgridded.height = false;
+        }
+        let assigned = UsedAssignment {
+            subgridded,
+            ..Default::default()
+        };
 
         // Min-content probe: layout at near-zero width (CSS Grid §12.3).
         // Save descendant styles first — layout probes can mutate styles
@@ -196,6 +209,7 @@ pub(crate) fn measure_item_content(
         let saved_styles = elidex_layout_block::save_descendant_styles(dom, item.entity);
         let min_input = LayoutInput {
             item_context: elidex_layout_block::ItemContext::Independent,
+            assigned,
             containing: probe_area(1.),
             subgrid: probe_subgrid,
             ..LayoutInput::probe(
@@ -215,6 +229,7 @@ pub(crate) fn measure_item_content(
         // Max-content probe: layout at container width.
         let max_input = LayoutInput {
             item_context: elidex_layout_block::ItemContext::Independent,
+            assigned,
             containing: probe_area(container_inline),
             subgrid: probe_subgrid,
             ..LayoutInput::probe(
@@ -260,6 +275,7 @@ pub(crate) fn column_contributions(
                 span: item.col_span,
                 min_content: min + margin,
                 max_content: max + margin,
+                minimum: None,
             }
         })
         .collect()
@@ -296,20 +312,99 @@ pub(super) fn row_contributions(
             }
             let lb = env.dispatch.layout(dom, item.entity, &input).layout_box;
             let outer = lb.margin_box().size;
-            item.row_measurement = Some((inline, lb));
             let extent = if horizontal {
                 outer.height
             } else {
                 outer.width
             };
+            item.row_measurement = Some((inline, lb));
             track::TrackContribution {
                 start: item.row_start,
                 span: item.row_span,
                 min_content: extent,
                 max_content: extent,
+                minimum: None,
             }
         })
         .collect()
+}
+
+/// Set the minimum contributions (CSS Grid 2 §12.5 step 2) to the measured rows: where they do
+/// not depend on whether `min-height` is 0 or `auto`, and for the other items in one flexible
+/// row with `from_rows`, as if it were `auto`. The rest stay `None`
+/// (#11-grid-track-ignores-minimum-contribution).
+///
+/// `from_rows`: the rows, or a parent, gave the grid its size, and no percentage resolves
+/// against it.
+pub(crate) fn set_row_minimums(
+    dom: &EcsDom,
+    items: &[GridItem],
+    contributions: &mut [track::TrackContribution],
+    definitions: &[TrackSize],
+    from_rows: bool,
+    horizontal: bool,
+) {
+    for (item, contribution) in items.iter().zip(contributions) {
+        let Some((_, lb)) = &item.row_measurement else {
+            continue;
+        };
+        let style = elidex_layout_block::get_style(dom, item.entity);
+        let extent = contribution.min_content;
+        let across_flexible = definitions
+            .iter()
+            .skip(item.row_start)
+            .take(item.row_span)
+            .any(track::is_flexible_definition);
+        let scrolls = style.overflow_x.allows_programmatic_scroll()
+            || style.overflow_y.allows_programmatic_scroll();
+        // §6.6: the automatic minimum size is 0 for a scroll container, and for an item that
+        // spans several tracks of which one is flexible.
+        let no_automatic_minimum = if item.row_span == 1 {
+            scrolls
+        } else {
+            across_flexible
+        };
+        contribution.minimum = if no_automatic_minimum {
+            Some(minimum_contribution_without_automatic_minimum(
+                &style, item, lb, horizontal, extent,
+            ))
+        } else {
+            (item.row_span == 1 && across_flexible && from_rows).then_some(extent)
+        };
+    }
+}
+
+/// The minimum contribution to the rows of an item whose automatic minimum size is 0: the
+/// measured `extent` where the preferred size is a length, and otherwise the outer size at the
+/// minimum size.
+fn minimum_contribution_without_automatic_minimum(
+    style: &ComputedStyle,
+    item: &GridItem,
+    lb: &LayoutBox,
+    horizontal: bool,
+    extent: f32,
+) -> f32 {
+    let assigned = UsedAssignment {
+        subgridded: item.subgridded(horizontal),
+        ..Default::default()
+    };
+    let sizing = AxisSizing::for_box(style, assigned, !horizontal);
+    let (content, edges) = if horizontal {
+        (
+            lb.content.size.height,
+            lb.padding.vertical() + lb.border.vertical(),
+        )
+    } else {
+        (
+            lb.content.size.width,
+            lb.padding.horizontal() + lb.border.horizontal(),
+        )
+    };
+    if sizing.specified(None, edges).is_some() {
+        extent
+    } else {
+        extent - content + sizing.constrained(0.0, None, edges)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -319,12 +414,32 @@ pub(super) fn row_contributions(
 /// Convert percentage tracks to auto (CSS Grid §7.2.1).
 ///
 /// When the available size on an axis is indefinite, percentage-sized tracks
-/// are treated as auto so that intrinsic content sizing takes over.
+/// are treated as auto so that intrinsic content sizing takes over. Their maximum is written
+/// `max-content`, which §12.5 treats like `auto`: such a track is not stretched (§12.8).
+/// A percentage inside `minmax()` is a fixed 0 and not yet `auto`
+/// (#11-grid-track-ignores-minimum-contribution). Only the maximum beside an `auto` minimum is
+/// written `max-content` too: as a fixed 0 it would limit the contributions of items to 0.
 pub(crate) fn percentage_tracks_to_auto(defs: Vec<TrackSize>) -> Vec<TrackSize> {
+    let auto = || {
+        TrackSize::MinMax(
+            Box::new(TrackBreadth::Auto),
+            Box::new(TrackBreadth::MaxContent),
+        )
+    };
+    let fixed = |breadth: Box<TrackBreadth>| match *breadth {
+        TrackBreadth::Percentage(_) => Box::new(TrackBreadth::Length(0.0)),
+        _ => breadth,
+    };
     defs.into_iter()
         .map(|def| match def {
-            TrackSize::Percentage(_) => TrackSize::Auto,
-            TrackSize::FitContent(cap) if cap.used_value(None).is_none() => TrackSize::Auto,
+            TrackSize::Percentage(_) => auto(),
+            TrackSize::FitContent(cap) if cap.used_value(None).is_none() => auto(),
+            TrackSize::MinMax(min, max)
+                if *min == TrackBreadth::Auto && matches!(*max, TrackBreadth::Percentage(_)) =>
+            {
+                auto()
+            }
+            TrackSize::MinMax(min, max) => TrackSize::MinMax(fixed(min), fixed(max)),
             other => other,
         })
         .collect()
@@ -616,6 +731,7 @@ pub fn compute_grid_intrinsic(
                 span: item.col_span,
                 min_content: sizes.min_content,
                 max_content: sizes.max_content,
+                minimum: None,
             }
         })
         .collect();
@@ -649,6 +765,7 @@ pub fn compute_grid_intrinsic(
         collapsed: &collapsed,
         available: Some(0.0),
         gap,
+        equal_shares: false,
         stretch: false,
     });
     for track in &mut col_tracks {

@@ -18,7 +18,7 @@ value worked out by hand and not run.
 |---|---|
 | G0 | Nothing but one repair: `repeat(auto-fit, minmax(100px, 1fr))` fills the grid. The layout also counts a subgrid's padding once (see below). |
 | G1 | `auto` rows and columns share the space that is left (`align-content` / `justify-content` of `normal` or `stretch`) where the size is definite; a `0fr` track takes none of it. `max-height` works beside `height`. |
-| G2 | `min-height` and `max-height` of a grid work; a scrolling item in a row that is too high for the grid scrolls. `1fr` and `auto` rows, `align-content` and a percentage `row-gap` use the limited height: `display: grid; place-items: center; min-height: 100vh` centres its item in the window. A vertical grid obeys `min-width` and `max-width`. |
+| G2 | `min-height` and `max-height` of a grid work; a scrolling item in a row that is too high for the grid scrolls. `1fr` and `auto` rows, `align-content` and a percentage `row-gap` use the limited height: `display: grid; align-items: center; justify-items: center; min-height: 100vh` centres its item in the window. A vertical grid obeys `min-width` and `max-width`. |
 | G3 | A `1fr` row in a grid with `height: auto` is as high as its content. Today it is 0 and the content overflows. |
 | G4 | A `1fr` track is not smaller than the content of an item with `min-width: auto` / `min-height: auto`: `1fr 1fr` columns of 100px with an 80px box give 80 and 20. |
 
@@ -44,7 +44,7 @@ are measured with `GridTrackList::Subgrid` written into the computed style by th
   size. Where both do (a positioned grid, limited in the parent's measurement and again by the parent), they agree.
 - **C. The number of layouts.** Track sizing is arithmetic over contributions that main already has.
 - **D. No page is worse than main after any PR**, by three measures: the box of the grid, the place of what
-  follows it or stands in a later track, and overlap of items. Two kinds of exception are accepted (§7).
+  follows it or stands in a later track, and overlap of items. Three kinds of exception are accepted (§7).
 - **E. One reading of the minimum.** Flex and grid read the computed `min-width` / `min-height` as it is.
 - **F. Known and definite.** Free space, gaps and alignment read a known height. A percentage needs a definite one.
 
@@ -70,7 +70,7 @@ are measured with `GridTrackList::Subgrid` written into the computed style by th
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| CSS GRID 2 §12 Grid Layout Algorithm | steps 2 and 3 | find the size (phase 1); size the grid in it (phase 2); a stated or assigned size: phase 2 alone | `layout_grid` (G2) | ✓ | yes |
+| CSS GRID 2 §12 Grid Layout Algorithm | steps 2 and 3 | find the size (phase 1); size the grid in it (phase 2); a stated or assigned size: phase 2 in it | `layout_grid` (G2) | ✓ | yes |
 | CSS GRID 2 §9 Subgrids | the subgridded dimension | "as are any specified width/height constraints": no stated size and no limits on that axis (G2); the edges count once (G0). Not in the two column probes for the item's own inline axis: S4 (§4.2) | `for_box` of `AxisSizing`; `GridItemSizing::resolve`; `layout_grid` | ✗ | yes |
 | CSS GRID 2 §12.1 Grid Sizing Algorithm | steps 1 to 4 | columns, then rows (main). Steps 3 and 4, "re-resolve […] (once only)" where a min-content contribution changed: not built, slot (§8) | `layout_grid` | ✗ | yes |
 | CSS GRID 2 §12.2 Track Sizing Terminology | min and max track sizing function; available grid space; free space | `<flex>` and `fit-content()` have the minimum `auto`; definite, indefinite; "clamp the available grid space" | `initialize_track`; `layout_grid` | ✓ | yes |
@@ -80,7 +80,7 @@ are measured with `GridTrackList::Subgrid` written into the computed style by th
 | CSS GRID 2 §12.7 Expand Flexible Tracks | used flex fraction | zero; definite (main; phase 2); indefinite (phase 1, G3); the redo at a limit: the size of phase 1 between the limits (G2) | `distribute_fr` | ✓ | yes |
 | CSS GRID 2 §12.7.1 Find the Size of an fr | steps 1 to 5 | flex factor sum below 1; restart with inflexible tracks; the crossed gutters | `fr_size` (NEW, G3) | ✓ | yes |
 | CSS GRID 2 §12.8 Stretch auto Tracks | divide the free space | `normal`, `stretch`; other values; definite space (G1), also phase 2 (G2); indefinite with a definite minimum: phase 2 in that minimum | `stretch_auto_tracks` | ✓ | yes |
-| CSS GRID 2 §6.6 Automatic Minimum Size of Grid Items | the three conditions; the clamp by a fixed maximum | scrollable overflow; no track with an `auto` minimum; several tracks, one flexible. The clamp, and the limited contributions of §12.5 step 2, come with G4 for both phases | `minimum_contribution` (NEW, G4) | ✗ | yes |
+| CSS GRID 2 §6.6 Automatic Minimum Size of Grid Items | the three conditions; the clamp by a fixed maximum | scrollable overflow; no track with an `auto` minimum; several tracks, one flexible. The clamp, and the limited contributions of §12.5 step 2, come with G4 for both phases, but for scroll containers in one row: their limited contribution is in G2 (§4.1) | `minimum_contribution` (NEW, G4) | ✗ | yes |
 | CSS GRID 2 §7.2.1 Track Sizes | percentage rows | definite; indefinite: `auto`. Inside `minmax()`: as main until G4 (rows) and row 2 of the intrinsic plan (the measure). The resolution in phase 2 is FB-2's | `percentage_tracks_to_auto` | ✗ | yes |
 | CSS GRID 2 §7.2.3.2 Repeat-to-fill: auto-fill and auto-fit repetitions | a collapsed track | "a fixed track sizing function of 0px"; its gutters. The count is AR's | `collapse_empty_auto_tracks` (G0) | ✗ | yes |
 | CSS GRID 2 §11.5 Aligning the Grid: the justify-content and align-content properties | align the tracks in the content box | block axis: the space of phase 2 | `distribute_tracks` (G2) | ✓ | yes |
@@ -92,9 +92,8 @@ are measured with `GridTrackList::Subgrid` written into the computed style by th
 ### §3.1 User-input touch audit
 
 Every site reads author CSS: track lists, limits, gaps, the content distribution properties and item sizes. Not
-changed beside them: the number of repetitions (AR of the baseline plan) and `compute_grid_fragmentation`. Not
-covered: `fit-content(<percentage>)`, which the style crate resolves against the viewport's width (resolve.rs of
-elidex-css-grid) before the grid sees it; its receiver is `#11-grid-fit-content-track-grammar` (L1).
+changed beside them: the number of repetitions (AR of the baseline plan) and `compute_grid_fragmentation`. A
+percentage in `fit-content()` comes to the grid as it is (#1280): of an unknown height it is `auto` (§4.6).
 
 Quoted from `webref body css-grid-2 <anchor>`:
 
@@ -135,6 +134,10 @@ pub(crate) struct TrackInput<'a> {                                   // (NEW, G0
     /// The available grid space (§12.2). `None` is indefinite: phase 1, under a max-content constraint (§5.2).
     pub(crate) available: Option<f32>,
     pub(crate) gap: f32,
+    /// §12.6 in a definite space: `true` for the rows; `false` for the columns, which take their growth limits. (G2)
+    pub(crate) equal_shares: bool,
+    /// Whether a flexible track, too, takes `minimum` (§4.4). (G2; removed by G3)
+    pub(crate) flexible_minimum: bool,
     /// The content distribution is `normal` or `stretch` (§12.8). (set by G1)
     pub(crate) stretch: bool,
 }
@@ -158,13 +161,13 @@ gives `minmax(auto, 1fr)` a base and a limit from its items and a plain `1fr` no
 
 | Step | On main | In this plan |
 |---|---|---|
-| §12.4 | exists. A percentage of an indefinite space is `auto` by `percentage_tracks_to_auto` in the caller; a percentage inside `minmax()` resolves against 0 | G0: a collapsed track is a fixed 0. G1: the rewrite of a plain percentage gives a track that is initialized like `auto` (base 0, infinite limit) and has `max_fn` `MaxContent`: sized like `auto` in §12.4 to §12.7 (§12.5: "auto max track sizing functions are treated the same as max-content except where explicitly specified otherwise"), and outside the set of §12.8, where a row that is a percentage must not take the free space. A percentage inside `minmax()` stays as main until G4: by §7.2.1 it is `auto`, but that needs the clamp of §6.6 (rows `minmax(10%, 50px)` with 80px of content are 50 on main, right, and would be 80), and in the measure it needs row 2 of the intrinsic plan (controls in §5) |
-| §12.5 steps 2, 3 | exist. The base takes the min-content contribution. An item that crosses a flexible track is counted for the other tracks it crosses | G3: such an item leaves steps 2 and 3 for step 4 where `available` is `None`, or where its `minimum` is `Some`. In every other space it stays, as main, until G4 (condition D: the page `auto 1fr auto` of §5). There a track with `written_minimum` also keeps main's base and limit (condition D: `minmax(auto, 1fr) minmax(auto, 1fr)` in 100px with an 80px item is 80 and 20 on main, and right) |
-| §12.5 step 4 | missing | G3. It runs the sub-steps 3.1, 3.2 and 3.3 in that order, each for the flexible tracks its text names, and each only for what the one before left. 3.1 serves every intrinsic minimum: with the min-content contribution where `available` is `None` (the limited one comes with G4), with `minimum` where that is `Some`. 3.2 gives a `min-content` or `max-content` minimum the min-content contribution. 3.3, only where `available` is `None`, gives an `auto` or `max-content` minimum the max-content contribution. Contributions count less the crossed gutters. The items are taken "together, rather than grouped by span size": a track gets the largest increase that any one item plans for it (the planned increase of §12.5.1), not the sum over items. The space goes by flex factor; where the factors sum to less than 1, that part by factor and the rest in equal parts, and for a sum of 0 (`0fr 0fr`) all in equal parts, so nothing divides by 0. G4: every definite space |
+| §12.4 | exists. A percentage of an indefinite space is `auto` by `percentage_tracks_to_auto` in the caller; a percentage inside `minmax()` resolves against 0 | G0: a collapsed track is a fixed 0. G1: the rewrite of a plain percentage gives a track that is initialized like `auto` (base 0, infinite limit) and has `max_fn` `MaxContent`: sized like `auto` in §12.4 to §12.7 (§12.5: "auto max track sizing functions are treated the same as max-content except where explicitly specified otherwise"), and outside the set of §12.8, where a row that is a percentage must not take the free space. A percentage inside `minmax()` stays as main until G4: by §7.2.1 it is `auto`, but that needs the clamp of §6.6 (rows `minmax(10%, 50px)` with 80px of content are 50 on main, right, and would be 80), and in the measure it needs row 2 of the intrinsic plan (controls in §5). So from G2 `percentage_tracks_to_auto` makes it a fixed 0 for both phases; else phase 2 would resolve it against `content` and move a grid without a limit |
+| §12.5 steps 2, 3 | exist. The base takes the min-content contribution. An item that crosses a flexible track is counted for the other tracks it crosses | G2: where `available` is `None`, an item in one row whose `minimum` is `Some` gives a track with an `auto` minimum the limited contribution as its base: max(`minimum`, min(min-content contribution, cap)), the cap being the fixed maximum or the argument of `fit-content()`. Such an item does not raise a fixed growth limit above the base either, in both phases; else phase 2 would share S by other limits than phase 1. A percentage maximum is no cap in phase 1 (§7.2.1), so beside an `auto` minimum `percentage_tracks_to_auto` writes `max-content` and not the fixed 0. G3: an item that crosses a flexible track leaves steps 2 and 3 for step 4 where `available` is `None`, or where its `minimum` is `Some`. In every other space it stays, as main, until G4 (condition D: the page `auto 1fr auto` of §5). There a track with `written_minimum` also keeps main's base and limit (condition D: `minmax(auto, 1fr) minmax(auto, 1fr)` in 100px with an 80px item is 80 and 20 on main, and right) |
+| §12.5 step 4 | missing | G3. It runs the sub-steps 3.1, 3.2 and 3.3 in that order, each for the flexible tracks its text names, and each only for what the one before left. 3.1 serves every intrinsic minimum: with the min-content contribution where `available` is `None` (the limited one comes with G4; G2 has it in step 2 for scroll containers in one row), with `minimum` where that is `Some`. 3.2 gives a `min-content` or `max-content` minimum the min-content contribution. 3.3 gives a `max-content` minimum the max-content contribution in every space, and an `auto` minimum only where `available` is `None`. Contributions count less the crossed gutters. The items are taken "together, rather than grouped by span size": a track gets the largest increase that any one item plans for it (the planned increase of §12.5.1), not the sum over items. The space goes by flex factor; where the factors sum to less than 1, that part by factor and the rest in equal parts, and for a sum of 0 (`0fr 0fr`) all in equal parts, so nothing divides by 0. G4: every definite space |
 | §12.5 step 5 | exists for tracks that are not flexible. With no contributions it is skipped, and §12.6 shares the space among the tracks | G3. `None`: all tracks, always. `Some`: as main (measurement): `compute_grid_intrinsic` reads the infinite limit of a flexible track as its max-content size, so the C-inline-grid pages keep 300. G1 removes the skip: §12.8 then gives two empty `auto` columns their 150 and 150 |
-| §12.6 | R5: every track takes its growth limit. Right where the space is indefinite | G2, for rows in a definite space: equal shares, frozen at the growth limit, and the size is the base that results. Measured contributions make this safe for rows. Columns: not changed; slot (§8) |
-| §12.7 | the definite case | G1: a flexible track ends at no less than its base, also where the factors sum to 0 (`distribute_fr` returns early there and leaves `size` unset: `minmax(auto, 0fr)` with a 40px item is 40 on main, and stays). G3: the indefinite case |
-| §12.7.1 | exists inside `distribute_fr`; it reads `effective_non_fr_size` | G3: a function of its own, `fr_size(tracks, space)` (NEW), which §12.7 calls for all tracks and per item; per item the space is the contribution less the crossed gutters. A track that is not flexible counts with its size after §12.6, which for columns is `effective_non_fr_size` until the slot of R5 |
+| §12.6 | R5: every track takes its growth limit. Right where the space is indefinite | G2, for rows in a definite space: equal shares, frozen at the growth limit, and the size is the base that results. Measured contributions make this safe for rows with items in one row. For an item across several rows it is not enough: `resolve_intrinsic_sizes` stops the bases at growth limits that the same item raises afterwards, so two `auto` rows under one 200px item had bases of 0, and in `height: 100px` they would be 50 and 50 where main has 100 and 100. So G2 gives the rest of the contribution to the bases before §12.6, up to those limits: first to the tracks that items give a size, then to the others (§12.5.1 steps 2.2 and 2.3). In the sum of the growth limits every row then has main's size. From G3 this runs in both phases and before step 4, which subtracts these bases from the item that crosses a flexible row: rows `auto auto 1fr`, 200px across the first two and 100px across the last two, are 100, 100, 0. Columns: not changed; slot (§8) |
+| §12.7 | the definite case | G1: a flexible track ends at no less than its base, also where the factors sum to 0 (`distribute_fr` returns early there and leaves `size` unset: `minmax(auto, 0fr)` with a 40px item is 40 on main, and stays). G3: the indefinite case. There no space bounds the products, so the fraction is limited to where the flexible tracks sum to 2^26 px: `1e38fr` would make the grid infinite |
+| §12.7.1 | exists inside `distribute_fr`; it reads `effective_non_fr_size` | G3: a function of its own, `fr_size(tracks, space)` (NEW), which §12.7 calls for all tracks and per item; per item the space is the contribution less the crossed gutters. A track that is not flexible counts with its size after §12.6, which for columns is `effective_non_fr_size` until the slot of R5. Per item, step 2 raises the sum of the factors to 1 in every restart. In a definite space main raises it once, and a frozen track takes its factor off; that stays until G4 (condition D): `minmax(80px, 0.5fr) 0.5fr` in 100px with 20px of content in the second track is 80, 20 on main, and right, because the `auto` minimum gives that track a base of 20. Without that base the full rule would give 80, 10. In phase 2 after phase 1 the bases are known and the full rule could hold, but that needs a second condition, so main's rule serves there too (page `0.5fr 0.5fr` of §5) |
 | §12.8 | exists, wrong set of tracks, never called | G1, after §12.7 |
 
 **The two phases** (PM 3094, PM 3100; specification: §12 steps 2 and 3, quoted in §3.1). From G2 `layout_grid`
@@ -175,7 +178,7 @@ the box.
 |---|---|
 | Phase 1 finds the size | `available: None`; percentage rows are `auto` and a percentage gap is zero (§7.2.1; Gaps §2.3). S is the sum of the sizes and gutters. `content` is S between the grid's limits. The redo sentences of §12.6 and §12.7 act here: they name the size, which is the limit that S crosses. Phase 1 keeps no track: the tracks "in that size" are those of phase 2, which runs in the same space |
 | Phase 2 sizes the grid | `available: Some(content)`, the gap against `content`, §12.4 to §12.8 from the start. The box, `align-content` and `block_extent` read `content`. It runs for every grid, with a limit or not (specification, step 3): after G3 `minmax(0, 0.5fr)` with a 40px item is a row of 20 in phase 1 and of 10 in the grid of 20 |
-| A stated or assigned size | Phase 1 is not run; `content` is that size. An assigned used size is a result of phase 1 that the parent kept, and phase 2 runs in it, definite for percentages or not: `AssignedAxis` has `used` without a `reference` for an absolutely positioned box with `height: auto` and for a row's item that is not stretched. Main gives such a box `used_block`; so does this plan |
+| A stated or assigned size | Phase 1 does not give the size; `content` is that size. An assigned used size is a result of phase 1 that the parent kept, and phase 2 runs in it, definite for percentages or not: `AssignedAxis` has `used` without a `reference` for an absolutely positioned box with `height: auto` and for a row's item that is not stretched. Main gives such a box `used_block`; so does this plan |
 | A subgridded axis with the parent's sizes | Neither phase. `content` is the assigned used size, else the sum of the inherited tracks and gutters, as main |
 
 Neither phase adds a layout (§4.5). Phase 2 comes with the limits in G2, with minimum contributions for scroll containers only; phase 1 is main's
@@ -185,7 +188,8 @@ run until G3. So a grid without a limit does not move in G2: phase 2 in main's S
 `total_row_size` goes (G2: phase 2 has that gap); `collapse_empty_auto_tracks` becomes
 `collapsed_auto_fit_tracks` (NEW, G0), which runs before sizing and returns the flags; `distribute_tracks` for rows
 runs in the space of phase 2 in every case; `add_subgrid_axis_mbp` and `subgrid_edges` go (G0, §4.7). helpers.rs:
-`compute_grid_intrinsic` builds the same input with `available: Some(0.0)`, so its numbers stay main's. That zero
+`compute_grid_intrinsic` builds the same input with `available: Some(0.0)`, so its numbers stay main's. One
+exception: without an item a `fit-content(x)` column counts 0 there and not x (§12.5 step 5). That zero
 is row 2 of the intrinsic plan; its repair there is two calls of this function, one per constraint, with a third
 state of the space for the min-content constraint. track.rs: §12.6 to §12.8 move to expand.rs (NEW, G0).
 `expand_with_names` keeps `block_available.unwrap_or(0.0)`: the number of repetitions is AR's.
@@ -251,7 +255,8 @@ for the order).
 The set is `max_fn == Auto`: `auto` and `minmax(x, auto)`; no other track, no collapsed one, and no row that the
 rewrite of §4.1 made from a percentage (`min-height: 300px`, rows `10% 20px`: 20 and 20 stay until FB-2).
 `stretch` is true for `align-content` (rows) and `justify-content` (columns) of `normal` or `stretch`, as
-`ContentDistribution` already reads them. With `place-items: center` the track is stretched; the item keeps its
+`ContentDistribution` already reads them. With `align-items: center` or `justify-items: center` the track
+is stretched; the item keeps its
 size and is centred. Columns: an item with `width: auto` reports the container's width as its max-content today
 (row G of the intrinsic plan), so its `auto` column has no free space and G1 does not move it. A column of items
 with stated widths moves (§5). FB-2 does not rely on G1: rows 34 to 37 and 47 of the baseline plan have fixed
@@ -286,8 +291,8 @@ box holds its edges once (§4.7).
 
 | Item, in the row axis | `minimum` | Ground |
 |---|---|---|
-| A scroll container in one row, flexible or not; in every definite row space. G2 | `Some(M)`, which steps 2 and 3 read as the base of a track with an `auto` minimum | §6.6, first condition. With §12.6 for rows (§4.1) the row then grows to its content where there is room, and stops at the limit where there is none: `max-height: 100px`, one `auto` row, 200px of content: row 100, and the item scrolls. Without it G2 would leave a row of 200 over what follows a grid of 100 |
-| Crosses several rows of which one is flexible; in every row space, stated and assigned ones too. G3 | `Some(M)` | §6.6, third condition. In every space, because the parent's measurement and the final run must count the item in the same rows (pair D × F). A grid of a stated height moves with it, to the specification's value: `height: 300px`, rows `auto 1fr`, an item across both with 100px of content: 0 and 300, main 100 and 200 |
+| A scroll container in one row, flexible or not; in every definite row space. Until G3 a flexible row reads it only where the grid is lower than its rows (`content` < S, the sum of phase 1, which is computed for this in a stated or assigned size too); else it takes the whole contribution, as main. S is not yet the size that the flex factors ask for, and an assigned size is often the S of the parent's measurement: for two rows `minmax(auto, 1fr)` with 20px and 50px S is 70, and shares of 35 would cut the second item. Under a stated `height: 70px` 35 and 35 is the specification's value; it comes with G3, which removes the condition. G2 | `Some(M)`, which steps 2 and 3 read as the base of a track with an `auto` minimum | §6.6, first condition. With §12.6 for rows (§4.1) the row then grows to its content where there is room, and stops at the limit where there is none: `max-height: 100px`, one `auto` row, 200px of content: row 100, and the item scrolls. Without it G2 would leave a row of 200 over what follows a grid of 100 |
+| Crosses several rows of which one is flexible; in every row space, stated and assigned ones too. G3 | `Some(M)` | §6.6, third condition. In every space, because the parent's measurement and the final run must count the item in the same rows (pair D × F). A grid of a stated height moves with it, to the specification's value: `height: 300px`, rows `auto 1fr`, an item across both with 100px of content: 0 and 300, main 100 and 200. Where its rows end up lower than the content of the item, that content lies over what follows: exception (c) of §7 |
 | Any other item in one flexible row; in phase 2 after phase 1, or in an assigned size without a `reference`. G3 | `Some` of the content size that phase 1 read | It is the minimum contribution under `min-height: auto`. It is too large under a stated minimum below the content (page "stated 0" of §5); main has a row of 0 there, so condition D holds |
 | Any other item in one row, in a space that is definite for percentages (a stated size, an assigned size with a `reference`), or in a row that is not flexible. Every column | `None`: a plain flexible track has the base of its fixed minimum, 0 for `1fr`; a track with `written_minimum` and an `auto` track keep main's numbers | condition D: main is right here for `min-height: 0`, and G4 cannot tell that from the initial value. `1fr 1fr` columns of 100px with an 80px box stay 50 and 50; two `auto` rows of 80 in `height: 100px` stay 80 and 80 |
 
@@ -439,6 +444,15 @@ values.** Grids are `width: 300px; height: auto` unless the page says more; "B4"
 | a column flex container, `height: auto`, holding a grid (`flex-grow: 1; min-height: 300px`, 40px of content) and a block (`flex-grow: 1`, 20px) | container h 580, grid 430, block 150; after the flexible-lengths PR 580, 300, 280 | 580, 300, 280 | control of G2 at the values of that day. With the grid's minimum in its flex base size it would be 320, 300, 20 |
 | an `auto` row holding a subgrid on rows, `min-height: 100px`, 20px of content | row 20 | row 20 | control of G2 |
 | the same, the subgrid with `height: 50px` | row 50 | row 20 | G2 |
+| `width: 300px`, columns `auto auto`, item 1 a `vertical-rl` subgrid on rows with `width: 80px` and 20px of content, item 2 `width: 50px` | columns 165, 135 after G1 (derived) | 135, 165 | G2 (measured) |
+| `max-height: 100px`, one `auto` row, a scroll container with 200px of content and `height: 200px`; `height: 100%`; `min-height: 150px; padding: 10px`; the same under `border-box` | row 200, 200, 220, 220 (derived) | 200, 100, 170, 150; grid h 100 | G2 (measured) |
+| rows `minmax(auto, 1fr) minmax(auto, 1fr)`, two items `overflow: hidden` with 20px and 50px of content | rows 20, 50; grid h 70 | rows 50, 50; grid h 100 | G3 (G2 as main, measured) |
+| the same grid as a stretched grid item | rows 20, 50; grid h 70 | rows 50, 50; grid h 100 | G3 (G2 as main, measured) |
+| the same with `max-height: 40px` | rows 20, 50; grid h 70 | rows 20, 20; grid h 40 | G2 (measured) |
+| the same with `min-height: 300px` | rows 20, 50; grid h 70 | rows 150, 150; grid h 300 | G2 (measured) |
+| the same with `height: 70px` | rows 20, 50 (derived) | rows 35, 35; grid h 70 | G3 |
+| rows `minmax(auto, 0fr)`, a 40px item with `overflow: hidden` | row 40, grid h 40 | row 0, grid h 40 (§12.7: 0 times the fraction, the base is 0) | G3 (G2 as main, measured); exception (a) of §7 |
+| `max-height: 100px`, rows of two scroll containers with 200px of content and a plain 20px item | rows 200, 200, 20 (derived) | 40, 40, 20; grid h 100 | G2 (measured) |
 | a grid with `grid-template-rows: subgrid` and no parent grid, `min-height: 100px`, a 20px item | grid h 20 | grid h 100 | G2 |
 | `min-height: 300px`, rows `0fr 20px`, a 40px item in row 1 | rows 0, 20; grid h 20 | rows 40, 20; grid h 300 | G2 (grid h 300, rows 0, 20 as main), G3 |
 | B4, the middle item `overflow: auto` | row 0, grid h 40 | row 60, grid h 100; the item scrolls | G3 |
@@ -465,21 +479,48 @@ values.** Grids are `width: 300px; height: auto` unless the page says more; "B4"
 | the same, an item `width: 10px` in the first column | columns 200, 100 | 10, 100 | G1 (0, 100: the item overflows its column), G4; exception (b) |
 | `height: 300px`, rows `0fr 100px`, a 40px item in row 1 and an item in row 2 | rows 200, 100 | 40, 100 | G1 (0, 100: the second item lies over the first), G4; exception (b) |
 | the same rows with `height: auto` | rows 0, 100 | 40, 100 | G3 |
+| the same grid as a stretched grid item | rows 0, 100; grid h 100 | 40, 100; grid h 140 | G3 (grid h 140, rows 0, 100: the assigned height is definite), G4; exception (b) |
+| `max-height: 60px`, rows `auto 1fr 20px`, A `grid-row: 1 / 3` with 100px of content, B in row 3 | rows 100, 0, 20; B at y 100; grid h 120 | rows 0, 40, 20; B at y 40, under the content of A; grid h 60 | G3; exception (c) |
+| `height: 100px`, the same rows, A with 200px of content | rows 200, 0, 20; B at y 200 | rows 0, 80, 20; B at y 80, under the content of A | G3; exception (c) |
+| the same with `min-height: 100px` in place of `height` | rows 200, 0, 20; B at y 200; grid h 220 | rows 0, 200, 20; B at y 200, clear of A (only because no other flexible row, factor below 1 or percentage gap takes the space); grid h 220 | control: B |
+| the same with `height: 300px` | rows 200, 80, 20; B at y 280 | rows 0, 280, 20; B at y 280, clear of A for the same reason | control: B |
+| `height: 300px`, rows `auto 1fr 1fr`, A `grid-row: 1 / 3` with 200px of content, C 10px in row 3 | rows 200, 50, 50 | rows 0, 150, 150; C at y 150, under the content of A | G3; exception (c) |
+| the same with the first row `min-content` | rows 200, 50, 50 | rows 0, 150, 150: step 4 gives space to flexible tracks only | G3; exception (c) |
+| the same rows `auto 1fr 1fr` with `max-height: 300px` | rows 200, 0, 0 | rows 0, 150, 150 | G3; exception (c) |
+| rows `auto 0.5fr 1fr`, A with 120px of content, C in row 3 | rows 120, 0, 0 | rows 0, 80, 160 | G3; exception (c) |
+| `row-gap: 10%`, rows `auto 1fr 20px 20px`, A with 200px of content, C in row 3 | C at y 248 | C at y 176 | G3; exception (c) |
+| rows `min-content 0.5fr 20px`, A with 200px of content, C in row 3 | C at y 200 | C at y 100 | G3; exception (c) |
+| `height: 50px`, rows `minmax(auto, 1fr) 20px`, A across both with 100px of content | rows 80, 20 | rows 30, 20 | G3; exception (c) |
+| `height: 300px`, rows `auto 1fr 1fr`, A with 200px of content and `min-height: 200px` | rows 200, 50, 50 | rows 0, 200, 100; C at y 200, clear of A | control: C |
+| `height: 300px`, rows `auto minmax(min-content, 1fr) 1fr`, A with 200px of content | rows 0, 200, 100 | rows 0, 200, 100; C at y 200, clear of A | control: C |
+| rows `0.5fr` as a stretched grid item, 40px of content | row 0; grid h 0 | row 40; grid h 40 | G3 (row 20; grid h 40), G4; exception (b) |
+| rows `0.25fr 0.25fr` as a stretched grid item, 40px and 20px of content | rows 0, 0; grid h 0 | rows 40, 20; grid h 60 | G3 (rows 15, 15; grid h 60), G4; exception (b) |
+| rows `auto 1fr 1e38fr`, items 20px and 100px | rows 20, 0, 0 | rows 20, 100 and a finite third one | G3 |
+| `width: 100px`, columns `minmax(80px, 0.5fr) 0.5fr`, 20px of content in the second; the same as rows in `height: 100px` | 80, 20 | 80, 20 | control of every PR |
+| the same two grids, the second track empty | 80, 20 | 80, 10 (§12.7.1 step 2) | G4 |
+| rows `0.5fr 0.5fr`, 80px and 10px of content | rows 0, 0; grid h 0 | rows 80, 20; grid h 120 | G3 (rows 80, 40; grid h 120), G4 |
 | `grid-template-columns: 0fr 1fr`, an item `width: 10px` in each | columns 300, 0 | 10, 290 | G1 (0, 300), G4; exception (b) |
 | `display: inline-grid`, the column `minmax(0, 0fr)`, an item `width: 80px` | grid w 0 | 0 | control of G1 |
 | rows `minmax(auto, 50px)`, an 80px item | row 80 | row 50, grid h 50 | G4 |
-| rows `fit-content(20px)`, a 40px item with `overflow: auto` | row 40 | row 20, grid h 20 | G4 |
+| rows `fit-content(20px)`, a 40px item with `overflow: auto` | row 40 | row 20, grid h 20 | G2 |
+| rows `minmax(auto, 50px)`, an 80px item with `overflow: auto` | row 80, grid h 80 | row 50, grid h 50 | G2 |
+| rows `minmax(auto, 50px) auto`, two items with `overflow: auto`, 80px and 100px of content | rows 80, 100; grid h 180 | rows 50, 100; grid h 150 | G2 |
+| rows `minmax(auto, 50%)`, a 40px item with `overflow: auto` | row 40, grid h 40 | row 20, grid h 40 | control of G2. The row: FB-2 |
+| `min-height: 300px; grid-auto-rows: minmax(auto, 1fr)`, items 20px and 50px high | rows 20, 50; grid h 70 | rows 150, 150; grid h 300 | G2 |
+| `max-height: 100px; align-content: center`, two items 80px high; the same with `safe center` | rows 80, 80 at y 0, 80; grid h 160 | rows 80, 80; grid h 100; at y -30, 50; at y 0, 80 | G2 |
 
 The `minmax(0, 0fr)` page: the minimum is fixed, so step 4 leaves the track; in §12.7 the item gives a fraction of
 40 and the row is 0 times that. `min-height: 0` on the item alone does not help: under the max-content constraint
 of phase 1 step 3.1 does not read the item's minimum.
 
-**Pages for G1, all derived.** Rows: `width: 300px`, items with a 20px and a 50px high child. Columns:
+**Pages for G1.** All derived; the test pages then gave the same values before and after G1, but for the three with
+`start` (below) and the centring page, measured after G1 alone. Rows: `width: 300px`, items with a 20px and a 50px
+high child. Columns:
 `width: 300px; grid-template-columns: auto auto`, items `width: 20px; height: 10px` and `width: 50px; height: 10px`.
 
-| Page | Main (derived) | Specification (derived) | After |
+| Page | Main | Specification | After |
 |---|---|---|---|
-| `display: grid; place-items: center; min-height: 100vh`, one item `width: 100px; height: 20px` | grid h 20; item at x 0, y 0 | grid h 768; row 768; item 100 × 20 at x 550, y 374 | G1 (x 550, y 0, grid h 20), G2 |
+| `display: grid; align-items: center; justify-items: center; min-height: 100vh`, one item `width: 100px; height: 20px` | grid h 20; item at x 0, y 0 | grid h 768; row 768; item 100 × 20 at x 550, y 374 | G1 (x 550, y 0, grid h 20), G2 |
 | `height: 300px`, one `auto` row | row 20, item h 20 | row 300, item h 300 | G1 |
 | `height: 300px`, two `auto` rows | rows 20, 50 at y 0, 20 | rows 135, 165 at y 0, 135 | G1 |
 | the same, `align-content: center` | rows 20, 50 at y 115, 135 | the same | control |
@@ -488,6 +529,12 @@ of phase 1 step 3.1 does not read the item's minimum.
 | columns, `justify-content: stretch` | as `normal` | as `normal` | G1 |
 | columns, `justify-content: start` | columns 20, 50 | the same | control |
 | `grid-template-columns: auto auto`, no item, `justify-content: start` | columns 150, 150 | 0, 0: step 5 of §12.5 and no stretching | G1 (§4.1, step 5) |
+| columns; item 1 a subgrid on columns with `width: 80px; padding: 0 5px`, item 2 `width: 50px` | columns 90, 50 | by the subgrid's content, not its width | G1 (170, 130). The stated width: S4 |
+| the page of the column flex container above (`flex-grow: 1; min-height: 300px`): the item in the grid | item h 40 in a grid of 300 | item h 300 | G1 |
+| the `vertical-rl` subgrid on columns with `height: 50px` above: its width in the one `auto` column | subgrid w 10 | subgrid w 300 | G1. Its height: G2 |
+
+G1 waited for #1276 and #1285: before them the parser dropped `start` and `end` in `justify-content`,
+`align-content` and `place-content`, and the value stayed `normal`, which G1 stretches.
 
 ## §6. Tests
 
@@ -507,31 +554,36 @@ of phase 1 step 3.1 does not read the item's minimum.
 | split | No behaviour: the fragmentation functions of lib.rs move to fragment.rs (NEW) (§4.1) | lib.rs, fragment.rs | 0 / 0 | the PM reads the diff |
 | **G0** | Which track list and which contributions does the sizing get? `TrackInput`, expand.rs, collapse before sizing as an input, `add_subgrid_axis_mbp` removed | track.rs, expand.rs (NEW), lib.rs, helpers.rs; tests | 120 / 200 | the PM reads the diff |
 | **G1** | Which tracks take the free space of a definite size? §12.8 after §12.7 on both axes, `min_fn` / `max_fn`, flexible by `max_fn` (`0fr`), `written_minimum`, the skip of step 5 removed; `definite_content_size` in place of `resolve_explicit_height` | expand.rs, track.rs, lib.rs; tests | 90 / 240 | the PM reads the diff |
-| **G2** | Which height limits the grid, and where do the tracks stand in it? The limits between the phases for both writing modes, phase 2 in that size for every grid, §12.6 for rows and the minimum contribution of a scroll container, an assigned used size as its space, `align-content`, the percentage `row-gap`, `subgridded`; the text of the intrinsic plan (row 5 in its §1, §3, §4, §6.1 and §8; in row 2, that the unbounded limit also holds for a flexible track with items) and the comment in lib.rs that names that slot for vertical widths. Closes `#11-grid-container-min-max-height-not-applied` | lib.rs, helpers.rs, expand.rs, track.rs; block/sizing.rs and lib.rs of elidex-layout-block; the intrinsic plan; tests | 160 / 320 | the PM reads the diff |
-| **G3** | How high is a flexible row when the height is not known? Phase 1 (§12.5 step 4 under a constraint, the indefinite case of §12.7), `minimum: Some` in phase 2 and for an item across a flexible row, `fr_size`. Closes `#11-grid-flexible-rows-in-indefinite-height` | track.rs, expand.rs, lib.rs, helpers.rs; tests | 200 / 360 | the one code gate: the two phases and the flexible rows come together here |
-| **G4** | Which minimum does a track take from its items? `minimum_contribution`, `minimum` as an `f32`, `written_minimum` removed, §12.5 steps 2 to 4 in a definite space, the limited contributions of step 2 and the clamps of §6.6 in both phases; the text of the intrinsic plan (§4.4). Closes `#11-grid-track-ignores-minimum-contribution`. A percentage inside `minmax()` for rows. Acceptance includes the pages of exception (b) with a stated size: columns 10, rows 40, and `0fr 1fr` 10 and 290. Its text says: a column whose item has `width: auto` stays at about 1px until the next PR, S4 | helpers.rs, track.rs; the intrinsic plan; tests | 150 / 300 | the PM reads the diff |
+| **G2** | Which height limits the grid, and where do the tracks stand in it? The limits between the phases for both writing modes, phase 2 in that size for every grid, §12.6 for rows, the minimum contribution of a scroll container and its limited contribution in phase 1, an assigned used size as its space, `align-content`, the percentage `row-gap`, `subgridded`; the text of the intrinsic plan (row 5 in its §1, §3, §4, §6.1 and §8; in row 2, that the unbounded limit also holds for a flexible track with items) and the comment in lib.rs that names that slot for vertical widths. Closes `#11-grid-container-min-max-height-not-applied` | lib.rs, helpers.rs, expand.rs, track.rs; block/sizing.rs and lib.rs of elidex-layout-block; the intrinsic plan; tests | 160 / 320 | the PM reads the diff |
+| **G3** | How high is a flexible row when the height is not known? Phase 1 (§12.5 step 4 under a constraint, the indefinite case of §12.7), `minimum: Some` in phase 2 and for an item across a flexible row, `fr_size`; `flexible_minimum`, the condition of G2 on scroll containers in flexible rows, goes (§4.4). Closes `#11-grid-flexible-rows-in-indefinite-height` | track.rs, expand.rs, lib.rs, helpers.rs; tests | 200 / 360 | the one code gate: the two phases and the flexible rows come together here |
+| **G4** | Which minimum does a track take from its items? `minimum_contribution`, `minimum` as an `f32`, `written_minimum` removed, §12.5 steps 2 to 4 in a definite space, the limited contributions of step 2 for the items that G2 leaves, and the clamps of §6.6, in both phases; the text of the intrinsic plan (§4.4). Closes `#11-grid-track-ignores-minimum-contribution`. A percentage inside `minmax()` for rows. Acceptance includes the pages of exception (b) with a stated size: columns 10, rows 40, and `0fr 1fr` 10 and 290. Step 2 of §12.7.1 in every restart, also in a definite space, with this pair in both axes: `minmax(80px, 0.5fr) 0.5fr` in 100px stays 80, 20 with 20px of content in the second track and becomes 80, 10 with an empty one. Its text says: a column whose item has `width: auto` stays at about 1px until the next PR, S4 | helpers.rs, track.rs; the intrinsic plan; tests | 150 / 300 | the PM reads the diff |
 
-**Order.** The three PRs of the header, the split, then G0 → G1 → G2 → G3, then S1 and the max-content half of
-row 2 of the intrinsic plan (L1 waits for these two and for G3), then FB-1. The PRs of the multicol plan change
+**Order.** The three PRs of the header, the split, then G0 → two landings of L1 → G1 → G2 → G3, then S1 and the
+max-content half of
+row 2 of the intrinsic plan (L1 waits for these two and for G3), then FB-1. The two landings that G1 waits for are
+`#11-content-alignment-start-end-keywords-dropped` and the `place-content` part of
+`#11-place-alignment-shorthands-missing`: a dropped `start` in either leaves `normal`, which G1 stretches (§5);
+`place-items` and `place-self` do not hold G1 up. The PRs of the multicol plan change
 other crates and may land beside them. G1 before G2 and G2 before G3 by pair B × D. **G4 is the next grid PR
 after S2 (L1) lands, and S4 the next after G4, with no other grid PR between** (PM 3114, PM 3122; §4.4). The
 max-content half of row 2 is one call with `None` after G3, and the intrinsic plan decides whether it is cut out
 as a PR of its own. It is not done inside G4: that would give G4 a second question, which space the measure uses,
 and move the C pages in the same PR as the minimum (one question per PR).
 
-**Condition D, checked against the pages of §5 and by reading.** Exactly two kinds of exception are accepted:
+**Condition D, checked against the pages of §5 and by reading.** Exactly three kinds of exception are accepted:
 
 | Kind | Values, and the ground |
 |---|---|
 | (a) The closed `0fr` panel (PM 3109) | A `0fr` row with a scroll container has a grid of 40 around a row of 0 after G3, where main has a grid of 0; `0.5fr` gives a grid of 40 and a row of 20. The specification's value (§12.5 step 3.1: "use the items’ limited min-content contributions in place of their minimum contributions"). §8 has the slot |
-| (b) A `0fr` track with content in a definite space is 0 from G1 until G4, columns and rows (PM 3114); a column whose item has `width: auto` until S4 (PM 3122) | The three pages of §5 marked (b), with main / between / specification and the overlap; G1's text carries them. No branch for `0fr` (PM 3100). Where the height is `auto` main has 0 already, and G3 gives the content |
+| (b) A `0fr` track with content in a definite space is 0 from G1 until G4, columns and rows (PM 3114); a column whose item has `width: auto` until S4 (PM 3122) | The three pages of §5 marked (b), with main / between / specification and the overlap; G1's text carries them. No branch for `0fr` (PM 3100). Where the height is `auto` main has 0 already, and G3 gives the content. In a grid that its parent stretches, the assigned height is a definite space: from G3 the height is right and a `0fr` row is 0, and a row with a factor below 1 is lower than its content, until G4. None of these is worse than main, which has those rows at 0 |
+| (c) A plain item across several rows of which one is flexible, with any other kind of row beside it, does not hold its rows open (PM 3222, PM 3229) | The specified value (§6.6, third condition: the automatic minimum size is 0). Its content lies over what follows whenever those rows end up lower than the content: in a height below the content, and also in a grid whose height has room for the content, or is `auto`, where another flexible row, a factor below 1 or a percentage gap takes the space. Main has an `auto`, `min-content` or `minmax(auto, 1fr)` row as high as the content needs. This is the final value: no later PR moves it, unlike (b). An author gets the content clear with `min-height` of that size on the item, where the minimum of the flexible row is `auto`, or with `minmax(min-content, 1fr)` for the flexible row. `min-content` for another row does not help: step 4 gives space to flexible tracks only. The pages are in §5 |
 
 | PR | Moves only | Its text names |
 |---|---|---|
 | G0 | an `auto-fit` list with a flexible track in it or beside it; the tracks under a subgrid item with edges | nothing |
 | G1 | `auto` tracks with free space in a definite size under `normal` or `stretch`; `0fr` tracks in a definite size; empty grids under other values; a stated height beyond its limits. Not a row that was a percentage | exception (b); `auto 0.5fr` in `height: 300px`: 200 and 100 until G3 (main 100 and 100, specification 150 and 150) |
-| G2 | grids whose own limit on the block axis binds, grids with an assigned height that has no `reference`, a stated size or a limit on a subgridded axis, rows in a definite space whose growth limits do not fit, a scroll container in a row | a plain item under `max-height` stands out of the box (§4.4) |
-| G3 | grids with a flexible row in an indefinite block space, an item that crosses a flexible row in any space | exception (a) |
+| G2 | grids whose own limit on the block axis binds, grids with an assigned height that has no `reference`, a stated size or a limit on a subgridded axis, rows in a definite space whose growth limits do not fit, a scroll container in a row | a plain item under `max-height` stands out of the box (§4.4); under `center` and `end` such rows also stand out at the start of the grid, the specified default (css-align-3 §4.4.1) |
+| G3 | grids with a flexible row in an indefinite block space, an item that crosses a flexible row in any space | exceptions (a) and (c) |
 
 ## §8. Slots
 

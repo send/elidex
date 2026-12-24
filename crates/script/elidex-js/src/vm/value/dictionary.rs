@@ -14,7 +14,8 @@ pub struct PropertyDictionary {
     entries: Vec<Option<(PropertyKey, Property)>>,
     /// Names this dictionary with the positions its keys have now, for the
     /// inline caches. 0 until a cache asks, and again after a key gains, loses
-    /// or changes its position. Replacing a property leaves it.
+    /// or changes its position, and after [`Self::forget_layout`]. Replacing a
+    /// property leaves it.
     layout: u64,
 }
 
@@ -58,6 +59,13 @@ impl PropertyDictionary {
         &entry.expect("removal clears the layout number").1
     }
 
+    /// [`Self::at`], to change the property. It keeps its position.
+    #[inline]
+    pub(super) fn at_mut(&mut self, position: usize) -> &mut Property {
+        let entry = self.entries[position].as_mut();
+        &mut entry.expect("removal clears the layout number").1
+    }
+
     #[inline]
     pub(super) fn layout(&self) -> u64 {
         self.layout
@@ -70,6 +78,11 @@ impl PropertyDictionary {
             *next += 1;
         }
         self.layout
+    }
+
+    /// Make every inline cache filled so far miss, although no key has moved.
+    pub(crate) fn forget_layout(&mut self) {
+        self.layout = 0;
     }
 
     pub(crate) fn get_mut(&mut self, key: PropertyKey) -> Option<&mut Property> {

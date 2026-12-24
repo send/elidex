@@ -183,7 +183,7 @@ const EVERY_SCOPE: &str =
     ReadableStreamDefaultReader CSS Cache CacheStorage Crypto CryptoKey SubtleCrypto \
     DOMException DOMRect DOMRectReadOnly FormData ProgressEvent Headers Request Response \
     IDBCursor IDBCursorWithValue IDBDatabase IDBFactory IDBIndex IDBKeyRange IDBObjectStore \
-    IDBOpenDBRequest IDBRequest IDBTransaction IDBVersionChangeEvent TextDecoder TextEncoder \
+    IDBOpenDBRequest IDBRecord IDBRequest IDBTransaction IDBVersionChangeEvent TextDecoder TextEncoder \
     URL URLSearchParams WebSocket console WebAssembly";
 
 /// Interfaces only a Window is given. All are `[Exposed=Window]` but `Worker`

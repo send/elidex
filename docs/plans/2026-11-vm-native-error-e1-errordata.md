@@ -21,6 +21,8 @@ and mutants that follow from it; E1 lands before R-NAT; R-JS is named as what en
 §1.7 lists what E1b corrects in the native construct umbrella and R-JS's memo. The re-check of `0399fa7c9`
 (CRIT 0 / IMP 2 / MIN 8) changed statements, cells and mutants, not the design.
 
+**Rev 7.1** (2026-12-25, PM 3315): message converted, only a string own name copied.
+
 ## Summary for the PM (Rev 7)
 
 ### (i) Every observable change against main
@@ -34,7 +36,7 @@ from the code, not run. A **plain** error below is one whose immediate prototype
 | # | Observable | Before (main) | After | Why |
 |---|---|---|---|---|
 | 1 | `Object.prototype.toString.call(new TypeError('x'))`, and of every constructed error, subclass instance, `Promise.any` rejection, Wasm error, and the re-prototyped DOMException subclass instance of §1.2 (c) (rows 2 and 10 cover it too) | `"[object Object]"` (probed) | `"[object Error]"` | ECMA-262 §20.1.3.6 step 8. Thrown errors already answer this |
-| 2 | clone of a subclass instance, a `WebAssembly.*Error`, or a constructed error whose prototype was replaced | a plain object with the enumerable string-keyed properties; hidden `name`, `message`, `cause`, `errors` lost; own keys in source order (probed) | an error on the intrinsic its name selects, with those four first, where they are data properties (attributes kept), then the other enumerable properties by the same walk; so a getter that deletes `cause` midway no longer loses it. Getters inside a hidden `cause` / `errors` now run (N1). A hidden or Symbol-keyed function under another name is ignored, as today (probed) | HTML §2.7.4 step 18, §2.7.7 step 22 |
+| 2 | clone of a subclass instance, a `WebAssembly.*Error`, or a constructed error whose prototype was replaced | a plain object with the enumerable string-keyed properties; hidden `name`, `message`, `cause`, `errors` lost; own keys in source order (probed) | an error on the intrinsic its name selects, with those four first, where they are data properties (attributes kept; `message` converted with ToString, `name` only where it is a String), then the other enumerable properties by the same walk; so a getter that deletes `cause` midway no longer loses it. Getters inside a hidden `cause` / `errors` now run (N1). A hidden or Symbol-keyed function under another name is ignored, as today (probed) | HTML §2.7.4 step 18, §2.7.7 step 22 |
 | 2a | an enumerable accessor named `name`, `message`, `cause` or `errors` on a row-2 error | its value is copied, and a throwing one throws (probed) | not copied, no throw; only `name` is called (row 6) | for `message`, §2.7.4 steps 18.3-18.4 (an accessor gives undefined); the other three follow the same rule (VM-defined) |
 | 3 | clone of a thrown error whose prototype was replaced | keeps the replaced prototype (probed) | an error on the intrinsic its name selects | §2.7.7 step 22 |
 | 4 | clone of an object that is not an error and whose immediate prototype is `Error.prototype` or `AggregateError.prototype`: `Object.create(Error.prototype)`; `E.prototype` of `class E extends TypeError`; `AggregateError.prototype`; `{a: 1}` or a DOMException re-prototyped | an object on that prototype, `instanceof Error` true; hidden data copied, enumerable accessors ignored; a hidden function throws `DataCloneError`, so `E.prototype` and `AggregateError.prototype` do (their `constructor`) (all probed) | a plain object on `Object.prototype`; its enumerable string keys are read by Get, hidden properties are not copied, so a hidden function no longer throws | no `[[ErrorData]]`: §2.7.4 steps 25 and 28.4 |
@@ -43,6 +45,7 @@ from the code, not run. A **plain** error below is one whose immediate prototype
 | 7 | a plain error's own property that is hidden under another name, or Symbol-keyed | data copied; a function there throws `DataCloneError` (both probed) | not copied, no throw. **Data that main kept is lost** | what the clone of a plain object does; the spec requires none of it (step 18.7). Accepted by the driver |
 | 8 | a plain error's own enumerable properties of other names | an accessor and `stack` are ignored; attributes are kept; own keys in source order (probed) | an accessor's value is copied (its getter runs); a script-set `stack` is copied; default attributes; the four names come first, with their attributes kept | as row 7 |
 | 9 | a getter that runs during the clone and writes a later enumerable property of a plain error | the clone has the old value (probed: `1`) | the new value (`2`) | no snapshot of values |
+| 9a | the clone's `message` and own `name` where the source's is not a String, on any error, a plain one included | cloned as the value it is; a function or a Symbol throws `DataCloneError` | `message` is the string ToString gives (a function, a hidden one too, no longer throws; a Symbol message or a throwing `toString` throws that TypeError or value); a non-String `name` is not copied and does not throw | §2.7.4 steps 18.3-18.4; `name` is VM-defined |
 | 10 | IndexedDB `add` / `put` / `IDBCursor.update` of a value holding a subclass instance, a Wasm error or a re-prototyped constructed error | stored as a plain object without an error | `DataCloneError` | what a plain `new Error` gets today; the page's data was corrupted silently (accepted, PM 3273). Storing errors is `#11-idb-structured-clone-storage`'s |
 | 11 | the same three methods, of a value holding a row-4 object | `DataCloneError` | stored as the plain object it is | follows row 4. No new storable type |
 | 12 | exception text for a thrown non-error object with a readable `name` or `message` (`throw {message: 'x'}`) | the `Debug` form of the `VmError` (read) | `Uncaught Error: x` | the line names what was thrown; no script runs in either case (§1.9) |
@@ -52,11 +55,12 @@ from the code, not run. A **plain** error below is one whose immediate prototype
 **Every call that newly throws** (main's side probed; N1-N4 reach `structuredClone`, `postMessage` and
 IndexedDB):
 
-- **N1** a value whose clone throws, in a hidden own `name`, `message`, `cause` or `errors` of a row-2 error: it
+- **N1** a value whose clone throws, in a hidden own `cause` or `errors` of a row-2 error: it
   is uncloneable (a function, a Symbol), or a getter inside it throws. `new A([f])` and
   `new A([{ get g() { throw 1; } }])` for `class A extends AggregateError`, or a `cause` defined hidden (the
   clone is a plain object today; an assigned one throws today already, and the constructors make none until
-  SD-1). A plain error throws today for all four.
+  SD-1). A plain error throws today for both. A `message` that is a Symbol, or whose `toString` throws,
+  throws on any error, as step 18.4 requires (row 9a).
 - **N2** a `name` getter of row 6 that throws.
 - **N3** an enumerable accessor that throws or gives a value whose clone throws: of any name but the four on a
   plain error, of any name on a row-4 object.
@@ -88,9 +92,7 @@ to if E1 only changed the kind:
 
 So spread would be about 1.7 times slower without §1.4. With §1.4 a constructed error stays on the path it is
 on today and a thrown error moves onto it. Error construction gains one kind write; a clone of an error gains
-one `Get` and four own-property lookups. **What E1b measures** (§4.3): the same twelve scripts on release
-builds of E1b's base and head; the constructed rows within run-to-run noise of base, the thrown rows of spread
-and `Object.assign` not slower.
+one `Get` and four own-property lookups. **What E1b measures** is in §4.3.
 
 ### (ii) The split: two PRs
 
@@ -417,32 +419,38 @@ HTML decides the clone's prototype from the serialized name and from nothing els
   2. `name = vm.get_property_value(src, "name")?` — `Get` (§7.3.2): a getter runs, its abrupt completion
      propagates out of the clone;
   3. `serialized_error_name(vm, name)`;
-  4. `create_error_object(vm.error_intrinsic_prototype(name))` (step 22.9);
-  5. `remember(vm, memo, src, new_id)` — **before any child is visited** (CS acceptance condition; today's
+  4. if `src` has an own data property `message`, push its value and apply `ToString` to it (steps 18.3-18.4),
+     keeping the attributes read before; an accessor or no `message` gives none. This precedes `dest`, and the
+     push keeps the value alive while `toString` runs page code;
+  5. `create_error_object(vm.error_intrinsic_prototype(name))` (step 22.9);
+  6. `remember(vm, memo, src, new_id)` — **before any child is visited** (CS acceptance condition; today's
      order);
-  6. **(a)** for each of `name`, `message`, `cause`, `errors`, in that order: if `src` has it now as an own data
-     property, enumerable or not, clone its value recursively and define it with the source's attributes. An
-     accessor under one of the four is not copied (for `message`, steps 18.3-18.4);
-  7. **(b)** `clone_enumerable_properties(vm, src, new_id, memo, skip)` (NEW, private): what `clone_properties`
+  7. **(a)** for each of `name`, `message`, `cause`, `errors`, in that order: `message` is step 4's string with
+     the source's attributes; the other three are taken if `src` has them now as an own data property, enumerable
+     or not, and defined with the source's attributes. `name` is copied only where its value is a String (any
+     other value is left out and does not throw); `cause` and `errors` are cloned recursively. An accessor under
+     one of the four is not copied;
+  8. **(b)** `clone_enumerable_properties(vm, src, new_id, memo, skip)` (NEW, private): what `clone_properties`
      does after its own `remember` (snapshot the enumerable string keys, then for each re-check ownership, Get,
      clone, CreateDataProperty), moved into a function that both call. `skip` is the list of names left out of
      the snapshot: the four here, none for a plain object or an Array. One implementation.
 
   The `src_proto` parameter and its two arguments in `clone_recursive` go, and so does today's snapshot of
   `(key, value, attributes)`. The name read precedes the memo entry, as step 18.1 precedes step 27
-  (`Set memory[value]`): the getter's result is compared, never cloned, so no cycle can pass through it. Because
+  (`Set memory[value]`): the getter's result is compared, never cloned, so no cycle can pass through it; step 4's result is a string, so none passes
+  through `message` either. Because
   (b) skips the four, each is defined at most once, whatever a getter does to the source in between.
 - **What of this is VM-defined.** Step 18 requires the name and the message. Step 18.7 says user agents
-  "should attach" any interesting accompanying data and does not say which. So `cause`, `errors` and the
-  attributes in (a), all of (b), and the dropping of hidden properties of other names and of Symbol keys are
+  "should attach" any interesting accompanying data and does not say which. So `cause`, `errors`, their
+  attributes, the String-only rule for `name`, all of (b), and the dropping of hidden properties of other names and of Symbol keys are
   VM-defined, and `clone_error`'s docstring says so. (a) is the set the error constructors define; (b) is what
   the page would get if the error were a plain object, so a subclass, Wasm or re-prototyped error loses no
   enumerable property by moving to `clone_error`, accessors under the four names aside (row 2a). `stack` is
   not filtered: the VM defines none (probed), and one that a script sets is an ordinary property.
 - **The gap to the spec that stays** → `#11-structured-clone-error-record-fidelity`: an accompanying value
-  whose clone throws makes the whole clone throw (N1, N3, N4); the message is not read by `[[GetOwnProperty]]`
-  and `ToString` (steps 18.3-18.4), so a function there throws; [[Stack]] (step 18.5); and the clone's own
-  `name` (a cloned AggregateError has an own `name` `"AggregateError"` on %Error.prototype%).
+  whose clone throws makes the whole clone throw (N1, N3, N4); the clone's `message` keeps the source's
+  attributes where steps 22.10-22.11 make it writable, non-enumerable and configurable; [[Stack]] (step 18.5);
+  and the clone's own string `name` (a cloned AggregateError has an own `name` `"AggregateError"` on %Error.prototype%).
 - **Nothing is stale.** The walk reads per key (P-8), so an error's `name` getter that writes a later property
   of the containing object gives `2` (probed with an ordinary getter in its place), §2.7.4 step 28.4.1's answer;
   with (b), a getter that writes a later property of the error itself gives `2` too (`1` on main).
@@ -578,9 +586,9 @@ run records the measured result.
 | C1 × B-clone | one call in `clone_error`: `create_error_object` on `error_intrinsic_prototype(name)` | M9 (T-CLONE-KIND fails, prototype rows pass) vs M13 (the reverse) |
 | C1 × receiver admission | `promote_to_error`: it makes the kind, and tests `Ordinary` | M1 (T-TAG fails, T-PROMO-UPGRADE passes) vs M18 (the reverse) |
 | C2 × B-clone | no shared site (`clone_recursive`'s guard and IndexedDB's branch vs inside `clone_error`) | M8 vs M13 |
-| B-clone × memo order | `clone_error`'s steps 2 and 5: the `Get` runs script before the memo entry exists | M15 (T-CLONE-NAME-GET fails, T-CLONE-MEMO passes) vs M20 (the reverse) |
+| B-clone × memo order | `clone_error`'s steps 2 and 6: the `Get` runs script before the memo entry exists | M15 (T-CLONE-NAME-GET fails, T-CLONE-MEMO passes) vs M20 (the reverse) |
 | C1 × own properties | a subclass, Wasm or re-prototyped error moves from the plain walk to `clone_error`, so what it keeps and what throws is now (a) + (b)'s | M1 (T-TAG fails; T-CLONE-OWN's subclass rows but 8 pass) vs M22 (the reverse) |
-| own properties × B-clone, × memo order | `clone_error`'s steps 2, 6, 7: `name` is read by Get for the prototype and as a data property for the copy; (a) and (b) recurse after the memo entry | M13 / M20 vs M23 / M24 |
+| own properties × B-clone, × memo order | `clone_error`'s steps 2, 4, 7, 8: `name` is read by Get for the prototype and as a data property for the copy; (a) and (b) recurse after the memo entry | M13 / M20 vs M23 / M24 |
 | C1 × memo order | a constructed error now reaches `clone_error`, so its cycles depend on `remember` there instead of in `clone_properties` | M1 (T-TAG fails; T-CLONE-MEMO's identity rows pass through the plain walk) vs M20, M25 |
 | C1 × the group | `promote_to_error` moves an object out of `Ordinary`; the predicate keeps it on the fast paths | T-ENUM / T-DEFINE (results), T-GROUP-UNIT (membership) |
 | C2 × IndexedDB's storable set | the kind arm is the only rejection left | M10 (the `err:` row) vs M8 (T-IDB-FAKE) |
@@ -616,7 +624,7 @@ creation rows cover, the Web IDL row touches nothing), and the split actually ta
 | ECMA-262 §7.3.25 CopyDataProperties ( target, source, excludedItems ) | — | spread of an error: own enumerable keys, each by Get | `OwnSnapshot`'s `ordered` / `next_value_excluding`, through the predicate | ✓ constructed, subclass, thrown, clone | yes |
 | ECMA-262 §7.3.23 EnumerableOwnProperties ( obj, kind ) | — | `Object.keys` / `values` / `entries` of an error | `OwnSnapshot`'s `enumerable_strings`, through the predicate | ✓ | yes |
 | ECMA-262 §10.1.6.1 OrdinaryDefineOwnProperty ( obj, propertyKey, propertyDesc ) | — | an error is an ordinary object: no exotic definition step applies | `define_exotic`, `define_own_property_or_throw`, through the predicate | ✓ data, accessor, refusal, class field | yes |
-| WHATWG HTML §2.7.4 StructuredSerializeInternal ( value, forStorage [ , memory ] ) | 18, 18.1-18.4, 18.7, 25, 27, 28.4.1 | [[ErrorData]] and not a platform object → Error record; otherwise step 25. 18.1 `? Get(value, "name")`; 18.2 any value outside the seven names → "Error". 27: the memory entry, after the name read. 28.4.1: a plain object's values are read per key. 18.7: which accompanying data is attached is VM-defined (18.3-18.4: an accessor `message` gives none; the `ToString`, and 18.5-18.6: `#11-structured-clone-error-record-fidelity`) | `clone_recursive` guard deleted, `classify`, `clone_error`, calling `serialized_error_name` (NEW) and `clone_enumerable_properties` (NEW, shared with `clone_properties`) | ✓ forged, subclass, re-prototyped, Wasm, AggregateError, thrown; own property hidden / Symbol-keyed / accessor / enumerable data; the seven names, another string, a non-String, a getter, a throwing getter; cycle, duplicate | yes — `structuredClone(x)`, the source's `name` |
+| WHATWG HTML §2.7.4 StructuredSerializeInternal ( value, forStorage [ , memory ] ) | 18, 18.1-18.4, 18.7, 25, 27, 28.4.1 | [[ErrorData]] and not a platform object → Error record; otherwise step 25. 18.1 `? Get(value, "name")`; 18.2 any value outside the seven names → "Error". 27: the memory entry, after the name read. 28.4.1: a plain object's values are read per key. 18.7: which accompanying data is attached is VM-defined (18.3-18.4: an accessor `message` gives none, a data one its `ToString`; 18.5-18.6: `#11-structured-clone-error-record-fidelity`) | `clone_recursive` guard deleted, `classify`, `clone_error`, calling `serialized_error_name` (NEW) and `clone_enumerable_properties` (NEW, shared with `clone_properties`) | ✓ forged, subclass, re-prototyped, Wasm, AggregateError, thrown; own property hidden / Symbol-keyed / accessor / enumerable data; the seven names, another string, a non-String, a getter, a throwing getter; cycle, duplicate | yes — `structuredClone(x)`, the source's `name` |
 | WHATWG HTML §2.7.7 StructuredDeserialize ( serialized, targetRealm [ , memory ] ) | 22.1-22.7, 22.9 | prototype by serialized name; OrdinaryObjectCreate(prototype, « [[ErrorData]], [[Stack]] ») | `clone_error` → `error_intrinsic_prototype` (NEW; every arm `error_prototype` until E2) → `create_error_object` (NEW) | ✓ seven arms, exhaustive `match` | yes |
 | WHATWG HTML §2.7.6 StructuredSerializeForStorage ( value ) | — | IndexedDB serializes through the same algorithm; v1 then rejects every Error record | `reject_non_json_storable`: the kind arm kept, the chain walk deleted | ✓ | yes — `store.add(x)`, `cursor.update(x)` |
 | WHATWG HTML §8.1.4.6 Runtime script errors | extract error information 3 | the message is implementation-defined: the text format is VM-defined | `exception_text` (E1a) | ✓ | yes |
@@ -630,9 +638,9 @@ Every input is script-controlled: the constructor's newTarget, the message, the 
 `structuredClone`, `postMessage`, `IDBObjectStore.add` / `put` and `IDBCursor.update` (any object, any
 prototype), the inputs `Promise.any` aggregates, and any thrown value. After E1 the error / not-error decision
 depends only on how the object was created, never on a prototype the script can choose. Script that E1 newly
-runs: in `clone_error`, a `name` getter, enumerable accessors of other names and getters inside a hidden
-`cause` / `errors` (§1.6 steps 2, 7 and 6), which may throw, change the graph being cloned or drop the last
-reference to the error; steps 1 and 5 are what holds then. The report text keeps running none.
+runs: in `clone_error`, a `name` getter, a `message`'s `toString`, enumerable accessors of other names and getters inside a hidden
+`cause` / `errors` (§1.6 steps 2, 4, 8 and 7), which may throw, change the graph being cloned or drop the last
+reference to the error; steps 1 and 6 are what holds then. The report text keeps running none.
 
 ## §4. Tests
 
@@ -673,11 +681,14 @@ are read.
 | T-CLONE-ACC | on a plain error and on a subclass instance: an enumerable accessor `message` that counts its calls → the clone has no own `message` and the count is 0; the same for `cause` and `errors`; for `name`, no own `name` and the count is 1 | plain: green (`message` *probed*) but for the `name` count; subclass: red (*probed*: the value is copied) | M28 |
 | T-CLONE-CAUSE | on a subclass instance: `cause` assigned `{ n: 1 }`, and defined hidden → `c.cause.n === 1`, `c.cause !== e.cause`, enumerability kept; `class A extends AggregateError {}`, `c = structuredClone(new A([{ n: 1 }], 'm'))` → `c.errors[0].n === 1`, `c.message === 'm'`; a hidden function `cause` and `new A([f])` → `DataCloneError`, a getter that throws a sentinel inside a hidden `cause` or inside `new A([…])`'s element → that sentinel (N1), the same on a plain error; `e.cause = { get g() { e.errors = 2; return 1; } }; e.errors = 1` → `c.errors === 2` on both | subclass: red for the hidden and `errors` rows (*probed*: lost, no throw), green for the assigned and the last; plain: green but for the last (*probed*: `1`) | M1, M3, M23, M31 |
 | T-CLONE-MEMO | for a constructed error, a subclass instance and a caught error: `e.cause = e`, and the same defined hidden → `c.cause === c`; `o = { e }; e.o = o` → `c.e.o === c`; `structuredClone([e, e])` → `c[0] === c[1]`; `structuredClone({ a: e, b: { e } })` → `c.a === c.b.e` | green (*probed*: cycle, duplicate) but for the subclass instance's hidden `cause` (red, *probed*: lost) | M1 (the hidden-`cause` rows), M20 (the `cause` rows only), M25 |
+| T-CLONE-MSG | on a plain error and on a subclass instance, `message` hidden and own: a function → its source text; an object with `toString` → that string; `undefined` → `"undefined"`; attributes kept; a Symbol → TypeError, not a DOMException; a throwing `toString` → its value; the order is the `name` getter, `toString` once, the `cause` getter; a function `name` → no throw, no own `name`, prototype `Error.prototype`; a Number `name` → no own `name`; no `message` → none | red | M32, M33, M34, M35 |
+| T-CLONE-MSG-GC | a `message` whose `toString` deletes the only script reference to the error and collects → the clone has the string, `cause` and another property | red | M32 |
 | T-CLONE-NAME-GET | a `name` getter on a `TypeError`, enumerable or not, or inherited from a subclass's prototype, runs exactly once during `structuredClone`; a getter that throws a sentinel makes the clone throw that sentinel | red (*probed*: 0 calls) | M15 |
 | T-CLONE-NAME-NONSTRING | `e.name = Object.create({ toString() { throw 1; } })` → the clone does not throw and its prototype is `Error.prototype` | green | M16 |
 | T-CLONE-NAME-STALE | `e = new Error('m'); o = { e, k: 1 }; Object.defineProperty(e, 'name', { get() { o.k = 2; return 'Error'; } })` → `structuredClone(o).k === 2` (§2.7.4 step 28.4.1) | red (base: the getter does not run, `1`) | M15; a value-snapshotting plain walk |
 | T-IDB-FAKE | `store.add({ wrapped: Object.create(Error.prototype) }, 1)` does not throw, and the value read back has a plain `wrapped` object | red (base: `DataCloneError`) | M8 |
 | T-IDB-SUB | `store.add` of a value holding a subclass instance, a re-prototyped constructed error, a `WebAssembly.CompileError`, an `AggregateError`, a caught engine error → `DataCloneError` each | red for the first three (base: stored as `{}`) | M1, M3, M5, M10 |
+| T-IDB-MSG | `store.add` of an error with a hidden function `message` → the `DataCloneError` of the storable check ("an Error is not yet storable") | red (the clone step throws) | M32 |
 | T-PROMO-UPGRADE | path (a) of §1.2: `el = document.createElement('x-e'); class X extends HTMLElement {}; customElements.define('x-e', X); Object.setPrototypeOf(X, TypeError); customElements.upgrade(el)`; then `el.tagName === 'X-E'` (a brand-checked accessor: the row M18's kill rests on) and `el.name === 'TypeError'`. **Pins a known deviation**: the spec answer is `undefined` (§4.13.5 steps 11.3-11.4). The cell's comment names R-JS as the PR that flips it, and the spec answer; E2's own-`.name` decision also changes the `el.name` row | green (*probed*, `q2.js`) | M18 |
 | T-NAME-UNIT | unit level, `serialized_error_name`: each of the seven strings → its own variant; `"AggregateError"`, `"CompileError"` → the `Error` variant; `undefined`, a Number → the `Error` variant | new | M17 |
 | T-TEXT-PRECLASS (E1a) | §1.9's second program → `Uncaught MyErr: x`; the same with `MyErr.prototype = new Error()` and an own `name` | green (read) | MT2 |
@@ -744,15 +755,19 @@ kills is a missing cell, added before the PR leaves review.
 - **MT1** (E1a) the text keeps a kind-or-chain gate → T-TEXT-PLAIN. **MT2** a kind-only gate →
   T-TEXT-PRECLASS, T-TEXT-CREATE. **MT3** the both-unreadable fallback removed → T-TEXT-PLAIN's `{}` row and
   the existing both-accessors row. **MT4** an empty joined text is printed → its `{ name: '' }` row.
+- **M32** `message` cloned as the value it is (no ToString) → T-CLONE-MSG, T-CLONE-MSG-GC, T-IDB-MSG. **M33** a
+  non-String own `name` is copied → T-CLONE-MSG's `name` rows. **M34** ToString applied to an accessor
+  `message`'s getter result → T-CLONE-ACC. **M35** ToString runs after `cause` is cloned → T-CLONE-MSG's order
+  rows.
 
 The payload removal has no mutant: the compiler checks every pattern site, and no site reads the value.
 
 ### §4.3 Measurements and greps in the DoD
 
-- **Speed (E1b)**: the twelve scripts of the summary's table, release builds of E1b's base and head on one
-  machine, three runs each, the table in the PR body. Pass: every constructed-error row within the base's own
-  run-to-run spread; the thrown-error rows of spread and `Object.assign` not slower than base. One build at a
-  time, under the PM's cargo slot.
+- **Speed (E1b)**: release builds of E1b's base and head on one machine, 11 rounds with the order swapped every
+  round, over the paths E1b touches (PM 3318, PM 3319): `new TypeError('m')`, throw and catch,
+  `structuredClone` and `{...o}` of a plain object with eight properties; the table in the PR body. Pass: each
+  median at most 1.05 times base. One build at a time, under the PM's cargo slot.
 - **No recogniser by prototype remains (E1b, after E1a)**, two commands under `crates/script/elidex-js/src`
   outside tests. `git grep -n -i 'error_like'` → no output (control: at `b79835d35` it prints the three
   predicates, their callers and the text function). `git grep -l -P
@@ -771,11 +786,12 @@ The payload removal has no mutant: the compiler checks every pattern site, and n
 - **E2** (umbrella §4): own NativeError prototypes and EvalError, the prototype each remaining construction
   site chooses, the per-name values of `error_intrinsic_prototype`, the constructors' `[[Prototype]]` (P-4),
   `Error.prototype.constructor`, and the instance-level own `.name`.
-- **Clone fidelity**, the gap §1.6 lists (HTML §2.7.4 steps 18.3-18.7, §2.7.7 steps 22.8, 22.10-22.13) →
+- **Clone fidelity**, the gap §1.6 lists (HTML §2.7.4 steps 18.5-18.7, §2.7.7 steps 22.8, 22.10-22.13) →
   `#11-structured-clone-error-record-fidelity`.
 - **Where the clone algorithm lives** → `#11-vm-structured-clone-layering-seam`, open, VM P4's (PM 3203). A
   later move takes over E1's landed code together with the acceptance cells T-CLONE-SUB, T-CLONE-REPROTO,
-  T-CLONE-FAKE, T-CLONE-OWN, T-CLONE-ACC, T-CLONE-CAUSE, T-CLONE-MEMO, T-IDB-FAKE and T-IDB-SUB (PM 3203).
+  T-CLONE-FAKE, T-CLONE-OWN, T-CLONE-ACC, T-CLONE-CAUSE, T-CLONE-MEMO, T-CLONE-MSG, T-CLONE-MSG-GC, T-IDB-FAKE,
+  T-IDB-SUB and T-IDB-MSG (PM 3203).
 - **IndexedDB storage of errors** → `#11-idb-structured-clone-storage`. **DOMException's `[[ErrorData]]`** →
   `#11-vm-error-iserror` (§1.5).
 - **Receiver admission of the in-place promotions** → `#11-vm-native-ctor-receiver-promotion-admission`; the

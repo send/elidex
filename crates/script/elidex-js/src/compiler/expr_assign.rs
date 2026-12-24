@@ -122,7 +122,12 @@ pub(super) fn compile_identifier_store(
         VarLocation::Upvalue(idx) => fc.emit_u16(Op::SetUpvalue, idx),
         VarLocation::Global => {
             let idx = fc.add_name_u16(prog.interner.get(atom))?;
-            fc.emit_u32(Op::SetGlobal, idx);
+            if let Store::Initialize(VarKind::Let | VarKind::Const) = store {
+                fc.emit_u32(Op::InitializeGlobalBinding, idx);
+            } else {
+                let ic = fc.alloc_ic_slot()?;
+                fc.emit_u32_u32(Op::SetGlobal, idx, ic);
+            }
         }
         // Slot: `#11-vm-assignment-target-completeness`.
         VarLocation::Module(_) => emit_unsupported(
@@ -530,22 +535,24 @@ mod tests {
 
     #[test]
     fn const_store_update_converts_before_rejecting_local_and_captured_writes() {
-        use crate::bytecode::compiled::Constant;
+        use crate::bytecode::compiled::{CompiledFunction, Constant};
         use crate::compiler::compile_script;
+
+        fn nested(function: &CompiledFunction) -> Option<&CompiledFunction> {
+            function.constants.iter().find_map(|c| match c {
+                Constant::Function(f) => Some(f.as_ref()),
+                _ => None,
+            })
+        }
 
         for (token, numeric) in [("++", Op::IncrementNumeric), ("--", Op::DecrementNumeric)] {
             for update in [format!("x{token}"), format!("{token}x")] {
-                let source = format!("const x = 1; {update}; function f() {{ {update}; }}");
+                let source = format!(
+                    "function g() {{ const x = 1; {update}; function f() {{ {update}; }} }}"
+                );
                 let script = compile_script(&source).unwrap();
-                let outer = &script.top_level;
-                let inner = outer
-                    .constants
-                    .iter()
-                    .find_map(|c| match c {
-                        Constant::Function(f) => Some(f.as_ref()),
-                        _ => None,
-                    })
-                    .unwrap();
+                let outer = nested(&script.top_level).unwrap();
+                let inner = nested(outer).unwrap();
                 for (function, load) in [(outer, Op::GetLocal), (inner, Op::GetUpvalue)] {
                     // Decode instruction boundaries so an operand cannot match an opcode.
                     let mut code = function.bytecode.as_slice();
@@ -567,15 +574,15 @@ mod tests {
 
     #[test]
     fn const_store_distinguishes_initialization_for_both_locations() {
-        let program = parse_script("const x=1; function f(){return x}").program;
+        let program = parse_script("function f(){const x=1; return function(){return x}}").program;
         let analysis = analyze_scopes(&program);
         let mut scopes = build_function_scopes(&analysis).unwrap();
         let name = program.interner.lookup("x");
-        for owner in [0, 1] {
+        for owner in [1, 2] {
             let index = analysis.function_roots[owner];
             let mut fc = FunctionCompiler::new(owner, index, true);
             let loc = resolve_identifier(name, owner, index, &mut scopes, &analysis).unwrap();
-            assert_eq!(matches!(loc, VarLocation::Upvalue(_)), owner == 1);
+            assert_eq!(matches!(loc, VarLocation::Upvalue(_)), owner == 2);
             assert!(!rejects_write(
                 &mut fc,
                 &analysis,

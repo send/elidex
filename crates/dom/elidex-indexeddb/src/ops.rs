@@ -77,10 +77,10 @@ fn store_record<'a>(
         let (key, value) = resolve()?;
         backend
             .conn()
-            .execute(
-                &format!("{insert} INTO [{table}] (key_data, value) VALUES (?1, ?2)"),
-                params![key.serialize(), value],
-            )
+            .prepare_cached(&format!(
+                "{insert} INTO [{table}] (key_data, value) VALUES (?1, ?2)"
+            ))?
+            .execute(params![key.serialize(), value])
             .map_err(|e| match e {
                 rusqlite::Error::SqliteFailure(err, _)
                     if no_overwrite && err.code == rusqlite::ErrorCode::ConstraintViolation =>
@@ -157,81 +157,7 @@ pub fn get_key(
             |row| row.get(0),
         )
         .optional()?;
-    Ok(result.and_then(|b| IdbKey::deserialize(&b)))
-}
-
-/// Get all records matching a key range, with optional count limit.
-pub fn get_all(
-    backend: &IdbBackend,
-    db_name: &str,
-    store_name: &str,
-    range: Option<&IdbKeyRange>,
-    count: Option<u32>,
-) -> Result<Vec<(IdbKey, String)>, BackendError> {
-    let table = backend.data_table(db_name, store_name);
-    let (where_clause, where_params) = range_to_where(range);
-    let limit_clause = count.map_or_else(String::new, |c| format!(" LIMIT {c}"));
-
-    let sql = format!(
-        "SELECT key_data, value FROM [{table}] WHERE {where_clause} ORDER BY key_data ASC{limit_clause}"
-    );
-
-    let mut stmt = backend.conn().prepare(&sql)?;
-    let param_refs: Vec<&dyn rusqlite::types::ToSql> = where_params
-        .iter()
-        .map(|p| p as &dyn rusqlite::types::ToSql)
-        .collect();
-
-    let rows = stmt
-        .query_map(param_refs.as_slice(), |row| {
-            let key_bytes: Vec<u8> = row.get(0)?;
-            let value: String = row.get(1)?;
-            Ok((key_bytes, value))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let mut results = Vec::with_capacity(rows.len());
-    for (kb, val) in rows {
-        if let Some(key) = IdbKey::deserialize(&kb) {
-            results.push((key, val));
-        }
-    }
-    Ok(results)
-}
-
-/// Get all keys matching a key range, with optional count limit.
-pub fn get_all_keys(
-    backend: &IdbBackend,
-    db_name: &str,
-    store_name: &str,
-    range: Option<&IdbKeyRange>,
-    count: Option<u32>,
-) -> Result<Vec<IdbKey>, BackendError> {
-    let table = backend.data_table(db_name, store_name);
-    let (where_clause, where_params) = range_to_where(range);
-    let limit_clause = count.map_or_else(String::new, |c| format!(" LIMIT {c}"));
-
-    let sql = format!(
-        "SELECT key_data FROM [{table}] WHERE {where_clause} ORDER BY key_data ASC{limit_clause}"
-    );
-
-    let mut stmt = backend.conn().prepare(&sql)?;
-    let param_refs: Vec<&dyn rusqlite::types::ToSql> = where_params
-        .iter()
-        .map(|p| p as &dyn rusqlite::types::ToSql)
-        .collect();
-
-    let rows = stmt
-        .query_map(param_refs.as_slice(), |row| {
-            let key_bytes: Vec<u8> = row.get(0)?;
-            Ok(key_bytes)
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    Ok(rows
-        .into_iter()
-        .filter_map(|kb| IdbKey::deserialize(&kb))
-        .collect())
+    result.map(|b| crate::util::stored_key(&b)).transpose()
 }
 
 /// Delete a single key or all keys in a range.
@@ -370,6 +296,20 @@ pub(crate) mod test_support {
     ) -> Result<IdbKey, BackendError> {
         super::add(b, db, store, &checked(b, db, store, key, value)?)
     }
+
+    /// The keys of a store's records, in key order.
+    pub(crate) fn keys(b: &IdbBackend, db: &str, store: &str) -> Vec<IdbKey> {
+        let source = crate::source::RecordSource::ObjectStore {
+            db_name: db.to_owned(),
+            store_name: store.to_owned(),
+        };
+        let next = crate::cursor::CursorDirection::Next;
+        crate::retrieve::retrieve_multiple_items(b, &source, None, next, None, false)
+            .unwrap()
+            .into_iter()
+            .map(|record| record.primary_key)
+            .collect()
+    }
 }
 
 /// Convert an optional key range to a SQL WHERE clause + params.
@@ -384,7 +324,7 @@ use rusqlite::OptionalExtension;
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{add, put, record};
+    use super::test_support::{self, add, put, record};
     use super::*;
     use crate::IdbBackend;
 
@@ -544,58 +484,6 @@ mod tests {
     }
 
     #[test]
-    fn get_all_with_range_and_count() {
-        let b = setup();
-        b.create_object_store("db", "s", None, false).unwrap();
-
-        for i in 1..=10 {
-            #[allow(clippy::cast_precision_loss)]
-            put(
-                &b,
-                "db",
-                "s",
-                Some(IdbKey::Number(f64::from(i))),
-                &format!(r#""{i}""#),
-            )
-            .unwrap();
-        }
-
-        // All records
-        let all = get_all(&b, "db", "s", None, None).unwrap();
-        assert_eq!(all.len(), 10);
-
-        // Range [3, 7]
-        let range =
-            IdbKeyRange::bound(IdbKey::Number(3.0), IdbKey::Number(7.0), false, false).unwrap();
-        let subset = get_all(&b, "db", "s", Some(&range), None).unwrap();
-        assert_eq!(subset.len(), 5);
-
-        // With count limit
-        let limited = get_all(&b, "db", "s", Some(&range), Some(2)).unwrap();
-        assert_eq!(limited.len(), 2);
-    }
-
-    #[test]
-    fn get_all_keys_ordered() {
-        let b = setup();
-        b.create_object_store("db", "s", None, false).unwrap();
-
-        put(&b, "db", "s", Some(IdbKey::Number(3.0)), r#""c""#).unwrap();
-        put(&b, "db", "s", Some(IdbKey::Number(1.0)), r#""a""#).unwrap();
-        put(&b, "db", "s", Some(IdbKey::Number(2.0)), r#""b""#).unwrap();
-
-        let keys = get_all_keys(&b, "db", "s", None, None).unwrap();
-        assert_eq!(
-            keys,
-            vec![
-                IdbKey::Number(1.0),
-                IdbKey::Number(2.0),
-                IdbKey::Number(3.0),
-            ]
-        );
-    }
-
-    #[test]
     fn delete_single_key() {
         let b = setup();
         b.create_object_store("db", "s", None, false).unwrap();
@@ -629,7 +517,7 @@ mod tests {
             IdbKeyRange::bound(IdbKey::Number(2.0), IdbKey::Number(4.0), false, false).unwrap();
         delete(&b, "db", "s", &KeyQuery::Range(range)).unwrap();
 
-        let remaining = get_all_keys(&b, "db", "s", None, None).unwrap();
+        let remaining = test_support::keys(&b, "db", "s");
         assert_eq!(remaining, vec![IdbKey::Number(1.0), IdbKey::Number(5.0)]);
     }
 
@@ -712,6 +600,6 @@ mod tests {
             crate::index::index_count(&b, "db", "users", "by_name", None).unwrap(),
             0
         );
-        assert!(get_all(&b, "db", "users", None, None).unwrap().is_empty());
+        assert!(test_support::keys(&b, "db", "users").is_empty());
     }
 }

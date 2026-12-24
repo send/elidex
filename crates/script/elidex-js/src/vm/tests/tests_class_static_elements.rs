@@ -562,14 +562,14 @@ fn a_function_with_too_many_locals_is_rejected() {
         format!("let {};", names.join(","))
     };
     let full = format!("{}{}", names(0..40_000), names(40_000..65_535));
-    assert_accepted(&[&full]);
+    assert_accepted(&[&format!("{{ {full} }}")]);
     for one_more in [
         "let b;",
         "for (a0 of []) {}",
         "(class { static [0]; });",
         "(class extends Object {});",
     ] {
-        let source = format!("{full}{one_more}");
+        let source = format!("{{ {full}{one_more} }}");
         let error = compile_script(&source).map(|_| ()).expect_err(one_more);
         assert!(error.message.contains("local"), "{error}: {one_more}");
     }

@@ -60,11 +60,14 @@ impl VmInner {
         result
     }
 
-    /// Load and execute a compiled classic script.
+    /// Load and execute a compiled classic script: ScriptEvaluation (ECMA-262
+    /// §16.1.6).  Step 12, GlobalDeclarationInstantiation, is the op that the
+    /// compiled code of a script with such declarations starts with, after the
+    /// function objects it binds; if it throws, no statement of the script runs.
     ///
-    /// Its `this` is the global object, whatever its strictness (ECMA-262
-    /// §16.1.6 ScriptEvaluation runs it in the global environment, whose
-    /// §9.1.1.4.9 GetThisBinding returns `[[GlobalThisValue]]`).
+    /// Its `this` is the global object, whatever its strictness: it runs in the
+    /// global environment, whose GetThisBinding (§9.1.1.4.9) returns
+    /// `[[GlobalThisValue]]`.
     pub fn run_script(&mut self, script: CompiledScript) -> Result<JsValue, VmError> {
         let func_id = self.register_function(script.top_level);
         self.run_function(func_id, JsValue::Object(self.global_object), &[])

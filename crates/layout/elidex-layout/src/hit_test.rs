@@ -5,11 +5,11 @@
 //! later DOM-order entities win (painter's order = front-most).
 
 use elidex_ecs::{EcsDom, Entity};
+use elidex_layout_block::column_effects::{is_drawn_over, BoxEffects, ColumnEffects, InColumns};
 use elidex_layout_block::paint_order::{collect_sc_participants, is_positioned};
 use elidex_layout_block::table_parts::is_table_row_track;
 use elidex_plugin::transform_math::{
-    apply_affine, compute_element_transform, invert_affine, is_affine_identity, mul_affine,
-    resolve_child_perspective, Perspective, IDENTITY,
+    compute_element_transform, mul_affine, resolve_child_perspective, Perspective, IDENTITY,
 };
 use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector, Visibility};
 
@@ -93,19 +93,56 @@ pub fn hit_test_with_scroll(dom: &EcsDom, query: &HitTestQuery) -> Option<HitTes
 #[derive(Default)]
 struct HitTestPass {
     result: Option<HitTestResult>,
+    /// The boxes around the current one that are broken over columns. Their matrices are not
+    /// in [`TransformContext::cumulative`].
+    columns: ColumnEffects,
 }
 
-/// Recursively walk the subtree rooted at `entity`.
-///
-/// For stacking contexts, children are tested in layer order (Layer 2 through 7).
-/// "Last hit wins" within each layer, and higher layers overwrite lower ones.
+/// Walk the subtree of a child, under the matrices of its own column if the box is broken.
 fn hit_test_subtree(
     dom: &EcsDom,
     entity: Entity,
     query: &HitTestQuery,
     pass: &mut HitTestPass,
     depth: u32,
+    mut ctx: TransformContext,
+) {
+    if elidex_layout_block::helpers::is_text_node(dom, entity) {
+        return;
+    }
+    let Some((part, columns)) = pass.columns.of_child(dom, entity) else {
+        return;
+    };
+    let outside = ctx.cumulative;
+    let Some(part) = part else {
+        let columns = columns.map(|columns| (columns, outside));
+        return hit_test_box(dom, entity, query, pass, depth, ctx, columns);
+    };
+    ctx.cumulative = part.matrix(outside);
+    ctx.perspective = part.perspective;
+    if part.is_open {
+        let columns = columns.map(|columns| (columns, outside));
+        return hit_test_box(dom, entity, query, pass, depth, ctx, columns);
+    }
+    let around = std::mem::take(&mut pass.columns);
+    let columns = columns.map(|columns| (columns, ctx.cumulative));
+    hit_test_box(dom, entity, query, pass, depth, ctx, columns);
+    pass.columns = around;
+}
+
+/// Test a box, then its children. `in_columns` is `None` for a box that is in no column or
+/// whole in one, else how it is in them, and the matrix without those of `pass.columns`.
+///
+/// For stacking contexts, children are tested in layer order (Layer 2 through 7).
+/// "Last hit wins" within each layer, and higher layers overwrite lower ones.
+fn hit_test_box(
+    dom: &EcsDom,
+    entity: Entity,
+    query: &HitTestQuery,
+    pass: &mut HitTestPass,
+    depth: u32,
     ctx: TransformContext,
+    in_columns: Option<(InColumns, [f64; 6])>,
 ) {
     if depth >= elidex_layout_block::MAX_LAYOUT_DEPTH {
         return;
@@ -126,65 +163,57 @@ fn hit_test_subtree(
     let is_this_fixed = style_opt
         .as_ref()
         .is_some_and(|s| s.position == elidex_plugin::Position::Fixed);
-    let effective_fixed = if is_this_fixed && !ctx.in_transform {
-        true
-    } else {
-        ctx.in_fixed
-    };
+    let effective_fixed = ctx.in_fixed || (is_this_fixed && !ctx.in_transform);
 
-    // Compute transform for this element.
     let layout_box_opt = dom.world().get::<&LayoutBox>(entity).ok();
-    let cached_bb = layout_box_opt.as_ref().map(|lb| lb.border_box());
+    let border_box = layout_box_opt.as_ref().map(|lb| lb.border_box());
+    let box_and_style = border_box.zip(style_opt.as_deref());
 
-    let mut local_transform = ctx.cumulative;
-    if let (Some(ref style), Some(bb)) = (&style_opt, cached_bb) {
-        if style.has_transform || ctx.perspective.distance.is_some() {
-            if let Some(affine) = compute_element_transform(style, &bb, &ctx.perspective) {
-                local_transform = mul_affine(ctx.cumulative, affine);
-            } else {
-                // backface-hidden and facing away — skip subtree
-                return;
-            }
-        }
-    }
-
-    // Check if this entity's border box contains the point.
     // Fixed elements use viewport coordinates; others use scrolled coordinates.
-    if let Some(bb) = cached_bb {
-        let hit = if effective_fixed {
-            query.point
-        } else {
-            query.point + query.scroll
-        };
-        let test_pt = if is_affine_identity(&local_transform) {
-            hit
-        } else if let Some(inv) = invert_affine(local_transform) {
-            let local = apply_affine(&inv, hit.to_f64());
-            if local.is_finite() {
-                local.to_f32()
-            } else {
-                Point::new(f32::MAX, f32::MAX)
-            }
-        } else {
-            hit
-        };
-        if can_be_hit(style_opt.as_deref())
-            && bb.contains(test_pt)
-            && !(is_table_row_track(display) && cell_is_hit(dom, entity, pass))
-        {
-            pass.result = Some(HitTestResult { entity });
-        }
-    }
-
-    // Compute perspective to propagate to children.
-    let child_perspective = match (&style_opt, cached_bb) {
-        (Some(style), Some(bb)) => resolve_child_perspective(style, &bb),
-        _ => Perspective::default(),
+    let point = if effective_fixed {
+        query.point
+    } else {
+        query.point + query.scroll
     };
+    let mut child_cumulative = ctx.cumulative;
+    let mut effects = None;
+    let outside = in_columns.as_ref().map(|(_, outside)| *outside);
+    let is_hit = if let (Some((InColumns::Broken(fragments), outside)), Some((area, style))) =
+        (in_columns, box_and_style)
+    {
+        // A box that is broken over columns is hit in each fragment (css-break-3 §5.5).
+        let (outer, perspective) = (&pass.columns, &ctx.perspective);
+        let broken = BoxEffects::broken(entity, style, area, &fragments, outer, perspective);
+        let broken = effects.insert(broken);
+        broken.is_hit(&fragments, outer, outside, point)
+    } else {
+        if let Some((area, style)) = box_and_style
+            .filter(|(_, style)| style.has_transform || ctx.perspective.distance.is_some())
+        {
+            let affine = compute_element_transform(style, &area, &ctx.perspective);
+            // backface-hidden and facing away — skip subtree
+            let Some(affine) = affine else { return };
+            child_cumulative = mul_affine(ctx.cumulative, affine);
+        }
+        border_box.is_some_and(|area| is_drawn_over(&area, child_cumulative, point))
+    };
+    if let Some(outside) = outside {
+        // Without fragments its content can be in other columns than the box.
+        effects.get_or_insert_with(|| BoxEffects::open(entity, box_and_style, &ctx.perspective));
+        child_cumulative = outside;
+    }
+    if is_hit
+        && can_be_hit(style_opt.as_deref())
+        && !(is_table_row_track(display) && cell_is_hit(dom, entity, pass))
+    {
+        pass.result = Some(HitTestResult { entity });
+    }
 
     let child_ctx = TransformContext {
-        cumulative: local_transform,
-        perspective: child_perspective,
+        cumulative: child_cumulative,
+        perspective: box_and_style.map_or(Perspective::default(), |(area, style)| {
+            resolve_child_perspective(style, &area)
+        }),
         in_fixed: effective_fixed,
         in_transform: child_in_transform,
     };
@@ -195,10 +224,14 @@ fn hit_test_subtree(
         .is_some_and(|s| s.creates_stacking_context())
         || dom.get_parent(entity).is_none();
 
+    let pushed = effects.is_some_and(|effects| pass.columns.push(effects));
     if is_sc {
         hit_test_sc_layers(dom, entity, query, pass, depth, child_ctx);
     } else {
         hit_test_non_sc(dom, entity, query, pass, depth, child_ctx);
+    }
+    if pushed {
+        pass.columns.pop();
     }
 }
 
@@ -326,7 +359,7 @@ fn is_block_or_float(dom: &EcsDom, entity: Entity) -> bool {
 mod tests {
     use super::*;
     use elidex_ecs::Attributes;
-    use elidex_plugin::{EdgeSizes, Point, Position, Rect, Vector};
+    use elidex_plugin::{EdgeSizes, Position, Rect};
 
     fn elem(dom: &mut EcsDom, tag: &str) -> Entity {
         dom.create_element_ownerless_fixture(tag, Attributes::default())

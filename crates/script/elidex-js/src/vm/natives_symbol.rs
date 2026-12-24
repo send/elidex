@@ -257,13 +257,13 @@ pub(super) fn native_object_prototype_to_string(
                 ObjectKind::Function(_)
                 | ObjectKind::NativeFunction(_)
                 | ObjectKind::BoundFunction { .. } => "Function", // step 7 ([[Call]])
-                ObjectKind::Error { .. } => "Error", // step 8 ([[ErrorData]])
+                ObjectKind::Error => "Error", // step 8 ([[ErrorData]])
                 ObjectKind::BooleanWrapper(_) => "Boolean", // step 9 ([[BooleanData]])
                 ObjectKind::NumberWrapper(_) => "Number", // step 10 ([[NumberData]])
                 ObjectKind::StringWrapper(_) => "String", // step 11 ([[StringData]])
-                ObjectKind::Date(_) => "Date",       // step 12 ([[DateValue]])
+                ObjectKind::Date(_) => "Date", // step 12 ([[DateValue]])
                 ObjectKind::RegExp { .. } => "RegExp", // step 13 ([[RegExpMatcher]])
-                _ => "Object",                       // step 14 default
+                _ => "Object",                // step 14 default
             }
         }
     };

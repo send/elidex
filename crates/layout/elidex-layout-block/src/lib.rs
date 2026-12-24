@@ -5,6 +5,7 @@
 //! all layout algorithm crates.
 
 pub mod block;
+pub mod column_effects;
 pub mod content_alignment;
 mod dispatch;
 pub mod helpers;
@@ -228,6 +229,9 @@ pub struct UsedAssignment {
     /// that the box is sized without them: the main axis of a flex item while its base size is
     /// measured (CSS Flexbox 1 §9.2 step 3).
     pub limits_by_parent: Size<bool>,
+    /// The physical axes on which the box is a subgrid of its parent grid: its preferred size
+    /// and its limits are ignored there (CSS Grid 2 §9).
+    pub subgridded: Size<bool>,
 }
 
 impl Default for UsedAssignment {
@@ -244,6 +248,10 @@ impl Default for UsedAssignment {
             },
             margin: EdgeSizes::default(),
             limits_by_parent: Size {
+                width: false,
+                height: false,
+            },
+            subgridded: Size {
                 width: false,
                 height: false,
             },

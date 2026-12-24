@@ -22,15 +22,35 @@ use super::{cursor, index, request, txn, IdbTxnState};
 use crate::lexer::{is_id_continue, is_id_start};
 use elidex_indexeddb::key_path::{could_inject, extract_key, storage_can_inject, KeyPath};
 use elidex_indexeddb::ops::KeyPathReading;
-use elidex_indexeddb::{KeyQuery, RecordSource, RequestOperation};
+use elidex_indexeddb::{BackendError, IdbBackend, KeyQuery, RecordSource, RequestOperation};
 
-/// Allocate an `IDBObjectStore` wrapper bound to `txn` (§4.5).
-pub(crate) fn create_object_store_wrapper(
-    vm: &mut VmInner,
+/// The object store handle of `txn` for the store of that name now (§2.2.1: one
+/// for each store and transaction), made if there is none yet; `NotFoundError`
+/// without such a store.
+pub(crate) fn get_or_create_store_handle(
+    ctx: &mut NativeContext<'_>,
     db_name: &str,
     store_name: &str,
     txn: ObjectId,
-) -> ObjectId {
+) -> Result<ObjectId, VmError> {
+    let backend = ctx.vm.require_idb_backend()?;
+    let source_id = RecordSource::ObjectStore {
+        db_name: db_name.to_string(),
+        store_name: store_name.to_string(),
+    }
+    .id(&backend)
+    .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
+    let vm = &mut *ctx.vm;
+    let cached = vm
+        .idb_transaction_states
+        .get(&txn)
+        .and_then(|t| t.store_handles.get(store_name).copied());
+    if let Some(handle) = cached {
+        let made_for = vm.idb_object_store_states.get(&handle).and_then(|s| s.id);
+        if made_for == Some(source_id) {
+            return Ok(handle);
+        }
+    }
     let id = vm.alloc_object(Object {
         kind: ObjectKind::IdbObjectStore,
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
@@ -42,15 +62,19 @@ pub(crate) fn create_object_store_wrapper(
         super::IdbObjectStoreState {
             db_name: db_name.to_string(),
             store_name: store_name.to_string(),
+            id: Some(source_id),
             transaction: Some(txn),
             ..Default::default()
         },
     );
-    id
+    if let Some(t) = vm.idb_transaction_states.get_mut(&txn) {
+        t.store_handles.insert(store_name.to_string(), id);
+    }
+    Ok(id)
 }
 
 /// Brand-check that `this` is an `IDBObjectStore`.
-fn require_store_this(
+pub(super) fn require_store_this(
     ctx: &NativeContext<'_>,
     this: JsValue,
     method: &str,
@@ -66,7 +90,7 @@ fn require_store_this(
 }
 
 /// `(db_name, store_name, transaction_id)` for a store wrapper.
-fn store_ctx(
+pub(super) fn store_ctx(
     ctx: &NativeContext<'_>,
     store_id: ObjectId,
 ) -> Result<(String, String, ObjectId), VmError> {
@@ -166,11 +190,13 @@ pub(super) fn clone_value_guarded(
 // backend so it never drifts from the schema (plan §2.3).
 // ---------------------------------------------------------------------------
 
-/// `(db_name, store_name)` for a store wrapper accessor.
+/// `(db_name, store_name)` for a store wrapper accessor of backend metadata.
 fn store_meta_ctx(
-    ctx: &NativeContext<'_>,
+    ctx: &mut NativeContext<'_>,
     store_id: ObjectId,
 ) -> Result<(String, String), VmError> {
+    let backend = ctx.vm.require_idb_backend()?;
+    check_source(ctx.vm, &backend, store_id).map_err(|e| value::backend_error_as_throw(ctx, &e))?;
     let st = ctx
         .vm
         .idb_object_store_states
@@ -186,7 +212,7 @@ pub(crate) fn native_os_get_name(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_store_this(ctx, this, "name")?;
-    let (_, store) = store_meta_ctx(ctx, id)?;
+    let (_, store, _) = store_ctx(ctx, id)?;
     Ok(JsValue::String(ctx.vm.strings.intern(&store)))
 }
 
@@ -230,9 +256,12 @@ pub(crate) fn native_os_get_index_names(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_store_this(ctx, this, "indexNames")?;
-    let (db, store) = store_meta_ctx(ctx, id)?;
+    let (db, store, _) = store_ctx(ctx, id)?;
     let backend = ctx.vm.require_idb_backend()?;
-    let mut names = backend.list_index_names(&db, &store).unwrap_or_default();
+    // The indexes of a deleted store are gone with it.
+    let mut names = check_source(ctx.vm, &backend, id)
+        .and_then(|()| backend.list_index_names(&db, &store))
+        .unwrap_or_default();
     names.sort();
     let elems: Vec<JsValue> = names
         .iter()
@@ -268,6 +297,7 @@ fn add_or_put(
     let method = if is_add { "add" } else { "put" };
     let store_id = require_store_this(ctx, this, method)?;
     let (db, store, txn) = store_ctx(ctx, store_id)?;
+    require_live(ctx, store_id, method)?;
     require_active(ctx, txn, method)?;
     require_writable(ctx, txn, method)?;
     // WebIDL: the value argument is required (the key, arg 1, is optional) —
@@ -306,13 +336,9 @@ fn add_or_put(
     // (a deletion is a task).  Only operational failures (`ConstraintError`
     // duplicate key, backend errors) are delivered through the request.
     //
-    // `#11-idb-store-handles-by-name`
-    // VM defect: the key conversion of step 8 runs script too, which in an
-    // upgrade can delete the store and create one of the same name.  Stores are
-    // looked up by name, so the write goes to the new store; the specification
-    // writes to the deleted one.  If the key path or `autoIncrement` differ,
-    // the operation refuses the record, checked against the old store, and the
-    // request gets `UnknownError`.
+    // The key conversion of step 8 runs script too, which in an upgrade can
+    // delete the store.  The request then fails (VM-defined, see
+    // `request::run_recorded`).
     let checked = elidex_indexeddb::ops::check_put_key_post(
         key_path.as_deref(),
         auto_increment,
@@ -376,6 +402,7 @@ pub(crate) fn native_os_get(
 ) -> Result<JsValue, VmError> {
     let store_id = require_store_this(ctx, this, "get")?;
     let (db, store, txn) = store_ctx(ctx, store_id)?;
+    require_live(ctx, store_id, "get")?;
     require_active(ctx, txn, "get")?;
     let arg = value::require_arg(args, 0, "IDBObjectStore", "get", 1)?;
     let query = value::value_to_bounded_key_range(ctx, arg)?;
@@ -397,6 +424,7 @@ pub(crate) fn native_os_get_key(
 ) -> Result<JsValue, VmError> {
     let store_id = require_store_this(ctx, this, "getKey")?;
     let (db, store, txn) = store_ctx(ctx, store_id)?;
+    require_live(ctx, store_id, "getKey")?;
     require_active(ctx, txn, "getKey")?;
     let arg = value::require_arg(args, 0, "IDBObjectStore", "getKey", 1)?;
     let query = value::value_to_bounded_key_range(ctx, arg)?;
@@ -410,67 +438,6 @@ pub(crate) fn native_os_get_key(
     request::issue(ctx, store_id, txn, op, None)
 }
 
-/// Optional `count` argument for `getAll` / `getAllKeys` (§4.5).  The WebIDL
-/// type is `unsigned long` (ECMAScript ToUint32 — so a negative argument wraps
-/// rather than meaning "none"), and §6.2 step 1 maps a count of `0` (or an
-/// absent argument) to infinity, i.e. "all records" → no backend `LIMIT`.
-pub(super) fn optional_count(
-    ctx: &mut NativeContext<'_>,
-    arg: Option<JsValue>,
-) -> Result<Option<u32>, VmError> {
-    match arg {
-        None | Some(JsValue::Undefined) => Ok(None),
-        Some(v) => {
-            let n = super::super::super::coerce::to_uint32(ctx.vm, v)?;
-            Ok(if n == 0 { None } else { Some(n) })
-        }
-    }
-}
-
-pub(crate) fn native_os_get_all(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let store_id = require_store_this(ctx, this, "getAll")?;
-    let (db, store, txn) = store_ctx(ctx, store_id)?;
-    require_active(ctx, txn, "getAll")?;
-    let query = args.first().copied().unwrap_or(JsValue::Undefined);
-    let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
-    let count = optional_count(ctx, args.get(1).copied())?;
-    let op = RequestOperation::GetAll {
-        source: RecordSource::ObjectStore {
-            db_name: db,
-            store_name: store,
-        },
-        range,
-        count,
-    };
-    request::issue(ctx, store_id, txn, op, None)
-}
-
-pub(crate) fn native_os_get_all_keys(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let store_id = require_store_this(ctx, this, "getAllKeys")?;
-    let (db, store, txn) = store_ctx(ctx, store_id)?;
-    require_active(ctx, txn, "getAllKeys")?;
-    let query = args.first().copied().unwrap_or(JsValue::Undefined);
-    let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
-    let count = optional_count(ctx, args.get(1).copied())?;
-    let op = RequestOperation::GetAllKeys {
-        source: RecordSource::ObjectStore {
-            db_name: db,
-            store_name: store,
-        },
-        range,
-        count,
-    };
-    request::issue(ctx, store_id, txn, op, None)
-}
-
 /// `delete(query)` (§6.4): key or range.
 pub(crate) fn native_os_delete(
     ctx: &mut NativeContext<'_>,
@@ -479,6 +446,7 @@ pub(crate) fn native_os_delete(
 ) -> Result<JsValue, VmError> {
     let store_id = require_store_this(ctx, this, "delete")?;
     let (db, store, txn) = store_ctx(ctx, store_id)?;
+    require_live(ctx, store_id, "delete")?;
     require_active(ctx, txn, "delete")?;
     require_writable(ctx, txn, "delete")?;
     let arg = value::require_arg(args, 0, "IDBObjectStore", "delete", 1)?;
@@ -499,6 +467,7 @@ pub(crate) fn native_os_clear(
 ) -> Result<JsValue, VmError> {
     let store_id = require_store_this(ctx, this, "clear")?;
     let (db, store, txn) = store_ctx(ctx, store_id)?;
+    require_live(ctx, store_id, "clear")?;
     require_active(ctx, txn, "clear")?;
     require_writable(ctx, txn, "clear")?;
     let op = RequestOperation::Clear {
@@ -516,6 +485,7 @@ pub(crate) fn native_os_count(
 ) -> Result<JsValue, VmError> {
     let store_id = require_store_this(ctx, this, "count")?;
     let (db, store, txn) = store_ctx(ctx, store_id)?;
+    require_live(ctx, store_id, "count")?;
     require_active(ctx, txn, "count")?;
     let query = args.first().copied().unwrap_or(JsValue::Undefined);
     let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
@@ -533,26 +503,44 @@ pub(crate) fn native_os_count(
 // Cursors + indexes (W3C IDB §4.5) — ship with IDBCursor / IDBIndex in D-20b.
 // ---------------------------------------------------------------------------
 
-/// §4.5: throw `InvalidStateError` if the store has been deleted (its backend
-/// schema row is gone) — the cursor/index openers must not run a backend op
-/// against a dropped store (which would surface a raw `UnknownError`).
-fn require_store_live(
+/// `NotFoundError` if the object store or index of `handle` has been deleted,
+/// even when another one has its name; `handle` is an `IDBObjectStore`, an
+/// `IDBIndex`, or an `IDBCursor`, whose source is one of them.
+pub(super) fn check_source(
+    vm: &VmInner,
+    backend: &IdbBackend,
+    handle: ObjectId,
+) -> Result<(), BackendError> {
+    let handle = vm
+        .idb_cursor_states
+        .get(&handle)
+        .map_or(handle, |c| c.source);
+    if let Some(st) = vm.idb_index_states.get(&handle) {
+        return index::record_source(st).require(backend, st.id);
+    }
+    let Some(st) = vm.idb_object_store_states.get(&handle) else {
+        return Ok(());
+    };
+    let source = RecordSource::ObjectStore {
+        db_name: st.db_name.clone(),
+        store_name: st.store_name.clone(),
+    };
+    source.require(backend, st.id)
+}
+
+/// "If store has been deleted, throw an `InvalidStateError`" (§4.5, and §4.6 and
+/// §4.9 for an index and a cursor), on [`check_source`].  Any other backend
+/// error is a real failure and surfaces as itself.
+pub(super) fn require_live(
     ctx: &mut NativeContext<'_>,
-    db: &str,
-    store: &str,
+    handle: ObjectId,
     method: &str,
 ) -> Result<(), VmError> {
     let backend = ctx.vm.require_idb_backend()?;
-    match backend.get_store_meta(db, store) {
-        Ok(_) => Ok(()),
-        // A `NotFoundError` is the store-deleted case (→ InvalidStateError); any
-        // other backend error is a real failure and must surface as itself.
-        Err(e) => Err(value::deleted_or_throw(
-            ctx,
-            &e,
-            &format!("IDBObjectStore.{method}: the object store has been deleted"),
-        )),
-    }
+    check_source(ctx.vm, &backend, handle).map_err(|e| {
+        let message = format!("the object store or index has been deleted (operation '{method}')");
+        value::deleted_or_throw(ctx, &e, &message)
+    })
 }
 
 /// Shared `openCursor` / `openKeyCursor` over an object store (§4.5).
@@ -569,8 +557,8 @@ fn open_cursor(
     };
     let store_id = require_store_this(ctx, this, method)?;
     let (db, store, txn) = store_ctx(ctx, store_id)?;
+    require_live(ctx, store_id, method)?;
     require_active(ctx, txn, method)?;
-    require_store_live(ctx, &db, &store, method)?;
     let query = args.first().copied().unwrap_or(JsValue::Undefined);
     let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
     let direction = cursor::parse_direction(ctx, args.get(1).copied())?;
@@ -624,28 +612,12 @@ pub(crate) fn native_os_index(
             "IDBObjectStore.index: the transaction has finished",
         ));
     }
-    require_store_live(ctx, &db, &store, "index")?;
+    require_live(ctx, store_id, "index")?;
     let name_arg = value::require_arg(args, 0, "IDBObjectStore", "index", 1)?;
     let name_sid = ctx.to_string_val(name_arg)?;
     let name = ctx.get_utf8(name_sid);
-    let backend = ctx.vm.require_idb_backend()?;
-    // §4.5 index(): a missing index is a `NotFoundError`; a real backend error
-    // (e.g. `Internal` → `UnknownError`) must surface as itself, not be masked
-    // as "no such index".
-    match elidex_indexeddb::index::get_index_meta(&backend, &db, &store, &name) {
-        Ok(_) => {}
-        Err(elidex_indexeddb::BackendError::NotFoundError(_)) => {
-            return Err(value::dom_exc(
-                ctx,
-                "NotFoundError",
-                format!("IDBObjectStore.index: no index named '{name}'"),
-            ));
-        }
-        Err(e) => return Err(value::backend_error_as_throw(ctx, &e)),
-    }
-    Ok(JsValue::Object(index::get_or_create_index_handle(
-        ctx.vm, store_id, &db, &store, &name,
-    )))
+    // Step 5: a missing index is a `NotFoundError`.
+    index::get_or_create_index_handle(ctx, store_id, &db, &store, &name)
 }
 
 /// An index `keyPath` argument: a single key path string, or a sequence
@@ -720,7 +692,7 @@ pub(crate) fn native_os_create_index(
         ));
     }
     // step 4: store deleted.
-    require_store_live(ctx, &db, &store, "createIndex")?;
+    require_live(ctx, store_id, "createIndex")?;
     // step 5: transaction inactive.
     require_active(ctx, txn, "createIndex")?;
     // step 6: duplicate index name (host-side, so a real populate-uniqueness
@@ -774,17 +746,15 @@ pub(crate) fn native_os_create_index(
         unique,
         multi_entry,
     ) {
-        Ok(()) => Ok(JsValue::Object(index::get_or_create_index_handle(
-            ctx.vm, store_id, &db, &store, &name,
-        ))),
+        Ok(()) => index::get_or_create_index_handle(ctx, store_id, &db, &store, &name),
         // DR-4: a populate-uniqueness / quota failure (dup already excluded)
         // has no synchronous-throw mandate.  Per §4.5, still return the IDBIndex
         // handle, then abort the upgrade transaction (deferred `abort` event +
         // rollback) — the index creation was already rolled back backend-side,
-        // so the returned handle is detached (NOT cached).
+        // so the returned handle is one of a deleted index (no id, NOT cached).
         Err(e) => {
             let exc = value::backend_error_to_dom_exception(ctx.vm, &e);
-            let handle = index::alloc_index_handle(ctx.vm, store_id, &db, &store, &name);
+            let handle = index::alloc_index_handle(ctx.vm, store_id, &db, &store, &name, None);
             txn::abort_transaction(ctx.vm, txn, Some(exc));
             Ok(JsValue::Object(handle))
         }
@@ -810,21 +780,14 @@ pub(crate) fn native_os_delete_index(
             "IDBObjectStore.deleteIndex: not a versionchange transaction",
         ));
     }
-    require_store_live(ctx, &db, &store, "deleteIndex")?;
+    require_live(ctx, store_id, "deleteIndex")?;
     require_active(ctx, txn, "deleteIndex")?;
     let name_arg = value::require_arg(args, 0, "IDBObjectStore", "deleteIndex", 1)?;
     let name_sid = ctx.to_string_val(name_arg)?;
     let name = ctx.get_utf8(name_sid);
     let backend = ctx.vm.require_idb_backend()?;
     match elidex_indexeddb::index::delete_index(&backend, &db, &store, &name) {
-        Ok(()) => {
-            // Drop the cached handle so a later `index(name)` (re-created) does
-            // not alias the deleted index's wrapper.
-            if let Some(s) = ctx.vm.idb_object_store_states.get_mut(&store_id) {
-                s.index_handles.remove(&name);
-            }
-            Ok(JsValue::Undefined)
-        }
+        Ok(()) => Ok(JsValue::Undefined),
         Err(e) => Err(value::backend_error_as_throw(ctx, &e)),
     }
 }

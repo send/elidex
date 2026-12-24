@@ -263,10 +263,10 @@ fn aborted_upgrade_fires_error_at_open_request() {
 }
 
 #[test]
-fn get_all_count_zero_and_negative_return_all_records() {
+fn get_all_count_zero_is_all_records_and_negative_throws() {
     with_vm(|vm| {
-        // §6.2 step 1: count 0 (or absent) means "all records"; a negative
-        // count is ToUint32-wrapped (not silently 0 → empty).
+        // "Retrieve multiple items" step 1: count 0 (or absent) means "all
+        // records"; a negative count fails `[EnforceRange]`.
         vm.eval(
             "globalThis.__log = [];
              const open = indexedDB.open('db_count', 1);
@@ -277,8 +277,8 @@ fn get_all_count_zero_and_negative_return_all_records() {
                  store.put('a', 1); store.put('b', 2); store.put('c', 3);
                  const all0 = store.getAll(undefined, 0);
                  all0.onsuccess = () => { globalThis.__log.push('zero:' + all0.result.length); };
-                 const allNeg = store.getAll(undefined, -1);
-                 allNeg.onsuccess = () => { globalThis.__log.push('neg:' + allNeg.result.length); };
+                 try { store.getAll(undefined, -1); }
+                 catch (err) { globalThis.__log.push('neg:' + err.name); }
                  const two = store.getAll(undefined, 2);
                  two.onsuccess = () => { globalThis.__log.push('two:' + two.result.length); };
              };",
@@ -286,7 +286,7 @@ fn get_all_count_zero_and_negative_return_all_records() {
         .unwrap();
         assert_eq!(
             eval_string(vm, "globalThis.__log.join(',')"),
-            "zero:3,neg:3,two:2"
+            "neg:TypeError,zero:3,two:2"
         );
     });
 }
@@ -655,6 +655,7 @@ fn cleanup_takes_only_transactions_whose_cleanup_event_loop_is_set() {
             db: None,
             backend_txn: None,
             request_list,
+            store_handles: std::collections::HashMap::new(),
             error: None,
             upgrade_request,
             upgrade_handle: None,

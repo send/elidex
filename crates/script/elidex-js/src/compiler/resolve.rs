@@ -16,7 +16,9 @@ pub enum VarLocation {
     Local(u16),
     /// Captured from an enclosing scope via upvalue chain.
     Upvalue(u16),
-    /// Global variable (looked up by name at runtime).
+    /// A name of the global environment, looked up at runtime: a `var` or
+    /// function that a script declares at its top, or a name that nothing in
+    /// the source declares.
     Global,
     /// Module-level binding (import or top-level module declaration).
     Module(u16),
@@ -173,7 +175,8 @@ impl FunctionScope {
 ///
 /// Walks the scope tree and groups scopes into function boundaries.
 /// Each function scope gets local slot assignments for all bindings
-/// declared within it.
+/// declared within it, except the names that a script declares in the global
+/// environment (`ScopeAnalysis::declares_globals`).
 ///
 /// Scope analysis assigns each scope to its function before emission.
 pub fn build_function_scopes(analysis: &ScopeAnalysis) -> Result<Vec<FunctionScope>, CompileError> {
@@ -215,6 +218,9 @@ pub fn build_function_scopes(analysis: &ScopeAnalysis) -> Result<Vec<FunctionSco
         }
     }
     for (scope_idx, scope) in scopes.iter().enumerate() {
+        if analysis.declares_globals(scope_idx) {
+            continue;
+        }
         let func_idx = scope_to_func[scope_idx];
         let func = &mut func_scopes[func_idx];
 
@@ -268,6 +274,9 @@ pub fn resolve_identifier(
     //    `in_scope` updates `current_scope_idx` on entry to and exit from a
     //    scope, so it is the reference's lexical position.
     if let Some(found) = analysis.binding_scope(name, current_scope_idx) {
+        if analysis.declares_globals(found) {
+            return Ok(VarLocation::Global);
+        }
         let owner = analysis.scope_to_func[found];
         let info = func_scopes[owner].locals[&(found, name)];
         if owner == current_func_idx {
@@ -386,16 +395,23 @@ mod tests {
     }
 
     #[test]
-    fn local_var() {
-        let (_analysis, func_scopes) = setup("var x = 1;");
-        assert_eq!(func_scopes.len(), 1);
-        assert_eq!(func_scopes[0].locals.len(), 1);
+    fn declarations_at_the_top_of_a_script_take_no_slot() {
+        let (_analysis, func_scopes) =
+            setup("var x = 1; let l; const c = 1; function f() { var y; }");
+        assert_eq!(func_scopes.len(), 2);
+        assert!(func_scopes[0].locals.is_empty());
+        assert_eq!(func_scopes[0].next_local, 0);
+        // `y` and `arguments`.
+        assert_eq!(func_scopes[1].locals.len(), 2);
+        // The one local is the class's own binding of its name, in its body.
+        let (_analysis, func_scopes) = setup("class K {}");
         assert_eq!(func_scopes[0].next_local, 1);
+        assert!(func_scopes[0].locals.keys().all(|(scope, _)| *scope != 0));
     }
 
     #[test]
     fn local_let_const() {
-        let (_analysis, func_scopes) = setup("let x = 1; const y = 2;");
+        let (_analysis, func_scopes) = setup("{ let x = 1; const y = 2; }");
         assert_eq!(func_scopes[0].locals.len(), 2);
         for info in func_scopes[0].locals.values() {
             assert!(info.needs_tdz);
@@ -435,7 +451,7 @@ mod tests {
 
     #[test]
     fn capture_of_an_unmarked_binding_is_an_error() {
-        let source = "let x; (() => x);";
+        let source = "{ let x; (() => x); }";
         let output = parse_script(source);
         let mut analysis = analyze_scopes(&output.program);
         for scope in &mut analysis.scopes {
@@ -525,6 +541,7 @@ mod tests {
             "{ let y; (() => y); } { let y; }",
             "let y; ((y) => y);",
             "var y; var y; (() => y);",
+            "(() => { var y; var y; (() => y); });",
             "function f(a, b) { var a; return () => a; }",
             "(function g() { return () => g; });",
             "function f() { function g() {} return function () { g(); f(); }; }",
@@ -543,8 +560,9 @@ mod tests {
 
     #[test]
     fn var_not_tdz() {
-        let (_, func_scopes) = setup("var x = 1;");
-        for info in func_scopes[0].locals.values() {
+        let (_, func_scopes) = setup("(() => { var x = 1; });");
+        assert_eq!(func_scopes[1].locals.len(), 1);
+        for info in func_scopes[1].locals.values() {
             assert!(!info.needs_tdz);
         }
     }
