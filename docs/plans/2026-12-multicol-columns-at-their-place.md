@@ -106,8 +106,9 @@ move it to another column.
 
 **The containing block is found again, not recorded.** `containing_box_of` (NEW), beside `layout_positioned_children`, goes up the *node* tree to the first box that owns its positioned
 descendants (`owns_positioned_descendants`, or a root): the way up from `collect_positioned_descendants`, through which every formatter finds these boxes. Whether a fixed box has that owner or the
-viewport is one function for layout and for readers (`containing_box`). `layout_absolutely_positioned` asserts in debug builds that both ways give the same box, so every test that lays one out
-checks it, and `#11-layout-physical-children-in-shadow-hosts`, which will change the way down, cannot forget the way up. [principle] What follows
+viewport is one function for layout and for readers (`contains_position`). A fixed box goes on up past an owner without a transform to the first transformed one ([spec] css-transforms-1
+#transform-rendering; rows 57, 58). Layout does not: it places such a box against the viewport (`#11-fixed-box-in-positioned-box-ignores-outer-transform`, a PR of its own).
+`layout_absolutely_positioned` asserts in debug builds that both ways give the same box but for exactly that case, so every test that lays one out checks it, and `#11-layout-physical-children-in-shadow-hosts`, which will change the way down, cannot forget the way up. [principle] What follows
 from the tree that layout read is not stored. A record on each such box was built first. On a page with 200 absolute boxes one more component on each, also an unrelated one on main, cost one step
 (1.04 times the instructions, 1.07 times the time); a second one cost nothing more. Without the record: 1.00.
 
@@ -204,7 +205,7 @@ css-break-3 §5.5: "Such effects are applied per fragment"; "calculate a rotatio
 | a relatively positioned or sticky atomic; an inline box itself (its background, its hit area) | step 2, each its own record; without one step 3. What is in an inline box is asked for itself | reconcile.rs:213; boxes.rs:52 |
 | flex, grid or table that breaks, and its items | step 2: its own `InColumn`, which its last column wrote, as it wrote all its boxes | §4.4 |
 | an absolute box | step 1: the last fragment of its containing block, or the column of that box. As on main; [spec] §5.5 asks for more (draft 5) | block/mod.rs:676 lays it out again in each column |
-| a fixed box | step 1: `None`, so no fragment of C clips or turns it (row 30), unless a transformed box contains it | positioned/layout.rs:64 |
+| a fixed box | step 1: `None`, so no fragment of C clips or turns it (row 30), unless a transformed box contains it, also through a positioned box without a transform (rows 57, 58) | `containing_box_of` |
 | the marker of a list item | the first fragment, or the column of the item: a later fragment continues the item ([spec] §5.1) | walk.rs:807 |
 
 4. **Hit testing** (hit_test.rs) keeps one matrix, `cumulative`, along the walk. It takes the same stack and the same `column_of`: for a part, `cumulative` is the product of the matrices of its
@@ -214,7 +215,8 @@ css-break-3 §5.5: "Such effects are applied per fragment"; "calculate a rotatio
    and no clip without limits is needed.
 6. **The bound.** A child is dispatched by one box only, and a broken box dispatches its children once, not once per column. So by induction each leaf is emitted **once**: with clips, transforms
    or both, and also through a multicol in a multicol. Only backgrounds and borders of a broken box are emitted n times, once per fragment. Pushes: at most one per part and per box with effects
-   around it, so parts times depth (`MAX_ANCESTOR_DEPTH`), not a power.
+   around it, so parts times depth (`MAX_ANCESTOR_DEPTH`), not a power. The fragments of a box are in successive columns, so the one of a column is found by its index, and the cost of a part does
+   not grow with the number of columns.
 7. **Paper**: the gate `!ctx.paged` and `paged_union_clip` go. Their reason was a store that is not rebuilt per page. After §4.1 it is: each page is laid out, then painted, and a multicol is on
    one page. Each box is still walked once, so counters count as on main ([principle] One issue, one way). [spec] §5.5 wants a turned fragment that crosses a page "sliced at the page breaks", not
    clipped: A3 changes only the origin of each fragment there, so this is as on main (derived).
@@ -349,6 +351,8 @@ measured too; the other values of A and B are derived. "= main": the content and
 | 54 | `columns: 2`; C holds F, a flex column of ten 20px items, `transform: rotate(180deg)` | script and painter both take the last box of F, at x 3000 | = main | one box, all items turned with it in the last of the six columns |
 | 55 | no columns: a 100 x 100 block at (0, 0), `overflow: hidden; opacity: 0.5`, in it a box `position: fixed; left: 200px; top: 5px`, 20 x 20 | cut away | A3: = main. Clips: painted at x 200, y 5 | as Clips |
 | 56 | `columns: 2`; C `overflow: hidden`, ten blocks, the 7th `opacity: 0.5`; in it a box `position: fixed; left: 5px; top: 5px`, 20 x 20 | x 5, y 5, cut away: the clip of C is at x 200 | A3: = main. Clips: painted, under no clip of C | x 5, y 5, painted. Without Clips: cut away by the clip of column 1 |
+| 57 | `columns: 2`; C as in row 48: a 40px block, `position: relative`, with a box `position: fixed; left: 5px; top: 5px`, 20 x 20; then eight lines of direct text | nothing painted or hit | = main | = main |
+| 58 | row 57, C `transform: translateX(10px)` instead | block at x 210; the fixed box at x 215, y 5, painted and hit | = main | both 10px to the right of their layout place |
 
 Rows 2 and 10 also with `column-fill: balance; height: auto`. Rows 5 and 13 to 15 also with `scroll`, `opacity: 0.5` or `z-index: 1` where the form has a clip or a layer. Each row checks how
 often every block and line is emitted (once), not only where. Store tests for §4.1, one per line of its table and one per way above. One test sets `InColumn(9)` on a child of a box with two

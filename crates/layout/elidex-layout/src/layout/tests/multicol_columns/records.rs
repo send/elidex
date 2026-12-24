@@ -260,6 +260,11 @@ fn a_fragment_names_the_container_that_made_it() {
 fn the_box_that_contains_an_absolute_or_fixed_box() {
     let absolute = |name| div(name, "position:absolute;width:10px", Tree::new());
     let fixed = |name| div(name, "position:fixed;width:10px", Tree::new());
+    let relative = div(
+        "Q",
+        "position:relative",
+        [fixed("Z"), absolute("C")].concat(),
+    );
     let slot = node(Kind::Element("slot"), "", "", Tree::new());
     let shadow = node(Kind::Shadow, "", "", div("S", "position:relative", slot));
     let content = [
@@ -269,7 +274,7 @@ fn the_box_that_contains_an_absolute_or_fixed_box() {
         div(
             "T",
             "transform:translateX(0)",
-            [fixed("G"), absolute("B")].concat(),
+            [fixed("G"), absolute("B"), relative].concat(),
         ),
         // Layout does not place this one: the input of a float has no viewport.
         div("L", "float:left;position:relative", fixed("N")),
@@ -288,6 +293,10 @@ fn the_box_that_contains_an_absolute_or_fixed_box() {
         ("F", "viewport"),
         ("G", "T"),
         ("B", "T"),
+        // `Q` is not transformed. Layout places `Z` against the viewport:
+        // #11-fixed-box-in-positioned-box-ignores-outer-transform.
+        ("Z", "T"),
+        ("C", "Q"),
         ("N", "viewport"),
         ("E", "D"),
         // Not `S`, which is around it in the flat tree.
