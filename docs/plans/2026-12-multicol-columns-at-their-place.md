@@ -264,7 +264,7 @@ another line in the last column (read). So the change waits for the column place
 In the last page main adds the offset of the column to the inline axis of P, for the lines too, and turns the place of an atomic by the direction of the container. The offset must go by the
 container, the place on the line by P; B gives both. That P breaks there is another defect: its ten lines are stacked along the inline axis of the columns and are 200 high, as much as a column has
 there, and [spec] css-break-3 §2 says that "fragmentation proceeds according to the block flow direction applied to the fragmentation root". So all of P belongs in column 0 (derived). B does not
-repair that; it has no slot yet.
+repair that: `#11-multicol-breaks-orthogonal-block-along-its-own-lines`.
 
 **Tests that are there**: LAY/tests/multicol_columns/atomics.rs, each with the atomic's box, its child's box and its place on the line; main's values, and the change that was tried kept them. They
 are the control for A2 and B: in columns 0, 1 and 2 of three; the first and the last item before the break, and the first after it; two atomics on both sides of the break; static, `position:
