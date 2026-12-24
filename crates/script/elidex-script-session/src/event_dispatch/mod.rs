@@ -63,11 +63,7 @@ pub struct DispatchEvent {
     /// Contains all entities in the event propagation path, including shadow
     /// root entities for composed events. Set by `script_dispatch_event_core()`
     /// and the VM dispatch walk from [`build_propagation_path`]. Empty before a
-    /// dispatch and retained afterward. Script does not read this field: the
-    /// VM's `composedPath()` reads the Event object's own path slot, seeded
-    /// from it. The script `dispatchEvent` walk clears that slot on return, so
-    /// a kept Event then gives an empty list (§2.2 `composedPath()` step 3); the
-    /// Event objects a UA dispatch creates per listener keep theirs.
+    /// dispatch and cleared on return, as is the VM's private path.
     ///
     /// DOM §2.2 makes each path entry an *event path item* with seven fields:
     /// invocation target, invocation-target-in-shadow-tree, shadow-adjusted
@@ -149,20 +145,52 @@ pub fn get_the_parent(
     event: &DispatchEvent,
     active: Option<ActiveDocument>,
 ) -> Option<Entity> {
+    parent_step(dom, node, event, active).map(|step| step.parent)
+}
+
+struct ParentStep {
+    parent: Entity,
+    crosses_shadow: bool,
+}
+
+// Keep the boundary decision with the parent lookup. Only a document
+// fragment can be a shadow root, and its host overrides its tree parent.
+fn parent_step(
+    dom: &EcsDom,
+    node: Entity,
+    event: &DispatchEvent,
+    active: Option<ActiveDocument>,
+) -> Option<ParentStep> {
     debug_assert!(event.original_target.is_none());
-    if let Ok(root) = dom.world().get::<&ShadowRoot>(node) {
-        let stops = !event.composed && dom.find_tree_root(event.target) == node;
-        return (!stops).then_some(root.host);
-    }
-    match dom.node_kind(node) {
-        Some(NodeKind::Document) => active
-            .filter(|a| a.document == node && event.event_type != "load")
-            .map(|a| a.window),
+    let kind = dom.node_kind(node)?;
+    let parent = match kind {
+        NodeKind::Document => {
+            active
+                .filter(|a| a.document == node && event.event_type != "load")?
+                .window
+        }
+        NodeKind::DocumentFragment => {
+            let Ok(root) = dom.world().get::<&ShadowRoot>(node) else {
+                return dom.get_parent(node).map(|parent| ParentStep {
+                    parent,
+                    crosses_shadow: false,
+                });
+            };
+            let stops = !event.composed && dom.find_tree_root(event.target) == node;
+            return (!stops).then_some(ParentStep {
+                parent: root.host,
+                crosses_shadow: true,
+            });
+        }
         // Assigned-slot traversal belongs to the slot path work in
         // docs/plans/2026-10-content-visibility.md (P2).
-        Some(kind) if kind.is_node() => dom.get_parent(node),
-        _ => None,
-    }
+        kind if kind.is_node() => dom.get_parent(node)?,
+        _ => return None,
+    };
+    Some(ParentStep {
+        parent,
+        crosses_shadow: false,
+    })
 }
 
 /// DOM §2.2 path item, with the effective target for invoke steps 1–3
@@ -191,6 +219,44 @@ impl EventPathItem {
     }
 }
 
+/// Endpoints visible after dispatch, independent of the Rust routing target.
+#[derive(Clone, Copy, Debug)]
+pub struct FinalTargets {
+    /// Last adjusted target, or null when clearTargets applies.
+    pub target: Option<Entity>,
+    /// Other endpoint retained for redispatch.
+    pub related_target: Option<Entity>,
+}
+
+/// DOM §2.9 dispatch steps 6.10–11 and 7–12. Freeze this before callbacks.
+/// Even when stopped, invoke updates endpoints before checking the stop
+/// flag. Empty paths have no invocation and leave the old values alone.
+#[must_use]
+pub fn final_targets(dom: &EcsDom, path: &[EventPathItem], bubbles: bool) -> Option<FinalTargets> {
+    let first = path.first()?;
+    // In capture order the first marked item is the spec's last non-null
+    // shadow-adjusted target. Until slot traversal, that marker and every
+    // item above it share a tree. A related endpoint in a different shadow
+    // tree was already retargeted to its host. A related-target cutoff
+    // stops *at* the shadow root, before crossing to the host.
+    let last = if bubbles {
+        first
+    } else {
+        path.iter().find(|item| item.at_target).unwrap_or(first)
+    };
+    let clear = if path.len() > MAX_ANCESTOR_DEPTH {
+        // The safety cap can leave us short of the actual tree root.
+        let in_shadow = |node| dom.is_shadow_root(dom.find_tree_root(node));
+        in_shadow(last.target) || last.related_target.is_some_and(in_shadow)
+    } else {
+        dom.is_shadow_root(first.invocation)
+    };
+    Some(FinalTargets {
+        target: (!clear).then_some(last.target),
+        related_target: if clear { None } else { last.related_target },
+    })
+}
+
 /// DOM §2.9 dispatch steps 4–6.9, stored in capture order. The tree
 /// cannot change until all target adjustments have been computed.
 #[must_use]
@@ -200,7 +266,8 @@ pub fn build_propagation_path(
     active: Option<ActiveDocument>,
     related: Option<Entity>,
 ) -> Vec<EventPathItem> {
-    let mut path = Vec::new();
+    // Leave room for the document and window above a short element chain.
+    let mut path = Vec::with_capacity(8);
     let mut invocation = event.target;
     let mut at_target = true;
     let mut target = event.target;
@@ -218,12 +285,16 @@ pub fn build_propagation_path(
         if path.len() > MAX_ANCESTOR_DEPTH {
             break;
         }
-        let Some(parent) = get_the_parent(dom, invocation, event, active) else {
+        let Some(ParentStep {
+            parent,
+            crosses_shadow,
+        }) = parent_step(dom, invocation, event, active)
+        else {
             break;
         };
         // Until assigned-slot traversal, only leaving a shadow root
         // crosses out of the target's tree (§2.9 steps 6.9.6–8).
-        at_target = dom.is_shadow_root(invocation);
+        at_target = crosses_shadow;
         if at_target {
             related_target = related.map(|r| retarget(dom, r, parent));
             if related_target == Some(parent) {
@@ -321,43 +392,48 @@ pub fn script_dispatch_event_core(
     // when the engine is unbound (`None` — boa's self-binding shell path). Each
     // resolved dom borrow is DROPPED before the next `engine.call_listener` /
     // `engine.run_microtasks` so it never coexists with an engine-method call.
-    let path = {
+    let (path, targets) = {
         let dom: &mut EcsDom = match engine.bound_dom_mut() {
             Some(d) => d,
             None => ctx.dom,
         };
-        build_propagation_path(
+        let path = build_propagation_path(
             dom,
             event,
             active,
             saved_related.and_then(Entity::from_bits),
-        )
+        );
+        let targets = final_targets(dom, &path, event.bubbles);
+        (path, targets)
     };
-    event.composed_path = path.iter().map(|item| item.invocation).collect();
-    let saved_target = event.target;
-
-    let bubbles = event.bubbles;
-    run_phases(
-        &mut ShellDriver {
-            engine,
-            event,
-            ctx,
-            saved_target,
-        },
-        &path,
-        bubbles,
-    );
-
+    if let Some(targets) = targets {
+        event.composed_path = path.iter().map(|item| item.invocation).collect();
+        let saved_target = event.target;
+        let bubbles = event.bubbles;
+        engine.with_event_dispatch(targets, |engine| {
+            run_phases(
+                &mut ShellDriver {
+                    engine,
+                    event,
+                    ctx,
+                    saved_target,
+                },
+                &path,
+                bubbles,
+            );
+        });
+        // The caller needs its routing entity even if the JS target is null.
+        event.target = saved_target;
+        if let EventPayload::Focus(focus) = &mut event.payload {
+            focus.related_target = targets.related_target.map(|e| e.to_bits().get());
+        }
+    }
     event.phase = EventPhase::None;
     event.current_target = None;
-    // Unconditional target restoration differs from DOM §2.9 dispatch cleanup
-    // (#11-event-dispatch-post-dispatch-target).
-    event.target = saved_target;
     event.original_target = None;
-
-    if let EventPayload::Focus(focus) = &mut event.payload {
-        focus.related_target = saved_related;
-    }
+    event.composed_path.clear();
+    event.flags.propagation_stopped = false;
+    event.flags.immediate_propagation_stopped = false;
     event.flags.default_prevented
 }
 

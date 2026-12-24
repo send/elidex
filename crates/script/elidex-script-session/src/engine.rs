@@ -64,6 +64,20 @@ pub trait ScriptEngine {
     /// `EvalResult::error` is for a caller that needs the outcome.
     fn eval(&mut self, source: &str, ctx: &mut ScriptContext<'_>) -> EvalResult;
 
+    /// Scope a single, lazily materialized Event across all listeners.
+    fn with_event_dispatch(
+        &mut self,
+        _targets: crate::event_dispatch::FinalTargets,
+        invoke: impl FnOnce(&mut Self),
+    ) where
+        Self: Sized,
+    {
+        invoke(self);
+    }
+
+    /// Read changes made by a microtask to a retained Event.
+    fn sync_event_flags(&self, _event: &mut DispatchEvent) {}
+
     /// Invoke a single event listener by ID.
     ///
     /// Called by the shared `script_dispatch_event` function for each

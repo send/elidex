@@ -304,8 +304,8 @@ pub enum ObjectKind {
         /// Private packed path of wrappers, copied by `composedPath()`.
         /// `None` represents an empty path.
         composed_path: Option<ObjectId>,
-        /// ECS bits for (constructor endpoint, last value written to the
-        /// relatedTarget mirror). Both start at the original endpoint.
+        /// ECS bits for the current endpoint and last relatedTarget mirror
+        /// written by the VM. Script can replace the mirror independently.
         related_target_bits: Option<(u64, u64)>,
     },
     /// Host (DOM) object — the VM-side wrapper for an ECS `Entity`.

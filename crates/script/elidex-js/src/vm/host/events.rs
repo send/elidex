@@ -1,13 +1,8 @@
 //! Event object construction — the JS-side view of a `DispatchEvent`
 //! that gets passed to every listener.
 //!
-//! The event object is rebuilt **per listener invocation** (mirrors
-//! boa's behaviour and sidesteps `currentTarget` mutation between
-//! capture / target / bubble phases).  The flag fields are threaded through
-//! `ObjectKind::Event`'s internal slots; `DispatchFlags` is synced
-//! **in** (at construction) and **out** (in PR3 C5 `call_listener`) so
-//! accumulated state (e.g. a prior listener's `preventDefault`)
-//! propagates correctly.
+//! UA dispatch shares one object across listeners. Its internal flags
+//! are copied out after callbacks and microtask checkpoints.
 //!
 //! ## Per-instance vs prototype
 //!
@@ -81,45 +76,52 @@ impl VmInner {
 
     /// DOM §2.9 invoke step 4 updates the internal endpoint. Only refresh
     /// its JS mirror if the constructor's own data property is still intact.
-    pub(super) fn set_event_related_target(&mut self, event: ObjectId, entity: elidex_ecs::Entity) {
-        let obj = self.get_object(event);
+    pub(super) fn set_event_related_target(
+        &mut self,
+        event: ObjectId,
+        entity: Option<elidex_ecs::Entity>,
+    ) {
         let ObjectKind::Event {
-            related_target_bits: Some((_, last)),
+            related_target_bits,
             ..
-        } = obj.kind
+        } = &mut self.get_object_mut(event).kind
         else {
             return;
         };
-        let next = entity.to_bits().get();
-        if last == next {
+        let next = entity.map(|e| e.to_bits().get());
+        let Some((_, last)) = *related_target_bits else {
+            return;
+        };
+        *related_target_bits = next.map(|bits| (bits, last));
+        if Some(last) == next {
             return;
         }
         let key = PropertyKey::String(self.well_known.related_target);
         let Some((PropertyValue::Data(JsValue::Object(current)), PropertyAttrs::WEBIDL_RO)) =
-            obj.storage.get(key, &self.shapes)
+            self.get_object(event).storage.get(key, &self.shapes)
         else {
             return;
         };
-        // defineProperty can replace just the value, preserving every flag.
         if !matches!(self.get_object(*current).kind, ObjectKind::HostObject { entity_bits } if entity_bits == last)
         {
             return;
         }
-        let value = JsValue::Object(self.create_element_wrapper(entity));
-        // No DefineOwnProperty or setter. A missing slot cannot abort dispatch.
+        let value = entity.map_or(JsValue::Null, |e| {
+            JsValue::Object(self.create_element_wrapper(e))
+        });
         let Some(obj) = self.objects[event.0 as usize].as_mut() else {
             return;
         };
         if let (
             Some((slot, _)),
             ObjectKind::Event {
-                related_target_bits: Some((_, written)),
+                related_target_bits,
                 ..
             },
         ) = (obj.storage.get_mut(key, &self.shapes), &mut obj.kind)
         {
             *slot = PropertyValue::Data(value);
-            *written = next;
+            *related_target_bits = next.map(|bits| (bits, bits));
         }
     }
 
@@ -851,8 +853,7 @@ fn native_custom_event_get_detail(
 /// Core-9 slot index for `eventPhase` (`0` / `1=CAPTURING` / `2=AT_TARGET` /
 /// `3=BUBBLING`).  WHATWG DOM §2.2.
 pub(crate) const EVENT_SLOT_EVENT_PHASE: usize = 3;
-/// Target slot. The Node walk restores the original target after dispatch
-/// (#11-event-dispatch-post-dispatch-target).
+/// Target slot. Holds the final adjusted target or null after dispatch.
 pub(crate) const EVENT_SLOT_TARGET: usize = 4;
 /// Core-9 slot index for `currentTarget`.  Advances through the
 /// propagation path; `null` outside a dispatch.

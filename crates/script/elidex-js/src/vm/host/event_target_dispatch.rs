@@ -19,7 +19,8 @@ use elidex_script_session::event_dispatch::phases::{
     run_phases, Checkpoint, ListenerDriver, PhaseDriver,
 };
 use elidex_script_session::event_dispatch::{
-    build_propagation_path, DispatchEvent, DispatchFlags, EventPathItem, ListenerPlanEntry,
+    build_propagation_path, final_targets, DispatchEvent, DispatchFlags, EventPathItem,
+    FinalTargets, ListenerPlanEntry,
 };
 use elidex_script_session::{ListenerId, ScriptFailure};
 
@@ -104,7 +105,7 @@ pub(super) fn dispatch_script_event(
     // user-facing invariants below. The other endpoint is an input to
     // path construction, independent of the JS-visible property.
     let related =
-        related_target_bits.and_then(|(original, _)| elidex_ecs::Entity::from_bits(original));
+        related_target_bits.and_then(|(current, _)| elidex_ecs::Entity::from_bits(current));
     let mut local = DispatchEvent::new_untrusted(event_type_str, target_entity);
     local.bubbles = bubbles;
     local.cancelable = cancelable;
@@ -113,14 +114,16 @@ pub(super) fn dispatch_script_event(
 
     // Freeze the path before callbacks. Each invocation reads its own listeners.
     let active = ctx.host().active_document();
-    let path = {
+    let (path, targets) = {
         let dom = ctx.host().dom();
-        build_propagation_path(dom, &local, active, related)
+        let path = build_propagation_path(dom, &local, active, related);
+        let targets = final_targets(dom, &path, bubbles);
+        (path, targets)
     };
     // DOM §2.9 step 6 may leave the path empty. In that case no
     // invocation assigns a target, but the flags still need cleanup.
     if path.is_empty() {
-        return Ok(finish_dispatch(ctx.vm, event_id));
+        return Ok(ctx.vm.finish_node_dispatch(event_id, None));
     }
     local.composed_path = path.iter().map(|item| item.invocation).collect();
 
@@ -163,42 +166,83 @@ pub(super) fn dispatch_script_event(
         bubbles,
     );
 
-    // DOM §2.9 dispatch steps 7–10 clear the phase, currentTarget, path and flags.
-    // The VM also restores the original target unconditionally, skipping the
-    // clearTargets and final retargeting behavior (#11-event-dispatch-post-dispatch-target).
-    set_event_slot_raw(
-        ctx.vm,
-        event_id,
-        EVENT_SLOT_TARGET,
-        JsValue::Object(saved_target_wrapper_id),
-    );
-    Ok(finish_dispatch(ctx.vm, event_id))
+    Ok(ctx.vm.finish_node_dispatch(event_id, targets))
 }
 
-fn finish_dispatch(vm: &mut super::super::VmInner, event_id: ObjectId) -> bool {
-    set_event_slot_raw(vm, event_id, EVENT_SLOT_CURRENT_TARGET, JsValue::Null);
-    set_event_slot_raw(vm, event_id, EVENT_SLOT_EVENT_PHASE, JsValue::Number(0.0));
-    if let ObjectKind::Event {
-        propagation_stopped,
-        immediate_propagation_stopped,
-        composed_path,
-        ..
-    } = &mut vm.get_object_mut(event_id).kind
-    {
+impl super::super::VmInner {
+    /// DOM §2.9 dispatch cleanup, shared by script and UA events.
+    pub(crate) fn finish_node_dispatch(
+        &mut self,
+        event_id: ObjectId,
+        targets: Option<FinalTargets>,
+    ) -> bool {
+        if let Some(targets) = targets {
+            let value = targets.target.map_or(JsValue::Null, |node| {
+                JsValue::Object(self.create_element_wrapper(node))
+            });
+            set_event_slot_raw(self, event_id, EVENT_SLOT_TARGET, value);
+            self.set_event_related_target(event_id, targets.related_target);
+        }
+        set_event_slot_raw(self, event_id, EVENT_SLOT_CURRENT_TARGET, JsValue::Null);
+        set_event_slot_raw(self, event_id, EVENT_SLOT_EVENT_PHASE, JsValue::Number(0.0));
+        let ObjectKind::Event {
+            propagation_stopped,
+            immediate_propagation_stopped,
+            composed_path,
+            default_prevented,
+            ..
+        } = &mut self.get_object_mut(event_id).kind
+        else {
+            unreachable!("dispatch requires an Event");
+        };
         *propagation_stopped = false;
         *immediate_propagation_stopped = false;
         *composed_path = None;
+        !*default_prevented
     }
 
-    // ---- H. Return `!default_prevented` ----
-    let prevented = matches!(
-        vm.get_object(event_id).kind,
-        ObjectKind::Event {
-            default_prevented: true,
-            ..
+    fn set_event_current(&mut self, id: ObjectId, current: ObjectId, phase: EventPhase) {
+        set_event_slot_raw(
+            self,
+            id,
+            EVENT_SLOT_CURRENT_TARGET,
+            JsValue::Object(current),
+        );
+        set_event_slot_raw(
+            self,
+            id,
+            EVENT_SLOT_EVENT_PHASE,
+            JsValue::Number(f64::from(phase as u8)),
+        );
+    }
+
+    pub(crate) fn update_ua_event(
+        &mut self,
+        id: ObjectId,
+        event: &DispatchEvent,
+        target: ObjectId,
+        current: ObjectId,
+        passive: bool,
+    ) {
+        set_event_slot_raw(self, id, EVENT_SLOT_TARGET, JsValue::Object(target));
+        self.set_event_current(id, current, event.phase);
+        if let elidex_plugin::EventPayload::Focus(focus) = &event.payload {
+            self.set_event_related_target(
+                id,
+                focus.related_target.and_then(elidex_ecs::Entity::from_bits),
+            );
         }
-    );
-    !prevented
+        set_event_passive(self, id, passive);
+    }
+
+    pub(crate) fn read_event_flags(&self, id: ObjectId, event: &mut DispatchEvent) {
+        sync_flags_from_event(self, id, event);
+    }
+
+    pub(crate) fn leave_ua_listener(&mut self, id: ObjectId, event: &mut DispatchEvent) {
+        set_event_passive(self, id, false);
+        sync_flags_from_event(self, id, event);
+    }
 }
 
 /// Both kinds of VM targets use the same callable and event representation.
@@ -216,18 +260,7 @@ struct NodeState {
 
 impl<S> VmDriver<'_, '_, S> {
     pub(super) fn set_current(&mut self, current: ObjectId, phase: EventPhase) {
-        set_event_slot_raw(
-            self.ctx.vm,
-            self.event_id,
-            EVENT_SLOT_CURRENT_TARGET,
-            JsValue::Object(current),
-        );
-        set_event_slot_raw(
-            self.ctx.vm,
-            self.event_id,
-            EVENT_SLOT_EVENT_PHASE,
-            JsValue::Number(f64::from(phase as u8)),
-        );
+        self.ctx.vm.set_event_current(self.event_id, current, phase);
     }
 }
 
@@ -255,7 +288,9 @@ impl PhaseDriver<EventPathItem> for VmDriver<'_, '_, NodeState> {
         let state = &mut self.state;
         item.apply(&mut state.local, state.saved);
         if let Some(related) = item.related_target {
-            self.ctx.vm.set_event_related_target(self.event_id, related);
+            self.ctx
+                .vm
+                .set_event_related_target(self.event_id, Some(related));
         }
         state.local.phase = phase;
         if state.written != state.local.target {
