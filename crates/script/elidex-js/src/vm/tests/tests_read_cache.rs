@@ -421,6 +421,20 @@ fn an_array_keeps_its_length_and_elements_apart() {
     );
 }
 
+#[test]
+fn an_element_covers_what_the_prototype_has_at_its_index() {
+    check(
+        "const a = Object.setPrototypeOf([, 1], {0: 'inherited'});
+         const first = ({0: v}) => v, out = [twice(first, a)];
+         a[0] = 'own';
+         out.push(twice(first, a));
+         delete a[0];
+         out.push(twice(first, a));
+         out.join()",
+        "inherited,own,inherited",
+    );
+}
+
 // ── Getters and writes ────────────────────────────────────
 
 #[test]
