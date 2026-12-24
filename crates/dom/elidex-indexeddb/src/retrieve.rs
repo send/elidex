@@ -142,16 +142,15 @@ pub(crate) fn select_records(
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
-    Ok(rows
-        .into_iter()
-        .filter_map(|(key, primary_key, value)| {
-            Some(Record {
-                key: IdbKey::deserialize(&key)?,
-                primary_key: IdbKey::deserialize(&primary_key)?,
+    rows.into_iter()
+        .map(|(key, primary_key, value)| {
+            Ok(Record {
+                key: crate::util::stored_key(&key)?,
+                primary_key: crate::util::stored_key(&primary_key)?,
                 value,
             })
         })
-        .collect())
+        .collect()
 }
 
 /// The `WHERE` clause and its parameters for `range` and `start`.

@@ -157,7 +157,7 @@ pub fn get_key(
             |row| row.get(0),
         )
         .optional()?;
-    Ok(result.and_then(|b| IdbKey::deserialize(&b)))
+    result.map(|b| util::stored_key(&b)).transpose()
 }
 
 /// Delete a single key or all keys in a range.
