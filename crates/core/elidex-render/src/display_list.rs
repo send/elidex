@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use elidex_ecs::Blob;
 use elidex_plugin::{CssColor, Point, Rect, Size, Vector};
 use elidex_text::FontData;
 
@@ -54,7 +55,7 @@ pub enum DisplayItem {
         /// The painting area (clip boundary).
         painting_area: Rect,
         /// Decoded RGBA8 pixel data.
-        pixels: Arc<Vec<u8>>,
+        pixels: Blob<u8>,
         /// Image width in pixels.
         image_width: u32,
         /// Image height in pixels.

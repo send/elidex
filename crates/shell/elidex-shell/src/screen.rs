@@ -7,7 +7,7 @@ use super::{
 use elidex_css::media::MediaEnvironment;
 use elidex_css_anim::engine::ActiveAnimations;
 use elidex_custom_elements::{CEState, CustomElementState};
-use elidex_ecs::{ElementState, IframeData, ImageData, LinkStylesheet};
+use elidex_ecs::{Blob, ElementState, IframeData, ImageData, LinkStylesheet};
 use elidex_form::{FormControlKind, FormControlState};
 use elidex_plugin::CssPropertyRegistry;
 use std::sync::Arc;
@@ -87,7 +87,7 @@ struct Inputs {
     defined: Snapshot<CustomElementState, bool>,
     controls: Snapshot<FormControlState, (FormControlKind, Size)>,
     frames: Snapshot<IframeData, (u32, u32)>,
-    images: Snapshot<ImageData, (u32, u32, Identity<Vec<u8>>)>,
+    images: Snapshot<ImageData, (u32, u32, Blob<u8>)>,
     links: Snapshot<LinkStylesheet, (u64, Identity<str>)>,
 }
 
@@ -116,9 +116,7 @@ impl Inputs {
             defined: Snapshot::read(dom, |s| matches!(s.state, CEState::Custom)),
             controls: Snapshot::read(dom, |c| (c.kind, elidex_form::form_intrinsic_size(c))),
             frames: Snapshot::read(dom, |f| (f.width, f.height)),
-            images: Snapshot::read(dom, |i| {
-                (i.width, i.height, Identity(Arc::clone(&i.pixels)))
-            }),
+            images: Snapshot::read(dom, |i| (i.width, i.height, i.pixels.clone())),
             links: Snapshot::read(dom, |l| (l.version, Identity(Arc::clone(&l.source)))),
         })
     }
