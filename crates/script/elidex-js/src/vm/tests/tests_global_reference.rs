@@ -343,7 +343,7 @@ fn a_lexical_name_does_not_take_a_var_initialization() {
 fn a_lexical_name_does_not_take_a_rest_element() {
     let load_in_getter = "{ get k() { importScripts('v.js'); return 2 } }";
     let load_in_iterator = "{ [Symbol.iterator]() { let done = false; return { next() { \
-         importScripts('v.js'); const last = done; done = true; \
+         if (!done) importScripts('v.js'); const last = done; done = true; \
          return { value: 2, done: last } } } } }";
     for (declaration, check) in [
         (
