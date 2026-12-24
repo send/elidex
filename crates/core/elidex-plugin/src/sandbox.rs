@@ -204,17 +204,15 @@ pub fn same_origin_allowed(flags: SandboxingFlagSet) -> bool {
 
 /// Whether navigating the top-level traversable is allowed (WHATWG HTML
 /// §7.4.2.4 *allowed by sandboxing to navigate*, `html#allowed-to-navigate`,
-/// steps 3.2/3.3).
+/// steps 3.1/3.2).
 ///
 /// The spec keeps TWO top-navigation restriction flags (§7.1.5): the
 /// *sandboxed top-level navigation without user activation browsing context
-/// flag* blocks a source with **no** transient activation (step 3.3), and the
-/// *…with user activation…* flag blocks a source that has it (step 3.2). The
+/// flag* blocks a source with **no** transient activation (step 3.2), and the
+/// *…with user activation…* flag blocks a source that has it (step 3.1). The
 /// `allow-top-navigation` implication of the by-user-activation grant is in
-/// [`parse_sandboxing_directive`], not here. Callers pass their own
-/// transient-activation fact: script-initiated paths pass `false` (the
-/// conservative constant — elidex has no user-activation tracking yet), a
-/// direct user-gesture site passes `true` statically.
+/// [`parse_sandboxing_directive`], not here. Callers pass whether the source's
+/// Window has transient activation (§7.4.2.1 *snapshot source snapshot params*).
 #[must_use]
 pub fn top_navigation_allowed(flags: SandboxingFlagSet, has_transient_activation: bool) -> bool {
     let flag = if has_transient_activation {
@@ -502,7 +500,7 @@ mod tests {
 
     #[test]
     fn top_navigation_allowed_full_truth_table() {
-        // §7.4.2.4 steps 3.2/3.3 over the 2-flag pair:
+        // §7.4.2.4 steps 3.1/3.2 over the 2-flag pair:
         // flags ∈ {unsandboxed, all, TOP_NAV, BY_UA, both} × activation ∈ {f, t}.
         let by_ua = parse_sandboxing_directive("allow-top-navigation-by-user-activation");
         let top = parse_sandboxing_directive("allow-top-navigation");

@@ -20,6 +20,9 @@ mod place_alignment_tests;
 #[cfg(test)]
 mod pointer_events_tests;
 pub(crate) mod scroll;
+pub(crate) mod user_activation;
+#[cfg(test)]
+mod user_activation_tests;
 #[cfg(test)]
 mod visibility_tests;
 

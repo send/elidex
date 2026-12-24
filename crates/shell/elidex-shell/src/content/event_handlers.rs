@@ -17,6 +17,7 @@ use super::form_input::{
     dispatch_input_event, dispatch_input_event_typed, dispatch_state_change_events,
     handle_form_reset, handle_form_submit, handle_label_click, toggle_checkbox_if_needed,
 };
+use super::user_activation::{key_activates, InputDocument};
 use super::ContentState;
 use crate::key_dispatch::KeyDispatch;
 
@@ -49,6 +50,8 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
         state.send_display_list();
         return;
     }
+
+    state.notify_user_activation(InputDocument::Top);
 
     // Focus moved to a top-level element — the parent document holds focus.
     // Blur any iframe that previously held focus: its separate `EcsDom` is
@@ -274,6 +277,10 @@ pub(super) fn handle_key(
             state.send_display_list();
         }
         return;
+    }
+
+    if key_activates(event_type, key, mods) {
+        state.notify_user_activation(InputDocument::Top);
     }
 
     let init = KeyboardEventInit {
@@ -794,10 +801,6 @@ pub(super) fn try_route_click_to_iframe(
     use super::iframe::{click_event_types, mouse_event_init_from_click};
     use super::iframe::{BrowserToIframe, IframeHandle};
 
-    if state.iframes.get(hit_entity).is_none() {
-        return false;
-    }
-
     let offset = state
         .pipeline
         .dom
@@ -821,6 +824,24 @@ pub(super) fn try_route_click_to_iframe(
         // the field is carried only to satisfy the shared `MouseClickEvent` shape.
         placement_seq: click.placement_seq,
     };
+
+    let Some(entry) = state.iframes.get_mut(hit_entity) else {
+        return false;
+    };
+    let (frame_hit, activates) = match &mut entry.handle {
+        IframeHandle::InProcess(iframe) => {
+            let hit = iframe.pipeline.hit_test(&HitTestQuery {
+                point: local_click.point,
+                scroll: iframe.scroll_state.scroll_offset,
+            });
+            (hit.map(|hit| hit.entity), hit.is_some())
+        }
+        // The frame thread does its own hit test.
+        IframeHandle::OutOfProcess(_) => (None, true),
+    };
+    if activates {
+        state.notify_user_activation(InputDocument::Frame(hit_entity));
+    }
 
     // Focus is moving into the iframe's browsing context, so in the PARENT
     // document the focused area becomes the `<iframe>` element itself (WHATWG
@@ -854,23 +875,16 @@ pub(super) fn try_route_click_to_iframe(
 
     match &mut entry.handle {
         IframeHandle::InProcess(iframe) => {
-            let iframe_query = elidex_layout::HitTestQuery {
-                point: local_click.point,
-                scroll: iframe.scroll_state.scroll_offset,
-            };
-            if let Some(iframe_hit) = iframe.pipeline.hit_test(&iframe_query) {
+            if let Some(target) = frame_hit {
                 // Move focus within the iframe through the same reconciler the
                 // top-level document uses (operating on the iframe's own
                 // `PipelineResult`) — one focusing-steps path for every
                 // document, and the FOCUS bit `try_route_key_to_iframe` reads.
-                super::focus::set_focus(&mut iframe.pipeline, iframe_hit.entity);
+                super::focus::set_focus(&mut iframe.pipeline, target);
                 // Shared helpers for MouseEventInit + event type selection (B3/B4 fix).
                 let mouse_init = mouse_event_init_from_click(&local_click);
                 for &event_type in click_event_types(local_click.button) {
-                    let mut event = elidex_script_session::DispatchEvent::new_composed(
-                        event_type,
-                        iframe_hit.entity,
-                    );
+                    let mut event = DispatchEvent::new_composed(event_type, target);
                     if event_type == "auxclick" {
                         event.cancelable = false;
                     }
@@ -915,10 +929,14 @@ pub(super) fn try_route_key_to_iframe(
     if current_focus(&state.pipeline.dom, state.pipeline.document) != Some(iframe_entity) {
         return None;
     }
-    let Some(entry) = state.iframes.get_mut(iframe_entity) else {
+    if state.iframes.get(iframe_entity).is_none() {
         state.focused_iframe = None;
         return None;
-    };
+    }
+    if key_activates(event_type, key, mods) {
+        state.notify_user_activation(InputDocument::Frame(iframe_entity));
+    }
+    let entry = state.iframes.get_mut(iframe_entity)?;
 
     match &mut entry.handle {
         IframeHandle::InProcess(iframe) => {

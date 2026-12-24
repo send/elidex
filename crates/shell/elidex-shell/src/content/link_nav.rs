@@ -9,10 +9,17 @@
 use elidex_ecs::Entity;
 use elidex_script_session::HostDriver;
 
-use crate::app::navigation::resolve_nav_url;
+use crate::app::navigation::{nav_scheme_allowed, parse_nav_url};
 
 use super::navigation::{handle_navigate, HistoryCursorOp};
 use super::ContentState;
+
+/// Whether the Window of the document that has the link has transient activation (HTML
+/// §6.4.1). The default action reads it after the listeners of the click, which can
+/// consume it.
+pub(super) fn link_source_has_activation(state: &ContentState) -> bool {
+    state.pipeline.has_transient_activation()
+}
 
 /// Perform an `<a href>` element's **default navigation** for a click that the
 /// Phase-1 drain did NOT suppress: resolve the hit entity's link-ancestor target,
@@ -34,12 +41,15 @@ pub(super) fn perform_link_default_navigation(
         if let Some((href, target_attr)) =
             crate::app::events::find_link_ancestor_with_target(&state.pipeline.dom, hit_entity)
         {
-            let resolved = resolve_nav_url(state.pipeline.url.as_ref(), &href);
+            let target = target_attr
+                .as_ref()
+                .and_then(elidex_plugin::DomString::as_scalar);
+            // HTML §4.6.5 parses the URL (step 4) before it chooses the navigable
+            // (step 7). The `_blank` arm tests the scheme after that choice.
+            let resolved = parse_nav_url(state.pipeline.url.as_ref(), &href)
+                .filter(|url| target == Some("_blank") || nav_scheme_allowed(url));
             if let Some(target_url) = resolved {
-                match target_attr
-                    .as_ref()
-                    .and_then(elidex_plugin::DomString::as_scalar)
-                {
+                match target {
                     Some("_blank") => {
                         // Sandbox allow-popups check (WHATWG HTML §7.1.5 Sandboxing,
                         // `allow-popups` keyword / sandboxed auxiliary navigation
@@ -50,27 +60,26 @@ pub(super) fn perform_link_default_navigation(
                             state.send_display_list();
                             return;
                         }
-                        // Open in a new tab.
-                        state.notify_browser(crate::ipc::ContentToBrowser::OpenNewTab(target_url));
+                        // Open in a new tab (§7.3.1.7 step 8.1 consumes).
+                        state.consume_user_activation();
+                        if nav_scheme_allowed(&target_url) {
+                            state.notify_browser(crate::ipc::ContentToBrowser::OpenNewTab(
+                                target_url,
+                            ));
+                        }
                         state.send_display_list();
                         return;
                     }
                     Some("_top" | "_parent")
                         if !elidex_plugin::sandbox::top_navigation_allowed(
                             state.pipeline.runtime.sandbox_flags(),
-                            true,
+                            link_source_has_activation(state),
                         ) =>
                     {
                         // Sandbox top-navigation check (WHATWG HTML §7.4.2.4
-                        // *allowed by sandboxing to navigate* steps 3.2/3.3):
+                        // *allowed by sandboxing to navigate* steps 3.1/3.2):
                         // block navigation to parent/top from a sandboxed iframe
-                        // lacking a top-navigation grant. A link CLICK is a user
-                        // gesture, so `activation = true` is the statically-
-                        // correct per-call-site truth here (memo §4.3.3) — this
-                        // is what makes `allow-top-navigation-by-user-activation`
-                        // permit the navigation while `window.open` (activation
-                        // = false) does not. Real transient-activation tracking
-                        // is carved (`#11-transient-activation-tracking`).
+                        // lacking a top-navigation grant.
                         state.send_display_list();
                         return;
                     }
