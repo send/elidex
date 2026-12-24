@@ -131,3 +131,27 @@ fn place_expands_both_axes_or_neither() {
         assert!(parse_single(property, css).is_empty(), "{css}");
     }
 }
+
+#[test]
+fn place_inline_declarations_stop_at_their_own_semicolon() {
+    for suffix in ["items", "content", "self"] {
+        for priority in ["", " !important"] {
+            let css = format!("place-{suffix}:center{priority}; width:100px");
+            let declarations = parse_decls(&css);
+            assert_eq!(declarations.len(), 3, "{css}");
+            for (decl, axis) in declarations.iter().zip(["align", "justify"]) {
+                assert_eq!(decl.property, format!("{axis}-{suffix}"));
+                assert_eq!(decl.value.as_keyword(), Some("center"));
+                assert_eq!(decl.important, !priority.is_empty());
+            }
+            assert_eq!(declarations[2].property, "width");
+            assert!(!declarations[2].important);
+            let style = parse_inline_style(&css, None);
+            let round_trip = parse_inline_style(&style.css_text(), None);
+            assert_eq!(round_trip.get("width"), Some("100px"));
+            assert_eq!(round_trip.get(&format!("justify-{suffix}")), Some("center"));
+        }
+        let invalid = format!("place-{suffix}:center end extra; width:100px;");
+        assert_eq!(parse_decls(&invalid), parse_decls("width:100px"));
+    }
+}

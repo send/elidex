@@ -535,8 +535,8 @@ builtin_properties! {
     },
 
     "place-content" | "place-items" | "place-self" => |name, input| {
-        // Leave !important for the enclosing declaration parser.
-        input.parse_until_before(cssparser::Delimiter::Bang, |value| {
+        // Leave !important and the inline declaration boundary to the caller.
+        input.parse_until_before(cssparser::Delimiter::Bang | cssparser::Delimiter::Semicolon, |value| {
             elidex_plugin::css_resolve::parse_place(name, value)
                 .map_err(|err| value.new_custom_error::<_, elidex_plugin::ParseError>(err))
         })
