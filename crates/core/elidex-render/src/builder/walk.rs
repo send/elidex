@@ -60,7 +60,7 @@ pub(crate) struct PaintContext<'a> {
     /// would do unused work (markers/pseudo read pre-layout components), so its
     /// reset/increment processing is skipped (scope push/pop stay for balance).
     pub(crate) paged: bool,
-    /// The element that already contributed its background color to the screen canvas.
+    /// The element that already contributed its background to the screen canvas.
     pub(crate) canvas_source: Option<Entity>,
     /// Expected layout generation for per-fragment paged media rendering.
     ///
@@ -74,19 +74,6 @@ pub(crate) struct PaintContext<'a> {
     pub(crate) continuation_entities: Option<std::collections::HashSet<elidex_ecs::Entity>>,
     /// The boxes around the current one that are broken over columns.
     pub(crate) columns: PaintColumns,
-}
-
-impl PaintContext<'_> {
-    // CSS Backgrounds 3 §2.11.2: the propagated color has its initial used
-    // value on the source. Images stay on the box or track until canvas image
-    // propagation lands in #11-background-gradient-layer-geometry.
-    fn background_color(&self, entity: Entity, style: &ComputedStyle) -> elidex_plugin::CssColor {
-        if self.canvas_source == Some(entity) {
-            elidex_plugin::CssColor::TRANSPARENT
-        } else {
-            style.background_color
-        }
-    }
 }
 
 /// Pre-order walk: emit paint commands for this entity, then recurse.
@@ -331,17 +318,18 @@ pub(crate) fn walk(
                 if single_box && style.display == Display::TableCell {
                     emit_backgrounds_of_tracks(ctx, entity, lb);
                 }
-                let color = ctx.background_color(entity, style);
-                emit_background(
-                    paint_box,
-                    color,
-                    radii,
-                    style.opacity,
-                    bg_images.as_deref(),
-                    style,
-                    bg_offset,
-                    ctx.dl,
-                );
+                if ctx.canvas_source != Some(entity) {
+                    emit_background(
+                        paint_box,
+                        style.background_color,
+                        radii,
+                        style.opacity,
+                        bg_images.as_deref(),
+                        style,
+                        bg_offset,
+                        ctx.dl,
+                    );
+                }
                 emit_borders(paint_box, style, omit, radii, ctx.dl);
 
                 // Per-entity replaced content / form / column rules: single-box only
@@ -489,16 +477,9 @@ fn emit_backgrounds_of_tracks(ctx: &mut PaintContext, cell: Entity, cell_box: &L
         ) else {
             continue;
         };
-        if style.visibility == Visibility::Visible {
+        if ctx.canvas_source != Some(track) && style.visibility == Visibility::Visible {
             let images = world.get::<&BackgroundImages>(track).ok();
-            emit_track_background(
-                &*track_box,
-                cell_box,
-                images.as_deref(),
-                &style,
-                ctx.background_color(track, &style),
-                ctx.dl,
-            );
+            emit_track_background(&*track_box, cell_box, images.as_deref(), &style, ctx.dl);
         }
     }
 }

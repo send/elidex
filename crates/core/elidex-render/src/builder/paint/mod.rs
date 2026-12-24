@@ -195,9 +195,9 @@ fn resolve_position_axis(axis: &BgPositionAxis, area_dim: f32, img_dim: f32) -> 
     }
 }
 
-/// Backgrounds 3 §§2.4, 2.6–2.9. Table tracks substitute the cell for the clip.
+/// Backgrounds 3 §§2.4, 2.6–2.9. Tracks and the canvas supply their own clip.
 #[allow(clippy::too_many_arguments)]
-fn emit_bg_layer(
+pub(super) fn emit_bg_layer(
     layer: &BackgroundLayer<'_>,
     index: usize,
     lb: &dyn BoxModel,

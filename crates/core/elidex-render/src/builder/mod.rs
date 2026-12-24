@@ -140,10 +140,7 @@ pub fn build_display_list_with_scroll(
     let mut dl = DisplayList::default();
     let has_scroll = scroll_offset.x.abs() > f32::EPSILON || scroll_offset.y.abs() > f32::EPSILON;
 
-    let canvas = canvas::Canvas::select(dom);
-    if let Some(canvas) = &canvas {
-        canvas.paint_color(&mut dl);
-    }
+    let canvas_source = canvas::paint(dom, scroll_offset, &mut dl);
     if has_scroll {
         dl.push(DisplayItem::PushScrollOffset { scroll_offset });
     }
@@ -156,7 +153,7 @@ pub fn build_display_list_with_scroll(
         scroll_offset,
         counter_state: CounterState::new(),
         paged: false,
-        canvas_source: canvas.map(|c| c.source),
+        canvas_source,
         expected_generation: None,
         continuation_entities: None,
         columns: columns::PaintColumns::default(),
