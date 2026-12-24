@@ -2,7 +2,10 @@
 //! them, so the content after the columns does not start on top of it.
 
 use super::*;
-use elidex_plugin::{BreakValue, Clear, ColumnSpan, Float, LineHeight, WhiteSpace};
+use elidex_plugin::{
+    AlignItems, BorderStyle, BreakValue, Clear, ColumnFill, ColumnSpan, Float, LineHeight,
+    WhiteSpace,
+};
 
 /// The search for the height stops when it is this near.
 const SEARCH_STEP: f32 = 1.0;
@@ -23,6 +26,12 @@ fn columns_of(count: u32) -> ComputedStyle {
         column_count: Some(count),
         ..block(None)
     }
+}
+
+fn padded(mut style: ComputedStyle, top: f64, bottom: f64) -> ComputedStyle {
+    style.padding.top = Dimension::Length(top);
+    style.padding.bottom = Dimension::Length(bottom);
+    style
 }
 
 /// A block with lines of this height; its line breaks are kept.
@@ -70,6 +79,29 @@ fn add_spanner(dom: &mut EcsDom, parent: Entity) -> Entity {
     add(dom, parent, style)
 }
 
+/// Ten blocks, 20px high each: 200px of content.
+fn add_ten_blocks(dom: &mut EcsDom, parent: Entity) -> Vec<Entity> {
+    (0..10)
+        .map(|_| add(dom, parent, block(Some(20.0))))
+        .collect()
+}
+
+/// The height of these blocks in each column. A block that is not below the one before it
+/// starts a column.
+fn heights_by_column(dom: &EcsDom, blocks: &[Entity]) -> Vec<f32> {
+    let mut columns: Vec<f32> = Vec::new();
+    let mut before = f32::INFINITY;
+    for &entity in blocks {
+        let content = get_layout(dom, entity).content;
+        if content.origin.y <= before {
+            columns.push(0.0);
+        }
+        *columns.last_mut().unwrap() += content.size.height;
+        before = content.origin.y;
+    }
+    columns
+}
+
 /// A document with one 400px wide container of this style in it.
 fn page(style: ComputedStyle) -> (EcsDom, Entity) {
     let (mut dom, _root, _html, body) = build_styled_dom();
@@ -106,7 +138,8 @@ fn extent(dom: &EcsDom, owner: Entity, entity: Entity) -> (f32, f32) {
     (content.origin.y - start, content.bottom() - start)
 }
 
-/// `actual` is the height `least` that the search looks for, or less than a step above it.
+/// `actual` is the height `least` that the search looks for, or less than a step above it:
+/// for columns whose content does not decide their height.
 #[track_caller]
 fn assert_found(actual: f32, least: f32) {
     assert!(
@@ -122,10 +155,10 @@ fn spanner_starts_after_a_last_block_taller_than_half_the_content() {
     let tall = add(&mut dom, owner, block(Some(90.0)));
     let spanner = add_spanner(&mut dom, owner);
     lay_out(&mut dom);
-    assert_eq!(first_segment(&dom, owner), (2, 90.625));
+    assert_eq!(first_segment(&dom, owner), (2, 90.0));
     assert_eq!(extent(&dom, owner, small), (0.0, 10.0));
     assert_eq!(extent(&dom, owner, tall), (0.0, 90.0));
-    assert_eq!(extent(&dom, owner, spanner), (90.625, 110.625));
+    assert_eq!(extent(&dom, owner, spanner), (90.0, 110.0));
 }
 
 #[test]
@@ -135,10 +168,10 @@ fn spanner_starts_after_a_first_block_taller_than_half_the_content() {
     let small = add(&mut dom, owner, block(Some(10.0)));
     let spanner = add_spanner(&mut dom, owner);
     lay_out(&mut dom);
-    assert_eq!(first_segment(&dom, owner), (2, 90.625));
+    assert_eq!(first_segment(&dom, owner), (2, 90.0));
     assert_eq!(extent(&dom, owner, tall), (0.0, 90.0));
     assert_eq!(extent(&dom, owner, small), (0.0, 10.0));
-    assert_eq!(extent(&dom, owner, spanner), (90.625, 110.625));
+    assert_eq!(extent(&dom, owner, spanner), (90.0, 110.0));
 }
 
 #[test]
@@ -147,9 +180,9 @@ fn container_holds_a_last_block_taller_than_half_the_content() {
     add(&mut dom, owner, block(Some(10.0)));
     let tall = add(&mut dom, owner, block(Some(90.0)));
     lay_out(&mut dom);
-    assert_eq!(first_segment(&dom, owner), (2, 90.625));
+    assert_eq!(first_segment(&dom, owner), (2, 90.0));
     assert_eq!(extent(&dom, owner, tall), (0.0, 90.0));
-    assert_eq!(get_layout(&dom, owner).content.size.height, 90.625);
+    assert_eq!(get_layout(&dom, owner).content.size.height, 90.0);
 }
 
 #[test]
@@ -160,10 +193,10 @@ fn nested_container_holds_its_content_before_an_outer_spanner() {
     let tall = add(&mut dom, inner, block(Some(90.0)));
     let spanner = add_spanner(&mut dom, outer);
     lay_out(&mut dom);
-    assert_eq!(first_segment(&dom, inner), (2, 90.625));
+    assert_eq!(first_segment(&dom, inner), (2, 90.0));
     assert_eq!(first_segment(&dom, outer).0, 1);
     assert_eq!(extent(&dom, outer, tall), (0.0, 90.0));
-    assert_found(extent(&dom, outer, spanner).0, 90.625);
+    assert_eq!(extent(&dom, outer, spanner).0, 90.0);
 }
 
 /// The break is inside the wrapper, after the block that is too tall.
@@ -175,10 +208,10 @@ fn block_inside_a_broken_wrapper_fits_its_column() {
     let small = add(&mut dom, wrapper, block(Some(10.0)));
     let spanner = add_spanner(&mut dom, owner);
     lay_out(&mut dom);
-    assert_eq!(first_segment(&dom, owner), (2, 90.625));
+    assert_eq!(first_segment(&dom, owner), (2, 90.0));
     assert_eq!(extent(&dom, owner, tall), (0.0, 90.0));
     assert_eq!(extent(&dom, owner, small), (0.0, 10.0));
-    assert_eq!(extent(&dom, owner, spanner).0, 90.625);
+    assert_eq!(extent(&dom, owner, spanner).0, 90.0);
 }
 
 /// The break is after the first line, which an inline-block makes much taller than the rest.
@@ -243,7 +276,7 @@ fn float_as_the_last_child_fits_its_column() {
     lay_out(&mut dom);
     assert_eq!(first_segment(&dom, owner).0, 1);
     assert_eq!(extent(&dom, owner, float), (10.0, 100.0));
-    assert_found(extent(&dom, owner, spanner).0, 100.0);
+    assert_eq!(extent(&dom, owner, spanner).0, 100.0);
 }
 
 /// The content breaks beside the float, which is taller than the block it is beside.
@@ -257,7 +290,7 @@ fn float_in_a_column_that_ends_in_a_break_fits_it() {
     lay_out(&mut dom);
     assert_eq!(first_segment(&dom, owner).0, 2);
     assert_eq!(extent(&dom, owner, float), (0.0, 90.0));
-    assert_found(extent(&dom, owner, spanner).0, 90.0);
+    assert_eq!(extent(&dom, owner, spanner).0, 90.0);
 }
 
 /// At 50px the first column is tried up to the block that clears the float, and then ends
@@ -282,7 +315,7 @@ fn float_after_the_break_is_not_in_the_column() {
         lay_out(&mut dom);
         let (count, height) = first_segment(&dom, owner);
         assert_eq!(count, 3, "wrapped {wrapped}: height {height}");
-        assert_found(height, 50.0);
+        assert_eq!(height, 50.0);
     }
 }
 
@@ -308,7 +341,9 @@ fn definite_height_smaller_than_the_content_is_kept() {
 }
 
 /// A block of lines after a short one still goes over the break: its lines fit, so the
-/// columns are about half the content high.
+/// columns are about half the content high. The lines get the whole height of the column and
+/// not what is left below the short block, so they stand out of it
+/// (`#11-in-flow-child-fragmentainer-ignores-position`), and the height of the search stays.
 #[test]
 fn lines_after_a_short_block_are_still_balanced() {
     let (mut dom, owner) = page(columns_of(2));
@@ -319,4 +354,129 @@ fn lines_after_a_short_block_are_still_balanced() {
     let (count, height) = first_segment(&dom, owner);
     assert_eq!(count, 2);
     assert_found(height, 168.0);
+}
+
+#[test]
+fn spanner_starts_at_the_end_of_the_content() {
+    let (mut dom, row) = page(ComputedStyle {
+        display: Display::Flex,
+        align_items: AlignItems::Center,
+        ..block(None)
+    });
+    let owner = ComputedStyle {
+        width: Dimension::Length(100.0),
+        column_fill: ColumnFill::Auto,
+        ..columns_of(2)
+    };
+    let owner = add(&mut dom, row, owner);
+    let above = add_ten_blocks(&mut dom, owner);
+    let spanner = add_spanner(&mut dom, owner);
+    let below = add_ten_blocks(&mut dom, owner);
+    lay_out(&mut dom);
+    assert_eq!(heights_by_column(&dom, &above), [100.0, 100.0]);
+    assert_eq!(heights_by_column(&dom, &below), [100.0, 100.0]);
+    assert_eq!(extent(&dom, owner, spanner), (100.0, 120.0));
+    assert_eq!(get_layout(&dom, owner).content.size.height, 220.0);
+}
+
+/// The rules between the columns get their length from the segment.
+#[test]
+fn balanced_container_is_as_high_as_its_content() {
+    let (mut dom, owner) = page(ComputedStyle {
+        column_rule_style: BorderStyle::Solid,
+        column_rule_width: 1.0,
+        ..columns_of(2)
+    });
+    let blocks = add_ten_blocks(&mut dom, owner);
+    lay_out(&mut dom);
+    assert_eq!(heights_by_column(&dom, &blocks), [100.0, 100.0]);
+    assert_eq!(first_segment(&dom, owner), (2, 100.0));
+    assert_eq!(get_layout(&dom, owner).content.size.height, 100.0);
+}
+
+/// The first column holds the padding of the block that is broken, and five of its blocks.
+#[test]
+fn broken_child_counts_with_its_padding() {
+    let (mut dom, owner) = page(columns_of(2));
+    let padded = padded(block(None), 10.0, 0.0);
+    let padded = add(&mut dom, owner, padded);
+    let blocks = add_ten_blocks(&mut dom, padded);
+    let spanner = add_spanner(&mut dom, owner);
+    lay_out(&mut dom);
+    assert_eq!(heights_by_column(&dom, &blocks), [100.0, 100.0]);
+    assert_eq!(extent(&dom, owner, blocks[4]).1, 110.0);
+    assert_eq!(extent(&dom, owner, spanner).0, 110.0);
+}
+
+/// The grid adds the padding to the measured height and takes it away again, which rounds.
+/// The columns are then filled up to the height that comes back.
+#[test]
+fn stretched_item_keeps_its_columns() {
+    let (mut dom, grid) = page(ComputedStyle {
+        display: Display::Grid,
+        ..block(None)
+    });
+    let item = padded(columns_of(2), 14.2, 14.2);
+    let item = add(&mut dom, grid, item);
+    let blocks = add_ten_blocks(&mut dom, item);
+    lay_out(&mut dom);
+    assert_eq!(heights_by_column(&dom, &blocks), [100.0, 100.0]);
+    let height = get_layout(&dom, item).content.size.height;
+    assert!((height - 100.0).abs() < 0.001, "height {height}");
+}
+
+/// The flex container does not say where its first line ends, so the columns keep the height
+/// at which the search ended (`#11-resumed-flex-grid-table-one-row-per-fragment`). It must
+/// not be the 60 of what is known.
+#[test]
+fn column_with_a_broken_flex_container_keeps_the_height_of_the_search() {
+    for wrapped in [false, true] {
+        let (mut dom, owner) = page(columns_of(2));
+        let parent = if wrapped {
+            add(&mut dom, owner, block(None))
+        } else {
+            owner
+        };
+        add(&mut dom, parent, block(Some(40.0)));
+        let flex = ComputedStyle {
+            display: Display::Flex,
+            flex_wrap: elidex_plugin::FlexWrap::Wrap,
+            ..block(None)
+        };
+        let flex = add(&mut dom, parent, flex);
+        for break_after in [BreakValue::Column, BreakValue::Auto] {
+            let item = ComputedStyle {
+                width: Dimension::Length(200.0),
+                break_after,
+                ..block(Some(30.0))
+            };
+            add(&mut dom, flex, item);
+        }
+        lay_out(&mut dom);
+        assert_eq!(first_segment(&dom, owner), (2, 60.15625), "{wrapped}");
+    }
+}
+
+/// The search ends at 75, where the first block fits because of the slack.
+#[test]
+fn columns_hold_content_that_the_search_fitted_with_the_slack() {
+    let (mut dom, owner) = page(columns_of(2));
+    add(&mut dom, owner, block(Some(75.01)));
+    add(&mut dom, owner, block(Some(24.99)));
+    lay_out(&mut dom);
+    assert_eq!(first_segment(&dom, owner), (2, 75.01));
+    assert_eq!(get_layout(&dom, owner).content.size.height, 75.01);
+}
+
+#[test]
+fn content_that_fits_with_the_slack_does_not_go_beyond_the_maximum_height() {
+    let (mut dom, owner) = page(ComputedStyle {
+        max_height: Dimension::Length(100.0),
+        ..columns_of(1)
+    });
+    add(&mut dom, owner, block(Some(50.0)));
+    add(&mut dom, owner, block(Some(50.01)));
+    lay_out(&mut dom);
+    assert_eq!(first_segment(&dom, owner), (1, 100.0));
+    assert_eq!(get_layout(&dom, owner).content.size.height, 100.0);
 }

@@ -168,13 +168,15 @@ pub fn stack_block_children(
 
     // Break candidates for overflow-based break selection.
     let mut break_candidates: Vec<fragmentation::BreakCandidate> = Vec::new();
-    // The floats placed before each candidate.
-    let mut floats_before: Vec<(usize, usize)> = Vec::new();
+    // The floats placed before each candidate, and `content_end` there.
+    let mut before_candidates: Vec<((usize, usize), Option<f32>)> = Vec::new();
     let mut propagated_break_before: Option<BreakValue> = None;
     let mut propagated_break_after: Option<BreakValue> = None;
     let mut result_break_token: Option<BreakToken> = None;
     // Whether the child that the break is in is larger than its space, up to the break.
     let mut child_overflows = false;
+    // The largest `cursor_block` after content that stays before the break.
+    let mut content_end = Some(0.0_f32);
 
     // Track previous block child's break-after for avoid penalty (CSS Frag §4.5).
     let mut prev_break_after: Option<BreakValue> = None;
@@ -231,6 +233,7 @@ pub fn stack_block_children(
                 first_baseline = run_result.first_baseline.map(|bl| cursor_block + bl);
             }
             cursor_block += run_result.block_extent;
+            content_end = content_end.map(|end| end.max(cursor_block));
             resumes_at_break &= !run_result.has_lines;
             // Anonymous block box has zero margins.
             if first_child_margin_block_start.is_none() {
@@ -353,7 +356,7 @@ pub fn stack_block_children(
                     violates_avoid,
                     orphan_widow_penalty: false,
                 });
-                floats_before.push(floats.counts());
+                before_candidates.push((floats.counts(), content_end));
             }
         }
 
@@ -430,6 +433,9 @@ pub fn stack_block_children(
                 }
             }
             child_overflows = child_outcome.overflows;
+            content_end = content_end
+                .zip(child_outcome.extent)
+                .map(|(end, child)| end.max(cursor_block + child));
             // Note: propagated_break_after from a fragmented child is NOT propagated
             // here — the child hasn't finished, so its last-child break info is premature.
             result_break_token = Some(make_block_break_token(
@@ -470,6 +476,7 @@ pub fn stack_block_children(
             child_box.margin_box().size.width
         };
         cursor_block += child_block_extent;
+        content_end = content_end.map(|end| end.max(cursor_block));
 
         // --- Fragmentation: overflow detection ---
         if let Some(frag) = frag_ctx {
@@ -480,7 +487,9 @@ pub fn stack_block_children(
                     fragmentation::find_best_break(&break_candidates, frag.available_block_size)
                 {
                     let best = &break_candidates[best_idx];
-                    floats.forget_after(floats_before[best_idx]);
+                    let (float_counts, end) = before_candidates[best_idx];
+                    floats.forget_after(float_counts);
+                    content_end = end;
                     result_break_token = Some(make_block_break_token(
                         parent_entity,
                         best.cursor_block,
@@ -567,6 +576,7 @@ pub fn stack_block_children(
             first_baseline = run_result.first_baseline.map(|bl| cursor_block + bl);
         }
         cursor_block += run_result.block_extent;
+        content_end = content_end.map(|end| end.max(cursor_block));
         if first_child_margin_block_start.is_none() {
             first_child_margin_block_start = Some(0.0);
         }
@@ -614,6 +624,10 @@ pub fn stack_block_children(
         child_overflows || extent > frag.available_block_size
     });
 
+    if is_bfc {
+        content_end = content_end.map(|end| end.max(floats.bottom()));
+    }
+
     if !column_runs.flow_groups.is_empty() || !column_runs.atomic_repositions.is_empty() {
         let _ = dom.world_mut().insert_one(parent_entity, column_runs);
     }
@@ -626,6 +640,7 @@ pub fn stack_block_children(
         first_baseline,
         break_token: result_break_token,
         overflows,
+        extent: content_end,
         propagated_break_before,
         propagated_break_after,
     }

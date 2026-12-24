@@ -429,7 +429,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name = self.well_known.event_global;
-        self.globals.insert(name, JsValue::Object(ctor));
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     /// Install `CustomEvent.prototype` (chained to `Event.prototype`),
@@ -485,7 +489,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name = self.well_known.custom_event_global;
-        self.globals.insert(name, JsValue::Object(ctor));
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 }
 
@@ -608,8 +616,8 @@ fn receiver_chains_to(
 /// ([`super::events_extras`]) — all four register sites installed the
 /// same three-step pattern: create the native ctor function, set
 /// `ctor.prototype = proto_id` with BUILTIN attrs, set
-/// `proto_id.constructor = ctor` with METHOD attrs, expose on
-/// `globals[name]`.
+/// `proto_id.constructor = ctor` with METHOD attrs, expose it as the
+/// `name` global.  Returns the constructor, for its statics.
 ///
 /// `shape` selects the [`CallShape`](crate::vm::value::CallShape) for the underlying NativeFunction:
 /// [`CallShape::ConstructorOnly`](crate::vm::value::CallShape::ConstructorOnly) for WebIDL Interface ctors (`new`-only,
@@ -627,7 +635,7 @@ pub(super) fn install_ctor(
     func: NativeFn,
     global_sid: StringId,
     shape: super::super::value::CallShape,
-) {
+) -> ObjectId {
     let ctor = match shape {
         super::super::value::CallShape::ConstructorOnly => {
             vm.create_constructor_only_function(name, func)
@@ -664,7 +672,12 @@ pub(super) fn install_ctor(
         PropertyValue::Data(JsValue::Object(ctor)),
         PropertyAttrs::METHOD,
     );
-    vm.globals.insert(global_sid, JsValue::Object(ctor));
+    vm.define_global_property(
+        global_sid,
+        PropertyValue::Data(JsValue::Object(ctor)),
+        PropertyAttrs::METHOD,
+    );
+    ctor
 }
 
 /// `EventInit` dictionary (WHATWG DOM §2.2).  Defaults: all `false`.

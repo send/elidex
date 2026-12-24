@@ -33,21 +33,27 @@ impl VmInner {
         // bound session so the mark-roots fan-out for the rule-keyed
         // wrapper caches can gate on rule_id liveness — stale rule_ids
         // (deleted via `deleteRule` or reissued after textContent
-        // rewrite) get unmarked → swept → pruned by the sweep-tail
+        // rewrite) become unmarked → swept → pruned by the sweep-tail
         // `retain`.  Without this gate, insertRule/deleteRule cycles
         // would accumulate permanently-pinned cache entries (Copilot
-        // R9 finding).  Empty when the VM is unbound.
+        // R9 finding).  Between turns, keep wrappers by owner until the next bound GC.
         #[cfg(feature = "engine")]
         let active_cssom_rule_ids = match self.host_data.as_deref_mut() {
             Some(hd) if hd.is_bound() => hd.session().active_cssom_rule_ids(),
             _ => std::collections::HashMap::new(),
         };
 
+        #[cfg(feature = "engine")]
+        let mut cssom = super::cssom::CssomEdges::snapshot(
+            self.host_data.as_deref_mut(),
+            &self.objects,
+            &active_cssom_rule_ids,
+        );
+
         // 2. Mark phase — split borrow: mark bits are &mut, everything else is &.
         let roots = GcRoots {
             stack: &self.stack,
             frames: &self.frames,
-            globals: &self.globals,
             completion_value: self.completion_value,
             saved_completion_stack: &self.saved_completion_stack,
             current_exception: self.current_exception,
@@ -458,10 +464,10 @@ impl VmInner {
                 // (the constructor-prototype linkage must not let the prototype
                 // collect behind a severed `Screen` / `VisualViewport` global).
                 // The two cached singleton instances are rooted here rather than
-                // through `globals` because (unlike the prior writable-global
-                // install) `window.screen` / `window.visualViewport` are now
-                // no-setter RO accessors returning the cached singleton — so the
-                // instances are NOT `globals` values and need an explicit root.
+                // through the global object because `window.screen` /
+                // `window.visualViewport` are no-setter RO accessors returning
+                // the cached singleton: no property holds the instances, so
+                // they need an explicit root.
                 // Both SURVIVE `Vm::unbind` (the BATCH-BIND model — `unbind`
                 // closes every batch, not only a navigation — so clearing would
                 // break `[SameObject]` + drop VisualViewport listeners across
@@ -1219,6 +1225,8 @@ impl VmInner {
             #[cfg(feature = "engine")]
             idb_transaction_states: &self.idb_transaction_states,
             #[cfg(feature = "engine")]
+            idb_request_states: &self.idb_request_states,
+            #[cfg(feature = "engine")]
             dispatched_events: &self.dispatched_events,
         };
 
@@ -1438,6 +1446,8 @@ impl VmInner {
             #[cfg(feature = "engine")]
             wrapper_store_ref,
             #[cfg(feature = "engine")]
+            &mut cssom,
+            #[cfg(feature = "engine")]
             &self.wasm_instance_storage,
             #[cfg(feature = "engine")]
             &self.wasm_memory_storage,
@@ -1470,6 +1480,10 @@ impl VmInner {
 
         // Remove dead weak keys at the fixed point before IDs can be reused.
         weak.prune(&mut self.objects, &self.gc_object_marks);
+        #[cfg(feature = "engine")]
+        if let Some(hd) = self.host_data.as_deref_mut().filter(|hd| hd.is_bound()) {
+            hd.session().detached_rules.retain(&cssom.live_removed);
+        }
 
         self.outstanding_rejections
             .retain(|id| super::bit_get(&self.gc_object_marks, id.0));

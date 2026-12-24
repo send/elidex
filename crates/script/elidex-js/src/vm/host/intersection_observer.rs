@@ -140,7 +140,11 @@ impl VmInner {
             shape::PropertyAttrs::METHOD,
         );
         let name_sid = self.well_known.intersection_observer_global;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            shape::PropertyAttrs::METHOD,
+        );
     }
 }
 

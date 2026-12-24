@@ -67,6 +67,7 @@ mod reader;
 mod strategies;
 
 pub(crate) use body_adapter::create_body_backed_stream;
+pub(super) use body_adapter::{body_bytes, drain_body};
 
 use controller::{error_stream, finalize_close, pull_if_needed};
 
@@ -632,6 +633,8 @@ pub(super) fn native_readable_stream_cancel(
 /// it (Copilot R7 GC-safety finding).  `inner` (the wrapper
 /// around source.cancel's resolution) is rooted symmetrically.
 pub(super) fn do_stream_cancel(vm: &mut VmInner, stream_id: ObjectId, reason: JsValue) -> ObjectId {
+    // ReadableStreamCancel step 1. The public lock check has already run.
+    vm.disturbed.insert(stream_id);
     let p = create_promise(vm);
     let mut g_p = vm.push_temp_root(JsValue::Object(p));
 
@@ -756,9 +759,10 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(stream_ctor)),
             PropertyAttrs::METHOD,
         );
-        self.globals.insert(
+        self.define_global_property(
             self.well_known.readable_stream_global,
-            JsValue::Object(stream_ctor),
+            PropertyValue::Data(JsValue::Object(stream_ctor)),
+            PropertyAttrs::METHOD,
         );
 
         // Controller prototype.
@@ -787,9 +791,10 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(controller_ctor)),
             PropertyAttrs::METHOD,
         );
-        self.globals.insert(
+        self.define_global_property(
             self.well_known.readable_stream_default_controller_global,
-            JsValue::Object(controller_ctor),
+            PropertyValue::Data(JsValue::Object(controller_ctor)),
+            PropertyAttrs::METHOD,
         );
     }
 

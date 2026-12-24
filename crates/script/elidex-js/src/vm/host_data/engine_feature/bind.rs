@@ -114,6 +114,13 @@ impl HostData {
         self.session_ptr = session;
         self.dom_ptr = dom;
         self.document_entity = Some(document);
+        let identity = self.session().cssom_identity();
+        if !self.cssom_identity.ptr_eq(&identity) {
+            use crate::vm::wrapper_intern::WrapperKind;
+            self.wrapper_store
+                .retain(|key, _| key.kind != WrapperKind::StyleSheet);
+            self.cssom_identity = identity;
+        }
     }
 
     pub fn unbind(&mut self) {
