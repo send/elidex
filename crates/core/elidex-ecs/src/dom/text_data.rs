@@ -16,13 +16,21 @@ impl EcsDom {
     }
 
     fn extend_child_text(&self, parent: Entity, units: &mut impl Extend<u16>) {
+        self.visit_authored_children(parent, |child| {
+            if let Ok(data) = self.world.get::<&TextContent>(child) {
+                units.extend(data.0.units());
+            }
+        });
+    }
+
+    /// Visit authored children in tree order. Once BX-3 moves generated
+    /// nodes out of the tree, this becomes an ordinary child traversal.
+    pub fn visit_authored_children(&self, parent: Entity, mut visit: impl FnMut(Entity)) {
         for child in self.child_list_uncapped(parent) {
             if self.world.get::<&crate::PseudoElementMarker>(child).is_ok() {
                 continue;
             }
-            if let Ok(data) = self.world.get::<&TextContent>(child) {
-                units.extend(data.0.units());
-            }
+            visit(child);
         }
     }
 
