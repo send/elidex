@@ -61,41 +61,31 @@ pub(super) fn paint(dom: &EcsDom, scroll: Option<Vector>, dl: &mut DisplayList) 
             margin: EdgeSizes::default(),
             first_baseline: None,
         };
-        let mut canvas = None;
+        let extent = elidex_layout::screen_content_extent(dom);
+        let canvas = Rect::new(
+            0.,
+            0.,
+            viewport.size.width.max(extent.width),
+            viewport.size.height.max(extent.height),
+        );
         let resources = dom.world().get::<&BackgroundImages>(source).ok();
         for (i, layer) in style.backgrounds().layers().enumerate().rev() {
             // §2.8: fixed layers use the initial containing block for all origins.
             // Keep scroll out of tile coordinates. The shell patches only
             // PushScrollOffset on subsequent wheel events and on clamping.
-            let (area, offset) = if layer.attachment == BgAttachment::Fixed {
-                (&initial, None)
+            let (area, clip, offset) = if layer.attachment == BgAttachment::Fixed {
+                (&initial, viewport, None)
             } else if let Some(area) = &root_box {
-                (area, scroll)
+                (area, canvas, scroll)
             } else {
                 continue;
-            };
-            // Only walk the flat tree once, and never for a fixed layer,
-            // a missing URL resource or an empty layer.
-            let clip = || {
-                if layer.attachment == BgAttachment::Fixed {
-                    return Some(viewport);
-                }
-                Some(*canvas.get_or_insert_with(|| {
-                    let extent = elidex_layout::content_extent(dom);
-                    Rect::new(
-                        0.,
-                        0.,
-                        viewport.size.width.max(extent.width),
-                        viewport.size.height.max(extent.height),
-                    )
-                }))
             };
             let Some(item) = background_layer(
                 &layer,
                 i,
                 area,
                 [0.; 4],
-                clip,
+                Some(clip),
                 root_style.color,
                 root_style.opacity,
                 resources.as_deref(),

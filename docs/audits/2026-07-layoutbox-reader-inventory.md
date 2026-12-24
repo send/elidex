@@ -393,13 +393,13 @@ transforms"* → `box_fragments` correct.
 ### C-3d — shell and canvas scroll extent (`elidex-layout/src/layout/mod.rs`, `content_extent`)
 
 1 **frame** doc-space (far edges of border boxes → content extent). 2 **phase** screen-post-layout
-(during display-list construction and after `re_render`; the production `ScrollState` makes `accumulated_scroll_offset` non-zero). 3
+(after positioning and before the screen pass publishes its geometry. The production `ScrollState` makes `accumulated_scroll_offset` non-zero). 3
 **boxless** skips `display:none` via the co-read `ComputedStyle` — box-absent contributes nothing.
 4 **source-vs-routing** source-change at N>1. 5 **reduction** — a **CROSS-ENTITY AGGREGATE** (max over
 the far edges of the entities in the document root's flat tree), **not a per-entity projection**: `box_fragments(entity)` cannot express it
 (seed 7). 6 **home+shape** `elidex-layout` (shared by shell scroll limits and canvas image clipping); **cross-entity aggregate with a `display!=None` co-read** —
-needs a walk from the document root, not `box_fragments(entity)` (the axis-6 poster child). 7 **identity/lifetime** none
-(accumulates a max scalar). 8 **transform-basis** scroll extent is layout-based → pre-transform
+needs a walk from the document root, not `box_fragments(entity)` (the axis-6 poster child). 7 **identity/lifetime** screen pass
+(the document stores the two maximum edges until the next screen layout). 8 **transform-basis** scroll extent is layout-based → pre-transform
 (uncited; do not assert painted).
 
 ### C-3d — shell URL-fragment nav (`scroll.rs:236`, `scroll_offset_for_fragment`)

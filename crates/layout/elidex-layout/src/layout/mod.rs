@@ -543,8 +543,7 @@ fn fragment_chain(
 /// the viewport's descendants). A `display: none` element has no box and no descendant with
 /// one, so the walk stops there, as paint does. A box that an element kept from an earlier
 /// layout, while it was in the page, is not reached.
-#[must_use]
-pub fn content_extent(dom: &EcsDom) -> Size {
+fn content_extent(dom: &EcsDom) -> Size {
     let mut extent = Size::new(0.0, 0.0);
     let mut pending: Vec<Entity> = dom.document_root().into_iter().collect();
     while let Some(entity) = pending.pop() {
@@ -561,6 +560,22 @@ pub fn content_extent(dom: &EcsDom) -> Size {
         pending.extend(dom.composed_children(entity));
     }
     extent
+}
+
+struct ScreenContentExtent(Size);
+
+/// Far edges measured by the last screen layout, before viewport clamping.
+/// The shell and scrolling canvas layers use the same document bounds.
+#[must_use]
+pub fn screen_content_extent(dom: &EcsDom) -> Size {
+    dom.document_root()
+        .and_then(|doc| {
+            dom.world()
+                .get::<&ScreenContentExtent>(doc)
+                .ok()
+                .map(|extent| extent.0)
+        })
+        .unwrap_or(Size::ZERO)
 }
 
 /// Initial containing block for the most recent screen layout. The document
@@ -611,6 +626,10 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
         let flow = principal_flow(dom);
         layout_document(dom, document, viewport, font_db, flow);
         positioned::prepare_parents_in_columns(dom);
+        let extent = content_extent(dom);
+        let _ = dom
+            .world_mut()
+            .insert_one(document, ScreenContentExtent(extent));
     });
 }
 

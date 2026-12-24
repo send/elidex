@@ -31,7 +31,7 @@ pub(crate) fn emit_track_background(
             i,
             track,
             [0.; 4],
-            || Some(part),
+            Some(part),
             style.color,
             style.opacity,
             bg_images,

@@ -5,8 +5,7 @@
 //! scrolling only; element-level scroll containers will be added in Step 5.
 
 use elidex_ecs::{Attributes, EcsDom, Entity};
-pub(super) use elidex_layout::content_extent;
-use elidex_layout::HitTestQuery;
+use elidex_layout::{screen_content_extent, HitTestQuery};
 use elidex_plugin::{LayoutBox, Point, Vector};
 
 use super::ContentState;
@@ -130,7 +129,7 @@ fn apply_viewport_scroll(
 /// Should be called after `re_render()` completes layout, so that
 /// `LayoutBox` values reflect the current content size.
 pub(super) fn update_viewport_scroll_dimensions(state: &mut ContentState) {
-    let extent = content_extent(&state.pipeline.dom);
+    let extent = screen_content_extent(&state.pipeline.dom);
     state.viewport_scroll.client_size.width = state.pipeline.viewport.width;
     state.viewport_scroll.client_size.height = state.pipeline.viewport.height;
     state.viewport_scroll.scroll_size.width =
@@ -400,33 +399,15 @@ mod tests {
     #[test]
     fn content_height_empty_dom() {
         let dom = elidex_ecs::EcsDom::new();
-        let height = super::content_extent(&dom).height;
+        let height = super::screen_content_extent(&dom).height;
         assert!((height).abs() < f32::EPSILON);
     }
 
     #[test]
     fn content_height_single_block() {
-        use elidex_ecs::{Attributes, EcsDom};
-        use elidex_plugin::{ComputedStyle, LayoutBox, Point, Rect, Size};
-
-        let mut dom = EcsDom::new();
-        let doc = dom.create_document_root();
-        let el = dom.create_element_ownerless_fixture("div", Attributes::default());
-        let _ = dom.append_child(doc, el);
-        let lb = LayoutBox {
-            content: Rect {
-                origin: Point::ZERO,
-                size: Size {
-                    width: 200.0,
-                    height: 500.0,
-                },
-            },
-            ..LayoutBox::default()
-        };
-        dom.world_mut()
-            .insert(el, (lb, ComputedStyle::default()))
-            .unwrap();
-        let height = super::content_extent(&dom).height;
+        let (state, _browser) =
+            build_test_content_state("<div></div>", "body {margin:0} div {height:500px}");
+        let height = super::screen_content_extent(&state.pipeline.dom).height;
         assert!((height - 500.0).abs() < f32::EPSILON);
     }
 
@@ -435,7 +416,7 @@ mod tests {
         let (mut state, _browser) = build_test_content_state(html, PAGE_CSS);
         run(&mut state, script);
         state.re_render();
-        super::content_extent(&state.pipeline.dom).height
+        super::screen_content_extent(&state.pipeline.dom).height
     }
 
     fn run(state: &mut ContentState, script: &str) {
