@@ -703,7 +703,6 @@ KNOWN_MEMBERS = (
     # the owner of a positioned range, not the group used for track sizing.
     ("membership-walk", "crates/layout/elidex-layout-table/src/structure.rs", "if let Some(entity) = dom.get_parent(rows[group.start_row].entity) {"),
     ("membership-walk", "crates/core/elidex-render/src/builder/paint/mod.rs", "current = dom.get_parent(current)?;"),
-    ("membership-walk", "crates/core/elidex-render/src/builder/walk.rs", "let parent = dom.get_parent(current)?;"),
     ("membership-walk", "crates/dom/elidex-a11y/src/tree.rs", "let mut parent = dom.get_parent(entity);"),
     ("accessibility", "crates/dom/elidex-a11y/src/tree.rs", "for c in dom.composed_children(document) {"),
     ("accessibility", "crates/dom/elidex-a11y/src/tree.rs", "for c in dom.composed_children(entity) {"),

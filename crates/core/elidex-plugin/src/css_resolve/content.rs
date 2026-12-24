@@ -1,4 +1,4 @@
-//! CSS Align 3 §§4–5. The built-in and registered parsers share this grammar.
+//! CSS Align 3 §§4–7. The built-in and registered parsers share this grammar.
 use crate::{AlignContent, AlignmentSafety, CssValue, JustifyContent, ParseError};
 
 /// Parse one content alignment. Leave any subsequent value to the caller.
@@ -63,4 +63,58 @@ pub fn parse_content_alignment(
     } else {
         Err(ParseError::simple("invalid content alignment"))
     }
+}
+
+/// CSS Align 3 §§5.2, 6.3, 7.3 put the align property first.
+pub fn place_members(name: &str) -> Option<[&'static str; 2]> {
+    match name {
+        "place-content" => Some(["align-content", "justify-content"]),
+        "place-items" => Some(["align-items", "justify-items"]),
+        "place-self" => Some(["align-self", "justify-self"]),
+        _ => None,
+    }
+}
+
+/// CSS Align 3 §5.2 supplies start for an omitted baseline counterpart.
+pub fn place_default<'a>(name: &str, first: &'a str) -> &'a str {
+    if name == "place-content" && matches!(first, "baseline" | "last baseline") {
+        "start"
+    } else {
+        first
+    }
+}
+
+/// Parse both axes atomically, checking omitted values against the second grammar.
+pub fn parse_place(
+    name: &str,
+    input: &mut cssparser::Parser<'_, '_>,
+) -> Result<Vec<crate::PropertyDeclaration>, ParseError> {
+    let [align, justify] =
+        place_members(name).ok_or_else(|| ParseError::simple("unknown placement shorthand"))?;
+    let parse = if name == "place-content" {
+        parse_content_alignment
+    } else {
+        super::parse_item_alignment
+    };
+    let start = input.state();
+    let first = parse(align, input)?;
+    let second = if input.is_exhausted() {
+        let keyword = first.as_keyword().unwrap_or_default();
+        let default = place_default(name, keyword);
+        if default == keyword {
+            input.reset(&start);
+            parse(justify, input)?
+        } else {
+            CssValue::Keyword(default.into())
+        }
+    } else {
+        parse(justify, input)?
+    };
+    if !input.is_exhausted() {
+        return Err(ParseError::simple("unexpected placement component"));
+    }
+    Ok(vec![
+        crate::PropertyDeclaration::new(align, first),
+        crate::PropertyDeclaration::new(justify, second),
+    ])
 }
