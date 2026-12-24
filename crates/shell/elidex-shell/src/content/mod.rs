@@ -16,6 +16,8 @@ mod link_nav;
 mod message_dispatch;
 mod navigation;
 #[cfg(test)]
+mod place_alignment_tests;
+#[cfg(test)]
 mod pointer_events_tests;
 pub(crate) mod scroll;
 #[cfg(test)]

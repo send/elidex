@@ -534,6 +534,13 @@ builtin_properties! {
         parse_value_property(input, name, elidex_plugin::css_resolve::parse_flex_basis)
     },
 
+    "place-content" | "place-items" | "place-self" => |name, input| {
+        elidex_plugin::css_resolve::parse_place(name, input)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|decl| Declaration::new(decl.property, decl.value))
+            .collect()
+    },
     // --- Flex shorthands ---
     "flex" => |_, input| flex::parse_flex_shorthand(input),
     "flex-flow" => |_, input| flex::parse_flex_flow_shorthand(input),
@@ -715,6 +722,9 @@ pub(super) fn parse_value_property(
 /// property longhand that property maps to…") in `elidex-dom-api`.
 #[must_use]
 pub fn shorthand_longhands(name: &str) -> Vec<String> {
+    if let Some(members) = elidex_plugin::css_resolve::place_members(name) {
+        return members.into_iter().map(str::to_owned).collect();
+    }
     match name {
         // CSS Position 3 §3.2: the physical names have no inset- prefix.
         "inset" => box_model::SIDES.iter().map(|s| (*s).to_owned()).collect(),

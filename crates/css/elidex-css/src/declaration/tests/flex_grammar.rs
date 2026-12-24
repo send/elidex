@@ -96,3 +96,38 @@ fn basis_range_agrees_across_block_grammars() {
         }
     }
 }
+
+#[test]
+fn place_expands_both_axes_or_neither() {
+    for (suffix, css, first, second) in [
+        ("content", "baseline last", "last baseline", "start"),
+        ("content", "first baseline right", "baseline", "right"),
+        (
+            "content",
+            "safe center unsafe left",
+            "safe center",
+            "unsafe left",
+        ),
+        ("items", "safe center", "safe center", "safe center"),
+        ("self", "auto end", "auto", "end"),
+        ("items", "inherit", "inherit", "inherit"),
+    ] {
+        let pair = parse_single(&format!("place-{suffix}"), &format!("{css} !important"));
+        assert_eq!(pair.len(), 2, "{css}");
+        for (decl, (axis, value)) in pair.iter().zip([("align", first), ("justify", second)]) {
+            let name = format!("{axis}-{suffix}");
+            assert!(decl.important);
+            assert_eq!(decl.property, name);
+            assert_eq!(decl.value, parse_single(&name, value)[0].value);
+        }
+    }
+    for (property, css) in [
+        ("place-items", "center auto"),
+        ("place-content", "center baseline"),
+        ("place-items", "auto"),
+        ("place-self", "start end center"),
+        ("place-self", "safe"),
+    ] {
+        assert!(parse_single(property, css).is_empty(), "{css}");
+    }
+}
