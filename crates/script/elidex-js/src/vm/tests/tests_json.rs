@@ -672,7 +672,7 @@ fn parse_reviver_visits_each_non_array_kind() {
 #[test]
 fn parse_reviver_string_indices_and_live_values() {
     assert!(eval_bool(
-        r#"
+        r"
         const s = Object('ab');
         s.k = 1;
         let log = '';
@@ -687,7 +687,7 @@ fn parse_reviver_string_indices_and_live_values() {
             return value;
         });
         log === '0a1bk2' && s[0] === 'a' && s[1] === 'b' && s.k === 3
-    "#
+    "
     ));
 }
 
@@ -695,7 +695,7 @@ fn parse_reviver_string_indices_and_live_values() {
 #[test]
 fn parse_reviver_typed_index_reads_and_writes() {
     assert!(eval_bool(
-        r#"
+        r"
         const a = new Uint8Array([3, 5]);
         let visits = 0;
         JSON.parse('[0,0]', function(key, value) {
@@ -707,6 +707,6 @@ fn parse_reviver_typed_index_reads_and_writes() {
             return value;
         });
         visits === 2 && a[0] === 4 && a[1] === 5
-    "#
+    "
     ));
 }
