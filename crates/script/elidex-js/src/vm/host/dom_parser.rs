@@ -68,7 +68,7 @@ use super::super::VmInner;
 
 impl VmInner {
     /// Allocate `DOMParser.prototype`, install `parseFromString`, and
-    /// expose the `DOMParser` constructor on `globals`.
+    /// expose the `DOMParser` constructor on the global object.
     ///
     /// Runs during `register_globals()` after `register_prototypes`
     /// (needs `object_prototype`).
@@ -113,11 +113,15 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name_sid = self.strings.intern("DOMParser");
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     /// Allocate `XMLSerializer.prototype`, install `serializeToString`,
-    /// and expose the `XMLSerializer` constructor on `globals`.
+    /// and expose the `XMLSerializer` constructor on the global object.
     ///
     /// # Panics
     ///
@@ -158,7 +162,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name_sid = self.strings.intern("XMLSerializer");
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 }
 

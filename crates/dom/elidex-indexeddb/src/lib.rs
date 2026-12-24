@@ -19,12 +19,13 @@ mod key_range;
 pub mod ops;
 mod put_key;
 mod request_op;
+pub mod scheduling;
 mod source;
 mod transaction;
 pub(crate) mod util;
 
 pub use backend::{BackendError, IdbBackend};
-pub use database::{IdbDatabaseHandle, IdbOpenResult};
+pub use database::{HeadDecision, IdbDatabaseHandle};
 pub use index::IndexMeta;
 pub use key::IdbKey;
 pub use key_range::IdbKeyRange;

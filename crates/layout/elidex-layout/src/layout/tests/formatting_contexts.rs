@@ -37,9 +37,9 @@ const BLOCK: Outcome = Outcome {
     columns: false,
     measure: (50., 50.),
 };
-/// Two balanced columns of 96.5; the height is where the balance search stops.
+/// Two balanced columns of 96.5; the height is that of the taller child.
 const MULTICOL: Outcome = Outcome {
-    size: (200., 20.625),
+    size: (200., 20.),
     step: Some((103.5, 0.)),
     columns: true,
     ..BLOCK

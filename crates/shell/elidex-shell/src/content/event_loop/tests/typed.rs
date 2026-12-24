@@ -1,11 +1,12 @@
 //! Typed sibling predicates read the live tree before the next frame, and
 //! the ordinary document version check causes that frame to be delivered.
 
-use super::super::{pump_turn, ContentState};
+use super::super::{pump_turn_within, ContentState};
 use super::PRE_VERSION_RENDER;
 use crate::content::test_support::{build_test_content_state, count_display_lists};
 use elidex_plugin::{ComputedStyle, CssColor};
 use elidex_script_session::HostDriver;
+use std::time::Duration;
 
 const HTML: &str = "<div id='p'><span class='item' id='a'></span>text<em class='item' id='b'></em><!--gap--><span class='item' id='c'><i id='inner'></i></span></div>
     <div id='q'><span class='item' id='d'></span></div>
@@ -195,7 +196,7 @@ fn typed_endpoints_are_synchronous_and_redraw_on_tree_changes() {
                 assert!(state.pipeline.runtime.next_timer_deadline().is_none());
                 assert!(!state.pipeline.runtime.has_pending_scroll());
                 PRE_VERSION_RENDER.with(|sample| sample.set(None));
-                assert!(pump_turn(&mut state, &mut frame).is_continue());
+                assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
                 assert_eq!(PRE_VERSION_RENDER.with(std::cell::Cell::get), Some(false));
                 assert_eq!(count_display_lists(&browser), 1);
                 assert_eq!(state.last_render_dom_version, after);
@@ -207,7 +208,7 @@ fn typed_endpoints_are_synchronous_and_redraw_on_tree_changes() {
                 edit == REMOVE,
                 results[1].contains('c'),
             );
-            assert!(pump_turn(&mut state, &mut frame).is_continue());
+            assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
             assert_eq!(count_display_lists(&browser), 0);
         }
     }

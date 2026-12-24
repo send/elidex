@@ -5,12 +5,14 @@
 //! invokes listeners through a `ScriptEngine`, keeping the implementation
 //! engine-independent.
 
+pub mod phases;
+
 use elidex_ecs::{EcsDom, Entity, NodeKind, ShadowRoot, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{EventPayload, EventPhase};
 
 use crate::event_listener::{EventListeners, ListenerId};
-use crate::outcome::ScriptFailure;
 use crate::ActiveDocument;
+use phases::{run_phases, ShellDriver};
 
 /// Mutable dispatch state flags, set by event handler methods
 /// (`preventDefault`, `stopPropagation`, `stopImmediatePropagation`).
@@ -250,6 +252,27 @@ pub struct ListenerPlanEntry {
     pub is_handler: bool,
 }
 
+impl EventListeners {
+    /// Snapshot the matching registrations in list order, releasing the
+    /// store borrow before any user code runs. None selects both phases.
+    #[must_use]
+    pub fn snapshot_listeners(
+        &self,
+        event_type: &str,
+        capture: Option<bool>,
+    ) -> Vec<ListenerPlanEntry> {
+        self.iter_matching(event_type)
+            .filter(|e| capture.is_none_or(|cap| e.capture == cap))
+            .map(|e| ListenerPlanEntry {
+                id: e.id,
+                once: e.once,
+                passive: e.passive,
+                is_handler: matches!(e.kind, crate::ListenerKind::EventHandler { .. }),
+            })
+            .collect()
+    }
+}
+
 /// Pre-collected dispatch plan: propagation path with listener entries per entity.
 ///
 /// Built from `&EcsDom` before invoking any callbacks, so the DOM borrow
@@ -260,7 +283,7 @@ pub struct DispatchPlan {
     /// here their invocation targets only), stored root first
     /// (`[root, ..., target]`, the reverse of the spec's order), built once per
     /// dispatch from the parents §2.9 *dispatch* step 6 appends (see
-    /// [`build_propagation_path`]). The loops store this projection as
+    /// [`build_propagation_path`]). The callers store this projection as
     /// `event.composed_path` and invoke the frozen items below.
     pub path: Vec<Entity>,
     /// `(item, capture_listeners)` for capture phase (root → target exclusive).
@@ -338,18 +361,7 @@ fn collect_listeners(
     dom.world()
         .get::<&EventListeners>(entity)
         .ok()
-        .map(|listeners| {
-            listeners
-                .iter_matching(event_type)
-                .filter(|e| capture.is_none_or(|cap| e.capture == cap))
-                .map(|e| ListenerPlanEntry {
-                    id: e.id,
-                    once: e.once,
-                    passive: e.passive,
-                    is_handler: matches!(e.kind, crate::ListenerKind::EventHandler { .. }),
-                })
-                .collect()
-        })
+        .map(|listeners| listeners.snapshot_listeners(event_type, capture))
         .unwrap_or_default()
 }
 
@@ -397,92 +409,19 @@ pub fn script_dispatch_event_core(
     event.composed_path = plan.path;
     let saved_target = event.target;
 
-    // Helper: iterate a phase's entries, calling call_listener per listener.
-    let run_phase = |entries: &[(EventPathItem, Vec<ListenerPlanEntry>)],
-                     phase: EventPhase,
-                     event: &mut DispatchEvent,
-                     engine: &mut dyn crate::engine::ScriptEngine,
-                     ctx: &mut crate::engine::ScriptContext<'_>| {
-        for (item, listener_entries) in entries {
-            if event.flags.propagation_stopped || event.flags.immediate_propagation_stopped {
-                break;
-            }
-            // The path still contains every invocation target. With no
-            // listener here, nobody observes a target adjustment or phase.
-            if listener_entries.is_empty() {
-                continue;
-            }
-            let entity = &item.invocation;
-            item.apply(event, saved_target);
-            event.phase = phase;
-
-            for entry in listener_entries {
-                if event.flags.immediate_propagation_stopped {
-                    break;
-                }
-
-                // WHATWG DOM §2.9 (inner invoke, the once-removal step): remove
-                // once listeners BEFORE invoking. Needs `&mut dom`; resolved
-                // through the bound chain and dropped before `call_listener`.
-                if entry.once {
-                    let dom: &mut EcsDom = match engine.bound_dom_mut() {
-                        Some(d) => d,
-                        None => ctx.dom,
-                    };
-                    if let Ok(mut listeners) = dom.world_mut().get::<&mut EventListeners>(*entity) {
-                        listeners.remove(entry.id);
-                    }
-                }
-
-                // DOM §2.9 *inner invoke* step 2.13: a listener that throws
-                // is reported and the loop continues. On `Err` the engine has
-                // already reported it, so nothing differs from `Ok`: the once
-                // removal above (step 2.5) stands.
-                let _: Result<(), ScriptFailure> = engine.call_listener(
-                    entry.id,
-                    event,
-                    *entity,
-                    entry.passive,
-                    entry.is_handler,
-                    ctx,
-                );
-
-                // HTML §8.1.7.3: microtask checkpoint after each listener.
-                engine.run_microtasks(ctx);
-
-                // Clean up engine-side function store after invocation.
-                if entry.once {
-                    engine.remove_listener(entry.id);
-                }
-            }
-        }
-    };
-
-    // Phase 1: Capture (root → target, exclusive).
-    run_phase(&plan.capture, EventPhase::Capturing, event, engine, ctx);
-
-    // Phase 2: At-target.
-    if !event.flags.propagation_stopped && !event.flags.immediate_propagation_stopped {
-        if let Some(ref at_target) = plan.at_target {
-            event.target = saved_target;
-            event.original_target = None;
-            run_phase(
-                std::slice::from_ref(at_target),
-                EventPhase::AtTarget,
-                event,
-                engine,
-                ctx,
-            );
-        }
-    }
-
-    // Phase 3: Bubble (target → root, exclusive, reversed).
-    if event.bubbles
-        && !event.flags.propagation_stopped
-        && !event.flags.immediate_propagation_stopped
-    {
-        run_phase(&plan.bubble, EventPhase::Bubbling, event, engine, ctx);
-    }
+    let bubbles = event.bubbles;
+    run_phases(
+        &mut ShellDriver {
+            engine,
+            event,
+            ctx,
+            saved_target,
+        },
+        &plan.capture,
+        plan.at_target.as_ref(),
+        &plan.bubble,
+        bubbles,
+    );
 
     event.phase = EventPhase::None;
     event.current_target = None;

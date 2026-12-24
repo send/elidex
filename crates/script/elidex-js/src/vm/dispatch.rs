@@ -196,56 +196,18 @@ impl VmInner {
                 // ── Global access ───────────────────────────────────
                 Op::GetGlobal => {
                     let name_idx = self.read_u32_op();
-                    let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                    if let Some(val) = self.globals.get(&name_id).copied() {
-                        self.stack.push(val);
-                    } else {
-                        // Fall back to the global object (supports accessor properties
-                        // defined via Object.defineProperty(globalThis, ...)).
-                        // Check property existence on the global object, then resolve.
-                        let global_obj = self.global_object;
-                        let pk = PropertyKey::String(name_id);
-                        if let Some(result) = super::coerce::get_property(self, global_obj, pk) {
-                            match self.resolve_property(result, JsValue::Object(global_obj)) {
-                                Ok(val) => self.stack.push(val),
-                                Err(e) => {
-                                    self.throw_error(e, entry_frame_depth)?;
-                                }
-                            }
-                        } else {
-                            let name_str = self.strings.get_utf8(name_id);
-                            let msg = format!("{name_str} is not defined");
-                            let err = VmError::reference_error(&msg);
-                            self.throw_error(err, entry_frame_depth)?;
-                        }
+                    let ic_idx = self.read_u32_op() as usize;
+                    match self.ic_get_global(func_id, name_idx, ic_idx) {
+                        Ok(val) => self.stack.push(val),
+                        Err(e) => self.throw_error(e, entry_frame_depth)?,
                     }
                 }
                 Op::SetGlobal => {
                     let name_idx = self.read_u32_op();
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
                     let val = self.peek()?;
-                    // §8.1.1.2.5: assigning to an undeclared binding throws
-                    // ReferenceError.
-                    let exists_on_global = {
-                        let pk = PropertyKey::String(name_id);
-                        self.globals.contains_key(&name_id)
-                            || super::coerce::get_property(self, self.global_object, pk).is_some()
-                    };
-                    if exists_on_global {
-                        // Delegate to set_property_val, which invokes any
-                        // accessor setter on globalThis and syncs the
-                        // globals HashMap only on a DataWritten outcome.
-                        let global_obj = self.global_object;
-                        if let Err(e) =
-                            self.set_property_val(JsValue::Object(global_obj), name_id, val)
-                        {
-                            self.throw_error(e, entry_frame_depth)?;
-                        }
-                    } else {
-                        let name_str = self.strings.get_utf8(name_id);
-                        let msg = format!("{name_str} is not defined");
-                        let err = VmError::reference_error(&msg);
-                        self.throw_error(err, entry_frame_depth)?;
+                    if let Err(e) = self.set_global_binding(name_id, val) {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
 
@@ -402,23 +364,11 @@ impl VmInner {
                 Op::TypeOfGlobal => {
                     let name_idx = self.read_u32_op();
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                    let val = if let Some(&v) = self.globals.get(&name_id) {
-                        v
-                    } else {
-                        // Fall back to global object (supports accessor properties).
-                        let global_obj = self.global_object;
-                        let pk = PropertyKey::String(name_id);
-                        match super::coerce::get_property(self, global_obj, pk) {
-                            Some(result) => {
-                                match self.resolve_property(result, JsValue::Object(global_obj)) {
-                                    Ok(v) => v,
-                                    Err(e) => {
-                                        self.throw_error(e, entry_frame_depth)?;
-                                        continue;
-                                    }
-                                }
-                            }
-                            None => JsValue::Undefined,
+                    let val = match self.typeof_global_binding(name_id) {
+                        Ok(val) => val,
+                        Err(e) => {
+                            self.throw_error(e, entry_frame_depth)?;
+                            continue;
                         }
                     };
                     let s = typeof_str(self, val);

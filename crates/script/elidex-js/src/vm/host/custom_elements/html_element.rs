@@ -93,7 +93,11 @@ impl VmInner {
         // `{ W, ¬E, C }`). Mirrors how every other constructable
         // native is exposed (`Error`, `Promise`, `Event`, …).
         let global_name = self.well_known.html_element_global;
-        self.globals.insert(global_name, JsValue::Object(ctor_id));
+        self.define_global_property(
+            global_name,
+            PropertyValue::Data(JsValue::Object(ctor_id)),
+            PropertyAttrs::METHOD,
+        );
 
         // Save the ObjectId for the HTML §3.2.3 step 1 NewTarget check
         // and the VM-defined chain check in `customElements.define`.

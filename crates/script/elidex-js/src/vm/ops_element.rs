@@ -302,7 +302,7 @@ impl VmInner {
             ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. } => {
                 host::css_style_declaration::try_indexed_get(self, id, key)
             }
-            ObjectKind::CSSRuleList { .. } => {
+            ObjectKind::CSSRuleList { .. } | ObjectKind::MediaList { .. } => {
                 host::cssom_sheet::try_indexed_get_rule_list(self, id, key)
             }
             ObjectKind::StyleSheetList { .. } => {
@@ -760,7 +760,7 @@ impl VmInner {
             // Symbol key → §10.1.9 OrdinarySet directly (no string conversion).
             if let JsValue::Symbol(sid) = key {
                 let pk = PropertyKey::Symbol(sid);
-                return self.ordinary_set(id, pk, val, obj).map(|_| ());
+                return self.ordinary_set(id, pk, val, obj);
             }
             // DOMStringMap (HTMLElement.dataset) named-property
             // exotic [[Set]] — `dataset.fooBar = "x"` writes the

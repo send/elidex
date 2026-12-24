@@ -98,6 +98,10 @@ impl VmInner {
         }
 
         let name_sid = self.well_known.node_filter_global;
-        self.globals.insert(name_sid, JsValue::Object(ns));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ns)),
+            shape::PropertyAttrs::METHOD,
+        );
     }
 }

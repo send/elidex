@@ -214,7 +214,7 @@ fn try_load_iframe_entity(
         let ctx = build_load_context(state, entity, &parent_origin);
         if matches!(request, FrameLoad::Attributes) && matches!(source, IframeSource::Blank(_)) {
             let initial = load_iframe(source, &data, &ctx);
-            register_iframe_entry(state, entity, &data, initial, true);
+            register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Now);
             return;
         }
         let initial = load_iframe(
@@ -222,7 +222,7 @@ fn try_load_iframe_entity(
             &data,
             &ctx,
         );
-        register_iframe_entry(state, entity, &data, initial, false);
+        register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Never);
     }
     if matches!(request, FrameLoad::Attributes)
         && data.loading == elidex_ecs::LoadingAttribute::Lazy
@@ -237,7 +237,7 @@ fn try_load_iframe_entity(
     }
     let ctx = build_load_context(state, entity, &parent_origin);
     let entry = load_iframe(source, &data, &ctx);
-    register_iframe_entry(state, entity, &data, entry, true);
+    register_iframe_entry(state, entity, &data, entry, FrameLoadEvent::AfterLoading);
 }
 
 /// Walk the DOM tree and load any `<iframe>` elements found during initial parse.
@@ -380,7 +380,21 @@ fn build_load_context<'a>(
     }
 }
 
-/// Register a loaded iframe: store display list, insert into registry, fire load event.
+/// When the `load` event fires at the element of a frame that is registered.
+#[derive(Clone, Copy)]
+enum FrameLoadEvent {
+    /// Now: the document is the initial about:blank that the frame keeps (HTML
+    /// §4.8.5 "process the iframe attributes" step 2.3).
+    Now,
+    /// In a later task, after the document has loaded (HTML §7.5.8 step 4).
+    AfterLoading,
+    /// Not at all: the document is the initial about:blank that the pending
+    /// navigation replaces.
+    Never,
+}
+
+/// Register a loaded iframe: insert into the registry, run the initial scripts of
+/// an in-process document, store its display list and see to its `load` event.
 ///
 /// Stamps `loaded_src`/`loaded_srcdoc` from the exact `IframeData` used to load —
 /// the single registry chokepoint, so the §4.3.8 `rescan_iframes_by_diff` re-nav
@@ -390,7 +404,7 @@ fn register_iframe_entry(
     entity: Entity,
     data: &elidex_ecs::IframeData,
     mut entry: IframeEntry,
-    fire_load: bool,
+    load_event: FrameLoadEvent,
 ) {
     if let IframeHandle::InProcess(ref mut ip) = entry.handle {
         ip.pipeline.transition_generation = state.pipeline.transition_generation.clone();
@@ -406,14 +420,44 @@ fn register_iframe_entry(
         .iframes
         .get_mut(entity)
         .expect("newly registered iframe");
+    let mut finished = None;
     if let IframeHandle::InProcess(ref mut ip) = entry.handle {
         ip.pipeline.run_initial_scripts();
         let arc_dl = std::sync::Arc::new(ip.pipeline.display_list.clone());
         ip.cached_display_list = Some(std::sync::Arc::clone(&arc_dl));
         set_iframe_display_list(&mut state.pipeline.dom, entity, arc_dl);
+        // A frame thread reports this itself (`IframeToBrowser::DocumentLoaded`).
+        if matches!(load_event, FrameLoadEvent::AfterLoading) {
+            finished = Some(ip.pipeline.generation);
+        }
     }
-    if fire_load {
+    if let Some(generation) = finished {
+        state.iframes.finished_documents.push((entity, generation));
+    }
+    if matches!(load_event, FrameLoadEvent::Now) {
         dispatch_iframe_load_event(state, entity);
+    }
+}
+
+/// Fire `load` at the elements of the frames whose documents have finished
+/// loading (HTML §7.5.8 step 4).
+///
+/// A document that is no longer the one its connected element shows gets no
+/// event. A document that a listener here adds to the queue waits for the next
+/// call.
+pub(in crate::content) fn fire_finished_frame_loads(
+    state: &mut crate::content::ContentState,
+    render: &mut crate::task_turn::TurnRender,
+) {
+    for (entity, generation) in std::mem::take(&mut state.iframes.finished_documents) {
+        let shown = state.iframes.get(entity).is_some_and(|entry| {
+            entry.is_current(&state.pipeline.dom, entity)
+                && entry.document_generation() == generation
+        });
+        if shown {
+            render.before_script(&state.pipeline);
+            dispatch_iframe_load_event(state, entity);
+        }
     }
 }
 
@@ -467,10 +511,66 @@ mod tests {
             crate::content::test_support::probe_attr(&child.pipeline, "x", "ran")
         };
         assert_eq!(observed(&entry), None);
-        register_iframe_entry(&mut state, entity, &data, entry, true);
+        register_iframe_entry(
+            &mut state,
+            entity,
+            &data,
+            entry,
+            FrameLoadEvent::AfterLoading,
+        );
         assert_eq!(
             observed(state.iframes.get(entity).unwrap()).as_deref(),
             Some("yes")
+        );
+    }
+
+    /// Each document has its own global object with the operations of the scope
+    /// interface as own properties (Web IDL §3.8, define the regular operations
+    /// of a `[Global]` interface): deleting one from the parent leaves the
+    /// child's.
+    #[test]
+    fn a_child_document_has_its_own_global_properties() {
+        let (mut state, _browser) = build_test_content_state(
+            "<iframe></iframe><div id='p'></div><script>
+             delete window.fetch;
+             document.getElementById('p').setAttribute('fetch', String('fetch' in window));
+             </script>",
+            "",
+        );
+        assert_eq!(
+            crate::content::test_support::probe_attr(&state.pipeline, "p", "fetch").as_deref(),
+            Some("false")
+        );
+        let entity = single_iframe_entity(&state);
+        state.iframes.remove(entity).unwrap();
+        let origin = state.pipeline.runtime.origin();
+        let ctx = build_load_context(&state, entity, &origin);
+        let data = elidex_ecs::IframeData {
+            srcdoc: Some(
+                "<div id='x'></div><script>
+                 const d = Object.getOwnPropertyDescriptor(self, 'fetch') || {};
+                 document.getElementById('x').setAttribute('fetch', ['fetch' in self,
+                   typeof d.value, d.writable, d.enumerable, d.configurable].join('|'));
+                 </script>"
+                    .into(),
+            ),
+            ..elidex_ecs::IframeData::default()
+        };
+        let source = IframeSource::from_attributes(&data, ctx.parent_url.as_ref());
+        let entry = load_iframe(source, &data, &ctx);
+        register_iframe_entry(
+            &mut state,
+            entity,
+            &data,
+            entry,
+            FrameLoadEvent::AfterLoading,
+        );
+        let IframeHandle::InProcess(child) = &state.iframes.get(entity).unwrap().handle else {
+            panic!("expected in-process child")
+        };
+        assert_eq!(
+            crate::content::test_support::probe_attr(&child.pipeline, "x", "fetch").as_deref(),
+            Some("true|function|true|true|true")
         );
     }
 

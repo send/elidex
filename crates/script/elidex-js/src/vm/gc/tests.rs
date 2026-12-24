@@ -60,8 +60,7 @@ fn gc_retains_reachable_from_stack() {
 fn gc_retains_reachable_from_global() {
     let mut vm = test_vm();
     let id = vm.inner.alloc_object(ordinary(None));
-    let key = vm.inner.strings.intern("test_global");
-    vm.inner.globals.insert(key, JsValue::Object(id));
+    vm.set_global("test_global", JsValue::Object(id));
     vm.inner.collect_garbage();
     assert!(vm.inner.objects[id.0 as usize].is_some());
 }
@@ -95,10 +94,8 @@ fn gc_roots_dom_rect_prototypes_after_global_deletion() {
     let ro = vm.inner.dom_rect_readonly_prototype.expect("ro proto set");
     let rw = vm.inner.dom_rect_prototype.expect("rw proto set");
     // Sever the only JS-reachable path to the proto↔ctor cycle.
-    let dom_rect = vm.inner.strings.intern("DOMRect");
-    let dom_rect_ro = vm.inner.strings.intern("DOMRectReadOnly");
-    vm.inner.globals.remove(&dom_rect);
-    vm.inner.globals.remove(&dom_rect_ro);
+    vm.eval("delete globalThis.DOMRect; delete globalThis.DOMRectReadOnly;")
+        .unwrap();
     vm.inner.gc_enabled = true;
     vm.inner.collect_garbage();
     assert!(
@@ -301,11 +298,10 @@ fn gc_invalidates_proto_ic() {
         .first_mut()
         .expect("compiled_functions must not be empty");
     cf.ic_slots.push(Some(super::super::ic::PropertyIC {
-        receiver_shape: shape::ROOT_SHAPE,
+        receiver_layout: super::super::ic::LayoutId::Shape(shape::ROOT_SHAPE),
         slot: 0,
         holder: super::super::ic::ICHolder::Proto {
-            proto_shape: shape::ROOT_SHAPE,
-            proto_slot: 0,
+            proto_layout: super::super::ic::LayoutId::Shape(shape::ROOT_SHAPE),
             proto_id: proto,
         },
     }));
@@ -486,8 +482,7 @@ fn frame_holding(vm: &mut Vm, handle: Handle, place: bool) -> (ObjectId, CallFra
 
 /// Root `gen_id` through a global.
 fn root_via_global(vm: &mut Vm, gen_id: ObjectId) {
-    let key = vm.inner.strings.intern("frame_root_cell_generator");
-    vm.inner.globals.insert(key, JsValue::Object(gen_id));
+    vm.set_global("frame_root_cell_generator", JsValue::Object(gen_id));
 }
 
 /// Collect and report whether `obj` is still allocated.
@@ -671,4 +666,190 @@ fn suspended_stack_slice_is_rooted() {
         !stack_slice_keeps(false),
         "negative control: value removed from stack_slice, the object is collected"
     );
+}
+
+// ── Global object ─────────────────────────────────────
+
+/// The global object is a root, and with it every value of a global name.
+#[test]
+fn gc_keeps_the_values_of_global_names() {
+    let mut vm = test_vm();
+    vm.eval("globalThis.kept = {n: 7};").unwrap();
+    vm.inner.gc_enabled = true;
+    vm.inner.collect_garbage();
+    let global = vm.inner.global_object;
+    assert!(vm.inner.objects[global.0 as usize].is_some());
+    let result = vm
+        .eval("Array.of(parseInt('3'), kept.n).join('|') === '3|7';")
+        .unwrap();
+    assert!(matches!(result, JsValue::Boolean(true)), "{result:?}");
+}
+
+/// Deleting the property drops the only path to its value.
+#[test]
+fn gc_collects_the_value_of_a_deleted_global() {
+    let mut vm = test_vm();
+    vm.eval("globalThis.only = {}; 0;").unwrap();
+    let Some(JsValue::Object(id)) = vm.get_global("only") else {
+        panic!("an object was stored");
+    };
+    assert!(collect_and_alive(&mut vm, id));
+    vm.eval("delete globalThis.only;").unwrap();
+    assert!(!collect_and_alive(&mut vm, id));
+}
+
+/// Every field of `VmInner` that is one optional object id, with its value.
+#[cfg(feature = "engine")]
+fn single_object_fields(vm: &super::super::VmInner) -> Vec<(&'static str, Option<ObjectId>)> {
+    macro_rules! read {
+        ($($field:ident),* $(,)?) => { vec![$((stringify!($field), vm.$field)),*] };
+    }
+    let fields = read! {
+        string_prototype, symbol_prototype, object_prototype, array_prototype, number_prototype,
+        date_prototype, boolean_prototype, bigint_prototype, function_prototype,
+        function_has_instance, regexp_prototype, regexp_exec, map_iterator_prototype,
+        set_iterator_prototype,
+        map_prototype, set_prototype, weak_map_prototype, weak_set_prototype,
+        iterator_prototype, async_iterator_prototype, async_from_sync_prototype,
+        array_iterator_prototype, string_iterator_prototype, html_element_constructor,
+        object_constructor, promise_resolve, promise_then, promise_species, promise_constructor,
+        promise_prototype, error_prototype, aggregate_error_prototype, generator_prototype,
+        event_target_prototype, node_prototype, element_prototype, character_data_prototype,
+        text_prototype, cdata_section_prototype, document_type_prototype,
+        html_element_prototype, html_collection_prototype, node_list_prototype,
+        named_node_map_prototype, dom_token_list_prototype, dom_string_map_prototype,
+        attr_prototype, shadow_root_prototype, document_fragment_prototype, document_prototype,
+        html_slot_prototype, css_style_declaration_prototype, css_stylesheet_prototype,
+        css_rule_list_prototype, css_style_rule_prototype, css_media_rule_prototype,
+        css_supports_rule_prototype, css_media_list_prototype, style_sheet_list_prototype,
+        mutation_observer_prototype, resize_observer_prototype, intersection_observer_prototype,
+        range_prototype, static_range_prototype, tree_walker_prototype, node_iterator_prototype,
+        selection_prototype, storage_prototype, storage_event_prototype, storage_local_instance,
+        storage_session_instance, crypto_prototype, subtle_crypto_prototype,
+        crypto_key_prototype, websocket_prototype, event_source_prototype, crypto_instance,
+        subtle_crypto_instance, screen_prototype, screen_instance, visual_viewport_prototype,
+        visual_viewport_instance, custom_element_registry_prototype,
+        custom_element_registry_instance, html_iframe_prototype, html_label_prototype,
+        html_optgroup_prototype, html_legend_prototype, html_option_prototype,
+        html_fieldset_prototype, html_form_prototype, html_button_prototype,
+        html_textarea_prototype, html_select_prototype, html_input_prototype,
+        html_anchor_prototype, html_area_prototype, html_image_prototype, html_script_prototype,
+        html_link_prototype, html_canvas_prototype, canvas_rendering_context_2d_prototype,
+        image_data_prototype, offscreen_canvas_prototype,
+        offscreen_canvas_rendering_context_2d_prototype, html_html_prototype,
+        html_head_prototype, html_body_prototype, html_title_prototype, html_base_prototype,
+        html_meta_prototype, html_style_prototype, html_div_prototype, html_span_prototype,
+        html_br_prototype, html_hr_prototype, html_pre_prototype, html_p_prototype,
+        html_heading_prototype, html_quote_prototype, html_olist_prototype,
+        html_ulist_prototype, html_li_prototype, html_dlist_prototype, html_menu_prototype,
+        html_map_prototype, html_picture_prototype, html_data_prototype, html_time_prototype,
+        html_table_prototype, html_table_section_prototype, html_table_row_prototype,
+        html_table_cell_prototype, html_table_caption_prototype, html_table_col_prototype,
+        html_dialog_prototype, html_details_prototype, html_template_prototype,
+        html_datalist_prototype, html_output_prototype, html_progress_prototype,
+        html_meter_prototype, html_form_controls_collection_prototype,
+        html_options_collection_prototype, validity_state_prototype, dom_exception_prototype,
+        dom_rect_readonly_prototype, dom_rect_prototype, window_prototype,
+        worker_scope_prototype, abort_signal_prototype,
+        media_query_list_prototype, media_query_list_event_prototype, event_prototype,
+        custom_event_prototype, ui_event_prototype, mouse_event_prototype,
+        keyboard_event_prototype, focus_event_prototype, input_event_prototype,
+        promise_rejection_event_prototype, error_event_prototype, hash_change_event_prototype,
+        pop_state_event_prototype, animation_event_prototype, transition_event_prototype,
+        close_event_prototype, submit_event_prototype, formdata_event_prototype,
+        toggle_event_prototype, composition_event_prototype, clipboard_event_prototype,
+        progress_event_prototype, before_unload_event_prototype, message_event_prototype,
+        wheel_event_prototype, page_transition_event_prototype, pointer_event_prototype,
+        drag_event_prototype, touch_event_prototype, touch_prototype, touch_list_prototype,
+        data_transfer_prototype, data_transfer_item_prototype,
+        data_transfer_item_list_prototype, headers_prototype, headers_iterator_prototype,
+        params_iterator_prototype, form_iterator_prototype, request_prototype,
+        response_prototype, wasm_module_prototype, wasm_instance_prototype,
+        wasm_memory_prototype, wasm_table_prototype, wasm_global_prototype,
+        wasm_compile_error_prototype, wasm_link_error_prototype, wasm_runtime_error_prototype,
+        array_buffer_prototype, blob_prototype, typed_array_prototype, data_view_prototype,
+        text_encoder_prototype, text_decoder_prototype, file_list_prototype,
+        url_search_params_prototype, url_prototype, form_data_prototype,
+        readable_stream_prototype, readable_stream_default_reader_prototype,
+        readable_stream_default_controller_prototype, count_queuing_strategy_prototype,
+        byte_length_queuing_strategy_prototype, idb_factory_prototype, idb_request_prototype,
+        idb_open_db_request_prototype, idb_database_prototype, idb_object_store_prototype,
+        idb_transaction_prototype, idb_key_range_prototype, idb_index_prototype,
+        idb_cursor_prototype, idb_cursor_with_value_prototype,
+        idb_version_change_event_prototype, cache_storage_prototype, cache_prototype,
+        service_worker_scope_prototype, extendable_event_prototype, fetch_event_prototype,
+        clients_prototype, client_prototype, sw_ready_promise, sw_container,
+        sw_registration_prototype, sw_worker_prototype
+    };
+    // The list is complete: compare it with the declaration.
+    let declared: Vec<&str> = include_str!("../mod.rs")
+        .lines()
+        .filter_map(|line| line.strip_suffix(": Option<ObjectId>,"))
+        .filter_map(|line| line.rsplit(' ').next())
+        .collect();
+    let listed: Vec<&str> = fields.iter().map(|(name, _)| *name).collect();
+    assert_eq!(listed, declared);
+    fields
+}
+
+/// Script can delete every configurable global. The objects `VmInner` refers
+/// to by id do not depend on those properties: the collector traces builtin
+/// prototypes and host objects from the fields themselves.
+#[cfg(feature = "engine")]
+#[test]
+fn gc_keeps_vm_held_objects_after_all_globals_are_deleted() {
+    let url = |s: &str| url::Url::parse(s).unwrap();
+    let credentials = elidex_net::CredentialsMode::SameOrigin;
+    let script = || url("https://example.com/app/worker.js");
+    let vms = vec![
+        ("window", Vm::new()),
+        (
+            "worker",
+            Vm::new_worker(
+                String::new(),
+                script(),
+                true,
+                credentials,
+                elidex_plugin::EngineMode::BrowserCompat,
+            ),
+        ),
+        (
+            "service worker",
+            Vm::new_service_worker(
+                url("https://example.com/"),
+                script(),
+                true,
+                credentials,
+                elidex_plugin::EngineMode::BrowserCompat,
+            ),
+        ),
+    ];
+    for (kind, mut vm) in vms {
+        let left = vm
+            .eval(
+                "(() => {
+                   const {getOwnPropertyNames, getOwnPropertyDescriptor, getPrototypeOf} = Object;
+                   const global = globalThis;
+                   for (const target of [getPrototypeOf(global), global]) {
+                     for (const name of getOwnPropertyNames(target)) {
+                       if (getOwnPropertyDescriptor(target, name).configurable) delete target[name];
+                     }
+                   }
+                   return getOwnPropertyNames(global).length;
+                 })()",
+            )
+            .unwrap();
+        // `undefined`, `NaN` and `Infinity`.
+        assert!(matches!(left, JsValue::Number(3.0)), "{kind}: {left:?}");
+        vm.inner.completion_value = JsValue::Undefined;
+        vm.inner.gc_enabled = true;
+        vm.inner.collect_garbage();
+        let lost: Vec<_> = single_object_fields(&vm.inner)
+            .into_iter()
+            .filter_map(|(name, id)| Some((name, id?)))
+            .filter(|(_, id)| vm.inner.objects[id.0 as usize].is_none())
+            .map(|(name, _)| name)
+            .collect();
+        assert!(lost.is_empty(), "{kind}: {lost:?}");
+    }
 }

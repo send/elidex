@@ -1,10 +1,11 @@
 //! Synchronous membership and ordinary style turns over the same edits.
 
-use super::super::{pump_turn, ContentState};
+use super::super::{pump_turn_within, ContentState};
 use super::PRE_VERSION_RENDER;
 use crate::content::test_support::{build_test_content_state, count_display_lists};
 use elidex_plugin::{ComputedStyle, CssColor};
 use elidex_script_session::HostDriver;
+use std::time::Duration;
 
 const SPANS: &str = "<div id=p class=group><span id=a class=hit></span>text<!--gap--><span id=b></span><span id=c class='hit target'></span><span id=d class=hit></span></div>
 <div id=q class=group><span id=e class=hit></span><span id=f class=hit></span></div>
@@ -154,13 +155,13 @@ fn exercise<'a>(
             assert!(state.pipeline.runtime.next_timer_deadline().is_none());
             assert!(!state.pipeline.runtime.has_pending_scroll());
             PRE_VERSION_RENDER.with(|sample| sample.set(None));
-            assert!(pump_turn(&mut state, &mut frame).is_continue());
+            assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
             assert_eq!(PRE_VERSION_RENDER.with(std::cell::Cell::get), Some(false));
             assert_eq!(count_display_lists(&browser), 1);
             assert_eq!(state.last_render_dom_version, after);
         }
         check_styles(&state, ids, hits, first, edit == "p.removeChild(a)");
-        assert!(pump_turn(&mut state, &mut frame).is_continue());
+        assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
         assert_eq!(count_display_lists(&browser), 0);
     }
 }
@@ -350,7 +351,7 @@ fn live_edits(name: &str) {
         if !edit.is_empty() {
             assert_ne!(before, after);
             PRE_VERSION_RENDER.with(|v| v.set(None));
-            assert!(pump_turn(&mut state, &mut frame).is_continue());
+            assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
             assert_eq!(PRE_VERSION_RENDER.with(std::cell::Cell::get), Some(false));
             assert_eq!(count_display_lists(&browser), 1);
         }
@@ -375,7 +376,7 @@ fn live_edits(name: &str) {
                 "{edit} {id}"
             );
         }
-        assert!(pump_turn(&mut state, &mut frame).is_continue());
+        assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
         assert_eq!(count_display_lists(&browser), 0);
     }
 }

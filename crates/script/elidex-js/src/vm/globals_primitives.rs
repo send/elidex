@@ -53,8 +53,6 @@ impl VmInner {
             ("trim", native_string_trim),
             ("trimStart", native_string_trim_start),
             ("trimEnd", native_string_trim_end),
-            ("trimLeft", native_string_trim_start),
-            ("trimRight", native_string_trim_end),
             ("repeat", native_string_repeat),
             ("padStart", native_string_pad_start),
             ("padEnd", native_string_pad_end),
@@ -71,6 +69,9 @@ impl VmInner {
             // Register each method with its own name and the shared Rust callback.
             ("toString", native_string_value_of),
         ]);
+        #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+        self.install_legacy_string_methods(proto_id);
+
         // String.prototype[Symbol.iterator] = native_string_iterator
         let iter_fn_id = self.create_native_function("[Symbol.iterator]", native_string_iterator);
         let sym_iter_key = PropertyKey::Symbol(self.well_known_symbols.iterator);
@@ -88,6 +89,36 @@ impl VmInner {
             super::natives_string::native_string_constructor,
         );
         self.wire_constructor_global("String", ctor_id, proto_id);
+        for (target, name, func, arity) in [
+            (
+                proto_id,
+                "at",
+                super::natives_string::native_string_at as NativeFn,
+                1,
+            ),
+            (
+                proto_id,
+                "isWellFormed",
+                super::natives_string::native_string_is_well_formed,
+                0,
+            ),
+            (
+                proto_id,
+                "toWellFormed",
+                super::natives_string::native_string_to_well_formed,
+                0,
+            ),
+            (ctor_id, "raw", super::natives_string::native_string_raw, 1),
+        ] {
+            let id = self.create_native_with_arity(name, func, arity);
+            let key = PropertyKey::String(self.strings.intern(name));
+            self.define_shaped_property(
+                target,
+                key,
+                PropertyValue::Data(JsValue::Object(id)),
+                PropertyAttrs::METHOD,
+            );
+        }
 
         // String.fromCharCode / String.fromCodePoint — static methods on constructor
         let from_char_code_fn =
@@ -108,6 +139,42 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(from_code_point_fn)),
             PropertyAttrs::METHOD,
         );
+    }
+
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    fn install_legacy_string_methods(&mut self, proto_id: super::value::ObjectId) {
+        use elidex_plugin::EsSpecLevel;
+        if self
+            .spec_level_policy
+            .installs_es(EsSpecLevel::LegacySemantics)
+        {
+            let id = self.create_native_with_arity(
+                "substr",
+                super::natives_string_ext::native_string_substr,
+                2,
+            );
+            let key = PropertyKey::String(self.strings.intern("substr"));
+            self.define_shaped_property(
+                proto_id,
+                key,
+                PropertyValue::Data(JsValue::Object(id)),
+                PropertyAttrs::METHOD,
+            );
+        }
+        if self.spec_level_policy.installs_es(EsSpecLevel::AnnexB) {
+            // ECMA-262 B.2.2.14–15 require the original function objects.
+            for (alias, name) in [("trimLeft", "trimStart"), ("trimRight", "trimEnd")] {
+                let key = PropertyKey::String(self.strings.intern(name));
+                let (value, attrs) = self
+                    .get_object(proto_id)
+                    .storage
+                    .get(key, &self.shapes)
+                    .expect("trim method installed above");
+                let value = *value;
+                let key = PropertyKey::String(self.strings.intern(alias));
+                self.define_shaped_property(proto_id, key, value, attrs);
+            }
+        }
     }
 
     pub(super) fn register_number_prototype(&mut self) {
@@ -255,7 +322,11 @@ impl VmInner {
         // well-known symbol properties.
         let sym_fn_id = self.create_native_function("Symbol", native_symbol_constructor);
         let name_id = self.strings.intern("Symbol");
-        self.globals.insert(name_id, JsValue::Object(sym_fn_id));
+        self.define_global_property(
+            name_id,
+            PropertyValue::Data(JsValue::Object(sym_fn_id)),
+            PropertyAttrs::METHOD,
+        );
 
         // Symbol.for
         let for_fn = self.create_native_function("for", native_symbol_for);
@@ -371,7 +442,11 @@ impl VmInner {
         );
 
         let bigint_name = self.strings.intern("BigInt");
-        self.globals.insert(bigint_name, JsValue::Object(bigint_fn));
+        self.define_global_property(
+            bigint_name,
+            PropertyValue::Data(JsValue::Object(bigint_fn)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     pub(super) fn register_console(&mut self) {
@@ -408,7 +483,10 @@ impl VmInner {
         }
 
         let console_name = self.strings.intern("console");
-        self.globals
-            .insert(console_name, JsValue::Object(console_id));
+        self.define_global_property(
+            console_name,
+            PropertyValue::Data(JsValue::Object(console_id)),
+            PropertyAttrs::METHOD,
+        );
     }
 }

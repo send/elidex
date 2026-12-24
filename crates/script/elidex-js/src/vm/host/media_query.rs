@@ -258,7 +258,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name = self.strings.intern("MediaQueryList");
-        self.globals.insert(name, JsValue::Object(ctor));
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
 
         // `MediaQueryListEvent` (CSSOM-View §4.2) — the sibling `change`
         // event type. Window-only (this fn is Window-gated); chains to

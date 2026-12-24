@@ -17,8 +17,8 @@ use super::expr_assign::{compile_assignment, compile_identifier_load};
 use super::expr_class_field::throw_if_suspending_in_field_initializer;
 use super::expr_function::find_func_scope_for_span;
 use super::expr_member::{
-    compile_arguments, compile_call_expr, compile_member_property, compile_optional_chain_expr,
-    CallSite,
+    compile_arguments, compile_call_expr, compile_member_ref, compile_optional_chain, CallSite,
+    ChainUse,
 };
 use super::expr_object::compile_object_expr;
 use super::expr_ops::{binary_op_to_opcode, compile_unary_expr, compile_update_expr};
@@ -204,8 +204,17 @@ pub fn compile_expr(
             property,
             computed,
         } => {
-            compile_expr(fc, prog, analysis, func_scopes, *object)?;
-            compile_member_property(fc, prog, analysis, func_scopes, property, *computed)?;
+            compile_member_ref(
+                fc,
+                prog,
+                analysis,
+                func_scopes,
+                *object,
+                property,
+                *computed,
+                false,
+            )?
+            .emit_get(fc, prog)?;
         }
 
         ExprKind::Array(elements) => {
@@ -345,7 +354,15 @@ pub fn compile_expr(
         }
 
         ExprKind::OptionalChain { base, chain } => {
-            compile_optional_chain_expr(fc, prog, analysis, func_scopes, *base, chain)?;
+            compile_optional_chain(
+                fc,
+                prog,
+                analysis,
+                func_scopes,
+                *base,
+                chain,
+                ChainUse::Value,
+            )?;
         }
 
         ExprKind::PrivateIn { name, right } => {

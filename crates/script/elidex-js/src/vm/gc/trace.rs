@@ -116,6 +116,7 @@ pub(super) fn trace_work_list(
         super::super::wrapper_intern::WrapperKey,
         ObjectId,
     >,
+    #[cfg(feature = "engine")] cssom: &mut super::cssom::CssomEdges,
     // (WebSocket / EventSource handler ObjectIds are NOT traced here
     // since `#11-realtime-event-listeners`: their on* handlers +
     // addEventListener listeners live in `vm_event_listeners`, rooted
@@ -229,6 +230,10 @@ pub(super) fn trace_work_list(
     let mut weak = super::weak::Ephemerons::default();
     while let Some(obj_idx) = work.pop() {
         weak.activate(obj_idx, obj_marks, work);
+        #[cfg(feature = "engine")]
+        if !cssom.is_empty() {
+            cssom.trace(ObjectId(obj_idx), obj_marks, work);
+        }
         let Some(obj) = &objects[obj_idx as usize] else {
             continue;
         };
@@ -594,18 +599,13 @@ pub(super) fn trace_work_list(
             // not cached.  Trace fan-out is a no-op.
             #[cfg(feature = "engine")]
             ObjectKind::CSSStyleDeclaration { .. } => {}
-            // CSSOM stylesheet wrappers (`#11-style-declaration` PR-B)
-            // — every variant carries only inline `Entity` / `rule_id`
-            // bits, no `ObjectId` references.  Identity for cached
-            // wrappers (CSSStyleSheet / CSSStyleRule /
-            // CSSRuleStyleDeclaration) is tracked by their respective
-            // `*_wrapper_cache` maps, scanned in mark-roots `(e3)` and
-            // pruned in the sweep tail.  CSSRuleList / StyleSheetList
-            // are fresh-alloc per access (not cached).
+            // Active rule wrappers are rooted via the owner. Detached
+            // wrapper edges are traced by rule key in the work loop above.
             #[cfg(feature = "engine")]
             ObjectKind::CSSStyleSheet { .. }
             | ObjectKind::CSSRuleList { .. }
-            | ObjectKind::CSSStyleRule { .. }
+            | ObjectKind::CSSRule { .. }
+            | ObjectKind::MediaList { .. }
             | ObjectKind::CSSRuleStyleDeclaration { .. }
             | ObjectKind::StyleSheetList { .. } => {}
             // Observer-family (MutationObserver / ResizeObserver /

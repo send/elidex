@@ -95,6 +95,26 @@ pub(crate) enum PendingTask {
     /// (`open` step 5.3 and `deleteDatabase` step 4.3).
     #[cfg(feature = "engine")]
     IdbDeliver { request_id: ObjectId },
+    /// Start a transaction, upgrade transactions included (IndexedDB §2.7.1
+    /// step 2).  Queued when it is the transaction's turn for the backend, which
+    /// is reserved for it from then on.
+    #[cfg(feature = "engine")]
+    IdbStartTransaction { txn_id: ObjectId },
+    /// Fire `versionchange` at a connection that an open or a deletion waits for
+    /// (IndexedDB §5.1 step 10.2, §5.3 step 6).
+    #[cfg(feature = "engine")]
+    IdbVersionChange {
+        request_id: ObjectId,
+        db_id: ObjectId,
+    },
+    /// Fire `blocked` at an open request (IndexedDB §5.1 step 10.4, §5.3 step
+    /// 8).
+    #[cfg(feature = "engine")]
+    IdbBlocked { request_id: ObjectId },
+    /// Delete the database of a `deleteDatabase()` request (IndexedDB §5.3 steps
+    /// 10 to 12).  Reserves the backend like [`PendingTask::IdbStartTransaction`].
+    #[cfg(feature = "engine")]
+    IdbDeleteStep { request_id: ObjectId },
     /// W3C IndexedDB §5.4 step 2.5 "queue a database task" — the second
     /// (deferred) phase of committing a transaction: set state `finished`,
     /// fire `complete`, and (for an upgrade transaction) clear the open
@@ -115,11 +135,7 @@ pub(crate) enum PendingTask {
     /// upgrade transaction's open request. For subsequent commit and open
     /// success delivery, see [`PendingTask::IdbCommitDone`].
     #[cfg(feature = "engine")]
-    IdbUpgrade {
-        txn_id: ObjectId,
-        old_version: u64,
-        new_version: u64,
-    },
+    IdbUpgrade { txn_id: ObjectId },
     /// Cache API §5 "queue a task" deferred Promise settlement
     /// (`#11-cache-api-vm` / D-19 PR-1, DR-A.1).  Every `caches.*` /
     /// `Cache.*` op runs its backend call synchronously at the call site,
@@ -231,8 +247,16 @@ impl VmInner {
     /// Start one generation of posted messages. A rejection queued before
     /// the first notification keeps its place relative to IDB requests.
     pub(crate) fn settle_tasks_and_reactions(&mut self) {
+        if self.begin_task_turn() {
+            self.drain_tasks();
+            self.task_turn = TaskTurn::Idle;
+        }
+    }
+
+    /// False when tasks cannot run now.
+    fn begin_task_turn(&mut self) -> bool {
         if self.task_turn != TaskTurn::Idle {
-            return;
+            return false;
         }
         // An embedder may read a global between bind brackets. A Window
         // without its DOM cannot dispatch events. Workers have no Window.
@@ -241,32 +265,51 @@ impl VmInner {
             .as_deref()
             .is_some_and(|host| !host.is_bound() && host.window_entity().is_some())
         {
-            return;
+            return false;
         }
         self.task_turn = TaskTurn::Draining;
         if !self.deferred_tasks.is_empty() {
             self.deferred_tasks.append(&mut self.pending_tasks);
             std::mem::swap(&mut self.pending_tasks, &mut self.deferred_tasks);
         }
-        self.drain_tasks();
+        true
+    }
+
+    /// Run the first task and the microtask checkpoint after it (HTML
+    /// §8.1.7.3).  False when there is no task.
+    fn run_first_task(&mut self) -> bool {
+        let Some(task) = self.pending_tasks.pop_front() else {
+            return false;
+        };
+        if task.is_rejection_notification() {
+            self.task_turn = TaskTurn::Notifying;
+        }
+        self.execute_task(task);
+        if self.task_turn != TaskTurn::Cancelled {
+            self.drain_microtasks();
+        }
+        true
+    }
+
+    /// A turn of one task, for tests that look between tasks.  False when there
+    /// was none.  What [`Self::drain_tasks`] does once the queue is empty
+    /// (`selectionchange`, custom element reactions) is not part of it, and a
+    /// message deferred by this task is ahead of the others in the next call.
+    #[cfg(test)]
+    pub(crate) fn run_next_task(&mut self) -> bool {
+        if !self.begin_task_turn() {
+            return false;
+        }
+        let ran = self.run_first_task();
         self.task_turn = TaskTurn::Idle;
+        ran
     }
 
     fn drain_tasks(&mut self) {
         loop {
-            while let Some(task) = self.pending_tasks.pop_front() {
-                if task.is_rejection_notification() {
-                    self.task_turn = TaskTurn::Notifying;
-                }
-                self.execute_task(task);
-                if self.task_turn == TaskTurn::Cancelled {
-                    return;
-                }
-                // Per §8.1.7.3: microtask checkpoint between tasks.
-                self.drain_microtasks();
-                if self.task_turn == TaskTurn::Cancelled {
-                    return;
-                }
+            while self.task_turn != TaskTurn::Cancelled && self.run_first_task() {}
+            if self.task_turn == TaskTurn::Cancelled {
+                return;
             }
             // Dispatch a pending document selectionchange inside the drain-depth
             // bracket so listeners cannot re-enter the drain. See
@@ -356,6 +399,22 @@ impl VmInner {
                 super::indexeddb::request::dispatch_idb_deliver(self, request_id);
             }
             #[cfg(feature = "engine")]
+            PendingTask::IdbStartTransaction { txn_id } => {
+                super::indexeddb::txn::dispatch_start_transaction(self, txn_id);
+            }
+            #[cfg(feature = "engine")]
+            PendingTask::IdbVersionChange { request_id, db_id } => {
+                super::indexeddb::dispatch::dispatch_idb_version_change(self, request_id, db_id);
+            }
+            #[cfg(feature = "engine")]
+            PendingTask::IdbBlocked { request_id } => {
+                super::indexeddb::dispatch::dispatch_idb_blocked(self, request_id);
+            }
+            #[cfg(feature = "engine")]
+            PendingTask::IdbDeleteStep { request_id } => {
+                super::indexeddb::factory::dispatch_idb_delete_step(self, request_id);
+            }
+            #[cfg(feature = "engine")]
             PendingTask::IdbCommitDone { txn_id } => {
                 super::indexeddb::txn::dispatch_commit_done(self, txn_id);
             }
@@ -364,17 +423,8 @@ impl VmInner {
                 super::indexeddb::txn::dispatch_abort_done(self, txn_id);
             }
             #[cfg(feature = "engine")]
-            PendingTask::IdbUpgrade {
-                txn_id,
-                old_version,
-                new_version,
-            } => {
-                super::indexeddb::factory::dispatch_idb_upgrade(
-                    self,
-                    txn_id,
-                    old_version,
-                    new_version,
-                );
+            PendingTask::IdbUpgrade { txn_id } => {
+                super::indexeddb::factory::dispatch_idb_upgrade(self, txn_id);
             }
             #[cfg(feature = "engine")]
             PendingTask::CacheDeliver {

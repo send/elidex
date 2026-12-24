@@ -500,6 +500,10 @@ impl EcsDom {
 
     fn publish_link_version(&mut self, parent: Entity, node: Entity, verified_pseudo: bool) {
         self.invalidate_slot_routes(node);
+        // Batch insertion skips dispatch when no dispatcher is installed.
+        if self.versions.tracks_children && !verified_pseudo && !self.is_shadow_root(node) {
+            self.record_children_change(parent);
+        }
         if verified_pseudo {
             self.advance_descendants_version(
                 parent,

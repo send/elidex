@@ -311,24 +311,6 @@ pub(super) fn row_contributions(
         .collect()
 }
 
-/// Keep the subgrid boundary adjustment separate from the item's own contribution.
-pub(super) fn subgrid_edges(style: &ComputedStyle, inline: f32, horizontal: bool) -> (f32, f32) {
-    let margin = elidex_layout_block::resolve_margins(style, inline);
-    let padding = elidex_layout_block::resolve_padding(style, inline);
-    let border = sanitize_border(style);
-    if horizontal {
-        (
-            margin.left + padding.left + border.left,
-            margin.right + padding.right + border.right,
-        )
-    } else {
-        (
-            margin.top + padding.top + border.top,
-            margin.bottom + padding.bottom + border.bottom,
-        )
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Track definitions
 // ---------------------------------------------------------------------------
@@ -701,17 +683,22 @@ pub fn compute_grid_intrinsic(
         build_track_definitions(&col_section.tracks, &style.grid_auto_columns, actual_cols);
     let col_defs = percentage_tracks_to_auto(col_defs);
     let gap = elidex_layout_block::resolve_gap(&style.column_gap, None);
-    let mut col_tracks = track::resolve_tracks(&col_defs, 0.0, gap, &col_contribs, false);
-    if style.grid_template_columns.is_auto_fit() {
-        crate::collapse_empty_auto_tracks(
-            &mut col_tracks,
-            &style.grid_template_columns,
-            0.0,
-            gap,
-            &items,
-            true,
-        );
-    }
+    let collapsed = crate::collapsed_auto_fit_tracks(
+        &style.grid_template_columns,
+        0.0,
+        0.0,
+        &items,
+        true,
+        actual_cols,
+    );
+    let mut col_tracks = track::resolve_tracks(&track::TrackInput {
+        definitions: &col_defs,
+        contributions: &col_contribs,
+        collapsed: &collapsed,
+        available: Some(0.0),
+        gap,
+        stretch: false,
+    });
     for track in &mut col_tracks {
         track.size = track.base;
     }
@@ -753,33 +740,4 @@ pub(super) fn inherited_parent_tracks(
             .map(|&size| track::ResolvedTrack::from_fixed_size(size))
             .collect(),
     )
-}
-
-/// Add a subgrid's margin/border/padding contribution to the first and last
-/// tracks it spans on one axis (CSS Grid L2 §2.5).
-///
-/// `contribs` are the per-track intrinsic size contributions;
-/// `start` and `span` identify the spanned tracks; `mbp_start`/`mbp_end`
-/// are the axis-start/end m/b/p values already mapped through writing mode.
-pub(super) fn add_subgrid_axis_mbp(
-    contribs: &mut [track::TrackContribution],
-    start: usize,
-    span: usize,
-    mbp_start: f32,
-    mbp_end: f32,
-) {
-    let span = span.max(1);
-    if start < contribs.len() {
-        contribs[start].min_content += mbp_start;
-        contribs[start].max_content += mbp_start;
-    }
-    let last = start.saturating_add(span - 1);
-    if last < contribs.len() && last != start {
-        contribs[last].min_content += mbp_end;
-        contribs[last].max_content += mbp_end;
-    } else if start < contribs.len() && span == 1 {
-        // Single-track span: add end m/b/p to the same track.
-        contribs[start].min_content += mbp_end;
-        contribs[start].max_content += mbp_end;
-    }
 }

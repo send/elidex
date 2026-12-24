@@ -542,8 +542,7 @@ fn abort_after_unbind_cleans_listener_store() {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
     let wrapper = vm.inner.create_element_wrapper(el);
-    let key = vm.inner.strings.intern("target");
-    vm.inner.globals.insert(key, JsValue::Object(wrapper));
+    vm.set_global("target", JsValue::Object(wrapper));
 
     // Register a listener with {signal} while bound.
     vm.eval(
@@ -762,8 +761,7 @@ mod bound_listener_pruning {
             bind_vm(vm, session, dom, doc);
         }
         let wrapper = vm.inner.create_element_wrapper(el);
-        let key = vm.inner.strings.intern("target");
-        vm.inner.globals.insert(key, JsValue::Object(wrapper));
+        vm.set_global("target", JsValue::Object(wrapper));
         el
     }
 

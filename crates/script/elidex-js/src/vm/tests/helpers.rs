@@ -83,7 +83,6 @@ pub(crate) fn assert_eval_number(vm: &mut Vm, src: &str, expected: f64) {
 
 /// `vm.eval(src)` and assert the result is `String(expected)`.
 /// Companion to [`assert_eval_number`].
-#[cfg(feature = "engine")]
 pub(crate) fn assert_eval_string(vm: &mut Vm, src: &str, expected: &str) {
     match vm.eval(src).unwrap() {
         JsValue::String(id) => assert_eq!(vm.get_string(id), expected, "src: {src}"),

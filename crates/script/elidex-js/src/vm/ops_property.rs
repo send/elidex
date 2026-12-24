@@ -9,7 +9,8 @@
 //! fast paths) was further split out into [`super::ops_element`]
 //! during the 1000-line cleanup tranche 2.
 
-use super::coerce::{find_inherited_property, InheritedProperty, PropertyResult};
+use super::coerce::{find_inherited_property, FoundProperty, InheritedProperty, PropertyResult};
+use super::ic::{ICHolder, LayoutId, PropertyIC};
 use super::value::{
     FuncId, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
 };
@@ -18,15 +19,6 @@ use super::VmInner;
 // ---------------------------------------------------------------------------
 // Property access
 // ---------------------------------------------------------------------------
-
-/// Whether `ordinary_set` wrote or created an own data property.
-/// Used by `set_property_val` to decide whether to sync `globals`.
-/// Note: setter calls are ES2020-successful but do NOT produce a
-/// `DataWritten` result, because the setter controls its own writes.
-pub(super) enum SetOutcome {
-    DataWritten,
-    NoDataWrite,
-}
 
 impl ObjectKind {
     /// Virtual names can change without a shape transition.
@@ -69,9 +61,9 @@ pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
     id: ObjectId,
     key: PropertyKey,
     mut host: impl FnMut(&mut V, ObjectId) -> Result<Option<JsValue>, E>,
-) -> Result<Option<PropertyResult>, E> {
+) -> Result<Option<FoundProperty>, E> {
     let mut current = Some(id);
-    for _ in 0..super::coerce::PROTO_CHAIN_LIMIT {
+    for hops in 0..super::coerce::PROTO_CHAIN_LIMIT {
         let Some(holder) = current else { break };
         let Some(obj) = vm.objects[holder.0 as usize].as_ref() else {
             break;
@@ -81,12 +73,15 @@ pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
         } else {
             None
         };
-        if let Some(slot) = indexed
-            .as_ref()
-            .map(|p| &p.slot)
-            .or_else(|| obj.storage.get(key, &vm.shapes).map(|(slot, _)| slot))
-        {
-            return Ok(Some(match slot {
+        let stored = match &indexed {
+            Some(p) => Some((None, &p.slot)),
+            None => obj
+                .storage
+                .find(key, &vm.shapes)
+                .map(|(position, slot)| (Some(position), slot)),
+        };
+        if let Some((position, slot)) = stored {
+            let result = match slot {
                 PropertyValue::Data(v) => PropertyResult::Data(*v),
                 PropertyValue::Accessor {
                     getter: Some(g), ..
@@ -94,12 +89,23 @@ pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
                 PropertyValue::Accessor { getter: None, .. } => {
                     PropertyResult::Data(JsValue::Undefined)
                 }
+            };
+            return Ok(Some(FoundProperty {
+                result,
+                holder,
+                hops,
+                position,
             }));
         }
         current = obj.prototype;
         if obj.kind.has_virtual_names() {
             if let Some(value) = host(&mut vm, holder)? {
-                return Ok(Some(PropertyResult::Data(value)));
+                return Ok(Some(FoundProperty {
+                    result: PropertyResult::Data(value),
+                    holder,
+                    hops,
+                    position: None,
+                }));
             }
         }
     }
@@ -112,12 +118,21 @@ impl VmInner {
         id: ObjectId,
         key: PropertyKey,
     ) -> Result<Option<PropertyResult>, VmError> {
+        Ok(self.locate_property(id, key)?.map(|found| found.result))
+    }
+
+    /// [`Self::lookup_property`] with the place of the property.
+    pub(super) fn locate_property(
+        &mut self,
+        id: ObjectId,
+        key: PropertyKey,
+    ) -> Result<Option<FoundProperty>, VmError> {
         #[cfg(feature = "engine")]
         {
             walk_property(self, id, key, |vm, holder| virtual_name(vm, holder, key))
         }
         #[cfg(not(feature = "engine"))]
-        Ok(super::coerce::get_property(self, id, key))
+        Ok(super::coerce::locate_property(self, id, key))
     }
 
     // §10.4.3 String exotic objects expose non-writable, non-configurable indices.
@@ -197,15 +212,6 @@ impl VmInner {
                         return result;
                     }
                 }
-                if id == self.global_object {
-                    if let Some(result) = self.lookup_property(id, pk)? {
-                        return self.resolve_property(result, obj);
-                    }
-                    if let Some(&val) = self.globals.get(&key) {
-                        return Ok(val);
-                    }
-                    return Ok(JsValue::Undefined);
-                }
                 match self.lookup_property(id, pk)? {
                     Some(result) => self.resolve_property(result, obj),
                     None => Ok(JsValue::Undefined),
@@ -233,75 +239,46 @@ impl VmInner {
         }
     }
 
-    /// GetProp slow path: full property lookup (via `get_property_val`) + IC update.
-    pub(crate) fn get_prop_slow(
+    /// Record in the inline cache where a read of `obj_id` found a property. A
+    /// property further than the immediate prototype, outside the named storage
+    /// or at a position that does not fit leaves the cache as it is.
+    pub(super) fn fill_get_prop_ic(
         &mut self,
-        obj_val: JsValue,
         obj_id: ObjectId,
-        name_id: StringId,
+        found: &FoundProperty,
         func_id: FuncId,
         ic_idx: usize,
-    ) -> Result<JsValue, VmError> {
-        // Collect IC info BEFORE the full lookup (which may trigger getters).
-        let ic_info = self.collect_get_prop_ic(obj_id, PropertyKey::String(name_id));
-
-        // Full property lookup including global object special path, prototype chain, etc.
-        let val = self.get_property_val(obj_val, name_id)?;
-
-        // Update IC
-        if let Some(ic) = ic_info {
-            if let Some(slot) = self.compiled_functions[func_id.0 as usize]
-                .ic_slots
-                .get_mut(ic_idx)
-            {
-                *slot = Some(ic);
-            }
+    ) {
+        let Some(Ok(slot)) = found.position.map(u16::try_from) else {
+            return;
+        };
+        let holder = match found.hops {
+            0 => ICHolder::Own,
+            1 => ICHolder::Proto {
+                proto_layout: self.layout_id(found.holder),
+                proto_id: found.holder,
+            },
+            _ => return,
+        };
+        let ic = PropertyIC {
+            receiver_layout: self.layout_id(obj_id),
+            slot,
+            holder,
+        };
+        if let Some(cache) = self.compiled_functions[func_id.0 as usize]
+            .ic_slots
+            .get_mut(ic_idx)
+        {
+            *cache = Some(ic);
         }
-
-        Ok(val)
     }
 
-    /// Collect IC info for a GetProp operation without modifying state.
-    fn collect_get_prop_ic(
-        &self,
-        obj_id: ObjectId,
-        pk: PropertyKey,
-    ) -> Option<super::ic::PropertyIC> {
-        if self.is_array_length(obj_id, pk) || self.array_index_key(obj_id, pk).is_some() {
-            return None;
-        }
-        let obj = self.objects[obj_id.0 as usize].as_ref()?;
-        let receiver_shape = match &obj.storage {
-            super::value::PropertyStorage::Shaped { shape, .. } => *shape,
-            super::value::PropertyStorage::Dictionary(_) => return None,
-        };
-
-        // Check own property
-        if let Some(slot) = self.shapes[receiver_shape as usize].property_map.get(&pk) {
-            return Some(super::ic::PropertyIC {
-                receiver_shape,
-                slot: *slot,
-                holder: super::ic::ICHolder::Own,
-            });
-        }
-
-        // Check immediate prototype
-        let proto_id = obj.prototype?;
-        let proto_obj = self.objects[proto_id.0 as usize].as_ref()?;
-        let proto_shape = match &proto_obj.storage {
-            super::value::PropertyStorage::Shaped { shape, .. } => *shape,
-            super::value::PropertyStorage::Dictionary(_) => return None,
-        };
-        let proto_slot = self.shapes[proto_shape as usize].property_map.get(&pk)?;
-        Some(super::ic::PropertyIC {
-            receiver_shape,
-            slot: *proto_slot,
-            holder: super::ic::ICHolder::Proto {
-                proto_shape,
-                proto_slot: *proto_slot,
-                proto_id,
-            },
-        })
+    fn layout_id(&mut self, id: ObjectId) -> LayoutId {
+        self.objects[id.0 as usize]
+            .as_mut()
+            .expect("a live object")
+            .storage
+            .layout_id(&mut self.next_dictionary_layout)
     }
 
     /// SetProp slow path: full property set + IC update (own property only).
@@ -337,11 +314,7 @@ impl VmInner {
     /// Only caches own writable data properties — SetProp never uses the
     /// `Proto` IC holder (writes don't walk the prototype chain for
     /// caching purposes).  GetProp does use `Proto` for inherited reads.
-    fn collect_set_prop_ic(
-        &self,
-        obj_id: ObjectId,
-        pk: PropertyKey,
-    ) -> Option<super::ic::PropertyIC> {
+    fn collect_set_prop_ic(&self, obj_id: ObjectId, pk: PropertyKey) -> Option<PropertyIC> {
         if self.is_array_length(obj_id, pk) || self.array_index_key(obj_id, pk).is_some() {
             return None;
         }
@@ -354,10 +327,10 @@ impl VmInner {
         let attrs = self.shapes[receiver_shape as usize].ordered_entries[slot as usize].1;
         // Only cache writable data properties
         if attrs.writable && !attrs.is_accessor {
-            Some(super::ic::PropertyIC {
-                receiver_shape,
+            Some(PropertyIC {
+                receiver_layout: LayoutId::Shape(receiver_shape),
                 slot,
-                holder: super::ic::ICHolder::Own,
+                holder: ICHolder::Own,
             })
         } else {
             None
@@ -455,11 +428,6 @@ impl VmInner {
         }
         // Only convert to Dictionary when we're actually going to remove.
         self.convert_to_dictionary(id).remove(pk);
-        if id == self.global_object {
-            if let PropertyKey::String(sid) = pk {
-                self.globals.remove(&sid);
-            }
-        }
         Ok(true)
     }
 
@@ -478,7 +446,17 @@ impl VmInner {
         pk: PropertyKey,
         val: JsValue,
         receiver: JsValue,
-    ) -> Result<SetOutcome, VmError> {
+    ) -> Result<(), VmError> {
+        self.ordinary_set_with_throw::<true>(id, pk, val, receiver)
+    }
+
+    fn ordinary_set_with_throw<const THROW: bool>(
+        &mut self,
+        id: ObjectId,
+        pk: PropertyKey,
+        val: JsValue,
+        receiver: JsValue,
+    ) -> Result<(), VmError> {
         enum OwnDesc {
             DataWritable,
             DataReadOnly,
@@ -489,7 +467,7 @@ impl VmInner {
         if matches!(receiver, JsValue::Object(r) if r == id) {
             if let Some(slot) = self.argument_slot_mut(id, pk) {
                 *slot = val;
-                return Ok(SetOutcome::DataWritten);
+                return Ok(());
             }
         }
         if self.string_own_key(id, pk) {
@@ -497,7 +475,7 @@ impl VmInner {
         }
         if self.is_array_length(id, pk) && matches!(receiver, JsValue::Object(r) if r == id) {
             self.array_set_length(id, super::array_length::LengthWrite::Set(val))?;
-            return Ok(SetOutcome::DataWritten);
+            return Ok(());
         }
         // Unsupported indices can reach an inherited setter before
         // [[DefineOwnProperty]] is attempted on the receiver.
@@ -511,7 +489,7 @@ impl VmInner {
                 matches!(receiver,JsValue::Object(r) if r==id),
             )?
         {
-            return Ok(SetOutcome::DataWritten);
+            return Ok(());
         }
         // Step 1: read own descriptor on target (no mutation yet).
         let own = {
@@ -534,12 +512,13 @@ impl VmInner {
         if let Some(desc) = own {
             return match desc {
                 OwnDesc::DataWritable => self.write_data_to_receiver(pk, val, receiver),
+                OwnDesc::DataReadOnly | OwnDesc::NoSetter if !THROW => Ok(()),
                 OwnDesc::DataReadOnly => {
                     Err(VmError::type_error("Cannot assign to read only property"))
                 }
                 OwnDesc::Setter(s) => {
                     self.call(s, receiver, &[val])?;
-                    Ok(SetOutcome::NoDataWrite)
+                    Ok(())
                 }
                 OwnDesc::NoSetter => Err(VmError::type_error(
                     "Cannot set property which has only a getter",
@@ -551,15 +530,21 @@ impl VmInner {
         match find_inherited_property(self, id, pk)? {
             // §10.4.5.6 step 1.b.ii: a different receiver gets no own property.
             #[cfg(feature = "engine")]
-            InheritedProperty::InvalidTypedIndex => Ok(SetOutcome::NoDataWrite),
+            InheritedProperty::InvalidTypedIndex => Ok(()),
             InheritedProperty::Setter(setter_id) => {
                 self.call(setter_id, receiver, &[val])?;
-                Ok(SetOutcome::NoDataWrite)
+                Ok(())
+            }
+            InheritedProperty::WritableFalse | InheritedProperty::AccessorNoSetter if !THROW => {
+                Ok(())
             }
             InheritedProperty::WritableFalse | InheritedProperty::AccessorNoSetter => Err(
                 VmError::type_error("Cannot set property: inherited descriptor prevents it"),
             ),
             InheritedProperty::None => {
+                if !THROW && !self.get_object(id).extensible {
+                    return Ok(());
+                }
                 // Step 3: nothing blocks — create an own data property on
                 // Receiver (§10.1.9.2 step 2.e CreateDataProperty).
                 self.write_data_to_receiver(pk, val, receiver)
@@ -579,7 +564,7 @@ impl VmInner {
         pk: PropertyKey,
         val: JsValue,
         receiver: JsValue,
-    ) -> Result<SetOutcome, VmError> {
+    ) -> Result<(), VmError> {
         let JsValue::Object(recv_id) = receiver else {
             return Err(VmError::type_error(
                 "Cannot set property on non-object receiver",
@@ -587,11 +572,11 @@ impl VmInner {
         };
         if let Some(i) = self.array_index_key(recv_id, pk) {
             self.set_receiver_index(recv_id, i, val)?;
-            return Ok(SetOutcome::DataWritten);
+            return Ok(());
         }
         if self.is_array_length(recv_id, pk) {
             self.array_set_length(recv_id, super::array_length::LengthWrite::Set(val))?;
-            return Ok(SetOutcome::DataWritten);
+            return Ok(());
         }
         // Fast path: existing own data slot → write in place.  (An accessor
         // slot on the receiver diverging from the target's data descriptor
@@ -602,7 +587,7 @@ impl VmInner {
             let obj_ref = self.objects[recv_id.0 as usize].as_mut().unwrap();
             if let Some((PropertyValue::Data(v), _)) = obj_ref.storage.get_mut(pk, shapes) {
                 *v = val;
-                return Ok(SetOutcome::DataWritten);
+                return Ok(());
             }
         }
         if !self.get_object(recv_id).extensible {
@@ -614,7 +599,7 @@ impl VmInner {
         if super::host::legacy_own::supports(&self.get_object(recv_id).kind)
             && super::host::legacy_own::try_define(self, recv_id, pk, Some(val))?
         {
-            return Ok(SetOutcome::DataWritten);
+            return Ok(());
         }
         self.try_define_shaped_property(
             recv_id,
@@ -622,10 +607,21 @@ impl VmInner {
             PropertyValue::Data(val),
             super::shape::PropertyAttrs::DATA,
         )?;
-        Ok(SetOutcome::DataWritten)
+        Ok(())
     }
 
     pub(crate) fn set_property_val(
+        &mut self,
+        obj: JsValue,
+        key: StringId,
+        val: JsValue,
+    ) -> Result<(), VmError> {
+        self.set_named::<true>(obj, key, val)
+    }
+
+    /// ECMA-262 §7.3.4. A rejected assignment with Throw=false is
+    /// silent, but an exception raised by a setter still propagates.
+    pub(super) fn set_named<const THROW: bool>(
         &mut self,
         obj: JsValue,
         key: StringId,
@@ -668,14 +664,6 @@ impl VmInner {
                 return result;
             }
         }
-        let is_global = target_id == self.global_object;
-        let outcome = self.ordinary_set(target_id, pk, val, obj)?;
-        // Sync the global variable table only when a data property was
-        // actually written or created.  Accessor calls (setter / no-setter)
-        // and non-writable rejections must NOT desynchronize the table.
-        if is_global && matches!(outcome, SetOutcome::DataWritten) {
-            self.globals.insert(key, val);
-        }
-        Ok(())
+        self.ordinary_set_with_throw::<THROW>(target_id, pk, val, obj)
     }
 }

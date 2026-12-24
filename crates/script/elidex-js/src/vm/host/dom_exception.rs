@@ -299,7 +299,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name = self.well_known.dom_exception;
-        self.globals.insert(name, JsValue::Object(ctor));
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     /// Materialise a `VmErrorKind::DomException` variant into a JS

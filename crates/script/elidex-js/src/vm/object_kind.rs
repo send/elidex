@@ -642,16 +642,15 @@ pub enum ObjectKind {
         entity_bits: u64,
     },
     /// `CSSRuleList` instance (CSSOM §6.4.1) — `[[Indexed]]` legacy
-    /// platform object backing `CSSStyleSheet.cssRules`.  Fresh-alloc
-    /// on every `cssRules` read. CSSOM §6.1.2 requires repeated reads
-    /// to return the same list object.
+    /// platform object for a sheet or grouping rule.
     ///
     /// GC contract: same as [`Self::CSSStyleSheet`] — payload-free.
     #[cfg(feature = "engine")]
     CSSRuleList {
         sheet_entity_bits: u64,
+        parent: Option<u64>,
     },
-    /// `CSSStyleRule` instance (CSSOM §6.4.3) — opaque rule wrapper
+    /// `CSSRule` instance (CSSOM §6.4.2) — opaque rule wrapper
     /// keyed by `(sheet entity, rule_id)` where `rule_id` is the stable
     /// id issued by the session’s CSSOM counter at parse /
     /// `insertRule` time. The shared wrapper interner uses both parts of the key.
@@ -659,7 +658,13 @@ pub enum ObjectKind {
     /// GC contract: the rule key carries no object reference. Sweep removes
     /// collected wrappers as described for [`Self::CSSStyleSheet`].
     #[cfg(feature = "engine")]
-    CSSStyleRule {
+    CSSRule {
+        kind: elidex_css::RuleKind,
+        sheet_entity_bits: u64,
+        rule_id: u64,
+    },
+    #[cfg(feature = "engine")]
+    MediaList {
         sheet_entity_bits: u64,
         rule_id: u64,
     },
@@ -822,7 +827,7 @@ pub enum ObjectKind {
     /// `resize` listener across batch rebinds, Codex R4-B), so it is never
     /// listener-only-rooted (S5-2).  The `window.visualViewport` accessor is
     /// a no-setter RO accessor returning this cached singleton — not a
-    /// writable `globals` entry.
+    /// writable property of the global object.
     ///
     /// GC contract: payload-free — nothing to trace or prune (the
     /// `MediaQueryList`-prototype / `TextEncoder` precedent; per-MQL
