@@ -50,7 +50,7 @@ fn section_to_css(section: &TrackSection) -> CssValue {
         if section.tracks.len() == 1 {
             return track_size_to_css(&section.tracks[0]);
         }
-        return CssValue::List(section.tracks.iter().map(track_size_to_css).collect());
+        return CssValue::SpaceList(section.tracks.iter().map(track_size_to_css).collect());
     }
     // Encode with named-tracks marker
     let mut items = vec![CssValue::Keyword("named-tracks".to_string())];
@@ -106,15 +106,10 @@ fn track_size_to_css(ts: &TrackSize) -> CssValue {
         TrackSize::Fr(f) => CssValue::Length(*f, LengthUnit::Fr),
         TrackSize::Percentage(p) => CssValue::Percentage(*p),
         TrackSize::Auto => CssValue::Auto,
-        TrackSize::MinMax(min, max) => CssValue::List(vec![
-            CssValue::Keyword("minmax".to_string()),
-            breadth_to_css(min),
-            breadth_to_css(max),
-        ]),
-        TrackSize::FitContent(px) => CssValue::List(vec![
-            CssValue::Keyword("fit-content".to_string()),
-            CssValue::Length(*px, LengthUnit::Px),
-        ]),
+        TrackSize::MinMax(min, max) => {
+            CssValue::GridMinMax(Box::new([breadth_to_css(min), breadth_to_css(max)]))
+        }
+        TrackSize::FitContent(cap) => CssValue::GridFitContent(Box::new(cap.to_css_value())),
     }
 }
 
@@ -153,7 +148,7 @@ pub(crate) fn auto_track_list_to_css(tracks: &[TrackSize]) -> CssValue {
     if tracks.len() == 1 {
         return track_size_to_css(&tracks[0]);
     }
-    CssValue::List(tracks.iter().map(track_size_to_css).collect())
+    CssValue::SpaceList(tracks.iter().map(track_size_to_css).collect())
 }
 
 /// Serialize a `GridLine` to `CssValue`.

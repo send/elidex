@@ -9,104 +9,13 @@
 use cssparser::{Parser, Token};
 use elidex_plugin::{CssValue, LengthUnit};
 
-use elidex_plugin::css_resolve::strict::parse_scalar_box_length;
+pub(crate) use elidex_plugin::css_resolve::grid::parse_track_size;
 
 use super::{single_decl, Declaration};
 
 // ---------------------------------------------------------------------------
 // Track list parsing (grid-template-columns / grid-template-rows)
 // ---------------------------------------------------------------------------
-
-/// Parse a single `<track-size>` value.
-///
-/// Returns `CssValue` encoding:
-/// - `Length(v, Px)` for px values
-/// - `Percentage(v)` for percentages
-/// - `Length(v, Fr)` for fr values
-/// - `Auto` for `auto`
-/// - `Keyword("min-content")` / `Keyword("max-content")`
-/// - `List([Keyword("minmax"), min, max])` for `minmax()`
-pub(crate) fn parse_track_size(input: &mut Parser) -> Result<CssValue, ()> {
-    // Try minmax() function.
-    if let Ok(val) = input.try_parse(parse_minmax) {
-        return Ok(val);
-    }
-
-    // Try keywords: auto, min-content, max-content.
-    if let Ok(val) = input.try_parse(|i| -> Result<CssValue, ()> {
-        let ident = i.expect_ident().map_err(|_| ())?;
-        match ident.to_ascii_lowercase().as_str() {
-            "auto" => Ok(CssValue::Auto),
-            "min-content" => Ok(CssValue::Keyword("min-content".into())),
-            "max-content" => Ok(CssValue::Keyword("max-content".into())),
-            _ => Err(()),
-        }
-    }) {
-        return Ok(val);
-    }
-
-    // Try fr unit.
-    if let Ok(val) = input.try_parse(parse_fr) {
-        return Ok(val);
-    }
-
-    // Fall back to length/percentage.
-    parse_scalar_box_length(input)
-}
-
-/// Parse an `<fr>` dimension value.
-fn parse_fr(input: &mut Parser) -> Result<CssValue, ()> {
-    let tok = input.next().map_err(|_| ())?;
-    match tok {
-        Token::Dimension {
-            value, ref unit, ..
-        } if unit.eq_ignore_ascii_case("fr") && *value >= 0.0 => {
-            Ok(CssValue::Length(*value, LengthUnit::Fr))
-        }
-        _ => Err(()),
-    }
-}
-
-/// Parse `minmax(min, max)`.
-fn parse_minmax(input: &mut Parser) -> Result<CssValue, ()> {
-    input.expect_function_matching("minmax").map_err(|_| ())?;
-    input
-        .parse_nested_block(|args| -> Result<CssValue, cssparser::ParseError<'_, ()>> {
-            let min = parse_track_breadth(args).map_err(|()| args.new_custom_error(()))?;
-            args.expect_comma().map_err(cssparser::ParseError::from)?;
-            let max = parse_track_breadth(args).map_err(|()| args.new_custom_error(()))?;
-            Ok(CssValue::List(vec![
-                CssValue::Keyword("minmax".into()),
-                min,
-                max,
-            ]))
-        })
-        .map_err(|_: cssparser::ParseError<'_, ()>| ())
-}
-
-/// Parse a `<track-breadth>` value (used inside minmax).
-fn parse_track_breadth(input: &mut Parser) -> Result<CssValue, ()> {
-    // Try keywords first.
-    if let Ok(val) = input.try_parse(|i| -> Result<CssValue, ()> {
-        let ident = i.expect_ident().map_err(|_| ())?;
-        match ident.to_ascii_lowercase().as_str() {
-            "auto" => Ok(CssValue::Auto),
-            "min-content" => Ok(CssValue::Keyword("min-content".into())),
-            "max-content" => Ok(CssValue::Keyword("max-content".into())),
-            _ => Err(()),
-        }
-    }) {
-        return Ok(val);
-    }
-
-    // Try fr.
-    if let Ok(val) = input.try_parse(parse_fr) {
-        return Ok(val);
-    }
-
-    // Fall back to length/percentage.
-    parse_scalar_box_length(input)
-}
 
 /// Result from parsing a `repeat()` function.
 enum RepeatResult {
@@ -291,7 +200,11 @@ pub(crate) fn parse_grid_template(input: &mut Parser, name: &str) -> Vec<Declara
         return Vec::new();
     }
 
-    single_decl(name, before.to_css_value())
+    if before.has_names() {
+        single_decl(name, before.to_css_value())
+    } else {
+        single_decl(name, CssValue::SpaceList(before.tracks))
+    }
 }
 
 /// Maximum repeat count to prevent OOM from malicious CSS (e.g. `repeat(999999999, 1fr)`).
@@ -371,18 +284,9 @@ fn parse_repeat(input: &mut Parser) -> Result<RepeatResult, ()> {
 fn is_fixed_track_value(v: &CssValue) -> bool {
     match v {
         _ if is_fixed_breadth_value(v) => true,
-        CssValue::List(items)
-            if items.first() == Some(&CssValue::Keyword("minmax".into())) && items.len() == 3 =>
-        {
-            let min_fixed = is_fixed_breadth_value(&items[1]);
-            let max_fixed = is_fixed_breadth_value(&items[2]);
-            if min_fixed {
-                // minmax(<fixed-breadth>, <track-breadth>) — any max is OK
-                true
-            } else {
-                // minmax(<inflexible-breadth>, <fixed-breadth>) — min must not be fr
-                is_inflexible_breadth_value(&items[1]) && max_fixed
-            }
+        CssValue::GridMinMax(pair) => {
+            is_fixed_breadth_value(&pair[0])
+                || (is_inflexible_breadth_value(&pair[0]) && is_fixed_breadth_value(&pair[1]))
         }
         _ => false,
     }
@@ -575,7 +479,7 @@ mod tests {
         // A huge repeat count should be capped at MAX_REPEAT_COUNT.
         let decls = parse_template("repeat(99999, 1fr)");
         assert_eq!(decls.len(), 1);
-        if let CssValue::List(tracks) = &decls[0].value {
+        if let CssValue::SpaceList(tracks) = &decls[0].value {
             assert_eq!(tracks.len(), MAX_REPEAT_COUNT as usize);
         } else {
             panic!("expected List");
@@ -586,7 +490,7 @@ mod tests {
     fn repeat_small_count_works() {
         let decls = parse_template("repeat(3, 100px)");
         assert_eq!(decls.len(), 1);
-        if let CssValue::List(tracks) = &decls[0].value {
+        if let CssValue::SpaceList(tracks) = &decls[0].value {
             assert_eq!(tracks.len(), 3);
         } else {
             panic!("expected List");
@@ -781,7 +685,7 @@ mod tests {
         // Empty brackets with no names → no named-tracks marker (no names to record)
         // The track list should just be a simple List with the track value
         match &decls[0].value {
-            CssValue::List(_) => {} // Either with or without marker is acceptable
+            CssValue::List(_) | CssValue::SpaceList(_) => {} // Either with or without marker is acceptable
             other => panic!("expected List, got {other:?}"),
         }
     }
@@ -791,7 +695,7 @@ mod tests {
         // "1fr 2fr" — NO named-tracks marker (backward compat)
         let decls = parse_template("1fr 2fr");
         assert_eq!(decls.len(), 1);
-        if let CssValue::List(items) = &decls[0].value {
+        if let CssValue::SpaceList(items) = &decls[0].value {
             // Must NOT start with "named-tracks" marker
             assert_ne!(
                 items.first(),

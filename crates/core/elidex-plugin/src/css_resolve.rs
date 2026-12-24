@@ -4,6 +4,7 @@
 //! to absolute pixel values. Used by CSS property handlers during style
 //! resolution.
 
+pub mod grid;
 pub mod strict;
 pub use strict::{parse_flex_basis, parse_flex_factor};
 

@@ -314,7 +314,7 @@ fn grid_template_rows_cols() {
     let cols = decls.iter().find(|d| d.property == "grid-template-columns");
     assert!(cols.is_some(), "should have grid-template-columns");
     // cols should have 2 tracks
-    if let CssValue::List(col_tracks) = &cols.unwrap().value {
+    if let CssValue::SpaceList(col_tracks) = &cols.unwrap().value {
         assert_eq!(col_tracks.len(), 2, "columns should have 2 tracks");
     }
 }
