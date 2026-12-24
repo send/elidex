@@ -9,7 +9,7 @@
 use elidex_ecs::Entity;
 use elidex_script_session::HostDriver;
 
-use crate::app::navigation::resolve_nav_url;
+use crate::app::navigation::{nav_scheme_allowed, parse_nav_url};
 
 use super::navigation::{handle_navigate, HistoryCursorOp};
 use super::ContentState;
@@ -34,12 +34,15 @@ pub(super) fn perform_link_default_navigation(
         if let Some((href, target_attr)) =
             crate::app::events::find_link_ancestor_with_target(&state.pipeline.dom, hit_entity)
         {
-            let resolved = resolve_nav_url(state.pipeline.url.as_ref(), &href);
+            let target = target_attr
+                .as_ref()
+                .and_then(elidex_plugin::DomString::as_scalar);
+            // HTML §4.6.5 parses the URL (step 4) before it chooses the navigable
+            // (step 7). The `_blank` arm tests the scheme after that choice.
+            let resolved = parse_nav_url(state.pipeline.url.as_ref(), &href)
+                .filter(|url| target == Some("_blank") || nav_scheme_allowed(url));
             if let Some(target_url) = resolved {
-                match target_attr
-                    .as_ref()
-                    .and_then(elidex_plugin::DomString::as_scalar)
-                {
+                match target {
                     Some("_blank") => {
                         // Sandbox allow-popups check (WHATWG HTML §7.1.5 Sandboxing,
                         // `allow-popups` keyword / sandboxed auxiliary navigation
@@ -50,8 +53,13 @@ pub(super) fn perform_link_default_navigation(
                             state.send_display_list();
                             return;
                         }
-                        // Open in a new tab.
-                        state.notify_browser(crate::ipc::ContentToBrowser::OpenNewTab(target_url));
+                        // Open in a new tab (§7.3.1.7 step 8.1 consumes).
+                        state.consume_user_activation();
+                        if nav_scheme_allowed(&target_url) {
+                            state.notify_browser(crate::ipc::ContentToBrowser::OpenNewTab(
+                                target_url,
+                            ));
+                        }
                         state.send_display_list();
                         return;
                     }

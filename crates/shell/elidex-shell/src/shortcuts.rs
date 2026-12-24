@@ -16,6 +16,14 @@ pub(crate) enum BrowserShortcut {
     Forward,
 }
 
+impl BrowserShortcut {
+    /// Whether app inline mode reserves this shortcut too: it has a session history, but
+    /// no tabs.
+    pub(crate) fn is_history(self) -> bool {
+        matches!(self, Self::Back | Self::Forward)
+    }
+}
+
 /// The shortcut that a press of `key` (a DOM `key` value) with `mods` stands for, whether
 /// or not it has an effect now.
 pub(crate) fn browser_shortcut(key: &str, mods: ModifierState) -> Option<BrowserShortcut> {
@@ -116,6 +124,22 @@ mod tests {
             ("Escape", NONE, None),
         ] {
             assert_eq!(browser_shortcut(key, mods), expected, "{key} {mods:?}");
+        }
+    }
+
+    #[test]
+    fn inline_mode_reserves_the_history_shortcuts_only() {
+        for (shortcut, expected) in [
+            (S::Back, true),
+            (S::Forward, true),
+            (S::NewTab, false),
+            (S::CloseTab, false),
+            (S::NthTab(0), false),
+            (S::LastTab, false),
+            (S::NextTab, false),
+            (S::PreviousTab, false),
+        ] {
+            assert_eq!(shortcut.is_history(), expected, "{shortcut:?}");
         }
     }
 }
