@@ -10,6 +10,29 @@ pub(super) use accessors::ordinary_flags;
 
 use super::value::{JsValue, NativeContext, ObjectKind, PropertyKey, VmError};
 
+/// ECMA-262 §22.2.3.3 steps 14–15 and 22. All VM pattern compilation
+/// passes here. The stack guard's nesting limit belongs before parsing.
+/// Keep Unicode sets disabled until nested class sets are covered by that
+/// guard (#11-vm-regexp-v-flag-dropped).
+pub(super) fn compile_regexp(pattern: &[u16], flags: &[u16]) -> Result<regress::Regex, VmError> {
+    let mut options = regress::Flags::default();
+    for &unit in flags {
+        match u8::try_from(unit) {
+            Ok(b'i') => options.icase = true,
+            Ok(b'm') => options.multiline = true,
+            Ok(b's') => options.dot_all = true,
+            Ok(b'u') => options.unicode = true,
+            _ => {}
+        }
+    }
+    // Match the existing find_from_utf16 subject decoder, including lone
+    // surrogates. A lossy UTF-8 conversion would replace them with U+FFFD.
+    let points = char::decode_utf16(pattern.iter().copied())
+        .map(|c| c.map_or_else(|e| u32::from(e.unpaired_surrogate()), u32::from));
+    regress::Regex::from_unicode(points, options)
+        .map_err(|e| VmError::syntax_error(format!("Invalid RegExp: {e}")))
+}
+
 #[cfg(test)]
 thread_local! { pub(super) static SUBJECT_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 

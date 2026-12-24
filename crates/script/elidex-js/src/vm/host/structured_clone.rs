@@ -164,7 +164,7 @@ fn clone_recursive(
         CloneKind::Ordinary | CloneKind::Array => clone_properties(vm, src_id, memo),
         CloneKind::Collection => clone_collection(vm, src_id, memo),
         CloneKind::RegExp => {
-            let new_id = clone_regexp(vm, src_id)?;
+            let new_id = clone_regexp(vm, src_id);
             if let JsValue::Object(id) = new_id {
                 remember(vm, memo, src_id, id);
             }
@@ -598,22 +598,18 @@ fn clone_collection(
     Ok(JsValue::Object(dest))
 }
 
-/// HTML §2.7.4 step 13 records the RegExp source and flags; §2.7.7 step 12
-/// constructs a fresh RegExp whose `lastIndex` starts at zero.
-fn clone_regexp(vm: &mut VmInner, src: ObjectId) -> Result<JsValue, VmError> {
-    let (pattern, flags) = match &vm.get_object(src).kind {
-        ObjectKind::RegExp { pattern, flags, .. } => (*pattern, *flags),
-        _ => unreachable!("classify dispatched non-RegExp to clone_regexp"),
+/// HTML §2.7.4 step 13 and §2.7.7 step 12 copy the matcher along with
+/// source and flags. The fresh instance starts with lastIndex zero.
+fn clone_regexp(vm: &mut VmInner, src: ObjectId) -> JsValue {
+    let ObjectKind::RegExp {
+        pattern,
+        flags,
+        compiled,
+    } = &vm.get_object(src).kind
+    else {
+        unreachable!("classify dispatched non-RegExp to clone_regexp");
     };
-    let pattern_str = vm.strings.get_utf8(pattern);
-    let flags_str = vm.strings.get_utf8(flags);
-    let regex_flags = super::super::dispatch_helpers::regress_flags_from_str(&flags_str);
-    // A valid source RegExp's pattern + flags re-compile unchanged;
-    // the error branch is defensive and never observed in practice.
-    let compiled = regress::Regex::with_flags(&pattern_str, regex_flags).map_err(|e| {
-        VmError::type_error(format!("structuredClone: failed to re-compile RegExp: {e}"))
-    })?;
-    Ok(vm.new_regexp(pattern, flags, compiled))
+    vm.new_regexp(*pattern, *flags, (**compiled).clone())
 }
 
 /// The own properties of an error that its clone gets first, whether or not

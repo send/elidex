@@ -524,7 +524,36 @@ pub(super) fn native_string_replace(
     super::string_replace::dispatch(ctx, this, args, false)
 }
 
-#[allow(clippy::too_many_lines)]
+// §22.2.3.1 RegExpCreate with absent flags. Both match and search use
+// the first match when the argument has no built-in matcher.
+fn first_match(
+    ctx: &mut NativeContext<'_>,
+    value: JsValue,
+    subject: &[u16],
+) -> Result<Option<regress::Match>, VmError> {
+    let pattern = if matches!(value, JsValue::Undefined) {
+        &[][..]
+    } else {
+        let id = ctx.to_string_val(value)?;
+        ctx.get_u16(id)
+    };
+    let compiled = super::natives_regexp::compile_regexp(pattern, &[])?;
+    Ok(compiled.find_from_utf16(subject, 0).next())
+}
+
+fn regexp_argument(
+    ctx: &NativeContext<'_>,
+    value: JsValue,
+) -> Option<(super::value::ObjectId, StringId)> {
+    let JsValue::Object(id) = value else {
+        return None;
+    };
+    let ObjectKind::RegExp { flags, .. } = &ctx.get_object(id).kind else {
+        return None;
+    };
+    Some((id, *flags))
+}
+
 // Symbol.match is currently read by IsRegExp. Protocol dispatch for match
 // belongs to #11-vm-regexp-symbol-match.
 pub(super) fn native_string_match(
@@ -538,74 +567,35 @@ pub(super) fn native_string_match(
     // Resolve the compiled regex + subject as WTF-16.
     let subject = ctx.vm.strings.get(sid).to_vec();
 
-    // Non-RegExp: coerce to string and compile a regex on the fly.
-    #[allow(clippy::manual_let_else)]
-    let re_id = if let JsValue::Object(id) = re_val {
-        id
-    } else {
-        let pattern_str = {
-            let pat_id = super::coerce::to_string(ctx.vm, re_val)?;
-            ctx.vm.strings.get_utf8(pat_id)
-        };
-        let compiled = regress::Regex::new(&pattern_str)
-            .map_err(|e| VmError::type_error(format!("Invalid RegExp: {e}")))?;
-        let Some(m) = compiled.find_from_utf16(&subject, 0).next() else {
+    let Some((re_id, flags)) = regexp_argument(ctx, re_val) else {
+        let Some(m) = first_match(ctx, re_val, &subject)? else {
             return Ok(JsValue::Null);
         };
         return build_match_result(ctx, &subject, &m, sid);
     };
-
-    // RegExp path: extract match data on WTF-16.
-    let (_is_global, match_data) = {
-        let obj = ctx.get_object(re_id);
-        let ObjectKind::RegExp { ref flags, .. } = obj.kind else {
-            // Non-RegExp object: coerce to string and compile (like non-object path).
-            let pat_id = super::coerce::to_string(ctx.vm, re_val)?;
-            let pattern_str = ctx.vm.strings.get_utf8(pat_id);
-            let compiled = regress::Regex::new(&pattern_str)
-                .map_err(|e| VmError::type_error(format!("Invalid RegExp: {e}")))?;
-            let Some(m) = compiled.find_from_utf16(&subject, 0).next() else {
-                return Ok(JsValue::Null);
-            };
-            return build_match_result(ctx, &subject, &m, sid);
-        };
-        let is_global = ctx.get_u16(*flags).contains(&u16::from(b'g'));
-
-        if is_global {
-            // Use run_regexp loop for correct sticky (gy) semantics.
-            set_regexp_last_index(ctx, re_id, 0)?;
-            let mut matches = Vec::new();
-            while let Some(m) = super::natives_regexp::run_regexp(ctx, re_id, &subject)? {
-                if matches.len() >= DENSE_ARRAY_LEN_LIMIT {
-                    return Err(VmError::range_error("Array allocation failed"));
-                }
-                matches.push(JsValue::String(
-                    ctx.intern_utf16(&subject[m.start()..m.end()]),
-                ));
-                if m.start() == m.end() {
-                    set_regexp_last_index(ctx, re_id, m.end() + 1)?;
-                }
-            }
-            (
-                is_global,
-                if matches.is_empty() {
-                    None
-                } else {
-                    Some(matches)
-                },
-            )
-        } else {
-            // Non-global: delegate to run_regexp for correct lastIndex/sticky.
-            if let Some(m) = super::natives_regexp::run_regexp(ctx, re_id, &subject)? {
-                return build_match_result(ctx, &subject, &m, sid);
-            }
+    if !ctx.get_u16(flags).contains(&u16::from(b'g')) {
+        let Some(m) = super::natives_regexp::run_regexp(ctx, re_id, &subject)? else {
             return Ok(JsValue::Null);
-        }
-    };
+        };
+        return build_match_result(ctx, &subject, &m, sid);
+    }
 
-    let Some(matches) = match_data else {
+    set_regexp_last_index(ctx, re_id, 0)?;
+    let mut matches = Vec::new();
+    while let Some(m) = super::natives_regexp::run_regexp(ctx, re_id, &subject)? {
+        if matches.len() >= DENSE_ARRAY_LEN_LIMIT {
+            return Err(VmError::range_error("Array allocation failed"));
+        }
+        matches.push(JsValue::String(
+            ctx.intern_utf16(&subject[m.start()..m.end()]),
+        ));
+        if m.start() == m.end() {
+            set_regexp_last_index(ctx, re_id, m.end() + 1)?;
+        }
+    }
+    if matches.is_empty() {
         return Ok(JsValue::Null);
-    };
+    }
 
     // Global: array of match strings.
     Ok(create_array(ctx, matches))
@@ -621,42 +611,11 @@ pub(super) fn native_string_search(
 
     let subject = ctx.vm.strings.get(sid).to_vec();
 
-    // Non-RegExp: coerce to string and compile a regex.
-    if !matches!(re_val, JsValue::Object(_)) {
-        // ToString coercion: undefined → "undefined", not "".
-        let pat_id = super::coerce::to_string(ctx.vm, re_val)?;
-        let pattern_str = ctx.vm.strings.get_utf8(pat_id);
-        let compiled = regress::Regex::new(&pattern_str)
-            .map_err(|e| VmError::type_error(format!("Invalid RegExp: {e}")))?;
+    let Some((re_id, _)) = regexp_argument(ctx, re_val) else {
+        let found = first_match(ctx, re_val, &subject)?;
         #[allow(clippy::cast_precision_loss)]
-        return Ok(JsValue::Number(
-            compiled
-                .find_from_utf16(&subject, 0)
-                .next()
-                .map_or(-1.0, |m| m.start() as f64),
-        ));
-    }
-    let JsValue::Object(re_id) = re_val else {
-        unreachable!();
+        return Ok(JsValue::Number(found.map_or(-1.0, |m| m.start() as f64)));
     };
-    // §21.1.3.15: save lastIndex, set to 0, run, restore.
-    // For non-RegExp objects, fall through to ToString coercion.
-    {
-        let obj = ctx.get_object(re_id);
-        if !matches!(obj.kind, ObjectKind::RegExp { .. }) {
-            let pat_id = super::coerce::to_string(ctx.vm, re_val)?;
-            let pattern_str = ctx.vm.strings.get_utf8(pat_id);
-            let compiled = regress::Regex::new(&pattern_str)
-                .map_err(|e| VmError::type_error(format!("Invalid RegExp: {e}")))?;
-            #[allow(clippy::cast_precision_loss)]
-            return Ok(JsValue::Number(
-                compiled
-                    .find_from_utf16(&subject, 0)
-                    .next()
-                    .map_or(-1.0, |m| m.start() as f64),
-            ));
-        }
-    }
     // %Symbol.search% steps 4-8: save the raw `lastIndex` property value, set
     // to 0, run, restore the EXACT same value.  Using `get_regexp_last_index`
     // would ToNumber/ToLength-coerce the saved value (e.g. string "2" →

@@ -70,21 +70,6 @@ fn read_i8(bytecode: &[u8], ip: &mut usize) -> i8 {
     read_u8(bytecode, ip).cast_signed()
 }
 
-/// Convert a JS flags string (e.g. "gi") into `regress::Flags`.
-pub(super) fn regress_flags_from_str(flags: &str) -> regress::Flags {
-    let mut f = regress::Flags::default();
-    for ch in flags.chars() {
-        match ch {
-            'i' => f.icase = true,
-            'm' => f.multiline = true,
-            's' => f.dot_all = true,
-            'u' => f.unicode = true,
-            _ => {}
-        }
-    }
-    f
-}
-
 // ---------------------------------------------------------------------------
 // Vm helper methods
 // ---------------------------------------------------------------------------
@@ -161,11 +146,11 @@ impl VmInner {
                 Ok(JsValue::String(id))
             }
             Constant::RegExp { pattern, flags } => {
-                let regex_flags = regress_flags_from_str(flags);
-                let compiled = regress::Regex::with_flags(pattern, regex_flags)
-                    .map_err(|e| VmError::type_error(format!("Invalid RegExp: {e}")))?;
                 let pat_id = self.strings.intern(pattern);
                 let flags_id = self.strings.intern(flags);
+                let compiled = super::natives_regexp::compile_regexp(
+                    self.strings.get(pat_id), self.strings.get(flags_id),
+                )?;
                 Ok(self.new_regexp(pat_id, flags_id, compiled))
             }
             Constant::BigInt(ref s) => {
