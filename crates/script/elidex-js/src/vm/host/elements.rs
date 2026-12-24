@@ -132,7 +132,42 @@ impl VmInner {
             .as_deref()
             .expect("create_element_wrapper requires installed HostData")
             .prototype_kind_for(entity);
-        let proto = match kind {
+        let proto = self.node_wrapper_prototype(kind, entity);
+        let obj = self.alloc_object(Object {
+            kind: ObjectKind::HostObject {
+                entity_bits: entity.to_bits().get(),
+            },
+            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+            prototype: Some(proto),
+            extensible: true,
+        });
+
+        // Register in the wrapper cache so the next lookup for this
+        // Entity returns the same ObjectId (and the object stays
+        // rooted via `HostData::gc_root_object_ids`).
+        let cache_kind = match kind {
+            PrototypeKind::Text
+            | PrototypeKind::CdataSection
+            | PrototypeKind::OtherCharacterData => WrapperKind::CharacterDataNode,
+            _ => WrapperKind::Node,
+        };
+        self.host_data
+            .as_deref_mut()
+            .expect("create_element_wrapper requires installed HostData")
+            .cache_primary_node(entity, obj, cache_kind);
+        if Some(proto) == self.document_prototype {
+            self.define_document_unforgeables(obj);
+        }
+        obj
+    }
+
+    /// The prototype of the wrapper of `entity`, a node of this `kind`.
+    fn node_wrapper_prototype(
+        &self,
+        kind: super::super::host_data::PrototypeKind,
+        entity: elidex_ecs::Entity,
+    ) -> ObjectId {
+        match kind {
             super::super::host_data::PrototypeKind::Element => {
                 let host = self.host_data.as_deref().expect("bound element");
                 match host.dom_shared().namespace_of(entity) {
@@ -206,33 +241,7 @@ impl VmInner {
             super::super::host_data::PrototypeKind::OtherNode => self
                 .node_prototype
                 .expect("create_element_wrapper called before register_node_prototype"),
-        };
-        let obj = self.alloc_object(Object {
-            kind: ObjectKind::HostObject {
-                entity_bits: entity.to_bits().get(),
-            },
-            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: Some(proto),
-            extensible: true,
-        });
-
-        // Register in the wrapper cache so the next lookup for this
-        // Entity returns the same ObjectId (and the object stays
-        // rooted via `HostData::gc_root_object_ids`).
-        let cache_kind = match kind {
-            PrototypeKind::Text
-            | PrototypeKind::CdataSection
-            | PrototypeKind::OtherCharacterData => WrapperKind::CharacterDataNode,
-            _ => WrapperKind::Node,
-        };
-        self.host_data
-            .as_deref_mut()
-            .expect("create_element_wrapper requires installed HostData")
-            .cache_primary_node(entity, obj, cache_kind);
-        if Some(proto) == self.document_prototype {
-            self.define_document_unforgeables(obj);
         }
-        obj
     }
 
     /// Resolve a per-tag HTML element prototype from a tag string.
