@@ -104,13 +104,10 @@ fn resolve_color_stops(
 ) -> Vec<elidex_plugin::background::ColorStop> {
     use elidex_plugin::background::ColorStop;
 
-    let mut resolved: Vec<(Option<f32>, CssColor)> = stops
+    let mut resolved: Vec<(Option<f32>, Option<CssColor>)> = stops
         .iter()
         .map(|s| {
-            let color = match &s.color {
-                CssValue::Color(c) => *c,
-                _ => CssColor::TRANSPARENT,
-            };
+            let color = s.color.as_color().copied();
             let pos = s.position.as_ref().and_then(|p| match p {
                 CssValue::Percentage(pct) => Some(*pct / 100.0),
                 CssValue::Length(v, _) => Some(*v), // px, will be normalized later
@@ -171,13 +168,10 @@ fn resolve_angular_stops(
     stops: &[elidex_plugin::CssColorStop],
 ) -> Vec<elidex_plugin::background::ColorStop> {
     // Same logic as linear but positions are in degrees (0–360)
-    let mut resolved: Vec<(Option<f32>, CssColor)> = stops
+    let mut resolved: Vec<(Option<f32>, Option<CssColor>)> = stops
         .iter()
         .map(|s| {
-            let color = match &s.color {
-                CssValue::Color(c) => *c,
-                _ => CssColor::TRANSPARENT,
-            };
+            let color = s.color.as_color().copied();
             let pos = s.position.as_ref().and_then(|p| match p {
                 CssValue::Percentage(pct) => Some(*pct / 100.0 * 360.0),
                 CssValue::Angle(a) => Some(*a),

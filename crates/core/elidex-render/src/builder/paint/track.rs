@@ -33,6 +33,7 @@ pub(crate) fn emit_track_background(
             track,
             [0.; 4],
             Some(part),
+            style.color,
             style.opacity,
             bg_images,
             Vector::<f32>::ZERO,

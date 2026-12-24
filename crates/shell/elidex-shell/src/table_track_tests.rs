@@ -742,7 +742,7 @@ fn rows_have_room_for_percentage_padding() {
 /// closest to the viewer in both cells of the row.
 #[test]
 fn row_background_layers_paint_back_to_front_in_each_cell() {
-    let p = page(GROUPED, "#r1 { background-image: linear-gradient(red, red), linear-gradient(blue, blue); background-repeat: no-repeat }");
+    let p = page(GROUPED, "#r1 { color:red; background-image: linear-gradient(currentcolor, red), linear-gradient(blue, blue); background-repeat: no-repeat } td { color:green }");
     let colors: Vec<_> = p
         .display_list
         .iter()
