@@ -309,7 +309,8 @@ pub(super) fn compile_for(
 
 /// CreatePerIterationEnvironment (ECMA-262 §14.7.4.4) for the `for` whose
 /// scope `fc` is in: each `let` of the head goes on under a new binding with
-/// the same value.  A `const` or `var` head has none to copy.
+/// the same value.  A `const` or `var` head has none to copy, and for a `let`
+/// that no closure captures the two bindings cannot be told apart.
 fn emit_per_iteration_bindings(
     fc: &mut FunctionCompiler,
     analysis: &ScopeAnalysis,
@@ -317,8 +318,9 @@ fn emit_per_iteration_bindings(
 ) {
     let scope_idx = fc.current_scope_idx;
     let locals = &func_scopes[fc.func_scope_idx].locals;
-    for binding in &analysis.scopes[scope_idx].bindings {
-        if binding.kind != BindingKind::Let {
+    let scope = &analysis.scopes[scope_idx];
+    for binding in &scope.bindings {
+        if binding.kind != BindingKind::Let || !scope.is_captured(binding.name) {
             continue;
         }
         if let Some(info) = locals.get(&(scope_idx, binding.name)) {

@@ -269,12 +269,26 @@ pub fn collect_text_content(entity: Entity, dom: &EcsDom) -> DomString {
 }
 
 pub(crate) fn extend_text_units(entity: Entity, dom: &EcsDom, units: &mut Vec<u16>) {
-    if let Ok(tc) = dom.world().get::<&TextContent>(entity) {
-        units.extend(tc.0.units());
-        return;
-    }
-    for child in dom.children_iter(entity) {
-        extend_text_units(child, dom, units);
+    // DOM #concept-descendant-text-content, in tree order. A valid light tree
+    // visits each edge once. Bound even a corrupt sibling cycle by world size.
+    let mut remaining = dom.world().len();
+    let mut stack = vec![entity];
+    while let Some(node) = stack.pop() {
+        if let Ok(tc) = dom.world().get::<&TextContent>(node) {
+            units.extend(tc.0.units());
+            continue;
+        }
+        let mut child = dom.get_last_child(node);
+        while let Some(current) = child {
+            if remaining == 0 {
+                return;
+            }
+            remaining -= 1;
+            if !dom.is_shadow_root(current) {
+                stack.push(current);
+            }
+            child = dom.get_prev_sibling(current);
+        }
     }
 }
 

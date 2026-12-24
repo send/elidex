@@ -1,8 +1,6 @@
 //! Shared CSS value resolution helpers.
 //!
-//! Pure functions for resolving relative CSS values (em, rem, vw, vh, calc)
-//! to absolute pixel values. Used by CSS property handlers during style
-//! resolution.
+//! Parse property values and resolve relative lengths to absolute pixels.
 
 pub mod grid;
 pub mod strict;
@@ -687,6 +685,8 @@ pub fn calc_length_percentage(expr: &CalcExpr, ctx: &ResolveContext) -> (Option<
     })
 }
 
+mod content;
+pub use content::parse_content_alignment;
 mod math;
 use math::{resolve_calc_typed, CalcResolved};
 

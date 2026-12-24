@@ -160,6 +160,13 @@ pub fn apply_animated_value(style: &mut ComputedStyle, property: &str, value: &C
                 style.z_index = None;
             }
         }
+        "pointer-events" => {
+            elidex_plugin::resolve_keyword!(
+                value,
+                style.pointer_events,
+                elidex_plugin::PointerEvents
+            );
+        }
         "visibility" => {
             if let CssValue::Keyword(kw) = value {
                 if let Some(v) = Visibility::from_keyword(kw) {

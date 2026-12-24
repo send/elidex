@@ -10,6 +10,8 @@
 mod mutations;
 mod selectors;
 
+pub(crate) use mutations::{destroy_temp_fragment, FragmentContents};
+
 pub use mutations::{
     After, Append, Before, ChildNodeRemove, Prepend, ReplaceChildren, ReplaceWith,
 };
@@ -356,7 +358,7 @@ pub(crate) fn convert_nodes_into_node(
         // DOM §4.2.6 conversion step 4 appends to this fragment. Each caller
         // validates the resulting node against its eventual parent afterwards.
         if let Err(error) = ensure_pre_insertion_validity(fragment, node, None, dom) {
-            mutations::destroy_temp_fragment(dom, fragment, true);
+            destroy_temp_fragment(dom, fragment, FragmentContents::UserNodes);
             return Err(error);
         }
         let (complete, records) = apply_insertion(dom, fragment, node, None);
