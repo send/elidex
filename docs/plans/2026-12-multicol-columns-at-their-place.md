@@ -16,7 +16,7 @@ forms.
 **What must hold** ([spec] css-break-3 §5.1): "Layout is performed per-fragmentainer, with each fragmentainer continuing progress from the breakpoint on the previous". css-multicol-1 §2: the
 columns "form the containing block for its non-positioned children".
 
-Two steps, **A then B**; main never holds B without A. In six PRs, in this order: **A1**, how high a broken box is (§4.3); a small one on **atomic inlines**, which needs nothing of A (§5);
+Two steps, **A then B**; main never holds B without A. In five PRs, in this order: **A1**, how high a broken box is (§4.3);
 **A2**, what layout records about columns (§4.1); **A3**, how a broken box is painted and hit (§4.5); **Clips**, a clip does not cut a box contained further out (§4.6); **B**, columns are laid
 out at their place and the shift goes. "A" below means A1, A2 and A3. B also records fragments for the block containers below C and turns on painting per fragment for block boxes, for the reasons
 in §4.2 and §4.4.
@@ -87,33 +87,33 @@ Side-store rule of CLAUDE.md: no new store, but a field of a node of `FragmentTr
 | a box broke, and the same pass lays the container out higher: whole now | the container removes all its nodes, also those of boxes deep in C | §4.1 |
 | **print after screen** | today **they stay**: the paged entry does not clear. A multicol that is a plain block in print keeps its screen fragments, and the painter reads them. A clears the store in `layout_pages_with_tokens`, beside the fixup (after the early return for an empty page) | LAY/mod.rs:557, :428 |
 
-**What layout records.** Two components (NEW) in elidex-ecs, both "deliberate non-copy" in the clone policy of dom/tree_clone.rs, and one field. `commit_columns` (§5) writes the first and the
-last, in a layout that is not a probe:
-- `InColumn(u32)`. **A run** clears it in one place, right after `collect_inline_items`, in every layout that is not a probe: from every box that the collection classified as `Atomic` or `Inline`
-  (`inline_child`, inline/collect.rs; it returns the list, NEW). `Inline` is also a block or a float in a `span`: its text is in the run. Then **A2** writes it on each atomic of a run that
-  breaks, from the column that wrote its `LayoutBox`. The carrier names them, taken *before* the lines after the break are cut off: a column lays out and packs all that is left of the run
-  (inline/mod.rs:200). So a later column writes over an earlier one, and what is past the cap of 1000 columns has the last column.
+**What layout records.** A component (NEW) in elidex-ecs, "deliberate non-copy" in the clone policy of dom/tree_clone.rs, and a field. `commit_columns` (§5) writes
+both, in a layout that is not a probe:
+- `InColumn(u32)`. **A run** clears it in one place, in inline/mod.rs behind its call of `collect_inline_items`, in every layout that is not a probe: from every box that `inline_child` calls
+  `Atomic` or `Inline`. `Inline` is also a block or a float in a `span`: its text is in the run. The candidate keys that the collection returns already hold each of them, as a child of an element
+  of the run. The function itself clears nothing: its other four production callers only read (sizes, `innerText`). Then **A2** writes it on each atomic of a run that
+  breaks, from the column that wrote its `LayoutBox`. The carrier names all that the column laid out (`ColumnFlowSlice::atomics`, NEW), also those after the break: a column lays out and packs
+  all that is left of the run (inline/mod.rs). So a later column writes over an earlier one, and what is past the cap of 1000 columns has the last column.
 - `commit_columns` in A2 first clears it from **all children of C** (after `display: contents` is taken out), then writes the atomics. So an old record of a child that was an atomic and is a
   block now does not stay (test in §6).
 - **B** adds the two writers whose first reader is in B. Each child of a broken block box gets it from the child indices of the two tokens, in place of that clearing; **the last column takes
   every child from its first one to the end of the list**, so a child past the cap gets the last column. Each `Inline` box of a run that breaks gets it from the column that wrote its `LayoutBox`,
   the one it begins in. If a run and a child index both name a column, the run wins.
-- `ContainingBlock(Option<Entity>)`, on each absolute or fixed box: the box that contains it, or `None` for the viewport and the initial containing block. `layout_absolutely_positioned` writes
-  it, the one function through which every formatter lays such a box out. For a fixed box without a transformed owner the parameter `owner` is still the box that collected it, so the value is not
-  `owner` but the condition of `containing_block_flow`, taken out as one function for both.
 - `column: Option<u32>` (NEW) on `InlineFragment`: a run that breaks gets one `InlineFragment` per column, in place of one with all lines.
 
-[principle] side-store rule of CLAUDE.md: one value per entity, `Send + Sync`, not a VM handle, so components; no list. The *position* of a box is no record: a margin or a relative offset can
+[principle] side-store rule of CLAUDE.md: one value per entity, `Send + Sync`, not a VM handle, so a component; no list. The *position* of a box is no record: a margin or a relative offset can
 move it to another column.
 
-**The containing block is recorded, not found again.** [principle] One issue, one way: the value is what the box was laid out against, so it cannot disagree with layout. Going up again would
-repeat three rules: which boxes own (`owns_positioned_descendants`: a relatively positioned inline box does not), who lays fixed boxes out (`lays_out_fixed_descendants` needs to know if the input
-had a viewport, which nothing keeps), and that layout collects through the *node* tree (`children_iter`, positioned/mod.rs:192), not the flat tree: for a slotted absolute box, `flat_tree_parent`
-can find an owner in the shadow tree that layout did not use. `#11-layout-physical-children-in-shadow-hosts` will change that walk; the record follows by itself.
+**The containing block is found again, not recorded.** `containing_box_of` (NEW), beside `layout_positioned_children`, goes up the *node* tree to the first box that owns its positioned
+descendants (`owns_positioned_descendants`, or a root): the way up from `collect_positioned_descendants`, through which every formatter finds these boxes. Whether a fixed box has that owner or the
+viewport is one function for layout and for readers (`containing_box`). `layout_absolutely_positioned` asserts in debug builds that both ways give the same box, so every test that lays one out
+checks it, and `#11-layout-physical-children-in-shadow-hosts`, which will change the way down, cannot forget the way up. [principle] What follows
+from the tree that layout read is not stored. A record on each such box was built first. On a page with 200 absolute boxes one more component on each, also an unrelated one on main, cost one step
+(1.04 times the instructions, 1.07 times the time); a second one cost nothing more. Without the record: 1.00.
 
 **One lookup, in layout.** `column_of(dom, part, container)` (NEW), beside `owns_positioned_descendants` in elidex-layout-block. Painter and hit testing only call it. The rule, stated only here:
 1. *Up.* Go up by `flat_tree_parent`, as in-flow boxes are laid out through `composed_children`, to the innermost broken **block** box of this container, B. An absolute or fixed box goes on from
-   its `ContainingBlock` E. If E is itself such a box, the answer is that of step 4 for E. If E is `None` or outside all of them, there is no column and no effect.
+   its containing block E (`containing_box_of`). If E is itself such a box, the answer is that of step 4 for E. If E is `None` or outside all of them, there is no column and no effect.
 2. *Down.* Take the child of B on the way: the first box below B that is not `display: contents` (the style, not the tag `slot`: row 43). **If it is block-level, it answers with its `InColumn`**,
    whatever is further in; a flex, grid or table that broke is such a box. If not, the part is in a run: pass over every box that `inline_child` calls `Inline`, whatever its `display`. The first
    `Atomic` answers with its `InColumn`. If there is none, the part answers: a line with its `column`, a box with its `InColumn`, a text in no recorded line with that of the box it is in (rows
@@ -129,8 +129,7 @@ a block that is now `flex` (row 36).
 - *Past the cap*: written, as above. A whole run past the cap was not laid out: its lines, `LayoutBox`es and records are all old and fit each other.
 - *Whole in one column now*, *moved in the DOM*: if the parent is a broken box, cleared (A2) or written (B) by its container, and by the run if it is in one; if not, the parent is not B. *No
   multicol any more*: `clear()` left no nodes, so there is no B.
-- `ContainingBlock` is read only while the style is absolute or fixed. **Absent is not `None`**: `None` is "contained by the viewport"; absent is "never laid out", as for a fixed box that a float
-  drops, and goes up like an in-flow box. A box that layout drops only now has an old value; if that E is gone or elsewhere, step 1 gives no effect. Its `LayoutBox` is as old.
+- A fixed box that layout drops, as in a float, has no `LayoutBox` or an old one. The way up gives the viewport for it: no column and no effect.
 
 ### §4.2 Who reads fragments today
 `resolved_value_for_element` (`width`, `transform-origin`) and the WPT harness take the first fragment of any box that has one, without `is_consumable`; geometry.rs says the choice must not
@@ -198,7 +197,7 @@ css-break-3 §5.5: "Such effects are applied per fragment"; "calculate a rotatio
 | the lines of a run that does not break, beside blocks | `InColumn` of the first child of the run; until B step 4 | helpers.rs:46 |
 | a relatively positioned or sticky atomic; an inline box itself (its background, its hit area) | step 2, each its own record; without one step 3. What is in an inline box is asked for itself | reconcile.rs:213; boxes.rs:52 |
 | flex, grid or table that breaks, and its items | step 2: its own `InColumn`, which its last column wrote, as it wrote all its boxes | §4.4 |
-| an absolute box | step 1: the last fragment of its `ContainingBlock`, or the column of that box. As on main; [spec] §5.5 asks for more (draft 5) | block/mod.rs:676 lays it out again in each column |
+| an absolute box | step 1: the last fragment of its containing block, or the column of that box. As on main; [spec] §5.5 asks for more (draft 5) | block/mod.rs:676 lays it out again in each column |
 | a fixed box | step 1: `None`, so no fragment of C clips or turns it (row 30), unless a transformed box contains it | positioned/layout.rs:64 |
 | the marker of a list item | the first fragment, or the column of the item: a later fragment continues the item ([spec] §5.1) | walk.rs:807 |
 
@@ -225,9 +224,9 @@ boxes that are not consumable paint as before.
 A clip is not applied to a box whose containing block lies outside the clipping box ([spec] CSS 2 §11.1.1). On main `walk` puts every child under every open clip. This is a PR between A3 and B,
 because after B the clip of C is at another column and would cut a fixed box that main shows (row 30; in row 56 main cuts it too).
 
-The painter keeps a list of the clips that are open, each with its box: those of `walk` and those of `open_effects`. Before it paints an absolute or fixed box it asks `ContainingBlock`, closes
+The painter keeps a list of the clips that are open, each with its box: those of `walk` and those of `open_effects`. Before it paints an absolute or fixed box it asks `containing_box_of`, closes
 from the inside every clip whose box is neither the containing block nor around it, and opens them again after the box. For `None` it closes all. **An absolute box whose containing block lies
-between two clips leaves the inner clip and stays under the outer one.** A box without a record, or whose containing block is not around it, keeps all clips, as on main. No clip further out than
+between two clips leaves the inner clip and stays under the outer one.** A box whose containing block is not around it keeps all clips, as on main. No clip further out than
 an open transform is closed: a transformed box contains the boxes in it, so the two stacks stay nested. Hit testing reads no clip and does not change. **Stop rule** (PM 3130): if the production
 side is expected to be over +150 lines, the coder does not build it and reports.
 
@@ -242,16 +241,39 @@ side is expected to be over +150 lines, the coder does not build it and reports.
   P's own axes. `shift_lines` (NEW) moves a list of lines, for both arms and for the offset of a column in `commit_columns`. The carrier stays because the next column lays P out again, which
   clears its `InlineFlow`, and the flow of P is complete only after the last column.
 - **Deleted**: the shift (lib.rs:531-560) with `own`, `split`, `atomic_exclude`, `splits_run` and the field `children` of `ColumnFragment`; `shift_descendants_excluding_own_fragments` and two
-  parameters of `shift_descendants_inner`; the move of the atomics by i·d. In `ColumnFlowSlice` one list of names replaces `line_rects` and that of the atomics; only the record of §4.1 needs it.
+  parameters of `shift_descendants_inner`; `reposition_midbreak_atomics` and `atomic_repositions`. In `ColumnFlowSlice` one list of names replaces `line_rects` and that of the atomics; only the record of §4.1 needs it.
   `position_column_fragments` then only writes nodes, records and lines; A2 already gives it the name `commit_columns` (NEW).
 
-**Atomic inlines: a PR of its own, between A1 and A2.** It changes no value and needs nothing of A. `reconcile_flows` says it cannot put an atomic on its line, since each column lays out all
-atomics again (reconcile.rs:263). Read: finished items are dropped before atomics are laid out (inline/mod.rs:171, :200), so an atomic's last layout is in its own column. **The change**:
-`reconcile_flows` places atomics at once, at column 0; the carrier keeps only their names, and the seam moves each by i·d in place of `reposition_midbreak_atomics`. Tests, each with the atomic's
-box, its child's box and its place on the line, against main's values: in columns 0, 1 and 2 of three; the first and the last item before the break, and the first after it; two atomics on both
-sides of the break; static, `position: relative; left: 7px`, sticky; in a `span`; in a relatively positioned `span`; in a C with blocks after its text; `orphans: 2; widows: 2` moving the atomic's
-line; `column-fill: balance`; `vertical-lr`; inside a multicol that was put off to the next column. The tests of mid_break_atomics.rs are the control. **If one fails, the coder stops and
-reports.** Then `atomic_repositions` stays as on main. A2 and A3 can still land, since A2 can take the names from it; B waits for a new design of the atomics.
+**Atomic inlines.** Finished items are dropped before atomics are laid out, so an atomic's last layout is in its own column (read; the tests below agree). So `reconcile_flows` places the atomics of
+a run that breaks at once, as it does for a whole run, and `atomic_repositions` with its move in the container goes. Because the column is laid out at its place, nothing moves them by i·d.
+
+This was tried at 0c33cd21b as a PR of its own before A2, with a move by i·d, on the ground that it changes no value. **Measured: it does.** `fill_columns_sequential` takes the carrier only
+from C, so on main the atomics of a run below C, or directly in the container, are never put on their line. While their column is still wrong, an atomic at its place on the line can cover text of
+another line in the last column (read). So the change waits for the column places and is a part of B. The pages: `column-fill: auto; height: 100px`, columns 200 wide, one digit (10px) in each
+20px line, `A` in line 2 and `B` in line 7, each after the digit, 20 x 20. "Tried" is that change, "Main" is 0c33cd21b.
+
+| Page of B | Main A, B (measured) | Tried A, B (measured) | After B: A, B (derived) |
+|---|---|---|---|
+| `columns: 2`, P in C | (200, 0), (200, 0) | (210, 20), (210, 20) | (10, 20), (210, 20) |
+| `columns: 3`, 15 lines, P in C | (600, 0), (600, 0) | (610, 20), (610, 20) | (10, 20), (210, 20) |
+| `columns: 2`, the text directly in the container | (200, 0), (200, 0) | (210, 20), (210, 20) | (10, 20), (210, 20) |
+| `vertical-lr`, `width: 100px; height: 400px`, P as C with `writing-mode: horizontal-tb` | (20, 10), (20, 210) | (10, 20), (10, 220) | (10, 20), (10, 220); for `B` (10, 120) is right, see below |
+
+In the last page main adds the offset of the column to the inline axis of P, for the lines too, and turns the place of an atomic by the direction of the container. The offset must go by the
+container, the place on the line by P; B gives both. That P breaks there is another defect: its ten lines are stacked along the inline axis of the columns and are 200 high, as much as a column has
+there, and [spec] css-break-3 §2 says that "fragmentation proceeds according to the block flow direction applied to the fragmentation root". So all of P belongs in column 0 (derived). B does not
+repair that: `#11-multicol-breaks-orthogonal-block-along-its-own-lines`.
+
+**Tests that are there**: LAY/tests/multicol_columns/atomics.rs, each with the atomic's box, its child's box and its place on the line; main's values, and the change that was tried kept them. They
+are the control for A2 and B: in columns 0, 1 and 2 of three; the first and the last item before the break, and the first after it; two atomics on both sides of the break; static, `position:
+relative; left: 7px`, sticky; in a `span`; in a relatively positioned `span`; in a C with blocks after its text; `orphans: 2; widows: 2` moving the atomic's line; `column-fill: balance`;
+`vertical-lr`; inside a multicol that was put off to the next column. mid_break_atomics.rs is a control too, but for one fixture:
+`multicol_midbreak_atomic_vertical_rl_projects_inline_axis` leaves out the `writing-mode` that its paragraph inherits in a document, so it is a page with mixed writing modes and fails with the
+change. B gives its `div` and its `span` `VerticalRl` (not run yet).
+
+**A2 does not take the names of the atomics from `atomic_repositions`.** That has neither what is past the cap of 1000 columns (§4.1) nor an atomic whose line is in no flow: a static one in a
+relatively positioned `span` that has a block child. So the carrier has a list of all atomics that the column laid out. With the first form such a column had no carrier; its line rectangles,
+which stay at column 0 on main, stay there in A2 too.
 
 **Number of layouts.** Neither PR adds or removes a layout: B changes an argument, A reads tokens. Test in LAY/tests with `TRACK_CHILD`, `TRACK_TOTAL` and `TRACK_DISPATCHES`: each block of page
 2, W of page 4 and P of page 12, with `auto` and `balance`. The first commit of A1 pins the numbers of main; A and B must keep them. Sizes do not depend on the place (stack.rs:98); x may differ
@@ -326,13 +348,14 @@ Rows 2 and 10 also with `column-fill: balance; height: auto`. Rows 5 and 13 to 1
 often every block and line is emitted (once), not only where. Store tests for §4.1, one per line of its table and one per way above. One test sets `InColumn(9)` on a child of a box with two
 fragments, and removes it from another: no panic, each is painted once, in the last fragment. One moves a block with an old `InColumn` into a `span` in C: in a run that is whole it takes the
 column of the `span`, in a run that breaks its own new one (its text in A3 that of the line). One lays out a C, `overflow: hidden`, with a run that breaks and an atomic X in column 0, then makes
-X `display: block` and lays out again: X has no record after A2, and A3 paints it as main does. One has a fixed box in a float: no `ContainingBlock`, no panic. One lays C with 1010 blocks out at
+X `display: block` and lays out again: X has no record after A2, and A3 paints it as main does. One has a fixed box in a float, which layout drops: contained by the viewport, no panic. One lays C with 1010 blocks out at
 `height: 40px`, then at 20px: the last ten have column 999, not 500 to 504.
 
 **Existing tests.** `p2_excluding_own_fragments_variant_does_not_move_own_box_fragments` goes with its function (B). `paged_consumable_clipping_uses_the_all_column_union_clip` expects two clips
 (A). A test that counts the lines of a clipped P in the display list finds n times fewer in A3. `multicol_nested_block_midbreak_gets_no_inline_flow` stays. A test that pins the height of a broken
 box may change in A; the coder lists them. The test at MC/tests/mid_break_flow.rs:298 expects one `InlineFragment` with the lines of both columns; A2 changes it to one per column, each with its
-own lines. mid_break_flow, mid_break_atomics, box_fragment and `line_rects_*` in elidex-shell must not change in B.
+own lines. mid_break_flow, mid_break_atomics (but for the fixture named in §5), multicol_columns/atomics.rs, box_fragment
+and `line_rects_*` in elidex-shell must not change in B.
 
 **Hit testing, scroll extent, rectangles**
 
@@ -415,15 +438,14 @@ Closed by A: `#11-block-cut-in-child-has-zero-height`, `#11-paged-multicol-per-f
 | PR | Commits | Files | Production / tests (estimate) | Review |
 |---|---|---|---|---|
 | **A1** | 1. this plan, and the pages at main's values, and the layout counts: measured values replace the derived ones in §6, and the commit lists the pages that differ. 2. the height (§4.3). Closes `#11-block-cut-in-child-has-zero-height` | LB/block/mod.rs, block/children/stack.rs; tests | +40 −10 / +200 | the PM |
-| **Atomics** | the change of §5 with its tests; no value changes | LB/inline/mod.rs, reconcile.rs, block/children/helpers.rs, stack.rs; elidex-ecs components/inline_flow.rs; MC/fill.rs, lib.rs | +40 −50 / +150 | the PM reads the diff |
-| **A2** | 1. `container`, removal, the paged clear, the writing mode from `container`. 2. `InColumn` on atomics, `ContainingBlock`, `InlineFragment.column`, `column_of`, each with its tests. Nothing else reads them yet: painting changes only in print after screen | FT; elidex-ecs components/, dom/tree_clone.rs; LB/positioned/mod.rs, layout.rs, inline/mod.rs, collect.rs; MC/lib.rs, tests/mid_break_flow.rs; LAY/mod.rs; RB/walk.rs; the allowlist | +170 −80 / +240 | the PM reads the diff |
+| **A2** | 1. `container`, removal, the paged clear, the writing mode from `container`. 2. `InColumn` on atomics, `InlineFragment.column`, `containing_box_of`, `column_of`, each with its tests. Nothing else reads them yet: painting changes only in print after screen | FT; elidex-ecs components/, dom/tree_clone.rs; LB/positioned/mod.rs, layout.rs, inline/mod.rs, collect.rs; MC/lib.rs, tests/mid_break_flow.rs; LAY/mod.rs; RB/walk.rs; the allowlist | +170 −80 / +240 | the PM reads the diff |
 | **A3** | 1. `ColumnEffects`, painter and hit testing **in one commit**. 2. paper (§4.5, point 7) | LB (`ColumnEffects`); RB/mod.rs, walk.rs, inline.rs, inline_flow.rs, transform.rs; crates/layout/elidex-layout/src/hit_test.rs | +230 −80 / +330 | code gate, over the records of A2 too |
 | **Clips** | the list of open clips and its use for absolute and fixed boxes (§4.6), rows 55 and 56, one page with the containing block between two clips. Closes draft 4 | RB/walk.rs, mod.rs, paged.rs (the new field); RB/tests | +80 −10 / +220 | the PM reads the diff |
-| **B** | 1. the place, the flag, the fragments below C, the two writers of `InColumn` and the lines of the chain, together. 2. deletions and comments | MC/fill.rs, lib.rs; LB/lib.rs, positioned/mod.rs (`column_of`), `ColumnEffects`, block/children/shift.rs, mod.rs, helpers.rs, block/mod.rs, inline/mod.rs, reconcile.rs, pack/boxes.rs; elidex-ecs components/inline_flow.rs; RB/paged.rs; comments in FT and walk.rs | +150 −260 / +420 −60 | code gate |
+| **B** | 1. the place, the flag, the fragments below C, the two writers of `InColumn`, the lines of the chain and the atomics on their lines (§5), together. 2. deletions and comments | MC/fill.rs, lib.rs; LB/lib.rs, positioned/mod.rs (`column_of`), `ColumnEffects`, block/children/shift.rs, mod.rs, helpers.rs, stack.rs, block/mod.rs, inline/mod.rs, reconcile.rs, pack/boxes.rs; elidex-ecs components/inline_flow.rs; RB/paged.rs; comments in FT and walk.rs | +190 −470 / +480 −60 | code gate |
 
 Every PR that adds or moves a reader of `LayoutBox` updates `.claude/tools/layout-box-reader-allowlist.tsv`.
 
-**Order** (no file is over 1000 lines; commit 1 of B is one commit because of P × D and §4.2): the balanced-height PR → **A1 → atomics → A2 → A3 → Clips → B** → FB-1 of the baseline plan. These
+**Order** (no file is over 1000 lines; commit 1 of B is one commit because of P × D and §4.2): the balanced-height PR → **A1 (on main as e040d65fb) → A2 → A3 → Clips → B** → FB-1 of the baseline plan. These
 run beside the grid PRs. A3 comes directly after A2, with no other multicol PR between (PM 3125). FB-1 changes no file here; FB-M changes other lines of `layout_normal_segment` and comes after. A
 branch that lands in between and changes block/mod.rs or stack.rs is merged into A1. Before A2 and before A3 their file lists are read again against main: #1234 (334003f29) changed the painter
 (`DisplayItem::Text` holds `font: FontData`, and there is no `font_cache` argument any more).
@@ -431,6 +453,8 @@ branch that lands in between and changes block/mod.rs or stack.rs is merged into
 **Rejected** (PM 3099): shifting only the range between two tokens, and a list of the entities placed in each column. **Rejected here**: turning painting on in A only where no box of the chain
 clips. Backgrounds would leave their content over three columns, and B would delete the rule again.
 
-**The PR text of A2 says**: "No page is worse while only this PR is there. Only print after screen changes." **That of A3 says**: "In a box with `overflow` other than `visible` that spans
+**The PR text of A2 says**: "No page is worse while only this PR is there. Only print after screen changes, and where `box-decoration-break: slice` cuts the borders and the background of a
+paragraph that breaks between columns, if going up the node tree from it finds another multicol, or what is left of one, before its own container, and that has another writing mode. There are two
+such pages: a box with `display: contents` between them that was a multicol before, and a container in a shadow tree into which the paragraph is slotted. Main cuts along the wrong axis there." **That of A3 says**: "In a box with `overflow` other than `visible` that spans
 columns, content that stands out of its column is now cut there; it no longer shows through the clip of the next column (row 26)." **That of B says**: "This PR makes no page worse." Confirmed:
 the form of §4.5 (PM 3107); the cut into A2 and A3 (PM 3125); the fragments below C in B, not in A, for the reason in §4.2, and PR Clips (both PM 3130, which corrects PM 3099).

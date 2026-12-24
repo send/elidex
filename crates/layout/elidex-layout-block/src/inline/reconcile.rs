@@ -229,7 +229,7 @@ pub(super) fn reconcile_flows(
     // and one per converged positioned-inline sub-flow. The fold + static-atomic
     // reposition are shared between the `persist_flow` sink (write each group's
     // `InlineFlow` here) and the `do_carrier` sink (capture the group's lines into
-    // the carrier; multicol fill drains them and `position_column_fragments` folds
+    // the carrier; multicol fill drains them and `commit_columns` folds
     // them into the run-start's `InlineFlow` offset per column).
     for (group_key, group_lines) in flow_lines {
         if group_lines.is_empty() {
@@ -268,7 +268,7 @@ pub(super) fn reconcile_flows(
             // earlier-column atomics displaced (Codex PR#316 R1). Instead the
             // `do_carrier` arm below carries each mid-break atomic's on-line target +
             // basis out via `ColumnFlowSlice`, and the multicol seam
-            // `position_column_fragments` repositions them after the final re-lay,
+            // `commit_columns` repositions them after the final re-lay,
             // offset per column (terminal-Z C-2 — atomic-as-fragment).
             for (atomic, inline_abs, block_abs, basis) in
                 static_atomic_reposition_records(&lines, unoffset_origins)
@@ -294,7 +294,7 @@ pub(super) fn reconcile_flows(
             // the IFC with NO fragmentainer, so a mid-break IFC reaches THIS
             // `persist_flow` arm (no column ⇒ `column_is_whole`) and would clobber
             // the live all-column mid-break flow with single-column col-0 probe
-            // geometry — and the probe-guarded `position_column_fragments` will not
+            // geometry — and the probe-guarded `commit_columns` will not
             // rebuild it, so the corruption survives to render. Skip the write
             // during a probe: the existing flow is preserved (the clear below is
             // `is_probe`-gated) and the definitive pass writes the real flow. This
@@ -310,7 +310,7 @@ pub(super) fn reconcile_flows(
             }
         } else if !env.is_probe {
             // Carrier (mid-break): this column's slice for this run-start group. multicol
-            // fill drains the carrier; `position_column_fragments` folds it into
+            // fill drains the carrier; `commit_columns` folds it into
             // `group_key`'s `InlineFlow` offset to the column's inline position,
             // AND repositions each mid-break atomic's `LayoutBox` to its per-column
             // on-line position (terminal-Z C-2 — the reposition the `persist_flow`
@@ -324,7 +324,7 @@ pub(super) fn reconcile_flows(
             carrier_atomics.extend(static_atomic_reposition_records(&lines, unoffset_origins));
             carrier_groups.push((group_key, lines));
             // Else: a throwaway probe over a do_carrier run (write NO carrier — the
-            // probe's per-column geometry is discarded; `position_column_fragments`
+            // probe's per-column geometry is discarded; `commit_columns`
             // is `is_probe`-guarded and the live mid-break `InlineFlow` is preserved
             // by the `is_probe`-gated `clear_inline_flows` below, Codex PR#316 R3).
             // A clipping (`overflow:hidden`) mid-break block now ALSO takes the
@@ -369,7 +369,7 @@ pub(super) fn reconcile_flows(
         // Mid-break relpos/sticky atomics (terminal-Z C-2): NOT flow members, so
         // carry the SAME records out to the seam (the placements are already
         // sliced+rebased to THIS column by `truncate_fragment`).
-        // `position_column_fragments` adds the column inline offset and repositions,
+        // `commit_columns` adds the column inline offset and repositions,
         // preserving the baked relative offset.
         carrier_atomics.extend(relpos_records);
     }
@@ -378,7 +378,15 @@ pub(super) fn reconcile_flows(
     // other case (whole/paged/non-fragmented persist, or empty) clears any stale one.
     // `ColumnFlowSlice` is never read by render (drained-only by multicol fill), so a
     // leak is benign; this keeps the entity clean across passes.
-    let carrier_has_payload = !carrier_groups.is_empty() || !carrier_atomics.is_empty();
+    // Not only those in `carrier_atomics`: an atomic in a positioned inline with a block child
+    // is in no flow, and one after the break is on no line of this column.
+    let atomics: Vec<Entity> = if persist_flow || env.is_probe {
+        Vec::new()
+    } else {
+        unoffset_origins.keys().copied().collect()
+    };
+    let carrier_has_payload =
+        !carrier_groups.is_empty() || !carrier_atomics.is_empty() || !atomics.is_empty();
     if !persist_flow && carrier_has_payload {
         // Write the carrier when EITHER payload is present: a mid-break column whose
         // slice is only a relpos/sticky atomic (NOT a flow member) has empty
@@ -389,6 +397,7 @@ pub(super) fn reconcile_flows(
             ColumnFlowSlice {
                 flow_groups: carrier_groups,
                 atomic_repositions: carrier_atomics,
+                atomics,
                 // The caller adds them.
                 line_rects: Vec::new(),
             },
@@ -409,7 +418,7 @@ pub(super) fn reconcile_flows(
     // sees only THAT column's run groups in `persisted_keys`. Clearing here would
     // erase the live flow of a run group whose lines fall in ANOTHER column (e.g. a
     // `position:relative` inline sub-flow starting in a later column) — a flow the
-    // probe deliberately does NOT rebuild (`position_column_fragments` is
+    // probe deliberately does NOT rebuild (`commit_columns` is
     // `is_probe`-guarded), dropping that sub-flow to the legacy path until the next
     // definitive layout. The definitive pass owns clear+rebuild; a probe leaves every
     // persisted flow untouched (symmetric with the `is_probe`-guarded box-store push
