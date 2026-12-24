@@ -1,9 +1,10 @@
 # The serialized value: one record type, one serializer, and IndexedDB storage on it
 
-**Rev 2** (2026-12-25). Base `bebc18dd8` (origin/main). Program plan with per-PR sections; each PR gets its own
+**Rev 3** (2026-12-25). Base `bebc18dd8` (origin/main). Program plan with per-PR sections; each PR gets its own
 `/elidex-plan-review` pass on its section before it starts. Slots: `#11-vm-structured-clone-layering-seam` (umbrella,
-Owner VM P4; S1 and S2 are its first children, written by the CI/tools lane), `#11-idb-structured-clone-storage`,
-`#11-idb-binary-key`, `#11-structured-clone-ordinary-platform-objects` (§7).
+Owner VM P4; its children S1, S2a-1 and S2a-2 are written by the CI/tools lane), `#11-idb-structured-clone-storage`,
+`#11-idb-binary-key`, `#11-structured-clone-ordinary-platform-objects`,
+`#11-vm-ordinary-object-construction-states-its-kind` (§7).
 Paths that start with `vm/` are relative to `crates/script/elidex-js/src/`. Nothing in this memo was built or run; a
 fact that needs a run is marked *not run*.
 
@@ -30,38 +31,51 @@ plain objects (`ObjectKind::Ordinary`), so the clone copies them as plain object
 
 ## §1. Scope, order, settled input
 
-**PRs** (production lines are estimates; tests are extra):
+**The children, their names, and the edges between them.** This table is the one place they are stated; the rest of
+the memo refers to it. Production lines are estimates read off the code (§5); tests are extra; "moved" is code that
+changes file and not content.
 
-| PR | Content | Adds | Deletes | Closes |
-|---|---|---|---|---|
-| S1 | crate `elidex-serialized-value` (NEW): record type, builder, validation, bytes codec | 700 | 0 | — |
-| K1 | `IdbKey` gains binary, string keys become UTF-16; explicit Date / binary keys at every entry point | 200 | 30 | part of `#11-idb-binary-key` |
-| P0 | mechanical: every ordinary object under `vm/` is made by a constructor that states what it is | 280 | 1,000 | — |
-| S2a | VM serializer and deserializer; the platform-object kind; IndexedDB's clone runs through them | 1,000 | 60 | `#11-structured-clone-ordinary-platform-objects` |
-| S2b | IndexedDB stores the bytes; key path, index keys and injection on the record; JSON path deleted | 560 | 575 | `#11-idb-structured-clone-storage`, `#11-idb-binary-key` |
-| P1 | serialization steps of DOMRect, DOMRectReadOnly, ImageData | 120 | 0 | `#11-domrect-serializable`, `#11-imagedata-serializable` |
+| Name | Content | Adds | Deletes | Needs | Closes |
+|---|---|---|---|---|---|
+| S1 | crate `elidex-serialized-value` (NEW): record type, builder, validation, bytes codec | 760 | 0 | — | — |
+| KEY | `IdbKey` gains binary, string keys become UTF-16; explicit Date / binary keys at every entry point | 200 | 30 | — | part of `#11-idb-binary-key` |
+| S2a-1 | the VM's serializer and deserializer; every caller of `clone_value` moved to them; `clone_value` deleted | 970 + 285 moved | 590 + 285 moved | S1 | — |
+| S2a-2 | the platform-object kind, the census, and the steps of DOMException, DOMRect, DOMRectReadOnly, ImageData | 305 | 20 | S2a-1 | `#11-structured-clone-ordinary-platform-objects`, `#11-domrect-serializable`, `#11-imagedata-serializable`, `#11-domexception-serializable` |
+| S2b | IndexedDB stores the bytes; key path, index keys and injection on the record; JSON path deleted | 560 | 575 | S2a-2, KEY | `#11-idb-structured-clone-storage`, `#11-idb-binary-key` |
+| P0 | mechanical: every ordinary object under `vm/` is made by a constructor that states what it is | 280 | 1,000 | S2b | `#11-vm-ordinary-object-construction-states-its-kind` |
 
-Order: S1, K1 and P0 are independent of one another; then S2a (needs S1 and P0), S2b (needs S2a and K1), P1.
+**Order: S1 and KEY → S2a-1 → S2a-2 → S2b → P0.** S1 merges directly before S2a-1, once S2a-1's PR exists. KEY may
+land at any point before S2b. S2a-1 lands before E2 of the native-error program (§4.8). P0 lands after S2b, in a slot
+agreed with the other lanes and in a form agreed with VM P4.
 
-**Why these cuts (from the edge matrix, §2.3).**
-- *S2a and S2b.* The VM side and the storage side together are 1,600 added lines over seven axes. The cut is at
-  the crate boundary: S2a is everything inside the VM, S2b everything inside `elidex-indexeddb` plus the call sites.
-  S2a is not dead code: `clone_for_storage` switches from `clone_value` to deserialize(serialize(value)), which is
+**S2a as one PR or two.** As one PR it adds 1,275 production lines of new code and re-adds 285 moved lines
+(`classify`), which a diff counts as 1,560 added; it deletes 610 and the 285. That passes 1,300, so the plan cuts
+it, and cuts it so that there is never a second serializer: S2a-1 writes the serializer and the deserializer, moves
+all four callers and deletes `clone_value` while IndexedDB still stores JSON; S2a-2 adds the kind, the census and
+the four serializable interfaces. The line between them is fixed by one rule: an interface's kind changes in the
+same PR as its steps, so no page that clones a DOMException today gets an exception in between.
+
+**Why the other cuts (from the edge matrix, §2.3).**
+- *S2b apart from S2a.* The cut is at the crate boundary: S2a is everything inside the VM, S2b everything inside
+  `elidex-indexeddb` plus the call sites. After S2a-1 `clone_for_storage` is deserialize(serialize(value)), which is
   IndexedDB §5.11 steps 3 and 4 as written, so the whole IndexedDB suite runs both directions before the storage
   form changes. S2b removes the deserialize half from the write path (§4.3).
-- *K1 before S2b.* If values were stored first, a record whose index key path yields a Date or a buffer would be
+- *KEY before S2b.* If values were stored first, a record whose index key path yields a Date or a buffer would be
   stored with no index entry: today that `put` is refused loudly, and it would become silently wrong until the keys
-  exist. With K1 first there is no such state: explicit keys work after K1, in-line and index keys work when S2b
+  exist. With KEY first there is no such state: explicit keys work after KEY, in-line and index keys work when S2b
   lands the record reader, and no temporary refusal is written.
-- *P0 before S2a.* Recognition of platform objects rests on how ordinary objects are created (§4.2). The rewrite of
-  the creation sites changes no behaviour and is wide (the count is in §4.2), so it is its own PR and S2a's diff stays readable.
+- *P0 last.* It rewrites the creation of every ordinary object under `vm/` (the count is in §4.2), which meets every
+  lane that edits `vm/` and shares a surface with the native-construct work (the receiver `do_new` makes,
+  `promote_to_error`). Nothing before it depends on it: from S2a-2 the census catches what exists (§4.2).
+
+**Who writes what.** Moving `structuredClone` and `window.postMessage` onto the record was a child of VM P4's
+umbrella; it is now part of S2a-1 and the CI/tools lane writes it. The umbrella keeps two children (§7.1).
 
 **Settled input** (not reopened here): the type lives in a new crate under `crates/core/`; record and bytes are
 separate; the VM side is the only serializer and deserializer; the type carries every `CloneKind` from S1; one way
-to carry platform objects with no dependency on an API crate; no reading path for old JSON values; the sixteen
-non-serializable interfaces are fixed in S2 (here S2a). Two small PRs land first: `reject_non_json_storable` refusing
-every kind JSON cannot hold (branch `idb-refuse-lossy-values`), and the U+0000 mark in string keys with unreadable
-keys reported as errors (branch `idb-nul-in-string-keys`).
+to carry platform objects with no dependency on an API crate; no reading path for old JSON values. Two small PRs
+land first: `reject_non_json_storable` refusing every kind JSON cannot hold (branch `idb-refuse-lossy-values`), and
+the U+0000 mark in string keys with unreadable keys reported as errors (branch `idb-nul-in-string-keys`).
 
 **The four conditions set on this plan, and where each is answered.**
 1. *Record and bytes are separate*: §4.1 (the record, memory form) and §4.4 (bytes, one way of writing a record). A
@@ -69,7 +83,8 @@ keys reported as errors (branch `idb-nul-in-string-keys`).
    never encode, so the bytes version does not move.
 2. *The type carries every `CloneKind`*: the table in §4.1, one row per variant of `CloneKind`.
 3. *One way to carry platform objects*: §4.2, the open form (interface identifier plus named fields).
-4. *A receiver for the period with two serializers*: §7.1 names the three later children and what each deletes.
+4. *A receiver for the period with two serializers*: there is no such period. S2a-1 deletes `clone_value` in the PR
+   that adds the serializer. What remains are the two JSON paths, with their children (§7.1).
 
 ## §2. Coupled invariants
 
@@ -84,8 +99,8 @@ keys reported as errors (branch `idb-nul-in-string-keys`).
   while they run; every error is thrown at the step the specification names.
 - **E. GC.** The record holds no `ObjectId`. Sources stay rooted while serializing, targets while deserializing.
 - **F. Platform objects.** Recognized by construction; carried in one open form; secrets marked.
-- **G. Coexistence.** Until the later children land, `clone_value` and the new pair both exist; no JSON reader
-  remains for IndexedDB.
+- **G. Coexistence.** From S2a-1 there is one serializer and one deserializer. Two JSON paths stand in for them until
+  their children land (history, worker); no JSON reader remains for IndexedDB after S2b.
 
 ### §2.2 Intersections (each pair, one line; "—" = no shared mechanism)
 | Pair | Where the two meet |
@@ -95,7 +110,7 @@ keys reported as errors (branch `idb-nul-in-string-keys`).
 | A × D | property order in the record is the order of the Get calls; a property deleted by an earlier getter is skipped (step 28.4.1 HasOwnProperty) |
 | A × E | the serializer's memo maps `ObjectId` to `NodeId`; a source collected mid-walk could have its id reused and alias another node, so memoized sources stay on the stack scope |
 | A × F | a platform node is a node like any other: it takes part in identity (two references to one Blob give one node) |
-| A × G | `classify` is shared by `clone_value` and the serializer, so the two cannot disagree on what a kind is |
+| A × G | every caller reads a kind through the one `classify`; the JSON paths do not read it at all, which is why they differ (F × G) |
 | B × C | key bytes (`key_data`) and value bytes are separate columns with separate codecs; the value codec has no order requirement |
 | B × D | decoding happens in the backend when the request runs, never during a getter; a decode failure is the request's `NotReadableError` (IndexedDB §6.2 step 3) |
 | B × E | — (the decoder produces a record, no VM object) |
@@ -107,7 +122,7 @@ keys reported as errors (branch `idb-nul-in-string-keys`).
 | C × G | `KeyPathValue` and both its readers are deleted in S2b; one definition of "own property of a clone" remains |
 | D × E | a getter can drop the last reference to a later source: the key snapshot and Map / Set snapshots are rooted before the first Get |
 | D × F | serialization steps run in step 28.3, after the memory entry; none of the interfaces in scope runs script |
-| D × G | `structuredClone` keeps `clone_value`'s order of effects until its child moves it; the serializer's order is tested on its own |
+| D × G | `structuredClone` and `window.postMessage` take the serializer's order of effects in S2a-1, which a page can see: the order test is a `structuredClone` test (§5.3) |
 | E × F | interface state lives in per-VM side tables keyed by `ObjectId`; deserialization allocates the object, roots it, then fills the table |
 | E × G | — |
 | F × G | the JSON shortcuts (history, worker) do not go through `classify`; a platform object there is still written as `{}` until their children land (§7.1) |
@@ -119,12 +134,13 @@ keys reported as errors (branch `idb-nul-in-string-keys`).
 | value holds Date / Map / buffer / Blob / `undefined` / NaN / BigInt / cycle | `put` throws `DataCloneError` (VM-defined) | A, B | S2b |
 | hole, shared reference, wrapper object, `-0` | stored changed, no error | A | S2b |
 | unpaired surrogate or deep nesting in an indexed store | request fails `UnknownError` | A, B, C | S2b |
-| explicit Date / binary key (`cmp`, key range, `put` key, `get`, `delete`) | `DataError` | C | K1 |
-| in-line or index key path yields Date / binary | value refused | A × C | S2b (needs K1) |
-| unpaired surrogate in a key string | `DataError` (VM-defined) | C | K1 |
+| explicit Date / binary key (`cmp`, key range, `put` key, `get`, `delete`) | `DataError` | C | KEY |
+| in-line or index key path yields Date / binary | value refused | A × C | S2b (needs KEY) |
+| unpaired surrogate in a key string | `DataError` (VM-defined) | C | KEY |
 | generated key injected into an Array or a wrapper | refused (`storage_can_inject`) | A × C | S2b |
 | generated key injected into a node that keeps no properties (a Date) | refused | A × C | S2b (§4.3 overlay) |
-| platform object built as `Ordinary` | cloned as a plain object | F | P0 (the construction), S2a (the kind) |
+| platform object built as `Ordinary` | cloned as a plain object | F | S2a-2 (the kind and the census); P0 (creation that cannot omit it) |
+| `structuredClone` of 2,000 levels; getter order of `structuredClone` | `RangeError`; `clone_value`'s order | D, G | S2a-1 |
 | stored bytes unreadable | not possible (JSON parse error is `Internal`) | B × D | S2b |
 
 ## §3. Spec coverage map
@@ -139,7 +155,7 @@ keys reported as errors (branch `idb-nul-in-string-keys`).
 | WHATWG HTML §2.7.4 StructuredSerializeInternal ( value, forStorage [ , memory ] ) | 16, 17, 28.1, 28.2 | Map / Set, snapshot then entries | work-stack frames | ✓ | yes |
 | WHATWG HTML §2.7.4 StructuredSerializeInternal ( value, forStorage [ , memory ] ) | 18 | Error and not a platform object | `Node::Error`; accompanying data VM-defined (18.7) | ✓ | yes |
 | WHATWG HTML §2.7.4 StructuredSerializeInternal ( value, forStorage [ , memory ] ) | 19, 25, 28.4 | Array / plain object, own enumerable keys | `Node::Array` / `Node::Object` | ✓ | yes |
-| WHATWG HTML §2.7.4 StructuredSerializeInternal ( value, forStorage [ , memory ] ) | 20, 28.3 | serializable platform object | `Node::Platform`, steps table | ✓ in scope: Blob, CryptoKey (S2a), DOMRect ×2, ImageData (P1) | yes |
+| WHATWG HTML §2.7.4 StructuredSerializeInternal ( value, forStorage [ , memory ] ) | 20, 28.3 | serializable platform object | `Node::Platform`, steps table | ✓ in scope: Blob, CryptoKey (S2a-1), DOMException, DOMRect ×2, ImageData (S2a-2) | yes |
 | WHATWG HTML §2.7.4 StructuredSerializeInternal ( value, forStorage [ , memory ] ) | 21 | any other platform object throws | `ObjectKind::PlatformObject` (NEW) and the dedicated kinds | ✓ | yes |
 | WHATWG HTML §2.7.4 StructuredSerializeInternal ( value, forStorage [ , memory ] ) | 22, 23, 24 | callable / other internal slots / exotic throw | `classify` → `Unclonable` | ✓ | yes |
 | WHATWG HTML §2.7.4 StructuredSerializeInternal ( value, forStorage [ , memory ] ) | 26, 29 | same-agent-cluster restriction | none: no kind in the VM sets it | ✓ (vacuous) | no |
@@ -160,14 +176,17 @@ keys reported as errors (branch `idb-nul-in-string-keys`).
 | INDEXEDDB 3 §7.4 Convert a value to a key | 3 | Number / Date / String / buffer source (shared, detached) / Array (seen, hole) / otherwise | `js_to_idb_key`, `convert` | ✓ six branches | yes |
 | FILEAPI §3 The Blob Interface and Binary Data | serialization steps 1–3 | snapshot state, bytes, type | steps table entry "Blob" | ✓ | yes |
 | Web Cryptography API §13.5 Serialization and deserialization steps | 1–5 | type, extractable, algorithm, usages, handle | steps table entry "CryptoKey" | ✓ | yes |
-| Geometry Interfaces L1 §7 Structured serialization | DOMRect steps 1–4 | x, y, width, height | steps table entries (P1) | ✓ DOMRect, DOMRectReadOnly; the other five interfaces of §7 are not in the VM | yes |
+| Geometry Interfaces L1 §7 Structured serialization | DOMRect steps 1–4 | x, y, width, height | steps table entries (S2a-2) | ✓ DOMRect, DOMRectReadOnly; the other five interfaces of §7 are not in the VM | yes |
+| Web IDL §4.4 DOMException | serialization steps 1–4 | name, message; [[Stack]] when the VM has one; no other accompanying data | steps table entry "DOMException" (S2a-2) | ✓ | yes |
+| WHATWG HTML §8.11.1 The ImageData interface | serialization steps 1–5 | data by sub-serialization; width, height, colorSpace, pixelFormat | steps table entry "ImageData" (S2a-2) | ✓ | yes |
+| WHATWG HTML §2.7.8 StructuredSerializeWithTransfer ( value, transferList ) | 2–5 | invalid or duplicate transferable; serialize; detached; then the VM-defined refusal of every transfer | `check_pending_transfer` on the serializer | ✓ | yes |
 
-**Breadth**: K=5 specs, M=30 rows (the count preflight prints for this table).
-**Split decision**: M≥30, so split is the default, and the plan is split: per PR the breadth is S1 K=1 (HTML, the
-record's shape), K1 K=1 (IndexedDB §2.4, §7.3, §7.4), S2a K=3 (HTML, File API, Web Cryptography), S2b K=2
-(IndexedDB §5.11 to §7.2, HTML §2.7.6), P1 K=2 (Geometry, HTML §8.11.1 for ImageData, cited in §5.6); P0 touches no specification step. Preflight has
-no label for IndexedDB or File API and skips those rows; each was read with `webref heading` / `body` on
-2026-12-25 (`IndexedDB-3`, `FileAPI`).
+**Breadth**: K=6 specs, M=33 rows (the count preflight prints for this table).
+**Split decision**: split is the default at this breadth, and the plan is split (§1): per child the breadth is S1
+K=1 (HTML, the record's shape), KEY K=1 (IndexedDB §2.4, §7.3, §7.4), S2a-1 K=3 (HTML, File API, Web Cryptography),
+S2a-2 K=3 (HTML, Geometry, Web IDL), S2b K=2 (IndexedDB §5.11 to §7.2, HTML §2.7.6); P0 touches no specification
+step. Preflight has no label for IndexedDB or File API and skips those rows; each was read with `webref heading` /
+`body` on 2026-12-25 (`IndexedDB-3`, `FileAPI`).
 
 ### §3.1 User-input touch audit
 
@@ -176,8 +195,9 @@ no label for IndexedDB or File API and skips those rows; each was read with `web
 - Decoder: bytes read from storage. Not page-controlled while the database is in memory; untrusted once
   `#11-idb-origin-backend-not-installed` writes them to disk, and written to that standard now (§4.4).
 - Key conversion: every key argument, and array getters inside it (`js_to_idb_key`).
-- Adjacent code not changed: `check_pending_transfer` (transfer list walk) keeps using `clone_value` until its child
-  (§7.1); exposure unchanged.
+- `structuredClone(value, options)` and `window.postMessage(message, ...)`: the value, its getters, and the transfer
+  list. Both reach the serializer from S2a-1; `check_pending_transfer` keeps its order of checks (§5.3).
+- Not changed: the two JSON paths (`history.state`, worker messages); exposure unchanged.
 
 ## §4. Design decisions
 
@@ -185,33 +205,34 @@ Each: the recommendation, the rejected alternative, and the rank that decided (s
 ### §4.1 The record: a flat node table
 
 ```rust
-pub struct SerializedValue { root: Value, nodes: Vec<Node> }      // fields private; built by Builder or decode
+pub struct SerializedValue { root: Value, strings: Vec<Str>, nodes: Vec<Node> }   // private; Builder or decode
 pub struct NodeId(u32);
-pub enum Value { Undefined, Null, Boolean(bool), Number(f64), BigInt(BigInt), String(Str), Node(NodeId) }
+pub struct StrId(u32);
+pub enum Value { Undefined, Null, Boolean(bool), Number(f64), BigInt(BigInt), String(StrId), Node(NodeId) }
 pub enum Node {
-    Object { properties: Vec<(Str, Value)> },
-    Array { length: u32, elements: Vec<(u32, Value)>, named: Vec<(Str, Value)> },
-    Boolean(bool), Number(f64), BigInt(BigInt), String(Str),          // the four wrapper objects
+    Object { properties: Vec<(StrId, Value)> },
+    Array { length: u32, dense: Vec<Value>, sparse: Vec<(u32, Value)>, named: Vec<(StrId, Value)> },
+    Boolean(bool), Number(f64), BigInt(BigInt), String(StrId),        // the four wrapper objects
     Date(f64),
-    RegExp { source: Str, flags: Str },
+    RegExp { source: StrId, flags: StrId },
     ArrayBuffer { bytes: Vec<u8> },
     View { kind: ViewKind, buffer: NodeId, byte_offset: u64, byte_length: u64, array_length: Option<u64> },
     Map { entries: Vec<(Value, Value)> },
     Set { entries: Vec<Value> },
-    Error { name: ErrorName, message: Option<Str>, stack: Option<Str>, extra: Vec<(Str, u8, Value)> },
-    Platform { interface: Str, fields: Vec<(Str, Field)> },
+    Error { name: ErrorName, message: Option<StrId>, stack: Option<StrId>, extra: Vec<(StrId, u8, Value)> },
+    Platform { interface: StrId, fields: Vec<(StrId, Field)> },
 }
 pub enum Field { Value(Value), Bytes(Arc<[u8]>), Secret(Box<[u8]>) }
 ```
 
-`Str` is `Box<[u16]>` (UTF-16 code units). `BigInt` is a sign and little-endian magnitude bytes, so the crate has no
+`Str` is `Box<[u16]>` (UTF-16 code units), held once in `strings` and named by `StrId` (below). `BigInt` is a sign and little-endian magnitude bytes, so the crate has no
 dependency. `ViewKind` (DataView and the typed-array names) and `ErrorName` (the seven names of step 18.2) are closed
 enums: ECMA-262 fixes both sets. Every name above is (NEW).
 
 | `CloneKind` | Record | Notes |
 |---|---|---|
 | `Ordinary` | `Node::Object` (NEW) | properties in Get order |
-| `Array` | `Node::Array` (NEW) | `elements` holds only present indices, ascending: a hole is an absent index; `named` holds the other own enumerable string keys |
+| `Array` | `Node::Array` (NEW) | `dense` is the run of present elements from index 0; `sparse` holds the present indices after the first hole, ascending; a hole is an absent index; `named` holds the other own enumerable string keys |
 | `Collection` | `Node::Map` (NEW) / `Node::Set` (NEW) | keys and values are `Value`, so an object key keeps its identity |
 | `RegExp` | `Node::RegExp` (NEW) | the matcher is rebuilt from source and flags on deserialize |
 | `Error` | `Node::Error` (NEW) | `extra` = the accompanying data `clone_error` copies today (`name` where it is an own String, `cause`, `errors`, other enumerable properties), each with its attribute bits; VM-defined under step 18.7, unchanged, defects stay with `#11-structured-clone-error-record-fidelity` |
@@ -225,6 +246,11 @@ enums: ECMA-262 fixes both sets. Every name above is (NEW).
 - *Cycles and shared references*: a `Value::Node(id)` may point at any node, including an enclosing one. The
   serializer reserves the id at step 27, before the children are walked.
 - *Unpaired surrogates*: strings and property names are `Str`, never UTF-8.
+- *Two choices made for speed, in the layout from S1* (§4.7 says why they are not left for later). A string table:
+  each distinct string and property name is stored once, entered only when a value or a property that holds it is
+  written (a property that an earlier getter deleted leaves no entry), so the serializer copies it once and the deserializer
+  interns it once however many objects carry the same property names. A dense run: an Array without holes is one
+  `Vec<Value>`, with no index stored per element. Neither changes what the record can express.
 - *`-0` and NaN*: `Number(f64)` keeps the sign of zero; NaN is one canonical bit pattern (script cannot tell NaNs
   apart in a Number).
 - *Depth*: no node contains another node, so decoding, key extraction, deserializing and dropping a record are loops
@@ -269,14 +295,44 @@ direction of the rule against a kind per interface: a later interface without it
 `PlatformInterface` value and no `ObjectKind` variant. `classify` gets one arm:
 `PlatformObject(i)` → the steps of `i` if `i.serialization()` is `Some`, else `Unclonable(i.name())`.
 
-**How forgetting fails: a construction (P0) and one runtime census (S2a).** The rule is that a forgotten mark fails
-to compile or fails a test. A site that forgets is one that makes an ordinary object and does not say what it is.
+**How forgetting fails: the census from S2a-2, the construction from P0.** The rule is that a forgotten mark fails to
+compile or fails a test. S2a-2 writes the kind directly at the creation sites of the twenty
+(`kind: ObjectKind::PlatformObject(..)` in the allocation; `promote_to_platform(id, interface)` (NEW), beside
+`promote_to_error`, where the receiver was made by `do_new`).
 
-*The construction.* `ObjectKind::Ordinary` becomes `ObjectKind::Ordinary(OrdinaryToken)` (NEW), where
-`OrdinaryToken` is a zero-sized struct with a private field, defined in `vm/ordinary.rs` (NEW). Rust then lets any
-module match `Ordinary(_)` and lets only that module build one, so no `Object { kind: ObjectKind::Ordinary, .. }`
-literal can be written anywhere else: enforcement is by visibility, with no trip-wire and no list. The module offers
-the constructors, each named for what the object is:
+*The census* (test `platform_object_census` (NEW), S2a-2). Walk the own properties of the global object in the window
+realm and the worker realm; every function with an object `prototype` is an interface object or an ECMAScript
+constructor. For each name the test needs a recipe that yields an instance, or an entry `NoInstance(reason)`; a name
+with neither fails the test and is printed. The walk also takes the values: every object that a global property
+holds or its getter returns (`location`, `navigator`, `performance`), and one level further, what the accessors on
+that object's prototype return (`navigator.plugins`). A value of kind `Ordinary` fails unless it is in the test's
+list of namespace objects (`Math`, `JSON`, `Reflect`, ...). For each instance: its kind is not `Ordinary` unless the
+constructor is `Object` itself or a script-defined class, and `structuredClone(instance)` either throws
+`DataCloneError` or returns an object of the same kind. `PlatformInterface::ALL` (NEW), checked against an exhaustive
+`match`, is walked the same way with an exhaustive recipe function, so a variant with no recipe does not build.
+Nothing is skipped silently: the test prints the count of recipes and of `NoInstance` entries, and S2a-2's
+acceptance records both.
+
+*Coverage, class by class.* Seven of the twenty have an interface object; for the other thirteen none was found
+(search for the interface's name as a string and for `install_interface` calls, verified 2026-12-25; the census
+corrects it). A walk of constructors alone would miss most of them, which is why the census takes values as well.
+
+| Class | Members | Caught from S2a-2 by | A later interface of the class that omits the kind |
+|---|---|---|---|
+| a. has an interface object, built by a host allocation | Clients; DOMException, DOMRect, DOMRectReadOnly and ImageData made by the engine | the census, by constructor | fails the census |
+| b. has an interface object, receiver made by `do_new` | CountQueuingStrategy, ByteLengthQueuingStrategy; `new` of DOMException, DOMRect, DOMRectReadOnly, ImageData | the census, by constructor: a constructible interface object is a global | fails the census |
+| c. no interface object, reachable from the global object | Navigator, PluginArray, MimeTypeArray, WorkerNavigator, WorkerLocation, Location, History, Performance | the census, by value | fails the census |
+| d. no interface object, handed out by a method or a callback | ResizeObserverEntry, ResizeObserverSize, IntersectionObserverEntry, MutationRecord, TextMetrics | the exhaustive recipes of `PlatformInterface::ALL` | **caught by nothing until P0** |
+
+So between S2a-2 and P0 one hole is open and named: a new interface of class d written with an `Ordinary` literal.
+For what exists at S2a-2, the review reads the `Ordinary` literals under `vm/host/` once (the count is below),
+looking for an interface that is not among the twenty, and lists what it found in the PR.
+
+*The construction* (P0, `#11-vm-ordinary-object-construction-states-its-kind`). `ObjectKind::Ordinary` becomes
+`ObjectKind::Ordinary(OrdinaryToken)` (NEW), where `OrdinaryToken` is a zero-sized struct with a private field,
+defined in `vm/ordinary.rs` (NEW). Rust then lets any module match `Ordinary(_)` and lets only that module build
+one, so no `Object { kind: ObjectKind::Ordinary, .. }` literal can be written anywhere else: enforcement is by
+visibility, with no trip-wire and no list. The module offers the constructors, each named for what the object is:
 
 | Constructor (all NEW, on `VmInner`) | For |
 |---|---|
@@ -284,50 +340,23 @@ the constructors, each named for what the object is:
 | `alloc_prototype_object(parent)` | an intrinsic or interface prototype object |
 | `alloc_namespace_object()` | a namespace (`Math`, `JSON`, `WebAssembly`); `create_object_with_methods` calls it |
 | `alloc_dictionary_object()` | the result WebIDL defines as a dictionary, a record or `object` (a `toJSON` result, an iterator result) |
-| `alloc_platform_object(interface, proto)` | an instance of an interface; `promote_to_platform(id, interface)` for a receiver that `do_new` made, beside `promote_to_error` |
+| `alloc_platform_object(interface, proto)` | an instance of an interface; it takes over the literals S2a-2 wrote |
 
 Measured at the base: 166 literals in 118 files under `vm/` outside tests, 144 of them in 101 files under
 `vm/host/`, 7 more in 4 test files, and about 30 calls of `create_object_with_methods` (`git grep -n 'kind:
-ObjectKind::Ordinary' origin/main -- crates/script/elidex-js/src/vm`, verified 2026-12-25). P0 rewrites all of them
-and changes no behaviour: in P0 `alloc_platform_object` still gives the object the `Ordinary` kind, and
-`PlatformInterface` exists with the twenty. S2a changes that one function body and `promote_to_platform` to the new
-kind. After P0 a new host object cannot be written without one of five words at its creation.
-
-*The census* (test `platform_object_census` (NEW), S2a). Walk the own properties of the global object in the window
-realm and the worker realm; every function with an object `prototype` is an interface object or an ECMAScript
-constructor. For each name the test needs a recipe that yields an instance, or an entry `NoInstance(reason)`; a name
-with neither fails the test and is printed. The walk also takes the values: every object that a global property
-holds or its getter returns (`location`, `navigator`, `performance`), and one level further, what the accessors on
-that object's prototype return (`navigator.plugins`). A value of kind `Ordinary` fails unless it is in the test's
-list of namespace objects (`Math`, `JSON`, `Reflect`, ...). For each instance: its kind is not `Ordinary` unless the constructor is
-`Object` itself or a script-defined class, and `structuredClone(instance)` either throws `DataCloneError` or returns
-an object of the same kind. `PlatformInterface::ALL` (NEW), checked against an exhaustive `match`, is walked the
-same way with an exhaustive recipe function, so a variant with no recipe does not build. Nothing is skipped
-silently: the test prints the count of recipes and of `NoInstance` entries, and S2a's acceptance records both.
-
-*Coverage of the twenty, class by class.* Seven of the twenty have an interface object; for the other thirteen no
-interface object was found (search for the interface's name as a string and for `install_interface` calls, verified
-2026-12-25; the census corrects it). So a walk of constructors alone would miss most of them, which is why the census
-takes values as well.
-
-| Class | Members | Construction | Census |
-|---|---|---|---|
-| a. has an interface object, built by a host allocation | Clients; DOMException, DOMRect, DOMRectReadOnly and ImageData made by the engine | the site must pick a constructor | by constructor |
-| b. has an interface object, receiver made by `do_new` | CountQueuingStrategy, ByteLengthQueuingStrategy; `new` of DOMException, DOMRect, DOMRectReadOnly, ImageData | not seen: the allocation is `do_new`'s, correctly an ordinary object | by constructor: a constructible interface object is a global |
-| c. no interface object, reachable from the global object | Navigator, PluginArray, MimeTypeArray, WorkerNavigator, WorkerLocation, Location, History, Performance | the site must pick | by value |
-| d. no interface object, handed out by a method or a callback | ResizeObserverEntry, ResizeObserverSize, IntersectionObserverEntry, MutationRecord, TextMetrics | the site must pick | these five through the recipes of `PlatformInterface::ALL`; blind for a later interface of this class |
-
-What remains is an interface of class d that is added later, and there it is not a forgotten mark but a wrong word:
-a site that calls an interface instance a dictionary or an ordinary object. It is written at the site, in one of two function names. S2a's review
-reads every call of `alloc_dictionary_object` and every `alloc_ordinary_object` under `vm/host/` once and lists them in
-the PR. The class disappears when its members get interface objects (§7.2), after which the census sees them.
+ObjectKind::Ordinary' origin/main -- crates/script/elidex-js/src/vm`, verified 2026-12-25). After P0 a class-d
+interface that says nothing does not compile. What is left then is not a forgotten mark but a wrong word: a site
+that calls an interface instance a dictionary or an ordinary object. It is written at the site, in one of two
+function names; P0's review reads every call of `alloc_dictionary_object` and of `alloc_ordinary_object` under
+`vm/host/` and lists them. The class itself disappears when its members get interface objects (§7.2), after which
+the census sees them.
 
 **Rejected: a census against the IDL** (a generated list of interface names, searched for as words in `vm/host/`,
 with an exception list and a job that regenerates it). It is a text search: it misses exactly the object whose code
-does not name its interface, and it is tooling to keep. The construction fails earlier (at compile), needs no list,
-and leaves a smaller residue. Rank: design principle (Security by structure; One issue, one way).
+does not name its interface, and it is tooling to keep. The construction fails at compile, needs no list, and leaves
+a smaller residue. Rank: design principle (Security by structure; One issue, one way).
 
-**What `PlatformObject` must do where code looks at the kind** (read at `bebc18dd8`; S2a re-runs the two greps):
+**What `PlatformObject` must do where code looks at the kind** (read at `bebc18dd8`; S2a-2 re-runs the two greps):
 
 | Site | Today for `Ordinary` | For `PlatformObject` |
 |---|---|---|
@@ -343,25 +372,22 @@ and leaves a smaller residue. Rank: design principle (Security by structure; One
 The other `match`es on a kind outside `vm/host/` use positive arms for callables, wrappers and iterators and a
 wildcard that means "not one of these" (`git grep -nE 'match +(&|&mut )?.*\.kind' origin/main --
 crates/script/elidex-js/src/vm | grep -v tests | grep -v /host/`, verified 2026-12-25: 17 files). Of
-those, `ops_element.rs`, `gc/trace.rs` and the files in the table were read; the rest were not, and S2a's acceptance
+those, `ops_element.rs`, `gc/trace.rs` and the files in the table were read; the rest were not, and S2a-2's acceptance
 is that each is read and its answer for the new kind is recorded in the PR. Because three of the twenty are on hot
-paths, S2a measures property access (§4.7).
+paths, S2a-2 measures property access (§4.7).
 
 **The twenty** (source: read of main, three confirmed by a run): sixteen not serializable — Clients, Navigator,
 PluginArray, MimeTypeArray, WorkerNavigator, WorkerLocation, Location, History, Performance, ResizeObserverEntry,
 ResizeObserverSize, IntersectionObserverEntry, MutationRecord, TextMetrics, CountQueuingStrategy,
-ByteLengthQueuingStrategy — throw `DataCloneError` from S2a (`#11-structured-clone-ordinary-platform-objects`,
-closed by S2a). Four serializable — DOMException, DOMRect, DOMRectReadOnly, ImageData — get the kind in S2a and
-throw `DataCloneError` until their steps land (VM-defined; a defect against step 20 that replaces a silent plain
-object): DOMRect and DOMRectReadOnly by P1 (`#11-domrect-serializable`), ImageData by P1
-(`#11-imagedata-serializable`), DOMException by its slot's owner (`#11-domexception-serializable`), for whom it is
-one entry in the steps table after S2a. The list is evidence, not the mechanism: finding a twenty-first is what the
-census is for.
+ByteLengthQueuingStrategy — throw `DataCloneError` from S2a-2. Four serializable — DOMException, DOMRect,
+DOMRectReadOnly, ImageData — get the kind and their steps in S2a-2 together, so each goes from a plain-object clone
+to a clone of its own interface with no exception in between. The list is evidence, not the mechanism: finding a
+twenty-first is what the census is for.
 
 **Same mechanism as `#11-vm-host-receiver-brand-check-unification`?** Yes for these objects, no shared code now: a
 receiver check asks the same question and `kind == PlatformObject(i)` answers it, but that program's subject is
 entity-bodied receivers (`HostObject`), whose interface comes from the entity, and it owns the form of the check;
-S2a changes no receiver check and adds no second form.
+S2a-2 changes no receiver check and adds no second form.
 
 ### §4.3 Keys on the record
 
@@ -395,7 +421,8 @@ does and stops at the last node that exists; what is left is the *tail*: zero or
 the last name. It returns `InjectedKey { holder: NodeId, tail: Vec<Str>, key: f64 }` (NEW) and has changed nothing.
 - If the holder keeps properties (`Object`; `Array`, in `named`; `Error`, in `extra`), `commit` writes it: one new
   `Node::Object` per missing hop, each the property of the one before, the first a property of the holder, the
-  Number in the last. Every new node is reachable from the root.
+  Number in the last. Every new node is reachable from the root, and every name goes through the record's string
+  table, so a name the record already holds is not entered twice.
 - If the holder keeps none (a Date, a wrapper, a Map, a buffer), nothing is added to the record, not even the
   hop objects: §7.2 creates them on the clone, and §6.1 step 4's serialization drops them with the property that
   held them. The `InjectedKey` is passed to the index-key extraction of this one store operation instead. There,
@@ -414,13 +441,14 @@ the cursor's current entry; `outcome_of`, `create_record` and the cursor snapsho
 
 ### §4.4 Bytes
 
-- **Layout, version 1.** Byte 0 is the version. Then the node count, the root `Value`, and the nodes in id order;
-  integers are LEB128, numbers are 8 little-endian bytes, strings are a code-unit count and UTF-16LE. Each node and
-  each `Value` starts with a tag byte; `Field::Secret` has its own tag.
+- **Layout, version 1.** Byte 0 is the version. Then the string table (a count, then each string as a code-unit
+  count and UTF-16LE), the node count, the root `Value`, and the nodes in id order; integers are LEB128, numbers are
+  8 little-endian bytes. Each node and each `Value` starts with a tag byte; `Field::Secret` has its own tag.
 - **Canonical only.** The decoder rejects what the encoder never writes: a non-minimal integer, a NaN other than the
-  canonical one, trailing bytes, a node unreachable from the root, duplicate property names in an `Object`, `Array`
-  elements out of order or at or beyond `length`, an unknown tag or version. So decode(b) = Ok(r) implies
-  encode(r) = b, which is the oracle for the tests below.
+  canonical one, trailing bytes, a node unreachable from the root, a string that is unused or equal to another in
+  the table, duplicate property names in an `Object`, an `Array` whose `sparse` is out of order, at or beyond
+  `length`, or starts where `dense` ends (that element belongs to the run), an unknown tag or version. So
+  decode(b) = Ok(r) implies encode(r) = b, which is the oracle for the tests below.
 - **Untrusted input.** Every count is checked against the bytes that remain before anything is allocated, so
   allocation is at most a fixed multiple of the input length (the multiple is asserted in a test; *not run*). Every
   `NodeId` is checked against the node count. A `View` must name an `ArrayBuffer` node with a lower id, lie within
@@ -493,57 +521,84 @@ the cursor's current entry; `outcome_of`, `create_record` and the cursor snapsho
   object; the cursor's `key` and `primaryKey` stay the snapshot made once per position.
 - **Entry points.** All explicit keys pass `js_to_idb_key` (`git grep -n 'js_to_idb_key(' --
   crates/script/elidex-js/src/vm/host/indexeddb` → `cursor.rs` ×3, `factory.rs` ×2, `key_range.rs` ×6,
-  `object_store.rs` ×1, `value.rs` ×1, verified 2026-12-25), so K1 changes one function for `cmp`, the key range
+  `object_store.rs` ×1, `value.rs` ×1, verified 2026-12-25), so KEY changes one function for `cmp`, the key range
   constructors, `put` / `add` keys, `get`, `delete`, `continue`, `continuePrimaryKey`. Keys read from a value pass
   `convert` in `key_path.rs`, completed in S2b on the record: `KeyPathEval::Unsupported`, `holds_date` and the
   `Option` in `CheckedPutKey` are deleted there.
 
 ### §4.7 Tests and the measurements
 
-Tests are per PR in §5. Two measurements, both *not run*; no number is predicted here.
+Tests are per child in §5. The measurements are *not run*; no number is predicted here.
+- **Bound.** Every measured number is at most 1.05 times its merge-base, on the same machine: `put`, `get`,
+  `getAll`, property access, `structuredClone`. Past it is a stop, not a note: the PR does not merge, and the numbers
+  go to the project's PM.
+- **S2a-1, `structuredClone`.** Four shapes: a small object (five properties), a large Array (100,000 Numbers), deep
+  nesting (1,000 levels of one-property objects), an object with many strings (300 properties whose values are
+  strings of 20 to 40 code units). This is the riskiest number of the program: one pass becomes two (value → record
+  → value), and where `clone_value` passes a string's pool handle through, the serializer copies its code units and
+  the deserializer interns them again.
+- **The layout is chosen for it** (§4.1): the dense run for the Array shape, the string table for property names and
+  strings.
+- **The one remedy if a shape is still over.** The serializer returns, beside the record, the pool handle of each
+  string-table entry in table order (`Vec<StringId>`, not part of the record, never encoded). A deserialize in the
+  same VM — `structuredClone`, `window.postMessage`, the clone for storage — takes that list and interns nothing.
+  Pool handles are permanent, so the list cannot dangle. It is the same serializer and the same deserializer with
+  one optional argument; no second path. If a shape is over with it, the bound's stop applies.
+- **A prototype before this plan is frozen**, on the large Array and on the object with many strings (the shape most
+  likely to be over), built and run by the driver. To be a fair
+  number it contains: the real `Value` and `Node::Array` with the dense run, and `Builder::finish` (NEW) with its
+  validation; the serializer's own-key snapshot and one ownership check and one Get per element, as step 28.4
+  requires (no direct read of the element store); the memo insert and the rooting of the source; the deserializer's
+  allocation, `array_set_length` and one write per element with the result rooted; a release build, the same GC
+  setting as a native call, and `clone_value` measured in the same run on the same Array. It reports the ratio for
+  an Array of Numbers, for the same Array with every tenth element a hole, and for the many-strings object with and
+  without the remedy above.
+- **S2a-2, property access.** At its merge-base and head: a loop reading `location.href`, `navigator.userAgent` and
+  calling `performance.now()`, and `Object.keys` / `for-in` over `navigator` and over a plain object as the control.
 - **S2b, storage.** A bench `idb_put_get` (NEW) beside the existing benches of `elidex-js`, in a store without and
-  with one index, at S2b's merge-base and at its head on the same machine: (1) 10,000 `put` then 10,000 `get` of a
-  small object (`{a: [1, "x", null, true]}`); (2) the same with a larger value, 300 properties whose values are
-  strings of 20 to 40 code units; (3) `getAll` over 1,000 records of each value. (2) and (3) are where the new form
-  could lose: strings are UTF-16 in the record, and every read decodes and then deserializes.
-- **S2a, property access.** At S2a's merge-base and head: a loop reading `location.href`, `navigator.userAgent` and
-  calling `performance.now()`, and `Object.keys` / `for-in` over a `navigator`-like platform object and over a plain
-  object as the control.
-- **Bound.** Not slower than the merge-base by more than 10 % on any number; a larger loss is explained in the PR
-  before merge, not waved through.
+  with one index: (1) 10,000 `put` then 10,000 `get` of a small object (`{a: [1, "x", null, true]}`); (2) the same
+  with the many-strings object above; (3) `getAll` over 1,000 records of each value. (2) and (3) are where the new
+  form could lose: strings are UTF-16 in the record, and every read decodes and then deserializes.
 
 ### §4.8 Collisions
 
-One line each. **Native-error program**: E1 has landed and `clone_error` is as S2a reads it; E2 edits what
-`error_intrinsic_prototype` returns and the serializer calls it, so no shared line, but whoever lands second merges
-main over the other's edit to `classify`'s visibility. **DOMException's kind** is contested: S2a makes it
-`PlatformObject`, while E2 gives DOMException [[ErrorData]]; step 18 reads "has [[ErrorData]] and is not a platform
-object", so both hold if E2's predicate accepts that kind. That answer is VM P4's, and having it is an entry
-condition of S2a (§5.4). **Labels**: the connection-queue plan
-(`docs/plans/2026-12-idb-connection-transaction-queue.md`) uses "K1" for an item of its own; here K1 is the key PR.
-**P0 and every lane that edits `vm/`**: it touches the files counted in §4.2, one call per literal, so it lands in a slot agreed with
-the other lanes, when few open PRs touch `vm/`, and a branch that is open then rewrites its own new literals when it merges main.
+**Native-error program.** S2a-1 lands before E2 (agreed with VM P4). `clone_error` is gone after S2a-1, and what it
+did lives in two places: the serializer's Error branch (the `name` Get, the `message` conversion, the accompanying
+data) and the deserializer's Error branch (the prototype, the attributes). The deserializer picks the prototype by
+calling `error_intrinsic_prototype(name)`, as `clone_error` does today; E2 changes that function's body, so it needs
+almost no edit in the two new files. An E2 edit that was aimed at `clone_error` goes to whichever of the two
+branches holds the step.
+**DOMException's kind** is `PlatformObject(DOMException)`, agreed with VM P4, who owns `#11-vm-error-iserror`. A
+DOMException has [[ErrorData]] (Web IDL, internally create a new object implementing the interface, step 5) and is a
+platform object, so step 18 of HTML §2.7.4 leaves it to the platform-object steps, while the operations that ask
+only for [[ErrorData]] must still see it. S2a-2 therefore adds `ObjectKind::has_error_data()` (NEW) = `Error |
+PlatformObject(DOMException)`, an exhaustive `match`, used by step 8 of Object.prototype.toString
+(`vm/natives_symbol.rs`) and later by Error.isError; `classify` does not use it.
+**P0 and every lane that edits `vm/`**: it touches the files counted in §4.2, one call per literal, so it lands in a
+slot agreed with the other lanes, when few open PRs touch `vm/`, and a branch that is open then rewrites its own new
+literals when it merges main. Its form is agreed with VM P4 first: the receiver `do_new` makes and
+`promote_to_error` are also the native-construct work's.
 
 ## §5. The PRs
 
 ### §5.1 S1 — the crate
 
 - **Scope.** `crates/core/elidex-serialized-value/` (NEW): `lib.rs`, `value.rs` (types of §4.1, `Builder` with
-  `reserve` / `fill` / `finish`, validation shared with the decoder), `bytes.rs` (`encode`, `decode`). Workspace
-  `Cargo.toml` member and dependency lines. No dependency of its own. `docs/architecture/core.md` gains the crate.
-- **Lines.** 700 production (types and builder 250, validation 100, encode 130, decode 220), tests 400.
+  `reserve` / `fill` / `finish` and the string table, validation shared with the decoder), `bytes.rs` (`encode`,
+  `decode`). Workspace `Cargo.toml` member and dependency lines. No dependency of its own.
+  `docs/architecture/core.md` gains the crate.
+- **Lines.** 760 production (types and builder 280, validation 110, encode 140, decode 230), tests 400.
 - **Deletes.** Nothing.
-- **No consumer in S1.** S1 merges only when S2a's PR is open and its plan section has passed review, so the gap is
-  one review cycle. If S2a is then reopened and has not merged 14 days after S1, S1 is reverted and re-lands with
-  S2a: an unused crate is not kept, and the revert is free because no bytes are frozen (§4.4).
+- **No consumer in S1.** S1 merges directly before S2a-1, once S2a-1's PR exists.
 - **Acceptance.** (1) One test per row of §4.1's table builds the record and round-trips it through bytes; with a
   cycle, a shared node, two views on one buffer, a hole at the start, middle and end, an Array with a named
-  property, an unpaired surrogate as a value and as a property name, `-0`, NaN, a 2,000-deep chain. (2) The
-  canonical-only list of §4.4, one rejected input each. (3) The mutation test of §4.4. (4) `cargo tree -p
-  elidex-serialized-value` shows no workspace crate (*not run*).
-- **Red today**: none (new code). The reds this type exists for are S2b's.
+  property, an unpaired surrogate as a value and as a property name, `-0`, NaN, a 2,000-deep chain, one string used
+  as a value and as a property name in many objects (one table entry). (2) The canonical-only list of §4.4, one
+  rejected input each. (3) The mutation test of §4.4. (4) `cargo tree -p elidex-serialized-value` shows no workspace
+  crate (*not run*).
+- **Red today**: none (new code).
 
-### §5.2 K1 — keys
+### §5.2 KEY — Date and binary keys
 
 - **Scope.** `crates/dom/elidex-indexeddb/src/key.rs` (`Binary`, UTF-16 strings, bytes of §4.6);
   `vm/host/indexeddb/value.rs` (`js_to_idb_key`, `idb_key_to_js`); the sites that build or read `IdbKey::String`
@@ -551,58 +606,81 @@ the other lanes, when few open PRs touch `vm/`, and a branch that is open then r
 - **Lines.** 200 added, 30 deleted (the surrogate refusal, the Date-as-number arm, the module note in `value.rs`).
 - **Acceptance, with today's result** (rows of the 15-key measurement at main): for Date, ArrayBuffer, Uint8Array,
   Uint16Array, DataView, an empty buffer, `[Date]`, `[ArrayBuffer]` — `cmp`, `only`, `bound`, out-of-line `put`,
-  `get`, `delete`, index `getKey` each throw `DataError` today and pass after K1; `getAllKeys` and `openCursor`
+  `get`, `delete`, index `getKey` each throw `DataError` today and pass after KEY; `getAllKeys` and `openCursor`
   return the key as a Date or an ArrayBuffer. A key string with an unpaired surrogate: `DataError` today, a key
   after. An invalid Date and a detached buffer: `DataError` before and after. Backend: the key table test of the
   U+0000 PR extended with binary keys holding 0x00 and 0xFF, alone and in arrays: bytes read back and sort as
   `Ord` does. In-line and indexed `put` rows stay `DataCloneError` (the value is refused) until S2b.
 
-### §5.3 P0 — constructors for ordinary objects
+### §5.3 S2a-1 — one serializer, and `clone_value` deleted
 
-- **Scope.** `vm/ordinary.rs` (NEW): `OrdinaryToken`, the five constructors and `promote_to_platform` of §4.2,
-  `PlatformInterface` with the twenty. `vm/object_kind.rs`: `Ordinary(OrdinaryToken)`. Every literal under `vm/`
-  (the counts are in §4.2) becomes a constructor call; the ten sites that name the variant without building
-  it match `Ordinary(_)`. No behaviour changes: the twenty still have the `Ordinary` kind after P0.
-- **Lines.** 280 added (the module 110, one call per site), 1,000 deleted (each literal is five to six lines).
-- **How.** A rewrite by a script kept in the PR's notes, which holds the choice per site as data; when main moves, the
-  script is run again on the new main instead of repairing by hand. The PR opens and closes within a day; which constructor
-  a site gets is decided per site and is the content of the review. Other lanes edit the same files; a new literal that arrives with main does not compile, so none is
-  missed.
-- **Acceptance.** (1) `git grep -n 'ObjectKind::Ordinary' -- crates/script/elidex-js/src/vm` shows construction in
-  `vm/ordinary.rs` only. (2) A compile-fail check: a literal written outside that module does not build (a
-  `compile_fail` doctest on `OrdinaryToken`). (3) The `elidex-js` suite is unchanged, with no expectation edited.
-  (4) The PR lists, per constructor, the count of sites; the calls of `alloc_dictionary_object` and of
-  `alloc_ordinary_object` under `vm/host/` are listed by file for the read S2a owes (§4.2).
-- **Red today**: (2) — the literal compiles anywhere.
+- **Entry conditions.** S1 merged; the prototype of §4.7 measured and within the bound.
+- **Scope.** `vm/host/serialized_value/` (NEW directory): `serialize.rs`, `deserialize.rs`, `classify.rs`
+  (`CloneKind`, `classify` and `data_clone_error`, moved unchanged), `interfaces.rs` (the steps table; entries Blob
+  and CryptoKey, which `clone_blob` and `clone_crypto_key` implement today). The four callers move:
+  `native_structured_clone` (`vm/host/structured_clone_binding.rs`) and `window.postMessage`
+  (`vm/host/pending_tasks.rs`) to deserialize(serialize(v)); `clone_for_storage` (`vm/host/indexeddb/value.rs`) the
+  same; `check_pending_transfer` to a serialize whose record is discarded, with the transfer buffers entered in the
+  memo first. `vm/host/structured_clone.rs` is deleted.
+- **Requirements.** The deserializer's Error branch picks the prototype with `error_intrinsic_prototype(name)`
+  (§4.8). The serializer checks a view's buffer for detachment before it looks the buffer up in the memo, as
+  `clone_array_buffer` does. A buffer backed by Wasm memory is read with `array_buffer_bytes`, as today.
+- **Lines, by part** (read off `structured_clone.rs`, 876 lines at the base). Added: serializer 450 (the walk and
+  frames 300, the Error branch 60, buffers and views 60, the transfer mode 30); deserializer 330; steps of Blob 30
+  and CryptoKey 100; callers and `check_pending_transfer` 60 — 970. Moved: `classify` and its helper, 285. Deleted:
+  `clone_value` 13, `remember` 12, `clone_recursive` 84, `alloc_memoized_wrapper` 14, the `clone_*` helpers 357, the
+  module header and imports 66, the old `check_pending_transfer` 35, call-site lines 10 — 590, and the 285 moved.
+  The CryptoKey figure is the least certain: `CryptoKeyData` (algorithm, usages, material) was not read past its
+  five fields.
+- **Deletes.** `clone_value`, `clone_recursive`, `remember`, `alloc_memoized_wrapper`, `clone_properties`,
+  `clone_enumerable_properties`, `clone_collection`, `clone_regexp`, `clone_error`, `clone_array_buffer`,
+  `clone_blob`, `clone_crypto_key`, `clone_typed_array`, `clone_data_view`.
+- **Acceptance.**
+  1. *Results fixed before the switch.* The PR's first commit adds a table test of `structuredClone` over the 40
+     values of the measurement and the cases of `tests_structured_clone.rs`, with the expected value of each row
+     written out and passing on `clone_value`: rows that are right are green, rows that are wrong today are named
+     and marked red with the reason. The switch comes in a later commit; the PR body lists every row whose result
+     changes. Expected to change: 2,000 levels (`RangeError` today), and the order of getter calls where it differs.
+  2. *Order, as a `structuredClone` test.* An object whose getters log, nested in a Map inside an Array, logs each
+     getter once in the order of HTML §2.7.4 step 28; a getter that deletes a later property; a getter that empties
+     a Map being walked; a getter that drops the last reference to a later value and forces a collection. The same
+     table runs through `put`.
+  3. *Transfer.* `check_pending_transfer` keeps today's order and exception types: an invalid or duplicate
+     transferable (`DataCloneError`), then the serialize with its getters and errors, then a detached buffer
+     (`DataCloneError`), then the VM-defined refusal. One test per position shows which error wins when two apply.
+     It moves no closer to §2.7.8 here; the VM still supports no transferable.
+  4. A collection forced after each allocation of the deserializer (by whatever means `tests_indexeddb_gc.rs` forces
+     one today; *not read*).
+  5. The four `structuredClone` shapes of §4.7 within the bound.
+  6. The IndexedDB suite, `tests_structured_clone.rs`, `tests_error_data.rs` and the `postMessage` tests pass with
+     no expectation edited other than the rows listed under 1.
+- **Red today**: `structuredClone` of 2,000 levels throws `RangeError` (measured).
 
-### §5.4 S2a — the VM side
+### §5.4 S2a-2 — the kind, the census, the four serializable interfaces
 
-- **Entry conditions.** S1 and P0 merged; VM P4's answer on DOMException's kind (§4.8) recorded in this memo.
-- **Scope.** `vm/host/serialized_value/` (NEW directory): `serialize.rs`, `deserialize.rs`, `interfaces.rs` (the
-  steps table; entries Blob and CryptoKey, which `clone_blob` and `clone_crypto_key` implement today).
-  `vm/object_kind.rs`: `ObjectKind::PlatformObject`. `vm/ordinary.rs`: `alloc_platform_object` and
-  `promote_to_platform` give the new kind; the constructors of class b call `promote_to_platform`.
-  `vm/ops_property.rs`: `has_plain_own_properties`. `vm/host/structured_clone.rs`: `CloneKind` and `classify` become
-  `pub(super)`, one new arm. `vm/host/indexeddb/value.rs`: `clone_for_storage` = deserialize(serialize(value)).
-- **Lines.** 1,000 added (serializer 420, deserializer 330, steps table 120, kind, promotion and audit edits 120,
-  call site 10); 60 deleted. `structured_clone.rs` is 876 lines and stays under 1,000; no file crosses it.
-- **Deletes.** Nothing of `clone_value` (§7.1). Slot `#11-structured-clone-ordinary-platform-objects` closes here.
+- **Entry conditions.** S2a-1 merged.
+- **Scope.** `vm/object_kind.rs`: `ObjectKind::PlatformObject`, `PlatformInterface` with the twenty (`name`,
+  `serialization`, `ALL`), `has_error_data` and its use in `vm/natives_symbol.rs` (§4.8). The creation sites of the
+  twenty; `promote_to_platform` in `vm/inner.rs` and its calls in the constructors of class b.
+  `vm/ops_property.rs`: `has_plain_own_properties`. `classify.rs`: one arm. `interfaces.rs`: four entries — Geometry
+  §7 (X, Y, Width, Height) for DOMRect and DOMRectReadOnly; HTML §8.11.1 (Data by sub-serialization, Width, Height,
+  ColorSpace, PixelFormat) for ImageData; Web IDL §4.4 (Name, Message, and [[Stack]] when the VM has one) for
+  DOMException.
+- **Lines.** 305 added (the enum and kind 90, sites and promotion 60, predicates 25, the four entries 130); 20
+  deleted.
 - **Acceptance.** (1) `platform_object_census` passes, with its recipe and `NoInstance` counts in the PR; before the
-  kind change the same test fails naming the members of classes a, b and c (the red is recorded). (2) The read of the dictionary and ordinary constructor calls under `vm/host/` (§4.2) is in the PR,
-  and it names class d. (3) The kind audit of §4.2: every site that grep returns has its answer recorded. (4) For every row
-  of the 40-value measurement where `structuredClone` is right today, deserialize(serialize(v)) gives the same
-  result; a table test drives both and compares. (5) Order: an object whose getters log, nested in a Map inside an
-  Array, logs each getter once in the order of step 28; a getter that deletes a later property; a getter that
-  empties a Map being walked; a getter that drops the last reference to a later value and forces a collection.
-  (6) A collection forced after each allocation of the deserializer (by whatever means `tests_indexeddb_gc.rs`
-  forces one today; *not read*). (7) 2,000 levels serialize and deserialize without `RangeError`. (8) Each of the
-  twenty gives the same `JSON.stringify` text, the same `Object.keys` and the same `for-in` order as before S2a.
-  (9) The property-access measurement of §4.7. (10) The IndexedDB suite is unchanged, except rows whose expectation
-  was a plain-object clone of one of the twenty.
+  kind change the same test fails naming the members of classes a, b and c (the red is recorded). (2) The read of
+  the `Ordinary` literals under `vm/host/` (§4.2) is in the PR with what it found. (3) The kind audit of §4.2:
+  every site that grep returns has its answer recorded. (4) `structuredClone` and `put` / `get` of DOMException,
+  DOMRect, DOMRectReadOnly and ImageData give an instance of the same interface with equal attributes; an
+  ImageData's `data` shares identity with a second reference to the same array in the graph. The table test of
+  S2a-1 gains these rows and the sixteen, each listed in the PR body as changed. (5) Each of the twenty gives the
+  same `JSON.stringify` text, the same `Object.keys` and the same `for-in` order as before. (6) The property-access
+  measurement of §4.7. (7) After `delete DOMException.prototype[Symbol.toStringTag]`,
+  `Object.prototype.toString.call(new DOMException())` is `[object Error]` (today `[object Object]`, read, not run);
+  `DOMException.prototype` itself stays `Ordinary`.
 - **Red today**: `structuredClone(new DOMException())`, `structuredClone(new DOMRect())`, `put` of either give a
-  plain object (measured); `structuredClone(navigator)` and the other fifteen give a plain object (read, not run);
-  2,000 levels throw `RangeError` from `structuredClone` — that row stays red for `structuredClone` itself until
-  its child (§7.1) and turns green for the serializer.
+  plain object (measured); `structuredClone(navigator)` and the other fifteen give a plain object (read, not run).
 
 ### §5.5 S2b — IndexedDB on the record
 
@@ -632,13 +710,24 @@ the other lanes, when few open PRs touch `vm/`, and a branch that is open then r
   not skipped by `getAll` or a cursor. `key_path.rs`'s four table tests are rewritten on records with the same
   rows. The storage measurement of §4.7.
 
-### §5.6 P1 — DOMRect, DOMRectReadOnly, ImageData
+### §5.6 P0 — constructors for ordinary objects
 
-- **Scope.** Three entries in `interfaces.rs`: Geometry §7 (X, Y, Width, Height) and HTML §8.11.1 "The ImageData
-  interface" (Data by sub-serialization, Width, Height, ColorSpace, PixelFormat). 120 lines.
-- **Acceptance.** `structuredClone` and `put` / `get` of each give an instance of the same interface with equal
-  attributes (today a plain object; after S2a `DataCloneError`); an ImageData's `data` shares identity with a
-  second reference to the same array in the graph.
+- **Entry conditions.** S2b merged; the form agreed with VM P4; a slot agreed with the other lanes (§4.8).
+- **Scope.** `vm/ordinary.rs` (NEW): `OrdinaryToken` and the five constructors of §4.2. `vm/object_kind.rs`:
+  `Ordinary(OrdinaryToken)`. Every literal under `vm/` (the counts are in §4.2) becomes a constructor call; the
+  sites that name the variant without building it match `Ordinary(_)`; the literals S2a-2 wrote for the twenty
+  become `alloc_platform_object` calls. No behaviour changes.
+- **Lines.** 280 added (the module 110, one call per site), 1,000 deleted (each literal is five to six lines).
+- **How.** A rewrite by a script kept in the PR's notes, which holds the choice per site as data; when main moves,
+  the script is run again on the new main instead of repairing by hand. The PR opens and closes within a day; which
+  constructor a site gets is decided per site and is the content of the review. A new literal that arrives with main
+  does not compile, so none is missed.
+- **Acceptance.** (1) `git grep -n 'ObjectKind::Ordinary' -- crates/script/elidex-js/src/vm` shows construction in
+  `vm/ordinary.rs` only. (2) A compile-fail check: a literal written outside that module does not build (a
+  `compile_fail` doctest on `OrdinaryToken`). (3) The `elidex-js` suite is unchanged, with no expectation edited.
+  (4) The PR lists, per constructor, the count of sites, and by file the calls of `alloc_dictionary_object` and of
+  `alloc_ordinary_object` under `vm/host/`, each read once for an interface instance under the wrong word (§4.2).
+- **Red today**: (2) — the literal compiles anywhere.
 
 ## §6. Checks
 
@@ -668,44 +757,39 @@ worker child needs. All rows choose the same design.
 
 ## §7. Deferred, with receivers
 
-### §7.1 The period with two serializers
+### §7.1 One serializer; two JSON paths remain
 
-After S2a the VM has `clone_value` and the serializer / deserializer pair. Three children of
-`#11-vm-structured-clone-layering-seam` end that; the umbrella mints their ids, and this plan names what each deletes:
+From S2a-1 the VM has one serializer and one deserializer, and `structuredClone`, `window.postMessage` and
+IndexedDB use them. Two paths still write JSON in their place. Each is a child of
+`#11-vm-structured-clone-layering-seam`; the umbrella mints the ids, and this plan names what each deletes:
 
 | Child | Moves | Deletes |
 |---|---|---|
-| clone on the record | `structuredClone` and `window.postMessage` (`structured_clone_binding.rs`, `pending_tasks.rs`) to deserialize(serialize(v)); `check_pending_transfer` to a serialize that is discarded | `clone_value`, `clone_recursive`, `remember`, every `clone_*` helper; `classify` moves beside the serializer |
 | history on the record | `history.state` bytes = `encode` / `decode` | the JSON bodies of `structured_serialize_for_storage` and `structured_deserialize`; closes `#11-history-state-structured-serialize-fidelity` |
 | worker messages on the record | `serialize_message`, `dispatch_worker_message`, the service-worker senders and receiver; the message type of `elidex-api-workers` carries a `SerializedValue` | `stringify_for_structured_shortcut` and the `RejectDate` mode (last caller); closes `#11-worker-structured-serialize` |
 
-Until the second and third land, a platform object in `history.state` or a worker message is still written as `{}`.
+Until they land, a platform object in `history.state` or a worker message is still written as `{}`.
 
 ### §7.2 Slots
 
 | Slot | Why deferred | Trigger | Re-eval |
 |---|---|---|---|
-| `#11-structured-clone-ordinary-platform-objects` | closed by S2a | S2a | 2027-01-31 |
-| `#11-domrect-serializable` | steps are separable from recognition | S2a landed | 2027-01-31 |
-| `#11-imagedata-serializable` | same | S2a landed | 2027-01-31 |
-| `#11-domexception-serializable` | stays with its owner; one steps-table entry after S2a | S2a landed | per live ledger |
-| `#11-file-filelist-serializable`, `#11-wasm-module-serializable` | unchanged; S2a gives them the carrier | S2a landed | per live ledger |
-| `#11-structured-clone-error-record-fidelity` | unchanged: `Node::Error` carries what `clone_error` copies | E2 | per live ledger |
+| `#11-structured-clone-ordinary-platform-objects` | closed by S2a-2 | S2a-2 | 2027-01-31 |
+| `#11-domrect-serializable`, `#11-imagedata-serializable`, `#11-domexception-serializable` | closed by S2a-2, with the kind | S2a-2 | 2027-01-31 |
+| `#11-vm-ordinary-object-construction-states-its-kind` (Owner CI/tools) | P0: wide, meets every lane that edits `vm/`, and its form is shared with the native-construct work; until it lands a new class-d interface that omits the kind is caught by nothing (§4.2) | S2b landed | 2027-02-28 |
+| `#11-file-filelist-serializable`, `#11-wasm-module-serializable` | unchanged; S2a-1 gives them the carrier | S2a-1 landed | per live ledger |
+| `#11-structured-clone-error-record-fidelity` | unchanged: `Node::Error` carries what `clone_error` copied | E2 | per live ledger |
 | `#11-untrusted-parsers-without-fuzz-check` | no harness in the repository | S1 landed: add the decoder to its list | per live ledger |
-| `#11-idb-origin-backend-not-installed` | must land after S2b and K1; receives: the on-disk format starts at version 1 bytes in a BLOB column and freezes then, `Secret` sealing, Blob bytes out of line or not | its own plan | per live ledger |
-| `#11-navigator-interface-object-branding` (one program for the whole VM) | S2a gives the thirteen the kind and keeps their properties; an interface object with accessors on its prototype is a WebIDL-shape fix per interface, and it is what lets the census see class d | S2a landed | per live ledger |
+| `#11-idb-origin-backend-not-installed` | must land after S2b and KEY; receives: the on-disk format starts at version 1 bytes in a BLOB column and freezes then, `Secret` sealing, Blob bytes out of line or not | its own plan | per live ledger |
+| `#11-navigator-interface-object-branding` (one program for the whole VM) | S2a-2 gives the thirteen the kind and keeps their properties; an interface object with accessors on its prototype is a WebIDL-shape fix per interface, and it is what lets the census see class d | S2a-2 landed | per live ledger |
 | resizable buffers and length-tracking views in the record | the VM has neither (§4.1) | the PR that adds them to the VM | with that PR |
 | shared buffers and transfer in the record | not in the VM | `#11-messageport-transfer` | per live ledger |
 
-## §8. Decisions, and what is open
+## §8. What is open
 
-**Decided.** K1 lands before S2b and S2 is S2a + S2b (§1). DOMException's kind stays
-`PlatformObject`, with VM P4's answer an entry condition of S2a (§4.8, §5.4). `#11-domexception-serializable` stays
-with its owner. No resizable field in the record (§4.1); the twenty stringify by the object path and a test pins it
-(§4.2); `serde` and `serde_json` leave `elidex-indexeddb` (§5.5).
-
-**Open.**
-- VM P4's answer on DOMException's kind (blocks S2a, not S1, K1 or P0).
-- Not verified, each owed by the PR named: which of the twenty have an interface object, and so the split
-  between the classes of §4.2 (P0's site list and S2a's census); the kind-`match` sites not read here (S2a); whether
-  `ObjectKind` derives `Clone`, which decides whether `OrdinaryToken` may (P0); every line estimate.
+- **Before the plan is frozen:** the prototype of §4.7.
+- **Not verified, each owed by the child named.** The `CryptoKeyData` conversion and so S2a-1's size; whether the
+  string pool can intern from UTF-16 without a second copy, which decides how much the string table alone buys
+  (S2a-1); which of the twenty have an interface object, and so the split between the classes of §4.2 (S2a-2's
+  census); the kind-`match` sites not read here (S2a-2); whether `ObjectKind` derives `Clone`, which decides whether
+  `OrdinaryToken` may (P0); how `tests_indexeddb_gc.rs` forces a collection; every line estimate.
