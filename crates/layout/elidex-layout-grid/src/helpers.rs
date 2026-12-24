@@ -379,7 +379,8 @@ fn scroll_container_minimum(
 /// are treated as auto so that intrinsic content sizing takes over. Their maximum is written
 /// `max-content`, which §12.5 treats like `auto`: such a track is not stretched (§12.8).
 /// A percentage inside `minmax()` is a fixed 0 and not yet `auto`
-/// (#11-grid-track-ignores-minimum-contribution).
+/// (#11-grid-track-ignores-minimum-contribution). Only the maximum beside an `auto` minimum is
+/// written `max-content` too: as a fixed 0 it would limit the contributions of items to 0.
 pub(crate) fn percentage_tracks_to_auto(defs: Vec<TrackSize>) -> Vec<TrackSize> {
     let auto = || {
         TrackSize::MinMax(
@@ -395,6 +396,11 @@ pub(crate) fn percentage_tracks_to_auto(defs: Vec<TrackSize>) -> Vec<TrackSize> 
         .map(|def| match def {
             TrackSize::Percentage(_) => auto(),
             TrackSize::FitContent(cap) if cap.used_value(None).is_none() => auto(),
+            TrackSize::MinMax(min, max)
+                if *min == TrackBreadth::Auto && matches!(*max, TrackBreadth::Percentage(_)) =>
+            {
+                auto()
+            }
             TrackSize::MinMax(min, max) => TrackSize::MinMax(fixed(min), fixed(max)),
             other => other,
         })

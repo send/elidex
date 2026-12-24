@@ -71,6 +71,9 @@ fn several_rows() {
         = B3-two-auto
         G;min-height:300px{20}{50}
         0 0 300 300 | 0 0 300 135 | 0 135 300 165
+        = two implicit rows minmax(auto, 1fr): each fr is 300 / 2, above both contents
+        G;min-height:300px;grid-auto-rows:minmax(auto,1fr){20}{50}
+        0 0 300 300 | 0 0 300 150 | 0 150 300 150
         = B3-center
         G;min-height:300px;align-content:center;grid-template-rows:20px 20px{10}{10}
         0 0 300 300 | 0 130 300 20 | 0 150 300 20
@@ -107,6 +110,22 @@ fn several_rows() {
         = max-height, a min-content minimum
         G;max-height:20px;grid-template-rows:minmax(min-content,1fr){40}
         0 0 300 20 | 0 0 300 40
+        ",
+    );
+}
+
+/// Two rows of 80 in a grid of 100 leave -60. By default the alignment is unsafe (CSS Align 3
+/// §4.4.1): `center` starts the rows at -60 / 2. `safe` starts them at 0.
+#[test]
+fn aligned_rows_above_max_height() {
+    check(
+        "
+        = center
+        G;max-height:100px;align-content:center{80}{80}
+        0 0 300 100 | 0 -30 300 80 | 0 50 300 80
+        = safe center
+        G;max-height:100px;align-content:safe center{80}{80}
+        0 0 300 100 | 0 0 300 80 | 0 80 300 80
         ",
     );
 }

@@ -68,6 +68,21 @@ impl ResolvedTrack {
         }
     }
 
+    /// The base size (§12.5 step 2) that the track, with an `auto` minimum, takes from an item in
+    /// it with the minimum contribution `minimum`. In an indefinite space this is the limited
+    /// min-content contribution: at most the fixed max track sizing function or the argument of
+    /// `fit-content()`, and at least the minimum contribution.
+    fn base_for_minimum(&self, minimum: f32, min_content: f32, definite: bool) -> f32 {
+        if definite {
+            return minimum;
+        }
+        let cap = match self.max_fn {
+            TrackBreadth::Length(px) | TrackBreadth::FitContent(px) => px,
+            _ => f32::INFINITY,
+        };
+        min_content.min(cap).max(minimum)
+    }
+
     /// Effective size for a non-fr track: `max(base, limit)` when limit is
     /// finite, otherwise just `base`.
     pub(crate) fn effective_non_fr_size(&self) -> f32 {
@@ -98,7 +113,8 @@ pub(crate) struct TrackContribution {
     /// Max-content contribution (full-width layout).
     pub(crate) max_content: f32,
     /// The minimum contribution (CSS Grid 2 §12.5 step 2) where the caller knows it. `None`: the
-    /// min-content contribution stands in for it (#11-grid-track-ignores-minimum-contribution).
+    /// min-content contribution stands in for it, and for the limited min-content contribution
+    /// of an indefinite space (#11-grid-track-ignores-minimum-contribution).
     pub(crate) minimum: Option<f32>,
 }
 
@@ -266,8 +282,8 @@ fn is_intrinsic_breadth(breadth: &TrackBreadth) -> bool {
 /// 1. span=1 items set base/limit directly from min/max-content contributions
 /// 2. span>1 items distribute extra space across spanned intrinsic tracks
 ///
-/// In a `definite` space a track with an `auto` minimum takes the minimum contribution of an
-/// item where that is known, a flexible track only with `flexible_minimum`.
+/// A track with an `auto` minimum reads the minimum contribution of an item where that is known
+/// (`base_for_minimum`), a flexible track only with `flexible_minimum`.
 fn resolve_intrinsic_sizes(
     tracks: &mut [ResolvedTrack],
     contributions: &[TrackContribution],
@@ -284,15 +300,24 @@ fn resolve_intrinsic_sizes(
                 let track = &mut tracks[contrib.start];
                 if track.is_sized_by_items() {
                     let minimum = contrib.minimum.filter(|_| {
-                        definite
-                            && track.min_fn == TrackBreadth::Auto
+                        track.min_fn == TrackBreadth::Auto
                             && (flexible_minimum || !track.is_flexible())
                     });
-                    track.base = track.base.max(minimum.unwrap_or(contrib.min_content));
+                    let base = minimum.map_or(contrib.min_content, |minimum| {
+                        track.base_for_minimum(minimum, contrib.min_content, definite)
+                    });
+                    track.base = track.base.max(base);
+                    let fixed_maximum = matches!(
+                        track.max_fn,
+                        TrackBreadth::Length(_) | TrackBreadth::Percentage(_)
+                    );
                     // Set limit from max-content. For infinity limits (uninitialized),
-                    // directly replace; for finite limits, take the max.
+                    // directly replace; for finite limits, take the max. A fixed limit only
+                    // follows the base size, where the minimum contribution is known.
                     if track.limit == f32::INFINITY {
                         track.limit = contrib.max_content;
+                    } else if minimum.is_some() && fixed_maximum {
+                        track.limit = track.limit.max(track.base);
                     } else {
                         track.limit = track.limit.max(contrib.max_content);
                     }
