@@ -36,7 +36,7 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_script_session::{NavigationRequest, NavigationType};
+use elidex_script_session::{location_navigation_type, NavigationRequest, NavigationType};
 use url::Url;
 
 use super::super::coerce;
@@ -107,10 +107,13 @@ pub(super) fn native_location_get_href(
     url_component(ctx, |u| u.as_str().to_string())
 }
 
-/// Shared setter body — used by `href = …`, `assign(url)`, and `replace(url)`.
-/// `nav_type` is [`NavigationType::Replace`] for `replace` (overwrite the
-/// current session-history entry), [`NavigationType::Push`] for `href=`/`assign`
-/// (push a new one). `new_url` is the already-parsed + validated absolute target.
+/// *Location-object navigate* (HTML §7.2.4) — used by `href = …`, `assign(url)`, and
+/// `replace(url)`. `nav_type` is [`NavigationType::Replace`] for `replace`
+/// (overwrite the current session-history entry), [`NavigationType::Push`] for
+/// `href=`/`assign` (push a new one). `new_url` is the already-parsed + validated
+/// absolute target.
+///
+/// Step 3 is [`location_navigation_type`].
 ///
 /// Enqueue-only (WHATWG HTML §7.4.2.2 "Beginning navigation"): records a
 /// [`NavigationRequest`] for the shell to load, leaving `current_url` unchanged
@@ -118,9 +121,12 @@ pub(super) fn native_location_get_href(
 /// `NavigationController` owns the session-history stack, so the VM does not
 /// push/replace an entry here.
 fn set_location(ctx: &mut NativeContext<'_>, new_url: &Url, nav_type: NavigationType) {
+    let completely_loaded = ctx
+        .host_if_bound()
+        .is_none_or(|host| host.dom_shared().is_completely_loaded(host.document()));
     ctx.vm.navigation.enqueue_navigation(NavigationRequest {
         url: new_url.to_string(),
-        nav_type,
+        nav_type: location_navigation_type(nav_type, completely_loaded),
     });
 }
 

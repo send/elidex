@@ -88,13 +88,12 @@ pub(super) fn parse_grid_template_areas(input: &mut Parser) -> Vec<Declaration> 
 // Grid auto track size
 // ---------------------------------------------------------------------------
 
-/// Parse `grid-auto-columns` or `grid-auto-rows`: a single `<track-size>`.
+use elidex_plugin::css_resolve::grid::parse_auto_track_list;
+
+/// CSS Grid 2 §7.6: one or more implicit track sizes.
 pub(super) fn parse_grid_auto_track(input: &mut Parser, name: &str) -> Vec<Declaration> {
-    input
-        .try_parse(|i| -> Result<Vec<Declaration>, ()> {
-            let val = parse_track_size(i)?;
-            Ok(single_decl(name, val))
-        })
+    parse_auto_track_list(input)
+        .map(|val| single_decl(name, val))
         .unwrap_or_default()
 }
 
@@ -375,7 +374,7 @@ fn parse_grid_template_with_areas(input: &mut Parser) -> Result<Vec<Declaration>
     }
 
     // Build row track value
-    let row_value = row_parts.to_css_value();
+    let row_value = row_parts.into_template_value();
 
     // Build areas value
     let areas_value = CssValue::List(
@@ -460,7 +459,9 @@ fn parse_grid_auto_rows_pattern(input: &mut Parser) -> Result<Vec<Declaration>, 
         .unwrap_or(false);
 
     // Optional auto-row track size
-    let auto_rows = input.try_parse(parse_track_size).unwrap_or(CssValue::Auto);
+    let auto_rows = input
+        .try_parse(parse_auto_track_list)
+        .unwrap_or(CssValue::Auto);
 
     // Expect `/`
     input.expect_delim('/').map_err(|_| ())?;
@@ -525,7 +526,9 @@ fn parse_grid_auto_cols_pattern(input: &mut Parser) -> Result<Vec<Declaration>, 
         .unwrap_or(false);
 
     // Optional auto-column track size
-    let auto_cols = input.try_parse(parse_track_size).unwrap_or(CssValue::Auto);
+    let auto_cols = input
+        .try_parse(parse_auto_track_list)
+        .unwrap_or(CssValue::Auto);
 
     // CSS Grid §7.4: `<rows> / [auto-flow] <auto-cols>?` sets
     // grid-auto-flow to `column` (items auto-place along the column axis).

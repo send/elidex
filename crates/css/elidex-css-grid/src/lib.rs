@@ -207,7 +207,7 @@ mod tests {
     fn parse_template_track_list() {
         let result = parse_prop("grid-template-columns", "100px 1fr auto");
         assert_eq!(result[0].property, "grid-template-columns");
-        if let CssValue::List(ref items) = result[0].value {
+        if let CssValue::SpaceList(ref items) = result[0].value {
             assert_eq!(items.len(), 3);
             assert_eq!(items[0], CssValue::Length(100.0, LengthUnit::Px));
             assert_eq!(items[1], CssValue::Length(1.0, LengthUnit::Fr));
@@ -220,14 +220,13 @@ mod tests {
     #[test]
     fn parse_template_minmax() {
         let result = parse_prop("grid-template-columns", "minmax(100px, 1fr)");
-        if let CssValue::List(ref items) = result[0].value {
-            assert_eq!(items.len(), 3);
-            assert_eq!(items[0], CssValue::Keyword("minmax".to_string()));
-            assert_eq!(items[1], CssValue::Length(100.0, LengthUnit::Px));
-            assert_eq!(items[2], CssValue::Length(1.0, LengthUnit::Fr));
-        } else {
-            panic!("expected List");
-        }
+        assert_eq!(
+            result[0].value,
+            CssValue::GridMinMax(Box::new([
+                CssValue::Length(100., LengthUnit::Px),
+                CssValue::Length(1., LengthUnit::Fr)
+            ]))
+        );
     }
 
     #[test]
@@ -401,7 +400,7 @@ mod tests {
         let v = handler.get_computed("grid-template-columns", &style);
         assert_eq!(
             v,
-            CssValue::List(vec![
+            CssValue::SpaceList(vec![
                 CssValue::Length(50.0, LengthUnit::Px),
                 CssValue::Length(1.0, LengthUnit::Fr),
             ])
@@ -431,10 +430,7 @@ mod tests {
         let result = parse_prop("grid-template-columns", "fit-content(200px)");
         assert_eq!(
             result[0].value,
-            CssValue::List(vec![
-                CssValue::Keyword("fit-content".to_string()),
-                CssValue::Length(200.0, LengthUnit::Px),
-            ])
+            CssValue::GridFitContent(Box::new(CssValue::Length(200.0, LengthUnit::Px)))
         );
     }
 
@@ -443,15 +439,12 @@ mod tests {
         let handler = GridHandler;
         let ctx = ResolveContext::default();
         let mut style = ComputedStyle::default();
-        let value = CssValue::List(vec![
-            CssValue::Keyword("fit-content".to_string()),
-            CssValue::Length(150.0, LengthUnit::Px),
-        ]);
+        let value = CssValue::GridFitContent(Box::new(CssValue::Length(150.0, LengthUnit::Px)));
         handler.resolve("grid-template-columns", &value, &ctx, &mut style);
         assert_eq!(
             style.grid_template_columns,
             GridTrackList::Explicit(TrackSection::from_tracks(vec![TrackSize::FitContent(
-                150.0
+                elidex_plugin::Dimension::Length(150.0)
             )]))
         );
     }
@@ -461,17 +454,14 @@ mod tests {
         let handler = GridHandler;
         let style = ComputedStyle {
             grid_template_columns: GridTrackList::Explicit(TrackSection::from_tracks(vec![
-                TrackSize::FitContent(100.0),
+                TrackSize::FitContent(elidex_plugin::Dimension::Length(100.0)),
             ])),
             ..ComputedStyle::default()
         };
         let v = handler.get_computed("grid-template-columns", &style);
         assert_eq!(
             v,
-            CssValue::List(vec![
-                CssValue::Keyword("fit-content".to_string()),
-                CssValue::Length(100.0, LengthUnit::Px),
-            ])
+            CssValue::GridFitContent(Box::new(CssValue::Length(100.0, LengthUnit::Px)))
         );
     }
 
@@ -480,15 +470,12 @@ mod tests {
         // fit-content inside minmax is not standard syntax, but ensure the parser
         // at least handles individual fit-content tracks correctly alongside minmax.
         let result = parse_prop("grid-template-columns", "fit-content(100px) 1fr");
-        if let CssValue::List(ref items) = result[0].value {
+        if let CssValue::SpaceList(ref items) = result[0].value {
             assert_eq!(items.len(), 2);
             // First track: fit-content(100px)
             assert_eq!(
                 items[0],
-                CssValue::List(vec![
-                    CssValue::Keyword("fit-content".to_string()),
-                    CssValue::Length(100.0, LengthUnit::Px),
-                ])
+                CssValue::GridFitContent(Box::new(CssValue::Length(100.0, LengthUnit::Px)))
             );
             // Second track: 1fr
             assert_eq!(items[1], CssValue::Length(1.0, LengthUnit::Fr));
@@ -501,6 +488,34 @@ mod tests {
     fn parse_percentage_track() {
         let result = parse_prop("grid-template-columns", "50%");
         assert_eq!(result[0].value, CssValue::Percentage(50.0));
+    }
+
+    #[test]
+    fn auto_tracks_preserve_function_boundaries_and_percentage_caps() {
+        let ctx = ResolveContext::default();
+        let mut style = ComputedStyle::default();
+        for name in ["grid-auto-rows", "grid-auto-columns"] {
+            for input in [
+                "minmax(100px, auto)",
+                "fit-content(20%)",
+                "10px 20px",
+                "fit-content(25px) minmax(10px, 2fr)",
+            ] {
+                let parsed = &parse_prop(name, input)[0].value;
+                GridHandler.resolve(name, parsed, &ctx, &mut style);
+                assert_eq!(
+                    GridHandler.get_computed(name, &style).to_css_string(),
+                    input
+                );
+                if !matches!(parsed, CssValue::SpaceList(_)) {
+                    let single = CssValue::SpaceList(vec![parsed.clone()]);
+                    assert_eq!(
+                        resolve_auto_track_list(&single, &ctx),
+                        resolve_auto_track_list(parsed, &ctx)
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -653,11 +668,11 @@ mod tests {
     fn explicit_parse_regression() {
         // Ensure existing explicit track list parsing still works.
         let result = parse_prop("grid-template-columns", "100px 1fr");
-        if let CssValue::List(ref items) = result[0].value {
+        if let CssValue::SpaceList(ref items) = result[0].value {
             assert_eq!(items.len(), 2);
             assert_eq!(items[0], CssValue::Length(100.0, LengthUnit::Px));
         } else {
-            panic!("expected List");
+            panic!("expected SpaceList");
         }
     }
 }

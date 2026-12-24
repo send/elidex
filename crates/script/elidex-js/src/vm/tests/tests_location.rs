@@ -9,6 +9,7 @@
 
 use elidex_script_session::{NavigationRequest, NavigationType};
 
+use super::super::test_helpers::{bind_vm, with_bound_vm};
 use super::super::value::JsValue;
 use super::super::Vm;
 
@@ -235,4 +236,48 @@ fn location_assign_throws_dom_exception_on_invalid_url() {
         .unwrap();
     assert!(matches!(check, JsValue::Boolean(true)));
     assert!(vm.inner.navigation.pending_navigation.is_none());
+}
+
+/// The type of the navigation `script` requests in a bound document.
+#[allow(unsafe_code)]
+fn nav_type_in_document(script: &str, completely_loaded: bool) -> NavigationType {
+    let mut requested = None;
+    with_bound_vm(
+        |vm, session, dom, doc| {
+            if completely_loaded {
+                dom.mark_completely_loaded(doc);
+            }
+            // SAFETY: `with_bound_vm` keeps `session` / `dom` live until its guard
+            // unbinds, and nothing touches them through a Rust reference meanwhile.
+            unsafe { bind_vm(vm, session, dom, doc) };
+        },
+        |vm| {
+            set_base(vm, "https://example.com/");
+            vm.eval(script).unwrap();
+            requested = Some(take_nav(vm).nav_type);
+        },
+    );
+    requested.unwrap()
+}
+
+/// HTML §7.2.4 *Location-object navigate* step 3. `reload()` and `window.open()` do
+/// not run it.
+#[test]
+fn location_navigation_replaces_until_the_document_is_completely_loaded() {
+    use NavigationType::{Push, Reload, Replace};
+    for (script, while_loading, loaded) in [
+        ("location.href = '/a'", Replace, Push),
+        ("location.assign('/a')", Replace, Push),
+        ("location.assign('#a')", Replace, Push),
+        ("location.replace('/a')", Replace, Replace),
+        ("location.reload()", Reload, Reload),
+        ("window.open('/a', '_self')", Push, Push),
+    ] {
+        assert_eq!(
+            nav_type_in_document(script, false),
+            while_loading,
+            "{script}"
+        );
+        assert_eq!(nav_type_in_document(script, true), loaded, "{script}");
+    }
 }
