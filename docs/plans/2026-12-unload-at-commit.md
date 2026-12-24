@@ -7,7 +7,7 @@
 
 ## §0. What this decides
 
-1. **Two functions, two places.** `PipelineResult::fire_beforeunload` (NEW) is called at one place before the fetch, `PipelineResult::unload` (NEW) at the one place where a new document is committed. `dispatch_unload_events`, which fires both, goes away with its calls. Basis: HTML *navigate* step 25.1 is before the fetch (25.9), and *apply the history step* step 14.12 is after it.
+1. **Two functions, two places in each mode.** `PipelineResult::ask_to_unload` (NEW) is called at one place before the fetch, `PipelineResult::unload_with_frames` (NEW) at the one place where a new document is committed. The content thread and app mode are two navigation drivers (`#11-app-mode-second-navigation-driver`), so each place exists once in each; the order inside a place is in the function, not in the driver (§4). `dispatch_unload_events`, which fires both, goes away with its calls. Basis: HTML *navigate* step 25.1 is before the fetch (25.9), and *apply the history step* step 14.12 is after it.
 2. **A document ends in one of two ways, and the code must say which.** `unload` = events, then destroy. `PipelineResult::destroy` (NEW) = no event. `teardown_document` becomes private to the module that defines these two, so no place in the shell can end a document without choosing. Basis: HTML §7.5.9 and §7.5.10 are two algorithms.
 3. **The facts are on the Document entity**, as components in `elidex-ecs`: `Unloading` (NEW) and `Destroyed` (NEW). `destroy` marks; `fire_beforeunload` and `unload` do nothing on a destroyed document. So nothing is fired twice, whoever calls. `ContentState::shutdown_requested` says the same as `Destroyed` on the top document, so it is deleted (CLAUDE.md, "One issue, one way").
 4. **`beforeunload` is fired for every navigation now; no prompt condition is needed first.** *Steps to fire beforeunload* step 4 has no condition. The conditions of step 6 guard the prompt, not the event.
@@ -102,19 +102,22 @@ Greps for the "not implemented" rows, at the base: `/usr/bin/grep -rniE --includ
 
 | What | Where | Change | PR |
 |---|---|---|---|
-| "The unload counter is greater than 0" | `Unloading` (NEW), a marker on the Document, `crates/core/elidex-ecs/src/dom/document_unloading.rs` (NEW), beside `document_loading.rs` | `EcsDom::set_unloading` (NEW), `EcsDom::is_unloading` (NEW). A marker is enough: no message is handled and no other document's script runs inside a listener, so the counter never passes 1 (debug assertion) | 1 |
+| "The unload counter is greater than 0" | `Unloading` (NEW), a marker on the Document, `crates/core/elidex-ecs/src/dom/document_unloading.rs` (NEW), beside `document_loading.rs` | `EcsDom::set_unloading` (NEW), `EcsDom::is_unloading` (NEW). A marker is enough: no message is handled and no other document's script runs inside a listener, so the counter never passes 1 (debug assertion). An in-process frame has its own `EcsDom`, so its mark is on another Document; the parent's listener has returned and the parent's mark is gone before the frame's listener runs | 1 |
 | "The document is destroyed" | `Destroyed` (NEW), the same file | `EcsDom::mark_destroyed` (NEW), `EcsDom::is_destroyed` (NEW) | 1 |
-| The three functions | `pipeline/document_end.rs` (NEW), `impl PipelineResult` | `fire_beforeunload`: mark, event, flush, unmark. `unload`: mark, `unload` event, flush, unmark, `destroy`. `destroy`: `Destroyed`, `teardown_document`. `teardown_document` moves here from `lib.rs` and is private | 1 |
+| The order | `pipeline/document_end.rs` (NEW), `impl PipelineResult` | `ask_to_unload(url, frames)`: nothing for a `javascript:` URL; the document's `fire_beforeunload`, then the step `frames`. `unload_with_frames(frames)`: the step `frames`, then the document's `unload`. `frames` is a closure that the driver gives; app mode has no frames and gives an empty one | 1 |
+| The three functions | the same file | `fire_beforeunload`: mark, event, flush, unmark. `unload`: mark, `unload` event, flush, unmark, `destroy`. `destroy`: `Destroyed`, `teardown_document`. `teardown_document` moves here from `lib.rs` and is private | 1 |
 | `dispatch_unload_events` | `pipeline/lifecycle.rs` | deleted, with the cite of "§7.1.8", which is not a heading of the spec | 1 |
-| **P1**, the ask | `handle_navigate`, after the same-document exits and before the service-worker request | `Push` / `Replace`: `OngoingNavigation::begin`, then ask; not for `javascript:`. `Commit` / `Keep`: ask, then `begin` | 1 |
-| **P2**, the commit | `handle_navigate`, `Ok(accepted)` arm, **before** `publish_document` | frames, then the document's `unload` | 1 |
+| **P1**, the ask: `ask_to_unload` | `handle_navigate`, after the same-document exits and before the service-worker request | `Push` / `Replace`: `OngoingNavigation::begin`, then ask; not for `javascript:`. `Commit` / `Keep`: ask, then `begin` | 1 |
+| **P2**, the commit: `unload_with_frames` | `handle_navigate`, `Ok(accepted)` arm, **before** `publish_document` | the frames of the registry as the closure | 1 |
 | Callers | `content/message_dispatch.rs` | `Navigate`, `Reload`, `chrome_traverse` only call `handle_navigate`; `end_ongoing_navigation` keeps one caller, `OngoingNavigation::begin`, and is folded into it | 1 |
 | Close | the `Shutdown` arm | ask; frames; `unload`; always returns false | 1 |
 | The content thread stops | `ContentState::shutdown_requested` | replaced by `PipelineResult::is_destroyed` (NEW) of the top document | 1 |
-| App mode | `app/navigation.rs`: `navigate`, `traverse_to`, `load_url_into_pipeline`; `app/mod.rs`: `Drop for App` | ask in the first two after their same-document exits; `unload` in the third before `publish_document`; ask and `unload` in `Drop` for the inline pipeline | 1 |
+| App mode | `app/navigation.rs`: `navigate`, `traverse_to`, `load_url_into_pipeline`; `app/mod.rs`: `Drop for App` | `ask_to_unload` in the first two after their same-document exits; `unload_with_frames` in the third before `publish_document`; both in `Drop` for the inline pipeline. App mode has no ongoing navigation and no wait (`git grep -n OngoingNavigation` finds nothing under `app/`), so the order of the ask and `begin` exists in the content thread only | 1 |
 | Refused navigations | `set_location` (`crates/script/elidex-js/src/vm/host/location.rs`), `native_window_open` (`window_dialogs.rs`) | read `is_unloading` of the VM's document | 1 |
 | Frames: asked, unloaded, destroyed | `content/iframe/lifecycle.rs`: `ask_documents_to_unload`, `unload_frames` | replace `unload_iframe_handle` and `shutdown_all` of `IframeRegistry` | 2 |
 | Frame threads | `content/iframe/types.rs`, `thread.rs` | the messages of §4.2 | 2 |
+
+`fire_beforeunload` and `unload` are visible to `document_end.rs` and to `content/iframe/` only, so a driver cannot fire one of them without the order.
 
 **Why P2 is before `publish_document`.** `accept` has decided that there will be a document, and `publish_document` cannot fail. It parses and fetches style sheets and scripts. In the spec these are tasks of the new Document, which run when it is active, so after the old one's `unload`. A cookie that an `unload` listener sets must be sent with these requests. Between P2 and the new pipeline no message is handled, so nothing sees a tab without a live document.
 
@@ -138,15 +141,23 @@ The spec wants two waits: for all `beforeunload` before the fetch (check, step 8
 | `BrowserToIframe::Unload` (NEW) | `unload`, then the loop ends | joins |
 | `BrowserToIframe::Shutdown`, a closed channel | `destroy`, then the loop ends | joins |
 
-- The answer comes on its own channel, not as an `IframeToBrowser`. The parent then handles no other message while it waits, so nothing can navigate or re-enter there; the frame's other messages stay in order for the next turn. `TestTransientActivation` already carries a sender like this.
+- The answer comes on its own channel, not as an `IframeToBrowser`. The parent then handles no other message while it waits, so nothing can navigate or re-enter there; the frame's other messages stay in order for the next turn. `TestTransientActivation` has this shape, but only in test builds: this is the first production message that carries a sender.
 - The parent sends to all threads first, then runs its own documents, then waits for each. A thread that has ended closes the one-shot channel; that counts as done.
 - `Activate` is sent when an entry is registered, so a registered thread is always in its loop when these messages arrive.
-- The waits have no limit. The spec's have none, and today's join has none. The content thread is blocked meanwhile, as it is by the fetch (`#11-navigation-fetch-blocks-content-thread`).
+- **No listener in a frame thread waits for the content thread**, so the two cannot wait for each other. What such a thread is given (`make_out_of_process_entry` in `load.rs`), and how each part answers:
+  - `IframeToBrowser`: three messages, none has an answer; the channel is unbounded, so a send does not wait.
+  - `WindowRoutes::send`: takes the lock of the parent's mailbox and pushes. The parent holds that lock only inside `register`, `disconnect_all` and `take` (`messages.rs`), never while it waits. `iframe_connection_check` reads a reference count.
+  - The network: `NetworkHandle::disconnected`; its answer channel is closed, so a blocking fetch returns at once.
+  - Cookies and web storage: none is given; the document uses its own memory.
+  - `transition_generation`: an atomic. The font database: process-wide locks held for a lookup, no script inside.
+  - Workers of the frame: the window side has no blocking receive; `/usr/bin/grep -rnE 'fetch_blocking\(|recv_timeout|\.recv\(' crates/script/elidex-js/src` finds production code only in `worker_scope.rs`, `worker_thread.rs` and `sw_thread.rs`, which run in the worker's own thread.
+- **The waits have no limit.** The spec's have none, and today's join at a removal or close has none. New is that a navigation of the parent waits too: a listener of a frame that does not return holds it. A slot of its own owns this (to be registered before PR 2); `#11-navigation-fetch-blocks-content-thread` is only about the fetch.
+- **Messages that a thread sent before it ended.** The entry is out of the registry before `Unload` is sent, and `drain_frames` reads only the channels of registered entries, so a late `DisplayListReady`, `RequestFrame` or `DocumentLoaded` is dropped with the entry's channel. A `postMessage` of its `unload` listener to the parent is in the parent's mailbox: if the parent stays (the frame alone navigates) it is delivered in the next turn; if the parent is replaced, `disconnect_all` runs before the frames' `unload`, so it is not accepted.
 - The thread's own `handle_navigate` (message `Navigate`; no production code sends it, `#11-oop-iframe-navigate-completeness`) calls `fire_beforeunload` before the build and `unload` before it replaces its pipeline.
 
 ### §4.3 A frame's navigation
 
-`try_load_iframe_entity` today unloads the old entry and then loads. New order: ask, `load_iframe`, `unload` of the old entry, `register_iframe_entry` (which runs the new document's scripts). A frame always gets a document, an error document if the load fails, so its `unload` always comes. `load_iframe` fetches and builds in one call, so the new document's sub-resources are fetched before the old one's `unload`; §6 lists it. F (`docs/plans/2026-12-window-load-waits.md`) moves this sequence into a queue. Whichever of F and PR 2 lands second keeps this order.
+`try_load_iframe_entity` today unloads the old entry and then loads. New order: ask, `load_iframe`, `unload` of the old entry, `register_iframe_entry` (which runs the new document's scripts). A frame always gets a document, an error document if the load fails, so its `unload` always comes. `load_iframe` fetches and builds in one call, so the new document's sub-resources are fetched before the old one's `unload`; §6 lists it. F (`docs/plans/2026-12-window-load-waits.md`) moves this sequence into a queue. The program of `#11-parent-display-list-holds-child-lists` changes how a frame's list reaches the page, in the same registry and message enums. Whichever of F, that program and PR 2 lands later keeps this order.
 
 ## §5. A second navigation, and the canceled event
 
@@ -233,6 +244,8 @@ This is an umbrella: at least five axes meet (the way a document ends; who holds
 | 3 | the prompt (§5); its own plan, after VM P4's event type | a user can hold a navigation or a close |
 
 PR 1 and PR 2 are not one PR: PR 2 has its own axes (threads, waits, connection of frames) and is reviewed against `content/iframe/`, which PR 1 leaves alone but for the calls in `unload_iframe_handle`.
+
+**Order:** T → PR 1 → PR 2 → the plan of `#11-parent-display-list-holds-child-lists` and F. PR 2 settles the registry's order, the thread messages and the order of a frame's commit, which both build on. PR 1 does not wait for the reuse of the style and layout pass in a frame render, nor that for PR 1. PR 3 holds up neither.
 
 **Commits, PR 1:** (1) `refactor(shell)`: `document_end.rs`, `teardown_document` private, `Destroyed`; (2) `refactor(shell)`: `shutdown_requested` → `is_destroyed`; (3) `fix(navigation)`: P1, P2, close, app mode, callers, cancel; (4) `fix(vm)`: `Unloading` read by `set_location` and `window.open`. **PR 2:** (1) removal is a destroy; (2) the frame's commit; (3) order and ask over frames; (4) the threads.
 
