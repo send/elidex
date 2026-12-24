@@ -59,7 +59,7 @@ fn vm_event_parent(vm: &VmInner, id: ObjectId) -> Option<ObjectId> {
 /// Whether a listener (normal or event-handler) that WOULD actually run for
 /// an `event_type` dispatch is registered anywhere on `target_id`'s
 /// get-the-parent path.  A faithful predicate for the firing set of
-/// [`build_vm_dispatch_plan`] + [`run_phases`], so a UA-fire can
+/// [`vm_path`] + [`run_phases`], so a UA-fire can
 /// skip allocating an event object for a target where nothing would fire
 /// (W3C IDB fires `success` on every request; most are unobserved).  An
 /// entry counts iff BOTH:
@@ -73,7 +73,7 @@ fn vm_event_parent(vm: &VmInner, id: ObjectId) -> Option<ObjectId> {
 /// - its callable is still live in `listener_store`.  A cleared
 ///   event-handler (`o.onX = null`) intentionally keeps its `EventListeners`
 ///   metadata entry (so a re-set reuses the original registration slot) but
-///   retires the callable; that entry is planned by `build_vm_dispatch_plan`
+///   retires the callable; that entry is planned by `vm_path`
 ///   yet skipped by `resolve_callable`, so counting it here would dispatch to
 ///   nobody and defeat the lazy-allocation fast-path.
 pub(in crate::vm) fn vm_path_has_listener(
@@ -96,7 +96,7 @@ pub(in crate::vm) fn vm_path_has_listener(
         if fires {
             return true;
         }
-        // Match `build_vm_dispatch_plan`'s chain cap exactly (≤
+        // Match `vm_path`'s chain cap exactly (≤
         // `VM_DISPATCH_MAX_DEPTH` nodes total, target + ancestors): advance
         // `depth` BEFORE the bound check so this walk visits the SAME node
         // set the plan does — not one extra ancestor.
@@ -109,44 +109,8 @@ pub(in crate::vm) fn vm_path_has_listener(
     false
 }
 
-/// `(node, listeners)` buckets for one VM dispatch phase.
-type VmPhase = Vec<(ObjectId, Vec<ListenerPlanEntry>)>;
-
-/// Pre-collected VM dispatch plan (the `VmObject` analogue of the
-/// session crate's `Entity`-typed `DispatchPlan`).
-struct VmDispatchPlan {
-    capture: VmPhase,
-    at_target: Option<(ObjectId, Vec<ListenerPlanEntry>)>,
-    bubble: VmPhase,
-}
-
-/// Collect listener entries matching (`event_type`, `capture`) from a VM
-/// target's `vm_event_listeners` home.  `capture == None` → both phases
-/// (at-target).  A missing home (zero listeners) yields an empty Vec.
-fn vm_collect_listeners(
-    vm: &VmInner,
-    id: ObjectId,
-    event_type: &str,
-    capture: Option<bool>,
-) -> Vec<ListenerPlanEntry> {
-    vm.vm_event_listeners
-        .get(&id)
-        .map(|listeners| listeners.snapshot_listeners(event_type, capture))
-        .unwrap_or_default()
-}
-
-/// Build the §2.9 dispatch plan for a `VmObject` target: walk
-/// [`vm_event_parent`] to the root, then bucket capture (root → target
-/// exclusive), at-target (all listeners), and bubble (target exclusive →
-/// root) listener entries.  The DOM-borrow-free analogue of
-/// `build_dispatch_plan` — no shadow / retarget (no shadow tree exists
-/// for a VM object).
-fn build_vm_dispatch_plan(
-    vm: &VmInner,
-    target_id: ObjectId,
-    event_type: &str,
-    bubbles: bool,
-) -> VmDispatchPlan {
+/// Freeze the VM parent chain without keeping any listener borrows.
+fn vm_path(vm: &VmInner, target_id: ObjectId) -> Vec<ObjectId> {
     // Ancestor chain, target → root.
     let mut chain = vec![target_id];
     let mut cur = target_id;
@@ -158,31 +122,7 @@ fn build_vm_dispatch_plan(
         cur = parent;
     }
     chain.reverse(); // root → target
-    let target_idx = chain.len() - 1;
-
-    let capture: VmPhase = chain[..target_idx]
-        .iter()
-        .map(|&id| (id, vm_collect_listeners(vm, id, event_type, Some(true))))
-        .collect();
-    let at_target = Some((
-        chain[target_idx],
-        vm_collect_listeners(vm, chain[target_idx], event_type, None),
-    ));
-    let bubble: VmPhase = if bubbles {
-        chain[..target_idx]
-            .iter()
-            .rev()
-            .map(|&id| (id, vm_collect_listeners(vm, id, event_type, Some(false))))
-            .collect()
-    } else {
-        VmPhase::new()
-    };
-
-    VmDispatchPlan {
-        capture,
-        at_target,
-        bubble,
-    }
+    chain
 }
 
 /// `stopPropagation()` / `stopImmediatePropagation()` halts the walk
@@ -200,12 +140,24 @@ fn vm_propagation_halted(vm: &VmInner, event_id: ObjectId) -> bool {
     )
 }
 
-impl PhaseDriver<ObjectId> for VmDriver<'_, '_, ()> {
+impl PhaseDriver<ObjectId> for VmDriver<'_, '_, String> {
     const CHECKPOINT: Checkpoint = Checkpoint::CallbackOnly;
     const ENTER_EMPTY: bool = true;
 
     fn halted(&self) -> bool {
         vm_propagation_halted(self.ctx.vm, self.event_id)
+    }
+
+    fn at_target(_: ObjectId, last: bool) -> bool {
+        last
+    }
+
+    fn snapshot(&mut self, item: ObjectId, capture: bool) -> Vec<ListenerPlanEntry> {
+        DispatchTarget::VmObject(item)
+            .with_listeners(self.ctx, |listeners| {
+                listeners.snapshot_listeners(&self.state, capture)
+            })
+            .unwrap_or_default()
     }
 
     fn enter(&mut self, item: ObjectId, phase: EventPhase) -> Self::Target {
@@ -242,8 +194,7 @@ pub(super) fn dispatch_vm_event(
     };
     let event_type = ctx.vm.strings.get_utf8(type_sid);
 
-    // Frozen before callbacks (#11-event-dispatch-listener-list-per-invocation).
-    let plan = build_vm_dispatch_plan(ctx.vm, target_id, &event_type, bubbles);
+    let path = vm_path(ctx.vm, target_id);
 
     // §2.9: `target` is set for the whole dispatch and stays observable
     // after — the VM object itself (no element wrapper).
@@ -258,11 +209,9 @@ pub(super) fn dispatch_vm_event(
         &mut VmDriver {
             ctx,
             event_id,
-            state: (),
+            state: event_type,
         },
-        &plan.capture,
-        plan.at_target.as_ref(),
-        &plan.bubble,
+        &path,
         bubbles,
     );
 

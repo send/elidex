@@ -17,7 +17,7 @@
 //! `source` / `ports` slots) and routes it through
 //! [`super::event_target_dispatch::dispatch_script_event`].  That helper
 //! builds the dispatch plan via the session crate's
-//! `build_dispatch_plan` and applies standard per-listener option
+//! `build_propagation_path` and applies standard per-listener option
 //! semantics: registration order walk, shared Event identity across
 //! handlers (WHATWG DOM §2.9 "same Event object"),
 //! `stopImmediatePropagation`, plus `{once}` auto-removal,
