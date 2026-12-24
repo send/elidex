@@ -37,7 +37,11 @@ impl CompiledScript {
 }
 
 /// A single compiled function (or script body, class initializer, eval).
-#[derive(Debug, Clone)]
+///
+/// Not `Clone`: once registered, its inline caches and `RegisteredFunction` ids
+/// mean something only in the VM that ran it, so a copy could be registered in
+/// another VM and write to the wrong global.
+#[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct CompiledFunction {
     /// The bytecode instruction stream.
@@ -140,7 +144,7 @@ impl Default for CompiledFunction {
 /// The names that a script declares on the global object, for
 /// `Op::GlobalDeclarationInstantiation`.  Lexical names are not here: they are
 /// still locals of the script (`#11-vm-script-global-declaration-instantiation`).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct GlobalDeclarations {
     /// The names of funcsToInitialize, in its order (ECMA-262 §16.1.7 step 8):
     /// each name once, at the place of its last declaration.
@@ -151,7 +155,7 @@ pub struct GlobalDeclarations {
 }
 
 /// Constant pool entry.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum Constant {
     /// f64 number literal.
     Number(f64),
