@@ -18,11 +18,12 @@ pub use elidex_plugin::RenderedTextItem;
 use RenderedTextItem::{LineFeed, Required, Tab, Text};
 
 /// Collect the rendered contributions of the children of `root` in DOM
-/// order. Call after layout (including table fixup). None means the root
+/// order. A screen pass for the current content (including table fixup)
+/// must have completed before this call. None means the root
 /// itself is not rendered and the caller needs descendant text content.
 /// A rendered root with no contributions yields an empty list.
 #[must_use]
-pub fn rendered_text_items(dom: &EcsDom, root: Entity) -> Option<Vec<RenderedTextItem>> {
+pub fn rendered_text_items(dom: &mut EcsDom, root: Entity) -> Option<Vec<RenderedTextItem>> {
     let context = read_context(dom, root)?;
     let mut scope = HashSet::from([root]);
     let mut pending = vec![root];
@@ -41,8 +42,7 @@ pub fn rendered_text_items(dom: &EcsDom, root: Entity) -> Option<Vec<RenderedTex
         if matches!(display, Display::Table | Display::InlineTable) {
             boxes.table(dom, context);
         } else if hosts_inline_runs(display) {
-            let children = composed_children_flat(dom, context);
-            boxes.inline_runs(dom, context, display, &children, &scope);
+            boxes.enclosing_runs(dom, context, display, &scope);
         }
     }
     boxes.collect(dom, root, &scope);
@@ -121,7 +121,82 @@ struct Contributions {
     following: HashSet<Entity>,
 }
 
+// The surrounding context is shared by reads of sibling inline elements.
+// Keep just one generation on its owner. Sorted, tightly sized entries
+// allow subtree lookups without retaining the collector or its spare capacity.
+struct InlineText {
+    generation: u64,
+    entries: Box<[(Entity, usize)]>,
+    text: Box<str>,
+}
+
+impl InlineText {
+    fn select(&self, scope: &HashSet<Entity>, output: &mut Contributions) {
+        for &source in scope {
+            if let Ok(i) = self.entries.binary_search_by_key(&source, |entry| entry.0) {
+                let start = self.entries[i].1;
+                let end = self
+                    .entries
+                    .get(i + 1)
+                    .map_or(self.text.len(), |entry| entry.1);
+                output
+                    .strings
+                    .insert(source, Text(self.text[start..end].into()));
+            }
+        }
+    }
+}
+
 impl Contributions {
+    fn enclosing_runs(
+        &mut self,
+        dom: &mut EcsDom,
+        parent: Entity,
+        display: Display,
+        scope: &HashSet<Entity>,
+    ) {
+        let Some(generation) = dom.published_screen_generation() else {
+            let children = composed_children_flat(dom, parent);
+            self.inline_runs(dom, parent, display, &children, scope);
+            return;
+        };
+        if let Ok(index) = dom.world().get::<&InlineText>(parent) {
+            if index.generation == generation {
+                index.select(scope, self);
+                return;
+            }
+        }
+        let children = composed_children_flat(dom, parent);
+        let mut entries = Vec::new();
+        Self::visit_runs(
+            dom,
+            parent,
+            display,
+            &children,
+            |_| true,
+            |source, value| {
+                entries.push((source, value));
+            },
+        );
+        entries.sort_unstable_by_key(|entry| entry.0);
+        let mut text = String::new();
+        let entries = entries
+            .into_iter()
+            .map(|(source, value)| {
+                let start = text.len();
+                text.push_str(&value);
+                (source, start)
+            })
+            .collect();
+        let index = InlineText {
+            generation,
+            entries,
+            text: text.into_boxed_str(),
+        };
+        index.select(scope, self);
+        let _ = dom.world_mut().insert_one(parent, index);
+    }
+
     fn table(&mut self, dom: &EcsDom, node: Entity) {
         elidex_layout_table::visit_table_text_boxes(dom, node, |part, following| {
             if following {
@@ -177,6 +252,26 @@ impl Contributions {
         children: &[Entity],
         scope: &HashSet<Entity>,
     ) {
+        Self::visit_runs(
+            dom,
+            parent,
+            display,
+            children,
+            |source| scope.contains(&source),
+            |source, value| {
+                self.strings.insert(source, Text(value.into()));
+            },
+        );
+    }
+
+    fn visit_runs(
+        dom: &EcsDom,
+        parent: Entity,
+        display: Display,
+        children: &[Entity],
+        includes: impl Fn(Entity) -> bool,
+        mut emit: impl FnMut(Entity, String),
+    ) {
         let items = matches!(
             display,
             Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
@@ -192,13 +287,11 @@ impl Contributions {
                 if items && unstyled(sequence[0]) && !text_sequence_has_content(dom, sequence) {
                     continue;
                 }
-                for item in
-                    rendered_inline_items(dom, parent, sequence, |source| scope.contains(&source))
-                {
+                for item in rendered_inline_items(dom, parent, sequence, &includes) {
                     // The box walk handles br and separate boxes at their
                     // source positions, including a br styled as a block.
                     if let RenderedInline::Text(source, value) = item {
-                        self.strings.insert(source, Text(value.into()));
+                        emit(source, value);
                     }
                 }
             }

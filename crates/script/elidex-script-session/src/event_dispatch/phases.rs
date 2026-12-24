@@ -63,72 +63,72 @@ pub trait PhaseDriver<T>: ListenerDriver {
     const ENTER_EMPTY: bool = false;
     /// Either propagation stop flag ends the walk between targets.
     fn halted(&self) -> bool;
+    /// True for path entries with a non-null shadow-adjusted target.
+    fn at_target(item: T, last: bool) -> bool;
+    /// DOM §2.9 invoke step 8. Release all borrows before entering script.
+    fn snapshot(&mut self, item: T, capture: bool) -> Vec<ListenerPlanEntry>;
     /// Apply the frozen targets and phase.
     fn enter(&mut self, item: T, phase: EventPhase) -> Self::Target;
     /// Copy live flags back to a separate dispatch record if needed.
     fn leave(&mut self) {}
 }
 
-/// DOM §2.9 dispatch steps 6.13–14. Retain the frozen lists and single
-/// at-target pass until #11-event-dispatch-listener-list-per-invocation
-/// and #11-dispatch-at-target-two-pass. Return whether any listener threw
-/// for IndexedDB §5.9/§5.10. Invoke step 11 legacy fallback: not implemented.
-pub fn run_phases<T: Copy, D: PhaseDriver<T>>(
-    driver: &mut D,
-    capture: &[(T, Vec<ListenerPlanEntry>)],
-    at_target: Option<&(T, Vec<ListenerPlanEntry>)>,
-    bubble: &[(T, Vec<ListenerPlanEntry>)],
-    bubbles: bool,
-) -> bool {
+/// DOM §2.9 dispatch steps 6.13–14. Each pass invokes its own listener
+/// snapshot, even for AT_TARGET. Return whether any listener threw for
+/// IndexedDB §5.9/§5.10. Invoke step 11 legacy fallback: not implemented.
+pub fn run_phases<T: Copy, D: PhaseDriver<T>>(driver: &mut D, path: &[T], bubbles: bool) -> bool {
     let mut threw = false;
-    for (phase, items) in [
-        (EventPhase::Capturing, capture),
-        (
-            EventPhase::AtTarget,
-            at_target.map_or(&[][..], std::slice::from_ref),
-        ),
-        (EventPhase::Bubbling, if bubbles { bubble } else { &[] }),
-    ] {
-        for (item, entries) in items {
-            if driver.halted() {
-                return threw;
-            }
-            if !D::ENTER_EMPTY && entries.is_empty() {
-                continue;
-            }
-            let target = driver.enter(*item, phase);
-            for entry in entries {
-                if driver.immediate_stopped() {
-                    break;
-                }
-                // Inner invoke 2.5: nested dispatch must miss this registration.
-                if entry.once {
-                    driver.remove_once(target, entry.id);
-                }
-                let callable = match driver.resolve(target, entry) {
-                    Ok(Some(callable)) => callable,
-                    Ok(None) => continue,
-                    Err(ScriptFailure) => {
-                        threw = true;
-                        continue;
-                    }
-                };
-                // Steps 2.13–14: report and continue, including cleanup.
-                driver.set_passive(entry.passive);
-                threw |= driver.call(target, entry, callable).is_err();
-                driver.set_passive(false);
-                if matches!(D::CHECKPOINT, Checkpoint::BeforePrune) {
-                    driver.checkpoint();
-                }
-                if entry.once {
-                    driver.prune(entry.id);
-                }
-                if matches!(D::CHECKPOINT, Checkpoint::AfterPrune) {
-                    driver.checkpoint();
-                }
-            }
-            driver.leave();
+    let capture = path.iter().enumerate().map(|item| (true, item));
+    let bubble = path.iter().enumerate().rev().map(|item| (false, item));
+    for (capturing, (index, &item)) in capture.chain(bubble) {
+        if driver.halted() {
+            break;
         }
+        let phase = if D::at_target(item, index + 1 == path.len()) {
+            EventPhase::AtTarget
+        } else if capturing {
+            EventPhase::Capturing
+        } else if bubbles {
+            EventPhase::Bubbling
+        } else {
+            continue;
+        };
+        let entries = driver.snapshot(item, capturing);
+        if !D::ENTER_EMPTY && entries.is_empty() {
+            continue;
+        }
+        let target = driver.enter(item, phase);
+        for entry in &entries {
+            if driver.immediate_stopped() {
+                break;
+            }
+            // Inner invoke 2.5: nested dispatch must miss this registration.
+            if entry.once {
+                driver.remove_once(target, entry.id);
+            }
+            let callable = match driver.resolve(target, entry) {
+                Ok(Some(callable)) => callable,
+                Ok(None) => continue,
+                Err(ScriptFailure) => {
+                    threw = true;
+                    continue;
+                }
+            };
+            // Steps 2.13–14: report and continue, including cleanup.
+            driver.set_passive(entry.passive);
+            threw |= driver.call(target, entry, callable).is_err();
+            driver.set_passive(false);
+            if matches!(D::CHECKPOINT, Checkpoint::BeforePrune) {
+                driver.checkpoint();
+            }
+            if entry.once {
+                driver.prune(entry.id);
+            }
+            if matches!(D::CHECKPOINT, Checkpoint::AfterPrune) {
+                driver.checkpoint();
+            }
+        }
+        driver.leave();
     }
     threw
 }
@@ -145,6 +145,22 @@ impl PhaseDriver<EventPathItem> for ShellDriver<'_, '_> {
 
     fn halted(&self) -> bool {
         self.event.flags.propagation_stopped || self.immediate_stopped()
+    }
+
+    fn at_target(item: EventPathItem, _: bool) -> bool {
+        item.at_target
+    }
+
+    fn snapshot(&mut self, item: EventPathItem, capture: bool) -> Vec<ListenerPlanEntry> {
+        let dom = match self.engine.bound_dom_mut() {
+            Some(d) => d,
+            None => &mut *self.ctx.dom,
+        };
+        dom.world()
+            .get::<&EventListeners>(item.invocation)
+            .ok()
+            .map(|list| list.snapshot_listeners(&self.event.event_type, capture))
+            .unwrap_or_default()
     }
 
     fn enter(&mut self, item: EventPathItem, phase: EventPhase) -> Entity {

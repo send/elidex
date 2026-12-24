@@ -7,7 +7,9 @@ use elidex_ecs::{FragmentContent, ImageData, InlineFlow, ShadowRootMode};
 use elidex_plugin::Rect;
 use std::fmt::Write as _;
 
+mod atomics;
 mod pages;
+mod records;
 
 const VIEWPORT: Size = Size {
     width: 800.0,
@@ -270,12 +272,15 @@ impl Page {
         format!("hit {x},{y}: {label}")
     }
 
-    /// Lay out pages 400px wide without a margin, and give the named boxes on each.
+    /// Lay out pages 400px wide without a margin, and give the named boxes on each. As in
+    /// print, the pages are counted first and then laid out one by one.
     fn paged(&mut self, height: f32) -> Vec<String> {
         elidex_style::resolve_styles(&mut self.dom, &[], VIEWPORT);
         let document = self.dom.document_root().unwrap();
         let flow = principal_flow(&self.dom);
         let area = Rect::new(0.0, 0.0, 400.0, height);
+        let pages = elidex_style::page::fixture(400.0, height, 0.0, "");
+        layout_pages_with_tokens(&mut self.dom, document, &pages, &self.fonts, flow);
         let mut out = Vec::new();
         let mut token = None;
         for number in 1..10 {
@@ -519,7 +524,7 @@ fn boxes_on_paper() {
         &["page 1: D 0,100 400x320", "page 2: D 0,0 400x600"],
     );
 
-    // The multicol of the screen is a block on paper. The fragments of the screen stay: PR A2.
+    // The multicol of the screen is a block on paper, and the fragments of the screen go.
     let content = div("C", "overflow:hidden", lines(10));
     let mut page = Page::new(&div("M", &filled(2), content));
     page.lay_out();
@@ -527,7 +532,7 @@ fn boxes_on_paper() {
     differences.check(
         "21",
         &page.paged(320.0),
-        &["page 1: M 0,0 400x200 C 0,0 400x200 | 0,0 200x100 | 200,0 200x100"],
+        &["page 1: M 0,0 400x200 C 0,0 400x200"],
     );
     differences.done();
 }
@@ -562,7 +567,7 @@ fn boxes_that_were_something_else() {
         .world()
         .get::<&elidex_plugin::MulticolInfo>(page.named("E"))
         .is_ok();
-    // The painter reads the direction of the columns there: PR A2.
+    // So a reader takes the direction of the columns from the container that a fragment names.
     assert!(info, "E keeps what it had as a multicol");
 
     // `#11-resumed-flex-grid-table-one-row-per-fragment`.

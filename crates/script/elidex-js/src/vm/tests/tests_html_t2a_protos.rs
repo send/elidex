@@ -179,9 +179,6 @@ fn anchor_host_setter_round_trip() {
 
 #[test]
 fn anchor_host_setter_ipv6_bracketed() {
-    // IMP-2 fix: bracketed IPv6 with port — the shared
-    // `split_host_port` honours WHATWG URL §6.1 by treating
-    // `[::1]:8080` as host=`[::1]` + port=`8080`, not `rsplit(':')`.
     let out = run("var a = document.createElement('a'); \
          a.href = 'https://example.com/'; \
          a.host = '[::1]:8080'; \
@@ -189,15 +186,30 @@ fn anchor_host_setter_ipv6_bracketed() {
     assert_eq!(out, "[::1]:8080");
 }
 
+/// URL §4.4 *port state* step 2.1.5: with a state override it ends at the second
+/// `:`.
 #[test]
-fn anchor_host_setter_multi_colon_rejected() {
-    // IMP-2 fix: non-bracketed multi-colon `host:1:2` is invalid per
-    // WHATWG host parser; setter must no-op (not silently truncate).
+fn anchor_host_setter_ends_at_a_second_colon() {
     let out = run("var a = document.createElement('a'); \
          a.href = 'https://example.com/'; \
-         a.host = 'bogus:1:2'; \
+         a.host = 'other.com:1:2'; \
          a.host;");
-    assert_eq!(out, "example.com");
+    assert_eq!(out, "other.com:1");
+}
+
+/// HTML §4.6.3: a setter returns before *update href* when the URL cannot have the
+/// component, and updates it after a value that does not parse.
+#[test]
+fn anchor_setters_update_href_unless_the_url_cannot_have_the_component() {
+    let out = run("var a = document.createElement('a'); \
+         a.setAttribute('href', 'MAILTO:x'); \
+         a.host = 'h'; a.hostname = 'h'; a.port = '1'; a.pathname = 'p'; \
+         a.username = 'u'; a.password = 'p'; \
+         var unchanged = a.getAttribute('href'); \
+         a.setAttribute('href', 'HTTPS://example.com'); \
+         a.host = ''; \
+         unchanged + ' ' + a.getAttribute('href');");
+    assert_eq!(out, "MAILTO:x https://example.com/");
 }
 
 // =====================================================================
@@ -241,7 +253,7 @@ fn anchor_to_string_matches_href_on_parse_failure() {
     // even when the `href` content attribute fails URL parsing
     // (relative href under the about:blank base — same scenario as
     // `anchor_unparseable_href_getter_returns_raw`).  Pre-fix, toString
-    // routed through `href_url_component(component_href)` which returns
+    // routed through `href_url_component` which returns
     // `""` on parse failure, so `a.toString() !== a.href` for relative
     // URLs.  Post-fix, both share `href_value_or_raw`.
     let out = run("var a = document.createElement('a'); \

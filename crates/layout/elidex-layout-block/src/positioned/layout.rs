@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{Point, Rect, Size, Vector, WritingModeContext};
 
 use crate::{
@@ -110,21 +110,50 @@ pub fn lays_out_fixed_descendants(dom: &EcsDom, entity: Entity, has_viewport: bo
         || try_get_style(dom, entity).is_some_and(|style| style.has_transform)
 }
 
-/// CSS Writing Modes 4 §8.1: the initial containing block and viewport
-/// inherit the principal writing mode. A transform captures fixed descendants.
-fn containing_block_flow(
-    dom: &EcsDom,
+/// The box that contains a box with this `position` which `owner` lays out: `owner`, but for a
+/// fixed box only if it is transformed (CSS Transforms 1 §2). `None` is the viewport or the
+/// initial containing block.
+fn containing_box(
     owner: Option<(Entity, &elidex_plugin::ComputedStyle)>,
     position: elidex_plugin::Position,
+) -> Option<(Entity, &elidex_plugin::ComputedStyle)> {
+    owner.filter(|(_, style)| position != elidex_plugin::Position::Fixed || style.has_transform)
+}
+
+/// The box that contains this absolutely positioned box; `None` for the viewport and the
+/// initial containing block. It is for readers after layout, and finds the box that layout
+/// used: the way up from [`collect_positioned_descendants`](super::collect_positioned_descendants),
+/// which goes down the node tree to the first owners.
+#[must_use]
+pub fn containing_box_of(dom: &EcsDom, entity: Entity) -> Option<Entity> {
+    let style = |node| dom.world().get::<&elidex_plugin::ComputedStyle>(node).ok();
+    let position = style(entity)?.position;
+    let mut current = entity;
+    for _ in 0..MAX_ANCESTOR_DEPTH {
+        current = dom.get_parent(current)?;
+        if dom.is_document_root(current) {
+            return None;
+        }
+        let Some(style) = style(current) else {
+            continue;
+        };
+        if super::owns_positioned_descendants(&style) || dom.get_parent(current).is_none() {
+            return containing_box(Some((current, &style)), position).map(|(owner, _)| owner);
+        }
+    }
+    None
+}
+
+/// CSS Writing Modes 4 §8.1: the initial containing block and viewport
+/// inherit the principal writing mode.
+fn containing_block_flow(
+    dom: &EcsDom,
+    containing: Option<(Entity, &elidex_plugin::ComputedStyle)>,
     env: &crate::LayoutEnv<'_>,
 ) -> WritingModeContext {
-    match owner {
-        Some((entity, style))
-            if position != elidex_plugin::Position::Fixed || style.has_transform =>
-        {
-            env.scroll_limits.flow_for_children(dom, entity, style)
-        }
-        _ => env.scroll_limits.viewport_flow,
+    match containing {
+        Some((entity, style)) => env.scroll_limits.flow_for_children(dom, entity, style),
+        None => env.scroll_limits.viewport_flow,
     }
 }
 
@@ -148,7 +177,13 @@ pub fn layout_absolutely_positioned(
     env: &crate::LayoutEnv<'_>,
 ) {
     let style = get_style(dom, entity);
-    let owner_flow = containing_block_flow(dom, owner, style.position, env);
+    let containing = containing_box(owner, style.position);
+    debug_assert_eq!(
+        containing_box_of(dom, entity),
+        containing.map(|(entity, _)| entity),
+        "the containing block that readers find is the one of this layout"
+    );
+    let owner_flow = containing_block_flow(dom, containing, env);
     let wm = WritingModeContext::new(style.writing_mode, style.direction);
 
     // CSS Box Model L3 §5.3: percentage padding/margin resolve against the
