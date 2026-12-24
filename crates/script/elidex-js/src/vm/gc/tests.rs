@@ -298,11 +298,10 @@ fn gc_invalidates_proto_ic() {
         .first_mut()
         .expect("compiled_functions must not be empty");
     cf.ic_slots.push(Some(super::super::ic::PropertyIC {
-        receiver_shape: shape::ROOT_SHAPE,
+        receiver_layout: super::super::ic::LayoutId::Shape(shape::ROOT_SHAPE),
         slot: 0,
         holder: super::super::ic::ICHolder::Proto {
-            proto_shape: shape::ROOT_SHAPE,
-            proto_slot: 0,
+            proto_layout: super::super::ic::LayoutId::Shape(shape::ROOT_SHAPE),
             proto_id: proto,
         },
     }));
@@ -721,7 +720,8 @@ fn single_object_fields(vm: &super::super::VmInner) -> Vec<(&'static str, Option
         named_node_map_prototype, dom_token_list_prototype, dom_string_map_prototype,
         attr_prototype, shadow_root_prototype, document_fragment_prototype, document_prototype,
         html_slot_prototype, css_style_declaration_prototype, css_stylesheet_prototype,
-        css_rule_list_prototype, css_style_rule_prototype, style_sheet_list_prototype,
+        css_rule_list_prototype, css_style_rule_prototype, css_media_rule_prototype,
+        css_supports_rule_prototype, css_media_list_prototype, style_sheet_list_prototype,
         mutation_observer_prototype, resize_observer_prototype, intersection_observer_prototype,
         range_prototype, static_range_prototype, tree_walker_prototype, node_iterator_prototype,
         selection_prototype, storage_prototype, storage_event_prototype, storage_local_instance,

@@ -16,11 +16,16 @@ value worked out by hand and not run.
 
 | PR | An author sees |
 |---|---|
-| G0 | Nothing but two repairs: `repeat(auto-fit, minmax(100px, 1fr))` fills the grid, and a subgrid's padding counts once. |
+| G0 | Nothing but one repair: `repeat(auto-fit, minmax(100px, 1fr))` fills the grid. The layout also counts a subgrid's padding once (see below). |
 | G1 | `auto` rows and columns share the space that is left (`align-content` / `justify-content` of `normal` or `stretch`) where the size is definite; a `0fr` track takes none of it. `max-height` works beside `height`. |
 | G2 | `min-height` and `max-height` of a grid work; a scrolling item in a row that is too high for the grid scrolls. `1fr` and `auto` rows, `align-content` and a percentage `row-gap` use the limited height: `display: grid; place-items: center; min-height: 100vh` centres its item in the window. A vertical grid obeys `min-width` and `max-width`. |
 | G3 | A `1fr` row in a grid with `height: auto` is as high as its content. Today it is 0 and the content overflows. |
 | G4 | A `1fr` track is not smaller than the content of an item with `min-width: auto` / `min-height: auto`: `1fr 1fr` columns of 100px with an 80px box give 80 and 20. |
+
+**`subgrid` is not visible to an author yet.** `resolve_track_list` of elidex-style has no arm for the keyword, so
+`subgrid` written in CSS computes to one `auto` track: `#11-css-property-handler-dual-implementation` (L1). What G0
+and G2 change for a subgrid is right in the layout and shows once that slot is repaired. The subgrid pages of §5
+are measured with `GridTrackList::Subgrid` written into the computed style by the test.
 
 | Cause on main, read in the source | PR |
 |---|---|
@@ -124,7 +129,8 @@ is called from three places (verified 2026-12-24 via
 pub(crate) struct TrackInput<'a> {                                   // (NEW, G0) track.rs
     pub(crate) definitions: &'a [TrackSize],
     pub(crate) contributions: &'a [TrackContribution],
-    /// Tracks collapsed by `auto-fit`: a fixed size of 0, and no gutter beside them (§7.2.3.2).
+    /// Tracks collapsed by `auto-fit`: a fixed size of 0 (§7.2.3.2), and no gutter beside them. That is main's
+    /// count; §11.1 keeps one of two gutters: `#11-grid-collapsed-track-drops-both-gutters`.
     pub(crate) collapsed: &'a [bool],
     /// The available grid space (§12.2). `None` is indefinite: phase 1, under a max-content constraint (§5.2).
     pub(crate) available: Option<f32>,
@@ -415,7 +421,7 @@ values.** Grids are `width: 300px; height: auto` unless the page says more; "B4"
 | rows `minmax(10%, 50px)`, 80px of content | row 50 | 50 | control of every PR |
 | `display: inline-grid`, columns `minmax(50%, 1fr) minmax(50%, 1fr)`, items 80px and 10px wide | columns 150, 150 | the same | control of every PR |
 | `display: inline-grid` in 100px, the column `minmax(100px, 50%)`, an item `width: 200px` | grid w 100 | 100 | control of every PR |
-| rows `auto auto`, the only item a subgrid on rows in row 1, `padding: 5px 0`, a 20px child; the same with the subgrid first in the document at `grid-row: 2`, then a 10px item at `grid-row: 1` | row 1 is 40; rows 20, 30 | 30; rows 10, 30 | G0 |
+| rows `auto auto`, the only item a subgrid on rows in row 1, `padding: 5px 0`, a 20px child; the same with the subgrid first in the document at `grid-row: 2`, then a 10px item at `grid-row: 1` | row 1 is 40; rows 20, 30 (measured, §1) | 30; rows 10, 30 | G0, in the layout (§1) |
 | `height: 300px; max-height: 100px`, one `auto` row, a 20px item | grid h 300, row 20 | grid h 100, row 100 | G1 |
 | `grid-template-columns: auto auto`, one absolutely positioned child | columns 150, 150 | 150, 150 (§12.8) | control |
 | `min-height: 300px; grid-template-rows: minmax(10px, 100px) 1fr`, no item | rows 100, 0; grid h 100 | rows 100, 200; grid h 300 | G2 |

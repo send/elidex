@@ -30,19 +30,20 @@ mod tests {
         // the contenteditable attribute (or none).  Returns the chain
         // entities root-first.
         let mut dom = EcsDom::new();
-        let mut entities = Vec::new();
-        let mut parent: Option<Entity> = None;
-        for state in states {
-            let mut attrs = Attributes::default();
-            if let Some(value) = state {
-                attrs.set("contenteditable", *value);
-            }
-            let e = dom.create_element_ownerless_fixture("div", attrs);
-            if let Some(p) = parent {
-                assert!(dom.append_child(p, e));
-            }
-            parent = Some(e);
-            entities.push(e);
+        let entities: Vec<Entity> = states
+            .iter()
+            .map(|state| {
+                let mut attrs = Attributes::default();
+                if let Some(value) = state {
+                    attrs.set("contenteditable", *value);
+                }
+                dom.create_element_ownerless_fixture("div", attrs)
+            })
+            .collect();
+        // Leaf first: an insertion walks up to the root, so linking a deep
+        // chain root first costs the square of its depth.
+        for link in entities.windows(2).rev() {
+            assert!(dom.append_child(link[0], link[1]));
         }
         (dom, entities)
     }

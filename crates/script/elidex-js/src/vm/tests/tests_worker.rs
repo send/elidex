@@ -110,6 +110,24 @@ where
 // ---------------------------------------------------------------------------
 
 #[test]
+fn grouping_interfaces_are_window_only() {
+    const ABSENT: &str = "['CSSGroupingRule','CSSConditionRule','CSSMediaRule','CSSSupportsRule','MediaList'].every(k=>!(k in globalThis))";
+    with_worker_vm("", WORKER_URL, true, |vm| assert!(eval_bool_on(vm, ABSENT)));
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let mut vm = Vm::new_service_worker(
+        Url::parse("https://example.com/").unwrap(),
+        Url::parse("https://example.com/sw.js").unwrap(),
+        true,
+        CredentialsMode::SameOrigin,
+        elidex_plugin::EngineMode::BrowserCompat,
+    );
+    unsafe { bind_worker_vm(&mut vm, &mut session, &mut dom, doc) };
+    assert!(eval_bool_on(&mut vm, ABSENT));
+}
+
+#[test]
 fn worker_self_is_global() {
     with_worker_vm("", WORKER_URL, true, |vm| {
         assert!(eval_bool_on(vm, "self === globalThis"));

@@ -84,7 +84,7 @@ fn disassemble_function(func: &CompiledFunction, name: &str, out: &mut String, i
                     }
                 }
             }
-            8 if matches!(op, Op::GetProp | Op::SetProp) => {
+            8 if matches!(op, Op::GetGlobal | Op::GetProp | Op::SetProp) => {
                 if pc + 9 <= func.bytecode.len() {
                     let name = word(&func.bytecode, pc + 1);
                     let ic = word(&func.bytecode, pc + 5);
@@ -239,7 +239,10 @@ mod tests {
         code.extend_from_slice(&65_538u32.to_le_bytes());
         code.push(Op::DefineGetter as u8);
         code.extend_from_slice(&65_539u32.to_le_bytes());
-        code.extend_from_slice(&[1, Op::IncLocal as u8, 2, 0, 1, Op::Return as u8]);
+        code.extend_from_slice(&[1, Op::IncLocal as u8, 2, 0, 1, Op::GetGlobal as u8]);
+        code.extend_from_slice(&65_540u32.to_le_bytes());
+        code.extend_from_slice(&65_541u32.to_le_bytes());
+        code.push(Op::Return as u8);
         let script = CompiledScript {
             top_level: simple_function(code, vec![]),
             source: String::new(),
@@ -251,7 +254,8 @@ mod tests {
             "0009: CallMethod argc=3, ic=65538",
             "0015: DefineGetter 65539, 1",
             "0021: IncLocal 2, 1",
-            "0025: Return",
+            "0025: GetGlobal 65540, ic=65541",
+            "0034: Return",
         ] {
             assert!(output.contains(line), "{output}");
         }

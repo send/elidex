@@ -139,6 +139,11 @@ enum KeepaliveClass {
     /// `NetworkHandle` buffer (`has_pending_event_for_conn`) +
     /// [`vm_path_has_listener`], delegating to [`elidex_api_ws::es_keepalive`].
     EventSource,
+    /// `IDBDatabase` (IndexedDB §4.4): kept while its close pending flag is
+    /// false and it has a listener for `abort`, `error` or `versionchange`.  One
+    /// that is collected is closed: without its state it is no longer among the
+    /// connections that an upgrade or a deletion waits for.
+    IdbDatabase,
 }
 
 impl KeepaliveClass {
@@ -205,6 +210,12 @@ impl KeepaliveClass {
                     vm_path_has_listener(vm, target, t, false)
                 })
             }
+            KeepaliveClass::IdbDatabase => {
+                !vm.idb_close_pending(target)
+                    && ["abort", "error", "versionchange"]
+                        .into_iter()
+                        .any(|t| vm_path_has_listener(vm, target, t, false))
+            }
         }
     }
 }
@@ -225,7 +236,7 @@ impl KeepaliveClass {
 ///
 /// - **listener-predicate** registrants ([`KeepaliveClass`]) — survival is the
 ///   interface's own type-restricted rule.  `MediaQueryList` + `WebSocket` /
-///   `EventSource` (S5-3a/b).
+///   `EventSource` (S5-3a/b) + `IDBDatabase`.
 ///   `WebSocket` / `EventSource` are state-tiered (WebSockets §7 / HTML §9.2.9,
 ///   delegated to `elidex-api-ws`) over the per-VM `HostData::websocket_states` /
 ///   `event_source_states` side-stores; a kept connection survives the
@@ -309,6 +320,15 @@ pub(super) fn keepalive_survivors(vm: &VmInner) -> Vec<ObjectId> {
         es_ids
             .into_iter()
             .filter(|&id| KeepaliveClass::EventSource.keepalive(vm, id)),
+    );
+
+    // IDBDatabase — a connection that script holds only through its listeners
+    // still gets its `versionchange` (IndexedDB §4.4).
+    keep.extend(
+        vm.idb_database_states
+            .keys()
+            .copied()
+            .filter(|&id| KeepaliveClass::IdbDatabase.keepalive(vm, id)),
     );
 
     // Mutation / Resize / Intersection observers — a **membership** registrant

@@ -32,6 +32,15 @@ pub enum FlowChild {
     InFlow,
 }
 
+impl FlowChild {
+    /// Whether this child terminates the preceding anonymous block's inline run.
+    /// Hidden and out-of-flow children do not create a boundary.
+    #[must_use]
+    pub fn ends_inline_run(self) -> bool {
+        matches!(self, Self::Float | Self::InFlow)
+    }
+}
+
 /// How [`stack_block_children`] treats a child with this style (`None` for a text node).
 #[must_use]
 pub fn flow_child(style: Option<&elidex_plugin::ComputedStyle>) -> FlowChild {
@@ -205,7 +214,7 @@ pub fn stack_block_children(
             continue;
         }
 
-        if kind == FlowChild::Inline {
+        if !kind.ends_inline_run() {
             // Text node or inline element — collect for anonymous block box.
             if inline_run.is_empty() {
                 inline_run_start_idx = Some(idx);

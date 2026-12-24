@@ -33,7 +33,7 @@ pub(super) struct GcRoots<'a> {
     /// moved the storage to this dedicated stack.
     pub(super) saved_completion_stack: &'a [JsValue],
     pub(super) current_exception: JsValue,
-    pub(super) proto_roots: [Option<ObjectId>; 230],
+    pub(super) proto_roots: [Option<ObjectId>; 233],
     /// Per-subclass TypedArray prototype slots, addressed by
     /// [`super::super::value::ElementKind::index`].  Held as a borrowed
     /// slice rather than inlined into `proto_roots` so all eleven
@@ -228,8 +228,8 @@ pub(super) struct GcRoots<'a> {
     #[cfg(feature = "engine")]
     pub(super) idb_transaction_states:
         &'a HashMap<ObjectId, super::super::host::indexeddb::IdbTransactionState>,
-    /// IndexedDB requests, of which an open request that still waits its turn is
-    /// a root: no task and no transaction refers to it yet.
+    /// IndexedDB requests, of which one that is still in its connection queue is
+    /// a root: while it waits, no task and no transaction refers to it.
     #[cfg(feature = "engine")]
     pub(super) idb_request_states:
         &'a HashMap<ObjectId, super::super::host::indexeddb::IdbRequestState>,
@@ -494,8 +494,16 @@ pub(super) fn mark_roots(
             // enqueue and drain so the side-store fan-out (staged result,
             // handlers, listeners) survives an intermediate GC cycle.
             super::super::host::pending_tasks::PendingTask::IdbDeliver { request_id }
+            | super::super::host::pending_tasks::PendingTask::IdbBlocked { request_id }
             | super::super::host::pending_tasks::PendingTask::IdbDeleteStep { request_id } => {
                 mark_object(*request_id, obj_marks, work);
+            }
+            super::super::host::pending_tasks::PendingTask::IdbVersionChange {
+                request_id,
+                db_id,
+            } => {
+                mark_object(*request_id, obj_marks, work);
+                mark_object(*db_id, obj_marks, work);
             }
             super::super::host::pending_tasks::PendingTask::IdbUpgrade { txn_id, .. }
             | super::super::host::pending_tasks::PendingTask::IdbStartTransaction { txn_id }
@@ -550,11 +558,11 @@ pub(super) fn mark_roots(
         }
     }
 
-    // (j.2c) IndexedDB open requests that wait — see the `idb_request_states`
+    // (j.2c) IndexedDB open requests in a connection queue — see the `idb_request_states`
     // field doc.
     #[cfg(feature = "engine")]
     for (id, st) in roots.idb_request_states {
-        if st.open_step.is_some() {
+        if st.conn_queue.is_some() {
             mark_object(*id, obj_marks, work);
         }
     }

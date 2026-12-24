@@ -382,6 +382,7 @@ pub(in crate::content) fn make_out_of_process_entry(
         oop_pipeline.transition_generation = transition_generation;
         oop_pipeline.runtime.install_window_routes(routes.clone());
         oop_pipeline.run_initial_scripts();
+        let _ = iframe_chan.send(IframeToBrowser::DocumentLoaded(oop_pipeline.generation));
         iframe_thread_main(
             oop_pipeline,
             &iframe_chan,
