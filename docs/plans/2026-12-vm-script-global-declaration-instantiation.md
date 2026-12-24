@@ -412,8 +412,8 @@ there. At the script root the same call emits D-4's instantiation instead.
 early error (§14.2.1; §14.12.1 for `switch`; §14.7.4.1 and §14.7.5.1 for a `for` head against its body). `Scope` gains the
 set `var_names_through` (NEW). Declaring a `var` walks the scope stack from the current scope to the var scope: in each
 scope passed, a `let`, `const`, `class` or function binding of that name is the error, and the name is added to the set.
-`add_binding` of a lexical name to a block scope whose set has the name is the same error. That covers both orders. The
-catch parameter keeps its own rule (`check_var_catch_conflict`). The error is a compile-time one, so no statement runs and
+`add_binding` of a lexical name to a block scope whose set has the name is the same error. That covers both orders. A
+catch parameter that is one identifier is no conflict (§14.15.1). The error is a compile-time one, so no statement runs and
 no binding is created.
 
 ### D-6 `eval`: out, with the contract stated

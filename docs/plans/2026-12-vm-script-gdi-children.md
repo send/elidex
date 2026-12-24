@@ -65,11 +65,11 @@ The Global Environment Record's operations live in one core module (not `vm/host
 
 ### §1.2 The declarations table (GDI-2, filled by GDI-3)
 
-`GlobalDeclarations` (NEW, `bytecode/compiled.rs`) — `lexical: Vec<(name, is_const)>` (LexicallyDeclaredNames with
-IsConstantDeclaration, step 1 / 15.b.i), `var_names: Vec<name>` (declaredVariableNames, steps 2 / 10, source order,
-deduplicated, minus function names), `functions: Vec<name>` (funcsToInitialize's names in its order, step 8) — carried
+`GlobalDeclarations` (NEW, `bytecode/compiled.rs`) — `vars: Vec<name>` (declaredVariableNames, steps 2 / 10, source order,
+deduplicated, minus function names), `functions: Vec<name>` (funcsToInitialize's names in its order, step 8), and from GDI-3
+`lexical: Vec<(name, is_const)>` (LexicallyDeclaredNames with IsConstantDeclaration, step 1 / 15.b.i) — carried
 as `Constant::GlobalDeclarations(Box<GlobalDeclarations>)` (NEW) in the script's top-level constant pool. The compiler
-builds it from scope analysis's root scope when the root is `ScopeKind::Global`: `Var` bindings → `var_names`,
+builds it from scope analysis's root scope when the root is `ScopeKind::Global`: `Var` bindings → `vars`,
 top-level `StmtKind::FunctionDeclaration`s → step 8's order (scan in reverse, keep the first seen per name, insert at
 the front), `Let` / `Const` / `Class` → `lexical` (GDI-3). Names are `Wtf16` like the other name constants.
 
@@ -78,7 +78,7 @@ the front), `Let` / `Const` / `Class` → `lexical` (GDI-3). Names are `Wtf16` l
 At its base B(a)'s `compile_body` compiles every body as `instantiate_functions`, the statements, `ReturnUndefined`, and
 the script root goes through it too. GDI-2 gives `instantiate_functions` one more case: when the current scope is a
 `ScopeKind::Global` root it emits one `Op::Closure <idx>` per entry of §1.2's `functions`, in that order, then
-`Op::GlobalDeclarationInstantiation <table idx>` (also when the list is empty). The script-only `Op::SetGlobal` it emits at
+`Op::GlobalDeclarationInstantiation <table idx>` (nothing for a script without a top-level declaration). The script-only `Op::SetGlobal` it emits at
 B(a)'s base goes: no other scope's function resolves to a global. A module root, a function, an arrow, a static block and
 every block keep B(a)'s form. `initialize_var_slots` still runs first; for a script it then sees only the functions of nested
 blocks, which are frame locals, so nothing outside the frame happens before the instantiation. At run time the op peeks the `functions.len()` closures below its own top-of-stack, runs every check, then
@@ -271,23 +271,21 @@ diff: no call is reachable from `Vm::bind` or `bind_worker`. `mise run ci` green
   name it.
 - `compiler/resolve.rs` `build_function_scopes` (`:233-253`): no local for a `Var` or `Function` binding of scope 0 when
   `scopes[0].kind == ScopeKind::Global`. Doc: GlobalDeclarationInstantiation steps 16-17 put them in the object record.
-- `compiler/mod.rs` `compile`: §1.2's table (vars, functions; `lexical` empty until GDI-3);
-  `compiler/expr_function.rs` `instantiate_functions` (B(a)'s): §1.3's script-root case; `Constant::GlobalDeclarations` (NEW) and `GlobalDeclarations` (NEW) in
+- `compiler/expr_function.rs` `instantiate_functions` (B(a)'s): §1.3's script-root case, which builds §1.2's table; `Constant::GlobalDeclarations` (NEW) and `GlobalDeclarations` (NEW) in
   `bytecode/compiled.rs`; `bytecode/disasm.rs` prints it.
-- `bytecode/opcode.rs`: `Op::GlobalDeclarationInstantiation` (NEW), u16 operand (`operand_size`), and its row in every
+- `bytecode/opcode.rs`: `Op::GlobalDeclarationInstantiation` (NEW), u32 operand (`operand_size`), and its row in every
   exhaustive classification at the base (R-JS-1's `Op::reads_this_environment` (R-JS-1 surface): does not read the this-environment).
 - `vm/dispatch.rs`: the arm calls `global_declaration_instantiation(func_id, idx)`.
 - `vm/global_env.rs`: §1.1's GDI-2 functions. `global_declaration_instantiation`: steps 8.a.iv (over `functions`) and
-  10.a.i.1 (over `var_names`) — checks only, all before step 16; then step 16 (for each name, CreateGlobalFunctionBinding
+  10.a.i.1 (over `vars`) — checks only, all before step 16; then step 16 (for each name, CreateGlobalFunctionBinding
   with the matching closure from the stack, attributes `{value, W, E, ¬C}` or `{value}`, then Set) and step 17
   (CreateGlobalVarBinding: own or non-extensible → nothing, else `{undefined, W, E, ¬C}`); then pops the closures.
   `PropertyAttrs::GLOBAL_BINDING` (NEW) (`vm/shape.rs`, `{W, E, ¬C}`). Each AO's `deletable` argument is not a
   parameter: core passes `false` only (umbrella D-6); the doc names the sloppy-eval caller that would add it.
-- `scope/mod.rs` `ScopeState::add_binding` (`:295-303`): D-5 — `Function` against `Function` conflicts only when the
-  scope is not a `Global` root, a `Function` scope or a `StaticBlock` (the module root keeps the conflict: a Module's
-  top-level functions are lexical). Doc cites step 8.a.ii and §16.1.1.
+- D-5's duplicate-function rule is on main already (`scope/mod.rs` `ScopeState::add_binding`); S10 and S19 guard it.
 - `scope/mod.rs`, `scope/visitor.rs:586-602`: umbrella D-5's walk. `ScopeState::declare_var` (NEW) goes from the current
-  scope to `var_scope()`, errors on a lexical binding of the name in a scope it passes, records the name in
+  scope to `var_scope()`, errors on a lexical binding of the name in a scope it passes (it replaces `check_var_catch_conflict`,
+  whose exception for a catch parameter that is one identifier it keeps), records the name in
   `Scope::var_names_through` (NEW), then calls `add_binding` on the target. `add_binding` of a lexical kind checks the set
   of its own scope.
 - `compiler/stmt.rs` (the `var` arm) and `compiler/stmt_destructure.rs` `compile_pattern_store`: a `Var` target that resolves
