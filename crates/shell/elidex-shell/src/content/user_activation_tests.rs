@@ -264,7 +264,8 @@ fn an_event_that_a_script_makes_does_not_activate() {
             log_listener_js!(),
             "const d = document.getElementById('d'); \
              listen(d, 'click'); listen(d, 'mousedown'); \
-             setTimeout(() => { d.click(); d.dispatchEvent(new MouseEvent('mousedown')); }, 0);"
+             setTimeout(() => ['click', 'mousedown'].forEach( \
+                 type => d.dispatchEvent(new MouseEvent(type))), 0);"
         ),
     );
     let deadline = Instant::now() + Duration::from_secs(5);

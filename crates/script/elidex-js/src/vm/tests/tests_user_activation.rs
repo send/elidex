@@ -29,7 +29,7 @@ fn activate(vm: &mut Vm, activation: Activation) {
     let last = match activation {
         Activation::Never => return,
         Activation::Now => now,
-        Activation::Ended => now - TRANSIENT_ACTIVATION_DURATION,
+        Activation::Ended => now.checked_sub(TRANSIENT_ACTIVATION_DURATION).unwrap(),
     };
     let host = vm.host_data().unwrap();
     let window = host.window_entity().unwrap();

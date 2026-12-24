@@ -25,9 +25,14 @@ fn transient_activation_lasts_from_the_timestamp_until_the_duration_ends() {
     let (mut dom, window, last) = window();
     dom.notify_user_activation(window, last);
     for (now, expected) in [
-        (last - TICK, false),
+        (last.checked_sub(TICK).unwrap(), false),
         (last, true),
-        (last + TRANSIENT_ACTIVATION_DURATION - TICK, true),
+        (
+            (last + TRANSIENT_ACTIVATION_DURATION)
+                .checked_sub(TICK)
+                .unwrap(),
+            true,
+        ),
         (last + TRANSIENT_ACTIVATION_DURATION, false),
     ] {
         assert_eq!(
