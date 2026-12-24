@@ -233,8 +233,16 @@ fn source_map_of_the_declaration_ops() {
 
     let script = compile_script("function f() {\n0;\nfunction g() {} }").unwrap();
     let function = first_function(&script.top_level);
-    assert_eq!(function.bytecode[0], Op::Closure as u8);
-    let span = function.source_map.lookup(0).expect("a span");
+    // The slot of `g` is filled with undefined before the closure is made.
+    let closure = function
+        .bytecode
+        .iter()
+        .position(|&byte| byte == Op::Closure as u8)
+        .expect("a closure");
+    let span = function
+        .source_map
+        .lookup(u32::try_from(closure).unwrap())
+        .expect("a span");
     assert_eq!(script.location(span.start).line, 3);
 }
 
