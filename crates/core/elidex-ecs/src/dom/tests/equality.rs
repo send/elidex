@@ -21,18 +21,8 @@ fn nodes_equal_deep_tree_no_overflow() {
     // must not overflow the Rust call stack.  Recursion would crash
     // at ~2-3k on a default 8 MiB stack.
     let mut dom = EcsDom::new();
-    let root_a = elem(&mut dom, "div");
-    let root_b = elem(&mut dom, "div");
-    let mut current_a = root_a;
-    let mut current_b = root_b;
-    for _ in 0..5000 {
-        let child_a = elem(&mut dom, "span");
-        let child_b = elem(&mut dom, "span");
-        let _ = dom.append_child(current_a, child_a);
-        let _ = dom.append_child(current_b, child_b);
-        current_a = child_a;
-        current_b = child_b;
-    }
+    let root_a = deep_tree_root(&mut dom, 5000);
+    let root_b = deep_tree_root(&mut dom, 5000);
     assert!(dom.nodes_equal(root_a, root_b));
 }
 

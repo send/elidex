@@ -159,6 +159,7 @@ fn name_does_not_leak() {
 fn own_bindings_shadow_the_name() {
     check(&[
         "(function f(f) { return f; })(1) === 1;",
+        "(function f(f) { f = 1; return f; })(0) === 1;",
         "(function f({ f }) { return f; })({ f: 2 }) === 2;",
         "(function f() { var r = f; var f = 1; return r === undefined && f === 1; })();",
         "(function f() { function f() { return 3; } return f(); })() === 3;",
@@ -178,7 +179,7 @@ fn known_deviation_parameter_default_sees_body_var() {
     check(&["(function f(a = f) { var f; return a; })() === undefined;"]);
 }
 
-/// §15.2.5 step 8 creates an immutable binding with `false` for strictness;
+/// §15.2.5 step 5 creates an immutable binding with `false` for strictness;
 /// §9.1.1.1.5 step 5.b throws a TypeError for a write in strict code, and all
 /// code here is strict.
 #[test]
@@ -219,7 +220,7 @@ fn short_circuiting_assignment_does_not_write() {
     ]);
 }
 
-/// A defect against ECMA-262 §15.2.5 step 6 (SetFunctionName): a function with
+/// A defect against ECMA-262 §15.2.5 step 9 (SetFunctionName): a function with
 /// a name of its own gets no `name` property, as a function declaration gets
 /// none.
 #[test]

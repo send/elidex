@@ -70,40 +70,7 @@ impl VmInner {
             ("toString", native_string_value_of),
         ]);
         #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-        {
-            use elidex_plugin::EsSpecLevel;
-            if self
-                .spec_level_policy
-                .installs_es(EsSpecLevel::LegacySemantics)
-            {
-                let id = self.create_native_with_arity(
-                    "substr",
-                    super::natives_string_ext::native_string_substr,
-                    2,
-                );
-                let key = PropertyKey::String(self.strings.intern("substr"));
-                self.define_shaped_property(
-                    proto_id,
-                    key,
-                    PropertyValue::Data(JsValue::Object(id)),
-                    PropertyAttrs::METHOD,
-                );
-            }
-            if self.spec_level_policy.installs_es(EsSpecLevel::AnnexB) {
-                // ECMA-262 B.2.2.14–15 require the original function objects.
-                for (alias, name) in [("trimLeft", "trimStart"), ("trimRight", "trimEnd")] {
-                    let key = PropertyKey::String(self.strings.intern(name));
-                    let (value, attrs) = self
-                        .get_object(proto_id)
-                        .storage
-                        .get(key, &self.shapes)
-                        .expect("trim method installed above");
-                    let value = *value;
-                    let key = PropertyKey::String(self.strings.intern(alias));
-                    self.define_shaped_property(proto_id, key, value, attrs);
-                }
-            }
-        }
+        self.install_legacy_string_methods(proto_id);
 
         // String.prototype[Symbol.iterator] = native_string_iterator
         let iter_fn_id = self.create_native_function("[Symbol.iterator]", native_string_iterator);
@@ -122,6 +89,36 @@ impl VmInner {
             super::natives_string::native_string_constructor,
         );
         self.wire_constructor_global("String", ctor_id, proto_id);
+        for (target, name, func, arity) in [
+            (
+                proto_id,
+                "at",
+                super::natives_string::native_string_at as NativeFn,
+                1,
+            ),
+            (
+                proto_id,
+                "isWellFormed",
+                super::natives_string::native_string_is_well_formed,
+                0,
+            ),
+            (
+                proto_id,
+                "toWellFormed",
+                super::natives_string::native_string_to_well_formed,
+                0,
+            ),
+            (ctor_id, "raw", super::natives_string::native_string_raw, 1),
+        ] {
+            let id = self.create_native_with_arity(name, func, arity);
+            let key = PropertyKey::String(self.strings.intern(name));
+            self.define_shaped_property(
+                target,
+                key,
+                PropertyValue::Data(JsValue::Object(id)),
+                PropertyAttrs::METHOD,
+            );
+        }
 
         // String.fromCharCode / String.fromCodePoint — static methods on constructor
         let from_char_code_fn =
@@ -142,6 +139,42 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(from_code_point_fn)),
             PropertyAttrs::METHOD,
         );
+    }
+
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    fn install_legacy_string_methods(&mut self, proto_id: super::value::ObjectId) {
+        use elidex_plugin::EsSpecLevel;
+        if self
+            .spec_level_policy
+            .installs_es(EsSpecLevel::LegacySemantics)
+        {
+            let id = self.create_native_with_arity(
+                "substr",
+                super::natives_string_ext::native_string_substr,
+                2,
+            );
+            let key = PropertyKey::String(self.strings.intern("substr"));
+            self.define_shaped_property(
+                proto_id,
+                key,
+                PropertyValue::Data(JsValue::Object(id)),
+                PropertyAttrs::METHOD,
+            );
+        }
+        if self.spec_level_policy.installs_es(EsSpecLevel::AnnexB) {
+            // ECMA-262 B.2.2.14–15 require the original function objects.
+            for (alias, name) in [("trimLeft", "trimStart"), ("trimRight", "trimEnd")] {
+                let key = PropertyKey::String(self.strings.intern(name));
+                let (value, attrs) = self
+                    .get_object(proto_id)
+                    .storage
+                    .get(key, &self.shapes)
+                    .expect("trim method installed above");
+                let value = *value;
+                let key = PropertyKey::String(self.strings.intern(alias));
+                self.define_shaped_property(proto_id, key, value, attrs);
+            }
+        }
     }
 
     pub(super) fn register_number_prototype(&mut self) {
