@@ -1,0 +1,454 @@
+//! An assignment to a global name holds the reference its left side resolved to
+//! (ECMA-262 §13.15.2): what runs between the left side and the write does not
+//! move the write.
+//!
+//! The declarative binding that appears in between comes from a script that the
+//! right side loads with `importScripts`.
+
+use std::rc::Rc;
+
+use elidex_net::broker::NetworkHandle;
+use url::Url;
+
+use super::super::Vm;
+use super::tests_script_evaluation::{assert_refused, assert_true, check_after, run};
+use super::tests_worker::{js_response, with_worker_vm, WORKER_URL};
+use crate::bytecode::disasm::disassemble_script;
+use crate::compiler::compile_script;
+
+/// Run `scripts`, each one script, in a worker that can load `helpers` once
+/// each, then check `last`.
+fn worker_check(helpers: &[(&str, &'static str)], scripts: &[&str], last: &str) {
+    let responses = helpers
+        .iter()
+        .map(|&(name, body)| {
+            let url = format!("https://example.com/app/{name}");
+            let response = js_response(&url, "text/javascript", body.as_bytes());
+            (Url::parse(&url).unwrap(), Ok(response))
+        })
+        .collect();
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(responses)));
+        run(vm, scripts);
+        assert_true(vm, last);
+    });
+}
+
+// ── The right side brings in or takes away the name ──────────
+
+/// W8: the right side creates the name, and the assignment still throws.
+#[test]
+fn a_name_that_the_right_side_creates_stays_unresolvable() {
+    check_after(
+        &[],
+        "(() => { try { m8 = (globalThis.m8 = 1, 2); return false } \
+          catch (e) { return e instanceof ReferenceError && globalThis.m8 === 1 } })()",
+    );
+    let mut vm = Vm::new();
+    assert_refused(&mut vm, "m8 = (globalThis.m8 = 1, 2)", "ReferenceError");
+    assert_true(&mut vm, "m8 === 1");
+}
+
+/// W9: the right side deletes the name, also with the cache of the write
+/// filled.
+#[test]
+fn a_name_that_the_right_side_deletes_is_not_written() {
+    check_after(
+        &["globalThis.g9 = 1"],
+        "(() => { try { g9 = (delete globalThis.g9, 2); return false } \
+          catch (e) { return e instanceof ReferenceError && !('g9' in globalThis) } })()",
+    );
+    check_after(
+        &[
+            "globalThis.g = 0; function f(v) { g = v() } f(() => 1); f(() => 1);",
+            "globalThis.caught = null;
+             try { f(() => { delete globalThis.g; return 2 }) } catch (e) { caught = e }",
+        ],
+        "caught instanceof ReferenceError && !('g' in globalThis)",
+    );
+}
+
+/// The write goes to the property that the left side found, an accessor by
+/// then.
+#[test]
+fn a_property_that_the_right_side_turns_into_an_accessor_gets_the_value() {
+    for warm in ["", "f(() => 1); f(() => 1);"] {
+        check_after(
+            &[
+                &format!("globalThis.a = 0; function f(v) {{ a = v() }} {warm}"),
+                "globalThis.got = [];
+                 f(() => {
+                     Object.defineProperty(globalThis, 'a', {
+                         configurable: true, get() { return 0 }, set(v) { got.push(v) } });
+                     return 7;
+                 });",
+            ],
+            "got.join() === '7'",
+        );
+    }
+}
+
+/// A name the left side did not find: no setter runs.
+#[test]
+fn an_accessor_that_the_right_side_creates_is_not_called() {
+    for warm in [
+        "",
+        "globalThis.a = 0; f(() => 1); f(() => 1); delete globalThis.a;",
+    ] {
+        check_after(
+            &[
+                &format!("function f(v) {{ a = v() }} {warm}"),
+                "globalThis.got = []; globalThis.caught = null;
+                 try {
+                     f(() => {
+                         Object.defineProperty(globalThis, 'a', {
+                             configurable: true, set(v) { got.push(v) } });
+                         return 7;
+                     });
+                 } catch (e) { caught = e }",
+            ],
+            "caught instanceof ReferenceError && got.length === 0",
+        );
+    }
+}
+
+/// A reference held by a suspended generator.
+#[test]
+fn a_generator_keeps_the_reference_across_a_yield() {
+    check_after(
+        &["globalThis.h = 0; function* gen() { h = yield 1 }
+             const it = gen(); it.next(); delete globalThis.h;
+             globalThis.caught = null;
+             try { it.next(2) } catch (e) { caught = e }"],
+        "caught instanceof ReferenceError && !('h' in globalThis)",
+    );
+}
+
+// ── Compound, logical and update forms ───────────────────────
+
+/// W10: an unresolvable name throws before the right side.
+#[test]
+fn a_compound_form_reads_before_the_right_side() {
+    for op in ["+=", "??=", "||=", "&&="] {
+        check_after(
+            &[],
+            &format!(
+                "(() => {{ try {{ n10 {op} (globalThis.ran10 = 1); return false }} \
+                  catch (e) {{ return e instanceof ReferenceError && !('ran10' in globalThis) }} \
+                  }})()"
+            ),
+        );
+    }
+}
+
+/// W10: a logical form leaves one value on both paths.
+#[test]
+fn a_logical_form_drops_its_reference() {
+    check_after(
+        &["globalThis.q10 = 1"],
+        "[q10 ||= 2, 3].join() === '1,3' && [q10 &&= 5, 3].join() === '5,3' && q10 === 5 \
+         && [q10 ??= 9, 3].join() === '5,3'",
+    );
+    check_after(
+        &[
+            "globalThis.q = 1; const f = () => { let out; for (let i = 0; i < 70000; i++) \
+           { out = q ||= 2 } return out }",
+        ],
+        "f() === 1",
+    );
+}
+
+/// A throw between the two ends of an assignment leaves no reference behind.
+#[test]
+fn a_throw_in_the_right_side_drops_the_reference() {
+    check_after(
+        &["globalThis.g = 0; function thrower() { throw 'no' }"],
+        "[1, (() => { try { g = thrower() } catch (e) { return e } })(), 3].join() === '1,no,3' \
+         && g === 0",
+    );
+}
+
+#[test]
+fn a_constant_and_an_uninitialized_name_throw_after_the_right_side() {
+    check_after(
+        &[
+            "const c = 1; function f(v) { c = v() }
+             globalThis.log = [];
+             for (let i = 0; i < 2; i++) {
+                 try { f(() => { log.push('ran'); return 2 }) } catch (e) { log.push(e.name) }
+             }",
+            "try { early = (log.push('ran'), 2) } catch (e) { log.push(e.name) }
+             let early = 1;",
+        ],
+        "log.join() === 'ran,TypeError,ran,TypeError' && c === 1",
+    );
+    let mut vm = Vm::new();
+    assert_refused(
+        &mut vm,
+        "early = (globalThis.ran = 1, 2); let early",
+        "ReferenceError",
+    );
+    assert_true(&mut vm, "ran === 1");
+}
+
+/// L22.
+#[test]
+fn a_lexical_name_that_the_right_side_declares_does_not_take_the_write() {
+    worker_check(
+        &[("q.js", "let q22 = 5")],
+        &["globalThis.q22 = 1", "q22 = (importScripts('q.js'), 2)"],
+        "globalThis.q22 === 2 && q22 === 5",
+    );
+    worker_check(
+        &[("m.js", "let m22 = 5")],
+        &["globalThis.caught = null;
+           try { m22 = (importScripts('m.js'), 2) } catch (e) { caught = e }"],
+        "caught instanceof ReferenceError && m22 === 5 && !('m22' in globalThis)",
+    );
+}
+
+#[test]
+fn a_lexical_name_does_not_take_a_compound_or_logical_write() {
+    for (before, op, after) in [
+        ("1", "+=", "3"),
+        ("0", "||=", "2"),
+        ("1", "&&=", "2"),
+        ("null", "??=", "2"),
+    ] {
+        worker_check(
+            &[("x.js", "let x = 100")],
+            &[
+                &format!("globalThis.x = {before}"),
+                &format!("x {op} (importScripts('x.js'), 2)"),
+            ],
+            &format!("globalThis.x === {after} && x === 100"),
+        );
+    }
+}
+
+/// The conversion of the old value declares the name.
+#[test]
+fn a_lexical_name_that_a_conversion_declares_does_not_take_the_update() {
+    for (update, after) in [("u++", "2"), ("--u", "0"), ("u += 1", "2")] {
+        worker_check(
+            &[("u.js", "let u = 5")],
+            &[
+                "globalThis.u = { valueOf() { importScripts('u.js'); return 1 } }",
+                update,
+            ],
+            &format!("globalThis.u === {after} && u === 5"),
+        );
+    }
+}
+
+/// An update whose conversion deletes the name.
+#[test]
+fn an_update_of_a_name_that_its_conversion_deletes_throws() {
+    check_after(
+        &[
+            "globalThis.o11 = { valueOf() { delete globalThis.o11; return 1 } };
+           globalThis.caught = null;
+           try { o11++ } catch (e) { caught = e }",
+        ],
+        "caught instanceof ReferenceError && !('o11' in globalThis)",
+    );
+}
+
+/// The write through a place whose caches are filled, after the name is
+/// shadowed: the first write goes where the left side resolved, the next one to
+/// the new binding.
+#[test]
+fn a_filled_cache_follows_the_shadowing() {
+    worker_check(
+        &[("x.js", "let x = 5")],
+        &[
+            "globalThis.x = 0; function f(v) { x = v() } f(() => 1); f(() => 1);",
+            "f(() => { importScripts('x.js'); return 3 });
+             globalThis.first = [globalThis.x, x].join();
+             f(() => 4); f(() => 4);",
+        ],
+        "first === '3,5' && globalThis.x === 3 && x === 4",
+    );
+}
+
+/// The same place runs again, with the new binding, while the outer run holds
+/// its reference to the property.
+#[test]
+fn an_inner_run_of_the_place_does_not_move_the_outer_write() {
+    worker_check(
+        &[("x.js", "let x = 5")],
+        &[
+            "globalThis.x = 0; function f(v) { x = v() } f(() => 1); f(() => 1);",
+            "f(() => { importScripts('x.js'); f(() => 7); f(() => 7); return 3 })",
+        ],
+        "globalThis.x === 3 && x === 7",
+    );
+}
+
+// ── `var` and binding patterns ───────────────────────────────
+
+/// S24.
+#[test]
+fn a_pattern_consumes_the_reference_it_holds() {
+    check_after(
+        &["globalThis.seen24 = 0; var { a: r24 = (seen24 = 1) } = {}; var [t24 = 2] = [];"],
+        "[r24, t24, seen24].join() === '1,2,1'",
+    );
+    check_after(
+        &[
+            "var out = []; for (let i = 0; i < 3; i++) { var { p = i * 2 } = {}; \
+           var [q, ...r] = [i, i]; var { s, ...t } = { s: i, u: i }; \
+           out.push(p, q, r[0], s, t.u) }",
+        ],
+        "out.join() === '0,0,0,0,0,2,1,1,1,1,4,2,2,2,2'",
+    );
+    check_after(
+        &["var out = []; for (var [a] of [[1], [2]]) out.push(a); \
+           for (var { b = 3 } in { k: 0 }) out.push(b); \
+           for (var [c, d = c] = [4]; d; d = 0) out.push(c, d);"],
+        "out.join() === '1,2,3,4,4'",
+    );
+}
+
+/// L22 for `var`: every name is resolved before its value is read and before
+/// its default runs.
+#[test]
+fn a_lexical_name_does_not_take_a_var_initialization() {
+    const LOAD: &str = "(importScripts('v.js'), 2)";
+    let load_in_getter = "{ get k() { importScripts('v.js'); return 2 } }";
+    let load_in_iterator = "{ [Symbol.iterator]() { return { next() { \
+         importScripts('v.js'); return { value: 2, done: false } }, \
+         return() { return {} } } } }";
+    for declaration in [
+        format!("var v = {LOAD}"),
+        format!("for (var v = {LOAD}; false;) ;"),
+        format!("var {{ a: v = {LOAD} }} = {{}}"),
+        format!("var {{ v = {LOAD} }} = {{}}"),
+        format!("var {{ ['a']: v = {LOAD} }} = {{}}"),
+        format!("var [v = {LOAD}] = []"),
+        format!("var {{ k: v }} = {load_in_getter}"),
+        format!("var [v] = {load_in_iterator}"),
+    ] {
+        worker_check(
+            &[("v.js", "let v = 5")],
+            &["globalThis.v = 1", &declaration],
+            "globalThis.v === 2 && v === 5",
+        );
+    }
+}
+
+#[test]
+fn a_lexical_name_does_not_take_a_rest_element() {
+    let load_in_getter = "{ get k() { importScripts('v.js'); return 2 } }";
+    let load_in_iterator = "{ [Symbol.iterator]() { let done = false; return { next() { \
+         importScripts('v.js'); const last = done; done = true; \
+         return { value: 2, done: last } } } } }";
+    for (declaration, check) in [
+        (
+            format!("var {{ ...v }} = {load_in_getter}"),
+            "globalThis.v.k === 2",
+        ),
+        (
+            format!("var [...v] = {load_in_iterator}"),
+            "globalThis.v.join() === '2'",
+        ),
+    ] {
+        worker_check(
+            &[("v.js", "let v = 5")],
+            &["globalThis.v = 1", &declaration],
+            &format!("{check} && v === 5"),
+        );
+    }
+}
+
+/// The key of a property and the initializer of the whole pattern run before
+/// any name is resolved.
+#[test]
+fn what_runs_before_a_name_is_resolved_is_seen_by_it() {
+    for declaration in [
+        "var { [(importScripts('v.js'), 'a')]: v } = { a: 2 }",
+        "var { a: v } = (importScripts('v.js'), { a: 2 })",
+        "var [v] = (importScripts('v.js'), [2])",
+    ] {
+        worker_check(
+            &[("v.js", "let v = 5")],
+            &["globalThis.v = 1", declaration],
+            "globalThis.v === 1 && v === 2",
+        );
+    }
+}
+
+// ── What is emitted ──────────────────────────────────────────
+
+/// The pc and the name of each op of the listing, nested functions included.
+fn ops(source: &str) -> Vec<(u32, String)> {
+    disassemble_script(&compile_script(source).unwrap())
+        .lines()
+        .filter_map(|line| {
+            let (pc, rest) = line.trim().split_once(": ")?;
+            let name = rest.split(' ').next()?;
+            Some((pc.parse().ok()?, name.to_string()))
+        })
+        .collect()
+}
+
+fn count(source: &str, name: &str) -> usize {
+    ops(source).iter().filter(|(_, op)| op == name).count()
+}
+
+#[test]
+fn a_global_assignment_resolves_before_its_value() {
+    for source in [
+        "x = 1",
+        "x += 1",
+        "x ||= 1",
+        "var x = 1",
+        "var { x = 1 } = o",
+    ] {
+        let names: Vec<String> = ops(source).into_iter().map(|(_, op)| op).collect();
+        let at = |name: &str| names.iter().position(|op| op == name);
+        let (resolve, value) = (at("ResolveGlobal"), at("PushI8"));
+        assert!(resolve.is_some() && resolve < value, "{source}: {names:?}");
+        assert_eq!(count(source, "SetGlobalRef"), 1, "{source}: {names:?}");
+        assert_eq!(count(source, "SetGlobal"), 0, "{source}: {names:?}");
+    }
+}
+
+/// W12 and what else has no reference.
+#[test]
+fn other_stores_hold_no_reference() {
+    for source in [
+        "function f() { let l = 1; l = 2; l += 3; l ||= 4; var [m = 5] = []; m = 6 }",
+        "function f() { let l = 1; return () => { l = 2; l &&= 3 } }",
+        "let a = 1; const b = 2; class C {}",
+        "let [a = 1] = []; const { b } = {}",
+        "for (x of []) {}",
+        "for (var x of []) {}",
+        "for (var x in {}) {}",
+        "var x; x++",
+    ] {
+        assert_eq!(count(source, "ResolveGlobal"), 0, "{source}");
+        assert_eq!(count(source, "SetGlobalRef"), 0, "{source}");
+    }
+}
+
+/// The ops are on the line of the left side, not on the last line of the right.
+#[test]
+fn the_reference_ops_have_the_line_of_the_name() {
+    for source in [
+        "0;\nx\n=\n1;",
+        "0;\nvar x\n=\n1;",
+        "0;\nvar [x\n=\n1] = [];",
+    ] {
+        let script = compile_script(source).unwrap();
+        let found: Vec<u32> = ops(source)
+            .into_iter()
+            .filter(|(_, op)| op == "ResolveGlobal" || op == "SetGlobalRef")
+            .map(|(pc, _)| {
+                let span = script.top_level.source_map.lookup(pc).expect("a span");
+                script.location(span.start).line
+            })
+            .collect();
+        assert_eq!(found, [2, 2], "{source}");
+    }
+}
