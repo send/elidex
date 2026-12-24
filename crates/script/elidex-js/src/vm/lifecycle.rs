@@ -189,7 +189,8 @@ impl Vm {
             // IndexedDB (D-20 `#11-indexed-db-vm`).  The IDB wrapper state
             // maps hold per-VM identity handles (handler / listener / result
             // `ObjectId`s — cross-DOM-aliasing per the side-store→component
-            // rule exception (a)), so they must be cleared on unbind.  But
+            // rule exception (a)), so they must be cleared on unbind (all but
+            // the snapshots, class 4 of the taxonomy below).  But
             // first roll back any still-open SQLite transaction: the backend
             // `IdbTransaction` has NO `Drop` rollback (only an explicit
             // `abort`), so dropping the state map alone would leave the
@@ -205,7 +206,6 @@ impl Vm {
             self.inner.idb_transaction_states.clear();
             self.inner.idb_database_states.clear();
             self.inner.idb_object_store_states.clear();
-            self.inner.idb_key_range_states.clear();
             self.inner.idb_index_states.clear();
             self.inner.idb_cursor_states.clear();
             // Cache API (D-19 PR-1): drop the per-`Cache`-handle name
@@ -429,10 +429,10 @@ impl Vm {
             //     per-turn unbind, dropped at `teardown_document` with its data
             //     + brand rows.
             //  3. PER-TURN / Entity-keyed transient — cleared every unbind
-            //     (Node getter wrappers, validity/touch/IDB caches, the CE
+            //     (Node getter wrappers, validity/touch caches, IDB handles, the CE
             //     element queues).
             //  4. SNAPSHOT — values that refer to no entity, backend or document
-            //     (`IDBRecord`): never cleared; the row ends with its wrapper
+            //     (`IDBRecord`, `IDBKeyRange`): never cleared; the row ends with its wrapper
             //     (`gc/prune.rs`).
             //
             // D-17 `#11-custom-elements-vm` — keep the class 1 (realm-structural)
