@@ -65,7 +65,7 @@ pub struct StorageChange {
 /// one requires every OTHER context's open connection to the same database
 /// to receive a `versionchange` event (and close) before the upgrade can
 /// proceed (§5.1 step 10), and so does an `indexedDB.deleteDatabase()` (§5.3
-/// step 6).  The engine enqueues this request; the shell drains it,
+/// steps 5 to 9).  The engine enqueues this request; the shell drains it,
 /// broadcasts to the other same-origin contexts, and each receiving engine
 /// fires the event on its own open connections via
 /// [`HostDriver::deliver_idb_versionchange`](crate::HostDriver::deliver_idb_versionchange)
