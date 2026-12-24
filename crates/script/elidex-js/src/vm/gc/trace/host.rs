@@ -76,7 +76,7 @@ pub(super) fn idb_request(
             Some(crate::vm::host::indexeddb::DeferredOutcome::CursorIteration { cursor_id }) => {
                 mark_object(*cursor_id, obj_marks, work);
             }
-            None => {}
+            Some(crate::vm::host::indexeddb::DeferredOutcome::Deleted { .. }) | None => {}
         }
         // `on<event>` handlers + `addEventListener` callbacks now
         // live in the unified `vm_event_listeners` home; their

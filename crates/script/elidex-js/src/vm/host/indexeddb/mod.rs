@@ -37,13 +37,15 @@
 //! ([`super::super::VmInner::idb_cleanup_transactions`]).
 //!
 //! [`schedule`] decides which transaction, upgrade or deletion takes the
-//! backend next (§2.7.2) and which open request is processed (§2.8.2).
+//! backend next (§2.7.2); [`conn_queue`] takes the open requests of each
+//! database one at a time (§2.8.2).
 
 #![cfg(feature = "engine")]
 
 use super::super::value::{JsValue, ObjectId, VmError};
 use super::super::VmInner;
 
+pub(crate) mod conn_queue;
 pub(crate) mod cursor;
 pub(crate) mod database;
 pub(crate) mod factory;
@@ -115,6 +117,10 @@ pub(crate) enum DeferredOutcome {
     /// request by `continue` / `advance` / `continuePrimaryKey` (the
     /// iteration re-fire — plan §3).
     CursorIteration { cursor_id: ObjectId },
+    /// A `deleteDatabase()` request succeeded: `success` is an
+    /// `IDBVersionChangeEvent` with the version that the database had, 0 if
+    /// there was none (§4.3 `deleteDatabase()` step 4.3.2).
+    Deleted { old_version: u64 },
 }
 
 /// Per-`IDBRequest` / `IDBOpenDBRequest` state, keyed in
@@ -141,35 +147,13 @@ pub(crate) struct IdbRequestState {
     /// The operation of a request whose transaction has not started (§2.7.1).
     /// While it is here the request is pending and has no `IdbDeliver` queued.
     pub(crate) pending_op: Option<elidex_indexeddb::RequestOperation>,
-    /// An open request that is not processed yet.  Pending while this is set.
-    pub(crate) open_step: Option<OpenStepEntry>,
+    /// The place of an open request in the connection queue of its database;
+    /// `None` once it is processed, and for other requests.
+    pub(crate) conn_queue: Option<conn_queue::IdbConnQueueEntry>,
     /// The storage origin at the `open()` / `deleteDatabase()` call, for the
     /// `versionchange` sent to other contexts.  Not read at that later time: a
     /// navigation or an origin override in between would misplace it.
     pub(crate) open_origin: Option<String>,
-}
-
-/// An open request waiting its turn (§2.8.1, §2.8.2).
-#[derive(Debug)]
-pub(crate) struct OpenStepEntry {
-    /// Order in which the requests were made.
-    pub(crate) queue_seq: u64,
-    pub(crate) kind: OpenStepKind,
-    pub(crate) stage: elidex_indexeddb::scheduling::OpenStepStage,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum OpenStepKind {
-    Open { name: String, version: Option<u64> },
-    Delete { name: String },
-}
-
-impl OpenStepKind {
-    pub(crate) fn name(&self) -> &str {
-        match self {
-            Self::Open { name, .. } | Self::Delete { name } => name,
-        }
-    }
 }
 
 impl Default for IdbRequestState {
@@ -182,7 +166,7 @@ impl Default for IdbRequestState {
             transaction: None,
             deferred: None,
             pending_op: None,
-            open_step: None,
+            conn_queue: None,
             open_origin: None,
         }
     }
@@ -220,9 +204,9 @@ pub(crate) struct IdbTransactionState {
     /// Backend database handle of an upgrade transaction: what `begin_upgrade`
     /// writes to, and the version it writes.  `None` for a normal txn.
     pub(crate) upgrade_handle: Option<elidex_indexeddb::IdbDatabaseHandle>,
-    /// The version before the upgrade, 0 for a new database: for its
-    /// `versionchange` and `upgradeneeded` events, and what an abort gives
-    /// back to the connection (§5.8 step 3).
+    /// The version before the upgrade, 0 for a new database: for the
+    /// `upgradeneeded` event, and what an abort gives back to the connection
+    /// (§5.8 step 3).
     pub(crate) upgrade_old_version: u64,
     /// Whether the transaction's "cleanup event loop" (§2.7.1) is set: a
     /// transaction that script created in the current task and that no
@@ -269,12 +253,14 @@ impl IdbTransactionState {
 pub(crate) struct IdbDatabaseState {
     pub(crate) db_name: String,
     pub(crate) version: u64,
-    /// `true` after `close()` (or a `versionchange` that closed it).
+    /// The close pending flag (§5.2 step 1).  The connection is closed once its
+    /// transactions have finished too (step 3).
     pub(crate) closed: bool,
     /// The active upgrade (`versionchange`) transaction `ObjectId` while an
     /// `upgradeneeded` handler runs, else `None` — `createObjectStore` /
     /// `deleteObjectStore` operate against it (§5.7).  Set by the factory
-    /// open flow; cleared when the upgrade transaction finishes.
+    /// open flow; cleared when the upgrade transaction finishes.  Not traced:
+    /// until then that transaction is a GC root itself.
     pub(crate) upgrade_txn: Option<ObjectId>,
 }
 
@@ -374,7 +360,14 @@ impl VmInner {
     /// `done` + `request.error` instead of hanging at `pending` forever, and
     /// GC reaps the entries with their wrappers.  Used when the backend is
     /// replaced out from under in-flight requests ([`Vm::install_idb_backend`](crate::vm::Vm::install_idb_backend)).
+    ///
+    /// The connection queues end with the backend.  That takes every request out
+    /// of them, not only the pending: one whose upgrade is running is done since
+    /// `upgradeneeded`.
     pub(crate) fn abort_pending_idb_requests(&mut self, message: &str) {
+        for st in self.idb_request_states.values_mut() {
+            st.conn_queue = None;
+        }
         let pending: Vec<ObjectId> = self
             .idb_request_states
             .iter()
@@ -392,7 +385,6 @@ impl VmInner {
                 s.error = exc;
                 s.deferred = None;
                 s.pending_op = None;
-                s.open_step = None;
                 s.transaction = None;
             }
         }
