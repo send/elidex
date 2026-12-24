@@ -317,40 +317,78 @@ pub(super) fn row_contributions(
             } else {
                 outer.width
             };
-            let minimum = scroll_container_minimum(dom, item, &lb, horizontal, extent);
             item.row_measurement = Some((inline, lb));
             track::TrackContribution {
                 start: item.row_start,
                 span: item.row_span,
                 min_content: extent,
                 max_content: extent,
-                minimum,
+                minimum: None,
             }
         })
         .collect()
 }
 
-/// The minimum contribution (CSS Grid 2 §12.5 step 2) to its row of an item in one row that is a
-/// scroll container, so that its automatic minimum size is 0 (§6.6): the measured `extent` where
-/// the preferred size is a length, and otherwise the outer size at the minimum size.
-fn scroll_container_minimum(
+/// Set the minimum contributions (CSS Grid 2 §12.5 step 2) to the measured rows: where they do
+/// not depend on whether `min-height` is 0 or `auto`, and for the other items in one flexible
+/// row with `from_rows`, as if it were `auto`. The rest stay `None`
+/// (#11-grid-track-ignores-minimum-contribution).
+///
+/// `from_rows`: the rows, or a parent, gave the grid its size, and no percentage resolves
+/// against it.
+pub(crate) fn set_row_minimums(
     dom: &EcsDom,
+    items: &[GridItem],
+    contributions: &mut [track::TrackContribution],
+    definitions: &[TrackSize],
+    from_rows: bool,
+    horizontal: bool,
+) {
+    for (item, contribution) in items.iter().zip(contributions) {
+        let Some((_, lb)) = &item.row_measurement else {
+            continue;
+        };
+        let style = elidex_layout_block::get_style(dom, item.entity);
+        let extent = contribution.min_content;
+        let across_flexible = definitions
+            .iter()
+            .skip(item.row_start)
+            .take(item.row_span)
+            .any(track::is_flexible_definition);
+        let scrolls = style.overflow_x.allows_programmatic_scroll()
+            || style.overflow_y.allows_programmatic_scroll();
+        // §6.6: the automatic minimum size is 0 for a scroll container, and for an item that
+        // spans several tracks of which one is flexible.
+        let no_automatic_minimum = if item.row_span == 1 {
+            scrolls
+        } else {
+            across_flexible
+        };
+        contribution.minimum = if no_automatic_minimum {
+            Some(minimum_contribution_without_automatic_minimum(
+                &style, item, lb, horizontal, extent,
+            ))
+        } else {
+            (item.row_span == 1 && across_flexible && from_rows).then_some(extent)
+        };
+    }
+}
+
+/// The minimum contribution to the rows of an item whose automatic minimum size is 0: the
+/// measured `extent` where the preferred size is a length, and otherwise the outer size at the
+/// minimum size.
+fn minimum_contribution_without_automatic_minimum(
+    style: &ComputedStyle,
     item: &GridItem,
     lb: &LayoutBox,
     horizontal: bool,
     extent: f32,
-) -> Option<f32> {
-    let style = elidex_layout_block::get_style(dom, item.entity);
-    let scrolls = style.overflow_x.allows_programmatic_scroll()
-        || style.overflow_y.allows_programmatic_scroll();
-    if item.row_span != 1 || !scrolls {
-        return None;
-    }
+) -> f32 {
     let assigned = UsedAssignment {
         subgridded: item.subgridded(horizontal),
         ..Default::default()
     };
-    let sizing = AxisSizing::for_box(&style, assigned, !horizontal);
+    let sizing = AxisSizing::for_box(style, assigned, !horizontal);
     let (content, edges) = if horizontal {
         (
             lb.content.size.height,
@@ -362,11 +400,11 @@ fn scroll_container_minimum(
             lb.padding.horizontal() + lb.border.horizontal(),
         )
     };
-    Some(if sizing.specified(None, edges).is_some() {
+    if sizing.specified(None, edges).is_some() {
         extent
     } else {
         extent - content + sizing.constrained(0.0, None, edges)
-    })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -728,7 +766,6 @@ pub fn compute_grid_intrinsic(
         available: Some(0.0),
         gap,
         equal_shares: false,
-        flexible_minimum: true,
         stretch: false,
     });
     for track in &mut col_tracks {

@@ -334,6 +334,8 @@ fn classify(kind: &ObjectKind) -> CloneKind {
         #[cfg(feature = "engine")]
         ObjectKind::IdbIndex => CloneKind::Unclonable("IDBIndex"),
         #[cfg(feature = "engine")]
+        ObjectKind::IdbRecord => CloneKind::Unclonable("IDBRecord"),
+        #[cfg(feature = "engine")]
         ObjectKind::IdbCursor => CloneKind::Unclonable("IDBCursor"),
         // Cache API interfaces are not [Serializable]; identity is per-VM
         // (the `caches` singleton + per-name `Cache` handles route through

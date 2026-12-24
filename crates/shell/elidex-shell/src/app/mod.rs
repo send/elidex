@@ -33,6 +33,10 @@ mod test_support;
 mod key_target_tests;
 
 #[cfg(test)]
+#[path = "../app_user_activation_tests.rs"]
+mod user_activation_tests;
+
+#[cfg(test)]
 #[path = "../app_fragment_nav_tests.rs"]
 mod fragment_nav_tests;
 

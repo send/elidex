@@ -54,6 +54,28 @@ fn auto_columns() {
     );
 }
 
+/// CSS Grid 2 §12.7.1 step 2: beside a track that keeps its base size, a `0.5fr` track without
+/// content takes half of the space that is left. With content that fills this space, it takes all.
+#[test]
+fn flex_factors_beside_a_track_at_its_base() {
+    check(
+        "
+        = columns, 20px of content
+        display:grid;width:100px;grid-template-columns:minmax(80px,0.5fr) 0.5fr{10}{{width:20px;height:10px}}
+        0 0 100 10 | 0 0 80 10 | 80 0 20 10 | 80 0 20 10
+        = columns, an empty track: G4
+        display:grid;position:relative;width:100px;grid-template-columns:minmax(80px,0.5fr) 0.5fr{10}{ABS;grid-column:2 / 3}
+        0 0 100 10 | 0 0 80 10 | 80 0 20 10
+        = rows, 20px of content
+        G;height:100px;grid-template-rows:minmax(80px,0.5fr) 0.5fr{10}{{height:20px}}
+        0 0 300 100 | 0 0 300 80 | 0 80 300 20 | 0 80 300 20
+        = rows, an empty track: G4
+        G;position:relative;height:100px;grid-template-rows:minmax(80px,0.5fr) 0.5fr{10}{ABS;grid-row:2 / 3}
+        0 0 300 100 | 0 0 300 80 | 0 80 300 20
+        ",
+    );
+}
+
 /// Until G4 a `0fr` track in a definite space does not hold its content.
 #[test]
 fn flex_factors_below_one() {
@@ -80,9 +102,9 @@ fn flex_factors_below_one() {
         = rows auto 0fr, an item across both
         G;position:relative;height:300px;grid-template-rows:auto 0fr{grid-row:1 / 3{~height:40px}}{ABS;grid-row:1 / 2}{ABS;grid-row:2 / 3}
         0 0 300 300 | 0 0 300 300 | 0 0 300 300 | 0 300 300 0
-        = rows auto 0.5fr, an item across both: G3
+        = rows auto 0.5fr, an item across both
         G;height:300px;grid-template-rows:auto 0.5fr;grid-template-columns:100px 100px{grid-row:1 / 3{~height:100px}}{grid-row:2{~height:10px}}
-        0 0 300 300 | 0 0 100 300 | 100 200 100 100
+        0 0 300 300 | 0 0 100 300 | 100 150 100 150
         = a shrink-to-fit grid of minmax(0, 0fr)
         ~width:300px{display:inline-grid;grid-template-columns:minmax(0,0fr){width:80px;height:10px}}
         0 0 0 10 | 0 0 80 10

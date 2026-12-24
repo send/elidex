@@ -48,4 +48,5 @@ mod structural_edges;
 mod template_owner;
 mod traversal;
 mod tree_ops;
+mod user_activation;
 mod version;

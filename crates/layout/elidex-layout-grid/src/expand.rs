@@ -1,7 +1,10 @@
-//! The steps of the track sizing algorithm that hand out free space: maximize tracks,
-//! expand flexible tracks and stretch `auto` tracks (CSS Grid 2 §12.6 to §12.8).
+//! The steps of the track sizing algorithm for flexible tracks and for free space: fit flexible
+//! tracks to their items (CSS Grid 2 §12.5 step 4), maximize tracks, expand flexible tracks and
+//! stretch `auto` tracks (§12.6 to §12.8).
 
-use crate::track::{total_gutters, total_track_size, ResolvedTrack};
+use crate::track::{
+    is_intrinsic_breadth, total_gutters, total_track_size, ResolvedTrack, TrackContribution,
+};
 use elidex_plugin::TrackBreadth;
 
 /// Maximize tracks (§12.6) in a definite `available`: the free space grows the base sizes of the
@@ -62,64 +65,176 @@ pub(crate) fn stretch_auto_tracks(tracks: &mut [ResolvedTrack], available: f32, 
     }
 }
 
-/// Distribute remaining space among `fr` tracks.
+/// Grow the base sizes of the flexible tracks to hold the `items` that cross them (§12.5 step 4),
+/// in the order of the sub-steps of step 3.
 ///
-/// Implements CSS Grid §12.7.1 "Finding the Size of an fr":
-/// 1. Sum non-fr track sizes, which are final here, + gaps.
-/// 2. Remaining = available - `non_fr_sum`.
-/// 3. Sum all fr values. If sum < 1, clamp to 1 (§12.7.1 step 2).
-/// 4. Each fr track gets: (remaining / `effective_fr`) * `fr_value`.
-/// 5. If a track's fr-size < base, freeze it at base and redistribute.
+/// Under the constraint of an indefinite space the min-content contribution takes the place of
+/// the minimum contribution, and an `auto` minimum also takes the max-content contribution.
+pub(crate) fn fit_flexible_tracks(
+    tracks: &mut [ResolvedTrack],
+    items: &[&TrackContribution],
+    gap: f32,
+    definite: bool,
+) {
+    if items.is_empty() {
+        return;
+    }
+    grow_by_factors(tracks, items, gap, is_intrinsic_breadth, |item| {
+        item.minimum
+            .filter(|_| definite)
+            .unwrap_or(item.min_content)
+    });
+    grow_by_factors(
+        tracks,
+        items,
+        gap,
+        |min| matches!(min, TrackBreadth::MinContent | TrackBreadth::MaxContent),
+        |item| item.min_content,
+    );
+    grow_by_factors(
+        tracks,
+        items,
+        gap,
+        |min| match min {
+            TrackBreadth::MaxContent => true,
+            TrackBreadth::Auto => !definite,
+            _ => false,
+        },
+        |item| item.max_content,
+    );
+}
+
+/// Distribute what the spanned bases and the crossed gutters leave of the contribution of each
+/// item to the flexible tracks whose min track sizing function `affects` selects (§12.5.1).
 ///
-/// A flexible track ends at no less than its base, also where all factors are 0.
-pub(crate) fn distribute_fr(tracks: &mut [ResolvedTrack], available: f32, gap: f32) {
-    let non_fr_sum: f32 = tracks
-        .iter()
-        .filter(|t| !t.is_flexible())
-        .map(|t| t.size)
-        .sum();
-
-    let remaining = (available - (non_fr_sum + total_gutters(tracks, gap))).max(0.0);
-
-    let total_fr: f32 = tracks.iter().filter_map(ResolvedTrack::flex_factor).sum();
-    let effective_fr = total_fr.max(1.0);
-
-    let mut frozen = vec![false; tracks.len()];
-    let mut remaining_space = remaining;
-    let mut remaining_fr = effective_fr;
-
-    // O(n) bound: each iteration freezes at least one track, so at most n iterations.
-    loop {
-        let mut newly_frozen = false;
-        for (i, track) in tracks.iter().enumerate() {
-            let Some(factor) = track.flex_factor().filter(|_| !frozen[i]) else {
-                continue;
-            };
-            let hypothetical = remaining_space * factor / remaining_fr;
-            if hypothetical < track.base {
-                frozen[i] = true;
-                remaining_space = (remaining_space - track.base).max(0.0);
-                remaining_fr = (remaining_fr - factor).max(0.0);
-                newly_frozen = true;
-            }
+/// The space goes by flex factor. Where the factors of the spanned tracks sum to less than 1,
+/// that part of it does, and the rest goes in equal parts. The items are taken together: a track
+/// grows by the largest increase that any one item plans for it.
+#[allow(clippy::cast_precision_loss)]
+fn grow_by_factors(
+    tracks: &mut [ResolvedTrack],
+    items: &[&TrackContribution],
+    gap: f32,
+    affects: impl Fn(&TrackBreadth) -> bool,
+    contribution: impl Fn(&TrackContribution) -> f32,
+) {
+    let affected = |track: &ResolvedTrack| track.flex_factor().filter(|_| affects(&track.min_fn));
+    let mut planned = vec![0.0_f32; tracks.len()];
+    for item in items {
+        let spanned = item.spanned(tracks);
+        let bases: f32 = spanned.iter().map(|track| track.base).sum();
+        let space = contribution(item) - total_gutters(spanned, gap) - bases;
+        let count = spanned.iter().filter_map(affected).count();
+        if space <= 0.0 || count == 0 {
+            continue;
         }
-        if !newly_frozen {
-            break;
+        let factors: f32 = spanned.iter().filter_map(affected).sum();
+        let all_factors: f32 = spanned.iter().filter_map(ResolvedTrack::flex_factor).sum();
+        // The affected factors can all be 0 beside another flexible track.
+        let by_factor = if factors > 0.0 {
+            all_factors.min(1.0)
+        } else {
+            0.0
+        };
+        let equal_part = (1.0 - by_factor) / count as f32;
+        for (planned, track) in planned[item.start..].iter_mut().zip(spanned) {
+            if let Some(factor) = affected(track) {
+                let ratio = if factors > 0.0 { factor / factors } else { 0.0 };
+                *planned = planned.max(space * (by_factor * ratio + equal_part));
+            }
         }
     }
+    for (track, planned) in tracks.iter_mut().zip(planned) {
+        track.base += planned;
+    }
+}
 
-    remaining_space = remaining_space.max(0.0);
+/// 2^26 px, as for a flex base size: CSS Values 4 §5.1 allows a finite range.
+const MAX_FLEXIBLE_SUM: f32 = 67_108_864.0;
 
-    for (i, track) in tracks.iter_mut().enumerate() {
+/// Expand flexible tracks (§12.7), after the other tracks have their sizes. `items` are the items
+/// that cross a flexible track; only an indefinite space reads them.
+pub(crate) fn expand_flexible_tracks(
+    tracks: &mut [ResolvedTrack],
+    items: &[&TrackContribution],
+    available: Option<f32>,
+    gap: f32,
+) {
+    let fr_in = |tracks: &[ResolvedTrack], space| {
+        fr_size(
+            tracks,
+            space - total_gutters(tracks, gap),
+            available.is_some(),
+        )
+    };
+    let fraction = if let Some(space) = available {
+        fr_in(tracks, space)
+    } else {
+        let by_track = tracks
+            .iter()
+            .filter_map(|track| Some(track.base / track.flex_factor()?.max(1.0)));
+        let by_item = items
+            .iter()
+            .map(|item| fr_in(item.spanned(tracks), item.max_content));
+        let factors: f32 = tracks.iter().filter_map(ResolvedTrack::flex_factor).sum();
+        // The space does not bound the products here, so an author's factor could make them
+        // infinite. A track keeps its base size above this limit.
+        by_track
+            .chain(by_item)
+            .fold(0.0, f32::max)
+            .min(MAX_FLEXIBLE_SUM / factors)
+    };
+    for track in tracks {
         if let Some(factor) = track.flex_factor() {
-            if frozen[i] {
-                track.size = track.base;
-            } else if remaining_fr > 0.0 {
-                track.size = remaining_space * factor / remaining_fr;
-                track.size = track.size.max(track.base);
-            } else {
-                track.size = track.base;
+            track.size = track.base.max(fraction * factor);
+        }
+    }
+}
+
+/// Find the size of an fr (§12.7.1): the largest size with which `tracks` do not exceed `space`,
+/// which is without gutters. Not below 0.
+///
+/// Step 2 raises the sum of the flex factors to 1. In a `definite` space this is done once and
+/// not in every restart: the base size of a track that is still flexible can lack the content of
+/// its items (#11-grid-track-ignores-minimum-contribution), which the full rule would cut.
+fn fr_size(tracks: &[ResolvedTrack], space: f32, definite: bool) -> f32 {
+    let all_factors: f32 = tracks.iter().filter_map(ResolvedTrack::flex_factor).sum();
+    let raised_once = (1.0 - all_factors).max(0.0);
+    let mut inflexible = vec![false; tracks.len()];
+    // Each round but the last makes at least one track inflexible.
+    loop {
+        let mut leftover = space;
+        let mut factors = 0.0_f32;
+        for (track, &inflexible) in tracks.iter().zip(&inflexible) {
+            match track.flex_factor() {
+                Some(factor) if !inflexible => factors += factor,
+                Some(_) => leftover -= track.base,
+                None => leftover -= track.size,
             }
+        }
+        let sum = if definite {
+            factors + raised_once
+        } else {
+            factors.max(1.0)
+        };
+        // Without a factor above 0 no track reads the size of an fr.
+        let fr = if sum > 0.0 {
+            leftover.max(0.0) / sum
+        } else {
+            0.0
+        };
+        let mut restart = false;
+        for (track, inflexible) in tracks.iter().zip(&mut inflexible) {
+            let below_base = track
+                .flex_factor()
+                .is_some_and(|factor| fr * factor < track.base);
+            if below_base && !*inflexible {
+                *inflexible = true;
+                restart = true;
+            }
+        }
+        if !restart {
+            return fr;
         }
     }
 }

@@ -511,33 +511,38 @@ pub(crate) fn to_uint16(vm: &mut VmInner, val: JsValue) -> Result<u16, VmError> 
     Ok(f64_to_uint16(n))
 }
 
-/// WebIDL `[EnforceRange] unsigned short` conversion (§3.2.4.7
-/// step 7).  NaN / ±∞ / out-of-`[0, 65535]` all throw `TypeError`
-/// rather than silently wrapping — the spec-mandated path for
-/// `ResponseInit.status`, `Response.redirect(..., status)`, and
-/// every other `[EnforceRange] unsigned short` Fetch attribute.
-///
-/// `error_prefix` is the caller's reporting context
-/// (e.g. `"Failed to construct 'Response'"` or
-/// `"Failed to execute 'redirect' on 'Response'"`) so the
-/// rejection message mirrors what the method would report on
-/// any other WebIDL conversion failure.
+/// WebIDL `[EnforceRange]` conversion of a Number to an unsigned integer type
+/// whose largest value is `max`: a `TypeError` for NaN, ±∞ and a value that
+/// truncates to outside `[0, max]`.  `error_prefix` names the caller.
 #[cfg(feature = "engine")]
-pub(crate) fn enforce_range_unsigned_short(n: f64, error_prefix: &str) -> Result<u16, VmError> {
+pub(crate) fn enforce_range_unsigned(
+    n: f64,
+    max: u32,
+    type_name: &str,
+    error_prefix: &str,
+) -> Result<u32, VmError> {
     if !n.is_finite() {
         return Err(VmError::type_error(format!(
             "{error_prefix}: Value is not a finite number."
         )));
     }
-    // WebIDL §3.2.4.7 step 3: truncate toward zero (ToInteger).
     let truncated = n.trunc();
-    if !(0.0..=65_535.0).contains(&truncated) {
+    if !(0.0..=f64::from(max)).contains(&truncated) {
         return Err(VmError::type_error(format!(
-            "{error_prefix}: Value {n} is outside the range of unsigned short [0, 65535]."
+            "{error_prefix}: Value {n} is outside the range of {type_name} [0, {max}]."
         )));
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let result = truncated as u16;
+    let result = truncated as u32;
+    Ok(result)
+}
+
+/// [`enforce_range_unsigned`] for `[EnforceRange] unsigned short`.
+#[cfg(feature = "engine")]
+pub(crate) fn enforce_range_unsigned_short(n: f64, error_prefix: &str) -> Result<u16, VmError> {
+    let result = enforce_range_unsigned(n, u16::MAX.into(), "unsigned short", error_prefix)?;
+    #[allow(clippy::cast_possible_truncation)]
+    let result = result as u16;
     Ok(result)
 }
 

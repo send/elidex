@@ -14,7 +14,7 @@ use super::super::super::value::{
 use super::super::super::VmInner;
 use super::super::pending_tasks::PendingTask;
 use super::{
-    fire_idb_event, fire_version_change_event, txn, value, DeferredOutcome, FireResult,
+    fire_idb_event, fire_version_change_event, record, txn, value, DeferredOutcome, FireResult,
     IdbReadyState, IdbRequestState, IdbTxnState,
 };
 use elidex_indexeddb::{IdbBackend, RequestOperation, RequestResult};
@@ -171,6 +171,9 @@ pub(crate) fn outcome_of(
         }
         RequestResult::Keys(keys) => {
             DeferredOutcome::Success(value::converted_array(vm, &keys, value::idb_key_to_js))
+        }
+        RequestResult::Records(records) => {
+            DeferredOutcome::Success(value::converted_array(vm, &records, record::create_record))
         }
         #[allow(clippy::cast_precision_loss)]
         RequestResult::Count(n) => DeferredOutcome::Success(JsValue::Number(n as f64)),

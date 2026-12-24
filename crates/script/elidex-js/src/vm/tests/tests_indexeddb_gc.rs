@@ -3,7 +3,7 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_indexeddb::{IdbKey, RequestResult};
+use elidex_indexeddb::{IdbKey, Record, RequestResult};
 
 use super::super::host::indexeddb::{request, value, DeferredOutcome};
 use super::super::value::{JsValue, NativeContext};
@@ -116,6 +116,33 @@ fn success(outcome: DeferredOutcome) -> JsValue {
     match outcome {
         DeferredOutcome::Success(v) => v,
         other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn records_keep_their_attribute_values() {
+    let key = |n| IdbKey::Array(vec![IdbKey::Number(n)]);
+    let record = |n| Record {
+        key: key(n),
+        primary_key: key(n + 10.0),
+        value: Some(r#"{"a":[{}]}"#.to_owned()),
+    };
+    for k in 1..=5 {
+        with_vm(|vm| {
+            arm_gc_at_alloc(vm, k);
+            let v = success(request::outcome_of(
+                &mut vm.inner,
+                RequestResult::Records(vec![record(1.0), record(2.0)]),
+                None,
+            ));
+            assert!(armed_gc_fired(vm, k), "no collection at allocation {k}");
+            vm.set_global("converted", v);
+            assert_eq!(
+                render(vm, "converted.map((r) => [r.key, r.primaryKey, r.value])"),
+                r#"[[[1],[11],{"a":[{}]}],[[2],[12],{"a":[{}]}]]"#,
+                "k = {k}"
+            );
+        });
     }
 }
 
