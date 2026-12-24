@@ -57,7 +57,7 @@ use super::super::VmInner;
 impl VmInner {
     /// Allocate `ArrayBuffer.prototype`, install the accessor /
     /// method suite, and expose the `ArrayBuffer` constructor on
-    /// `globals`.
+    /// the global object, and return it.
     ///
     /// Runs during `register_globals()` after `register_prototypes`
     /// populates `object_prototype`.
@@ -66,7 +66,7 @@ impl VmInner {
     ///
     /// Panics if `object_prototype` is `None` — indicates a
     /// mis-ordered registration pass.
-    pub(in crate::vm) fn register_array_buffer_global(&mut self) {
+    pub(in crate::vm) fn register_array_buffer_global(&mut self) -> ObjectId {
         let object_proto = self
             .object_prototype
             .expect("register_array_buffer_global called before register_prototypes");
@@ -98,7 +98,12 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name_sid = self.well_known.array_buffer_global;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
+        ctor
     }
 
     /// Install `ArrayBuffer.isView` static on the `ArrayBuffer`
@@ -113,17 +118,9 @@ impl VmInner {
     /// brand check pattern-matches both variants, which exist
     /// unconditionally (inline in `ObjectKind`), but callers of
     /// this getter expect to observe real TypedArray / DataView
-    /// instances in the runtime.  Registration-order independence
-    /// is enforced by looking up the `ArrayBuffer` ctor via
-    /// `globals` rather than an explicit argument.
-    pub(in crate::vm) fn install_array_buffer_is_view(&mut self) {
-        let Some(JsValue::Object(ctor)) = self
-            .globals
-            .get(&self.well_known.array_buffer_global)
-            .copied()
-        else {
-            return;
-        };
+    /// instances in the runtime.  `ctor` is what
+    /// [`Self::register_array_buffer_global`] returned.
+    pub(in crate::vm) fn install_array_buffer_is_view(&mut self, ctor: ObjectId) {
         let is_view_sid = self.strings.intern("isView");
         self.install_native_method(
             ctor,

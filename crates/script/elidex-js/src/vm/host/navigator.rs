@@ -176,7 +176,13 @@ impl VmInner {
         }
 
         let name = self.well_known.navigator;
-        self.globals.insert(name, JsValue::Object(obj_id));
+        // Read-only accessor in Web IDL §3.7.6; a writable data property until
+        // `#11-webidl-global-interface-members-own`.
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(obj_id)),
+            PropertyAttrs::DATA,
+        );
     }
 
     /// Build an **empty** `PluginArray` / `MimeTypeArray` (WHATWG HTML §8.10.1.6):

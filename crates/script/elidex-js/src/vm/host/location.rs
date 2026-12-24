@@ -322,7 +322,14 @@ impl VmInner {
         self.install_ro_accessors(obj_id, LOCATION_RO_ACCESSORS);
 
         let name = self.well_known.location;
-        self.globals.insert(name, JsValue::Object(obj_id));
+        // `[LegacyUnforgeable]` in HTML §7.2.2, so an accessor that cannot be
+        // redefined; a writable data property until the Window part of
+        // `#11-vm-script-global-declaration-instantiation`.
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(obj_id)),
+            shape::PropertyAttrs::DATA,
+        );
     }
 }
 

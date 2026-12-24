@@ -88,7 +88,7 @@ pub(crate) struct FormDataEntry {
 impl VmInner {
     /// Allocate `FormData.prototype`, install its method suite +
     /// `[Symbol.iterator]`, and expose the `FormData` constructor
-    /// on `globals`.
+    /// on the global object.
     ///
     /// Called from `register_globals()` after `register_blob_global`
     /// so that the Blob fast path inside `append` / `set` can rely
@@ -128,7 +128,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name_sid = self.well_known.form_data_global;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     fn install_form_data_members(&mut self, proto_id: ObjectId) {

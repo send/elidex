@@ -677,8 +677,7 @@ fn gc_prunes_wasm_side_store_when_unreachable() {
     // only path back to the wasm side-store payloads is through their
     // ObjectIds; if trace + sweep is correct the sweep prunes them.
     for name in ["m", "i", "b"] {
-        let key = vm.inner.strings.intern(name);
-        vm.inner.globals.remove(&key);
+        vm.eval(&format!("delete globalThis.{name};")).unwrap();
     }
     vm.inner.gc_enabled = true;
     vm.inner.collect_garbage();
@@ -789,8 +788,7 @@ fn gc_retains_wasm_memory_via_buffer_alias() {
         )
         .unwrap();
     // Drop `m`; Uint8Array `__buf` is still rooted via globalThis.
-    let m_key = vm.inner.strings.intern("m");
-    vm.inner.globals.remove(&m_key);
+    vm.eval("delete globalThis.m;").unwrap();
     vm.inner.gc_enabled = true;
     vm.inner.collect_garbage();
     // After GC the Memory payload must still be alive (kept via

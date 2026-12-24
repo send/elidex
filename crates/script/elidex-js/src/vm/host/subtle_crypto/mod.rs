@@ -163,7 +163,11 @@ impl VmInner {
             shape::PropertyAttrs::METHOD,
         );
         let name_sid = self.well_known.subtle_crypto_global;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            shape::PropertyAttrs::METHOD,
+        );
     }
 
     /// Return the per-VM `SubtleCrypto` `[SameObject]` wrapper,

@@ -119,8 +119,7 @@ fn crypto_key_states_pruned_on_gc() {
     assert_eq!(vm.inner.crypto_key_states.len(), 1);
 
     // Root it via a global; GC keeps it.
-    let key = vm.inner.strings.intern("rootedKey");
-    vm.inner.globals.insert(key, JsValue::Object(id));
+    vm.set_global("rootedKey", JsValue::Object(id));
     vm.inner.collect_garbage();
     assert_eq!(
         vm.inner.crypto_key_states.len(),
@@ -129,7 +128,7 @@ fn crypto_key_states_pruned_on_gc() {
     );
 
     // Drop the only root; GC prunes the side-store entry.
-    vm.inner.globals.insert(key, JsValue::Undefined);
+    vm.set_global("rootedKey", JsValue::Undefined);
     vm.inner.collect_garbage();
     assert_eq!(
         vm.inner.crypto_key_states.len(),
@@ -183,8 +182,7 @@ fn crypto_key_js_cache_pruned_on_gc() {
         usages: vec![KeyUsage::Sign],
         material: KeyMaterial::Raw(vec![0xab; 20]),
     });
-    let k = vm.inner.strings.intern("k");
-    vm.inner.globals.insert(k, JsValue::Object(id));
+    vm.set_global("k", JsValue::Object(id));
 
     // Read both accessors (via JS, so the real getter populates the cache).
     vm.eval("void globalThis.k.algorithm; void globalThis.k.usages;")
@@ -202,7 +200,7 @@ fn crypto_key_js_cache_pruned_on_gc() {
     );
 
     // Drop the root → cache + key state both pruned.
-    vm.inner.globals.insert(k, JsValue::Undefined);
+    vm.set_global("k", JsValue::Undefined);
     vm.inner.collect_garbage();
     assert!(
         !vm.inner.crypto_key_js_cache.contains_key(&id),
@@ -236,8 +234,7 @@ fn crypto_key_accessor_with_missing_side_store_entry_is_illegal_invocation() {
         material: KeyMaterial::Raw(vec![0xab; 20]),
     };
     let id = vm.inner.alloc_crypto_key(data);
-    let key = vm.inner.strings.intern("k");
-    vm.inner.globals.insert(key, JsValue::Object(id));
+    vm.set_global("k", JsValue::Object(id));
     // Simulate the invariant violation (entry gone, wrapper retained).
     vm.inner.crypto_key_states.remove(&id);
 

@@ -204,7 +204,6 @@ impl Vm {
                 compiled_functions: Vec::new(),
                 upvalues: Vec::new(),
                 free_upvalues: Vec::new(),
-                globals: HashMap::new(),
                 symbols,
                 symbol_registry: HashMap::new(),
                 symbol_reverse_registry: HashMap::new(),

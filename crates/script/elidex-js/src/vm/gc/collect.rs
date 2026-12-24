@@ -54,7 +54,6 @@ impl VmInner {
         let roots = GcRoots {
             stack: &self.stack,
             frames: &self.frames,
-            globals: &self.globals,
             completion_value: self.completion_value,
             saved_completion_stack: &self.saved_completion_stack,
             current_exception: self.current_exception,
@@ -465,10 +464,10 @@ impl VmInner {
                 // (the constructor-prototype linkage must not let the prototype
                 // collect behind a severed `Screen` / `VisualViewport` global).
                 // The two cached singleton instances are rooted here rather than
-                // through `globals` because (unlike the prior writable-global
-                // install) `window.screen` / `window.visualViewport` are now
-                // no-setter RO accessors returning the cached singleton — so the
-                // instances are NOT `globals` values and need an explicit root.
+                // through the global object because `window.screen` /
+                // `window.visualViewport` are no-setter RO accessors returning
+                // the cached singleton: no property holds the instances, so
+                // they need an explicit root.
                 // Both SURVIVE `Vm::unbind` (the BATCH-BIND model — `unbind`
                 // closes every batch, not only a navigation — so clearing would
                 // break `[SameObject]` + drop VisualViewport listeners across

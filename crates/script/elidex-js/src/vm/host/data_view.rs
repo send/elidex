@@ -43,7 +43,7 @@ use super::super::{NativeFn, VmInner};
 
 impl VmInner {
     /// Allocate `DataView.prototype`, install the accessor / method
-    /// suite, and expose the `DataView` constructor on `globals`.
+    /// suite, and expose the `DataView` constructor on the global object.
     /// Must run during `register_globals()` after
     /// `register_array_buffer_global` (DataView's backing store IS
     /// ArrayBuffer — `array_buffer_byte_length` helper is consumed
@@ -86,7 +86,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name_sid = self.well_known.data_view_global;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     fn install_data_view_members(&mut self, proto_id: ObjectId) {
