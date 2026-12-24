@@ -1,6 +1,6 @@
 # The serialized value: one record type, one serializer, and IndexedDB storage on it
 
-**Rev 4** (2026-12-25). Base `bebc18dd8` (origin/main). Program plan with per-PR sections; each PR gets its own
+**Rev 5** (2026-12-25). Base `bebc18dd8` (origin/main). Program plan with per-PR sections; each PR gets its own
 `/elidex-plan-review` pass on its section before it starts. Slots: `#11-vm-structured-clone-layering-seam` (umbrella,
 Owner VM P4; its children C0, S1, S2a-1 and S2a-2 are written by the CI/tools lane), `#11-idb-structured-clone-storage`,
 `#11-idb-binary-key`, `#11-structured-clone-ordinary-platform-objects`,
@@ -42,7 +42,7 @@ is code that changes file and not content.
 | KEY | `IdbKey` gains binary, string keys become UTF-16; the one §7.4 algorithm and its VM source; explicit Date / binary keys at every entry point | 360 | 200 | — | part of `#11-idb-binary-key` |
 | C0 | `classify` to its own file, unchanged | 285 moved | 285 moved | — | — |
 | S2a-1 | the VM's serializer and deserializer; every caller of `clone_value` moved to them; `clone_value` deleted | 1,065 | 590 | S1, C0 | `#11-structured-clone-error-record-fidelity` |
-| S2b | IndexedDB stores the bytes; key path, index keys and injection on the record; JSON path deleted | 650 | 610 | S2a-1, KEY | `#11-idb-structured-clone-storage`, `#11-idb-binary-key` |
+| S2b | IndexedDB stores the bytes; key path, index keys and injection on the record; JSON path deleted | 690 | 610 | S2a-1, KEY | `#11-idb-structured-clone-storage`, `#11-idb-binary-key` |
 | S2a-2 | the platform-object kind, the census, and the steps of DOMException, DOMRect, DOMRectReadOnly, ImageData | 320 | 30 | S2b | `#11-structured-clone-ordinary-platform-objects`, `#11-domrect-serializable`, `#11-imagedata-serializable`, `#11-domexception-serializable` |
 | P0 | mechanical: every ordinary object under `vm/` is made by a constructor that states what it is | 280 | 1,000 | S2a-2 | `#11-vm-ordinary-object-construction-states-its-kind` |
 
@@ -65,7 +65,8 @@ changes in the same PR as its steps.
 - *S2b before S2a-2.* For a value that IndexedDB stores, the steps of an interface include its storage. With the
   kind first, the JSON storage form would refuse the four serializable interfaces until S2b, where today it stores
   DOMException and DOMRect as plain objects. With S2b first they stay plain objects through S2b, in
-  `structuredClone` and in storage alike, and S2a-2 changes both in one PR.
+  `structuredClone` and in storage alike, and S2a-2 changes both in one PR. The cost, accepted: between the two an
+  ImageData goes from refused to stored as the plain object `structuredClone` gives, in databases that live only in memory.
 - *KEY before S2b.* If values were stored first, a record whose index key path yields a Date or a buffer would be
   stored with no index entry: today that `put` is refused loudly, and it would become silently wrong until the keys
   exist. With KEY first there is no such state: explicit keys work after KEY, in-line and index keys work when S2b
@@ -186,7 +187,7 @@ Today's result per value and per key is in Appendix A.
 | INDEXEDDB 3 §7.2 Inject a key into a value | check 4–5; inject 4–7 | missing hop creates `{}`; last hop CreateDataProperty | `could_inject`, `inject_key` (NEW) | ✓ | yes |
 | INDEXEDDB 3 §7.3 Convert a key to a value | 3 | number / string / date / binary / array | `idb_key_to_js` | ✓ five types | no |
 | INDEXEDDB 3 §7.4 Convert a value to a key | 2, 3 | seen; Number / Date / String / buffer source (shared, detached) / Array (hole, getter) / otherwise | `convert_value_to_key` (NEW) over `KeySource` (NEW) | ✓ six branches | yes |
-| INDEXEDDB 3 §7.4 Convert a value to a key | multiEntry 1, 2 | Array: entries that are no key or repeat are skipped; otherwise the plain conversion | `convert_value_to_multi_entry_key` (NEW), record source only | ✓ | yes |
+| INDEXEDDB 3 §7.4 Convert a value to a key | multiEntry 1, 2 | Array: entries that are no key or repeat are skipped; otherwise the plain conversion | `convert_value_to_multi_entry_key` (NEW), clone sources only | ✓ | yes |
 | FILEAPI §3 The Blob Interface and Binary Data | serialization steps 1–3 | snapshot state, bytes, type | steps table entry "Blob" | ✓ | yes |
 | Web Cryptography API §13.5 Serialization and deserialization steps | 1–5 | type, extractable, algorithm, usages, handle | steps table entry "CryptoKey" | ✓ | yes |
 | Geometry Interfaces L1 §7 Structured serialization | DOMRect steps 1–4 | x, y, width, height | steps table entries (S2a-2) | ✓ DOMRect, DOMRectReadOnly; the other five interfaces of §7 are not in the VM | yes |
@@ -240,7 +241,8 @@ pub enum Field { Value(Value), Bytes(Arc<[u8]>), Secret(Box<[u8]>) }
 
 `Str` is `Box<[u16]>` (UTF-16 code units), held once in `strings` and named by `StrId` (below). `BigInt` is a sign and little-endian magnitude bytes, so the crate has no
 dependency. `ViewKind` (DataView and the typed-array names) and `ErrorName` (the seven names of step 18.2) are closed
-enums: ECMA-262 fixes both sets. Every name above is (NEW).
+enums: ECMA-262 fixes both sets. Every name above is (NEW) in this crate; the VM's own `ErrorName`
+(`vm/globals_errors.rs`, the same seven) is replaced by it in S2a-1 and re-exported there.
 
 | `CloneKind` | Record | Notes |
 |---|---|---|
@@ -455,6 +457,7 @@ pub enum KeyInput<Id> {                       // (NEW) step 3's branches, each w
     Other,
 }
 pub fn convert_value_to_key<S: KeySource>(s: &mut S, v: S::Value) -> Result<Converted, S::Error>;
+// The list form of a key path and the multiEntry form call an inner function that takes `seen` and the depth.
 pub enum Converted { Key(IdbKey), InvalidValue, InvalidType }   // (NEW)
 ```
 
@@ -464,11 +467,15 @@ pub enum Converted { Key(IdbKey), InvalidValue, InvalidType }   // (NEW)
   runs at the same point; a getter that shortens the Array makes a later index a hole, "invalid value".
 - *Exceptions.* Both source calls return `Result` and the function passes an `Err` through unchanged, so a
   getter's exception leaves `put` as the value it threw. The multiEntry form ignores an abrupt Get (its step
-  1.5.2); only the record source uses it, and the record has no getters.
-- *Roots.* The VM source holds one stack scope and pushes every value `get_index` returns, so an Array in `seen`
+  1.5.2); only a clone is read with it (`JsonReader` until S2b, then the record), and a clone has no getters. The record
+  source gives its present indices, so a sparse Array costs its entries and not its length.
+- *Lists.* A list key path converts its results as one Array does its entries: one `seen` for all, and one level of
+  depth, as `convert` does today, so one Array found at two paths is "invalid value".
+- *Roots.* The VM source holds one stack scope and pushes the input and every value `get_index` returns, so an Array in `seen`
   cannot be collected and have its id reused before the conversion returns.
 - *KEY and S2b.* KEY writes the function and the VM source, removes the branches of `js_to_idb_key`, and deletes
-  `convert` from `key_path.rs`: the two readers that live until S2b implement `KeySource` with what they have.
+  `convert` from `key_path.rs`: the two readers that live until S2b implement `KeySource`; `JsonReader`, which has no identity today, takes the
+  address of the JSON node as `Id`.
   `KeyPathEval::Unsupported` and `holds_date` lose their only producer and go in KEY. S2b writes the record
   source (`Id` = `NodeId`) and deletes the two readers. A list key path's results and the derived `length`,
   `size`, `type`, `name`, `lastModified` are made keys by `extract_key` itself, as today.
@@ -509,10 +516,11 @@ in place, or appends, so `{id: undefined}` with key path `id` keeps `id` where i
 | `Object`; `Array` (in `named`) | the write | no |
 | `Error`, first name `message` | the message becomes the Number as a String (step 18.4); a hop object gives `"[object Object]"`, VM-defined, as the backend runs no script | yes |
 | `Error`, first name `name` | the node's name becomes `Error` (steps 18.1–18.2: a Number is none of the seven); an own `name` is never kept | yes |
-| `Error`, any other name | the write, in `extra` | no |
+| `Error`, any other name | the write, in `extra`, at the place the serializer gives that name (`cause`, `errors`, then the rest) and with all three attribute bits set, as CreateDataProperty leaves it | no |
 | a Date, a wrapper, a Map, a buffer, any node that keeps no properties | nothing, not even the hop objects: step 4's serialization drops them with the property that held them | yes |
 
-Where the extraction has the `InjectedKey`, reading the name `tail[0]` on `holder` enters the tail; each further
+Where the extraction has the `InjectedKey`, the special branches of §7.1 (the Blob's `size` and `type`, `length`)
+still come first, so an index on a Blob's `size.x` has no entry; otherwise reading the name `tail[0]` on `holder` enters the tail; each further
 identifier must equal the next name; the end of the tail yields the Number, and a path that stops inside the tail
 yields an object that is no key (`invalid`, so no index entry). The encoder never sees an `InjectedKey`.
 
@@ -522,8 +530,11 @@ index on `d.x.y` gets 7; an index on `d.x` gets no entry; the bytes decode under
 **Index keys** (`extract_index_keys`, `update_indexes_for_put`, `populate_index`) read the record.
 **Cursor update** stores the record at the effective key (`put_at_cursor`), no injection.
 **Reads.** The backend decodes and returns `SerializedValue` in `RequestResult::Value` / `Values` / `Records` and in
-the cursor's current entry; `outcome_of`, `create_record` and the cursor snapshot deserialize it before the result
-is staged, so a failure becomes the request's error and never a value; `json_to_js` and its fallback to
+the cursor's current entry; `outcome_of` and `create_record` deserialize it before the result
+is staged, so a failure becomes the request's error and never a value. For a cursor this moves work: today
+`commit_iteration` makes the values at delivery, after the delivery has looked for an error. `outcome_of` makes
+the key, the primary key and the value and stages them in `DeferredOutcome::CursorIteration`, traced there;
+`commit_iteration` only writes them, so the cursor's attributes keep their old values until delivery. `json_to_js` and its fallback to
 `undefined` are deleted. A record can decode and still not deserialize: an interface the realm does not
 know, a missing mandatory field, a RegExp source that does not compile.
 
@@ -531,8 +542,8 @@ know, a missing mandatory field, a RegExp source that does not compile.
 |---|---|---|
 | `get` on a store | `NotReadableError` (IndexedDB §6.2 step 3) | `NotReadableError`, VM-defined: step 4 cannot fail in the specification |
 | `get` on an index; `getAll`, `getAllRecords` | `NotReadableError`, VM-defined (those steps name no read error); the request fails as a whole, no value is skipped | the same |
-| `getKey`, `getAllKeys`, `count`, a key cursor | the value is not read | — |
-| a cursor with a value (`openCursor`, `continue`, `advance`) | `NotReadableError` on the request of that step, VM-defined | the same |
+| `getKey`, `getAllKeys`, `count`, a key cursor; a record that `advance(n)` or `continuePrimaryKey` only passes over | the value is not read (`advance_one` reads it today, whatever the cursor; S2b stops that) | — |
+| the record at which a cursor with a value stops (`openCursor`, `continue`, `continuePrimaryKey`, `advance`) | `NotReadableError` on the request of that step, VM-defined | the same |
 | `createIndex` over existing records (`populate_index`) | the operation fails with `NotReadableError`, VM-defined (`Internal` today) | not run: index keys read the record |
 
 ### §4.4 Bytes
@@ -670,9 +681,10 @@ calling `error_intrinsic_prototype(name)`, as `clone_error` does today; E2 chang
 almost no edit in the two new files.
 **The clone's `name` until E2.** Today the native errors share one prototype and each constructor defines a hidden
 own `name`. So that `structuredClone(new TypeError('m')).name` stays `"TypeError"`, the deserializer does what those
-constructors do: where the node's name is not `Error`, it defines that name as a hidden own property. It is the VM's
-present shape of a native error, not a property from the record (the key path does not see it). E2, which gives each
-native error its prototype, deletes this line with the constructors' own. An E2 edit that was aimed at `clone_error` goes to whichever of the two
+constructors do: where the node's name is not `Error`, it defines that name as a hidden own property, before
+`message`. It promises one thing, that looking `name` up on the clone gives the specification's value; whether the
+property is own is not promised, and the key path does not see it. E2 (`#11-vm-native-error-prototypes`), which gives
+each native error its prototype, deletes this line with the constructors' own, and the code comment says so. An E2 edit that was aimed at `clone_error` goes to whichever of the two
 branches holds the step. The twelve acceptance cells that program handed to whoever moves the clone are taken over
 by S2a-1 and S2b (§5.3, §5.4).
 **DOMException's kind** is `PlatformObject(DOMException)`, agreed with VM P4, who owns `#11-vm-error-iserror`. A
@@ -727,7 +739,9 @@ None is a change this program makes unless the row says so.
 
 - **Scope.** `crates/dom/elidex-indexeddb/src/key.rs` (`Binary`, UTF-16 strings, bytes of §4.6); `key_convert.rs`
   (NEW: `KeySource`, `convert_value_to_key`, the multiEntry form); `key_path.rs` (`convert` and its helpers
-  deleted, the two readers implement `KeySource`); `put_key.rs` (`holds_date` deleted);
+  deleted, the two readers implement `KeySource`); `put_key.rs` (`holds_date` deleted); the tests of
+  `cursor_checks.rs` (`Unsupported`) and `vm/tests/tests_indexeddb_key_path.rs` (the binary, surrogate and
+  multiEntry rows change);
   `vm/host/indexeddb/value.rs` (the VM source, `js_to_idb_key`, `idb_key_to_js`); the sites that build or read
   `IdbKey::String` (`git grep -n 'IdbKey::String' -- crates | grep -v tests | wc -l` → 31 sites, verified
   2026-12-25).
@@ -779,6 +793,8 @@ None is a change this program makes unless the row says so.
      changes. Three change: 2,000 levels (`RangeError` today); the attributes of a cloned error's `message`
      (the source's today; writable, non-enumerable, configurable after); and an own String `name` that is none of
      the seven (copied today, for example `"CompileError"`; after, the clone's `name` is `"Error"`, step 18.2).
+     Until E2 it can also be seen whether `name` is own: not for a clone named `Error`, own and hidden for the six
+     other names, also where the source inherits the name or has it as an accessor (§4.8). The PR body says so.
   2. *Order, written first and unchanged by the switch.* An object whose getters log, nested in a Map inside an
      Array, logs each getter once in the order of HTML §2.7.4 step 28; an Error whose `name` getter and whose
      `message`'s `toString` log (steps 18.1 and 18.4, before the memory entry), with `cause`, `errors` and an
@@ -786,11 +802,15 @@ None is a change this program makes unless the row says so.
      that drops the last reference to a later value and forces a collection. The same table runs through `put`.
   3. *Errors: `#11-structured-clone-error-record-fidelity` closes here.* (a) What is copied: a table over an error
      with each property of §4.1's list present, hidden and enumerable, as data and as accessor, asserting exactly
-     the carried set, no own `name` that came from the source, and the attributes of `message`. (b) Nothing stale: a `name` getter that writes a later
+     the carried set and the attributes of `message`. The walk of the other enumerable keys leaves out `name` and
+     `message`: for `e.name = "MyError"`, and for `class MyError extends Error` with `name` on its prototype, the
+     clone's `name` is `"Error"` and its prototype %Error.prototype%. A `stack` that the page set is a property like
+     any other and is carried, as today; the PR that gives the VM [[Stack]] decides it again. (b) Nothing stale: a `name` getter that writes a later
      property of the containing object, and one that writes a later property of the error itself, both give the
      new value. The cells T-CLONE-SUB, T-CLONE-REPROTO, T-CLONE-FAKE, T-CLONE-OWN, T-CLONE-ACC, T-CLONE-CAUSE,
-     T-CLONE-MEMO, T-CLONE-MSG-GC, T-IDB-FAKE, T-IDB-SUB and T-IDB-MSG of `tests_error_data.rs` pass unedited;
-     T-CLONE-MSG's attribute assertion is edited with the change, and is the one edit.
+     T-CLONE-MEMO and T-CLONE-MSG-GC of `tests_error_data.rs`, and T-IDB-FAKE, T-IDB-SUB and T-IDB-MSG of
+     `tests_indexeddb_value.rs`, pass unedited, but for two edits: T-CLONE-MSG's attribute assertion, and the `name`
+     row of T-CLONE-ACC, which becomes `c.name === 'TypeError'` with one getter call and so holds after E2 too.
   4. *Transfer.* `check_pending_transfer` keeps today's order and exception types: an invalid or duplicate
      transferable (`DataCloneError`), then the serialize with its getters and errors, then a detached buffer
      (`DataCloneError`), then the VM-defined refusal. One test per position shows which error wins when two apply.
@@ -808,11 +828,13 @@ None is a change this program makes unless the row says so.
   `put_key.rs` (`inject_key`, `InjectedKey`, `PutRecord` holds a `SerializedValue`), `ops.rs`, `index.rs`,
   `cursor.rs`, `retrieve.rs`, `request_op.rs` (value types), `backend.rs` (the BLOB column in
   `create_object_store`, `BackendError::NotReadable`), `util.rs`. The core crate: `define_own_property`. VM:
-  `vm/host/indexeddb/{value,object_store,cursor,request,record}.rs`. `Cargo.toml` of `elidex-indexeddb`: the new
+  `vm/host/indexeddb/{value,object_store,cursor,request,record,mod}.rs` and `vm/gc/trace/host.rs` (the values staged
+  with a cursor iteration, §4.3). `Cargo.toml` of `elidex-indexeddb`: the new
   crate comes in; `serde_json` and `serde` go. `serde_json` is used only in `index.rs`, `key_path.rs`, `put_key.rs`,
   `util.rs` and a test helper of `ops.rs`, all code this PR deletes or rewrites, and `serde` is used nowhere
   (`git grep -n serde origin/main -- crates/dom/elidex-indexeddb/src`, verified 2026-12-25).
-- **Lines.** 650 added (of them `define_own_property` 70, the record source 40, the read failures 30); 610 deleted.
+- **Lines.** 690 added (of them `define_own_property` 70, the record source 40, the read failures and the staged
+  cursor values 70); 610 deleted.
 - **Deletes.** `reject_non_json_storable`, `reject_unstorable`, `clone_for_storage`, `clone_to_json`, `json_to_js`,
   `JsCloneValue`; `KeyPathValue`, `JsonReader`, `storage_can_inject`, the `Option` in `CheckedPutKey`;
   `inject_key_into_value`, `set_path`, `parse_stored_value`, `idb_key_to_json`; `stringify_data_graph` and the
@@ -827,9 +849,13 @@ None is a change this program makes unless the row says so.
   index on `d.x.y` has the key, the index on `d.x` has no entry, the value read back has a bare Date, and the
   stored bytes pass `decode`. `could_inject` false cases stay `DataError`. Read failures: each cell of §4.3's
   table, with bytes corrupted in the test and with a record that decodes and names an unknown interface; `getAll`
-  and a cursor do not skip it. Errors: T-IDB-SUB and T-IDB-MSG flip from refused to stored, and the PR lists the
+  and a cursor do not skip it; a corrupt value under a key cursor, and one that `advance` passes over, is no failure;
+  a cursor failure while the transaction is committing aborts it; the attributes are the old ones until delivery. Errors: T-IDB-SUB and T-IDB-MSG flip from refused to stored, and the PR lists the
   rows for a subclass error, a Wasm error and a re-prototyped error. `put` of 2,000 levels is stored.
-  `key_path.rs`'s four table tests are rewritten on records with the same rows. The storage bench of §4.7.
+  `key_path.rs`'s four table tests are rewritten on records with the same rows. Tests that name a deleted function
+  or a refusal change with it: the `js_clone_value_*` tests of `tests_indexeddb_key_path.rs`, `tests_indexeddb_gc.rs`,
+  the two `add_value_with_*_throws_data_clone_error` tests of `tests_indexeddb_events.rs`, and the refusals in
+  `tests_indexeddb_value.rs`. The storage bench of §4.7.
 
 ### §5.5 S2a-2 — the kind, the census, the four serializable interfaces
 
