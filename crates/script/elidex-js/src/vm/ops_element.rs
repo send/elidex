@@ -656,7 +656,8 @@ impl VmInner {
                 return Ok(());
             }
             if !p.writable || matches!(p.slot, PropertyValue::Accessor { .. }) {
-                return Err(VmError::type_error("Cannot assign to read only property"));
+                let key = PropertyKey::String(self.strings.intern(&idx.to_string()));
+                return Err(self.read_only_error(key));
             }
         }
         self.set_receiver_index(id, idx, val)

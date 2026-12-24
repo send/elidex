@@ -154,7 +154,7 @@ fn const_store_numeric_update_preserves_bigint() {
         let boxed = vm
             .eval("({ [Symbol.toPrimitive]() { return 1n; } })")
             .unwrap();
-        let JsValue::BigInt(id) = vm.inner.update_numeric(boxed, increment).unwrap() else {
+        let (_, JsValue::BigInt(id)) = vm.inner.update_numeric(boxed, increment).unwrap() else {
             panic!("ToNumeric must preserve BigInt");
         };
         assert_eq!(

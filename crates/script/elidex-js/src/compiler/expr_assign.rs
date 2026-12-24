@@ -122,7 +122,8 @@ pub(super) fn compile_identifier_store(
         VarLocation::Upvalue(idx) => fc.emit_u16(Op::SetUpvalue, idx),
         VarLocation::Global => {
             let idx = fc.add_name_u16(prog.interner.get(atom))?;
-            fc.emit_u32(Op::SetGlobal, idx);
+            let ic = fc.alloc_ic_slot()?;
+            fc.emit_u32_u32(Op::SetGlobal, idx, ic);
         }
         // Slot: `#11-vm-assignment-target-completeness`.
         VarLocation::Module(_) => emit_unsupported(

@@ -64,6 +64,10 @@ pub struct Scope {
     /// parameter list holds a nested scope (so a closure made there can
     /// outlive the list).  `None` otherwise.
     pub body_bindings_start: Option<usize>,
+    /// The names of the `var`s declared inside this scope whose var scope is
+    /// farther out: the part of its VarDeclaredNames that a lexical name of
+    /// this scope may not repeat ([`ScopeState::declare_var`]).
+    var_names_through: HashSet<Atom>,
 }
 
 impl Scope {
@@ -186,6 +190,21 @@ impl ScopeAnalysis {
             .find(|&idx| self.scopes[idx].binding_index.contains_key(&name))
     }
 
+    /// Whether the binding of `name` that `scope` declares is a property of the
+    /// global object: a `var` or function declaration at the top of a script
+    /// (ECMA-262 §16.1.7 GlobalDeclarationInstantiation steps 16-17).  Such a
+    /// binding has no local slot, and nothing captures it.
+    pub(crate) fn is_global_object_binding(&self, scope: usize, name: Atom) -> bool {
+        let scope = &self.scopes[scope];
+        scope.kind == ScopeKind::Global
+            && scope.binding_index.get(&name).is_some_and(|&i| {
+                matches!(
+                    scope.bindings[i].kind,
+                    BindingKind::Var | BindingKind::Function
+                )
+            })
+    }
+
     /// Mark the bindings that the references of functions nested in the one
     /// that declares them name.
     fn mark_captured(&mut self, references: HashSet<(usize, Atom)>) {
@@ -193,7 +212,9 @@ impl ScopeAnalysis {
             let Some(found) = self.binding_scope(name, from) else {
                 continue;
             };
-            if self.scope_to_func[found] != self.scope_to_func[from] {
+            if self.scope_to_func[found] != self.scope_to_func[from]
+                && !self.is_global_object_binding(found, name)
+            {
                 let scope = &mut self.scopes[found];
                 scope.bindings[scope.binding_index[&name]].captured = true;
             }
@@ -340,6 +361,7 @@ impl ScopeState {
             is_arrow: false,
             uses_arguments: false,
             body_bindings_start: None,
+            var_names_through: HashSet::new(),
         });
         if let Some(parent_idx) = parent {
             self.scopes[parent_idx].children.push(idx);
@@ -497,14 +519,13 @@ impl ScopeState {
                 BindingKind::Implicit => false,
             };
             if conflict {
-                let s = prog.interner.get_utf8(name);
-                self.errors.push(JsParseError {
-                    kind: JsParseErrorKind::DuplicateBinding,
-                    span,
-                    message: format!("Duplicate binding '{s}'"),
-                });
+                self.duplicate_binding(prog, name, span);
                 return;
             }
+        }
+        if self.scopes[scope_idx].var_names_through.contains(&name) {
+            self.duplicate_binding(prog, name, span);
+            return;
         }
 
         // Insert into index before pushing (index points to first binding with this name).
@@ -550,42 +571,52 @@ impl ScopeState {
         });
     }
 
-    /// S7: Check a `var` declaration being hoisted to `target_scope` against the
-    /// bindings of the catch scopes that it passes through.
+    fn duplicate_binding(&mut self, prog: &Program, name: Atom, span: Span) {
+        let s = prog.interner.get_utf8(name);
+        self.errors.push(JsParseError {
+            kind: JsParseErrorKind::DuplicateBinding,
+            span,
+            message: format!("Duplicate binding '{s}'"),
+        });
+    }
+
+    /// Declare a `var` in the var scope, past the scopes between that and the
+    /// current one.
     ///
-    /// Each is a lexical binding and conflicts, except a `CatchParam`, the
-    /// parameter that is one identifier: ECMA-262 §14.15.1 lets a `var` of the
-    /// block repeat that name where the host supports `var` statements in catch
-    /// blocks, as this one does. It is that early-error rule itself, so it is
-    /// core.
-    pub(super) fn check_var_catch_conflict(
-        &mut self,
-        prog: &Program,
-        name: Atom,
-        span: Span,
-        target_scope: usize,
-    ) {
+    /// A lexical name of a scope that is passed may not be the same: ECMA-262
+    /// §14.2.1 (a block), §14.12.1 (a `switch`), §14.7.4.1 and §14.7.5.1 (the
+    /// head of a `for` against its body), §14.15.1 (a `catch`).  The name is
+    /// noted in each of them, so that [`Self::add_binding`] finds a lexical
+    /// one that comes later.
+    ///
+    /// The exception is a `CatchParam`, the parameter that is one identifier:
+    /// §14.15.1 lets a `var` of the block repeat that name where the host
+    /// supports `var` statements in catch blocks, as this one does.  It is that
+    /// early-error rule itself, so it is core.
+    pub(super) fn declare_var(&mut self, prog: &Program, name: Atom, span: Span) {
         if self.at_error_limit() {
             return;
         }
-        for &idx in self.scope_stack.iter().rev() {
-            if idx == target_scope {
+        let target = self.var_scope();
+        for position in (0..self.scope_stack.len()).rev() {
+            let idx = self.scope_stack[position];
+            if idx == target {
                 break;
             }
-            if self.scopes[idx].kind == ScopeKind::Catch {
-                for b in &self.scopes[idx].bindings {
-                    if b.name == name && b.kind != BindingKind::CatchParam {
-                        let s = prog.interner.get_utf8(name);
-                        self.errors.push(JsParseError {
-                            kind: JsParseErrorKind::DuplicateBinding,
-                            span,
-                            message: format!("Cannot redeclare '{s}' of a catch clause with var"),
-                        });
-                        return;
-                    }
-                }
+            let scope = &mut self.scopes[idx];
+            // Nothing conflicts with a catch parameter and stays in the list, so
+            // the first binding of the name tells.
+            let lexical = scope
+                .binding_index
+                .get(&name)
+                .is_some_and(|&i| scope.bindings[i].kind != BindingKind::CatchParam);
+            if lexical {
+                self.duplicate_binding(prog, name, span);
+                return;
             }
+            scope.var_names_through.insert(name);
         }
+        self.add_binding(prog, target, name, BindingKind::Var, span, true);
     }
 }
 

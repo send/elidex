@@ -919,3 +919,20 @@ fn from_entries_reads_inherited_pair_at_hole() {
     "
     ));
 }
+
+#[test]
+fn a_refused_write_names_the_property() {
+    for (write, name) in [
+        ("var o = Object.freeze({answer: 1}); o.answer = 2", "answer"),
+        ("var a = Object.freeze([1, 2]); a[1] = 3", "1"),
+        ("Infinity = 1", "Infinity"),
+    ] {
+        assert_eq!(
+            eval_string(&format!(
+                "var m = ''; try {{ {write} }} catch (e) {{ m = e.message }} m"
+            )),
+            format!("Cannot assign to read only property '{name}'"),
+            "{write}"
+        );
+    }
+}
