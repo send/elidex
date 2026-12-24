@@ -2249,6 +2249,7 @@ dependencies = [
  "elidex-text",
  "fontdb",
  "vello",
+ "vello_cpu",
  "wgpu",
 ]
 

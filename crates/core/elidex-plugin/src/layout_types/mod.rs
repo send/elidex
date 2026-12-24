@@ -106,6 +106,12 @@ mod tests {
     }
 
     #[test]
+    fn review_1316_bounds_preserve_a_pixel_at_a_distant_origin() {
+        let rect = Rect::new(0., 16_777_216., 100., 1.);
+        assert_eq!(rect.to_f64_bounds(), (0., 16_777_216., 100., 16_777_217.));
+    }
+
+    #[test]
     fn rect_point_at_pct() {
         let r = Rect::new(10.0, 20.0, 200.0, 100.0);
         let center = r.point_at_pct(Point::new(50.0, 50.0));

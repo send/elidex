@@ -9,13 +9,12 @@ use elidex_ecs::{
 use elidex_form::FormControlState;
 use elidex_layout_block::column_effects::{fragments_to_paint, BoxEffects, InColumns};
 use elidex_layout_block::paint_order::{collect_sc_participants, is_float_entity, is_positioned};
-use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
 use elidex_plugin::transform_math::{resolve_child_perspective, Perspective};
+use elidex_plugin::Vector;
 use elidex_plugin::{
     BorderCollapse, BoxDecorationBreak, BoxModel, ComputedStyle, Display, EmptyCells, LayoutBox,
     ListStyleType, MulticolInfo, Size, Visibility,
 };
-use elidex_plugin::{Point, Vector};
 use elidex_style::counter::{apply_implicit_list_counters_from_dom, CounterState};
 use elidex_text::FontDatabase;
 
@@ -360,13 +359,7 @@ pub(crate) fn walk(
                                 pixels: image_data.pixels.clone(),
                                 image_width: image_data.width,
                                 image_height: image_data.height,
-                                position: Point::ZERO,
-                                size: lb.content.size,
-                                repeat: BgRepeat {
-                                    x: BgRepeatAxis::NoRepeat,
-                                    y: BgRepeatAxis::NoRepeat,
-                                },
-                                gap: Size::ZERO,
+                                pattern: crate::TilePattern::new(lb.content, Size::ZERO, [0.; 4]),
                                 opacity: style.opacity,
                             });
                         }
