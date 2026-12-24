@@ -16,9 +16,9 @@
 //! object (core-9 layout + `data` / `origin` / `lastEventId` /
 //! `source` / `ports` slots) and routes it through
 //! [`super::event_target_dispatch::dispatch_script_event`].  That helper
-//! builds the dispatch plan via the session crate's
-//! `build_dispatch_plan` and applies standard per-listener option
-//! semantics: registration order walk, shared Event identity across
+//! freezes only the path via the session crate's `build_propagation_path`.
+//! Each invocation reads its listeners in registration order. Dispatch
+//! preserves shared Event identity across
 //! handlers (WHATWG DOM §2.9 "same Event object"),
 //! `stopImmediatePropagation`, plus `{once}` auto-removal,
 //! `{signal}` back-ref cleanup, and the `passive` flag toggle.
