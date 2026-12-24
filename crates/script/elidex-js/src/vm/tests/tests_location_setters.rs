@@ -1,0 +1,216 @@
+//! The component setters of `Location`, and its members as `[LegacyUnforgeable]`
+//! (HTML §7.2.4 "The Location interface").
+
+#![cfg(feature = "engine")]
+
+use elidex_script_session::NavigationType;
+
+use super::super::test_helpers::{bind_vm, with_bound_vm};
+use super::super::value::JsValue;
+use super::super::Vm;
+
+/// Run `f` in a VM whose document is at `url` and completely loaded.
+#[allow(unsafe_code)]
+fn with_document_at(url: &str, f: impl FnOnce(&mut Vm)) {
+    with_bound_vm(
+        |vm, session, dom, doc| {
+            dom.mark_completely_loaded(doc);
+            // SAFETY: `with_bound_vm` keeps `session` / `dom` live until its guard
+            // unbinds, and nothing touches them through a Rust reference meanwhile.
+            unsafe { bind_vm(vm, session, dom, doc) };
+        },
+        |vm| {
+            vm.inner
+                .navigation
+                .set_current_url(Some(url::Url::parse(url).unwrap()));
+            f(vm);
+        },
+    );
+}
+
+fn eval_string(vm: &mut Vm, source: &str) -> String {
+    match vm.eval(source).unwrap() {
+        JsValue::String(id) => vm.get_string(id),
+        other => panic!("expected string, got {other:?}"),
+    }
+}
+
+/// The URL that `script` requests to navigate to, always with `Push`.
+fn requested(url: &str, script: &str) -> Option<String> {
+    let mut requested = None;
+    with_document_at(url, |vm| {
+        vm.eval(script).unwrap();
+        // The request does not change the current URL.
+        assert_eq!(eval_string(vm, "location.href"), url, "{script}");
+        requested = vm.inner.navigation.pending_navigation.take();
+    });
+    requested.map(|request| {
+        assert_eq!(request.nav_type, NavigationType::Push, "{script}");
+        request.url
+    })
+}
+
+const PAGE: &str = "https://x.test:81/a?q#f";
+
+#[test]
+fn setters_request_a_navigation() {
+    for (script, expected) in [
+        ("location.protocol = 'http'", "http://x.test:81/a?q#f"),
+        ("location.host = 'y.test:82'", "https://y.test:82/a?q#f"),
+        ("location.hostname = 'y.test'", "https://y.test:81/a?q#f"),
+        ("location.port = 82", "https://x.test:82/a?q#f"),
+        ("location.port = ''", "https://x.test/a?q#f"),
+        ("location.pathname = 'b'", "https://x.test:81/b?q#f"),
+        ("location.search = '?r'", "https://x.test:81/a?r#f"),
+        ("location.search = ''", "https://x.test:81/a#f"),
+        ("location.hash = '#g'", "https://x.test:81/a?q#g"),
+        ("location.hash = ''", "https://x.test:81/a?q#"),
+        // A value that does not parse navigates to the current URL.
+        ("location.protocol = 'foo'", PAGE),
+        ("location.host = ''", PAGE),
+        ("location.hostname = 'a b'", PAGE),
+        ("location.port = 'no'", PAGE),
+    ] {
+        assert_eq!(
+            requested(PAGE, script).as_deref(),
+            Some(expected),
+            "{script}"
+        );
+    }
+}
+
+#[test]
+fn setters_that_do_nothing() {
+    for (url, script) in [
+        (PAGE, "location.hash = 'f'"),
+        (PAGE, "location.hash = '#f'"),
+        ("https://x.test/", "location.hash = ''"),
+        ("https://x.test/", "location.hash = '#'"),
+        (PAGE, "location.protocol = 'ftp'"),
+        ("about:blank", "location.protocol = 'https'"),
+        ("about:blank", "location.host = 'x.test'"),
+        ("about:blank", "location.hostname = 'x.test'"),
+        ("about:blank", "location.port = '80'"),
+        ("about:blank", "location.pathname = 'a'"),
+        ("file://h/a", "location.port = '80'"),
+    ] {
+        assert_eq!(requested(url, script), None, "{url} {script}");
+    }
+}
+
+#[test]
+fn protocol_setter_throws_for_an_invalid_scheme() {
+    with_document_at(PAGE, |vm| {
+        for value in ["", "a b", "1a"] {
+            let thrown = eval_string(
+                vm,
+                &format!(
+                    "(() => {{ try {{ location.protocol = '{value}'; return 'none'; }} \
+                     catch (e) {{ return e.name + ' ' + (e instanceof DOMException); }} }})()"
+                ),
+            );
+            assert_eq!(thrown, "SyntaxError true", "{value}");
+        }
+        assert!(vm.inner.navigation.pending_navigation.is_none());
+    });
+}
+
+/// The argument is converted before anything else, also where the setter then does
+/// nothing.
+#[test]
+fn setters_convert_their_argument() {
+    with_document_at("about:blank", |vm| {
+        for name in [
+            "protocol", "host", "hostname", "port", "pathname", "search", "hash",
+        ] {
+            let thrown = eval_string(
+                vm,
+                &format!(
+                    "(() => {{ try {{ location.{name} = {{ toString() {{ throw 'x'; }} }}; \
+                     return 'none'; }} catch (e) {{ return e; }} }})()"
+                ),
+            );
+            assert_eq!(thrown, "x", "{name}");
+        }
+        assert!(vm.inner.navigation.pending_navigation.is_none());
+    });
+}
+
+/// HTML §7.2.4 *Location-object navigate* step 3.
+#[test]
+#[allow(unsafe_code)]
+fn setters_replace_while_the_document_loads() {
+    let mut request = None;
+    with_bound_vm(
+        |vm, session, dom, doc| {
+            // SAFETY: as in `with_document_at`.
+            unsafe { bind_vm(vm, session, dom, doc) };
+        },
+        |vm| {
+            vm.eval("location.hash = 'x'").unwrap();
+            request = vm.inner.navigation.pending_navigation.take();
+        },
+    );
+    assert_eq!(request.unwrap().nav_type, NavigationType::Replace);
+}
+
+#[test]
+fn members_are_own_and_unforgeable() {
+    let mut vm = Vm::new();
+    let members = eval_string(
+        &mut vm,
+        "Object.getOwnPropertyNames(location).map(name => { \
+           const d = Object.getOwnPropertyDescriptor(location, name); \
+           return name + ':' + (d.get ? 'g' : '') + (d.set ? 's' : '') + \
+             (d.writable ? 'W' : '') + (d.enumerable ? 'E' : '') + \
+             (d.configurable ? 'C' : ''); }).sort().join(' ')",
+    );
+    assert_eq!(
+        members,
+        "assign:E hash:gsE host:gsE hostname:gsE href:gsE origin:gE pathname:gsE port:gsE \
+         protocol:gsE reload:E replace:E search:gsE toString:E"
+    );
+}
+
+#[test]
+fn members_cannot_be_replaced_or_deleted() {
+    let mut vm = Vm::new();
+    for name in ["href", "origin", "hash", "assign", "reload", "toString"] {
+        let results = eval_string(
+            &mut vm,
+            &format!(
+                "(() => {{ \
+                   const before = Object.getOwnPropertyDescriptor(location, '{name}'); \
+                   const attempt = f => {{ try {{ f(); return 'ok'; }} \
+                     catch (e) {{ return e.name; }} }}; \
+                   const results = [ \
+                     attempt(() => {{ delete location.{name}; }}), \
+                     attempt(() => Object.defineProperty(location, '{name}', {{ value: 1 }})), \
+                   ]; \
+                   const after = Object.getOwnPropertyDescriptor(location, '{name}'); \
+                   results.push(before.get === after.get && before.value === after.value); \
+                   return results.join(' '); \
+                 }})()"
+            ),
+        );
+        assert_eq!(results, "TypeError TypeError true", "{name}");
+    }
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "(() => { try { location.assign = 1; return 'ok'; } catch (e) { return e.name; } })()"
+        ),
+        "TypeError"
+    );
+}
+
+/// The setters are reachable only from the Location object.
+#[test]
+fn setters_survive_a_collection() {
+    with_document_at(PAGE, |vm| {
+        vm.inner.collect_garbage();
+        vm.eval("location.hash = 'g'").unwrap();
+        let request = vm.inner.navigation.pending_navigation.take().unwrap();
+        assert_eq!(request.url, "https://x.test:81/a?q#g");
+    });
+}

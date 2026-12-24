@@ -1,6 +1,6 @@
 //! Getters and setters of the URL components, as the APIs of the URL Standard
-//! define them (URL §6.1 "URL class"). The hyperlink elements (HTML §4.6.3) and
-//! the `URL` interface use this one set.
+//! define them (URL §6.1 "URL class"). The hyperlink elements (HTML §4.6.3),
+//! the `URL` interface and `Location` ([`crate::location_url`]) use this one set.
 //!
 //! The parsing is done by [`url::quirks`]. Each setter here gives it an input for
 //! which its result is the one of the *basic URL parser* (URL §4.4) with a state

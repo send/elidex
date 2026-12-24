@@ -60,6 +60,28 @@ fn a_navigation_while_loading_replaces_the_entry() {
     }
 }
 
+/// A `Location` component setter replaces the entry while the document loads, and
+/// pushes one after that.
+#[test]
+fn a_location_component_setter_replaces_only_while_loading() {
+    let with_fragment = base().join("#x").unwrap();
+    let set = "location.hash = 'x'";
+
+    let mut state = in_the_middle(&format!("<script>{set}</script>"));
+    let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
+    assert_eq!(state.pipeline.url.as_ref(), Some(&with_fragment));
+    assert_eq!(entries(&state), [FIRST, with_fragment.as_str(), LAST]);
+
+    let mut state = in_the_middle("<p>doc</p>");
+    eval(&mut state.pipeline, set);
+    let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
+    assert_eq!(state.pipeline.url.as_ref(), Some(&with_fragment));
+    assert_eq!(
+        entries(&state),
+        [FIRST, base().as_str(), with_fragment.as_str()]
+    );
+}
+
 /// The document of a navigation starts as not completely loaded, whatever the
 /// document before it was.
 #[test]
