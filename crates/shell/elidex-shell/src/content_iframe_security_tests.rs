@@ -3,8 +3,8 @@
 //! Invariant under test (closes `#11-iframe-origin-before-initial-scripts`):
 //! the security installs (`set_sandbox_flags` + `set_origin` +
 //! `set_iframe_depth`) precede the FIRST eval on every iframe shape —
-//! in-process (srcdoc, about:blank, no-src, URL-load, and the `blank_entry`
-//! fallback) AND out-of-process (`make_out_of_process_entry`). They land as
+//! in-process (srcdoc, about:blank, no-src, URL-load, and the error
+//! document) AND out-of-process (`make_out_of_process_entry`). They land as
 //! one block at the `run_scripts_and_finalize` pre-eval chokepoint
 //! (`crate::PreEvalFrameState`), so an order-proof against that block covers all
 //! three setters at once.
@@ -41,9 +41,9 @@
 //!
 //! **OOP path reachability.** The production route into
 //! `make_out_of_process_entry` needs a successful cross-origin
-//! `load_document` — a real network fetch, so it is unreachable over the
-//! test harness's disconnected `NetworkHandle` (a URL-load iframe here falls
-//! into `blank_entry` instead). The OOP tests therefore drive the entry
+//! load — a real network fetch, so it is unreachable over the
+//! test harness's disconnected `NetworkHandle` (a URL-load iframe here
+//! gets an error document instead). The OOP tests therefore drive the entry
 //! constructor directly with a synthesized `LoadedDocument`; the caller-side
 //! origin/flags computation they skip (`apply_sandbox_origin`,
 //! `parse_sandbox`) is covered by the in-process tests above and the
@@ -54,17 +54,17 @@
 //! of the origin the initial script observed (and message presence/absence
 //! probes the `allow-scripts` eval gate). The thread's `Navigate` re-build
 //! (`iframe/thread.rs` `handle_navigate`) rides the same `PreEvalFrameState`
-//! seam but is not drivable here (`build_pipeline_from_url` spawns a real
+//! seam but is not drivable here (`build_pipeline_from_url_for_activation` spawns a real
 //! network broker), so its ordering is guaranteed by the shared chokepoint
 //! rather than a dedicated test.
 //!
 //! **Navigate origin derivation (F-a/F-c).** `handle_navigate` no longer
 //! precomputes the origin from the *requested* URL; it hands
-//! `PreEvalFrameInputs` to `build_pipeline_from_url`, which derives
+//! `PreEvalFrameInputs` to the URL-loading builder, which derives
 //! `PreEvalFrameState.origin` from the **post-redirect** `loaded.url`
 //! (`PreEvalFrameInputs::into_pre_eval_state`) with the persisted
 //! credentialless flag applied. The full path (redirect follow) needs the live
-//! broker `build_pipeline_from_url` spawns — unreachable here — so the
+//! broker `build_pipeline_from_url_for_activation` spawns — unreachable here — so the
 //! `navigate_inputs_*` unit tests pin the reachable equivalent: the derivation
 //! reads the loaded (final) URL, not the requested one, and a credentialless
 //! frame stays opaque across the navigation.
@@ -314,12 +314,11 @@ fn no_src_iframe_installs_sandbox_state() {
     ));
 }
 
-/// `blank_entry` fallback arm (invalid `src` URL): the blank document still
-/// gets the security installs through the same `PreEvalFrameState` threading.
+/// A `src` that does not parse gives an `about:blank` document, which gets the
+/// security installs through the same `PreEvalFrameState` threading.
 #[test]
-fn blank_entry_fallback_installs_sandbox_state() {
+fn unparsable_src_iframe_installs_sandbox_state() {
     let (state, _browser) = build_test_content_state_with_url(
-        // "http://[" fails to parse/join → load_iframe_from_url → blank_entry.
         r#"<iframe sandbox="" src="http://["></iframe>"#,
         url::Url::parse("https://parent.example/").unwrap(),
     );
@@ -334,8 +333,8 @@ fn blank_entry_fallback_installs_sandbox_state() {
             ip.pipeline.runtime.origin(),
             elidex_plugin::SecurityOrigin::Opaque(_)
         ),
-        "sandbox without allow-same-origin must yield an opaque origin on the \
-         blank fallback too"
+        "sandbox without allow-same-origin must yield an opaque origin for an \
+         unparsable src too"
     );
 }
 
@@ -460,6 +459,7 @@ fn oop_iframe_flags_installed_before_initial_scripts() {
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
         crate::DocumentActivation::new(true),
+        elidex_plugin::SecurityOrigin::opaque(),
     );
     let posts = run_oop_and_collect_posts(entry);
     assert!(
@@ -496,6 +496,7 @@ fn oop_sandboxed_iframe_initial_script_observes_opaque_origin() {
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
         crate::DocumentActivation::new(true),
+        elidex_plugin::SecurityOrigin::opaque(),
     );
     let posts = run_oop_and_collect_posts(entry);
     assert_eq!(
@@ -534,6 +535,7 @@ fn oop_unsandboxed_iframe_initial_script_observes_tuple_origin() {
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
         crate::DocumentActivation::new(true),
+        elidex_plugin::SecurityOrigin::opaque(),
     );
     let posts = run_oop_and_collect_posts(entry);
     assert_eq!(
@@ -580,6 +582,7 @@ fn oop_cross_origin_iframe_initial_script_observes_parent_origin_referrer() {
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
         crate::DocumentActivation::new(true),
+        elidex_plugin::SecurityOrigin::opaque(),
     );
     let posts = run_oop_and_collect_posts(entry);
     assert_eq!(
@@ -597,7 +600,7 @@ fn oop_cross_origin_iframe_initial_script_observes_parent_origin_referrer() {
 // Navigate origin derivation — post-redirect + credentialless (F-a / F-c)
 // ---------------------------------------------------------------------------
 // Reachable equivalent of the OOP `Navigate` re-build (the full redirect-follow
-// path needs the live broker `build_pipeline_from_url` spawns — see module doc).
+// path needs the live broker `build_pipeline_from_url_for_activation` spawns — see module doc).
 // `handle_navigate` builds `PreEvalFrameInputs` from the persisted bridge state
 // and the builder resolves the origin via `into_pre_eval_state(&loaded.url)`.
 
@@ -614,6 +617,7 @@ fn navigate_inputs_derive_origin_from_loaded_url() {
         credentialless: false,
         iframe_depth: 2,
         referrer: Some(url::Url::parse("https://parent.example/").unwrap()),
+        parent_origin: elidex_plugin::SecurityOrigin::opaque(),
     };
     let loaded = url::Url::parse("https://final.example/page").unwrap();
     let state = inputs.into_pre_eval_state(&loaded);
@@ -644,6 +648,7 @@ fn navigate_inputs_credentialless_stays_opaque() {
         credentialless: true,
         iframe_depth: 1,
         referrer: None,
+        parent_origin: elidex_plugin::SecurityOrigin::opaque(),
     };
     let loaded = url::Url::parse("https://final.example/page").unwrap();
     let state = inputs.into_pre_eval_state(&loaded);

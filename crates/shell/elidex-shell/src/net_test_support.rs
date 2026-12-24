@@ -41,6 +41,68 @@ pub(crate) fn credentialed_redirect() -> (url::Url, url::Url) {
     pair("https://example.com/old", "https://user:pw@example.com/new")
 }
 
+/// Has an external style sheet, a script and an image, in this order.
+pub(crate) const RESOURCE_PAGE: &str = r#"<link rel="stylesheet" href="/a.css"><script src="/a.js"></script><img src="/a.png"><div id="x"></div>"#;
+
+/// Header lines that each refuse every frame.
+pub(crate) const REFUSING_HEADERS: &[(&str, &str)] = &[
+    ("content-security-policy", "frame-ancestors 'none'"),
+    ("x-frame-options", "DENY"),
+];
+
+/// The requests for a [`RESOURCE_PAGE`] at `page` and for its resources.
+pub(crate) fn requests_of_resource_page(page: &url::Url) -> Vec<String> {
+    ["", "/a.css", "/a.js", "/a.png"]
+        .iter()
+        .map(|path| format!("GET {}", page.join(path).unwrap()))
+        .collect()
+}
+
+/// Method and URL of each request `handle` got since the last call, in order.
+pub(crate) fn sent_requests(handle: &NetworkHandle) -> Vec<String> {
+    handle
+        .drain_recorded_requests()
+        .iter()
+        .map(|request| format!("{} {}", request.method, request.url))
+        .collect()
+}
+
+/// A mock handle that answers `url` once with an HTML document and these header
+/// lines, and every other request with an error.
+pub(crate) fn page_with_headers(
+    url: &url::Url,
+    headers: &[(&str, &str)],
+    html: &'static str,
+) -> Rc<NetworkHandle> {
+    let mut response = html_response(std::slice::from_ref(url), html);
+    response.headers.extend(
+        headers
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+    );
+    Rc::new(NetworkHandle::mock_with_responses(vec![(
+        url.clone(),
+        Ok(response),
+    )]))
+}
+
+/// A 200 HTML response at the end of a redirect chain.
+fn html_response(chain: &[url::Url], html: &'static str) -> elidex_net::Response {
+    elidex_net::Response {
+        status: 200,
+        headers: vec![("content-type".into(), "text/html".into())],
+        body: html.into(),
+        url: chain
+            .last()
+            .expect("a redirect chain has a last URL")
+            .clone(),
+        version: elidex_net::HttpVersion::H1,
+        url_list: chain.to_vec(),
+        is_redirect_tainted: false,
+        credentialed_network: false,
+    }
+}
+
 /// A mock handle answering a request for `chain[0]` with a 200 HTML response whose
 /// final `url` is the last element and whose `url_list` is `chain` — what the
 /// network layer returns after following the redirects between them. A one-element
@@ -55,21 +117,8 @@ pub(crate) fn pages_handle(chains: &[&[url::Url]], html: &'static str) -> Rc<Net
     let responses = chains
         .iter()
         .map(|chain| {
-            let (requested, landed) = (
-                chain.first().expect("a redirect chain has a first URL"),
-                chain.last().expect("a redirect chain has a last URL"),
-            );
-            let response = elidex_net::Response {
-                status: 200,
-                headers: vec![("content-type".into(), "text/html".into())],
-                body: html.into(),
-                url: landed.clone(),
-                version: elidex_net::HttpVersion::H1,
-                url_list: chain.to_vec(),
-                is_redirect_tainted: false,
-                credentialed_network: false,
-            };
-            (requested.clone(), Ok(response))
+            let requested = chain.first().expect("a redirect chain has a first URL");
+            (requested.clone(), Ok(html_response(chain, html)))
         })
         .collect();
     Rc::new(NetworkHandle::mock_with_responses(responses))

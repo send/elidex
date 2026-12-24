@@ -649,3 +649,33 @@ fn fetch_rejection_runs_as_abort_step() {
         "the fetch abort algorithm must have run before the abort event fired"
     );
 }
+
+#[test]
+fn handover_fetch_rejects_locked_input_and_consumes_fresh_input() {
+    for setup in ["q.body.getReader();", "q.body;", ""] {
+        let url = url::Url::parse("http://example.com/req").unwrap();
+        let mut vm = mock_vm(vec![(
+            url,
+            Ok(ok_response("http://example.com/req", 200, "ok")),
+        )]);
+        vm.eval(&format!(
+            r"
+            const q=new Request('http://example.com/req',{{method:'POST',body:'x'}});
+            {setup}
+            const wasUsed=q.bodyUsed;
+            const p=fetch(q);
+            const moved=q.bodyUsed && q.body.locked;
+            p.then(r=>{{globalThis.sent=moved && r.status===200}},
+                   e=>{{globalThis.rejected=!wasUsed && !q.bodyUsed && e instanceof TypeError}});
+        "
+        ))
+        .unwrap();
+        drain_fetch_replies(&mut vm);
+        let key = if setup.contains("getReader") {
+            "rejected"
+        } else {
+            "sent"
+        };
+        assert_eq!(vm.get_global(key), Some(JsValue::Boolean(true)), "{setup}");
+    }
+}

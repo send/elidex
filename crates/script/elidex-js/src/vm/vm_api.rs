@@ -224,6 +224,8 @@ impl Vm {
                 return;
             };
             unsafe { hd.bind(session, dom, document) };
+            let next = &mut hd.session().cssom_next_rule_id;
+            *next = (*next).max(self.inner.next_cssom_id);
             // Resolve the Window ECS entity backing `globalThis`.
             // First bind allocates via `dom().create_window_root()`;
             // subsequent binds reuse the stored entity so identity
@@ -405,6 +407,8 @@ impl Vm {
                 return;
             };
             unsafe { hd.bind(session, dom, document) };
+            let next = &mut hd.session().cssom_next_rule_id;
+            *next = (*next).max(self.inner.next_cssom_id);
             let we = if let Some(e) = hd.dom().worker_scope_entity() {
                 e
             } else {

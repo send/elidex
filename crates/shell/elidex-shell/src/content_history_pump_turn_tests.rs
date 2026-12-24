@@ -110,7 +110,7 @@ fn queued_traversal_applies_before_a_held_direct_navigate() {
 /// **correct-behavior** assertion — the popstate `pushState` is *applied to the entry
 /// list* this turn (not left stranded in `pending_history`) with a nav-mutating message
 /// in flight. It is **NOT a fail-before-fix regression of the VM-swap severance**: the
-/// disconnected harness classifies the cross-document held `Navigate` → `load_document`
+/// disconnected harness classifies the cross-document held `Navigate` → its load
 /// fails → NO pipeline rebuild → so the severance cannot occur under EITHER the old or
 /// the new code, and this test would pass against both. The severance-regression is
 /// instead guarded **BY CONSTRUCTION** — step-4's held-message dispatch runs strictly
@@ -228,7 +228,7 @@ fn queued_shutdown_preempts_the_phase2_apply() {
 /// `MouseClick`/`KeyDown` dispatched → the input would hit the wrong document.
 ///
 /// Pinned STRUCTURALLY (harness-independent): the disconnected harness cannot perform a
-/// real cross-document rebuild (`load_document` fails), so this asserts the seam
+/// real cross-document rebuild (its load fails), so this asserts the seam
 /// contract directly — the top updates-drain leaves `pending_navigation` staged, and the
 /// full drain (the step-6 role) is the one that consumes it via Phase 1c. The connected
 /// rebuild-then-input-hit is out of harness scope; the ordering is guaranteed BY

@@ -137,3 +137,40 @@ pub(crate) fn create_body_backed_stream(vm: &mut VmInner, bytes: Vec<u8>) -> Obj
     drop(g_s);
     stream_id
 }
+
+// Only streams from create_body_backed_stream reach these helpers. The
+// single queued Uint8Array covers its whole buffer, and the view has
+// never escaped until the first read (which disturbs the stream).
+fn queued_buffer(vm: &VmInner, stream: ObjectId) -> Option<ObjectId> {
+    let (JsValue::Object(view), _) = super::stream_state(vm, stream).queue.front()? else {
+        return None;
+    };
+    let ObjectKind::TypedArray { buffer_id, .. } = vm.get_object(*view).kind else {
+        return None;
+    };
+    Some(buffer_id)
+}
+
+pub(in crate::vm::host) fn body_bytes(vm: &VmInner, stream: ObjectId) -> &[u8] {
+    queued_buffer(vm, stream)
+        .and_then(|id| vm.body_data.get(&id))
+        .map_or(&[], Vec::as_slice)
+}
+
+/// Fetch #body-fully-read steps 4–5 for an already buffered body.
+/// Keep the internal reader attached, including for a closed, empty body.
+pub(in crate::vm::host) fn drain_body(
+    vm: &mut VmInner,
+    stream: ObjectId,
+) -> Result<Vec<u8>, VmError> {
+    super::reader::acquire_default_reader(vm, stream)?;
+    vm.disturbed.insert(stream);
+    let bytes = queued_buffer(vm, stream)
+        .and_then(|id| vm.body_data.remove(&id))
+        .unwrap_or_default();
+    let state = super::stream_state_mut(vm, stream);
+    state.queue.clear();
+    state.queue_total_size = 0.0;
+    finalize_close(vm, stream);
+    Ok(bytes)
+}

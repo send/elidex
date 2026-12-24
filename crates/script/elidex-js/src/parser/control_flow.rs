@@ -61,7 +61,10 @@ impl Parser<'_> {
         let _ = self.expect(&TokenKind::LParen);
         let test = self.parse_expression();
         let _ = self.expect(&TokenKind::RParen);
-        self.expect_semicolon();
+        // §12.10.1: the `;` after a do-while is inserted on the same line too.
+        if matches!(self.at(), TokenKind::Semicolon) {
+            self.advance();
+        }
         let end = self.exprs.get(test).span;
         self.stmts.alloc(Stmt {
             kind: StmtKind::DoWhile { body, test },
@@ -162,6 +165,15 @@ impl Parser<'_> {
             return self.finish_for_in_of(start, ForInOfLeft::Pattern(expr), right, false, false);
         }
         if self.at_contextual_atom(self.atoms.of) {
+            // §14.7.5: `for (async of` is excluded; `for await` allows it.
+            if !is_await
+                && matches!(self.exprs.get(expr).kind, ExprKind::Identifier(name) if name == self.atoms.r#async)
+            {
+                self.error(
+                    JsParseErrorKind::InvalidAssignmentTarget,
+                    "Invalid left-hand side in for-of".into(),
+                );
+            }
             // E10/§14.7.5: validate LHS is a valid assignment target
             if !self.is_valid_assign_target(expr, true) {
                 self.error(
