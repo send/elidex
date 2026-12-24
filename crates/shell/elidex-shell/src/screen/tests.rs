@@ -166,7 +166,7 @@ fn intrinsic_inputs_are_compared_even_without_a_tree_edit() {
             ImageData {
                 width: 1,
                 height: 1,
-                pixels: Arc::new(vec![0; 4]),
+                pixels: vec![0; 4].into(),
             },
         )
         .unwrap();

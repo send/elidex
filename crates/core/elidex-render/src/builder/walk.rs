@@ -347,7 +347,7 @@ pub(crate) fn walk(
                         if style.opacity > 0.0 && image_data.width > 0 && image_data.height > 0 {
                             ctx.dl.push(DisplayItem::Image {
                                 painting_area: lb.content,
-                                pixels: Arc::clone(&image_data.pixels),
+                                pixels: image_data.pixels.clone(),
                                 image_width: image_data.width,
                                 image_height: image_data.height,
                                 position: Point::ZERO,

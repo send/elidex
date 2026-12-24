@@ -1986,6 +1986,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "hecs",
  "indexmap",
+ "linebender_resource_handle",
  "url",
 ]
 

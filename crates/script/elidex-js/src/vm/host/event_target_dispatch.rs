@@ -125,8 +125,7 @@ pub(super) fn dispatch_script_event(
     local.composed_path = path.iter().map(|item| item.invocation).collect();
 
     // ---- D. Seed the user event's `composed_path` internal slot ----
-    // The VM caches one JS array. DOM §2.2 and WebIDL §3.2.21 require a fresh
-    // result on each composedPath() call (#11-event-composed-path-fresh-array).
+    // Keep the wrapper list private across calls to composedPath().
     let saved_target_wrapper_id = ctx.vm.create_element_wrapper(target_entity);
     {
         // Guard `saved_target_wrapper_id` across wrapper allocations

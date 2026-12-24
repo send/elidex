@@ -10,8 +10,6 @@
 //! separately by the binding crate's wrapper-identity seam (the per-VM
 //! `ObjectId` is not a component — it aliases cross-DOM, lesson #195).
 
-use std::sync::Arc;
-
 use elidex_ecs::{EcsDom, Entity, ImageData, MutationEvent};
 use elidex_web_canvas::{Canvas2dContext, DEFAULT_HEIGHT, DEFAULT_WIDTH};
 
@@ -141,7 +139,7 @@ pub fn sync_dirty_canvases(dom: &mut EcsDom) {
         let _ = dom.world_mut().insert_one(
             entity,
             ImageData {
-                pixels: Arc::new(pixels),
+                pixels: pixels.into(),
                 width,
                 height,
             },
@@ -308,7 +306,7 @@ mod tests {
         assert_eq!(img.height, 3);
         assert_eq!(img.pixels.len(), 4 * 3 * 4);
         // First pixel is opaque blue (straight alpha).
-        assert_eq!(&img.pixels[0..4], &[0, 0, 255, 255]);
+        assert_eq!(&img.pixels.data()[0..4], &[0, 0, 255, 255]);
         drop(img);
         // Marker cleared — a second sync without a re-mark is a no-op.
         assert!(dom.world().get::<&CanvasDirty>(e).is_err());

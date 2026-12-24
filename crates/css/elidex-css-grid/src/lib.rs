@@ -189,6 +189,15 @@ mod tests {
     }
 
     #[test]
+    fn grid_names_in_registered_areas_can_be_keywords() {
+        let areas = parse_prop(
+            "grid-template-areas",
+            r#""auto span initial revert revert-layer""#,
+        );
+        assert_eq!(areas.len(), 1);
+    }
+
+    #[test]
     fn property_names_complete() {
         let handler = GridHandler;
         let names = handler.property_names();
@@ -661,6 +670,40 @@ mod tests {
             assert_eq!(items.len(), 3);
         } else {
             panic!("expected List");
+        }
+    }
+
+    #[test]
+    fn named_lines_round_trip_through_the_handler() {
+        for (source, expected) in [
+            ("[a] 100px [b] 1fr [c]", "[a] 100px [b] 1fr [c]"),
+            ("repeat(2, [a] 100px [b])", "[a] 100px [b a] 100px [b]"),
+            (
+                "[a] repeat(auto-fill, [x] 100px [y]) [b]",
+                "[a] repeat(auto-fill, [x] 100px [y]) [b]",
+            ),
+            (
+                "repeat(auto-fit, [a] 100px [b])",
+                "repeat(auto-fit, [a] 100px [b])",
+            ),
+            ("100px 1fr", "100px 1fr"),
+        ] {
+            for name in ["grid-template-rows", "grid-template-columns"] {
+                let mut style = ComputedStyle::default();
+                let value = &parse_prop(name, source)[0].value;
+                assert_eq!(value.to_css_string(), expected);
+                GridHandler.resolve(name, value, &ResolveContext::default(), &mut style);
+                let computed = GridHandler.get_computed(name, &style);
+                assert_eq!(computed.to_css_string(), expected);
+                assert_eq!(
+                    resolve_track_list(&computed, &ResolveContext::default()),
+                    if name == "grid-template-columns" {
+                        style.grid_template_columns
+                    } else {
+                        style.grid_template_rows
+                    }
+                );
+            }
         }
     }
 
