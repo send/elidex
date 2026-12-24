@@ -273,3 +273,25 @@ pub(super) fn native_string_from_code_point(
     let id = ctx.vm.strings.intern_utf16(&result);
     Ok(JsValue::String(id))
 }
+
+/// ECMA-262 §22.1.3.25 (Legacy). Convert length even when start is at the end.
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+pub(super) fn native_string_substr(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let sid = coerce_this_string(ctx, this)?;
+    // The VM string limit fits exactly in a Number.
+    #[allow(clippy::cast_precision_loss)]
+    let size = ctx.get_u16(sid).len() as f64;
+    let start = coerce::relative_index_f64(ctx.to_number(super::array_like::arg(args, 0))?, size);
+    let length = match super::array_like::arg(args, 1) {
+        JsValue::Undefined => size,
+        value => coerce::to_integer_or_infinity(ctx.to_number(value)?).clamp(0.0, size),
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let range = start as usize..(start + length).min(size) as usize;
+    let units = ctx.get_u16(sid)[range].to_vec();
+    Ok(JsValue::String(ctx.intern_utf16(&units)))
+}

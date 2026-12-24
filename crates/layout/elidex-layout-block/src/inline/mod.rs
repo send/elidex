@@ -15,6 +15,7 @@ mod pack;
 
 mod collect;
 mod reconcile;
+pub mod rendered_text;
 mod styled_run;
 mod whitespace;
 
