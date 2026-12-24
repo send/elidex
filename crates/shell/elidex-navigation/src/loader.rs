@@ -338,7 +338,7 @@ pub fn publish_document(
                         if let Err(e) = dom.world_mut().insert_one(
                             *entity,
                             LinkStylesheet {
-                                source: css_text,
+                                source: css_text.into(),
                                 href: sheet_url.to_string(),
                                 version: 1,
                             },

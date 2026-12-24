@@ -166,7 +166,7 @@ pub(crate) fn flush_sheet_mutation(
                 .world_mut()
                 .get::<&mut LinkStylesheet>(sheet_entity)
                 .expect("LinkStylesheet present (checked above)");
-            link.source = serialized;
+            link.source = serialized.into();
             link.version = link.version.saturating_add(1);
             link.version
         };

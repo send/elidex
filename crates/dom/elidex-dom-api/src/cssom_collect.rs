@@ -149,7 +149,7 @@ mod tests {
         let _ = dom.world_mut().insert_one(
             link,
             LinkStylesheet {
-                source: css.to_string(),
+                source: css.into(),
                 href: "https://example.test/sheet.css".to_string(),
                 version: 1,
             },
