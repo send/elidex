@@ -436,12 +436,14 @@ fn internalize(
                         write_revived(ctx, obj_id, PropertyKey::String(key_str), result)?;
                     }
                 }
-                ObjectKind::Ordinary | ObjectKind::Arguments { .. } => {
+                _ => {
                     // Snapshot keys in ES spec order (§25.5.2.4 step 5.c.i).
                     let keys = collect_own_keys_es_order(ctx.vm, obj_id)?;
 
                     for key_sid in keys {
-                        let child = ctx.get_property_value(obj_id, PropertyKey::String(key_sid))?;
+                        // §25.5.2.4 step 1: read the current value, including
+                        // virtual indices and Web IDL named properties.
+                        let child = ctx.vm.get_element(val, JsValue::String(key_sid))?;
                         let new_val = internalize(ctx, child, reviver, index_buf, depth + 1)?;
                         let result = ctx.call_function(
                             reviver,
@@ -451,7 +453,6 @@ fn internalize(
                         write_revived(ctx, obj_id, PropertyKey::String(key_sid), result)?;
                     }
                 }
-                _ => {}
             }
             Ok(val)
         }
