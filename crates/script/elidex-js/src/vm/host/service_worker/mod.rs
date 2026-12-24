@@ -111,8 +111,9 @@ impl VmInner {
     /// `EventTarget.prototype`; the caller splices it as `globalThis`'s prototype.
     /// The SW analog of [`register_worker_global_scope_prototype`]
     /// (`host/worker_scope.rs`); installs `skipWaiting` + `importScripts`
-    /// (inherited `WorkerGlobalScope` op, SW §4.1) and the SW event-handler
-    /// IDL attributes (`oninstall`/`onactivate`/`onfetch`/`onmessage`).
+    /// (inherited `WorkerGlobalScope` op, SW §4.1) on it, and the SW
+    /// event-handler IDL attributes (`oninstall`/`onactivate`/`onfetch`/
+    /// `onmessage`) on the global object.
     ///
     /// [`register_worker_global_scope_prototype`]: VmInner::register_worker_global_scope_prototype
     pub(in crate::vm) fn register_service_worker_global_scope_prototype(&mut self) {
@@ -130,7 +131,7 @@ impl VmInner {
         self.install_methods(proto_id, methods);
         // `oninstall`/`onactivate`/`onfetch`/`onmessage` — backed by the
         // `EventListeners` component on the SW scope entity (SW §4.1.5).
-        self.install_sw_handler_attrs(proto_id);
+        self.install_sw_handler_attrs(self.global_object);
     }
 
     /// Install `self.registration`-independent SW realm globals that need

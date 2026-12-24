@@ -49,8 +49,9 @@
 use elidex_ecs::NodeKind;
 use elidex_script_session::{
     event_handler_attr_event_type, event_handler_attr_spec_level, HandlerCompiled,
-    HandlerReconcile, HandlerScope, ListenerId, ScriptFailure, EVENT_HANDLER_ATTRS,
-    WORKER_EVENT_HANDLER_ATTRS, WORKER_OBJECT_EVENT_HANDLER_ATTRS,
+    HandlerReconcile, HandlerScope, ListenerId, ScriptFailure,
+    DEDICATED_WORKER_EVENT_HANDLER_ATTRS, EVENT_HANDLER_ATTRS, WORKER_EVENT_HANDLER_ATTRS,
+    WORKER_OBJECT_EVENT_HANDLER_ATTRS,
 };
 
 use super::super::shape::PropertyAttrs;
@@ -86,15 +87,21 @@ impl VmInner {
         );
     }
 
-    /// Install the `WorkerGlobalScope` event-handler IDL attributes
-    /// ([`WORKER_EVENT_HANDLER_ATTRS`]) onto the worker scope prototype, over
+    /// Install a dedicated worker's event-handler IDL attributes:
+    /// `WorkerGlobalScope`'s ([`WORKER_EVENT_HANDLER_ATTRS`]) onto the scope
+    /// prototype and `DedicatedWorkerGlobalScope`'s own
+    /// ([`DEDICATED_WORKER_EVENT_HANDLER_ATTRS`]) onto the global object, over
     /// the same shared backend pair as the Window/Element handlers. The
     /// receiver brand check ([`require_handler_receiver`]) accepts
     /// [`NodeKind::Worker`], so `self.onmessage = fn` records the handler in
     /// the `EventListeners` component on the worker-scope entity (WHATWG HTML
     /// §10.2.1.1 / §8.1.8.1).
-    pub(in crate::vm) fn install_worker_handler_attrs(&mut self, target: ObjectId) {
-        self.install_handler_attrs_from_list(target, WORKER_EVENT_HANDLER_ATTRS);
+    pub(in crate::vm) fn install_worker_handler_attrs(&mut self, scope_prototype: ObjectId) {
+        self.install_handler_attrs_from_list(scope_prototype, WORKER_EVENT_HANDLER_ATTRS);
+        self.install_handler_attrs_from_list(
+            self.global_object,
+            DEDICATED_WORKER_EVENT_HANDLER_ATTRS,
+        );
     }
 
     /// Install the main-side `Worker` object's event-handler IDL attributes
@@ -111,7 +118,8 @@ impl VmInner {
 
     /// Install the `ServiceWorkerGlobalScope` event-handler IDL attributes
     /// (`oninstall` / `onactivate` / `onfetch` / `onmessage`, WHATWG SW
-    /// §4.1.5) onto the SW scope prototype, over the same Node-backed
+    /// §4.1.5) onto the global object (`ServiceWorkerGlobalScope` is
+    /// `[Global]`), over the same Node-backed
     /// [`native_event_handler_get`] / [`native_event_handler_set`] pair as
     /// the worker handlers (the SW scope entity is a [`NodeKind::Worker`], so
     /// `self.onfetch = fn` records into its `EventListeners` component and

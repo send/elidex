@@ -12,7 +12,7 @@ use elidex_ecs::{EcsDom, NodeKind};
 use elidex_script_session::SessionCore;
 
 use super::super::test_helpers::bind_vm;
-use super::super::value::ObjectKind;
+use super::super::value::{JsValue, ObjectKind};
 use super::super::Vm;
 
 #[test]
@@ -417,6 +417,14 @@ fn unforgeable_names_are_own_accessors() {
             ),
         );
     });
+}
+
+#[test]
+fn document_is_undefined_before_the_first_bind() {
+    check(
+        &mut Vm::new(),
+        "'document' in globalThis && document === undefined",
+    );
 }
 
 #[test]

@@ -20,15 +20,15 @@
 //!
 //! `Window.prototype` carries the viewport accessors
 //! (`innerWidth` / `scrollX` / `devicePixelRatio` / …), the scroll
-//! methods (`scrollTo` / `scrollBy`), the WindowProxy iframe
-//! accessors (`self` / `parent` / `top` / `frames` / `frameElement` /
-//! `opener` / `length` / `closed`, WHATWG HTML §7.2.2), and the
-//! writable `name` accessor pair so every `globalThis` reads them
-//! from the shared prototype rather than each wrapper holding its
-//! own copy.  Global singletons that are values rather than
-//! prototype-shared behaviour (`navigator`, `location`, `history`,
-//! `performance`, `document`) live on `globalThis` itself and are
-//! installed by their respective `register_*_global()` helpers.
+//! methods (`scrollTo` / `scrollBy`), and the WindowProxy iframe
+//! accessors (`self` / `parent` / `frames` / `frameElement` /
+//! `opener` / `length` / `closed`, WHATWG HTML §7.2.2).
+//!
+//! `window`, `document`, `location`, `top`, `name` and the event handler
+//! attributes are own accessors of `globalThis`
+//! ([`install_window_own_members`](crate::vm::VmInner::install_window_own_members)).
+//! `navigator`, `history` and `performance` are own data properties
+//! installed by their `register_*_global()` helpers.
 
 #![cfg(feature = "engine")]
 
@@ -465,6 +465,47 @@ pub(super) fn native_window_get_closed(
     Ok(JsValue::Boolean(false))
 }
 
+fn native_window_get_document(
+    ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    // `undefined` before the first bind is VM-defined.
+    Ok(ctx
+        .vm
+        .associated_document
+        .map_or(JsValue::Undefined, JsValue::Object))
+}
+
+fn native_window_get_location(
+    ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    Ok(ctx
+        .vm
+        .location_instance
+        .map_or(JsValue::Undefined, JsValue::Object))
+}
+
+/// `[PutForwards=href]` (HTML §7.2.2 IDL; Web IDL §3.7.6, attribute setter):
+/// a null or undefined receiver is the global object (step 4.5.1), any other
+/// non-Window is a TypeError (steps 4.5.3-4.5.4), and step 4.5.8 forwards with
+/// `Set(Q, "href", V, false)`.
+fn native_window_set_location(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let global = JsValue::Object(ctx.vm.global_object);
+    if !this.is_nullish() && this != global {
+        return Err(VmError::type_error(
+            "Failed to set 'location' on 'Window': Illegal invocation",
+        ));
+    }
+    super::dom_bridge::put_forwards(ctx, global, args, "location", "href")
+}
+
 /// HTML §7.2.2 (`window.name`): the getter reads the navigable's target
 /// name. The setter writes it to the active session history entry's
 /// document state (§7.3.1, §7.4.1.2). With no navigable, the getter
@@ -534,10 +575,6 @@ impl VmInner {
         // `screen = …` hits the inherited-no-setter branch (a silent no-op in
         // sloppy mode / throws in strict). S5-2.
         self.install_ro_accessors(proto_id, WINDOW_PARITY_ACCESSORS);
-        // `name` is the only writable Window attribute the VM exposes;
-        // its backing field (`VmInner::window_name`) is initialised to
-        // an empty string and updated by the setter.
-        self.install_rw_accessors(proto_id, WINDOW_RW_ACCESSORS);
         // `localStorage` / `sessionStorage` accessor pair (WHATWG HTML
         // §12.2.3 localStorage getter / §12.2.2 sessionStorage getter).
         // The getter caches are documented at `VmInner::storage_local_instance`.
@@ -554,6 +591,40 @@ impl VmInner {
         if self.installs(web_storage_spec_level()) {
             self.install_ro_accessors(proto_id, WINDOW_STORAGE_ACCESSORS);
         }
+        self.window_prototype = Some(proto_id);
+    }
+
+    /// Define the own accessor properties of a Window's global object:
+    /// `window`, `document`, `location` and `top`, which are
+    /// `[LegacyUnforgeable]` in the HTML §7.2.2 IDL, then `name` and the event
+    /// handler attributes. Web IDL §3.8 puts the regular members of a
+    /// `[Global]` interface on the object itself; these are own so that a
+    /// script's global declaration meets the real descriptor.
+    pub(in crate::vm) fn install_window_own_members(&mut self) {
+        let unforgeable: [(&str, super::super::NativeFn, Option<super::super::NativeFn>); 4] = [
+            ("window", native_window_get_self, None),
+            ("document", native_window_get_document, None),
+            (
+                "location",
+                native_window_get_location,
+                Some(native_window_set_location),
+            ),
+            ("top", native_window_get_top, None),
+        ];
+        for (name, getter, setter) in unforgeable {
+            self.define_window_accessor(
+                name,
+                getter,
+                setter,
+                shape::PropertyAttrs::WEBIDL_UNFORGEABLE_ACCESSOR,
+            );
+        }
+        self.define_window_accessor(
+            "name",
+            native_window_get_name,
+            Some(native_window_set_name),
+            shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+        );
         // Event-handler IDL attributes (WHATWG HTML §8.1.8.2.1): Window
         // mixes in GlobalEventHandlers + WindowEventHandlers.  Both
         // target the Window entity directly (`entity_from_this(window)`),
@@ -561,31 +632,31 @@ impl VmInner {
         // proto installs the WindowEventHandlers delegation overrides
         // separately.
         self.install_event_handler_attrs(
-            proto_id,
+            self.global_object,
             &[
                 elidex_script_session::HandlerScope::Global,
                 elidex_script_session::HandlerScope::Window,
             ],
         );
-
-        self.window_prototype = Some(proto_id);
     }
 
-    /// Install `globalThis.window = globalThis` — the WHATWG HTML
-    /// §7.2 self-reference that makes `window === globalThis` hold.
-    ///
-    /// Also used for scripts that use `window.X` to access a global
-    /// unambiguously (distinguishing from a local `X` with the same
-    /// name).
-    pub(in crate::vm) fn install_window_self_ref(&mut self) {
-        let name = self.well_known.window;
-        // `[LegacyUnforgeable]` in HTML §7.2.2, so an accessor that cannot be
-        // redefined; a writable data property until the Window part of
-        // `#11-vm-script-global-declaration-instantiation`.
+    fn define_window_accessor(
+        &mut self,
+        name: &str,
+        getter: super::super::NativeFn,
+        setter: Option<super::super::NativeFn>,
+        attrs: shape::PropertyAttrs,
+    ) {
+        let getter = self.create_native_function(&format!("get {name}"), getter);
+        let setter = setter.map(|f| self.create_native_function(&format!("set {name}"), f));
+        let key = self.strings.intern(name);
         self.define_global_property(
-            name,
-            PropertyValue::Data(JsValue::Object(self.global_object)),
-            shape::PropertyAttrs::DATA,
+            key,
+            PropertyValue::Accessor {
+                getter: Some(getter),
+                setter,
+            },
+            attrs,
         );
     }
 }
@@ -627,8 +698,9 @@ const WINDOW_METHODS: &[(&str, super::super::NativeFn)] = &[
 // `pageXOffset` / `pageYOffset` are spec aliases for `scrollX` /
 // `scrollY`; they share the same underlying native fn.
 //
-// The iframe WindowProxy accessors live on `Window.prototype` per
-// WHATWG HTML §7.2.2.  Slot ownership per getter:
+// The iframe WindowProxy accessors of WHATWG HTML §7.2.2, on
+// `Window.prototype` except `top`, which is an own accessor of the global
+// object.  Slot ownership per getter:
 //   `parent`/`top`/`frameElement`/`length`/`closed` — deferred stubs,
 //     `#11-windowproxy-browsing-context` (see comment block above
 //     `native_window_get_self` for why/trigger/date).
@@ -646,16 +718,12 @@ const WINDOW_RO_ACCESSORS: &[(&str, super::super::NativeFn)] = &[
     ("devicePixelRatio", native_window_get_device_pixel_ratio),
     ("self", native_window_get_self),
     ("parent", native_window_get_parent),
-    ("top", native_window_get_top),
     ("frames", native_window_get_frames),
     ("frameElement", native_window_get_frame_element),
     ("opener", native_window_get_opener),
     ("length", native_window_get_length),
     ("closed", native_window_get_closed),
 ];
-
-const WINDOW_RW_ACCESSORS: &[(&str, super::super::NativeFn, super::super::NativeFn)] =
-    &[("name", native_window_get_name, native_window_set_name)];
 
 #[cfg(feature = "compat-webapi")]
 const WINDOW_STORAGE_ACCESSORS: &[(&str, super::super::NativeFn)] = &[

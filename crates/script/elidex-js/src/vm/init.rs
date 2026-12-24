@@ -396,6 +396,10 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 screen_instance: None,
                 #[cfg(feature = "engine")]
+                location_instance: None,
+                #[cfg(feature = "engine")]
+                associated_document: None,
+                #[cfg(feature = "engine")]
                 visual_viewport_prototype: None,
                 #[cfg(feature = "engine")]
                 visual_viewport_instance: None,

@@ -791,6 +791,15 @@ pub(crate) struct VmInner {
     /// form unchanged until B1.
     #[cfg(feature = "engine")]
     pub(crate) screen_instance: Option<ObjectId>,
+    /// The `Location` object the Window's `location` getter returns. A realm
+    /// fact holding a per-VM `ObjectId` (CLAUDE.md side-store exception (a)).
+    #[cfg(feature = "engine")]
+    pub(crate) location_instance: Option<ObjectId>,
+    /// The wrapper of the last bound Document, what the Window's `document`
+    /// getter returns. A realm fact holding a per-VM `ObjectId` (CLAUDE.md
+    /// side-store exception (a)).
+    #[cfg(feature = "engine")]
+    pub(crate) associated_document: Option<ObjectId>,
     /// `VisualViewport.prototype` (CSSOM-View §12.1). Chains to
     /// `EventTarget.prototype`. `None` until `register_visual_viewport_global()`
     /// runs. S5-2.

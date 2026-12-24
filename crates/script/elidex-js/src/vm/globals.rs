@@ -565,8 +565,9 @@ impl VmInner {
                 // `history` — WHATWG HTML §7.2.5.  Shares navigation state
                 // with `location`.
                 self.register_history_global();
-                // `window === globalThis` (WHATWG HTML §7.2.4).
-                self.install_window_self_ref();
+                // The Window's own accessors (`window === globalThis`, …);
+                // needs the `location` object made above.
+                self.install_window_own_members();
                 // HTML §10.2.6.3 exposes `Worker` on Window, DedicatedWorker
                 // and SharedWorker. Only Window installs it here today.
                 // `Worker.prototype` chains to `EventTarget.prototype`
