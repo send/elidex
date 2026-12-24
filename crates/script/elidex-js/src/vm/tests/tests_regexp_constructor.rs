@@ -275,3 +275,40 @@ fn escaped_surrogate_pairs_in_group_names() {
     assert!(eval_bool(script));
     check_core(script);
 }
+
+#[test]
+fn core_grammar_identity_property() {
+    check_core(
+        r"try { RegExp(String.fromCharCode(92, 0x037A)); false } catch(e) { e.name === 'SyntaxError' }",
+    );
+}
+
+#[test]
+fn core_grammar_zero_padding() {
+    check_core(r"RegExp('(?<\\u{0000061}>x)\\k<a>').test('xx')");
+}
+
+#[test]
+fn core_grammar_flat_names_scale() {
+    // Eight times as many names cost ~64x with full snapshots. Take the
+    // fastest of three samples and leave headroom for allocator variation.
+    fn elapsed(n: usize) -> std::time::Duration {
+        use std::fmt::Write;
+        let mut pattern = String::new();
+        for i in 0..n {
+            write!(pattern, "(?<g{i}>x)").unwrap();
+        }
+        let units = pattern.encode_utf16().collect::<Vec<_>>();
+        (0..3)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                assert!(crate::regexp::validate_non_unicode(&units).is_ok());
+                start.elapsed()
+            })
+            .min()
+            .unwrap()
+    }
+    let small = elapsed(512);
+    let large = elapsed(4096);
+    assert!(large < small * 24, "{small:?} -> {large:?}");
+}
