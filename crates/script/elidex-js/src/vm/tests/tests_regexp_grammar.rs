@@ -122,6 +122,14 @@ fn regexp_grammar_table() {
         };
         let flags = if flags == "-" { "" } else { flags };
         for (index, pattern) in [good, bad].into_iter().enumerate() {
+            if pattern.contains(['𝒜', '😀']) {
+                let units: Vec<_> = pattern.encode_utf16().collect();
+                assert_eq!(
+                    crate::regexp::validate_non_unicode(&units).is_ok(),
+                    index == 0,
+                    "{rule}"
+                );
+            }
             let main = baseline.as_bytes()[index] == b'1';
             let literal = format!("/{pattern}/{flags}");
             let constructor = format!("RegExp({pattern:?}, '{flags}')");

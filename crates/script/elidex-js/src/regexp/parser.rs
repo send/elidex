@@ -12,7 +12,10 @@ use super::{
     AssertionKind, CharClassAtom, CharRange, EscapeKind, GroupKind, RegExpError, RegExpFlags,
     RegExpNode, MAX_REGEXP_DEPTH,
 };
-use crate::lexer::{is_id_continue, is_id_start};
+use icu_properties::{
+    props::{IdContinue, IdStart},
+    CodePointSetData,
+};
 
 /// Maximum number of elements (alternatives, terms, ranges) in a single regexp construct.
 pub(super) const MAX_REGEXP_PARTS: usize = 65536;
@@ -429,6 +432,15 @@ impl<'a> RegExpParser<'a> {
         }
     }
 
+    // ECMA-262 §22.2.1.1 requires fewer than 2^32 - 1 captures.
+    fn count_capture(&mut self) -> Result<(), RegExpError> {
+        if self.group_count >= u32::MAX - 1 {
+            return Err(self.err("Too many capturing groups"));
+        }
+        self.group_count += 1;
+        Ok(())
+    }
+
     /// Parse a group `(...)`.
     fn parse_group(&mut self) -> Result<RegExpNode, RegExpError> {
         self.advance(); // skip (
@@ -472,7 +484,7 @@ impl<'a> RegExpParser<'a> {
                         _ => {
                             // Named group (?<name>...)
                             let name = self.parse_group_name_definition()?;
-                            self.group_count += 1;
+                            self.count_capture()?;
                             GroupKind::Named(name)
                         }
                     }
@@ -482,7 +494,7 @@ impl<'a> RegExpParser<'a> {
                 }
             }
         } else {
-            self.group_count += 1;
+            self.count_capture()?;
             GroupKind::Capturing
         };
 
@@ -514,14 +526,6 @@ impl<'a> RegExpParser<'a> {
     /// Parse a group name (for definitions). Validates and tracks duplicates.
     fn parse_group_name_definition(&mut self) -> Result<String, RegExpError> {
         let name = self.parse_group_name_raw()?;
-        // M6: §22.2.1 — first char must be IdentifierStartChar (ID_Start, $, _)
-        if let Some(first) = name.chars().next() {
-            if !is_id_start(first) {
-                return Err(self.err(format!(
-                    "Group name '{name}' must start with a letter, '$', or '_'"
-                )));
-            }
-        }
         // A14: check for duplicate group names
         if !self.seen_group_names.insert(name.clone()) {
             return Err(self.err(format!("Duplicate group name '{name}'")));
@@ -537,59 +541,34 @@ impl<'a> RegExpParser<'a> {
             if name.len() >= 1024 {
                 return Err(self.err("Group name exceeds maximum length"));
             }
-            match self.peek() {
-                Some('>') => {
-                    self.advance();
-                    if name.is_empty() {
-                        return Err(self.err("Empty group name"));
-                    }
-                    return Ok(name);
-                }
-                // T4: Unicode escapes in group names per §22.2.1 RegExpIdentifierName
-                Some('\\') => {
-                    self.advance();
-                    let c = self.parse_group_name_unicode_escape()?;
-                    // First char must be ID_Start or '$' or '_'
-                    if name.is_empty() && !is_id_start(c) {
-                        return Err(self.err(format!(
-                            "Invalid identifier start character U+{:04X} in group name",
-                            c as u32
-                        )));
-                    }
-                    name.push(c);
-                }
-                // M6: ASCII path — use exact ID_Start/ID_Continue instead of is_alphanumeric()
-                Some(c) if c.is_ascii_alphanumeric() || c == '_' || c == '$' => {
-                    self.advance();
-                    name.push(c);
-                }
-                // L3: §12.7 — ZWJ/ZWNJ as IdentifierPartChar (continuation only)
-                Some(c @ ('\u{200C}' | '\u{200D}')) if !name.is_empty() => {
-                    self.advance();
-                    name.push(c);
-                }
-                // T4: Non-ASCII Unicode ID_Start/ID_Continue chars
-                Some(c) if !c.is_ascii() => {
-                    let c = if let Some(&pair) = self.name_pairs.get(&self.pos) {
+            let start = self.pos;
+            let c = match self.advance() {
+                Some('>') if !name.is_empty() => return Ok(name),
+                Some('>') => return Err(self.err("Empty group name")),
+                Some('\\') => self.parse_group_name_unicode_escape()?,
+                Some(c) => {
+                    if let Some(&pair) = self.name_pairs.get(&start) {
                         self.advance();
                         pair
                     } else {
                         c
-                    };
-                    if name.is_empty() {
-                        if !is_id_start(c) {
-                            return Err(self.err("Invalid group name"));
-                        }
-                    } else if !is_id_continue(c) {
-                        return Err(self.err("Invalid group name"));
                     }
-                    self.advance();
-                    name.push(c);
                 }
-                _ => {
-                    return Err(self.err("Invalid group name"));
+                None => return Err(self.err("Unterminated group name")),
+            };
+            // §22.2.1.1 applies the same checks to escaped and raw characters.
+            if name.is_empty() {
+                if !matches!(c, '$' | '_') && !CodePointSetData::new::<IdStart>().contains(c) {
+                    return Err(
+                        self.err("Group name must start with an identifier start character")
+                    );
                 }
+            } else if !matches!(c, '$' | '\u{200C}' | '\u{200D}')
+                && !CodePointSetData::new::<IdContinue>().contains(c)
+            {
+                return Err(self.err("Invalid group name"));
             }
+            name.push(c);
         }
     }
 

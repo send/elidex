@@ -25,10 +25,7 @@ impl RegExpParser<'_> {
                 if let Some(d) = hex_val(c) {
                     // CodePoint bounds the value, including for zero-padded input.
                     has_digit = true;
-                    val = val * 16 + d;
-                    if val > 0x10_FFFF {
-                        return None;
-                    }
+                    val = val.saturating_mul(16).saturating_add(d);
                     self.advance();
                 } else {
                     break;

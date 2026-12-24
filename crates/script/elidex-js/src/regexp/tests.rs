@@ -882,3 +882,13 @@ mod v_flag {
         );
     }
 }
+
+#[test]
+fn capture_count_early_error() {
+    let flags = RegExpFlags::default();
+    for (text, valid) in [("()", true), ("()()", false), ("(?<a>x)()", false)] {
+        let mut parser = parser::RegExpParser::new(text, &flags);
+        parser.group_count = u32::MAX - 2;
+        assert_eq!(parse(&mut parser).is_ok(), valid, "{text}");
+    }
+}
