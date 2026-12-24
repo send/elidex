@@ -179,9 +179,8 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     (Script, "x = /)/", Accepted),
     (Script, "x = /\\p{Foo}/u", Accepted),
     (Script, "function f(){ return /(/ }", Accepted),
-    // `await` as the name of a function expression is refused inside an async function or static block
+    // `await` as the name of a function expression is refused inside an async function
     (Script, "async function f(){ x = function await(){} }", ParseError),
-    (Script, "class C { static { (function await(){}) } }", ParseError),
     // reserved names and `await` are not rejected in a module
     (Module, "import {default} from \"a\"", Accepted),
     (Module, "import {if} from \"a\"", Accepted),
