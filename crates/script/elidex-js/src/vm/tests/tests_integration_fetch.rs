@@ -446,14 +446,8 @@ fn body_mixin_unhandled_rejection_drained_by_vm() {
 }
 
 #[test]
-fn fetch_null_body_override_clears_base_body() {
-    // R15.2: `fetch(req, {body: null})` must clear the body
-    // (spec nullable; matches Chromium / Firefox behaviour).
-    // The mock can't directly observe broker-facing body bytes,
-    // so we verify via the parallel `new Request(req, {body: null})`
-    // code path which shares the null-clears-body semantics, and
-    // separately confirm the fetch() call resolves cleanly (no
-    // crash).
+fn handover_null_init_inherits_request_body() {
+    // Fetch #dom-request steps 38–41. Only a non-null body overrides input.
     let mut vm = Vm::new();
     vm.eval(
         "globalThis.text_len = -1; \
@@ -463,11 +457,7 @@ fn fetch_null_body_override_clears_base_body() {
     )
     .unwrap();
     match vm.get_global("text_len") {
-        Some(JsValue::Number(n)) => assert_eq!(
-            n,
-            0.0,
-            "{{body: null}} override must clear the base body (text() should read empty, got len={n})"
-        ),
+        Some(JsValue::Number(n)) => assert_eq!(n, 7.0, "expected the inherited payload"),
         other => panic!("expected text_len to be a Number, got {other:?}"),
     }
 }

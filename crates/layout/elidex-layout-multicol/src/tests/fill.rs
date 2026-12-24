@@ -1,6 +1,44 @@
 //! `column-fill` (auto / balance) and overflow-column tests.
 
+use super::support::{add, block, columns, container, lay_out};
 use super::*;
+use elidex_plugin::{BoxDecorationBreak, BreakValue};
+
+const HORIZONTAL: WritingMode = WritingMode::HorizontalTb;
+const MODES: [WritingMode; 3] = [HORIZONTAL, WritingMode::VerticalRl, WritingMode::VerticalLr];
+
+fn length(value: f32) -> Dimension {
+    Dimension::Length(f64::from(value))
+}
+
+/// Where the content of each column ends, for the children of `owner` in columns of `height`.
+fn extents(dom: &mut EcsDom, owner: Entity, height: f32) -> Vec<Option<f32>> {
+    use crate::fill::{fill_columns_sequential, ColumnFillEnv};
+    let font_db = make_font_db();
+    let input = make_input(&font_db);
+    let wm = elidex_plugin::WritingModeContext::default();
+    let env = ColumnFillEnv {
+        input: &input,
+        geom: &crate::algo::ColumnGeometry {
+            count: 2,
+            width: 100.0,
+            gap: 0.0,
+        },
+        env: &elidex_layout_block::LayoutEnv::from_input(&input, BLOCK_ONLY),
+        parent_entity: owner,
+        col_ctx: &crate::ColumnLayoutCtx {
+            content_origin: Point::ZERO,
+            block_offset: 0.0,
+            wm,
+            child_flow: wm,
+        },
+    };
+    let children = elidex_layout_block::composed_children_flat(dom, owner);
+    fill_columns_sequential(dom, &children, &env, height, 10, false)
+        .iter()
+        .map(|column| column.extent)
+        .collect()
+}
 
 #[test]
 fn auto_vs_balance_fill() {
@@ -281,5 +319,223 @@ fn blocks_that_exactly_fill_a_column_stay_in_it_at_every_position() {
         let info = dom.world().get::<&MulticolInfo>(container).unwrap();
         let columns: Vec<u32> = info.segments.iter().map(|&(count, _, _)| count).collect();
         assert_eq!(columns, [1], "start {start}");
+    }
+}
+
+/// The margin counts as it does when the block is fitted, also where the next margin, which
+/// is larger, begins above its end.
+#[test]
+fn extent_of_a_column_has_the_margin_before_the_break() {
+    let mut dom = EcsDom::new();
+    let owner = container(&mut dom, HORIZONTAL);
+    let mut first = block(HORIZONTAL, Some(20.0));
+    first.margin_bottom = length(5.0);
+    add(&mut dom, Some(owner), first);
+    let mut second = block(HORIZONTAL, Some(50.0));
+    second.margin_top = length(10.0);
+    add(&mut dom, Some(owner), second);
+    assert_eq!(extents(&mut dom, owner, 60.0), [Some(25.0), Some(60.0)]);
+}
+
+#[test]
+fn extent_of_a_column_has_the_float_beside_the_break() {
+    let mut dom = EcsDom::new();
+    let owner = container(&mut dom, HORIZONTAL);
+    let float = ComputedStyle {
+        float: Float::Left,
+        width: length(30.0),
+        ..block(HORIZONTAL, Some(50.0))
+    };
+    add(&mut dom, Some(owner), float);
+    for _ in 0..3 {
+        add(&mut dom, Some(owner), block(HORIZONTAL, Some(20.0)));
+    }
+    assert_eq!(extents(&mut dom, owner, 55.0), [Some(50.0), Some(20.0)]);
+}
+
+/// The margins of the two blocks around the break collapse at the start: 10 counts, and not
+/// 16. In the second column they do not collapse.
+#[test]
+fn extent_of_a_column_has_the_part_of_a_block_in_a_broken_block() {
+    let mut dom = EcsDom::new();
+    let owner = container(&mut dom, HORIZONTAL);
+    let mut parent = owner;
+    for margin in [10.0, 6.0] {
+        let mut style = block(HORIZONTAL, None);
+        style.margin_top = length(margin);
+        parent = add(&mut dom, Some(parent), style);
+    }
+    add(&mut dom, Some(parent), block(HORIZONTAL, Some(90.0)));
+    add(&mut dom, Some(parent), block(HORIZONTAL, Some(10.0)));
+    assert_eq!(extents(&mut dom, owner, 98.0), [Some(100.0), Some(26.0)]);
+}
+
+/// A cloned padding is repeated at the break, and the content was fitted without its space.
+#[test]
+fn extent_of_a_column_has_a_cloned_padding_before_the_break() {
+    for (decoration, end) in [
+        (BoxDecorationBreak::Slice, 50.0),
+        (BoxDecorationBreak::Cloned, 57.0),
+    ] {
+        let mut dom = EcsDom::new();
+        let owner = container(&mut dom, HORIZONTAL);
+        let mut style = block(HORIZONTAL, None);
+        style.box_decoration_break = decoration;
+        style.padding.top = length(10.0);
+        style.padding.bottom = length(7.0);
+        let broken = add(&mut dom, Some(owner), style);
+        for _ in 0..2 {
+            add(&mut dom, Some(broken), block(HORIZONTAL, Some(40.0)));
+        }
+        assert_eq!(
+            extents(&mut dom, owner, 70.0),
+            [Some(end), Some(57.0)],
+            "{decoration:?}"
+        );
+    }
+}
+
+/// With more forced breaks than columns no height passes the search, and the columns are as
+/// high as the whole content (`#11-multicol-forced-breaks-make-columns-too-high`).
+#[test]
+fn forced_breaks_keep_the_height_of_the_content_if_there_are_columns_for_them() {
+    for (heights, expected) in [(vec![50.0, 30.0], 50.0), (vec![50.0, 50.0, 50.0], 150.0)] {
+        let mut dom = EcsDom::new();
+        let owner = container(&mut dom, HORIZONTAL);
+        let last = heights.len() - 1;
+        for (index, &height) in heights.iter().enumerate() {
+            let mut style = block(HORIZONTAL, Some(height));
+            if index < last {
+                style.break_after = BreakValue::Column;
+            }
+            add(&mut dom, Some(owner), style);
+        }
+        lay_out(&mut dom, owner);
+        assert_eq!(columns(&dom, owner)[0].2, expected, "{heights:?}");
+    }
+}
+
+/// The search ends after ten steps, here almost 2px above the content.
+#[test]
+fn very_high_columns_are_as_high_as_their_content() {
+    let mut dom = EcsDom::new();
+    let owner = container(&mut dom, HORIZONTAL);
+    for _ in 0..100 {
+        add(&mut dom, Some(owner), block(HORIZONTAL, Some(40.0)));
+    }
+    lay_out(&mut dom, owner);
+    assert_eq!(columns(&dom, owner), [(2, 0.0, 2000.0)]);
+}
+
+#[test]
+fn maximum_height_limits_the_columns_only_if_the_content_is_higher() {
+    for (maximum, expected) in [(150.0, (2, 0.0, 100.0)), (60.0, (4, 0.0, 60.0))] {
+        let mut dom = EcsDom::new();
+        let style = ComputedStyle {
+            column_count: Some(2),
+            max_height: length(maximum),
+            ..block(HORIZONTAL, None)
+        };
+        let owner = add(&mut dom, None, style);
+        for _ in 0..10 {
+            add(&mut dom, Some(owner), block(HORIZONTAL, Some(20.0)));
+        }
+        lay_out(&mut dom, owner);
+        assert_eq!(columns(&dom, owner), [expected]);
+    }
+}
+
+#[test]
+fn balanced_columns_are_as_high_as_their_content_in_every_writing_mode() {
+    for mode in MODES {
+        let mut dom = EcsDom::new();
+        let owner = container(&mut dom, mode);
+        let mut style = block(mode, None);
+        *match mode {
+            WritingMode::VerticalRl => &mut style.padding.right,
+            WritingMode::VerticalLr => &mut style.padding.left,
+            _ => &mut style.padding.top,
+        } = length(10.0);
+        let broken = add(&mut dom, Some(owner), style);
+        for _ in 0..10 {
+            add(&mut dom, Some(broken), block(mode, Some(20.0)));
+        }
+        lay_out(&mut dom, owner);
+        assert_eq!(columns(&dom, owner), [(2, 0.0, 110.0)], "{mode:?}");
+        let content = dom.world().get::<&LayoutBox>(owner).unwrap().content.size;
+        let size = if mode.is_horizontal() {
+            content.height
+        } else {
+            content.width
+        };
+        assert_eq!(size, 110.0, "{mode:?}");
+    }
+}
+
+/// A container of this block size with one column at least, filled as `fill` says.
+fn stated(dom: &mut EcsDom, mode: WritingMode, block_size: f32, fill: ColumnFill) -> Entity {
+    let style = ComputedStyle {
+        column_count: Some(1),
+        column_fill: fill,
+        ..block(mode, Some(block_size))
+    };
+    add(dom, None, style)
+}
+
+/// A column takes content up to 1/64 px larger than it, whatever gives it its height.
+#[test]
+fn only_content_more_than_the_slack_too_large_goes_to_the_next_column() {
+    let slack = 1.0 / 64.0;
+    let cases = [
+        (0.0, 1),
+        (slack / 2.0, 1),
+        (slack, 1),
+        (slack * 1.25, 2),
+        (slack * 2.0, 2),
+    ];
+    for fill in [ColumnFill::Auto, ColumnFill::Balance] {
+        for (excess, count) in cases {
+            let mut dom = EcsDom::new();
+            let owner = stated(&mut dom, HORIZONTAL, 100.0, fill);
+            for height in [50.0, 50.0 + excess] {
+                add(&mut dom, Some(owner), block(HORIZONTAL, Some(height)));
+            }
+            lay_out(&mut dom, owner);
+            assert_eq!(
+                columns(&dom, owner),
+                [(count, 0.0, 100.0)],
+                "{fill:?}, {excess} too large"
+            );
+        }
+    }
+}
+
+/// The block and the inline-block get half of the column, without the slack.
+#[test]
+fn percentages_in_a_column_are_of_its_height_without_the_slack() {
+    for mode in MODES {
+        for display in [Display::Block, Display::InlineBlock] {
+            let mut dom = EcsDom::new();
+            let owner = stated(&mut dom, mode, 100.0, ColumnFill::Auto);
+            let mut style = ComputedStyle {
+                display,
+                ..block(mode, None)
+            };
+            let half = Dimension::Percentage(50.0);
+            if mode.is_horizontal() {
+                style.height = half;
+            } else {
+                style.width = half;
+            }
+            let child = add(&mut dom, Some(owner), style);
+            lay_out(&mut dom, owner);
+            let content = dom.world().get::<&LayoutBox>(child).unwrap().content.size;
+            let size = if mode.is_horizontal() {
+                content.height
+            } else {
+                content.width
+            };
+            assert_eq!(size, 50.0, "{mode:?} {display:?}");
+        }
     }
 }

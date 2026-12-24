@@ -228,6 +228,11 @@ pub(super) struct GcRoots<'a> {
     #[cfg(feature = "engine")]
     pub(super) idb_transaction_states:
         &'a HashMap<ObjectId, super::super::host::indexeddb::IdbTransactionState>,
+    /// IndexedDB requests, of which an open request that still waits its turn is
+    /// a root: no task and no transaction refers to it yet.
+    #[cfg(feature = "engine")]
+    pub(super) idb_request_states:
+        &'a HashMap<ObjectId, super::super::host::indexeddb::IdbRequestState>,
     /// `dispatched_events` — Event `ObjectId`s whose dispatch is
     /// currently in flight.  Rooting these keeps freshly-allocated
     /// synthetic events (e.g. `dispatch_simple_event` for `reset` /
@@ -358,10 +363,11 @@ pub(super) fn mark_roots(
                         (key.owner, key.subkey)
                     {
                         if hd.get_cached_wrapper(entity).is_some()
-                            && roots
-                                .active_cssom_rule_ids
-                                .get(&entity)
-                                .is_some_and(|ids| ids.contains(&rule_id))
+                            && (!hd.is_bound()
+                                || roots
+                                    .active_cssom_rule_ids
+                                    .get(&entity)
+                                    .is_some_and(|ids| ids.contains(&rule_id)))
                         {
                             mark_object(id, obj_marks, work);
                         }
@@ -487,10 +493,12 @@ pub(super) fn mark_roots(
             // must keep its request / transaction wrapper alive between
             // enqueue and drain so the side-store fan-out (staged result,
             // handlers, listeners) survives an intermediate GC cycle.
-            super::super::host::pending_tasks::PendingTask::IdbDeliver { request_id } => {
+            super::super::host::pending_tasks::PendingTask::IdbDeliver { request_id }
+            | super::super::host::pending_tasks::PendingTask::IdbDeleteStep { request_id } => {
                 mark_object(*request_id, obj_marks, work);
             }
             super::super::host::pending_tasks::PendingTask::IdbUpgrade { txn_id, .. }
+            | super::super::host::pending_tasks::PendingTask::IdbStartTransaction { txn_id }
             | super::super::host::pending_tasks::PendingTask::IdbCommitDone { txn_id }
             | super::super::host::pending_tasks::PendingTask::IdbAbortDone { txn_id } => {
                 mark_object(*txn_id, obj_marks, work);
@@ -538,6 +546,15 @@ pub(super) fn mark_roots(
     #[cfg(feature = "engine")]
     for (id, st) in roots.idb_transaction_states {
         if st.state != super::super::host::indexeddb::IdbTxnState::Finished {
+            mark_object(*id, obj_marks, work);
+        }
+    }
+
+    // (j.2c) IndexedDB open requests that wait — see the `idb_request_states`
+    // field doc.
+    #[cfg(feature = "engine")]
+    for (id, st) in roots.idb_request_states {
+        if st.open_step.is_some() {
             mark_object(*id, obj_marks, work);
         }
     }

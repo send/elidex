@@ -27,6 +27,23 @@ override flag*, closed-tree hiding in `composedPath()` (P2's, D11), `relatedTarg
 assignment on the path (P2), the at-target two-pass order — §7.
 
 **Changelog.**
+- *Rev 4.6* (2026-12-24, DOM, base `f91403bd7`). Follow-up to #1236, in landing order.
+  [DOM §2.9](https://dom.spec.whatwg.org/#dispatching-events) dispatch 6.10–14 and 7–11,
+  invoke and inner invoke govern the following changes.
+  1. PR 1 moves the shell, script Node and VM object walks to one session runner. Retain the
+     frozen lists, single target pass, checkpoint timing and cleanup. Compare nested once,
+     abort, exceptions and IndexedDB on main and the branch. Measure 15 alternating pairs of
+     empty clicks at depths 3 and 100 (time ratio 1.05, instruction ratio 1.02 at the boundary).
+     After #1194, promise rejection already reaches the Node walk via `fire_rejection_event`.
+  2. PR 2 snapshots each invocation when reached and visits target and shadow hosts in
+     both passes. A later capture registration runs before a bubble registration at target.
+     A bubble listener added there during capture can run in this dispatch.
+  3. PR 4 makes each composedPath() result independent before the shell shares its event.
+  4. PR 3 keeps one JS event across UA listeners, rejects recursive dispatch of that event
+     with InvalidStateError and leaves an empty path. Compute clearTargets before callbacks,
+     preserve the last adjusted endpoints otherwise and replace the redispatch deviation test.
+     Closed-tree visibility stays with CV P2 and slotted retargeting with
+     `#11-event-retarget-slotted-nested-shadow`.
 - *Rev 4.5* (PR-B at `293fbf59e`). Two regressions supersede D-4's lazy target adjustment and
   §7's deferral of relatedTarget. Window capture could stop an internal shadow transition or
   change a later listener's target by moving the node. DOM §2.9 steps 4–6.9 now run before
