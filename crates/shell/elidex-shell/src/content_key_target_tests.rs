@@ -43,7 +43,7 @@ fn setup_frame(body: &str) -> (ContentState, Browser, Entity) {
     state
         .pipeline
         .dom
-        .set_attribute(frame, "srcdoc", &format!("<body>{body}</body>"));
+        .set_attribute(frame, "srcdoc", format!("<body>{body}</body>"));
     iframe::rescan_iframes_by_diff(&mut state);
     fire_frame_loads(&mut state);
     state.re_render();
