@@ -523,8 +523,16 @@ pub fn layout_block_inner(
         if replaced.is_some() {
             return content_block;
         }
-        child_containing_block
-            .unwrap_or_else(|| axis.constrained(content_block, containing_block, pb))
+        let size = child_containing_block
+            .unwrap_or_else(|| axis.constrained(content_block, containing_block, pb));
+        // CSS Fragmentation 3 §5.3: a box that breaks extends to the end of the
+        // fragmentainer, and the rest of a stated or minimum size is for the next ones.
+        match child_fragmentainer {
+            Some(frag) if child_break_token.is_some() || inline_progress.is_some() => {
+                size.min(content_block.max(frag.available_block_size))
+            }
+            _ => size,
+        }
     });
 
     // --- Build physical LayoutBox ---

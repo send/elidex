@@ -28,6 +28,7 @@ mod dispatch_ic;
 mod dispatch_iter;
 mod dispatch_objects;
 mod error;
+mod exotic_define;
 pub mod frame;
 pub(crate) mod gc;
 mod global_env;
@@ -290,6 +291,8 @@ pub(crate) struct VmInner {
     pub(crate) rng_state: u64,
     /// Hidden class (Shape) table.  `shapes[0]` is always the root (empty) shape.
     pub(crate) shapes: Vec<shape::Shape>,
+    /// The next layout number of a [`value::PropertyDictionary`], from 1.
+    next_dictionary_layout: u64,
     /// Fixed intrinsic layouts are installed before charging transitions.
     shape_transition_limit: Option<u16>,
     // -- GC state --
@@ -474,6 +477,20 @@ pub(crate) struct VmInner {
     /// before `register_html_iframe_prototype`).
     #[cfg(feature = "engine")]
     pub(crate) html_element_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_element_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_animated_string_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_graphics_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_a_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_style_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_script_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) mathml_element_prototype: Option<ObjectId>,
     /// `HTMLCollection.prototype` — shared prototype for every
     /// `ObjectKind::HtmlCollection` wrapper (WHATWG DOM §4.2.10).
     /// Chains to `Object.prototype`; carries `length` (getter),
@@ -629,6 +646,12 @@ pub(crate) struct VmInner {
     /// `selectorText` accessors and `style` accessor.
     #[cfg(feature = "engine")]
     pub(crate) css_style_rule_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) css_media_rule_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) css_supports_rule_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) css_media_list_prototype: Option<ObjectId>,
     /// First rule ID available to the next bound session. Retained JS
     /// wrappers can outlive their original DOM and its entity numbers.
     #[cfg(feature = "engine")]
@@ -783,6 +806,15 @@ pub(crate) struct VmInner {
     /// form unchanged until B1.
     #[cfg(feature = "engine")]
     pub(crate) screen_instance: Option<ObjectId>,
+    /// The `Location` object the Window's `location` getter returns. A realm
+    /// fact holding a per-VM `ObjectId` (CLAUDE.md side-store exception (a)).
+    #[cfg(feature = "engine")]
+    pub(crate) location_instance: Option<ObjectId>,
+    /// The wrapper of the last bound Document, what the Window's `document`
+    /// getter returns. A realm fact holding a per-VM `ObjectId` (CLAUDE.md
+    /// side-store exception (a)).
+    #[cfg(feature = "engine")]
+    pub(crate) associated_document: Option<ObjectId>,
     /// `VisualViewport.prototype` (CSSOM-View §12.1). Chains to
     /// `EventTarget.prototype`. `None` until `register_visual_viewport_global()`
     /// runs. S5-2.
@@ -1272,9 +1304,8 @@ pub(crate) struct VmInner {
     /// `Window.prototype` — prototype for the `globalThis` / `window`
     /// `HostObject` (WHATWG HTML §7.2).  Inherits from
     /// `EventTarget.prototype` so `window.addEventListener` resolves
-    /// without a per-entity method install; own-property slots for
-    /// window-specific APIs (`innerWidth`, `scrollTo`, `navigator`,
-    /// `location`, …) land on this prototype in later PR4b commits.
+    /// without a per-entity method install.  Which members are here and
+    /// which are own properties of the global object: `host/window.rs`.
     ///
     /// `None` until `register_window_prototype()` runs during
     /// `register_globals()` (right after `register_event_target_prototype`
@@ -2283,11 +2314,12 @@ pub(crate) struct VmInner {
     /// [`Vm::unbind`] (handler `ObjectId`s are cross-DOM-aliasing).
     #[cfg(feature = "engine")]
     pub(crate) idb_request_states: HashMap<ObjectId, host::indexeddb::IdbRequestState>,
-    /// False only if no entry of `idb_request_states` has an `open_step`, so
-    /// that a checkpoint need not look through all requests.  Set with every
-    /// new `open_step`; cleared by `idb_schedule`.
+    /// At least the number of entries of `idb_request_states` that have a
+    /// `conn_queue`, so that a checkpoint need not look through all requests.
+    /// Goes up with every new `conn_queue`; corrected by
+    /// [`VmInner::conn_queue_requests`].
     #[cfg(feature = "engine")]
-    pub(crate) idb_may_have_open_steps: bool,
+    pub(crate) idb_conn_queue_bound: usize,
     /// IDBDatabase per-`ObjectId` state (§4.4).  Side-store as above.
     #[cfg(feature = "engine")]
     pub(crate) idb_database_states: HashMap<ObjectId, host::indexeddb::IdbDatabaseState>,

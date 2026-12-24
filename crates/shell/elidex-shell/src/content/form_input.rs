@@ -250,13 +250,15 @@ fn execute_submission(
     data: &[elidex_form::FormDataEntry],
     target_url: &url::Url,
 ) {
+    // §4.10.22.3 steps 24 and 25.
+    let pipeline = &state.pipeline;
+    let cursor_op = if pipeline.dom.is_completely_loaded(pipeline.document) {
+        super::navigation::HistoryCursorOp::Push
+    } else {
+        super::navigation::HistoryCursorOp::Replace
+    };
     if method == "get" {
-        super::navigation::handle_navigate(
-            state,
-            target_url,
-            super::navigation::HistoryCursorOp::Push,
-            None,
-        );
+        super::navigation::handle_navigate(state, target_url, cursor_op, None);
     } else if method == "post" {
         if enctype == "multipart/form-data" {
             tracing::warn!(
@@ -280,12 +282,7 @@ fn execute_submission(
             body: bytes::Bytes::from(encoded),
             ..Default::default()
         };
-        super::navigation::handle_navigate(
-            state,
-            target_url,
-            super::navigation::HistoryCursorOp::Push,
-            Some(request),
-        );
+        super::navigation::handle_navigate(state, target_url, cursor_op, Some(request));
     }
 }
 

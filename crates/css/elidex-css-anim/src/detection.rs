@@ -178,6 +178,7 @@ mod tests {
             ("background-size", kw("cover"), kw("contain"), false),
             ("z-index", CssValue::Integer(1), CssValue::Auto, false),
             ("z-index", CssValue::Integer(1), CssValue::Integer(2), true),
+            ("pointer-events", kw("auto"), kw("none"), false),
             ("visibility", kw("hidden"), kw("collapse"), false),
             ("visibility", kw("hidden"), kw("visible"), true),
             ("visibility", kw("visible"), kw("collapse"), true),

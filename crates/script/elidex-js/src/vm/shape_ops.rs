@@ -296,9 +296,22 @@ impl VmInner {
         key: value::PropertyKey,
         new: value::Property,
     ) -> Result<(), VmError> {
-        // A cross-origin window refuses every definition.
-        #[cfg(feature = "engine")]
-        self.check_window_write(obj_id)?;
+        // Public fields on ordinary instances need no descriptor conversion.
+        if !matches!(self.get_object(obj_id).kind, ObjectKind::Ordinary)
+            && self.define_exotic(obj_id, key, &new.into())?.or_throw()?
+        {
+            return Ok(());
+        }
+        self.define_regular_or_throw(obj_id, key, new)
+    }
+
+    /// Ordinary and Array definitions after the exotic descriptor checks.
+    pub(super) fn define_regular_or_throw(
+        &mut self,
+        obj_id: ObjectId,
+        key: value::PropertyKey,
+        new: value::Property,
+    ) -> Result<(), VmError> {
         // §10.4.2.1 step 1: an array's `length` has its own definition.
         if self.is_array_length(obj_id, key) {
             let attrs = new.attrs();
@@ -406,7 +419,7 @@ impl VmInner {
     ///
     /// The inline caches live in the code, so closures of the same code share
     /// them.  Every cached fact is guarded by what it depends on (the
-    /// receiver's shape, the prototype's identity and shape, the callee
+    /// receiver's layout, the prototype's identity and layout, the callee
     /// object's identity), never by which closure is running.
     pub(crate) fn register_function(&mut self, func: CompiledFunction) -> FuncId {
         let first = self.compiled_functions.len();
@@ -729,6 +742,8 @@ impl VmInner {
                 func,
                 shape,
                 bound_key,
+                #[cfg(feature = "engine")]
+                realm_object: None,
             }),
             storage: value::PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: self.function_prototype,
@@ -760,6 +775,12 @@ impl VmInner {
         key: value::PropertyKey,
         val: JsValue,
     ) -> Result<bool, VmError> {
+        use super::exotic_define::Definition;
+        match self.define_exotic(obj_id, key, &value::Property::data(val).into())? {
+            Definition::Accepted => return Ok(true),
+            Definition::Refused(_) => return Ok(false),
+            Definition::Ordinary => {}
+        }
         if self.is_array_length(obj_id, key) {
             return Ok(false);
         }
@@ -833,6 +854,26 @@ impl VmInner {
         Ok(())
     }
 
+    /// The call of a getter (ECMA-262 §10.1.8.1 step 7). The global object's
+    /// getters of realm objects run no page code and cannot fail for that
+    /// receiver, so their answer is read without building the call.
+    #[inline]
+    pub(super) fn call_getter(
+        &mut self,
+        getter: ObjectId,
+        this: JsValue,
+    ) -> Result<JsValue, VmError> {
+        #[cfg(feature = "engine")]
+        if this == JsValue::Object(self.global_object) {
+            if let ObjectKind::NativeFunction(native) = &self.get_object(getter).kind {
+                if let Some(which) = native.realm_object {
+                    return Ok(self.realm_object(which));
+                }
+            }
+        }
+        self.call(getter, this, &[])
+    }
+
     /// Resolve a `PropertyValue` slot to a `JsValue`, invoking the getter
     /// if the slot is an accessor.
     pub(crate) fn resolve_slot(
@@ -844,7 +885,7 @@ impl VmInner {
             value::PropertyValue::Data(v) => Ok(v),
             value::PropertyValue::Accessor {
                 getter: Some(g), ..
-            } => self.call(g, this, &[]),
+            } => self.call_getter(g, this),
             value::PropertyValue::Accessor { getter: None, .. } => Ok(JsValue::Undefined),
         }
     }
@@ -858,7 +899,7 @@ impl VmInner {
         let result = self.lookup_property(obj_id, key)?;
         match result {
             Some(coerce::PropertyResult::Data(v)) => Ok(v),
-            Some(coerce::PropertyResult::Getter(g)) => self.call(g, JsValue::Object(obj_id), &[]),
+            Some(coerce::PropertyResult::Getter(g)) => self.call_getter(g, JsValue::Object(obj_id)),
             None => Ok(JsValue::Undefined),
         }
     }

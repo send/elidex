@@ -360,7 +360,9 @@ fn slot_assign_manual_mode_success() {
     assert!(dom.append_child(host, a));
     assert!(dom.append_child(host, b));
 
+    let authored = dom.authored_revision();
     dom.slot_assign(slot, vec![b, a]).unwrap();
+    assert!(dom.authored_revision() > authored);
     assert_eq!(dom.assigned_nodes(slot, false), vec![b, a]);
 }
 
@@ -546,7 +548,9 @@ fn changing_summary_slot_roles_advances_the_host_version_once() {
         secondary: first,
     };
     let before = dom.inclusive_descendants_version(doc);
+    let authored = dom.authored_revision();
     let (ok, changes) = dom.with_slot_changes(|dom| dom.set_summary_slots(host, swapped));
+    assert!(dom.authored_revision() > authored);
     assert!(ok);
     assert_eq!(changes, vec![first, rest]);
     assert_eq!(dom.assigned_nodes(first, false), vec![content]);
@@ -962,4 +966,13 @@ fn native_summary_projection_prepend_remove_and_fallback() {
     check(&dom, &[x], &[text]);
     assert!(dom.remove_child(host, x));
     check(&dom, &[], &[text]);
+}
+
+#[test]
+fn attaching_a_shadow_root_advances_authored_revision() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let before = dom.authored_revision();
+    dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    assert!(dom.authored_revision() > before);
 }

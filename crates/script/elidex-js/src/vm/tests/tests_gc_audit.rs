@@ -192,8 +192,8 @@ fn unrooted_event_is_collected() {
 
 #[test]
 fn host_object_in_global_survives_gc() {
-    // End-to-end: a HostObject installed as a global (`document`)
-    // must survive GC because globals are roots.
+    // End-to-end: the HostObject `document` answers must survive GC, held
+    // by no property.
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -203,13 +203,13 @@ fn host_object_in_global_survives_gc() {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
 
-    let JsValue::Object(doc_id) = vm.get_global("document").unwrap() else {
-        panic!("document must be installed");
+    let JsValue::Object(doc_id) = vm.eval("document").unwrap() else {
+        panic!("document must be an object");
     };
     vm.inner.collect_garbage();
     assert!(
         vm.inner.objects[doc_id.0 as usize].is_some(),
-        "document HostObject reachable via globals + wrapper_cache must survive"
+        "document HostObject held by the VM and wrapper_cache must survive"
     );
 
     vm.unbind();

@@ -88,7 +88,7 @@ pub fn compile_stmt(
                 analysis,
                 func_scopes,
                 (stmt_id, ScopePart::Body),
-                |_, _| {},
+                |_, _| Ok(()),
                 &[],
                 |fc, func_scopes| {
                     stmt_loop::compile_for_in(fc, prog, analysis, func_scopes, left, *right, *body)
@@ -111,7 +111,7 @@ pub fn compile_stmt(
                 analysis,
                 func_scopes,
                 (stmt_id, ScopePart::Body),
-                |_, _| {},
+                |_, _| Ok(()),
                 &[],
                 |fc, func_scopes| {
                     let compile = if *is_await {
@@ -178,7 +178,7 @@ pub fn compile_stmt(
                 analysis,
                 func_scopes,
                 (stmt_id, ScopePart::Body),
-                |_, _| {},
+                |_, _| Ok(()),
                 body,
                 |fc, func_scopes| compile_statements(fc, prog, analysis, func_scopes, body),
             )?;
@@ -224,7 +224,7 @@ pub fn compile_stmt(
                 analysis,
                 func_scopes,
                 (stmt_id, ScopePart::Body),
-                |_, _| {},
+                |_, _| Ok(()),
                 &[],
                 |fc, func_scopes| {
                     stmt_loop::compile_for(
@@ -292,7 +292,7 @@ pub fn compile_stmt(
                 analysis,
                 func_scopes,
                 (stmt_id, ScopePart::TryBlock),
-                |_, _| {},
+                |_, _| Ok(()),
                 block,
                 |fc, func_scopes| compile_statements(fc, prog, analysis, func_scopes, block),
             )?;
@@ -366,7 +366,7 @@ pub fn compile_stmt(
                 analysis,
                 func_scopes,
                 (stmt_id, ScopePart::Body),
-                |_, _| {},
+                |_, _| Ok(()),
                 &functions,
                 |fc, func_scopes| compile_case_block(fc, prog, analysis, func_scopes, cases),
             )?;
@@ -390,14 +390,15 @@ fn compile_statements(
     Ok(())
 }
 
-/// Store the caught exception in the catch parameter, if that is an identifier.
+/// Bind the names of the catch parameter to the caught exception
+/// (ECMA-262 §14.15.2 CatchClauseEvaluation).
 fn bind_catch_parameter(
     fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
-    func_scopes: &[FunctionScope],
+    func_scopes: &mut [FunctionScope],
     catch: &CatchClause,
-) {
+) -> Result<(), CompileError> {
     fc.emit(Op::PushException);
     if let Some(param_id) = catch.param {
         let pattern = prog.patterns.get(param_id);
@@ -410,9 +411,20 @@ fn bind_catch_parameter(
             ) {
                 fc.emit_u16(Op::SetLocal, local.slot);
             }
+        } else {
+            // Consumes the value.
+            return compile_destructure_pattern(
+                fc,
+                prog,
+                analysis,
+                func_scopes,
+                param_id,
+                VarKind::Let,
+            );
         }
     }
     fc.emit(Op::Pop);
+    Ok(())
 }
 
 /// Compile one copy of the finalizer of `try_stmt`, in the finalizer's own scope
@@ -437,7 +449,7 @@ pub(super) fn compile_finalizer(
         analysis,
         func_scopes,
         (try_stmt, ScopePart::Finalizer),
-        |_, _| {},
+        |_, _| Ok(()),
         finalizer,
         |fc, func_scopes| compile_statements(fc, prog, analysis, func_scopes, finalizer),
     )

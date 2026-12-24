@@ -14,8 +14,8 @@ use super::super::super::value::{
 use super::super::super::VmInner;
 use super::super::pending_tasks::PendingTask;
 use super::{
-    fire_idb_event, txn, value, DeferredOutcome, FireResult, IdbReadyState, IdbRequestState,
-    IdbTxnState,
+    fire_idb_event, fire_version_change_event, txn, value, DeferredOutcome, FireResult,
+    IdbReadyState, IdbRequestState, IdbTxnState,
 };
 use elidex_indexeddb::{IdbBackend, RequestOperation, RequestResult};
 
@@ -284,6 +284,19 @@ pub(crate) fn dispatch_idb_deliver(vm: &mut VmInner, request_id: ObjectId) {
             st.result = JsValue::Undefined;
             st.error = Some(e);
             true
+        }
+        DeferredOutcome::Deleted { old_version } => {
+            let st = vm
+                .idb_request_states
+                .get_mut(&request_id)
+                .expect("request state present (just read above)");
+            st.ready_state = IdbReadyState::Done;
+            // §4.3 deleteDatabase step 4.3.2.  There is no transaction for the
+            // steps of §5.9 to act on.
+            let success = vm.well_known.success;
+            let mut ctx = NativeContext::new_call(vm);
+            fire_version_change_event(&mut ctx, request_id, success, old_version, None);
+            return;
         }
         // §6.7 "iterate a cursor": read the cursor's backend position and
         // commit the §4.9 attribute snapshots + got-value flag + result

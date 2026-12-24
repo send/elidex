@@ -35,14 +35,21 @@ impl VmInner {
         self.html_script_prototype = Some(proto_id);
 
         self.install_html_script_string_reflect(proto_id);
-        self.install_html_script_enumerated_reflect(proto_id);
+        self.install_script_members(proto_id);
+        let priority = self.strings.intern("fetchpriority");
+        self.install_accessor_pair(
+            proto_id,
+            priority,
+            script_get_fetch_priority,
+            Some(script_set_fetch_priority),
+            shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+        );
         self.install_html_script_bool_reflect(proto_id);
         self.install_html_script_text_accessor(proto_id);
     }
 
     fn install_html_script_string_reflect(&mut self, proto_id: ObjectId) {
-        let pairs: [(&'static str, &'static str); 3] =
-            [("src", "src"), ("type", "type"), ("integrity", "integrity")];
+        let pairs: [(&'static str, &'static str); 2] = [("src", "src"), ("integrity", "integrity")];
         for (idl_name, attr_name) in pairs {
             let getter = script_string_reflect_getter_for(attr_name);
             let setter = script_string_reflect_setter_for(attr_name);
@@ -57,7 +64,7 @@ impl VmInner {
         }
     }
 
-    fn install_html_script_enumerated_reflect(&mut self, proto_id: ObjectId) {
+    pub(super) fn install_script_members(&mut self, proto_id: ObjectId) {
         for (idl_name, getter, setter) in [
             (
                 "crossOrigin",
@@ -70,9 +77,9 @@ impl VmInner {
                 script_set_referrer_policy,
             ),
             (
-                "fetchpriority",
-                script_get_fetch_priority,
-                script_set_fetch_priority,
+                "type",
+                script_string_reflect_getter_for("type"),
+                script_string_reflect_setter_for("type"),
             ),
         ] {
             let sid = self.strings.intern(idl_name);

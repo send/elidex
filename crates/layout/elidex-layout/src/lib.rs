@@ -8,6 +8,9 @@ mod formatting;
 pub mod hit_test;
 mod intrinsic;
 mod layout;
+mod rendered_text;
+
+pub use rendered_text::{rendered_text_items, RenderedTextItem};
 
 // Re-export shared types and utilities from subcrates.
 pub use elidex_layout_block::helpers::geometry_applies;

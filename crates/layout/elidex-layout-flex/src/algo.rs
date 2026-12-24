@@ -4,7 +4,8 @@ use elidex_ecs::EcsDom;
 use elidex_layout_block::{clamp_min_max, total_gap, LayoutInput};
 use elidex_plugin::{AlignItems, CssSize, EdgeSizes, FlexWrap, Point, Size};
 
-use super::align::{apply_justify_safety, compute_justify_offsets};
+use super::align::compute_justify_offsets;
+use elidex_layout_block::content_alignment::ContentAlignment;
 
 use super::{rounds::Strut, FlexContext, FlexItem};
 
@@ -333,6 +334,7 @@ pub(crate) fn position_items(
     // CSS Flexbox §4.2: RTL flips the main-axis direction for row layouts.
     // Row + RTL → reversed, RowReverse + RTL → not reversed (double reversal).
     let reversed_main = ctx.reversed_main();
+    let justify = ContentAlignment::Justify(ctx.justify, ctx.main_alignment_direction());
     let reversed_cross = ctx.reversed_cross();
 
     for (line_idx, &(start, end)) in line_ranges.iter().enumerate() {
@@ -370,7 +372,11 @@ pub(crate) fn position_items(
             (0.0, 0.0)
         } else {
             compute_justify_offsets(
-                apply_justify_safety(ctx.justify, free_space, ctx.justify_content_safety),
+                justify.resolve(
+                    super::is_reversed(ctx.direction),
+                    ctx.justify_content_safety,
+                    free_space,
+                ),
                 free_space,
                 line_items.len(),
             )

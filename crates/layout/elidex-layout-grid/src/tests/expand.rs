@@ -2,7 +2,7 @@
 
 use crate::helpers::percentage_tracks_to_auto;
 use crate::track::{resolve_tracks, total_track_size, TrackContribution, TrackInput};
-use elidex_plugin::{TrackBreadth, TrackSize};
+use elidex_plugin::{Dimension, TrackBreadth, TrackSize};
 
 fn minmax(min: TrackBreadth, max: TrackBreadth) -> TrackSize {
     TrackSize::MinMax(Box::new(min), Box::new(max))
@@ -51,7 +51,7 @@ fn only_auto_maxima_are_stretched() {
         minmax(TrackBreadth::Length(10.0), TrackBreadth::Auto),
         minmax(TrackBreadth::Auto, TrackBreadth::MinContent),
         minmax(TrackBreadth::Auto, TrackBreadth::MaxContent),
-        TrackSize::FitContent(50.0),
+        TrackSize::FitContent(Dimension::Length(50.0)),
         TrackSize::Length(20.0),
         TrackSize::Auto,
     ];
@@ -69,7 +69,13 @@ fn only_auto_maxima_are_stretched() {
 #[test]
 fn an_empty_fit_content_track_has_no_size() {
     assert_eq!(
-        sizes(&[TrackSize::FitContent(50.0)], None, &[false], 300.0, true),
+        sizes(
+            &[TrackSize::FitContent(Dimension::Length(50.0))],
+            None,
+            &[false],
+            300.0,
+            true
+        ),
         [0.0]
     );
 }
@@ -209,6 +215,41 @@ fn a_known_minimum_contribution_is_the_base_size_in_a_definite_space() {
     }
 }
 
+/// CSS Grid 2 §12.5 step 2: with a known minimum contribution the base size in an indefinite
+/// space is max(minimum, min(content, cap)), and the growth limit is at least the base size. So a
+/// track has the same size in both spaces: max(minimum, min(cap, content)).
+#[test]
+fn a_cap_limits_the_contribution_of_an_item_with_a_known_minimum() {
+    let fit = TrackSize::FitContent(Dimension::Length(20.0));
+    let up_to = |max| minmax(TrackBreadth::Auto, max);
+    let fixed = up_to(TrackBreadth::Length(50.0));
+    let percentage = percentage_tracks_to_auto(vec![up_to(TrackBreadth::Percentage(50.0))]);
+    for (definition, content, minimum, want) in [
+        (&fit, 40.0, Some(0.0), 20.0),
+        (&fit, 40.0, Some(30.0), 30.0),
+        (&fit, 10.0, Some(0.0), 10.0),
+        (&fixed, 80.0, Some(0.0), 50.0),
+        (&fixed, 80.0, Some(60.0), 60.0),
+        // A percentage of an indefinite space is no cap.
+        (&percentage[0], 80.0, Some(0.0), 80.0),
+        // #11-grid-track-ignores-minimum-contribution.
+        (&fit, 40.0, None, 40.0),
+        (&fixed, 80.0, None, 80.0),
+    ] {
+        for available in [None, Some(300.0)] {
+            assert_eq!(
+                rows(
+                    &[definition.clone()],
+                    &[(0, 1, content, minimum)],
+                    available
+                ),
+                [want],
+                "{definition:?} {content} {minimum:?} {available:?}"
+            );
+        }
+    }
+}
+
 /// In the size that they give the grid, rows keep their sizes, and in a smaller one they still
 /// hold an item that crosses them.
 #[test]
@@ -221,7 +262,7 @@ fn rows_in_the_size_of_their_sum() {
         [up_to(fixed.clone(), 100.0), TrackSize::Auto],
         [TrackSize::Auto, TrackSize::Fr(1.0)],
         [
-            TrackSize::FitContent(20.0),
+            TrackSize::FitContent(Dimension::Length(20.0)),
             minmax(fixed, TrackBreadth::Fr(3.0)),
         ],
         [percentage[0].clone(), TrackSize::Length(20.0)],

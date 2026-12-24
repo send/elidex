@@ -345,3 +345,25 @@ pub(super) fn native_math_fround(
     let n = ctx.to_number(args.first().copied().unwrap_or(JsValue::Undefined))?;
     Ok(JsValue::Number(f64::from(n as f32)))
 }
+
+// ECMA-262 §21.3.2.3, .5, .7, .13, .15, .22, .32, .36.
+// Each operation applies ToNumber once. exp_m1 and ln_1p retain precision near zero.
+pub(super) const UNARY_MATH_METHODS: &[(&str, super::NativeFn)] = &[
+    ("acosh", |ctx, _, args| unary(ctx, args, f64::acosh)),
+    ("asinh", |ctx, _, args| unary(ctx, args, f64::asinh)),
+    ("atanh", |ctx, _, args| unary(ctx, args, f64::atanh)),
+    ("cosh", |ctx, _, args| unary(ctx, args, f64::cosh)),
+    ("expm1", |ctx, _, args| unary(ctx, args, f64::exp_m1)),
+    ("log1p", |ctx, _, args| unary(ctx, args, f64::ln_1p)),
+    ("sinh", |ctx, _, args| unary(ctx, args, f64::sinh)),
+    ("tanh", |ctx, _, args| unary(ctx, args, f64::tanh)),
+];
+
+fn unary(
+    ctx: &mut NativeContext<'_>,
+    args: &[JsValue],
+    op: fn(f64) -> f64,
+) -> Result<JsValue, VmError> {
+    let n = ctx.to_number(args.first().copied().unwrap_or(JsValue::Undefined))?;
+    Ok(JsValue::Number(op(n)))
+}

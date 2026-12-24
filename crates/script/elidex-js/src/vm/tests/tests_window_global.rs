@@ -12,7 +12,7 @@ use elidex_ecs::{EcsDom, NodeKind};
 use elidex_script_session::SessionCore;
 
 use super::super::test_helpers::bind_vm;
-use super::super::value::ObjectKind;
+use super::super::value::{JsValue, ObjectKind};
 use super::super::Vm;
 
 #[test]
@@ -371,4 +371,312 @@ fn window_add_event_listener_targets_window_entity_not_document() {
     assert_eq!(doc_count, 0, "document must not see window's listener");
 
     vm.unbind();
+}
+
+// ---------------------------------------------------------------------------
+// The Window's own accessor properties (Web IDL §3.8: the regular members of a
+// `[Global]` interface are on the object itself).
+// ---------------------------------------------------------------------------
+
+const UNFORGEABLE: &str = "['window', 'document', 'location', 'top']";
+
+/// Run `f` against a VM bound to one document.
+fn with_bound_window(f: impl FnOnce(&mut Vm)) {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    f(&mut vm);
+    vm.unbind();
+}
+
+fn check(vm: &mut Vm, source: &str) {
+    assert_eq!(
+        vm.eval(source).expect("eval succeeds"),
+        JsValue::Boolean(true),
+        "{source}"
+    );
+}
+
+#[test]
+fn unforgeable_names_are_own_accessors() {
+    with_bound_window(|vm| {
+        check(
+            vm,
+            &format!(
+                "{UNFORGEABLE}.every(k => {{
+                     var d = Object.getOwnPropertyDescriptor(globalThis, k);
+                     return d !== undefined && typeof d.get === 'function'
+                         && d.enumerable === true && d.configurable === false
+                         && (k === 'location' ? typeof d.set === 'function' : d.set === undefined);
+                 }})"
+            ),
+        );
+    });
+}
+
+#[test]
+fn document_is_undefined_before_the_first_bind() {
+    check(
+        &mut Vm::new(),
+        "'document' in globalThis && document === undefined",
+    );
+}
+
+#[test]
+fn document_cannot_be_deleted_or_redefined() {
+    with_bound_window(|vm| {
+        check(
+            vm,
+            "var before = Object.getOwnPropertyDescriptor(globalThis, 'document').get;
+             var errors = [];
+             try { delete globalThis.document; } catch (e) { errors.push(e instanceof TypeError); }
+             try { Object.defineProperty(globalThis, 'document', { value: 1 }); }
+             catch (e) { errors.push(e instanceof TypeError); }
+             errors.join() === 'true,true'
+                 && Object.getOwnPropertyDescriptor(globalThis, 'document').get === before",
+        );
+    });
+}
+
+#[test]
+fn rebinding_keeps_the_descriptors_and_answers_the_bound_document() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let first = dom.create_document_root();
+    let second = dom.create_document_root();
+
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, first);
+    }
+    vm.eval(&format!(
+        "document.mark = 1;
+         globalThis.first = document;
+         globalThis.getters = {UNFORGEABLE}.map(
+             k => Object.getOwnPropertyDescriptor(globalThis, k).get);"
+    ))
+    .unwrap();
+    let unchanged = format!(
+        "{UNFORGEABLE}.every((k, i) => {{
+             var d = Object.getOwnPropertyDescriptor(globalThis, k);
+             return d.get === getters[i] && d.enumerable && !d.configurable;
+         }})"
+    );
+    vm.unbind();
+    // After an unbind the getter still answers (VM-defined).
+    check(&mut vm, "document === first");
+
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, first);
+    }
+    vm.inner.collect_garbage();
+    check(&mut vm, "document.mark === 1 && document === first");
+    check(&mut vm, &unchanged);
+    vm.unbind();
+
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, second);
+    }
+    let wrapper = JsValue::Object(vm.inner.create_element_wrapper(second));
+    assert_eq!(vm.eval("document").unwrap(), wrapper);
+    check(
+        &mut vm,
+        "document !== first && globalThis.document === document",
+    );
+    check(&mut vm, &unchanged);
+    vm.unbind();
+}
+
+#[test]
+fn document_and_location_keep_their_objects_across_a_collection() {
+    with_bound_window(|vm| {
+        vm.eval("document.mark = 7; location.mark = 8;").unwrap();
+        vm.inner.collect_garbage();
+        check(
+            vm,
+            "globalThis.document === document && document.mark === 7
+                 && globalThis.location === location && location.mark === 8",
+        );
+    });
+}
+
+#[test]
+fn window_name_is_an_own_accessor() {
+    with_bound_window(|vm| {
+        check(
+            vm,
+            "var d = Object.getOwnPropertyDescriptor(globalThis, 'name');
+             d !== undefined && typeof d.get === 'function' && typeof d.set === 'function'
+                 && d.enumerable === true && d.configurable === true",
+        );
+        check(vm, "window.name = 'a3'; name === 'a3'");
+        check(vm, "!('name' in Object.getPrototypeOf(window))");
+    });
+}
+
+#[test]
+fn assigning_location_forwards_to_href() {
+    with_bound_window(|vm| {
+        vm.inner
+            .navigation
+            .set_current_url(Some(url::Url::parse("https://example.com/page").unwrap()));
+        for (assignment, expected) in [
+            ("location = '#w4'", "https://example.com/page#w4"),
+            ("location = '/a'", "https://example.com/a"),
+            ("window.location = '/b'", "https://example.com/b"),
+            // Web IDL §3.7.6, attribute setter, step 4.5.1.
+            (
+                "Object.getOwnPropertyDescriptor(window, 'location').set.call(undefined, '/c')",
+                "https://example.com/c",
+            ),
+        ] {
+            check(
+                vm,
+                &format!("(() => {{ const before = location; {assignment}; return location === before; }})()"),
+            );
+            let nav = vm
+                .inner
+                .navigation
+                .pending_navigation
+                .take()
+                .expect("a navigation was enqueued");
+            assert_eq!(nav.url, expected, "{assignment}");
+        }
+    });
+}
+
+/// Web IDL §3.7.6, attribute setter, steps 4.5.3-4.5.4.
+#[test]
+fn location_setter_checks_its_receiver() {
+    with_bound_window(|vm| {
+        // An absolute URL, so that nothing but the receiver check can throw.
+        check(
+            vm,
+            "var set = Object.getOwnPropertyDescriptor(globalThis, 'location').set;
+             var other = { location: {} };
+             try { set.call(other, 'https://other.example/'); false }
+             catch (e) { e instanceof TypeError && other.location.href === undefined }",
+        );
+        assert!(vm.inner.navigation.pending_navigation.is_none());
+    });
+}
+
+/// Web IDL §3.7.6, attribute getter: a nullish receiver is the global object,
+/// any other non-Window a TypeError.
+#[test]
+fn document_and_location_getters_check_their_receiver() {
+    with_bound_window(|vm| {
+        for name in ["document", "location"] {
+            check(
+                vm,
+                &format!(
+                    "(() => {{
+                         const get = Object.getOwnPropertyDescriptor(window, '{name}').get;
+                         if (get.call(undefined) !== {name} || get.call(window) !== {name}) return false;
+                         try {{ get.call({{}}); return false; }}
+                         catch (e) {{ return e instanceof TypeError; }}
+                     }})()"
+                ),
+            );
+        }
+    });
+}
+
+/// The same reads, warmed on one document, answer the next one's; a receiver
+/// that is not the global object still fails at a warmed place.
+#[test]
+fn warmed_reads_answer_the_bound_document_and_check_the_receiver() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let first = dom.create_document_root();
+    let second = dom.create_document_root();
+    let reads = "[0, 1, 2].map(() => read(globalThis))[2].every(d => d === expected())
+                 && readType() === 'object'";
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, first);
+    }
+    vm.eval(
+        "globalThis.read = w => [document, window.document, globalThis.document, w.document];
+         globalThis.readType = () => typeof document;
+         globalThis.expected =
+             Object.getOwnPropertyDescriptor(globalThis, 'document').get.bind(undefined);
+         globalThis.firstDocument = document;",
+    )
+    .unwrap();
+    check(&mut vm, reads);
+    vm.unbind();
+    vm.inner.collect_garbage();
+
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, second);
+    }
+    vm.inner.collect_garbage();
+    check(&mut vm, reads);
+    let wrapper = JsValue::Object(vm.inner.create_element_wrapper(second));
+    assert_eq!(vm.eval("read(window)[0]").unwrap(), wrapper);
+    check(&mut vm, "read(window)[3] !== firstDocument");
+    check(
+        &mut vm,
+        "['document', 'location'].every(name => {
+             const at = o => o[name];
+             at(window); at(window);
+             try { at(Object.create(window)); return false; }
+             catch (e) { return e instanceof TypeError; }
+         })",
+    );
+    check(
+        &mut vm,
+        "try { read(Object.create(window)); false } catch (e) { e instanceof TypeError }",
+    );
+    vm.unbind();
+}
+
+#[test]
+fn assigning_window_document_or_top_throws() {
+    with_bound_window(|vm| {
+        for name in ["window", "document", "top"] {
+            check(
+                vm,
+                &format!("try {{ {name} = 1; false }} catch (e) {{ e instanceof TypeError }}"),
+            );
+        }
+    });
+}
+
+#[test]
+fn event_handler_attributes_are_own_and_fire() {
+    with_bound_window(|vm| {
+        check(
+            vm,
+            "var d = Object.getOwnPropertyDescriptor(globalThis, 'onload');
+             d !== undefined && typeof d.set === 'function'
+                 && d.enumerable === true && d.configurable === true",
+        );
+        check(
+            vm,
+            "var seen = false;
+             for (var k in globalThis) { if (k === 'onload') seen = true; }
+             seen && Object.keys(globalThis).includes('onload')",
+        );
+        check(
+            vm,
+            "globalThis.fired = 0;
+             window.onload = () => { fired += 1; };
+             window.dispatchEvent(new Event('load'));
+             onload = () => { fired += 10; };
+             window.dispatchEvent(new Event('load'));
+             fired === 11",
+        );
+    });
 }

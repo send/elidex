@@ -646,3 +646,67 @@ fn json_roundtrip() {
         r#"{"a":[1,true,null,"x"]}"#
     );
 }
+
+#[test]
+fn parse_reviver_visits_each_non_array_kind() {
+    assert!(eval_bool(
+        r#"
+        function check(o) {
+            o.k = 4;
+            let visits = 0;
+            const result = JSON.parse('{"first":0,"next":null}', function(key, value) {
+                if (key === 'first') this.next = o;
+                if (key === 'k' && this === o) { visits++; return value + 1 }
+                return value;
+            });
+            return result.next === o && visits === 1 && o.k === 5;
+        }
+        let thrown;
+        try { null.x } catch(e) { thrown = e }
+        [new Error('x'), thrown, new Date(0), /x/, Object(1), Object('ab'),
+         function(){}, new Map(), {}].every(check) && !check([])
+    "#
+    ));
+}
+
+#[test]
+fn parse_reviver_string_indices_and_live_values() {
+    assert!(eval_bool(
+        r"
+        const s = Object('ab');
+        s.k = 1;
+        let log = '';
+        JSON.parse('[0,0]', function(key, value) {
+            if (this === s) {
+                log += key + value;
+                if (key === '0') { s.k = 2; s.extra = 9; return 'x' }
+                if (key === '1') return undefined;
+                return value + 1;
+            }
+            if (key === '0') this[1] = s;
+            return value;
+        });
+        log === '0a1bk2' && s[0] === 'a' && s[1] === 'b' && s.k === 3
+    "
+    ));
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn parse_reviver_typed_index_reads_and_writes() {
+    assert!(eval_bool(
+        r"
+        const a = new Uint8Array([3, 5]);
+        let visits = 0;
+        JSON.parse('[0,0]', function(key, value) {
+            if (this === a) {
+                visits++;
+                return key === '0' ? value + 256 + 1 : undefined;
+            }
+            if (key === '0') this[1] = a;
+            return value;
+        });
+        visits === 2 && a[0] === 4 && a[1] === 5
+    "
+    ));
+}

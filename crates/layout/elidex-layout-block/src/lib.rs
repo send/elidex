@@ -5,6 +5,7 @@
 //! all layout algorithm crates.
 
 pub mod block;
+pub mod content_alignment;
 mod dispatch;
 pub mod helpers;
 pub mod inline;

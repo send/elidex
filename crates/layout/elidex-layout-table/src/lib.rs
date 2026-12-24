@@ -55,7 +55,7 @@ use helpers::{
     build_table_layout_box, collect_col_info, compute_column_widths, layout_caption,
     TableColumnInput,
 };
-pub use structure::{fixup_table, in_left_out_table, TableDispatch};
+pub use structure::{fixup_table, in_left_out_table, visit_table_text_boxes, TableDispatch};
 // Re-exported for tests (col_span.rs uses `crate::col_span_count`).
 #[cfg(test)]
 pub(crate) use helpers::col_span_count;

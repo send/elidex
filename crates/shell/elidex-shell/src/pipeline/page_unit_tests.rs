@@ -33,7 +33,7 @@ fn paint(list: &PagedDisplayList) -> BoxPaint {
 fn printed_box(properties: &str) -> BoxPaint {
     // Margin boxes resolve a single family. Choose an installed face so the
     // geometry assertions exercise glyph painting on every CI platform.
-    let fonts = elidex_text::FontDatabase::new();
+    let fonts = elidex_text::FontDatabase::system();
     let normal = elidex_text::to_fontdb_style(elidex_plugin::FontStyle::Normal);
     let family = [
         "Arial",
@@ -51,9 +51,9 @@ fn printed_box(properties: &str) -> BoxPaint {
         sheet: elidex_plugin::Size::new(600., 400.),
         margins: EdgeSizes::uniform(100.),
     };
+    let sheets = result.print_sheets();
     let authored = || {
-        result
-            .stylesheets
+        sheets
             .iter()
             .flat_map(|s| s.page_rules.iter().map(|leaf| &leaf.value))
             .flat_map(|rule| &rule.boxes)
@@ -63,7 +63,7 @@ fn printed_box(properties: &str) -> BoxPaint {
     let original = authored();
     let (interleaved, context) = build_paged_pipeline(
         &mut result.dom,
-        &result.stylesheets,
+        &sheets,
         &result.font_db,
         device,
         result.engine_mode,
@@ -161,7 +161,7 @@ fn first_page_area_drives_document_units_while_print_media_keeps_the_device_shee
         ),
     ] {
         let overrides = elidex_css::parse_stylesheet(extra, elidex_css::Origin::Author);
-        let mut sheets = result.stylesheets.clone();
+        let mut sheets = result.print_sheets();
         sheets.push(overrides);
         let (_, pages) = build_paged_pipeline(
             &mut result.dom,
@@ -224,7 +224,7 @@ fn descendant_viewport_units_follow_each_new_first_page() {
         margins: EdgeSizes::default(),
     };
     for (width, font) in [(200, 18.), (300, 28.)] {
-        let mut sheets = result.stylesheets.clone();
+        let mut sheets = result.print_sheets();
         sheets.push(elidex_css::parse_stylesheet(
             &format!("@page {{size:600px}} @page :first {{size:{width}px; margin:0 10px}}"),
             elidex_css::Origin::Author,

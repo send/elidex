@@ -391,11 +391,14 @@ fn classify(kind: &ObjectKind) -> CloneKind {
         ObjectKind::NamedNodeMap => CloneKind::Unclonable("NamedNodeMap"),
         ObjectKind::Attr => CloneKind::Unclonable("Attr"),
         ObjectKind::DOMTokenList { .. } => CloneKind::Unclonable("DOMTokenList"),
+        ObjectKind::SvgAnimatedString { .. } => CloneKind::Unclonable("SVGAnimatedString"),
         ObjectKind::DOMStringMap { .. } => CloneKind::Unclonable("DOMStringMap"),
         ObjectKind::CSSStyleDeclaration { .. } => CloneKind::Unclonable("CSSStyleDeclaration"),
         ObjectKind::CSSStyleSheet { .. } => CloneKind::Unclonable("CSSStyleSheet"),
         ObjectKind::CSSRuleList { .. } => CloneKind::Unclonable("CSSRuleList"),
-        ObjectKind::CSSStyleRule { .. } => CloneKind::Unclonable("CSSStyleRule"),
+        ObjectKind::CSSRule { .. } => CloneKind::Unclonable("CSSRule"),
+        #[cfg(feature = "engine")]
+        ObjectKind::MediaList { .. } => CloneKind::Unclonable("MediaList"),
         ObjectKind::CSSRuleStyleDeclaration { .. } => {
             CloneKind::Unclonable("CSSRuleStyleDeclaration")
         }

@@ -84,6 +84,8 @@ fn history_length_round_trips_with_default_one() {
 #[test]
 fn eval_location_assign_then_take_pending_navigation() {
     let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    // Until then the request is a replacement (HTML §7.2.4).
+    dom.mark_completely_loaded(doc);
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     let r = ScriptEngine::eval(

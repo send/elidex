@@ -1,12 +1,7 @@
 //! Parsing helpers for CSS grid property values.
 
-use elidex_plugin::{
-    css_resolve::strict::parse_scalar_box_length, validate_area_rectangles, CssValue, LengthUnit,
-    ParseError,
-};
-
-/// Maximum number of track entries in a grid-template-columns/rows list.
-const MAX_TRACKS: usize = 10_000;
+pub(crate) use elidex_plugin::css_resolve::grid::parse_auto_track_list;
+use elidex_plugin::{validate_area_rectangles, CssValue, ParseError};
 
 /// Parse a grid-template-columns / grid-template-rows value.
 ///
@@ -32,122 +27,7 @@ pub(crate) fn parse_track_list(
         return Ok(CssValue::List(line_names_list));
     }
 
-    let mut items = Vec::new();
-    while let Ok(v) = parse_single_track_size_inner(input) {
-        items.push(v);
-        if items.len() >= MAX_TRACKS {
-            break;
-        }
-    }
-    if items.is_empty() {
-        return Err(ParseError {
-            property: String::new(),
-            input: String::new(),
-            message: "expected track size list".into(),
-        });
-    }
-    // Single track: return value directly (avoid double-wrapping minmax).
-    if items.len() == 1 {
-        // len checked above; pop cannot fail.
-        return Ok(items.pop().expect("len == 1"));
-    }
-    Ok(CssValue::List(items))
-}
-
-/// Parse a keyword (`auto`/`min-content`/`max-content`) or a dimension/percentage/zero token
-/// into a `CssValue`. Shared by track-size and track-breadth parsing.
-fn parse_track_value_token(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ()> {
-    // Try keywords: auto, min-content, max-content
-    if let Ok(ident) = input.try_parse(|i| i.expect_ident().map(ToString::to_string)) {
-        return match ident.to_ascii_lowercase().as_str() {
-            "auto" => Ok(CssValue::Auto),
-            "min-content" => Ok(CssValue::Keyword("min-content".to_string())),
-            "max-content" => Ok(CssValue::Keyword("max-content".to_string())),
-            _ => Err(()),
-        };
-    }
-
-    if let Ok(v) = input.try_parse(|i| match i.next() {
-        Ok(cssparser::Token::Dimension { value, unit, .. })
-            if unit.eq_ignore_ascii_case("fr") && *value >= 0. =>
-        {
-            Ok(*value)
-        }
-        _ => Err(()),
-    }) {
-        return Ok(CssValue::Length(v, LengthUnit::Fr));
-    }
-    parse_scalar_box_length(input)
-}
-
-/// Inner helper that returns `Result<CssValue, ()>` for use with `try_parse`.
-fn parse_single_track_size_inner(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ()> {
-    // Try keyword or dimension
-    if let Ok(v) = input.try_parse(parse_track_value_token) {
-        return Ok(v);
-    }
-
-    // Try fit-content(<length-percentage>)
-    if let Ok(v) = input.try_parse(|i| {
-        i.expect_function_matching("fit-content").map_err(|_| ())?;
-        i.parse_nested_block(|args| {
-            let limit =
-                elidex_plugin::css_resolve::strict::parse_literal_length_or_percentage(args)
-                    .map_err(|()| args.new_custom_error::<_, ()>(()))?;
-            Ok(CssValue::List(vec![
-                CssValue::Keyword("fit-content".to_string()),
-                limit,
-            ]))
-        })
-        .map_err(|_: cssparser::ParseError<'_, ()>| ())
-    }) {
-        return Ok(v);
-    }
-
-    // Try minmax(min, max)
-    input.try_parse(|i| {
-        i.expect_function_matching("minmax").map_err(|_| ())?;
-        i.parse_nested_block(|args| {
-            let min =
-                parse_track_value_token(args).map_err(|()| args.new_custom_error::<_, ()>(()))?;
-            args.expect_comma()
-                .map_err(|_| args.new_custom_error::<_, ()>(()))?;
-            let max =
-                parse_track_value_token(args).map_err(|()| args.new_custom_error::<_, ()>(()))?;
-            Ok(CssValue::List(vec![
-                CssValue::Keyword("minmax".to_string()),
-                min,
-                max,
-            ]))
-        })
-        .map_err(|_: cssparser::ParseError<'_, ()>| ())
-    })
-}
-
-/// Parse a space-separated list of track sizes for grid-auto-columns/rows.
-///
-/// CSS Grid Level 2 §7.2.4: `<track-size>+` (one or more track sizes).
-pub(crate) fn parse_auto_track_list(
-    input: &mut cssparser::Parser<'_, '_>,
-) -> Result<CssValue, ParseError> {
-    let mut items = Vec::new();
-    while let Ok(v) = parse_single_track_size_inner(input) {
-        items.push(v);
-        if items.len() >= MAX_TRACKS {
-            break;
-        }
-    }
-    if items.is_empty() {
-        return Err(ParseError {
-            property: String::new(),
-            input: String::new(),
-            message: "expected track size".into(),
-        });
-    }
-    if items.len() == 1 {
-        return Ok(items.pop().expect("len == 1"));
-    }
-    Ok(CssValue::List(items))
+    parse_auto_track_list(input)
 }
 
 /// Parse `grid-auto-flow`: `row`, `column`, `row dense`, `column dense`.

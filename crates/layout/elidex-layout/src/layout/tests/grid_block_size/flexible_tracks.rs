@@ -321,8 +321,27 @@ fn the_automatic_minimum_of_a_definite_space() {
         = rows minmax(auto, 50px): G4
         G;grid-template-rows:minmax(auto,50px){80}
         0 0 300 80 | 0 0 300 80
-        = rows fit-content(20px), a scroll container: G4, #11-css-property-handler-dual-implementation
+        = rows fit-content(20px), a scroll container
         G;grid-template-rows:fit-content(20px){overflow:auto{~height:40px}}
+        0 0 300 20 | 0 0 300 20
+        ",
+    );
+}
+
+/// CSS Grid 2 §12.5 step 2: the grid finds its size from max(minimum, min(content, cap)), here
+/// min(80, 50). In that size the row grows from its minimum of 0 to its growth limit, the cap.
+#[test]
+fn a_scroll_container_in_a_row_with_a_fixed_maximum() {
+    check(
+        "
+        = minmax(auto, 50px)
+        G;grid-template-rows:minmax(auto,50px){overflow:auto{~height:80px}}
+        0 0 300 50 | 0 0 300 50
+        = beside a higher row
+        G;grid-template-rows:minmax(auto,50px) auto{overflow:auto{~height:80px}}{overflow:auto{~height:100px}}
+        0 0 300 150 | 0 0 300 50 | 0 50 300 100
+        = minmax(auto, 50%), auto for the size of the grid: FB-2 of docs/plans/2026-12-flex-baselines.md
+        G;grid-template-rows:minmax(auto,50%){overflow:auto{~height:40px}}
         0 0 300 40 | 0 0 300 40
         ",
     );

@@ -24,7 +24,6 @@ T	#11-core-browser-parity-deviations	crates/css/elidex-style/src/tests/shorthand
 N	-	crates/css/elidex-style/src/tests/shorthand.rs	// gap — INTENTIONAL Blink divergence. Blink returns "initial 4px" here, but
 N	-	crates/css/elidex-style/src/tests/shorthand.rs	// → `cssText === ""` (Blink rejects its own getter output as invalid input).
 N	-	crates/css/elidex-style/src/tests/shorthand.rs	/// collapse spec-uniformly, diverging from Blink's `gap` outlier (Blink emits the
-T	#11-core-browser-parity-deviations	crates/dom/elidex-dom-api/src/cssom_sheet.rs	/// matches Chrome's `style.cssText` for `div{a:1; a:2}` returning
 T	#11-core-browser-parity-deviations	crates/dom/elidex-dom-api/src/element/numeric_reflect.rs	/// 2^32); this saturating variant matches Chromium / Firefox
 T	#11-core-browser-parity-deviations	crates/dom/elidex-dom-api/src/element/numeric_reflect.rs	/// `long` IDL reflect is i32-clamped, mirroring Chromium / Firefox).
 T	#11-replace-child-self-records	crates/dom/elidex-dom-api/src/element/tree.rs	// memo §7; Chromium unmeasured). EcsDom::replace_child rejects `new == old`

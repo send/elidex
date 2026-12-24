@@ -392,7 +392,9 @@ pub(super) fn in_scope(
 
 /// A new entry of the current scope: detach the cells of the scope's own
 /// bindings, and make those that start uninitialized uninitialized again.
-/// Temporaries and the slots of other scopes are never named.
+/// Only a captured binding can have a cell, so a function or catch parameter
+/// that is not captured needs nothing.  Temporaries and the slots of other
+/// scopes are never named.
 pub(super) fn emit_scope_entry(
     fc: &mut FunctionCompiler,
     analysis: &ScopeAnalysis,
@@ -400,10 +402,16 @@ pub(super) fn emit_scope_entry(
 ) {
     let scope_idx = fc.current_scope_idx;
     let locals = &func_scopes[fc.func_scope_idx].locals;
-    for binding in &analysis.scopes[scope_idx].bindings {
+    let scope = &analysis.scopes[scope_idx];
+    for binding in &scope.bindings {
         let op = match binding.kind {
             BindingKind::Let | BindingKind::Const | BindingKind::Class => Op::FreshLocal,
-            BindingKind::Function | BindingKind::CatchParam => Op::CloseLocal,
+            BindingKind::Function | BindingKind::CatchParam => {
+                if !scope.is_captured(binding.name) {
+                    continue;
+                }
+                Op::CloseLocal
+            }
             BindingKind::Var | BindingKind::Param | BindingKind::Implicit | BindingKind::Import => {
                 debug_assert!(false, "{:?} binding below a root scope", binding.kind);
                 continue;
@@ -418,8 +426,8 @@ pub(super) fn emit_scope_entry(
 /// Compile in the scope that the analysis made for a part of a statement, and
 /// leave it again whether or not that succeeds.
 ///
-/// Once the scope is entered, `bind` stores the value that the caller has for a
-/// binding of it (a catch parameter), then the function declarations among
+/// Once the scope is entered, `bind` stores the value that the caller has for
+/// bindings of it (a catch parameter), then the function declarations among
 /// `functions` are initialized, then `compile` runs.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn with_scope(
@@ -428,7 +436,7 @@ pub(super) fn with_scope(
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
     (stmt, part): (NodeId<Stmt>, ScopePart),
-    bind: impl FnOnce(&mut FunctionCompiler, &mut [FunctionScope]),
+    bind: impl FnOnce(&mut FunctionCompiler, &mut [FunctionScope]) -> Result<(), CompileError>,
     functions: &[NodeId<Stmt>],
     compile: impl FnOnce(&mut FunctionCompiler, &mut [FunctionScope]) -> Result<(), CompileError>,
 ) -> Result<(), CompileError> {
@@ -445,9 +453,9 @@ pub(super) fn with_scope(
         .ok_or_else(|| fail("no scope found"))?;
 
     in_scope(fc, analysis, func_scopes, scope_idx, |fc, func_scopes| {
-        bind(fc, func_scopes);
-        instantiate_functions(fc, prog, analysis, func_scopes, functions)
-            .and_then(|()| compile(fc, func_scopes))
+        bind(fc, func_scopes)?;
+        instantiate_functions(fc, prog, analysis, func_scopes, functions)?;
+        compile(fc, func_scopes)
     })
 }
 
@@ -485,7 +493,7 @@ mod tests {
                 &analysis,
                 &mut func_scopes,
                 block,
-                |_, _| {},
+                |_, _| Ok(()),
                 &[],
                 |fc, _| {
                     inside = Some(fc.current_scope_idx);
@@ -601,6 +609,37 @@ mod tests {
     }
 
     #[test]
+    fn an_error_of_the_binding_is_returned_and_nothing_is_compiled_after_it() {
+        let (program, analysis) = analyze("{ let x; }");
+        let mut func_scopes = build_function_scopes(&analysis).unwrap();
+        let block = (program.body[0], ScopePart::Body);
+        let mut fc = FunctionCompiler::new(0, 0, true);
+        let outer = fc.current_scope_idx;
+        let mut compiled = false;
+        let result = with_scope(
+            &mut fc,
+            &program,
+            &analysis,
+            &mut func_scopes,
+            block,
+            |_, _| {
+                Err(CompileError {
+                    kind: CompileErrorKind::Syntax,
+                    message: "from bind".into(),
+                })
+            },
+            &[],
+            |_, _| {
+                compiled = true;
+                Ok(())
+            },
+        );
+        assert_eq!(result.unwrap_err().message, "from bind");
+        assert!(!compiled);
+        assert_eq!(fc.current_scope_idx, outer);
+    }
+
+    #[test]
     fn functions_are_initialized_after_the_binding_of_the_caller() {
         let (program, analysis) = analyze("{ function g() {} }");
         let mut func_scopes = build_function_scopes(&analysis).unwrap();
@@ -615,7 +654,10 @@ mod tests {
             &analysis,
             &mut func_scopes,
             (block, ScopePart::Body),
-            |fc, _| fc.emit(Op::PushTrue),
+            |fc, _| {
+                fc.emit(Op::PushTrue);
+                Ok(())
+            },
             statements,
             |fc, _| {
                 fc.emit(Op::PushFalse);
@@ -626,9 +668,6 @@ mod tests {
         assert_eq!(
             fc.bytecode,
             [
-                Op::CloseLocal as u8,
-                0,
-                0,
                 Op::PushTrue as u8,
                 Op::Closure as u8,
                 0,

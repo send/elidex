@@ -15,6 +15,10 @@ mod ime;
 mod link_nav;
 mod message_dispatch;
 mod navigation;
+#[cfg(test)]
+mod place_alignment_tests;
+#[cfg(test)]
+mod pointer_events_tests;
 pub(crate) mod scroll;
 #[cfg(test)]
 mod visibility_tests;
@@ -682,7 +686,7 @@ fn load_initial_document(
     let (viewport, build_seq, build_facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
     // Extract manifest URL before pipeline builder consumes LoadedDocument.
     let manifest_url = loaded.manifest_url.clone();
-    let font_db = std::sync::Arc::new(elidex_text::FontDatabase::new());
+    let font_db = std::sync::Arc::clone(elidex_text::FontDatabase::system());
     let pipeline = crate::build_pipeline_from_loaded(
         loaded,
         nh,
@@ -790,10 +794,18 @@ mod iframe_error_document_tests;
 mod iframe_framing_tests;
 
 #[cfg(test)]
+mod iframe_load_event_tests;
+
+#[cfg(test)]
 mod top_level_framing_header_tests;
 
 #[cfg(test)]
 mod iframe_message_tests;
+
+#[cfg(test)]
+mod loading_navigation_tests;
+#[cfg(test)]
+mod location_replace_tests;
 
 #[cfg(test)]
 #[path = "../content_eh_attrs_bind_tests.rs"]

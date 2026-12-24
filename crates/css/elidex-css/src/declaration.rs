@@ -513,43 +513,16 @@ builtin_properties! {
     "flex-wrap" => {
         |name, input| parse_keyword_property(input, name, &["nowrap", "wrap", "wrap-reverse"])
     },
-    "justify-content" => |name, input| {
-        parse_keyword_property(
-            input,
-            name,
-            &[
-                "normal",
-                "flex-start",
-                "flex-end",
-                "center",
-                "space-between",
-                "space-around",
-                "space-evenly",
-            ],
-        )
+    "justify-content" | "align-content" => |name, input| {
+        elidex_plugin::css_resolve::parse_content_alignment(name, input)
+            .map(|value| single_decl(name, value))
+            .unwrap_or_default()
     },
     "align-items" | "align-self" | "justify-items" | "justify-self" => |name, input| {
         elidex_plugin::css_resolve::parse_item_alignment(name, input)
             .map(|value| single_decl(name, value))
             .unwrap_or_default()
     },
-    "align-content" => |name, input| {
-        parse_keyword_property(
-            input,
-            name,
-            &[
-                "normal",
-                "stretch",
-                "flex-start",
-                "flex-end",
-                "center",
-                "space-between",
-                "space-around",
-                "space-evenly",
-            ],
-        )
-    },
-
     // --- Flex number properties ---
     "flex-grow" | "flex-shrink" => |name, input| {
         parse_value_property(input, name, elidex_plugin::css_resolve::parse_flex_factor)
@@ -561,6 +534,17 @@ builtin_properties! {
         parse_value_property(input, name, elidex_plugin::css_resolve::parse_flex_basis)
     },
 
+    "place-content" | "place-items" | "place-self" => |name, input| {
+        // Leave !important and the inline declaration boundary to the caller.
+        input.parse_until_before(cssparser::Delimiter::Bang | cssparser::Delimiter::Semicolon, |value| {
+            elidex_plugin::css_resolve::parse_place(name, value)
+                .map_err(|err| value.new_custom_error::<_, elidex_plugin::ParseError>(err))
+        })
+            .unwrap_or_default()
+            .into_iter()
+            .map(|decl| Declaration::new(decl.property, decl.value))
+            .collect()
+    },
     // --- Flex shorthands ---
     "flex" => |_, input| flex::parse_flex_shorthand(input),
     "flex-flow" => |_, input| flex::parse_flex_flow_shorthand(input),
@@ -626,6 +610,7 @@ builtin_properties! {
     "clear" => {
         |name, input| parse_keyword_property(input, name, &["none", "left", "right", "both"])
     },
+    "pointer-events" => |name, input| parse_keyword_property(input, name, elidex_plugin::PointerEvents::KEYWORDS),
     "visibility" => {
         |name, input| parse_keyword_property(input, name, &["visible", "hidden", "collapse"])
     },
@@ -741,6 +726,9 @@ pub(super) fn parse_value_property(
 /// property longhand that property maps to…") in `elidex-dom-api`.
 #[must_use]
 pub fn shorthand_longhands(name: &str) -> Vec<String> {
+    if let Some(members) = elidex_plugin::css_resolve::place_members(name) {
+        return members.into_iter().map(str::to_owned).collect();
+    }
     match name {
         // CSS Position 3 §3.2: the physical names have no inset- prefix.
         "inset" => box_model::SIDES.iter().map(|s| (*s).to_owned()).collect(),

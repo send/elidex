@@ -34,14 +34,14 @@ use elidex_layout_block::{
     SubgridContext, MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
-    AlignItems, EdgeSizes, GridAutoFlow, GridLine, GridTrackList, JustifyItems, LayoutBox, Point,
-    Rect, Size, TrackSize, WritingModeContext,
+    AlignContent, AlignItems, EdgeSizes, GridAutoFlow, GridLine, GridTrackList, JustifyContent,
+    JustifyItems, LayoutBox, Point, Rect, Size, TrackSize, WritingModeContext,
 };
 
 use helpers::{
     blockify_item_styles, build_track_definitions, collect_grid_items, column_contributions,
     distribute_tracks, measure_item_content, percentage_tracks_to_auto, resolve_grid_abspos_cb,
-    row_contributions, set_row_minimums, ContentDistribution,
+    row_contributions, set_row_minimums,
 };
 
 // ---------------------------------------------------------------------------
@@ -326,8 +326,10 @@ pub fn layout_grid(
                     available: Some(container_inline_size),
                     gap: gap_col,
                     equal_shares: false,
-                    stretch: ContentDistribution::from(style.justify_content)
-                        == ContentDistribution::Stretch,
+                    stretch: matches!(
+                        style.justify_content,
+                        JustifyContent::Normal | JustifyContent::Stretch
+                    ),
                 })
             };
 
@@ -340,8 +342,11 @@ pub fn layout_grid(
                 &col_tracks,
                 gap_col,
                 container_inline_size,
-                style.justify_content,
-                style.justify_content_safety,
+                elidex_layout_block::content_alignment::ContentAlignment::Justify(
+                    style.justify_content,
+                    Some(style.direction),
+                ),
+                style.justify_content_safety.unwrap_or_default(),
             );
         }
         let mut row_contribs = row_contributions(
@@ -388,8 +393,10 @@ pub fn layout_grid(
                     available,
                     gap,
                     equal_shares: true,
-                    stretch: ContentDistribution::from(style.align_content)
-                        == ContentDistribution::Stretch,
+                    stretch: matches!(
+                        style.align_content,
+                        AlignContent::Normal | AlignContent::Stretch
+                    ),
                 })
             };
             // CSS Grid 2 §12 steps 2 and 3: find the size of the grid, then size the rows in it.
@@ -412,8 +419,10 @@ pub fn layout_grid(
                 &row_tracks,
                 gap_row,
                 content_block,
-                style.align_content,
-                style.align_content_safety,
+                elidex_layout_block::content_alignment::ContentAlignment::Align(
+                    style.align_content,
+                ),
+                style.align_content_safety.unwrap_or_default(),
             );
         }
 
