@@ -314,8 +314,11 @@ pub fn layout_grid(
                 &col_tracks,
                 gap_col,
                 container_inline_size,
-                style.justify_content,
-                style.justify_content_safety,
+                elidex_layout_block::content_alignment::ContentAlignment::Justify(
+                    style.justify_content,
+                    Some(style.direction),
+                ),
+                style.justify_content_safety.unwrap_or_default(),
             );
         }
         let row_contribs = row_contributions(
@@ -367,8 +370,10 @@ pub fn layout_grid(
                     &row_tracks,
                     gap_row,
                     h,
-                    style.align_content,
-                    style.align_content_safety,
+                    elidex_layout_block::content_alignment::ContentAlignment::Align(
+                        style.align_content,
+                    ),
+                    style.align_content_safety.unwrap_or_default(),
                 );
             }
         }

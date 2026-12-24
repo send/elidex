@@ -38,12 +38,18 @@ impl VmInner {
         self.html_anchor_prototype = Some(proto_id);
 
         self.install_anchor_members(proto_id);
+        super::html_hyperlink_mixin::install_html_url_string(self, proto_id);
+        self.install_accessor_pair(
+            proto_id,
+            self.well_known.target,
+            anchor_get_target,
+            Some(anchor_set_target),
+            shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+        );
         self.install_html_anchor_text_accessor(proto_id);
     }
 
     // SVG2 SVGAElement shares HyperlinkElementUtils with HTML §4.6.5.
-    // Spec defect in this implementation (#11-svg-animated-string):
-    // SVG href and target still expose strings instead of SVGAnimatedString.
     pub(super) fn install_anchor_members(&mut self, proto_id: ObjectId) {
         super::html_hyperlink_mixin::install_hyperlink_url_accessors(self, proto_id);
         self.install_rel(proto_id);
@@ -55,8 +61,7 @@ impl VmInner {
     fn install_html_anchor_string_reflect(&mut self, proto_id: ObjectId) {
         // (IDL property name, lowercase content attribute name).
         // HTML §4.5.1 #dom-a-ping reflects ping as USVString.
-        let pairs: [(&'static str, &'static str); 5] = [
-            ("target", "target"),
+        let pairs: [(&'static str, &'static str); 4] = [
             ("download", "download"),
             ("ping", "ping"),
             ("hreflang", "hreflang"),
@@ -149,7 +154,6 @@ pub(super) fn require_anchor_receiver(
 
 fn anchor_string_reflect_getter_for(attr: &'static str) -> NativeFn {
     match attr {
-        "target" => anchor_get_target,
         "download" => anchor_get_download,
         "ping" => anchor_get_ping,
         "hreflang" => anchor_get_hreflang,
@@ -160,7 +164,6 @@ fn anchor_string_reflect_getter_for(attr: &'static str) -> NativeFn {
 
 fn anchor_string_reflect_setter_for(attr: &'static str) -> NativeFn {
     match attr {
-        "target" => anchor_set_target,
         "download" => anchor_set_download,
         "ping" => anchor_set_ping,
         "hreflang" => anchor_set_hreflang,

@@ -29,6 +29,12 @@ keyword_enum! {
     /// it behaves as `stretch`.
     JustifyContent {
         Normal => "normal",
+        Start => "start",
+        End => "end",
+        FlowStart => "flow-start",
+        FlowEnd => "flow-end",
+        Left => "left",
+        Right => "right",
         FlexStart => "flex-start",
         FlexEnd => "flex-end",
         Center => "center",
@@ -76,6 +82,12 @@ keyword_enum! {
     /// it behaves as `stretch`.
     AlignContent {
         Normal => "normal",
+        Start => "start",
+        End => "end",
+        FlowStart => "flow-start",
+        FlowEnd => "flow-end",
+        Baseline => "baseline",
+        LastBaseline => "last baseline",
         Stretch => "stretch",
         FlexStart => "flex-start",
         FlexEnd => "flex-end",
