@@ -214,6 +214,6 @@ impl ListenerDriver for ShellDriver<'_, '_> {
     }
 
     fn checkpoint(&mut self) {
-        self.engine.run_microtasks(self.ctx);
+        self.engine.finish_event_listener(self.event, self.ctx);
     }
 }

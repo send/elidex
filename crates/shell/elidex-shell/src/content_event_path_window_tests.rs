@@ -237,6 +237,31 @@ fn frame_load_targets_the_frame_document() {
 }
 
 #[test]
+fn retained_load_keeps_the_document_target_and_clears_the_window_path() {
+    let (mut p, _network) = build_main_document(
+        "<body><script>
+        window.addEventListener('load', e=>{
+            globalThis.kept = e;
+            document.body.setAttribute('data-during',
+                [e.target===document, e.currentTarget===window, e.composedPath()[0]===window].join(','));
+        });
+        </script></body>",
+    );
+    assert_eq!(
+        probe_body_attr(&p, "data-during").as_deref(),
+        Some("true,true,true")
+    );
+    assert!(p.eval_script(
+        "document.body.setAttribute('data-after',
+            [kept.target===document, kept.currentTarget===null, kept.composedPath().length].join(','));"
+    ).outcome.is_ok());
+    assert_eq!(
+        probe_body_attr(&p, "data-after").as_deref(),
+        Some("true,true,0")
+    );
+}
+
+#[test]
 fn a_kept_load_event_dispatched_again_targets_the_window() {
     let (mut p, _network) = build_main_document(
         "<body><script>

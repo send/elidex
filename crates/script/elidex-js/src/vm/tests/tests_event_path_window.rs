@@ -291,9 +291,8 @@ fn related_target_in_the_same_tree_does_not_cut_the_path() {
 
 // DOM §2.9 invoke step 4 leaves relatedTarget set to h. On redispatch
 // a should still see h (or null after dispatch step 11 clearTargets).
-// The plan currently starts again from b (#11-event-dispatch-post-dispatch-target).
 #[test]
-fn known_deviation_redispatch_uses_the_original_related_target() {
+fn retained_event_redispatch_uses_final_related_target() {
     assert_eq!(
         eval_tree_string(
             r"
@@ -304,7 +303,7 @@ fn known_deviation_redispatch_uses_the_original_related_target() {
         const log=[];
         const e=new MouseEvent('mouseover',{relatedTarget:b,bubbles:true,composed:true});
         window.addEventListener('mouseover',event=>log.push(event.relatedTarget===h));
-        a.addEventListener('mouseover',event=>log.push(event.relatedTarget===b));
+        a.addEventListener('mouseover',event=>log.push(event.relatedTarget===h));
         el.dispatchEvent(e);
         a.dispatchEvent(e);
         log.join(',');
@@ -460,6 +459,74 @@ fn composed_path_mutations_do_not_reach_later_reads_or_listeners() {
     "
         ),
         "true,4,true,true,0,true"
+    );
+}
+
+#[test]
+fn retained_event_final_target_is_frozen_even_if_stopped() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        const h=document.createElement('div'); body.appendChild(h);
+        const root=h.attachShadow({mode:'closed'});
+        const a=document.createElement('i'); root.appendChild(a);
+        const plain=new Event('plain');
+        a.dispatchEvent(plain);
+        const bubble=new Event('bubble',{bubbles:true,composed:true});
+        a.addEventListener('bubble',e=>{ e.stopPropagation(); body.appendChild(a); });
+        a.dispatchEvent(bubble);
+        root.appendChild(a);
+        const quiet=new Event('quiet',{composed:true});
+        a.dispatchEvent(quiet);
+        [plain.target===null,bubble.target===h,quiet.target===h].join(',');
+    "
+        ),
+        "true,true,true"
+    );
+}
+
+#[test]
+fn retained_event_clears_both_focus_endpoints_before_redispatch() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        const h=document.createElement('div'); body.appendChild(h);
+        const root=h.attachShadow({mode:'closed'});
+        const a=document.createElement('i'), b=document.createElement('b');
+        root.appendChild(a); root.appendChild(b);
+        const e=new FocusEvent('focusout',{relatedTarget:b,bubbles:true,composed:true});
+        const seen=[];
+        a.addEventListener('focusout',ev=>{seen.push(ev.relatedTarget===b);body.appendChild(a);body.appendChild(b);});
+        a.dispatchEvent(e);
+        seen.push(e.target===null,e.relatedTarget===null);
+        el.addEventListener('focusout',ev=>seen.push(ev.relatedTarget===null));
+        el.dispatchEvent(e);
+        seen.join(',');
+    "
+        ),
+        "true,true,true,true"
+    );
+}
+
+#[test]
+fn retained_event_script_dispatch_does_not_invoke_or_replace_accessors() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        const e=new MouseEvent('over',{relatedTarget:body,bubbles:true});
+        delete e.type;
+        let calls=0;
+        for (const k of ['target','currentTarget','relatedTarget']) {
+            Object.defineProperty(e,k,{get(){calls++;return 27;},configurable:true});
+        }
+        const log=[];
+        body.addEventListener('over',ev=>log.push(ev.currentTarget,ev.target,ev.relatedTarget,ev.composedPath()[0]===el));
+        el.dispatchEvent(e);
+        log.push(e.currentTarget,e.target,e.relatedTarget,calls,e.composedPath().length);
+        log.join(',');
+    "
+        ),
+        "27,27,27,true,27,27,27,6,0"
     );
 }
 
