@@ -268,7 +268,11 @@ impl Segment<'_> {
         // first-available metrics and the missing glyph.
         let mut unresolved = clusters.iter().any(|c| !c.named_only && !c.complete());
         if unresolved || first.is_none() {
-            for &id in self.db.installed(p.weight, p.style).iter() {
+            let installed = self.db.installed(p.weight, p.style);
+            for (id, last_resort) in self.db.fallback_order(&installed) {
+                if last_resort && first.is_some() {
+                    break;
+                }
                 visit(id, false, &mut first, &mut clusters);
                 unresolved = clusters.iter().any(|c| !c.named_only && !c.complete());
                 if !unresolved && first.is_some() {

@@ -1,17 +1,26 @@
 //! CSS Fonts 4 §§5.1–5.2. Resolve a family to a face before asking about glyphs.
 use caseless::Caseless;
 use fontdb::{Database, FaceInfo, Family, Source, Style, ID};
+use rustybuzz::ttf_parser::cmap::Format;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 type InstalledCache = Mutex<HashMap<(u16, Style), Arc<[ID]>>>;
 
 type Families = BTreeMap<String, Vec<ID>>;
+
+/// What one walk over a face's Unicode cmap subtables tells the font fallback.
+struct CmapSummary {
+    /// 0x110000 scalar slots / 256 codepoints per page / 64 pages per word.
+    pages: Box<[u64; 68]>,
+    last_resort: bool,
+}
+
 pub(super) struct Index {
     names: Families,
     primary: Families,
     installed: InstalledCache,
-    pages: HashMap<ID, OnceLock<Box<[u64; 68]>>>,
+    cmaps: HashMap<ID, OnceLock<CmapSummary>>,
 }
 
 fn fold(name: &str) -> String {
@@ -81,7 +90,7 @@ impl Index {
             names,
             primary,
             installed: Mutex::default(),
-            pages: db.faces().map(|f| (f.id, OnceLock::new())).collect(),
+            cmaps: db.faces().map(|f| (f.id, OnceLock::new())).collect(),
         }
     }
 
@@ -142,22 +151,21 @@ impl super::FontDatabase {
         ids
     }
 
-    // 0x110000 scalar slots / 256 codepoints per page / 64 pages per word.
-    // Each installed face incurs at most one cmap walk per database. A hit
-    // is conservative and still needs exact cmap matching.
-    pub(crate) fn may_cover(&self, id: ID, c: char) -> bool {
-        let Some(slot) = self.index.pages.get(&id) else {
-            return false;
-        };
-        let pages = slot.get_or_init(|| {
-            let mut bits = Box::new([0_u64; 68]);
+    // Each installed face incurs at most one cmap walk per database.
+    fn cmap(&self, id: ID) -> Option<&CmapSummary> {
+        let slot = self.index.cmaps.get(&id)?;
+        Some(slot.get_or_init(|| {
+            let mut pages = Box::new([0_u64; 68]);
+            let mut last_resort = None;
             let _ = self.with_face_data(id, |bytes, index| {
                 let face = rustybuzz::Face::from_slice(bytes, index)?;
                 for table in face.tables().cmap?.subtables {
                     if table.is_unicode() {
+                        let ranges = matches!(table.format, Format::ManyToOneRangeMappings(_));
+                        last_resort = Some(last_resort.unwrap_or(true) && ranges);
                         table.codepoints(|cp| {
                             let page = (cp >> 8) as usize;
-                            if let Some(word) = bits.get_mut(page / 64) {
+                            if let Some(word) = pages.get_mut(page / 64) {
                                 *word |= 1 << (page % 64);
                             }
                         });
@@ -165,9 +173,43 @@ impl super::FontDatabase {
                 }
                 Some(())
             });
-            bits
-        });
+            CmapSummary {
+                pages,
+                last_resort: last_resort.unwrap_or(false),
+            }
+        }))
+    }
+
+    // A hit is conservative and still needs exact cmap matching.
+    pub(crate) fn may_cover(&self, id: ID, c: char) -> bool {
         let page = (c as usize) >> 8;
-        pages[page / 64] & (1 << (page % 64)) != 0
+        self.cmap(id)
+            .is_some_and(|cmap| cmap.pages[page / 64] & (1 << (page % 64)) != 0)
+    }
+
+    /// `installed` with the last-resort fonts moved to the end and marked `true`.
+    ///
+    /// Such a font claims every character and draws a placeholder, so it is no match
+    /// for CSS Fonts 4 §5.2 step 7. Step 8, for a character no font has, allows its
+    /// placeholder or a missing glyph. The first available font supplies the missing
+    /// glyph, so a last-resort font is needed only if there is no other font.
+    pub(crate) fn fallback_order<'a>(
+        &'a self,
+        installed: &'a [ID],
+    ) -> impl Iterator<Item = (ID, bool)> + 'a {
+        [false, true].into_iter().flat_map(move |last_resort| {
+            let same = move |id: &ID| self.is_last_resort(*id) == last_resort;
+            installed
+                .iter()
+                .copied()
+                .filter(same)
+                .map(move |id| (id, last_resort))
+        })
+    }
+
+    /// Whether the face is a last-resort font: its Unicode cmap has only format 13
+    /// subtables, which map whole ranges of characters to one placeholder glyph.
+    fn is_last_resort(&self, id: ID) -> bool {
+        self.cmap(id).is_some_and(|cmap| cmap.last_resort)
     }
 }
