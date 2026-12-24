@@ -50,7 +50,7 @@ pub(super) fn dispatch(
     let replacement = super::array_like::arg(args, 1);
     if let JsValue::Object(id) = search {
         if all && is_regexp(ctx, id)? {
-            let flags = if let Some(f) = regexp::ordinary_flags(ctx, id) {
+            let flags = if let Some(f) = super::natives_regexp::ordinary_flags(ctx, id) {
                 f
             } else {
                 let value =

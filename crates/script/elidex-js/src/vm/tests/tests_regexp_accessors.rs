@@ -127,3 +127,19 @@ fn generic_to_string_converts_source_before_reading_flags() {
     "
     ));
 }
+
+#[test]
+fn flags_rechecks_own_and_inherited_getters() {
+    for holder in ["r", "Object.getPrototypeOf(r)"] {
+        assert!(eval_bool(&format!(
+            r"
+            const r = /a/ymigs;
+            const before = r.flags;
+            let reads = 0;
+            Object.defineProperty({holder}, 'global', {{get() {{ reads++; return false }}, configurable:true}});
+            Object.defineProperty({holder}, 'unicode', {{get() {{ reads++; return true }}, configurable:true}});
+            before === 'gimsy' && r.flags === 'imsuy' && reads === 2
+        "
+        )));
+    }
+}

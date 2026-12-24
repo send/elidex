@@ -3,12 +3,9 @@
 use super::{
     append, replacement_for_match, resolve_replacer, stringify_result, MatchRecord, Replacer,
 };
-use crate::vm::natives_regexp::{exec_on_subject, named_groups, run_regexp};
+use crate::vm::natives_regexp::{exec_on_subject, named_groups, ordinary_flags, run_regexp};
 use crate::vm::natives_string::{get_regexp_last_index, set_regexp_last_index};
-use crate::vm::value::{
-    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,
-    StringId, VmError,
-};
+use crate::vm::value::{JsValue, NativeContext, ObjectId, PropertyKey, StringId, VmError};
 use crate::vm::{array_like, coerce};
 
 #[derive(Clone, Copy)]
@@ -60,39 +57,6 @@ pub(crate) fn replace(
         observable(ctx, search, &subject, &replacer, &mut output)?;
     }
     Ok(JsValue::String(ctx.intern_utf16(&output)))
-}
-
-// Check after coercions, independently for replaceAll and @@replace. Only flag
-// membership is needed. With a writable numeric lastIndex, resetting it cannot
-// run JS between the check and collection. A shape alone misses slot rewrites.
-pub(super) fn ordinary_flags(ctx: &NativeContext<'_>, id: ObjectId) -> Option<StringId> {
-    let obj = ctx.get_object(id);
-    let ObjectKind::RegExp { flags, .. } = &obj.kind else {
-        return None;
-    };
-    let proto = ctx.vm.regexp_prototype?;
-    let shapes = &ctx.vm.shapes;
-    let keys = &ctx.vm.well_known;
-    if obj.prototype != Some(proto)
-        || shapes[obj.storage.shape_id()? as usize].property_count() != 1
-        || !matches!(obj.storage.get(PropertyKey::String(keys.last_index), shapes), Some((PropertyValue::Data(JsValue::Number(_)), a)) if a.writable)
-    {
-        return None;
-    }
-    let methods = &ctx.get_object(proto).storage;
-    let PropertyStorage::Shaped { shape, slots, .. } = methods else {
-        return None;
-    };
-    if Some(*shape) != ctx.vm.regexp_initial_shape
-        || !matches!(methods.get(PropertyKey::String(keys.exec), shapes), Some((PropertyValue::Data(JsValue::Object(f)), _)) if Some(*f)==ctx.vm.regexp_exec)
-    {
-        return None;
-    }
-    let expected = &ctx.vm.regexp_flag_getters;
-    let getters = slots.get(slots.len().checked_sub(expected.len())?..)?;
-    getters.iter().zip(expected).all(|(slot, original)| {
-        matches!(slot, PropertyValue::Accessor { getter: Some(g), .. } if Some(*g) == *original)
-    }).then_some(*flags)
 }
 
 /// §22.2.7.3 AdvanceStringIndex, measured in UTF-16 code units.
