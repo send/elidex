@@ -188,7 +188,7 @@ impl VmInner {
     }
 
     pub(in crate::vm) fn register_wheel_event_global(&mut self) {
-        register_descendant(
+        let ctor_id = register_descendant(
             self,
             self.mouse_event_prototype,
             "WheelEvent",
@@ -215,12 +215,6 @@ impl VmInner {
         let proto_id = self
             .wheel_event_prototype
             .expect("register_wheel_event_global just stored wheel_event_prototype");
-        let ctor_id = match self.globals.get(&self.well_known.wheel_event_global) {
-            Some(JsValue::Object(id)) => *id,
-            _ => unreachable!(
-                "register_descendant just inserted WheelEvent constructor into globals"
-            ),
-        };
         let constants = [
             (self.well_known.dom_delta_pixel, 0.0_f64),
             (self.well_known.dom_delta_line, 1.0_f64),

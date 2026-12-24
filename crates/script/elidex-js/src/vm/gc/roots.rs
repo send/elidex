@@ -8,11 +8,11 @@
 //! `mark_roots`), so they live together rather than across two
 //! files.
 
+#[cfg(feature = "engine")]
 use std::collections::HashMap;
 
 use super::super::frame::{CallFrame, Upvalue};
 use super::super::natives_promise::Microtask;
-use super::super::value::StringId;
 use super::super::value::{JsValue, Object, ObjectId};
 #[cfg(feature = "engine")]
 use super::super::wrapper_intern::{MarkAgent, WrapperOwner, WrapperSubkey};
@@ -22,7 +22,6 @@ use super::{mark_frame, mark_object, mark_reaction_target, mark_value};
 pub(super) struct GcRoots<'a> {
     pub(super) stack: &'a [JsValue],
     pub(super) frames: &'a [CallFrame],
-    pub(super) globals: &'a HashMap<StringId, JsValue>,
     pub(super) completion_value: JsValue,
     /// Stack of `completion_value`s saved by
     /// [`super::super::VmInner::with_call_mode`] for the duration of
@@ -229,6 +228,11 @@ pub(super) struct GcRoots<'a> {
     #[cfg(feature = "engine")]
     pub(super) idb_transaction_states:
         &'a HashMap<ObjectId, super::super::host::indexeddb::IdbTransactionState>,
+    /// IndexedDB requests, of which an open request that still waits its turn is
+    /// a root: no task and no transaction refers to it yet.
+    #[cfg(feature = "engine")]
+    pub(super) idb_request_states:
+        &'a HashMap<ObjectId, super::super::host::indexeddb::IdbRequestState>,
     /// `dispatched_events` — Event `ObjectId`s whose dispatch is
     /// currently in flight.  Rooting these keeps freshly-allocated
     /// synthetic events (e.g. `dispatch_simple_event` for `reset` /
@@ -280,22 +284,17 @@ pub(super) fn mark_roots(
         mark_frame(frame, roots.upvalues, uv_marks, obj_marks, work);
     }
 
-    // (c) Global variables
-    for &val in roots.globals.values() {
-        mark_value(val, obj_marks, work);
-    }
-
-    // (d) Completion and exception
+    // (c) Completion and exception
     mark_value(roots.completion_value, obj_marks, work);
     for &val in roots.saved_completion_stack {
         mark_value(val, obj_marks, work);
     }
     mark_value(roots.current_exception, obj_marks, work);
 
-    // (e) Prototype ObjectIds + global object.  Subclass TypedArray
-    // prototypes share the same mark step via the chained slice so
-    // adding a 12th subclass is a single VmInner array bump rather
-    // than a per-entry edit here.
+    // (d) Prototype ObjectIds + global object (its own properties are the
+    // values of the global names).  Subclass TypedArray prototypes share the
+    // same mark step via the chained slice so adding a 12th subclass is a
+    // single VmInner array bump rather than a per-entry edit here.
     for &id in roots
         .proto_roots
         .iter()
@@ -494,10 +493,12 @@ pub(super) fn mark_roots(
             // must keep its request / transaction wrapper alive between
             // enqueue and drain so the side-store fan-out (staged result,
             // handlers, listeners) survives an intermediate GC cycle.
-            super::super::host::pending_tasks::PendingTask::IdbDeliver { request_id } => {
+            super::super::host::pending_tasks::PendingTask::IdbDeliver { request_id }
+            | super::super::host::pending_tasks::PendingTask::IdbDeleteStep { request_id } => {
                 mark_object(*request_id, obj_marks, work);
             }
             super::super::host::pending_tasks::PendingTask::IdbUpgrade { txn_id, .. }
+            | super::super::host::pending_tasks::PendingTask::IdbStartTransaction { txn_id }
             | super::super::host::pending_tasks::PendingTask::IdbCommitDone { txn_id }
             | super::super::host::pending_tasks::PendingTask::IdbAbortDone { txn_id } => {
                 mark_object(*txn_id, obj_marks, work);
@@ -545,6 +546,15 @@ pub(super) fn mark_roots(
     #[cfg(feature = "engine")]
     for (id, st) in roots.idb_transaction_states {
         if st.state != super::super::host::indexeddb::IdbTxnState::Finished {
+            mark_object(*id, obj_marks, work);
+        }
+    }
+
+    // (j.2c) IndexedDB open requests that wait — see the `idb_request_states`
+    // field doc.
+    #[cfg(feature = "engine")]
+    for (id, st) in roots.idb_request_states {
+        if st.open_step.is_some() {
             mark_object(*id, obj_marks, work);
         }
     }

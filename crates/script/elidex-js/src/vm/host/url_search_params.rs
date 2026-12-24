@@ -71,7 +71,7 @@ use super::pair_iterator::{Kind, Source};
 impl VmInner {
     /// Allocate `URLSearchParams.prototype`, install its method
     /// suite + `[Symbol.iterator]`, and expose the
-    /// `URLSearchParams` constructor on `globals`.
+    /// `URLSearchParams` constructor on the global object.
     ///
     /// Called from `register_globals()` after `register_prototypes`
     /// (which populates `object_prototype`).
@@ -113,7 +113,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name_sid = self.well_known.url_search_params_global;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     fn install_url_search_params_members(&mut self, proto_id: ObjectId) {

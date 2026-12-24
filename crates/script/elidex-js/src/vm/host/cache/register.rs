@@ -17,7 +17,7 @@
 use super::super::super::shape::{self, PropertyAttrs};
 use super::super::super::value::{
     native_illegal_constructor_unreachable, CallShape, JsValue, Object, ObjectId, ObjectKind,
-    PropertyStorage,
+    PropertyStorage, PropertyValue,
 };
 use super::super::super::{NativeFn, VmInner};
 use super::super::events::install_ctor;
@@ -63,7 +63,13 @@ impl VmInner {
             extensible: true,
         });
         let caches_sid = self.strings.intern("caches");
-        self.globals.insert(caches_sid, JsValue::Object(singleton));
+        // Read-only accessor in Web IDL §3.7.6; a writable data property until
+        // `#11-webidl-global-interface-members-own`.
+        self.define_scope_member(
+            caches_sid,
+            PropertyValue::Data(JsValue::Object(singleton)),
+            PropertyAttrs::DATA,
+        );
     }
 
     /// Allocate an empty Cache API interface prototype chained to `parent`.

@@ -60,7 +60,13 @@ pub(crate) fn install_clients_singleton(vm: &mut VmInner) {
         extensible: true,
     });
     let sid = vm.strings.intern("clients");
-    vm.globals.insert(sid, JsValue::Object(singleton));
+    // Read-only accessor in Web IDL §3.7.6; a writable data property until
+    // `#11-webidl-global-interface-members-own`.
+    vm.define_global_property(
+        sid,
+        PropertyValue::Data(JsValue::Object(singleton)),
+        PropertyAttrs::DATA,
+    );
 }
 
 fn alloc_object_proto(vm: &mut VmInner) -> ObjectId {
