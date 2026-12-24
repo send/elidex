@@ -191,3 +191,35 @@ fn iframe_dimensions_and_registry_identity_participate_in_reuse() {
     p.registry = Arc::new(crate::create_css_property_registry());
     assert!(!Screen::from(&p).current(&p.dom));
 }
+
+#[test]
+fn generated_style_text_never_enters_the_cascade_or_cssom() {
+    let mut p = build_pipeline_interactive(
+        r##"<!doctype html><style>#x{width:10px} #s{display:block} .on::after{content:"#x{width:80px}"}</style>
+        <body><style id=s class=on></style><div id=x></div>"##,
+        "",
+    );
+    let x = p.dom.find_by_id(p.document, "x").unwrap();
+    let fragment = p
+        .dom
+        .screen_geometry()
+        .unwrap()
+        .principal_fragment(x)
+        .unwrap();
+    assert_eq!(fragment.content.size.width, 10.);
+    let result = p.eval_script(
+        r"
+        var s = document.getElementById('s');
+        var x = document.getElementById('x');
+        if (s.sheet.cssRules.length !== 0) throw Error('generated rule');
+        s.removeAttribute('class');
+        if (getComputedStyle(x).width !== '10px') throw Error('first read');
+        if (getComputedStyle(x).width !== '10px') throw Error('second read');
+        var nested = document.createElement('span');
+        nested.textContent = '#x{width:90px}';
+        s.appendChild(nested);
+        if (s.sheet.cssRules.length !== 0) throw Error('nested rule');
+    ",
+    );
+    assert!(result.error.is_none(), "{:?}", result.error);
+}
