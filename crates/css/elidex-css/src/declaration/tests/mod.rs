@@ -238,6 +238,51 @@ fn parse_inline_style_preserves_space_separated_list() {
 }
 
 #[test]
+fn grid_shorthand_tracks_survive_inline_writeback() {
+    for (source, rows, columns) in [
+        (
+            r#"grid-template: "a" 10px "b" 20px / 1fr"#,
+            "10px 20px",
+            "1fr",
+        ),
+        (
+            r#"grid: "a b" 10px "c d" 20px / 30px 40px"#,
+            "10px 20px",
+            "30px 40px",
+        ),
+        (
+            "grid-template:10px 20px / 30px 40px",
+            "10px 20px",
+            "30px 40px",
+        ),
+        ("grid:10px 20px / 30px 40px", "10px 20px", "30px 40px"),
+        (
+            "grid:auto-flow 10px 20px / 30px 40px",
+            "10px 20px",
+            "30px 40px",
+        ),
+        (
+            "grid:10px 20px / auto-flow 30px 40px",
+            "10px 20px",
+            "30px 40px",
+        ),
+    ] {
+        let style = parse_inline_style(source, None);
+        let reparsed = parse_inline_style(&style.css_text(), None);
+        for (axis, expected) in [("rows", rows), ("columns", columns)] {
+            let kind = if source.contains(&format!("auto-flow {expected}")) {
+                "auto"
+            } else {
+                "template"
+            };
+            let name = format!("grid-{kind}-{axis}");
+            assert_eq!(style.get(&name), Some(expected), "{source}");
+            assert_eq!(reparsed.get(&name), Some(expected), "{source}");
+        }
+    }
+}
+
+#[test]
 fn value_for_property_rejects_invalid_custom_property_name() {
     assert!(parse_value_for_property("--", "1", None).is_none());
     // Codex #335 R7 F23: a name that merely starts with `--` but carries

@@ -324,6 +324,7 @@ pub(crate) fn percentage_tracks_to_auto(defs: Vec<TrackSize>) -> Vec<TrackSize> 
     defs.into_iter()
         .map(|def| match def {
             TrackSize::Percentage(_) => TrackSize::Auto,
+            TrackSize::FitContent(cap) if cap.used_value(None).is_none() => TrackSize::Auto,
             other => other,
         })
         .collect()
