@@ -160,11 +160,7 @@ pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Optio
             return;
         }
         st.state = IdbTxnState::Finished;
-        // §4.10 `error`: record the abort cause so `transaction.error` reports
-        // it (overrides any earlier value; the last abort cause wins).
-        if error.is_some() {
-            st.error = error;
-        }
+        st.error = error;
         (
             st.backend_txn.take(),
             std::mem::take(&mut st.request_list),
@@ -485,7 +481,8 @@ pub(crate) fn native_txn_get_db(
     Ok(db.map_or(JsValue::Null, JsValue::Object))
 }
 
-/// `transaction.error` → the abort `DOMException`, else `null` (§4.10).
+/// `transaction.error` → the `DOMException` it was aborted with, else `null`: not
+/// aborted, or by `abort()` (§4.10).
 pub(crate) fn native_txn_get_error(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -544,10 +541,7 @@ pub(crate) fn native_txn_abort(
             "IDBTransaction.abort: the transaction has already committed or aborted",
         ));
     }
-    // §5.5 abort a transaction: a user-initiated abort with no supplied error
-    // aborts with a freshly created "AbortError" `DOMException`, which
-    // `transaction.error` then exposes (§4.10).
-    let abort_err = request::build_abort_error(ctx.vm, "the transaction was aborted");
-    abort_transaction(ctx.vm, txn_id, Some(abort_err));
+    // Step 2: with null, which `transaction.error` then is.
+    abort_transaction(ctx.vm, txn_id, None);
     Ok(JsValue::Undefined)
 }

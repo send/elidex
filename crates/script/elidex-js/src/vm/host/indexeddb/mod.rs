@@ -197,7 +197,8 @@ pub(crate) struct IdbTransactionState {
     /// order.  Drives auto-commit: emptied list after event dispatch →
     /// commit (§5.9 step 8.3).
     pub(crate) request_list: Vec<ObjectId>,
-    /// The `DOMException` that caused an abort (§4.10 `error`), else `None`.
+    /// What the transaction was aborted with (§5.5 step 5).  `None` does not mean
+    /// that it was not aborted: `abort()` gives no error.
     pub(crate) error: Option<ObjectId>,
     /// The open request associated with an upgrade transaction, until the end of
     /// the upgrade has given it its outcome.
