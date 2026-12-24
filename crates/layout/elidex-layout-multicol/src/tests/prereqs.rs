@@ -80,7 +80,7 @@ fn p1_nested_multicol_in_balanced_probe_leaves_no_store_garbage() {
     // OUTER multicol balances (auto block-size → binary-search probes). Its child
     // is an INNER multicol whose spanning div breaks across the inner's two
     // columns. Each outer probe re-lays the inner → the inner's
-    // `position_column_fragments` runs each time. Without P1 the inner would append
+    // `commit_columns` runs each time. Without P1 the inner would append
     // its 2 box fragments on EVERY probe pass (≤12), accumulating garbage in the
     // append-only store; with P1 the inner inherits `is_probe` during the outer's
     // probes and writes its fragments ONLY on the outer's definitive pass — exactly
@@ -322,7 +322,7 @@ fn p2_excluding_own_fragments_variant_does_not_move_own_box_fragments() {
     // (`shift_descendants_excluding_own_fragments`) must NOT move the born-absolute
     // box fragments of the entities in `own` (their column offset is baked at
     // commit) — else the column shift would double-apply it. This is exactly why
-    // `position_column_fragments` excludes its own mid-break snapshots.
+    // `commit_columns` excludes its own mid-break snapshots.
     let mut dom = EcsDom::new();
     let container = elem(&mut dom, "div");
     let _ = dom.world_mut().insert_one(

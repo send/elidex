@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{ContainingBlock, EcsDom, Entity};
 use elidex_plugin::{Point, Rect, Size, Vector, WritingModeContext};
 
 use crate::{
@@ -110,21 +110,26 @@ pub fn lays_out_fixed_descendants(dom: &EcsDom, entity: Entity, has_viewport: bo
         || try_get_style(dom, entity).is_some_and(|style| style.has_transform)
 }
 
-/// CSS Writing Modes 4 §8.1: the initial containing block and viewport
-/// inherit the principal writing mode. A transform captures fixed descendants.
-fn containing_block_flow(
-    dom: &EcsDom,
+/// The box that contains a box with this `position` which `owner` lays out: `owner`, but for a
+/// fixed box only if it is transformed (CSS Transforms 1 §2). `None` is the viewport or the
+/// initial containing block.
+fn containing_box(
     owner: Option<(Entity, &elidex_plugin::ComputedStyle)>,
     position: elidex_plugin::Position,
+) -> Option<(Entity, &elidex_plugin::ComputedStyle)> {
+    owner.filter(|(_, style)| position != elidex_plugin::Position::Fixed || style.has_transform)
+}
+
+/// CSS Writing Modes 4 §8.1: the initial containing block and viewport
+/// inherit the principal writing mode.
+fn containing_block_flow(
+    dom: &EcsDom,
+    containing: Option<(Entity, &elidex_plugin::ComputedStyle)>,
     env: &crate::LayoutEnv<'_>,
 ) -> WritingModeContext {
-    match owner {
-        Some((entity, style))
-            if position != elidex_plugin::Position::Fixed || style.has_transform =>
-        {
-            env.scroll_limits.flow_for_children(dom, entity, style)
-        }
-        _ => env.scroll_limits.viewport_flow,
+    match containing {
+        Some((entity, style)) => env.scroll_limits.flow_for_children(dom, entity, style),
+        None => env.scroll_limits.viewport_flow,
     }
 }
 
@@ -148,7 +153,12 @@ pub fn layout_absolutely_positioned(
     env: &crate::LayoutEnv<'_>,
 ) {
     let style = get_style(dom, entity);
-    let owner_flow = containing_block_flow(dom, owner, style.position, env);
+    let containing = containing_box(owner, style.position);
+    if !env.is_probe {
+        let record = ContainingBlock(containing.map(|(entity, _)| entity));
+        let _ = dom.world_mut().insert_one(entity, record);
+    }
+    let owner_flow = containing_block_flow(dom, containing, env);
     let wm = WritingModeContext::new(style.writing_mode, style.direction);
 
     // CSS Box Model L3 §5.3: percentage padding/margin resolve against the

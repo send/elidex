@@ -7,7 +7,7 @@
 pub mod algo;
 mod fill;
 
-use elidex_ecs::{EcsDom, Entity, InlineFlow};
+use elidex_ecs::{EcsDom, Entity, InColumn, InlineFlow, InlineFragment};
 use elidex_layout_block::block::{inline_geometry, AxisSizing, InlineGeometry};
 use elidex_layout_block::inline::reposition_atomic_box;
 use elidex_layout_block::{
@@ -315,7 +315,7 @@ fn layout_normal_segment(
             // `fill_and_position` — they call `fill_columns_sequential` directly,
             // the F1 own-probe invariant). When true, suppress the store write so
             // an ancestor probe leaves no garbage fragments (P1).
-            position_column_fragments(
+            commit_columns(
                 dom,
                 env.parent_entity,
                 &frags,
@@ -353,7 +353,7 @@ fn layout_normal_segment(
 
 /// Position column fragment children by shifting them to their column's
 /// physical position (writing-mode aware).
-fn position_column_fragments(
+fn commit_columns(
     dom: &mut EcsDom,
     container: Entity,
     frags: &[fill::ColumnFragment],
@@ -381,7 +381,7 @@ fn position_column_fragments(
             !elidex_layout_block::try_get_style(dom, child)
                 .is_some_and(|style| elidex_layout_block::block::is_block_level(style.display))
         })
-        .chain(own)
+        .chain(own.iter().copied())
         .collect();
     // Axis the atomic reposition projects inline↔physical onto (C-2), from the
     // multicol element's own `wm` (`style.writing_mode`). This is the SAME axis the
@@ -405,16 +405,27 @@ fn position_column_fragments(
         .flat_map(|f| f.box_snapshots.iter())
         .flat_map(|s| s.atomic_repositions.iter().map(|(e, _, _, _)| *e))
         .collect();
+    // The records of an earlier layout go from all children of a broken box: one that was an
+    // atomic can be a block now, and no run clears it.
+    if !is_probe {
+        for &broken in &own {
+            for child in composed_children_flat(dom, broken) {
+                let _ = dom.world_mut().remove_one::<InColumn>(child);
+            }
+        }
+    }
     // Per-run-start accumulator for the mid-break IFC lines (Z-1b, Option D): each
     // column's drained `flow_groups` are folded here, offset to the column's inline
-    // position, then written as ONE `InlineFlow::single` per run-start AFTER the
-    // column loop — so the per-column `shift_descendants_excluding_own_fragments`
+    // position, then written as one `InlineFlow` per run-start, with a fragment per column,
+    // AFTER the column loop — so the per-column `shift_descendants_excluding_own_fragments`
     // below (which moves a persisted `InlineFlow`) runs while the run-start has NO
     // flow yet (cleared each column by the IFC's `clear_inline_flows`), making these
     // born-absolute lines excluded from the column shift by construction (timing).
-    let mut flows: std::collections::HashMap<Entity, Vec<elidex_ecs::InlineFlowLine>> =
+    let mut flows: std::collections::HashMap<Entity, Vec<InlineFragment>> =
         std::collections::HashMap::new();
     for (i, frag) in frags.iter().enumerate() {
+        #[allow(clippy::cast_possible_truncation)]
+        let column = i as u32;
         #[allow(clippy::cast_precision_loss)]
         let inline_offset = i as f32 * (geom.width + geom.gap);
         let delta = if wm.is_horizontal() {
@@ -425,7 +436,7 @@ fn position_column_fragments(
 
         // Commit this column's spanning-child box fragments to the standalone
         // fragment tree (§15.4.1), offset to the column's inline position. This
-        // is the ONLY store-write site, and `position_column_fragments` runs
+        // is the ONLY store-write site, and `commit_columns` runs
         // ONLY via `fill_and_position` on the definitive pass (this multicol's
         // OWN balanced-fill probes call `fill_columns_sequential` directly, never
         // positioning), so it never accumulates THIS multicol's own probe garbage.
@@ -450,11 +461,10 @@ fn position_column_fragments(
                 // flag across this entity's per-column pushes.
                 let mut bf = snap.box_fragment.clone();
                 bf.content.origin += delta;
-                #[allow(clippy::cast_possible_truncation)]
                 dom.fragment_tree_mut().push_box(
                     snap.entity,
                     container,
-                    i as u32,
+                    column,
                     bf,
                     !snap.flow_groups.is_empty(),
                 );
@@ -465,14 +475,15 @@ fn position_column_fragments(
                 // — the cross-axis — is unchanged); this matches the box `delta`
                 // (`x_only`/`y_only(inline_offset)`).
                 for (run_start, lines) in &snap.flow_groups {
-                    let entry = flows.entry(*run_start).or_default();
-                    for line in lines {
-                        let mut l = line.clone();
-                        for run in &mut l.runs {
-                            *run.inline_start_mut() += inline_offset;
-                        }
-                        entry.push(l);
+                    let mut lines = lines.clone();
+                    for run in lines.iter_mut().flat_map(|line| &mut line.runs) {
+                        *run.inline_start_mut() += inline_offset;
                     }
+                    flows.entry(*run_start).or_default().push(InlineFragment {
+                        generation: layout_generation,
+                        column: Some(column),
+                        lines,
+                    });
                 }
                 // Reposition this column's mid-break atomics' `LayoutBox`es to their
                 // per-column on-line positions (C-2). `!is_probe`-gated by this commit
@@ -480,6 +491,9 @@ fn position_column_fragments(
                 // pruned from the per-column shift (`atomic_exclude`), so each is moved
                 // exactly once, here, to its born-absolute target.
                 reposition_midbreak_atomics(dom, snap, inline_offset, is_vertical);
+                for &atomic in &snap.atomics {
+                    let _ = dom.world_mut().insert_one(atomic, InColumn(column));
+                }
                 for &element in &snap.line_rects {
                     if let Ok(mut rects) = dom.world_mut().get::<&mut InlineClientRects>(element) {
                         for rect in &mut rects.0 {
@@ -528,12 +542,12 @@ fn position_column_fragments(
 
     // Build the mid-break run-starts' `InlineFlow` AFTER the column loop (the
     // double-shift guard, Z-1b Option D): each run-start now carries all columns'
-    // lines at their baked per-column inline offsets, as ONE `InlineFlow::single`
-    // (multicol columns coexist on one surface, discriminated by the baked offsets,
-    // NOT by per-column generations — `InlineFragment` doc). `generation` =
+    // lines at their baked per-column inline offsets, as one `InlineFlow`
+    // (multicol columns coexist on one surface, so their fragments have one
+    // generation — `InlineFragment` doc). `generation` =
     // `layout_generation` exactly like the whole-in-column `InlineFlow::single`
     // persist (`inline/mod.rs`): `0` on the screen path (so `emit_inline_flow`'s
-    // `expected == None` paints the fragment's full line set = every column), or the
+    // `expected == None` paints every fragment = every column), or the
     // page number under paged media (so the flow gates to its page). The existing
     // `emit_inline_flow` consumes it unchanged.
     //
@@ -549,7 +563,7 @@ fn position_column_fragments(
     // would let a column's flow be re-shifted by a later column's shift = double
     // offset; the assert below pins the cleared precondition.) `!is_probe`: `flows`
     // is empty under a probe (the commit block is guarded), so this is a no-op there.
-    for (run_start, lines) in flows {
+    for (run_start, fragments) in flows {
         debug_assert!(
             dom.world().get::<&InlineFlow>(run_start).is_err(),
             "mid-break run-start must carry no InlineFlow at build time (cleared each \
@@ -558,7 +572,7 @@ fn position_column_fragments(
         );
         let _ = dom
             .world_mut()
-            .insert_one(run_start, InlineFlow::single(layout_generation, lines));
+            .insert_one(run_start, InlineFlow { fragments });
     }
 }
 

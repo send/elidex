@@ -8,6 +8,7 @@
 #[allow(unused_must_use)]
 mod tests;
 
+mod column;
 mod constraints;
 mod layout;
 
@@ -25,6 +26,7 @@ pub(crate) use elidex_plugin::Rect;
 
 use crate::{sanitize, try_get_style, MAX_LAYOUT_DEPTH};
 
+pub use column::{column_of, ColumnPart};
 pub use layout::{
     layout_absolutely_positioned, layout_positioned_children, lays_out_fixed_descendants,
 };

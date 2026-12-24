@@ -1,5 +1,5 @@
 //! Terminal-Z C-2: an atomic inline in a mid-break inline formatting context is
-//! repositioned, with its subtree, to its column (`position_column_fragments`). The lines
+//! repositioned, with its subtree, to its column (`commit_columns`). The lines
 //! of the same context are tested in `mid_break_flow`.
 
 use super::mid_break_flow::LONG_TEXT;
@@ -87,7 +87,7 @@ fn multicol_midbreak_ifc_with_atomic_repositions_box_to_its_column() {
     // Terminal-Z C-2 (atomic-as-fragment): a mid-break IFC containing a static atomic
     // inline (an inline-block) repositions the atomic's `LayoutBox` to its per-column
     // on-line position. The atomic is monolithic ⇒ it lands in exactly ONE column;
-    // `position_column_fragments` repositions its box (and subtree) to the
+    // `commit_columns` repositions its box (and subtree) to the
     // born-absolute target carried by its `AtomicBox` run, and PRUNES it from the
     // generic per-column shift so the column offset is applied exactly once. Pin: the
     // atomic's box origin EQUALS its `AtomicBox` run's folded `inline_start` /
@@ -317,7 +317,7 @@ fn multicol_midbreak_atomic_subtree_follows_box_to_its_column() {
 #[test]
 fn multicol_midbreak_atomic_reposition_is_definitive_only_and_idempotent() {
     // C-2 §2.4: the atomic reposition runs ONLY on the definitive pass
-    // (`position_column_fragments` commit block is `!is_probe`-gated), so it never
+    // (`commit_columns` commit block is `!is_probe`-gated), so it never
     // accumulates probe garbage. Unlike the `InlineFlow`/box-store (separate
     // probe-gated components, protected from a probe so they keep the definitive
     // value), the atomic's geometry lives in its `LayoutBox` — which EVERY pass

@@ -30,7 +30,7 @@ pub struct ColumnFragment {
     /// Per-column snapshots of the **spanning** (mid-break) children laid out in
     /// this column, captured at column-0 base coords **before** the next column's
     /// layout overwrites their `LayoutBox` (the G11 last-column-wins gap).
-    /// `position_column_fragments` commits each (definitive-pass-only), offset to
+    /// `commit_columns` commits each (definitive-pass-only), offset to
     /// this column's inline position. Empty for a column whose children all fit
     /// whole (those use the shifted `LayoutBox`/`InlineFlow`, I-multicol).
     pub box_snapshots: Vec<FragmentSnapshot>,
@@ -49,7 +49,7 @@ pub struct ColumnFragment {
 /// consumes it per-column for a `consumable` direct-child IFC mid-break, terminal-Z
 /// C-1) **and** the drained IFC line carrier
 /// ([`ColumnFlowSlice`]) — this column's per-run-start [`InlineFlowLine`]s at
-/// column-0 base, which `position_column_fragments` folds (offset per column) into
+/// column-0 base, which `commit_columns` folds (offset per column) into
 /// the run-start's `InlineFlow` (the sink render's `emit_inline_flow` consumes,
 /// Z-1b Option D). `flow_groups` is empty unless the multicol's **direct child**
 /// IS the IFC container that broke mid-column (the carrier is written on the IFC
@@ -71,10 +71,12 @@ pub struct FragmentSnapshot {
     /// Drained mid-break atomics to reposition for this column (terminal-Z C-2):
     /// `(entity, inline_abs, block_abs, un-offset origin)` at column-0 base, covering
     /// both static (flow-member) and relpos/sticky (non-member) atomics uniformly.
-    /// `position_column_fragments` adds the column inline offset and moves each
+    /// `commit_columns` adds the column inline offset and moves each
     /// atomic's `LayoutBox` to its per-column on-line position (preserving any baked
     /// relative offset).
     pub atomic_repositions: Vec<(Entity, f32, f32, Point)>,
+    /// Drained atomics that this column laid out.
+    pub atomics: Vec<Entity>,
     /// Drained elements whose line rectangles were made for this column.
     pub line_rects: Vec<Entity>,
 }
@@ -176,7 +178,7 @@ pub fn fill_columns_sequential(
             fragmentation_type: FragmentationType::Column,
         };
 
-        // Always lay out at column 0's position. position_column_fragments
+        // Always lay out at column 0's position. commit_columns
         // in lib.rs shifts columns 1+ to their correct inline offset afterward.
         let col_pos = base_column_position(env.col_ctx);
 
@@ -220,7 +222,7 @@ pub fn fill_columns_sequential(
         //
         // Mid-child break (next == prev AND the child genuinely split here): the
         // child is fragmented mid-way and only partially laid out in this column.
-        // Include it so that position_column_fragments shifts it with this column.
+        // Include it so that commit_columns shifts it with this column.
         //
         // When next > prev, children[prev..next] fit here; a child at `next` that
         // broke out belongs to the NEXT column — the ECS model has one LayoutBox
@@ -242,7 +244,7 @@ pub fn fill_columns_sequential(
         // (`carry_midbreak` = the prior column's break-out); they coincide for the
         // middle column of a 3+-column span, so the break-out slot is dropped when
         // it equals the carry. The column inline-offset is applied at commit in
-        // `position_column_fragments` (render's C-1 fragment-walk then consumes these
+        // `commit_columns` (render's C-1 fragment-walk then consumes these
         // per column for a `consumable` direct-child IFC mid-break).
         let mut box_snapshots = Vec::new();
         let dedup_break_out = break_out_child.filter(|&b| Some(b) != carry_midbreak);
@@ -250,7 +252,7 @@ pub fn fill_columns_sequential(
             if let Some(bf) = snapshot_box(dom, entity) {
                 // Drain (get + remove) the IFC line carrier this mid-break container
                 // wrote for THIS column (the IFC re-ran for this column just above,
-                // overwriting any prior column's carrier). `position_column_fragments`
+                // overwriting any prior column's carrier). `commit_columns`
                 // folds these per-run-start lines into the run-start's `InlineFlow`,
                 // offset to the column's inline position (Z-1b Option D). Drained-only
                 // — render never reads `ColumnFlowSlice`; empty for a non-IFC span.
@@ -263,6 +265,7 @@ pub fn fill_columns_sequential(
                     box_fragment: bf,
                     flow_groups: carrier.flow_groups,
                     atomic_repositions: carrier.atomic_repositions,
+                    atomics: carrier.atomics,
                     line_rects: carrier.line_rects,
                 });
             }
@@ -495,7 +498,7 @@ fn find_tallest_monolithic(dom: &EcsDom, children: &[Entity], wm: WritingModeCon
 
 /// Compute the base (column 0) physical position.
 ///
-/// All columns are laid out at this position; `position_column_fragments`
+/// All columns are laid out at this position; `commit_columns`
 /// in `lib.rs` shifts columns 1+ to their correct inline offset afterward.
 fn base_column_position(ctx: &ColumnLayoutCtx) -> Point {
     ctx.content_origin + ctx.wm.block_vector(ctx.block_offset)

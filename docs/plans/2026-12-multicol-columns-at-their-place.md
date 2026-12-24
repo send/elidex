@@ -89,10 +89,11 @@ Side-store rule of CLAUDE.md: no new store, but a field of a node of `FragmentTr
 
 **What layout records.** Two components (NEW) in elidex-ecs, both "deliberate non-copy" in the clone policy of dom/tree_clone.rs, and one field. `commit_columns` (§5) writes the first and the
 last, in a layout that is not a probe:
-- `InColumn(u32)`. **A run** clears it in one place, right after `collect_inline_items`, in every layout that is not a probe: from every box that the collection classified as `Atomic` or `Inline`
-  (`inline_child`, inline/collect.rs; it returns the list, NEW). `Inline` is also a block or a float in a `span`: its text is in the run. Then **A2** writes it on each atomic of a run that
-  breaks, from the column that wrote its `LayoutBox`. The carrier names them, taken *before* the lines after the break are cut off: a column lays out and packs all that is left of the run
-  (inline/mod.rs:200). So a later column writes over an earlier one, and what is past the cap of 1000 columns has the last column.
+- `InColumn(u32)`. **A run** clears it in one place, in inline/mod.rs behind its call of `collect_inline_items`, in every layout that is not a probe: from every box that `inline_child` calls
+  `Atomic` or `Inline`. `Inline` is also a block or a float in a `span`: its text is in the run. The candidate keys that the collection returns already hold each of them, as a child of an element
+  of the run. The function itself clears nothing: its other four production callers only read (sizes, `innerText`). Then **A2** writes it on each atomic of a run that
+  breaks, from the column that wrote its `LayoutBox`. The carrier names all that the column laid out (`ColumnFlowSlice::atomics`, NEW), also those after the break: a column lays out and packs
+  all that is left of the run (inline/mod.rs). So a later column writes over an earlier one, and what is past the cap of 1000 columns has the last column.
 - `commit_columns` in A2 first clears it from **all children of C** (after `display: contents` is taken out), then writes the atomics. So an old record of a child that was an atomic and is a
   block now does not stay (test in §6).
 - **B** adds the two writers whose first reader is in B. Each child of a broken block box gets it from the child indices of the two tokens, in place of that clearing; **the last column takes
@@ -272,7 +273,9 @@ relative; left: 7px`, sticky; in a `span`; in a relatively positioned `span`; in
 `multicol_midbreak_atomic_vertical_rl_projects_inline_axis` leaves out the `writing-mode` that its paragraph inherits in a document, so it is a page with mixed writing modes and fails with the
 change. B gives its `div` and its `span` `VerticalRl` (not run yet).
 
-**A2 takes the names of the atomics from `atomic_repositions`.** That has those on the lines of the column; what is past the cap of 1000 columns (§4.1) is not in it, and A2 adds it.
+**A2 does not take the names of the atomics from `atomic_repositions`.** That has neither what is past the cap of 1000 columns (§4.1) nor an atomic whose line is in no flow: a static one in a
+relatively positioned `span` that has a block child. So the carrier has a list of all atomics that the column laid out. With the first form such a column had no carrier; its line rectangles,
+which stay at column 0 on main, stay there in A2 too.
 
 **Number of layouts.** Neither PR adds or removes a layout: B changes an argument, A reads tokens. Test in LAY/tests with `TRACK_CHILD`, `TRACK_TOTAL` and `TRACK_DISPATCHES`: each block of page
 2, W of page 4 and P of page 12, with `auto` and `balance`. The first commit of A1 pins the numbers of main; A and B must keep them. Sizes do not depend on the place (stack.rs:98); x may differ
@@ -452,6 +455,8 @@ branch that lands in between and changes block/mod.rs or stack.rs is merged into
 **Rejected** (PM 3099): shifting only the range between two tokens, and a list of the entities placed in each column. **Rejected here**: turning painting on in A only where no box of the chain
 clips. Backgrounds would leave their content over three columns, and B would delete the rule again.
 
-**The PR text of A2 says**: "No page is worse while only this PR is there. Only print after screen changes." **That of A3 says**: "In a box with `overflow` other than `visible` that spans
+**The PR text of A2 says**: "No page is worse while only this PR is there. Only print after screen changes, and where `box-decoration-break: slice` cuts the borders and the background of a
+paragraph that breaks between columns, if going up the node tree from it finds another multicol, or what is left of one, before its own container, and that has another writing mode. There are two
+such pages: a box with `display: contents` between them that was a multicol before, and a container in a shadow tree into which the paragraph is slotted. Main cuts along the wrong axis there." **That of A3 says**: "In a box with `overflow` other than `visible` that spans
 columns, content that stands out of its column is now cut there; it no longer shows through the clip of the next column (row 26)." **That of B says**: "This PR makes no page worse." Confirmed:
 the form of §4.5 (PM 3107); the cut into A2 and A3 (PM 3125); the fragments below C in B, not in A, for the reason in §4.2, and PR Clips (both PM 3130, which corrects PM 3099).

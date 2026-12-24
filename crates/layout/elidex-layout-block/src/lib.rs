@@ -536,7 +536,7 @@ pub struct LayoutInput<'a> {
     /// multicol balanced-fill search probe. Inherited by every child input
     /// (threaded like `layout_generation`), so a multicol nested inside an
     /// ancestor's probe sees `is_probe == true` and **suppresses its standalone
-    /// fragment-tree store write** (`position_column_fragments` is the only store
+    /// fragment-tree store write** (`commit_columns` is the only store
     /// writer; the F1 own-probe invariant covers a multicol's OWN search probe,
     /// this flag covers an ANCESTOR's). `false` on the real (definitive) layout.
     pub is_probe: bool,

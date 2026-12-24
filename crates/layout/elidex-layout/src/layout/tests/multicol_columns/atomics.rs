@@ -12,7 +12,7 @@ fn atomic(name: &'static str, css: &str) -> Tree {
 
 /// Text of this many lines, with one digit in each. The listed lines, counted from 1, have
 /// this content after the digit, and then one more digit.
-fn run(count: usize, inserts: Vec<(usize, Tree)>) -> Tree {
+pub(super) fn run(count: usize, inserts: Vec<(usize, Tree)>) -> Tree {
     let mut tree = Tree::new();
     let mut before = String::new();
     let mut inserts = inserts.into_iter().peekable();

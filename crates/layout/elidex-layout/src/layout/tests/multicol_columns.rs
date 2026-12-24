@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 
 mod atomics;
 mod pages;
+mod records;
 
 const VIEWPORT: Size = Size {
     width: 800.0,
