@@ -122,7 +122,7 @@ impl super::FontDatabase {
     pub(crate) fn is_generic(name: &str) -> bool {
         Index::generic(name).is_some()
     }
-    pub(crate) fn installed(&self, weight: u16, style: Style) -> Arc<[ID]> {
+    fn installed(&self, weight: u16, style: Style) -> Arc<[ID]> {
         let key = (weight, style);
         let cache = || {
             self.index
@@ -187,22 +187,23 @@ impl super::FontDatabase {
             .is_some_and(|cmap| cmap.pages[page / 64] & (1 << (page % 64)) != 0)
     }
 
-    /// `installed` with the last-resort fonts moved to the end and marked `true`.
+    /// The installed faces, with the last-resort fonts at the end and marked `true`.
     ///
     /// Such a font claims every character and draws a placeholder, so it is no match
     /// for CSS Fonts 4 §5.2 step 7. Step 8, for a character no font has, allows its
     /// placeholder or a missing glyph. The first available font supplies the missing
     /// glyph, so a last-resort font is needed only if there is no other font.
-    pub(crate) fn fallback_order<'a>(
-        &'a self,
-        installed: &'a [ID],
-    ) -> impl Iterator<Item = (ID, bool)> + 'a {
+    pub(crate) fn fallback_order(
+        &self,
+        weight: u16,
+        style: Style,
+    ) -> impl Iterator<Item = (ID, bool)> + '_ {
+        let installed = self.installed(weight, style);
         [false, true].into_iter().flat_map(move |last_resort| {
-            let same = move |id: &ID| self.is_last_resort(*id) == last_resort;
-            installed
-                .iter()
-                .copied()
-                .filter(same)
+            let installed = Arc::clone(&installed);
+            (0..installed.len())
+                .map(move |at| installed[at])
+                .filter(move |id| self.is_last_resort(*id) == last_resort)
                 .map(move |id| (id, last_resort))
         })
     }

@@ -76,6 +76,11 @@ impl Cluster<'_> {
     }
 }
 
+/// Whether installed fonts can add nothing: they never match private-use text.
+fn resolved(clusters: &[Cluster<'_>]) -> bool {
+    clusters.iter().all(|c| c.named_only || c.complete())
+}
+
 /// Axis used by both the line packer and the paint pen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShapeAxis {
@@ -266,16 +271,13 @@ impl Segment<'_> {
         }
         // Only search installed fonts for unresolved public text or to obtain
         // first-available metrics and the missing glyph.
-        let mut unresolved = clusters.iter().any(|c| !c.named_only && !c.complete());
-        if unresolved || first.is_none() {
-            let installed = self.db.installed(p.weight, p.style);
-            for (id, last_resort) in self.db.fallback_order(&installed) {
+        if first.is_none() || !resolved(&clusters) {
+            for (id, last_resort) in self.db.fallback_order(p.weight, p.style) {
                 if last_resort && first.is_some() {
                     break;
                 }
                 visit(id, false, &mut first, &mut clusters);
-                unresolved = clusters.iter().any(|c| !c.named_only && !c.complete());
-                if !unresolved && first.is_some() {
+                if first.is_some() && resolved(&clusters) {
                     break;
                 }
             }
