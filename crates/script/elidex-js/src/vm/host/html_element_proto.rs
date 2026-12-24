@@ -70,11 +70,14 @@
 
 #![cfg(feature = "engine")]
 
+mod rendered_text;
+
 use super::super::shape;
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::{NativeFn, VmInner};
+use rendered_text::{inner_text_set, outer_text_set, rendered_text_get};
 
 impl VmInner {
     /// Allocate `HTMLElement.prototype` with `Element.prototype` as
@@ -199,6 +202,16 @@ impl VmInner {
                 native_access_key_set as NativeFn,
             ),
             (self.well_known.lang, native_lang_get, native_lang_set),
+            (
+                self.well_known.inner_text,
+                rendered_text_get,
+                inner_text_set,
+            ),
+            (
+                self.well_known.outer_text,
+                rendered_text_get,
+                outer_text_set,
+            ),
             (self.well_known.title, native_title_get, native_title_set),
             // Enumerated / limited-to-known-values — getter
             // canonicalises (empty / lowercase), setter is verbatim.

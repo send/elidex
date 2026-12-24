@@ -8,9 +8,11 @@ on:
     # Rust CodeQL runs ~10 min per PR on Default setup, dominating merge latency.
     - cron: "0 0 * * 0"
 
+# This runs only on main. A run is finished, not cancelled by the next merge; of
+# the runs that wait behind it only the newest is kept.
 concurrency:
   group: codeql-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   actions: read

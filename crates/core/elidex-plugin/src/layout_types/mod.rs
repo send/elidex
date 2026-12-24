@@ -8,6 +8,20 @@ pub use boxes::{BoxModel, EdgeSizes, InlineClientRects, LayoutBox, LayoutContext
 pub use rect::{CssSize, Rect, Size};
 pub use vectors::{Point, Vector};
 
+/// A string contribution or a required break count. Only counts coalesce
+/// in HTML §3.2.7 get the text steps 4–7.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenderedTextItem {
+    /// Text from a CSS text box.
+    Text(crate::DomString),
+    /// Literal line feed from br or between rows.
+    LineFeed,
+    /// Literal tab between cells.
+    Tab,
+    /// One for a block, two for an HTML paragraph.
+    Required(u8),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

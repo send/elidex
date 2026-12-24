@@ -12,22 +12,9 @@ use elidex_layout_block::helpers::{is_replaced, text_sequence_has_content};
 use elidex_layout_block::inline::rendered_text::{rendered_inline_items, RenderedInline};
 use elidex_layout_block::inline::{inline_child, InlineChild};
 use elidex_layout_block::{composed_children_flat, try_get_style};
-use elidex_plugin::{ComputedStyle, Display, DomString, Visibility};
+use elidex_plugin::{ComputedStyle, Display, Visibility};
 
-/// A string contribution or a required break count. Only counts coalesce
-/// in HTML §3.2.7 get the text steps 4–7.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RenderedTextItem {
-    /// Text from a CSS text box.
-    Text(DomString),
-    /// Literal line feed from br or between rows.
-    LineFeed,
-    /// Literal tab between cells.
-    Tab,
-    /// One for a block, two for an HTML paragraph.
-    Required(u8),
-}
-
+pub use elidex_plugin::RenderedTextItem;
 use RenderedTextItem::{LineFeed, Required, Tab, Text};
 
 /// Collect the rendered contributions of the children of `root` in DOM
