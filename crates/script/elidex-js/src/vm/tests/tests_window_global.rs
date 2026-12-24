@@ -547,13 +547,15 @@ fn assigning_location_forwards_to_href() {
 #[test]
 fn location_setter_checks_its_receiver_and_does_not_throw_on_a_refused_set() {
     with_bound_window(|vm| {
+        // An absolute URL, so that nothing but the receiver check can throw.
         check(
             vm,
             "var set = Object.getOwnPropertyDescriptor(globalThis, 'location').set;
              var other = { location: {} };
-             try { set.call(other, 'x'); false }
+             try { set.call(other, 'https://other.example/'); false }
              catch (e) { e instanceof TypeError && other.location.href === undefined }",
         );
+        assert!(vm.inner.navigation.pending_navigation.is_none());
         check(
             vm,
             "Object.defineProperty(location, 'href', { get() { return 'kept'; }, set: undefined });
