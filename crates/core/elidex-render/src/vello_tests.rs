@@ -25,20 +25,13 @@ fn solid_rect_builds_scene() {
 
 #[test]
 fn image_builds_scene() {
-    use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
     let mut scene = Scene::new();
     let dl = DisplayList(vec![DisplayItem::Image {
         painting_area: Rect::new(10.0, 20.0, 100.0, 50.0),
         pixels: vec![255u8; 4 * 2 * 2].into(), // 2×2 white
         image_width: 2,
         image_height: 2,
-        position: Point::ZERO,
-        size: Size::new(100.0, 50.0),
-        repeat: BgRepeat {
-            x: BgRepeatAxis::NoRepeat,
-            y: BgRepeatAxis::NoRepeat,
-        },
-        gap: Size::ZERO,
+        pattern: crate::TilePattern::new(Rect::new(10., 20., 100., 50.), Size::ZERO, [0.; 4]),
         opacity: 1.0,
     }]);
     build_scene(&mut scene, &dl);
@@ -136,108 +129,19 @@ fn push_pop_clip_builds_scene() {
 
 #[test]
 fn image_repeat_builds_scene() {
-    use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
     let mut scene = Scene::new();
     let dl = DisplayList(vec![DisplayItem::Image {
         painting_area: Rect::new(0.0, 0.0, 200.0, 200.0),
         pixels: vec![255u8; 4 * 2 * 2].into(),
         image_width: 2,
         image_height: 2,
-        position: Point::ZERO,
-        size: Size::new(50.0, 50.0),
-        repeat: BgRepeat {
-            x: BgRepeatAxis::Repeat,
-            y: BgRepeatAxis::Repeat,
-        },
-        gap: Size::ZERO,
+        pattern: crate::TilePattern::new(Rect::new(0., 0., 50., 50.), Size::new(50., 50.), [0.; 4]),
         opacity: 1.0,
     }]);
     build_scene(&mut scene, &dl);
 }
 
-#[test]
-fn tile_positions_no_repeat() {
-    use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
-    let area = Rect::new(0.0, 0.0, 400.0, 300.0);
-    let repeat = BgRepeat {
-        x: BgRepeatAxis::NoRepeat,
-        y: BgRepeatAxis::NoRepeat,
-    };
-    let positions = compute_tile_positions(
-        &area,
-        &Point::new(10.0, 20.0),
-        &Size::new(100.0, 50.0),
-        &Size::ZERO,
-        &repeat,
-    );
-    assert_eq!(positions.len(), 1);
-    assert_eq!(positions[0], Vector::new(10.0, 20.0));
-}
-
-#[test]
-fn tile_positions_repeat() {
-    use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
-    let area = Rect::new(0.0, 0.0, 200.0, 100.0);
-    let repeat = BgRepeat {
-        x: BgRepeatAxis::Repeat,
-        y: BgRepeatAxis::Repeat,
-    };
-    let positions = compute_tile_positions(
-        &area,
-        &Point::ZERO,
-        &Size::new(50.0, 50.0),
-        &Size::ZERO,
-        &repeat,
-    );
-    assert_eq!(positions.len(), 8);
-    // All visible tiles must intersect the painting area
-    for p in &positions {
-        assert!(p.x < 200.0 && p.y < 100.0);
-    }
-}
-
-/// A tile outside the area would take the place of a visible one in the limit.
-#[test]
-fn repeated_tiles_start_at_the_first_visible_one() {
-    use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
-    let repeat = BgRepeat {
-        x: BgRepeatAxis::Repeat,
-        y: BgRepeatAxis::Repeat,
-    };
-    let tiles = |area: f32, at: f32, tile: f32, gap: f32| {
-        compute_tile_positions(
-            &Rect::new(0.0, 0.0, area, area),
-            &Point::new(at, at),
-            &Size::new(tile, tile),
-            &Size::new(gap, gap),
-            &repeat,
-        )
-    };
-    let all = tiles(100.0, 0.0, 1.0, 0.0);
-    assert_eq!(all.len(), 10_000);
-    assert_eq!(all[0], Vector::new(0.0, 0.0));
-    assert_eq!(all[9_999], Vector::new(99.0, 99.0));
-
-    let row = |at: f32, gap: f32| -> Vec<f32> {
-        let all = tiles(40.0, at, 10.0, gap);
-        all.iter()
-            .filter(|t| t.y == all[0].y)
-            .map(|t| t.x)
-            .collect()
-    };
-    assert_eq!(row(3.0, 0.0), [-7.0, 3.0, 13.0, 23.0, 33.0]);
-    // At 4 the gap of 5 is before the first tile; at 8 the tile before it shows.
-    assert_eq!(row(-10.0, 5.0), [5.0, 20.0, 35.0]);
-    assert_eq!(row(-11.0, 5.0), [4.0, 19.0, 34.0]);
-    assert_eq!(row(4.0, 5.0), [4.0, 19.0, 34.0]);
-    assert_eq!(row(8.0, 5.0), [-7.0, 8.0, 23.0, 38.0]);
-
-    // The limit holds for the product of both axes.
-    assert_eq!(tiles(20_000.0, 0.0, 2.0, 0.1).len(), 10_000);
-}
-
-/// The image of an ordinary block whose first row and column are partly outside: 100
-/// tiles per axis show, and all fit in the limit, the last row too.
+/// The first row and column are partially outside the painting area.
 #[test]
 fn background_of_a_block_is_filled_to_its_end() {
     use elidex_ecs::{Attributes, BackgroundImages, EcsDom, ImageData};
@@ -277,107 +181,18 @@ fn background_of_a_block_is_filled_to_its_end() {
         .unwrap();
 
     let list = crate::build_display_list(&dom, &elidex_text::FontDatabase::new());
-    let tiles: Vec<Vec<Vector>> = list
-        .iter()
-        .filter_map(|item| match item {
-            DisplayItem::Image {
-                painting_area,
-                position,
-                size,
-                gap,
-                repeat,
-                ..
-            } => Some(compute_tile_positions(
-                painting_area,
-                position,
-                size,
-                gap,
-                repeat,
-            )),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(tiles.len(), 1);
-    assert_eq!(tiles[0].len(), 10_000);
-    assert_eq!(tiles[0][0], Vector::new(-0.5, -0.5));
-    assert_eq!(tiles[0][9_999], Vector::new(98.5, 98.5));
-}
-
-#[test]
-fn tile_positions_large_offsets_preserve_phase() {
-    use elidex_plugin::background::BgRepeatAxis::{Repeat, Round};
-    for mode in [Repeat, Round] {
-        for origin in [33_554_432., -33_554_432.] {
-            assert_eq!(axis_tile_positions(mode, origin, 1., 0., 2.), [0., 1.]);
-        }
-        assert_eq!(
-            axis_tile_positions(mode, 33_554_432., 3., 0., 6.),
-            [-1., 2., 5.]
-        );
-        assert_eq!(
-            axis_tile_positions(mode, -33_554_432., 3., 0., 6.),
-            [-2., 1., 4.]
-        );
-        assert_eq!(
-            axis_tile_positions(mode, 0., f32::MIN_POSITIVE, 0., 1.).len(),
-            MAX_TILES
-        );
-    }
-}
-
-#[test]
-fn tile_positions_reject_invalid_geometry() {
-    use elidex_plugin::background::BgRepeatAxis::Repeat;
-    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-        assert!(axis_tile_positions(Repeat, 0., 1., invalid, 2.).is_empty());
-        assert!(axis_tile_positions(Repeat, invalid, 1., 0., 2.).is_empty());
-    }
-    for invalid in [0., -1., f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-        assert!(axis_tile_positions(Repeat, 0., invalid, 0., 2.).is_empty());
-        assert!(axis_tile_positions(Repeat, 0., 1., 0., invalid).is_empty());
-    }
-}
-
-#[test]
-fn tile_positions_space() {
-    use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
-    let area = Rect::new(0.0, 0.0, 250.0, 100.0);
-    let repeat = BgRepeat {
-        x: BgRepeatAxis::Space,
-        y: BgRepeatAxis::NoRepeat,
+    let [DisplayItem::Image {
+        painting_area,
+        pattern,
+        ..
+    }] = list.0.as_slice()
+    else {
+        panic!()
     };
-    let positions = compute_tile_positions(
-        &area,
-        &Point::ZERO,
-        &Size::new(100.0, 50.0),
-        &Size::ZERO,
-        &repeat,
-    );
-    // floor(250/100) = 2 tiles in x, 1 in y → 2 tiles
-    assert_eq!(positions.len(), 2);
-    // First tile at x=0, second at x=150 (50px space between)
-    assert!((positions[0].x).abs() < 0.1);
-    assert!((positions[1].x - 150.0).abs() < 0.1);
-}
-
-#[test]
-fn tile_positions_round() {
-    use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
-    let area = Rect::new(0.0, 0.0, 250.0, 100.0);
-    let repeat = BgRepeat {
-        x: BgRepeatAxis::Round,
-        y: BgRepeatAxis::NoRepeat,
-    };
-    // round(250/100) = 3 tiles, each 250/3 ≈ 83.3px
-    let positions = compute_tile_positions(
-        &area,
-        &Point::ZERO,
-        &Size::new(100.0, 50.0),
-        &Size::ZERO,
-        &repeat,
-    );
-    // Must have at least 3 tiles covering the 250px area with ~83px tiles
-    assert!(positions.len() >= 3);
+    assert_eq!(*painting_area, Rect::new(5., 5., 99., 99.));
+    assert_eq!(pattern.tile, Rect::new(4.5, 4.5, 1., 1.));
+    assert_eq!(pattern.step, Size::new(1., 1.));
+    build_scene(&mut Scene::new(), &list);
 }
 
 #[test]
@@ -627,37 +442,29 @@ fn iframe_sub_transform_scales_offset_under_content_root() {
 
 #[test]
 fn infinite_calc_offsets_produce_bounded_tiles() {
-    use elidex_plugin::background::{BgPositionAxis, BgRepeat};
-    use elidex_plugin::ComputedStyle;
-    for expected in [f32::MAX, f32::MIN] {
-        let mut dom = elidex_ecs::EcsDom::new();
+    use elidex_ecs::{Attributes, EcsDom};
+    for sign in ["", "-"] {
+        let mut dom = EcsDom::new();
         let doc = dom.create_document_root();
-        let node = dom.create_element_ownerless_fixture("html", elidex_ecs::Attributes::default());
+        let node = dom.create_element_ownerless_fixture("html", Attributes::default());
         assert!(dom.append_child(doc, node));
-        dom.set_attribute(
-            node,
-            "style",
-            format!("background-position:calc({}px / 0) 0", expected.signum()),
-        );
-        elidex_style::resolve_styles(&mut dom, &[], Size::new(800., 600.));
-        let style = dom.world().get::<&ComputedStyle>(node).unwrap();
-        let BgPositionAxis::Length(origin) = style.backgrounds().positions.values()[0].x else {
+        dom.set_attribute(node,"style",format!("display:block;background-image:linear-gradient(red,blue);background-size:16px 16px;background-position:calc({sign}1px / 0) 0"));
+        elidex_style::resolve_styles(&mut dom, &[], Size::new(100., 100.));
+        dom.world_mut()
+            .insert_one(
+                node,
+                elidex_plugin::LayoutBox {
+                    content: Rect::new(0., 0., 100., 100.),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let list = crate::build_display_list(&dom, &FontDatabase::new());
+        let [DisplayItem::LinearGradient { pattern, .. }] = list.0.as_slice() else {
             panic!()
         };
-        assert_eq!(origin, expected);
-        let (tx, rx) = std::sync::mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            let tiles = compute_tile_positions(
-                &Rect::new(0., 0., 100., 100.),
-                &Point::new(origin, 0.),
-                &Size::new(16., 16.),
-                &Size::ZERO,
-                &BgRepeat::default(),
-            );
-            tx.send(tiles.len()).unwrap();
-        });
-        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(2)), Ok(49));
-        worker.join().unwrap();
+        assert_eq!(pattern.tile.origin.x.abs(), 0.);
+        build_scene(&mut Scene::new(), &list);
     }
 }
 

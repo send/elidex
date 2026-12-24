@@ -763,25 +763,33 @@ fn row_background_layers_paint_back_to_front_in_each_cell() {
 fn a_spanning_cell_is_filled_by_the_image_of_its_row() {
     let image = "#r1 { background-image: linear-gradient(red, blue) } \
                  table { border-spacing: 0; width: 80px }";
-    for (css, expected) in [
-        ("", vec![0., 30., 0.]),
-        ("#r1 { background-repeat: no-repeat }", vec![0., 0.]),
+    for (css, step) in [
+        ("", Size::new(80., 30.)),
+        ("#r1 { background-repeat: no-repeat }", Size::ZERO),
     ] {
         let p = page(SPANNING, &format!("{image} {css}"));
         assert_eq!(rect(&p, "a"), Some(Rect::new(0., 0., 40., 60.)));
-        let areas: Vec<Rect> = p
+        let layers: Vec<_> = p
             .display_list
             .iter()
             .filter_map(|item| match item {
-                DisplayItem::LinearGradient { painting_area, .. } => Some(*painting_area),
+                DisplayItem::LinearGradient {
+                    painting_area,
+                    pattern,
+                    ..
+                } => Some((*painting_area, pattern.tile, pattern.step)),
                 _ => None,
             })
             .collect();
-        let expected: Vec<Rect> = expected
-            .into_iter()
-            .map(|y| Rect::new(0., y, 80., 30.))
-            .collect();
-        assert_eq!(areas, expected, "{css}");
+        let tile = Rect::new(0., 0., 80., 30.);
+        assert_eq!(
+            layers,
+            [
+                (Rect::new(0., 0., 40., 60.), tile, step),
+                (Rect::new(40., 0., 40., 30.), tile, step)
+            ],
+            "{css}"
+        );
     }
 }
 

@@ -1,5 +1,6 @@
 //! Background, border, image, and list marker painting.
 
+mod geometry;
 #[cfg(test)]
 mod tests;
 mod track;
@@ -67,22 +68,7 @@ pub(crate) fn emit_background(
     // CSS Backgrounds 3 §2.2: the last image slot determines the color clip.
     let color = apply_opacity(bg, opacity);
     if color.a > 0 {
-        let (rect, border_radii) = match lists.color_clip() {
-            BoxArea::BorderBox => (lb.border_box(), border_radii),
-            BoxArea::PaddingBox => (
-                lb.padding_box(),
-                compute_inner_radii(border_radii, &lb.border()),
-            ),
-            BoxArea::ContentBox => {
-                let mut inset = lb.border();
-                let padding = lb.padding();
-                inset.left += padding.left;
-                inset.right += padding.right;
-                inset.top += padding.top;
-                inset.bottom += padding.bottom;
-                (lb.content(), compute_inner_radii(border_radii, &inset))
-            }
-        };
+        let (rect, border_radii) = clip_box(lb, lists.color_clip(), border_radii);
         let has_radius = border_radii.iter().any(|r| *r > 0.0);
         if has_radius {
             dl.push(DisplayItem::RoundedRect {
@@ -99,13 +85,13 @@ pub(crate) fn emit_background(
     if style.background_lists.is_none() {
         return;
     }
-    let painting_area = lb.padding_box();
-
     for (i, layer) in lists.layers().enumerate().rev() {
         emit_bg_layer(
             &layer,
             i,
-            painting_area,
+            lb,
+            border_radii,
+            None,
             opacity,
             bg_images,
             decoration_offset,
@@ -114,10 +100,29 @@ pub(crate) fn emit_background(
     }
 }
 
+fn clip_box(lb: &dyn BoxModel, area: BoxArea, border_radii: [f32; 4]) -> (Rect, [f32; 4]) {
+    match area {
+        BoxArea::BorderBox => (lb.border_box(), border_radii),
+        BoxArea::PaddingBox => (
+            lb.padding_box(),
+            compute_inner_radii(border_radii, &lb.border()),
+        ),
+        BoxArea::ContentBox => {
+            let mut inset = lb.border();
+            let padding = lb.padding();
+            inset.left += padding.left;
+            inset.right += padding.right;
+            inset.top += padding.top;
+            inset.bottom += padding.bottom;
+            (lb.content(), compute_inner_radii(border_radii, &inset))
+        }
+    }
+}
+
 /// Resolve background-size to concrete pixel dimensions.
 ///
-/// CSS Backgrounds Level 3 §3.9: the concrete size depends on the intrinsic
-/// image dimensions and the painting area.
+/// CSS Backgrounds Level 3 §2.9: the concrete size depends on the intrinsic
+/// image dimensions and the positioning area.
 #[must_use]
 fn resolve_bg_size(size: &BgSize, painting_area: &Rect, img_w: u32, img_h: u32) -> Size {
     #[allow(clippy::cast_precision_loss)]
@@ -152,26 +157,27 @@ fn resolve_bg_size(size: &BgSize, painting_area: &Rect, img_w: u32, img_h: u32) 
                     if iw > 0.0 {
                         Size::new(w, w * ih / iw)
                     } else {
-                        Size::new(w, ih)
+                        Size::new(w, ph)
                     }
                 }
                 (None, Some(h)) => {
                     if ih > 0.0 {
                         Size::new(h * iw / ih, h)
                     } else {
-                        Size::new(iw, h)
+                        Size::new(pw, h)
                     }
                 }
+                (None, None) if img_w == 0 => painting_area.size,
                 (None, None) => Size::new(iw, ih), // auto auto = intrinsic size
             }
         }
     }
 }
 
-/// Resolve background-position to an offset within the painting area.
+/// Resolve background-position to an offset within the positioning area.
 ///
-/// CSS Backgrounds Level 3 §3.6: percentage positions refer to the difference
-/// between the painting area and image size.
+/// CSS Backgrounds Level 3 §2.6: percentage positions refer to the difference
+/// between the positioning area and image size.
 #[must_use]
 fn resolve_bg_position(pos: &BgPosition, painting_area: &Rect, img_size: Size) -> Point {
     let x = resolve_position_axis(&pos.x, painting_area.size.width, img_size.width);
@@ -188,48 +194,55 @@ fn resolve_position_axis(axis: &BgPositionAxis, area_dim: f32, img_dim: f32) -> 
     }
 }
 
-/// Emit a single background image layer.
-///
-/// `decoration_offset` (css-break-3 §5.4.1) shifts the resolved position so a
-/// `box-decoration-break: slice` fragment's tiling phase stays continuous across
-/// the break; `Vector::ZERO` on the common path leaves the position unchanged.
+/// Backgrounds 3 §§2.4, 2.6–2.9. Table tracks substitute the cell for the clip.
+#[allow(clippy::too_many_arguments)]
 fn emit_bg_layer(
     layer: &BackgroundLayer<'_>,
     index: usize,
-    painting_area: Rect,
+    lb: &dyn BoxModel,
+    border_radii: [f32; 4],
+    part: Option<Rect>,
     opacity: f32,
     bg_images: Option<&BackgroundImages>,
     decoration_offset: Vector,
     dl: &mut DisplayList,
 ) {
-    match layer.image {
+    let image = match layer.image {
+        BackgroundImage::None => return,
         BackgroundImage::Url(_) => {
-            if let Some(bg_imgs) = bg_images {
-                if let Some(Some(img_data)) = bg_imgs.layers.get(index) {
-                    if img_data.width > 0 && img_data.height > 0 {
-                        let size = resolve_bg_size(
-                            layer.size,
-                            &painting_area,
-                            img_data.width,
-                            img_data.height,
-                        );
-                        let position = resolve_bg_position(layer.position, &painting_area, size)
-                            + decoration_offset;
-                        dl.push(DisplayItem::Image {
-                            painting_area,
-                            pixels: img_data.pixels.clone(),
-                            image_width: img_data.width,
-                            image_height: img_data.height,
-                            position,
-                            size,
-                            repeat: layer.repeat.clone(),
-                            gap: Size::ZERO,
-                            opacity,
-                        });
-                    }
-                }
+            let Some(Some(image)) = bg_images.and_then(|bg| bg.layers.get(index)) else {
+                return;
+            };
+            if image.width == 0 || image.height == 0 {
+                return;
             }
+            Some(image)
         }
+        _ => None,
+    };
+    let Some((clip, pattern)) = geometry::resolve(
+        lb,
+        border_radii,
+        part,
+        layer,
+        image.map(|im| (im.width, im.height)),
+        decoration_offset,
+    ) else {
+        return;
+    };
+    if let Some(img) = image {
+        dl.push(DisplayItem::Image {
+            painting_area: clip,
+            pattern,
+            pixels: img.pixels.clone(),
+            image_width: img.width,
+            image_height: img.height,
+            opacity,
+        });
+        return;
+    }
+    let painting_area = pattern.tile;
+    match layer.image {
         BackgroundImage::LinearGradient(lg) => {
             let stops: Vec<(f32, CssColor)> = lg
                 .stops
@@ -237,7 +250,8 @@ fn emit_bg_layer(
                 .map(|s| (s.position, apply_opacity(s.color, opacity)))
                 .collect();
             dl.push(DisplayItem::LinearGradient {
-                painting_area,
+                painting_area: clip,
+                pattern,
                 angle: lg.angle,
                 stops,
                 repeating: lg.repeating,
@@ -264,7 +278,8 @@ fn emit_bg_layer(
                 .map(|s| (s.position, apply_opacity(s.color, opacity)))
                 .collect();
             dl.push(DisplayItem::RadialGradient {
-                painting_area,
+                painting_area: clip,
+                pattern,
                 center,
                 radii: Size::new(rx, ry),
                 stops,
@@ -280,7 +295,8 @@ fn emit_bg_layer(
                 .map(|s| (s.position, apply_opacity(s.color, opacity)))
                 .collect();
             dl.push(DisplayItem::ConicGradient {
-                painting_area,
+                painting_area: clip,
+                pattern,
                 center,
                 start_angle: cg.start_angle,
                 end_angle: cg.end_angle,
@@ -289,7 +305,7 @@ fn emit_bg_layer(
                 opacity,
             });
         }
-        BackgroundImage::None | _ => {}
+        _ => {}
     }
 }
 

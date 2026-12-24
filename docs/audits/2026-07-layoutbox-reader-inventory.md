@@ -185,7 +185,7 @@ are in the **`elidex-js` host closures** — this is the current live observer-g
 | `elidex-shell/.../content/event_handlers.rs:807` `try_route_click_to_iframe` | get<&LayoutBox> → `.content.origin` | iframe click-routing offset (parent→child point translation) | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/iframe/lifecycle.rs:267` `check_lazy_iframes` | get<&LayoutBox> → `.content.origin`/`.size` | lazy-iframe viewport-proximity (200px margin) | screen-post-layout | pending-migration | C-3d |
 
-### `elidex-render` — render residual → **C-3e** (26 reader sites, 18 rows)
+### `elidex-render` — render residual → **C-3e** (29 reader sites, 21 rows)
 
 Render is a **consumer** (paints from geometry), not a producer. It **already** consumes the
 fragment store for consumable multicol on the **screen** path (C-1, `walk.rs:207–218`); the
@@ -210,10 +210,13 @@ the per-page `LayoutBox` path "until paged×multicol store unification" — so C
 | `builder/walk.rs:767` list marker | get<&LayoutBox> → `&child_lb` | passes to `emit_list_marker_with_counter` | | pending-migration | C-3e |
 | `builder/paint/mod.rs:789-792` `find_nearest_layout_box` | fn→`Option<LayoutBox>`, get<&LayoutBox> | inline-text anchor (seed 5) | **selection problem, no store signal** — `box_fragments(ancestor)` yields N; nothing maps an inline run to its column (I-lines) | pending-migration | C-3e |
 | `builder/transform.rs:19` `element_transform` | helper-param `&LayoutBox` → `.border_box()` | computes the PushTransform basis | render is the transform *producer*; reads pre-transform (correct) | pending-migration | C-3e |
-| `builder/paint/mod.rs:56` `emit_background` | helper-param `&dyn BoxModel` | `.border_box()`,`.padding_box()` | | pending-migration | C-3e |
+| `builder/paint/mod.rs` `emit_background` | helper-param `&dyn BoxModel` | forwards to color clip and layers | | pending-migration | C-3e |
+| `builder/paint/mod.rs` `clip_box` | helper-param `&dyn BoxModel` | border, padding and content boxes and insets | | pending-migration | C-3e |
+| `builder/paint/mod.rs` `emit_bg_layer` | helper-param `&dyn BoxModel` | forwards to layer geometry | | pending-migration | C-3e |
+| `builder/paint/geometry.rs` `resolve` | helper-param `&dyn BoxModel` | positioning box and clip for each layer | | pending-migration | C-3e |
 | `builder/paint/mod.rs:376` `emit_borders` | helper-param `&dyn BoxModel` | `.border_box()`,`.border()`,`.padding_box()` | | pending-migration | C-3e |
 | `builder/walk.rs` `emit_backgrounds_of_tracks` | get<&LayoutBox> of the row and the row group, helper-param `&LayoutBox` of the cell | a cell draws the backgrounds of its tracks (CSS Tables 3 §5.3.2) | N=1 only | pending-migration | C-3e |
-| `builder/paint/track.rs` `emit_track_background` | helper-params `&dyn BoxModel` (track, cell) | `.padding_box()` of the track, `.border_box()` of the cell | | pending-migration | C-3e |
+| `builder/paint/track.rs` `emit_track_background` | helper-params `&dyn BoxModel` (track, cell) | forwards track to layer geometry, `.border_box()` of the cell | | pending-migration | C-3e |
 | `builder/slice.rs:79` `sliced_box` | helper-param `&dyn BoxModel` | slices a fragment's edges | | pending-migration | C-3e |
 | `builder/paint/mod.rs:599` `emit_list_marker_with_counter` | helper-param `&LayoutBox` → `.content.origin` | | | pending-migration | C-3e |
 | `builder/paint/mod.rs:672` `emit_text_marker` | helper-param `&LayoutBox` → `.content.origin` | | | pending-migration | C-3e |
