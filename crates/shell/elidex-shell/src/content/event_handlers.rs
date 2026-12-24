@@ -18,6 +18,7 @@ use super::form_input::{
     handle_form_reset, handle_form_submit, handle_label_click, toggle_checkbox_if_needed,
 };
 use super::ContentState;
+use crate::key_dispatch::KeyDispatch;
 
 /// Clear `:active` state from all entities in the active chain.
 fn clear_active_chain(state: &mut ContentState) {
@@ -267,18 +268,13 @@ pub(super) fn handle_key(
     mods: ModifierState,
 ) {
     // Route keyboard events to focused iframe if applicable.
-    if try_route_key_to_iframe(state, event_type, key, code, repeat, mods) {
-        state.re_render();
-        state.send_display_list();
+    if let Some(changed) = try_route_key_to_iframe(state, event_type, key, code, repeat, mods) {
+        if changed {
+            state.re_render();
+            state.send_display_list();
+        }
         return;
     }
-
-    // The focused element (from the canonical FOCUS bit); `current_focus`
-    // filters connectedness, so a despawned/detached prior target is
-    // naturally absent — no stale-target field to clear.
-    let Some(target) = current_focus(&state.pipeline.dom, state.pipeline.document) else {
-        return;
-    };
 
     let init = KeyboardEventInit {
         key: key.to_string(),
@@ -290,15 +286,20 @@ pub(super) fn handle_key(
         shift_key: mods.shift,
     };
 
-    let mut event = DispatchEvent::new_composed(event_type, target);
-    event.payload = EventPayload::Keyboard(init);
-
-    let default_prevented = state.pipeline.dispatch_event(&mut event);
+    let KeyDispatch {
+        focused,
+        dispatched,
+        default_prevented,
+    } = state.pipeline.dispatch_key_event(event_type, init);
 
     // Tab/Shift+Tab: move focus to next/previous focusable element.
     if event_type == "keydown" && !default_prevented && key == "Tab" {
         let forward = !mods.shift;
-        if let Some(next) = find_next_focusable(state, forward) {
+        let next = find_next_focusable(state, forward);
+        if next.is_none() && !dispatched {
+            return;
+        }
+        if let Some(next) = next {
             // When `next` is an in-process `<iframe>`, §6.6.3 sequential focus
             // navigation should descend into the frame's own focus scope (the
             // flattened tabindex-ordered navigation order treats the frame's
@@ -318,8 +319,13 @@ pub(super) fn handle_key(
         return;
     }
 
-    // If keydown was not prevented, process form control input.
-    if event_type == "keydown" && !default_prevented {
+    if !dispatched {
+        return;
+    }
+
+    // If keydown was not prevented, process form control input, on the element
+    // that had focus before the dispatch.
+    if let Some(target) = focused.filter(|_| event_type == "keydown" && !default_prevented) {
         let control_info = state
             .pipeline
             .dom
@@ -428,8 +434,8 @@ fn find_next_focusable(state: &mut ContentState, forward: bool) -> Option<elidex
         return None;
     }
 
-    let current_idx = current_focus(&state.pipeline.dom, state.pipeline.document)
-        .and_then(|target| focusables.iter().position(|&e| e == target));
+    let current = current_focus(&state.pipeline.dom, state.pipeline.document);
+    let current_idx = current.and_then(|target| focusables.iter().position(|&e| e == target));
 
     match current_idx {
         Some(idx) => {
@@ -440,6 +446,9 @@ fn find_next_focusable(state: &mut ContentState, forward: bool) -> Option<elidex
             };
             Some(focusables[next])
         }
+        // With nothing focused the starting point is the Document (§6.6.5):
+        // backward navigation then begins at the last area.
+        None if current.is_none() && !forward => focusables.last().copied(),
         None => Some(focusables[0]),
     }
 }
@@ -880,7 +889,8 @@ pub(super) fn try_route_click_to_iframe(
     true
 }
 
-/// Route keyboard events to the focused iframe. Returns `true` if routed.
+/// Route keyboard events to the focused iframe. `None` if not routed; else
+/// whether the parent has a frame to ship.
 pub(super) fn try_route_key_to_iframe(
     state: &mut ContentState,
     event_type: &str,
@@ -888,12 +898,10 @@ pub(super) fn try_route_key_to_iframe(
     code: &str,
     repeat: bool,
     mods: ModifierState,
-) -> bool {
+) -> Option<bool> {
     use super::iframe::{BrowserToIframe, IframeHandle};
 
-    let Some(iframe_entity) = state.focused_iframe else {
-        return false;
-    };
+    let iframe_entity = state.focused_iframe?;
     // Gate on the parent document's canonical `FOCUS` bit, not just this side
     // field: a parent-side `HTMLElement.focus()` (e.g. from a timer / postMessage
     // handler) can move the parent's focused area off the `<iframe>` element
@@ -905,33 +913,30 @@ pub(super) fn try_route_key_to_iframe(
     // top-level click's `focused_iframe.take()` + `blur_iframe_focus` still runs
     // the iframe's deferred blur.
     if current_focus(&state.pipeline.dom, state.pipeline.document) != Some(iframe_entity) {
-        return false;
+        return None;
     }
     let Some(entry) = state.iframes.get_mut(iframe_entity) else {
         state.focused_iframe = None;
-        return false;
+        return None;
     };
 
     match &mut entry.handle {
         IframeHandle::InProcess(iframe) => {
-            // The iframe's focused element, read from the canonical FOCUS bit
-            // in its own `EcsDom` (connectedness-filtered by `current_focus`).
-            if let Some(target) = current_focus(&iframe.pipeline.dom, iframe.pipeline.document) {
-                let init = elidex_plugin::KeyboardEventInit {
-                    key: key.to_string(),
-                    code: code.to_string(),
-                    repeat,
-                    alt_key: mods.alt,
-                    ctrl_key: mods.ctrl,
-                    meta_key: mods.meta,
-                    shift_key: mods.shift,
-                };
-                let mut event =
-                    elidex_script_session::DispatchEvent::new_composed(event_type, target);
-                event.payload = elidex_plugin::EventPayload::Keyboard(init);
-                iframe.pipeline.dispatch_event(&mut event);
-                iframe.needs_render = true;
-            }
+            let init = elidex_plugin::KeyboardEventInit {
+                key: key.to_string(),
+                code: code.to_string(),
+                repeat,
+                alt_key: mods.alt,
+                ctrl_key: mods.ctrl,
+                meta_key: mods.meta,
+                shift_key: mods.shift,
+            };
+            let dispatched = iframe
+                .pipeline
+                .dispatch_key_event(event_type, init)
+                .dispatched;
+            iframe.needs_render |= dispatched;
+            Some(dispatched)
         }
         IframeHandle::OutOfProcess(oop) => {
             // Forward both keydown and keyup to OOP iframes (B5 fix).
@@ -942,10 +947,9 @@ pub(super) fn try_route_key_to_iframe(
                 repeat,
                 mods,
             });
+            Some(true)
         }
     }
-
-    true
 }
 
 #[cfg(test)]

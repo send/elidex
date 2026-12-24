@@ -233,7 +233,7 @@ impl Fx {
         self.dom.world_mut().insert_one(
             e,
             ImageData {
-                pixels: Arc::new(vec![0u8; 60 * 30 * 4]),
+                pixels: vec![0u8; 60 * 30 * 4].into(),
                 width: 60,
                 height: 30,
             },

@@ -780,6 +780,10 @@ mod test_support;
 mod content_tests;
 
 #[cfg(test)]
+#[path = "../content_key_target_tests.rs"]
+mod key_target_tests;
+
+#[cfg(test)]
 #[path = "../content_button_tests.rs"]
 mod button_tests;
 

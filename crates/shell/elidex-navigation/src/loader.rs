@@ -510,7 +510,7 @@ fn decode_image(bytes: &[u8]) -> Result<ImageData, image::ImageError> {
     let rgba = img.to_rgba8();
     let (width, height) = rgba.dimensions();
     Ok(ImageData {
-        pixels: Arc::new(rgba.into_raw()),
+        pixels: rgba.into_raw().into(),
         width,
         height,
     })

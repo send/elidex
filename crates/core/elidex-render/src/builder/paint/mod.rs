@@ -4,8 +4,6 @@
 mod tests;
 mod track;
 
-use std::sync::Arc;
-
 use elidex_ecs::{BackgroundImages, EcsDom, Entity};
 use elidex_plugin::background::{
     BackgroundImage, BackgroundLayer, BgPosition, BgPositionAxis, BgSize, BoxArea,
@@ -219,7 +217,7 @@ fn emit_bg_layer(
                             + decoration_offset;
                         dl.push(DisplayItem::Image {
                             painting_area,
-                            pixels: Arc::clone(&img_data.pixels),
+                            pixels: img_data.pixels.clone(),
                             image_width: img_data.width,
                             image_height: img_data.height,
                             position,

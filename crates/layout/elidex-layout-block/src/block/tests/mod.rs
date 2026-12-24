@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use super::*;
 use elidex_ecs::{Attributes, ImageData};
 use elidex_plugin::{
@@ -132,7 +130,7 @@ fn make_dom_with_image(style: ComputedStyle, img_w: u32, img_h: u32) -> (EcsDom,
     dom.world_mut().insert_one(
         img,
         ImageData {
-            pixels: Arc::new(vec![0u8; (img_w * img_h * 4) as usize]),
+            pixels: vec![0u8; (img_w * img_h * 4) as usize].into(),
             width: img_w,
             height: img_h,
         },
