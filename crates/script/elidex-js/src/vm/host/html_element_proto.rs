@@ -70,11 +70,14 @@
 
 #![cfg(feature = "engine")]
 
+mod rendered_text;
+
 use super::super::shape;
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::{NativeFn, VmInner};
+use rendered_text::{inner_text_set, outer_text_set, rendered_text_get};
 
 impl VmInner {
     /// Allocate `HTMLElement.prototype` with `Element.prototype` as
@@ -962,56 +965,3 @@ fn native_tab_index_set(
 // shared by the VM `tabIndex` getter, the dom-api `is_focusable` predicate, and
 // the shell's focus reconciler (one focusable-area algorithm, one home — the
 // Layering mandate; one tabindex parse, one home — one-issue-one-way).
-
-// HTML §3.2.7. A borrowed accessor can receive an SVG element, so
-// check the namespace before invoking user code through ToString.
-fn rendered_text_receiver(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    name: &'static str,
-) -> Result<elidex_ecs::Entity, VmError> {
-    let entity = require_html_element_receiver(ctx, this, name)?;
-    if !ctx.host().dom().is_html_namespace(entity) {
-        return Err(VmError::type_error("Expected an HTMLElement"));
-    }
-    Ok(entity)
-}
-
-fn rendered_text_get(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    _: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let entity = rendered_text_receiver(ctx, this, "innerText")?;
-    super::dom_bridge::invoke_dom_api(ctx, "innerText.get", entity, &[])
-}
-
-fn inner_text_set(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    set_rendered_text(ctx, this, args, "innerText.set")
-}
-
-fn outer_text_set(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    set_rendered_text(ctx, this, args, "outerText.set")
-}
-
-fn set_rendered_text(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-    name: &'static str,
-) -> Result<JsValue, VmError> {
-    let entity = rendered_text_receiver(ctx, this, name)?;
-    let value = super::super::coerce::to_string(
-        ctx.vm,
-        args.first().copied().unwrap_or(JsValue::Undefined),
-    )?;
-    super::dom_bridge::invoke_dom_api(ctx, name, entity, &[JsValue::String(value)])
-}

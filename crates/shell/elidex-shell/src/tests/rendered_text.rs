@@ -88,10 +88,14 @@ fn outer_text_merges_both_edges_in_order_and_retains_an_empty_text() {
 #[test]
 fn html_receiver_check_precedes_coercion() {
     check(
-        "<div id=box></div><svg id=other></svg>",
+        "<div id=box></div><svg id=other></svg><math id=math></math>",
         "",
         r"
         var other=document.getElementById('other'), called=false;
+        eq(other.innerText,undefined);
+        eq(document.getElementById('math').outerText,undefined);
+        var all=document.querySelectorAll('*');
+        for(var i=0;i<all.length;i++){ void all[i].innerText; void all[i].outerText; }
         var descriptor=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'innerText');
         var bad=false;
         try { descriptor.get.call(other) } catch(e) { bad=e instanceof TypeError }
