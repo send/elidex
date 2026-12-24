@@ -1,7 +1,5 @@
 //! What layout records about a box beside its geometry, for the readers that paint or hit it.
 
-use hecs::Entity;
-
 /// The column in which layout put this box, counted from 0 as
 /// [`FragmentNode::fragmentainer`](crate::FragmentNode::fragmentainer) is.
 ///
