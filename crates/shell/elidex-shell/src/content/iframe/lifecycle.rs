@@ -396,7 +396,6 @@ enum FrameLoadEvent {
 /// Register a loaded iframe: insert into the registry, run the initial scripts of
 /// an in-process document, store its display list and see to its `load` event.
 ///
-///
 /// Stamps `loaded_src`/`loaded_srcdoc` from the exact `IframeData` used to load —
 /// the single registry chokepoint, so the §4.3.8 `rescan_iframes_by_diff` re-nav
 /// diff always compares against what was really loaded.
@@ -559,7 +558,13 @@ mod tests {
         };
         let source = IframeSource::from_attributes(&data, ctx.parent_url.as_ref());
         let entry = load_iframe(source, &data, &ctx);
-        register_iframe_entry(&mut state, entity, &data, entry, true);
+        register_iframe_entry(
+            &mut state,
+            entity,
+            &data,
+            entry,
+            FrameLoadEvent::AfterLoading,
+        );
         let IframeHandle::InProcess(child) = &state.iframes.get(entity).unwrap().handle else {
             panic!("expected in-process child")
         };

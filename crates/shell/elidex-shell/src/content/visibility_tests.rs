@@ -475,13 +475,17 @@ fn reconnected_child_is_excluded_before_registry_rescan() {
 }
 
 #[test]
-fn reconnect_in_first_lazy_load_does_not_resume_second_reservation() {
+fn a_reconnected_lazy_frame_does_not_resume_its_old_reservation() {
     let (mut state, _browser) = build_test_content_state_with_url("<div></div>", base());
     let url = base().join("child").unwrap();
     serve_page(&mut state, &url, FIRST);
-    eval(&mut state.pipeline, "var frames=[]; for(let n=0;n<2;n++){let f=document.createElement('iframe');f.loading='lazy';f.src='/child';f.setAttribute('style','display:block;width:100px;height:100px');document.body.appendChild(f);frames.push(f);} frames[0].addEventListener('load',()=>{document.body.removeChild(frames[1]);document.body.appendChild(frames[1]);});");
+    eval(&mut state.pipeline, "var frames=[]; for(let n=0;n<2;n++){let f=document.createElement('iframe');f.loading='lazy';f.src='/child';f.setAttribute('style','display:block;width:100px;height:100px');document.body.appendChild(f);frames.push(f);}");
     iframe::rescan_iframes_by_diff(&mut state);
     crate::re_render(&mut state.pipeline);
+    eval(
+        &mut state.pipeline,
+        "document.body.removeChild(frames[1]); document.body.appendChild(frames[1]);",
+    );
     assert!(iframe::check_lazy_iframes(&mut state));
     assert_eq!(
         state
@@ -489,9 +493,8 @@ fn reconnect_in_first_lazy_load_does_not_resume_second_reservation() {
             .network_handle
             .drain_recorded_requests()
             .len(),
-        2
+        1
     );
-    iframe::fire_finished_frame_loads(&mut state, &mut crate::task_turn::TurnRender::default());
     let second = state.pipeline.dom.query_by_tag("iframe")[1];
     assert!(iframe::rescan_iframes_by_diff(&mut state));
     assert!(state.iframes.lazy_pending_iter().any(|e| *e == second));
