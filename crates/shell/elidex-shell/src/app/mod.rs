@@ -29,6 +29,10 @@ mod viewport;
 mod test_support;
 
 #[cfg(test)]
+#[path = "../app_key_target_tests.rs"]
+mod key_target_tests;
+
+#[cfg(test)]
 #[path = "../app_fragment_nav_tests.rs"]
 mod fragment_nav_tests;
 
