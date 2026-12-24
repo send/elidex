@@ -180,7 +180,8 @@ fn is_inflexible_breadth_value(v: &CssValue) -> bool {
     !matches!(v, CssValue::Length(_, unit) if *unit == LengthUnit::Fr)
 }
 
-/// Forbidden identifiers for grid-line and area names (CSS Grid §8.1).
+/// Grid line identifiers (CSS Grid 2 §§7.2.2, 8.3). Named cells inside
+/// template strings use ident code points instead (§7.3).
 pub fn is_forbidden_grid_ident(s: &str) -> bool {
     matches!(
         s.to_ascii_lowercase().as_str(),

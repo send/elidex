@@ -1,5 +1,6 @@
 //! Parsing helpers for CSS grid property values.
 
+use elidex_plugin::css_resolve::grid::is_forbidden_grid_ident;
 pub(crate) use elidex_plugin::css_resolve::grid::parse_auto_track_list;
 use elidex_plugin::{validate_area_rectangles, CssValue, ParseError};
 
@@ -67,14 +68,6 @@ pub(crate) fn parse_auto_flow(
     }
 }
 
-/// Forbidden identifiers for grid line names and area names.
-fn is_forbidden_grid_ident(s: &str) -> bool {
-    matches!(
-        s.to_ascii_lowercase().as_str(),
-        "auto" | "span" | "inherit" | "initial" | "unset" | "default"
-    )
-}
-
 /// Parse `grid-template-areas`: `none` or a sequence of string tokens.
 pub(crate) fn parse_template_areas(
     input: &mut cssparser::Parser<'_, '_>,
@@ -102,16 +95,6 @@ pub(crate) fn parse_template_areas(
                 input: s,
                 message: "empty row string".into(),
             });
-        }
-        // Validate area names
-        for cell in &cells {
-            if cell != "." && is_forbidden_grid_ident(cell) {
-                return Err(ParseError {
-                    property: "grid-template-areas".into(),
-                    input: cell.clone(),
-                    message: "forbidden area name".into(),
-                });
-            }
         }
         rows.push(cells);
     }

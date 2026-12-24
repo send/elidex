@@ -189,6 +189,15 @@ mod tests {
     }
 
     #[test]
+    fn grid_names_in_registered_areas_can_be_keywords() {
+        let areas = parse_prop(
+            "grid-template-areas",
+            r#""auto span initial revert revert-layer""#,
+        );
+        assert_eq!(areas.len(), 1);
+    }
+
+    #[test]
     fn property_names_complete() {
         let handler = GridHandler;
         let names = handler.property_names();

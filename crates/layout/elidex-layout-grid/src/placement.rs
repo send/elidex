@@ -65,6 +65,12 @@ pub(crate) fn build_line_name_map(
         }
     }
 
+    // CSS Grid 2 §§7.2.3.1, 7.3.2, 8.3 count matching lines in grid order.
+    // Repeat boundaries can share a name and area edges can precede explicit names.
+    for lines in map.values_mut() {
+        lines.sort_unstable();
+        lines.dedup();
+    }
     map
 }
 

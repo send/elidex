@@ -7,8 +7,7 @@ use cssparser::Parser;
 use elidex_plugin::CssValue;
 
 use super::grid::{
-    is_forbidden_grid_ident, parse_grid_line_value, parse_grid_template, parse_line_names,
-    parse_track_size, push_names,
+    parse_grid_line_value, parse_grid_template, parse_line_names, parse_track_size, push_names,
 };
 use super::{single_decl, Declaration};
 
@@ -50,12 +49,6 @@ pub(super) fn parse_grid_template_areas(input: &mut Parser) -> Vec<Declaration> 
             .collect();
         if cells.is_empty() {
             return Vec::new();
-        }
-        // Validate names
-        for cell in &cells {
-            if cell != "." && is_forbidden_grid_ident(cell) {
-                return Vec::new();
-            }
         }
         rows.push(cells);
     }
@@ -335,11 +328,6 @@ fn parse_grid_template_with_areas(input: &mut Parser) -> Result<Vec<Declaration>
             .collect();
         if cells.is_empty() {
             return Err(());
-        }
-        for cell in &cells {
-            if cell != "." && is_forbidden_grid_ident(cell) {
-                return Err(());
-            }
         }
         area_rows.push(cells);
 

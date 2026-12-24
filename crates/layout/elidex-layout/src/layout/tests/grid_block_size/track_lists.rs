@@ -206,3 +206,18 @@ fn area_edges_and_adjacent_row_names() {
         0 0 300 10 | 0 0 50 10
     ");
 }
+
+#[test]
+fn grid_names_count_each_physical_line_once() {
+    check("
+        = repeated name on an integer repeat boundary
+        G;grid-template-columns:repeat(3,[x] 100px [x]){grid-column-start:x 3;height:10px}
+        0 0 300 10 | 200 0 100 10
+        = repeated name on an automatic repeat boundary
+        G;grid-template-columns:repeat(auto-fill,[x] 100px [x]){grid-column-start:x 3;height:10px}
+        0 0 300 10 | 200 0 100 10
+        = an area contributes an earlier line than an explicit name
+        G;grid-template-columns:100px [x-start] 200px;grid-template-areas:'x y'{grid-column-start:x-start 2;height:10px}
+        0 0 300 10 | 100 0 200 10
+    ");
+}
