@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use elidex_indexeddb::IdbBackend;
 
-use super::tests_indexeddb_common::{eval_string, with_vm};
+use super::super::Vm;
+use super::tests_indexeddb_common::{eval_string, with_bound, with_vm};
 
 /// Run `script` against a store `s` (keys 1 to 5) with the index `byTag`, whose
 /// keys are "a" (1, 2), "b" (3) and "c" (4, 5), and return the logged lines,
@@ -252,5 +253,34 @@ fn a_held_record_keeps_its_values() {
         assert_eq!(eval_string(vm, held), "1,1,7");
         vm.install_idb_backend(Rc::new(IdbBackend::open_in_memory().unwrap()));
         assert_eq!(eval_string(vm, held), "1,1,7");
+    });
+}
+
+/// So does a key range, and it works as a query in a later bracket.
+#[test]
+fn a_held_key_range_keeps_its_bounds() {
+    let mut vm = Vm::new();
+    with_bound(&mut vm, |vm| {
+        vm.eval("globalThis.held = IDBKeyRange.bound(2, 4, true);")
+            .unwrap();
+    });
+    vm.inner.collect_garbage();
+    vm.install_idb_backend(Rc::new(IdbBackend::open_in_memory().unwrap()));
+    with_bound(&mut vm, |vm| {
+        vm.eval(
+            "const o = indexedDB.open('held', 1);
+             o.onupgradeneeded = () => {
+                 const s = o.result.createObjectStore('s');
+                 for (let n = 1; n < 6; n++) s.put('v' + n, n);
+             };
+             o.onsuccess = () => {
+                 const r = o.result.transaction('s').objectStore('s').get(held);
+                 r.onsuccess = () => { globalThis.got = r.result; };
+             };",
+        )
+        .unwrap();
+        vm.install_idb_backend(Rc::new(IdbBackend::open_in_memory().unwrap()));
+        let seen = "[got, held.lower, held.upper, held.lowerOpen, held.upperOpen].join()";
+        assert_eq!(eval_string(vm, seen), "v3,2,4,true,false");
     });
 }
