@@ -135,7 +135,9 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
     // The growth limit of a fit-content() track is at most its argument.
     for (track, def) in tracks.iter_mut().zip(definitions) {
         if let TrackSize::FitContent(cap) = def {
-            track.limit = track.limit.min(*cap).max(track.base);
+            if let Some(limit) = cap.used_value(input.available) {
+                track.limit = track.limit.min(limit).max(track.base);
+            }
         }
     }
 
@@ -645,8 +647,25 @@ mod tests {
     }
 
     #[test]
+    fn fit_content_uses_the_available_axis() {
+        use elidex_plugin::Dimension;
+        for cap in [Dimension::Length(50.), Dimension::Percentage(25.)] {
+            let tracks = sized(
+                &[TrackSize::FitContent(cap)],
+                200.,
+                &[contrib(0, 1, 10., 120.)],
+                false,
+            );
+            assert_eq!(tracks[0].size, 50.);
+        }
+    }
+
+    #[test]
     fn fit_content_spanning() {
-        let defs = vec![TrackSize::FitContent(150.0), TrackSize::Auto];
+        let defs = vec![
+            TrackSize::FitContent(elidex_plugin::Dimension::Length(150.0)),
+            TrackSize::Auto,
+        ];
         let contribs = vec![contrib(0, 1, 30.0, 200.0), contrib(1, 1, 20.0, 60.0)];
         let tracks = sized(&defs, 500.0, &contribs, false);
         // FitContent(150) is intrinsic: base=30 (min-content), limit capped at min(150, 200)=150.
