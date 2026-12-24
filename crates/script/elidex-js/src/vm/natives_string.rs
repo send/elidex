@@ -538,7 +538,7 @@ fn first_match(
         ctx.get_u16(id)
     };
     let compiled = super::natives_regexp::compile_regexp(pattern, &[])?;
-    Ok(compiled.find_from_utf16(subject, 0).next())
+    Ok(compiled.find_from_ucs2(subject, 0).next())
 }
 
 fn regexp_argument(

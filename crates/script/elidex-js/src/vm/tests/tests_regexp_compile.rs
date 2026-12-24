@@ -57,3 +57,16 @@ fn clone_copies_matcher_and_resets_last_index() {
     "
     ));
 }
+
+#[test]
+fn pattern_and_subject_use_the_same_units() {
+    assert!(eval_bool(
+        r"
+        !/^.$/.test('😀') && /^.$/u.test('😀') &&
+        !/^[😀]$/.test('😀') && /^[😀]$/u.test('😀') &&
+        /^😀$/.test('😀') && /^😀$/u.test('😀') &&
+        /^.$/.test('\ud800') && /^.$/u.test('\ud800') &&
+        '😀'.search('^.$') === -1 && '😀'.match('😀')[0] === '😀'
+    "
+    ));
+}
