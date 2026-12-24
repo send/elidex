@@ -46,15 +46,20 @@ fn only_the_active_document_has_a_window_parent_except_for_load() {
 }
 
 #[test]
-fn path_and_plan_include_the_window_at_the_root() {
+fn path_includes_the_window_at_the_root() {
     let (dom, a, html, body, t) = tree();
     let e = DispatchEvent::new("click", t);
     let path = invocation_targets(&dom, &e, Some(a));
     assert_eq!(path, [a.window, a.document, html, body, t]);
-    let plan = build_dispatch_plan(&dom, &e, Some(a), None);
-    assert_eq!(plan.path, path);
-    assert_eq!(plan.capture.first().unwrap().0.invocation, a.window);
-    assert_eq!(plan.bubble.last().unwrap().0.invocation, a.window);
+    let items = build_propagation_path(&dom, &e, Some(a), None);
+    assert_eq!(
+        items
+            .iter()
+            .filter(|item| item.at_target)
+            .map(|item| item.invocation)
+            .collect::<Vec<_>>(),
+        [t]
+    );
 }
 
 #[test]

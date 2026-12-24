@@ -355,3 +355,85 @@ fn dispatch_preserves_deleted_related_target() {
 fn dispatch_preserves_frozen_related_target() {
     check_related_property("Object.freeze(e);", "b");
 }
+
+#[test]
+fn invocation_snapshot_is_per_pass_and_removal_is_immediate() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        const log=[];
+        function removed(){log.push('removed')}
+        body.addEventListener('test',e=>log.push('B'+e.eventPhase));
+        body.addEventListener('test',()=>{
+            log.push('C');
+            body.removeEventListener('test',removed,true);
+            body.addEventListener('test',()=>log.push('late capture'),true);
+            body.addEventListener('test',()=>log.push('new bubble'));
+            window.addEventListener('test',()=>log.push('window'));
+        },true);
+        body.addEventListener('test',removed,true);
+        body.dispatchEvent(new Event('test',{bubbles:true}));
+        log.join(',');
+    "
+        ),
+        "C,B2,new bubble,window"
+    );
+}
+
+#[test]
+fn invocation_snapshot_stop_between_target_passes() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        const log=[];
+        body.addEventListener('test',()=>log.push('bubble'));
+        body.addEventListener('test',e=>{log.push('C');e.stopPropagation()},true);
+        body.addEventListener('test',()=>log.push('D'),true);
+        body.dispatchEvent(new Event('test'));
+        log.join(',');
+    "
+        ),
+        "C,D"
+    );
+}
+
+#[test]
+fn invocation_snapshot_non_bubbling_composed_host_is_at_target_twice() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        const host=document.createElement('div'); body.appendChild(host);
+        const root=host.attachShadow({mode:'open'});
+        const inner=document.createElement('span'); root.appendChild(inner);
+        const log=[];
+        body.addEventListener('test',()=>log.push('body'));
+        host.addEventListener('test',e=>log.push('B'+e.eventPhase));
+        host.addEventListener('test',e=>log.push('C'+e.eventPhase),true);
+        inner.addEventListener('test',e=>log.push('T'+e.eventPhase));
+        inner.dispatchEvent(new Event('test',{composed:true}));
+        log.join(',');
+    "
+        ),
+        "C2,T2,B2"
+    );
+}
+
+#[test]
+fn invocation_snapshot_vm_object_addition_reaches_second_pass() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        const signal=new AbortController().signal;
+        const log=[];
+        signal.addEventListener('test',()=>log.push('B'));
+        signal.addEventListener('test',()=>{
+            log.push('C');
+            signal.addEventListener('test',()=>log.push('new'));
+        },true);
+        signal.dispatchEvent(new Event('test'));
+        log.join(',');
+    "
+        ),
+        "C,B,new"
+    );
+}
