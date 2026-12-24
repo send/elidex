@@ -270,6 +270,25 @@ fn every_kind_of_error_takes_definitions_alike() {
     );
 }
 
+/// T-GROUP-UNIT. The membership has no effect a script can see.
+#[test]
+fn plain_own_properties_are_those_of_ordinary_and_error() {
+    let mut vm = Vm::new();
+    for (source, plain) in [
+        ("({})", true),
+        ("new Error('m')", true),
+        ("[]", false),
+        ("Object('s')", false),
+        ("(function () { return arguments; })()", false),
+    ] {
+        let JsValue::Object(id) = vm.eval(source).unwrap() else {
+            panic!("expected an object from {source}")
+        };
+        let kind = &vm.inner.get_object(id).kind;
+        assert_eq!(kind.has_plain_own_properties(), plain, "{source}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Structured clone: what an error is, and the clone's prototype
 // ---------------------------------------------------------------------------

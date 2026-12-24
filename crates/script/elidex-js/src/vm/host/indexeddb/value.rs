@@ -444,7 +444,7 @@ fn reject_non_json_storable(
         ObjectKind::Ordinary => Kind::Ordinary,
         // Cloneable but not JSON-representable → silent corruption under
         // `JSON.stringify`.  Reject upfront with the spec-correct type name.
-        ObjectKind::Error { .. } => Kind::Reject("an Error"),
+        ObjectKind::Error => Kind::Reject("an Error"),
         // A Date is structured-cloneable but not JSON-representable: the JSON
         // copy would store `{}`.  Reject upfront — same stance as the other
         // cloneable-but-not-JSON kinds here — until

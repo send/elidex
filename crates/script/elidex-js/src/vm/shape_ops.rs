@@ -297,7 +297,7 @@ impl VmInner {
         new: value::Property,
     ) -> Result<(), VmError> {
         // Public fields on ordinary instances need no descriptor conversion.
-        if !matches!(self.get_object(obj_id).kind, ObjectKind::Ordinary)
+        if !self.get_object(obj_id).kind.has_plain_own_properties()
             && self.define_exotic(obj_id, key, &new.into())?.or_throw()?
         {
             return Ok(());
@@ -890,7 +890,7 @@ impl VmInner {
         }
     }
 
-    /// Perform a fresh `Get` (§7.3.1) on an object by `PropertyKey`.
+    /// Perform a fresh `Get` (§7.3.2) on an object by `PropertyKey`.
     pub(crate) fn get_property_value(
         &mut self,
         obj_id: value::ObjectId,

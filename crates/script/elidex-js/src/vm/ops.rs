@@ -167,12 +167,8 @@ impl VmInner {
                 // been registered yet (register_error_constructors
                 // runs during `register_globals`; the fallback covers
                 // a narrow bootstrap window).
-                let error_obj = self.alloc_object(super::value::Object {
-                    kind: ObjectKind::Error { name: name_id },
-                    storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
-                    prototype: self.error_prototype.or(self.object_prototype),
-                    extensible: true,
-                });
+                let error_obj =
+                    self.create_error_object(self.error_prototype.or(self.object_prototype));
                 // §20.5.1.1 step 3/4: own `.name` + `.message` are
                 // non-enumerable (`{W, ¬E, C}` = METHOD).
                 self.define_shaped_property(

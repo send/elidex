@@ -284,7 +284,7 @@ fn classify(kind: &ObjectKind) -> CloneKind {
         ObjectKind::WeakCollection(_) => CloneKind::Unclonable("Weak collection"),
         ObjectKind::Array { .. } => CloneKind::Array,
         ObjectKind::RegExp { .. } => CloneKind::RegExp,
-        ObjectKind::Error { .. } => CloneKind::Error,
+        ObjectKind::Error => CloneKind::Error,
         ObjectKind::NumberWrapper(n) => CloneKind::NumberWrapper(*n),
         ObjectKind::Date(t) => CloneKind::Date(*t),
         ObjectKind::StringWrapper(s) => CloneKind::StringWrapper(*s),
@@ -642,8 +642,8 @@ fn clone_regexp(vm: &mut VmInner, src: ObjectId) -> Result<JsValue, VmError> {
     Ok(JsValue::Object(new_id))
 }
 
-/// Clone an Error — preserve both the `ObjectKind::Error { name }`
-/// payload and the source `.prototype` (so `new TypeError(...)`
+/// Clone an Error — preserve both the kind and the source
+/// `.prototype` (so `new TypeError(...)`
 /// round-trips as a TypeError), or use `error_prototype` when that is
 /// `None`.  HTML §2.7.7 step 22 picks the intrinsic by the serialized name
 /// instead: a defect, slot `#11-vm-native-error-prototypes`.  `stack` is
@@ -661,12 +661,10 @@ fn clone_error(
     src_proto: Option<ObjectId>,
     memo: &mut HashMap<ObjectId, ObjectId>,
 ) -> Result<JsValue, VmError> {
-    // `new TypeError(...)` allocates an Ordinary with
-    // `error_prototype`; the VM-internal thrown path allocates
-    // `ObjectKind::Error { name }`.  The clone carries the kind
-    // through so JSON / toString / typeof agree with the source.
+    // An object that only inherits from an error prototype arrives as
+    // `Ordinary`; the clone carries the kind through.
     let kind = match &vm.get_object(src).kind {
-        ObjectKind::Error { name } => ObjectKind::Error { name: *name },
+        ObjectKind::Error => ObjectKind::Error,
         ObjectKind::Ordinary => ObjectKind::Ordinary,
         _ => unreachable!("classify dispatched non-Error to clone_error"),
     };
