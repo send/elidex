@@ -363,16 +363,7 @@ fn box_decoration_break_clone_vs_slice_per_column_chrome() {
 }
 
 #[test]
-fn paged_consumable_clipping_uses_the_all_column_union_clip() {
-    // Codex PR#321 R4-F3 (regression) + R6-F2 + R8-F2: on the PAGED path (`ctx.paged`,
-    // both renderers) the store fragments are not consumed per-fragment (§2.8), so a
-    // consumable clipping mid-break must NOT clip to the single last-column `LayoutBox`
-    // (it would lose the earlier columns — the #316 loss on the paged path). It clips
-    // to the UNION of the per-column padding boxes: overflow clipped to the element's
-    // overall extent, every column survives. The discriminator is `ctx.paged`, NOT
-    // `expected_generation` — this test drives the LEGACY paged renderer
-    // (`paged: true, expected_generation: None`), the path R8-F2 was wrongly consuming
-    // the store on.
+fn a_broken_box_on_paper_has_a_clip_for_each_part() {
     use super::super::walk::{walk, PaintContext};
     let (dom, div) = make_consumable_midbreak(true, true);
     let font_db = elidex_text::FontDatabase::new();
@@ -386,7 +377,6 @@ fn paged_consumable_clipping_uses_the_all_column_union_clip() {
         counter_state: elidex_style::counter::CounterState::new(),
         paged: true,
         canvas_source: None,
-        // Legacy paged renderer: paged with NO generation filter (the R8-F2 path).
         expected_generation: None,
         continuation_entities: None,
         columns: super::super::columns::PaintColumns::default(),
@@ -399,20 +389,8 @@ fn paged_consumable_clipping_uses_the_all_column_union_clip() {
         false,
     );
     let clips = push_clip_rects(&dl);
-    assert_eq!(
-        clips.len(),
-        1,
-        "exactly one clip — the all-column union (not a per-column or single-box clip)"
-    );
-    // Union of col-0 (x=0,w=100) and col-1 (x=150,w=100) padding boxes = x∈[0,250].
-    assert_eq!(
-        (clips[0].origin.x, clips[0].right()),
-        (0.0, 250.0),
-        "the clip spans both columns (no last-column-only loss), clipping overflow to \
-         the element's overall extent (no bleed)"
-    );
-    assert!(
-        count(&dl, |i| matches!(i, DisplayItem::Text { .. })) >= 2,
-        "both columns' converged lines survive under the union clip"
-    );
+    let parts: Vec<_> = clips.iter().map(|r| (r.origin.x, r.right())).collect();
+    assert_eq!(parts, [(0.0, 100.0), (150.0, 250.0)]);
+    let texts = count(&dl, |item| matches!(item, DisplayItem::Text { .. }));
+    assert_eq!(texts, 2, "each line once");
 }

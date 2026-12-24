@@ -13,7 +13,7 @@ use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
 use elidex_plugin::transform_math::{resolve_child_perspective, Perspective};
 use elidex_plugin::{
     BorderCollapse, BoxDecorationBreak, BoxModel, ComputedStyle, Display, EmptyCells, LayoutBox,
-    ListStyleType, MulticolInfo, Rect, Size, Visibility,
+    ListStyleType, MulticolInfo, Size, Visibility,
 };
 use elidex_plugin::{Point, Vector};
 use elidex_style::counter::{apply_implicit_list_counters_from_dom, CounterState};
@@ -197,12 +197,7 @@ pub(crate) fn walk(
         .get::<&LayoutBox>(entity)
         .ok()
         .map(|l| (*l).clone());
-    // Not on paper yet: there the box is painted once.
-    let fragments = if ctx.paged {
-        Vec::new()
-    } else {
-        fragments_to_paint(ctx.dom, entity)
-    };
+    let fragments = fragments_to_paint(ctx.dom, entity);
     // The stack of effects is empty in a part, so this is a box in a run that breaks.
     let is_open = fragments.is_empty() && !ctx.columns.effects.is_empty();
 
@@ -259,35 +254,6 @@ pub(crate) fn walk(
         // does not apply to it (CSS Overflow 3 §3.1).
         let is_track = elidex_layout_block::table_parts::is_table_row_track(style.display);
         let clips = style.clips_overflow() && !is_track;
-        // On the PAGED path (`ctx.paged`, both renderers) the store fragments are not
-        // consumed per-fragment (§2.8 — paged×multicol store unification is
-        // committed-next), so a consumable clipping mid-break would otherwise clip its
-        // converged all-column `InlineFlow` to the single last-column `LayoutBox` and
-        // lose the earlier columns (the #316 loss, on the paged path — a regression the
-        // global `do_carrier` enablement introduced). Clip instead to the UNION of the
-        // entity's per-column padding boxes: overflow is clipped to the element's
-        // overall extent (no content loss — every column survives), the least-bad
-        // interim. LIMITATION (Codex PR#321 R8-F3, slot `#11-paged-multicol-per-fragment-clip`):
-        // the union spans the inter-column gaps, so a descendant overflowing sideways
-        // INTO a gap is not clipped — a true per-fragment paged clip needs the paged
-        // store (committed-next). Still strictly better than the single-clip loss or the
-        // no-clip full bleed. The store is queried directly (gated out of `store_frags`).
-        let paged_union_clip: Option<Rect> = if clips
-            && ctx.paged
-            && !ctx.dom.fragment_tree().is_empty()
-            && ctx.dom.fragment_tree().is_consumable(entity)
-        {
-            ctx.dom
-                .fragment_tree()
-                .fragments_for(entity)
-                .map(|node| {
-                    let FragmentContent::Box(bf) = &node.content;
-                    bf.padding_box()
-                })
-                .reduce(|a, b| a.union(&b))
-        } else {
-            None
-        };
         let slice = style.box_decoration_break == BoxDecorationBreak::Slice;
         // The axis along which `slice` cuts is the block-flow direction of the columns, which
         // is that of the container that made the fragments (css-break-3 §2), also if this box
@@ -429,7 +395,7 @@ pub(crate) fn walk(
             // broken box in each column to the fragment there. At a break that `slice` cuts
             // there is no padding.
             if clips {
-                let rect = paged_union_clip.unwrap_or_else(|| paint_box.padding_box());
+                let rect = paint_box.padding_box();
                 match &mut effects {
                     Some(effects) => effects.set_clip(i, rect),
                     None => clip = Some(rect),
@@ -794,11 +760,7 @@ fn maybe_emit_list_marker(ctx: &mut PaintContext, child: Entity) {
                 Err(_) => return,
             };
             // A later fragment continues the item, so the marker is beside the first one.
-            let first = if ctx.paged {
-                None
-            } else {
-                fragments_to_paint(ctx.dom, child).first().copied()
-            };
+            let first = fragments_to_paint(ctx.dom, child).first().copied();
             let content = match first {
                 Some(node) => {
                     let FragmentContent::Box(fragment) = &node.content;
