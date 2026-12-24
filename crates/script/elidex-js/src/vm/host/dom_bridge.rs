@@ -443,6 +443,9 @@ fn dom_api_error_to_vm_error(vm: &VmInner, err: DomApiError) -> VmError {
         DomApiErrorKind::InvalidCharacterError => {
             VmError::dom_exception(wk.dom_exc_invalid_character_error, message)
         }
+        DomApiErrorKind::NoModificationAllowedError => {
+            VmError::dom_exception(wk.dom_exc_no_modification_allowed_error, message)
+        }
         DomApiErrorKind::InUseAttributeError => {
             VmError::dom_exception(wk.dom_exc_in_use_attribute_error, message)
         }

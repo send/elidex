@@ -437,6 +437,8 @@ define_well_known_strings! {
         // Element / ShadowRoot innerHTML mixin (D-15 PR-B).
         inner_html => "innerHTML",
         outer_html => "outerHTML",
+        inner_text => "innerText",
+        outer_text => "outerText",
         set_html_unsafe => "setHTMLUnsafe",
         get_html => "getHTML",
         // HTMLIFrameElement.prototype property names (PR4f C8).

@@ -45,7 +45,9 @@ fn route_insert(
     if !complete {
         return Err(super::hierarchy_error("insertion could not complete"));
     }
-    destroy_temp_fragment(dom, node, is_temp);
+    if is_temp {
+        destroy_temp_fragment(dom, node, FragmentContents::UserNodes);
+    }
     Ok(())
 }
 
@@ -56,19 +58,19 @@ fn push_records(session: &mut SessionCore, records: Vec<MutationRecord>) {
     }
 }
 
-/// Free the transient wrapper `DocumentFragment` that [`convert_nodes_into_node`]
-/// builds for a multi-node argument list, once `apply_*` has expanded its children
-/// into the tree (leaving it empty). Without this, every multi-arg
-/// `append`/`prepend`/`before`/`after`/`replaceWith`/`replaceChildren` orphans a
-/// fragment entity — the VM path used to free it via the now-deleted `finalize_pair`
-/// and the dom-api path never did, so the convergence fixes the leak for both
-/// runtimes here (One-issue-one-way). No-op when `node` is a single user node
-/// (`is_temp == false`); the emptiness guard is defence-in-depth so a wrapper that
-/// still holds user nodes (e.g. left populated by a pre-expansion throw) is never
-/// destroyed with its contents.
-pub(super) fn destroy_temp_fragment(dom: &mut EcsDom, node: Entity, is_temp: bool) {
-    if is_temp && dom.children_iter(node).next().is_none() {
+#[derive(Clone, Copy)]
+pub(crate) enum FragmentContents {
+    UserNodes,
+    Private,
+}
+
+/// Never reclaim caller-owned nodes after a failed conversion. Only fragments
+/// made entirely of new, unexposed nodes can be discarded while populated.
+pub(crate) fn destroy_temp_fragment(dom: &mut EcsDom, node: Entity, contents: FragmentContents) {
+    if dom.get_first_child(node).is_none() {
         let _ = dom.destroy_entity(node);
+    } else if matches!(contents, FragmentContents::Private) {
+        let _ = dom.despawn_subtree(node);
     }
 }
 
@@ -238,7 +240,9 @@ impl DomApiHandler for ReplaceWith {
             if !complete {
                 return Err(super::hierarchy_error("replaceWith could not complete"));
             }
-            destroy_temp_fragment(dom, node, is_temp);
+            if is_temp {
+                destroy_temp_fragment(dom, node, FragmentContents::UserNodes);
+            }
         } else {
             // step 6: this was moved out of parent by the node conversion (this was a
             // descendant of an arg) → pre-insert node before viableNextSibling.
@@ -359,8 +363,8 @@ impl DomApiHandler for ReplaceChildren {
             return Err(super::hierarchy_error("replaceChildren could not complete"));
         }
         // Free the transient multi-arg wrapper after replace-all emptied it.
-        if let Some((n, is_temp)) = converted {
-            destroy_temp_fragment(dom, n, is_temp);
+        if let Some((n, true)) = converted {
+            destroy_temp_fragment(dom, n, FragmentContents::UserNodes);
         }
         Ok(JsValue::Undefined)
     }
