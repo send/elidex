@@ -7,7 +7,7 @@
 //! `grid_shorthand` module.
 
 use cssparser::{Parser, Token};
-use elidex_plugin::{CssValue, LengthUnit};
+use elidex_plugin::CssValue;
 
 pub(crate) use elidex_plugin::css_resolve::grid::parse_track_size;
 
@@ -17,309 +17,18 @@ use super::{single_decl, Declaration};
 // Track list parsing (grid-template-columns / grid-template-rows)
 // ---------------------------------------------------------------------------
 
-/// Result from parsing a `repeat()` function.
-enum RepeatResult {
-    /// Integer repeat: already expanded tracks.
-    Expanded(Vec<CssValue>),
-    /// Auto-fill or auto-fit: the mode keyword and the pattern tracks.
-    AutoRepeat(String, Vec<CssValue>),
-}
+pub(crate) use elidex_plugin::css_resolve::grid::{
+    is_forbidden_grid_ident, parse_line_names, push_names,
+};
 
-/// Parse `[line-names]` bracket block: `[ident1 ident2 ...]`.
-pub(crate) fn parse_line_names(input: &mut Parser) -> Result<Vec<String>, ()> {
-    input.expect_square_bracket_block().map_err(|_| ())?;
-    input
-        .parse_nested_block(
-            |block| -> Result<Vec<String>, cssparser::ParseError<'_, ()>> {
-                let mut names = Vec::new();
-                while let Ok(ident) =
-                    block.try_parse(|b| b.expect_ident().map(std::string::ToString::to_string))
-                {
-                    names.push(ident);
-                }
-                Ok(names)
-            },
-        )
-        .map_err(|_: cssparser::ParseError<'_, ()>| ())
-}
-
-/// Interleaved track + line-names representation during parsing.
-pub(crate) struct TrackListParts {
-    pub(crate) tracks: Vec<CssValue>,
-    pub(crate) line_names: Vec<Vec<String>>, // len == tracks.len() + 1 (once finalized)
-}
-
-impl TrackListParts {
-    pub(crate) fn new() -> Self {
-        Self {
-            tracks: Vec::new(),
-            line_names: Vec::new(),
-        }
-    }
-
-    pub(crate) fn push_names(&mut self, mut names: Vec<String>) {
-        // If we already have a trailing names entry, merge into it.
-        if self.line_names.len() > self.tracks.len() {
-            self.line_names.last_mut().unwrap().append(&mut names);
-        } else {
-            self.line_names.push(names);
-        }
-    }
-
-    pub(crate) fn push_track(&mut self, track: CssValue) {
-        // Ensure there's a line-names entry before this track.
-        while self.line_names.len() <= self.tracks.len() {
-            self.line_names.push(vec![]);
-        }
-        self.tracks.push(track);
-    }
-
-    pub(crate) fn finalize(&mut self) {
-        // Ensure trailing line-names entry.
-        while self.line_names.len() <= self.tracks.len() {
-            self.line_names.push(vec![]);
-        }
-    }
-
-    pub(crate) fn has_names(&self) -> bool {
-        self.line_names.iter().any(|n| !n.is_empty())
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.tracks.is_empty()
-    }
-
-    /// CSS Grid 2 §7.3. Longhands and area rows share a space-separated
-    /// track list so CSSOM can write them back and recover the same value.
-    pub(crate) fn into_template_value(mut self) -> CssValue {
-        if self.has_names() {
-            self.to_css_value()
-        } else {
-            CssValue::SpaceList(self.tracks)
-        }
-    }
-
-    /// Encode as `CssValue`. If there are named lines, use the named-tracks marker.
-    #[allow(clippy::wrong_self_convention)] // Consumes fields via mem::take
-    pub(crate) fn to_css_value(&mut self) -> CssValue {
-        self.finalize();
-        if !self.has_names() {
-            return CssValue::List(std::mem::take(&mut self.tracks));
-        }
-        // Encode: [Keyword("named-tracks"), List(names_0), track0, List(names_1), track1, ..., List(names_n)]
-        let mut items = vec![CssValue::Keyword("named-tracks".into())];
-        for (i, track) in self.tracks.iter().enumerate() {
-            let names = self.line_names.get(i).cloned().unwrap_or_default();
-            items.push(CssValue::List(
-                names.into_iter().map(CssValue::Keyword).collect(),
-            ));
-            items.push(track.clone());
-        }
-        let trailing = self
-            .line_names
-            .get(self.tracks.len())
-            .cloned()
-            .unwrap_or_default();
-        items.push(CssValue::List(
-            trailing.into_iter().map(CssValue::Keyword).collect(),
-        ));
-        CssValue::List(items)
-    }
-}
-
-/// Parse `grid-template-columns` or `grid-template-rows`.
-///
-/// Accepts: `none` | `[name] <track-size>+ [name]` | `repeat(...)`.
-/// `[name]` brackets are optional at each line boundary.
+/// Parse an explicit track list or the initial value.
 pub(crate) fn parse_grid_template(input: &mut Parser, name: &str) -> Vec<Declaration> {
-    // Try `none` keyword.
-    if let Ok(()) = input.try_parse(|i| -> Result<(), ()> {
-        let ident = i.expect_ident().map_err(|_| ())?;
-        if ident.eq_ignore_ascii_case("none") {
-            Ok(())
-        } else {
-            Err(())
-        }
-    }) {
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
         return single_decl(name, CssValue::Keyword("none".into()));
     }
-
-    let mut before = TrackListParts::new();
-    let mut auto_repeat: Option<(String, Vec<CssValue>)> = None;
-    let mut after = TrackListParts::new();
-
-    while !input.is_exhausted() {
-        // Try [line-names]
-        if let Ok(names) = input.try_parse(parse_line_names) {
-            if auto_repeat.is_some() {
-                after.push_names(names);
-            } else {
-                before.push_names(names);
-            }
-            continue;
-        }
-
-        // Try repeat() function.
-        if let Ok(result) = input.try_parse(parse_repeat) {
-            match result {
-                RepeatResult::Expanded(expanded) => {
-                    let target = if auto_repeat.is_some() {
-                        &mut after
-                    } else {
-                        &mut before
-                    };
-                    for ts in expanded {
-                        target.push_track(ts);
-                    }
-                }
-                RepeatResult::AutoRepeat(mode, pattern) => {
-                    if auto_repeat.is_some() {
-                        break;
-                    }
-                    auto_repeat = Some((mode, pattern));
-                }
-            }
-            continue;
-        }
-
-        // Try a single track-size.
-        if let Ok(ts) = input.try_parse(parse_track_size) {
-            if auto_repeat.is_some() {
-                after.push_track(ts);
-            } else {
-                before.push_track(ts);
-            }
-            continue;
-        }
-
-        break;
-    }
-
-    if let Some((mode, pattern)) = auto_repeat {
-        let value = CssValue::List(vec![
-            CssValue::Keyword("auto-repeat".into()),
-            CssValue::Keyword(mode),
-            before.to_css_value(),
-            CssValue::List(pattern),
-            after.to_css_value(),
-        ]);
-        return single_decl(name, value);
-    }
-
-    if before.is_empty() {
-        return Vec::new();
-    }
-
-    single_decl(name, before.into_template_value())
-}
-
-/// Maximum repeat count to prevent OOM from malicious CSS (e.g. `repeat(999999999, 1fr)`).
-const MAX_REPEAT_COUNT: u32 = 10_000;
-
-/// Parse `repeat(N, <track-size>+)` or `repeat(auto-fill/auto-fit, <track-size>+)`.
-#[allow(clippy::cast_sign_loss)] // CSS repeat count is always >= 1
-fn parse_repeat(input: &mut Parser) -> Result<RepeatResult, ()> {
-    input.expect_function_matching("repeat").map_err(|_| ())?;
-    input
-        .parse_nested_block(
-            |args| -> Result<RepeatResult, cssparser::ParseError<'_, ()>> {
-                // Try integer count first.
-                let count_or_mode = if let Ok(n) = args.try_parse(|i| -> Result<u32, ()> {
-                    let tok = i.next().map_err(|_| ())?;
-                    match *tok {
-                        Token::Number {
-                            int_value: Some(n), ..
-                        } if n >= 1 => Ok(n as u32),
-                        _ => Err(()),
-                    }
-                }) {
-                    Ok(n)
-                } else {
-                    // auto-fill / auto-fit
-                    let ident = args.expect_ident().map_err(cssparser::ParseError::from)?;
-                    let lower = ident.to_ascii_lowercase();
-                    if lower == "auto-fill" || lower == "auto-fit" {
-                        Err(lower)
-                    } else {
-                        return Err(args.new_custom_error(()));
-                    }
-                };
-
-                args.expect_comma().map_err(cssparser::ParseError::from)?;
-
-                // Parse track list inside repeat.
-                let mut pattern = Vec::new();
-                while !args.is_exhausted() {
-                    let ts = parse_track_size(args).map_err(|()| args.new_custom_error(()))?;
-                    pattern.push(ts);
-                }
-                if pattern.is_empty() {
-                    return Err(args.new_custom_error(()));
-                }
-
-                match count_or_mode {
-                    Ok(count) => {
-                        let count = count.min(MAX_REPEAT_COUNT);
-                        let mut result = Vec::new();
-                        for _ in 0..count {
-                            result.extend(pattern.clone());
-                        }
-                        Ok(RepeatResult::Expanded(result))
-                    }
-                    Err(mode) => {
-                        // CSS Grid §7.2.3.2: auto-repeat tracks must all be
-                        // fixed-size (Length, Percentage, or minmax with fixed
-                        // bounds). Reject patterns containing fr, auto,
-                        // min-content, or max-content.
-                        if !pattern.iter().all(is_fixed_track_value) {
-                            return Err(args.new_custom_error(()));
-                        }
-                        Ok(RepeatResult::AutoRepeat(mode, pattern))
-                    }
-                }
-            },
-        )
-        .map_err(|_: cssparser::ParseError<'_, ()>| ())
-}
-
-/// Check whether a parsed track-size `CssValue` is a `<fixed-size>` per
-/// CSS Grid §7.2.3.2. Valid forms:
-///   - `<fixed-breadth>` (length or percentage, not `fr`)
-///   - `minmax(<fixed-breadth>, <track-breadth>)` — any max OK if min is fixed
-///   - `minmax(<inflexible-breadth>, <fixed-breadth>)` — any non-fr min OK if max is fixed
-fn is_fixed_track_value(v: &CssValue) -> bool {
-    match v {
-        _ if is_fixed_breadth_value(v) => true,
-        CssValue::GridMinMax(pair) => {
-            is_fixed_breadth_value(&pair[0])
-                || (is_inflexible_breadth_value(&pair[0]) && is_fixed_breadth_value(&pair[1]))
-        }
-        _ => false,
-    }
-}
-
-/// Check whether a track-breadth `CssValue` is a fixed (definite) size.
-/// `fr` units are not fixed.
-fn is_fixed_breadth_value(v: &CssValue) -> bool {
-    match v {
-        CssValue::Calc(expr) => !expr.contains_percentage(),
-        CssValue::Length(_, unit) => *unit != LengthUnit::Fr,
-        CssValue::Percentage(_) => true,
-        _ => false,
-    }
-}
-
-/// Check whether a track-breadth is inflexible (anything except `fr`).
-fn is_inflexible_breadth_value(v: &CssValue) -> bool {
-    !matches!(v, CssValue::Length(_, unit) if *unit == LengthUnit::Fr)
-}
-
-/// Forbidden identifiers for grid-line and area names (CSS Grid §8.1).
-pub(crate) fn is_forbidden_grid_ident(s: &str) -> bool {
-    matches!(
-        s.to_ascii_lowercase().as_str(),
-        "auto" | "span" | "inherit" | "initial" | "unset" | "default"
-    )
+    elidex_plugin::css_resolve::grid::parse_template_tracks(input)
+        .map(|value| single_decl(name, value))
+        .unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
@@ -482,11 +191,11 @@ mod tests {
 
     #[test]
     fn repeat_count_capped_at_max() {
-        // A huge repeat count should be capped at MAX_REPEAT_COUNT.
+        // Cap the expansion even when the author requests more repetitions.
         let decls = parse_template("repeat(99999, 1fr)");
         assert_eq!(decls.len(), 1);
         if let CssValue::SpaceList(tracks) = &decls[0].value {
-            assert_eq!(tracks.len(), MAX_REPEAT_COUNT as usize);
+            assert_eq!(tracks.len(), 10_000);
         } else {
             panic!("expected List");
         }
@@ -504,41 +213,13 @@ mod tests {
     }
 
     #[test]
-    fn auto_fill_emits_auto_repeat_marker() {
-        let decls = parse_template("repeat(auto-fill, 200px)");
-        assert_eq!(decls.len(), 1);
-        if let CssValue::List(items) = &decls[0].value {
-            assert_eq!(items[0], CssValue::Keyword("auto-repeat".into()));
-            assert_eq!(items[1], CssValue::Keyword("auto-fill".into()));
-            // before: empty
-            assert_eq!(items[2], CssValue::List(vec![]));
-            // pattern: [Length(200, Px)]
-            if let CssValue::List(pattern) = &items[3] {
-                assert_eq!(pattern.len(), 1);
-            } else {
-                panic!("expected pattern List");
-            }
-            // after: empty
-            assert_eq!(items[4], CssValue::List(vec![]));
-        } else {
-            panic!("expected List with auto-repeat marker");
-        }
-    }
-
-    #[test]
-    fn auto_fit_emits_auto_repeat_marker() {
-        let decls = parse_template("repeat(auto-fit, 100px 200px)");
-        assert_eq!(decls.len(), 1);
-        if let CssValue::List(items) = &decls[0].value {
-            assert_eq!(items[0], CssValue::Keyword("auto-repeat".into()));
-            assert_eq!(items[1], CssValue::Keyword("auto-fit".into()));
-            if let CssValue::List(pattern) = &items[3] {
-                assert_eq!(pattern.len(), 2);
-            } else {
-                panic!("expected pattern List");
-            }
-        } else {
-            panic!("expected List with auto-repeat marker");
+    fn automatic_repeat_serialization() {
+        for value in [
+            "repeat(auto-fill, 200px)",
+            "repeat(auto-fit, 100px 200px)",
+            "100px repeat(auto-fill, 200px) 50px",
+        ] {
+            assert_eq!(parse_template(value)[0].value.to_css_string(), value);
         }
     }
 
@@ -612,105 +293,15 @@ mod tests {
     }
 
     #[test]
-    fn auto_fill_with_fixed_tracks() {
-        // 100px repeat(auto-fill, 200px) 50px
-        let decls = parse_template("100px repeat(auto-fill, 200px) 50px");
-        assert_eq!(decls.len(), 1);
-        if let CssValue::List(items) = &decls[0].value {
-            assert_eq!(items[0], CssValue::Keyword("auto-repeat".into()));
-            assert_eq!(items[1], CssValue::Keyword("auto-fill".into()));
-            // before: [Length(100, Px)]
-            if let CssValue::List(before) = &items[2] {
-                assert_eq!(before.len(), 1);
-            } else {
-                panic!("expected before List");
-            }
-            // after: [Length(50, Px)]
-            if let CssValue::List(after) = &items[4] {
-                assert_eq!(after.len(), 1);
-            } else {
-                panic!("expected after List");
-            }
-        } else {
-            panic!("expected List with auto-repeat marker");
-        }
-    }
-
-    // ---------------------------------------------------------------------------
-    // Named line tests
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn named_lines_basic() {
-        // "[a] 1fr [b]" — named-tracks marker present, 1 track
-        let decls = parse_template("[a] 1fr [b]");
-        assert_eq!(decls.len(), 1, "expected 1 declaration");
-        if let CssValue::List(items) = &decls[0].value {
-            assert_eq!(
-                items[0],
-                CssValue::Keyword("named-tracks".into()),
-                "expected named-tracks marker"
-            );
-            // Structure: [named-tracks, [a], 1fr, [b]]
-            // items[1] = names_0 = ["a"], items[2] = track, items[3] = names_1 = ["b"]
-            assert_eq!(
-                items.len(),
-                4,
-                "expected 4 items (marker + names + track + names)"
-            );
-        } else {
-            panic!("expected List, got {:?}", decls[0].value);
-        }
-    }
-
-    #[test]
-    fn named_lines_multiple_names() {
-        // "[a b] 1fr" — two names in first name slot
-        let decls = parse_template("[a b] 1fr");
-        assert_eq!(decls.len(), 1);
-        if let CssValue::List(items) = &decls[0].value {
-            assert_eq!(items[0], CssValue::Keyword("named-tracks".into()));
-            // items[1] should be List([Keyword("a"), Keyword("b")])
-            if let CssValue::List(names) = &items[1] {
-                assert_eq!(names.len(), 2);
-                assert_eq!(names[0], CssValue::Keyword("a".into()));
-                assert_eq!(names[1], CssValue::Keyword("b".into()));
-            } else {
-                panic!("expected List for names, got {:?}", items[1]);
-            }
-        } else {
-            panic!("expected List, got {:?}", decls[0].value);
-        }
-    }
-
-    #[test]
-    fn named_lines_empty_brackets() {
-        // "[] 1fr" — valid parse with empty name list
-        let decls = parse_template("[] 1fr");
-        assert_eq!(decls.len(), 1, "expected 1 declaration for [] 1fr");
-        // Empty brackets with no names → no named-tracks marker (no names to record)
-        // The track list should just be a simple List with the track value
-        match &decls[0].value {
-            CssValue::List(_) | CssValue::SpaceList(_) => {} // Either with or without marker is acceptable
-            other => panic!("expected List, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn named_lines_compat_no_names() {
-        // "1fr 2fr" — NO named-tracks marker (backward compat)
-        let decls = parse_template("1fr 2fr");
-        assert_eq!(decls.len(), 1);
-        if let CssValue::SpaceList(items) = &decls[0].value {
-            // Must NOT start with "named-tracks" marker
-            assert_ne!(
-                items.first(),
-                Some(&CssValue::Keyword("named-tracks".into())),
-                "plain tracks should not have named-tracks marker"
-            );
-            assert_eq!(items.len(), 2, "expected 2 track items");
-        } else {
-            panic!("expected List, got {:?}", decls[0].value);
+    fn named_lines_serialize_in_brackets() {
+        for (value, expected) in [
+            ("[a] 1fr [b]", "[a] 1fr [b]"),
+            ("[a b] 1fr [c]", "[a b] 1fr [c]"),
+            ("[] 1fr", "1fr"),
+            ("1fr 2fr", "1fr 2fr"),
+            ("repeat(2, [a] 100px [b])", "[a] 100px [b a] 100px [b]"),
+        ] {
+            assert_eq!(parse_template(value)[0].value.to_css_string(), expected);
         }
     }
 }

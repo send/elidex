@@ -1,14 +1,13 @@
 //! CSS Grid property resolution.
 
 use elidex_plugin::{
-    AutoRepeatMode, ComputedStyle, CssValue, GridAutoFlow, GridLine, GridTemplateAreas,
-    GridTrackList, JustifyItems, JustifySelf, TrackSection,
+    ComputedStyle, CssValue, GridAutoFlow, GridLine, GridTemplateAreas, JustifyItems, JustifySelf,
 };
 
 use super::helpers::resolve_keyword_enum_prop;
 use super::helpers::{resolve_prop, PropertyMap};
 use super::ResolveContext;
-use elidex_plugin::css_resolve::grid::{resolve_auto_track_list, resolve_track_size};
+use elidex_plugin::css_resolve::grid::{resolve_auto_track_list, resolve_track_list};
 
 /// Resolve grid container and item properties.
 pub(super) fn resolve_grid_properties(
@@ -115,55 +114,6 @@ pub(super) fn resolve_grid_properties(
             style.justify_self = align;
             style.justify_self_safety = safety;
         }
-    }
-}
-
-/// Resolve a `CssValue` track list to `GridTrackList`.
-fn resolve_track_list(value: &CssValue, ctx: &ResolveContext) -> GridTrackList {
-    match value {
-        CssValue::List(items)
-            if items.first() == Some(&CssValue::Keyword("auto-repeat".to_string())) =>
-        {
-            // Auto-repeat marker: [Keyword("auto-repeat"), Keyword(mode), List(before), List(pattern), List(after)]
-            let mode = match items.get(1).and_then(|v| v.as_keyword()) {
-                Some("auto-fill") => AutoRepeatMode::AutoFill,
-                Some("auto-fit") => AutoRepeatMode::AutoFit,
-                _ => return GridTrackList::default(),
-            };
-            let resolve_section = |v: &CssValue| -> TrackSection {
-                match v {
-                    CssValue::List(l) => TrackSection::from_tracks(
-                        l.iter().map(|i| resolve_track_size(i, ctx)).collect(),
-                    ),
-                    _ => TrackSection::default(),
-                }
-            };
-            let before = items
-                .get(2)
-                .map_or_else(TrackSection::default, resolve_section);
-            let pattern = items
-                .get(3)
-                .map_or_else(TrackSection::default, resolve_section);
-            let after = items
-                .get(4)
-                .map_or_else(TrackSection::default, resolve_section);
-            GridTrackList::AutoRepeat(Box::new(elidex_plugin::AutoRepeatTracks {
-                before,
-                pattern,
-                mode,
-                after,
-            }))
-        }
-        CssValue::List(items) | CssValue::SpaceList(items) => {
-            GridTrackList::Explicit(TrackSection::from_tracks(
-                items
-                    .iter()
-                    .map(|item| resolve_track_size(item, ctx))
-                    .collect(),
-            ))
-        }
-        CssValue::Keyword(k) if k == "none" => GridTrackList::default(),
-        _ => GridTrackList::default(),
     }
 }
 
