@@ -197,3 +197,46 @@ fn legacy_pattern_forms_are_not_core_syntax() {
         "
     ));
 }
+
+#[test]
+fn non_unicode_group_names_decode_surrogate_pairs() {
+    assert!(eval_bool(
+        r"
+        const name = '\u{1D49C}';
+        const p = '(?<' + name + '>x)\\k<' + name + '>';
+        const re = new RegExp(p);
+        re.source === p && re.test('xx') && !re.test('xy') &&
+        new RegExp('(?<a' + name + '>x)\\k<a' + name + '>').test('xx') &&
+        new RegExp('^\\' + name + '$').test(name) &&
+        new RegExp('(?<=a)' + name).test('a' + name)
+        "
+    ));
+}
+
+#[test]
+fn dynamic_core_grammar_boundaries() {
+    for pattern in [
+        r"(?<a>x)|(?<a>y)",
+        r"\k<a>(?<a>x)",
+        r"[\w-]",
+        r"\-",
+        r"[\-]",
+        r"(?i-s:x)",
+        r"(?<=a)b",
+        r"\cA",
+        r"\x41",
+    ] {
+        assert!(
+            eval_bool(&format!("new RegExp({pattern:?}) instanceof RegExp")),
+            "{pattern}"
+        );
+    }
+    for pattern in [r"[\w-a]", r"\_", r"\u{41}", "a{2,1}", "(?<a>x)(?<a>y)"] {
+        assert!(
+            eval_bool(&format!(
+                "try {{ new RegExp({pattern:?}); false }} catch(e) {{ e.name === 'SyntaxError' }}"
+            )),
+            "{pattern}"
+        );
+    }
+}
