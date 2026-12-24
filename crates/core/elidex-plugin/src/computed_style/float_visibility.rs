@@ -30,6 +30,14 @@ keyword_enum! {
     }
 }
 
+keyword_enum! {
+    /// CSS UI 4 §6.2. Hit testing of the element's own boxes.
+    PointerEvents {
+        Auto => "auto",
+        None => "none",
+    }
+}
+
 /// The CSS `vertical-align` property.
 ///
 /// Applies to inline-level and table-cell elements.

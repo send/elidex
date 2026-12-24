@@ -203,9 +203,12 @@ fn hit_test_subtree(
 }
 
 /// Whether a box with this style takes hits. An invisible one does not (CSS Display 4 §6),
-/// but its descendants have their own `visibility`. A box without a style is visible.
+/// and CSS UI 4 §6.2 excludes only this box. Descendants can override both properties.
 fn can_be_hit(style: Option<&ComputedStyle>) -> bool {
-    style.is_none_or(|style| style.visibility == Visibility::Visible)
+    style.is_none_or(|style| {
+        style.visibility == Visibility::Visible
+            && style.pointer_events != elidex_plugin::PointerEvents::None
+    })
 }
 
 /// Whether the hit so far is in a cell of the table that `track`, a row or a row group,
