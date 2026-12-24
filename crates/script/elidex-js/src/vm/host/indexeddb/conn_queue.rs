@@ -224,7 +224,7 @@ fn advance_head(vm: &mut VmInner, backend: &IdbBackend, request_id: ObjectId) ->
             }
         }
         ConnQueueAction::SendBlocked => vm.queue_task(PendingTask::IdbBlocked { request_id }),
-        ConnQueueAction::BeginUpgrade => begin_upgrade(vm, backend, request_id, decision),
+        ConnQueueAction::BeginUpgrade => start_upgrade(vm, backend, request_id, decision),
     }
     if let Some(stage) = step.next {
         if let Some(st) = vm.idb_request_states.get_mut(&request_id) {
@@ -256,7 +256,7 @@ fn deliver_result(vm: &mut VmInner, request_id: ObjectId, decision: &HeadDecisio
 /// §5.1 steps 8 and 9, and the creation of the upgrade transaction (step 10.6).
 /// The request shows neither the connection nor the transaction until
 /// `upgradeneeded` (§5.7 step 10).
-fn begin_upgrade(
+fn start_upgrade(
     vm: &mut VmInner,
     backend: &IdbBackend,
     request_id: ObjectId,
