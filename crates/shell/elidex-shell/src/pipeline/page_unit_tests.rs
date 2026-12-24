@@ -33,7 +33,7 @@ fn paint(list: &PagedDisplayList) -> BoxPaint {
 fn printed_box(properties: &str) -> BoxPaint {
     // Margin boxes resolve a single family. Choose an installed face so the
     // geometry assertions exercise glyph painting on every CI platform.
-    let fonts = elidex_text::FontDatabase::new();
+    let fonts = elidex_text::FontDatabase::system();
     let normal = elidex_text::to_fontdb_style(elidex_plugin::FontStyle::Normal);
     let family = [
         "Arial",
