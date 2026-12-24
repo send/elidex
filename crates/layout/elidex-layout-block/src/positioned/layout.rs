@@ -156,7 +156,11 @@ pub fn layout_absolutely_positioned(
     let containing = containing_box(owner, style.position);
     if !env.is_probe {
         let record = ContainingBlock(containing.map(|(entity, _)| entity));
-        let _ = dom.world_mut().insert_one(entity, record);
+        // Writing costs more than looking, and it seldom changes.
+        let old = dom.world().get::<&ContainingBlock>(entity);
+        if !old.is_ok_and(|old| *old == record) {
+            let _ = dom.world_mut().insert_one(entity, record);
+        }
     }
     let owner_flow = containing_block_flow(dom, containing, env);
     let wm = WritingModeContext::new(style.writing_mode, style.direction);
