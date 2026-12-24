@@ -296,9 +296,22 @@ impl VmInner {
         key: value::PropertyKey,
         new: value::Property,
     ) -> Result<(), VmError> {
-        // A cross-origin window refuses every definition.
-        #[cfg(feature = "engine")]
-        self.check_window_write(obj_id)?;
+        // Public fields on ordinary instances need no descriptor conversion.
+        if !matches!(self.get_object(obj_id).kind, ObjectKind::Ordinary)
+            && self.define_exotic(obj_id, key, &new.into())?.or_throw()?
+        {
+            return Ok(());
+        }
+        self.define_regular_or_throw(obj_id, key, new)
+    }
+
+    /// Ordinary and Array definitions after the exotic descriptor checks.
+    pub(super) fn define_regular_or_throw(
+        &mut self,
+        obj_id: ObjectId,
+        key: value::PropertyKey,
+        new: value::Property,
+    ) -> Result<(), VmError> {
         // §10.4.2.1 step 1: an array's `length` has its own definition.
         if self.is_array_length(obj_id, key) {
             let attrs = new.attrs();
@@ -760,6 +773,12 @@ impl VmInner {
         key: value::PropertyKey,
         val: JsValue,
     ) -> Result<bool, VmError> {
+        use super::exotic_define::Definition;
+        match self.define_exotic(obj_id, key, &value::Property::data(val).into())? {
+            Definition::Accepted => return Ok(true),
+            Definition::Refused(_) => return Ok(false),
+            Definition::Ordinary => {}
+        }
         if self.is_array_length(obj_id, key) {
             return Ok(false);
         }

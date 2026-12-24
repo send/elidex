@@ -1,6 +1,7 @@
 //! Object descriptor methods — defineProperty, defineProperties, getOwnPropertyDescriptor,
 //! getOwnPropertyNames, getOwnPropertySymbols.
 
+use super::super::exotic_define::Descriptor;
 use super::super::natives_array::create_array;
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, Property, PropertyKey, PropertyStorage,
@@ -89,17 +90,6 @@ pub(super) fn object_define_properties(
     Ok(JsValue::Object(target))
 }
 
-/// Absent fields are distinct from explicit undefined, including accessors.
-#[allow(clippy::option_option)]
-struct Descriptor {
-    enumerable: Option<bool>,
-    configurable: Option<bool>,
-    value: Option<JsValue>,
-    writable: Option<bool>,
-    get: Option<Option<ObjectId>>,
-    set: Option<Option<ObjectId>>,
-}
-
 /// §6.2.6.5 ToPropertyDescriptor. The caller's stack scope keeps each
 /// result alive through later getters and both passes of ObjectDefineProperties.
 fn to_property_descriptor(
@@ -174,16 +164,7 @@ fn define_property_or_throw(
     let has_data = has_value.is_some() || writable.is_some();
     let has_accessor = has_get.is_some() || has_set.is_some();
     let new_prop = {
-        // Test the original descriptor before filling defaults (Web IDL §3.9.3).
-        #[cfg(feature = "engine")]
-        if super::super::host::legacy_own::supports(&ctx.get_object(obj_id).kind)
-            && super::super::host::legacy_own::try_define(
-                ctx.vm,
-                obj_id,
-                key,
-                has_data.then_some(has_value.unwrap_or(JsValue::Undefined)),
-            )?
-        {
+        if ctx.vm.define_exotic(obj_id, key, desc)?.or_throw()? {
             return Ok(obj_val);
         }
         if ctx.vm.is_array_length(obj_id, key) {
@@ -248,7 +229,7 @@ fn define_property_or_throw(
             }
         }
     };
-    ctx.vm.define_own_property_or_throw(obj_id, key, new_prop)?;
+    ctx.vm.define_regular_or_throw(obj_id, key, new_prop)?;
     Ok(obj_val)
 }
 
