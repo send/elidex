@@ -73,7 +73,7 @@ fn vm_event_parent(vm: &VmInner, id: ObjectId) -> Option<ObjectId> {
 /// - its callable is still live in `listener_store`.  A cleared
 ///   event-handler (`o.onX = null`) intentionally keeps its `EventListeners`
 ///   metadata entry (so a re-set reuses the original registration slot) but
-///   retires the callable; that entry is planned by `vm_path`
+///   retires the callable. The entry is collected by `PhaseDriver::snapshot`
 ///   yet skipped by `resolve_callable`, so counting it here would dispatch to
 ///   nobody and defeat the lazy-allocation fast-path.
 pub(in crate::vm) fn vm_path_has_listener(
