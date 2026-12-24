@@ -756,6 +756,19 @@ fn group_name_unicode_brace_escape_ok() {
 }
 
 #[test]
+fn group_name_requires_fixed_width_surrogate_pairs() {
+    for name in [
+        r"\uD835",
+        r"\uDC9C",
+        r"\uD835\u0041",
+        r"\u{D835}\uDC9C",
+        r"\uD835\u{DC9C}",
+    ] {
+        assert!(parse_pattern(&format!("(?<{name}>x)")).is_err(), "{name}");
+    }
+}
+
+#[test]
 fn group_name_unicode_non_id_start_error() {
     // U+0030 = '0', not a valid ID_Start character
     let result = parse_pattern(r"(?<\u0030>a)");

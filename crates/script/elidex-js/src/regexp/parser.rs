@@ -594,19 +594,26 @@ impl<'a> RegExpParser<'a> {
         }
     }
 
-    /// Parse `\uHHHH` or `\u{HHHH}` inside a group name, returning the decoded char.
+    /// ECMA-262 §22.2.1 RegExpIdentifierStart and RegExpIdentifierPart always
+    /// use RegExpUnicodeEscapeSequence[+UnicodeMode]. Only fixed-width escapes pair.
     fn parse_group_name_unicode_escape(&mut self) -> Result<char, RegExpError> {
-        match self.peek() {
-            Some('u') => {
-                self.advance();
-                // R5: delegate to shared unicode escape parser
-                let val = self
-                    .parse_unicode_escape_value()
-                    .ok_or_else(|| self.err("Invalid unicode escape in group name"))?;
-                char::from_u32(val)
-                    .ok_or_else(|| self.err("Invalid unicode code point in group name"))
-            }
-            _ => Err(self.err("Expected 'u' after '\\' in group name")),
+        if !self.eat('u') {
+            return Err(self.err("Expected 'u' after '\\' in group name"));
         }
+        let braced = self.peek() == Some('{');
+        let mut value = self
+            .parse_unicode_escape_value()
+            .ok_or_else(|| self.err("Invalid unicode escape in group name"))?;
+        if !braced && (0xD800..=0xDBFF).contains(&value) {
+            if !self.eat('\\') || !self.eat('u') || self.peek() == Some('{') {
+                return Err(self.err("Expected trail surrogate escape in group name"));
+            }
+            let trail = self
+                .parse_unicode_escape_value()
+                .filter(|v| (0xDC00..=0xDFFF).contains(v))
+                .ok_or_else(|| self.err("Invalid trail surrogate in group name"))?;
+            value = 0x1_0000 + ((value - 0xD800) << 10) + (trail - 0xDC00);
+        }
+        char::from_u32(value).ok_or_else(|| self.err("Invalid unicode code point in group name"))
     }
 }
