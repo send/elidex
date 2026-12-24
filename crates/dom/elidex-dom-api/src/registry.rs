@@ -151,6 +151,13 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     // --- Element — content ---
     reg("textContent.get", Box::new(super::GetTextContentNodeKind));
     reg("textContent.set", Box::new(super::SetTextContentNodeKind));
+    for handler in [
+        super::element::rendered_text::RenderedText::Get,
+        super::element::rendered_text::RenderedText::SetInner,
+        super::element::rendered_text::RenderedText::SetOuter,
+    ] {
+        reg(handler.name(), Box::new(handler));
+    }
     reg("innerHTML.get", Box::new(super::GetInnerHtml));
     reg("innerHTML.set", Box::new(super::SetInnerHtml));
     reg("insertAdjacentHTML", Box::new(super::InsertAdjacentHtml));

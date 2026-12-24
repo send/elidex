@@ -156,7 +156,7 @@ pub(super) fn build_test_content_state_with_url(
     let pipeline = crate::build_pipeline_interactive_shared(
         html,
         Some(url),
-        std::sync::Arc::new(elidex_text::FontDatabase::new()),
+        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
         nh,
         std::sync::Arc::new(crate::create_css_property_registry()),
         None,
@@ -446,7 +446,7 @@ pub(super) fn build_main_document(
     let pipeline = crate::build_pipeline_from_loaded(
         synth_loaded(html, "https://example.com/"),
         std::rc::Rc::new(nh),
-        std::sync::Arc::new(elidex_text::FontDatabase::new()),
+        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
         Some(jar),
         None,
         elidex_plugin::Size::new(
@@ -531,12 +531,9 @@ pub(super) fn event_log(p: &crate::PipelineResult) -> String {
 
 /// The shared JS event-logger prelude: resets `__log` and defines
 /// `listen(el, t, fmt?)`, which appends `fmt(t, e)` (default: `t`) to `__log` and
-/// mirrors it into `<body data-log>`. `listen` takes `t` as a parameter so each
-/// listener closes over its own type: the VM's `for (const …)` loop shares one
-/// binding across iterations, `#11-vm-per-iteration-loop-environment`; inline
-/// the loop body again when that slot lands. A macro so test modules can
-/// `concat!` it into their own `const` logger strings (each keeps only its list
-/// of watched event types).
+/// mirrors it into `<body data-log>`. A macro so test modules can `concat!` it
+/// into their own `const` logger strings (each keeps only its list of watched
+/// event types).
 macro_rules! log_listener_js {
     () => {
         "globalThis.__log = []; \

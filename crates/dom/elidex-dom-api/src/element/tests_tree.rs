@@ -827,3 +827,32 @@ fn attribute_key_foreign_case_and_invalid_writes() {
         assert_eq!(dom.world().get::<&Attributes>(el).unwrap().len(), 2);
     }
 }
+
+#[test]
+fn text_content_includes_the_last_of_more_than_ten_thousand_children() {
+    let (mut dom, parent, _, mut session) = setup();
+    let mut children: Vec<_> = (0..10_000)
+        .map(|_| dom.create_text_ownerless_fixture("x"))
+        .collect();
+    children.push(dom.create_text_ownerless_fixture("Z"));
+    assert!(dom.insert_children_before(parent, &children, None));
+    let result = crate::node_methods::GetTextContentNodeKind
+        .invoke(parent, &[], &mut session, &mut dom)
+        .unwrap();
+    assert_eq!(result, JsValue::String(("x".repeat(10_000) + "Z").into()));
+}
+
+#[test]
+fn text_content_descends_twenty_thousand_levels_without_recursion() {
+    let (mut dom, _, _, mut session) = setup();
+    let mut root = dom.create_text_ownerless_fixture("leaf");
+    for _ in 0..20_000 {
+        let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(dom.append_child(parent, root));
+        root = parent;
+    }
+    let result = crate::node_methods::GetTextContentNodeKind
+        .invoke(root, &[], &mut session, &mut dom)
+        .unwrap();
+    assert_eq!(result, JsValue::String("leaf".into()));
+}

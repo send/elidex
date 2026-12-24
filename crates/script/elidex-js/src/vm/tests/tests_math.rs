@@ -297,3 +297,59 @@ fn math_pow_one_infinity() {
     assert!(eval_bool("isNaN(Math.pow(-1, Infinity));"));
     assert!(eval_bool("isNaN(Math.pow(-1, -Infinity));"));
 }
+
+#[test]
+fn numeric_builtins_parse_aliases() {
+    assert!(eval_bool(
+        r"
+        const int = parseInt, float = parseFloat;
+        globalThis.parseInt = globalThis.parseFloat = null;
+        Number.parseInt === int && Number.parseFloat === float &&
+        int.length === 2 && float.length === 1 &&
+        Number.parseInt('ff', 16) === 255 && Number.parseFloat('2.5x') === 2.5 &&
+        !Number.propertyIsEnumerable('parseInt') && !Number.propertyIsEnumerable('parseFloat')
+    "
+    ));
+}
+
+#[test]
+fn numeric_builtins_unary_conversion() {
+    for name in [
+        "acosh", "asinh", "atanh", "cosh", "expm1", "log1p", "sinh", "tanh",
+    ] {
+        assert!(
+            eval_bool(&format!(
+                r"
+            const f = Math.{name};
+            let calls = 0;
+            const x = {{valueOf() {{calls++; return 1}}}};
+            f(x) === f(1) && calls === 1 && f.length === 1 && f.name === '{name}' &&
+            Number.isNaN(f()) && !Math.propertyIsEnumerable('{name}')
+        "
+            )),
+            "{name}"
+        );
+        super::eval_throws(&format!("Math.{name}(Symbol())"));
+    }
+}
+
+#[test]
+fn numeric_builtins_boundaries() {
+    assert!(eval_bool(
+        r"
+        Object.is(Math.acosh(1), 0) && Number.isNaN(Math.acosh(0)) &&
+        Math.acosh(Infinity) === Infinity && Math.asinh(-Infinity) === -Infinity &&
+        Math.atanh(1) === Infinity && Math.atanh(-1) === -Infinity && Number.isNaN(Math.atanh(2)) &&
+        Math.cosh(-Infinity) === Infinity && Math.cosh(-0) === 1 &&
+        Math.expm1(-Infinity) === -1 && Math.log1p(-1) === -Infinity &&
+        Number.isNaN(Math.log1p(-2)) && Math.sinh(-Infinity) === -Infinity &&
+        Math.tanh(-Infinity) === -1 && Math.tanh(Infinity) === 1
+    "
+    ));
+    assert!(eval_bool(
+        r"
+        [Math.asinh, Math.atanh, Math.expm1, Math.log1p, Math.sinh, Math.tanh]
+            .every(f => Object.is(f(-0), -0) && f(1e-20) === 1e-20)
+    "
+    ));
+}

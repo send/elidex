@@ -56,7 +56,7 @@ fn run_on_document(test: &WptTestCase, dom: &mut EcsDom, document: Entity) -> Wp
         elidex_layout::layout_tree(
             dom,
             elidex_plugin::Size::new(1280., 720.),
-            &elidex_text::FontDatabase::new(),
+            elidex_text::FontDatabase::system(),
         );
     }
     let mut failures = Vec::new();

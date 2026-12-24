@@ -160,6 +160,8 @@ pub(crate) mod file_list;
 #[cfg(feature = "engine")]
 pub(crate) mod file_reader;
 #[cfg(feature = "engine")]
+mod foreign_elements;
+#[cfg(feature = "engine")]
 pub(crate) mod form_data;
 #[cfg(feature = "engine")]
 pub(crate) mod headers;
@@ -236,6 +238,8 @@ pub(super) mod pair_iterator;
 pub(super) mod shadow_root_proto;
 #[cfg(feature = "engine")]
 mod slottable;
+#[cfg(feature = "engine")]
+mod svg_animated_string;
 
 #[cfg(feature = "engine")]
 pub(crate) mod crypto_key;

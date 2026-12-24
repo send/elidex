@@ -1,12 +1,13 @@
-//! CSS float, clear, visibility, and vertical-align property handler.
+//! CSS float, clear, visibility, pointer-events and vertical-align property handler.
 
 use elidex_plugin::{
     css_resolve::{keyword_from, resolve_length},
     parse_css_keyword as parse_keyword, Clear, ComputedStyle, CssPropertyHandler, CssValue, Float,
-    LengthUnit, ParseError, PropertyDeclaration, ResolveContext, VerticalAlign, Visibility,
+    LengthUnit, ParseError, PointerEvents, PropertyDeclaration, ResolveContext, VerticalAlign,
+    Visibility,
 };
 
-/// CSS float/clear/visibility/vertical-align property handler.
+/// CSS float/clear/visibility/pointer-events/vertical-align property handler.
 #[derive(Clone)]
 pub struct FloatHandler;
 
@@ -19,7 +20,13 @@ impl FloatHandler {
 
 impl CssPropertyHandler for FloatHandler {
     fn property_names(&self) -> &[&str] {
-        &["float", "clear", "visibility", "vertical-align"]
+        &[
+            "float",
+            "clear",
+            "visibility",
+            "pointer-events",
+            "vertical-align",
+        ]
     }
 
     fn parse(
@@ -30,6 +37,7 @@ impl CssPropertyHandler for FloatHandler {
         let value = match name {
             "float" => parse_keyword(input, &["none", "left", "right"])?,
             "clear" => parse_keyword(input, &["none", "left", "right", "both"])?,
+            "pointer-events" => parse_keyword(input, PointerEvents::KEYWORDS)?,
             "visibility" => parse_keyword(input, &["visible", "hidden", "collapse"])?,
             "vertical-align" => parse_vertical_align(input)?,
             _ => return Ok(vec![]),
@@ -50,6 +58,9 @@ impl CssPropertyHandler for FloatHandler {
             }
             "clear" => {
                 elidex_plugin::resolve_keyword!(value, style.clear, Clear);
+            }
+            "pointer-events" => {
+                elidex_plugin::resolve_keyword!(value, style.pointer_events, PointerEvents);
             }
             "visibility" => {
                 elidex_plugin::resolve_keyword!(value, style.visibility, Visibility);
@@ -73,6 +84,7 @@ impl CssPropertyHandler for FloatHandler {
     fn initial_value(&self, name: &str) -> CssValue {
         match name {
             "float" | "clear" => CssValue::Keyword("none".to_string()),
+            "pointer-events" => CssValue::Keyword("auto".into()),
             "visibility" => CssValue::Keyword("visible".to_string()),
             "vertical-align" => CssValue::Keyword("baseline".to_string()),
             _ => CssValue::Initial,
@@ -80,17 +92,18 @@ impl CssPropertyHandler for FloatHandler {
     }
 
     fn is_inherited(&self, name: &str) -> bool {
-        name == "visibility"
+        matches!(name, "visibility" | "pointer-events")
     }
 
-    fn affects_layout(&self, _name: &str) -> bool {
-        true
+    fn affects_layout(&self, name: &str) -> bool {
+        name != "pointer-events"
     }
 
     fn get_computed(&self, name: &str, style: &ComputedStyle) -> CssValue {
         match name {
             "float" => keyword_from(&style.float),
             "clear" => keyword_from(&style.clear),
+            "pointer-events" => keyword_from(&style.pointer_events),
             "visibility" => keyword_from(&style.visibility),
             "vertical-align" => match &style.vertical_align {
                 VerticalAlign::Length(px) => CssValue::Length(*px, LengthUnit::Px),
@@ -140,7 +153,13 @@ mod tests {
         let handler = FloatHandler;
         assert_eq!(
             handler.property_names(),
-            &["float", "clear", "visibility", "vertical-align"]
+            &[
+                "float",
+                "clear",
+                "visibility",
+                "pointer-events",
+                "vertical-align"
+            ]
         );
     }
 
@@ -153,6 +172,21 @@ mod tests {
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].property, "float");
         assert_eq!(result[0].value, CssValue::Keyword("left".to_string()));
+    }
+
+    #[test]
+    fn pointer_events_keywords_round_trip() {
+        for &keyword in PointerEvents::KEYWORDS {
+            let mixed = keyword.to_ascii_uppercase();
+            let mut input = cssparser::ParserInput::new(&mixed);
+            let mut parser = cssparser::Parser::new(&mut input);
+            let parsed = FloatHandler.parse("pointer-events", &mut parser).unwrap();
+            assert_eq!(parsed[0].value, CssValue::Keyword(keyword.into()));
+            assert_eq!(
+                PointerEvents::from_keyword(&mixed).unwrap().as_ref(),
+                keyword
+            );
+        }
     }
 
     #[test]

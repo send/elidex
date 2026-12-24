@@ -30,6 +30,41 @@ keyword_enum! {
     }
 }
 
+keyword_enum! {
+    /// CSS UI 4 §6.2 and SVG 2 §15.6. Hit testing of the element's own boxes.
+    PointerEvents {
+        Auto => "auto",
+        BoundingBox => "bounding-box",
+        VisiblePainted => "visiblepainted",
+        VisibleFill => "visiblefill",
+        VisibleStroke => "visiblestroke",
+        Visible => "visible",
+        Painted => "painted",
+        Fill => "fill",
+        Stroke => "stroke",
+        All => "all",
+        None => "none",
+    }
+}
+
+impl PointerEvents {
+    /// Shared grammar for the built-in and registered parsers.
+    /// CSSOM §6.7.2 serializes keywords in ASCII lowercase.
+    pub const KEYWORDS: &'static [&'static str] = &[
+        "auto",
+        "bounding-box",
+        "visiblepainted",
+        "visiblefill",
+        "visiblestroke",
+        "visible",
+        "painted",
+        "fill",
+        "stroke",
+        "all",
+        "none",
+    ];
+}
+
 /// The CSS `vertical-align` property.
 ///
 /// Applies to inline-level and table-cell elements.

@@ -448,6 +448,7 @@ pub fn inherit_for_anonymous(parent_style: &ComputedStyle, display: Display) -> 
         text_orientation: parent_style.text_orientation,
         direction: parent_style.direction,
         visibility: parent_style.visibility,
+        pointer_events: parent_style.pointer_events,
         letter_spacing: parent_style.letter_spacing,
         word_spacing: parent_style.word_spacing,
         // Inherited table properties

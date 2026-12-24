@@ -28,8 +28,7 @@ enum AppSameDocStep {
 impl App {
     /// Navigate to a new URL, rebuilding the current pipeline.
     ///
-    /// App-mode **honors** the [`NavigationType`] (unlike thread-mode, whose
-    /// drain collapses `Replace` → `Push` for the cursor op, §10-D6):
+    /// The [`NavigationType`] decides what happens to the session history:
     /// - `Push` (`href=`/`assign`/`<a href>`) pushes a new history entry;
     /// - `Replace` (`location.replace()`) replaces the current entry in place;
     /// - `Reload` (`location.reload()`) rebuilds with **no** cursor move — a
@@ -135,8 +134,8 @@ impl App {
     /// `target` the destination. No rebuild, so the document + its `EcsDom` (incl.
     /// focus) persist; the document origin stays correct BY CONSTRUCTION
     /// (`set_current_url` re-derives the same URL-tuple origin — only the
-    /// fragment/entry changed). App-mode HONORS the nav-type push-vs-replace
-    /// distinction (thread-mode collapses `Replace` → `Push`, §10-D6).
+    /// fragment/entry changed). The nav-type decides between a push and a
+    /// replace.
     fn same_document_step(&mut self, current: &url::Url, target: &url::Url, step: AppSameDocStep) {
         let Some(interactive) = self.interactive.as_mut() else {
             return;
