@@ -260,8 +260,8 @@ in the last bit, so tests compare it within 0.01.
 ## §6. Pages and expected values
 `column-fill: auto; height: 100px`, columns 200 wide, gap 0, blocks 20 high, unless stated; x and y of the content box. **The column "Main" is measured** at
 8b1cd0c6c, as far as layout and hit testing give it: the boxes, the parts in the fragment store, the lines and the hits. The tests are LAY/tests/multicol_columns.rs and multicol_columns/pages.rs;
-they hold every row and name what repairs a wrong value. What is painted, how often, and what script reads (row 45) is still derived from these boxes; A3 pins it in RB/tests. In A and B the
-values are derived. "= main": the content and the painting are unchanged; the parts of C in the store become higher in A1 (§4.3).
+they hold every row and name what repairs a wrong value. What is painted, how often, and what script reads (row 45) is still derived from these boxes; A3 pins it in RB/tests. The parts of C after A1 are
+measured too; the other values of A and B are derived. "= main": the content and the painting are unchanged; the parts of C in the store become higher in A1 (§4.3).
 
 | # | Page | Main | After A | After B |
 |---|---|---|---|---|
@@ -280,7 +280,7 @@ values are derived. "= main": the content and the painting are unchanged; the pa
 | 13 | ten blocks in C with a background; again `overflow: hidden` | background at x 200; one clip | = main | backgrounds at x 0 and 200, 100 high; two clips, five blocks visible in each |
 | 14 | row 4 with `overflow: hidden` on the outer wrapper | one clip, x 600 | = main | clips at x 0, 200, 400, **each 100 high**; five blocks visible in each |
 | 15 | row 1 without padding, ten blocks, C `transform: rotate(180deg)` | all turned around (300, 50) | = main. The same with P as C: line 1 at y 80 to 100 of column 0 | block 1 painted at x 0, y 80; block 6 at x 200, y 80 |
-| 16 | `columns: 2`; C holds W (`margin-top: 5px`), W holds P (`margin-top: 10px`), eight 20px lines | one line; the box of P at y 15 (`#11-margin-collapsing-double-counts-and-white-space`) | = main | line 1 at y 10. Without the arm of §5: y 15 |
+| 16 | `columns: 2`; C holds W (`margin-top: 5px`), W holds P (`margin-top: 10px`), eight 20px lines | one line; the box of P at y 15 (`#11-margin-collapsing-double-counts-and-white-space`) | = main; the part of C in column 0 is 110 high, from y 5, by the same slot | line 1 at y 10. Without the arm of §5: y 15 |
 | 17 | row 12, C `position: relative; left: 7px` | one line | = main | lines at x 7 and 207. Without the arm: 0 and 200 |
 | 18 | three nested `overflow: hidden` boxes, fifteen blocks, `columns: 3` | each block painted once | = main | each block emitted once, in the clips of its column |
 | 19 | ten blocks in C, `height: 160px`, background | box x 200, 160 high | in column 0 the node is 100 high (and `FIT_SLACK`) | 100 high at x 0; 160 at x 200 (§7) |
@@ -303,7 +303,7 @@ values are derived. "= main": the content and the painting are unchanged; the pa
 | 36 | C turned, holds F, once a block that broke, now `display: flex` in a column, still too high for one column | six parts; all items at x 3000, turned around the last box | = main | all items under the matrix of the last column |
 | 37 | C `overflow: hidden`: a 40px block with a background, eight lines of direct text | block at x 200, under the second clip | = main | block at x 0, under the first clip. A click at (100, 10): the container on main, C after A3, the block after B |
 | 38 | P as C, `overflow: hidden`; in line 1 a relative span with a background | background at x 200, under the second clip | = main | background at x 0, behind its text |
-| 39 | paper, 320px pages: a block `height: 600px`, background, seven 50px blocks | 600 high on both pages | fills to 320, not to 300. The same after a 100px block: to the end of the page | as A |
+| 39 | paper, 320px pages: a block `height: 600px`, background, seven 50px blocks | 600 high on both pages | 320 high on page 1: to its end, not to 300. After a 100px block also 320, so it stands out by 100 (§4.3). A block around it with `height: auto` is 300 high there | as A |
 | 40 | row 37 with `columns: 3`, more lines, C turned, no clip | block at x 600 | = main | block under the matrix of column 0 |
 | 41 | `columns: 2`; C `overflow: hidden; position: relative; z-index: 0`: a `span` with a relative inline-block 20 x 20, then nine blocks | inline-block x 200, painted | = main | x 0, y 0, under the first clip: the column of the `span` |
 | 42 | C turned: a static `a` with an image 20 x 20, then nine blocks | image painted and hit at x 380, y 80 | = main | painted **and hit** at x 180, y 80 |

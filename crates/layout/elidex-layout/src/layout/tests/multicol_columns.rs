@@ -392,37 +392,62 @@ fn layout_counts(page: &mut Page, entities: &[Entity]) -> Vec<String> {
     out
 }
 
+/// The page, its style and content, the box to count (each block without one), the counts.
+type Case<'a> = (&'a str, String, Tree, Option<&'a str>, &'a [&'a str]);
+
 #[test]
 fn number_of_layouts() {
     let mut differences = Differences::default();
     let nested = || div("C", "", div("V", "", div("W", "", blocks(15))));
     let paragraph = || div("C", "", div("P", "", lines(10)));
-    // With a name: the box to count. Without: each block.
-    type Case<'a> = (&'a str, String, Tree, Option<&'a str>, &'a [&'a str]);
     let cases: [Case<'_>; 6] = [
         (
             "2 auto",
             filled(3),
             div("C", "", blocks(15)),
             None,
-            &["@n2a"],
+            &[
+                "all 1 1 1 1 1 2 1 1 1 1 2 1 1 1 1",
+                "not a probe 1 1 1 1 1 2 1 1 1 1 2 1 1 1 1",
+            ],
         ),
         (
             "2 balance",
             balanced(3),
             div("C", "", blocks(15)),
             None,
-            &["@n2b"],
+            &[
+                "all 10 10 10 10 10 16 11 11 10 10 17 10 11 10 11",
+                "not a probe 1 1 1 1 1 2 1 1 1 1 2 1 1 1 1",
+            ],
         ),
-        ("4 auto", filled(3), nested(), Some("W"), &["@n4a"]),
-        ("4 balance", balanced(3), nested(), Some("W"), &["@n4b"]),
-        ("12 auto", filled(2), paragraph(), Some("P"), &["@n12a"]),
+        (
+            "4 auto",
+            filled(3),
+            nested(),
+            Some("W"),
+            &["all 3", "not a probe 3"],
+        ),
+        (
+            "4 balance",
+            balanced(3),
+            nested(),
+            Some("W"),
+            &["all 27", "not a probe 3"],
+        ),
+        (
+            "12 auto",
+            filled(2),
+            paragraph(),
+            Some("P"),
+            &["all 2", "not a probe 2"],
+        ),
         (
             "12 balance",
             balanced(2),
             paragraph(),
             Some("P"),
-            &["@n12b"],
+            &["all 17", "not a probe 2"],
         ),
     ];
     for (page, css, content, tracked, want) in cases {
@@ -445,10 +470,17 @@ fn number_of_layouts() {
 #[test]
 fn boxes_on_paper() {
     let mut differences = Differences::default();
-    //1:// `D` is 0 high where the break is in `S`, and 600px high on a page: PR A1.
     let section = div("S", "", repeated(5, "height:40px"));
     let got = Page::new(&div("D", "background:red", section)).paged(100.0);
-    differences.check("20", &got, &["@20"]);
+    differences.check(
+        "20",
+        &got,
+        &[
+            "page 1: D 0,0 400x80 S 0,0 400x80",
+            "page 2: D 0,0 400x80 S 0,0 400x80",
+            "page 3: D 0,0 400x40 S 0,0 400x40",
+        ],
+    );
 
     // The last part counts the whole size: `#11-stated-block-size-counted-again-after-a-break`.
     let stated = |css: &str| {
@@ -456,24 +488,47 @@ fn boxes_on_paper() {
         div("D", &css, repeated(7, "height:50px"))
     };
     let got = Page::new(&stated("height:600px")).paged(320.0);
-    differences.check("39", &got, &["@39"]);
+    differences.check(
+        "39",
+        &got,
+        &["page 1: D 0,0 400x320", "page 2: D 0,0 400x600"],
+    );
     let got = Page::new(&stated("min-height:600px")).paged(320.0);
-    differences.check("39, minimum", &got, &["@39m"]);
+    differences.check(
+        "39, minimum",
+        &got,
+        &["page 1: D 0,0 400x320", "page 2: D 0,0 400x600"],
+    );
     // The first part begins at 100 and still has the height of the whole page, and `V`, which
     // is around it, ends where the blocks end:
     // `#11-in-flow-child-fragmentainer-ignores-position`.
     let got = Page::new(&div("V", "", stated("height:600px"))).paged(320.0);
-    differences.check("39, in a block", &got, &["@39v"]);
+    differences.check(
+        "39, in a block",
+        &got,
+        &[
+            "page 1: V 0,0 400x300 D 0,0 400x320",
+            "page 2: V 0,0 400x600 D 0,0 400x600",
+        ],
+    );
     let tree = [block("height:100px"), stated("height:600px")].concat();
     let got = Page::new(&tree).paged(320.0);
-    differences.check("39, after a block", &got, &["@39b"]);
+    differences.check(
+        "39, after a block",
+        &got,
+        &["page 1: D 0,100 400x320", "page 2: D 0,0 400x600"],
+    );
 
     // The multicol of the screen is a block on paper. The fragments of the screen stay: PR A2.
     let content = div("C", "overflow:hidden", lines(10));
     let mut page = Page::new(&div("M", &filled(2), content));
     page.lay_out();
     page.restyle("M", "");
-    differences.check("21", &page.paged(320.0), &["@21"]);
+    differences.check(
+        "21",
+        &page.paged(320.0),
+        &["page 1: M 0,0 400x200 C 0,0 400x200 | 0,0 200x100 | 200,0 200x100"],
+    );
     differences.done();
 }
 
@@ -491,7 +546,17 @@ fn boxes_that_were_something_else() {
     page.lay_out();
     page.restyle("E", "");
     page.lay_out();
-    differences.check("31", &page.report(), &["@31"]);
+    differences.check(
+        "31",
+        &page.report(),
+        &[
+            "M 0,0 400x100",
+            "C 200,0 200x82 | 0,0 200x81 | 200,0 200x82",
+            "E 200,0 200x82",
+            "W 201,1 198x80",
+            "blocks x 201 y 1 21 41 61 1 21 41 61",
+        ],
+    );
     let info = page
         .dom
         .world()
@@ -506,6 +571,6 @@ fn boxes_that_were_something_else() {
     page.lay_out();
     page.restyle("F", "display:flex;flex-direction:column");
     page.lay_out();
-    differences.check("36", &page.report(), &["@36"]);
+    differences.check("36", &page.report(), &["M 0,0 400x100", "C 3000,0 200x200 | 0,0 200x100 | 200,0 200x120 | 400,0 200x140 | 600,0 200x160 | 800,0 200x180 | 1000,0 200x200", "F 3000,0 200x200", "blocks x 3000 y 0 20 40 60 80 100 120 140 160 180"]);
     differences.done();
 }
