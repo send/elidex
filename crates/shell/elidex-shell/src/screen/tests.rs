@@ -1,0 +1,193 @@
+use super::*;
+use crate::{build_pipeline_interactive, re_render};
+use elidex_ecs::Attributes;
+
+fn read(p: &mut PipelineResult) {
+    let result = p.eval_script("void getComputedStyle(document.getElementById('x')).width");
+    assert!(result.error.is_none(), "{:?}", result.error);
+}
+
+#[test]
+fn published_screen_survives_reads_and_rebinding_but_not_geometry_writes() {
+    let mut p = build_pipeline_interactive("<div id=x>ok</div>", "div::before{content:'a'}");
+    let screen = Screen::from(&p);
+    re_render(&mut p);
+    assert!(screen.current(&p.dom));
+    let generation = p.dom.published_screen_generation();
+    read(&mut p);
+    read(&mut p);
+    if std::env::var_os("ELIDEX_VERIFY_LAYOUT").is_none() {
+        assert_eq!(p.dom.published_screen_generation(), generation);
+    }
+    let x = p.dom.find_by_id(p.document, "x").unwrap();
+    p.dom.remove_layout_box(x);
+    assert!(!screen.current(&p.dom));
+    read(&mut p);
+    assert!(screen.current(&p.dom));
+    p.viewport.width += 10.;
+    assert!(!Screen::from(&p).current(&p.dom));
+    p.dom
+        .world_mut()
+        .insert_one(p.document, elidex_style::ua::ScriptingDisabled)
+        .unwrap();
+    assert!(!screen.current(&p.dom));
+    p.dom.create_document_root();
+    assert!(!screen.current(&p.dom));
+}
+
+#[test]
+fn defined_and_element_state_can_change_without_a_tree_edit() {
+    let mut p = build_pipeline_interactive(
+        "<x-box id=x></x-box>",
+        "x-box{display:block;width:10px}x-box:defined{width:80px}",
+    );
+    let result=p.eval_script(r"
+        var x=document.getElementById('x');
+        function width(expected){if(getComputedStyle(x).width!==expected)throw Error(expected)}
+        width('10px');
+        customElements.define('x-box',class extends HTMLElement {constructor(){super();width('10px')}});
+        width('80px');
+    ");
+    assert!(result.error.is_none(), "{:?}", result.error);
+    let x = p.dom.find_by_id(p.document, "x").unwrap();
+    read(&mut p);
+    let screen = Screen::from(&p);
+    assert!(screen.current(&p.dom));
+    p.dom
+        .world_mut()
+        .insert_one(x, ElementState(ElementState::HOVER))
+        .unwrap();
+    assert!(!screen.current(&p.dom));
+}
+
+#[test]
+fn same_version_replacement_sheet_reparses() {
+    let mut p = build_pipeline_interactive("<link rel=stylesheet><div id=x></div>", "");
+    let link = p.dom.query_by_tag("link")[0];
+    for width in [17, 42] {
+        p.dom
+            .world_mut()
+            .insert_one(
+                link,
+                LinkStylesheet {
+                    source: format!("div{{width:{width}px}}").into(),
+                    href: "sheet.css".into(),
+                    version: 1,
+                },
+            )
+            .unwrap();
+        let result=p.eval_script(&format!("if(getComputedStyle(document.getElementById('x')).width!=='{width}px')throw Error('width')"));
+        assert!(result.error.is_none(), "{:?}", result.error);
+    }
+}
+
+fn changed(edit: impl FnOnce(&mut EcsDom, Entity, Entity)) {
+    let mut dom = EcsDom::new();
+    let root = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let child = dom.create_text_ownerless_fixture("a");
+    assert!(dom.append_child(root, child));
+    dom.set_attribute(root, "id", "a");
+    let before = dom.authored_revision();
+    edit(&mut dom, root, child);
+    assert!(dom.authored_revision() > before);
+}
+
+#[test]
+fn insert_advances_revision() {
+    changed(|dom, r, _| {
+        let child = dom.create_text_ownerless_fixture("b");
+        assert!(dom.append_child(r, child));
+    });
+}
+#[test]
+fn remove_advances_revision() {
+    changed(|dom, r, c| {
+        assert!(dom.remove_child(r, c));
+    });
+}
+#[test]
+fn move_advances_revision() {
+    changed(|dom, _, c| {
+        let other = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(dom.append_child(other, c));
+    });
+}
+#[test]
+fn teardown_advances_revision() {
+    changed(|dom, _, c| {
+        assert!(dom.despawn_subtree(c));
+    });
+}
+#[test]
+fn attribute_set_advances_revision() {
+    changed(|dom, r, _| {
+        dom.set_attribute(r, "style", "width:10px");
+    });
+}
+#[test]
+fn attribute_remove_advances_revision() {
+    changed(|dom, r, _| {
+        dom.remove_attribute(r, "id");
+    });
+}
+#[test]
+fn text_set_advances_revision() {
+    changed(|dom, _, c| {
+        dom.set_text_data(c, "b").unwrap();
+    });
+}
+#[test]
+fn splice_advances_revision() {
+    changed(|dom, _, c| {
+        dom.replace_text_data(c, 0, 1, &"b".into()).unwrap();
+    });
+}
+
+#[test]
+fn intrinsic_inputs_are_compared_even_without_a_tree_edit() {
+    let mut p = build_pipeline_interactive("<textarea id=x></textarea><img>", "");
+    let x = p.dom.find_by_id(p.document, "x").unwrap();
+    let image = p.dom.query_by_tag("img")[0];
+    let screen = Screen::from(&p);
+    read(&mut p);
+    let revision = p.dom.authored_revision();
+    p.dom
+        .world_mut()
+        .get::<&mut FormControlState>(x)
+        .unwrap()
+        .rows += 1;
+    assert!(!screen.current(&p.dom));
+    read(&mut p);
+    assert!(screen.current(&p.dom));
+    p.dom
+        .world_mut()
+        .insert_one(
+            image,
+            ImageData {
+                width: 1,
+                height: 1,
+                pixels: Arc::new(vec![0; 4]),
+            },
+        )
+        .unwrap();
+    assert!(!screen.current(&p.dom));
+    read(&mut p);
+    assert!(screen.current(&p.dom));
+    p.dom.world_mut().remove_one::<ImageData>(image).unwrap();
+    assert!(!screen.current(&p.dom));
+    assert_eq!(revision, p.dom.authored_revision());
+}
+
+#[test]
+fn iframe_dimensions_and_registry_identity_participate_in_reuse() {
+    let mut p = build_pipeline_interactive("<iframe id=x></iframe>", "");
+    let x = p.dom.find_by_id(p.document, "x").unwrap();
+    read(&mut p);
+    let screen = Screen::from(&p);
+    assert!(screen.current(&p.dom));
+    p.dom.world_mut().get::<&mut IframeData>(x).unwrap().width += 1;
+    assert!(!screen.current(&p.dom));
+    read(&mut p);
+    p.registry = Arc::new(crate::create_css_property_registry());
+    assert!(!Screen::from(&p).current(&p.dom));
+}

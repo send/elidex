@@ -70,12 +70,13 @@ use elidex_dom_compat::{
 use elidex_ecs::EcsDom;
 use elidex_ecs::Entity;
 use elidex_js::ElidexJsEngine;
-use elidex_layout::layout_tree;
+mod screen;
 use elidex_plugin::{EngineMode, Size, Vector, ViewportOverflow};
 use elidex_render::{build_display_list_with_scroll, DisplayList};
 use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
 use elidex_style::resolve_styles_with_compat;
 use elidex_text::FontDatabase;
+use screen::Screen;
 use winit::event_loop::EventLoop;
 
 use animation::{
@@ -314,19 +315,14 @@ pub struct PipelineResult {
 }
 
 struct ScreenRead {
-    document: Entity,
-    registry: Arc<elidex_plugin::CssPropertyRegistry>,
-    viewport: Size,
-    media: elidex_css::media::MediaEnvironment,
-    mode: EngineMode,
-    fonts: Arc<FontDatabase>,
+    screen: Screen,
     animations: AnimationEngine,
 }
 
 impl std::fmt::Debug for ScreenRead {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ScreenRead")
-            .field("document", &self.document)
+            .field("document", &self.screen.document)
             .finish_non_exhaustive()
     }
 }
@@ -334,9 +330,9 @@ impl std::fmt::Debug for ScreenRead {
 fn screen_sheets(
     dom: &mut EcsDom,
     document: Entity,
-    registry: &elidex_plugin::CssPropertyRegistry,
+    registry: &Arc<elidex_plugin::CssPropertyRegistry>,
 ) -> Vec<Arc<Stylesheet>> {
-    elidex_dom_api::collect_document_stylesheets(document, dom, |css| {
+    elidex_dom_api::collect_with_registry(document, dom, Some(registry), |css| {
         Arc::new(parse_compat_stylesheet_with_registry(
             css,
             elidex_css::Origin::Author,
@@ -358,33 +354,42 @@ fn screen_cascade(
 }
 
 impl ScreenRead {
-    fn update_layout(&mut self, dom: &mut EcsDom) {
-        capture_before_change(dom, self.document);
-        let sheets = screen_sheets(dom, self.document, &self.registry);
-        // Use this read's rule definitions with the already sampled time.
-        self.animations.sync_stylesheets(&sheets, &self.media);
-        screen_cascade(
-            dom,
-            &sheets,
-            &self.registry,
-            self.viewport,
-            self.media,
-            self.mode,
-        );
+    fn update_layout(&mut self, dom: &mut EcsDom, target: Entity) {
+        #[cfg(not(test))]
+        let _ = target;
+        let screen = &self.screen;
+        capture_before_change(dom, screen.document);
+        let current = screen.current(dom);
+        #[cfg(test)]
+        let check = current && std::env::var_os("ELIDEX_VERIFY_LAYOUT").is_some();
+        #[cfg(not(test))]
+        let check = false;
+        if current && !check {
+            return;
+        }
+        #[cfg(test)]
+        let expected = check.then(|| screen::observe(dom, screen.document, target));
+        let pass = screen.begin(dom, &mut self.animations);
         animation::apply_samples(
             dom,
-            self.document,
-            &self.registry,
-            self.viewport,
+            screen.document,
+            &screen.registry,
+            screen.viewport,
             &self.animations,
         );
-        layout_tree(dom, self.viewport, &self.fonts);
+        pass.finish(dom);
+        #[cfg(test)]
+        if let Some(expected) = expected {
+            let actual = screen::observe(dom, screen.document, target);
+            eprintln!("screen reuse compared equal={}", expected == actual);
+            assert_eq!(expected, actual, "stale screen reuse for {target:?}");
+        }
     }
 }
 
 impl elidex_script_session::LayoutReader for ScreenRead {
     fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool {
-        self.update_layout(dom);
+        self.update_layout(dom, target);
         elidex_layout::geometry_applies(dom, target, property)
     }
 
@@ -393,7 +398,7 @@ impl elidex_script_session::LayoutReader for ScreenRead {
         dom: &mut EcsDom,
         target: Entity,
     ) -> Option<Vec<elidex_plugin::RenderedTextItem>> {
-        self.update_layout(dom);
+        self.update_layout(dom, target);
         elidex_layout::rendered_text_items(dom, target)
     }
 }
@@ -401,12 +406,7 @@ impl elidex_script_session::LayoutReader for ScreenRead {
 impl PipelineResult {
     fn bind_layout_reader(&mut self) {
         self.session.set_layout_reader(ScreenRead {
-            document: self.document,
-            registry: Arc::clone(&self.registry),
-            viewport: self.viewport,
-            media: self.device_facts.media_environment(self.viewport),
-            mode: self.engine_mode,
-            fonts: Arc::clone(&self.font_db),
+            screen: Screen::from(&*self),
             animations: self.animation_engine.clone(),
         });
     }
@@ -856,17 +856,8 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     // parser is dependency-injected (F3) so vendor-prefix normalisation +
     // `transition-*`/`animation-*` handler dispatch survive a script re-parse,
     // matching the build-time cascade's `parse_compat_stylesheet_with_registry`.
-    let collected = screen_sheets(&mut result.dom, result.document, &result.registry);
-    let media = result.device_facts.media_environment(result.viewport);
-    result.animation_engine.sync_stylesheets(&collected, &media);
-    result.viewport_overflow = screen_cascade(
-        &mut result.dom,
-        &collected,
-        &result.registry,
-        result.viewport,
-        media,
-        result.engine_mode,
-    );
+    let pass = Screen::from(&*result).begin(&mut result.dom, &mut result.animation_engine);
+    result.viewport_overflow = pass.overflow;
 
     // Phase 3: Detect transitions by comparing old vs new computed values.
     // Includes entities that newly gained AnimStyle (transition-* properties).
@@ -880,7 +871,7 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     // Phase 4: Apply animated values from active transitions/animations to ComputedStyle.
     apply_active_animations(result);
 
-    layout_tree(&mut result.dom, result.viewport, &result.font_db);
+    pass.finish(&mut result.dom);
 
     result.display_list = build_display_list_with_scroll(
         &result.dom,

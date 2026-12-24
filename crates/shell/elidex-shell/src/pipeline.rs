@@ -12,7 +12,7 @@ use elidex_ecs::EcsDom;
 use elidex_ecs::Entity;
 use elidex_html_parser::parse_progressive_str;
 use elidex_js::ElidexJsEngine;
-use elidex_layout::layout_tree;
+
 use elidex_navigation::prepare_inline_scripts;
 use elidex_render::build_display_list;
 use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
@@ -335,21 +335,13 @@ impl PipelineResult {
         dispatch_lifecycle_events(runtime, session, dom, document);
         flush_with_ce_reactions(runtime, session, dom, document);
 
-        // Re-resolve styles after DOM mutations from scripts (with compat layer).
-        let stylesheet_refs: Vec<_> = self.stylesheets.iter().collect();
-        self.viewport_overflow = resolve_with_mode(
-            dom,
-            &stylesheet_refs,
-            &self.registry,
-            self.viewport,
-            self.device_facts.media_environment(self.viewport),
-            self.engine_mode,
-        );
-
-        layout_tree(dom, self.viewport, &self.font_db);
-        self.display_list = build_display_list(dom, &self.font_db);
+        // Initial scripts can edit the live sheets before the first frame.
+        let pass = crate::Screen::from(&*self).begin(&mut self.dom, &mut self.animation_engine);
+        self.viewport_overflow = pass.overflow;
+        pass.finish(&mut self.dom);
+        self.display_list = build_display_list(&self.dom, &self.font_db);
         // Initial layout establishes the first frame baseline.
-        let _ = crate::animation::take_before_change(dom, document);
+        let _ = crate::animation::take_before_change(&mut self.dom, document);
         initialize_document_animations(self);
     }
 }
