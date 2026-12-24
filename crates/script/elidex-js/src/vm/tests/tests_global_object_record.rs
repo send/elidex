@@ -186,7 +186,8 @@ const EVERY_SCOPE: &str =
 /// Interfaces only a Window is given. All are `[Exposed=Window]` but `Worker`
 /// and the `ServiceWorker` ones, which workers should have too.
 const WINDOW_ONLY: &str =
-    "CustomElementRegistry DOMParser HTMLElement MediaQueryList MediaQueryListEvent Screen \
+    "CSSConditionRule CSSGroupingRule CSSMediaRule CSSRule CSSRuleList CSSStyleRule CSSSupportsRule MediaList \
+    CustomElementRegistry DOMParser HTMLElement MediaQueryList MediaQueryListEvent Screen \
     VisualViewport XMLSerializer Worker ServiceWorker ServiceWorkerContainer \
     ServiceWorkerRegistration";
 

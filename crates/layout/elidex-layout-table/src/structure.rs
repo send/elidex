@@ -28,22 +28,7 @@ pub(crate) fn table_structure(dom: &mut EcsDom, table: Entity) -> TableStructure
 
     // Collect children by role.
     let children = elidex_layout_block::composed_children_flat(dom, table);
-    let mut captions: Vec<Entity> = Vec::new();
-    let mut row_groups: Vec<Entity> = Vec::new();
-    let mut direct_rows: Vec<Entity> = Vec::new();
-
-    for &child in &children {
-        let child_style = elidex_layout_block::get_style(dom, child);
-        match child_style.display {
-            Display::TableCaption => captions.push(child),
-            Display::TableHeaderGroup | Display::TableRowGroup | Display::TableFooterGroup => {
-                row_groups.push(child);
-            }
-            Display::TableRow => direct_rows.push(child),
-            // Columns are read separately by table layout. After fixup, what is left has no box.
-            _ => {}
-        }
-    }
+    let (captions, row_groups, mut direct_rows) = classify_parts(dom, &children);
     // When the table is a slot that still has assigned nodes, its own children, such as a
     // row made from the others, are not in the flat tree (DOM §4.2.2).
     let found: std::collections::HashSet<Entity> = direct_rows.iter().copied().collect();
@@ -64,6 +49,47 @@ pub(crate) fn table_structure(dom: &mut EcsDom, table: Entity) -> TableStructure
         cells,
         num_cols,
         num_rows,
+    }
+}
+
+fn classify_parts(dom: &EcsDom, children: &[Entity]) -> (Vec<Entity>, Vec<Entity>, Vec<Entity>) {
+    let mut captions: Vec<Entity> = Vec::new();
+    let mut row_groups: Vec<Entity> = Vec::new();
+    let mut direct_rows: Vec<Entity> = Vec::new();
+
+    for &child in children {
+        let child_style = elidex_layout_block::get_style(dom, child);
+        match child_style.display {
+            Display::TableCaption => captions.push(child),
+            Display::TableHeaderGroup | Display::TableRowGroup | Display::TableFooterGroup => {
+                row_groups.push(child);
+            }
+            Display::TableRow => direct_rows.push(child),
+            // Columns are read separately by table layout. After fixup, what is left has no box.
+            _ => {}
+        }
+    }
+    (captions, row_groups, direct_rows)
+}
+
+/// Visit placed row and cell boxes in the grid after table fixup. The flag
+/// identifies a following box in the same table (row) or row (cell).
+pub fn visit_table_text_boxes(dom: &EcsDom, table: Entity, mut visit: impl FnMut(Entity, bool)) {
+    let children = elidex_layout_block::composed_children_flat(dom, table);
+    let (_, groups, direct) = classify_parts(dom, &children);
+    let rows = crate::grid::fixed_rows(dom, &groups, &direct);
+    let (cells, cols, count) = build_cell_grid(dom, &rows);
+    let placed = placed_rows(cols, count).min(rows.len());
+    for (index, row) in rows.iter().take(placed).enumerate() {
+        visit(row.entity, index + 1 < placed);
+    }
+    for (index, cell) in cells.iter().enumerate() {
+        visit(
+            cell.entity,
+            cells
+                .get(index + 1)
+                .is_some_and(|next| next.row == cell.row),
+        );
     }
 }
 
