@@ -49,8 +49,10 @@ CREATE TABLE IF NOT EXISTS _idb_indexes (
         sql: "\
 ALTER TABLE _idb_stores ADD COLUMN id INTEGER;
 UPDATE _idb_stores SET id = random();
+CREATE UNIQUE INDEX _idb_store_ids ON _idb_stores (id);
 ALTER TABLE _idb_indexes ADD COLUMN id INTEGER;
-UPDATE _idb_indexes SET id = random();",
+UPDATE _idb_indexes SET id = random();
+CREATE UNIQUE INDEX _idb_index_ids ON _idb_indexes (id);",
     },
 ];
 
@@ -586,7 +588,9 @@ mod tests {
         test_support::put(&b, "db", "s", Some(key.clone()), "1").unwrap();
         b.conn()
             .execute_batch(
-                "ALTER TABLE _idb_stores DROP COLUMN id;
+                "DROP INDEX _idb_store_ids;
+                 DROP INDEX _idb_index_ids;
+                 ALTER TABLE _idb_stores DROP COLUMN id;
                  ALTER TABLE _idb_indexes DROP COLUMN id;
                  DELETE FROM _schema_version WHERE version = 2;",
             )
@@ -595,6 +599,16 @@ mod tests {
         let b = IdbBackend::new(b.storage_conn).unwrap();
         assert_ne!(source("s").id(&b).unwrap(), source("t").id(&b).unwrap());
         assert_eq!(test_support::keys(&b, "db", "s"), [key]);
+    }
+
+    #[test]
+    fn two_stores_cannot_have_one_id() {
+        let b = mem_backend();
+        for name in ["s", "t"] {
+            b.create_object_store("db", name, None, false).unwrap();
+        }
+        let same = "UPDATE _idb_stores SET id = 1";
+        assert!(b.conn().execute_batch(same).is_err());
     }
 
     #[test]

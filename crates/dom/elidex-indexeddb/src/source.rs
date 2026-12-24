@@ -29,6 +29,7 @@ pub enum RecordSource {
 /// It is a random number in the row of the store or index, so it exists as long
 /// as they do: an aborted upgrade that brings the row back brings it back too.
 /// A counter would be rolled back with the row, and give out a number again.
+/// The number is unique, so drawing one in use fails the creation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceId(i64);
 
