@@ -374,114 +374,114 @@ const BYTECODE: &[(&str, &str)] = &[
         "o.x;",
         r#"=== Script ===
 --- <script> (locals=0, params=0, upvalues=0, strict) ---
-  0000: GetGlobal 0 ; "o"
-  0005: GetProp 1, ic=0 ; "x"
-  0014: PopCompletion
-  0015: ReturnUndefined
+  0000: GetGlobal 0, ic=0 ; "o"
+  0009: GetProp 1, ic=1 ; "x"
+  0018: PopCompletion
+  0019: ReturnUndefined
 "#,
     ),
     (
         "o[k];",
         r#"=== Script ===
 --- <script> (locals=0, params=0, upvalues=0, strict) ---
-  0000: GetGlobal 0 ; "o"
-  0005: GetGlobal 1 ; "k"
-  0010: GetElem
-  0011: PopCompletion
-  0012: ReturnUndefined
+  0000: GetGlobal 0, ic=0 ; "o"
+  0009: GetGlobal 1, ic=1 ; "k"
+  0018: GetElem
+  0019: PopCompletion
+  0020: ReturnUndefined
 "#,
     ),
     (
         "o.m();",
         r#"=== Script ===
 --- <script> (locals=0, params=0, upvalues=0, strict) ---
-  0000: GetGlobal 0 ; "o"
-  0005: Dup
-  0006: GetProp 1, ic=0 ; "m"
-  0015: CallMethod argc=0, ic=0
-  0021: PopCompletion
-  0022: ReturnUndefined
+  0000: GetGlobal 0, ic=0 ; "o"
+  0009: Dup
+  0010: GetProp 1, ic=1 ; "m"
+  0019: CallMethod argc=0, ic=0
+  0025: PopCompletion
+  0026: ReturnUndefined
 "#,
     ),
     (
         "o[k](a);",
         r#"=== Script ===
 --- <script> (locals=0, params=0, upvalues=0, strict) ---
-  0000: GetGlobal 0 ; "o"
-  0005: Dup
-  0006: GetGlobal 1 ; "k"
-  0011: GetElem
-  0012: GetGlobal 2 ; "a"
-  0017: CallMethod argc=1, ic=0
-  0023: PopCompletion
-  0024: ReturnUndefined
+  0000: GetGlobal 0, ic=0 ; "o"
+  0009: Dup
+  0010: GetGlobal 1, ic=1 ; "k"
+  0019: GetElem
+  0020: GetGlobal 2, ic=2 ; "a"
+  0029: CallMethod argc=1, ic=0
+  0035: PopCompletion
+  0036: ReturnUndefined
 "#,
     ),
     (
         "o.m(...a);",
         r#"=== Script ===
 --- <script> (locals=0, params=0, upvalues=0, strict) ---
-  0000: GetGlobal 0 ; "o"
-  0005: Dup
-  0006: GetProp 1, ic=0 ; "m"
-  0015: CreateArray
-  0016: GetGlobal 2 ; "a"
-  0021: ArraySpread
-  0022: CallMethodSpread
-  0023: PopCompletion
-  0024: ReturnUndefined
+  0000: GetGlobal 0, ic=0 ; "o"
+  0009: Dup
+  0010: GetProp 1, ic=1 ; "m"
+  0019: CreateArray
+  0020: GetGlobal 2, ic=2 ; "a"
+  0029: ArraySpread
+  0030: CallMethodSpread
+  0031: PopCompletion
+  0032: ReturnUndefined
 "#,
     ),
     (
         "delete o.x;",
         r#"=== Script ===
 --- <script> (locals=0, params=0, upvalues=0, strict) ---
-  0000: GetGlobal 0 ; "o"
-  0005: DeleteProp 1 ; "x"
-  0010: PopCompletion
-  0011: ReturnUndefined
+  0000: GetGlobal 0, ic=0 ; "o"
+  0009: DeleteProp 1 ; "x"
+  0014: PopCompletion
+  0015: ReturnUndefined
 "#,
     ),
     (
         "delete o[k];",
         r#"=== Script ===
 --- <script> (locals=0, params=0, upvalues=0, strict) ---
-  0000: GetGlobal 0 ; "o"
-  0005: GetGlobal 1 ; "k"
-  0010: DeleteElem
-  0011: PopCompletion
-  0012: ReturnUndefined
+  0000: GetGlobal 0, ic=0 ; "o"
+  0009: GetGlobal 1, ic=1 ; "k"
+  0018: DeleteElem
+  0019: PopCompletion
+  0020: ReturnUndefined
 "#,
     ),
     (
         "o.p += v;",
         r#"=== Script ===
 --- <script> (locals=0, params=0, upvalues=0, strict) ---
-  0000: GetGlobal 0 ; "o"
-  0005: Dup
-  0006: GetProp 1, ic=0 ; "p"
-  0015: GetGlobal 2 ; "v"
-  0020: Add
-  0021: SetProp 1, ic=1 ; "p"
-  0030: PopCompletion
-  0031: ReturnUndefined
+  0000: GetGlobal 0, ic=0 ; "o"
+  0009: Dup
+  0010: GetProp 1, ic=1 ; "p"
+  0019: GetGlobal 2, ic=2 ; "v"
+  0028: Add
+  0029: SetProp 1, ic=3 ; "p"
+  0038: PopCompletion
+  0039: ReturnUndefined
 "#,
     ),
     (
         "o.p ??= v;",
         r#"=== Script ===
 --- <script> (locals=0, params=0, upvalues=0, strict) ---
-  0000: GetGlobal 0 ; "o"
-  0005: Dup
-  0006: GetProp 1, ic=0 ; "p"
-  0015: JumpIfNotNullish 20 (-> 40)
-  0020: Pop
-  0021: GetGlobal 2 ; "v"
-  0026: SetProp 1, ic=1 ; "p"
-  0035: Jump 2 (-> 42)
-  0040: PopUnder 1
-  0042: PopCompletion
-  0043: ReturnUndefined
+  0000: GetGlobal 0, ic=0 ; "o"
+  0009: Dup
+  0010: GetProp 1, ic=1 ; "p"
+  0019: JumpIfNotNullish 24 (-> 48)
+  0024: Pop
+  0025: GetGlobal 2, ic=2 ; "v"
+  0034: SetProp 1, ic=3 ; "p"
+  0043: Jump 2 (-> 50)
+  0048: PopUnder 1
+  0050: PopCompletion
+  0051: ReturnUndefined
 "#,
     ),
     // An early error by §13.5.1.1 that the parser accepts.
