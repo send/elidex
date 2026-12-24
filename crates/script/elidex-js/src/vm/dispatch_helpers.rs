@@ -151,7 +151,7 @@ impl VmInner {
                 // detected lazily instead of during §13.2.7.1 early errors.
                 let pat_id = self.strings.intern(pattern);
                 let flags_id = self.strings.intern(flags);
-                let compiled = super::regexp_compile::compile_regexp(
+                let compiled = self.compile_regexp(
                     self.strings.get(pat_id), self.strings.get(flags_id),
                 )?;
                 Ok(self.new_regexp(pat_id, flags_id, compiled, self.regexp_prototype))

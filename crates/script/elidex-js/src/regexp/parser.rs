@@ -3,7 +3,7 @@
 //! Dynamic non-Unicode patterns use the core grammar (ECMA-262 §22.2.1).
 //! The standalone AST API retains its historical permissive forms.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::escape::class_atom_char;
 use super::{
@@ -26,6 +26,7 @@ pub(super) struct RegExpParser<'a> {
     pub(super) backreferences: Vec<(u32, usize)>,
     /// B4: collect named backreferences for post-parse validation.
     pub(super) named_backreferences: Vec<(String, usize)>,
+    pub(super) name_pairs: HashMap<usize, char>,
     pub(super) validate_core: bool,
     pub(super) limit_reached: bool,
     depth: u32,
@@ -41,6 +42,7 @@ impl<'a> RegExpParser<'a> {
             seen_group_names: HashSet::new(),
             backreferences: Vec::new(),
             named_backreferences: Vec::new(),
+            name_pairs: HashMap::new(),
             validate_core: false,
             limit_reached: false,
             depth: 0,
@@ -567,6 +569,12 @@ impl<'a> RegExpParser<'a> {
                 }
                 // T4: Non-ASCII Unicode ID_Start/ID_Continue chars
                 Some(c) if !c.is_ascii() => {
+                    let c = if let Some(&pair) = self.name_pairs.get(&self.pos) {
+                        self.advance();
+                        pair
+                    } else {
+                        c
+                    };
                     if name.is_empty() {
                         if !is_id_start(c) {
                             return Err(self.err("Invalid group name"));

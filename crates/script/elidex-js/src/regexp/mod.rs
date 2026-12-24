@@ -251,19 +251,24 @@ pub(crate) enum ValidationError {
 /// ECMA-262 §22.2.3.3 steps 13–15. The non-Unicode backend accepts
 /// Annex B extensions, so check the core grammar before giving it the
 /// original code units. This syntax-only view never becomes matcher input.
-pub(crate) fn validate_non_unicode(
-    pattern: &[u16],
-    flags: &RegExpFlags,
-) -> Result<(), ValidationError> {
-    debug_assert!(!flags.unicode && !flags.unicode_sets);
-    // One char per unit. Surrogates are ordinary non-identifier, non-syntax
-    // units here. Range ordering is checked on the original units by regress.
-    let source: String = pattern
-        .iter()
-        .map(|&u| char::from_u32(u32::from(u)).unwrap_or('\u{d7ff}'))
-        .collect();
-    let mut p = parser::RegExpParser::new(&source, flags);
+pub(crate) fn validate_non_unicode(pattern: &[u16]) -> Result<(), ValidationError> {
+    // Keep a char per code unit for the grammar. Only group names consume
+    // pairs together (§22.2.1 RegExpIdentifierStart and RegExpIdentifierPart).
+    // Range ordering is checked by the matcher on the original units.
+    let mut source = String::with_capacity(pattern.len());
+    let mut pairs = std::collections::HashMap::new();
+    for (i, &unit) in pattern.iter().enumerate() {
+        if (0xd800..=0xdbff).contains(&unit) {
+            if let Some(Ok(c)) = char::decode_utf16(pattern[i..].iter().copied()).next() {
+                pairs.insert(source.len(), c);
+            }
+        }
+        source.push(char::from_u32(u32::from(unit)).unwrap_or('\u{d7ff}'));
+    }
+    let flags = RegExpFlags::default();
+    let mut p = parser::RegExpParser::new(&source, &flags);
     p.validate_core = true;
+    p.name_pairs = pairs;
     parse(&mut p).map(drop).map_err(|err| {
         if p.limit_reached {
             ValidationError::ResourceLimit

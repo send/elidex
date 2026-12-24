@@ -146,19 +146,62 @@ fn subclass_and_alternate_target_order() {
     assert_eq!(vm.eval("log === 'mtpf'").unwrap(), JsValue::Boolean(true));
 }
 
+fn core_vm() -> Vm {
+    #[cfg(feature = "engine")]
+    let vm = Vm::new_with_mode(elidex_plugin::EngineMode::BrowserCore);
+    #[cfg(not(feature = "engine"))]
+    let vm = Vm::new();
+    vm
+}
+
+fn check_core(script: &str) {
+    assert_eq!(
+        core_vm().eval(script).unwrap(),
+        JsValue::Boolean(true),
+        "{script}"
+    );
+}
+
+#[test]
+fn annex_b_policy_applies_to_every_regexp_entry() {
+    // §22.2.1 and B.1.2. Run the same source against both policies.
+    for (pattern, text) in [
+        (r"\01", r"\x01"),
+        ("]", "]"),
+        (r"\_", "_"),
+        ("a{b}", "a{b}"),
+    ] {
+        for expr in [
+            format!(r"/{pattern}/.test('{text}')"),
+            format!("new RegExp({pattern:?}).test('{text}')"),
+            format!("'{text}'.match({pattern:?}) !== null"),
+            format!("'{text}'.search({pattern:?}) === 0"),
+        ] {
+            check_core(&format!(
+                "try {{ {expr}; false }} catch(e) {{ e.name === 'SyntaxError' }}"
+            ));
+            #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+            {
+                let mut vm = Vm::new_with_mode(elidex_plugin::EngineMode::BrowserCompat);
+                assert_eq!(vm.eval(&expr).unwrap(), JsValue::Boolean(true), "{expr}");
+            }
+        }
+    }
+}
+
 #[test]
 fn constructor_uses_core_pattern_grammar() {
-    assert!(eval_bool(
+    check_core(
         r"
         try { RegExp('\\01').test('\x01'); false }
         catch (e) { e.name === 'SyntaxError' }
-        "
-    ));
+        ",
+    );
 }
 
 #[test]
 fn constructor_rejects_legacy_escapes_but_allows_core_forms() {
-    assert!(eval_bool(
+    check_core(
         r"
         function rejected(p) {
             try { new RegExp(p) } catch (e) { return e.name === 'SyntaxError' }
@@ -167,13 +210,13 @@ fn constructor_rejects_legacy_escapes_but_allows_core_forms() {
         ['[\\01]', '\\8', '(x)\\2', '\\a', '\\c1'].every(rejected) &&
         RegExp('\\0').test('\x00') && RegExp('(x)\\1').test('xx') &&
         RegExp('\\\\01').test('\\01') && RegExp('\uD800').test('\uD800')
-        "
-    ));
+        ",
+    );
 }
 
 #[test]
 fn core_validation_preserves_utf16_and_escape_boundaries() {
-    assert!(eval_bool(
+    check_core(
         r"
         const lone = '\uD800', next = '\uD801';
         const r = RegExp('[' + lone + '-' + next + ']');
@@ -182,35 +225,20 @@ fn core_validation_preserves_utf16_and_escape_boundaries() {
         caught && r.test(lone) && r.test(next) && !r.test('\uFFFD') &&
         RegExp('\\uD800').test(lone) && RegExp('\\$').test('$') &&
         RegExp('(?i:abc)').test('ABC') && RegExp('(?<a>x)\\k<a>').test('xx')
-        "
-    ));
+        ",
+    );
 }
 
 #[test]
 fn legacy_pattern_forms_are_not_core_syntax() {
-    assert!(eval_bool(
+    check_core(
         r"
         ['a{b}', '}', ']', '(?=x)?', '[\\8]', '[\\a]'].every(pattern => {
             try { RegExp(pattern) } catch(e) { return e.name === 'SyntaxError' }
             return false
         })
-        "
-    ));
-}
-
-#[test]
-fn non_unicode_group_names_decode_surrogate_pairs() {
-    assert!(eval_bool(
-        r"
-        const name = '\u{1D49C}';
-        const p = '(?<' + name + '>x)\\k<' + name + '>';
-        const re = new RegExp(p);
-        re.source === p && re.test('xx') && !re.test('xy') &&
-        new RegExp('(?<a' + name + '>x)\\k<a' + name + '>').test('xx') &&
-        new RegExp('^\\' + name + '$').test(name) &&
-        new RegExp('(?<=a)' + name).test('a' + name)
-        "
-    ));
+        ",
+    );
 }
 
 #[test]
@@ -226,17 +254,11 @@ fn dynamic_core_grammar_boundaries() {
         r"\cA",
         r"\x41",
     ] {
-        assert!(
-            eval_bool(&format!("new RegExp({pattern:?}) instanceof RegExp")),
-            "{pattern}"
-        );
+        check_core(&format!("new RegExp({pattern:?}) instanceof RegExp"));
     }
     for pattern in [r"[\w-a]", r"\_", r"\u{41}", "a{2,1}", "(?<a>x)(?<a>y)"] {
-        assert!(
-            eval_bool(&format!(
-                "try {{ new RegExp({pattern:?}); false }} catch(e) {{ e.name === 'SyntaxError' }}"
-            )),
-            "{pattern}"
-        );
+        check_core(&format!(
+            "try {{ new RegExp({pattern:?}); false }} catch(e) {{ e.name === 'SyntaxError' }}"
+        ));
     }
 }

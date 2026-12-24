@@ -93,18 +93,10 @@ fn construct(
     let pattern = string_or_empty(ctx, pattern)?;
     ctx.vm.stack.push(JsValue::String(pattern));
     let flags = string_or_empty(ctx, flags)?;
-    let parsed = validate(ctx.get_u16(flags))?;
-    // §22.2.3.3 steps 12–15. Only the non-Unicode matcher admits Annex B.
-    if !parsed.unicode {
-        crate::regexp::validate_non_unicode(ctx.get_u16(pattern), &parsed).map_err(
-            |err| match err {
-                crate::regexp::ValidationError::Syntax(e) => VmError::syntax_error(e.message),
-                crate::regexp::ValidationError::ResourceLimit => VmError::resource_limit(),
-            },
-        )?;
-    }
-    let compiled =
-        crate::vm::regexp_compile::compile_regexp(ctx.get_u16(pattern), ctx.get_u16(flags))?;
+    validate(ctx.get_u16(flags))?;
+    let compiled = ctx
+        .vm
+        .compile_regexp(ctx.get_u16(pattern), ctx.get_u16(flags))?;
     Ok(ctx.vm.new_regexp(pattern, flags, compiled, proto))
 }
 
@@ -117,7 +109,7 @@ fn string_or_empty(ctx: &mut NativeContext<'_>, value: JsValue) -> Result<String
     }
 }
 
-fn validate(flags: &[u16]) -> Result<crate::regexp::RegExpFlags, VmError> {
+fn validate(flags: &[u16]) -> Result<(), VmError> {
     // At most eight distinct ASCII flags. Diagnostic text is VM-defined.
     let invalid = || VmError::syntax_error("Invalid RegExp flags");
     if flags.len() > 8 {
@@ -130,5 +122,5 @@ fn validate(flags: &[u16]) -> Result<crate::regexp::RegExpFlags, VmError> {
     if parsed.unicode_sets {
         return Err(VmError::syntax_error("Unsupported RegExp flag v"));
     }
-    Ok(parsed)
+    Ok(())
 }
