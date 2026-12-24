@@ -269,6 +269,7 @@ fn layout_reads_leave_transition_start_and_baseline_to_the_frame() {
             &format!(
                 r"
             var t=document.getElementById('t');
+            if ({reads} === 2 && getComputedStyle(t).width !== '100px') throw Error('initial width');
             t.setAttribute('class','mid');
             if ({reads} === 2 && getComputedStyle(t).width !== '125px') throw Error('mid width');
             t.setAttribute('class','show');

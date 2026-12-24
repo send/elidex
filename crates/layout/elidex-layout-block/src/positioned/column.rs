@@ -1,9 +1,9 @@
 //! In which column of a multicol container a part of a broken box lies.
 
-use elidex_ecs::{ContainingBlock, EcsDom, Entity, InColumn, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{EcsDom, Entity, InColumn, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{ComputedStyle, Display};
 
-use super::is_absolutely_positioned;
+use super::{containing_box_of, is_absolutely_positioned};
 use crate::block::is_block_level;
 use crate::inline::{inline_child, InlineChild};
 
@@ -42,11 +42,10 @@ pub fn column_of(dom: &EcsDom, mut part: ColumnPart, container: Entity) -> Optio
     let (ColumnPart::Node(node) | ColumnPart::Line(node, _)) = part;
     // The part and the boxes around it.
     let mut way = vec![node];
-    // An old containing block can be inside the box it is recorded on, so count the steps.
     for _ in 0..MAX_ANCESTOR_DEPTH {
         let current = *way.last()?;
-        if let Some(ContainingBlock(block)) = containing_block(dom, current) {
-            let block = block?;
+        if is_absolute(dom, current) {
+            let block = containing_box_of(dom, current)?;
             if is_broken_block(dom, block, container) {
                 return place_in(dom, block, container, None);
             }
@@ -68,15 +67,9 @@ pub fn column_of(dom: &EcsDom, mut part: ColumnPart, container: Entity) -> Optio
     None
 }
 
-fn containing_block(dom: &EcsDom, node: Entity) -> Option<ContainingBlock> {
-    let style = dom.world().get::<&ComputedStyle>(node).ok()?;
-    if !is_absolutely_positioned(&style) {
-        return None;
-    }
-    dom.world()
-        .get::<&ContainingBlock>(node)
-        .ok()
-        .map(|block| *block)
+fn is_absolute(dom: &EcsDom, node: Entity) -> bool {
+    let style = dom.world().get::<&ComputedStyle>(node);
+    style.is_ok_and(|style| is_absolutely_positioned(&style))
 }
 
 /// Whether the columns of `container` break this box, and it is a block container. A flex,

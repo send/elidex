@@ -3,8 +3,8 @@
 
 use super::atomics::run;
 use super::*;
-use elidex_ecs::{ContainingBlock, InColumn};
-use elidex_layout_block::positioned::{column_of, ColumnPart};
+use elidex_ecs::InColumn;
+use elidex_layout_block::positioned::{column_of, containing_box_of, ColumnPart};
 use ColumnPart::Node as At;
 
 fn laid_out(css: &str, content: Tree) -> Page {
@@ -58,10 +58,8 @@ impl Page {
     }
 
     fn containing_block(&self, name: &str) -> &str {
-        match self.dom.world().get::<&ContainingBlock>(self.named(name)) {
-            Ok(block) => block.0.map_or("viewport", |block| self.label(block)),
-            Err(_) => "not recorded",
-        }
+        let block = containing_box_of(&self.dom, self.named(name));
+        block.map_or("viewport", |block| self.label(block))
     }
 
     /// The columns of the box, and the container that made its fragments.
@@ -273,7 +271,7 @@ fn the_box_that_contains_an_absolute_or_fixed_box() {
             "transform:translateX(0)",
             [fixed("G"), absolute("B")].concat(),
         ),
-        // The input of a float has no viewport.
+        // Layout does not place this one: the input of a float has no viewport.
         div("L", "float:left;position:relative", fixed("N")),
         div("D", "display:grid;position:relative", absolute("E")),
         div("H", "", [shadow, absolute("Y")].concat()),
@@ -290,7 +288,7 @@ fn the_box_that_contains_an_absolute_or_fixed_box() {
         ("F", "viewport"),
         ("G", "T"),
         ("B", "T"),
-        ("N", "not recorded"),
+        ("N", "viewport"),
         ("E", "D"),
         // Not `S`, which is around it in the flat tree.
         ("Y", "R"),
@@ -422,25 +420,4 @@ fn the_column_of_an_absolute_or_fixed_box() {
     page.record("X", Some(0));
     page.record("F", Some(0));
     assert_eq!(page.places(["X", "Y", "F"]), ["C 1", "C 1", "none"]);
-
-    // A box that was never placed goes by the boxes around it.
-    let [x, y, f] = ["X", "Y", "F"].map(|name| page.named(name));
-    page.dom
-        .world_mut()
-        .remove_one::<ContainingBlock>(f)
-        .unwrap();
-    assert_eq!(page.places(["F"]), ["C 0"]);
-
-    // Old records: a containing block that is gone, and one that is in the box now.
-    let gone = page
-        .dom
-        .create_element_ownerless_fixture("div", Attributes::default());
-    page.dom.world_mut().despawn(gone).unwrap();
-    for old in [gone, y] {
-        page.dom
-            .world_mut()
-            .insert_one(x, ContainingBlock(Some(old)))
-            .unwrap();
-        assert_eq!(page.places(["X"]), ["none"]);
-    }
 }

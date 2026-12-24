@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use elidex_ecs::{ContainingBlock, EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{Point, Rect, Size, Vector, WritingModeContext};
 
 use crate::{
@@ -120,6 +120,30 @@ fn containing_box(
     owner.filter(|(_, style)| position != elidex_plugin::Position::Fixed || style.has_transform)
 }
 
+/// The box that contains this absolutely positioned box; `None` for the viewport and the
+/// initial containing block. It is for readers after layout, and finds the box that layout
+/// used: the way up from [`collect_positioned_descendants`](super::collect_positioned_descendants),
+/// which goes down the node tree to the first owners.
+#[must_use]
+pub fn containing_box_of(dom: &EcsDom, entity: Entity) -> Option<Entity> {
+    let style = |node| dom.world().get::<&elidex_plugin::ComputedStyle>(node).ok();
+    let position = style(entity)?.position;
+    let mut current = entity;
+    for _ in 0..MAX_ANCESTOR_DEPTH {
+        current = dom.get_parent(current)?;
+        if dom.is_document_root(current) {
+            return None;
+        }
+        let Some(style) = style(current) else {
+            continue;
+        };
+        if super::owns_positioned_descendants(&style) || dom.get_parent(current).is_none() {
+            return containing_box(Some((current, &style)), position).map(|(owner, _)| owner);
+        }
+    }
+    None
+}
+
 /// CSS Writing Modes 4 §8.1: the initial containing block and viewport
 /// inherit the principal writing mode.
 fn containing_block_flow(
@@ -154,10 +178,11 @@ pub fn layout_absolutely_positioned(
 ) {
     let style = get_style(dom, entity);
     let containing = containing_box(owner, style.position);
-    if !env.is_probe {
-        let record = ContainingBlock(containing.map(|(entity, _)| entity));
-        let _ = dom.world_mut().insert_one(entity, record);
-    }
+    debug_assert_eq!(
+        containing_box_of(dom, entity),
+        containing.map(|(entity, _)| entity),
+        "the containing block that readers find is the one of this layout"
+    );
     let owner_flow = containing_block_flow(dom, containing, env);
     let wm = WritingModeContext::new(style.writing_mode, style.direction);
 

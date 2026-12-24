@@ -86,6 +86,8 @@ impl VmInner {
                 func: native_function_prototype_noop,
                 shape: super::value::CallShape::CallableOnly,
                 bound_key: None,
+                #[cfg(feature = "engine")]
+                realm_object: None,
             }),
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: Some(obj_proto),

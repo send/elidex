@@ -19,6 +19,7 @@ mod attribute;
 mod attribute_reconcile;
 mod children_version;
 mod classify;
+mod document_loading;
 pub(crate) mod equality;
 mod geometry;
 mod iframe_connection;
@@ -77,6 +78,7 @@ enum ProjectionChange {
 struct TreeVersions {
     /// Last inclusive-descendant version issued, including for detached trees.
     descendants: u64,
+    authored: u64,
     /// Once enabled, stays set even after the last tracked parent is removed.
     tracks_children: bool,
 }
@@ -791,7 +793,23 @@ impl EcsDom {
         self.advance_descendants_version(entity, ProjectionChange::Unchanged);
     }
 
+    /// World-wide input revision for screen layout. Unlike the per-node
+    /// version this excludes verified edits of generated pseudo elements.
+    #[must_use]
+    pub fn authored_revision(&self) -> u64 {
+        self.versions.authored
+    }
+
+    /// Identity of the last complete screen pass. Geometry writers invalidate it.
+    #[must_use]
+    pub fn published_screen_generation(&self) -> Option<u64> {
+        self.screen_geometry().map(|_| self.screen_generation)
+    }
+
     fn advance_descendants_version(&mut self, entity: Entity, change: ProjectionChange) {
+        if change != ProjectionChange::VerifiedPseudoEdit {
+            self.versions.authored = self.versions.authored.saturating_add(1);
+        }
         if self.projection_recovery_pending && change != ProjectionChange::Unchanged {
             self.invalidate_world_projections();
             return;
