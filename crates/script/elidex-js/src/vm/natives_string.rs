@@ -102,6 +102,102 @@ fn to_integer_index(n: f64) -> Option<usize> {
     }
 }
 
+/// Append UTF-16 within the VM limit, including when getters expand the result.
+pub(super) fn append_units(output: &mut Vec<u16>, units: &[u16]) -> Result<(), VmError> {
+    if units.len() > super::ops::STRING_LEN_LIMIT - output.len() {
+        return Err(VmError::range_error("Invalid string length"));
+    }
+    output
+        .try_reserve(units.len())
+        .map_err(|_| VmError::range_error("String allocation failed"))?;
+    output.extend_from_slice(units);
+    Ok(())
+}
+
+// A callback or groups getter can return an otherwise unreachable object.
+// Keep it live through ToString, which can call back into script.
+pub(super) fn stringify_result(
+    ctx: &mut NativeContext<'_>,
+    value: JsValue,
+) -> Result<StringId, VmError> {
+    if matches!(value, JsValue::Object(_)) {
+        let mut roots = ctx.vm.push_stack_scope();
+        roots.stack.push(value);
+        return NativeContext::new_call(&mut roots).to_string_val(value);
+    }
+    ctx.to_string_val(value)
+}
+
+/// ECMA-262 §22.1.3.1. Index a single UTF-16 unit, including a lone surrogate.
+#[allow(clippy::cast_precision_loss)]
+pub(super) fn native_string_at(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let sid = coerce_this_string(ctx, this)?;
+    let n = super::coerce::to_integer_or_infinity(ctx.to_number(super::array_like::arg(args, 0))?);
+    let units = ctx.get_u16(sid);
+    let k = if n < 0.0 { units.len() as f64 + n } else { n };
+    let Some(&unit) = to_integer_index(k).and_then(|i| units.get(i)) else {
+        return Ok(JsValue::Undefined);
+    };
+    Ok(JsValue::String(ctx.intern_utf16(&[unit])))
+}
+
+/// ECMA-262 §22.1.3.10.
+pub(super) fn native_string_is_well_formed(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let id = coerce_this_string(ctx, this)?;
+    Ok(JsValue::Boolean(ctx.vm.strings.is_well_formed(id)))
+}
+
+/// ECMA-262 §22.1.3.32.
+pub(super) fn native_string_to_well_formed(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let id = coerce_this_string(ctx, this)?;
+    Ok(JsValue::String(ctx.vm.strings.intern_well_formed(id)))
+}
+
+/// ECMA-262 §22.1.2.4. Only read a substitution after converting its preceding
+/// literal, and keep both objects alive when user code runs.
+pub(super) fn native_string_raw(
+    ctx: &mut NativeContext<'_>,
+    _: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    use super::array_like;
+    array_like::boxed(ctx, array_like::arg(args, 0), |ctx, cooked| {
+        let key = JsValue::String(ctx.intern("raw"));
+        let raw = ctx.vm.get_element(JsValue::Object(cooked), key)?;
+        array_like::boxed(ctx, raw, |ctx, literals| {
+            let len = array_like::length(ctx.vm, literals)?;
+            let mut units = Vec::new();
+            let mut substitutions = args.iter().skip(1);
+            for i in 0..len {
+                let v = ctx
+                    .vm
+                    .get_element(JsValue::Object(literals), array_like::number(i))?;
+                let part = stringify_result(ctx, v)?;
+                append_units(&mut units, ctx.get_u16(part))?;
+                if i + 1 < len {
+                    if let Some(&sub) = substitutions.next() {
+                        let part = stringify_result(ctx, sub)?;
+                        append_units(&mut units, ctx.get_u16(part))?;
+                    }
+                }
+            }
+            Ok(JsValue::String(ctx.intern_utf16(&units)))
+        })
+    })
+}
+
 pub(super) fn native_string_char_at(
     ctx: &mut NativeContext<'_>,
     this: JsValue,

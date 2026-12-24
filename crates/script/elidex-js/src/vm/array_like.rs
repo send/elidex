@@ -1,6 +1,7 @@
 //! ECMA-262 §23.1.3. Array methods read live properties, even
 //! when the length was captured before a callback mutated the receiver.
 
+use super::natives_string::append_units;
 use super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
 use super::{coerce, natives_array, natives_array_hof, VmInner};
 
@@ -470,14 +471,6 @@ fn flatten(
         }
         append(&mut sub, out, value)?;
     }
-    Ok(())
-}
-
-fn append_units(out: &mut Vec<u16>, part: &[u16]) -> Result<(), VmError> {
-    if part.len() > super::ops::STRING_LEN_LIMIT - out.len() {
-        return Err(VmError::range_error("Invalid string length"));
-    }
-    out.extend_from_slice(part);
     Ok(())
 }
 

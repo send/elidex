@@ -993,3 +993,60 @@ fn string_compat_substr() {
     );
     eval_throws("String.prototype.substr.call(null, 0)");
 }
+
+#[test]
+fn string_builtin_at_uses_utf16_and_unclamped_indices() {
+    assert!(eval_bool(
+        r"
+        '😀'.at(-2).charCodeAt(0) === 0xd83d &&
+        '😀'.at(1).charCodeAt(0) === 0xde00 &&
+        'abc'.at(-4) === undefined && 'abc'.at(3) === undefined &&
+        'abc'.at(Infinity) === undefined && 'abc'.at(-Infinity) === undefined &&
+        'abc'.at(-1.8) === 'c' && 'abc'.at(NaN) === 'a' &&
+        String.prototype.at.call(123, 1) === '2' && String.prototype.at.length === 1
+    "
+    ));
+    eval_throws("String.prototype.at.call(null, 0)");
+}
+
+#[test]
+fn string_builtin_well_formed_repairs_only_unpaired_units() {
+    assert!(eval_bool(
+        r"
+        let s='\ud800\ud800\udc00x\udfff';
+        s.isWellFormed() === false && s.toWellFormed() === '\ufffd\ud800\udc00x\ufffd' &&
+        '😀'.isWellFormed() && '😀'.toWellFormed() === '😀' &&
+        String.prototype.isWellFormed.call(42) && String.prototype.toWellFormed.call(42) === '42' &&
+        String.prototype.isWellFormed.length === 0 && String.prototype.toWellFormed.length === 0
+    "
+    ));
+    eval_throws("String.prototype.toWellFormed.call(undefined)");
+}
+
+#[test]
+fn string_builtin_raw_reads_each_literal_before_its_substitution() {
+    assert_eq!(
+        eval_string(
+            r"
+        let log='';
+        let t={get raw(){log+='r';return {
+            get length(){log+='l';return 3},
+            get 0(){log+='0';return {toString(){log+='a';return 'A'}}},
+            get 1(){log+='1';return 'B'}, 2:'C'
+        }}};
+        let s=String.raw(t,{toString(){log+='s';return '!'}});
+        log+':'+s
+    "
+        ),
+        "rl0as1:A!BC"
+    );
+    assert!(eval_bool(
+        r"
+        String.raw.length===1 && String.raw({raw:[]})==='' &&
+        String.raw({raw:'ab'},'-',{toString(){throw 1}})==='a-b' &&
+        String.raw({raw:['\\n','\ud800']},'x')==='\\nx\ud800'
+    "
+    ));
+    eval_throws("String.raw({raw:null})");
+    eval_throws("String.raw({raw:['','']},Symbol())");
+}
