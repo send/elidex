@@ -53,8 +53,6 @@ impl VmInner {
             ("trim", native_string_trim),
             ("trimStart", native_string_trim_start),
             ("trimEnd", native_string_trim_end),
-            ("trimLeft", native_string_trim_start),
-            ("trimRight", native_string_trim_end),
             ("repeat", native_string_repeat),
             ("padStart", native_string_pad_start),
             ("padEnd", native_string_pad_end),
@@ -71,6 +69,42 @@ impl VmInner {
             // Register each method with its own name and the shared Rust callback.
             ("toString", native_string_value_of),
         ]);
+        #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+        {
+            use elidex_plugin::EsSpecLevel;
+            if self
+                .spec_level_policy
+                .installs_es(EsSpecLevel::LegacySemantics)
+            {
+                let id = self.create_native_with_arity(
+                    "substr",
+                    super::natives_string_ext::native_string_substr,
+                    2,
+                );
+                let key = PropertyKey::String(self.strings.intern("substr"));
+                self.define_shaped_property(
+                    proto_id,
+                    key,
+                    PropertyValue::Data(JsValue::Object(id)),
+                    PropertyAttrs::METHOD,
+                );
+            }
+            if self.spec_level_policy.installs_es(EsSpecLevel::AnnexB) {
+                // ECMA-262 B.2.2.14–15 require the original function objects.
+                for (alias, name) in [("trimLeft", "trimStart"), ("trimRight", "trimEnd")] {
+                    let key = PropertyKey::String(self.strings.intern(name));
+                    let (value, attrs) = self
+                        .get_object(proto_id)
+                        .storage
+                        .get(key, &self.shapes)
+                        .expect("trim method installed above");
+                    let value = *value;
+                    let key = PropertyKey::String(self.strings.intern(alias));
+                    self.define_shaped_property(proto_id, key, value, attrs);
+                }
+            }
+        }
+
         // String.prototype[Symbol.iterator] = native_string_iterator
         let iter_fn_id = self.create_native_function("[Symbol.iterator]", native_string_iterator);
         let sym_iter_key = PropertyKey::Symbol(self.well_known_symbols.iterator);
