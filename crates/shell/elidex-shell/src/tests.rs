@@ -1,5 +1,6 @@
 mod animation;
 mod hidden_elements;
+mod rendered_text;
 mod resolved_geometry;
 mod script_this;
 

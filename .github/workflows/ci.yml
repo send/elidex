@@ -6,9 +6,11 @@ on:
   pull_request:
     branches: [main]
 
+# A run on main is finished, not cancelled by the next merge: it is what checks
+# merged PRs together. Of the runs that wait behind it only the newest is kept.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read

@@ -201,6 +201,7 @@ pub const ANIMATABLE_PROPERTIES: &[&str] = &[
     "list-style-type",
     "list-style-position",
     "visibility",
+    "pointer-events",
     "vertical-align",
     "column-count",
     "column-width",
@@ -638,6 +639,21 @@ mod tests {
         let from = CssValue::Time(0.0);
         let to = CssValue::Time(1.0);
         assert_eq!(interpolate(&from, &to, 0.5, ""), Some(CssValue::Time(0.5)));
+    }
+
+    #[test]
+    fn pointer_events_is_discrete() {
+        let property = "pointer-events";
+        assert!(is_animatable(property));
+        let from = CssValue::Keyword("auto".into());
+        let to = CssValue::Keyword("none".into());
+        for (t, expected) in [(0.49, &from), (0.5, &to), (0.51, &to)] {
+            let sampled = interpolate(&from, &to, t, property).unwrap();
+            assert_eq!(&sampled, expected);
+            let mut style = elidex_plugin::ComputedStyle::default();
+            crate::apply::apply_animated_value(&mut style, property, &sampled);
+            assert_eq!(style.pointer_events.as_ref(), expected.to_css_string());
+        }
     }
 
     #[test]
