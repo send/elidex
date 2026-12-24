@@ -271,6 +271,46 @@ fn absolute_and_fixed_boxes_in_a_broken_paragraph() {
     pages.done();
 }
 
+/// Derived. One line in each of many columns: the first, a middle and the last are turned each
+/// around its own part.
+#[test]
+fn lines_and_atomics_in_many_columns() {
+    let mut pages = Differences::default();
+    let line = |name| atomic(name, "", Tree::new());
+    let content = [
+        line("A"),
+        text("\n"),
+        lines(13),
+        text("\n"),
+        line("B"),
+        text("\n"),
+        lines(13),
+        text("\n"),
+        line("D"),
+    ];
+    let css = format!("{TURNED};orphans:1;widows:1");
+    let columns = columns(2, "column-fill:auto;height:20px");
+    let page = Page::laid_out(&columns, p(&css, content.concat()));
+    let painted = page.paint();
+    let of = |name: &str| {
+        let items = painted.iter().filter(|item| item.what == name);
+        items.map(|item| rect(item.rect)).collect::<Vec<_>>()
+    };
+    assert_eq!(of("P").len(), 29);
+    for (name, column) in [("A", 0), ("B", 14), ("D", 28)] {
+        let x = column * 200 + 180;
+        pages.check(name, &of(name), &[&format!("{x},0 20x20")]);
+    }
+    let digits = (0..29).filter(|column| ![0, 14, 28].contains(column));
+    let digits: Vec<_> = digits
+        .map(|column| format!("{},0 10x20", column * 200 + 190))
+        .collect();
+    let digits: Vec<_> = digits.iter().map(String::as_str).collect();
+    pages.check("lines", &of("t"), &digits);
+    pages.check("hits", &page.wrong_hits(&painted), &[]);
+    pages.done();
+}
+
 /// Pages 57 and 58. `C` contains `X`, also through `B`, which is positioned but not transformed.
 /// Layout puts `X` at its place in the viewport
 /// (`#11-fixed-box-in-positioned-box-ignores-outer-transform`).

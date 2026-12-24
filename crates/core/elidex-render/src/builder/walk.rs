@@ -7,7 +7,7 @@ use elidex_ecs::{
     MAX_ANCESTOR_DEPTH,
 };
 use elidex_form::FormControlState;
-use elidex_layout_block::column_effects::{fragments_to_paint, BoxEffects};
+use elidex_layout_block::column_effects::{fragments_to_paint, BoxEffects, InColumns};
 use elidex_layout_block::paint_order::{collect_sc_participants, is_float_entity, is_positioned};
 use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
 use elidex_plugin::transform_math::{resolve_child_perspective, Perspective};
@@ -101,6 +101,8 @@ impl PaintContext<'_> {
 /// Layer 2 (negative z) → Layer 3 (blocks) → Layer 4 (floats) →
 /// Layer 5 (inline) → Layer 6 (positioned auto + z:0) → Layer 7 (positive z).
 ///
+/// `in_columns` says how this box is in columns, `None` if in none or whole in one.
+///
 /// Recursion is capped at `MAX_ANCESTOR_DEPTH` to prevent stack overflow.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn walk(
@@ -109,6 +111,7 @@ pub(crate) fn walk(
     depth: usize,
     parent_perspective: &Perspective,
     in_transform: bool,
+    in_columns: Option<InColumns>,
 ) {
     if depth > MAX_ANCESTOR_DEPTH {
         return;
@@ -197,9 +200,11 @@ pub(crate) fn walk(
         .get::<&LayoutBox>(entity)
         .ok()
         .map(|l| (*l).clone());
-    let fragments = fragments_to_paint(ctx.dom, entity);
-    // The stack of effects is empty in a part, so this is a box in a run that breaks.
-    let is_open = fragments.is_empty() && !ctx.columns.effects.is_empty();
+    let (fragments, is_open) = match in_columns {
+        None => (Vec::new(), false),
+        Some(InColumns::Broken(fragments)) => (fragments, false),
+        Some(InColumns::Open) => (Vec::new(), true),
+    };
 
     // Child dispatch is the "content" emitter for both the box and no-box arms; the
     // children list + stacking-context flag are identical in both (a box arm has
@@ -217,13 +222,18 @@ pub(crate) fn walk(
     // The box paint runs only with BOTH a LayoutBox and a ComputedStyle (a LayoutBox
     // without style emitted no chrome/transform/clip pre-C-1 — preserved).
     if let (Some(lb), Some(style)) = (lb_owned.as_ref(), style_ref.as_deref()) {
+        let border_box = lb.border_box();
         let mut effects = if fragments.is_empty() {
-            is_open.then(|| BoxEffects::open(entity, Some((lb, style)), parent_perspective))
+            is_open.then(|| BoxEffects::open(entity, Some((border_box, style)), parent_perspective))
         } else {
-            let outer = &ctx.columns.effects;
-            let broken =
-                BoxEffects::broken(entity, style, lb, &fragments, outer, parent_perspective);
-            Some(broken)
+            Some(BoxEffects::broken(
+                entity,
+                style,
+                border_box,
+                &fragments,
+                &ctx.columns.effects,
+                parent_perspective,
+            ))
         };
         if fragments.is_empty() {
             match element_transform(style, lb, parent_perspective) {
@@ -268,7 +278,7 @@ pub(crate) fn walk(
         // Per-iteration "content" inputs (loop-invariant). `child_perspective` is
         // box-anchored, so it is computed here (not hoisted); `children` / `is_sc` were
         // computed once above the box/no-box split.
-        let child_perspective = resolve_child_perspective(style, &lb.border_box());
+        let child_perspective = resolve_child_perspective(style, &border_box);
         let child_in_transform = in_transform
             || has_transform_push
             || (!single_box
@@ -661,8 +671,8 @@ fn paint_non_sc(
             maybe_emit_list_marker(ctx, child);
 
             // Recurse into block child.
-            ctx.paint_child(child, child_perspective, |ctx, perspective| {
-                walk(ctx, child, depth + 1, perspective, in_transform);
+            ctx.paint_child(child, child_perspective, |ctx, perspective, columns| {
+                walk(ctx, child, depth + 1, perspective, in_transform, columns);
             });
         } else {
             // Text node or inline element — add to current run.
@@ -716,11 +726,11 @@ fn walk_child_with_fixed_check(
     in_transform: bool,
 ) {
     let is_fixed_vp = is_viewport_fixed(ctx.dom, child, in_transform);
-    ctx.paint_child(child, child_perspective, |ctx, perspective| {
+    ctx.paint_child(child, child_perspective, |ctx, perspective, columns| {
         if is_fixed_vp {
             ctx.dl.push(DisplayItem::PopScrollOffset);
         }
-        walk(ctx, child, depth + 1, perspective, in_transform);
+        walk(ctx, child, depth + 1, perspective, in_transform, columns);
         if is_fixed_vp {
             ctx.dl.push(DisplayItem::PushScrollOffset {
                 scroll_offset: ctx.scroll_offset,
@@ -760,8 +770,8 @@ fn maybe_emit_list_marker(ctx: &mut PaintContext, child: Entity) {
                 Err(_) => return,
             };
             // A later fragment continues the item, so the marker is beside the first one.
-            let first = fragments_to_paint(ctx.dom, child).first().copied();
-            let content = match first {
+            let fragments = fragments_to_paint(ctx.dom, child);
+            let content = match fragments.first() {
                 Some(node) => {
                     let FragmentContent::Box(fragment) = &node.content;
                     fragment.content
@@ -771,7 +781,7 @@ fn maybe_emit_list_marker(ctx: &mut PaintContext, child: Entity) {
                     Err(_) => return,
                 },
             };
-            if ctx.open_for_marker(child, first) {
+            if ctx.open_for_marker(child, &fragments) {
                 emit_list_marker_with_counter(
                     content,
                     &child_style,

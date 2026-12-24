@@ -1,7 +1,7 @@
 //! Painting each part of a box that is broken over columns under the effects of its column.
 
 use elidex_ecs::{Entity, FragmentNode};
-use elidex_layout_block::column_effects::{BoxEffects, ColumnEffects, PartEffects};
+use elidex_layout_block::column_effects::{BoxEffects, ColumnEffects, InColumns, PartEffects};
 use elidex_layout_block::positioned::ColumnPart;
 use elidex_plugin::transform_math::{is_affine_identity, Perspective};
 
@@ -79,15 +79,15 @@ impl PaintContext<'_> {
         Some(push_matrix(matrix, self.dl))
     }
 
-    /// Open the effects around the marker of a list item, `first` being its first fragment if
-    /// it is broken. `false` if the marker is not seen.
-    pub(super) fn open_for_marker(&mut self, item: Entity, first: Option<&FragmentNode>) -> bool {
+    /// Open the effects around the marker of a list item with these fragments: those around the
+    /// first if it is broken. `false` if the marker is not seen.
+    pub(super) fn open_for_marker(&mut self, item: Entity, fragments: &[&FragmentNode]) -> bool {
         let effects = &self.columns.effects;
         if effects.is_empty() {
             return true;
         }
-        let part = match first {
-            Some(node) if effects.breaks(self.dom, item) => effects.in_column(node.fragmentainer),
+        let part = match fragments.first() {
+            Some(node) if effects.breaks(fragments) => effects.in_column(node.fragmentainer),
             _ => effects.of_part(self.dom, ColumnPart::Node(item)),
         };
         part.is_some_and(|part| {
@@ -103,28 +103,27 @@ impl PaintContext<'_> {
         Some(part)
     }
 
-    /// Paint a child with `paint`, which gets the perspective for it. If the current box is
-    /// broken, the child is under the effects of its column.
+    /// Paint a child with `paint`, which gets the perspective for it, and how it is in columns
+    /// itself. If the current box is broken, the child is under the effects of its column.
     pub(super) fn paint_child(
         &mut self,
         child: Entity,
         perspective: &Perspective,
-        paint: impl FnOnce(&mut Self, &Perspective),
+        paint: impl FnOnce(&mut Self, &Perspective, Option<InColumns>),
     ) {
-        let effects = &self.columns.effects;
-        // The fragments of a child that is broken too are each in a column of their own.
-        if effects.is_empty() || effects.breaks(self.dom, child) {
-            return paint(self, perspective);
-        }
-        let Some(part) = self.open_effects(ColumnPart::Node(child)) else {
+        let Some((part, in_columns)) = self.columns.effects.of_child(self.dom, child) else {
             return;
         };
+        let Some(part) = part else {
+            return paint(self, perspective, in_columns);
+        };
+        self.open_exactly(&part);
         if part.is_open {
-            return paint(self, &part.perspective);
+            return paint(self, &part.perspective, in_columns);
         }
-        let columns = std::mem::take(&mut self.columns);
-        paint(self, &part.perspective);
-        self.columns = columns;
+        let around = std::mem::take(&mut self.columns);
+        paint(self, &part.perspective, in_columns);
+        self.columns = around;
     }
 
     /// Paint the content of a broken or open box with `paint`.

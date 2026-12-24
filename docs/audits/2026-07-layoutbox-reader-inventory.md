@@ -142,7 +142,7 @@ seed 3. `offsetParent` :108 and `scrollTop/Left` :175/:185 read no `LayoutBox`; 
 | file:line | reader-kind | reads | phase | CLASS | slice |
 |---|---|---|---|---|---|
 | `elidex-a11y/src/tree.rs:122` | get<&LayoutBox> → `.border_box()` | a11y node bounds | screen-post-layout | pending-migration | C-3c |
-| `elidex-layout/src/hit_test.rs:130` | get<&LayoutBox> → `.border_box()` (+ self-composed transform) | point-in-box hit test | screen-post-layout | pending-migration | C-3c |
+| `elidex-layout/src/hit_test.rs:130` | get<&LayoutBox> → `.border_box()` (+ self-composed transform) | point-in-box hit test; for a broken box (N>1), which is hit in its fragments, the border box for the parts without a recorded column | screen-post-layout | pending-migration | C-3c |
 | `elidex-layout-flex/src/lib.rs:474` | get<&LayoutBox> → `.first_baseline`,`.content.origin.y` | container baseline fallback | **in-layout** | pending-migration | C-3c |
 | `elidex-layout-flex/src/baseline.rs:18` `read_item_baselines` | get<&LayoutBox> → `.padding`,`.border`,`.first_baseline` of the CHILD | per-item baseline offset for `align-items: baseline` | **in-layout** | pending-migration | C-3c |
 | `elidex-layout-grid/src/position.rs:444` | get<&LayoutBox> → `.first_baseline`,`.content.origin.y` | grid baseline fallback | **in-layout** | pending-migration | C-3c |
@@ -199,7 +199,7 @@ the per-page `LayoutBox` path "until paged×multicol store unification" — so C
 
 | file:line | reader-kind | reads / role | note | CLASS | slice |
 |---|---|---|---|---|---|
-| `builder/walk.rs:183-188` `lb_owned` | get<&LayoutBox> → `Option<LayoutBox>` clone | N=1 fragment source for the unified walk | axis 7: cloned owned (no store handle held across child recursion) | pending-migration | C-3e |
+| `builder/walk.rs:183-188` `lb_owned` | get<&LayoutBox> → `Option<LayoutBox>` clone | fragment source of a box without fragments to paint; for a broken box (N>1) its border box, for the parts without a recorded column | axis 7: cloned owned (no store handle held across child recursion) | pending-migration | C-3e |
 | `builder/walk.rs:330` `frag` | &dyn BoxModel | the fragment, or `lb` for a box without fragments to paint | geometry-source-agnostic loop body | pending-migration | C-3e |
 | `builder/walk.rs:343` `paint_box` | &dyn BoxModel | dispatch `sliced ? SlicedBox : frag` | | pending-migration | C-3e |
 | `builder/walk.rs:108` paged-gen gate | get<&LayoutBox> → `.layout_generation` | **NOT geometry** — page-membership gate (seed 6) | needs re-home; `BoxFragment` drops `layout_generation` (hand-off row 4) | pending-migration | C-3e→C-4 |
@@ -213,7 +213,6 @@ the per-page `LayoutBox` path "until paged×multicol store unification" — so C
 | `builder/paint/mod.rs:56` `emit_background` | helper-param `&dyn BoxModel` | `.border_box()`,`.padding_box()` | | pending-migration | C-3e |
 | `builder/paint/mod.rs:376` `emit_borders` | helper-param `&dyn BoxModel` | `.border_box()`,`.border()`,`.padding_box()` | | pending-migration | C-3e |
 | `builder/walk.rs` `emit_backgrounds_of_tracks` | get<&LayoutBox> of the row and the row group, helper-param `&LayoutBox` of the cell | a cell draws the backgrounds of its tracks (CSS Tables 3 §5.3.2) | N=1 only | pending-migration | C-3e |
-| `elidex-layout-block/src/column_effects.rs` `BoxEffects::{broken, open}` | helper-param `&LayoutBox` from the painter and hit testing | transform and perspective of a part without a recorded column, and of an inline box in a run | N=1 only | pending-migration | C-3e |
 | `builder/paint/track.rs` `emit_track_background` | helper-params `&dyn BoxModel` (track, cell) | `.padding_box()` of the track, `.border_box()` of the cell | | pending-migration | C-3e |
 | `builder/slice.rs:79` `sliced_box` | helper-param `&dyn BoxModel` | slices a fragment's edges | | pending-migration | C-3e |
 | `builder/paint/mod.rs:599` `emit_list_marker_with_counter` | helper-param `&LayoutBox` → `.content.origin` | | | pending-migration | C-3e |

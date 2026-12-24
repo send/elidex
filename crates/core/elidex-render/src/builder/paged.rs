@@ -74,6 +74,7 @@ pub fn build_paged_display_lists(
                     0,
                     &elidex_plugin::transform_math::Perspective::default(),
                     false,
+                    None,
                 );
             }
             // Reclaim counter state after the walk completes.
@@ -205,6 +206,7 @@ pub fn build_paged_display_lists_interleaved(
                 0,
                 &elidex_plugin::transform_math::Perspective::default(),
                 false,
+                None,
             );
             counter_state = ctx.counter_state;
         }

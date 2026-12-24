@@ -75,9 +75,8 @@ fn is_absolute(dom: &EcsDom, node: Entity) -> bool {
 /// Whether the columns of `container` break this box, and it is a block container. A flex,
 /// grid or table container that breaks is painted as one box.
 fn is_broken_block(dom: &EcsDom, node: Entity, container: Entity) -> bool {
-    dom.fragment_tree()
-        .fragments_for(node)
-        .any(|fragment| fragment.container == container)
+    let tree = dom.fragment_tree();
+    tree.fragment_or_last(node, container, None).is_some()
         && dom.world().get::<&ComputedStyle>(node).is_ok_and(|style| {
             !matches!(
                 style.display,
@@ -98,21 +97,12 @@ fn place_in(
     container: Entity,
     column: Option<u32>,
 ) -> Option<ColumnPlace> {
-    let mut last = None;
-    for fragment in dom.fragment_tree().fragments_for(broken) {
-        if fragment.container == container {
-            if Some(fragment.fragmentainer) == column {
-                last = column;
-                break;
-            }
-            last = last.max(Some(fragment.fragmentainer));
-        }
-    }
-    let last = last?;
+    let tree = dom.fragment_tree();
+    let found = tree.fragment_or_last(broken, container, column)?;
     Some(ColumnPlace {
         block: broken,
-        column: last,
-        recorded: column == Some(last),
+        column: found.fragmentainer,
+        recorded: column == Some(found.fragmentainer),
         is_open: false,
     })
 }
