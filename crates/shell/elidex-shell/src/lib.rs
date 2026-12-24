@@ -246,8 +246,6 @@ pub struct PipelineResult {
     pub session: SessionCore,
     /// The JavaScript runtime (S5-6b flip: boa `JsRuntime` → VM `ElidexJsEngine`).
     pub runtime: ElidexJsEngine,
-    /// All parsed CSS stylesheets.
-    pub stylesheets: Vec<Stylesheet>,
     /// The font database (shared across navigations to avoid re-scanning).
     pub font_db: Arc<FontDatabase>,
     /// The URL of the current page, if loaded from a URL.

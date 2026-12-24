@@ -223,3 +223,19 @@ fn generated_style_text_never_enters_the_cascade_or_cssom() {
     );
     assert!(result.error.is_none(), "{:?}", result.error);
 }
+
+#[test]
+fn same_viewport_does_not_hide_media_mode_or_font_changes() {
+    let p = build_pipeline_interactive("<div>ok</div>", "");
+    let screen = Screen::from(&p);
+    assert!(screen.current(&p.dom));
+    let mut changed = screen.clone();
+    changed.media.resolution_dppx += 1.;
+    assert!(!changed.current(&p.dom));
+    let mut changed = screen.clone();
+    changed.mode = EngineMode::BrowserCore;
+    assert!(!changed.current(&p.dom));
+    let mut changed = screen;
+    changed.fonts = Arc::new(FontDatabase::from_fixtures(&[], "fixture"));
+    assert!(!changed.current(&p.dom));
+}

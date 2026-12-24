@@ -7,7 +7,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use elidex_css::Stylesheet;
-use elidex_dom_compat::parse_compat_stylesheet_with_registry;
 use elidex_ecs::EcsDom;
 use elidex_ecs::Entity;
 use elidex_html_parser::parse_progressive_str;
@@ -24,8 +23,8 @@ use elidex_plugin::{EngineMode, SandboxingFlagSet, Size, Vector};
 
 use crate::animation::initialize_document_animations;
 use crate::{
-    create_css_property_registry, resolve_with_mode, PipelineResult, DEFAULT_VIEWPORT_HEIGHT,
-    DEFAULT_VIEWPORT_WIDTH,
+    create_css_property_registry, screen_cascade, screen_sheets, PipelineResult,
+    DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH,
 };
 
 mod lifecycle;
@@ -116,12 +115,11 @@ fn flush_with_ce_reactions(
 fn prepare_script_runtime(
     dom: &mut EcsDom,
     document: Entity,
-    stylesheets: &[Stylesheet],
     network_handle: Option<Rc<elidex_net::broker::NetworkHandle>>,
     cookie_jar: Option<std::sync::Arc<elidex_net::CookieJar>>,
     web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
     current_url: Option<&url::Url>,
-    registry: &elidex_plugin::CssPropertyRegistry,
+    registry: &Arc<elidex_plugin::CssPropertyRegistry>,
     viewport: Size,
     device_facts: crate::ipc::DeviceFacts,
     engine_mode: EngineMode,
@@ -144,19 +142,13 @@ fn prepare_script_runtime(
             .expect("active document");
     }
     dom.set_document_visibility(document, activation.visible);
-    let stylesheet_refs: Vec<&Stylesheet> = stylesheets.iter().collect();
+    let stylesheets = screen_sheets(dom, document, registry);
 
     // Initial style resolution (with compat layer) at the real content-area
     // viewport — so `@media (width)` evaluates correctly at the first cascade.
     let media = device_facts.media_environment(viewport);
-    let viewport_overflow = resolve_with_mode(
-        dom,
-        &stylesheet_refs,
-        registry,
-        viewport,
-        media,
-        engine_mode,
-    );
+    let viewport_overflow =
+        screen_cascade(dom, &stylesheets, registry, viewport, media, engine_mode);
 
     // Script execution phase.
     // S5-6b construction chokepoint (§3.1 / §5 item 2): boa
@@ -279,8 +271,8 @@ fn prepare_script_runtime(
     // B23: `.bridge().set_history_state` → trait `set_history_state`.
     runtime.set_history_state(history_state);
 
-    let animation_engine =
-        elidex_css_anim::engine::AnimationEngine::from_stylesheets(stylesheets, &media);
+    let mut animation_engine = elidex_css_anim::engine::AnimationEngine::new();
+    animation_engine.sync_stylesheets(&stylesheets, &media);
     (
         SessionCore::new(),
         runtime,
@@ -290,6 +282,14 @@ fn prepare_script_runtime(
 }
 
 impl PipelineResult {
+    #[cfg(test)]
+    pub(crate) fn print_sheets(&mut self) -> Vec<Stylesheet> {
+        screen_sheets(&mut self.dom, self.document, &self.registry)
+            .iter()
+            .map(|sheet| (**sheet).clone())
+            .collect()
+    }
+
     /// Release parser scripts and lifecycle callbacks once the owner publishes this Document.
     #[allow(unsafe_code)]
     pub(crate) fn run_initial_scripts(&mut self) {
@@ -385,15 +385,7 @@ pub(super) fn build_paged_pipeline(
 // Pipeline builders (moved from lib.rs — touch-time 1000-line split, S5-4b F-f)
 // ---------------------------------------------------------------------------
 
-/// Embed an out-of-band `css` argument as a DOM `<style>` owner so `re_render`'s
-/// DOM-as-truth stylesheet re-collection (`collect_document_stylesheets`, S5-6a)
-/// finds it. The build cascade uses the parsed `stylesheets` vec directly, but
-/// `re_render` re-collects author CSS from the live DOM's `<style>`/`<link>`
-/// owners every frame — so a css-arg that never entered the DOM would VANISH on
-/// the first re-render (dropping author styles, `@media` matches, `@keyframes`
-/// animations). Test/standalone builders take css out-of-band; production
-/// (`build_pipeline_from_loaded`) already has its CSS as `<style>`/`<link>` DOM
-/// owners, so this only affects the css-arg builders below.
+/// Give standalone CSS a DOM owner so initial and later cascades see the same sources.
 fn html_with_author_style<'a>(html: &'a str, css: &str) -> std::borrow::Cow<'a, str> {
     if css.is_empty() {
         std::borrow::Cow::Borrowed(html)
@@ -422,11 +414,6 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
 
     let registry = Arc::new(create_css_property_registry());
 
-    let stylesheets = vec![parse_compat_stylesheet_with_registry(
-        css,
-        elidex_css::Origin::Author,
-        &registry,
-    )];
     let font_db = Arc::clone(FontDatabase::system());
 
     let scripts = prepare_inline_scripts(
@@ -440,7 +427,6 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
         &mut dom,
         document,
-        &stylesheets,
         None, // No NetworkHandle in standalone mode.
         None, // No CookieJar.
         None, // No WebStorageManager (hermetic test build → in-memory fallback).
@@ -467,7 +453,6 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         document,
         session,
         runtime,
-        stylesheets,
         font_db,
         url: None,
         redirected: false,
@@ -517,11 +502,6 @@ pub(crate) fn build_pipeline_interactive_with_network(
     elidex_form::init_form_controls(&mut dom);
 
     let registry = Arc::new(create_css_property_registry());
-    let stylesheets = vec![parse_compat_stylesheet_with_registry(
-        css,
-        elidex_css::Origin::Author,
-        &registry,
-    )];
     let font_db = Arc::clone(FontDatabase::system());
     let scripts = prepare_inline_scripts(
         &mut dom,
@@ -533,7 +513,6 @@ pub(crate) fn build_pipeline_interactive_with_network(
     let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
         &mut dom,
         document,
-        &stylesheets,
         Some(Rc::clone(&network_handle)),
         Some(Arc::clone(&cookie_jar)),
         Some(web_storage),
@@ -557,7 +536,6 @@ pub(crate) fn build_pipeline_interactive_with_network(
         document,
         session,
         runtime,
-        stylesheets,
         font_db,
         url: None,
         redirected: false,
@@ -614,12 +592,6 @@ pub(crate) fn build_pipeline_interactive_shared(
 
     elidex_form::init_form_controls(&mut dom);
 
-    let stylesheets = vec![parse_compat_stylesheet_with_registry(
-        "",
-        elidex_css::Origin::Author,
-        &registry,
-    )];
-
     let scripts = prepare_inline_scripts(
         &mut dom,
         document,
@@ -638,7 +610,6 @@ pub(crate) fn build_pipeline_interactive_shared(
     let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
         &mut dom,
         document,
-        &stylesheets,
         Some(Rc::clone(&network_handle)),
         cookie_jar.clone(),
         web_storage,
@@ -662,7 +633,6 @@ pub(crate) fn build_pipeline_interactive_shared(
         document,
         session,
         runtime,
-        stylesheets,
         font_db,
         url,
         redirected: false,
@@ -720,7 +690,6 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     let elidex_navigation::LoadedDocument {
         mut dom,
         document,
-        stylesheets,
         scripts,
         url,
         redirected,
@@ -740,7 +709,6 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
         &mut dom,
         document,
-        &stylesheets,
         Some(Rc::clone(&network_handle)),
         cookie_jar.clone(),
         web_storage,
@@ -762,7 +730,6 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         document,
         session,
         runtime,
-        stylesheets,
         font_db,
         url: Some(url),
         redirected,
@@ -790,5 +757,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     result
 }
 
+#[cfg(test)]
+mod author_background;
 #[cfg(test)]
 mod page_unit_tests;
