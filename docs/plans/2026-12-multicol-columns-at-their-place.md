@@ -234,11 +234,13 @@ boxes that are not consumable paint as before.
 A clip is not applied to a box whose containing block lies outside the clipping box ([spec] CSS 2 §11.1.1). On main `walk` puts every child under every open clip. This is a PR between A3 and B,
 because after B the clip of C is at another column and would cut a fixed box that main shows (row 30; in row 56 main cuts it too).
 
-The painter keeps a list of the clips that are open, each with its box: those of `walk` and those of `open_effects`. Before it paints an absolute or fixed box it asks `containing_box_of`, closes
-from the inside every clip whose box is neither the containing block nor around it, and opens them again after the box. For `None` it closes all. **An absolute box whose containing block lies
-between two clips leaves the inner clip and stays under the outer one.** A box whose containing block is not around it keeps all clips, as on main. No clip further out than
-an open transform is closed: a transformed box contains the boxes in it, so the two stacks stay nested. Hit testing reads no clip and does not change. **Stop rule** (PM 3130): if the production
-side is expected to be over +150 lines, the coder does not build it and reports.
+The painter keeps one list of the clips and transforms that are open (RB/clips.rs), each clip with its box: those of `walk` and those of `open_effects`. Before it paints an absolute or fixed box it
+asks `containing_box_of`, closes from the inside every clip whose box lies between the two, and opens them again after the box. For `None` it closes all. **An absolute box whose containing block
+lies between two clips leaves the inner clip and stays under the outer one.** No clip further out than an open transform is closed: a transformed box contains the boxes in it, so the two stay
+nested. A box that is slotted into a shadow tree keeps the clips of that tree and all further out, as on main: `containing_box_of` goes up the node tree, as layout does, and passes a box in the
+shadow tree that contains the slotted one (`#11-layout-physical-children-in-shadow-hosts`). A fixed box in a fixed box does not close the scroll offset a second time, as main does: the clips of the
+outer one would be opened again at a scrolled place. Hit testing reads no clip and does not change. **Stop rule** (PM 3130): if the production side is expected to be over +150 lines, the coder does
+not build it and reports.
 
 ## §5. PR B: each column at its place
 - `base_column_position` becomes `column_position(ctx, geom, i)` (NEW): the content origin, the block offset, and i·d on the inline axis. The fill passes it as `LayoutInput::offset`. The probe
@@ -326,7 +328,7 @@ measured too; the other values of A and B are derived. "= main": the content and
 | 27 | row 22 with a 40px multicol of two columns as first child; its child spans and is turned | each block once | = main | once, also the blocks in the inner columns |
 | 28 | P as C, `transform: translateX(0)`; in line 1 an inline-block, `position: relative; left: 200px; z-index: 1` | above the text of column 1 | the same | the same |
 | 29 | row 22; in the inner box an absolute box, `top: 0; left: 0` | once | = main | once, under the matrices of the last column, as on main (draft 5) |
-| 30 | row 7, C also `position: relative; z-index: 0; overflow: hidden` | the fixed box at x 205, inside the clip of C at x 200 | = main | x 5, y 5, painted, under no clip of C |
+| 30 | row 7, C also `position: relative; z-index: 0; overflow: hidden` | the fixed box at x 205, inside the clip of C at x 200 | A3: = main. Clips (done): the same place, under no clip of C | x 5, y 5, painted, under no clip of C |
 | 31 | C in M; in C a box E, once a vertical multicol, now a block; W in E breaks, `border: 1px solid` | one box | = main | the borders are cut at top and bottom, not left and right |
 | 32 | row 15 with P as C; a link 20 x 20 at the start of line 1 | painted and hit at x 580, y 80 | painted **and hit** at x 180, y 80 | as A. That is an `inline-block`. A plain link: main paints it at 580 and hits it at 380; A3 paints at 180, hits at 380; B both at 180 |
 | 33 | C is a shadow host whose block with the `slot` breaks and has `opacity: 0.5`, so that it paints the child itself (§7, last row); slotted, a `position: relative` child in column 0; C turned | x 200, turned around the last box | = main | under the matrix of column 0 |
@@ -351,8 +353,8 @@ measured too; the other values of A and B are derived. "= main": the content and
 | 52 | `columns: 2`; P as C, `overflow: hidden; opacity: 0.5`, eight lines; in line 1 a `span` with a `div`, `position: relative`, that holds "word" | "word" at x 0, y 0, visible under the first clip | the same, once, under the first clip | as A |
 | 53 | row 52, the `span` from line 1 on, the `div` with a background, in line 7 | "word" and background at x 200, y 20, visible | the same, under the second clip | as A: the column of the `div`, not that of the `span` |
 | 54 | `columns: 2`; C holds F, a flex column of ten 20px items, `transform: rotate(180deg)` | script and painter both take the last box of F, at x 3000 | = main | one box, all items turned with it in the last of the six columns |
-| 55 | no columns: a 100 x 100 block at (0, 0), `overflow: hidden; opacity: 0.5`, in it a box `position: fixed; left: 200px; top: 5px`, 20 x 20 | cut away | A3: = main. Clips: painted at x 200, y 5 | as Clips |
-| 56 | `columns: 2`; C `overflow: hidden`, ten blocks, the 7th `opacity: 0.5`; in it a box `position: fixed; left: 5px; top: 5px`, 20 x 20 | x 5, y 5, cut away: the clip of C is at x 200 | A3: = main. Clips: painted, under no clip of C | x 5, y 5, painted. Without Clips: cut away by the clip of column 1 |
+| 55 | no columns: a 100 x 100 block at (0, 0), `overflow: hidden; opacity: 0.5`, in it a box `position: fixed; left: 200px; top: 5px`, 20 x 20 | cut away | A3: = main. Clips (done): painted at x 200, y 5 | as Clips |
+| 56 | `columns: 2`; C `overflow: hidden`, ten blocks, the 7th `opacity: 0.5`; in it a box `position: fixed; left: 5px; top: 5px`, 20 x 20 | x 5, y 5, cut away: the clip of C is at x 200 | A3: = main. Clips (done): painted, under no clip of C | x 5, y 5, painted. Without Clips: cut away by the clip of column 1 |
 | 57 | `columns: 2`; C as in row 48: a 40px block, `position: relative`, with a box `position: fixed; left: 5px; top: 5px`, 20 x 20; then eight lines of direct text | nothing painted or hit | = main | = main |
 | 58 | row 57, C `transform: translateX(10px)` instead | block at x 210; the fixed box at x 215, y 5, painted and hit | = main | both 10px to the right of their layout place |
 
@@ -391,7 +393,7 @@ and `line_rects_*` in elidex-shell must not change in B.
 | Absolute box whose containing block spans: in the last column, also with `top: 0; left: 0` | draft 5 |
 | Content that stands out of its column in a box that clips (row 26; also a relative offset or an absolute box) no longer shows through the clip of the next column. **The only page on which less is seen than on main** | none, accepted (PM 3107): main is wrong. [spec] css-overflow-3 §3.1: "the box's content is clipped to its overflow clip edge"; css-break-3 §2: each fragment "has its own padding area" |
 | Relative offset once per column; stated size counted again in the last column; `column-span: all` deeper than a direct child | drafts 1, 2, 3 |
-| A fixed or absolute box in a stacking context that is inside one part (an `opacity: 0.5` block in C): the clip of C around that part cuts it, although C does not contain it. Main does the same with every clip | none after PR Clips (§4.6), which closes draft 4 (rows 55, 56) |
+| A fixed or absolute box in a stacking context that is inside one part (an `opacity: 0.5` block in C): the clip of C around that part cut it, although C does not contain it. Main did the same with every clip | none: done in PR Clips (§4.6), which closes draft 4 (rows 30, 55, 56) |
 | A positioned child that is slotted into a host that is a stacking context: painted and hit in no layer | `#11-shadow-slot-assignment-flat-tree`, text below |
 
 Out of scope: a clip has no rounded corners, and `opacity` is multiplied into each item, not applied to a group. That is so for every box, broken or not; these PRs change neither.
@@ -417,10 +419,10 @@ Closed by A: `#11-block-cut-in-child-has-zero-height`, `#11-paged-multicol-per-f
 > block, a block `column-span: all`, and a 20px block: the spanner should be 400 wide. Main (derived): 200, in a column. **Why not in these PRs**: it changes how the content is cut into
 > segments, not where a column is. Trigger: `#11-multicol-fragmentation`, or the next PR that changes `split_segments`.
 
-> **Draft 4: `#11-clip-cuts-boxes-contained-further-out`** — Owner Layout, Re-eval-date 2027-02-28. **Defect** (CSS 2 §11.1.1: `overflow` does not clip a descendant whose containing block is
+> **Draft 4: `#11-clip-cuts-boxes-contained-further-out`** — **done in PR Clips (§4.6).** Owner Layout, Re-eval-date 2027-02-28. **Defect** (CSS 2 §11.1.1: `overflow` does not clip a descendant whose containing block is
 > the viewport or an ancestor of the clipping box; `webref` has no CSS 2 text). `walk` opens a clip around all children it paints. Page: a 100 x 100 block `overflow: hidden; opacity: 0.5` with
 > a child `position: fixed; left: 200px; top: 5px`, 20 x 20: it should be painted. Main (derived): cut away. **Why not in A3**: it concerns every clip on every page, not only broken boxes.
-> Trigger: PR Clips of this plan (§4.6), which closes it; if its stop rule applies, the slot stays open and B waits for the PM.
+> Trigger: PR Clips of this plan (§4.6), which closes it.
 
 > **Draft 5: `#11-absolute-box-ignores-columns-of-its-containing-block`** (NEW) — Owner Layout, Re-eval-date 2027-02-28. **Defect** (css-break-3 §5.5: "Both the coordinate system and
 > absolutely-positioned boxes belonging to a containing block will fragment across fragmentainers in the same fragmentation flow as the containing block"). An absolute box is laid out again in
@@ -452,7 +454,7 @@ Closed by A: `#11-block-cut-in-child-has-zero-height`, `#11-paged-multicol-per-f
 | **A1** | 1. this plan, and the pages at main's values, and the layout counts: measured values replace the derived ones in §6, and the commit lists the pages that differ. 2. the height (§4.3). Closes `#11-block-cut-in-child-has-zero-height` | LB/block/mod.rs, block/children/stack.rs; tests | +40 −10 / +200 | the PM |
 | **A2** | 1. `container`, removal, the paged clear, the writing mode from `container`. 2. `InColumn` on atomics, `InlineFragment.column`, `containing_box_of`, `column_of`, each with its tests. Nothing else reads them yet: painting changes only in print after screen | FT; elidex-ecs components/, dom/tree_clone.rs; LB/positioned/mod.rs, layout.rs, inline/mod.rs, collect.rs; MC/lib.rs, tests/mid_break_flow.rs; LAY/mod.rs; RB/walk.rs; the allowlist | +170 −80 / +240 | the PM reads the diff |
 | **A3** | 1. `column_of` says if a column was recorded and if the part is open. 2. `ColumnEffects`, painter and hit testing **in one commit**. 3. paper (§4.5, point 7) | LB (`ColumnEffects`, `column_of`); RB/columns.rs (NEW), mod.rs, walk.rs, inline.rs, inline_flow.rs, transform.rs; crates/layout/elidex-layout/src/hit_test.rs | +1001 −275 / +1793 (measured) | code gate, over the records of A2 too |
-| **Clips** | the list of open clips and its use for absolute and fixed boxes (§4.6), rows 55 and 56, one page with the containing block between two clips. Closes draft 4 | RB/walk.rs, mod.rs, paged.rs (the new field); RB/tests | +80 −10 / +220 | the PM reads the diff |
+| **Clips** | the list of open clips and its use for absolute and fixed boxes (§4.6), rows 30, 55 and 56, one page with the containing block between two clips. Closes draft 4 | RB/clips.rs (NEW), walk.rs, columns.rs, mod.rs, paged.rs (the new field); RB/tests | +143 −74 / +151 (measured) | the PM reads the diff |
 | **B** | 1. the place, the flag, the fragments below C, the two writers of `InColumn`, the lines of the chain and the atomics on their lines (§5), together. 2. deletions and comments | MC/fill.rs, lib.rs; LB/lib.rs, positioned/mod.rs (`column_of`), `ColumnEffects`, block/children/shift.rs, mod.rs, helpers.rs, stack.rs, block/mod.rs, inline/mod.rs, reconcile.rs, pack/boxes.rs; elidex-ecs components/inline_flow.rs; RB/paged.rs; comments in FT and walk.rs | +190 −470 / +480 −60 | code gate |
 
 Every PR that adds or moves a reader of `LayoutBox` updates `.claude/tools/layout-box-reader-allowlist.tsv`.
