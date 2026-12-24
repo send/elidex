@@ -7,6 +7,7 @@
 // Current simplifications:
 // - `inline-grid` treated as block-level
 
+mod expand;
 mod fragment;
 mod helpers;
 mod occupancy;
