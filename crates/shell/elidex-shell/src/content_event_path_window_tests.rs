@@ -172,23 +172,15 @@ fn lifecycle_load_targets_the_document() {
 }
 
 #[test]
-fn lifecycle_load_handlers_target_the_document() {
-    for html in [
-        "<body onload=\"document.body.setAttribute('data-on',
-            [event.target===document, this===window].join(','))\"></body>",
+fn lifecycle_load_handler_targets_the_document() {
+    let (p, _network) = build_main_document(
         "<body><script>
         window.onload=function (e) {
             document.body.setAttribute('data-on', [e.target===document, this===window].join(','));
         };
         </script></body>",
-    ] {
-        let (p, _network) = build_main_document(html);
-        assert_eq!(
-            probe_body_attr(&p, "data-on").as_deref(),
-            Some("true,true"),
-            "{html}"
-        );
-    }
+    );
+    assert_eq!(probe_body_attr(&p, "data-on").as_deref(), Some("true,true"));
 }
 
 #[test]

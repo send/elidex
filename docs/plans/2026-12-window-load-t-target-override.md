@@ -143,7 +143,7 @@ Shell cells go to `crates/shell/elidex-shell/src/content_event_path_window_tests
 | Cell | Input | Expected | Main | Kills |
 |---|---|---|---|---|
 | T1 (W30) | a page with a capture and a bubble `load` listener at the Window | in both: `target === document`, `currentTarget === window`, `this === window`, `eventPhase` 2, `composedPath()` is `[window]`; capture runs first | red (`target`) | the flag not set for `load`; the flag ignored; the Document used as invocation target; `at_target` computed as "target is the invocation target" |
-| T2 | `<body onload>` in the markup; `window.onload` in a second page | `event.target === document`, `this === window` | red | a handler path with a target of its own |
+| T2 | `window.onload` | `event.target === document`, `this === window` | red | a handler path with a target of its own |
 | T3 | listeners for `beforeunload` and `unload`, then `dispatch_unload_events` | `beforeunload`: `target === window`. `unload`: `target === document`. `currentTarget === window` in both | guard; red | the flag set on `beforeunload`; the flag not set on `unload` |
 | T4 | T1's `target` test in an in-process `srcdoc` frame; the parent has a listener too | in each document `target === document` | red | none: it guards the way of a frame to the firing site |
 | T5 | a `load` listener keeps the event; a later script reads `kept.target`, then calls `window.dispatchEvent(kept)` with a new listener | first `document`; then `target === window` and `composedPath()[0] === window` in the listener, and `kept.target === window` afterwards | red; guard | not in the mutant run: a guard for §5, whose cleanup writes the final target into the Event |
@@ -151,6 +151,8 @@ Shell cells go to `crates/shell/elidex-shell/src/content_event_path_window_tests
 | T7 | `build_propagation_path` with the flag, the target `a.window`, `active` `Some(a)` | one item: invocation the Window, `at_target`, target the Document, no relatedTarget | new | the flag ignored; the override in `invocation` |
 | T8 | `script_dispatch_event_core` with `RecordingEngine`, the flag, `active` `Some(a)`, a capture and a bubble listener | two calls: current target the Window, `AtTarget`, target the Document, path `[window]`. Afterwards `event.target` is the Window | new | no restore, or a restore to the override |
 | T9 | the flag on an `unload`, `active` `Some(a)`: (a) the target is `a.document`, the state of §2 before the first bind; (b) the target is an element of that document; (c) the target is `a.window` and `active` is `None` | (a) two items, the Window and the Document; every target is the Document; only the Document has `at_target`. (b) the target of every item is the element. (c) one item, its target the Window | new | (b): the flag applied when the target is not the active Window. (c): `active` unwrapped when the flag is set |
+
+T2 has no `<body onload>` case: that handler is installed on the `body` element, not on the Window, so no `load` reaches it (`#11-event-handler-target-determination`, facet 4). The slot's cell for it reads `event.target === document`.
 
 A frame thread has no cell of its own: it runs the same `run_initial_scripts`, and what differs is only the thread.
 If F lands first, T4 calls F's `settle_frame_loads` after the rescan, as F does for `child_click_only_reaches_the_child_window`. If T lands first, F adds that line. Either way it is one line of a test.
