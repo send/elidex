@@ -274,7 +274,7 @@ pub fn serialize_shorthand_value(
 /// removed as an incomplete-by-construction generator layer — PR #385).
 #[must_use]
 pub fn serialize_resolved_value(property: &str, style: &ComputedStyle) -> String {
-    if property == "background" {
+    if property == "background" || elidex_plugin::css_resolve::place_members(property).is_some() {
         return serialize_shorthand_value(default_css_property_registry(), property, |member| {
             // Computed styles have no direct pending shorthand entry.
             (member != property).then(|| (serialize_resolved_value(member, style), false))
