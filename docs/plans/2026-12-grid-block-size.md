@@ -522,9 +522,12 @@ would make the two controls worse than main, so that slot lands before G1.
 | **G3** | How high is a flexible row when the height is not known? Phase 1 (§12.5 step 4 under a constraint, the indefinite case of §12.7), `minimum: Some` in phase 2 and for an item across a flexible row, `fr_size`. Closes `#11-grid-flexible-rows-in-indefinite-height` | track.rs, expand.rs, lib.rs, helpers.rs; tests | 200 / 360 | the one code gate: the two phases and the flexible rows come together here |
 | **G4** | Which minimum does a track take from its items? `minimum_contribution`, `minimum` as an `f32`, `written_minimum` removed, §12.5 steps 2 to 4 in a definite space, the limited contributions of step 2 and the clamps of §6.6 in both phases; the text of the intrinsic plan (§4.4). Closes `#11-grid-track-ignores-minimum-contribution`. A percentage inside `minmax()` for rows. Acceptance includes the pages of exception (b) with a stated size: columns 10, rows 40, and `0fr 1fr` 10 and 290. Its text says: a column whose item has `width: auto` stays at about 1px until the next PR, S4 | helpers.rs, track.rs; the intrinsic plan; tests | 150 / 300 | the PM reads the diff |
 
-**Order.** The three PRs of the header, the split, then G0 → `#11-content-alignment-start-end-keywords-dropped`
-(L1, §5) → G1 → G2 → G3, then S1 and the max-content half of
-row 2 of the intrinsic plan (L1 waits for these two and for G3), then FB-1. The PRs of the multicol plan change
+**Order.** The three PRs of the header, the split, then G0 → two landings of L1 → G1 → G2 → G3, then S1 and the
+max-content half of
+row 2 of the intrinsic plan (L1 waits for these two and for G3), then FB-1. The two landings that G1 waits for are
+`#11-content-alignment-start-end-keywords-dropped` and the `place-content` part of
+`#11-place-alignment-shorthands-missing`: a dropped `start` in either leaves `normal`, which G1 stretches (§5);
+`place-items` and `place-self` do not hold G1 up. The PRs of the multicol plan change
 other crates and may land beside them. G1 before G2 and G2 before G3 by pair B × D. **G4 is the next grid PR
 after S2 (L1) lands, and S4 the next after G4, with no other grid PR between** (PM 3114, PM 3122; §4.4). The
 max-content half of row 2 is one call with `None` after G3, and the intrinsic plan decides whether it is cut out
