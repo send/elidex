@@ -37,7 +37,7 @@ impl CssPropertyHandler for FloatHandler {
         let value = match name {
             "float" => parse_keyword(input, &["none", "left", "right"])?,
             "clear" => parse_keyword(input, &["none", "left", "right", "both"])?,
-            "pointer-events" => parse_keyword(input, &["auto", "none"])?,
+            "pointer-events" => parse_keyword(input, PointerEvents::KEYWORDS)?,
             "visibility" => parse_keyword(input, &["visible", "hidden", "collapse"])?,
             "vertical-align" => parse_vertical_align(input)?,
             _ => return Ok(vec![]),
@@ -172,6 +172,21 @@ mod tests {
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].property, "float");
         assert_eq!(result[0].value, CssValue::Keyword("left".to_string()));
+    }
+
+    #[test]
+    fn pointer_events_keywords_round_trip() {
+        for &keyword in PointerEvents::KEYWORDS {
+            let mixed = keyword.to_ascii_uppercase();
+            let mut input = cssparser::ParserInput::new(&mixed);
+            let mut parser = cssparser::Parser::new(&mut input);
+            let parsed = FloatHandler.parse("pointer-events", &mut parser).unwrap();
+            assert_eq!(parsed[0].value, CssValue::Keyword(keyword.into()));
+            assert_eq!(
+                PointerEvents::from_keyword(&mixed).unwrap().as_ref(),
+                keyword
+            );
+        }
     }
 
     #[test]

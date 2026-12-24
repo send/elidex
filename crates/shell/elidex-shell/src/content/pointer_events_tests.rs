@@ -101,6 +101,28 @@ fn pointer_events_iframe_click_and_wheel() {
 }
 
 #[test]
+fn pointer_events_all_restores_clicks_under_none() {
+    let (mut state, _browser) = build_test_content_state(
+        "<!doctype html><div><button id=target></button></div>",
+        "body{margin:0} div{pointer-events:none} button{display:block;width:80px;height:80px;pointer-events:ALL}",
+    );
+    eval(
+        &mut state.pipeline,
+        "var button=document.getElementById('target');
+         if(getComputedStyle(button).pointerEvents!=='all') throw Error('computed all');
+         globalThis.clicked=false;
+         button.addEventListener('click',()=>globalThis.clicked=true);",
+    );
+    let point = Point::new(40., 40.);
+    check_hit(&mut state, point, "target");
+    click(&mut state, point);
+    eval(
+        &mut state.pipeline,
+        "if(!globalThis.clicked) throw Error('click');",
+    );
+}
+
+#[test]
 fn pointer_events_grammar_and_cssom() {
     let (mut state, _browser) = build_test_content_state(
         "<!doctype html><div style='pointer-events:none'><div id=x style='pointer-events:initial'></div></div>",
@@ -108,9 +130,11 @@ fn pointer_events_grammar_and_cssom() {
     );
     eval(&mut state.pipeline, "globalThis.x=document.getElementById('x');
         if(!CSS.supports('pointer-events','auto') || !CSS.supports('(pointer-events: none)') ||
-           CSS.supports('pointer-events','visiblePainted') || CSS.supports('pointer-events','none auto')) throw Error('grammar');
+           !CSS.supports('pointer-events','visiblePainted') || CSS.supports('pointer-events','bogus') || CSS.supports('pointer-events','none auto')) throw Error('grammar');
         if(getComputedStyle(x).getPropertyValue('pointer-events')!=='auto') throw Error('initial');
-        x.style.pointerEvents='unset'; x.style.pointerEvents='visiblePainted';
+        x.style.pointerEvents='visiblePainted';
+        if(x.style.pointerEvents!=='visiblepainted') throw Error('serialization');
+        x.style.pointerEvents='unset'; x.style.pointerEvents='bogus';
         if(x.style.getPropertyValue('pointer-events')!=='unset') throw Error('invalid');");
     state.re_render();
     eval(

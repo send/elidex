@@ -626,7 +626,7 @@ builtin_properties! {
     "clear" => {
         |name, input| parse_keyword_property(input, name, &["none", "left", "right", "both"])
     },
-    "pointer-events" => |name, input| parse_keyword_property(input, name, &["auto", "none"]),
+    "pointer-events" => |name, input| parse_keyword_property(input, name, elidex_plugin::PointerEvents::KEYWORDS),
     "visibility" => {
         |name, input| parse_keyword_property(input, name, &["visible", "hidden", "collapse"])
     },
