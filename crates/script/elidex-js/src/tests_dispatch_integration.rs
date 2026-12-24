@@ -876,3 +876,103 @@ fn retained_event_preserves_page_descriptors() {
         assert!(get_bool(engine, "after"));
     });
 }
+
+/// Capture an actual trusted UA event before calling the public JS entry.
+fn check_trusted_redispatch(script: &str) {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let target = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, target));
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        let wrapper = engine.vm().inner.create_element_wrapper(target);
+        engine.vm().set_global("el", JsValue::Object(wrapper));
+        engine
+            .vm()
+            .eval(
+                r"
+            el.addEventListener('click', e => {
+                globalThis.saved = e;
+                try { el.dispatchEvent(e); }
+                catch (err) {
+                    globalThis.rejected = err.name === 'InvalidStateError' && e.isTrusted === true;
+                }
+            }, {once:true});
+        ",
+            )
+            .unwrap();
+        let active = engine.active_document();
+        let mut event = DispatchEvent::new_composed("click", target);
+        event.cancelable = true;
+        assert!(!script_dispatch_event(engine, &mut event, ctx, active));
+        assert!(get_bool(engine, "rejected"));
+        engine
+            .vm()
+            .eval(
+                r"
+            globalThis.initial = saved.isTrusted === true &&
+                new Event('click').isTrusted === false;
+        ",
+            )
+            .unwrap();
+        assert!(get_bool(engine, "initial"));
+        engine.vm().eval(script).unwrap();
+        assert!(get_bool(engine, "passed"), "{script}");
+    });
+}
+
+#[test]
+fn trusted_redispatch_clears_before_node_listener() {
+    check_redispatch_listener("document.createElement('div')");
+}
+
+#[test]
+fn trusted_redispatch_clears_before_vm_listener() {
+    check_redispatch_listener("new AbortController().signal");
+}
+
+fn check_redispatch_listener(receiver: &str) {
+    check_trusted_redispatch(&format!(
+        r"
+            const dest = {receiver};
+            dest.addEventListener('click', e => {{
+                globalThis.during = e === saved && e.isTrusted === false;
+                e.preventDefault();
+                throw 1;
+            }});
+            const result = dest.dispatchEvent(saved);
+            globalThis.passed = during && result === false && saved.isTrusted === false;
+        "
+    ));
+}
+
+#[test]
+fn trusted_redispatch_without_listeners() {
+    check_trusted_redispatch(
+        "globalThis.passed = el.dispatchEvent(saved) && saved.isTrusted === false;",
+    );
+}
+
+#[test]
+fn trusted_redispatch_after_dictionary_conversion() {
+    check_trusted_redispatch(
+        r"
+        saved.extra = 1;
+        delete saved.extra;
+        globalThis.passed = el.dispatchEvent(saved) && saved.isTrusted === false;
+    ",
+    );
+}
+
+#[test]
+fn trusted_redispatch_does_not_invoke_page_accessors() {
+    check_trusted_redispatch(
+        r"
+        let calls = 0;
+        Object.defineProperty(saved, 'isTrusted', {
+            configurable: true, get() { calls++; }, set(v) { calls++; }
+        });
+        el.dispatchEvent(saved);
+        const desc = Object.getOwnPropertyDescriptor(saved, 'isTrusted');
+        globalThis.passed = calls === 0 && typeof desc.get === 'function';
+    ",
+    );
+}

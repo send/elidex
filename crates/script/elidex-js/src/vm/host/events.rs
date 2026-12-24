@@ -853,6 +853,8 @@ pub(crate) const EVENT_SLOT_TARGET: usize = 4;
 /// Core-9 slot index for `currentTarget`.  Advances through the
 /// propagation path; `null` outside a dispatch.
 pub(crate) const EVENT_SLOT_CURRENT_TARGET: usize = 5;
+/// Trust is cleared by the public dispatchEvent entry (DOM §2.7 step 2).
+pub(crate) const EVENT_SLOT_IS_TRUSTED: usize = 8;
 
 /// Refresh an Event mirror without invoking page code or changing a
 /// non-configurable property. Until #11-event-attributes-are-own-data-properties
@@ -910,6 +912,7 @@ pub(crate) fn set_event_slot_raw(
         EVENT_SLOT_EVENT_PHASE => vm.well_known.event_phase,
         EVENT_SLOT_TARGET => vm.well_known.target,
         EVENT_SLOT_CURRENT_TARGET => vm.well_known.current_target,
+        EVENT_SLOT_IS_TRUSTED => vm.well_known.is_trusted,
         _ => unreachable!("unsupported event slot"),
     };
     write_event_data(
