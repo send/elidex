@@ -250,8 +250,14 @@ fn advance_one(
     let (after, after_pk) = if let Some(target) = target_key {
         (Some(target.clone()), None)
     } else {
+        // "Iterate a cursor" step 9.1: the unique directions compare only the
+        // record's key with the position, so they leave the whole key behind.
         let key = state.current.as_ref().map(|e| e.key.clone());
-        let pk = state.current.as_ref().map(|e| e.primary_key.clone());
+        let pk = state
+            .current
+            .as_ref()
+            .filter(|_| !state.direction.is_unique())
+            .map(|e| e.primary_key.clone());
         (key, pk)
     };
 
@@ -504,20 +510,20 @@ fn fetch_index_rows_from(
     };
 
     let sql = if direction.is_unique() {
-        // For unique directions, GROUP BY index_key to skip duplicate index keys.
-        // Use MIN(primary_key) for forward, MAX(primary_key) for reverse.
-        let agg = if direction.is_forward() { "MIN" } else { "MAX" };
+        // "Iterate a cursor" step 9.1: both unique directions find the first
+        // record of an index key, the one with the lowest primary key.
         format!(
             "SELECT u.index_key, u.primary_key, d.value \
              FROM ( \
-               SELECT i.index_key, {agg}(i.primary_key) AS primary_key \
+               SELECT i.index_key, MIN(i.primary_key) AS primary_key \
                FROM [{idx_table}] i \
                WHERE {where_clause} \
                GROUP BY i.index_key \
                ORDER BY i.index_key {order} \
                LIMIT {limit} \
              ) u \
-             JOIN [{data_table}] d ON u.primary_key = d.key_data"
+             JOIN [{data_table}] d ON u.primary_key = d.key_data \
+             ORDER BY u.index_key {order}"
         )
     } else {
         format!(
@@ -850,6 +856,70 @@ mod tests {
                 IdbKey::Number(30.0),
             ]
         );
+    }
+
+    /// Index keys "a" (primary keys 1, 2, 3), "b" (4) and "c" (5, 6).
+    fn setup_duplicate_index_keys() -> IdbBackend {
+        let b = IdbBackend::open_in_memory().unwrap();
+        b.set_version("db", 1).unwrap();
+        b.create_object_store("db", "items", Some("id"), false)
+            .unwrap();
+        index::create_index(&b, "db", "items", "by_tag", "tag", false, false).unwrap();
+        for (id, tag) in [(1, "a"), (2, "a"), (3, "a"), (4, "b"), (5, "c"), (6, "c")] {
+            let val = format!(r#"{{"id":{id},"tag":"{tag}"}}"#);
+            let key = ops::test_support::put(&b, "db", "items", None, &val).unwrap();
+            index::update_indexes_for_put(&b, "db", "items", &key, &val).unwrap();
+        }
+        b
+    }
+
+    fn open_tag_cursor(b: &IdbBackend, direction: CursorDirection) -> IdbCursorState {
+        let source = RecordSource::Index {
+            db_name: "db".into(),
+            store_name: "items".into(),
+            index_name: "by_tag".into(),
+        };
+        let mut c = IdbCursorState::new(source, None, direction, false);
+        c.position_first(b).unwrap();
+        c
+    }
+
+    /// The entry the cursor is at is the record `id` with the index key `tag`.
+    fn assert_at(cur: &IdbCursorState, tag: &str, id: i32) {
+        let entry = cur.current().unwrap();
+        assert_eq!(entry.key, IdbKey::String(tag.into()));
+        assert_eq!(entry.primary_key, IdbKey::Number(f64::from(id)));
+        assert_eq!(
+            entry.value.as_deref(),
+            Some(format!(r#"{{"id":{id},"tag":"{tag}"}}"#).as_str())
+        );
+    }
+
+    #[test]
+    fn unique_cursors_visit_the_first_record_of_each_index_key() {
+        let b = setup_duplicate_index_keys();
+        for (direction, records) in [
+            (CursorDirection::NextUnique, [("a", 1), ("b", 4), ("c", 5)]),
+            (CursorDirection::PrevUnique, [("c", 5), ("b", 4), ("a", 1)]),
+        ] {
+            let mut cur = open_tag_cursor(&b, direction);
+            for (tag, id) in records {
+                assert_at(&cur, tag, id);
+                continue_cursor(&b, &mut cur, None).unwrap();
+            }
+            assert!(cur.current().is_none());
+
+            let mut cur = open_tag_cursor(&b, direction);
+            advance(&b, &mut cur, 2).unwrap();
+            let (tag, id) = records[2];
+            assert_at(&cur, tag, id);
+            advance(&b, &mut cur, 2).unwrap();
+            assert!(cur.current().is_none());
+
+            let mut cur = open_tag_cursor(&b, direction);
+            continue_cursor(&b, &mut cur, Some(&IdbKey::String("b".into()))).unwrap();
+            assert_at(&cur, "b", 4);
+        }
     }
 
     #[test]
