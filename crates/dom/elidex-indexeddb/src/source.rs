@@ -37,17 +37,16 @@ impl RecordSource {
     /// The store or index that has the source's names now, or `NotFoundError`.
     pub fn id(&self, backend: &IdbBackend) -> Result<SourceId, BackendError> {
         let conn = backend.conn();
+        // Cached, because every request runs one of these twice.
         let id = match self {
-            Self::ObjectStore { db_name, store_name } => conn.query_row(
-                "SELECT id FROM _idb_stores WHERE db_name = ?1 AND store_name = ?2",
-                params![db_name, store_name],
-                |row| row.get(0),
-            ),
-            Self::Index { db_name, store_name, index_name } => conn.query_row(
-                "SELECT id FROM _idb_indexes WHERE db_name = ?1 AND store_name = ?2 AND index_name = ?3",
-                params![db_name, store_name, index_name],
-                |row| row.get(0),
-            ),
+            Self::ObjectStore { db_name, store_name } => conn
+                .prepare_cached("SELECT id FROM _idb_stores WHERE db_name = ?1 AND store_name = ?2")?
+                .query_row(params![db_name, store_name], |row| row.get(0)),
+            Self::Index { db_name, store_name, index_name } => conn
+                .prepare_cached(
+                    "SELECT id FROM _idb_indexes WHERE db_name = ?1 AND store_name = ?2 AND index_name = ?3",
+                )?
+                .query_row(params![db_name, store_name, index_name], |row| row.get(0)),
         };
         id.optional()?
             .map(SourceId)

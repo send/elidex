@@ -396,8 +396,10 @@ impl IdbBackend {
     ) -> Result<(Option<String>, bool), BackendError> {
         let result = self
             .conn()
-            .query_row(
+            .prepare_cached(
                 "SELECT key_path, auto_increment FROM _idb_stores WHERE db_name = ?1 AND store_name = ?2",
+            )?
+            .query_row(
                 params![db_name, store_name],
                 |row| {
                     let key_path: Option<String> = row.get(0)?;
