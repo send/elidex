@@ -36,16 +36,20 @@ const OVERLAP: &str = "body{margin:0} #back,#front{display:block;width:100px;hei
 fn pointer_events_skip_only_the_box() {
     for extra in ["", "#front{position:relative;z-index:1}"] {
         let (mut state, _browser) = build_test_content_state(
-            "<button id=back></button><div id=front tabindex=0><div id=child><div id=inner></div></div></div>",
+            "<!doctype html><button id=back></button><div id=front tabindex=0><div id=child><div id=inner></div></div></div>",
             &format!("{OVERLAP} #child{{height:80px}} #inner{{width:30px;height:30px;pointer-events:auto}} {extra}"));
         let pass = Point::new(60., 60.);
         let inside = Point::new(15., 15.);
         check_hit(&mut state, pass, "back");
         check_hit(&mut state, inside, "inner");
-        eval(&mut state.pipeline, "var front=document.getElementById('front'), child=document.getElementById('child'), seen='';
+        eval(
+            &mut state.pipeline,
+            "globalThis.front=document.getElementById('front');
+          globalThis.child=document.getElementById('child'); globalThis.seen='';
           document.addEventListener('click',e=>seen+=e.target.id);
           front.addEventListener('click',()=>seen+='!');
-          if(getComputedStyle(child).pointerEvents!=='none') throw Error('inherit');");
+          if(getComputedStyle(child).pointerEvents!=='none') throw Error('inherit');",
+        );
         click(&mut state, pass);
         user_key(&mut state, "Tab");
         eval(
@@ -70,13 +74,13 @@ fn pointer_events_skip_only_the_box() {
 #[test]
 fn pointer_events_iframe_click_and_wheel() {
     let (mut state, _browser) = build_test_content_state(
-      "<button id=back></button><iframe id=front srcdoc='<button>child</button>'></iframe><div style='height:3000px'></div>",
+      "<!doctype html><button id=back></button><iframe id=front srcdoc='<button>child</button>'></iframe><div style='height:3000px'></div>",
       OVERLAP);
     let _child = in_process_entry(&state);
     let point = Point::new(45., 45.);
     eval(
         &mut state.pipeline,
-        "var clicked=false;document.getElementById('back').onclick=()=>clicked=true;",
+        "globalThis.clicked=false;document.getElementById('back').addEventListener('click',()=>globalThis.clicked=true);",
     );
     check_hit(&mut state, point, "back");
     click(&mut state, point);
@@ -99,10 +103,10 @@ fn pointer_events_iframe_click_and_wheel() {
 #[test]
 fn pointer_events_grammar_and_cssom() {
     let (mut state, _browser) = build_test_content_state(
-        "<div style='pointer-events:none'><div id=x style='pointer-events:initial'></div></div>",
+        "<!doctype html><div style='pointer-events:none'><div id=x style='pointer-events:initial'></div></div>",
         "",
     );
-    eval(&mut state.pipeline, "var x=document.getElementById('x');
+    eval(&mut state.pipeline, "globalThis.x=document.getElementById('x');
         if(!CSS.supports('pointer-events','auto') || !CSS.supports('(pointer-events: none)') ||
            CSS.supports('pointer-events','visiblePainted') || CSS.supports('pointer-events','none auto')) throw Error('grammar');
         if(getComputedStyle(x).getPropertyValue('pointer-events')!=='auto') throw Error('initial');
