@@ -734,6 +734,7 @@ fn single_object_fields(vm: &super::super::VmInner) -> Vec<(&'static str, Option
         html_collection_prototype, node_list_prototype,
         named_node_map_prototype, dom_token_list_prototype, dom_string_map_prototype,
         attr_prototype, shadow_root_prototype, document_fragment_prototype, document_prototype,
+        document_unforgeables,
         html_slot_prototype, css_style_declaration_prototype, css_stylesheet_prototype,
         css_rule_list_prototype, css_style_rule_prototype, css_media_rule_prototype,
         css_supports_rule_prototype, css_media_list_prototype, style_sheet_list_prototype,

@@ -29,12 +29,12 @@ pub use helpers::compute_grid_intrinsic;
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
     block::{inline_geometry, AxisSizing, InlineGeometry},
-    block_pb, inline_pb, resolve_explicit_height, BreakTokenData, EmptyContainerParams,
-    FormattingDispatch, LayoutInput, SubgridContext, MAX_LAYOUT_DEPTH,
+    block_pb, inline_pb, BreakTokenData, EmptyContainerParams, FormattingDispatch, LayoutInput,
+    SubgridContext, MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
-    AlignItems, EdgeSizes, GridAutoFlow, GridLine, GridTrackList, JustifyItems, LayoutBox, Point,
-    Rect, Size, WritingModeContext,
+    AlignContent, AlignItems, EdgeSizes, GridAutoFlow, GridLine, GridTrackList, JustifyContent,
+    JustifyItems, LayoutBox, Point, Rect, Size, WritingModeContext,
 };
 
 use helpers::{
@@ -136,12 +136,13 @@ pub fn layout_grid(
 
     let assigned_block = input.assigned.axis(!is_horizontal_wm);
     let block_available = assigned_block.reference_or_else(|| {
-        if is_horizontal_wm {
-            resolve_explicit_height(&style, input.basis.size.height, &padding, &border)
+        let reference = if is_horizontal_wm {
+            input.basis.size.height
         } else {
-            AxisSizing::for_box(&style, input.assigned, true)
-                .definite_content_size(input.basis.size.width, block_pb(&wm, &padding, &border))
-        }
+            input.basis.size.width
+        };
+        AxisSizing::for_box(&style, input.assigned, !is_horizontal_wm)
+            .definite_content_size(reference, block_pb(&wm, &padding, &border))
     });
 
     let used_block = assigned_block.used.or(block_available);
@@ -301,7 +302,10 @@ pub fn layout_grid(
                     collapsed: &collapsed,
                     available: Some(container_inline_size),
                     gap: gap_col,
-                    stretch: false,
+                    stretch: matches!(
+                        style.justify_content,
+                        JustifyContent::Normal | JustifyContent::Stretch
+                    ),
                 })
             };
 
@@ -356,7 +360,10 @@ pub fn layout_grid(
                     collapsed: &collapsed,
                     available: block_available,
                     gap: gap_row,
-                    stretch: false,
+                    stretch: matches!(
+                        style.align_content,
+                        AlignContent::Normal | AlignContent::Stretch
+                    ),
                 })
             };
 
