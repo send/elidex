@@ -1,6 +1,6 @@
 //! Inline inputs to HTML §3.2.7 rendered text collection, before line packing.
 
-use elidex_ecs::{EcsDom, Entity, PseudoElementMarker};
+use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{ComputedStyle, Visibility};
 
 use super::{collapses_away, collect_inline_items, InlineItem};
@@ -19,7 +19,8 @@ pub enum RenderedInline {
 
 /// Collect a complete inline formatting context (IFC), then select its
 /// contributions by source node. Supply the same parent and child run as
-/// inline layout. The caller selects the nodes in the requested subtree.
+/// inline layout. The caller decides which source nodes contribute via
+/// `includes`, excluding generated content and nodes outside the subtree.
 ///
 /// HTML §3.2.7 rendered text collection steps 1–5. Starting a new IFC
 /// at an inline read root would incorrectly strip a space between that
@@ -39,7 +40,7 @@ pub fn rendered_inline_items(
         .into_iter()
         .filter_map(|item| {
             let (source, _) = item.source();
-            if !includes(source) || dom.world().get::<&PseudoElementMarker>(source).is_ok() {
+            if !includes(source) {
                 return None;
             }
             match item {

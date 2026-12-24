@@ -2,7 +2,7 @@ use super::{
     rendered_inline_items,
     RenderedInline::{Box, Break, Text},
 };
-use elidex_ecs::{Attributes, EcsDom, Entity, PseudoElementMarker, TextContent};
+use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_plugin::{ComputedStyle, Display, Position, TextTransform, Visibility, WhiteSpace};
 
 fn parent(dom: &mut EcsDom) -> Entity {
@@ -134,20 +134,13 @@ fn atomic_boxes_interrupt_collapse_but_absolute_placeholders_do_not() {
 }
 
 #[test]
-fn omit_generated_text_and_keep_visible_descendants_of_hidden_inline_boxes() {
+fn keep_visible_descendants_of_hidden_inline_boxes() {
     let mut dom = EcsDom::new();
     let p = parent(&mut dom);
     let inline = ComputedStyle {
         display: Display::Inline,
         ..Default::default()
     };
-    let pseudo = element(&mut dom, p, "span", inline.clone());
-    dom.world_mut()
-        .insert(
-            pseudo,
-            (PseudoElementMarker, TextContent("generated".into())),
-        )
-        .unwrap();
     let hidden = element(
         &mut dom,
         p,
@@ -161,7 +154,7 @@ fn omit_generated_text_and_keep_visible_descendants_of_hidden_inline_boxes() {
     let visible = element(&mut dom, hidden, "span", inline);
     let source = text(&mut dom, visible, "visible");
     assert_eq!(
-        rendered_inline_items(&dom, p, &[pseudo, hidden], |_| true),
+        rendered_inline_items(&dom, p, &[hidden], |_| true),
         [Text(source, "visible".into())]
     );
 }
