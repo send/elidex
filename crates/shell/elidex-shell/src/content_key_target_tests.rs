@@ -1,5 +1,5 @@
 //! Key events in a content document (HTML §6.6.4, "When a key event is to be
-//! routed to a top-level traversable", and §6.6.5 for Tab).
+//! routed in a top-level traversable", and §6.6.5 for Tab).
 
 use elidex_dom_api::focus::current_focus;
 use elidex_ecs::Entity;
