@@ -281,6 +281,10 @@ fn a_binding_captured_from_other_places_is_captured() {
         // A function declared in a block, and a catch parameter.
         ("function g() { return n; } r.push(() => g());", "0,1,0,1"),
         ("try { throw n; } catch (e) { r.push(() => e); }", "0,1,0,1"),
+        (
+            "try { throw {n}; } catch ({n: e}) { r.push(() => e); }",
+            "0,1,0,1",
+        ),
         // `arguments`, read by an arrow.
         (
             "function f() { return () => arguments[0]; } r.push(f(n));",

@@ -80,7 +80,7 @@ compile_stmt の ClassDeclaration (`/usr/bin/grep -rnE 'resolve_identifier\(' co
 | tagged template、動的 import | undefined を積むだけ | 訪れる | 印は余分 |
 | 分解代入 `[x] = …`、for の頭部の分解代入 | 名前を解決せず TypeError を出す | 左辺は Simple(Array / Object) なので式として訪れる。AssignTarget::Pattern は**訪れない** | 届く (印は余分)。parser は Pattern の形を作らない |
 | 宣言の名前 (let、const、var、引数、catch、block の関数、class) | store、instantiate_functions、bind_catch_parameter、class の slot の直接参照 | 束縛として登録し、参照には数えない | 自分の関数の束縛にしか当たらない |
-| 宣言の pattern の default と計算された key | compile_destructure_pattern | visit_pattern_binding | 届く。catch の pattern は compiler がまだ扱わない (印は余分) |
+| 宣言の pattern の default と計算された key | compile_destructure_pattern | visit_pattern_binding | 届く (catch の pattern も、#1259 から) |
 | 引数の default。for の init、test、update。for-in / of / await の右辺 | 関数の root scope。頭部の scope | visit_params、visit_stmt が同じ scope で | 届く |
 | class の heritage、計算された key、method | class の scope | visit_class、visit_class_body | 届く。内側の class 名も同じ |
 | field の初期化式、static block | 専用の関数の scope | FieldInitializer、StaticBlock の scope | 届く。private の instance field は compile されない (印は余分) |
@@ -109,7 +109,7 @@ A 印を見落とさない、B 反復ごとの cell (E の条件 A)、C 未初�
 | ECMA-262 §14.7.4.4 | 1.5 | captured, not captured | emit_per_iteration_bindings | ✓ | yes |
 | ECMA-262 §14.7.5.7 | 8.8.3–8.8.5 | lexical head (FreshLocal unchanged) | compile_forin_left_binding | ✓ | yes |
 | ECMA-262 §14.2.3 | 3.1–3.2 | function captured or not, let / const / class unchanged | emit_scope_entry | ✓ | yes |
-| ECMA-262 §14.15.2 | 2–5 | catch parameter captured or not | emit_scope_entry | identifier only | yes |
+| ECMA-262 §14.15.2 | 2–5 | catch parameter captured or not | emit_scope_entry | identifier and pattern | yes |
 | ECMA-262 §10.2.11 | 22 | `arguments` read by an arrow | visit_expr, create_upvalue_chain | ✓ | yes |
 
 **Breadth** K=1、M=7。1 PR。
