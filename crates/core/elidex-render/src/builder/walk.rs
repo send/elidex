@@ -3,10 +3,11 @@
 use std::sync::Arc;
 
 use elidex_ecs::{
-    BackgroundImages, BoxFragment, EcsDom, Entity, FragmentContent, ImageData, ListItemMarker,
+    BackgroundImages, EcsDom, Entity, FragmentContent, ImageData, ListItemMarker,
     MAX_ANCESTOR_DEPTH,
 };
 use elidex_form::FormControlState;
+use elidex_layout_block::column_effects::{fragments_to_paint, BoxEffects};
 use elidex_layout_block::paint_order::{collect_sc_participants, is_float_entity, is_positioned};
 use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
 use elidex_plugin::transform_math::{resolve_child_perspective, Perspective};
@@ -20,6 +21,7 @@ use elidex_text::FontDatabase;
 
 use crate::display_list::{DisplayItem, DisplayList};
 
+use super::columns::PaintColumns;
 use super::form::emit_form_control;
 use super::paint::emit_track_background;
 use super::slice::{
@@ -71,6 +73,8 @@ pub(crate) struct PaintContext<'a> {
     /// For these entities, `counter-increment` is suppressed per CSS
     /// Fragmentation Level 3 §4.
     pub(crate) continuation_entities: Option<std::collections::HashSet<elidex_ecs::Entity>>,
+    /// The boxes around the current one that are broken over columns.
+    pub(crate) columns: PaintColumns,
 }
 
 impl PaintContext<'_> {
@@ -181,58 +185,26 @@ pub(crate) fn walk(
         .as_ref()
         .is_none_or(|s| s.visibility == Visibility::Visible);
 
-    // ── Chrome + overflow clip + content, emitted over a per-entity *fragment
-    // source* (terminal-Z C-1, the unified fragment-walk). Per-entity concerns
-    // (transform / perspective / replaced content / form) run once; the chrome +
-    // clip + content emission loops the source. The source is mechanical: a
-    // consumable multicol mid-break entity (direct-child IFC, store-flagged) yields
-    // its N per-column `BoxFragment`s — so it paints per-column chrome (css-break-3
-    // §5.4 slice), per-column overflow clip (css-multicol-1 §8.1), and per-column
-    // clipped content; every other entity yields its one `LayoutBox` (N=1, a
-    // 1-iteration loop byte-identical to the pre-C-1 display list). Both geometry
-    // carriers implement `BoxModel`, so the loop body is geometry-source-agnostic.
+    // Background, border and clip are painted for each fragment of a box that is broken over
+    // columns, and once from the `LayoutBox` for every other box. The children are visited
+    // once in both cases (css-break-3 §5.5: effects are applied per fragment, so a child of a
+    // broken box is painted under those of its own column).
     //
-    // The geometry is cloned into owned locals so the source borrows neither `ctx`
-    // nor the ECS world across the child-dispatch recursion (which needs `&mut ctx`).
+    // The geometry is cloned so that nothing borrows the world while the children are visited.
     let lb_owned: Option<LayoutBox> = ctx
         .dom
         .world()
         .get::<&LayoutBox>(entity)
         .ok()
         .map(|l| (*l).clone());
-    // Store-consumable source (§2.2), **screen path only** (`!ctx.paged`, §2.8): both
-    // paged renderers keep the per-page LayoutBox path until paged×multicol store
-    // unification. NOTE the gate is `!ctx.paged`, NOT `expected_generation.is_none()` —
-    // the legacy `build_paged_display_lists` renderer sets `paged: true` with
-    // `expected_generation: None`, so a generation-based gate would (wrongly) consume
-    // the screen store on that paged path (Codex PR#321 R8-F2). The cheap `!is_empty()`
-    // arena check skips the per-entity consumable lookup on the common no-multicol page.
-    //
-    // Mixed-consumability cannot occur (so routing all `fragments_for(entity)` through
-    // the per-fragment loop is sound): `is_consumable` is true iff a column drained an
-    // IFC line carrier, and the carrier is written only on the IFC `parent_entity` and
-    // drained keyed on the spanning direct child — they coincide ONLY when the direct
-    // child IS the IFC container (a block establishing an IFC ⇒ all in-flow children
-    // inline-level, CSS 2 §9.2.1). Such an entity continues the SAME inline run across
-    // every column it spans, so every one of its fragments carries (all nodes
-    // consumable) and none is a nested-block fragment. A nested-block / deeper-IFC
-    // mid-break writes no carrier on the direct child ⇒ NOT consumable ⇒ the single
-    // `LayoutBox` arm. (See `fill.rs` `FragmentSnapshot` for the carrier-drain invariant.)
-    let store_frags: Vec<BoxFragment> = if !ctx.paged
-        && !ctx.dom.fragment_tree().is_empty()
-        && ctx.dom.fragment_tree().is_consumable(entity)
-    {
-        ctx.dom
-            .fragment_tree()
-            .fragments_for(entity)
-            .map(|n| {
-                let FragmentContent::Box(bf) = &n.content;
-                bf.clone()
-            })
-            .collect()
-    } else {
+    // Not on paper yet: there the box is painted once.
+    let fragments = if ctx.paged {
         Vec::new()
+    } else {
+        fragments_to_paint(ctx.dom, entity)
     };
+    // The stack of effects is empty in a part, so this is a box in a run that breaks.
+    let is_open = fragments.is_empty() && !ctx.columns.effects.is_empty();
 
     // Child dispatch is the "content" emitter for both the box and no-box arms; the
     // children list + stacking-context flag are identical in both (a box arm has
@@ -250,18 +222,27 @@ pub(crate) fn walk(
     // The box paint runs only with BOTH a LayoutBox and a ComputedStyle (a LayoutBox
     // without style emitted no chrome/transform/clip pre-C-1 — preserved).
     if let (Some(lb), Some(style)) = (lb_owned.as_ref(), style_ref.as_deref()) {
-        // CSS Transforms: per-entity, once (§2.7), from the entity's single LayoutBox.
-        match element_transform(style, lb, parent_perspective) {
-            TransformResult::BackfaceHidden => {
-                // CSS Transforms L2 §5: back-facing → skip entire subtree.
-                ctx.counter_state.pop_scope();
-                return;
+        let mut effects = if fragments.is_empty() {
+            is_open.then(|| BoxEffects::open(entity, Some((lb, style)), parent_perspective))
+        } else {
+            let outer = &ctx.columns.effects;
+            let broken =
+                BoxEffects::broken(entity, style, lb, &fragments, outer, parent_perspective);
+            Some(broken)
+        };
+        if fragments.is_empty() {
+            match element_transform(style, lb, parent_perspective) {
+                TransformResult::BackfaceHidden => {
+                    // CSS Transforms L2 §5: back-facing → skip entire subtree.
+                    ctx.counter_state.pop_scope();
+                    return;
+                }
+                TransformResult::Affine(affine) => {
+                    ctx.dl.push(DisplayItem::PushTransform { affine });
+                    has_transform_push = true;
+                }
+                TransformResult::None => {}
             }
-            TransformResult::Affine(affine) => {
-                ctx.dl.push(DisplayItem::PushTransform { affine });
-                has_transform_push = true;
-            }
-            TransformResult::None => {}
         }
 
         // CSS 2.1 §17.5.1: empty-cells: hide suppresses background/border for empty
@@ -272,12 +253,8 @@ pub(crate) fn walk(
             && style.border_collapse == BorderCollapse::Separate
             && is_cell_empty(ctx.dom, entity);
 
-        // The fragment source (BoxModel items, fragmentainer order). Single-box ⇒
-        // N=1 (the entity's LayoutBox); consumable multicol ⇒ N store fragments. The
-        // loop indexes the source directly (no per-box `Vec` allocation on the common
-        // N=1 path).
-        let single_box = store_frags.is_empty();
-        let n = if single_box { 1 } else { store_frags.len() };
+        let single_box = fragments.is_empty();
+        let n = fragments.len().max(1);
         // A row or a row group draws nothing itself (CSS Tables 3 §5.3.2), and `overflow`
         // does not apply to it (CSS Overflow 3 §3.1).
         let is_track = elidex_layout_block::table_parts::is_table_row_track(style.display);
@@ -316,10 +293,8 @@ pub(crate) fn walk(
         // is that of the container that made the fragments (css-break-3 §2), also if this box
         // has another writing mode. One box is not cut, so there the axis does not matter.
         let mut frag_wm = style.writing_mode;
-        if !single_box {
-            let fragment = ctx.dom.fragment_tree().fragments_for(entity).next();
-            let info = fragment.map(|node| ctx.dom.world().get::<&MulticolInfo>(node.container));
-            if let Some(Ok(info)) = info {
+        if let Some(node) = fragments.first() {
+            if let Ok(info) = ctx.dom.world().get::<&MulticolInfo>(node.container) {
                 frag_wm = info.writing_mode;
             }
         }
@@ -328,21 +303,25 @@ pub(crate) fn walk(
         // box-anchored, so it is computed here (not hoisted); `children` / `is_sc` were
         // computed once above the box/no-box split.
         let child_perspective = resolve_child_perspective(style, &lb.border_box());
-        let child_in_transform = in_transform || has_transform_push;
+        let child_in_transform = in_transform
+            || has_transform_push
+            || (!single_box
+                && (style.has_transform || effects.as_ref().is_some_and(BoxEffects::transforms)));
         let bg_images = ctx.dom.world().get::<&BackgroundImages>(entity).ok();
 
-        // The single chrome + clip + content loop. `cum_block` accumulates the
-        // block-axis extent of prior fragments for the slice background-position
-        // offset (css-break-3 §5.4.1). On a fragment with `overflow:hidden` the
-        // content is re-emitted under each disjoint per-column clip (each line
-        // survives in exactly one column); without a clip it is emitted once.
+        let mut clip = None;
+        let mut has_children = true;
+        // The block-axis extent of the fragments before this one, for the offset of the
+        // background position of `slice` (css-break-3 §5.4.1).
         let mut cum_block = 0.0_f32;
-        // `i` indexes the source but also drives `break_edges` / the single-box branch,
-        // and the single-box arm has no `store_frags` to iterate — a range loop is the
-        // natural form here.
-        #[allow(clippy::needless_range_loop)]
         for i in 0..n {
-            let frag: &dyn BoxModel = if single_box { lb } else { &store_frags[i] };
+            let frag: &dyn BoxModel = match fragments.get(i) {
+                Some(node) => {
+                    let FragmentContent::Box(fragment) = &node.content;
+                    fragment
+                }
+                None => lb,
+            };
             // box-decoration-break: slice (css-break-3 §5.4) — at each column break no
             // border/padding is inserted and border-radius applies to the unbroken
             // whole box. Build this fragment's paint geometry: omit the broken border
@@ -367,7 +346,13 @@ pub(crate) fn walk(
                 Vector::<f32>::ZERO
             };
 
-            if is_visible && !skip_cell_paint && !is_track {
+            let shown = match (fragments.get(i), &effects) {
+                (Some(node), Some(effects)) => {
+                    ctx.open_fragment(node.fragmentainer, effects.matrix(i))
+                }
+                _ => Some(false),
+            };
+            if is_visible && !skip_cell_paint && !is_track && shown.is_some() {
                 if single_box && style.display == Display::TableCell {
                     emit_backgrounds_of_tracks(ctx, entity, lb);
                 }
@@ -411,9 +396,7 @@ pub(crate) fn walk(
                         }
                     }
                     // Iframe DOM children are fallback content — emit the iframe's own
-                    // display list and skip child painting (break the loop; the
-                    // after-loop cleanup pops the transform + scope). No clip is pushed
-                    // this iteration yet, so nothing is left unbalanced.
+                    // display list and skip child painting.
                     if let Ok(iframe_dl) = ctx
                         .dom
                         .world()
@@ -424,6 +407,7 @@ pub(crate) fn walk(
                             clip: lb.content,
                             list: Arc::clone(&iframe_dl.0),
                         });
+                        has_children = false;
                         break;
                     }
                     // The engine draws a control's content only where layout substitutes
@@ -437,32 +421,19 @@ pub(crate) fn walk(
                 }
             }
 
-            // overflow clipping → clip content to this fragment's (sliced) padding box
-            // (CSS Overflow §3 / css-multicol-1 §8.1: per-column clip; at a slice break
-            // the padding is removed, so adjacent columns' clips abut at the content
-            // edge). On the paged path a consumable entity uses the all-column union
-            // clip (R6-F2) — single-box there, so this iteration runs once.
-            if clips {
-                ctx.dl.push(DisplayItem::PushClip {
-                    rect: paged_union_clip.unwrap_or_else(|| paint_box.padding_box()),
-                    radii: [0.0; 4],
-                });
+            if shown == Some(true) {
+                ctx.dl.push(DisplayItem::PopTransform);
             }
-            // Content: clipping ⇒ once per fragment (under each disjoint column clip);
-            // non-clipping ⇒ once (after all chrome — the last/only iteration).
-            if clips || i == n - 1 {
-                dispatch_children(
-                    ctx,
-                    entity,
-                    &children,
-                    depth,
-                    &child_perspective,
-                    child_in_transform,
-                    is_sc,
-                );
-            }
+
+            // `overflow` clips the content to the padding box (CSS Overflow 3 §3.1), that of a
+            // broken box in each column to the fragment there. At a break that `slice` cuts
+            // there is no padding.
             if clips {
-                ctx.dl.push(DisplayItem::PopClip);
+                let rect = paged_union_clip.unwrap_or_else(|| paint_box.padding_box());
+                match &mut effects {
+                    Some(effects) => effects.set_clip(i, rect),
+                    None => clip = Some(rect),
+                }
             }
 
             // Accumulate the (sliced) PADDING-box block extent — the background
@@ -473,7 +444,38 @@ pub(crate) fn walk(
             cum_block += block_axis_extent(paint_box.padding_box(), frag_wm);
         }
 
-        if has_transform_push {
+        // The transform of an open box is one of its effects, and opened again in the run.
+        if is_open && has_transform_push {
+            ctx.dl.push(DisplayItem::PopTransform);
+        }
+        if has_children {
+            let content = |ctx: &mut PaintContext<'_>| {
+                dispatch_children(
+                    ctx,
+                    entity,
+                    &children,
+                    depth,
+                    &child_perspective,
+                    child_in_transform,
+                    is_sc,
+                );
+            };
+            if let Some(effects) = effects {
+                ctx.paint_content(effects, content);
+            } else {
+                if let Some(rect) = clip {
+                    ctx.dl.push(DisplayItem::PushClip {
+                        rect,
+                        radii: [0.0; 4],
+                    });
+                }
+                content(ctx);
+                if clip.is_some() {
+                    ctx.dl.push(DisplayItem::PopClip);
+                }
+            }
+        }
+        if has_transform_push && !is_open {
             ctx.dl.push(DisplayItem::PopTransform);
         }
         ctx.counter_state.pop_scope();
@@ -484,15 +486,22 @@ pub(crate) fn walk(
     // children once (the pre-C-1 no-LayoutBox behavior). Perspective defaults with no
     // border box to anchor it; `children` / `is_sc` were computed above the split.
     let child_perspective = Perspective::default();
-    dispatch_children(
-        ctx,
-        entity,
-        &children,
-        depth,
-        &child_perspective,
-        in_transform,
-        is_sc,
-    );
+    let content = |ctx: &mut PaintContext<'_>| {
+        dispatch_children(
+            ctx,
+            entity,
+            &children,
+            depth,
+            &child_perspective,
+            in_transform,
+            is_sc,
+        );
+    };
+    if is_open {
+        ctx.paint_content(BoxEffects::open(entity, None, parent_perspective), content);
+    } else {
+        content(ctx);
+    }
 
     // CSS counter scope: pop scope on element exit.
     ctx.counter_state.pop_scope();
@@ -686,7 +695,9 @@ fn paint_non_sc(
             maybe_emit_list_marker(ctx, child);
 
             // Recurse into block child.
-            walk(ctx, child, depth + 1, child_perspective, in_transform);
+            ctx.paint_child(child, child_perspective, |ctx, perspective| {
+                walk(ctx, child, depth + 1, perspective, in_transform);
+            });
         } else {
             // Text node or inline element — add to current run.
             inline_run.push(child);
@@ -739,15 +750,17 @@ fn walk_child_with_fixed_check(
     in_transform: bool,
 ) {
     let is_fixed_vp = is_viewport_fixed(ctx.dom, child, in_transform);
-    if is_fixed_vp {
-        ctx.dl.push(DisplayItem::PopScrollOffset);
-    }
-    walk(ctx, child, depth + 1, child_perspective, in_transform);
-    if is_fixed_vp {
-        ctx.dl.push(DisplayItem::PushScrollOffset {
-            scroll_offset: ctx.scroll_offset,
-        });
-    }
+    ctx.paint_child(child, child_perspective, |ctx, perspective| {
+        if is_fixed_vp {
+            ctx.dl.push(DisplayItem::PopScrollOffset);
+        }
+        walk(ctx, child, depth + 1, perspective, in_transform);
+        if is_fixed_vp {
+            ctx.dl.push(DisplayItem::PushScrollOffset {
+                scroll_offset: ctx.scroll_offset,
+            });
+        }
+    });
 }
 
 /// `position: fixed` with no transform ancestor → viewport-attached (scroll excluded).
@@ -780,9 +793,25 @@ fn maybe_emit_list_marker(ctx: &mut PaintContext, child: Entity) {
                 Ok(m) => m.0.clone(),
                 Err(_) => return,
             };
-            if let Ok(child_lb) = ctx.dom.world().get::<&LayoutBox>(child) {
+            // A later fragment continues the item, so the marker is beside the first one.
+            let first = if ctx.paged {
+                None
+            } else {
+                fragments_to_paint(ctx.dom, child).first().copied()
+            };
+            let content = match first {
+                Some(node) => {
+                    let FragmentContent::Box(fragment) = &node.content;
+                    fragment.content
+                }
+                None => match ctx.dom.world().get::<&LayoutBox>(child) {
+                    Ok(layout_box) => layout_box.content,
+                    Err(_) => return,
+                },
+            };
+            if ctx.open_for_marker(child, first) {
                 emit_list_marker_with_counter(
-                    &child_lb,
+                    content,
                     &child_style,
                     &marker_text,
                     ctx.font_db,

@@ -543,7 +543,7 @@ fn lines_in_a_broken_paragraph() {
         ],
     );
     for (page, css) in [("46", "display:list-item"), ("51", "")] {
-        // The point is beside the first line, in `P`: PR A3.
+        // The point is beside the first line, in `P`.
         let points = [(100.0, 10.0)];
         pages.page_hit(
             &format!("{page} {css}"),
@@ -554,7 +554,7 @@ fn lines_in_a_broken_paragraph() {
                 "M 0,0 400x100",
                 "P 200,0 200x60 | 0,0 200x100 | 200,0 200x60",
                 "lines x 0 y 0 20 40 60 80; x 200 y 0 20 40",
-                "hit 100,10: M",
+                "hit 100,10: P",
             ],
         );
     }
@@ -607,7 +607,7 @@ fn inline_boxes_in_a_broken_paragraph() {
             "lines x 20 y 0; x 0 y 20 40 60 80; x 200 y 0 20 40 60 80",
         ],
     );
-    // `A` is turned around the last part and not around its own: PR A3, for the span PR B.
+    // The inline-block is turned around the first part, the span still around the last: PR B.
     let points = [(190.0, 90.0), (390.0, 90.0), (590.0, 90.0)];
     let content = [inline_block("A", ""), lines(10)].concat();
     pages.page_hit(
@@ -619,9 +619,9 @@ fn inline_boxes_in_a_broken_paragraph() {
             "M 0,0 400x100",
             "P 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
             "A 0,0 20x20, lines x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80",
-            "hit 190,90: M",
+            "hit 190,90: A",
             "hit 390,90: P",
-            "hit 590,90: A",
+            "hit 590,90: outside",
         ],
     );
     let content = [span("A", "", text("11")), text("\n"), lines(9)].concat();
@@ -634,7 +634,7 @@ fn inline_boxes_in_a_broken_paragraph() {
             "M 0,0 400x100",
             "P 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
             "A 200,0 20x20, lines x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80",
-            "hit 190,90: M",
+            "hit 190,90: P",
             "hit 390,90: A",
             "hit 590,90: outside",
         ],
@@ -728,7 +728,7 @@ fn lines_and_blocks_in_a_broken_block() {
             "A 200,60 20x20, lines x 200 y 60",
         ],
     );
-    // The first part of `C` is not hit, PR A3, nor is `B`, PR B.
+    // `C` is hit, and not `B`: PR B.
     let content = [head(), lines(8)].concat();
     pages.page_hit(
         "37",
@@ -740,7 +740,7 @@ fn lines_and_blocks_in_a_broken_block() {
             "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
             "B 200,0 200x40",
             "lines x 0 y 40 60 80; x 200 y 0 20 40 60 80",
-            "hit 100,10: M",
+            "hit 100,10: C",
         ],
     );
     let content = [head(), lines(13)].concat();

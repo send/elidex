@@ -8,7 +8,7 @@
 //! is the router signal (the scope guard, test
 //! `nonconsumable_midbreak_uses_single_clip`).
 
-use elidex_ecs::{BoxFragment, InlineFlow, InlineFlowLine, InlineFlowRun};
+use elidex_ecs::{BoxFragment, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment};
 use elidex_plugin::{
     BorderSide, BorderStyle, BoxDecorationBreak, ComputedStyle, CssColor, Display, EdgeSizes,
     LayoutBox, Overflow, Rect,
@@ -73,35 +73,27 @@ fn make_consumable_midbreak(
     dom.fragment_tree_mut()
         .push_box(div, div, 1, col_fragment(150.0), consumable);
 
-    // The converged InlineFlow on the run-start text child: one line per column at
-    // the column's baked inline-start (x≈0 and x≈150).
+    // The InlineFlow on the run-start text child: one line in each column, at the inline-start
+    // of that column.
     let node = dom.create_text_ownerless_fixture("ab cd");
     let _ = dom.append_child(div, node);
-    let flow = InlineFlow::single(
-        0,
-        vec![
-            InlineFlowLine {
-                block_start: 0.0,
-                block_size: 20.0,
-                justify_word_spacing: 0.0,
-                runs: vec![InlineFlowRun::Text {
-                    entity: div,
-                    text: "ab".to_string(),
-                    inline_start: 0.0,
-                }],
-            },
-            InlineFlowLine {
-                block_start: 0.0,
-                block_size: 20.0,
-                justify_word_spacing: 0.0,
-                runs: vec![InlineFlowRun::Text {
-                    entity: div,
-                    text: "cd".to_string(),
-                    inline_start: 150.0,
-                }],
-            },
-        ],
-    );
+    let line = |column, text: &str, inline_start| InlineFragment {
+        generation: 0,
+        column: Some(column),
+        lines: vec![InlineFlowLine {
+            block_start: 0.0,
+            block_size: 20.0,
+            justify_word_spacing: 0.0,
+            runs: vec![InlineFlowRun::Text {
+                entity: div,
+                text: text.to_string(),
+                inline_start,
+            }],
+        }],
+    };
+    let flow = InlineFlow {
+        fragments: vec![line(0, "ab", 0.0), line(1, "cd", 150.0)],
+    };
     let _ = dom.world_mut().insert_one(node, flow);
     (dom, div)
 }
@@ -134,12 +126,8 @@ fn consumable_midbreak_clipping_emits_a_clip_per_column() {
         count(&dl, |i| matches!(i, DisplayItem::PopClip)),
         "every per-column PushClip is matched by a PopClip"
     );
-    // Content survives: the InlineFlow is re-emitted under each column clip (so col-0
-    // text is not clipped away). Disjoint clips make each line visible exactly once.
-    assert!(
-        count(&dl, |i| matches!(i, DisplayItem::Text { .. })) >= 2,
-        "the converged InlineFlow is emitted under each column clip"
-    );
+    // Each line is emitted once, under the clip of its own column.
+    assert_eq!(count(&dl, |i| matches!(i, DisplayItem::Text { .. })), 2);
 }
 
 #[test]
@@ -401,6 +389,7 @@ fn paged_consumable_clipping_uses_the_all_column_union_clip() {
         // Legacy paged renderer: paged with NO generation filter (the R8-F2 path).
         expected_generation: None,
         continuation_entities: None,
+        columns: super::super::columns::PaintColumns::default(),
     };
     walk(
         &mut ctx,

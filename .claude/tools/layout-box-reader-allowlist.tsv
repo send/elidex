@@ -56,11 +56,11 @@ pending-migration:C-3e	crates/core/elidex-render/src/builder/transform.rs	lb: &L
 import	crates/core/elidex-render/src/builder/transform.rs	use elidex_plugin::{ComputedStyle, LayoutBox};
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	.get::<&LayoutBox>(entity)
 import	crates/core/elidex-render/src/builder/walk.rs	BorderCollapse, BoxDecorationBreak, BoxModel, ComputedStyle, Display, EmptyCells, LayoutBox,
+pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	None => match ctx.dom.world().get::<&LayoutBox>(child) {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	fn emit_backgrounds_of_tracks(ctx: &mut PaintContext, cell: Entity, cell_box: &LayoutBox) {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	if dom.world().get::<&LayoutBox>(entity).is_err() {
-pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	if let Ok(child_lb) = ctx.dom.world().get::<&LayoutBox>(child) {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	if let Ok(lb) = ctx.dom.world().get::<&LayoutBox>(entity) {
-pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	let frag: &dyn BoxModel = if single_box { lb } else { &store_frags[i] };
+pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	let frag: &dyn BoxModel = match fragments.get(i) {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	let lb_owned: Option<LayoutBox> = ctx
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	let paint_box: &dyn BoxModel = sliced.as_ref().map_or(frag, |s| s as &dyn BoxModel);
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	world.get::<&LayoutBox>(track),
@@ -76,6 +76,9 @@ producer	crates/layout/elidex-layout-block/src/block/children/helpers.rs	let lb 
 producer	crates/layout/elidex-layout-block/src/block/mod.rs	) -> LayoutBox {
 import	crates/layout/elidex-layout-block/src/block/mod.rs	CssSize, Display, EdgeSizes, Float, LayoutBox, LogicalEdges, Overflow, Point, Position, Rect,
 producer	crates/layout/elidex-layout-block/src/block/mod.rs	let lb = LayoutBox {
+pending-migration:C-3e	crates/layout/elidex-layout-block/src/column_effects.rs	box_and_style: Option<(&LayoutBox, &ComputedStyle)>,
+pending-migration:C-3e	crates/layout/elidex-layout-block/src/column_effects.rs	layout_box: &LayoutBox,
+import	crates/layout/elidex-layout-block/src/column_effects.rs	use elidex_plugin::{BoxModel, ComputedStyle, LayoutBox, Point, Rect};
 type-def	crates/layout/elidex-layout-block/src/inline/mod.rs	pub(crate) use elidex_plugin::LayoutBox;
 producer	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Point, Rect};

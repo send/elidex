@@ -189,6 +189,12 @@ css-break-3 §5.5: "Such effects are applied per fragment"; "calculate a rotatio
    `child_in_transform` stays true for all children of a box with a transform, although the push has moved to the parts. An entry further in than the box that `column_of` names is left out: it
    does not contain the part. Then the part is painted with an empty stack. Parts that follow each other in one column share one push. The back of a turned fragment hides the parts of that column
    only.
+
+   *A box in a line can have its text in another column.* What `inline_child` calls `Inline` (a `span`, or a block in a `span`), and a box with `display: contents`, is an **open** part: the box
+   itself is painted in its own column, and what is in it is asked for by itself (rows 38, 52, 53). So the stack is not emptied for it; it gets an entry of its own, with the transform, the clip and
+   the perspective of its one `LayoutBox`, and these are opened inside the effects of the column of each line in it. Without that, text that main shows would be lost.
+
+   *A part without a record* (step 4) is under the matrix and the perspective of the `LayoutBox` of B and under the clip of its last fragment. `column_of` says if a column was recorded.
 3. What `column_of` answers:
 
 | Part | Its column | Ground (read) |
@@ -441,7 +447,7 @@ Closed by A: `#11-block-cut-in-child-has-zero-height`, `#11-paged-multicol-per-f
 |---|---|---|---|---|
 | **A1** | 1. this plan, and the pages at main's values, and the layout counts: measured values replace the derived ones in §6, and the commit lists the pages that differ. 2. the height (§4.3). Closes `#11-block-cut-in-child-has-zero-height` | LB/block/mod.rs, block/children/stack.rs; tests | +40 −10 / +200 | the PM |
 | **A2** | 1. `container`, removal, the paged clear, the writing mode from `container`. 2. `InColumn` on atomics, `ContainingBlock`, `InlineFragment.column`, `column_of`, each with its tests. Nothing else reads them yet: painting changes only in print after screen | FT; elidex-ecs components/, dom/tree_clone.rs; LB/positioned/mod.rs, layout.rs, inline/mod.rs, collect.rs; MC/lib.rs, tests/mid_break_flow.rs; LAY/mod.rs; RB/walk.rs; the allowlist | +170 −80 / +240 | the PM reads the diff |
-| **A3** | 1. `ColumnEffects`, painter and hit testing **in one commit**. 2. paper (§4.5, point 7) | LB (`ColumnEffects`); RB/mod.rs, walk.rs, inline.rs, inline_flow.rs, transform.rs; crates/layout/elidex-layout/src/hit_test.rs | +230 −80 / +330 | code gate, over the records of A2 too |
+| **A3** | 1. `column_of` says if a column was recorded and if the part is open. 2. `ColumnEffects`, painter and hit testing **in one commit**. 3. paper (§4.5, point 7) | LB (`ColumnEffects`, `column_of`); RB/columns.rs (NEW), mod.rs, walk.rs, inline.rs, inline_flow.rs, transform.rs; crates/layout/elidex-layout/src/hit_test.rs | +230 −80 / +330 | code gate, over the records of A2 too |
 | **Clips** | the list of open clips and its use for absolute and fixed boxes (§4.6), rows 55 and 56, one page with the containing block between two clips. Closes draft 4 | RB/walk.rs, mod.rs, paged.rs (the new field); RB/tests | +80 −10 / +220 | the PM reads the diff |
 | **B** | 1. the place, the flag, the fragments below C, the two writers of `InColumn`, the lines of the chain and the atomics on their lines (§5), together. 2. deletions and comments | MC/fill.rs, lib.rs; LB/lib.rs, positioned/mod.rs (`column_of`), `ColumnEffects`, block/children/shift.rs, mod.rs, helpers.rs, stack.rs, block/mod.rs, inline/mod.rs, reconcile.rs, pack/boxes.rs; elidex-ecs components/inline_flow.rs; RB/paged.rs; comments in FT and walk.rs | +190 −470 / +480 −60 | code gate |
 
@@ -458,5 +464,5 @@ clips. Backgrounds would leave their content over three columns, and B would del
 **The PR text of A2 says**: "No page is worse while only this PR is there. Only print after screen changes, and where `box-decoration-break: slice` cuts the borders and the background of a
 paragraph that breaks between columns, if going up the node tree from it finds another multicol, or what is left of one, before its own container, and that has another writing mode. There are two
 such pages: a box with `display: contents` between them that was a multicol before, and a container in a shadow tree into which the paragraph is slotted. Main cuts along the wrong axis there." **That of A3 says**: "In a box with `overflow` other than `visible` that spans
-columns, content that stands out of its column is now cut there; it no longer shows through the clip of the next column (row 26)." **That of B says**: "This PR makes no page worse." Confirmed:
+columns, content that stands out of its column is now cut there; it no longer shows through the clip of the next column (row 26). A fixed box in a box that spans columns and has a transform that changes nothing, such as `translateX(0)`, now scrolls with it, as layout and hit testing have it." **That of B says**: "This PR makes no page worse." Confirmed:
 the form of §4.5 (PM 3107); the cut into A2 and A3 (PM 3125); the fragments below C in B, not in A, for the reason in §4.2, and PR Clips (both PM 3130, which corrects PM 3099).

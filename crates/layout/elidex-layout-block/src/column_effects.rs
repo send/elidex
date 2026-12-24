@@ -1,0 +1,337 @@
+//! Under which transforms, perspectives and clips a part of a box that is broken over columns
+//! is painted and hit.
+//!
+//! css-break-3 §5.5: graphical effects "are applied per fragment", so a broken box has its
+//! effects once for each fragment. Its children are still visited once: the painter and hit
+//! testing keep the effects of the boxes around them in a [`ColumnEffects`], and ask it for
+//! those of the column in which a child lies.
+
+use elidex_ecs::{EcsDom, Entity, FragmentContent, FragmentNode, MAX_ANCESTOR_DEPTH};
+use elidex_plugin::transform_math::{
+    apply_affine, compute_element_transform, invert_affine, is_affine_identity, mul_affine,
+    resolve_child_perspective, Perspective,
+};
+use elidex_plugin::{BoxModel, ComputedStyle, LayoutBox, Point, Rect};
+
+use crate::positioned::{column_of, ColumnPart, ColumnPlace};
+
+/// The fragments of a box that is painted and hit in each of them. Empty for every other box,
+/// which is painted and hit in its `LayoutBox`.
+#[must_use]
+pub fn fragments_to_paint(dom: &EcsDom, entity: Entity) -> Vec<&FragmentNode> {
+    let tree = dom.fragment_tree();
+    if tree.is_empty() || !tree.is_consumable(entity) {
+        return Vec::new();
+    }
+    tree.fragments_for(entity).collect()
+}
+
+/// Whether an area that is drawn with this matrix covers a point.
+#[must_use]
+pub fn is_drawn_over(area: &Rect, matrix: [f64; 6], point: Point) -> bool {
+    if is_affine_identity(&matrix) {
+        return area.contains(point);
+    }
+    let Some(inverse) = invert_affine(matrix) else {
+        return area.contains(point);
+    };
+    let local = apply_affine(&inverse, point.to_f64());
+    local.is_finite() && area.contains(local.to_f32())
+}
+
+/// The effects of one fragment.
+#[derive(Clone, Copy, Debug)]
+pub struct FragmentEffects {
+    /// `None` if the fragment shows its back and that is hidden: then nothing of it is seen.
+    pub matrix: Option<[f64; 6]>,
+    /// For the children of the box.
+    pub perspective: Perspective,
+    pub clip: Option<Rect>,
+}
+
+impl FragmentEffects {
+    fn new(style: &ComputedStyle, border_box: Rect, outer: &Perspective) -> Self {
+        Self {
+            matrix: compute_element_transform(style, &border_box, outer),
+            perspective: resolve_child_perspective(style, &border_box),
+            clip: None,
+        }
+    }
+}
+
+/// The effects of one box in each of its columns.
+#[derive(Debug)]
+pub struct BoxEffects {
+    entity: Entity,
+    /// The multicol container that breaks the box. `None` for an open box
+    /// ([`ColumnPlace::is_open`]), which is in one column but has content in others.
+    container: Option<Entity>,
+    /// By column.
+    fragments: Vec<(u32, FragmentEffects)>,
+    /// Those of the `LayoutBox`, for an open box and for the parts of a broken one that have
+    /// no recorded column.
+    layout_box: FragmentEffects,
+}
+
+impl BoxEffects {
+    /// A box with these [`fragments_to_paint`]. `outer` are the effects around it, and
+    /// `perspective` is that of the parent if there are none.
+    #[must_use]
+    pub fn broken(
+        entity: Entity,
+        style: &ComputedStyle,
+        layout_box: &LayoutBox,
+        fragments: &[&FragmentNode],
+        outer: &ColumnEffects,
+        perspective: &Perspective,
+    ) -> Self {
+        let around = |column| outer.boxes.last().map(|outer| outer.at(column).perspective);
+        let of_fragment = |node: &&FragmentNode| {
+            let FragmentContent::Box(fragment) = &node.content;
+            let column = node.fragmentainer;
+            let perspective = around(Some(column)).unwrap_or(*perspective);
+            let effects = FragmentEffects::new(style, fragment.border_box(), &perspective);
+            (column, effects)
+        };
+        Self {
+            entity,
+            container: fragments.first().map(|node| node.container),
+            fragments: fragments.iter().map(of_fragment).collect(),
+            layout_box: FragmentEffects::new(
+                style,
+                layout_box.border_box(),
+                &around(None).unwrap_or(*perspective),
+            ),
+        }
+    }
+
+    /// An open box. Without a `LayoutBox` it has no effects.
+    ///
+    /// It is here because a block-level box inside an inline box stays in the line: its text
+    /// can be in another column than its box, and its own transform and clip go with the text.
+    /// A plain inline box should have neither (css-transforms-1 #transformable-element excludes "non-replaced
+    /// inline boxes" from the transformable elements, and css-overflow-3 §3.1 applies
+    /// `overflow` to block, flex and grid containers), but the painter and hit testing do not
+    /// ask for the `display`, here as for any other box.
+    #[must_use]
+    pub fn open(
+        entity: Entity,
+        box_and_style: Option<(&LayoutBox, &ComputedStyle)>,
+        perspective: &Perspective,
+    ) -> Self {
+        let none = FragmentEffects {
+            matrix: Some(elidex_plugin::transform_math::IDENTITY),
+            perspective: Perspective::default(),
+            clip: None,
+        };
+        Self {
+            entity,
+            container: None,
+            fragments: Vec::new(),
+            layout_box: box_and_style.map_or(none, |(layout_box, style)| {
+                FragmentEffects::new(style, layout_box.border_box(), perspective)
+            }),
+        }
+    }
+
+    #[must_use]
+    pub fn entity(&self) -> Entity {
+        self.entity
+    }
+
+    /// Clip the content of the fragment with this index, or that of an open box. The clip of
+    /// the last fragment is also that of the parts without a recorded column.
+    pub fn set_clip(&mut self, index: usize, clip: Rect) {
+        if let Some((_, effects)) = self.fragments.get_mut(index) {
+            effects.clip = Some(clip);
+        }
+        self.layout_box.clip = Some(clip);
+    }
+
+    /// The matrix of the fragment with this index.
+    #[must_use]
+    pub fn matrix(&self, index: usize) -> Option<[f64; 6]> {
+        self.fragments[index].1.matrix
+    }
+
+    /// Whether `point` is in the border box of one of these fragments, each under its matrix.
+    /// `outer` are the effects around the box, and `outside` is the matrix around those.
+    #[must_use]
+    pub fn is_hit(
+        &self,
+        fragments: &[&FragmentNode],
+        outer: &ColumnEffects,
+        outside: [f64; 6],
+        point: Point,
+    ) -> bool {
+        let matrix = |column, own| {
+            let around = if outer.is_empty() {
+                outside
+            } else {
+                outer.in_column(column)?.matrix(outside)
+            };
+            Some(mul_affine(around, own))
+        };
+        let mut pairs = fragments.iter().zip(&self.fragments);
+        pairs.any(|(node, (column, effects))| {
+            let FragmentContent::Box(fragment) = &node.content;
+            let matrix = effects.matrix.and_then(|own| matrix(*column, own));
+            matrix.is_some_and(|matrix| is_drawn_over(&fragment.border_box(), matrix, point))
+        })
+    }
+
+    /// Whether the box turns or moves what is in it.
+    #[must_use]
+    pub fn transforms(&self) -> bool {
+        self.all()
+            .any(|effects| !effects.matrix.is_some_and(|m| is_affine_identity(&m)))
+    }
+
+    fn is_any(&self) -> bool {
+        self.transforms()
+            || self
+                .all()
+                .any(|effects| effects.clip.is_some() || effects.perspective.distance.is_some())
+    }
+
+    fn all(&self) -> impl Iterator<Item = &FragmentEffects> {
+        let fragments = self.fragments.iter().map(|(_, effects)| effects);
+        fragments.chain([&self.layout_box])
+    }
+
+    fn at(&self, column: Option<u32>) -> &FragmentEffects {
+        let fragment = self.fragments.iter().find(|(at, _)| Some(*at) == column);
+        fragment.map_or(&self.layout_box, |(_, effects)| effects)
+    }
+}
+
+/// The effects of the broken boxes around the current box, outermost first, and of the open
+/// boxes in the run of the innermost. All are broken by one container: what is in an unbroken
+/// child is visited with an empty stack.
+#[derive(Debug, Default)]
+pub struct ColumnEffects {
+    boxes: Vec<BoxEffects>,
+}
+
+/// The effects around a part.
+#[derive(Debug)]
+pub struct PartEffects {
+    /// Outermost first. The key says of which fragment they are.
+    pub boxes: Vec<((Entity, Option<u32>), FragmentEffects)>,
+    /// That of the box whose child the part is.
+    pub perspective: Perspective,
+    /// Whether the content of the part is to be asked for by itself
+    /// ([`ColumnPlace::is_open`]).
+    pub is_open: bool,
+}
+
+impl PartEffects {
+    /// `outside` with the matrices of the boxes around the part.
+    #[must_use]
+    pub fn matrix(&self, outside: [f64; 6]) -> [f64; 6] {
+        let matrices = self.boxes.iter().filter_map(|(_, effects)| effects.matrix);
+        matrices.fold(outside, mul_affine)
+    }
+}
+
+impl ColumnEffects {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.boxes.is_empty()
+    }
+
+    /// Before the children of a broken or open box. `false` if that is not needed because
+    /// there are no effects, around the box or its own: then there is nothing to pop.
+    pub fn push(&mut self, effects: BoxEffects) -> bool {
+        let is_needed = !self.is_empty() || effects.is_any();
+        if is_needed {
+            self.boxes.push(effects);
+        }
+        is_needed
+    }
+
+    pub fn pop(&mut self) {
+        self.boxes.pop();
+    }
+
+    /// Whether the current box is an open one.
+    #[must_use]
+    pub fn in_open_box(&self) -> bool {
+        self.boxes
+            .last()
+            .is_some_and(|effects| effects.container.is_none())
+    }
+
+    fn container(&self) -> Option<Entity> {
+        self.boxes.first()?.container
+    }
+
+    /// Whether `entity` is a box that the same container breaks. Such a box is no part: each
+    /// of its fragments is in another column.
+    #[must_use]
+    pub fn breaks(&self, dom: &EcsDom, entity: Entity) -> bool {
+        fragments_to_paint(dom, entity)
+            .iter()
+            .any(|node| Some(node.container) == self.container())
+    }
+
+    /// The effects around a part that is not broken itself. `None` if nothing of it is seen.
+    #[must_use]
+    pub fn of_part(&self, dom: &EcsDom, part: ColumnPart) -> Option<PartEffects> {
+        let place = column_of(dom, part, self.container()?);
+        // A broken box further in than the one that contains the part does not contain it.
+        let around = place.map_or(0, |place| self.count_around(dom, place.block));
+        self.collect(around, place.as_ref())
+    }
+
+    /// The effects around the fragment that a broken child of the current box has in `column`.
+    #[must_use]
+    pub fn in_column(&self, column: u32) -> Option<PartEffects> {
+        let block = self.boxes.last()?.entity;
+        let place = ColumnPlace {
+            block,
+            column,
+            recorded: true,
+            is_open: false,
+        };
+        self.collect(self.boxes.len(), Some(&place))
+    }
+
+    /// How many of the boxes contain `block`, itself one of them or a box between them.
+    fn count_around(&self, dom: &EcsDom, block: Entity) -> usize {
+        let mut current = Some(block);
+        for _ in 0..MAX_ANCESTOR_DEPTH {
+            let Some(entity) = current else { break };
+            if let Some(index) = self.boxes.iter().position(|outer| outer.entity == entity) {
+                return index + 1;
+            }
+            current = dom.flat_tree_parent(entity);
+        }
+        0
+    }
+
+    fn collect(&self, around: usize, place: Option<&ColumnPlace>) -> Option<PartEffects> {
+        let mut out = PartEffects {
+            boxes: Vec::new(),
+            perspective: Perspective::default(),
+            is_open: place.is_some_and(|place| place.is_open),
+        };
+        for (index, effects) in self.boxes.iter().enumerate() {
+            let is_broken = effects.container.is_some();
+            if is_broken && index >= around {
+                continue;
+            }
+            // What has no recorded column was laid out against the `LayoutBox` of the block.
+            let column = place
+                .filter(|place| is_broken && (place.recorded || place.block != effects.entity))
+                .map(|place| place.column);
+            let at = effects.at(column);
+            at.matrix?;
+            if index + 1 == self.boxes.len() {
+                out.perspective = at.perspective;
+            }
+            out.boxes.push(((effects.entity, column), *at));
+        }
+        Some(out)
+    }
+}

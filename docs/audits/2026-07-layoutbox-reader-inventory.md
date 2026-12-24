@@ -200,19 +200,20 @@ the per-page `LayoutBox` path "until paged×multicol store unification" — so C
 | file:line | reader-kind | reads / role | note | CLASS | slice |
 |---|---|---|---|---|---|
 | `builder/walk.rs:183-188` `lb_owned` | get<&LayoutBox> → `Option<LayoutBox>` clone | N=1 fragment source for the unified walk | axis 7: cloned owned (no store handle held across child recursion) | pending-migration | C-3e |
-| `builder/walk.rs:330` `frag` | &dyn BoxModel | dispatch `single_box ? lb : &store_frags[i]` | geometry-source-agnostic loop body | pending-migration | C-3e |
+| `builder/walk.rs:330` `frag` | &dyn BoxModel | the fragment, or `lb` for a box without fragments to paint | geometry-source-agnostic loop body | pending-migration | C-3e |
 | `builder/walk.rs:343` `paint_box` | &dyn BoxModel | dispatch `sliced ? SlicedBox : frag` | | pending-migration | C-3e |
 | `builder/walk.rs:108` paged-gen gate | get<&LayoutBox> → `.layout_generation` | **NOT geometry** — page-membership gate (seed 6) | needs re-home; `BoxFragment` drops `layout_generation` (hand-off row 4) | pending-migration | C-3e→C-4 |
 | `builder/walk.rs:701` `is_block_child` | get<&LayoutBox>`.is_err()` | **NOT geometry** — presence predicate (block vs inline) | axis 5 presence | pending-migration | C-3e |
 | `builder/mod.rs:367-372` paged blank-page test + `PageFragment` move | **field-read** `outcome.layout_box.content.size.{h,w}` (TOKEN-LESS — reached through `LayoutOutcome.layout_box`, `elidex-layout-block/src/lib.rs:57`) | is-blank-page predicate; the box then moves into `PageFragment` | screen-post-layout (paged Phase 2) | pending-migration | C-3e |
 | `builder/inline.rs:73` `InlineRunContext.lb` | **binding-read** `pub(crate) lb: &'a LayoutBox` — the declaration carries the token, its SIX reads do not (`:268`, `:278`, `:294`, `:438`, `:455`, `:456`, via the `let InlineRunContext { .. lb .. } = *ctx;` destructure at `:251`/`:427`) | inline-run origin/extent + centring (`content.origin.{x,y}`, `content.size.{width,height}`, `content.center().x`) | screen-post-layout | pending-migration | C-3e |
 | `builder/mod.rs:482` + `:998` `find_roots{,_mut}` | get<&LayoutBox>`.is_ok()` | **NOT geometry** — a presence predicate (axis 5), the render-walk root filter. Deduped to one allowlist row by identical content | screen-post-layout | pending-migration | C-3e |
-| `builder/walk.rs:767` list marker | get<&LayoutBox> → `&child_lb` | passes to `emit_list_marker_with_counter` | | pending-migration | C-3e |
+| `builder/walk.rs` list marker | get<&LayoutBox> → `.content` | the item without fragments to paint; a broken item has its marker beside its first fragment | N=1 only | pending-migration | C-3e |
 | `builder/paint/mod.rs:789-792` `find_nearest_layout_box` | fn→`Option<LayoutBox>`, get<&LayoutBox> | inline-text anchor (seed 5) | **selection problem, no store signal** — `box_fragments(ancestor)` yields N; nothing maps an inline run to its column (I-lines) | pending-migration | C-3e |
 | `builder/transform.rs:19` `element_transform` | helper-param `&LayoutBox` → `.border_box()` | computes the PushTransform basis | render is the transform *producer*; reads pre-transform (correct) | pending-migration | C-3e |
 | `builder/paint/mod.rs:56` `emit_background` | helper-param `&dyn BoxModel` | `.border_box()`,`.padding_box()` | | pending-migration | C-3e |
 | `builder/paint/mod.rs:376` `emit_borders` | helper-param `&dyn BoxModel` | `.border_box()`,`.border()`,`.padding_box()` | | pending-migration | C-3e |
 | `builder/walk.rs` `emit_backgrounds_of_tracks` | get<&LayoutBox> of the row and the row group, helper-param `&LayoutBox` of the cell | a cell draws the backgrounds of its tracks (CSS Tables 3 §5.3.2) | N=1 only | pending-migration | C-3e |
+| `elidex-layout-block/src/column_effects.rs` `BoxEffects::{broken, open}` | helper-param `&LayoutBox` from the painter and hit testing | transform and perspective of a part without a recorded column, and of an inline box in a run | N=1 only | pending-migration | C-3e |
 | `builder/paint/track.rs` `emit_track_background` | helper-params `&dyn BoxModel` (track, cell) | `.padding_box()` of the track, `.border_box()` of the cell | | pending-migration | C-3e |
 | `builder/slice.rs:79` `sliced_box` | helper-param `&dyn BoxModel` | slices a fragment's edges | | pending-migration | C-3e |
 | `builder/paint/mod.rs:599` `emit_list_marker_with_counter` | helper-param `&LayoutBox` → `.content.origin` | | | pending-migration | C-3e |
