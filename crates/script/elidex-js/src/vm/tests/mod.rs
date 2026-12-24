@@ -145,6 +145,7 @@ mod tests_html_textarea_proto;
 mod tests_index_width;
 mod tests_indexeddb;
 mod tests_indexeddb_common;
+mod tests_indexeddb_connection_queue;
 mod tests_indexeddb_cursor;
 mod tests_indexeddb_events;
 mod tests_indexeddb_failed_operations;
