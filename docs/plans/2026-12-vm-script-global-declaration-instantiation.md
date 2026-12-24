@@ -364,8 +364,9 @@ ReferenceError (PutValue step 2.a); `typeof` of an unresolvable name answers `"u
 
 **Cost.** A global read is one hash probe in the global object's index (D-8), then the prototype chain on a miss; GDI-3 adds
 one probe of the declarative record before it. Today the same op probes the `globals` map first, so a read stays in the
-same cost class. A per-op inline cache (declarative hits never move: core never deletes a declarative binding; an
-object-record hit is invalidated when the declarative record grows — a version counter) is stated and not built. The cost
+same cost class. The object record has a per-op inline cache for reads (#1257) and writes (GDI-2, per-PR memo §6). GDI-3
+extends both: a hit in the object record must also fail once the declarative record holds the name (a version counter;
+declarative hits never move, as core never deletes a declarative binding). The cost
 conditions that must hold are D-8's; each child also records the `dom_collection` benchmark reading (per-PR memo §6).
 
 - Spec: decides the order (§9.1.1.4.1) and that global names resolve at run time (other scripts' declarations are not

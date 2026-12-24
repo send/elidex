@@ -562,9 +562,19 @@ does not land while one fails. A script-level form of C-3 (`for (let i = 0; i < 
 function) is reported beside it. The control that shows the failure needs
 a base before `PropertyDictionary`.
 
+**The write cache (GDI-2, PM 3282).** A top-level `var` was a frame local, and the loops of a script now read and write
+the global object. `Op::SetGlobal`, `Op::IncGlobal` and `Op::DecGlobal` carry an inline cache slot, as `Op::GetGlobal`
+does. The slot is filled by a miss that found an own data property. A hit needs the layout guard shared with reads
+(`ic_guard`) and, read at each hit, that the property is still a writable data property: a dictionary keeps its layout
+number when only attributes change. A hit writes the value in place and leaves the layout number alone. An update of a
+Number checks the guard once; any other old value can run script in ToNumeric, so the write looks the name up again.
+
+Limits, against the PR's base (time / instructions): a top-level `s = s + i` loop 1.7 / 1.8, a top-level `s = f(s)` loop
+1.5 / 1.5, an ordinary inline script and the same loops inside a function 1.03 / 1.03. What remains above a frame local is
+`#11-vm-global-var-access-cost`. Tests: `vm/tests/tests_global_write_cache.rs`.
+
 **Reading, not a gate (each child).** `cargo bench -p elidex-js --bench dom_collection` before and after, in the PR body
-(the toolchain version printed in the same command). The PM opens the inline cache of umbrella D-3 "Cost" on a measured
-regression.
+(the toolchain version printed in the same command). The limits above are the gate.
 
 ## §7. Overlaps
 
