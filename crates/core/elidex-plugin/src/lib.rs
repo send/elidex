@@ -66,7 +66,7 @@ pub use ipc_channel::{IpcChannel, IpcRecvTimeoutError, IpcSendError, IpcTryRecvE
 pub use js_value::JsValue;
 pub use layout_types::{
     BoxModel, CssSize, EdgeSizes, InlineClientRects, LayoutBox, LayoutContext, LayoutResult, Point,
-    Rect, Size, Vector,
+    Rect, RenderedTextItem, Size, Vector,
 };
 pub use logical::{LogicalEdges, LogicalRect, LogicalSize, WritingModeContext};
 pub use numeric_interpolation::weighted_sum;
