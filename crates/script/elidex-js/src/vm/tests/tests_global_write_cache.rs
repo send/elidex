@@ -113,7 +113,7 @@ fn a_write_that_ends_elsewhere_leaves_the_cache_empty() {
 fn a_global_object_with_a_shape_is_written_in_place() {
     let mut vm = vm();
     vm.eval(&format!("{NAMED} globalThis.log = [];")).unwrap();
-    let source = "({ before: 'b', x: 1, after: 'a', write, up, down, look, log, thrown,
+    let source = "({ before: 'b', x: 1, after: 'a', write, up, down, look, log, thrown, twice,
         define: Object.defineProperty })";
     let Ok(JsValue::Object(small)) = vm.eval(source) else {
         panic!("an object")
@@ -133,7 +133,9 @@ fn a_global_object_with_a_shape_is_written_in_place() {
          write(8);
          log.push(look(), before, after);
          define(this, 'x', { writable: false });
-         log.push(thrown(() => write(1)), thrown(up), thrown(down), look());
+         // The first refusal records the new shape; the second starts from it.
+         const refused = [() => write(1), up, down].map((f) => twice(thrown, f));
+         log.push(...refused, look());
          define(this, 'x', { get: () => 40, set: (v) => { log.push('set ' + v); } });
          write(1);
          log.push(up(), down());
