@@ -142,3 +142,32 @@ fn pointer_events_grammar_and_cssom() {
         "if(getComputedStyle(x).pointerEvents!=='none') throw Error('unset');",
     );
 }
+
+#[test]
+fn pointer_events_anonymous_table_wrappers() {
+    let (mut state, _browser) = build_test_content_state(
+        "<!doctype html><button id=back></button><div id=front><div id=child></div></div>",
+        &format!("{OVERLAP} #front{{display:table;border-spacing:0}} #child{{display:block;width:100px;height:100px}}"),
+    );
+    let point = Point::new(45., 45.);
+    eval(
+        &mut state.pipeline,
+        "globalThis.seen='';
+        document.addEventListener('click', e => seen += e.target.id);",
+    );
+    check_hit(&mut state, point, "back");
+    click(&mut state, point);
+    for (value, target) in [("auto", "child"), ("none", "back")] {
+        eval(
+            &mut state.pipeline,
+            &format!("document.getElementById('front').style.pointerEvents='{value}';"),
+        );
+        state.re_render();
+        check_hit(&mut state, point, target);
+        click(&mut state, point);
+    }
+    eval(
+        &mut state.pipeline,
+        "if(seen!=='backchildback') throw Error(seen);",
+    );
+}
