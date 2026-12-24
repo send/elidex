@@ -79,7 +79,7 @@ Greps for the "not implemented" rows, at the base: `/usr/bin/grep -rniE --includ
 | WHATWG HTML §7.4.2.4 Preventing navigation | steps to fire 2 to 5, 7 | counter and event | `fire_beforeunload` | ✗ (event type: `#11-beforeunload-event-object-and-prompt` (a)) | no |
 | WHATWG HTML §7.4.2.4 Preventing navigation | steps to fire 6 | the prompt | always false until PR 3 (§5) | ✗ (PR 3) | no |
 | WHATWG HTML §7.4.3 Reloading and traversing | reload; traverse | `location.reload()`, `history.*`, buttons | `handle_navigate` with `Keep` / `Commit`; `traverse_to` | ✓ | yes |
-| WHATWG HTML §7.4.5 Populating a session history entry | 5.4 | failure at the top level | the `Err` arm of `handle_navigate`: no unload | ✗ (no error document, §6) | yes |
+| WHATWG HTML §7.4.5 Populating a session history entry | 5.4 | failure at the top level | the `Err` arm of `handle_navigate`: no unload | ✗ (no error document: `#11-failed-top-level-navigation-keeps-old-document`) | yes |
 | WHATWG HTML §7.4.6.1 Updating the traversable | apply 5, 8.4 | ask, then begin | P1 for `Commit` / `Keep` | ✓ | yes |
 | WHATWG HTML §7.4.6.1 Updating the traversable | apply 14.11 | same document | `handle_navigate`, second exit (unchanged) | ✓ | yes |
 | WHATWG HTML §7.4.6.1 Updating the traversable | deactivate 5.3 | unload with descendants | P2 | ✓ | no |
@@ -172,10 +172,12 @@ After the wait nothing handles a message until the commit, so the check before t
 
 **Which conditions belong where.** Sticky activation, the sandboxed modals flag and `returnValue` are read by step 6 only. Without a prompt they would be read and thrown away. They come with it, in PR 3: a prompt in the browser with an answer to the content thread; at most one for each check (`unloadPromptShown`); sticky activation on the Window entity beside `UserActivation`, carried over by *apply the history step* 14.12.2; `modals_allowed`; `returnValue` (needs the event type, VM P4); and a close that can be refused, which `shutdown` in `app/tab.rs` (send, then join) cannot express. PR 1 and PR 2 leave one place for the answer: the caller of `fire_beforeunload` at P1, in `Shutdown` and in `Drop`.
 
+**Text of PR 1** says in one line: until there is a prompt, `beforeunload` does not stop a navigation.
+
 ## §6. Known differences
 
-1. A failed load at the top level keeps the old document, so there is no `unload`. The spec makes an error document (§7.4.5 step 5.4) and unloads. No slot owns this yet; one is to be registered before PR 1 is pushed.
-2. 204 / 205 and downloads make a document, so `unload` is fired. `#11-navigation-no-content-answer-makes-a-document` for the first; the second has no slot yet, one is to be registered before PR 1 is pushed. P2 needs no change when they are fixed.
+1. A failed load at the top level keeps the old document, so there is no `unload`. The spec makes an error document (§7.4.5 step 5.4) and unloads. `#11-failed-top-level-navigation-keeps-old-document` owns it; when it lands, a failed load commits the error document, so `unload` fires and the expected value of A2 changes. The comment of that test says so.
+2. 204 / 205 and downloads make a document, so `unload` is fired. `#11-navigation-no-content-answer-makes-a-document` for the first; `#11-attachment-response-becomes-document` for the second. P2 needs no change when they are fixed.
 3. `javascript:` URLs are not run.
 4. `beforeunload` is a plain `Event` (`#11-beforeunload-event-object-and-prompt` (a)); no prompt until PR 3.
 5. No `pagehide`, no change of visibility at the unload (`#11-pageshow-never-fired`).
@@ -241,7 +243,7 @@ Unless said, the page is loaded with `handle_navigate`, its listeners append to 
 | Cell | Input | Expected | On main | Mutants it kills |
 |---|---|---|---|---|
 | A1 | each of: link, form GET, form POST, `location.href`, `assign`, `replace`, `location.reload()`, `history.go(0)`, `history.back()`; address bar, reload, back, forward messages | `beforeunload,unload` | red for the first nine; guard for the last four | no ask at P1; no `unload` at P2; one caller keeps its call (a second `beforeunload`) |
-| A2 | address bar, link, reload, back; no answer from the network | `beforeunload`; the same document stays, and its `click` listener still runs | red: address bar, reload, back log `unload`; link logs nothing | `unload` before the fetch |
+| A2 | address bar, link, reload, back; no answer from the network | `beforeunload`; the same document stays, and its `click` listener still runs (while a failed load keeps the old document, §6 item 1) | red: address bar, reload, back log `unload`; link logs nothing | `unload` before the fetch |
 | A3 | a link to `/next`, whose page has a style sheet `/s.css`; the `unload` listener calls `fetch('/u')`, the `beforeunload` listener `fetch('/b')` | requests `/b`, `/next`, `/u`, `/s.css` | red | `unload` before the fetch; after `publish_document`; the ask after the fetch |
 | A4 | reload waits for the service worker; back (same origin) commits | `beforeunload,beforeunload,unload` | red: `unload` twice | `unload` at the start; the superseded navigation unloads |
 | A5 | reload waits; `Shutdown` arrives | `beforeunload,beforeunload,unload`; no request is sent | red: `unload` twice | `Destroyed` not set; not read after the wait |
