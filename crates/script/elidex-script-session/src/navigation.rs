@@ -236,6 +236,25 @@ pub enum WindowOpenDisposition {
     OpenTab,
 }
 
+/// The history handling of *Location-object navigate* (HTML §7.2.4), step 3: a
+/// document that is not completely loaded replaces its session-history entry,
+/// whatever the caller `requested`.
+///
+/// The step's other condition, transient activation, is not tracked
+/// (`#11-transient-activation-tracking`); no input is handled before the document is
+/// completely loaded.
+#[must_use]
+pub fn location_navigation_type(
+    requested: NavigationType,
+    completely_loaded: bool,
+) -> NavigationType {
+    if completely_loaded {
+        requested
+    } else {
+        NavigationType::Replace
+    }
+}
+
 /// The `window.open` target dispatch (WHATWG HTML §7.3.1.7 *the rules for
 /// choosing a navigable*), composed with its sandbox gates over the
 /// call-time `(target, flags, activation)` facts — a pure engine-independent
@@ -300,6 +319,15 @@ mod tests {
 
     const UNSANDBOXED: SandboxingFlagSet = SandboxingFlagSet::unsandboxed();
     const MAX_RESTRICTION: SandboxingFlagSet = SandboxingFlagSet::all_represented();
+
+    #[test]
+    fn a_location_navigation_replaces_until_the_document_is_completely_loaded() {
+        use NavigationType::{Push, Replace};
+        for requested in [Push, Replace] {
+            assert_eq!(location_navigation_type(requested, false), Replace);
+            assert_eq!(location_navigation_type(requested, true), requested);
+        }
+    }
 
     #[test]
     fn self_target_is_never_gated() {

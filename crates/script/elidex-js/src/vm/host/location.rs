@@ -36,7 +36,7 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_script_session::{NavigationRequest, NavigationType};
+use elidex_script_session::{location_navigation_type, NavigationRequest, NavigationType};
 use url::Url;
 
 use super::super::coerce;
@@ -113,10 +113,7 @@ pub(super) fn native_location_get_href(
 /// `href=`/`assign` (push a new one). `new_url` is the already-parsed + validated
 /// absolute target.
 ///
-/// Step 3: while the document is not completely loaded, every one of them replaces
-/// the entry. The step's other condition, transient activation, is not tracked
-/// (`#11-transient-activation-tracking`); no input is handled before the document is
-/// completely loaded.
+/// Step 3 is [`location_navigation_type`].
 ///
 /// Enqueue-only (WHATWG HTML §7.4.2.2 "Beginning navigation"): records a
 /// [`NavigationRequest`] for the shell to load, leaving `current_url` unchanged
@@ -124,17 +121,12 @@ pub(super) fn native_location_get_href(
 /// `NavigationController` owns the session-history stack, so the VM does not
 /// push/replace an entry here.
 fn set_location(ctx: &mut NativeContext<'_>, new_url: &Url, nav_type: NavigationType) {
-    let loading = ctx
+    let completely_loaded = ctx
         .host_if_bound()
-        .is_some_and(|host| !host.dom_shared().is_completely_loaded(host.document()));
-    let nav_type = if loading {
-        NavigationType::Replace
-    } else {
-        nav_type
-    };
+        .is_none_or(|host| host.dom_shared().is_completely_loaded(host.document()));
     ctx.vm.navigation.enqueue_navigation(NavigationRequest {
         url: new_url.to_string(),
-        nav_type,
+        nav_type: location_navigation_type(nav_type, completely_loaded),
     });
 }
 
