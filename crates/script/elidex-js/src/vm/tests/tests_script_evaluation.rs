@@ -18,7 +18,7 @@ const ATTRS: &str = "globalThis.attrs = (name) => {
 };";
 
 /// Run each of `scripts` as a script of its own; none may throw.
-fn run(vm: &mut Vm, scripts: &[&str]) {
+pub(super) fn run(vm: &mut Vm, scripts: &[&str]) {
     for script in scripts {
         if let Err(error) = vm.eval(script) {
             let text = vm.inner.exception_text(&error);
@@ -28,18 +28,18 @@ fn run(vm: &mut Vm, scripts: &[&str]) {
 }
 
 /// Run `scripts` on a new VM, then check that `last`, one more script, is true.
-fn check_after(scripts: &[&str], last: &str) {
+pub(super) fn check_after(scripts: &[&str], last: &str) {
     let mut vm = Vm::new();
     run(&mut vm, scripts);
     assert_true(&mut vm, last);
 }
 
-fn assert_true(vm: &mut Vm, source: &str) {
+pub(super) fn assert_true(vm: &mut Vm, source: &str) {
     assert_eval_string(vm, &format!("String({source})"), "true");
 }
 
 /// `source` ends with an error whose text starts with `name`.
-fn assert_refused(vm: &mut Vm, source: &str, name: &str) -> String {
+pub(super) fn assert_refused(vm: &mut Vm, source: &str, name: &str) -> String {
     let error = match vm.eval(source) {
         Ok(value) => panic!("completed with {value:?}: {source}"),
         Err(error) => error,
@@ -308,11 +308,14 @@ fn only_a_script_root_instantiates_globals() {
     assert_eq!(disassemble_script(&script).matches(OP).count(), 1);
 }
 
-/// S16.  `#11-vm-script-global-declaration-instantiation` (GDI-3) makes this
-/// "number".
+/// S16: `let` outlives its script too, but not as a property
+/// (`tests_global_lexical.rs`).
 #[test]
-fn top_level_let_stays_in_its_script() {
-    check_after(&["let x = 1"], "typeof x === 'undefined'");
+fn top_level_let_is_no_property() {
+    check_after(
+        &["let x = 1"],
+        "typeof x === 'number' && !('x' in globalThis)",
+    );
 }
 
 /// S23: many names over many scripts, in one dictionary.

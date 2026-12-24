@@ -138,7 +138,7 @@ fn control_ordinary_capture_and_var_hoisting() {
         4.0
     );
     assert_eq!(
-        eval_number("let top = 3; function h() { return top; } h();"),
+        eval_number("let outer = 3; function h() { return outer; } h();"),
         3.0
     );
 }
