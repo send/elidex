@@ -85,3 +85,45 @@ fn clone_has_only_last_index_as_own_property() {
     "
     ));
 }
+
+#[test]
+fn replacement_rechecks_same_shape_writes() {
+    for holder in ["r", "Object.getPrototypeOf(r)"] {
+        assert!(eval_bool(&format!(
+            r"
+            const r = /a/g;
+            {holder}.exec = () => null;
+            'aa'.replace(r,'x') === 'aa'
+        "
+        )));
+        for key in [
+            "hasIndices",
+            "ignoreCase",
+            "multiline",
+            "dotAll",
+            "unicodeSets",
+            "sticky",
+        ] {
+            assert!(eval_bool(&format!(
+                r"
+                const r = /a/g;
+                Object.defineProperty({holder}, '{key}', {{get() {{ throw 29 }}, configurable:true}});
+                try {{ 'aa'.replace(r,'x'); false }} catch (e) {{ e === 29 }}
+            "
+            )));
+        }
+    }
+}
+
+#[test]
+fn generic_to_string_converts_source_before_reading_flags() {
+    assert!(eval_bool(
+        r"
+        const show = /a/.toString;
+        let log = '';
+        const o = {get source(){log+='s'; return {toString(){log+='t'; return 'a'}}},
+                   get flags(){log+='f'; return 'i'}};
+        show.call(o) === '/a/i' && log === 'stf' && /[/]/.source === '[/]' && /\//.source === '\\/'
+    "
+    ));
+}

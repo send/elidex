@@ -57,6 +57,7 @@ impl VmInner {
             completion_value: self.completion_value,
             saved_completion_stack: &self.saved_completion_stack,
             current_exception: self.current_exception,
+            regexp_flag_getters: &self.regexp_flag_getters,
             proto_roots: [
                 self.string_prototype,
                 self.symbol_prototype,
