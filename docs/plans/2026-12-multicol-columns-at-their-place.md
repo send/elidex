@@ -87,8 +87,8 @@ Side-store rule of CLAUDE.md: no new store, but a field of a node of `FragmentTr
 | a box broke, and the same pass lays the container out higher: whole now | the container removes all its nodes, also those of boxes deep in C | §4.1 |
 | **print after screen** | today **they stay**: the paged entry does not clear. A multicol that is a plain block in print keeps its screen fragments, and the painter reads them. A clears the store in `layout_pages_with_tokens`, beside the fixup (after the early return for an empty page) | LAY/mod.rs:557, :428 |
 
-**What layout records.** Two components (NEW) in elidex-ecs, both "deliberate non-copy" in the clone policy of dom/tree_clone.rs, and one field. `commit_columns` (§5) writes the first and the
-last, in a layout that is not a probe:
+**What layout records.** A component (NEW) in elidex-ecs, "deliberate non-copy" in the clone policy of dom/tree_clone.rs, and a field. `commit_columns` (§5) writes
+both, in a layout that is not a probe:
 - `InColumn(u32)`. **A run** clears it in one place, in inline/mod.rs behind its call of `collect_inline_items`, in every layout that is not a probe: from every box that `inline_child` calls
   `Atomic` or `Inline`. `Inline` is also a block or a float in a `span`: its text is in the run. The candidate keys that the collection returns already hold each of them, as a child of an element
   of the run. The function itself clears nothing: its other four production callers only read (sizes, `innerText`). Then **A2** writes it on each atomic of a run that
@@ -99,22 +99,21 @@ last, in a layout that is not a probe:
 - **B** adds the two writers whose first reader is in B. Each child of a broken block box gets it from the child indices of the two tokens, in place of that clearing; **the last column takes
   every child from its first one to the end of the list**, so a child past the cap gets the last column. Each `Inline` box of a run that breaks gets it from the column that wrote its `LayoutBox`,
   the one it begins in. If a run and a child index both name a column, the run wins.
-- `ContainingBlock(Option<Entity>)`, on each absolute or fixed box: the box that contains it, or `None` for the viewport and the initial containing block. `layout_absolutely_positioned` writes
-  it, the one function through which every formatter lays such a box out. For a fixed box without a transformed owner the parameter `owner` is still the box that collected it, so the value is not
-  `owner` but the condition of `containing_block_flow`, taken out as one function for both.
 - `column: Option<u32>` (NEW) on `InlineFragment`: a run that breaks gets one `InlineFragment` per column, in place of one with all lines.
 
-[principle] side-store rule of CLAUDE.md: one value per entity, `Send + Sync`, not a VM handle, so components; no list. The *position* of a box is no record: a margin or a relative offset can
+[principle] side-store rule of CLAUDE.md: one value per entity, `Send + Sync`, not a VM handle, so a component; no list. The *position* of a box is no record: a margin or a relative offset can
 move it to another column.
 
-**The containing block is recorded, not found again.** [principle] One issue, one way: the value is what the box was laid out against, so it cannot disagree with layout. Going up again would
-repeat three rules: which boxes own (`owns_positioned_descendants`: a relatively positioned inline box does not), who lays fixed boxes out (`lays_out_fixed_descendants` needs to know if the input
-had a viewport, which nothing keeps), and that layout collects through the *node* tree (`children_iter`, positioned/mod.rs:192), not the flat tree: for a slotted absolute box, `flat_tree_parent`
-can find an owner in the shadow tree that layout did not use. `#11-layout-physical-children-in-shadow-hosts` will change that walk; the record follows by itself.
+**The containing block is found again, not recorded.** `containing_box_of` (NEW), beside `layout_positioned_children`, goes up the *node* tree to the first box that owns its positioned
+descendants (`owns_positioned_descendants`, or a root): the way up from `collect_positioned_descendants`, through which every formatter finds these boxes. Whether a fixed box has that owner or the
+viewport is one function for layout and for readers (`containing_box`). `layout_absolutely_positioned` asserts in debug builds that both ways give the same box, so every test that lays one out
+checks it, and `#11-layout-physical-children-in-shadow-hosts`, which will change the way down, cannot forget the way up. A record on each such box was built first and measured: one more
+component, whatever it holds, makes each lookup of another component on that box dearer. 200 absolute boxes: 1.07 times the time of main and 1.04 times its instructions, the same as main with an
+unrelated component on them; without the record 1.00.
 
 **One lookup, in layout.** `column_of(dom, part, container)` (NEW), beside `owns_positioned_descendants` in elidex-layout-block. Painter and hit testing only call it. The rule, stated only here:
 1. *Up.* Go up by `flat_tree_parent`, as in-flow boxes are laid out through `composed_children`, to the innermost broken **block** box of this container, B. An absolute or fixed box goes on from
-   its `ContainingBlock` E. If E is itself such a box, the answer is that of step 4 for E. If E is `None` or outside all of them, there is no column and no effect.
+   its containing block E (`containing_box_of`). If E is itself such a box, the answer is that of step 4 for E. If E is `None` or outside all of them, there is no column and no effect.
 2. *Down.* Take the child of B on the way: the first box below B that is not `display: contents` (the style, not the tag `slot`: row 43). **If it is block-level, it answers with its `InColumn`**,
    whatever is further in; a flex, grid or table that broke is such a box. If not, the part is in a run: pass over every box that `inline_child` calls `Inline`, whatever its `display`. The first
    `Atomic` answers with its `InColumn`. If there is none, the part answers: a line with its `column`, a box with its `InColumn`, a text in no recorded line with that of the box it is in (rows
@@ -130,8 +129,7 @@ a block that is now `flex` (row 36).
 - *Past the cap*: written, as above. A whole run past the cap was not laid out: its lines, `LayoutBox`es and records are all old and fit each other.
 - *Whole in one column now*, *moved in the DOM*: if the parent is a broken box, cleared (A2) or written (B) by its container, and by the run if it is in one; if not, the parent is not B. *No
   multicol any more*: `clear()` left no nodes, so there is no B.
-- `ContainingBlock` is read only while the style is absolute or fixed. **Absent is not `None`**: `None` is "contained by the viewport"; absent is "never laid out", as for a fixed box that a float
-  drops, and goes up like an in-flow box. A box that layout drops only now has an old value; if that E is gone or elsewhere, step 1 gives no effect. Its `LayoutBox` is as old.
+- A fixed box that layout drops, as in a float, has no `LayoutBox` or an old one. The way up gives the viewport for it: no column and no effect.
 
 ### §4.2 Who reads fragments today
 `resolved_value_for_element` (`width`, `transform-origin`) and the WPT harness take the first fragment of any box that has one, without `is_consumable`; geometry.rs says the choice must not
@@ -199,7 +197,7 @@ css-break-3 §5.5: "Such effects are applied per fragment"; "calculate a rotatio
 | the lines of a run that does not break, beside blocks | `InColumn` of the first child of the run; until B step 4 | helpers.rs:46 |
 | a relatively positioned or sticky atomic; an inline box itself (its background, its hit area) | step 2, each its own record; without one step 3. What is in an inline box is asked for itself | reconcile.rs:213; boxes.rs:52 |
 | flex, grid or table that breaks, and its items | step 2: its own `InColumn`, which its last column wrote, as it wrote all its boxes | §4.4 |
-| an absolute box | step 1: the last fragment of its `ContainingBlock`, or the column of that box. As on main; [spec] §5.5 asks for more (draft 5) | block/mod.rs:676 lays it out again in each column |
+| an absolute box | step 1: the last fragment of its containing block, or the column of that box. As on main; [spec] §5.5 asks for more (draft 5) | block/mod.rs:676 lays it out again in each column |
 | a fixed box | step 1: `None`, so no fragment of C clips or turns it (row 30), unless a transformed box contains it | positioned/layout.rs:64 |
 | the marker of a list item | the first fragment, or the column of the item: a later fragment continues the item ([spec] §5.1) | walk.rs:807 |
 
@@ -226,9 +224,9 @@ boxes that are not consumable paint as before.
 A clip is not applied to a box whose containing block lies outside the clipping box ([spec] CSS 2 §11.1.1). On main `walk` puts every child under every open clip. This is a PR between A3 and B,
 because after B the clip of C is at another column and would cut a fixed box that main shows (row 30; in row 56 main cuts it too).
 
-The painter keeps a list of the clips that are open, each with its box: those of `walk` and those of `open_effects`. Before it paints an absolute or fixed box it asks `ContainingBlock`, closes
+The painter keeps a list of the clips that are open, each with its box: those of `walk` and those of `open_effects`. Before it paints an absolute or fixed box it asks `containing_box_of`, closes
 from the inside every clip whose box is neither the containing block nor around it, and opens them again after the box. For `None` it closes all. **An absolute box whose containing block lies
-between two clips leaves the inner clip and stays under the outer one.** A box without a record, or whose containing block is not around it, keeps all clips, as on main. No clip further out than
+between two clips leaves the inner clip and stays under the outer one.** A box whose containing block is not around it keeps all clips, as on main. No clip further out than
 an open transform is closed: a transformed box contains the boxes in it, so the two stacks stay nested. Hit testing reads no clip and does not change. **Stop rule** (PM 3130): if the production
 side is expected to be over +150 lines, the coder does not build it and reports.
 
@@ -350,7 +348,7 @@ Rows 2 and 10 also with `column-fill: balance; height: auto`. Rows 5 and 13 to 1
 often every block and line is emitted (once), not only where. Store tests for §4.1, one per line of its table and one per way above. One test sets `InColumn(9)` on a child of a box with two
 fragments, and removes it from another: no panic, each is painted once, in the last fragment. One moves a block with an old `InColumn` into a `span` in C: in a run that is whole it takes the
 column of the `span`, in a run that breaks its own new one (its text in A3 that of the line). One lays out a C, `overflow: hidden`, with a run that breaks and an atomic X in column 0, then makes
-X `display: block` and lays out again: X has no record after A2, and A3 paints it as main does. One has a fixed box in a float: no `ContainingBlock`, no panic. One lays C with 1010 blocks out at
+X `display: block` and lays out again: X has no record after A2, and A3 paints it as main does. One has a fixed box in a float, which layout drops: contained by the viewport, no panic. One lays C with 1010 blocks out at
 `height: 40px`, then at 20px: the last ten have column 999, not 500 to 504.
 
 **Existing tests.** `p2_excluding_own_fragments_variant_does_not_move_own_box_fragments` goes with its function (B). `paged_consumable_clipping_uses_the_all_column_union_clip` expects two clips
@@ -440,7 +438,7 @@ Closed by A: `#11-block-cut-in-child-has-zero-height`, `#11-paged-multicol-per-f
 | PR | Commits | Files | Production / tests (estimate) | Review |
 |---|---|---|---|---|
 | **A1** | 1. this plan, and the pages at main's values, and the layout counts: measured values replace the derived ones in §6, and the commit lists the pages that differ. 2. the height (§4.3). Closes `#11-block-cut-in-child-has-zero-height` | LB/block/mod.rs, block/children/stack.rs; tests | +40 −10 / +200 | the PM |
-| **A2** | 1. `container`, removal, the paged clear, the writing mode from `container`. 2. `InColumn` on atomics, `ContainingBlock`, `InlineFragment.column`, `column_of`, each with its tests. Nothing else reads them yet: painting changes only in print after screen | FT; elidex-ecs components/, dom/tree_clone.rs; LB/positioned/mod.rs, layout.rs, inline/mod.rs, collect.rs; MC/lib.rs, tests/mid_break_flow.rs; LAY/mod.rs; RB/walk.rs; the allowlist | +170 −80 / +240 | the PM reads the diff |
+| **A2** | 1. `container`, removal, the paged clear, the writing mode from `container`. 2. `InColumn` on atomics, `InlineFragment.column`, `containing_box_of`, `column_of`, each with its tests. Nothing else reads them yet: painting changes only in print after screen | FT; elidex-ecs components/, dom/tree_clone.rs; LB/positioned/mod.rs, layout.rs, inline/mod.rs, collect.rs; MC/lib.rs, tests/mid_break_flow.rs; LAY/mod.rs; RB/walk.rs; the allowlist | +170 −80 / +240 | the PM reads the diff |
 | **A3** | 1. `ColumnEffects`, painter and hit testing **in one commit**. 2. paper (§4.5, point 7) | LB (`ColumnEffects`); RB/mod.rs, walk.rs, inline.rs, inline_flow.rs, transform.rs; crates/layout/elidex-layout/src/hit_test.rs | +230 −80 / +330 | code gate, over the records of A2 too |
 | **Clips** | the list of open clips and its use for absolute and fixed boxes (§4.6), rows 55 and 56, one page with the containing block between two clips. Closes draft 4 | RB/walk.rs, mod.rs, paged.rs (the new field); RB/tests | +80 −10 / +220 | the PM reads the diff |
 | **B** | 1. the place, the flag, the fragments below C, the two writers of `InColumn`, the lines of the chain and the atomics on their lines (§5), together. 2. deletions and comments | MC/fill.rs, lib.rs; LB/lib.rs, positioned/mod.rs (`column_of`), `ColumnEffects`, block/children/shift.rs, mod.rs, helpers.rs, stack.rs, block/mod.rs, inline/mod.rs, reconcile.rs, pack/boxes.rs; elidex-ecs components/inline_flow.rs; RB/paged.rs; comments in FT and walk.rs | +190 −470 / +480 −60 | code gate |

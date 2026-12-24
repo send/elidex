@@ -10,11 +10,3 @@ use hecs::Entity;
 /// `column_of` in `elidex-layout-block`; elsewhere it can be from an earlier layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InColumn(pub u32);
-
-/// The box against which layout placed this absolutely positioned box; `None` for the
-/// viewport and the initial containing block.
-///
-/// A box without the component was never placed, for example a fixed box in a float. The
-/// value says nothing when the box is not absolutely positioned any more.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ContainingBlock(pub Option<Entity>);
