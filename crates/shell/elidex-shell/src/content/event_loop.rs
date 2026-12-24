@@ -31,14 +31,18 @@ pub(super) fn run_event_loop(state: &mut ContentState) {
 /// animation/timer timeout inputs. A pending in-process child rendering update
 /// (an iframe registered after this turn's `re_render_all_iframes`) folds in the
 /// same way, and so is an in-process child's earliest timer deadline, so step 5 renders /
-/// ticks it without a poll-interval delay. Timer deadlines only shorten the wait: the poll
+/// ticks it without a poll-interval delay. A frame element's `load` event that is
+/// still to fire folds in too. Timer deadlines only shorten the wait: the poll
 /// interval is an upper bound because periodic work (caret blink) runs on poll turns.
 pub(super) fn idle_wait_timeout(
     state: &mut ContentState,
     last_frame: Instant,
     now: Instant,
 ) -> Duration {
-    if state.traversal_queue.is_empty() && !iframe::any_iframe_needs_render(state) {
+    if state.traversal_queue.is_empty()
+        && !iframe::any_iframe_needs_render(state)
+        && !state.iframes.has_finished_documents()
+    {
         // Parent and in-process child timers share one earliest deadline.
         let timer_timeout = [
             state.pipeline.runtime.next_timer_deadline(),
@@ -284,6 +288,9 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
             .iframes
             .inbox
             .deliver(&mut state.pipeline, &mut render);
+        // After the delivery: what a frame posted in its initial scripts arrives
+        // before its element's `load`.
+        iframe::fire_finished_frame_loads(state, &mut render);
 
         for change in state.pipeline.runtime.take_pending_storage_changes() {
             let _ = state.channel.send(ContentToBrowser::StorageChanged {

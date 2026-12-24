@@ -97,6 +97,7 @@ fn production_oop_child_advances_two_frames_after_synthetic_parent_grants() {
     while frames < 2 {
         match receive(&state) {
             IframeToBrowser::DisplayListReady { .. } => frames += 1,
+            IframeToBrowser::DocumentLoaded(_) => {}
             IframeToBrowser::RequestFrame(_) => panic!("hidden child requested a frame"),
         }
     }
@@ -124,7 +125,7 @@ fn production_oop_child_advances_two_frames_after_synthetic_parent_grants() {
                     .unwrap();
                 admitted += 1;
             }
-            IframeToBrowser::DisplayListReady { .. } => {}
+            IframeToBrowser::DisplayListReady { .. } | IframeToBrowser::DocumentLoaded(_) => {}
         }
     }
     assert_eq!(collect(&state), ["start:visible"]);
@@ -488,8 +489,9 @@ fn reconnect_in_first_lazy_load_does_not_resume_second_reservation() {
             .network_handle
             .drain_recorded_requests()
             .len(),
-        1
+        2
     );
+    iframe::fire_finished_frame_loads(&mut state, &mut crate::task_turn::TurnRender::default());
     let second = state.pipeline.dom.query_by_tag("iframe")[1];
     assert!(iframe::rescan_iframes_by_diff(&mut state));
     assert!(state.iframes.lazy_pending_iter().any(|e| *e == second));

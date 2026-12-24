@@ -405,6 +405,7 @@ pub(super) fn run_oop_and_collect_posts(entry: IframeEntry) -> Vec<(String, Stri
                     .unwrap();
             }
             Ok(IframeToBrowser::DisplayListReady { .. }) => frames += 1,
+            Ok(IframeToBrowser::DocumentLoaded(_)) => {}
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
         }

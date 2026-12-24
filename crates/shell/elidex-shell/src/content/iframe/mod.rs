@@ -26,8 +26,8 @@ use elidex_ecs::Entity;
 use elidex_script_session::{HostDriver, WindowRoutes};
 
 pub(super) use lifecycle::{
-    check_lazy_iframes, find_iframe_by_name, navigate_iframe, rescan_iframes_by_diff,
-    scan_initial_iframes,
+    check_lazy_iframes, find_iframe_by_name, fire_finished_frame_loads, navigate_iframe,
+    rescan_iframes_by_diff, scan_initial_iframes,
 };
 // Exposed within `content` for the OOP-path ordering tests
 // (`content_iframe_security_tests`), which drive the OOP entry directly with a
@@ -57,6 +57,9 @@ pub struct IframeRegistry {
     pub(in crate::content) inbox: messages::WindowInbox,
     /// Entities awaiting lazy load (`loading="lazy"` iframes not yet in viewport).
     lazy_pending: Vec<(Entity, u64)>,
+    /// Frame documents that finished loading and whose element's `load` event is
+    /// still to fire, oldest first.
+    finished_documents: Vec<(Entity, crate::DocumentGeneration)>,
 }
 
 impl IframeRegistry {
@@ -165,6 +168,11 @@ impl IframeRegistry {
                                 oop.display_list = display_list;
                                 oop.needs_animation_frame = needs_animation_frame;
                             }
+                            IframeToBrowser::DocumentLoaded(generation) => {
+                                if oop.generation == generation && current {
+                                    self.finished_documents.push((entity, generation));
+                                }
+                            }
                         }
                     }
                 }
@@ -178,9 +186,17 @@ impl IframeRegistry {
     pub fn shutdown_all(&mut self) {
         self.inbox.disconnect_all();
         self.lazy_pending.clear();
+        self.finished_documents.clear();
         for (_, entry) in self.entries.drain() {
             unload_iframe_handle(entry.handle);
         }
+    }
+
+    // --- Finished documents ---
+
+    /// Whether a `load` event is still to fire at a frame element.
+    pub(in crate::content) fn has_finished_documents(&self) -> bool {
+        !self.finished_documents.is_empty()
     }
 
     // --- Lazy loading management ---

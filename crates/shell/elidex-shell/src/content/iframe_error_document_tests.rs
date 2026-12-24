@@ -38,6 +38,7 @@ pub(super) fn load_frame_with(state: &mut ContentState, src: &str, setup: &str) 
         ),
     );
     assert!(iframe::rescan_iframes_by_diff(state));
+    iframe::fire_finished_frame_loads(state, &mut crate::task_turn::TurnRender::default());
 }
 
 /// What a page can tell about the frame, and the frame's own origin and URL.
@@ -216,6 +217,10 @@ pub(super) fn assert_failed_navigation(
     assert!(matches!(
         parent.try_recv(),
         Ok(IframeToBrowser::DisplayListReady { .. })
+    ));
+    assert!(matches!(
+        parent.try_recv(),
+        Ok(IframeToBrowser::DocumentLoaded(generation)) if generation == activation.generation
     ));
     assert!(parent.try_recv().is_err());
 }
