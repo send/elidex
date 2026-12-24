@@ -402,7 +402,7 @@ child (the #650 practice).
 | E-3 four regressions + base controls | C3-1, C3-2, C3-3 (regressions 1-3), C2-1 (4th), C2-2 / C3-4 (base controls), C2-3 / C2-4 (`undefined` / Object return) | R-JS-2, R-JS-3 |
 | E-4 arrow before `super()` | C1-1 (`HTMLElement`), C1-2 (`DataTransfer`, `native_data_transfer_constructor`), C1-3 (`Touch`), C1-10 (pure JS: parent returns another object); C3-5 (arrow called before `super()` throws ReferenceError, after it returns the bound value) | R-JS-1, R-JS-3 |
 | E-5 GC | C1-7 (arrow's cell after the constructor returns), C1-8 (box allocation under GC), C1-9 (a suspended generator frame's `Cell` as the record's sole root) | R-JS-1 |
-| E-6 upgrade | C3-11 (`setPrototypeOf(C, Blob)`: TypeError at 11.4, wrapper kind/brand untouched), A-1 green; L3's A-2 … A-8 re-expected | R-JS-3 |
+| E-6 upgrade | C3-11 (`setPrototypeOf(C, Blob)`: TypeError at 11.4, wrapper kind/brand untouched), C3-11b (the same with `TypeError`: E1's T-PROMO-UPGRADE flips, its mutant M18 is retired), A-1 green; L3's A-2 … A-8 re-expected | R-JS-3 |
 | E-8 step position | stated: the native arm's pre-allocation stays before argument conversion (umbrella E-8); no cell | R-JS-3 |
 | E-9 CP-1 | C3-18 (P0a-1's `rl_cp1_entry_failure_no_callee_effect` through the entry: no callee effect, no allocation) | R-JS-3 |
 | E-10 instance fields | no code here: `Op::InitializeFields` runs in the constructor's frame (base: its first instruction; derived: right after `super()`, so after BindThisValue). Acceptance: the tests of `2026-12-vm-class-instance-fields.md` stay green, and a second `super()` runs no initializer (its D11, a recorded wrong value until this child) | R-JS-3 |
@@ -718,6 +718,12 @@ in the 1321-line `tests_custom_elements.rs`):
   Object.getPrototypeOf(new E()) === E.prototype`; `class D extends Date {}; new D(0) instanceof D` — both.
 - C3-11 E-6: `Object.setPrototypeOf(C, Blob)` then upgrade → TypeError at 11.4, the element's wrapper keeps its kind
   and prototype — green after (today the wrapper is promoted, umbrella §0); cell A-1 green.
+- C3-11b E-6 with an error constructor: E1's T-PROMO-UPGRADE (`vm/tests/tests_error_data.rs`,
+  `an_error_constructor_leaves_an_element_receiver_an_element`), `Object.setPrototypeOf(X, TypeError)` then upgrade.
+  It pins today's deviation (the upgrade does not throw, `el.name === 'TypeError'`); R-JS-3 turns it to the spec
+  outcome: TypeError at 11.4, `el.name === undefined`, `el.tagName` still works. E1's mutant M18 (`promote_to_error`
+  promotes every receiver kind), which that cell kills, is retired in the same commit: every receiver is then a fresh
+  `Ordinary`, so the mutant is equivalent.
 - C3-12 PM 805 window: a plain function `F` defined, `F.prototype = 1`, upgrade: `F` runs (side effect observed),
   the upgrade fails with TypeError — red (TypeError before `F` runs) → green.
 - C3-13 the slot's test: a constructor returning another object fails the upgrade with TypeError (sync
@@ -736,7 +742,7 @@ in the 1321-line `tests_custom_elements.rs`):
 - C3-21 `function F(){ this.nt = new.target }; new (F.bind(null))().nt === F` — both.
 - C3-22 R-7 guard: `(function(...r){ return r.length })(1, 2) === 2` under a collection at k = 1 — both.
 
-**DoD.** Cells green; `#11-vm-do-new-instance-rooting` closed (C3-9; the upgrade item answered by C3-17);
+**DoD.** Cells green, C3-11b's flip included; `#11-vm-do-new-instance-rooting` closed (C3-9; the upgrade item answered by C3-17);
 `#11-vm-derived-constructor-this-binding` retired (§7.1); wire #5 extended with its mutant (no construct-entry `this`
 parameter; `overwrite_this_for_pre_allocation` → 0); the tests of `2026-12-vm-class-instance-fields.md` green, D11 now a ReferenceError
 with no second run; `git grep -n -P '\bbind_this\('` → the definition and `dispatch_super_inner`'s call; `git grep -n -P

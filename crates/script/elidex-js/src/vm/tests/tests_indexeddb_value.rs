@@ -359,3 +359,109 @@ fn structured_clone_keeps_an_arrays_named_property() {
         ));
     });
 }
+
+/// T-IDB-FAKE: an object that only inherits from an error prototype has no
+/// `[[ErrorData]]`, so its clone is a plain object, which JSON storage holds.
+#[test]
+fn an_object_on_an_error_prototype_is_stored_as_a_plain_object() {
+    with_vm(|vm| {
+        vm.eval(
+            "globalThis.__out = 'pending';
+             const open = indexedDB.open('db_error_forged', 1);
+             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
+             open.onsuccess = (e) => {
+                 const store = e.target.result.transaction(['s'], 'readwrite').objectStore('s');
+                 const forged = Object.create(Error.prototype);
+                 forged.k = 1;
+                 try { store.add({ wrapped: forged }, 1); }
+                 catch (err) { globalThis.__out = err.name; return; }
+                 const g = store.get(1);
+                 g.onsuccess = () => {
+                     const w = g.result.wrapped;
+                     globalThis.__out = (Object.getPrototypeOf(w) === Object.prototype) + ' '
+                         + JSON.stringify(w);
+                 };
+             };",
+        )
+        .unwrap();
+        assert_eq!(eval_string(vm, "globalThis.__out"), "true {\"k\":1}");
+    });
+}
+
+/// T-IDB-SUB: every object with `[[ErrorData]]` is refused, whatever its
+/// prototype, by `add`, `put` and `IDBCursor.update` (VM-defined, until
+/// `#11-idb-structured-clone-storage`).
+#[test]
+fn no_error_object_is_stored() {
+    with_vm(|vm| {
+        vm.eval(
+            "globalThis.__log = [];
+             const open = indexedDB.open('db_error_kinds', 1);
+             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
+             open.onsuccess = (e) => {
+                 class E extends TypeError {}
+                 let caught;
+                 try { null.x; } catch (x) { caught = x; }
+                 const cases = {
+                     subclass: new E('m'),
+                     reprototyped: Object.setPrototypeOf(new TypeError('m'), {}),
+                     wasm: new WebAssembly.CompileError('m'),
+                     aggregate: new AggregateError([], 'm'),
+                     caught,
+                 };
+                 const store = e.target.result.transaction(['s'], 'readwrite').objectStore('s');
+                 for (const [name, v] of Object.entries(cases)) {
+                     try {
+                         store.add({ wrapped: v }, name);
+                         globalThis.__log.push(name + ':STORED');
+                     } catch (err) {
+                         globalThis.__log.push(name + ':' + err.name);
+                     }
+                 }
+                 const refused = (name, write) => {
+                     try { write(); globalThis.__log.push(name + ':STORED'); }
+                     catch (err) { globalThis.__log.push(name + ':' + err.name); }
+                 };
+                 refused('put', () => store.put({ wrapped: new E('m') }, 'put'));
+                 store.put(1, 'row');
+                 const r = store.openCursor();
+                 r.onsuccess = () => {
+                     refused('update', () => r.result.update({ wrapped: new E('m') }));
+                 };
+             };",
+        )
+        .unwrap();
+        assert_eq!(
+            eval_string(vm, "globalThis.__log.join(',')"),
+            "subclass:DataCloneError,reprototyped:DataCloneError,wasm:DataCloneError,\
+             aggregate:DataCloneError,caught:DataCloneError,put:DataCloneError,\
+             update:DataCloneError"
+        );
+    });
+}
+
+/// T-IDB-MSG: the clone step converts a `message` that is a function, so the
+/// refusal is that of the storable check.
+#[test]
+fn a_function_message_reaches_the_storable_check() {
+    with_vm(|vm| {
+        vm.eval(
+            "globalThis.__out = 'pending';
+             const open = indexedDB.open('db_error_message', 1);
+             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
+             open.onsuccess = (e) => {
+                 const store = e.target.result.transaction(['s'], 'readwrite').objectStore('s');
+                 const err = new Error();
+                 Object.defineProperty(err, 'message', { value: function () {} });
+                 try { store.add(err, 1); globalThis.__out = 'STORED'; }
+                 catch (x) { globalThis.__out = x.name + ': ' + x.message; }
+             };",
+        )
+        .unwrap();
+        let out = eval_string(vm, "globalThis.__out");
+        assert!(
+            out.starts_with("DataCloneError: ") && out.contains("an Error is not yet storable"),
+            "{out}"
+        );
+    });
+}

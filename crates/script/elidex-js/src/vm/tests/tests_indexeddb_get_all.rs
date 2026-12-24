@@ -3,6 +3,10 @@
 
 #![cfg(feature = "engine")]
 
+use std::rc::Rc;
+
+use elidex_indexeddb::IdbBackend;
+
 use super::tests_indexeddb_common::{eval_string, with_vm};
 
 /// Run `script` against a store `s` (keys 1 to 5) with the index `byTag`, whose
@@ -225,4 +229,28 @@ fn members_are_read_in_order_and_array_elements_once() {
 fn a_getter_that_aborts_the_transaction_leaves_no_request() {
     let got = run("thrown('abort', () => s.getAllKeys({ get query() { tx.abort(); } }));");
     assert_eq!(got, sorted(&["abort TransactionInactiveError"]));
+}
+
+/// A record is a copy: it outlives the bind bracket that delivered it, and the
+/// backend it was read from.
+#[test]
+fn a_held_record_keeps_its_values() {
+    with_vm(|vm| {
+        vm.eval(
+            "const o = indexedDB.open('held', 1);
+             o.onupgradeneeded = () => o.result.createObjectStore('s').put({ n: 7 }, 1);
+             o.onsuccess = () => {
+                 const r = o.result.transaction('s').objectStore('s').getAllRecords();
+                 r.onsuccess = () => { globalThis.held = r.result[0]; };
+             };",
+        )
+        .unwrap();
+        let held = "[held.key, held.primaryKey, held.value.n].join()";
+        assert_eq!(eval_string(vm, held), "1,1,7");
+        vm.unbind();
+        vm.inner.collect_garbage();
+        assert_eq!(eval_string(vm, held), "1,1,7");
+        vm.install_idb_backend(Rc::new(IdbBackend::open_in_memory().unwrap()));
+        assert_eq!(eval_string(vm, held), "1,1,7");
+    });
 }

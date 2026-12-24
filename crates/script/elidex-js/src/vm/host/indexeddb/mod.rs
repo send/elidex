@@ -306,7 +306,8 @@ pub(crate) struct IdbIndexState {
 }
 
 /// The attribute values of an `IDBRecord`, keyed in
-/// [`super::super::VmInner::idb_record_states`].
+/// [`super::super::VmInner::idb_record_states`].  A copy that refers to no
+/// connection or document, so neither an unbind nor a new backend clears it.
 pub(crate) struct IdbRecordState {
     pub(crate) key: JsValue,
     pub(crate) primary_key: JsValue,

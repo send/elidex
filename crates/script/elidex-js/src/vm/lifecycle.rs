@@ -208,7 +208,6 @@ impl Vm {
             self.inner.idb_key_range_states.clear();
             self.inner.idb_index_states.clear();
             self.inner.idb_cursor_states.clear();
-            self.inner.idb_record_states.clear();
             // Cache API (D-19 PR-1): drop the per-`Cache`-handle name
             // tuples.  The shared origin backend handle (`HostData::cache_backend`)
             // is origin-keyed / cross-thread, so retained `Cache` wrappers
@@ -432,6 +431,9 @@ impl Vm {
             //  3. PER-TURN / Entity-keyed transient — cleared every unbind
             //     (Node getter wrappers, validity/touch/IDB caches, the CE
             //     element queues).
+            //  4. SNAPSHOT — values that refer to no entity, backend or document
+            //     (`IDBRecord`): never cleared; the row ends with its wrapper
+            //     (`gc/prune.rs`).
             //
             // D-17 `#11-custom-elements-vm` — keep the class 1 (realm-structural)
             // `custom_element_registry_instance` GC root across unbind and
