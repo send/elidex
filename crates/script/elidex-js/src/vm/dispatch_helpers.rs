@@ -154,7 +154,7 @@ impl VmInner {
                 let compiled = super::regexp_compile::compile_regexp(
                     self.strings.get(pat_id), self.strings.get(flags_id),
                 )?;
-                Ok(self.new_regexp(pat_id, flags_id, compiled))
+                Ok(self.new_regexp(pat_id, flags_id, compiled, self.regexp_prototype))
             }
             Constant::BigInt(ref s) => {
                 let bi = parse_bigint_literal(s)
