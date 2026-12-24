@@ -8,8 +8,8 @@
 //! Reactions fire asynchronously, so assertions on values set from handlers
 //! use [`super::eval_global_number`] / [`super::eval_global_string`] which
 //! read the relevant `globalThis.<name>` **after** `eval`'s microtask drain
-//! completes.  Assignments to `globalThis.<name>` inside handlers route
-//! through the VM's globals HashMap (see `eval_global_object_set_property_syncs_to_globals`);
+//! completes.  Assignments to `globalThis.<name>` inside handlers
+//! define a property of the global object, which `get_global` reads;
 //! top-level `var` declarations in the script body stay as script-frame
 //! locals and are not observable via `get_global`.
 

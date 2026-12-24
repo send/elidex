@@ -58,10 +58,6 @@ impl VmInner {
             if self.is_array_length(id, pk) {
                 return Err(VmError::type_error("Cannot redefine array length"));
             }
-            // Sync global object writes to the globals HashMap.
-            if id == self.global_object {
-                self.globals.insert(name_id, val);
-            }
             self.upsert_data_property(id, pk, val, super::shape::PropertyAttrs::DATA)?;
         }
         Ok(())
@@ -168,7 +164,6 @@ impl VmInner {
         let source = self.pop()?;
         let obj_val = self.peek()?;
         if let (JsValue::Object(src_id), JsValue::Object(dst_id)) = (source, obj_val) {
-            let is_global = dst_id == self.global_object;
             // ECMA-262 §7.3.25 CopyDataProperties. Source was popped above.
             let mut scope = self.push_stack_scope();
             scope.stack.push(source);
@@ -176,11 +171,6 @@ impl VmInner {
             let excluded = (!excluded.is_empty()).then_some(&excluded);
             while let Some((key, value)) = keys.next_value_excluding(&mut scope, false, excluded)? {
                 let key = key.materialize(&mut scope);
-                if is_global {
-                    if let PropertyKey::String(sid) = key {
-                        scope.globals.insert(sid, value);
-                    }
-                }
                 scope.upsert_data_property(
                     dst_id,
                     key,

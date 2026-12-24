@@ -882,3 +882,50 @@ fn registration_then_getter_can_collect_before_second_waiter_settles() {
         assert_eq!(eval_string(vm, "log"), "GAB");
     });
 }
+
+#[test]
+fn register_worker_type_defaults_to_classic() {
+    for options in ["{}", "{type:undefined}", "{type:'classic'}"] {
+        with_vm(|vm| {
+            vm.eval(&format!(
+                "navigator.serviceWorker.register('sw.js', {options})"
+            ))
+            .unwrap();
+            assert!(matches!(vm.drain_sw_client_requests().as_slice(),
+                [SwClientRequest::Register { script_url, .. }] if script_url == SCRIPT));
+        });
+    }
+}
+
+#[test]
+fn register_worker_type_rejects_without_staging() {
+    for value in ["'module'", "'bogus'", "null", "''"] {
+        with_vm(|vm| {
+            let call = format!("navigator.serviceWorker.register('sw.js', {{type:{value}}})");
+            assert_eq!(reject_name(vm, &call), "TypeError", "{value}");
+            assert!(vm.drain_sw_client_requests().is_empty());
+        });
+    }
+}
+
+#[test]
+fn register_worker_type_converts_members_in_order() {
+    // Web IDL §3.2.17 steps 3–4. A valid but unsupported type allows
+    // dictionary conversion to finish. An invalid enum stops it early.
+    for (kind, order) in [("classic", "stcu"), ("module", "stcu"), ("invalid", "stc")] {
+        with_vm(|vm| {
+            let call = format!(
+                r"
+                globalThis.log='';
+                navigator.serviceWorker.register('sw.js', {{
+                    get updateViaCache() {{ globalThis.log+='u'; return 'none'; }},
+                    get type() {{ globalThis.log+='t'; return {{toString() {{ globalThis.log+='c'; return '{kind}'; }} }}; }},
+                    get scope() {{ globalThis.log+='s'; return './'; }}
+                }}).catch(()=>{{}});
+            "
+            );
+            vm.eval(&call).unwrap();
+            assert_eq!(eval_string(vm, "globalThis.log"), order, "{kind}");
+        });
+    }
+}

@@ -142,8 +142,8 @@ pub struct KeyPathReading {
 ///
 /// `evaluate` reads the clone with the store's key path.
 /// The caller runs this after the clone and the post-clone active re-check, on
-/// metadata read after the clone, before the request is created, so the error
-/// is thrown synchronously.  Backend-free.
+/// metadata read before the clone (for steps 6 and 7), before the request is
+/// created, so the error is thrown synchronously.  Backend-free.
 ///
 /// # Errors
 ///
