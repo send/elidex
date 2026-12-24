@@ -105,8 +105,15 @@ impl VmInner {
         // Function properties (ECMA-262 §19.2) and Web IDL operations (§3.7.7).
         let (method, operation) = (PropertyAttrs::METHOD, PropertyAttrs::DATA);
         // Global functions: parseInt, parseFloat, isNaN, isFinite, URI encoding
-        self.register_global_function("parseInt", native_parse_int, method);
-        self.register_global_function("parseFloat", native_parse_float, method);
+        // ECMA-262 §19.2.4–5. Number shares these intrinsic functions.
+        for (name, func, arity) in [
+            ("parseInt", native_parse_int as super::NativeFn, 2),
+            ("parseFloat", native_parse_float, 1),
+        ] {
+            let id = self.create_native_with_arity(name, func, arity);
+            let key = self.strings.intern(name);
+            self.define_global_property(key, PropertyValue::Data(JsValue::Object(id)), method);
+        }
         self.register_global_function("isNaN", native_is_nan, method);
         self.register_global_function("isFinite", native_is_finite, method);
         self.register_global_function("encodeURI", native_encode_uri, method);
@@ -416,7 +423,9 @@ impl VmInner {
             self.register_dom_string_map_prototype();
             // CSSOM §§6.1.2, 6.4.1, 6.4.3 and 6.2.2 — CSSStyleSheet,
             // CSSRuleList, CSSStyleRule, StyleSheetList prototypes.
-            self.register_cssom_sheet_prototypes();
+            if matches!(self.global_scope_kind, GlobalScopeKind::Window) {
+                self.register_cssom_sheet_prototypes();
+            }
             // CSS namespace global (`CSS.escape` / `CSS.supports`) —
             // CSSOM §6.7.  Plain object on globalThis; chains to
             // `Object.prototype`.
@@ -508,6 +517,7 @@ impl VmInner {
                 // `new HTMLElement()` via super()). Window scope
                 // only — Worker scope has no HTMLElement.
                 self.register_html_element_constructor();
+                self.register_foreign_element_prototypes();
             }
             // D-12 `#11-net-ws-sse` — realtime constructors
             // (WebSocket / EventSource).  Both chain directly to

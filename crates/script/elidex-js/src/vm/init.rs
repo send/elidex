@@ -254,6 +254,7 @@ impl Vm {
                     }
                 },
                 shapes: vec![shape::Shape::root()],
+                next_dictionary_layout: 1,
                 shape_transition_limit: None,
                 gc_object_marks: Vec::new(),
                 gc_upvalue_marks: Vec::new(),
@@ -309,6 +310,18 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 html_element_prototype: None,
                 #[cfg(feature = "engine")]
+                svg_element_prototype: None,
+                #[cfg(feature = "engine")]
+                svg_graphics_prototype: None,
+                #[cfg(feature = "engine")]
+                svg_a_prototype: None,
+                #[cfg(feature = "engine")]
+                svg_style_prototype: None,
+                #[cfg(feature = "engine")]
+                svg_script_prototype: None,
+                #[cfg(feature = "engine")]
+                mathml_element_prototype: None,
+                #[cfg(feature = "engine")]
                 html_collection_prototype: None,
                 #[cfg(feature = "engine")]
                 node_list_prototype: None,
@@ -346,6 +359,12 @@ impl Vm {
                 css_rule_list_prototype: None,
                 #[cfg(feature = "engine")]
                 css_style_rule_prototype: None,
+                #[cfg(feature = "engine")]
+                css_media_rule_prototype: None,
+                #[cfg(feature = "engine")]
+                css_supports_rule_prototype: None,
+                #[cfg(feature = "engine")]
+                css_media_list_prototype: None,
                 #[cfg(feature = "engine")]
                 next_cssom_id: 0,
                 #[cfg(feature = "engine")]
@@ -737,7 +756,7 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 idb_request_states: HashMap::new(),
                 #[cfg(feature = "engine")]
-                idb_may_have_open_steps: false,
+                idb_conn_queue_bound: 0,
                 #[cfg(feature = "engine")]
                 idb_database_states: HashMap::new(),
                 #[cfg(feature = "engine")]

@@ -97,6 +97,7 @@ fn production_oop_child_advances_two_frames_after_synthetic_parent_grants() {
     while frames < 2 {
         match receive(&state) {
             IframeToBrowser::DisplayListReady { .. } => frames += 1,
+            IframeToBrowser::DocumentLoaded(_) => {}
             IframeToBrowser::RequestFrame(_) => panic!("hidden child requested a frame"),
         }
     }
@@ -124,7 +125,7 @@ fn production_oop_child_advances_two_frames_after_synthetic_parent_grants() {
                     .unwrap();
                 admitted += 1;
             }
-            IframeToBrowser::DisplayListReady { .. } => {}
+            IframeToBrowser::DisplayListReady { .. } | IframeToBrowser::DocumentLoaded(_) => {}
         }
     }
     assert_eq!(collect(&state), ["start:visible"]);
@@ -474,13 +475,17 @@ fn reconnected_child_is_excluded_before_registry_rescan() {
 }
 
 #[test]
-fn reconnect_in_first_lazy_load_does_not_resume_second_reservation() {
+fn a_reconnected_lazy_frame_does_not_resume_its_old_reservation() {
     let (mut state, _browser) = build_test_content_state_with_url("<div></div>", base());
     let url = base().join("child").unwrap();
     serve_page(&mut state, &url, FIRST);
-    eval(&mut state.pipeline, "var frames=[]; for(let n=0;n<2;n++){let f=document.createElement('iframe');f.loading='lazy';f.src='/child';f.setAttribute('style','display:block;width:100px;height:100px');document.body.appendChild(f);frames.push(f);} frames[0].addEventListener('load',()=>{document.body.removeChild(frames[1]);document.body.appendChild(frames[1]);});");
+    eval(&mut state.pipeline, "for(let n=0;n<2;n++){let f=document.createElement('iframe');f.id='f'+n;f.loading='lazy';f.src='/child';f.setAttribute('style','display:block;width:100px;height:100px');document.body.appendChild(f);}");
     iframe::rescan_iframes_by_diff(&mut state);
     crate::re_render(&mut state.pipeline);
+    eval(
+        &mut state.pipeline,
+        "const f=document.getElementById('f1'); document.body.removeChild(f); document.body.appendChild(f);",
+    );
     assert!(iframe::check_lazy_iframes(&mut state));
     assert_eq!(
         state
@@ -490,7 +495,7 @@ fn reconnect_in_first_lazy_load_does_not_resume_second_reservation() {
             .len(),
         1
     );
-    let second = state.pipeline.dom.query_by_tag("iframe")[1];
+    let second = super::test_support::entity(&state, "f1");
     assert!(iframe::rescan_iframes_by_diff(&mut state));
     assert!(state.iframes.lazy_pending_iter().any(|e| *e == second));
     assert!(state
@@ -781,6 +786,7 @@ fn idle_and_timer_turns_skip_control_snapshots() {
             .dom
             .set_attribute(frame, "srcdoc", "<body><textarea></textarea></body>");
         iframe::rescan_iframes_by_diff(&mut state);
+        super::test_support::fire_frame_loads(&mut state);
         state.re_render();
         let mut last = Instant::now();
         crate::task_turn::SNAPSHOTS.with(|n| n.set(0));

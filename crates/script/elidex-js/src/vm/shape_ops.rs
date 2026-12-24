@@ -406,7 +406,7 @@ impl VmInner {
     ///
     /// The inline caches live in the code, so closures of the same code share
     /// them.  Every cached fact is guarded by what it depends on (the
-    /// receiver's shape, the prototype's identity and shape, the callee
+    /// receiver's layout, the prototype's identity and layout, the callee
     /// object's identity), never by which closure is running.
     pub(crate) fn register_function(&mut self, func: CompiledFunction) -> FuncId {
         let first = self.compiled_functions.len();

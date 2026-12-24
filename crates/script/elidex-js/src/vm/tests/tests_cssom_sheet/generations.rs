@@ -257,7 +257,7 @@ fn parent_sheet_does_not_visit_rule_ids() {
 
 // CSSOM §6.4.2. Weak keys distinguish wrapper identity without rooting
 // the object whose reachability is being tested.
-fn check_cssom_edge(setup: &str, check: &str, unbound: bool) {
+pub(super) fn check_cssom_edge(setup: &str, check: &str, unbound: bool) {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();

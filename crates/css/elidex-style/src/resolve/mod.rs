@@ -232,6 +232,15 @@ fn resolve_float_visibility_properties(
         get_resolved_winner, resolve_inherited_keyword_enum, resolve_keyword_enum, resolve_length,
     };
 
+    // CSS UI 4 §6.2. Descendants can opt back into hit testing.
+    style.pointer_events = resolve_inherited_keyword_enum(
+        "pointer-events",
+        winners,
+        parent_style,
+        parent_style.pointer_events,
+        elidex_plugin::PointerEvents::from_keyword,
+    );
+
     // visibility — inherited
     style.visibility = resolve_inherited_keyword_enum(
         "visibility",
