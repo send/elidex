@@ -1,0 +1,249 @@
+//! Flexible tracks in an indefinite space, and the minimum that a track takes from its items
+//! (CSS Grid 2 §12.5 and §12.7).
+
+use super::check;
+
+#[test]
+fn rows_of_an_auto_height() {
+    check(
+        "
+        = A1: G3
+        G;grid-template-rows:1fr{20}
+        0 0 300 0 | 0 0 300 0
+        = A2: G3
+        G;grid-template-rows:1fr 20px{20}
+        0 0 300 20 | 0 0 300 0
+        = A3: G3
+        G;grid-template-rows:auto 1fr auto{20}{100}{30}
+        0 0 300 50 | 0 0 300 20 | 0 20 300 0 | 0 20 300 30
+        = A4: G3
+        G;grid-template-rows:1fr 1fr{20}{50}
+        0 0 300 0 | 0 0 300 0 | 0 0 300 0
+        = A5: G3
+        G;grid-template-rows:1fr 2fr{20}{100}
+        0 0 300 0 | 0 0 300 0 | 0 0 300 0
+        = A6: G3
+        G;grid-template-rows:0.5fr{40}
+        0 0 300 0 | 0 0 300 0
+        = A7: G3
+        G;grid-template-rows:0.25fr 0.25fr{40}{20}
+        0 0 300 0 | 0 0 300 0 | 0 0 300 0
+        = A8a: G3
+        G;grid-template-rows:minmax(0,1fr){50}
+        0 0 300 0 | 0 0 300 0
+        = A8b: G3
+        G;grid-template-rows:minmax(0,1fr) minmax(0,1fr){20}{50}
+        0 0 300 0 | 0 0 300 0 | 0 0 300 0
+        = A9
+        G;grid-template-rows:minmax(30px,1fr){10}
+        0 0 300 30 | 0 0 300 30
+        = A10: G3
+        G;grid-template-rows:repeat(3,1fr);row-gap:5px{10}{20}{60}
+        0 0 300 10 | 0 0 300 0 | 0 5 300 0 | 0 10 300 0
+        = A12: G3
+        G;grid-auto-rows:1fr{20}{50}
+        0 0 300 0 | 0 0 300 0 | 0 0 300 0
+        = A13: G3
+        G;grid-template-rows:1fr 1fr{20}
+        0 0 300 0 | 0 0 300 0
+        = A14-flex-item: G3
+        ~display:flex;flex-direction:column;width:300px{G;grid-template-rows:auto 1fr auto{20}{100}{30}}
+        0 0 300 50 | 0 0 300 20 | 0 20 300 0 | 0 20 300 30
+        = A14-float: G3
+        G;grid-template-rows:auto 1fr auto;float:left{20}{100}{30}
+        0 0 300 50 | 0 0 300 20 | 0 20 300 0 | 0 20 300 30
+        = A14-inline-grid: G3
+        G;grid-template-rows:auto 1fr auto;display:inline-grid{20}{100}{30}
+        0 0 300 50 | 0 0 300 20 | 0 20 300 0 | 0 20 300 30
+        = A14-grid-item: G3
+        ~G;{G;grid-template-rows:auto 1fr auto{20}{100}{30}}
+        0 0 300 50 | 0 0 300 20 | 0 20 300 0 | 0 20 300 30
+        = minmax(50%, 1fr): G3
+        G;grid-template-rows:minmax(50%,1fr){40}
+        0 0 300 0 | 0 0 300 0
+        = minmax(0, 0.5fr): G3
+        G;grid-template-rows:minmax(0,0.5fr){40}
+        0 0 300 0 | 0 0 300 0
+        = 0.5fr, a scroll container: G3
+        G;grid-template-rows:0.5fr{overflow:auto{~height:40px}}
+        0 0 300 0 | 0 0 300 0
+        = 0fr: G3
+        G;grid-template-rows:0fr{40}
+        0 0 300 0 | 0 0 300 0
+        = 0fr, a scroll container: G3
+        G;grid-template-rows:0fr{overflow:hidden{~height:40px}}
+        0 0 300 0 | 0 0 300 0
+        = minmax(0, 0fr), a scroll container
+        G;grid-template-rows:minmax(0,0fr){overflow:hidden{~height:40px}}
+        0 0 300 0 | 0 0 300 0
+        = 0fr 100px: G3
+        G;grid-template-rows:0fr 100px{40}{10}
+        0 0 300 100 | 0 0 300 0 | 0 0 300 100
+        ",
+    );
+}
+
+#[test]
+fn items_across_a_flexible_row() {
+    check(
+        "
+        = A11a: G3
+        G;grid-template-rows:1fr 1fr{grid-row:span 2{~height:80px}}
+        0 0 300 0 | 0 0 300 0
+        = A11a with a gap: G3
+        G;grid-template-rows:1fr 1fr;row-gap:10px{grid-row:span 2{~height:80px}}
+        0 0 300 10 | 0 0 300 10
+        = A11b: G3
+        G;grid-template-rows:20px 1fr{grid-row:span 2{~height:80px}}
+        0 0 300 20 | 0 0 300 20
+        = 1fr 1fr, the higher item second: G3
+        G;grid-template-rows:1fr 1fr{grid-area:1 / 1{~height:20px}}{grid-area:1 / 1 / 3{~height:100px}}
+        0 0 300 0 | 0 0 300 0 | 0 0 300 0
+        = 1fr 1fr, the higher item first: G3
+        G;grid-template-rows:1fr 1fr{grid-area:1 / 1 / 3{~height:100px}}{grid-area:1 / 1{~height:20px}}
+        0 0 300 0 | 0 0 300 0 | 0 0 300 0
+        = minmax(min-content, 1fr) 1fr
+        G;position:relative;grid-template-rows:minmax(min-content,1fr) 1fr{grid-row:1 / 3{~height:100px}}{ABS;grid-row:1 / 2}{ABS;grid-row:2 / 3}
+        0 0 300 100 | 0 0 300 100 | 0 0 300 100 | 0 100 300 0
+        = auto 0fr
+        G;position:relative;grid-template-rows:auto 0fr{grid-row:1 / 3{~height:40px}}{ABS;grid-row:1 / 2}{ABS;grid-row:2 / 3}
+        0 0 300 40 | 0 0 300 40 | 0 0 300 40 | 0 40 300 0
+        = auto 1fr auto in a column flex container: G3
+        ~display:flex;flex-direction:column;width:300px{G;grid-template-rows:auto 1fr auto;grid-template-columns:100px 100px{grid-area:1 / 1 / 3{~height:100px}}{grid-area:2 / 2 / 4{~height:100px}}}{height:10px}
+        0 0 300 200 | 0 0 100 100 | 100 100 100 100 | 0 200 300 10
+        = auto 1fr in a stated height: G3
+        G;height:300px;grid-template-rows:auto 1fr;grid-template-columns:100px 100px{grid-row:1 / 3{~height:100px}}{grid-row:2{~height:10px}}
+        0 0 300 300 | 0 0 100 300 | 100 100 100 200
+        ",
+    );
+}
+
+/// Row 2 of `#11-intrinsic-contribution-producer`: the width of these grids is their
+/// max-content width.
+#[test]
+fn columns_of_a_shrink_to_fit_grid() {
+    check(
+        "
+        = C-float-1fr
+        ~position:relative;width:300px{display:grid;float:left;grid-template-columns:1fr{{~width:50px;height:10px}}}
+        0 0 50 10 | 0 0 50 10
+        = C-float-1fr-1fr: #11-intrinsic-contribution-producer
+        ~position:relative;width:300px{display:grid;float:left;grid-template-columns:1fr 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
+        0 0 50 10 | 0 0 25 10 | 25 0 25 10
+        = C-float-auto-1fr: #11-intrinsic-contribution-producer
+        ~position:relative;width:300px{display:grid;float:left;grid-template-columns:auto 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
+        0 0 50 10 | 0 0 50 10 | 50 0 0 10
+        = C-float-minmax0
+        ~position:relative;width:300px{display:grid;float:left;grid-template-columns:minmax(0,1fr){{~width:50px;height:10px}}}
+        0 0 50 10 | 0 0 50 10
+        = C-float-1fr-2fr: #11-intrinsic-contribution-producer
+        ~position:relative;width:300px{display:grid;float:left;grid-template-columns:1fr 2fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
+        0 0 50 10 | 0 0 16.67 10 | 16.67 0 33.33 10
+        = C-inline-grid-1fr: #11-intrinsic-contribution-producer
+        ~position:relative;width:300px{display:inline-grid;grid-template-columns:1fr{{~width:50px;height:10px}}}
+        0 0 300 10 | 0 0 300 10
+        = C-inline-grid-1fr-1fr: #11-intrinsic-contribution-producer
+        ~position:relative;width:300px{display:inline-grid;grid-template-columns:1fr 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
+        0 0 300 10 | 0 0 150 10 | 150 0 150 10
+        = C-inline-grid-auto-1fr: #11-intrinsic-contribution-producer
+        ~position:relative;width:300px{display:inline-grid;grid-template-columns:auto 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
+        0 0 300 10 | 0 0 300 10 | 300 0 0 10
+        = C-inline-grid-minmax0: #11-intrinsic-contribution-producer
+        ~position:relative;width:300px{display:inline-grid;grid-template-columns:minmax(0,1fr){{~width:50px;height:10px}}}
+        0 0 300 10 | 0 0 300 10
+        = C-inline-grid-1fr-2fr: #11-intrinsic-contribution-producer
+        ~position:relative;width:300px{display:inline-grid;grid-template-columns:1fr 2fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
+        0 0 300 10 | 0 0 100 10 | 100 0 200 10
+        = C-abspos-1fr
+        ~position:relative;width:300px{display:grid;position:absolute;grid-template-columns:1fr{{~width:50px;height:10px}}}
+        0 0 50 10 | 0 0 50 10
+        = C-abspos-1fr-1fr: #11-intrinsic-contribution-producer
+        ~position:relative;width:300px{display:grid;position:absolute;grid-template-columns:1fr 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
+        0 0 50 10 | 0 0 25 10 | 25 0 25 10
+        = C-abspos-auto-1fr: #11-intrinsic-contribution-producer
+        ~position:relative;width:300px{display:grid;position:absolute;grid-template-columns:auto 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
+        0 0 50 10 | 0 0 50 10 | 50 0 0 10
+        = C-abspos-minmax0
+        ~position:relative;width:300px{display:grid;position:absolute;grid-template-columns:minmax(0,1fr){{~width:50px;height:10px}}}
+        0 0 50 10 | 0 0 50 10
+        = C-abspos-1fr-2fr: #11-intrinsic-contribution-producer
+        ~position:relative;width:300px{display:grid;position:absolute;grid-template-columns:1fr 2fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
+        0 0 50 10 | 0 0 16.67 10 | 16.67 0 33.33 10
+        = C-control-300
+        G;grid-template-columns:1fr 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}
+        0 0 300 10 | 0 0 150 10 | 150 0 150 10
+        = minmax(50%, 1fr) twice
+        ~width:300px{display:inline-grid;grid-template-columns:minmax(50%,1fr) minmax(50%,1fr){{~width:80px;height:10px}}{{~width:10px;height:10px}}}
+        0 0 300 10 | 0 0 150 10 | 150 0 150 10
+        = minmax(100px, 50%)
+        ~width:100px{display:inline-grid;grid-template-columns:minmax(100px,50%){width:200px;height:10px}}
+        0 0 100 10 | 0 0 200 10
+        = minmax(auto, 1fr)
+        ~width:300px{display:inline-grid;grid-template-columns:minmax(auto,1fr){width:80px;height:10px}}
+        0 0 80 10 | 0 0 80 10
+        ",
+    );
+}
+
+/// CSS Grid 2 §6.6. An item with `width: auto` also needs the true column contributions (S4).
+#[test]
+fn the_automatic_minimum_of_a_definite_space() {
+    check(
+        "
+        = G1: G4, S4
+        display:grid;width:100px;grid-template-columns:1fr 1fr{{~width:80px;height:10px}}{{~width:10px;height:10px}}
+        0 0 100 10 | 0 0 50 10 | 50 0 50 10
+        = G2: G4
+        display:grid;width:100px;grid-template-columns:1fr 1fr{width:80px{~height:10px}}{{~width:10px;height:10px}}
+        0 0 100 10 | 0 0 80 10 | 50 0 50 10
+        = G3-word: G4, S4
+        display:grid;width:100px;grid-template-columns:1fr 1fr{{~text:AAAAAAAA}}{{~width:10px;height:10px}}
+        0 0 100 20 | 0 0 50 20 | 50 0 50 20
+        = G3-two-words
+        display:grid;width:100px;grid-template-columns:1fr 1fr{{~text:AAA AAA}}{{~width:10px;height:10px}}
+        0 0 100 40 | 0 0 50 40 | 50 0 50 40
+        = G4
+        display:grid;width:100px;grid-template-columns:minmax(0,1fr) minmax(0,1fr){{~width:80px;height:10px}}{{~width:10px;height:10px}}
+        0 0 100 10 | 0 0 50 10 | 50 0 50 10
+        = G5-hidden
+        display:grid;width:100px;grid-template-columns:1fr 1fr{overflow:hidden{~width:80px;height:10px}}{{~width:10px;height:10px}}
+        0 0 100 10 | 0 0 50 10 | 50 0 50 10
+        = G5-hidden-word
+        display:grid;width:100px;grid-template-columns:1fr 1fr{overflow:hidden{~text:AAAAAAAA}}{{~width:10px;height:10px}}
+        0 0 100 20 | 0 0 50 20 | 50 0 50 20
+        = G6-min-width-0
+        display:grid;width:100px;grid-template-columns:1fr 1fr{min-width:0{~width:80px;height:10px}}{{~width:10px;height:10px}}
+        0 0 100 10 | 0 0 50 10 | 50 0 50 10
+        = G6-min-width-30px
+        display:grid;width:100px;grid-template-columns:1fr 1fr{min-width:30px{~width:80px;height:10px}}{{~width:10px;height:10px}}
+        0 0 100 10 | 0 0 50 10 | 50 0 50 10
+        = G7-1fr-2fr: G4, S4
+        display:grid;width:100px;grid-template-columns:1fr 2fr{{~width:60px;height:10px}}{{~width:10px;height:10px}}
+        0 0 100 10 | 0 0 33.33 10 | 33.33 0 66.67 10
+        = G7-repeat: G4, S4
+        display:grid;width:100px;grid-template-columns:repeat(3,1fr);column-gap:5px{{~width:10px;height:10px}}{{~width:50px;height:10px}}{{~width:10px;height:10px}}
+        0 0 100 10 | 0 0 30 10 | 35 0 30 10 | 70 0 30 10
+        = G8
+        display:grid;width:100px;grid-template-columns:1fr 1fr{grid-column:span 2{~width:120px;height:10px}}{10}{10}
+        0 0 100 20 | 0 0 100 10 | 0 10 50 10 | 50 10 50 10
+        = G9: G4
+        display:grid;width:100px;height:100px;grid-template-rows:1fr 1fr{80}{10}
+        0 0 100 100 | 0 0 100 50 | 0 50 100 50
+        = minmax(auto, 1fr) twice
+        display:grid;position:relative;width:100px;grid-template-columns:minmax(auto,1fr) minmax(auto,1fr){width:80px;height:10px}{ABS;grid-column:2 / 3}
+        0 0 100 10 | 0 0 80 10 | 80 0 20 10
+        = auto 1fr auto, an item across the flexible column: G4
+        display:grid;position:relative;width:100px;grid-template-columns:auto 1fr auto{grid-column:span 2;width:200px;height:10px}{width:10px;height:10px}{ABS;grid-column:2 / 3}
+        0 0 100 10 | 0 0 200 10 | 200 0 10 10 | 200 0 0 10
+        = rows minmax(10%, 50px)
+        G;grid-template-rows:minmax(10%,50px){80}
+        0 0 300 50 | 0 0 300 50
+        = rows minmax(auto, 50px): G4
+        G;grid-template-rows:minmax(auto,50px){80}
+        0 0 300 80 | 0 0 300 80
+        = rows fit-content(20px), a scroll container: G4, #11-css-property-handler-dual-implementation
+        G;grid-template-rows:fit-content(20px){overflow:auto{~height:40px}}
+        0 0 300 40 | 0 0 300 40
+        ",
+    );
+}
