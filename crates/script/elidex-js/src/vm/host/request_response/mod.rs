@@ -340,7 +340,7 @@ pub(crate) struct ResponseState {
 
 impl VmInner {
     /// Allocate `Request.prototype` + install accessors + expose
-    /// the `Request` constructor on `globals`.  Runs during
+    /// the `Request` constructor on the global object.  Runs during
     /// `register_globals()` after `register_prototypes` (for
     /// `object_prototype`) and after `register_headers_global`
     /// (so `headers_prototype` is live when Request allocates its
@@ -374,7 +374,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name_sid = self.well_known.request;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     fn install_request_members(&mut self, proto_id: ObjectId) {
@@ -419,7 +423,7 @@ impl VmInner {
 
     /// Allocate `Response.prototype`, install accessors + `clone`,
     /// attach the three static factories (`error` / `redirect` /
-    /// `json`), and expose the `Response` constructor on `globals`.
+    /// `json`), and expose the `Response` constructor on the global object.
     pub(in crate::vm) fn register_response_global(&mut self) {
         let object_proto = self
             .object_prototype
@@ -468,7 +472,11 @@ impl VmInner {
             self.install_native_method(ctor, name_sid, func, PropertyAttrs::METHOD);
         }
         let name_sid = self.well_known.response;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     fn install_response_members(&mut self, proto_id: ObjectId) {

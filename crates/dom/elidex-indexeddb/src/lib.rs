@@ -19,6 +19,7 @@ mod key_range;
 pub mod ops;
 mod put_key;
 mod request_op;
+pub mod scheduling;
 mod source;
 mod transaction;
 pub(crate) mod util;

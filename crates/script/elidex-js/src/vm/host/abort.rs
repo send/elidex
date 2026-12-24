@@ -261,8 +261,11 @@ impl VmInner {
         }
 
         let abort_signal_name = self.well_known.abort_signal;
-        self.globals
-            .insert(abort_signal_name, JsValue::Object(abort_signal_ctor));
+        self.define_global_property(
+            abort_signal_name,
+            PropertyValue::Data(JsValue::Object(abort_signal_ctor)),
+            PropertyAttrs::METHOD,
+        );
 
         // ---- AbortController.prototype + global ----
         let ctrl_proto = self.alloc_object(Object {
@@ -300,7 +303,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let ac_name = self.well_known.abort_controller;
-        self.globals.insert(ac_name, JsValue::Object(ctrl_ctor));
+        self.define_global_property(
+            ac_name,
+            PropertyValue::Data(JsValue::Object(ctrl_ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     fn install_abort_signal_accessors(&mut self, proto_id: ObjectId) {

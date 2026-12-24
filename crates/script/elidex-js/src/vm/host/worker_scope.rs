@@ -31,25 +31,45 @@ const WORKER_SCOPE_METHODS: &[(&str, NativeFn)] = &[
 ];
 
 impl VmInner {
-    /// Install `WorkerGlobalScope.prototype` (WHATWG HTML §10.2.1.1) chaining to
-    /// `EventTarget.prototype`, then splice it as `globalThis`'s prototype. The
+    /// Allocate the empty prototype object of a worker's scope interface, so
+    /// that the scope members registered before the prototype chain exists
+    /// have their holder ([`Self::scope_member_holder`]). A Window keeps
+    /// those members on the global object and needs none.
+    pub(in crate::vm) fn alloc_scope_prototype(&mut self) {
+        let is_service_worker = match self.global_scope_kind {
+            GlobalScopeKind::Window => return,
+            GlobalScopeKind::DedicatedWorker { .. } => false,
+            GlobalScopeKind::ServiceWorker { .. } => true,
+        };
+        let proto_id = self.alloc_object(Object {
+            kind: ObjectKind::Ordinary,
+            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+            prototype: None, // chained once `EventTarget.prototype` exists
+            extensible: true,
+        });
+        if is_service_worker {
+            self.service_worker_scope_prototype = Some(proto_id);
+        } else {
+            self.worker_scope_prototype = Some(proto_id);
+        }
+    }
+
+    /// Fill in `WorkerGlobalScope.prototype` (WHATWG HTML §10.2.1.1), chaining to
+    /// `EventTarget.prototype`; the caller splices it as `globalThis`'s prototype. The
     /// worker analog of [`register_window_prototype`](Self::register_window_prototype).
     pub(in crate::vm) fn register_worker_global_scope_prototype(&mut self) {
         let event_target_proto = self.event_target_prototype.expect(
             "register_worker_global_scope_prototype called before register_event_target_prototype",
         );
-        let proto_id = self.alloc_object(Object {
-            kind: ObjectKind::Ordinary,
-            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: Some(event_target_proto),
-            extensible: true,
-        });
+        let proto_id = self
+            .worker_scope_prototype
+            .expect("alloc_scope_prototype ran first");
+        self.get_object_mut(proto_id).prototype = Some(event_target_proto);
         self.install_methods(proto_id, WORKER_SCOPE_METHODS);
         // `onmessage` / `onerror` / `onmessageerror` + the WindowOrWorker
         // shared handler attrs — backed by the `EventListeners` component on
         // the worker-scope entity (WHATWG HTML §8.1.8.1).
         self.install_worker_handler_attrs(proto_id);
-        self.worker_scope_prototype = Some(proto_id);
     }
 
     /// Install `self.navigator` as a `WorkerNavigator` (WHATWG HTML §10.3.2):
@@ -117,8 +137,14 @@ impl VmInner {
             PropertyAttrs::WEBIDL_RO,
         );
 
+        // Read-only accessor in Web IDL §3.7.6; a writable data property until
+        // `#11-webidl-global-interface-members-own`.
         let nav = self.well_known.navigator;
-        self.globals.insert(nav, JsValue::Object(obj_id));
+        self.define_scope_member(
+            nav,
+            PropertyValue::Data(JsValue::Object(obj_id)),
+            PropertyAttrs::DATA,
+        );
     }
 
     /// Install `self.location` as a `WorkerLocation` (WHATWG HTML §10.3.3): a
@@ -162,33 +188,52 @@ impl VmInner {
             );
         }
 
+        // Read-only accessor in Web IDL §3.7.6; a writable data property until
+        // `#11-webidl-global-interface-members-own`.
         let loc = self.well_known.location;
-        self.globals.insert(loc, JsValue::Object(obj_id));
+        self.define_scope_member(
+            loc,
+            PropertyValue::Data(JsValue::Object(obj_id)),
+            PropertyAttrs::DATA,
+        );
     }
 
-    /// Install the remaining worker globals: `self` (the §10.2.1.1
-    /// self-reference making `self === globalThis`), the worker `name`
-    /// (DedicatedWorkerGlobalScope), and `isSecureContext`
-    /// (WindowOrWorkerGlobalScope mixin; W3C Secure Contexts). The latter two
-    /// are `readonly attribute`s in WebIDL, but — like every other global in
-    /// this VM (`navigator` / `location` / the constructors) — they are
-    /// installed as plain writable bindings in the `globals` map; the VM has no
-    /// descriptor-backed readonly-global mechanism. `is_secure_context` is
-    /// inherited from the **creator's** environment — NOT derived from the
-    /// worker script URL, so a `data:` / `blob:` worker spawned by a secure
-    /// parent is itself secure.
-    pub(in crate::vm) fn register_worker_globals(&mut self, name: &str, is_secure_context: bool) {
+    /// Install `self` (HTML §10.2.1.1) and `isSecureContext` (HTML §8.2,
+    /// WindowOrWorkerGlobalScope), the members both kinds of worker share.
+    /// `is_secure_context` is inherited from the **creator's** environment —
+    /// NOT derived from the worker script URL, so a `data:` / `blob:` worker
+    /// spawned by a secure parent is itself secure.
+    ///
+    /// Read-only accessors in Web IDL §3.7.6; writable data properties until
+    /// `#11-webidl-global-interface-members-own`.
+    pub(in crate::vm) fn register_worker_shared_members(&mut self, is_secure_context: bool) {
         let self_sid = self.strings.intern("self");
-        self.globals
-            .insert(self_sid, JsValue::Object(self.global_object));
+        self.define_scope_member(
+            self_sid,
+            PropertyValue::Data(JsValue::Object(self.global_object)),
+            PropertyAttrs::DATA,
+        );
+        let secure_key = self.strings.intern("isSecureContext");
+        self.define_scope_member(
+            secure_key,
+            PropertyValue::Data(JsValue::Boolean(is_secure_context)),
+            PropertyAttrs::DATA,
+        );
+    }
 
+    /// Install the `name` of a dedicated worker (HTML §10.2.1.2), a member of
+    /// the `[Global]` interface itself.
+    ///
+    /// `[Replaceable]` accessor in Web IDL §3.7.6; a data property until
+    /// `#11-webidl-global-interface-members-own`.
+    pub(in crate::vm) fn register_dedicated_worker_name(&mut self, name: &str) {
         let name_key = self.strings.intern("name");
         let name_val = self.strings.intern(name);
-        self.globals.insert(name_key, JsValue::String(name_val));
-
-        let secure_key = self.strings.intern("isSecureContext");
-        self.globals
-            .insert(secure_key, JsValue::Boolean(is_secure_context));
+        self.define_global_property(
+            name_key,
+            PropertyValue::Data(JsValue::String(name_val)),
+            PropertyAttrs::DATA,
+        );
     }
 }
 

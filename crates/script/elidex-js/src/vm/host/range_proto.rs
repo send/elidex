@@ -190,7 +190,11 @@ impl VmInner {
         // Install the same four Range constants on its interface object (Web IDL §3.7.5).
         install_boundary_constants(self, ctor);
         let name_sid = self.well_known.range_global;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            shape::PropertyAttrs::METHOD,
+        );
     }
 }
 

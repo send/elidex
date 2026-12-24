@@ -289,9 +289,7 @@ impl VmInner {
     /// the definition is refused.  The messages are VM-defined.
     ///
     /// An array index at or past an array's length extends the length after insertion
-    /// (§10.4.2.1).  On the global object a data property is mirrored in
-    /// `globals`, the GetGlobal fast path; an accessor removes the mirrored
-    /// value, so GetGlobal falls back to the object.
+    /// (§10.4.2.1).
     pub(crate) fn define_own_property_or_throw(
         &mut self,
         obj_id: ObjectId,
@@ -373,19 +371,6 @@ impl VmInner {
             }
             Some(_) => self.reconfigure_property(obj_id, key, new_attrs, Some(new.slot))?,
             None => self.try_define_shaped_property(obj_id, key, new.slot, new_attrs)?,
-        }
-
-        if obj_id == self.global_object {
-            if let value::PropertyKey::String(sid) = key {
-                match new.slot {
-                    value::PropertyValue::Data(v) => {
-                        self.globals.insert(sid, v);
-                    }
-                    value::PropertyValue::Accessor { .. } => {
-                        self.globals.remove(&sid);
-                    }
-                }
-            }
         }
         Ok(())
     }
@@ -791,11 +776,6 @@ impl VmInner {
             return Ok(false);
         }
         self.upsert_data_property(obj_id, key, val, shape::PropertyAttrs::DATA)?;
-        if obj_id == self.global_object {
-            if let value::PropertyKey::String(sid) = key {
-                self.globals.insert(sid, val);
-            }
-        }
         Ok(true)
     }
 

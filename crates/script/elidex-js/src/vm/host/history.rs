@@ -38,7 +38,8 @@ use elidex_plugin::can_have_url_rewritten;
 use elidex_script_session::HistoryAction;
 
 use super::super::coerce;
-use super::super::value::{JsValue, NativeContext, VmError};
+use super::super::shape::PropertyAttrs;
+use super::super::value::{JsValue, NativeContext, PropertyValue, VmError};
 use super::super::VmInner;
 
 // ---------------------------------------------------------------------------
@@ -308,7 +309,13 @@ impl VmInner {
         let obj_id = self.create_object_with_methods(HISTORY_METHODS);
         self.install_ro_accessors(obj_id, HISTORY_RO_ACCESSORS);
         let name = self.well_known.history;
-        self.globals.insert(name, JsValue::Object(obj_id));
+        // Read-only accessor in Web IDL §3.7.6; a writable data property until
+        // `#11-webidl-global-interface-members-own`.
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(obj_id)),
+            PropertyAttrs::DATA,
+        );
     }
 }
 

@@ -58,6 +58,12 @@ impl VmInner {
         );
 
         let name = self.well_known.performance;
-        self.globals.insert(name, JsValue::Object(obj_id));
+        // `[Replaceable]` accessor in Web IDL §3.7.6; a data property until
+        // `#11-webidl-global-interface-members-own`.
+        self.define_scope_member(
+            name,
+            PropertyValue::Data(JsValue::Object(obj_id)),
+            PropertyAttrs::DATA,
+        );
     }
 }

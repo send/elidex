@@ -248,7 +248,7 @@ pub(crate) fn native_index_get(
         },
         query,
     };
-    request::issue(ctx, index_id, txn, &op)
+    request::issue(ctx, index_id, txn, op, None)
 }
 
 /// `index.getKey(query)` (§6.3): primary key of the first matching record.
@@ -269,7 +269,7 @@ pub(crate) fn native_index_get_key(
         },
         query,
     };
-    request::issue(ctx, index_id, txn, &op)
+    request::issue(ctx, index_id, txn, op, None)
 }
 
 /// `index.getAll(query?, count?)` (§6.3).
@@ -292,7 +292,7 @@ pub(crate) fn native_index_get_all(
         range,
         count,
     };
-    request::issue(ctx, index_id, txn, &op)
+    request::issue(ctx, index_id, txn, op, None)
 }
 
 /// `index.getAllKeys(query?, count?)` (§6.3).
@@ -315,7 +315,7 @@ pub(crate) fn native_index_get_all_keys(
         range,
         count,
     };
-    request::issue(ctx, index_id, txn, &op)
+    request::issue(ctx, index_id, txn, op, None)
 }
 
 /// `index.count(query?)` (§6.3).
@@ -336,7 +336,7 @@ pub(crate) fn native_index_count(
         },
         range,
     };
-    request::issue(ctx, index_id, txn, &op)
+    request::issue(ctx, index_id, txn, op, None)
 }
 
 // ---------------------------------------------------------------------------

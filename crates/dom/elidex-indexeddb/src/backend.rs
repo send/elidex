@@ -7,6 +7,8 @@
 //! `OriginStorageManager`. `IdbBackend` receives a `SqliteConnection`
 //! and applies IDB-specific schema via `StorageBackend::migrate()`.
 
+use std::cell::Cell;
+
 use elidex_storage_core::{
     Migration, SqliteBackend, SqliteConnection, StorageBackend, StorageConnection,
 };
@@ -47,6 +49,8 @@ CREATE TABLE IF NOT EXISTS _idb_indexes (
 /// IDB-specific schema is applied via `StorageBackend::migrate()`.
 pub struct IdbBackend {
     storage_conn: SqliteConnection,
+    /// Source of [`IdbBackend::next_occupant_seq`].
+    occupant_seq: Cell<u64>,
 }
 
 /// Error type for backend operations.
@@ -134,7 +138,10 @@ impl IdbBackend {
         backend
             .migrate(&storage_conn, IDB_MIGRATIONS)
             .map_err(|e| BackendError::Internal(format!("IDB schema migration failed: {e}")))?;
-        Ok(Self { storage_conn })
+        Ok(Self {
+            storage_conn,
+            occupant_seq: Cell::new(0),
+        })
     }
 
     /// Open an in-memory backend (for testing).
@@ -150,6 +157,15 @@ impl IdbBackend {
     /// expressible via `StorageOp`. Direct SQL access is appropriate here.
     pub fn conn(&self) -> &rusqlite::Connection {
         self.storage_conn.raw_connection()
+    }
+
+    /// The next creation-order number for the transaction queue.  It belongs
+    /// to the backend because that is what transactions queue for: a new
+    /// backend starts a new order.
+    pub fn next_occupant_seq(&self) -> u64 {
+        let seq = self.occupant_seq.get();
+        self.occupant_seq.set(seq + 1);
+        seq
     }
 
     // -- Database lifecycle --
@@ -459,6 +475,14 @@ mod tests {
 
     fn mem_backend() -> IdbBackend {
         IdbBackend::open_in_memory().unwrap()
+    }
+
+    #[test]
+    fn occupant_seq_increases_per_backend() {
+        let b = mem_backend();
+        let first = b.next_occupant_seq();
+        assert!(b.next_occupant_seq() > first);
+        assert_eq!(mem_backend().next_occupant_seq(), first);
     }
 
     #[test]

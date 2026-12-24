@@ -4,9 +4,8 @@
 //! 1000-line convention (cleanup tranche 2).  The entry point
 //! [`dispatch_script_event`] is invoked by
 //! [`super::event_target::native_event_target_dispatch_event`] after
-//! receiver brand check + dispatch-flag tracking; this module owns
-//! the actual three-phase walk (capture → at-target → bubble) and
-//! the per-phase listener invocation loop ([`walk_phase`]).
+//! receiver brand check and dispatch-flag tracking. The session owns
+//! phase and listener ordering. This module updates the VM event slots.
 //!
 //! See [`super::event_target`]'s module doc for the higher-level
 //! `addEventListener` / `removeEventListener` registration path
@@ -16,9 +15,13 @@
 #![cfg(feature = "engine")]
 
 use elidex_plugin::EventPhase;
+use elidex_script_session::event_dispatch::phases::{
+    run_phases, Checkpoint, ListenerDriver, PhaseDriver,
+};
 use elidex_script_session::event_dispatch::{
     build_dispatch_plan, DispatchEvent, DispatchFlags, EventPathItem, ListenerPlanEntry,
 };
+use elidex_script_session::{ListenerId, ScriptFailure};
 
 use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
 use super::dispatch_target::DispatchTarget;
@@ -35,8 +38,7 @@ use super::events::{
 /// Return contract: `Ok(!default_prevented)` on normal completion;
 /// errors are surfaced only if the VM itself cannot continue
 /// (e.g. allocator failure). A listener's exception is reported and leaves
-/// the walk running ([`invoke_listeners_shared`]).
-#[allow(clippy::too_many_lines)] // single capture/target/bubble walk — splitting would scatter the §2.9 flow
+/// the walk running (see [`run_phases`]).
 pub(super) fn dispatch_script_event(
     ctx: &mut NativeContext<'_>,
     event_id: ObjectId,
@@ -148,55 +150,23 @@ pub(super) fn dispatch_script_event(
         JsValue::Object(saved_target_wrapper_id),
     );
 
-    // ---- F. Walk the three phases ----
-    let saved_target = local.target;
-    // `last_written_target` mirrors the `target` slot state across
-    // the whole walk.  Seeded to `saved_target` because Step E just
-    // wrote `saved_target_wrapper_id` into the slot; walk_phase
-    // only rewrites when `local.target` diverges from this tracker
-    // (common case: no shadow crossing → never diverges → slot
-    // stays at saved_target without per-listener wrapper lookups).
-    let mut last_written_target = saved_target;
-    // Phase 1: Capture (root → target, exclusive).
-    walk_phase(
-        ctx,
-        event_id,
-        &plan.capture,
-        EventPhase::Capturing,
-        &mut local,
-        saved_target,
-        &mut last_written_target,
-    )?;
-
-    // Phase 2: At-target.
-    if !local.flags.propagation_stopped && !local.flags.immediate_propagation_stopped {
-        if let Some(at_target) = plan.at_target.as_ref() {
-            local.target = saved_target;
-            local.original_target = None;
-            walk_phase(
-                ctx,
-                event_id,
-                std::slice::from_ref(at_target),
-                EventPhase::AtTarget,
-                &mut local,
-                saved_target,
-                &mut last_written_target,
-            )?;
-        }
-    }
-
-    // Phase 3: Bubble (target → root, exclusive, reversed).
-    if bubbles && !local.flags.propagation_stopped && !local.flags.immediate_propagation_stopped {
-        walk_phase(
+    // Step E seeded the slot. Only crossing a target boundary needs another write.
+    let state = NodeState {
+        local,
+        saved: target_entity,
+        written: target_entity,
+    };
+    run_phases(
+        &mut VmDriver {
             ctx,
             event_id,
-            &plan.bubble,
-            EventPhase::Bubbling,
-            &mut local,
-            saved_target,
-            &mut last_written_target,
-        )?;
-    }
+            state,
+        },
+        &plan.capture,
+        plan.at_target.as_ref(),
+        &plan.bubble,
+        bubbles,
+    );
 
     // DOM §2.9 dispatch steps 7–10 clear the phase, currentTarget, path and flags.
     // The VM also restores the original target unconditionally, skipping the
@@ -236,97 +206,69 @@ fn finish_dispatch(vm: &mut super::super::VmInner, event_id: ObjectId) -> bool {
     !prevented
 }
 
-/// One-phase walk over `entries`, invoking each listener with the
-/// user's event object after in-place mutation of target /
-/// currentTarget / eventPhase slots.
-///
-/// `phase` drives the `eventPhase` slot write (see `EventPhase` repr);
-/// `local` carries the session-crate flag bits
-/// that gate the outer phase switches.
-///
-/// Listener errors are caught and ignored; internal flags (default_prevented,
-/// propagation_stopped, immediate_propagation_stopped) are synced
-/// from the event object back to `local` after each invocation so
-/// the per-phase propagation gates respond to listener mutations
-/// made via `Event.prototype.{preventDefault, stopPropagation,
-/// stopImmediatePropagation}`.
-fn walk_phase(
-    ctx: &mut NativeContext<'_>,
-    event_id: ObjectId,
-    entries: &[(EventPathItem, Vec<ListenerPlanEntry>)],
-    phase: EventPhase,
-    local: &mut DispatchEvent,
-    saved_target: elidex_ecs::Entity,
-    last_written_target: &mut elidex_ecs::Entity,
-) -> Result<(), VmError> {
-    for (item, listener_entries) in entries {
-        if local.flags.propagation_stopped || local.flags.immediate_propagation_stopped {
-            break;
-        }
+/// Both kinds of VM targets use the same callable and event representation.
+pub(super) struct VmDriver<'a, 'vm, S> {
+    pub(super) ctx: &'a mut NativeContext<'vm>,
+    pub(super) event_id: ObjectId,
+    pub(super) state: S,
+}
 
-        if listener_entries.is_empty() {
-            continue;
-        }
-        let entity = &item.invocation;
-        item.apply(local, saved_target);
-        if let Some(related) = item.related_target {
-            ctx.vm.set_event_related_target(event_id, related);
-        }
-        local.phase = phase;
+struct NodeState {
+    local: DispatchEvent,
+    saved: elidex_ecs::Entity,
+    written: elidex_ecs::Entity,
+}
 
-        // Update the JS event slots to match the current phase
-        // state.  `currentTarget` always changes per entity and is
-        // always rewritten.  `target` only needs a rewrite when
-        // the frozen target changed — the common case (no shadow
-        // crossing) has `local.target == saved_target` across the
-        // whole walk, so the tracker skips the wrapper_cache lookup
-        // plus slot write for every listener after the first.  The
-        // tracker threads across phases through `dispatch_script_event`
-        // so a phase-1 retarget that gets reverted in phase 2 still
-        // restores the slot correctly.
-        if *last_written_target != local.target {
-            let target_wrapper = ctx.vm.create_element_wrapper(local.target);
-            set_event_slot_raw(
-                ctx.vm,
-                event_id,
-                EVENT_SLOT_TARGET,
-                JsValue::Object(target_wrapper),
-            );
-            *last_written_target = local.target;
-        }
-        let current_wrapper = ctx.vm.create_element_wrapper(*entity);
+impl<S> VmDriver<'_, '_, S> {
+    pub(super) fn set_current(&mut self, current: ObjectId, phase: EventPhase) {
         set_event_slot_raw(
-            ctx.vm,
-            event_id,
+            self.ctx.vm,
+            self.event_id,
             EVENT_SLOT_CURRENT_TARGET,
-            JsValue::Object(current_wrapper),
+            JsValue::Object(current),
         );
         set_event_slot_raw(
-            ctx.vm,
-            event_id,
+            self.ctx.vm,
+            self.event_id,
             EVENT_SLOT_EVENT_PHASE,
             JsValue::Number(f64::from(phase as u8)),
         );
-
-        // Shared §2.9 inner invoke (removed-flag skip, `once`
-        // remove-before-call, per-listener passive toggle,
-        // stopImmediate gate, microtask checkpoint).  Node home:
-        // the `once`-removal write + callable resolve route through
-        // the `EventListeners` component on `*entity`.
-        invoke_listeners_shared(
-            ctx,
-            event_id,
-            JsValue::Object(current_wrapper),
-            DispatchTarget::Node(*entity),
-            listener_entries,
-            true, // Node dispatch: microtask checkpoint after each listener
-        );
-        // Sync the event's flag state back to the local walker so the
-        // per-entity / per-phase propagation gates respond to listener
-        // mutations (preventDefault / stopPropagation / stopImmediate).
-        sync_flags_from_event(ctx.vm, event_id, local);
     }
-    Ok(())
+}
+
+impl PhaseDriver<EventPathItem> for VmDriver<'_, '_, NodeState> {
+    const CHECKPOINT: Checkpoint = Checkpoint::AfterPrune;
+
+    fn halted(&self) -> bool {
+        let flags = self.state.local.flags;
+        flags.propagation_stopped || flags.immediate_propagation_stopped
+    }
+
+    fn enter(&mut self, item: EventPathItem, phase: EventPhase) -> Self::Target {
+        let state = &mut self.state;
+        item.apply(&mut state.local, state.saved);
+        if let Some(related) = item.related_target {
+            self.ctx.vm.set_event_related_target(self.event_id, related);
+        }
+        state.local.phase = phase;
+        if state.written != state.local.target {
+            let wrapper = self.ctx.vm.create_element_wrapper(state.local.target);
+            set_event_slot_raw(
+                self.ctx.vm,
+                self.event_id,
+                EVENT_SLOT_TARGET,
+                JsValue::Object(wrapper),
+            );
+            state.written = state.local.target;
+        }
+        let current = self.ctx.vm.create_element_wrapper(item.invocation);
+        self.set_current(current, phase);
+        (DispatchTarget::Node(item.invocation), current)
+    }
+
+    fn leave(&mut self) {
+        sync_flags_from_event(self.ctx.vm, self.event_id, &mut self.state.local);
+    }
 }
 
 /// Read whether `stopImmediatePropagation()` has been called on
@@ -374,121 +316,60 @@ fn sync_flags_from_event(
     }
 }
 
-/// Shared WHATWG DOM §2.9 *inner invoke* — the one listener-invocation
-/// loop every EventTarget runs, irrespective of where its listeners live
-/// (ECS `EventListeners` component for a `Node`, `vm_event_listeners` for
-/// a VM EventTarget).  Iterates `entries`, and per listener:
-///
-/// - honors `stopImmediatePropagation` (break),
-/// - removes a `once` listener before calling it (DOM §2.9 inner invoke
-///   step 2.5), so a re-entrant dispatch observes the removal,
-/// - resolves the callable (a miss = removed between plan-freeze and now,
-///   i.e. the §2.9 inner invoke step 2 "removed field" / removed-flag check — silent
-///   continue),
-/// - toggles the event's `passive` slot around the call so
-///   `preventDefault()` observes it,
-/// - invokes with `this` = `current_target`,
-/// - retires a fired `once` listener's engine-side store entry +
-///   AbortSignal back-ref,
-/// - cleans up after running script: a microtask checkpoint if nothing is
-///   running below the listener ([`VmInner::invoke_callback`](super::super::VmInner::invoke_callback)).
-///
-/// `home` is the listener-home adapter ([`DispatchTarget`]) for the
-/// `once`-removal write + the callable resolve (incl. the node-only
-/// event-handler reconcile) — the per-home branch lives in the adapter,
-/// so this loop carries no `match target kind` and no `Entity` read.
-///
-/// Shared by the Node walk ([`walk_phase`]) and the VM walk
-/// (`super::event_target_dispatch_vm::vm_walk_phase`).
-///
-/// Returns whether a listener threw. IDB uses that flag to decide whether to
-/// abort the transaction (§5.9/§5.10 step 8.2). The Node walk ignores it.
-/// Each error is reported through `VmInner::report_exception` (DOM §2.9 inner
-/// invoke step 2.13.1); reporting it at the callback's global is
-/// #11-html-report-an-exception.
-///
-/// `drain_after_each` forces a further checkpoint after each listener, whatever
-/// is running below it.  Only the Node walk passes `true`.  That is wrong for a
-/// dispatch made by script, whose microtasks wait until script has returned
-/// (#11-vm-ua-fire-listener-microtask-checkpoint).
-pub(super) fn invoke_listeners_shared(
-    ctx: &mut NativeContext<'_>,
-    event_id: ObjectId,
-    current_target: JsValue,
-    home: DispatchTarget,
-    entries: &[ListenerPlanEntry],
-    drain_after_each: bool,
-) -> bool {
-    let mut threw = false;
-    for entry in entries {
-        if event_immediate_stopped(ctx.vm, event_id) {
-            break;
-        }
+impl<S> ListenerDriver for VmDriver<'_, '_, S> {
+    type Target = (DispatchTarget, ObjectId);
+    type Callable = ObjectId;
 
-        // DOM §2.9 inner invoke step 2.5 removes a once listener before the
-        // call so re-entrant dispatch skips it. After the call, its callback
-        // and signal back-reference are pruned whether it returned or threw.
-        // A throw alone leaves a non-once listener registered.
-        if entry.once {
-            home.remove_listener_entry(ctx, entry.id);
-        }
-
-        // Resolve the JS function (the adapter runs the node-only HTML
-        // §8.1.8.1 event-handler reconcile first for `is_handler`
-        // entries).  A miss means the listener was removed between
-        // plan-freeze and now (addEventListener inside an earlier
-        // listener can't add to this plan but removeEventListener / abort
-        // signals can drop planned entries).  Silent continue matches
-        // §2.9 inner invoke step 2 (the removed-field / removed-flag check).
-        // An error is a handler whose source could not be compiled for want of
-        // stack: the same report as a listener that throws.
-        let func_obj_id = match home.resolve_callable(ctx, entry) {
-            Ok(Some(id)) => id,
-            Ok(None) => continue,
-            Err(error) => {
-                ctx.vm.report_exception("JS Listener Error", &error);
-                threw = true;
-                continue;
-            }
-        };
-
-        // WHATWG DOM §2.9 inner invoke: passive is a per-listener bit,
-        // not a per-event one — the event's `in passive listener flag`
-        // (our `ObjectKind::Event.passive` internal slot) is temporarily
-        // set to the invoking listener's `passive` for the call and
-        // cleared afterward so `preventDefault()` can observe it.
-        // UA-dispatch handles this by rebuilding the JS event object per
-        // listener with the correct `passive`; script-dispatch reuses the
-        // user's event object, so we toggle the slot around each
-        // call_value instead.
-        set_event_passive(ctx.vm, event_id, entry.passive);
-        // Invoke the listener with currentTarget as its receiver (DOM §2.9).
-        // Report a failed call, record it for IDB's transaction-abort check
-        // and continue (steps 2.13.1 and 2.13.2).
-        if let Err(error) =
-            ctx.vm
-                .invoke_callback(func_obj_id, current_target, &[JsValue::Object(event_id)])
-        {
-            ctx.vm.report_exception("JS Listener Error", &error);
-            threw = true;
-        }
-        // Step 2.14 comes after the callback's cleanup, so the listener's own
-        // microtasks still found the flag set.
-        set_event_passive(ctx.vm, event_id, false);
-
-        // Post-listener cleanup: drop the engine-side function store entry
-        // + any AbortSignal back-ref.  Shared with `removeEventListener`
-        // to keep the back-ref indexes bounded across `{once}` +
-        // `{signal}` combinations.
-        if entry.once {
-            ctx.vm.remove_listener_and_prune_back_ref(entry.id);
-        }
-
-        if drain_after_each {
-            ctx.vm.drain_microtasks();
-        }
+    fn immediate_stopped(&self) -> bool {
+        event_immediate_stopped(self.ctx.vm, self.event_id)
     }
-    threw
+
+    fn remove_once(&mut self, (home, _): Self::Target, id: ListenerId) {
+        home.remove_listener_entry(self.ctx, id);
+    }
+
+    fn resolve(
+        &mut self,
+        (home, _): Self::Target,
+        entry: &ListenerPlanEntry,
+    ) -> Result<Option<ObjectId>, ScriptFailure> {
+        home.resolve_callable(self.ctx, entry).map_err(|error| {
+            self.ctx.vm.report_exception("JS Listener Error", &error);
+            ScriptFailure
+        })
+    }
+
+    fn set_passive(&mut self, passive: bool) {
+        set_event_passive(self.ctx.vm, self.event_id, passive);
+    }
+
+    fn call(
+        &mut self,
+        (_, current): Self::Target,
+        _: &ListenerPlanEntry,
+        callable: ObjectId,
+    ) -> Result<(), ScriptFailure> {
+        self.ctx
+            .vm
+            .invoke_callback(
+                callable,
+                JsValue::Object(current),
+                &[JsValue::Object(self.event_id)],
+            )
+            .map(|_| ())
+            .map_err(|error| {
+                self.ctx.vm.report_exception("JS Listener Error", &error);
+                ScriptFailure
+            })
+    }
+
+    fn prune(&mut self, id: ListenerId) {
+        self.ctx.vm.remove_listener_and_prune_back_ref(id);
+    }
+
+    fn checkpoint(&mut self) {
+        self.ctx.vm.drain_microtasks();
+    }
 }
 
 /// Construct a plain `Event` with the given `type` / `bubbles` /

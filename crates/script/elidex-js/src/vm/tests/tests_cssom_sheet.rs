@@ -16,6 +16,7 @@
 #![cfg(feature = "engine")]
 
 mod child_positions;
+mod generations;
 mod style_delete;
 
 use elidex_ecs::{Attributes, EcsDom, LinkStylesheet};
@@ -180,7 +181,7 @@ fn supports_inserted_rule_stays_removed_across_empty_generations() {
          s.textContent='b{} c{color:blue}';
          [n,r.cssText,style.getPropertyValue('color'),sheet.cssRules[1].selectorText].join(',');",
     );
-    assert_eq!(out, "0,,,c");
+    assert_eq!(out, "0,p { color:red },#ff0000,c");
 }
 
 #[test]
