@@ -48,13 +48,19 @@ fn loaded_author_backgrounds() {
         ),
     ]);
     let mut page = load(&url, &handle);
-    assert_eq!(page.stylesheets.len(), 2);
-    let sheets: Vec<_> = page.stylesheets.iter().collect();
+    let registry = std::sync::Arc::new(crate::create_css_property_registry());
+    let parsed = crate::screen_sheets(&mut page.dom, page.document, &registry);
+    let sheets: Vec<_> = parsed.iter().map(AsRef::as_ref).collect();
     elidex_style::resolve_styles(&mut page.dom, &sheets, Size::new(800., 600.));
-    let engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(
-        &page.stylesheets,
-        &elidex_css::media::MediaEnvironment::default(),
-    );
+    assert_eq!(parsed.len(), 2);
+    let again = crate::screen_sheets(&mut page.dom, page.document, &registry);
+    assert_eq!(again.len(), parsed.len());
+    assert!(parsed
+        .iter()
+        .zip(&again)
+        .all(|(a, b)| std::sync::Arc::ptr_eq(a, b)));
+    let mut engine = elidex_css_anim::engine::AnimationEngine::new();
+    engine.sync_stylesheets(&parsed, &elidex_css::media::MediaEnvironment::default());
     let frames = &engine.get_keyframes("pulse").unwrap().keyframes;
     assert_eq!(frames.len(), 2);
     assert!(frames.iter().all(|frame| frame
@@ -135,7 +141,9 @@ fn loaded_author_backgrounds_share_a_decode_and_survive_failure() {
         ok,
     ]);
     let mut page = load(&url, &handle);
-    let sheets: Vec<_> = page.stylesheets.iter().collect();
+    let registry = std::sync::Arc::new(crate::create_css_property_registry());
+    let parsed = crate::screen_sheets(&mut page.dom, page.document, &registry);
+    let sheets: Vec<_> = parsed.iter().map(AsRef::as_ref).collect();
     elidex_style::resolve_styles(&mut page.dom, &sheets, Size::new(800., 600.));
     let _ = handle.drain_recorded_requests();
     let mut cache = std::collections::HashMap::new();
