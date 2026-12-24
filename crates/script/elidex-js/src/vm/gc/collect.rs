@@ -1238,6 +1238,7 @@ impl VmInner {
             #[cfg(not(feature = "engine"))]
             subclass_array_ctor_roots: &[],
             global_object: self.global_object,
+            global_declarative: &self.global_declarative,
             html_element_constructor: self.html_element_constructor,
             object_constructor: self.object_constructor,
             upvalues: &self.upvalues,

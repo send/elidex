@@ -134,8 +134,7 @@ fn a_global_object_with_a_shape_is_written_in_place() {
          log.push(look(), before, after);
          define(this, 'x', { writable: false });
          // The first refusal records the new shape; the second starts from it.
-         const refused = [() => write(1), up, down].map((f) => twice(thrown, f));
-         log.push(...refused, look());
+         log.push(...[() => write(1), up, down].map((f) => twice(thrown, f)), look());
          define(this, 'x', { get: () => 40, set: (v) => { log.push('set ' + v); } });
          write(1);
          log.push(up(), down());

@@ -276,6 +276,10 @@ pub(crate) struct VmInner {
     /// The global object (`globalThis`). Used for `this` coercion in
     /// non-strict functions (§10.2.1.2).
     pub(crate) global_object: ObjectId,
+    /// The `[[DeclarativeRecord]]` of the global environment (ECMA-262
+    /// §9.1.1.4); the global object is its `[[ObjectRecord]]`. It lives as long
+    /// as the realm, which is this VM.
+    global_declarative: global_env::GlobalDeclarativeRecord,
     /// Completion value for eval: the last value popped by a PopCompletion
     /// opcode at the script (entry) frame level.
     pub(crate) completion_value: JsValue,

@@ -50,33 +50,9 @@ pub fn compile_stmt(
 
         StmtKind::ClassDeclaration(class) => {
             compile_class(fc, prog, analysis, func_scopes, class, false)?;
-            // Store the class (constructor) in its binding.
-            if let Some(name) = &class.name {
-                let loc = super::resolve::resolve_identifier(
-                    *name,
-                    fc.func_scope_idx,
-                    fc.current_scope_idx,
-                    func_scopes,
-                    analysis,
-                )?;
-                match loc {
-                    super::resolve::VarLocation::Local(slot) => {
-                        // Clear TDZ for the outer class declaration binding.
-                        fc.emit_u16(Op::InitLocal, slot);
-                        fc.emit_u16(Op::SetLocal, slot);
-                        fc.emit(Op::Pop);
-                    }
-                    super::resolve::VarLocation::Global => {
-                        let name_u16 = prog.interner.get(*name);
-                        let name_idx = fc.add_name_u16(name_u16)?;
-                        let ic = fc.alloc_ic_slot()?;
-                        fc.emit_u32_u32(Op::SetGlobal, name_idx, ic);
-                        fc.emit(Op::Pop);
-                    }
-                    _ => {
-                        fc.emit(Op::Pop);
-                    }
-                }
+            // §15.7.15 BindingClassDeclarationEvaluation: InitializeBoundName.
+            if let Some(name) = class.name {
+                compile_pattern_store(fc, prog, analysis, func_scopes, name, VarKind::Let)?;
             } else {
                 fc.emit(Op::Pop);
             }

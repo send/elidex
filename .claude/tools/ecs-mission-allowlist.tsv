@@ -18,7 +18,6 @@ N	-	crates/api/elidex-api-sw/src/sync.rs	//! Background Sync (WICG proposal — 
 D	#11-design-docs-browser-lineage-rationale	crates/core/elidex-ecs/src/dom/mod.rs	/// This is the Servo-style version cache invalidation mechanism: any tree
 T	#11-core-browser-parity-deviations	crates/core/elidex-plugin/src/shorthand.rs	/// §6.7.2 step 2). Verified vs Blink: `column-rule: medium none currentcolor`
 N	-	crates/core/elidex-render/src/builder/walk.rs	// without style emitted no chrome/transform/clip pre-C-1 — preserved).
-N	-	crates/core/elidex-render/src/builder/walk.rs	// ── Chrome + overflow clip + content, emitted over a per-entity *fragment
 T	#11-core-browser-parity-deviations	crates/css/elidex-css-anim/src/parse.rs	// Browsers accept unitless 0 for backwards compatibility with
 T	#11-core-browser-parity-deviations	crates/css/elidex-style/src/tests/shorthand.rs	// K+P (CSS-wide keyword + physical) ⇒ "". The Blink-faithful `initial`-omit
 N	-	crates/css/elidex-style/src/tests/shorthand.rs	// gap — INTENTIONAL Blink divergence. Blink returns "initial 4px" here, but

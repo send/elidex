@@ -8,6 +8,7 @@
 //! [`super::inline::emit_inline_run`] routes between the two on `InlineFlow` presence.
 
 use elidex_ecs::{EcsDom, Entity, InlineFlow, InlineFlowRun, InlineFragment};
+use elidex_layout_block::positioned::ColumnPart;
 use elidex_plugin::transform_math::Perspective;
 use elidex_plugin::{
     ComputedStyle, Direction, TextOrientation, TextTransform, Visibility, WritingMode,
@@ -103,12 +104,25 @@ pub(super) fn emit_inline_flow(
         let Ok(flow) = dom.world().get::<&InlineFlow>(first) else {
             return;
         };
-        for line in flow
+        let in_columns = !ctx.columns.effects.is_empty();
+        // The column whose effects are open, and whether anything of it is seen.
+        let mut opened = None;
+        for (column, line) in flow
             .fragments
             .iter()
             .filter(|frag| fragment_matches_page(frag, expected))
-            .flat_map(|frag| frag.lines.iter())
+            .flat_map(|frag| frag.lines.iter().map(|line| (frag.column, line)))
         {
+            if in_columns {
+                let is_seen = match opened {
+                    Some((of, is_seen)) if of == column => is_seen,
+                    _ => ctx.open_effects(ColumnPart::Line(first, column)).is_some(),
+                };
+                opened = Some((column, is_seen));
+                if !is_seen {
+                    continue;
+                }
+            }
             // Split the line's runs: `Text` runs (bidi-reordered for paint) vs atomics
             // (collected here, `walk()`-ed after the flow borrow drops — Option (c):
             // atomics are NOT in the reorder adapter, they paint at their baked box).
@@ -213,7 +227,9 @@ pub(super) fn emit_inline_flow(
     // `LayoutBox` — the same depth/perspective/in_transform a block child gets
     // (`paint_non_sc` walks block children at `depth + 1`).
     for atomic in atomics {
-        walk(ctx, atomic, depth + 1, child_perspective, in_transform);
+        ctx.paint_child(atomic, child_perspective, |ctx, perspective, columns| {
+            walk(ctx, atomic, depth + 1, perspective, in_transform, columns);
+        });
     }
 }
 

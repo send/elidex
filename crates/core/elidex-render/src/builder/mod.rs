@@ -9,6 +9,7 @@
 
 mod bidi;
 mod canvas;
+mod columns;
 mod form;
 mod glyph;
 mod inline;
@@ -158,6 +159,7 @@ pub fn build_display_list_with_scroll(
         canvas_source: canvas.map(|c| c.source),
         expected_generation: None,
         continuation_entities: None,
+        columns: columns::PaintColumns::default(),
     };
     if let Some(document) = dom.document_root() {
         walk(
@@ -166,6 +168,7 @@ pub fn build_display_list_with_scroll(
             0,
             &elidex_plugin::transform_math::Perspective::default(),
             false,
+            None,
         );
     }
 

@@ -4,6 +4,7 @@ use elidex_plugin::{EdgeSizes, Rect};
 
 mod basic;
 mod canvas;
+mod columns;
 mod counter;
 mod display_types;
 mod document_root;
