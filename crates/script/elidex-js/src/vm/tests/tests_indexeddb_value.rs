@@ -440,6 +440,64 @@ fn no_error_object_is_stored() {
     });
 }
 
+/// Every kind of object the clone step passes on: the JSON storage form holds
+/// the kinds below the line, and an object of any other kind is refused by name,
+/// not stored as something else (VM-defined; `#11-idb-structured-clone-storage`).
+#[test]
+fn an_object_the_storage_form_cannot_hold_is_refused() {
+    with_vm(|vm| {
+        vm.eval(
+            r"globalThis.__log = [];
+             const refused = [
+                 ['a Map', new Map([[1, 2]])],
+                 ['a Set', new Set([1])],
+                 ['a Date', new Date(0)],
+                 ['a RegExp', /a/g],
+                 ['an Error', new Error('m')],
+                 ['an ArrayBuffer', new ArrayBuffer(1)],
+                 ['a typed array', new Uint8Array(1)],
+                 ['a DataView', new DataView(new ArrayBuffer(1))],
+                 ['a Blob', new Blob(['x'])],
+                 ['a BigInt object', Object(1n)],
+             ];
+             const held = [{ x: 1 }, [1], new Number(1), new String('s'), new Boolean(false)];
+             const attempt = (store, value) => {
+                 try {
+                     const r = store.get((store.put(value, 1), 1));
+                     return new Promise((resolve) => {
+                         r.onsuccess = () => resolve('stored ' + JSON.stringify(r.result));
+                     });
+                 } catch (e) { return e.name + ': ' + e.message.split(' is not yet')[0]; }
+             };
+             const run = async (key) => {
+                 refused.push(['a CryptoKey', key]);
+                 const open = indexedDB.open('db_kinds', 1);
+                 open.onupgradeneeded = () => {
+                     const store = open.result.createObjectStore('s');
+                     for (const [name, value] of refused) {
+                         for (const v of [value, { a: value }, [[value]]]) {
+                             const got = attempt(store, v);
+                             if (got !== 'DataCloneError: ' + name) {
+                                 Promise.resolve(got).then((g) => __log.push(name + ' -> ' + g));
+                             }
+                         }
+                     }
+                     for (const v of held) {
+                         Promise.resolve(attempt(store, v)).then((g) => __log.push(g));
+                     }
+                 };
+             };
+             crypto.subtle.importKey('raw', new Uint8Array(16), 'AES-CTR', false, ['encrypt'])
+                 .then(run).catch((e) => __log.push('setup ' + e.name + ' ' + e.message));",
+        )
+        .unwrap();
+        assert_eq!(
+            eval_string(vm, "globalThis.__log.join('\n')"),
+            "stored {\"x\":1}\nstored [1]\nstored 1\nstored \"s\"\nstored false"
+        );
+    });
+}
+
 /// T-IDB-MSG: the clone step converts a `message` that is a function, so the
 /// refusal is that of the storable check.
 #[test]
