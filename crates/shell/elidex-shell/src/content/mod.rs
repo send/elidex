@@ -796,6 +796,9 @@ mod top_level_framing_header_tests;
 mod iframe_message_tests;
 
 #[cfg(test)]
+mod location_replace_tests;
+
+#[cfg(test)]
 #[path = "../content_eh_attrs_bind_tests.rs"]
 mod eh_attrs_bind_tests;
 
