@@ -262,3 +262,16 @@ fn dynamic_core_grammar_boundaries() {
         ));
     }
 }
+
+#[test]
+fn escaped_surrogate_pairs_in_group_names() {
+    // ECMA-262 §22.2.1 uses +UnicodeMode for escapes in names even without /u.
+    let script = r"
+        RegExp('(?<\\uD835\\uDC9C>x)\\k<\\u{1D49C}>').test('xx') &&
+        /(?<a\u{1D49C}>x)\k<a\uD835\uDC9C>/.test('xx') &&
+        'x'.search('(?<\\uD835\\uDC9C>x)') === 0
+    ";
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    assert!(eval_bool(script));
+    check_core(script);
+}
