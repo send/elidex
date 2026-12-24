@@ -462,3 +462,20 @@ fn composed_path_mutations_do_not_reach_later_reads_or_listeners() {
         "true,4,true,true,0,true"
     );
 }
+
+#[test]
+fn script_load_at_the_window_targets_the_window() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        let result='';
+        window.addEventListener('load',e=>{
+            result=[e.target===window,e.currentTarget===window].join(',');
+        });
+        window.dispatchEvent(new Event('load'));
+        result;
+    "
+        ),
+        "true,true"
+    );
+}
