@@ -3,12 +3,10 @@
 use super::{
     append, replacement_for_match, resolve_replacer, stringify_result, MatchRecord, Replacer,
 };
-use crate::vm::natives_regexp::{exec_on_subject, named_groups, run_regexp};
+use crate::vm::natives_regexp::{exec_on_subject, named_groups, ordinary_flags, run_regexp};
 use crate::vm::natives_string::{get_regexp_last_index, set_regexp_last_index};
-use crate::vm::value::{
-    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
-};
-use crate::vm::{array_like, coerce, shape::PropertyAttrs};
+use crate::vm::value::{JsValue, NativeContext, ObjectId, PropertyKey, StringId, VmError};
+use crate::vm::{array_like, coerce};
 
 #[derive(Clone, Copy)]
 struct Search {
@@ -28,8 +26,13 @@ pub(crate) fn replace(
     };
     let string = ctx.to_string_val(array_like::arg(args, 0))?;
     let replacer = resolve_replacer(ctx, array_like::arg(args, 1))?;
-    let value = ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.flags))?;
-    let flags = stringify_result(ctx, value)?;
+    let original = ordinary_flags(ctx, id);
+    let flags = if let Some(f) = original {
+        f
+    } else {
+        let value = ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.flags))?;
+        stringify_result(ctx, value)?
+    };
     let units = ctx.get_u16(flags);
     let search = Search {
         id,
@@ -48,44 +51,12 @@ pub(crate) fn replace(
     }
     let ctx = &mut NativeContext::new_call(&mut roots);
     let mut output = Vec::new();
-    if ordinary(ctx, id, flags) {
+    if original.is_some() {
         builtin(ctx, search, &subject, &replacer, &mut output)?;
     } else {
         observable(ctx, search, &subject, &replacer, &mut output)?;
     }
     Ok(JsValue::String(ctx.intern_utf16(&output)))
-}
-
-// Recheck after all coercions and the lastIndex reset on every invocation.
-// Literals have exactly source, flags (both immutable data) and lastIndex.
-// The initial prototype shape excludes any flags/global/unicode getter.
-// Also check exec identity because a data write can preserve the shape.
-// No code can change these slots between native matches during collection.
-fn ordinary(ctx: &NativeContext<'_>, id: ObjectId, flags: StringId) -> bool {
-    let obj = ctx.get_object(id);
-    let ObjectKind::RegExp {
-        flags: original, ..
-    } = &obj.kind
-    else {
-        return false;
-    };
-    let Some(proto) = ctx.vm.regexp_prototype else {
-        return false;
-    };
-    let Some(shape) = obj.storage.shape_id() else {
-        return false;
-    };
-    let methods = &ctx.get_object(proto).storage;
-    let keys = &ctx.vm.well_known;
-    let shapes = &ctx.vm.shapes;
-    obj.prototype == Some(proto)
-        && flags == *original
-        && shapes[shape as usize].property_count() == 3
-        && methods.shape_id().is_some()
-        && methods.shape_id() == ctx.vm.regexp_initial_shape
-        && matches!(methods.get(PropertyKey::String(keys.exec), shapes), Some((PropertyValue::Data(JsValue::Object(f)), _)) if Some(*f)==ctx.vm.regexp_exec)
-        && matches!(obj.storage.get(PropertyKey::String(keys.flags), shapes), Some((PropertyValue::Data(JsValue::String(s)), PropertyAttrs::BUILTIN)) if *s == flags)
-        && matches!(obj.storage.get(PropertyKey::String(keys.last_index), shapes), Some((PropertyValue::Data(JsValue::Number(_)), a)) if a.writable)
 }
 
 /// §22.2.7.3 AdvanceStringIndex, measured in UTF-16 code units.

@@ -82,7 +82,7 @@ fn nested_var_declarations_are_global() {
 }
 
 /// S4: CreateGlobalVarBinding and CreateGlobalFunctionBinding make
-/// { W, E, ¬C } properties (§9.1.1.4.16 step 6.a, §9.1.1.4.17 step 4.a).
+/// { W, E, ¬C } properties (§9.1.1.4.16 steps 5.a and 5.b, §9.1.1.4.17 step 4.a).
 #[test]
 fn declared_names_are_writable_enumerable_and_permanent() {
     check_after(
