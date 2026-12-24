@@ -25,6 +25,7 @@ pub mod ipc;
 mod key_dispatch;
 pub(crate) mod key_map;
 mod pipeline;
+mod shortcuts;
 mod task_turn;
 pub use pipeline::{build_pipeline_interactive, PreEvalFrameState};
 // `pub(crate)` builders keep their crate-only visibility across the move — the

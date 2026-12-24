@@ -37,6 +37,7 @@ mod tree_clone;
 
 pub use attribute::AttributeWrite;
 pub use geometry::{FragmentView, ScreenGeometry};
+pub use global_root::TRANSIENT_ACTIVATION_DURATION;
 pub use mutation_event::{AdoptedContents, CloneScope, MutationDispatcher, MutationEvent};
 pub use node_document::NewNodeOwner;
 pub use tree::{FragmentInsertion, TemplateContentsWalk};

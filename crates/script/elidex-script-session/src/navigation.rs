@@ -17,11 +17,14 @@
 //!
 //! `window.open` (WHATWG HTML §7.2.2.1) rides the same model with two more
 //! intent types — [`OpenTabRequest`] (popup / `_blank`) and
-//! [`NamedFrameNavigation`] (named target) — plus the pure
-//! [`window_open_disposition`] function that owns the spec's target dispatch
-//! and its sandbox gates (§7.3.1.7 / §7.4.2.4), so every engine routes one
-//! decision function into the channels rather than open-coding the gate.
+//! [`NamedFrameNavigation`] (named target) — plus [`resolve_window_open`], which
+//! every engine calls to route a request into the channels. It reads and consumes
+//! the user activation around the pure [`window_open_disposition`], the owner of
+//! the spec's target dispatch and its sandbox gates (§7.3.1.7 / §7.4.2.4).
 
+use std::time::Instant;
+
+use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::sandbox;
 use elidex_plugin::SandboxingFlagSet;
 
@@ -36,8 +39,8 @@ pub enum NavigationType {
     /// `location.href = …` / `location.assign()` / `<a href>` — push a new entry.
     Push,
     /// `location.replace()`, and `location.href = …` / `location.assign()` while the
-    /// document is not completely loaded — replace the current entry (historyHandling
-    /// "replace").
+    /// document is not completely loaded and its Window has no transient activation —
+    /// replace the current entry (historyHandling "replace").
     Replace,
     /// `location.reload()` — a distinct algorithm (HTML §7.4.3 Reloading and
     /// traversing), `isSameDocument=false` (never takes the fragment no-rebuild path).
@@ -66,7 +69,7 @@ pub struct NavigationRequest {
     pub url: String,
     /// The navigation type ([`NavigationType`]) the setter recorded — `Push`
     /// (`href=`/`assign`/`<a href>`), `Replace` (`replace()`, and `href=`/`assign`
-    /// while the document is not completely loaded), or `Reload` (`reload()`). The
+    /// where [`location_navigation_type`] replaces), or `Reload` (`reload()`). The
     /// shell drains map it to a history-cursor effect (reload → no cursor advance).
     pub nav_type: NavigationType,
 }
@@ -237,18 +240,15 @@ pub enum WindowOpenDisposition {
 }
 
 /// The history handling of *Location-object navigate* (HTML §7.2.4), step 3: a
-/// document that is not completely loaded replaces its session-history entry,
-/// whatever the caller `requested`.
-///
-/// The step's other condition, transient activation, is not tracked
-/// (`#11-transient-activation-tracking`); no input is handled before the document is
-/// completely loaded.
+/// document that is not completely loaded, and whose Window has no transient
+/// activation, replaces its session-history entry, whatever the caller `requested`.
 #[must_use]
 pub fn location_navigation_type(
     requested: NavigationType,
     completely_loaded: bool,
+    has_transient_activation: bool,
 ) -> NavigationType {
-    if completely_loaded {
+    if completely_loaded || has_transient_activation {
         requested
     } else {
         NavigationType::Replace
@@ -258,8 +258,7 @@ pub fn location_navigation_type(
 /// The `window.open` target dispatch (WHATWG HTML §7.3.1.7 *the rules for
 /// choosing a navigable*), composed with its sandbox gates over the
 /// call-time `(target, flags, activation)` facts — a pure engine-independent
-/// decision function; the engine natives only marshal arguments in and
-/// enqueue per the returned disposition.
+/// decision function. [`resolve_window_open`] is its entry for the engines.
 ///
 /// - Keyword matching is ASCII case-insensitive per §7.3.1.7 ("an ASCII
 ///   case-insensitive match for `_blank`" etc.); a non-keyword target —
@@ -272,10 +271,8 @@ pub fn location_navigation_type(
 ///   `currentNavigable` for `_self` without consulting the sandboxing flag
 ///   set).
 /// - `_parent`/`_top` gate on [`sandbox::top_navigation_allowed`]
-///   (§7.4.2.4 *allowed by sandboxing to navigate* steps 3.2/3.3, the
-///   2-flag pair); callers pass their own transient-activation fact
-///   (script-initiated `window.open` passes `false` — the conservative
-///   constant).
+///   (§7.4.2.4 *allowed by sandboxing to navigate* steps 3.1/3.2, the
+///   2-flag pair).
 /// - `_blank` gates on [`sandbox::popups_allowed`] (§7.3.1.7 step 8's
 ///   *sandboxed auxiliary navigation* case).
 /// - A named target is **never blocked at enqueue** — the aux-nav flag
@@ -310,6 +307,34 @@ pub fn window_open_disposition(
     }
 }
 
+/// Decide a `window.open` call (WHATWG HTML §7.2.2.1 step 13) made at `now` by
+/// the document of `source`, its DOM and its Window; `None` when no document is
+/// bound.
+///
+/// Reads the Window's transient activation, asks [`window_open_disposition`], and
+/// consumes the activation of this Window when a new tab opens (§7.3.1.7 step 8,
+/// third case, substep 1). The owner of the other Windows of the tree consumes
+/// theirs when it takes the request from the channel. For a
+/// [`WindowOpenDisposition::Named`] target nothing is consumed here: whether a new
+/// tab opens is known after the search for the name.
+#[must_use]
+pub fn resolve_window_open(
+    source: Option<(&mut EcsDom, Entity)>,
+    target: &str,
+    flags: SandboxingFlagSet,
+    now: Instant,
+) -> WindowOpenDisposition {
+    let Some((dom, window)) = source else {
+        return window_open_disposition(target, flags, false);
+    };
+    let active = dom.has_transient_activation(window, now);
+    let disposition = window_open_disposition(target, flags, active);
+    if disposition == WindowOpenDisposition::OpenTab {
+        dom.consume_user_activation(window);
+    }
+    disposition
+}
+
 #[cfg(test)]
 mod tests {
     use elidex_plugin::parse_sandboxing_directive;
@@ -321,12 +346,90 @@ mod tests {
     const MAX_RESTRICTION: SandboxingFlagSet = SandboxingFlagSet::all_represented();
 
     #[test]
-    fn a_location_navigation_replaces_until_the_document_is_completely_loaded() {
+    fn a_location_navigation_replaces_while_loading_without_activation() {
         use NavigationType::{Push, Replace};
-        for requested in [Push, Replace] {
-            assert_eq!(location_navigation_type(requested, false), Replace);
-            assert_eq!(location_navigation_type(requested, true), requested);
+        for (requested, completely_loaded, active, expected) in [
+            (Push, false, false, Replace),
+            (Push, false, true, Push),
+            (Push, true, false, Push),
+            (Push, true, true, Push),
+            (Replace, false, false, Replace),
+            (Replace, false, true, Replace),
+            (Replace, true, false, Replace),
+            (Replace, true, true, Replace),
+        ] {
+            assert_eq!(
+                location_navigation_type(requested, completely_loaded, active),
+                expected,
+                "{requested:?}, loaded = {completely_loaded}, active = {active}"
+            );
         }
+    }
+
+    #[test]
+    fn an_open_consumes_the_activation_only_for_a_new_tab() {
+        let by_activation = parse_sandboxing_directive("allow-top-navigation-by-user-activation");
+        for (target, flags, expected, active_after) in [
+            ("_blank", UNSANDBOXED, D::OpenTab, false),
+            ("", UNSANDBOXED, D::OpenTab, false),
+            ("_blank", MAX_RESTRICTION, D::Blocked, true),
+            ("_self", UNSANDBOXED, D::SelfNavigate, true),
+            ("_top", by_activation, D::TopNavigate, true),
+            ("_top", MAX_RESTRICTION, D::Blocked, true),
+            (
+                "name",
+                UNSANDBOXED,
+                D::Named {
+                    aux_nav_allowed: true,
+                },
+                true,
+            ),
+            (
+                "name",
+                MAX_RESTRICTION,
+                D::Named {
+                    aux_nav_allowed: false,
+                },
+                true,
+            ),
+        ] {
+            let mut dom = EcsDom::new();
+            let window = dom.create_window_root();
+            let now = Instant::now();
+            dom.notify_user_activation(window, now);
+            assert_eq!(
+                resolve_window_open(Some((&mut dom, window)), target, flags, now),
+                expected,
+                "{target:?}"
+            );
+            assert_eq!(
+                dom.has_transient_activation(window, now),
+                active_after,
+                "{target:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_open_reads_the_activation_of_its_window() {
+        let flags = parse_sandboxing_directive("allow-top-navigation-by-user-activation");
+        let now = Instant::now();
+        let mut dom = EcsDom::new();
+        let window = dom.create_window_root();
+        assert_eq!(
+            resolve_window_open(Some((&mut dom, window)), "_top", flags, now),
+            D::Blocked
+        );
+        dom.notify_user_activation(window, now);
+        assert_eq!(
+            resolve_window_open(Some((&mut dom, window)), "_top", flags, now),
+            D::TopNavigate
+        );
+        assert_eq!(resolve_window_open(None, "_top", flags, now), D::Blocked);
+        assert_eq!(
+            resolve_window_open(None, "_blank", UNSANDBOXED, now),
+            D::OpenTab
+        );
     }
 
     #[test]
@@ -395,7 +498,7 @@ mod tests {
 
     #[test]
     fn parent_and_top_track_top_navigation_allowed() {
-        // §7.4.2.4 steps 3.2/3.3 — the 2-flag pair with the activation
+        // §7.4.2.4 steps 3.1/3.2 — the 2-flag pair with the activation
         // parameter (the full truth table over the predicate itself lives
         // in elidex-plugin; this pins the dispatch arm's wiring).
         let by_ua = "allow-top-navigation-by-user-activation";

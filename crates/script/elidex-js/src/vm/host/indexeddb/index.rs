@@ -1,7 +1,8 @@
 //! IDBIndex (W3C IndexedDB §4.6 / §6.3).
 //!
 //! An index is a secondary access path into an object store.  Its retrieval
-//! operations (`get` / `getKey` / `getAll` / `getAllKeys` / `count`) and
+//! operations (`get` / `getKey` / `count`; `getAll` and its siblings are in
+//! [`super::retrieve`]) and
 //! cursor openers mirror the `IDBObjectStore` one-shot pattern (brand-check →
 //! `require_active` → range/key marshal → an owned `RequestOperation` →
 //! `request::issue`), differing only in the index operation variants
@@ -76,7 +77,7 @@ pub(super) fn get_or_create_index_handle(
 }
 
 /// Brand-check that `this` is an `IDBIndex`.
-fn require_index_this(
+pub(super) fn require_index_this(
     ctx: &NativeContext<'_>,
     this: JsValue,
     member: &str,
@@ -93,7 +94,7 @@ fn require_index_this(
 
 /// `(db_name, store_name, index_name, transaction)` for an index handle — the
 /// resolved context for a retrieval / cursor operation.
-fn index_ctx(
+pub(super) fn index_ctx(
     ctx: &NativeContext<'_>,
     index_id: ObjectId,
 ) -> Result<(String, String, String, ObjectId), VmError> {
@@ -131,18 +132,30 @@ fn op_ctx(
 ) -> Result<(String, String, String, ObjectId), VmError> {
     let (db, store, index, txn) = index_ctx(ctx, index_id)?;
     object_store::require_active(ctx, txn, method)?;
+    require_index_live(ctx, &db, &store, &index, method)?;
+    Ok((db, store, index, txn))
+}
+
+/// Throw `InvalidStateError` if the index or its object store has been deleted.
+pub(super) fn require_index_live(
+    ctx: &mut NativeContext<'_>,
+    db: &str,
+    store: &str,
+    index: &str,
+    method: &str,
+) -> Result<(), VmError> {
     let backend = ctx.vm.require_idb_backend()?;
     // A `NotFoundError` from either probe is the store/index-deleted case
     // (→ InvalidStateError); any other backend error is a real failure that
     // must surface as itself rather than be masked as a deletion.
     let deleted_msg = format!("IDBIndex.{method}: the index or its object store has been deleted");
-    if let Err(e) = backend.get_store_meta(&db, &store) {
+    if let Err(e) = backend.get_store_meta(db, store) {
         return Err(value::deleted_or_throw(ctx, &e, &deleted_msg));
     }
-    if let Err(e) = elidex_indexeddb::index::get_index_meta(&backend, &db, &store, &index) {
+    if let Err(e) = elidex_indexeddb::index::get_index_meta(&backend, db, store, index) {
         return Err(value::deleted_or_throw(ctx, &e, &deleted_msg));
     }
-    Ok((db, store, index, txn))
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -268,52 +281,6 @@ pub(crate) fn native_index_get_key(
             index_name: index,
         },
         query,
-    };
-    request::issue(ctx, index_id, txn, op, None)
-}
-
-/// `index.getAll(query?, count?)` (§6.3).
-pub(crate) fn native_index_get_all(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let index_id = require_index_this(ctx, this, "getAll")?;
-    let (db, store, index, txn) = op_ctx(ctx, index_id, "getAll")?;
-    let query = args.first().copied().unwrap_or(JsValue::Undefined);
-    let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
-    let count = object_store::optional_count(ctx, args.get(1).copied())?;
-    let op = RequestOperation::GetAll {
-        source: RecordSource::Index {
-            db_name: db,
-            store_name: store,
-            index_name: index,
-        },
-        range,
-        count,
-    };
-    request::issue(ctx, index_id, txn, op, None)
-}
-
-/// `index.getAllKeys(query?, count?)` (§6.3).
-pub(crate) fn native_index_get_all_keys(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let index_id = require_index_this(ctx, this, "getAllKeys")?;
-    let (db, store, index, txn) = op_ctx(ctx, index_id, "getAllKeys")?;
-    let query = args.first().copied().unwrap_or(JsValue::Undefined);
-    let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
-    let count = object_store::optional_count(ctx, args.get(1).copied())?;
-    let op = RequestOperation::GetAllKeys {
-        source: RecordSource::Index {
-            db_name: db,
-            store_name: store,
-            index_name: index,
-        },
-        range,
-        count,
     };
     request::issue(ctx, index_id, txn, op, None)
 }

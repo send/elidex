@@ -140,6 +140,19 @@ pub(super) fn idb_index(
     }
 }
 
+pub(super) fn idb_record(
+    obj_idx: u32,
+    idb_record_states: &HashMap<ObjectId, crate::vm::host::indexeddb::IdbRecordState>,
+    obj_marks: &mut [u64],
+    work: &mut Vec<u32>,
+) {
+    if let Some(state) = idb_record_states.get(&ObjectId(obj_idx)) {
+        mark_value(state.key, obj_marks, work);
+        mark_value(state.primary_key, obj_marks, work);
+        mark_value(state.value, obj_marks, work);
+    }
+}
+
 pub(super) fn idb_cursor(
     obj_idx: u32,
     idb_cursor_states: &HashMap<ObjectId, crate::vm::host::indexeddb::IdbCursorState>,

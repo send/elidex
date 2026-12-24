@@ -12,6 +12,7 @@ use elidex_render::DisplayList;
 use super::hover;
 use super::render::handle_redraw;
 use super::App;
+use crate::shortcuts::{browser_shortcut, BrowserShortcut};
 
 pub(crate) trait ActiveAccessibilityAdapter {
     fn update_if_active(&mut self, update: impl FnOnce() -> accesskit::TreeUpdate);
@@ -241,41 +242,40 @@ impl App {
         key_event: &winit::event::KeyEvent,
         address_focused: bool,
     ) {
-        if key_event.state == ElementState::Pressed {
-            let mods = self
-                .interactive
+        let (key, code) =
+            crate::key_map::winit_key_to_dom(&key_event.logical_key, key_event.physical_key);
+        let mods = Self::to_modifier_state(
+            self.interactive
                 .as_ref()
                 .map(|i| i.modifiers.state())
-                .unwrap_or_default();
-            if mods.alt_key() {
-                // Alt+Left / Alt+Right = keyboard Back/Forward: route through the
-                // same peek-then-commit traversal path as the toolbar buttons + JS
-                // history (`traverse_to` → `resolve_traversal`), so a same-document
-                // keyboard traversal restores in place (One-issue-one-way).
-                let peeked = match &key_event.logical_key {
-                    winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowLeft) => {
-                        self.interactive.as_ref().and_then(|i| {
-                            i.nav_controller
-                                .peek_back()
-                                .map(|(idx, u)| (idx, u.clone()))
-                        })
-                    }
-                    winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowRight) => {
-                        self.interactive.as_ref().and_then(|i| {
-                            i.nav_controller
-                                .peek_forward()
-                                .map(|(idx, u)| (idx, u.clone()))
-                        })
-                    }
-                    _ => None,
-                };
-                if let Some((target_index, url)) = peeked {
-                    self.traverse_to(target_index, &url);
-                    if let Some(s) = &self.render_state {
-                        s.window.request_redraw();
-                    }
-                    return;
+                .unwrap_or_default(),
+        );
+
+        if key_event.state == ElementState::Pressed {
+            // Keyboard Back/Forward: route through the same peek-then-commit
+            // traversal path as the toolbar buttons + JS history (`traverse_to` →
+            // `resolve_traversal`), so a same-document keyboard traversal restores
+            // in place (One-issue-one-way). There are no tabs for the other
+            // shortcuts to act on.
+            let peeked = match browser_shortcut(&key, mods) {
+                Some(BrowserShortcut::Back) => self.interactive.as_ref().and_then(|i| {
+                    i.nav_controller
+                        .peek_back()
+                        .map(|(idx, u)| (idx, u.clone()))
+                }),
+                Some(BrowserShortcut::Forward) => self.interactive.as_ref().and_then(|i| {
+                    i.nav_controller
+                        .peek_forward()
+                        .map(|(idx, u)| (idx, u.clone()))
+                }),
+                _ => None,
+            };
+            if let Some((target_index, url)) = peeked {
+                self.traverse_to(target_index, &url);
+                if let Some(s) = &self.render_state {
+                    s.window.request_redraw();
                 }
+                return;
             }
         }
 
@@ -292,21 +292,14 @@ impl App {
             } else {
                 "keyup"
             };
-            let (key, code) =
-                crate::key_map::winit_key_to_dom(&key_event.logical_key, key_event.physical_key);
-            let mods = self
-                .interactive
-                .as_ref()
-                .map(|i| i.modifiers.state())
-                .unwrap_or_default();
             let init = elidex_plugin::KeyboardEventInit {
                 key,
                 code,
                 repeat: key_event.repeat,
-                alt_key: mods.alt_key(),
-                ctrl_key: mods.control_key(),
-                meta_key: mods.super_key(),
-                shift_key: mods.shift_key(),
+                alt_key: mods.alt,
+                ctrl_key: mods.ctrl,
+                meta_key: mods.meta,
+                shift_key: mods.shift,
             };
             self.handle_keyboard(event_type, init);
             if let Some(s) = &self.render_state {
