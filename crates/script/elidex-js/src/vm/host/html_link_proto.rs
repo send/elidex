@@ -39,6 +39,7 @@ impl VmInner {
             extensible: true,
         });
         self.html_link_prototype = Some(proto_id);
+        self.install_rel(proto_id);
 
         self.install_html_link_string_reflect(proto_id);
         self.install_html_link_enumerated_reflect(proto_id);

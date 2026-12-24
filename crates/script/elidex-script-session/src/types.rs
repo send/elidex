@@ -225,6 +225,8 @@ pub enum DomApiErrorKind {
     InvalidCharacterError,
     /// An attribute is already in use by another element (`InUseAttributeError`).
     InUseAttributeError,
+    /// The object cannot be modified in its current position (HTML §3.2.7).
+    NoModificationAllowedError,
     /// The operation is not supported (`NotSupportedError`).
     NotSupportedError,
     /// An unclassified error.
@@ -242,6 +244,7 @@ impl fmt::Display for DomApiErrorKind {
             Self::TypeError => f.write_str("TypeError"),
             Self::IndexSizeError => f.write_str("IndexSizeError"),
             Self::InvalidCharacterError => f.write_str("InvalidCharacterError"),
+            Self::NoModificationAllowedError => f.write_str("NoModificationAllowedError"),
             Self::InUseAttributeError => f.write_str("InUseAttributeError"),
             Self::NotSupportedError => f.write_str("NotSupportedError"),
             Self::Other => f.write_str("Error"),

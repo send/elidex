@@ -30,12 +30,10 @@ use super::super::value::{JsValue, NativeContext, ObjectId, VmError};
 use super::super::{NativeFn, VmInner};
 use super::dom_bridge::{coerce_first_arg_to_string_id, invoke_dom_api};
 
-/// Install the 11 IDL accessor pairs + `toString()` method on a
-/// hyperlink-bearing prototype (anchor / area).
+/// HyperlinkElementUtils shared between HTML and SVG (HTML §4.6.5).
 pub(super) fn install_hyperlink_url_accessors(vm: &mut VmInner, proto_id: ObjectId) {
     // Read-write accessors.  `origin` is read-only (no setter).
-    let rw_pairs: [(&'static str, NativeFn, Option<NativeFn>); 11] = [
-        ("href", hyperlink_get_href, Some(hyperlink_set_href)),
+    let rw_pairs: [(&'static str, NativeFn, Option<NativeFn>); 10] = [
         ("origin", hyperlink_get_origin, None),
         (
             "protocol",
@@ -77,7 +75,17 @@ pub(super) fn install_hyperlink_url_accessors(vm: &mut VmInner, proto_id: Object
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
     }
-    // `toString()` — alias for `href` getter per HTML §4.6.5.
+}
+
+/// HTMLHyperlinkElementUtils has a stringifier. SVGURIReference does not.
+pub(super) fn install_html_url_string(vm: &mut VmInner, proto_id: ObjectId) {
+    vm.install_accessor_pair(
+        proto_id,
+        vm.well_known.href,
+        hyperlink_get_href,
+        Some(hyperlink_set_href),
+        shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+    );
     let sid = vm.strings.intern("toString");
     vm.install_native_method(
         proto_id,

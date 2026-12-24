@@ -35,6 +35,7 @@ mod tests_call_spread_layout;
 mod tests_callframe_construct_mode;
 #[cfg(feature = "engine")]
 mod tests_canvas;
+mod tests_captured_bindings;
 mod tests_catch_pattern;
 mod tests_character_data;
 mod tests_child_node_mixin;
@@ -108,6 +109,7 @@ mod tests_file_api;
 mod tests_file_reader_events;
 mod tests_for_await;
 mod tests_forbidden_headers;
+mod tests_foreign_prototypes;
 mod tests_form_control_reconciliation;
 mod tests_form_data;
 mod tests_form_submit;
