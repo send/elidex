@@ -440,6 +440,59 @@ fn no_error_object_is_stored() {
     });
 }
 
+/// A record whose key holds U+0000 is listed like any other, in key order, by
+/// the object store and by an index.
+#[test]
+fn a_key_that_holds_u0000_is_listed() {
+    with_vm(|vm| {
+        vm.eval(
+            r"globalThis.__log = [];
+             const show = (k) => JSON.stringify(k).replaceAll('\uFFFF', '~');
+             const open = indexedDB.open('db_nul', 1);
+             open.onupgradeneeded = () => {
+                 const store = open.result.createObjectStore('s');
+                 const index = store.createIndex('i', 'k');
+                 const keys = [['a\0'], 'a\u0001', 'a\0b', ['a', 1], 'a\0', '\0\uFFFF', 'a', 'a\uFFFF'];
+                 for (const k of keys) store.put({ k }, k);
+                 const log = (name, r) => {
+                     r.onsuccess = () => __log.push(name + ' ' + show(r.result));
+                     r.onerror = () => __log.push(name + ' ' + r.error.name);
+                 };
+                 for (const [name, source] of [['store', store], ['index', index]]) {
+                     log(name + ' keys', source.getAllKeys());
+                     log(name + ' range', source.getAllKeys(IDBKeyRange.bound('a', 'a\0b', true)));
+                     log(name + ' getKey', source.getKey('a\0'));
+                     log(name + ' first', source.getKey(IDBKeyRange.lowerBound('a', true)));
+                     const walked = [];
+                     const r = source.openKeyCursor();
+                     r.onsuccess = () => {
+                         const c = r.result;
+                         if (!c) { __log.push(name + ' cursor ' + show(walked)); return; }
+                         walked.push(c.key);
+                         if (c.key === 'a') c.continue('a\0b'); else c.continue();
+                     };
+                 }
+                 const sorted = keys.slice().sort((a, b) => indexedDB.cmp(a, b));
+                 __log.push('cmp ' + show(sorted));
+             };",
+        )
+        .unwrap();
+        let all = r#"["\u0000~","a","a\u0000","a\u0000b","a\u0001","a~",["a",1],["a\u0000"]]"#;
+        let walked = r#"["\u0000~","a","a\u0000b","a\u0001","a~",["a",1],["a\u0000"]]"#;
+        let mut want = vec![format!("cmp {all}")];
+        for name in ["store", "index"] {
+            want.push(format!("{name} keys {all}"));
+            want.push(format!(r#"{name} range ["a\u0000","a\u0000b"]"#));
+            want.push(format!(r#"{name} getKey "a\u0000""#));
+            want.push(format!(r#"{name} first "a\u0000""#));
+            want.push(format!("{name} cursor {walked}"));
+        }
+        want.sort();
+        let log = eval_string(vm, "globalThis.__log.sort().join('\\n')");
+        assert_eq!(log.lines().collect::<Vec<_>>(), want);
+    });
+}
+
 /// Every kind of object the clone step passes on: the JSON storage form holds
 /// the kinds below the line, and an object of any other kind is refused by name,
 /// not stored as something else (VM-defined; `#11-idb-structured-clone-storage`).
