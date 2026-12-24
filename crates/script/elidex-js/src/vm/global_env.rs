@@ -123,8 +123,7 @@ impl VmInner {
             }
         }
 
-        // Step 16. The function objects stay on the stack, where a collection
-        // finds them, until they are bound.
+        // Step 16.
         let first = self
             .stack
             .len()

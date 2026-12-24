@@ -381,8 +381,8 @@ diff: no call is reachable from `Vm::bind` or `bind_worker`. `mise run ci` green
 - M2-5 D-5 not applied (the conflict at every scope) → S10.
 - M2-6 step 8 scanned forward (first declaration wins) → S10 (`d()` → 1).
 - M2-7 `build_function_scopes` keeps root var locals → S1, S15.
-- M2-8 the closures popped before step 16 (not rooted across its allocations) → S9b (to confirm red at the
-  implementation head; if it stays green, the GC point is not reached and the cell is re-built).
+- M2-8 the closures popped before step 16: survives, no cell can tell. Steps 16 and 17 allocate no object, so nothing collects
+  there; S9b's collections are at the `Op::Closure`s, whose earlier results are on the stack.
 - M2-9 the duplicate rule lifted for the script root only → S10 (function body), S19.
 - M2-10 the script root keeps B(a)'s `Op::Closure` / `Op::SetGlobal` form → S3, S4.
 - M2-11 the walk checks only the block that holds the `var` → S21 (`{ let x21; { var x21 } }`). M2-12 the set is not

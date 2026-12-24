@@ -176,7 +176,7 @@ impl FunctionScope {
 /// Walks the scope tree and groups scopes into function boundaries.
 /// Each function scope gets local slot assignments for all bindings
 /// declared within it, except the names that a script puts on the global
-/// object ([`ScopeAnalysis::is_global_object_binding`]).
+/// object (`ScopeAnalysis::is_global_object_binding`).
 ///
 /// Scope analysis assigns each scope to its function before emission.
 pub fn build_function_scopes(analysis: &ScopeAnalysis) -> Result<Vec<FunctionScope>, CompileError> {
