@@ -168,8 +168,7 @@ fn regexp_resets_last_index() {
 #[test]
 fn error_subclass_proto_preserved() {
     let mut vm = Vm::new();
-    // `new TypeError(...)` should round-trip as a TypeError, not a
-    // plain Error.  Also verify the drop of non-standard `stack`.
+    // `new TypeError(...)` should round-trip as a TypeError, not a plain Error.
     assert!(eval_bool(
         &mut vm,
         "var e = new TypeError('boom'); var c = structuredClone(e);
