@@ -164,6 +164,7 @@ mod tests_indexeddb_microtasks;
 mod tests_indexeddb_null_query;
 mod tests_indexeddb_open_step;
 mod tests_indexeddb_scheduling;
+mod tests_indexeddb_store_handle;
 mod tests_indexeddb_upgrade;
 mod tests_indexeddb_value;
 mod tests_inner_html_mixin;
