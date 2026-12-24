@@ -8,7 +8,8 @@ use elidex_layout_block::{
 };
 use elidex_plugin::{
     AlignContent, AlignmentSafety, ComputedStyle, CssSize, Display, EdgeSizes, GridAutoFlow,
-    GridLine, JustifyContent, JustifyItems, JustifySelf, Rect, Size, TrackSize, WritingModeContext,
+    GridLine, JustifyContent, JustifyItems, JustifySelf, Rect, Size, TrackBreadth, TrackSize,
+    WritingModeContext,
 };
 
 use elidex_layout_block::block::resolve_margin;
@@ -318,11 +319,15 @@ pub(super) fn row_contributions(
 /// Convert percentage tracks to auto (CSS Grid §7.2.1).
 ///
 /// When the available size on an axis is indefinite, percentage-sized tracks
-/// are treated as auto so that intrinsic content sizing takes over.
+/// are treated as auto so that intrinsic content sizing takes over. Their maximum is written
+/// `max-content`, which §12.5 treats like `auto`: such a track is not stretched (§12.8).
 pub(crate) fn percentage_tracks_to_auto(defs: Vec<TrackSize>) -> Vec<TrackSize> {
     defs.into_iter()
         .map(|def| match def {
-            TrackSize::Percentage(_) => TrackSize::Auto,
+            TrackSize::Percentage(_) => TrackSize::MinMax(
+                Box::new(TrackBreadth::Auto),
+                Box::new(TrackBreadth::MaxContent),
+            ),
             other => other,
         })
         .collect()
@@ -351,7 +356,7 @@ pub(crate) fn build_track_definitions(
 }
 
 /// Content distribution mode for track alignment.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContentDistribution {
     Start,
     End,

@@ -18,7 +18,7 @@ value worked out by hand and not run.
 |---|---|
 | G0 | Nothing but one repair: `repeat(auto-fit, minmax(100px, 1fr))` fills the grid. The layout also counts a subgrid's padding once (see below). |
 | G1 | `auto` rows and columns share the space that is left (`align-content` / `justify-content` of `normal` or `stretch`) where the size is definite; a `0fr` track takes none of it. `max-height` works beside `height`. |
-| G2 | `min-height` and `max-height` of a grid work; a scrolling item in a row that is too high for the grid scrolls. `1fr` and `auto` rows, `align-content` and a percentage `row-gap` use the limited height: `display: grid; place-items: center; min-height: 100vh` centres its item in the window. A vertical grid obeys `min-width` and `max-width`. |
+| G2 | `min-height` and `max-height` of a grid work; a scrolling item in a row that is too high for the grid scrolls. `1fr` and `auto` rows, `align-content` and a percentage `row-gap` use the limited height: `display: grid; align-items: center; justify-items: center; min-height: 100vh` centres its item in the window (the shorthand `place-items` is not parsed: `#11-place-alignment-shorthands-missing`). A vertical grid obeys `min-width` and `max-width`. |
 | G3 | A `1fr` row in a grid with `height: auto` is as high as its content. Today it is 0 and the content overflows. |
 | G4 | A `1fr` track is not smaller than the content of an item with `min-width: auto` / `min-height: auto`: `1fr 1fr` columns of 100px with an 80px box give 80 and 20. |
 
@@ -185,7 +185,8 @@ run until G3. So a grid without a limit does not move in G2: phase 2 in main's S
 `total_row_size` goes (G2: phase 2 has that gap); `collapse_empty_auto_tracks` becomes
 `collapsed_auto_fit_tracks` (NEW, G0), which runs before sizing and returns the flags; `distribute_tracks` for rows
 runs in the space of phase 2 in every case; `add_subgrid_axis_mbp` and `subgrid_edges` go (G0, §4.7). helpers.rs:
-`compute_grid_intrinsic` builds the same input with `available: Some(0.0)`, so its numbers stay main's. That zero
+`compute_grid_intrinsic` builds the same input with `available: Some(0.0)`, so its numbers stay main's. One
+exception: without an item a `fit-content(x)` column counts 0 there and not x (§12.5 step 5). That zero
 is row 2 of the intrinsic plan; its repair there is two calls of this function, one per constraint, with a third
 state of the space for the min-content constraint. track.rs: §12.6 to §12.8 move to expand.rs (NEW, G0).
 `expand_with_names` keeps `block_available.unwrap_or(0.0)`: the number of repetitions is AR's.
@@ -251,7 +252,8 @@ for the order).
 The set is `max_fn == Auto`: `auto` and `minmax(x, auto)`; no other track, no collapsed one, and no row that the
 rewrite of §4.1 made from a percentage (`min-height: 300px`, rows `10% 20px`: 20 and 20 stay until FB-2).
 `stretch` is true for `align-content` (rows) and `justify-content` (columns) of `normal` or `stretch`, as
-`ContentDistribution` already reads them. With `place-items: center` the track is stretched; the item keeps its
+`ContentDistribution` already reads them. With `align-items: center` or `justify-items: center` the track
+is stretched; the item keeps its
 size and is centred. Columns: an item with `width: auto` reports the container's width as its max-content today
 (row G of the intrinsic plan), so its `auto` column has no free space and G1 does not move it. A column of items
 with stated widths moves (§5). FB-2 does not rely on G1: rows 34 to 37 and 47 of the baseline plan have fixed
@@ -474,12 +476,14 @@ The `minmax(0, 0fr)` page: the minimum is fixed, so step 4 leaves the track; in 
 40 and the row is 0 times that. `min-height: 0` on the item alone does not help: under the max-content constraint
 of phase 1 step 3.1 does not read the item's minimum.
 
-**Pages for G1, all derived.** Rows: `width: 300px`, items with a 20px and a 50px high child. Columns:
+**Pages for G1.** All derived; the test pages then gave the same values before and after G1, but for the three with
+`start` (below) and the centring page, measured after G1 alone. Rows: `width: 300px`, items with a 20px and a 50px
+high child. Columns:
 `width: 300px; grid-template-columns: auto auto`, items `width: 20px; height: 10px` and `width: 50px; height: 10px`.
 
-| Page | Main (derived) | Specification (derived) | After |
+| Page | Main | Specification | After |
 |---|---|---|---|
-| `display: grid; place-items: center; min-height: 100vh`, one item `width: 100px; height: 20px` | grid h 20; item at x 0, y 0 | grid h 768; row 768; item 100 × 20 at x 550, y 374 | G1 (x 550, y 0, grid h 20), G2 |
+| `display: grid; align-items: center; justify-items: center; min-height: 100vh`, one item `width: 100px; height: 20px` | grid h 20; item at x 0, y 0 | grid h 768; row 768; item 100 × 20 at x 550, y 374 | G1 (x 550, y 0, grid h 20), G2 |
 | `height: 300px`, one `auto` row | row 20, item h 20 | row 300, item h 300 | G1 |
 | `height: 300px`, two `auto` rows | rows 20, 50 at y 0, 20 | rows 135, 165 at y 0, 135 | G1 |
 | the same, `align-content: center` | rows 20, 50 at y 115, 135 | the same | control |
@@ -488,6 +492,13 @@ of phase 1 step 3.1 does not read the item's minimum.
 | columns, `justify-content: stretch` | as `normal` | as `normal` | G1 |
 | columns, `justify-content: start` | columns 20, 50 | the same | control |
 | `grid-template-columns: auto auto`, no item, `justify-content: start` | columns 150, 150 | 0, 0: step 5 of §12.5 and no stretching | G1 (§4.1, step 5) |
+| columns; item 1 a subgrid on columns with `width: 80px; padding: 0 5px`, item 2 `width: 50px` | columns 90, 50 | by the subgrid's content, not its width | G1 (170, 130). The stated width: S4 |
+| the page of the column flex container above (`flex-grow: 1; min-height: 300px`): the item in the grid | item h 40 in a grid of 300 | item h 300 | G1 |
+| the `vertical-rl` subgrid on columns with `height: 50px` above: its width in the one `auto` column | subgrid w 10 | subgrid w 300 | G1. Its height: G2 |
+
+The parser drops `start` for `justify-content` and `align-content`, so the value stays `normal`, which G1
+stretches: the three pages with `start` need `#11-content-alignment-start-end-keywords-dropped` (L1). Without it G1
+would make the two controls worse than main, so that slot lands before G1.
 
 ## §6. Tests
 
@@ -511,7 +522,8 @@ of phase 1 step 3.1 does not read the item's minimum.
 | **G3** | How high is a flexible row when the height is not known? Phase 1 (§12.5 step 4 under a constraint, the indefinite case of §12.7), `minimum: Some` in phase 2 and for an item across a flexible row, `fr_size`. Closes `#11-grid-flexible-rows-in-indefinite-height` | track.rs, expand.rs, lib.rs, helpers.rs; tests | 200 / 360 | the one code gate: the two phases and the flexible rows come together here |
 | **G4** | Which minimum does a track take from its items? `minimum_contribution`, `minimum` as an `f32`, `written_minimum` removed, §12.5 steps 2 to 4 in a definite space, the limited contributions of step 2 and the clamps of §6.6 in both phases; the text of the intrinsic plan (§4.4). Closes `#11-grid-track-ignores-minimum-contribution`. A percentage inside `minmax()` for rows. Acceptance includes the pages of exception (b) with a stated size: columns 10, rows 40, and `0fr 1fr` 10 and 290. Its text says: a column whose item has `width: auto` stays at about 1px until the next PR, S4 | helpers.rs, track.rs; the intrinsic plan; tests | 150 / 300 | the PM reads the diff |
 
-**Order.** The three PRs of the header, the split, then G0 → G1 → G2 → G3, then S1 and the max-content half of
+**Order.** The three PRs of the header, the split, then G0 → `#11-content-alignment-start-end-keywords-dropped`
+(L1, §5) → G1 → G2 → G3, then S1 and the max-content half of
 row 2 of the intrinsic plan (L1 waits for these two and for G3), then FB-1. The PRs of the multicol plan change
 other crates and may land beside them. G1 before G2 and G2 before G3 by pair B × D. **G4 is the next grid PR
 after S2 (L1) lands, and S4 the next after G4, with no other grid PR between** (PM 3114, PM 3122; §4.4). The
