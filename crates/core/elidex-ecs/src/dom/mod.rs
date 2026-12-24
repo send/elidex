@@ -19,6 +19,7 @@ mod attribute;
 mod attribute_reconcile;
 mod children_version;
 mod classify;
+mod document_loading;
 pub(crate) mod equality;
 mod geometry;
 mod iframe_connection;

@@ -35,7 +35,8 @@ use elidex_plugin::SandboxingFlagSet;
 pub enum NavigationType {
     /// `location.href = …` / `location.assign()` / `<a href>` — push a new entry.
     Push,
-    /// `location.replace()` — replace the current entry (§7.4.4 historyHandling
+    /// `location.replace()`, and `location.href = …` / `location.assign()` while the
+    /// document is not completely loaded — replace the current entry (historyHandling
     /// "replace").
     Replace,
     /// `location.reload()` — a distinct algorithm (HTML §7.4.3 Reloading and
@@ -64,11 +65,9 @@ pub struct NavigationRequest {
     /// by construction; boa is not touched to fix it — §0 pre-decision (2)).
     pub url: String,
     /// The navigation type ([`NavigationType`]) the setter recorded — `Push`
-    /// (`href=`/`assign`/`<a href>`), `Replace` (`replace()`), or `Reload`
-    /// (`reload()`). Replaces the earlier `replace: bool`, which could not
-    /// distinguish `reload()` from `replace()`. The shell drains map it to a
-    /// history-cursor effect (reload → no cursor advance; thread-mode still
-    /// collapses replace → push for the cursor op, deferred §10-D6).
+    /// (`href=`/`assign`/`<a href>`), `Replace` (`replace()`, and `href=`/`assign`
+    /// while the document is not completely loaded), or `Reload` (`reload()`). The
+    /// shell drains map it to a history-cursor effect (reload → no cursor advance).
     pub nav_type: NavigationType,
 }
 

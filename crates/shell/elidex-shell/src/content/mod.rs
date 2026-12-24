@@ -799,6 +799,8 @@ mod top_level_framing_header_tests;
 mod iframe_message_tests;
 
 #[cfg(test)]
+mod loading_navigation_tests;
+#[cfg(test)]
 mod location_replace_tests;
 
 #[cfg(test)]

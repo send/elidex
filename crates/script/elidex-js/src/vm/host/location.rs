@@ -107,10 +107,16 @@ pub(super) fn native_location_get_href(
     url_component(ctx, |u| u.as_str().to_string())
 }
 
-/// Shared setter body — used by `href = …`, `assign(url)`, and `replace(url)`.
-/// `nav_type` is [`NavigationType::Replace`] for `replace` (overwrite the
-/// current session-history entry), [`NavigationType::Push`] for `href=`/`assign`
-/// (push a new one). `new_url` is the already-parsed + validated absolute target.
+/// *Location-object navigate* (HTML §7.2.4) — used by `href = …`, `assign(url)`, and
+/// `replace(url)`. `nav_type` is [`NavigationType::Replace`] for `replace`
+/// (overwrite the current session-history entry), [`NavigationType::Push`] for
+/// `href=`/`assign` (push a new one). `new_url` is the already-parsed + validated
+/// absolute target.
+///
+/// Step 3: while the document is not completely loaded, every one of them replaces
+/// the entry. The step's other condition, transient activation, is not tracked
+/// (`#11-transient-activation-tracking`); no input is handled before the document is
+/// completely loaded.
 ///
 /// Enqueue-only (WHATWG HTML §7.4.2.2 "Beginning navigation"): records a
 /// [`NavigationRequest`] for the shell to load, leaving `current_url` unchanged
@@ -118,6 +124,14 @@ pub(super) fn native_location_get_href(
 /// `NavigationController` owns the session-history stack, so the VM does not
 /// push/replace an entry here.
 fn set_location(ctx: &mut NativeContext<'_>, new_url: &Url, nav_type: NavigationType) {
+    let loading = ctx
+        .host_if_bound()
+        .is_some_and(|host| !host.dom_shared().is_completely_loaded(host.document()));
+    let nav_type = if loading {
+        NavigationType::Replace
+    } else {
+        nav_type
+    };
     ctx.vm.navigation.enqueue_navigation(NavigationRequest {
         url: new_url.to_string(),
         nav_type,
