@@ -231,6 +231,10 @@ fn source_map_of_the_declaration_ops() {
     assert_eq!(line(top, 0), 2);
     assert_eq!(line(top, 5), 1);
 
+    // With lexical declarations only, the op is the first one.
+    let lexical = compile_script("0;\nlet a = 1;").unwrap();
+    assert!(lexical.top_level.source_map.lookup(0).is_some());
+
     let script = compile_script("function f() {\n0;\nfunction g() {} }").unwrap();
     let function = first_function(&script.top_level);
     // The slot of `g` is filled with undefined before the closure is made.
