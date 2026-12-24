@@ -259,9 +259,8 @@ fn initialize_track(def: &TrackSize, available: Option<f32>) -> ResolvedTrack {
     // §12.2: a `<flex>` or `fit-content()` track has the minimum `auto`.
     let unbounded = |max_fn| track(0.0, f32::INFINITY, TrackBreadth::Auto, max_fn);
     match def {
-        TrackSize::Length(px) => ResolvedTrack::from_fixed_size(*px),
-        TrackSize::Percentage(pct) => {
-            ResolvedTrack::from_fixed_size(percentage_basis * pct / 100.0)
+        TrackSize::Length(_) | TrackSize::Percentage(_) | TrackSize::Calc(_) => {
+            ResolvedTrack::from_fixed_size(def.fixed_size(percentage_basis).unwrap_or_default())
         }
         TrackSize::Fr(f) => unbounded(TrackBreadth::Fr(*f)),
         TrackSize::Auto => unbounded(TrackBreadth::Auto),
@@ -334,7 +333,9 @@ fn resolve_intrinsic_sizes(
                     track.base = track.base.max(base);
                     let fixed_maximum = matches!(
                         track.max_fn,
-                        TrackBreadth::Length(_) | TrackBreadth::Percentage(_)
+                        TrackBreadth::Length(_)
+                            | TrackBreadth::Percentage(_)
+                            | TrackBreadth::Calc(_)
                     );
                     // Set limit from max-content. For infinity limits (uninitialized),
                     // directly replace; for finite limits, take the max. A fixed limit only
@@ -544,8 +545,9 @@ fn resolve_breadth_as_min(
     max_content: f32,
 ) -> f32 {
     match breadth {
-        TrackBreadth::Length(px) => *px,
-        TrackBreadth::Percentage(pct) => available * pct / 100.0,
+        TrackBreadth::Length(_) | TrackBreadth::Percentage(_) | TrackBreadth::Calc(_) => {
+            breadth.fixed_size(available).unwrap_or_default()
+        }
         // CSS Grid §7.2.1: `<flex>` in the min position of `minmax()` is treated
         // as `auto` (resolved to min-content).
         TrackBreadth::Auto
@@ -564,8 +566,9 @@ fn resolve_breadth_as_max(
     max_content: f32,
 ) -> f32 {
     match breadth {
-        TrackBreadth::Length(px) => *px,
-        TrackBreadth::Percentage(pct) => available * pct / 100.0,
+        TrackBreadth::Length(_) | TrackBreadth::Percentage(_) | TrackBreadth::Calc(_) => {
+            breadth.fixed_size(available).unwrap_or_default()
+        }
         TrackBreadth::Auto | TrackBreadth::MaxContent => max_content.max(0.0),
         TrackBreadth::MinContent => min_content.max(0.0),
         TrackBreadth::Fr(f) => {

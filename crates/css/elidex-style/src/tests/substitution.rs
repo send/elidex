@@ -704,3 +704,25 @@ fn place_substitution_and_css_wide_values() {
     );
     assert_eq!(serialize_resolved_value("place-self", &style), "auto");
 }
+
+#[test]
+fn computed_grid_lengths_keep_both_terms() {
+    for name in [
+        "grid-template-columns",
+        "grid-template-rows",
+        "grid-auto-columns",
+        "grid-auto-rows",
+    ] {
+        for track in [
+            "calc(50% - 10px)",
+            "minmax(calc(10% + 5px), 1fr)",
+            "fit-content(calc(50% - 10px))",
+        ] {
+            assert_eq!(
+                computed_custom(&format!("{name}:{track}"), name),
+                track,
+                "{name}"
+            );
+        }
+    }
+}

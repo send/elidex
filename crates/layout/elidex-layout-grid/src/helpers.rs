@@ -432,15 +432,16 @@ pub(crate) fn percentage_tracks_to_auto(defs: Vec<TrackSize>) -> Vec<TrackSize> 
         )
     };
     let fixed = |breadth: Box<TrackBreadth>| match *breadth {
-        TrackBreadth::Percentage(_) => Box::new(TrackBreadth::Length(0.0)),
+        TrackBreadth::Percentage(_) | TrackBreadth::Calc(_) => Box::new(TrackBreadth::Length(0.0)),
         _ => breadth,
     };
     defs.into_iter()
         .map(|def| match def {
-            TrackSize::Percentage(_) => auto(),
+            TrackSize::Percentage(_) | TrackSize::Calc(_) => auto(),
             TrackSize::FitContent(cap) if cap.used_value(None).is_none() => auto(),
             TrackSize::MinMax(min, max)
-                if *min == TrackBreadth::Auto && matches!(*max, TrackBreadth::Percentage(_)) =>
+                if *min == TrackBreadth::Auto
+                    && matches!(*max, TrackBreadth::Percentage(_) | TrackBreadth::Calc(_)) =>
             {
                 auto()
             }

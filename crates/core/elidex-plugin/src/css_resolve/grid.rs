@@ -101,8 +101,14 @@ pub fn resolve_auto_track_list(value: &CssValue, ctx: &ResolveContext) -> Vec<Tr
 pub fn resolve_track_size(value: &CssValue, ctx: &ResolveContext) -> TrackSize {
     match value {
         CssValue::Length(v, LengthUnit::Fr) => TrackSize::Fr(*v),
-        CssValue::Calc(expr) => super::absolute_calc(expr, ctx)
-            .map_or(TrackSize::Auto, |px| TrackSize::Length(px.max(0.))),
+        CssValue::Calc(_) | CssValue::ComputedLength(_) => {
+            match resolve_non_negative_dimension(value, ctx) {
+                crate::Dimension::Length(px) => TrackSize::Length(super::finite_length(px)),
+                crate::Dimension::Percentage(p) => TrackSize::Percentage(super::finite_length(p)),
+                crate::Dimension::Calc(v) => TrackSize::Calc(v),
+                crate::Dimension::Auto => TrackSize::Auto,
+            }
+        }
         CssValue::Length(v, unit) => TrackSize::Length(resolve_length(*v, *unit, ctx)),
         CssValue::Percentage(v) => TrackSize::Percentage(*v),
         CssValue::Keyword(k) if k == "min-content" => TrackSize::MinMax(
@@ -128,8 +134,16 @@ pub fn resolve_track_size(value: &CssValue, ctx: &ResolveContext) -> TrackSize {
 fn resolve_track_breadth(value: &CssValue, ctx: &ResolveContext) -> TrackBreadth {
     match value {
         CssValue::Length(v, LengthUnit::Fr) => TrackBreadth::Fr(*v),
-        CssValue::Calc(expr) => super::absolute_calc(expr, ctx)
-            .map_or(TrackBreadth::Auto, |px| TrackBreadth::Length(px.max(0.))),
+        CssValue::Calc(_) | CssValue::ComputedLength(_) => {
+            match resolve_non_negative_dimension(value, ctx) {
+                crate::Dimension::Length(px) => TrackBreadth::Length(super::finite_length(px)),
+                crate::Dimension::Percentage(p) => {
+                    TrackBreadth::Percentage(super::finite_length(p))
+                }
+                crate::Dimension::Calc(v) => TrackBreadth::Calc(v),
+                crate::Dimension::Auto => TrackBreadth::Auto,
+            }
+        }
         CssValue::Length(v, unit) => TrackBreadth::Length(resolve_length(*v, *unit, ctx)),
         CssValue::Percentage(v) => TrackBreadth::Percentage(*v),
         CssValue::Keyword(k) if k == "min-content" => TrackBreadth::MinContent,
