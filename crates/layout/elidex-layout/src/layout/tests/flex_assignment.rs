@@ -243,7 +243,7 @@ fn stretch_uses_content_height_for_descendants_and_replaced_final_pair() {
                 elidex_ecs::ImageData {
                     width: 60,
                     height: 30,
-                    pixels: std::sync::Arc::new(vec![0; 7200]),
+                    pixels: vec![0; 7200].into(),
                 },
             );
         }
@@ -568,7 +568,7 @@ fn fully_assigned_replaced_flex_item_skips_its_dom_children() {
             elidex_ecs::ImageData {
                 width: 60,
                 height: 30,
-                pixels: std::sync::Arc::new(vec![0; 7200]),
+                pixels: vec![0; 7200].into(),
             },
         );
         let child = node(&mut dom, Some(item), style(Display::Block));

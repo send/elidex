@@ -121,61 +121,35 @@ fn stop_immediate_propagation_sets_both_flags() {
 }
 
 #[test]
-fn composed_path_lazy_caches_empty_array_on_first_call() {
-    // The VM caches its initially empty path array (#11-event-composed-path-fresh-array).
+fn composed_path_empty_results_are_independent() {
     let mut vm = Vm::new();
     let id = alloc_event(&mut vm, true, false);
-
-    let first = {
-        let mut ctx = NativeContext::new_call(&mut vm.inner);
-        native_event_composed_path(&mut ctx, JsValue::Object(id), &[]).unwrap()
-    };
-    let JsValue::Object(arr_id) = first else {
-        panic!("composedPath should return an Object (Array), got {first:?}");
-    };
-    assert_eq!(vm.inner.get_object(arr_id).kind.array_len(), Some(0));
-    // Second call: must return the SAME ObjectId (cached in slot).
-    let second = {
-        let mut ctx = NativeContext::new_call(&mut vm.inner);
-        native_event_composed_path(&mut ctx, JsValue::Object(id), &[]).unwrap()
-    };
-    assert_eq!(
-        second, first,
-        "composedPath() === composedPath() — second call must return the cached Array"
-    );
-
-    // Verify slot is now populated.
-    match vm.inner.get_object(id).kind {
-        ObjectKind::Event {
-            composed_path: Some(cached),
-            ..
-        } => assert_eq!(cached, arr_id, "slot must hold the same id we returned"),
-        _ => panic!("expected Event with cached composed_path"),
+    let mut ctx = NativeContext::new_call(&mut vm.inner);
+    let first = native_event_composed_path(&mut ctx, JsValue::Object(id), &[]).unwrap();
+    let second = native_event_composed_path(&mut ctx, JsValue::Object(id), &[]).unwrap();
+    assert_ne!(first, second);
+    for value in [first, second] {
+        let JsValue::Object(array) = value else {
+            panic!("expected array")
+        };
+        assert_eq!(vm.inner.get_object(array).kind.array_len(), Some(0));
     }
 }
 
 #[test]
-fn composed_path_returns_cached_array_when_present() {
+fn composed_path_keeps_the_seed_private() {
     let mut vm = Vm::new();
     let id = alloc_event(&mut vm, true, false);
-    // Pre-seed the internal slot with a fresh Array; composedPath() must
-    // return exactly that ObjectId (identity, per spec).
-    let cached = vm.inner.create_array_object(vec![]);
-    if let ObjectKind::Event {
-        ref mut composed_path,
-        ..
-    } = &mut vm.inner.get_object_mut(id).kind
-    {
-        *composed_path = Some(cached);
-    } else {
-        panic!("expected Event variant");
-    }
-
+    let seed = vm.inner.create_array_object(vec![JsValue::Object(id)]);
+    let ObjectKind::Event { composed_path, .. } = &mut vm.inner.get_object_mut(id).kind else {
+        panic!("expected Event")
+    };
+    *composed_path = Some(seed);
     let mut ctx = NativeContext::new_call(&mut vm.inner);
     let result = native_event_composed_path(&mut ctx, JsValue::Object(id), &[]).unwrap();
-    assert_eq!(
-        result,
-        JsValue::Object(cached),
-        "composedPath must return the cached Array, not a fresh copy"
-    );
+    let JsValue::Object(array) = result else {
+        panic!("expected array")
+    };
+    assert_ne!(array, seed);
+    assert_eq!(vm.inner.dense_index(array, 0), Some(JsValue::Object(id)));
 }
