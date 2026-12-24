@@ -4,7 +4,7 @@
 use elidex_dom_api::focus::{current_focus, key_event_target};
 use elidex_ecs::Entity;
 use elidex_plugin::{EventPayload, KeyboardEventInit};
-use elidex_script_session::{DispatchEvent, HostDriver, ScriptContext, ScriptEngine};
+use elidex_script_session::{DispatchEvent, HostDriver, ScriptContext};
 
 use crate::PipelineResult;
 

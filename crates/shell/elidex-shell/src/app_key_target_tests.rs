@@ -1,7 +1,6 @@
 //! App inline mode: key events with nothing focused (HTML §6.6.4).
 
 use elidex_plugin::KeyboardEventInit;
-use elidex_script_session::HostDriver;
 
 use super::test_support::{app_at, attr_value, base};
 use super::App;

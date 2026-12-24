@@ -192,7 +192,7 @@ fn dispatch_click_in_pipeline(
     }
 }
 
-pub(super) fn dispatch_key_in_pipeline(
+pub(in crate::content) fn dispatch_key_in_pipeline(
     pipeline: &mut crate::PipelineResult,
     event_type: &str,
     key: &str,
