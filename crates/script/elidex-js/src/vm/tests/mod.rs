@@ -217,6 +217,7 @@ mod tests_read_cache;
 mod tests_readable_stream;
 mod tests_realtime;
 mod tests_realtime_keepalive;
+mod tests_regexp_accessors;
 mod tests_regexp_last_index_overrun;
 mod tests_remove_event_listener;
 mod tests_request_response;
