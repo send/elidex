@@ -10,6 +10,7 @@ thread_local! {
 use font_data::FontFiles;
 use linebender_resource_handle::FontData;
 use matcher::Index;
+use std::sync::{Arc, OnceLock};
 
 /// Wraps [`fontdb::Database`] for font lookup and metric extraction.
 pub struct FontDatabase {
@@ -56,8 +57,27 @@ impl FontMetrics {
 }
 
 impl FontDatabase {
-    /// Creates a new font database loaded with system fonts.
+    /// The system fonts, read once per process.
+    ///
+    /// The database is a shared resource of the process, not a fact of one
+    /// document. Every document and frame thread gets this one, so the font list,
+    /// the matching caches and the font files exist once.
+    /// A font installed later is found after a restart.
+    #[must_use]
+    pub fn system() -> &'static Arc<Self> {
+        static SYSTEM: OnceLock<Arc<FontDatabase>> = OnceLock::new();
+        SYSTEM.get_or_init(|| Arc::new(Self::load_system()))
+    }
+
+    /// A separate copy of the system fonts, for tests only: other code would read
+    /// the fonts again, so it takes [`FontDatabase::system`].
+    #[cfg(any(test, feature = "fixtures"))]
+    #[must_use]
     pub fn new() -> Self {
+        Self::load_system()
+    }
+
+    fn load_system() -> Self {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
         Self::from_db(db)
@@ -175,6 +195,7 @@ pub fn to_fontdb_style(fs: elidex_plugin::FontStyle) -> fontdb::Style {
     }
 }
 
+#[cfg(any(test, feature = "fixtures"))]
 impl Default for FontDatabase {
     fn default() -> Self {
         Self::new()
@@ -184,6 +205,13 @@ impl Default for FontDatabase {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_thread_gets_the_same_system_database() {
+        let here = FontDatabase::system();
+        let there = std::thread::spawn(FontDatabase::system).join().unwrap();
+        assert!(Arc::ptr_eq(here, there));
+    }
 
     #[test]
     fn new_does_not_panic() {

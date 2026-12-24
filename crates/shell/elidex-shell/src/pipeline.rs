@@ -435,7 +435,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         elidex_css::Origin::Author,
         &registry,
     )];
-    let font_db = Arc::new(FontDatabase::new());
+    let font_db = Arc::clone(FontDatabase::system());
 
     let scripts = prepare_inline_scripts(
         &mut dom,
@@ -530,7 +530,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         elidex_css::Origin::Author,
         &registry,
     )];
-    let font_db = Arc::new(FontDatabase::new());
+    let font_db = Arc::clone(FontDatabase::system());
     let scripts = prepare_inline_scripts(
         &mut dom,
         document,
