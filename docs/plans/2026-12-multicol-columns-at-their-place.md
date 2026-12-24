@@ -107,9 +107,9 @@ move it to another column.
 **The containing block is found again, not recorded.** `containing_box_of` (NEW), beside `layout_positioned_children`, goes up the *node* tree to the first box that owns its positioned
 descendants (`owns_positioned_descendants`, or a root): the way up from `collect_positioned_descendants`, through which every formatter finds these boxes. Whether a fixed box has that owner or the
 viewport is one function for layout and for readers (`containing_box`). `layout_absolutely_positioned` asserts in debug builds that both ways give the same box, so every test that lays one out
-checks it, and `#11-layout-physical-children-in-shadow-hosts`, which will change the way down, cannot forget the way up. A record on each such box was built first and measured: one more
-component, whatever it holds, makes each lookup of another component on that box dearer. 200 absolute boxes: 1.07 times the time of main and 1.04 times its instructions, the same as main with an
-unrelated component on them; without the record 1.00.
+checks it, and `#11-layout-physical-children-in-shadow-hosts`, which will change the way down, cannot forget the way up. [principle] What follows
+from the tree that layout read is not stored. A record on each such box was built first. On a page with 200 absolute boxes one more component on each, also an unrelated one on main, cost one step
+(1.04 times the instructions, 1.07 times the time); a second one cost nothing more. Without the record: 1.00.
 
 **One lookup, in layout.** `column_of(dom, part, container)` (NEW), beside `owns_positioned_descendants` in elidex-layout-block. Painter and hit testing only call it. The rule, stated only here:
 1. *Up.* Go up by `flat_tree_parent`, as in-flow boxes are laid out through `composed_children`, to the innermost broken **block** box of this container, B. An absolute or fixed box goes on from
