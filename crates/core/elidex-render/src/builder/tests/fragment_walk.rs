@@ -381,13 +381,10 @@ fn a_broken_box_on_paper_has_a_clip_for_each_part() {
         continuation_entities: None,
         columns: super::super::columns::PaintColumns::default(),
     };
-    walk(
-        &mut ctx,
-        div,
-        0,
-        &elidex_plugin::transform_math::Perspective::default(),
-        false,
-    );
+    let perspective = elidex_plugin::transform_math::Perspective::default();
+    ctx.paint_child(div, &perspective, |ctx, perspective, columns| {
+        walk(ctx, div, 0, perspective, false, columns);
+    });
     let clips = push_clip_rects(&dl);
     let parts: Vec<_> = clips.iter().map(|r| (r.origin.x, r.right())).collect();
     assert_eq!(parts, [(0.0, 100.0), (150.0, 250.0)]);

@@ -176,25 +176,24 @@ fn hit_test_box(
     let mut child_cumulative = ctx.cumulative;
     let mut effects = None;
     let outside = in_columns.as_ref().map(|(_, outside)| *outside);
-    let is_hit = match (in_columns, box_and_style) {
+    let is_hit = if let (Some((InColumns::Broken(fragments), outside)), Some((area, style))) =
+        (in_columns, box_and_style)
+    {
         // A box that is broken over columns is hit in each fragment (css-break-3 §5.5).
-        (Some((InColumns::Broken(fragments), outside)), Some((area, style))) => {
-            let (outer, perspective) = (&pass.columns, &ctx.perspective);
-            let broken = BoxEffects::broken(entity, style, area, &fragments, outer, perspective);
-            let broken = effects.insert(broken);
-            broken.is_hit(&fragments, outer, outside, point)
+        let (outer, perspective) = (&pass.columns, &ctx.perspective);
+        let broken = BoxEffects::broken(entity, style, area, &fragments, outer, perspective);
+        let broken = effects.insert(broken);
+        broken.is_hit(&fragments, outer, outside, point)
+    } else {
+        if let Some((area, style)) = box_and_style
+            .filter(|(_, style)| style.has_transform || ctx.perspective.distance.is_some())
+        {
+            let affine = compute_element_transform(style, &area, &ctx.perspective);
+            // backface-hidden and facing away — skip subtree
+            let Some(affine) = affine else { return };
+            child_cumulative = mul_affine(ctx.cumulative, affine);
         }
-        _ => {
-            if let Some((area, style)) = box_and_style
-                .filter(|(_, style)| style.has_transform || ctx.perspective.distance.is_some())
-            {
-                let affine = compute_element_transform(style, &area, &ctx.perspective);
-                // backface-hidden and facing away — skip subtree
-                let Some(affine) = affine else { return };
-                child_cumulative = mul_affine(ctx.cumulative, affine);
-            }
-            border_box.is_some_and(|area| is_drawn_over(&area, child_cumulative, point))
-        }
+        border_box.is_some_and(|area| is_drawn_over(&area, child_cumulative, point))
     };
     if let Some(outside) = outside {
         // Without fragments its content can be in other columns than the box.
