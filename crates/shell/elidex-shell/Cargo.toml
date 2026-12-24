@@ -54,6 +54,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 elidex-shaping = { path = "../../text/elidex-shaping", features = ["fixtures"] }
+image.workspace = true
 elidex-css = { workspace = true, features = ["fixtures"] }
 elidex-net = { workspace = true, features = ["test-hooks"] }
 elidex-ecs = { workspace = true, features = ["fixtures"] }

@@ -573,8 +573,9 @@ impl VmInner {
                 // `history` — WHATWG HTML §7.2.5.  Shares navigation state
                 // with `location`.
                 self.register_history_global();
-                // `window === globalThis` (WHATWG HTML §7.2.4).
-                self.install_window_self_ref();
+                // The Window's own accessors (`window === globalThis`, …);
+                // needs the `location` object made above.
+                self.install_window_own_members();
                 // HTML §10.2.6.3 exposes `Worker` on Window, DedicatedWorker
                 // and SharedWorker. Only Window installs it here today.
                 // `Worker.prototype` chains to `EventTarget.prototype`
@@ -613,8 +614,8 @@ impl VmInner {
             } => {
                 // `ServiceWorkerGlobalScope.prototype` (SW §4.1) — chains to
                 // `EventTarget.prototype`; carries `skipWaiting` /
-                // `importScripts` + `oninstall`/`onactivate`/`onfetch`/
-                // `onmessage`.  The `clients` singleton + the SW event /
+                // `importScripts`.  The handler attributes go on the global
+                // object.  The `clients` singleton + the SW event /
                 // `Client` interface prototypes need `Event.prototype` /
                 // `Object.prototype` (registered after this match), so they
                 // are installed by `register_service_worker_globals` below.

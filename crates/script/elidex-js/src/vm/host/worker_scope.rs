@@ -66,8 +66,8 @@ impl VmInner {
             .expect("alloc_scope_prototype ran first");
         self.get_object_mut(proto_id).prototype = Some(event_target_proto);
         self.install_methods(proto_id, WORKER_SCOPE_METHODS);
-        // `onmessage` / `onerror` / `onmessageerror` + the WindowOrWorker
-        // shared handler attrs — backed by the `EventListeners` component on
+        // The handler attrs, split between this prototype and the global
+        // object by interface — backed by the `EventListeners` component on
         // the worker-scope entity (WHATWG HTML §8.1.8.1).
         self.install_worker_handler_attrs(proto_id);
     }

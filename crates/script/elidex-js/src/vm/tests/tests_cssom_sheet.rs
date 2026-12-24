@@ -884,7 +884,7 @@ fn build_doc_with_link(
         .insert_one(
             link,
             LinkStylesheet {
-                source: css.to_string(),
+                source: css.into(),
                 href: href.to_string(),
                 version: 1,
             },
@@ -1057,7 +1057,7 @@ fn document_style_sheets_link_and_style_in_document_order() {
         .insert_one(
             link,
             LinkStylesheet {
-                source: "div {}".to_string(),
+                source: "div {}".into(),
                 href: "https://example.com/a.css".to_string(),
                 version: 1,
             },
