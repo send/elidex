@@ -178,9 +178,12 @@ fn compound_assign_rhs_lost_to_gc_known_divergence() {
              either `#11-vm-operand-rooting-by-construction` has landed (flip \
              this pin to assert -1), or the collection stopped reaching the RHS"
         );
+        // Control: the same expression must produce -1 without a collection.
+        // The number of installed built-ins changes when the automatic GC
+        // threshold is reached, so omitting the one-shot alone is insufficient.
+        let mut control = Vm::new();
+        control.eval(setup).expect("control setup must succeed");
+        control.inner.gc_threshold = usize::MAX;
+        assert_eq!(control.eval(expr).unwrap(), JsValue::Number(-1.0), "{expr}");
     }
-    // Without a collection in the window both are correct, which is what
-    // identifies the defect as rooting rather than arithmetic.
-    assert_eq!(eval_number(&format!("{computed} o[k] -= mk()")), -1.0);
-    assert_eq!(eval_number(&format!("{identifier} z -= mk()")), -1.0);
 }
