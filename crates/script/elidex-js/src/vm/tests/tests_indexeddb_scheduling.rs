@@ -110,8 +110,8 @@ fn x13_an_aborted_first_upgrade_leaves_the_database_at_version_0() {
         assert_eq!(log, "open:upgradeneeded 0,open:error AbortError");
         let log = run_logged(
             vm,
-            "const o = watch('again', indexedDB.open('n'));
-             o.addEventListener('success', () => log(o.result.version));
+            "const again = watch('again', indexedDB.open('n'));
+             again.addEventListener('success', () => log(again.result.version));
              indexedDB.databases().then((all) => log(all.map((d) => d.name).join('+')));",
         );
         assert_eq!(log, "x13,again:success,0");
@@ -125,12 +125,14 @@ fn run_put_cases(vm: &mut super::super::Vm, db: &str, options_js: &str, body: &s
     vm.eval(&format!(
         "globalThis.__log = [];
          globalThis.__ran = false;
+         {{
          const store = {db}.transaction('s', 'readwrite').objectStore('s');
          const attempt = (label, fn) => {{
              try {{ fn(); globalThis.__log.push(label + ':ok'); }}
              catch (e) {{ globalThis.__log.push(label + ':' + e.name); }}
          }};
-         {body}"
+         {body}
+         }}"
     ))
     .unwrap();
     eval_string(vm, "globalThis.__log.join(',')")

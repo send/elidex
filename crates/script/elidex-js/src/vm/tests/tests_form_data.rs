@@ -126,7 +126,7 @@ fn has_returns_bool() {
     ));
     assert!(!eval_bool(
         &mut vm,
-        "let f = new FormData(); f.append('a', '1'); f.has('b');"
+        "let g = new FormData(); g.append('a', '1'); g.has('b');"
     ));
 }
 
