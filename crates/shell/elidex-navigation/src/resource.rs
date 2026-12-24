@@ -1,30 +1,20 @@
 //! Extract sub-resource sources from the DOM tree.
 //!
-//! Walks the DOM in document order to collect `<style>`, `<link rel="stylesheet">`,
-//! and `<img>` elements, producing lists of resources to fetch or inline.
+//! Walks the DOM in document order to collect `<link rel="stylesheet">`,
+//! and `<img>` elements, producing lists of resources to fetch.
 
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
 
-/// A stylesheet source found in the document.
+/// An external stylesheet to fetch and associate with a link (CSSOM §6.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StyleSource {
-    /// Inline `<style>` element text content.
-    Inline(String),
-    /// External `<link rel="stylesheet" href="...">` reference. Carries
-    /// the `<link>` entity so the loader can attach the loaded sheet as a
-    /// component on it (CSSOM §6.3 associated CSS style sheet).
-    External {
-        /// The `href` attribute value (relative or absolute URL).
-        href: String,
-        /// The entity of the `<link>` element.
-        entity: Entity,
-    },
+pub struct StyleSource {
+    /// Relative or absolute URL.
+    pub href: String,
+    /// Owner of the associated stylesheet.
+    pub entity: Entity,
 }
 
-/// Extract all stylesheet sources from the DOM in document order.
-///
-/// Collects `<style>` elements (inline CSS) and `<link rel="stylesheet" href="...">`
-/// elements (external CSS references).
+/// Extract external stylesheet links in document order.
 pub fn extract_style_sources(dom: &EcsDom, document: Entity) -> Vec<StyleSource> {
     let mut sources = Vec::new();
     collect_styles(dom, document, &mut sources);
@@ -34,13 +24,7 @@ pub fn extract_style_sources(dom: &EcsDom, document: Entity) -> Vec<StyleSource>
 fn collect_styles(dom: &EcsDom, entity: Entity, sources: &mut Vec<StyleSource>) {
     if let Ok(tag) = dom.world().get::<&TagType>(entity) {
         match tag.0.as_str() {
-            "style" => {
-                let text = dom.child_text_content(entity).to_scalar().into_owned();
-                if !text.is_empty() {
-                    sources.push(StyleSource::Inline(text));
-                }
-                return; // Don't recurse into <style> children.
-            }
+            "style" => return,
             "link" => {
                 if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
                     let is_stylesheet = attrs.get("rel").is_some_and(|r| {
@@ -53,7 +37,7 @@ fn collect_styles(dom: &EcsDom, entity: Entity, sources: &mut Vec<StyleSource>) 
                     if is_stylesheet {
                         if let Some(href) = attrs.get("href") {
                             if !href.is_empty() {
-                                sources.push(StyleSource::External {
+                                sources.push(StyleSource {
                                     href: href.to_scalar().into_owned(),
                                     entity,
                                 });
@@ -143,30 +127,9 @@ mod tests {
     }
 
     #[test]
-    fn inline_css_joins_units_before_projection() {
-        let mut dom = EcsDom::new();
-        let doc = dom.create_document_root();
-        let style = dom.create_element_ownerless_fixture("style", Attributes::default());
-        assert!(dom.append_child(doc, style));
-        for unit in [0xd83d, 0xde00, 0xd800] {
-            let text =
-                dom.create_text_ownerless_fixture(elidex_plugin::DomString::from_units(vec![unit]));
-            assert!(dom.append_child(style, text));
-        }
-        assert_eq!(
-            extract_style_sources(&dom, doc),
-            [StyleSource::Inline("😀�".into())]
-        );
-    }
-
-    #[test]
-    fn extract_inline_style() {
+    fn inline_style_needs_no_fetch() {
         let (dom, doc) = make_dom_with_style("body { color: red; }");
-        let sources = extract_style_sources(&dom, doc);
-        assert_eq!(
-            sources,
-            vec![StyleSource::Inline("body { color: red; }".into())]
-        );
+        assert!(extract_style_sources(&dom, doc).is_empty());
     }
 
     #[test]
@@ -174,7 +137,7 @@ mod tests {
         let (dom, doc) = make_dom_with_link("style.css");
         let sources = extract_style_sources(&dom, doc);
         assert_eq!(sources.len(), 1);
-        assert!(matches!(&sources[0], StyleSource::External { href, .. } if href == "style.css"));
+        assert!(matches!(&sources[0], StyleSource { href, .. } if href == "style.css"));
     }
 
     #[test]
@@ -198,11 +161,10 @@ mod tests {
         let _ = dom.append_child(head, style);
 
         let sources = extract_style_sources(&dom, doc);
-        assert_eq!(sources.len(), 2);
+        assert_eq!(sources.len(), 1);
         assert!(
-            matches!(&sources[0], StyleSource::External { href, entity } if href == "a.css" && *entity == link)
+            matches!(&sources[0], StyleSource { href, entity } if href == "a.css" && *entity == link)
         );
-        assert_eq!(sources[1], StyleSource::Inline("p { margin: 0; }".into()));
     }
 
     #[test]
@@ -253,7 +215,7 @@ mod tests {
         let sources = extract_style_sources(&dom, doc);
         assert_eq!(sources.len(), 1);
         assert!(
-            matches!(&sources[0], StyleSource::External { href, entity } if href == "alt.css" && *entity == link)
+            matches!(&sources[0], StyleSource { href, entity } if href == "alt.css" && *entity == link)
         );
     }
 

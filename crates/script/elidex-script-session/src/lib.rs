@@ -39,8 +39,8 @@ pub use event_dispatch::{
 pub use event_handler_consumer::{
     document_cookie_spec_level, event_handler_attr_event_type, event_handler_attr_spec_level,
     live_collection_spec_level, web_storage_spec_level, EventHandlerAttributeConsumer,
-    HandlerScope, EVENT_HANDLER_ATTRS, WORKER_EVENT_HANDLER_ATTRS,
-    WORKER_OBJECT_EVENT_HANDLER_ATTRS,
+    HandlerScope, DEDICATED_WORKER_EVENT_HANDLER_ATTRS, EVENT_HANDLER_ATTRS,
+    WORKER_EVENT_HANDLER_ATTRS, WORKER_OBJECT_EVENT_HANDLER_ATTRS,
 };
 pub use event_handler_processing::{
     process_before_handler_write, ActiveDocument, HandlerAttrsProcessed,

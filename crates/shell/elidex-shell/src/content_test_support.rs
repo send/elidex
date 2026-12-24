@@ -354,7 +354,6 @@ pub(super) fn synth_loaded(html: &str, url: &str) -> elidex_navigation::LoadedDo
     elidex_navigation::LoadedDocument {
         dom: parsed.dom,
         document: parsed.document,
-        stylesheets: Vec::new(),
         scripts,
         url: url::Url::parse(url).expect("test URL should parse"),
         redirected: false,

@@ -742,6 +742,8 @@ impl VmInner {
                 func,
                 shape,
                 bound_key,
+                #[cfg(feature = "engine")]
+                realm_object: None,
             }),
             storage: value::PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: self.function_prototype,
@@ -852,6 +854,26 @@ impl VmInner {
         Ok(())
     }
 
+    /// The call of a getter (ECMA-262 §10.1.8.1 step 7). The global object's
+    /// getters of realm objects run no page code and cannot fail for that
+    /// receiver, so their answer is read without building the call.
+    #[inline]
+    pub(super) fn call_getter(
+        &mut self,
+        getter: ObjectId,
+        this: JsValue,
+    ) -> Result<JsValue, VmError> {
+        #[cfg(feature = "engine")]
+        if this == JsValue::Object(self.global_object) {
+            if let ObjectKind::NativeFunction(native) = &self.get_object(getter).kind {
+                if let Some(which) = native.realm_object {
+                    return Ok(self.realm_object(which));
+                }
+            }
+        }
+        self.call(getter, this, &[])
+    }
+
     /// Resolve a `PropertyValue` slot to a `JsValue`, invoking the getter
     /// if the slot is an accessor.
     pub(crate) fn resolve_slot(
@@ -863,7 +885,7 @@ impl VmInner {
             value::PropertyValue::Data(v) => Ok(v),
             value::PropertyValue::Accessor {
                 getter: Some(g), ..
-            } => self.call(g, this, &[]),
+            } => self.call_getter(g, this),
             value::PropertyValue::Accessor { getter: None, .. } => Ok(JsValue::Undefined),
         }
     }
@@ -877,7 +899,7 @@ impl VmInner {
         let result = self.lookup_property(obj_id, key)?;
         match result {
             Some(coerce::PropertyResult::Data(v)) => Ok(v),
-            Some(coerce::PropertyResult::Getter(g)) => self.call(g, JsValue::Object(obj_id), &[]),
+            Some(coerce::PropertyResult::Getter(g)) => self.call_getter(g, JsValue::Object(obj_id)),
             None => Ok(JsValue::Undefined),
         }
     }

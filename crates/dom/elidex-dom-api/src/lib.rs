@@ -67,7 +67,7 @@ pub use class_list::{
 };
 pub use computed_style::GetComputedStyle;
 pub use css_namespace::{CssEscape, CssSupports};
-pub use cssom_collect::{collect_document_stylesheets, CollectedStylesheet};
+pub use cssom_collect::{collect_document_stylesheets, collect_with_registry, CollectedStylesheet};
 pub use cssom_sheet::{
     collect_stylesheet_owners, count_stylesheet_owners, link_has_loaded_sheet, link_sheet_href,
     DeleteRule, InsertRule, RuleCssText, RuleSelectorText, RuleStyleCssText,

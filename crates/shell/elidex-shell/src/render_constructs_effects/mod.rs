@@ -1,6 +1,6 @@
 //! BX-0 §4.3. Measure render writes independently of the contract cells.
 use crate::{
-    build_pipeline_interactive, layout_tree, parse_compat_stylesheet_with_registry, re_render,
+    build_pipeline_interactive, parse_compat_stylesheet_with_registry, re_render,
     resolve_with_mode, HostDriver, PipelineResult, ScriptContext, ScriptEngine,
 };
 use elidex_ecs::{
@@ -259,7 +259,7 @@ pub(super) fn bracket(
                 );
             }
             if layout {
-                layout_tree(dom, p.viewport, &p.font_db);
+                elidex_layout::layout_tree(dom, p.viewport, &p.font_db);
             }
             // Freeze the counts before draining any script callbacks.
             let measured = Entries(Arc::new(counts.snapshot().map(AtomicUsize::new)));

@@ -6,7 +6,10 @@
 
 use elidex_ecs::EcsDom;
 use elidex_net::CredentialsMode;
-use elidex_script_session::SessionCore;
+use elidex_plugin::WebApiSpecLevel;
+use elidex_script_session::{
+    event_handler_attr_spec_level, HandlerScope, SessionCore, EVENT_HANDLER_ATTRS,
+};
 use url::Url;
 
 use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
@@ -224,11 +227,30 @@ const ACCESSOR_PROBE: &str = if cfg!(feature = "compat-webapi") {
     ""
 };
 
-/// Event handler attributes on the scope prototypes.
-const DEDICATED_HANDLERS: &str =
-    "onmessage onmessageerror onerror onlanguagechange onoffline ononline onrejectionhandled \
-    onunhandledrejection";
+/// `WorkerGlobalScope`'s event handler attributes, on the scope prototype.
+const WORKER_SCOPE_HANDLERS: &str =
+    "onerror onlanguagechange onoffline ononline onrejectionhandled onunhandledrejection";
+/// The `[Global]` interfaces' own, on the global object.
+const DEDICATED_HANDLERS: &str = "onmessage onmessageerror";
 const SERVICE_HANDLERS: &str = "oninstall onactivate onfetch onmessage";
+
+/// The Window's event handler attributes; the legacy ones and the test probe
+/// only with `compat-webapi`.
+fn window_handlers() -> String {
+    let mut names: Vec<&str> = EVENT_HANDLER_ATTRS
+        .iter()
+        .filter(|(_, scope)| matches!(scope, HandlerScope::Global | HandlerScope::Window))
+        .map(|(name, _)| *name)
+        .filter(|name| {
+            cfg!(feature = "compat-webapi")
+                || event_handler_attr_spec_level(name) != WebApiSpecLevel::Legacy
+        })
+        .collect();
+    if cfg!(feature = "compat-webapi") {
+        names.push("__a1LegacyHandlerProbe");
+    }
+    names.join(" ")
+}
 
 #[test]
 fn window_global_object_has_exactly_the_listed_properties() {
@@ -254,12 +276,13 @@ fn window_global_object_has_exactly_the_listed_properties() {
                 &[
                     SCOPE_OPERATIONS,
                     "performance indexedDB caches",
-                    "window location history navigator",
+                    "history navigator",
                     PROBE,
                 ],
             ),
             ("-EC", &["crypto customElements"]),
-            ("aEC", &[ACCESSOR_PROBE]),
+            ("aE-", &["window document location top"]),
+            ("aEC", &[ACCESSOR_PROBE, "name", &window_handlers()]),
         ],
     );
 }
@@ -292,7 +315,7 @@ fn dedicated_worker_has_exactly_the_listed_properties() {
             ("---", &[VALUES]),
             ("W-C", &worker_interfaces()),
             ("WEC", &["name", PROBE]),
-            ("aEC", &[ACCESSOR_PROBE]),
+            ("aEC", &[ACCESSOR_PROBE, DEDICATED_HANDLERS]),
         ],
     );
     check_own_properties(
@@ -305,7 +328,7 @@ fn dedicated_worker_has_exactly_the_listed_properties() {
             // `postMessage` and `close` enumerable and on the global object
             // (`#11-webidl-global-interface-members-own`).
             ("W-C", &["importScripts postMessage close"]),
-            ("aEC", &[DEDICATED_HANDLERS]),
+            ("aEC", &[WORKER_SCOPE_HANDLERS]),
         ],
     );
 }
@@ -328,7 +351,7 @@ fn service_worker_has_exactly_the_listed_properties() {
             ("---", &[VALUES]),
             ("W-C", &interfaces),
             ("WEC", &["clients", PROBE]),
-            ("aEC", &[ACCESSOR_PROBE]),
+            ("aEC", &[ACCESSOR_PROBE, SERVICE_HANDLERS]),
         ],
     );
     check_own_properties(
@@ -340,7 +363,6 @@ fn service_worker_has_exactly_the_listed_properties() {
             // Not changed here, as for the dedicated worker; `skipWaiting`
             // belongs on the global object.
             ("W-C", &["importScripts skipWaiting"]),
-            ("aEC", &[SERVICE_HANDLERS]),
         ],
     );
 }

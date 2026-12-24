@@ -188,6 +188,55 @@ fn worker_has_no_document_or_window() {
     });
 }
 
+/// Web IDL §3.8 puts a `[Global]` interface's own regular members on the object:
+/// those of `DedicatedWorkerGlobalScope` are own properties, those of
+/// `WorkerGlobalScope` stay on its prototype.
+#[test]
+fn worker_handler_attributes_are_split_by_interface() {
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        assert!(eval_bool_on(
+            vm,
+            "typeof document === 'undefined' && !('document' in globalThis)"
+        ));
+        assert!(eval_bool_on(
+            vm,
+            "['onmessage', 'onmessageerror'].every(k => {
+                 var d = Object.getOwnPropertyDescriptor(self, k);
+                 return d !== undefined && d.enumerable && d.configurable;
+             })"
+        ));
+        assert!(eval_bool_on(
+            vm,
+            "['onerror', 'onlanguagechange', 'onoffline', 'ononline', 'onrejectionhandled',
+              'onunhandledrejection'].every(
+                 k => k in self && Object.getOwnPropertyDescriptor(self, k) === undefined)"
+        ));
+    });
+}
+
+#[test]
+fn service_worker_handler_attributes_are_own() {
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let mut vm = Vm::new_service_worker(
+        Url::parse("https://example.com/").unwrap(),
+        Url::parse("https://example.com/sw.js").unwrap(),
+        true,
+        CredentialsMode::SameOrigin,
+        elidex_plugin::EngineMode::BrowserCompat,
+    );
+    unsafe { bind_worker_vm(&mut vm, &mut session, &mut dom, doc) };
+    assert!(eval_bool_on(
+        &mut vm,
+        "['oninstall', 'onactivate', 'onfetch', 'onmessage'].every(
+             k => Object.getOwnPropertyDescriptor(self, k) !== undefined)"
+    ));
+    drop(vm);
+    drop(session);
+    drop(dom);
+}
+
 #[test]
 fn worker_name_and_location_and_navigator() {
     with_worker_vm("my-worker", WORKER_URL, true, |vm| {
