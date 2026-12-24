@@ -604,8 +604,7 @@ pub(super) fn native_event_target_dispatch_event(
 ///
 /// Runs the script-side dispatch algorithm on a user-constructed
 /// `Event` (from `new Event(...)` / `CustomEvent` / a specialized
-/// constructor).  Unlike the UA-initiated path, which rebuilds a
-/// fresh JS event per listener invocation, this path **reuses the
+/// constructor). This path **reuses the
 /// caller's single event object**: `target` / `currentTarget` /
 /// `eventPhase` are mutated in-place on its core-9 shape slots as
 /// the dispatch walks the tree, so all listeners see the same

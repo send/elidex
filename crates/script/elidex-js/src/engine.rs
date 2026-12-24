@@ -18,8 +18,9 @@ use elidex_script_session::{
 };
 
 use crate::vm::host_data::HostData;
-use crate::vm::value::{JsValue, ObjectKind};
+use crate::vm::value::{JsValue, ObjectId};
 use crate::vm::Vm;
+use elidex_script_session::event_dispatch::FinalTargets;
 
 /// elidex-js VM backed [`ScriptEngine`] + [`HostDriver`] implementation.
 ///
@@ -32,6 +33,9 @@ use crate::vm::Vm;
 /// [`vm`](Self::vm) is observed too.
 pub struct ElidexJsEngine {
     vm: Vm,
+    // One lazy slot per nested shell dispatch. The VM's dispatched_events
+    // set roots the object and rejects recursive dispatch of that Event.
+    dispatches: Vec<Option<ObjectId>>,
 }
 
 impl ElidexJsEngine {
@@ -42,7 +46,10 @@ impl ElidexJsEngine {
     pub fn new() -> Self {
         let mut vm = Vm::new();
         vm.install_host_data(HostData::new());
-        Self { vm }
+        Self {
+            vm,
+            dispatches: Vec::new(),
+        }
     }
 
     /// Exclude the synthetic wake used to resume deferred tasks.
@@ -167,7 +174,10 @@ impl ElidexJsEngine {
     pub fn new_with_mode(engine_mode: elidex_plugin::EngineMode) -> Self {
         let mut vm = Vm::new_with_mode(engine_mode);
         vm.install_host_data(HostData::new());
-        Self { vm }
+        Self {
+            vm,
+            dispatches: Vec::new(),
+        }
     }
 
     /// Monotonic origin shared by this global's performance clock and event timestamps.
@@ -289,6 +299,33 @@ impl ScriptEngine for ElidexJsEngine {
         }))
     }
 
+    fn with_event_dispatch(&mut self, targets: FinalTargets, invoke: impl FnOnce(&mut Self)) {
+        struct Frame<'a>(&'a mut ElidexJsEngine, FinalTargets);
+        impl Drop for Frame<'_> {
+            fn drop(&mut self) {
+                if let Some(Some(id)) = self.0.dispatches.pop() {
+                    let vm = &mut self.0.vm.inner;
+                    vm.finish_node_dispatch(id, Some(self.1));
+                    vm.dispatched_events.remove(&id);
+                }
+            }
+        }
+        self.dispatches.push(None);
+        let frame = Frame(self, targets);
+        invoke(frame.0);
+    }
+
+    fn finish_event_listener(&mut self, event: &mut DispatchEvent, ctx: &mut ScriptContext<'_>) {
+        // HTML §8.1.4.4 clean up after running script, step 3. The callback's
+        // Promise jobs still run in the passive listener when the stack empties.
+        if self.vm.inner.execution_context_stack_is_empty() {
+            self.run_microtasks(ctx);
+        }
+        if let Some(&Some(id)) = self.dispatches.last() {
+            self.vm.inner.leave_ua_listener(id, event);
+        }
+    }
+
     fn call_listener(
         &mut self,
         listener_id: ListenerId,
@@ -348,43 +385,35 @@ impl ScriptEngine for ElidexJsEngine {
         let target_wrapper = self.vm.inner.create_element_wrapper(event.target);
         let current_wrapper = self.vm.inner.create_element_wrapper(current_target);
 
-        // Build the per-listener event object, root it (the call's own
-        // `args` rooting ends when the call returns, and the flag sync
-        // below reads it after), invoke the listener,
-        // then sync flag fields back into `event.flags` so the next
-        // listener / outer dispatch loop sees prior preventDefault /
-        // stopPropagation calls.
-        //
-        // Microtask checkpoint is NOT performed here — the shared
-        // dispatch loop in
-        // `elidex_script_session::event_dispatch::script_dispatch_event_core`
-        // calls `engine.run_microtasks(ctx)` after every listener
-        // invocation (HTML §8.1.7.3).  Timer drain is similarly host
-        // event-loop driven, not per-listener.
-        let event_obj_id =
+        // Only materialize the Event once a callable has resolved. A direct
+        // call outside a dispatch frame needs just the temporary root below.
+        let event_obj_id = if let Some(&Some(id)) = self.dispatches.last() {
             self.vm
                 .inner
-                .create_event_object(event, target_wrapper, current_wrapper, passive);
+                .update_ua_event(id, event, target_wrapper, current_wrapper, passive);
+            id
+        } else {
+            let id =
+                self.vm
+                    .inner
+                    .create_event_object(event, target_wrapper, current_wrapper, passive);
+            if let Some(slot) = self.dispatches.last_mut() {
+                self.vm.inner.dispatched_events.insert(id);
+                *slot = Some(id);
+            }
+            id
+        };
         let mut g = self.vm.push_temp_root(JsValue::Object(event_obj_id));
         let called = g.call(
             listener_obj_id,
             JsValue::Object(current_wrapper),
             &[JsValue::Object(event_obj_id)],
         );
-        if let ObjectKind::Event {
-            default_prevented,
-            propagation_stopped,
-            immediate_propagation_stopped,
-            ..
-        } = g.get_object(event_obj_id).kind
-        {
-            event.flags.default_prevented = default_prevented;
-            event.flags.propagation_stopped = propagation_stopped;
-            event.flags.immediate_propagation_stopped = immediate_propagation_stopped;
-        }
-        // `g` drops here; restores stack to pre-push length, even
-        // if the listener body panicked under `catch_unwind`.
         drop(g);
+        // A standalone call has no dispatch frame or listener checkpoint.
+        if self.dispatches.is_empty() {
+            self.vm.inner.leave_ua_listener(event_obj_id, event);
+        }
         // WHATWG DOM §2.9 *inner invoke* step 2.13.1: a listener that throws
         // is reported through `VmInner::report_exception`.
         called.map(|_| ()).map_err(|err| {

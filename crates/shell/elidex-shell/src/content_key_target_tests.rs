@@ -216,3 +216,47 @@ fn a_key_types_into_the_focused_input() {
     assert_eq!(value(&state, "i"), "a");
     assert_eq!(event_log(&state.pipeline), "keydown@i,keydown@i");
 }
+
+#[test]
+fn passive_keydown_promise_cannot_cancel_tab_but_a_later_listener_can() {
+    let (mut state, _browser) = setup("<input id=a><input id=b>");
+    eval(
+        &mut state.pipeline,
+        r"
+        document.addEventListener('keydown', e => Promise.resolve().then(() => {
+            e.preventDefault();
+            document.body.setAttribute('data-log', String(e.defaultPrevented));
+        }), {passive:true});
+    ",
+    );
+    handle_key(
+        &mut state,
+        "keydown",
+        "Tab",
+        "",
+        false,
+        ModifierState::default(),
+    );
+    let first = Some(entity(&state, "a"));
+    assert_eq!(event_log(&state.pipeline), "false");
+    assert_eq!(
+        current_focus(&state.pipeline.dom, state.pipeline.document),
+        first
+    );
+    eval(
+        &mut state.pipeline,
+        "document.addEventListener('keydown',e=>e.preventDefault());",
+    );
+    handle_key(
+        &mut state,
+        "keydown",
+        "Tab",
+        "",
+        false,
+        ModifierState::default(),
+    );
+    assert_eq!(
+        current_focus(&state.pipeline.dom, state.pipeline.document),
+        first
+    );
+}
