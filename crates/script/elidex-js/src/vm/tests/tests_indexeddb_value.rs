@@ -460,7 +460,7 @@ fn an_object_the_storage_form_cannot_hold_is_refused() {
                  ['a Blob', new Blob(['x'])],
                  ['a BigInt object', Object(1n)],
              ];
-             const held = [{ x: 1 }, [1], new Number(1), new String('s'), new Boolean(false)];
+             const held = [{ x: 1 }, [1], [1, , 3], new Number(1), new String('s'), new Boolean(false)];
              const attempt = (store, value) => {
                  try {
                      const r = store.get((store.put(value, 1), 1));
@@ -493,7 +493,7 @@ fn an_object_the_storage_form_cannot_hold_is_refused() {
         .unwrap();
         assert_eq!(
             eval_string(vm, "globalThis.__log.join('\\n')"),
-            "stored {\"x\":1}\nstored [1]\nstored 1\nstored \"s\"\nstored false"
+            "stored {\"x\":1}\nstored [1]\nstored [1,null,3]\nstored 1\nstored \"s\"\nstored false"
         );
     });
 }
