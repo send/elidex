@@ -229,6 +229,9 @@ impl VmInner {
             .as_deref_mut()
             .expect("create_element_wrapper requires installed HostData")
             .cache_primary_node(entity, obj, cache_kind);
+        if Some(proto) == self.document_prototype {
+            self.define_document_unforgeables(obj);
+        }
         obj
     }
 
