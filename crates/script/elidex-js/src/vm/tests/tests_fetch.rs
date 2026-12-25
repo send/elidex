@@ -56,25 +56,11 @@ fn ok_response(url: &str, status: u16, body: &'static str) -> NetResponse {
 }
 
 #[test]
-fn fetch_no_args_throws_type_error_synchronously() {
-    // WebIDL "not enough arguments supplied to call" is a
-    // binding-level failure that browsers surface as a synchronous
-    // TypeError — not a rejected Promise.  Verified against
-    // Chrome / Firefox / Safari: `try { fetch() } catch (e) { ... }`
-    // catches a sync TypeError (R19.1).  `fetch('...')` with a
-    // valid URL shape does not synchronously throw; only the
-    // missing-argument path does.
+fn fetch_no_args_rejects_type_error() {
+    // Web IDL #dfn-create-operation-function, exception step 1.
     let mut vm = no_handle_vm();
-    vm.eval(
-        "globalThis.r = null; \
-         try { fetch(); } \
-         catch (e) { globalThis.r = e instanceof TypeError; }",
-    )
-    .unwrap();
-    match vm.get_global("r") {
-        Some(JsValue::Boolean(b)) => assert!(b),
-        other => panic!("expected r to be true, got {other:?}"),
-    }
+    vm.eval("const p = fetch(); p.catch(e => {globalThis.r = p instanceof Promise && e instanceof TypeError;});").unwrap();
+    assert!(matches!(vm.get_global("r"), Some(JsValue::Boolean(true))));
 }
 
 #[test]
@@ -100,22 +86,24 @@ fn fetch_get_with_body_rejects_type_error() {
 }
 
 #[test]
-fn fetch_non_object_init_throws_type_error_synchronously() {
-    // WebIDL `RequestInit` is a dictionary argument; converting a
-    // non-object / non-undefined / non-null value to a dictionary
-    // surfaces here as a sync TypeError (the spec rejects the promise; a T deviation)
-    // — same shape as `new Request(url, 42)` / `new Response(null,
-    // 42)`, verified against Chrome / Firefox / Safari (R20.1).
+fn fetch_non_object_init_rejects_type_error() {
+    // Web IDL #dfn-create-operation-function, exception step 1.
     let mut vm = no_handle_vm();
     vm.eval(
-        "globalThis.r = null; \
-         try { fetch('http://x/', 42); } \
-         catch (e) { globalThis.r = e instanceof TypeError; }",
+        r"
+        const p = fetch('http://x/', 42);
+        p.catch(e => {globalThis.rejected = p instanceof Promise && e instanceof TypeError;});
+        try { new Request('http://x/', 42); } catch(e) {globalThis.sync = e instanceof TypeError;}
+        const reason = {};
+        fetch({toString(){throw reason;}},42).catch(e=>{globalThis.first = e === reason;});
+    ",
     )
     .unwrap();
-    match vm.get_global("r") {
-        Some(JsValue::Boolean(b)) => assert!(b),
-        other => panic!("expected r to be true, got {other:?}"),
+    for key in ["rejected", "sync", "first"] {
+        assert!(
+            matches!(vm.get_global(key), Some(JsValue::Boolean(true))),
+            "{key}"
+        );
     }
 }
 
