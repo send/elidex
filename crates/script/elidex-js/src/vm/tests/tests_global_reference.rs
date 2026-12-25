@@ -406,6 +406,8 @@ fn a_global_assignment_resolves_before_its_value() {
         "x ||= 1",
         "var x = 1",
         "var { x = 1 } = o",
+        "({ x = 1 } = o)",
+        "[x = 1] = o",
     ] {
         let names: Vec<String> = ops(source).into_iter().map(|(_, op)| op).collect();
         let at = |name: &str| names.iter().position(|op| op == name);
@@ -441,6 +443,7 @@ fn the_reference_ops_have_the_line_of_the_name() {
         "0;\nx\n=\n1;",
         "0;\nvar x\n=\n1;",
         "0;\nvar [x\n=\n1] = [];",
+        "0;\n[x\n=\n1] = [];",
     ] {
         let script = compile_script(source).unwrap();
         let found: Vec<u32> = ops(source)
