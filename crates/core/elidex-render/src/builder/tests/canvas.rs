@@ -546,7 +546,7 @@ fn opacity_cell_leaves_track_backgrounds_in_their_ancestor_groups() {
         assert_eq!(
             layers,
             [
-                (CssColor::WHITE, vec![0.25, 0.75]),
+                (CssColor::WHITE, vec![0.25]),
                 (CssColor::RED, vec![0.25, 0.75]),
                 (CssColor::BLUE, vec![0.25, 0.75, alpha]),
             ]
@@ -580,5 +580,115 @@ fn opacity_siblings_share_one_fractional_overflow_clip() {
             .count(),
         1,
         "{list:?}"
+    );
+}
+
+#[test]
+fn opacity_row_keeps_the_group_background_below_all_cells() {
+    for alpha in [0., 0.5] {
+        for collapse in ["collapse", "separate"] {
+            let (mut dom, _, body) = document("", "");
+            let table = child(
+                &mut dom,
+                body,
+                "div",
+                &format!("display:table;width:120px;border-collapse:{collapse}"),
+            );
+            let group = child(
+                &mut dom,
+                table,
+                "div",
+                "display:table-row-group;background:red",
+            );
+            let row = child(
+                &mut dom,
+                group,
+                "div",
+                &format!("display:table-row;opacity:{alpha};background:blue"),
+            );
+            for extra in [
+                "",
+                "position:relative;transform:translateX(2px);opacity:0",
+                "empty-cells:hide",
+            ] {
+                child(
+                    &mut dom,
+                    row,
+                    "div",
+                    &format!("display:table-cell;height:20px;width:30px;{extra}"),
+                );
+            }
+            let list = screen(&mut dom, Size::new(300., 200.), Vector::<f32>::ZERO);
+            let count = if collapse == "collapse" { 3 } else { 2 };
+            let mut expected = vec![(CssColor::RED, vec![]); count];
+            expected.extend(vec![(CssColor::BLUE, vec![alpha]); count]);
+            let fills: Vec<_> = list
+                .grouped_items()
+                .filter_map(|(item, groups)| match item {
+                    DisplayItem::SolidRect { color, .. } => Some((*color, groups)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(fills, expected, "{collapse}, {alpha}");
+        }
+    }
+}
+
+#[test]
+fn row_group_fill_keeps_cell_transform_and_clip_when_absolute_content_escapes() {
+    let (mut dom, _, body) = document("", "");
+    let clip = child(
+        &mut dom,
+        body,
+        "div",
+        "display:block;overflow:hidden;width:100px;height:30px",
+    );
+    let table = child(&mut dom, clip, "div", "display:table;width:100px");
+    let group = child(
+        &mut dom,
+        table,
+        "div",
+        "display:table-row-group;background:red",
+    );
+    let row = child(&mut dom, group, "div", "display:table-row;opacity:0");
+    child(
+        &mut dom,
+        row,
+        "div",
+        "display:table-cell;height:20px;transform:translateX(2px)",
+    );
+    let cell = child(&mut dom, row, "div", "display:table-cell;height:20px");
+    child(
+        &mut dom,
+        cell,
+        "div",
+        "position:absolute;left:200px;top:0;width:10px;height:10px;background:blue",
+    );
+    let list = screen(&mut dom, Size::new(300., 200.), Vector::<f32>::ZERO);
+    let mut stack = Vec::new();
+    let mut fills = Vec::new();
+    for item in list.iter() {
+        match item {
+            DisplayItem::PushClip { .. } => stack.push("clip"),
+            DisplayItem::PushTransform { .. } => stack.push("transform"),
+            DisplayItem::PushOpacity { alpha } => {
+                assert_eq!(*alpha, 0.);
+                stack.push("row");
+            }
+            DisplayItem::PopClip => assert_eq!(stack.pop(), Some("clip")),
+            DisplayItem::PopTransform => assert_eq!(stack.pop(), Some("transform")),
+            DisplayItem::PopOpacity => assert_eq!(stack.pop(), Some("row")),
+            DisplayItem::SolidRect { color, .. } => fills.push((*color, stack.clone())),
+            _ => {}
+        }
+    }
+    assert!(stack.is_empty());
+    assert_eq!(
+        fills,
+        [
+            (CssColor::RED, vec!["clip", "transform"]),
+            (CssColor::RED, vec!["clip"]),
+            (CssColor::BLUE, vec!["row"]),
+        ]
     );
 }

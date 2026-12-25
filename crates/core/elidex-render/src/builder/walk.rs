@@ -218,29 +218,25 @@ pub(crate) fn walk(
         .filter(|_| ctx.screen_root != Some(entity));
     let skip_cell_paint = is_visible
         && style_ref.as_deref().is_some_and(|style| {
-            style.display == Display::TableCell
-                && style.empty_cells == EmptyCells::Hide
-                && style.border_collapse == BorderCollapse::Separate
-                && is_cell_empty(ctx.dom, entity)
+            style.display == Display::TableCell && hidden_empty_cell(ctx.dom, entity, style)
         });
-    // CSS Tables 3 §5.3.2: the cell draws the row backgrounds on behalf
-    // of its ancestors. Retain the cell transform but exclude its opacity.
-    if is_visible && !skip_cell_paint && fragments.is_empty() && alpha.is_some() {
-        if let (Some(lb), Some(style)) = (
-            lb_owned.as_ref(),
-            style_ref
-                .as_deref()
-                .filter(|s| s.display == Display::TableCell),
-        ) {
-            match element_transform(style, lb, parent_perspective) {
-                TransformResult::BackfaceHidden => {}
-                TransformResult::None => emit_backgrounds_of_tracks(ctx, entity, lb),
-                TransformResult::Affine(matrix) => {
-                    let outside = ctx.open.len();
-                    ctx.open_transform(matrix);
-                    emit_backgrounds_of_tracks(ctx, entity, lb);
-                    ctx.close_to(outside);
+    // CSS Tables 3 §5.3.2 and CSS Color 4 §3.3: draw each ancestor layer
+    // before the first descendant opacity group, retaining the transforms.
+    if fragments.is_empty() && alpha.is_some() {
+        if let (Some(lb), Some(style)) = (lb_owned.as_ref(), style_ref.as_deref()) {
+            match style.display {
+                Display::TableRow => {
+                    with_track_transform(ctx, style, lb, parent_perspective, |ctx| {
+                        let perspective = resolve_child_perspective(style, &lb.border_box());
+                        emit_row_group(ctx, &children, &perspective);
+                    })
                 }
+                Display::TableCell if is_visible && !skip_cell_paint => {
+                    with_track_transform(ctx, style, lb, parent_perspective, |ctx| {
+                        emit_backgrounds_of_tracks(ctx, entity, lb);
+                    });
+                }
+                _ => {}
             }
         }
     }
@@ -501,23 +497,94 @@ pub(crate) fn walk(
     ctx.counter_state.pop_scope();
 }
 
-/// Draw the backgrounds of the row group and the row of a cell, below the cell's own.
-fn emit_backgrounds_of_tracks(ctx: &mut PaintContext, cell: Entity, cell_box: &LayoutBox) {
+fn hidden_empty_cell(dom: &EcsDom, cell: Entity, style: &ComputedStyle) -> bool {
+    style.empty_cells == EmptyCells::Hide
+        && style.border_collapse == BorderCollapse::Separate
+        && is_cell_empty(dom, cell)
+}
+
+fn with_track_transform(
+    ctx: &mut PaintContext,
+    style: &ComputedStyle,
+    lb: &LayoutBox,
+    perspective: &Perspective,
+    paint: impl FnOnce(&mut PaintContext),
+) {
+    match element_transform(style, lb, perspective) {
+        TransformResult::BackfaceHidden => {}
+        TransformResult::None => paint(ctx),
+        TransformResult::Affine(matrix) => {
+            let outside = ctx.open.len();
+            ctx.open_transform(matrix);
+            paint(ctx);
+            ctx.close_to(outside);
+        }
+    }
+}
+
+/// A translucent row needs the group background under the entire row.
+/// Use the same cell areas as the normal cell walk, including empty-cells.
+fn emit_row_group(ctx: &mut PaintContext, children: &[Entity], perspective: &Perspective) {
     let world = ctx.dom.world();
-    for track in elidex_layout_block::table_parts::row_tracks_of_cell(ctx.dom, cell)
-        .into_iter()
-        .flatten()
-    {
-        let (Ok(track_box), Ok(style)) = (
-            world.get::<&LayoutBox>(track),
-            world.get::<&ComputedStyle>(track),
+    for &cell in children {
+        let (Ok(style), Ok(lb)) = (
+            world.get::<&ComputedStyle>(cell),
+            world.get::<&LayoutBox>(cell),
         ) else {
             continue;
         };
-        if ctx.canvas_source != Some(track) && style.visibility == Visibility::Visible {
-            let images = world.get::<&BackgroundImages>(track).ok();
-            emit_track_background(&*track_box, cell_box, images.as_deref(), &style, ctx.dl);
+        if style.display != Display::TableCell
+            || style.visibility != Visibility::Visible
+            || ctx
+                .expected_generation
+                .is_some_and(|generation| generation != lb.layout_generation)
+            || hidden_empty_cell(ctx.dom, cell, &style)
+            || ctx.dom.fragment_tree().is_consumable(cell)
+        {
+            continue;
         }
+        let [Some(group), _] = elidex_layout_block::table_parts::row_tracks_of_cell(ctx.dom, cell)
+        else {
+            continue;
+        };
+        with_track_transform(ctx, &style, &lb, perspective, |ctx| {
+            emit_track(ctx, group, &lb)
+        });
+    }
+}
+
+/// The row group is already painted if the row opened its own opacity group.
+fn emit_backgrounds_of_tracks(ctx: &mut PaintContext, cell: Entity, cell_box: &LayoutBox) {
+    let [group, Some(row)] = elidex_layout_block::table_parts::row_tracks_of_cell(ctx.dom, cell)
+    else {
+        return;
+    };
+    if let Some(group) = group {
+        let world = ctx.dom.world();
+        let painted = world
+            .get::<&ComputedStyle>(row)
+            .is_ok_and(|style| super::group_alpha(&style).is_some())
+            && ctx.screen_root != Some(row)
+            && world.get::<&LayoutBox>(row).is_ok()
+            && !ctx.dom.fragment_tree().is_consumable(row);
+        if !painted {
+            emit_track(ctx, group, cell_box);
+        }
+    }
+    emit_track(ctx, row, cell_box);
+}
+
+fn emit_track(ctx: &mut PaintContext, track: Entity, cell_box: &LayoutBox) {
+    let world = ctx.dom.world();
+    let (Ok(track_box), Ok(style)) = (
+        world.get::<&LayoutBox>(track),
+        world.get::<&ComputedStyle>(track),
+    ) else {
+        return;
+    };
+    if ctx.canvas_source != Some(track) && style.visibility == Visibility::Visible {
+        let images = world.get::<&BackgroundImages>(track).ok();
+        emit_track_background(&*track_box, cell_box, images.as_deref(), &style, ctx.dl);
     }
 }
 
