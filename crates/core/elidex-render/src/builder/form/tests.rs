@@ -178,3 +178,30 @@ fn empty_middle_line_has_a_caret() {
         if *rect == Rect::new(0.,12.,CARET_WIDTH,12.))
     );
 }
+
+#[test]
+fn selection_and_caret_inside_one_ligature() {
+    let (db, style, lb) = fixture();
+    let mut state = FormControlState::from_element("input", &Attributes::default()).unwrap();
+    state.set_value("あいう".into());
+    state.set_cursor(6);
+    state.set_selection(3, 6);
+    let mut dl = DisplayList::default();
+    emit_text_input(&lb, &state, &style, &db, &mut dl, true, true);
+    // The Kana fixture replaces three graphemes with one 8px glyph.
+    assert!(matches!(dl.0.as_slice(), [
+        DisplayItem::SolidRect {rect: selection, color: SELECTION_COLOR},
+        DisplayItem::Text {glyphs, ..},
+        DisplayItem::SolidRect {rect: caret, ..},
+    ] if glyphs.len() == 1
+        && (selection.origin.x - 8. / 3.).abs() < 0.001
+        && (selection.size.width - 8. / 3.).abs() < 0.001
+        && (caret.origin.x - 16. / 3.).abs() < 0.001));
+}
+
+#[test]
+fn textarea_only_passes_visible_lines_to_shaping() {
+    let text = format!("A\n{}", "A".repeat(4096));
+    let content = Rect::new(0., 5., 100., 12.);
+    assert!(field_lines(&text, true, &content, 12.).eq([(5., "A")]));
+}

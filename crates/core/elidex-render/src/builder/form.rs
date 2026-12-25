@@ -3,7 +3,7 @@
 
 use elidex_form::{FormControlKind, FormControlState};
 use elidex_plugin::{ComputedStyle, CssColor, LayoutBox, Rect};
-use elidex_text::{FontDatabase, ShapedTextWithFonts};
+use elidex_text::{FontDatabase, ShapedTextWithFonts, UnicodeSegmentation};
 
 use crate::display_list::{DisplayItem, DisplayList};
 
@@ -207,10 +207,59 @@ fn offset(shaped: &ShapedTextWithFonts, line: &str, byte: usize) -> f32 {
             elidex_text::ParagraphLevel::Rtl
         ),
     };
-    glyphs
-        .filter(|g| ((g.cluster as usize) < byte) != rtl)
-        .map(|g| g.x_advance)
-        .sum()
+    // A ligature can span several editing boundaries. Track the last
+    // cluster before the caret, even for descending glyph order.
+    let (mut start, mut end) = (0, line.len());
+    let mut advance = 0.0;
+    let mut x = 0.0;
+    for glyph in glyphs {
+        let cluster = glyph.cluster as usize;
+        if (cluster < byte) != rtl {
+            x += glyph.x_advance;
+        }
+        if cluster >= byte {
+            end = end.min(cluster);
+        } else if cluster >= start {
+            if cluster > start {
+                start = cluster;
+                advance = 0.0;
+            }
+            advance += glyph.x_advance;
+        }
+    }
+    if byte == end || byte == 0 {
+        return x;
+    }
+    // The sum above includes the whole cluster for LTR and none for RTL.
+    // Move back by the share following the caret in logical order.
+    let mut remaining = 0.0;
+    let mut total = 0.0;
+    for (index, grapheme) in line[start..end].grapheme_indices(true) {
+        total += 1.0;
+        if start + index + grapheme.len() > byte {
+            remaining += 1.0;
+        }
+    }
+    let correction = advance * (remaining / total);
+    if rtl {
+        x + correction
+    } else {
+        x - correction
+    }
+}
+
+/// Check the top before even scanning for the next newline. The exact
+/// baseline of a partially visible line still depends on its selected face.
+fn field_lines<'a>(
+    text: &'a str,
+    multiline: bool,
+    content: &Rect,
+    height: f32,
+) -> impl Iterator<Item = (f32, &'a str)> {
+    let bottom = content.bottom();
+    std::iter::successors(Some(content.origin.y), move |y| Some(y + height))
+        .take_while(move |&top| !multiline || top < bottom)
+        .zip(text.splitn(if multiline { usize::MAX } else { 1 }, '\n'))
 }
 
 /// Emit text input, password or textarea, shaping each visible line once.
@@ -245,12 +294,8 @@ fn emit_text_input(
     } else {
         content.size.height
     };
-    let mut top = content.origin.y;
     let mut start = 0;
-    for line in field
-        .text
-        .splitn(if multiline { usize::MAX } else { 1 }, '\n')
-    {
+    for (top, line) in field_lines(&field.text, multiline, content, height) {
         let Some(shaped) = shape_label(font_db, style, line) else {
             return;
         };
@@ -294,7 +339,6 @@ fn emit_text_input(
             });
         }
         start = end + 1;
-        top += height;
     }
 }
 
