@@ -28,58 +28,29 @@ fn pointers_alias_at_base<S, D>(session: *const S, dom: *const D) -> bool {
 }
 
 impl HostData {
+    /// Store the bound pointers, after `dom`'s World has claimed `binding`.
+    /// The one place a World is handed to a Vm; [`Vm::bind`] and
+    /// [`Vm::bind_worker`] come through here.
+    ///
     /// # Panics
     ///
     /// Panics if `HostData` is already bound.  Double-bind indicates a
     /// missing `unbind()` call (e.g. exception recovery bug); silently
     /// overwriting would abandon the caller's prior borrow.
     ///
+    /// Panics as `EcsDom::claim_binding` does if `binding` belongs to another
+    /// World, leaving `HostData` unbound.
+    ///
     /// # Safety
     ///
-    /// - `session` and `dom` must point to valid, uniquely-owned
-    ///   instances until `unbind()` is called.
-    /// - `session` and `dom` MUST point at **disjoint allocations**
-    ///   — i.e. no part of the `SessionCore` storage overlaps the
-    ///   `EcsDom` storage.  [`Self::with_session_and_dom`] creates
-    ///   two simultaneous `&mut` borrows from these raw pointers in
-    ///   the same call frame; if the regions ever aliased, that
-    ///   would violate Rust's no-overlapping-mutable-borrow rule
-    ///   and produce immediate UB.  In practice this is upheld
-    ///   because `SessionCore` and `EcsDom` are independent
-    ///   stack-or-heap-resident structs (the typical caller
-    ///   `pin`s a `&mut SessionCore` and a `&mut EcsDom` from
-    ///   distinct local variables and converts each via
-    ///   `ptr::from_mut`).
-    /// - The caller MUST NOT access `session` or `dom` via any other
-    ///   reference (Stacked-Borrows: raw-pointer aliasing with a live
-    ///   `&mut` is UB).  Typical usage: caller holds `&mut`, calls
-    ///   `bind(ptr_from_mut)`, invokes VM, calls `unbind()`, then
-    ///   resumes using the `&mut`.
+    /// As [`Vm::bind`].
     ///
-    /// # Test-fixture panic safety (regression guard)
-    ///
-    /// Some fixtures unbind from a guard's `Drop` (the `UnbindOnDrop` guards
-    /// under `vm/tests/`, `test_helpers::with_bound_vm`), so a panic still
-    /// runs `unbind()` before the `session` / `dom` locals expire. Many
-    /// others call `unbind()` only on the success path, so a panic before it
-    /// leaves **non-null dangling** `session_ptr` / `dom_ptr`.
-    ///
-    /// The rule is by drop order, not by type list. A `Drop` whose body
-    /// reaches host state (`unbind()` / `is_bound()` / `session()` /
-    /// `dom()` / `with_session_and_dom` / `dom_shared()` /
-    /// `Vm::teardown_document`, or any future gated accessor) is sound
-    /// only if it cannot run after `session` / `dom` expire:
-    /// - an unbind guard declared AFTER the `session` / `dom` locals (the
-    ///   guards above, `ElidexJsEngine::with_bound`'s `UnbindGuard`) drops
-    ///   first, so it may unbind while bound — that is its job;
-    /// - a `Drop` with no such ordering — on `Vm` / `VmInner` / `HostData`,
-    ///   or on a type that owns a `Vm` — **must check `is_bound()` first
-    ///   and skip when bound**, because a still-bound VM's pointers may be
-    ///   dangling. `ElidexJsEngine::Drop` is the one such `Drop` today (it
-    ///   gates `Vm::teardown_document` on `!vm.is_bound()`).
+    /// [`Vm::bind`]: crate::vm::Vm::bind
+    /// [`Vm::bind_worker`]: crate::vm::Vm::bind_worker
     #[allow(unsafe_code)]
-    pub unsafe fn bind(
+    pub(in crate::vm) unsafe fn bind(
         &mut self,
+        binding: &mut elidex_ecs::WorldBinding,
         session: *mut elidex_script_session::SessionCore,
         dom: *mut elidex_ecs::EcsDom,
         document: Entity,
@@ -111,6 +82,9 @@ impl HostData {
             "HostData::bind requires session and dom to point at \
              disjoint allocations (same base address detected)"
         );
+        // SAFETY: non-null by the assert above and valid by the caller's
+        // contract; the shared borrow ends with the call.
+        unsafe { &*dom }.claim_binding(binding);
         self.session_ptr = session;
         self.dom_ptr = dom;
         self.document_entity = Some(document);
@@ -552,9 +526,10 @@ mod tests {
             dom_ptr.cast::<u8>(),
             "test setup invariant: separate locals must have distinct addresses"
         );
+        let mut binding = elidex_ecs::WorldBinding::unbound();
         #[allow(unsafe_code)]
         unsafe {
-            hd.bind(session_ptr, dom_ptr, doc);
+            hd.bind(&mut binding, session_ptr, dom_ptr, doc);
         }
         assert!(hd.is_bound());
         hd.unbind();

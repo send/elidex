@@ -195,6 +195,14 @@ pub trait HostDriver {
     /// Call **once** at the start of a batch, paired with [`unbind`](Self::unbind)
     /// at the end. Non-re-entrant — batch brackets must not nest.
     ///
+    /// # Panics
+    ///
+    /// Panics, in release builds too, if this engine was bound before to a
+    /// different `EcsDom` World. An engine belongs to the first World it is
+    /// bound to, for its whole life; `teardown_document` does not change that.
+    /// A new document in another World needs a new engine. Moving the `EcsDom`
+    /// in memory between batches is fine.
+    ///
     /// # Safety
     ///
     /// `ctx.session` / `ctx.dom` must stay valid and **unaliased** until the
@@ -223,6 +231,10 @@ pub trait HostDriver {
     /// are drained is a no-op, so an explicit call followed by the engine-`Drop`
     /// backstop is safe.
     ///
+    /// # Panics
+    ///
+    /// As [`bind`](Self::bind).
+    ///
     /// # Safety
     ///
     /// Same contract as [`bind`](Self::bind): `ctx.session` / `ctx.dom` must stay
@@ -237,6 +249,10 @@ pub trait HostDriver {
     /// dispatch takes the engine and `ctx` separately) uses the explicit
     /// `bind`/`unbind` pair instead; `with_bound` serves tests and single-closure
     /// batches.
+    ///
+    /// # Panics
+    ///
+    /// As [`bind`](Self::bind).
     ///
     /// # Safety
     ///

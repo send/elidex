@@ -2833,6 +2833,11 @@ pub(crate) struct VmInner {
 /// survive between evaluations.
 pub struct Vm {
     pub(crate) inner: VmInner,
+    /// The `EcsDom` World this Vm belongs to (VM-defined), claimed at the
+    /// first bind.  A field of `Vm`, so that neither a replacement of the host
+    /// state nor a native, which reaches `VmInner` only, can unset it.
+    #[cfg(feature = "engine")]
+    world_binding: elidex_ecs::WorldBinding,
 }
 
 // `Vm::new` lives in `vm/init.rs` — split out so this file stays

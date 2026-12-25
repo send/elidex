@@ -12,37 +12,57 @@ use super::super::super::value::JsValue;
 use super::super::super::Vm;
 use super::{build_doc, setup_with_root};
 
-// `rebound_doc` (the document-root entity) and `rebound_dom` (the
-// EcsDom) are both keyed by the rebind operation; the names are
-// intentionally near-twin to mirror that pairing.  R1 PR #168
-// renamed `rebound_root` → `rebound_doc` for clarity (it's a doc-
-// root entity, not the mutation root element), which moved the
-// suffix from `_root` to `_doc` and made it edit-distance-1 from
-// `_dom`.  Allow the resulting `similar_names` trip rather than
-// re-renaming through a third spelling.
-#[allow(clippy::similar_names)]
 #[test]
 fn mutation_observer_methods_after_unbind_do_not_panic() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
-    let (_doc, _root) = setup_with_root(&mut vm, &mut session, &mut dom);
-
+    let doc = build_doc(&mut dom);
+    let body = dom
+        .first_child_with_tag(dom.first_child_with_tag(doc, "html").unwrap(), "body")
+        .unwrap();
+    let [root, live] = ["div", "p"].map(|tag| {
+        let element = dom.create_element_ownerless_fixture(tag, elidex_ecs::Attributes::default());
+        assert!(dom.append_child(body, element));
+        element
+    });
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    for (name, entity) in [("root", root), ("live", live)] {
+        let wrapper = vm.inner.create_element_wrapper(entity);
+        vm.set_global(name, JsValue::Object(wrapper));
+    }
     vm.eval(
-        "globalThis.mo = new MutationObserver(function(){}); \
-         mo.observe(root, {childList:true});",
+        "globalThis.calls = 0; \
+         globalThis.mo = new MutationObserver(function(){ calls++; }); \
+         mo.observe(root, {childList:true}); \
+         mo.observe(live, {childList:true});",
     )
     .unwrap();
     vm.unbind();
 
-    // Re-bind to a fresh DOM and call methods on the retained `mo`.
-    let mut rebound_session = SessionCore::new();
-    let mut rebound_dom = EcsDom::new();
-    let rebound_doc = build_doc(&mut rebound_dom);
+    // Between the brackets one of the two observed nodes is destroyed.
+    assert!(dom.destroy_entity(root));
     #[allow(unsafe_code)]
     unsafe {
-        bind_vm(&mut vm, &mut rebound_session, &mut rebound_dom, rebound_doc);
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
+    let added = dom.create_element_ownerless_fixture("span", elidex_ecs::Attributes::default());
+    let record = SessionRecord {
+        kind: MutationKind::ChildList,
+        target: live,
+        added_nodes: vec![added],
+        removed_nodes: vec![],
+        previous_sibling: None,
+        next_sibling: None,
+        attribute_name: None,
+        old_value: None,
+        parent_was_connected: false,
+    };
+    vm.deliver_mutation_records(std::slice::from_ref(&record));
+    assert_eq!(vm.eval("calls").unwrap(), JsValue::Number(1.0));
     let r = vm
         .eval("typeof mo.disconnect() + ':' + typeof mo.takeRecords() + ':' + mo.takeRecords().length")
         .unwrap();
@@ -50,6 +70,8 @@ fn mutation_observer_methods_after_unbind_do_not_panic() {
         panic!("expected string, got {r:?}")
     };
     assert_eq!(vm.inner.strings.get_utf8(sid), "undefined:object:0");
+    vm.deliver_mutation_records(std::slice::from_ref(&record));
+    assert_eq!(vm.eval("calls").unwrap(), JsValue::Number(1.0));
     vm.unbind();
 }
 
