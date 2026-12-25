@@ -76,7 +76,10 @@ pub(in crate::vm::host) fn create_response_from_net(
     let header_pairs: Vec<(String, String)> = if opaque_shape {
         Vec::new()
     } else if matches!(response_type, ResponseType::Cors) {
-        super::super::cors::filter_headers_for_cors_response(credentials, response.headers)
+        elidex_api_fetch::filter_headers_for_cors_response(
+            credentials == RequestCredentials::Include,
+            response.headers,
+        )
     } else {
         response.headers
     };

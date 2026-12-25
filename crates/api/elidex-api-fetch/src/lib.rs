@@ -4,9 +4,11 @@
 //! script engine bindings (boa, future elidex-js bytecode VM, etc.).
 //! It does NOT depend on any JS engine crate.
 
+mod cors;
 mod headers;
 mod response;
 
+pub use cors::filter_headers_for_cors_response;
 pub use headers::{
     is_forbidden_method, is_forbidden_request_header, is_javascript_mime_essence,
     is_valid_header_name, is_valid_header_value, script_mime_essence, split_header_value,
