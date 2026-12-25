@@ -326,6 +326,10 @@ pub(super) fn handle_navigate(
     let network_handle = &state.pipeline.network_handle;
     let accepted = elidex_navigation::receive_document(url, request, network_handle)
         .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
+    // The answer makes no document: as for a scheme that makes none, nothing is replaced.
+    let Some(accepted) = accepted.transpose() else {
+        return false;
+    };
     let failed = accepted.as_ref().err().map(ToString::to_string);
     replace_document(state, url, accepted, ongoing.target_index(), replace);
     if let Some(error) = failed {
