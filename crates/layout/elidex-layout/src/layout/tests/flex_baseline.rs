@@ -2,6 +2,7 @@
 //! laid out for it before the lines are sized.
 
 use super::column_flex_cross::Page;
+use super::known_height::{boxes, check};
 use super::*;
 
 /// An item that the flex algorithm needs no layout of, but for its baseline.
@@ -142,4 +143,109 @@ fn number_of_layouts_in_nested_baseline_containers() {
             assert_eq!(counts, [[1, 32, 243], [64, 64, 486]]);
         }
     }
+}
+
+/// `[y, height]` of each shown box on pages in a row, 400px wide, whose items are 100px wide and
+/// aligned by their baselines. `ITEM` is such an item. The baseline of `T` is 15px below its top.
+#[track_caller]
+fn check_rows(cases: &[(&str, &str, &[[f32; 2]])]) {
+    let pages: Vec<_> = cases
+        .iter()
+        .map(|&(name, items, want)| {
+            let row = "*display:flex;align-items:baseline;width:400px";
+            let page = format!("{row}{}", items.replace("ITEM", "flex:0 0 100px"));
+            (name, page, want)
+        })
+        .collect();
+    let cases: Vec<_> = pages
+        .iter()
+        .map(|(name, page, want)| (*name, page.as_str(), *want))
+        .collect();
+    check(&cases, |boxes| {
+        boxes
+            .iter()
+            .map(|rect| [rect.origin.y, rect.size.height])
+            .collect()
+    });
+}
+
+/// The empty item is flush with the top of its row, and its baseline is there: 0 is a baseline
+/// like any other, and not "none".
+#[test]
+fn zero_is_a_baseline() {
+    let row = "display:flex;align-items:baseline;padding-bottom:10px";
+    check_rows(&[(
+        "an empty item in a row with an edge below",
+        &format!("{{*ITEM;{row}{{ITEM}}}}{{*ITEM{{T}}}}"),
+        &[[0., 25.], [15., 10.], [0., 20.]],
+    )]);
+}
+
+/// CSS Flexbox 1 §8.3: the item with the largest distance between its baseline and its cross-start
+/// margin edge is flush with the line, also where that distance is negative.
+#[test]
+fn negative_shared_baseline() {
+    let items = "{*ITEM;margin-top:-30px{T}}{*ITEM;margin-top:-20px{T}}";
+    check_rows(&[
+        (
+            "both above the line",
+            items,
+            &[[0., 0.], [-20., 20.], [-20., 20.]],
+        ),
+        (
+            "the row is aligned by it",
+            &format!("{{*ITEM;display:flex;align-items:baseline{items}}}{{*ITEM{{T}}}}"),
+            &[[0., 20.], [20., 0.], [0., 20.], [0., 20.], [0., 20.]],
+        ),
+    ]);
+}
+
+/// §9.4 step 2.1: the distances above and below the baseline are summed with their signs.
+#[test]
+fn signed_sum_of_a_line() {
+    check_rows(&[
+        (
+            "a baseline below the item",
+            "{*ITEM;max-height:10px{T}}",
+            &[[0., 10.], [0., 10.]],
+        ),
+        (
+            "a negative margin below",
+            "{*ITEM;margin-bottom:-10px{T}}",
+            &[[0., 10.], [0., 20.]],
+        ),
+        (
+            "beside an item that is not aligned by a baseline",
+            "{*ITEM;margin-bottom:-40px{T}}{*ITEM;height:10px;align-self:flex-start}",
+            &[[0., 10.], [0., 20.], [0., 10.]],
+        ),
+        (
+            "no line is less than 0 high",
+            "{*ITEM;margin-bottom:-40px{T}}",
+            &[[0., 0.], [0., 20.]],
+        ),
+    ]);
+    let wrapped = "*display:flex;flex-wrap:wrap;align-items:baseline;width:100px";
+    let page =
+        format!("{wrapped}{{flex:0 0 100px{{T}}}}{{*flex:0 0 100px;margin-bottom:-10px{{T}}}}");
+    let [row, second] = boxes(&page)[..] else {
+        panic!("two boxes are shown")
+    };
+    assert_eq!(
+        (row.size.height, second.origin.y),
+        (30., 20.),
+        "a second line"
+    );
+}
+
+/// `wrap-reverse` measures from the other edge, where the distance below the baseline counts.
+#[test]
+fn signed_sum_of_a_reversed_line() {
+    let css = "*display:flex;flex-wrap:wrap-reverse;align-items:baseline;width:400px";
+    let items = "{*flex:0 0 100px;margin-bottom:-30px{T}}{*flex:0 0 100px;margin-bottom:-20px{T}}";
+    let found: Vec<_> = boxes(&format!("{css}{items}"))
+        .iter()
+        .map(|rect| [rect.origin.y, rect.size.height])
+        .collect();
+    assert_eq!(found, [[0., 0.], [0., 20.], [0., 20.]]);
 }
