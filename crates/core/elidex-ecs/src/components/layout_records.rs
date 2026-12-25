@@ -5,6 +5,7 @@
 ///
 /// It is on the atomic inlines of a run that breaks between columns. It does not name the
 /// container. Only a reader that comes from a broken box of a container may read it, through
-/// `column_of` in `elidex-layout-block`; elsewhere it can be from an earlier layout.
+/// `column_of` in `elidex-layout-block`. After a pass only an atomic that the pass placed in a
+/// column has one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InColumn(pub u32);

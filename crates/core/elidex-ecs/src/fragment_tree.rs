@@ -40,10 +40,10 @@ pub struct FragmentId(pub u32);
 /// fact (not per-entity), so it lives on the store rather than as a component.
 ///
 /// A geometry consumer reading box fragments as **screen** geometry needs this
-/// because `LayoutBox` and the fragment store have different authority windows: the
-/// store holds the prior pass's coords during a probe re-measure, is empty/partial
-/// mid-pass (`clear()` runs at the top of `layout_tree`), and is **page-relative**
-/// during a paged/print render. None of those is a completed screen pass, and the
+/// because geometry on nodes and in the fragment store is complete only when a pass is:
+/// both are partial mid-pass (`EcsDom::begin_layout_pass` clears the store and makes the
+/// output on nodes old, and the sweep at the end removes what the pass did not place), and
+/// both are **page-relative** during a paged/print render. None of those is a completed screen pass, and the
 /// distinction is invisible from the node contents alone — so the **writers** stamp it,
 /// under one rule at one granularity: *any write to either geometry source invalidates
 /// the phase; only `layout_tree` publishes, at completion*. See the C-3a plan-memo §2.
