@@ -457,7 +457,10 @@ fn dispatcher_take_round_trip() {
 
     // Take the hook out: subsequent mutations do NOT fire.
     let mut window = DispatcherTake::open(&mut dom);
-    assert!(matches!(window.dom().dispatcher, DispatcherSlot::Taken));
+    assert!(matches!(
+        window.dom().dispatcher,
+        DispatcherSlot::Taken { .. }
+    ));
     assert!(window.dom().append_child(parent, c1));
     assert_eq!(events.lock().unwrap().len(), 1);
 

@@ -76,7 +76,12 @@ struct DocumentRoot;
 enum DispatcherSlot {
     Absent,
     Installed(Box<dyn MutationDispatcher + Send + Sync>),
-    Taken,
+    /// A take window is open. `pending`: the roots of the `FragmentParse` creation
+    /// events fired inside it, in fire order. The close of the guard that took the
+    /// dispatcher dispatches them (T3-pre memo §4.4).
+    Taken {
+        pending: Vec<Entity>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -272,19 +277,20 @@ impl EcsDom {
         dispatcher: Box<dyn MutationDispatcher + Send + Sync>,
     ) -> Option<Box<dyn MutationDispatcher + Send + Sync>> {
         debug_assert!(
-            !matches!(self.dispatcher, DispatcherSlot::Taken),
+            !matches!(self.dispatcher, DispatcherSlot::Taken { .. }),
             "set_mutation_dispatcher inside an open DispatcherTake window: \
              the window's restore would displace the new dispatcher"
         );
         match std::mem::replace(&mut self.dispatcher, DispatcherSlot::Installed(dispatcher)) {
             DispatcherSlot::Installed(previous) => Some(previous),
-            DispatcherSlot::Absent | DispatcherSlot::Taken => None,
+            DispatcherSlot::Absent | DispatcherSlot::Taken { .. } => None,
         }
     }
 
     /// Drop the installed dispatcher, if any.  Unbind is legitimate at any
-    /// time, so this also empties a `Taken` slot; the open [`DispatcherTake`]
-    /// window still puts its dispatcher back when it ends.
+    /// time, so this also empties a `Taken` slot and discards its queued creation
+    /// events; the open [`DispatcherTake`] window still puts its dispatcher back
+    /// when it ends.
     pub fn clear_mutation_dispatcher(&mut self) {
         self.dispatcher = DispatcherSlot::Absent;
     }
@@ -400,7 +406,7 @@ impl EcsDom {
     /// dispatcher slot is not `Taken` (see [`DispatcherTake`]).
     pub fn fire_clone_created(&mut self, root: Entity, scope: CloneScope) {
         debug_assert!(
-            !matches!(self.dispatcher, DispatcherSlot::Taken),
+            !matches!(self.dispatcher, DispatcherSlot::Taken { .. }),
             "fire_clone_created while the mutation dispatcher is taken out \
              (inside an open DispatcherTake window): the CloneCreated \
              event would be dropped and the clone's custom-element upgrade and form-state \

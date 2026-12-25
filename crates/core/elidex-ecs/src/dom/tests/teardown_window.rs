@@ -71,7 +71,7 @@ fn teardown_window_suppresses_and_restores_on_return() {
     let seen = observed.clone();
     dom.observe_next_unlink_fixture(move |dom, _| {
         assert_eq!(flags(dom), (true, true));
-        assert!(matches!(dom.dispatcher, DispatcherSlot::Taken));
+        assert!(matches!(dom.dispatcher, DispatcherSlot::Taken { .. }));
         seen.store(true, Ordering::SeqCst);
     });
 
@@ -95,7 +95,10 @@ fn teardown_window_nested_leaves_outer_flags_on() {
     let inner = TeardownWindow::open(outer.dom());
     inner.close();
     assert_eq!(flags(outer.dom()), (true, true));
-    assert!(matches!(outer.dom().dispatcher, DispatcherSlot::Taken));
+    assert!(matches!(
+        outer.dom().dispatcher,
+        DispatcherSlot::Taken { .. }
+    ));
     outer.dom().rev_version(parent);
     assert_eq!(
         outer.dom().inclusive_descendants_version(parent),
@@ -121,7 +124,7 @@ fn despawn_subtree_restores_slot_and_flags_on_unwind() {
     let count = install_counter(&mut dom);
     dom.observe_next_unlink_fixture(|dom, _| {
         assert_eq!(flags(dom), (true, true));
-        assert!(matches!(dom.dispatcher, DispatcherSlot::Taken));
+        assert!(matches!(dom.dispatcher, DispatcherSlot::Taken { .. }));
         std::panic::panic_any(PANIC);
     });
 
@@ -152,7 +155,10 @@ fn dispatcher_take_restores_only_at_the_outermost_close() {
     let mut outer = DispatcherTake::open(&mut dom);
     let inner = DispatcherTake::open(outer.dom());
     inner.close();
-    assert!(matches!(outer.dom().dispatcher, DispatcherSlot::Taken));
+    assert!(matches!(
+        outer.dom().dispatcher,
+        DispatcherSlot::Taken { .. }
+    ));
     outer.close();
 
     assert_installed_and_counting(&mut dom, parent, &count);

@@ -172,7 +172,10 @@ fn fire_clone_created_dispatches_after_take_and_restore() {
     let count = hook.count.clone();
     dom.set_mutation_dispatcher(Box::new(hook));
     let mut window = DispatcherTake::open(&mut dom);
-    assert!(matches!(window.dom().dispatcher, DispatcherSlot::Taken));
+    assert!(matches!(
+        window.dom().dispatcher,
+        DispatcherSlot::Taken { .. }
+    ));
     window.close();
     assert!(matches!(dom.dispatcher, DispatcherSlot::Installed(_)));
     dom.fire_clone_created(el, CloneScope::SelfOnly);
@@ -302,7 +305,10 @@ fn take_window_dispatches_live_roots_in_fire_order_at_the_outer_close() {
         .dom()
         .fire_subtree_created(r4, CreationCause::FragmentParse);
     inner.close();
-    assert!(matches!(outer.dom().dispatcher, DispatcherSlot::Taken));
+    assert!(matches!(
+        outer.dom().dispatcher,
+        DispatcherSlot::Taken { .. }
+    ));
     assert_eq!(*log.lock().unwrap(), []);
     outer.close();
     assert_eq!(*log.lock().unwrap(), [parsed(r1), parsed(r3), parsed(r4)]);
