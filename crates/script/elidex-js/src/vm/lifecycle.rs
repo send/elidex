@@ -149,8 +149,8 @@ impl Vm {
             // post-rebind lookups allocate-fresh.
             //
             // Document teardown releases primary registrations. A bind to
-            // another World is refused (`WorldBinding`), so a retained
-            // registration cannot alias reused entity bits.
+            // another World is refused (`WorldBinding`), so the next bracket
+            // resolves a retained registration in the World it was made in.
             //
             // The Scope-owned `ServiceWorkerRegistration` / `ServiceWorker`
             // wrappers are ALSO retained (`#11-per-batch-unbind-document-

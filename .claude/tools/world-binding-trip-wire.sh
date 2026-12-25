@@ -9,7 +9,8 @@
 #   #1  the claim has one caller outside elidex-ecs: host_data's bind.rs.
 #   #2  a `WorldBinding` is constructed (= could be reset) in two places outside
 #       elidex-ecs: `Vm::new` and the in-file test of bind.rs. A renamed import
-#       (`WorldBinding as`) would hide the construction, so it is rejected too.
+#       (`WorldBinding as`) or a type alias would hide the construction, so both
+#       are rejected too.
 #   #3  the `Vm` field is touched four times: declaration, `Vm::new`, the two
 #       binds.
 #   #4  the types' surface and the token's one writer: no `Default` / `Clone` /
@@ -46,6 +47,7 @@ fail=0
 P_CLAIM='\bclaim_binding\b'
 P_CONSTRUCT='\bWorldBinding\s*::'
 P_RENAME='\bWorldBinding\s+as\b'
+P_ALIAS='\btype\b[^=]*=.*\bWorldBinding\b'
 P_FIELD='\bworld_binding\b'
 P_DERIVE='derive\(.*\b(Default|Clone|Copy)\b'
 P_IMPL='impl\b.*\bfor World(Binding|Token)'
@@ -81,6 +83,9 @@ control "$P_CONSTRUCT" match 'WorldBinding ::unbound()'
 control "$P_CONSTRUCT" miss 'binding: &mut elidex_ecs::WorldBinding,'
 control "$P_RENAME" match 'use elidex_ecs::WorldBinding as Binding;'
 control "$P_RENAME" miss 'use elidex_ecs::WorldBinding;'
+control "$P_ALIAS" match 'type B = elidex_ecs::WorldBinding;'
+control "$P_ALIAS" match 'pub(crate) type Pair<T> = (T, WorldBinding);'
+control "$P_ALIAS" miss 'world_binding: elidex_ecs::WorldBinding,'
 control "$P_FIELD" match 'hd.bind(&mut self.world_binding, session, dom, document)'
 control "$P_FIELD" miss 'mod tests_world_binding;'
 control "$P_DERIVE" match '#[derive(PartialEq, Clone)]'
@@ -143,6 +148,8 @@ expect "#2: WorldBinding construction" \
   "$INIT=1" "$BIND=1"
 expect "#2: renamed WorldBinding import" \
   "$(scan "$P_RENAME" crates)"
+expect "#2: type alias of WorldBinding" \
+  "$(scan "$P_ALIAS" crates)"
 expect "#3: the Vm field" \
   "$(scan "$P_FIELD" crates/script)" \
   "$VM_MOD=1" "$INIT=1" "$VM_API=2"

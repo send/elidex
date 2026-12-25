@@ -555,9 +555,7 @@ fn storage_pre_install_host_data_constructor_no_panic() {
 }
 
 #[test]
-fn storage_get_item_post_unbind_returns_null() {
-    // Retained `localStorage` reference after unbind: its methods do not
-    // panic.
+fn a_retained_storage_reads_and_writes_in_the_next_bracket() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
