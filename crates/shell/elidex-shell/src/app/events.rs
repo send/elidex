@@ -115,7 +115,7 @@ impl App {
             // ⚠ LOAD-BEARING CROSS-CRATE INVARIANT — `hit_entity` is captured BEFORE
             // the drain above and resolved AFTER it, and a drain can replace the
             // whole `EcsDom`: `load_url_into_pipeline` runs
-            // `destroy()` and then `interactive.pipeline = new_pipeline`,
+            // `unload_with_frames()` and then `interactive.pipeline = new_pipeline`,
             // and `EcsDom::new()` builds a FRESH `hecs::World`, so entity ids and
             // generations restart. A stale `Entity` would not dangle — it would
             // ALIAS a live one and resolve a DIFFERENT element's `href`.

@@ -31,7 +31,6 @@ mod document_end;
 pub(crate) mod error_document;
 mod lifecycle;
 use lifecycle::dispatch_lifecycle_events;
-pub(crate) use lifecycle::dispatch_unload_events;
 
 /// Frame state installed on the JS bridge **before the first eval**. It bundles
 /// two concerns that share the same pre-eval install point but not the same

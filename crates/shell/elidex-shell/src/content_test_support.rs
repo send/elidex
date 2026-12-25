@@ -561,3 +561,14 @@ macro_rules! log_listener_js {
     };
 }
 pub(super) use log_listener_js;
+
+pub(super) fn send(state: &mut ContentState, message: BrowserToContent) {
+    assert!(super::message_dispatch::handle_message(message, state));
+}
+
+/// Run what the document queued, three turns long.
+pub(super) fn settle(state: &mut ContentState) {
+    for _ in 0..3 {
+        let _ = elidex_navigation::DrainCoordinator::drain_same_turn(state);
+    }
+}

@@ -560,7 +560,7 @@ impl App {
     ///
     /// Reached through `interactive.pipeline.runtime`, which a swap replaces
     /// wholesale together with the pipeline (`app/navigation.rs`
-    /// `destroy` + the assignment that follows), so this can only ever
+    /// `unload_with_frames` + the assignment that follows), so this can only ever
     /// see the CURRENT document's staged work — never a torn-down document's
     /// residue, which is dropped with the old runtime (the pre-existing
     /// runtime-scoped-FIFO divergence fenced to

@@ -1,10 +1,88 @@
-//! How a document ends.
+//! How a document ends: `unload` (the event, then destroy, HTML §7.5.9) or `destroy`
+//! (no event, HTML §7.5.10); and the order of `beforeunload` and `unload` over a
+//! document and its frames.
 
-use elidex_script_session::{HostDriver, ScriptContext};
+use elidex_script_session::{DispatchEvent, HostDriver, ScriptContext};
 
+use super::flush_with_ce_reactions;
+use super::lifecycle::dispatch_event_bracketed;
 use crate::PipelineResult;
 
 impl PipelineResult {
+    /// Ask whether this document can be unloaded (HTML §7.4.2.4 *checking if
+    /// unloading is canceled*): its `beforeunload`, then `frames`, which is given the
+    /// document as the listeners left it.
+    pub(crate) fn ask_to_unload(&mut self, frames: impl FnOnce(&mut Self)) {
+        self.fire_beforeunload();
+        frames(self);
+    }
+
+    /// Unload this document and its frames (HTML §7.5.9 *unload a document and its
+    /// descendants*): `frames`, then this document.
+    pub(crate) fn unload_with_frames(&mut self, frames: impl FnOnce(&mut Self)) {
+        frames(self);
+        self.unload();
+    }
+
+    /// *Steps to fire beforeunload* (HTML §7.4.2.4) on this document. Nothing for a
+    /// destroyed document.
+    ///
+    /// Step 6, which only shows a prompt, never applies: the shell has no prompt, so a
+    /// canceled event does not stop the navigation or the close.
+    pub(crate) fn fire_beforeunload(&mut self) {
+        if self.is_destroyed() {
+            return;
+        }
+        let mut event = DispatchEvent::new("beforeunload", self.window_target());
+        event.payload = elidex_plugin::EventPayload::BeforeUnload;
+        event.cancelable = true;
+        event.bubbles = false;
+        self.fire_while_unloading(&mut event);
+    }
+
+    /// *Unload* a Document (HTML §7.5.9): the `unload` event, then destroy. Nothing for
+    /// a destroyed document.
+    pub(crate) fn unload(&mut self) {
+        if self.is_destroyed() {
+            return;
+        }
+        self.fire_unload();
+        self.destroy();
+    }
+
+    fn fire_unload(&mut self) {
+        let mut event = DispatchEvent::new("unload", self.window_target());
+        event.bubbles = false;
+        event.cancelable = false;
+        // HTML §7.5.9 *unload* a Document, step 12: legacy target override flag set.
+        event.legacy_target_override = true;
+        self.fire_while_unloading(&mut event);
+    }
+
+    /// The event target is the Window, so window-registered listeners run; the script
+    /// context binds to the document, as for the `resize` dispatch.
+    fn window_target(&self) -> elidex_ecs::Entity {
+        self.runtime.window_entity().unwrap_or(self.document)
+    }
+
+    fn fire_while_unloading(&mut self, event: &mut DispatchEvent) {
+        self.dom.set_unloading(self.document, true);
+        dispatch_event_bracketed(
+            &mut self.runtime,
+            &mut self.session,
+            &mut self.dom,
+            self.document,
+            event,
+        );
+        flush_with_ce_reactions(
+            &mut self.runtime,
+            &mut self.session,
+            &mut self.dom,
+            self.document,
+        );
+        self.dom.set_unloading(self.document, false);
+    }
+
     /// Destroy this document without any event (HTML §7.5.10 *destroy a document*).
     /// Idempotent.
     pub(crate) fn destroy(&mut self) {

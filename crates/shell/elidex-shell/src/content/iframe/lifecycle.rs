@@ -133,12 +133,8 @@ pub(super) fn unload_iframe_entry(
 /// Shared by `unload_iframe_entry` and `shutdown_all`.
 pub(super) fn unload_iframe_handle(mut handle: IframeHandle) {
     if let IframeHandle::InProcess(ip) = &mut handle {
-        crate::pipeline::dispatch_unload_events(
-            &mut ip.pipeline.runtime,
-            &mut ip.pipeline.session,
-            &mut ip.pipeline.dom,
-            ip.pipeline.document,
-        );
+        ip.pipeline.fire_beforeunload();
+        ip.pipeline.unload();
     }
     destroy_iframe_handle(handle);
 }
