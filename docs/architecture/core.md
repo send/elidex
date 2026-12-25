@@ -1,4 +1,4 @@
-# Architecture: Core (elidex-plugin, elidex-ecs)
+# Architecture: Core (elidex-plugin, elidex-ecs, elidex-serialized-value)
 
 ## elidex-plugin
 
@@ -20,3 +20,9 @@
 - **API**: `append_child`, `insert_before`, `replace_child` (validates before detach), `detach`, `destroy_entity`. Helpers: `get_parent`, `get_first_child`, `get_last_child`, `get_next_sibling`, `get_prev_sibling`, `contains`.
 - **Attributes** stores ordered `DomString` names and values. Parser insertion and script mutations compare exact UTF-16 units. Replacing a value keeps its position. The parser still drops namespaces on insertion, so adjusted XLink and plain href share a local key until `#11-attribute-namespace-model`.
 - **Shadow DOM**: `ShadowRoot` (mode + host), `ShadowHost` (shadow_root), `ShadowRootMode` (Open/Closed), `SlotAssignment` (assigned_nodes), `SlottedMarker`, `TemplateContents` (fragment forward-link, HTML §4.12.3) components. `attach_shadow(host, mode)` with WHATWG element whitelist (18 tags). `get_shadow_root(host)`. `composed_children(entity)` — shadow hosts return shadow tree children, slots return assigned nodes (or fallback), others return normal children.
+
+## elidex-serialized-value
+
+- **The record** (`SerializedValue`): what a structured clone (HTML §2.7) holds between serialization and deserialization. A root `Value` and a flat table of `Node`s that name each other by `NodeId`, so no operation recurses with the depth of the graph. No dependency and no knowledge of the VM. The VM's serializer does not use the record yet.
+- **Two forms**: the string-table form (the default parameter) is self-contained and `Send`; the handle form names strings by a `StringHandle` of the VM's pool and is neither `Send` nor `Sync`. `into_table` / `into_handles` convert, consuming the record.
+- **Makers**: `Builder` makes the handle form. One validation (`Invalid` has a variant per rule) checks either form; `into_table` always runs it.
