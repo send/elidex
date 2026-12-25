@@ -862,25 +862,6 @@ fn i64_global_round_trips_as_bigint() {
     vm.unbind();
 }
 
-/// ToBigInt64 (§7.1.17) reads a String with StringToBigInt (§7.1.16).
-#[test]
-fn i64_global_reads_a_string_as_a_bigint() {
-    let (mut vm, mut session, mut dom, doc) = setup_vm_for_binding();
-    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
-    assert!(eval_bool(
-        &mut vm,
-        "var ok = false; \
-         try { ok = new WebAssembly.Global({value:'i64'}, '').value === 0n; } catch (e) {} ok;"
-    ));
-    assert!(eval_bool(
-        &mut vm,
-        "var ok = false; \
-         try { new WebAssembly.Global({value:'i64'}, '1_000'); } \
-         catch (e) { ok = e.name === 'SyntaxError'; } ok;"
-    ));
-    vm.unbind();
-}
-
 /// `wasm_value_to_js` is the single SoT for ToJSValue.  i64 → BigInt
 /// (precision-preserving) at the multi-result + Global + Table
 /// surfaces; funcref reverse-lookup keeps `f === f` identity.

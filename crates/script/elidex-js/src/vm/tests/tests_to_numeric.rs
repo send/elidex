@@ -438,3 +438,19 @@ fn bigint_array_from_reads_strings_as_bigints() {
 fn bigint_array_from_controls() {
     check(&[("return BigInt64Array.from([' 0x10 '])[0];", "16")]);
 }
+
+/// ToBigInt64 (§7.1.17) of the initial value of an `i64` global.
+#[cfg(feature = "engine")]
+#[test]
+fn i64_global_reads_a_string_as_a_bigint() {
+    check(&[
+        (
+            "return new WebAssembly.Global({ value: 'i64' }, '').value;",
+            "0",
+        ),
+        (
+            "return new WebAssembly.Global({ value: 'i64' }, '1_000').value;",
+            "SyntaxError",
+        ),
+    ]);
+}
