@@ -6,27 +6,36 @@ use std::marker::PhantomData;
 use crate::build::saturate;
 use crate::check::{check_runs, validate_table, Invalid};
 use crate::value::{
-    Field, Node, Run, SerializedValue, Str, StrId, StringForm, StringHandle, Value,
+    BigInt, Field, Node, Run, SerializedValue, Str, StrId, StringForm, StringHandle, Value,
 };
 
 impl<H: StringHandle> SerializedValue<H> {
-    /// Gives the string-table form, asking `text` once for each distinct handle.
-    /// Strings are numbered by first use: the root, then the nodes by id.
+    /// Gives the string-table form, asking `text` once for each distinct handle and
+    /// `bigint` at each place that names a BigInt. Strings are numbered by first
+    /// use: the root, then the nodes by id.
     ///
     /// # Errors
     /// The rule of the validation that the record breaks.
-    pub fn into_table<'a>(self, text: impl Fn(H) -> &'a [u16]) -> Result<SerializedValue, Invalid> {
+    pub fn into_table<'a>(
+        self,
+        text: impl Fn(H) -> &'a [u16],
+        bigint: impl Fn(H::BigInt) -> BigInt,
+    ) -> Result<SerializedValue, Invalid> {
         check_runs(&self)?;
         let mut ids = HashMap::new();
         let mut strings: Vec<Str> = Vec::new();
-        let mut record = remap(self, Vec::new(), &mut |handle| {
-            Ok::<_, Invalid>(*ids.entry(handle).or_insert_with(|| {
-                // A table past `u32` repeats an id, and `UnusedString` refuses it.
-                let id = StrId(saturate(strings.len()));
-                strings.push(text(handle).into());
-                id
-            }))
-        })?;
+        let mut to = To {
+            string: |handle| {
+                Ok::<_, Invalid>(*ids.entry(handle).or_insert_with(|| {
+                    // A table past `u32` repeats an id, and `UnusedString` refuses it.
+                    let id = StrId(saturate(strings.len()));
+                    strings.push(text(handle).into());
+                    id
+                }))
+            },
+            bigint: |handle| Ok(Box::new(bigint(handle))),
+        };
+        let mut record = remap(self, Vec::new(), &mut to)?;
         record.strings = strings;
         validate_table(&record)?;
         Ok(record)
@@ -34,34 +43,44 @@ impl<H: StringHandle> SerializedValue<H> {
 }
 
 impl SerializedValue<StrId> {
-    /// Gives the handle form, calling `enter` once for each string of the table.
+    /// Gives the handle form, calling `enter` once for each string of the table and
+    /// `enter_bigint` for each BigInt.
     ///
     /// # Errors
-    /// The first error of `enter`.
+    /// The first error of the two.
     pub fn into_handles<H: StringHandle, E>(
         self,
         mut enter: impl FnMut(&[u16]) -> Result<H, E>,
+        mut enter_bigint: impl FnMut(&BigInt) -> Result<H::BigInt, E>,
     ) -> Result<SerializedValue<H>, E> {
         let handles = self
             .strings
             .iter()
             .map(|s| enter(s))
             .collect::<Result<Vec<H>, E>>()?;
-        // A string-table record is validated, so every id is in range.
-        remap(self, PhantomData, &mut |id: StrId| {
-            Ok(handles.get(id.0 as usize).copied().unwrap_or_default())
-        })
+        let mut to = To {
+            // A string-table record is validated, so every id is in range.
+            string: |id: StrId| Ok(handles.get(id.0 as usize).copied().unwrap_or_default()),
+            bigint: |n: Box<BigInt>| enter_bigint(&n),
+        };
+        remap(self, PhantomData, &mut to)
     }
 }
 
-/// Renames every string, in the order of the walk. Only the items of runs are
+/// What a conversion does with each string and each BigInt.
+struct To<F, G> {
+    string: F,
+    bigint: G,
+}
+
+/// Converts every string and BigInt, in the order of the walk. Only the items of runs are
 /// carried over, so slots outside every run are dropped with their strings.
 /// The runs must be inside their lists. `strings` is the new record's table.
 #[allow(clippy::too_many_lines)] // one arm per node kind
 fn remap<A, B, E>(
     record: SerializedValue<A>,
     strings: B::Table,
-    rename: &mut impl FnMut(A) -> Result<B, E>,
+    to: &mut To<impl FnMut(A) -> Result<B, E>, impl FnMut(A::BigInt) -> Result<B::BigInt, E>>,
 ) -> Result<SerializedValue<B>, E>
 where
     A: StringForm + Copy,
@@ -74,7 +93,7 @@ where
         values: mut old_values,
         strings: _,
     } = record;
-    let root = value(root, rename)?;
+    let root = value(root, to)?;
     let mut props = Vec::with_capacity(old_props.len());
     let mut values = Vec::with_capacity(old_values.len());
     let mut nodes_out = Vec::with_capacity(nodes.len());
@@ -84,7 +103,7 @@ where
                 let start = props.len();
                 for (name, slot) in run.slice_mut(&mut old_props).unwrap_or_default() {
                     let old = std::mem::replace(slot, Value::Undefined);
-                    props.push((rename(*name)?, value(old, rename)?));
+                    props.push(((to.string)(*name)?, value(old, to)?));
                 }
                 Node::Object {
                     run: run_from(start, props.len()),
@@ -99,29 +118,29 @@ where
                 let start = values.len();
                 for slot in run.slice_mut(&mut old_values).unwrap_or_default() {
                     let old = std::mem::replace(slot, Value::Undefined);
-                    values.push(value(old, rename)?);
+                    values.push(value(old, to)?);
                 }
                 Node::Array {
                     length,
                     run: run_from(start, values.len()),
                     rest: rest
                         .into_iter()
-                        .map(|(index, v)| value(v, rename).map(|v| (index, v)))
+                        .map(|(index, v)| value(v, to).map(|v| (index, v)))
                         .collect::<Result<_, E>>()?,
                     named: named
                         .into_iter()
-                        .map(|(name, v)| Ok::<_, E>((rename(name)?, value(v, rename)?)))
+                        .map(|(name, v)| Ok::<_, E>(((to.string)(name)?, value(v, to)?)))
                         .collect::<Result<_, E>>()?,
                 }
             }
             Node::Boolean(b) => Node::Boolean(b),
             Node::Number(n) => Node::Number(n),
-            Node::BigInt(n) => Node::BigInt(n),
-            Node::String(s) => Node::String(rename(s)?),
+            Node::BigInt(n) => Node::BigInt((to.bigint)(n)?),
+            Node::String(s) => Node::String((to.string)(s)?),
             Node::Date(time) => Node::Date(time),
             Node::RegExp { source, flags } => Node::RegExp {
-                source: rename(source)?,
-                flags: rename(flags)?,
+                source: (to.string)(source)?,
+                flags: (to.string)(flags)?,
             },
             Node::ArrayBuffer { bytes } => Node::ArrayBuffer { bytes },
             Node::View {
@@ -138,13 +157,13 @@ where
             Node::Map { entries } => Node::Map {
                 entries: entries
                     .into_iter()
-                    .map(|(k, v)| Ok::<_, E>((value(k, rename)?, value(v, rename)?)))
+                    .map(|(k, v)| Ok::<_, E>((value(k, to)?, value(v, to)?)))
                     .collect::<Result<_, E>>()?,
             },
             Node::Set { entries } => Node::Set {
                 entries: entries
                     .into_iter()
-                    .map(|v| value(v, rename))
+                    .map(|v| value(v, to))
                     .collect::<Result<_, E>>()?,
             },
             Node::Error {
@@ -153,22 +172,22 @@ where
                 extra,
             } => Node::Error {
                 name,
-                message: message.map(&mut *rename).transpose()?,
+                message: message.map(|s| (to.string)(s)).transpose()?,
                 extra: extra
                     .into_iter()
                     .map(|(n, attributes, v)| {
-                        Ok::<_, E>((rename(n)?, attributes, value(v, rename)?))
+                        Ok::<_, E>(((to.string)(n)?, attributes, value(v, to)?))
                     })
                     .collect::<Result<_, E>>()?,
             },
             Node::Platform { interface, fields } => Node::Platform {
-                interface: rename(interface)?,
+                interface: (to.string)(interface)?,
                 fields: fields
                     .into_iter()
                     .map(|(n, field)| {
-                        let n = rename(n)?;
+                        let n = (to.string)(n)?;
                         let field = match field {
-                            Field::Value(v) => Field::Value(value(v, rename)?),
+                            Field::Value(v) => Field::Value(value(v, to)?),
                             Field::Bytes(bytes) => Field::Bytes(bytes),
                             Field::Secret(bytes) => Field::Secret(bytes),
                         };
@@ -195,17 +214,17 @@ fn run_from<T>(start: usize, end: usize) -> Run<T> {
     }
 }
 
-fn value<A, B, E>(
+fn value<A: StringForm, B: StringForm, E>(
     value: Value<A>,
-    rename: &mut impl FnMut(A) -> Result<B, E>,
+    to: &mut To<impl FnMut(A) -> Result<B, E>, impl FnMut(A::BigInt) -> Result<B::BigInt, E>>,
 ) -> Result<Value<B>, E> {
     Ok(match value {
         Value::Undefined => Value::Undefined,
         Value::Null => Value::Null,
         Value::Boolean(b) => Value::Boolean(b),
         Value::Number(n) => Value::Number(n),
-        Value::BigInt(n) => Value::BigInt(n),
-        Value::String(s) => Value::String(rename(s)?),
+        Value::BigInt(n) => Value::BigInt((to.bigint)(n)?),
+        Value::String(s) => Value::String((to.string)(s)?),
         Value::Node(id) => Value::Node(id),
     })
 }
