@@ -1,7 +1,7 @@
 //! IDB key types with W3C-specified ordering and binary serialization.
 //!
-//! Key order (W3C `IndexedDB` 3.0 §3.1.3):
-//!   number (0x01) < date (0x02) < string (0x03) < binary (0x04, M4-9) < array (0x05)
+//! Key order (W3C `IndexedDB` 3.0 §2.4 "compare two keys"):
+//!   number (0x01) < date (0x02) < string (0x03) < binary (0x04) < array (0x05)
 //!
 //! Number/Date encoding: IEEE 754 big-endian with sign-flip so that
 //! memcmp on the encoded bytes preserves numeric order.
@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 const TAG_NUMBER: u8 = 0x01;
 const TAG_DATE: u8 = 0x02;
 const TAG_STRING: u8 = 0x03;
-// TAG_BINARY = 0x04 reserved for M4-9 (ArrayBuffer keys)
+const TAG_BINARY: u8 = 0x04;
 const TAG_ARRAY: u8 = 0x05;
 /// Sentinel byte marking the end of an array (must be < `TAG_NUMBER` so
 /// a shorter array compares less than a longer one with the same prefix).
@@ -23,6 +23,10 @@ const STRING_TERMINATOR: [u8; 2] = [0x00, 0x00];
 /// end of the key, `TAG_ARRAY_END` or a tag, all less than 0xFF: the two are told
 /// apart, and a string sorts before a longer one that goes on with U+0000.
 const NUL_MARK: [u8; 2] = [0xFF, 0xFF];
+/// Sentinel for the end of a binary key.
+const BINARY_TERMINATOR: u8 = 0x00;
+/// Follows a 0x00 byte inside a binary key, as [`NUL_MARK`] does in a string.
+const ZERO_MARK: u8 = 0xFF;
 
 /// Maximum nesting depth for array keys (prevents stack overflow from malicious input).
 pub(crate) const MAX_KEY_DEPTH: usize = 64;
@@ -30,26 +34,35 @@ pub(crate) const MAX_KEY_DEPTH: usize = 64;
 /// An `IndexedDB` key value.
 ///
 /// Implements the W3C `IndexedDB` 3.0 key ordering:
-/// `Number < Date < String < Array` (Binary reserved for M4-9).
+/// `Number < Date < String < Binary < Array`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum IdbKey {
-    /// IEEE 754 number (finite only — NaN/Infinity rejected at construction).
+    /// IEEE 754 number, never NaN (§2.4; the infinities are keys).
     Number(f64),
     /// Date as milliseconds since Unix epoch (same encoding as Number, different tag).
     Date(f64),
-    /// UTF-8 string.
-    String(String),
+    /// The UTF-16 code units of a string, unpaired surrogates included.
+    String(Vec<u16>),
+    /// A byte sequence.
+    Binary(Vec<u8>),
     /// Array of sub-keys (nested arrays allowed per spec).
     Array(Vec<IdbKey>),
 }
 
 impl IdbKey {
+    /// A string key.
+    #[must_use]
+    pub fn string(s: &str) -> Self {
+        Self::String(s.encode_utf16().collect())
+    }
+
     /// Returns the type tag used in binary serialization.
     fn tag(&self) -> u8 {
         match self {
             Self::Number(_) => TAG_NUMBER,
             Self::Date(_) => TAG_DATE,
             Self::String(_) => TAG_STRING,
+            Self::Binary(_) => TAG_BINARY,
             Self::Array(_) => TAG_ARRAY,
         }
     }
@@ -73,13 +86,22 @@ impl IdbKey {
                 // Encode as UTF-16 big-endian code units + 0x0000 terminator.
                 // No length prefix: memcmp compares code units first,
                 // and the terminator ensures shorter prefixes sort less.
-                for u in s.encode_utf16() {
+                for u in s {
                     buf.extend_from_slice(&u.to_be_bytes());
-                    if u == 0 {
+                    if *u == 0 {
                         buf.extend_from_slice(&NUL_MARK);
                     }
                 }
                 buf.extend_from_slice(&STRING_TERMINATOR);
+            }
+            Self::Binary(bytes) => {
+                for &b in bytes {
+                    buf.push(b);
+                    if b == 0 {
+                        buf.push(ZERO_MARK);
+                    }
+                }
+                buf.push(BINARY_TERMINATOR);
             }
             Self::Array(items) if depth < MAX_KEY_DEPTH => {
                 // No count prefix: elements are serialized inline,
@@ -139,8 +161,24 @@ impl IdbKey {
                     }
                     units.push(u16::from_be_bytes([hi, lo]));
                 }
-                let s = String::from_utf16(&units).ok()?;
-                Some((Self::String(s), cursor))
+                Some((Self::String(units), cursor))
+            }
+            TAG_BINARY => {
+                // Read bytes until a 0x00 without the mark
+                let mut bytes = Vec::new();
+                let mut cursor = pos;
+                loop {
+                    let b = *data.get(cursor)?;
+                    cursor += 1;
+                    if b == 0 {
+                        if data.get(cursor) != Some(&ZERO_MARK) {
+                            break; // terminator
+                        }
+                        cursor += 1;
+                    }
+                    bytes.push(b);
+                }
+                Some((Self::Binary(bytes), cursor))
             }
             TAG_ARRAY => {
                 // Terminator-based: read elements until TAG_ARRAY_END (0x00)
@@ -158,7 +196,7 @@ impl IdbKey {
                 }
                 Some((Self::Array(items), cursor))
             }
-            _ => None, // unknown tag (e.g. 0x04 binary — not yet supported)
+            _ => None, // unknown tag
         }
     }
 }
@@ -166,7 +204,9 @@ impl IdbKey {
 /// IEEE 754 sign-flip encoding: flip all bits if negative, else flip sign bit only.
 /// This makes lexicographic byte comparison match numeric order.
 fn encode_f64(v: f64, buf: &mut Vec<u8>) {
-    // Normalize -0.0 to 0.0 so serialized form matches IDB key equality
+    // Normalize -0.0 to 0.0 so serialized form matches IDB key equality.  A
+    // stored -0 is then read back as 0, a defect against §7.3 "convert a key to
+    // a value" (`#11-idb-negative-zero-key-reads-back-as-zero`).
     let v = if v == 0.0 { 0.0 } else { v };
     let bits = v.to_bits();
     let encoded = if v.is_sign_negative() {
@@ -200,7 +240,7 @@ impl PartialOrd for IdbKey {
 
 impl Ord for IdbKey {
     fn cmp(&self, other: &Self) -> Ordering {
-        // Different types: compare by tag (number < date < string < array)
+        // Different types: compare by tag (number < date < string < binary < array)
         let tag_ord = self.tag().cmp(&other.tag());
         if tag_ord != Ordering::Equal {
             return tag_ord;
@@ -209,7 +249,9 @@ impl Ord for IdbKey {
         // Same type: compare values
         match (self, other) {
             (Self::Number(a), Self::Number(b)) | (Self::Date(a), Self::Date(b)) => cmp_f64(*a, *b),
-            (Self::String(a), Self::String(b)) => cmp_utf16(a, b),
+            // By code unit, and by byte; a shorter prefix is less.
+            (Self::String(a), Self::String(b)) => a.cmp(b),
+            (Self::Binary(a), Self::Binary(b)) => a.cmp(b),
             (Self::Array(a), Self::Array(b)) => {
                 for (x, y) in a.iter().zip(b.iter()) {
                     let ord = x.cmp(y);
@@ -220,25 +262,6 @@ impl Ord for IdbKey {
                 a.len().cmp(&b.len())
             }
             _ => unreachable!("same tag guarantees same variant"),
-        }
-    }
-}
-
-/// Compare strings by UTF-16 code unit order (W3C `IndexedDB` §2.4).
-fn cmp_utf16(a: &str, b: &str) -> Ordering {
-    let mut a_units = a.encode_utf16();
-    let mut b_units = b.encode_utf16();
-    loop {
-        match (a_units.next(), b_units.next()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(au), Some(bu)) => {
-                let ord = au.cmp(&bu);
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-            }
         }
     }
 }
@@ -265,12 +288,14 @@ mod tests {
     fn type_ordering() {
         let num = IdbKey::Number(1.0);
         let date = IdbKey::Date(1.0);
-        let string = IdbKey::String("a".into());
+        let string = IdbKey::string("a");
+        let binary = IdbKey::Binary(vec![]);
         let array = IdbKey::Array(vec![]);
 
         assert!(num < date);
         assert!(date < string);
-        assert!(string < array);
+        assert!(string < binary);
+        assert!(binary < array);
     }
 
     #[test]
@@ -296,9 +321,9 @@ mod tests {
 
     #[test]
     fn string_ordering() {
-        let a = IdbKey::String("a".into());
-        let b = IdbKey::String("b".into());
-        let ab = IdbKey::String("ab".into());
+        let a = IdbKey::string("a");
+        let b = IdbKey::string("b");
+        let ab = IdbKey::string("ab");
 
         assert!(a < ab);
         assert!(ab < b);
@@ -334,7 +359,7 @@ mod tests {
 
     #[test]
     fn serialize_roundtrip_string() {
-        let key = IdbKey::String("hello world".into());
+        let key = IdbKey::string("hello world");
         let bytes = key.serialize();
         let decoded = IdbKey::deserialize(&bytes).unwrap();
         assert_eq!(key, decoded);
@@ -342,7 +367,7 @@ mod tests {
 
     #[test]
     fn serialize_roundtrip_empty_string() {
-        let key = IdbKey::String(String::new());
+        let key = IdbKey::string("");
         let bytes = key.serialize();
         let decoded = IdbKey::deserialize(&bytes).unwrap();
         assert_eq!(key, decoded);
@@ -352,7 +377,7 @@ mod tests {
     fn serialize_roundtrip_array() {
         let key = IdbKey::Array(vec![
             IdbKey::Number(42.0),
-            IdbKey::String("test".into()),
+            IdbKey::string("test"),
             IdbKey::Array(vec![IdbKey::Date(0.0)]),
         ]);
         let bytes = key.serialize();
@@ -379,9 +404,12 @@ mod tests {
             IdbKey::Number(1e10),
             IdbKey::Date(0.0),
             IdbKey::Date(1e15),
-            IdbKey::String(String::new()),
-            IdbKey::String("a".into()),
-            IdbKey::String("b".into()),
+            IdbKey::string(""),
+            IdbKey::string("a"),
+            IdbKey::string("b"),
+            IdbKey::Binary(vec![]),
+            IdbKey::Binary(vec![0]),
+            IdbKey::Binary(vec![255]),
             IdbKey::Array(vec![]),
             IdbKey::Array(vec![IdbKey::Number(1.0)]),
         ];
@@ -404,7 +432,7 @@ mod tests {
     /// order: the bytes read back as the same key and sort in the same order.
     #[test]
     fn a_string_that_holds_u0000_reads_back_and_sorts() {
-        let s = |v: &str| IdbKey::String(v.into());
+        let s = IdbKey::string;
         let strings = [
             "",
             "\0",
@@ -449,6 +477,61 @@ mod tests {
         assert!(IdbKey::Array(vec![s("a"), IdbKey::Number(1.0)]) < IdbKey::Array(vec![s("a\0")]));
     }
 
+    /// Binary keys with 0x00 and 0xFF, by themselves and in arrays, beside keys
+    /// of the other types: the bytes read back as the same key and sort as
+    /// `Ord` does.
+    #[test]
+    fn a_binary_key_reads_back_and_sorts() {
+        let values: [&[u8]; 14] = [
+            &[],
+            &[0],
+            &[0, 0],
+            &[0, 0, 0xFF],
+            &[0, 1],
+            &[0, 0xFF],
+            &[0, 0xFF, 0],
+            &[1],
+            &[1, 0],
+            &[1, 0, 1],
+            &[1, 0xFF],
+            &[0xFF],
+            &[0xFF, 0],
+            &[0xFF, 0xFF],
+        ];
+        let b = |v: &[u8]| IdbKey::Binary(v.to_vec());
+        // The values are listed in key order.
+        for pair in values.windows(2) {
+            assert!(b(pair[0]) < b(pair[1]), "{pair:?}");
+        }
+        let mut keys = vec![
+            IdbKey::Number(f64::INFINITY),
+            IdbKey::Date(4.0),
+            IdbKey::string("\u{FFFF}"),
+            IdbKey::String(vec![0xD800]),
+            IdbKey::String(vec![0xDFFF, 0, 0xD800]),
+            IdbKey::Array(vec![]),
+        ];
+        for v in values {
+            keys.push(b(v));
+            keys.push(IdbKey::Array(vec![b(v)]));
+            keys.push(IdbKey::Array(vec![b(v), IdbKey::Array(vec![])]));
+            keys.push(IdbKey::Array(vec![b(v), IdbKey::Number(1.0)]));
+            keys.push(IdbKey::Array(vec![b(v), b(&[])]));
+            keys.push(IdbKey::Array(vec![b(v), b(&[0xFF])]));
+            keys.push(IdbKey::Array(vec![IdbKey::Array(vec![b(v)]), b(&[0])]));
+        }
+        for x in &keys {
+            assert_eq!(IdbKey::deserialize(&x.serialize()).as_ref(), Some(x));
+            for y in &keys {
+                assert_eq!(
+                    x.serialize().cmp(&y.serialize()),
+                    x.cmp(y),
+                    "byte order mismatch: {x:?} and {y:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn deserialize_trailing_bytes_rejected() {
         let key = IdbKey::Number(1.0);
@@ -464,12 +547,16 @@ mod tests {
 
     #[test]
     fn deserialize_unknown_tag_rejected() {
-        assert!(IdbKey::deserialize(&[0x04, 0, 0, 0, 0]).is_none());
+        assert!(IdbKey::deserialize(&[0x06, 0]).is_none());
+        // A binary key without its terminator, or cut after the mark.
+        for cut in [&[0x04][..], &[0x04, 1], &[0x04, 0, 0xFF]] {
+            assert!(IdbKey::deserialize(cut).is_none(), "{cut:?}");
+        }
     }
 
     #[test]
     fn serialize_roundtrip_unicode_string() {
-        let key = IdbKey::String("\u{1F600}\u{00E9}\u{3042}".into());
+        let key = IdbKey::string("\u{1F600}\u{00E9}\u{3042}");
         let bytes = key.serialize();
         let decoded = IdbKey::deserialize(&bytes).unwrap();
         assert_eq!(key, decoded);

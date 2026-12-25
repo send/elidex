@@ -9,17 +9,13 @@ use crate::key::IdbKey;
 use crate::key_path::KeyPathEval;
 use crate::util;
 
-/// Inject a key into a JSON value at the given key path.
+/// Inject a generated key into a JSON value at the given key path.
 ///
 /// Creates intermediate objects as needed. Returns the modified JSON string.
-fn inject_key_into_value(
-    value: &str,
-    key_path: &str,
-    key: &IdbKey,
-) -> Result<String, BackendError> {
+fn inject_key_into_value(value: &str, key_path: &str, key: f64) -> Result<String, BackendError> {
     let mut parsed = util::parse_stored_value(value, "key injection")?;
     let failed = || BackendError::Internal("Failed to inject auto key into value".into());
-    set_path(&mut parsed, key_path, util::idb_key_to_json(key)).ok_or_else(failed)?;
+    set_path(&mut parsed, key_path, key.into()).ok_or_else(failed)?;
     serde_json::to_string(&parsed).map_err(|_| failed())
 }
 
@@ -92,10 +88,8 @@ enum PutKey {
 /// the only constructor.
 #[derive(Debug, Clone)]
 pub struct CheckedPutKey {
-    /// `None` for an in-line key that cannot be stored (VM-defined): a binary
-    /// key or one holding a Date (`#11-idb-binary-key`), or a generated key the
-    /// storage form cannot take at the key path
-    /// (`#11-idb-structured-clone-storage`).
+    /// `None` for a generated key that the storage form cannot take at the key
+    /// path (VM-defined; `#11-idb-structured-clone-storage`).
     key: Option<PutKey>,
     key_path: Option<String>,
     auto_increment: bool,
@@ -177,7 +171,6 @@ fn inline_key(
 ) -> Result<Option<PutKey>, BackendError> {
     let error = |message: &str| Err(BackendError::DataError(message.into()));
     match reading.key {
-        KeyPathEval::Key(k) if holds_date(&k) => Ok(None),
         KeyPathEval::Key(k) => Ok(Some(PutKey::Inline(k))),
         KeyPathEval::Invalid => error("the key path yields an invalid key"),
         KeyPathEval::Failure if !auto_increment => {
@@ -188,15 +181,6 @@ fn inline_key(
         }
         KeyPathEval::Failure if !reading.storage_can_inject => Ok(None),
         KeyPathEval::Failure => Ok(Some(PutKey::Generate)),
-        KeyPathEval::Unsupported => Ok(None),
-    }
-}
-
-fn holds_date(key: &IdbKey) -> bool {
-    match key {
-        IdbKey::Date(_) => true,
-        IdbKey::Array(items) => items.iter().any(holds_date),
-        IdbKey::Number(_) | IdbKey::String(_) => false,
     }
 }
 
@@ -229,10 +213,11 @@ pub(crate) fn resolve_key<'a>(
             Ok((key.clone(), Cow::Borrowed(&record.value)))
         }
         PutKey::Generate => {
-            let key = backend.next_auto_key(db_name, store_name)?;
+            let generated = backend.next_auto_key(db_name, store_name)?;
+            let key = IdbKey::Number(generated);
             // If key_path exists, inject auto key into value
             if let Some(kp) = &key_path {
-                let new_value = inject_key_into_value(&record.value, kp, &key)?;
+                let new_value = inject_key_into_value(&record.value, kp, generated)?;
                 return Ok((key, Cow::Owned(new_value)));
             }
             Ok((key, Cow::Borrowed(&record.value)))
@@ -268,7 +253,7 @@ mod tests {
 
     #[test]
     fn check_put_key_post_table() {
-        use KeyPathEval::{Failure, Invalid, Key, Unsupported};
+        use KeyPathEval::{Failure, Invalid, Key};
         #[derive(Debug, PartialEq)]
         enum Outcome {
             Explicit,
@@ -279,7 +264,6 @@ mod tests {
         }
         use Outcome::{Explicit, Generate, Inline, Refused, Unstorable};
         let k = || IdbKey::Number(1.0);
-        let date = || IdbKey::Date(0.0);
         let id = Some("id");
         // (key path, auto increment, explicit key, evaluation, could inject)
         let mut cases = vec![
@@ -290,18 +274,8 @@ mod tests {
             (id, true, None, Failure, false, Refused), // 11.4.2
             (id, false, None, Invalid, true, Refused), // 11.2
             (id, true, None, Invalid, true, Refused),  // 11.2, generator or not
-            // Valid keys that cannot be stored: not a DataError.
-            (id, false, None, Unsupported, true, Unstorable),
-            (id, true, None, Unsupported, true, Unstorable),
-            (id, false, None, Key(date()), true, Unstorable),
-            (
-                id,
-                false,
-                None,
-                Key(IdbKey::Array(vec![k(), IdbKey::Array(vec![date()])])),
-                true,
-                Unstorable,
-            ),
+            (id, false, None, Key(IdbKey::Date(0.0)), true, Inline),
+            (id, true, None, Key(IdbKey::Binary(vec![1])), true, Inline),
             // Out-of-line stores evaluate nothing.
             (None, false, Some(k()), Failure, false, Explicit),
             (None, true, None, Failure, false, Generate),

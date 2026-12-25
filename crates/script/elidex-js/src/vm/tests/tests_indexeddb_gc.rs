@@ -153,6 +153,97 @@ fn key_conversion_keeps_its_elements() {
     });
 }
 
+/// The Arrays that a getter returned are kept until the conversion ends: a
+/// collected one could give its id to a later Array, which would then count as
+/// one that occurs twice.
+#[test]
+fn the_entries_of_a_key_argument_are_kept_until_it_is_converted() {
+    for k in 1..=5 {
+        with_vm(|vm| {
+            let source = vm
+                .eval(
+                    "globalThis.key = [0, 0, 0, 0, 0];
+                     for (let i = 0; i < 5; i++)
+                         Object.defineProperty(key, i, { get() { return [i]; } });
+                     key",
+                )
+                .unwrap();
+            // Without the native call that turns collection off.
+            arm_gc_at_alloc(vm, k);
+            let got = value::js_to_idb_key(&mut NativeContext::new_call(&mut vm.inner), source);
+            assert!(armed_gc_fired(vm, k), "no collection at allocation {k}");
+            let leaf = |n: u8| IdbKey::Array(vec![IdbKey::Number(f64::from(n))]);
+            assert_eq!(
+                got.unwrap(),
+                IdbKey::Array((0..5).map(leaf).collect()),
+                "k = {k}"
+            );
+        });
+    }
+}
+
+/// Date and binary keys are new objects, as Arrays are.
+fn object_key(n: u8) -> IdbKey {
+    IdbKey::Array(vec![
+        IdbKey::Date(f64::from(n)),
+        IdbKey::Binary(vec![n]),
+        IdbKey::Date(f64::from(n) + 1.0),
+    ])
+}
+
+const SHOW_OBJECT_KEY: &str =
+    "([a, b, c]) => [a.getTime(), new Uint8Array(b).join(), c.getTime()].join('/')";
+
+#[test]
+fn date_and_binary_keys_are_kept_while_later_ones_are_made() {
+    for k in 1..=8 {
+        with_vm(|vm| {
+            arm_gc_at_alloc(vm, k);
+            let v = success(request::outcome_of(
+                &mut vm.inner,
+                RequestResult::Keys(vec![object_key(1), object_key(3)]),
+                None,
+            ));
+            assert!(armed_gc_fired(vm, k), "no collection at allocation {k}");
+            vm.set_global("converted", v);
+            assert_eq!(
+                render(vm, &format!("converted.map({SHOW_OBJECT_KEY})")),
+                r#"["1/1/2","3/3/4"]"#,
+                "k = {k}"
+            );
+        });
+    }
+}
+
+#[test]
+fn a_record_keeps_its_date_and_binary_keys() {
+    for k in 1..=5 {
+        with_vm(|vm| {
+            arm_gc_at_alloc(vm, k);
+            let v = success(request::outcome_of(
+                &mut vm.inner,
+                RequestResult::Records(vec![Record {
+                    key: IdbKey::Date(1.0),
+                    primary_key: IdbKey::Binary(vec![2]),
+                    value: Some("{}".to_owned()),
+                }]),
+                None,
+            ));
+            assert!(armed_gc_fired(vm, k), "no collection at allocation {k}");
+            vm.set_global("converted", v);
+            assert_eq!(
+                render(
+                    vm,
+                    "converted.map((r) =>
+                         [r.key.getTime(), new Uint8Array(r.primaryKey).join(), r.value])"
+                ),
+                r#"[[1,"2",{}]]"#,
+                "k = {k}"
+            );
+        });
+    }
+}
+
 #[test]
 fn json_conversion_is_not_interrupted_by_a_collection() {
     let json = r#"{"a":[{"b":[]},{}],"c":{"d":{}}}"#;
