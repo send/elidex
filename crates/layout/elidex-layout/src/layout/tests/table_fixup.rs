@@ -814,7 +814,7 @@ fn slot_that_is_a_row_with_an_assigned_block_as_on_main() {
 
 /// A slot that is the table gets cell X; then a row R of one cell and a cell Y are
 /// assigned after it. Each cell: whether it is in the flat tree, and its offset from the
-/// table's top.
+/// table's top if it has a box.
 #[test]
 fn row_and_cell_assigned_after_a_moved_cell_to_a_slot_that_is_the_table_as_on_main() {
     // Main's value; the right one comes with BX-4 (`#11-anonymous-table-fixup-source-preservation`).
@@ -827,15 +827,19 @@ fn row_and_cell_assigned_after_a_moved_cell_to_a_slot_that_is_the_table_as_on_ma
     let y = p.add(host, Display::TableCell);
     let heights = heights_in_two_layouts(&mut p, table, after);
     let top = p.origin(table).1;
-    let cells: Vec<(bool, f32)> = [x, r, y]
+    let cells: Vec<(bool, Option<f32>)> = [x, r, y]
         .iter()
-        .map(|&cell| (seen(&p, cell), p.origin(cell).1 - top))
+        .map(|&cell| {
+            let layout_box = p.dom.world().get::<&LayoutBox>(cell);
+            let offset = layout_box.ok().map(|lb| lb.content.origin.y - top);
+            (seen(&p, cell), offset)
+        })
         .collect();
     assert_eq!(
         (heights, cells),
         (
             vec![60.0, 30.0],
-            vec![(false, 0.0), (true, 0.0), (false, 30.0)]
+            vec![(false, None), (true, Some(0.0)), (false, None)]
         )
     );
 }

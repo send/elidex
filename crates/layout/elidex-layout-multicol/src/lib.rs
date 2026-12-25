@@ -7,7 +7,7 @@
 pub mod algo;
 mod fill;
 
-use elidex_ecs::{EcsDom, Entity, InColumn, InlineFlow, InlineFragment};
+use elidex_ecs::{EcsDom, Entity, InColumn, InlineFlow, InlineFragment, Placement};
 use elidex_layout_block::block::{inline_geometry, AxisSizing, InlineGeometry};
 use elidex_layout_block::{
     clamp_min_max, composed_children_flat, helpers::is_text_node, resolve_dimension_value,
@@ -239,7 +239,7 @@ pub fn layout_multicol(
         layout_generation: 0,
     };
 
-    dom.set_layout_box(entity, lb.clone());
+    dom.put_output(entity, lb.clone(), input.placement());
 
     // Attach MulticolInfo for column rule rendering.
     let info = MulticolInfo {
@@ -248,7 +248,7 @@ pub fn layout_multicol(
         writing_mode: style.writing_mode,
         segments: multicol_segments,
     };
-    let _ = dom.world_mut().insert_one(entity, info);
+    dom.put_output(entity, info, input.placement());
 
     // --- Layout positioned descendants ---
     let is_root = dom.get_parent(entity).is_none();
@@ -274,9 +274,7 @@ pub fn layout_multicol(
     // The lines of a run directly in this container that breaks. `fill` takes the lines of the
     // broken boxes below the container only (`#11-multicol-direct-inline-flow`), and what is left
     // here would be moved and read as that of a block container.
-    let _ = dom
-        .world_mut()
-        .remove_one::<elidex_ecs::ColumnFlowSlice>(entity);
+    dom.take_output::<elidex_ecs::ColumnFlowSlice>(entity, input.placement());
 
     let mut outcome = LayoutOutcome::from(lb);
     if cell {
@@ -346,8 +344,10 @@ fn commit_columns(
             .or_insert_with(|| composed_children_flat(dom, snap.entity));
         for child in children.drain(first.min(children.len())..) {
             if !is_text_node(dom, child) {
-                let _ = dom.world_mut().insert_one(child, InColumn(column));
-            } else if let Ok(mut flow) = dom.world_mut().get::<&mut InlineFlow>(child) {
+                dom.put_output(child, InColumn(column), Placement::Definitive);
+            } else if let Some(mut flow) =
+                dom.output_mut::<InlineFlow>(child, Placement::Definitive)
+            {
                 // A whole run that begins here. That of a run that breaks is written below.
                 for lines in &mut flow.fragments {
                     lines.column = Some(column);
@@ -368,7 +368,7 @@ fn commit_columns(
         // After the children: the first child of a run that breaks begins no later than the run,
         // and the run knows in which column each of its boxes is.
         for &entity in &snap.flow.laid_out {
-            let _ = dom.world_mut().insert_one(entity, InColumn(column));
+            dom.put_output(entity, InColumn(column), Placement::Definitive);
         }
         for (run_start, lines) in &snap.flow.flow_groups {
             flows.entry(*run_start).or_default().push(InlineFragment {
@@ -379,9 +379,7 @@ fn commit_columns(
         }
     }
     for (run_start, fragments) in flows {
-        let _ = dom
-            .world_mut()
-            .insert_one(run_start, InlineFlow { fragments });
+        dom.put_output(run_start, InlineFlow { fragments }, Placement::Definitive);
     }
 }
 
