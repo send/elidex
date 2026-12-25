@@ -387,7 +387,7 @@ fn an_uninitialized_binding_that_appears_refuses_the_write() {
     a_new_binding_refuses_every_form("throw 0; let x", "ReferenceError", "ReferenceError");
 }
 
-// ── `var` and binding patterns ───────────────────────────────
+// ── `var` and patterns ───────────────────────────────────────
 
 /// S24.
 #[test]
@@ -412,10 +412,10 @@ fn a_pattern_consumes_the_reference_it_holds() {
     );
 }
 
-/// L22 for `var`: every name is resolved before its value is read and before
+/// L22 for `var` and assignment patterns: every name is resolved before its value is read and before
 /// its default runs, and the write asks the declarative record again.
 #[test]
-fn a_lexical_name_that_appears_takes_a_var_initialization() {
+fn a_lexical_name_that_appears_takes_a_var_or_pattern_write() {
     const LOAD: &str = "(importScripts('v.js'), 2)";
     let load_in_getter = "{ get k() { importScripts('v.js'); return 2 } }";
     let load_in_iterator = "{ [Symbol.iterator]() { return { next() { \
@@ -430,6 +430,14 @@ fn a_lexical_name_that_appears_takes_a_var_initialization() {
         format!("var [v = {LOAD}] = []"),
         format!("var {{ k: v }} = {load_in_getter}"),
         format!("var [v] = {load_in_iterator}"),
+        format!("({{ a: v = {LOAD} }} = {{}})"),
+        format!("({{ v = {LOAD} }} = {{}})"),
+        format!("({{ ['a']: v = {LOAD} }} = {{}})"),
+        format!("[v = {LOAD}] = []"),
+        format!("[[v = {LOAD}]] = [[]]"),
+        format!("({{ k: v }} = {load_in_getter})"),
+        format!("[v] = {load_in_iterator}"),
+        format!("for ([v = {LOAD}] of [[]]) ;"),
     ] {
         worker_reads(
             &[("v.js", "let v = 5")],
@@ -449,6 +457,8 @@ fn a_lexical_name_that_appears_takes_a_rest_element() {
     for (declaration, read) in [
         (format!("var {{ ...v }} = {load_in_getter}"), "v.k"),
         (format!("var [...v] = {load_in_iterator}"), "v.join()"),
+        (format!("({{ ...v }} = {load_in_getter})"), "v.k"),
+        (format!("[...v] = {load_in_iterator}"), "v.join()"),
     ] {
         worker_reads(
             &[("v.js", "let v = 5")],
@@ -467,6 +477,9 @@ fn what_runs_before_a_name_is_resolved_is_seen_by_it() {
         "var { [(importScripts('v.js'), 'a')]: v } = { a: 2 }",
         "var { a: v } = (importScripts('v.js'), { a: 2 })",
         "var [v] = (importScripts('v.js'), [2])",
+        "({ [(importScripts('v.js'), 'a')]: v } = { a: 2 })",
+        "({ a: v } = (importScripts('v.js'), { a: 2 }))",
+        "[v] = (importScripts('v.js'), [2])",
     ] {
         worker_check(
             &[("v.js", "let v = 5")],
@@ -502,6 +515,8 @@ fn a_global_assignment_resolves_before_its_value() {
         "x ||= 1",
         "var x = 1",
         "var { x = 1 } = o",
+        "({ x = 1 } = o)",
+        "[x = 1] = o",
     ] {
         let names: Vec<String> = ops(source).into_iter().map(|(_, op)| op).collect();
         let at = |name: &str| names.iter().position(|op| op == name);
@@ -537,6 +552,7 @@ fn the_reference_ops_have_the_line_of_the_name() {
         "0;\nx\n=\n1;",
         "0;\nvar x\n=\n1;",
         "0;\nvar [x\n=\n1] = [];",
+        "0;\n[x\n=\n1] = [];",
     ] {
         let script = compile_script(source).unwrap();
         let found: Vec<u32> = ops(source)

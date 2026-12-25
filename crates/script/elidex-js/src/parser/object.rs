@@ -131,7 +131,7 @@ impl Parser<'_> {
                         let span = prop_start.merge(self.exprs.get(default_val).span);
                         self.exprs.alloc(Expr {
                             kind: ExprKind::Assignment {
-                                left: AssignTarget::Simple(ident),
+                                left: ident,
                                 op: AssignOp::Assign,
                                 right: default_val,
                             },
