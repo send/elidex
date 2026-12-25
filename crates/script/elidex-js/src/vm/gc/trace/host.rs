@@ -73,8 +73,16 @@ pub(super) fn idb_request(
             // `e.target.result` local drops on return and
             // `request.result` is reset on re-fire, so this is the
             // cursor's (and its snapshots') only root then (DR-3).
-            Some(crate::vm::host::indexeddb::DeferredOutcome::CursorIteration { cursor_id }) => {
+            Some(crate::vm::host::indexeddb::DeferredOutcome::CursorIteration {
+                cursor_id,
+                record,
+            }) => {
                 mark_object(*cursor_id, obj_marks, work);
+                if let Some(record) = record {
+                    mark_value(record.key, obj_marks, work);
+                    mark_value(record.primary_key, obj_marks, work);
+                    mark_value(record.value, obj_marks, work);
+                }
             }
             Some(crate::vm::host::indexeddb::DeferredOutcome::Deleted { .. }) | None => {}
         }

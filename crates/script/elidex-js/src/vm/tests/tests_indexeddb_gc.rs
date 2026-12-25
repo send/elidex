@@ -12,7 +12,7 @@ use super::helpers::{arm_gc_at_alloc, armed_gc_fired, signal_id};
 use super::tests_indexeddb_common::{eval_string, with_vm};
 
 /// Allocate into any slot a collection freed, then render `expr`.
-fn render(vm: &mut Vm, expr: &str) -> String {
+pub(super) fn render(vm: &mut Vm, expr: &str) -> String {
     eval_string(
         vm,
         &format!("for (let i = 0; i < 300; i++) [{{ i }}, [i]]; JSON.stringify({expr})"),
@@ -21,7 +21,7 @@ fn render(vm: &mut Vm, expr: &str) -> String {
 
 /// Open a database holding one record, define `go` as `body`, call it so that
 /// its tasks stay queued, then drain them with a collection at allocation `k`.
-fn drain_with_gc(vm: &mut Vm, k: usize, body: &str) {
+pub(super) fn drain_with_gc(vm: &mut Vm, k: usize, body: &str) {
     vm.eval(&format!(
         "globalThis.log = [];
          const open = indexedDB.open('gc', 1);

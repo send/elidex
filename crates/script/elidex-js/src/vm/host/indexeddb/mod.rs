@@ -111,19 +111,33 @@ pub(crate) enum DeferredOutcome {
     Error(ObjectId),
     /// Cursor iteration result (W3C IDB §6.7 "iterate a cursor").  Richer
     /// than a plain `JsValue`: at delivery [`cursor::commit_iteration`] (called
-    /// from [`request::dispatch_idb_deliver`]) reads the cursor's backend
-    /// position and either sets the §4.9 got-value flag + commits the
-    /// `key` / `primaryKey` / `value` attribute snapshots and
-    /// `request.result = cursor` (a record was found), or leaves got-value
-    /// false with `request.result = null` (the cursor is exhausted).
+    /// from [`request::dispatch_idb_deliver`]) either sets the §4.9 got-value
+    /// flag + writes the `key` / `primaryKey` / `value` attributes from
+    /// `record` and `request.result = cursor`, or, with no `record`, leaves
+    /// got-value false with `request.result = null`.
     /// Staged by `openCursor` / `openKeyCursor` and re-staged on the SAME
     /// request by `continue` / `advance` / `continuePrimaryKey` (the
     /// iteration re-fire — plan §3).
-    CursorIteration { cursor_id: ObjectId },
+    CursorIteration {
+        cursor_id: ObjectId,
+        /// The values of the record the cursor is at, made when the operation
+        /// ran and traced by the request.  `None` for an exhausted cursor and
+        /// for an open that has not run.
+        record: Option<CursorRecord>,
+    },
     /// A `deleteDatabase()` request succeeded: `success` is an
     /// `IDBVersionChangeEvent` with the version that the database had, 0 if
     /// there was none (§4.3 `deleteDatabase()` step 4.3.2).
     Deleted { old_version: u64 },
+}
+
+/// What delivery writes into a cursor's attributes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CursorRecord {
+    pub(crate) key: JsValue,
+    pub(crate) primary_key: JsValue,
+    /// `Undefined` for a key-only cursor.
+    pub(crate) value: JsValue,
 }
 
 /// Per-`IDBRequest` / `IDBOpenDBRequest` state, keyed in

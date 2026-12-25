@@ -106,7 +106,10 @@ pub(crate) fn async_execute(
     debug_assert!(cursor.is_none() || matches!(op, RequestOperation::CursorOpen));
     if let Some(rs) = vm.idb_request_states.get_mut(&request) {
         rs.pending_op = Some(op);
-        rs.deferred = cursor.map(|cursor_id| DeferredOutcome::CursorIteration { cursor_id });
+        rs.deferred = cursor.map(|cursor_id| DeferredOutcome::CursorIteration {
+            cursor_id,
+            record: None,
+        });
     }
     Ok(())
 }
@@ -121,7 +124,7 @@ pub(super) fn run_pending(vm: &mut VmInner, backend: &IdbBackend, request: Objec
         return;
     };
     let cursor = match rs.deferred {
-        Some(DeferredOutcome::CursorIteration { cursor_id }) => Some(cursor_id),
+        Some(DeferredOutcome::CursorIteration { cursor_id, .. }) => Some(cursor_id),
         _ => None,
     };
     run_recorded(vm, backend, request, &op, cursor);
@@ -207,9 +210,13 @@ pub(crate) fn outcome_of(
         //   /usr/bin/grep -n "RequestOperation::Cursor" \
         //     crates/script/elidex-js/src/vm/host/indexeddb/*.rs
         // (every site passes `Some(cursor_id)` as the cursor argument).
-        RequestResult::CursorMoved => DeferredOutcome::CursorIteration {
-            cursor_id: cursor.expect("a cursor operation names its cursor"),
-        },
+        RequestResult::CursorMoved => {
+            let cursor_id = cursor.expect("a cursor operation names its cursor");
+            DeferredOutcome::CursorIteration {
+                cursor_id,
+                record: super::cursor::iteration_record(vm, cursor_id),
+            }
+        }
     }
 }
 
@@ -313,8 +320,8 @@ pub(crate) fn dispatch_idb_deliver(vm: &mut VmInner, request_id: ObjectId) {
         // commit the §4.9 attribute snapshots + got-value flag + result
         // (cursor or null).  Always a success-typed delivery (a failed open /
         // continue staged an `Error` outcome instead).
-        DeferredOutcome::CursorIteration { cursor_id } => {
-            super::cursor::commit_iteration(vm, request_id, cursor_id);
+        DeferredOutcome::CursorIteration { cursor_id, record } => {
+            super::cursor::commit_iteration(vm, request_id, cursor_id, record);
             false
         }
     };

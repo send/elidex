@@ -10,7 +10,8 @@
 //!
 //! The §4.9 "got value flag" + the per-iteration `key` / `primaryKey` /
 //! `value` attribute snapshots are VM-side state (the backend has only a live
-//! position).  They are committed at DELIVERY
+//! position).  Their values are made when the operation runs
+//! ([`iteration_record`]) and committed at DELIVERY
 //! ([`commit_iteration`]), never at the synchronous call site, so a
 //! same-handler double-`continue()` correctly throws (the second sees
 //! `got_value == false`) — plan §3 DR-2.
@@ -39,7 +40,7 @@ use super::super::super::value::{
 };
 use super::super::super::VmInner;
 use super::value::{self, JsCloneValue};
-use super::{object_store, request, IdbCursorState, IdbReadyState};
+use super::{object_store, request, CursorRecord, IdbCursorState, IdbReadyState};
 use elidex_indexeddb::RequestOperation;
 
 /// `CursorDirection` → its JS string form (§4.9 `direction`).
@@ -119,68 +120,65 @@ pub(super) fn create_cursor(
     Ok(JsValue::Object(req))
 }
 
+/// The values of the record the cursor's backend position is at, made when the
+/// operation has run; `None` when it is exhausted.
+pub(super) fn iteration_record(vm: &mut VmInner, cursor_id: ObjectId) -> Option<CursorRecord> {
+    let state = vm.idb_cursor_states.get(&cursor_id)?;
+    let key_only = state.backend.is_key_only();
+    let entry = state.backend.current()?;
+    let (key, primary_key) = (entry.key.clone(), entry.primary_key.clone());
+    let value_json = entry.value.clone();
+    // Nothing else keeps a cursor that is being opened, or each converted value
+    // while the later ones are allocated.
+    let mut roots = vm.push_stack_scope();
+    roots.stack.push(JsValue::Object(cursor_id));
+    let vm = &mut *roots;
+    let key = value::idb_key_to_js(vm, &key);
+    vm.stack.push(key);
+    let primary_key = value::idb_key_to_js(vm, &primary_key);
+    vm.stack.push(primary_key);
+    // §4.9: a key-only cursor has no `value` attribute.
+    let value = if key_only {
+        JsValue::Undefined
+    } else {
+        value_json
+            .as_deref()
+            .map_or(JsValue::Undefined, |j| value::json_to_js(vm, j))
+    };
+    Some(CursorRecord {
+        key,
+        primary_key,
+        value,
+    })
+}
+
 /// W3C IDB §6.7 "iterate a cursor" — the delivery step (called from
 /// `request::dispatch_idb_deliver` for a staged `CursorIteration` outcome).
-/// Reads the cursor's backend position: a record present ⇒ set the got-value
-/// flag, commit the `key` / `primaryKey` / `value` snapshots, and
-/// `request.result = cursor`; exhausted ⇒ got-value stays false, attributes
-/// `undefined`, `request.result = null` (plan §3 DR-2).
-pub(super) fn commit_iteration(vm: &mut VmInner, request_id: ObjectId, cursor_id: ObjectId) {
-    // Snapshot the backend entry out (cloned) so the cursor-state borrow is
-    // released before the marshalling re-borrows `vm`.
-    let (entry, key_only) = match vm.idb_cursor_states.get(&cursor_id) {
-        Some(c) => (
-            c.backend
-                .current()
-                .map(|e| (e.key.clone(), e.primary_key.clone(), e.value.clone())),
-            c.backend.is_key_only(),
-        ),
-        None => return,
+/// With a record: set the got-value flag, write the `key` / `primaryKey` /
+/// `value` attributes, and `request.result = cursor`; exhausted: got-value stays
+/// false, the attributes are `undefined`, `request.result = null`.  It
+/// allocates nothing.
+pub(super) fn commit_iteration(
+    vm: &mut VmInner,
+    request_id: ObjectId,
+    cursor_id: ObjectId,
+    record: Option<CursorRecord>,
+) {
+    let Some(c) = vm.idb_cursor_states.get_mut(&cursor_id) else {
+        return;
     };
-    if let Some((key, primary_key, value_json)) = entry {
-        // Keep the cursor (the delivery has taken the outcome that named it)
-        // and each converted value rooted while later ones are allocated.
-        let mut roots = vm.push_stack_scope();
-        roots.stack.push(JsValue::Object(cursor_id));
-        let vm = &mut *roots;
-        let key_js = value::idb_key_to_js(vm, &key);
-        vm.stack.push(key_js);
-        let pk_js = value::idb_key_to_js(vm, &primary_key);
-        vm.stack.push(pk_js);
-        // §4.9: `value` is snapshotted only for a with-value cursor; a key-only
-        // cursor has no `value` attribute.
-        let value_js = if key_only {
-            JsValue::Undefined
+    c.got_value = record.is_some();
+    c.key = record.map_or(JsValue::Undefined, |r| r.key);
+    c.primary_key = record.map_or(JsValue::Undefined, |r| r.primary_key);
+    c.value = record.map_or(JsValue::Undefined, |r| r.value);
+    if let Some(st) = vm.idb_request_states.get_mut(&request_id) {
+        st.ready_state = IdbReadyState::Done;
+        st.result = if record.is_some() {
+            JsValue::Object(cursor_id)
         } else {
-            value_json
-                .as_deref()
-                .map_or(JsValue::Undefined, |j| value::json_to_js(vm, j))
+            JsValue::Null
         };
-        if let Some(c) = vm.idb_cursor_states.get_mut(&cursor_id) {
-            c.got_value = true;
-            c.key = key_js;
-            c.primary_key = pk_js;
-            c.value = value_js;
-        }
-        if let Some(st) = vm.idb_request_states.get_mut(&request_id) {
-            st.ready_state = IdbReadyState::Done;
-            st.result = JsValue::Object(cursor_id);
-            st.error = None;
-        }
-    } else {
-        // Exhausted: result is null and the cursor's attributes clear; got-value
-        // stays false so a further `continue()` throws InvalidStateError.
-        if let Some(c) = vm.idb_cursor_states.get_mut(&cursor_id) {
-            c.got_value = false;
-            c.key = JsValue::Undefined;
-            c.primary_key = JsValue::Undefined;
-            c.value = JsValue::Undefined;
-        }
-        if let Some(st) = vm.idb_request_states.get_mut(&request_id) {
-            st.ready_state = IdbReadyState::Done;
-            st.result = JsValue::Null;
-            st.error = None;
-        }
+        st.error = None;
     }
 }
 
