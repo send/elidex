@@ -5,15 +5,41 @@
 
 #![cfg(feature = "engine")]
 
+use super::super::host::serialized_value::{structured_clone, test_seam::clone_through_table};
 use super::super::value::JsValue;
-use super::super::Vm;
+use super::super::{NativeFn, Vm};
 use super::tests_indexeddb_common::with_vm;
 use super::tests_stack_guard::on_thread;
+
+/// Which clone `structuredClone` runs. It goes away with the first of them.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Path {
+    Today,
+    /// Through a record.
+    Record,
+    /// Through a record that is taken to its string-table form and back.
+    Table,
+}
+
+impl Path {
+    pub(super) const ALL: &'static [Path] = &[Path::Today, Path::Record, Path::Table];
+    pub(super) const TODAY: &'static [Path] = &[Path::Today];
+
+    pub(super) fn install(self, vm: &mut Vm) {
+        let clone: NativeFn = match self {
+            Path::Today => return,
+            Path::Record => |ctx, _, args| structured_clone(ctx.vm, args[0]),
+            Path::Table => |ctx, _, args| clone_through_table(ctx.vm, args[0]),
+        };
+        let clone = vm.inner.create_native_function("structuredClone", clone);
+        vm.set_global("structuredClone", JsValue::Object(clone));
+    }
+}
 
 pub(super) enum Expect {
     /// The result before and after the serializer is replaced.
     Same(&'static str),
-    /// A result the replacement changes. `today` is what is asserted.
+    /// A result the replacement changes.
     Changes {
         today: &'static str,
         after: &'static str,
@@ -24,17 +50,20 @@ pub(super) enum Expect {
 pub(super) use Expect::{Changes, Same};
 
 impl Expect {
-    pub(super) fn asserted(&self) -> &'static str {
+    pub(super) fn asserted(&self, path: Path) -> &'static str {
         match self {
             Same(expected) => expected,
-            Changes { today, .. } => today,
+            Changes { today, .. } if path == Path::Today => today,
+            Changes { after, .. } => after,
         }
     }
 
     pub(super) fn note(&self) -> String {
         match self {
             Same(_) => String::new(),
-            Changes { after, why, .. } => format!(" (after the switch {after}: {why})"),
+            Changes { today, after, why } => {
+                format!(" (changes from {today} to {after}: {why})")
+            }
         }
     }
 }
@@ -107,15 +136,23 @@ pub(super) fn clone_script(make: &str, check: &str) -> String {
     )
 }
 
-/// Runs every row in a VM of its own and reports all that differ.
-pub(super) fn run_rows(rows: &[Row], script: fn(&str, &str) -> String) {
+/// Runs every row on every path, each in a VM of its own, and reports all that
+/// differ.
+pub(super) fn run_rows(rows: &[Row], script: fn(&str, &str) -> String, paths: &[Path]) {
     let mut bad = Vec::new();
     for row in rows {
-        let got = with_vm(|vm| run_out(vm, &script(row.make, row.check)));
-        let want = row.expect.asserted();
-        if got != want {
-            let note = row.expect.note();
-            bad.push(format!("{}: got `{got}`, want `{want}`{note}", row.name));
+        for &path in paths {
+            let got = with_vm(|vm| {
+                path.install(vm);
+                run_out(vm, &script(row.make, row.check))
+            });
+            let want = row.expect.asserted(path);
+            if got != want {
+                let (name, note) = (row.name, row.expect.note());
+                bad.push(format!(
+                    "{name}, {path:?}: got `{got}`, want `{want}`{note}"
+                ));
+            }
         }
     }
     assert!(bad.is_empty(), "failed rows:\n{}", bad.join("\n"));
@@ -206,6 +243,7 @@ fn values_that_are_equal_after_a_clone() {
                 "eq(c !== v && typeof c === 'object' && c.valueOf() === 0n)", Same("equal")),
         ],
         clone_script,
+        Path::ALL,
     );
 }
 
@@ -246,6 +284,7 @@ fn platform_objects_and_refused_values() {
             ),
         ],
         clone_script,
+        Path::ALL,
     );
 }
 
@@ -274,6 +313,7 @@ fn values_of_some_depth() {
                 ),
             ],
             clone_script,
+            Path::ALL,
         );
     });
 }

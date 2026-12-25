@@ -8,7 +8,7 @@
 use super::super::natives_json::MAX_JSON_DEPTH;
 use super::tests_indexeddb_common::with_vm;
 use super::tests_serialize_results::{
-    clone_script, row, run_out, run_rows, Changes, Expect, Same, PRELUDE,
+    clone_script, row, run_out, run_rows, Changes, Expect, Path, Same, PRELUDE,
 };
 use super::tests_stack_guard::on_thread;
 
@@ -51,8 +51,10 @@ fn nesting_deeper_than_the_native_stack() {
                 ),
             ]
         };
-        run_rows(&rows(), clone_script);
-        run_rows(&rows(), post_script);
+        run_rows(&rows(), clone_script, Path::ALL);
+        // `postMessage` and the writes of IndexedDB run today's clone until the
+        // switch.
+        run_rows(&rows(), post_script, Path::TODAY);
     });
 }
 
@@ -138,6 +140,7 @@ fn the_properties_of_a_cloned_error() {
             ),
         ],
         clone_script,
+        Path::ALL,
     );
 }
 
@@ -162,6 +165,7 @@ fn a_view_longer_than_the_bytes_copied_of_its_buffer() {
             },
         )],
         clone_script,
+        Path::ALL,
     );
 }
 
@@ -178,6 +182,7 @@ fn a_regexp_with_a_deeply_grouped_source() {
             Same("equal"),
         )],
         clone_script,
+        Path::ALL,
     );
 }
 
@@ -257,7 +262,7 @@ fn run_writes(rows: &[Stored]) {
     let mut bad = Vec::new();
     for row in rows {
         let got = with_vm(|vm| run_out(vm, &write_script(row)));
-        let want = row.expect.asserted();
+        let want = row.expect.asserted(Path::Today);
         if got != want {
             let note = row.expect.note();
             bad.push(format!("{}: got `{got}`, want `{want}`{note}", row.name));

@@ -34,7 +34,7 @@ pub use super::object_kind::ObserverKind;
 // ---------------------------------------------------------------------------
 
 /// Index into `Vm::strings` (StringPool).
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct StringId(pub(crate) u32);
 
 impl fmt::Debug for StringId {

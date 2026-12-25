@@ -7,7 +7,7 @@
 use super::super::value::JsValue;
 use super::super::Vm;
 use super::tests_indexeddb_common::with_vm;
-use super::tests_serialize_results::{run_out, PRELUDE};
+use super::tests_serialize_results::{run_out, Path, PRELUDE};
 
 struct Case {
     name: &'static str,
@@ -54,25 +54,28 @@ fn check_order(cases: &[Case]) {
     let mut bad = Vec::new();
     for case in cases {
         let Case { make, check, .. } = case;
-        let cloned = with_vm(|vm| {
-            vm_with_gc(vm);
-            run_out(
-                vm,
-                &format!(
-                    "{PRELUDE}{HELPERS}{make}
-                     var result;
-                     try {{ var c = structuredClone(v); result = String({check}); }}
-                     catch (x) {{ result = 'throws ' + x.name; }}
-                     out = L.join() + ' | ' + result;"
-                ),
-            )
-        });
-        let want = format!("{} | {}", case.log, case.result);
-        if cloned != want {
-            bad.push(format!(
-                "{} (structuredClone): got `{cloned}`, want `{want}`",
-                case.name
-            ));
+        for &path in Path::ALL {
+            let cloned = with_vm(|vm| {
+                path.install(vm);
+                vm_with_gc(vm);
+                run_out(
+                    vm,
+                    &format!(
+                        "{PRELUDE}{HELPERS}{make}
+                         var result;
+                         try {{ var c = structuredClone(v); result = String({check}); }}
+                         catch (x) {{ result = 'throws ' + x.name; }}
+                         out = L.join() + ' | ' + result;"
+                    ),
+                )
+            });
+            let want = format!("{} | {}", case.log, case.result);
+            if cloned != want {
+                bad.push(format!(
+                    "{} (structuredClone, {path:?}): got `{cloned}`, want `{want}`",
+                    case.name
+                ));
+            }
         }
         let put = with_vm(|vm| {
             vm_with_gc(vm);
