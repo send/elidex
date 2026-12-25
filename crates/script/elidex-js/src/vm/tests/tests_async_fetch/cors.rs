@@ -766,3 +766,56 @@ fn settle_fetch_rejects_when_cors_meta_missing() {
         other => panic!("expected rejection, got {other:?}"),
     }
 }
+
+#[test]
+fn fetch_filter_exposed_names_follow_request_credentials() {
+    let target = "http://other.com/api";
+    for (input, wildcard) in [
+        ("url, {credentials:'omit'}", true),
+        ("url", true),
+        (
+            "new Request(url,{credentials:'include'}), {credentials:'omit'}",
+            true,
+        ),
+        ("url, {credentials:'include'}", false),
+        ("new Request(url,{credentials:'include'})", false),
+        (
+            "new Request(url,{credentials:'omit'}), {credentials:'include'}",
+            false,
+        ),
+    ] {
+        let mut response = cors_response(target, Some("http://example.com"));
+        response.headers.extend([
+            ("Access-Control-Allow-Credentials".into(), "true".into()),
+            ("Access-Control-Expose-Headers".into(), "*".into()),
+            (
+                "access-control-expose-headers".into(),
+                "X-Named, Set-Cookie".into(),
+            ),
+            ("X-Named".into(), "yes".into()),
+            ("*".into(), "literal".into()),
+            ("Set-Cookie".into(), "a=b".into()),
+        ]);
+        let (mut vm, _) = vm_with_origin_and_mock("http://example.com/page", target, Ok(response));
+        vm.eval(&format!(
+            r"
+            const url='{target}';
+            fetch({input}).then(r=>{{
+                const h=r.headers;
+                let listed=false;
+                h.forEach((v,k)=>{{if(k==='x-custom') listed=true;}});
+                globalThis.correct=r.type==='cors' && h.has('content-type') &&
+                    h.get('*')==='literal' && h.get('x-named')==='yes' &&
+                    !h.has('set-cookie') && listed==={wildcard} && h.has('x-custom')==={wildcard};
+            }});
+        "
+        ))
+        .unwrap();
+        drain(&mut vm);
+        assert_eq!(
+            vm.get_global("correct"),
+            Some(JsValue::Boolean(true)),
+            "{input}"
+        );
+    }
+}

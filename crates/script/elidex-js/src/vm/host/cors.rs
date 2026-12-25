@@ -28,7 +28,7 @@
 use elidex_plugin::SecurityOrigin;
 use url::Url;
 
-use super::request_response::{RedirectMode, RequestMode, ResponseType};
+use super::request_response::{RedirectMode, RequestCredentials, RequestMode, ResponseType};
 
 /// Per-pending-fetch metadata captured at dispatch time so the
 /// `tick_network` settlement step can run the CORS classifier
@@ -59,6 +59,8 @@ pub(crate) struct FetchCorsMeta {
     /// `init.mode` (or the source `Request`'s mode for the
     /// Request-input path).
     pub(crate) request_mode: RequestMode,
+    /// Fetch §4.1 step 14.1 uses the request credentials mode after init overrides.
+    pub(crate) credentials: RequestCredentials,
     /// `init.redirect` — `Manual` triggers the OpaqueRedirect
     /// classification when the response status is 3xx.
     pub(crate) redirect_mode: RedirectMode,
@@ -275,6 +277,7 @@ fn cors_check_passes(
 /// expose-headers, or used the `*` wildcard, could leak HttpOnly
 /// cookies into cross-origin script).
 pub(crate) fn filter_headers_for_cors_response(
+    credentials: RequestCredentials,
     headers: Vec<(String, String)>,
 ) -> Vec<(String, String)> {
     let exposed: std::collections::HashSet<String> = headers
@@ -284,7 +287,9 @@ pub(crate) fn filter_headers_for_cors_response(
         .map(|tok| tok.trim().to_ascii_lowercase())
         .filter(|tok| !tok.is_empty())
         .collect();
-    let wildcard_expose = exposed.contains("*");
+    // Fetch §4.1 steps 14.1.1–3. With Include, * is a literal field name.
+    let has_star = exposed.contains("*");
+    let expand = has_star && credentials != RequestCredentials::Include;
     headers
         .into_iter()
         .filter(|(name, _)| {
@@ -301,12 +306,11 @@ pub(crate) fn filter_headers_for_cors_response(
             if is_cors_safelisted_response_header(&lower) {
                 return true;
             }
-            if wildcard_expose {
-                // `Access-Control-Expose-Headers: *` exposes every
-                // header except `Authorization` (spec §3.2.6).
-                return lower != "authorization";
+            // Preserve the existing Authorization exclusion on lists containing *.
+            if has_star && lower == "authorization" {
+                return false;
             }
-            exposed.contains(&lower)
+            expand || exposed.contains(&lower)
         })
         .collect()
 }
@@ -597,7 +601,7 @@ mod tests {
             ("content-type".to_string(), "application/json".to_string()),
             ("x-custom".to_string(), "secret".to_string()),
         ];
-        let filtered = filter_headers_for_cors_response(headers);
+        let filtered = filter_headers_for_cors_response(RequestCredentials::SameOrigin, headers);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].0, "content-type");
     }
@@ -612,10 +616,24 @@ mod tests {
             ("x-custom".to_string(), "ok".to_string()),
             ("x-other".to_string(), "drop".to_string()),
         ];
-        let filtered = filter_headers_for_cors_response(headers);
+        let filtered = filter_headers_for_cors_response(RequestCredentials::SameOrigin, headers);
         let names: Vec<_> = filtered.iter().map(|(n, _)| n.as_str()).collect();
         assert!(names.contains(&"x-custom"));
         assert!(!names.contains(&"x-other"));
+    }
+
+    #[test]
+    fn filter_include_matches_literal_header_names() {
+        for expose in ["*", "*, Authorization"] {
+            let headers = vec![
+                ("Access-Control-Expose-Headers".into(), expose.into()),
+                ("*".into(), "literal".into()),
+                ("Authorization".into(), "example".into()),
+                ("X-Custom".into(), "other".into()),
+            ];
+            let filtered = filter_headers_for_cors_response(RequestCredentials::Include, headers);
+            assert_eq!(filtered, vec![("*".to_owned(), "literal".to_owned())]);
+        }
     }
 
     #[test]
@@ -625,7 +643,7 @@ mod tests {
             ("x-custom".to_string(), "ok".to_string()),
             ("authorization".to_string(), "Bearer t".to_string()),
         ];
-        let filtered = filter_headers_for_cors_response(headers);
+        let filtered = filter_headers_for_cors_response(RequestCredentials::SameOrigin, headers);
         let names: Vec<_> = filtered.iter().map(|(n, _)| n.as_str()).collect();
         assert!(names.contains(&"x-custom"));
         assert!(!names.contains(&"authorization"));
@@ -650,7 +668,7 @@ mod tests {
             ("set-cookie2".to_string(), "legacy=def".to_string()),
             ("x-custom".to_string(), "visible".to_string()),
         ];
-        let filtered = filter_headers_for_cors_response(headers);
+        let filtered = filter_headers_for_cors_response(RequestCredentials::SameOrigin, headers);
         let names: Vec<_> = filtered.iter().map(|(n, _)| n.as_str()).collect();
         assert!(!names.contains(&"set-cookie"), "Set-Cookie must be dropped");
         assert!(
@@ -941,7 +959,7 @@ mod tests {
             ),
             ("x-custom".to_string(), "visible".to_string()),
         ];
-        let filtered = filter_headers_for_cors_response(headers);
+        let filtered = filter_headers_for_cors_response(RequestCredentials::SameOrigin, headers);
         let names: Vec<_> = filtered.iter().map(|(n, _)| n.as_str()).collect();
         assert!(!names.contains(&"set-cookie"));
         assert!(names.contains(&"x-custom"));

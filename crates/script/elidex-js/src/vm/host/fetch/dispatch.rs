@@ -88,6 +88,7 @@ pub(super) fn build_net_request(
                 request_url: url.clone(),
                 request_origin: Some(doc_origin.clone()),
                 request_mode: mode,
+                credentials,
                 redirect_mode: redirect,
             };
             let mut request = elidex_net::Request {
@@ -134,6 +135,7 @@ pub(super) fn build_net_request(
         request_url: url.clone(),
         request_origin: Some(doc_origin.clone()),
         request_mode: mode,
+        credentials,
         redirect_mode: redirect,
     };
     let mut request = elidex_net::Request {
