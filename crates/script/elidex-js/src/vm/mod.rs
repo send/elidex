@@ -254,6 +254,8 @@ pub(crate) struct VmInner {
     pub(crate) function_has_instance: Option<ObjectId>,
     /// RegExp.prototype (prototype for RegExp instances).
     pub(crate) regexp_prototype: Option<ObjectId>,
+    /// %RegExp% for call identity even after the global binding changes.
+    pub(crate) regexp_constructor: Option<ObjectId>,
     /// Identity of the original exec even after RegExp.prototype.exec changes.
     pub(crate) regexp_exec: Option<ObjectId>,
     // Keep the original flags accessor identities live even after replacement.

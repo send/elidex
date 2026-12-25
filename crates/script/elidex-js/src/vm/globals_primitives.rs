@@ -297,6 +297,7 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(replace)),
             PropertyAttrs::METHOD,
         );
+        self.install_regexp_constructor(proto_id);
         self.install_regexp_accessors(proto_id);
         self.regexp_prototype = Some(proto_id);
         self.regexp_initial_shape = self.get_object(proto_id).storage.shape_id();
