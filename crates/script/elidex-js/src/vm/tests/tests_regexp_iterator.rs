@@ -148,3 +148,18 @@ fn split_reloads_exec_after_limit_and_capture_getters() {
     "
     ));
 }
+
+#[test]
+fn split_preserves_receiver_and_non_global_iterator_finishes_once() {
+    assert!(eval_bool(
+        r"
+        const receiver={toString(){throw 1}};
+        const limit={valueOf(){throw 2}};
+        const sep={ [Symbol.split](s,n){return this===sep && s===receiver && n===limit} };
+        const it=/a/[Symbol.matchAll]('aa');
+        String.prototype.split.call(receiver,sep,limit) &&
+        String.prototype.matchAll.length===1 && String.prototype.split.length===2 &&
+        it.next().value.index===0 && it.next().done && it.next().done
+    "
+    ));
+}

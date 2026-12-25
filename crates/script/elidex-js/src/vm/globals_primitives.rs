@@ -71,24 +71,6 @@ impl VmInner {
         #[cfg(all(feature = "engine", feature = "compat-webapi"))]
         self.install_legacy_string_methods(proto_id);
 
-        for (name, method, arity) in [
-            (
-                "matchAll",
-                super::natives_regexp::protocol::native_string_match_all as NativeFn,
-                1,
-            ),
-            ("split", native_string_split, 2),
-        ] {
-            let id = self.create_native_with_arity(name, method, arity);
-            let key = PropertyKey::String(self.strings.intern(name));
-            self.define_shaped_property(
-                proto_id,
-                key,
-                PropertyValue::Data(JsValue::Object(id)),
-                PropertyAttrs::METHOD,
-            );
-        }
-
         // String.prototype[Symbol.iterator] = native_string_iterator
         let iter_fn_id = self.create_native_function("[Symbol.iterator]", native_string_iterator);
         let sym_iter_key = PropertyKey::Symbol(self.well_known_symbols.iterator);
@@ -125,6 +107,13 @@ impl VmInner {
                 super::natives_string::native_string_to_well_formed,
                 0,
             ),
+            (
+                proto_id,
+                "matchAll",
+                super::natives_regexp::protocol::native_string_match_all,
+                1,
+            ),
+            (proto_id, "split", native_string_split, 2),
             (ctor_id, "raw", super::natives_string::native_string_raw, 1),
         ] {
             let id = self.create_native_with_arity(name, func, arity);
