@@ -48,6 +48,7 @@ pub(super) fn flush_inline_run(
     inline_children: &[Entity],
     parent_entity: Entity,
     input: &LayoutInput<'_>,
+    known_block: Option<f32>,
     wm: WritingModeContext,
     cursor_block: f32,
     env: &crate::LayoutEnv<'_>,
@@ -85,6 +86,7 @@ pub(super) fn flush_inline_run(
         } else {
             input.basis.size.width
         },
+        known_block,
         content_origin,
         env,
         frag_constraint.as_ref(),

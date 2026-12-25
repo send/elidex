@@ -256,6 +256,9 @@ pub(crate) struct FlexContext {
     pub(crate) cross_sizing: main_size::ContainerSizing,
     /// The container's own definite height (for children's percentage height resolution).
     pub(crate) resolved_height: Option<f32>,
+    /// The container's own height as the space of its items, also where it is no reference for
+    /// percentages.
+    pub(crate) known_height: Option<f32>,
     /// Gap between items on the main axis.
     pub(crate) gap_main: f32,
     /// Gap between lines on the cross axis.
@@ -334,6 +337,7 @@ pub fn layout_flex(
     let resolved_height = height.reference_or_else(|| {
         own_height.filter(|_| height_reference.is_some() || style.height.used_value(None).is_some())
     });
+    let known_height = height.known_or_else(|| own_height);
     let main_reference = if horizontal {
         resolved_width
     } else {
@@ -429,6 +433,7 @@ pub fn layout_flex(
         main_sizing,
         cross_sizing,
         resolved_height,
+        known_height,
         gap_main,
         gap_cross,
         css_direction: style.direction,
