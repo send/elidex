@@ -2,8 +2,8 @@
 
 Owner: VM P4. Go: PM 3656. Base: `5859c86b2`. Tier: (1), product code. This is an umbrella plan: it fixes the
 mechanism, the census and the order of the PRs. Each PR in §6 gets its own short plan and its own review.
-Structure review: PASS (architect, 2026-12-26, r1, at `5a8a1996e`). §10 has its decisions. What has changed since in
-owners and in the final form of the table (PM 3696; §5.1, §5.7) goes back to the architect as a difference.
+Structure review: PASS (architect, 2026-12-26, r1 at `5a8a1996e`; r2 and r3 for the shared identity and the final form
+of the table; PM 3667, 3707, 3710). §10 has the decisions of r1.
 
 **Order.** All edges are here, and no other section repeats them:
 
@@ -45,8 +45,7 @@ These are settled. The plan quotes them and does not reopen them.
 
 1. PM 1770 (architect ruling 2026-12-12, r2): "interface object を作って global に結ぶ場所は 1 つ。親・prototype との
    link・call の形・露出する realm はその入力で、site ごとの code にしない".
-2. Same ruling: "同じ配線をしている既存の site は、性質で数えて一括で移す。古い配線との選択肢を残さない。Web IDL の規則を
-   ECMA-262 の組込みに当てない".
+2. Same ruling: "同じ配線をしている既存の site は、性質で数えて一括で移す。古い配線との選択肢を残さない。Web IDL の規則を ECMA-262 の組込みに当てない".
 3. Same ruling: "親が未登録の interface を根として扱わない。仮の親を入れない".
 4. Same ruling: "機構は instance の生成に触れない". So there is no edge between this plan and R-JS or R-NAT. The
    ruling also says that "every user has its right parent" needs `EventTarget`, and that this plan must name that
@@ -98,7 +97,7 @@ Every pair, one line each:
 | I × G | A gated interface has nothing: no pair and no prototype alone. The gate is read first, before `exposed` and `open`. A reader gets `None` for it and keeps the handling it has today (§5.3). `Storage` objects are made behind the same gate. `StorageEvent` objects are not: their delivery depends on the feature and not on the mode, and with no prototype of their own they get `Event.prototype`. That is `#11-storage-event-mode-aware-delivery`. |
 | I × O | The table is the home of the pair from PR 2, and one loop roots it. Until PR 3 the old prototype fields hold a copy, which `fills` writes; PR 3 deletes them (§5.2). An entry is empty, a prototype alone, or a pair. |
 | I × V | The table is a dense array in row order. A lookup is a `match` on the identity and an index. |
-| P × R | The exposure set of a child is a subset of its parent's (§3.3.7), so a parent is always there. Where a prototype stays alone in a realm (§5.5), its parent's prototype is there too. A test checks both over the table. |
+| P × R | The exposure set of a child is a subset of its parent's (§3.3.7), so the parent of an exposed interface is always there. Where a prototype stays alone in a realm (§5.5), the parent's prototype stays too if the VM has one. A test checks both over the table. |
 | P × C | `super()` in a class that extends an interface goes through the function's own [[Construct]]. The parent link does not change admission. |
 | P × A | The class string is on each prototype itself. No interface gets the string of its parent. |
 | P × G | The gate of a parent must admit whenever the child's does. A test checks this in every engine mode. |
@@ -369,9 +368,8 @@ exceptions. `CustomElementRegistry` and `IDBVersionChangeEvent` have constructor
 PRs 2 and 3 change none of them: the installer writes only what the sites write today. For D1 to D3, D5 to D7 and D9
 that is nothing. The few sites that already write a class string, a function parent or a constant keep doing so in
 their hooks (a hook that sets the parent of its function takes the parent's function from the table), until PR 4 or PR
-5 writes it for all rows and deletes it there. D4 and D8 are different: there the
-installer itself must write something else for some rows than the row says. Those rows carry `Open::Interim` (§5.1)
-until PR 4.
+5 writes it for all rows and deletes it there. D4 and D8 are different: there the installer itself must write
+something else for some rows than the row says. Those rows carry `Open::Interim` (§5.1) until PR 4.
 
 The three interfaces of D4 already count as event targets in `ObjectKind::is_non_node_event_target`, so only the
 prototype link is missing for `addEventListener` to work on them.
@@ -495,11 +493,10 @@ enum LevelSource { Modern, WebApi(fn() -> WebApiSpecLevel), Dom(fn() -> DomSpecL
   not listed is an unused constant, which the build reports.
 - This is static dispatch for built-ins, as "Plugin-first" asks. There is no runtime registration, because nothing
   would use it.
-- An interface that the VM does not have at all still gets a row when it becomes a variant, as the parent of a row
-  or through another plan. Its row is `Absent` in every realm where the IDL exposes it, with the slot that brings the
+- An interface that the VM does not have at all still gets a row when it becomes a variant, as the parent of a row or
+  through another plan. Its row is `Absent` in every realm where the IDL exposes it, with the slot that brings the
   interface. From PR 2 these are `NodeRange` and `AbstractRange`. The interfaces of the navigator family and the
-  records that observers hand out, which S2a-2
-  names, are such rows too.
+  records that observers hand out, which S2a-2 names, are such rows too.
 - Every variant that is in the enum on the day PR 2 lands gets its true row in PR 2: `Unpublished` if the VM has the
   prototype, `Absent` if it has not. The old site that makes such a prototype goes in the same PR. After that, the PR
   that adds a variant writes its row.
@@ -544,10 +541,10 @@ not admit, there is nothing. After it:
 A prototype alone has its parent, its members, its constants and its class string. It has no `constructor`. The
 function in `InterfacePair` is an `Option`, so a member hook adds static members only where there is a function.
 
-A part of the declaration comes with the PR that first uses it: `length` with PR 4, `constants` with PR 5, and
-`Made`, `Open::ParentUnlinked` and `LevelSource::Dom` with the first row that needs them. `LevelSource::WebApi` is
-under the
-`cfg` of its two rows. So no variant is unused in any build (`-D warnings`). Two parts are
+A part of the declaration comes with the PR that first uses it: `length` with PR 4, `constants` with PR 5, and `Made`,
+`Open::ParentUnlinked` and `LevelSource::Dom` with the first row that needs them. `LevelSource::WebApi` is under the
+`cfg` of its two rows. So no variant is unused in any build. What else `-D warnings` calls unused (a field of `Open`
+that only tests read, a table read without a caller in PR 2) the plan of PR 2 settles when it compiles. Two parts are
 there only for a time: `fills` in PR 2 (§5.2), and `Open::Interim` in PRs 2 and 3.
 
 New symbols in this section are `PlatformInterface` (NEW), `InterfaceDecl` (NEW), `InterfacePair` (NEW),
@@ -566,19 +563,19 @@ For a row that gets the prototype alone it makes no function. The parents:
 
 - The prototype of `DOMException` inherits from %Error.prototype% (Web IDL §3.7.3 step 4). Every other prototype
   inherits from what `nearest_prototype` gives for the IDL parent, or from %Object.prototype% if there is no parent.
+  Rows with `ParentUnlinked` or `Interim` keep the parent of today (§5.1).
 - The function inherits from the function of the IDL parent if this realm has one, and else from
   %Function.prototype%. There is no walk and no stand-in (§5.4).
 
 **The one function that follows parents** is `nearest_prototype(&mut self, start: PlatformInterface) -> ObjectId`
 (NEW). It begins at `start` itself and goes from parent to parent up to the first interface that has a prototype in
 this realm, and returns that prototype. If none has one, it returns %Object.prototype%. Whether an interface has a
-prototype in
-this realm comes from its row, by the table of §5.1. Why it has none makes no difference: the row is `Absent`, or not
-exposed here, or closed by the gate, or not compiled. In a worker the walk from `Range`'s parent passes `AbstractRange`
-and `NodeRange`, which are Window-only, and ends at %Object.prototype%, as today. That the reason for a missing
-prototype is right is for tests 1 and 4 to check and not for the walk. Web IDL has no such walk (§3.7.3 step 3 takes the
-prototype of the inherited interface): it is VM-defined, for parents that are not there yet (D13). The code that
-chooses the prototype of a wrapper calls the same function with the wrapper's interface (§5.7).
+prototype in this realm comes from its row, by the table of §5.1. Why it has none makes no difference: the row is
+`Absent`, or not exposed here, or closed by the gate, or not compiled. In a worker the walk from `Range`'s parent
+passes `AbstractRange` and `NodeRange`, which are Window-only, and ends at %Object.prototype%, as today. That the
+reason for a missing prototype is right is for tests 1 and 4 to check and not for the walk. Web IDL has no such walk
+(§3.7.3 step 3 takes the prototype of the inherited interface): it is VM-defined, for parents that are not there yet
+(D13). The code that chooses the prototype of a wrapper calls the same function with the wrapper's interface (§5.7).
 
 **Phase 2** walks the table again. For each pair it writes the constants on the function, calls `members`
 (attributes and operations on the prototype, static members on the function), then writes the constants on the
@@ -590,20 +587,23 @@ Web IDL constants.
 
 **What a hook may read.** Phase 1 is finished when the first hook runs, so a hook may read any pair in the table, the
 functions too. In PR 2 the rest of the VM still reads the prototypes from the fields of `VmInner`. So in PR 2 a row
-also has `fills`, a function that copies its pair into the old fields of its interface, and phase 1 calls it for
-every row. The table is the original and the fields are the copy. PR 3 moves the readers and deletes `fills` with the
-fields. If a hook of PR 2 reads a prototype that has no row yet, that prototype gets its row in PR 2, as the three
-parents of §5.4 do. There is no second install point. So the hidden call order of §1 is gone for every row.
+also has `fills`, a function that copies its pair into the old fields of its interface, and whoever stores a prototype
+in the table calls it: phase 1, or `nearest_prototype` for a row made on first use. The table is the original and the
+fields are the copy. PR 3 moves the readers and deletes `fills` with the fields. If a hook of PR 2 reads a prototype
+that has no row yet, that prototype gets its row in PR 2, as the three parents of §5.4 do. There is no second install
+point. So the hidden call order of §1 is gone for every row.
 
 Three sites today write members of another interface, or outside their own site: `getReader` is written from the
 site of `ReadableStreamDefaultReader`, three attributes from that of `SVGAnimatedString`, and the body mixin of
 `Request` and `Response` from `register_globals`. In PR 2 each member is written by the hook of its own interface, so
-that `constructor` comes last there.
+that `constructor` comes last there. `register_globals` also writes the constraint validation members on six form
+control prototypes (`install_constraint_validation_mixin`). They go into the hooks of those six in the PR that writes
+their rows, and that PR searches for more such writes.
 
 **Objects that exist before the installer.** Two are needed before phase 1 or 2, and neither gets a field for it.
 
 - The prototype of a worker's scope, because the members of the scope are defined on it first
-  (`alloc_scope_prototype`, read by `scope_member_holder`). Until it has a row (PR 3) it stays in its field and is
+  (`alloc_scope_prototype`, read by `scope_member_holder`). Until it has a row it stays in its field and is
   linked as today. Its row is `BeforeInstaller`: `alloc_scope_prototype` writes it into the table entry,
   `scope_member_holder` reads it there, and phase 1 links the parent instead of allocating. Phase 1 goes by the row
   and not by the state of the entry, and an empty entry stops the creation of the VM. No script has run by then, so
@@ -625,12 +625,11 @@ step uses the same `define_constants`, and the same `exposed` and `open` with th
 ### §5.3 Where the pair lives
 
 One table holds every pair from PR 2, and from PR 3 nothing else does. The table is a type of its own,
-`InterfaceTable` (NEW): one value that a
-realm holds. `VmInner` has one such value, because a VM is one realm today. It is not a group of fields in `VmInner`.
+`InterfaceTable` (NEW): one value that a realm holds. `VmInner` has one such value, because a VM is one realm today.
+It is not a group of fields in `VmInner`.
 
-The table has three reads. They are `interface_prototype` (NEW) and
-`interface_object` (NEW), which give an `Option<ObjectId>` as the fields do, and `nearest_prototype`. Its storage is
-private to its module, so the build
+The table has three reads. They are `interface_prototype` (NEW) and `interface_object` (NEW), which give an
+`Option<ObjectId>` as the fields do, and `nearest_prototype`. Its storage is private to its module, so the build
 refuses a direct index. PR 3 rewrites the about 500 uses of the fields to these reads and to nothing else:
 `self.headers_prototype` becomes `self.interface_prototype(PlatformInterface::Headers)`. The type is the same, so
 whatever follows the read today (`.expect`, `.or`, a test for `None`) stays as it is, and no use gets a new abort. An
@@ -658,12 +657,11 @@ goes, and its three callers ask `nearest_prototype`. So whoever needs the protot
 and at every time.
 
 Before that, `interface_prototype` gives `None` for this row. It answers "is it made?" and not "which prototype", and
-only tests and PR 1's record ask it that for an `OnFirstUse` row. In a worker the IDL does not expose the interface.
-Today
-`ensure_style_prototype` has no check of the realm. PR 3's plan finds out whether a worker can reach it through an
-element of its internal document. If it can, the row also gets `PrototypeStays { workers }`, with the slot of the
-others (§5.5). `#11-cssstyleproperties-interface` ends the mark: a published interface has its pair at creation, and
-that slot measures what this costs.
+only tests ask it that for an `OnFirstUse` row. PR 1's record writes the prototype down as not made. In a worker the
+IDL does not expose the interface. Today `ensure_style_prototype` has no check of the realm. The plan of the PR that
+writes this row finds out whether a worker can reach it through an element of its internal document. If it can, the
+row also gets `PrototypeStays { workers }`, with the slot of the others (§5.5). `#11-cssstyleproperties-interface`
+ends the mark: a published interface has its pair at creation, and that slot measures what this costs.
 
 **What stays outside the table**, by name:
 
@@ -809,16 +807,16 @@ keeps and what this plan gives it:
 - **L3's brand check** (`docs/plans/2026-11-vm-host-receiver-brand-check.md` on the branch
   `vm-host-brand-check-plan`). Its `Installer` installs members with their brand, and it is what a `members` hook
   calls with the pair's prototype. It makes no interface object, no prototype and no constructor: the installer of
-  this plan makes all three, and a constructor's function carries no brand, since Web IDL has no receiver step for
-  it. Its choice of a wrapper's prototype is `nearest_prototype` of §5.2. Its enum has no
-  exposure (PM 3668) and no other column.
+  this plan makes all three, and a constructor's function carries no brand, since Web IDL has no receiver step for it.
+  Its choice of a wrapper's prototype is `nearest_prototype` of §5.2. Its enum has no exposure (PM 3668) and no other
+  column.
 
   If L3's PR-1 lands before PR 2, it brings three things (PM 3707): (i) the enum, with the variants it uses and their
   parents (PR 2 then writes their rows, §5.1); (ii) the one function that follows parents, `nearest_prototype`, with
-  that name and those arguments,
-  reading the fields of today, and calling `ensure_style_prototype` for `CSSStyleDeclaration`; (iii) the `Installer`
-  for members only. Constructors stay where they are. PR 3 then
-  changes only where (ii) reads. So there is one function that follows parents from the first day.
+  that name and those arguments, reading the fields of today, and calling `ensure_style_prototype` for
+  `CSSStyleDeclaration`; (iii) the `Installer` for members only. Constructors stay where they are. PR 2 then changes
+  only where (ii) reads, from the fields to the table, because some parents have no field (`CSSRule`,
+  `CSSGroupingRule`, `CSSConditionRule`). So there is one function that follows parents from the first day.
 - **S2a-2** (`docs/plans/2026-12-serialized-value-and-idb-storage.md`). Its kind `ObjectKind::PlatformObject` (NEW)
   holds a `PlatformInterface` of the shared enum, and its `serialization()` is a `match` of its own in the VM. Its
   census walks the functions on the global object as test 5 of §9 does. The two ask different questions (is the kind
@@ -832,6 +830,11 @@ keeps and what this plan gives it:
 
 Eight invariants meet, so this is a program of small PRs and not one PR ("Edge-dense work" in CLAUDE.md). Moves and
 behaviour changes are never in the same PR. The edges between the PRs and to other work are at the head of the plan.
+
+**What belongs to a row comes with the PR that writes the row.** The table below says PR 3 for the unpublished
+prototypes. If L3's PR-1 or another plan has made some of them variants before PR 2, PR 2 writes those rows (§5.1),
+and with each row its old site, its branch by scope in `vm/globals.rs`, its mark in `Made` with test 8, its `Open`
+entries in the list of test 4, and its question to the code (a worker and `ensure_style_prototype`, §5.3).
 
 | PR | Content | Behaviour | Files of other lanes |
 |---|---|---|---|
@@ -877,12 +880,11 @@ when it starts. A lane that adds an interface before PR 2 uses the old helper, a
 ways after PR 2 is in §5.3.
 
 **Files over 1,000 lines.** `VmInner` has a slot of its own for this question, `#11-vm-inner-substruct-decomposition`
-(VM P4). The pair table is the cohesion seam for the prototype fields, so PR 3 takes that part of the slot: 193
-fields leave `vm/mod.rs` (2,793 lines), with their rows in the flat lists of `vm/gc/collect.rs` (1,581) and
-`vm/init.rs` (936). What is left of `VmInner` stays with the slot. Nothing is split before PR 2: PR 2 leaves
-`vm/globals.rs` (984) smaller and adds one field, the table. `vm/well_known.rs` (1,608) is a flat name table and loses
-the names
-nobody reads. `vm/tests/tests_css_style_declaration.rs` (1,029) changes in one line, the read of the field. The driver
+(VM P4). The pair table is the cohesion seam for the prototype fields, so PR 3 takes that part of the slot: 193 fields
+leave `vm/mod.rs` (2,793 lines), with their rows in the flat lists of `vm/gc/collect.rs` (1,581) and `vm/init.rs`
+(936). What is left of `VmInner` stays with the slot. Nothing is split before PR 2: PR 2 leaves `vm/globals.rs` (984)
+smaller and adds one field, the table. `vm/well_known.rs` (1,608) is a flat name table and loses the names nobody
+reads. `vm/tests/tests_css_style_declaration.rs` (1,029) changes in one line, the read of the field. The driver
 confirms this for each PR against the tree of that day.
 
 ## §7. Slots
@@ -979,15 +981,16 @@ it yet. Tests over the table loop over the declarations and do not hold a copy o
 **Table tests** (in every realm and engine mode). Each names the PR that adds it:
 
 1. (PR 2) A row's parent comes before it. The exposure set of a child is a subset of its parent's, and the parent's
-   gate admits whenever the child's does. For every row that has a
-   prototype in a realm, a parent that the IDL exposes there has one too, or its row is `Absent` there. In a worker
-   this says nothing about the parents of `Range`, which are not exposed there.
+   gate admits whenever the child's does. For every row that has a prototype in a realm, a parent that the IDL exposes
+   there has one too, or its row is `Absent` there. Where the IDL does not expose the parent (a row with
+   `PrototypeStays` or `Overexposed`), the parent has a prototype too, or its row is `Absent` in the realms where it
+   is exposed (`Range` in a worker).
 2. (PR 2) The function's `prototype` is the row's prototype, and that prototype's `constructor` is the function.
 3. (PR 2) The prototype's parent is the prototype of the first interface above it that has one in this realm, else
    %Object.prototype% (%Error.prototype% for `DOMException`), except for the rows with `ParentUnlinked` or `Interim`.
-   The test walks `parent()` itself and compares. (PR 4) The function's parent is the parent's function where the
-   parent has one,
-   and the rows where it has none are the open set.
+   The test walks `parent()` itself and compares. For an `OnFirstUse` row, tests 1 and 3 ask `nearest_prototype`
+   first. (PR 4) The function's parent is the parent's function where the parent has one in this realm. The rows that
+   have a function while their exposed parent has none are the open set of test 4, cut to this realm.
 4. (PR 2, longer from PR 3) The open set is the 19 names of §5.4, and the rows whose prototype differs are those of
    its second table. The set of every `Open` entry equals a list in the test, with slots, the
    `SecureContextNotGated` ones among them. This is the one hand-written list, and its purpose is that a change to
@@ -999,13 +1002,12 @@ it yet. Tests over the table loop over the declarations and do not hold a copy o
 6. (PR 2) After a collection with every global deleted, each pair in the table is still alive. (PR 3) The field list
    of §5.3. In PR 2 each old field equals its table entry.
 7. (PR 2) The rows and the enum agree. The build checks that every variant has a row, or the arm "no row" of a `cfg`
-(§5.1). The test checks
-   the other side: each row is the row that the `match` gives for its variant, no name is there twice, and a row is
-   `Refused` exactly when it has `ConstructorRefused`. If S2a-2 has landed with a test for its own variants,
-   PR 2 joins the two (PM 3696).
-8. (PR 3) The rows that are not `ByInstaller` are the two worker scopes and `CSSStyleDeclaration`, written out in the
-   test. `nearest_prototype` for `CSSStyleDeclaration` gives the same object before and after a page has used a style,
-   and that object is the prototype of the page's style declaration.
+   (§5.1). The test checks the other side: each row is the row that the `match` gives for its variant, no name is
+   there twice, and a row is `Refused` exactly when it has `ConstructorRefused`. If S2a-2 has landed with a test for
+   its own variants, PR 2 joins the two (PM 3696).
+8. (The PR that writes the first such row.) The rows that are not `ByInstaller` are the two worker scopes and
+   `CSSStyleDeclaration`, written out in the test. `nearest_prototype` for `CSSStyleDeclaration` gives the same object
+   before and after a page has used a style, and that object is the prototype of the page's style declaration.
 
 **Checking the declarations against the IDL.** The table tests cannot find a wrong declaration. The driver compares
 every row with the IDL, with the script of Appendix A changed to read the declarations and `parent()` of the enum,
@@ -1020,9 +1022,9 @@ the test's expectations does. PRs 4 to 6 change the facts files, and each change
 its declared profiles, `browser` and `app`. In `app` (`engine` without `compat-webapi`) the two rows of the Web
 Storage family are not compiled.
 
-**Branches by scope**: after PR 3, one line is left of the nine that
-`/usr/bin/grep -nE 'self\.(global_scope_kind|is_service_worker)' crates/script/elidex-js/src/vm/globals.rs` gives
-today: the `match` of §5.5.
+**Branches by scope**: after PR 3, one line is left of the nine that `/usr/bin/grep -nE
+'self\.(global_scope_kind|is_service_worker)' crates/script/elidex-js/src/vm/globals.rs` gives today: the `match` of
+§5.5.
 
 **Cost of creating a VM.** A release test binary creates 200 VMs of each kind of scope and drops them. Instructions
 come from `/usr/bin/time -l` (three runs, median). Time is the median of 11 runs, alternating with the base. The
