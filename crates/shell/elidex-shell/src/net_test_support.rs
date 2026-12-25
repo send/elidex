@@ -110,7 +110,6 @@ fn html_response(chain: &[url::Url], html: &'static str) -> elidex_net::Response
         version: elidex_net::HttpVersion::H1,
         url_list: chain.to_vec(),
         is_redirect_tainted: false,
-        credentialed_network: false,
     }
 }
 

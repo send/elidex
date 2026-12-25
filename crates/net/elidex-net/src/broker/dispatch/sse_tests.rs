@@ -18,7 +18,8 @@ async fn run(
     for (i, url) in chain.iter().enumerate() {
         let mut peer = crate::sse::test_io::register(url);
         let response = if let Some(next) = chain.get(i + 1) {
-            format!("HTTP/1.1 302 Found\r\nLocation: {next}\r\n\r\n")
+            let fields=origin.map(|o| format!("Access-Control-Allow-Origin: {o}\r\nAccess-Control-Allow-Credentials: true\r\n")).unwrap_or_default();
+            format!("HTTP/1.1 302 Found\r\nLocation: {next}\r\n{fields}\r\n")
         } else {
             "HTTP/1.1 204 No Content\r\n\r\n".to_owned()
         };

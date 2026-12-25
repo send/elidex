@@ -5,7 +5,7 @@
 //! rules before connecting.
 
 use crate::error::{NetError, NetErrorKind};
-use crate::preflight::{requires_preflight, run_preflight, PreflightCache};
+use crate::preflight::{requires_preflight, run_preflight_with_wire_mode, PreflightCache};
 use crate::transport::HttpTransport;
 use crate::{CredentialsMode, RedirectMode, Request, RequestMode, Response};
 use bytes::Bytes;
@@ -25,45 +25,17 @@ use bytes::Bytes;
 ///   callers can construct an `OpaqueRedirect`-typed Response
 ///   (WHATWG Fetch §4.4).
 ///
-/// `preflight_cache` participates in the WHATWG Fetch §4.4 step 14
-/// re-preflight on cross-origin CORS redirects: when the redirect
-/// target would itself require a preflight ([`requires_preflight`]
-/// against the post-redirect probe), an OPTIONS round-trip is
-/// dispatched against `next_url` (or short-circuited via the
-/// cache) before the actual redirected request is sent.  Pass
-/// `None` for embedder-driven paths that never run cors-mode
-/// fetches (e.g. [`crate::resource_loader::ResourceLoader`]); the
-/// cors-redirect handling silently no-ops for `mode != Cors`
-/// requests so a `None` cache is only observable when a misconfigured
-/// caller routes a cors-mode request through such a path —
-/// `cors_redirect_handle` then fails closed.
+/// Fetch §4.5 resumes fetching at the new URL. The preflight cache
+/// is required for redirected requests that need Fetch §4.8.
+///
+/// The second tuple element is the wire mode for cookie storage.
+/// Elidex limits Include to SameOrigin after a cross-origin CORS hop.
 ///
 /// On success the returned [`Response`] carries:
 /// - `url_list` = full redirect chain (one entry per hop, original
 ///   request URL first, [`Response::url`] last). See [`Response::url_list`].
 /// - `is_redirect_tainted` = `true` once **any** hop crossed origin
-///   per §4.4 step 14.3 (the *redirect-tainted origin flag*).  The
-///   classifier in `crates/script/elidex-js/src/vm/host/cors.rs`
-///   reads this so a chain that crossed origin even once is routed
-///   through the cors path even when the final URL happens to be
-///   same-origin with the initiator.
-///
-/// The second tuple element is the post-chain credentials mode —
-/// an `Include` that crossed origin gets downgraded to `SameOrigin`
-/// per §4.4 step 14.5.  [`crate::NetClient::send`] threads this
-/// through the cookie-storage gate.
-///
-/// # Limitations (M2-1)
-///
-/// Cookies are not re-attached or stored on intermediate redirect hops.
-/// `Set-Cookie` headers from 3xx responses are ignored, and the cookie
-/// jar is not consulted for the redirected URL's domain. This means
-/// authentication flows that set cookies during redirects (e.g. OAuth)
-/// may not work correctly. The caller (`NetClient::send`) stores
-/// cookies only from the final response.
-///
-/// Full per-hop cookie handling requires passing the `CookieJar` into
-/// this function, which is a future improvement (Phase 3).
+///   so that a return to the initiator retains CORS response tainting.
 pub async fn follow_redirects(
     transport: &HttpTransport,
     mut request: Request,
@@ -77,10 +49,8 @@ pub async fn follow_redirects(
     // Fetch §2.2.5 starts the request URL list with the original URL.
     // HTTP-redirect fetch (§4.5 step 18) appends each followed location.
     let mut url_list: Vec<url::Url> = vec![request.url.clone()];
-    // Redirect-tainted origin flag (§4.4 step 14.3) — `true` once
-    // any hop crossed origin.  Persists across subsequent hops so
-    // a chain that briefly returned to the initiator origin still
-    // surfaces tainted=true to the classifier.
+    // Fetch §4.10 uses the request's credentials mode throughout.
+    let check_credentials = request.credentials;
     let mut tainted = false;
 
     loop {
@@ -89,19 +59,28 @@ pub async fn follow_redirects(
         if !is_redirect(response.status) {
             response.url_list = url_list;
             response.is_redirect_tainted = tainted;
-            response.credentialed_network = request.credentials == CredentialsMode::Include;
             return Ok((response, request.credentials));
         }
-        // Honour the request's redirect mode (WHATWG Fetch §5.3).
-        // `Manual` returns the 3xx as-is for opaque-redirect
-        // Response wrapping; `Error` short-circuits so the JS
-        // path surfaces a `TypeError("Failed to fetch")`.
+        // Fetch §4.4 steps 4.4 and 6. Once response tainting becomes
+        // cors it persists through a return to the initiator (§4.1).
+        if request.mode == RequestMode::Cors {
+            let origin = request
+                .origin
+                .as_ref()
+                .ok_or_else(|| NetError::new(NetErrorKind::CorsBlocked, "missing CORS origin"))?;
+            if tainted || !origin.same_origin_with_url(&request.url) {
+                crate::cors::cors_check(
+                    &origin.serialize(),
+                    &response.headers,
+                    check_credentials == CredentialsMode::Include,
+                )?;
+            }
+        }
         match redirect_mode {
             RedirectMode::Follow => {}
             RedirectMode::Manual => {
                 response.url_list = url_list;
                 response.is_redirect_tainted = tainted;
-                response.credentialed_network = request.credentials == CredentialsMode::Include;
                 return Ok((response, request.credentials));
             }
             RedirectMode::Error => {
@@ -124,36 +103,43 @@ pub async fn follow_redirects(
         redirects += 1;
 
         let next_url = resolve_next_url(&request, &response, skip_ssrf)?;
-        let (method, body, headers) = prepare_next_hop_request(&request, &response, &next_url);
-
-        let credentials = cors_redirect_handle(
-            transport,
-            preflight_cache,
-            &request,
-            &next_url,
-            &method,
-            &headers,
-            &body,
-            cancel,
-        )
-        .await?;
-
-        // Update the redirect-tainted flag *after* any cors-mode
-        // gating so a §4.4 step 14 fail-closed branch doesn't leak
-        // a partially-tainted state through a returned error.
-        if !is_same_origin(&request.url, &next_url) {
-            tainted = true;
+        let crosses = !is_same_origin(&request.url, &next_url);
+        // Fetch §4.5 returns to main fetch (§4.1, same-origin mode).
+        if crosses && request.mode == RequestMode::SameOrigin {
+            return Err(NetError::new(
+                NetErrorKind::CorsBlocked,
+                "same-origin request changed origin",
+            ));
         }
+        let (method, body, headers) = prepare_next_hop_request(&request, &response, &next_url);
+        let wire_credentials = match (request.mode, crosses, request.credentials) {
+            (RequestMode::Cors, true, CredentialsMode::Include) => CredentialsMode::SameOrigin,
+            _ => request.credentials,
+        };
+        tainted |= crosses;
         url_list.push(next_url.clone());
-
         request = Request {
             method,
             headers,
             url: next_url,
             body,
-            credentials,
+            credentials: wire_credentials,
             ..request
         };
+        if requires_preflight(&request) {
+            let cache = preflight_cache.ok_or_else(|| {
+                NetError::new(
+                    NetErrorKind::CorsBlocked,
+                    "redirect preflight requires a cache",
+                )
+            })?;
+            let probe = Request {
+                credentials: check_credentials,
+                ..request.clone()
+            };
+            run_preflight_with_wire_mode(transport, cache, &probe, wire_credentials, cancel)
+                .await?;
+        }
     }
 }
 
@@ -238,97 +224,6 @@ fn prepare_next_hop_request(
         });
     }
     (method, body, headers)
-}
-
-/// Apply WHATWG Fetch §4.4 step 14 paired-infra for a
-/// `mode = Cors` cross-origin redirect:
-///
-/// 1. Detect whether the redirected request would itself be
-///    "non-simple" (per [`requires_preflight`]).  If so,
-///    re-dispatch a preflight against `next_url` via
-///    [`run_preflight`] (or short-circuit via the cache).  A
-///    failed preflight is surfaced as
-///    [`NetErrorKind::CorsBlocked`] so the JS-side fetch rejects
-///    with `TypeError("Failed to fetch")`.
-/// 2. Downgrade `Include` credentials to `SameOrigin` so the
-///    redirected hop doesn't surface cookies / Authorization
-///    picked up from the new origin's cookie jar (§4.4 step 14.5).
-///
-/// `mode != Cors` paths short-circuit with the input credentials
-/// so embedder-driven loads (no `preflight_cache`) skip the §4.8
-/// machinery entirely.
-#[allow(clippy::too_many_arguments)] // §4.4 step 14 paired-infra inputs — bundling them into a struct adds boilerplate without clarifying the per-call data flow; the helper has exactly one call site.
-async fn cors_redirect_handle(
-    transport: &HttpTransport,
-    preflight_cache: Option<&PreflightCache>,
-    request: &Request,
-    next_url: &url::Url,
-    method: &str,
-    headers: &[(String, String)],
-    body: &Bytes,
-    cancel: Option<&crate::CancelHandle>,
-) -> Result<CredentialsMode, NetError> {
-    if request.mode != RequestMode::Cors {
-        return Ok(request.credentials);
-    }
-    // §4.4 step 14.5 — `Include` downgrades to `SameOrigin` only
-    // when the **redirect hop itself** crosses origin (the
-    // contract is hop-to-hop, not initiator-to-target).  A
-    // same-origin hop preserves the credentials mode unchanged.
-    let hop_crosses_origin = !is_same_origin(&request.url, next_url);
-    let post_redirect_credentials =
-        if hop_crosses_origin && request.credentials == CredentialsMode::Include {
-            CredentialsMode::SameOrigin
-        } else {
-            request.credentials
-        };
-    // Probe representing the request that would actually go to
-    // `next_url` after method / header / body / credentials
-    // adjustments.  Used both for `requires_preflight` detection
-    // and as the input to `build_preflight_request` inside
-    // `run_preflight`.  Built with the **post-redirect**
-    // credentials so `validate_preflight_response` doesn't apply
-    // the strict credentialed branch (`ACAO: *` rejected,
-    // `ACAC: true` required) when the actual redirected request
-    // will go out without credentials (Copilot R2).
-    let probe = Request {
-        method: method.to_string(),
-        headers: headers.to_vec(),
-        url: next_url.clone(),
-        body: body.clone(),
-        origin: request.origin.clone(),
-        redirect: request.redirect,
-        credentials: post_redirect_credentials,
-        mode: request.mode,
-    };
-    // §4.4 step 14.4 — re-issue preflight whenever the redirected
-    // request itself is non-simple, regardless of whether the
-    // *hop* crossed origin (Copilot R3): the §4.8 preflight cache
-    // key is per-URL, so a hop that stays within the cross-origin
-    // server but lands on a *different URL* than the original
-    // preflight target still needs its own OPTIONS round-trip.
-    // `requires_preflight(&probe)` already gates on initiator-vs-
-    // probe.url same-origin, so genuinely same-origin landings
-    // (relative to the initiator) correctly skip preflight.
-    if requires_preflight(&probe) {
-        // Without a cache reference (e.g. embedder-driven
-        // `ResourceLoader` paths) we must fail closed since
-        // dispatching a preflight without populating a cache
-        // would silently re-OPTIONS on every same-target redirect
-        // — a perf bug at minimum, and a contract violation
-        // since the embedder has no way to scope or reset the
-        // implicit cache.  In practice such callers never set
-        // `mode = Cors`, so this branch is only reached for
-        // misconfigured callers.
-        let cache = preflight_cache.ok_or_else(|| {
-            NetError::new(
-                NetErrorKind::CorsBlocked,
-                "cors-redirect preflight: cors-mode request routed through a path without a preflight cache",
-            )
-        })?;
-        run_preflight(transport, cache, &probe, cancel).await?;
-    }
-    Ok(post_redirect_credentials)
 }
 
 /// Check if a status code is a redirect.
@@ -691,7 +586,6 @@ mod tests {
             version: crate::HttpVersion::H1,
             url_list: vec![u],
             is_redirect_tainted: false,
-            credentialed_network: false,
         }
     }
 
