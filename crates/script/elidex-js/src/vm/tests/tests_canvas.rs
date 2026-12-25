@@ -6,9 +6,11 @@
 use elidex_ecs::{EcsDom, Entity, ImageData};
 use elidex_script_session::SessionCore;
 
-use super::super::test_helpers::bind_vm;
+use super::super::test_helpers::{bind_vm, count_wrapper_kind};
 use super::super::value::{JsValue, ObjectKind};
+use super::super::wrapper_intern::WrapperKind;
 use super::super::Vm;
+use super::tests_unbind_kept_rows::{check_rows, Rows};
 
 fn build_doc(dom: &mut EcsDom) -> Entity {
     let doc = dom.create_document_root();
@@ -603,6 +605,96 @@ fn create_image_data_is_transparent_black() {
 #[test]
 fn image_data_ctor_requires_new() {
     super::assert_ctor_requires_new("ImageData(1, 1)", "ImageData");
+}
+
+// ---------------------------------------------------------------------------
+// A context held across `unbind`: T7 (resize) and T10 (one World)
+// ---------------------------------------------------------------------------
+
+/// Turn 1 draws in red; turn 2 sets `width`, then evaluates `rows`.
+fn resized_in_a_later_turn(rows: Rows<'_>) {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval(
+        "var c = document.createElement('canvas'); c.width = 4; c.height = 4; \
+         var ctx = c.getContext('2d'); ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 4, 4); \
+         if (ctx.getImageData(0, 0, 1, 1).data[0] !== 255) throw new Error('setup: draws');",
+    )
+    .expect("setup");
+    vm.unbind();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval("c.width = 8;").expect("setup: resize");
+    check_rows(&mut vm, "T7 <canvas> resize", rows);
+    vm.unbind();
+}
+
+#[test]
+fn a_resize_in_a_later_turn_keeps_the_context_object() {
+    resized_in_a_later_turn(&[("same object", "c.getContext('2d') === ctx", "true")]);
+}
+
+#[test]
+fn a_resize_in_a_later_turn_resets_the_held_context() {
+    resized_in_a_later_turn(&[
+        (
+            "bitmap empty",
+            "ctx.getImageData(0, 0, 1, 1).data.join()",
+            "0,0,0,0",
+        ),
+        ("fillStyle default", "ctx.fillStyle", "#000000"),
+    ]);
+}
+
+#[test]
+fn a_held_context_draws_after_a_resize_in_a_later_turn() {
+    resized_in_a_later_turn(&[
+        ("fillRect", "(ctx.fillRect(0, 0, 8, 4), 'ok')", "ok"),
+        (
+            "pixel",
+            "ctx.getImageData(7, 0, 1, 1).data.join()",
+            "0,0,0,255",
+        ),
+    ]);
+}
+
+#[test]
+#[should_panic(expected = "belongs to another World")]
+fn a_registered_context_meets_no_second_world() {
+    let mut session = SessionCore::new();
+    let (mut first, mut second) = (EcsDom::new(), EcsDom::new());
+    let first_doc = build_doc(&mut first);
+    let second_doc = build_doc(&mut second);
+    let mut vm = Vm::new();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut first, first_doc);
+    }
+    vm.eval("var ctx = document.createElement('canvas').getContext('2d');")
+        .expect("setup");
+    assert_eq!(
+        count_wrapper_kind(&vm, WrapperKind::Canvas2dContext),
+        1,
+        "setup: the context is registered"
+    );
+    vm.unbind();
+    assert_eq!(
+        count_wrapper_kind(&vm, WrapperKind::Canvas2dContext),
+        1,
+        "the registration is gone after unbind"
+    );
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut second, second_doc);
+    }
 }
 
 // Web IDL §3.2.15. Sharing an entity does not implement Element.

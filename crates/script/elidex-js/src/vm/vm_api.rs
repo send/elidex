@@ -127,6 +127,8 @@ impl Vm {
 
     /// Install a `HostData` instance for browser shell integration.
     /// Call once, typically at `ElidexJsEngine` construction.
+    /// Do not move a `HostData` from one `Vm` to another: the World check is in
+    /// `VmInner` while rows it guards are in `HostData`.
     ///
     /// # Panics
     ///

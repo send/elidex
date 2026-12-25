@@ -76,6 +76,7 @@ const TREE_SIZE: usize = 1000;
 const LOOP_LENGTH: u64 = 10_000;
 const LOOP_ITER: u64 = 100;
 const LOOP_ITEM: u64 = 10_000;
+const LOOP_QUERY_ALL: u64 = 100;
 
 /// Set up a Vm bound to a fresh DOM populated with a `<body>` of
 /// `tree_size` element children — alternating tags so
@@ -132,7 +133,8 @@ fn setup_globals(vm: &mut Vm, tree_size: usize) {
          globalThis.__mid  = {mid};
          globalThis.__lenLoop  = function() {{ var n = 0; for (var i = 0; i < {LOOP_LENGTH}; i++) {{ n += __coll.length; }} return n; }};
          globalThis.__iterLoop = function() {{ var n = 0; for (var i = 0; i < {LOOP_ITER}; i++) {{ for (var e of __coll) n++; }} return n; }};
-         globalThis.__itemLoop = function() {{ var n = 0; for (var i = 0; i < {LOOP_ITEM}; i++) {{ if (__coll.item(__mid)) n++; }} return n; }};",
+         globalThis.__itemLoop = function() {{ var n = 0; for (var i = 0; i < {LOOP_ITEM}; i++) {{ if (__coll.item(__mid)) n++; }} return n; }};
+         globalThis.__queryLoop = function() {{ var n = 0; for (var i = 0; i < {LOOP_QUERY_ALL}; i++) {{ n += document.querySelectorAll('*').length; ({{}}); }} return n; }};",
     );
     vm.eval(&bootstrap)
         .expect("bench bootstrap script must compile and run");
@@ -213,5 +215,34 @@ fn bench_item(c: &mut Criterion) {
     vm.unbind();
 }
 
-criterion_group!(benches, bench_length, bench_iter, bench_item);
+/// A new static list at each pass: what the charge for a list's vector costs.
+/// The `({})` in the loop is an allocation outside a native, where a collection
+/// can start; inside a native none does.
+fn bench_query_all(c: &mut Criterion) {
+    let (mut vm, _session, _dom) = setup(TREE_SIZE);
+    setup_globals(&mut vm, TREE_SIZE);
+    let fn_id = resolve_global_fn(&vm, "__queryLoop");
+
+    let mut group = c.benchmark_group("dom_collection/query_all");
+    group.throughput(Throughput::Elements(LOOP_QUERY_ALL));
+    group.bench_function(
+        BenchmarkId::from_parameter(format!("tree_{TREE_SIZE}_loop_{LOOP_QUERY_ALL}")),
+        |b| {
+            b.iter(|| {
+                std::hint::black_box(vm.call(fn_id, JsValue::Undefined, &[]).unwrap());
+            });
+        },
+    );
+    group.finish();
+
+    vm.unbind();
+}
+
+criterion_group!(
+    benches,
+    bench_length,
+    bench_iter,
+    bench_item,
+    bench_query_all
+);
 criterion_main!(benches);

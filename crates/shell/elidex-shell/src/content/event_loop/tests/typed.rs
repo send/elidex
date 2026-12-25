@@ -160,7 +160,6 @@ fn typed_endpoints_are_synchronous_and_redraw_on_tree_changes() {
             let before = state.pipeline.dom.inclusive_descendants_version(doc);
             assert_eq!(state.last_render_dom_version, before);
             // Keep the snapshot across mutation within one script binding.
-            // Vm::unbind clears collection state between eval_script calls.
             let source = format!("
                 (() => {{
                     const query = '#p > span:first-of-type';

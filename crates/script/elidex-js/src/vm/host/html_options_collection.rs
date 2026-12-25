@@ -46,7 +46,10 @@
 use elidex_dom_api::CollectionFilter;
 use elidex_ecs::Entity;
 
-use super::super::value::{JsValue, NativeContext, ObjectKind, VmError};
+use super::super::host_data::HostData;
+use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
+use super::super::VmInner;
+use super::dom_collection::released_error;
 use super::html_select_proto::{
     dispatch_options_add, dispatch_options_remove_index, dispatch_options_set_length,
     select_set_selected_index_impl,
@@ -54,34 +57,50 @@ use super::html_select_proto::{
 
 const OPTIONS_INTERFACE: &str = "HTMLOptionsCollection";
 
-/// Brand-check: the receiver must be an HTMLCollection whose backing
-/// `LiveCollection` carries `CollectionFilter::Options` *or*
-/// `CollectionFilter::Snapshot` (the unbound-fallback shape).
-/// Returns the underlying `<select>` entity (the collection root)
-/// for the caller to forward to a select-side algorithm, or `None`
-/// when the wrapper is inert.
-///
-/// Branches:
-///
-/// 1. **Non-Object / non-HtmlCollection / non-Options-or-Snapshot
-///    filter** → throw `TypeError("Illegal invocation")` so
-///    `.call(other_kind)` rejection matches WebIDL brand semantics
-///    (and so a non-Options HTMLCollection like the
-///    `getElementsByTagName` result can't sneak past).
-/// 2. **HtmlCollection wrapper, no `live_collection_states` entry**
-///    (Options-prototype wrapper retained across `Vm::unbind()` —
-///    `unbind` clears the state map so retained wrappers go inert)
-///    → return `Ok(None)` so the caller no-ops via its default
-///    return path.
-/// 3. **Bound + `Options` filter** → return `Ok(coll.root())`.
-/// 4. **`Snapshot` filter** → return `Ok(None)`.  This is the
-///    unbound-fallback shape from
-///    [`super::dom_collection::cached_form_collection`] — the
-///    wrapper carries the OptionsCollection prototype so
-///    `instanceof` works, but there's no `<select>` to mutate.
-///    Treat as inert (no-op) instead of throwing, mirroring the
-///    convention used by `with_collection` for inert HTMLCollection
-///    / NodeList methods.
+/// What an object is as a list of options. The three option readers (the
+/// receiver check below, and the indexed setter's `[[Set]]` and
+/// `[[DefineOwnProperty]]` in [`super::legacy_own`]) all ask [`options_list`],
+/// so a kept row is never read on an unbound VM. All but the last answer are
+/// VM-defined.
+pub(super) enum OptionsList {
+    /// Not an `HtmlCollection` object.
+    NotCollection,
+    /// The VM is unbound; the row is not read.
+    Unbound,
+    /// Bound without a row: the document was released, and the filter went
+    /// with the row, so an options list is not told from any other.
+    Released,
+    /// The empty object an unbound `select.options` read gives (see
+    /// [`super::dom_collection::cached_form_collection`]): it has the options
+    /// prototype and no `<select>`.
+    Snapshot,
+    /// A collection of something else.
+    Other,
+    /// The options of this `<select>`.
+    Select(Entity),
+}
+
+pub(super) fn options_list(vm: &VmInner, id: ObjectId) -> OptionsList {
+    if !matches!(vm.get_object(id).kind, ObjectKind::HtmlCollection) {
+        return OptionsList::NotCollection;
+    }
+    if !vm.host_data.as_deref().is_some_and(HostData::is_bound) {
+        return OptionsList::Unbound;
+    }
+    let Some(coll) = vm.live_collection_states.get(&id) else {
+        return OptionsList::Released;
+    };
+    match (coll.filter(), coll.root()) {
+        (CollectionFilter::Options, Some(select)) => OptionsList::Select(select),
+        (CollectionFilter::Snapshot, _) => OptionsList::Snapshot,
+        _ => OptionsList::Other,
+    }
+}
+
+/// Brand check of `add`, `remove`, `length =` and `selectedIndex`. Returns the
+/// `<select>` for the caller to forward to a select-side algorithm, or `None`
+/// when the wrapper is inert (unbound, or the snapshot object). A released
+/// object and every other receiver throw `TypeError`.
 fn require_options_collection_receiver(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -95,20 +114,11 @@ fn require_options_collection_receiver(
     let JsValue::Object(id) = this else {
         return Err(illegal());
     };
-    if !matches!(ctx.vm.get_object(id).kind, ObjectKind::HtmlCollection) {
-        return Err(illegal());
-    }
-    let Some(coll) = ctx.vm.live_collection_states.get(&id) else {
-        // Inert post-`unbind` wrapper.
-        return Ok(None);
-    };
-    match coll.filter() {
-        CollectionFilter::Options => Ok(coll.root()),
-        // Inert unbound-fallback wrapper (the wrapper carries the
-        // OptionsCollection prototype but has no `<select>` root —
-        // see `cached_form_collection`'s `entity = None` branch).
-        CollectionFilter::Snapshot => Ok(None),
-        _ => Err(illegal()),
+    match options_list(ctx.vm, id) {
+        OptionsList::Select(select) => Ok(Some(select)),
+        OptionsList::Unbound | OptionsList::Snapshot => Ok(None),
+        OptionsList::Released => Err(released_error()),
+        OptionsList::NotCollection | OptionsList::Other => Err(illegal()),
     }
 }
 

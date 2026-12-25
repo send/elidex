@@ -86,6 +86,15 @@ impl VmInner {
         Self::OBJECT_ALLOC_ESTIMATE
     }
 
+    /// Collect if the bytes since the last collection, plus `upcoming`, reach
+    /// the threshold. Does nothing while GC is disabled.
+    pub(crate) fn collect_if_over_threshold(&mut self, upcoming: usize) {
+        if self.gc_enabled && self.gc_bytes_since_last.saturating_add(upcoming) >= self.gc_threshold
+        {
+            self.collect_garbage();
+        }
+    }
+
     /// Allocate an object, returning its `ObjectId`.
     ///
     /// May trigger a GC cycle if the allocation pressure threshold is exceeded.
@@ -111,14 +120,7 @@ impl VmInner {
             self.force_gc_before_next_alloc = false;
             self.collect_garbage();
         }
-        if self.gc_enabled
-            && self
-                .gc_bytes_since_last
-                .saturating_add(Self::OBJECT_ALLOC_ESTIMATE)
-                >= self.gc_threshold
-        {
-            self.collect_garbage();
-        }
+        self.collect_if_over_threshold(Self::OBJECT_ALLOC_ESTIMATE);
         // Increment AFTER potential GC so the current allocation is still
         // counted towards the next cycle's threshold.
         self.gc_bytes_since_last += Self::OBJECT_ALLOC_ESTIMATE;
