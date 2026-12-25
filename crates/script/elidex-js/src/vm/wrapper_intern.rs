@@ -8,8 +8,8 @@
 //! [`super::VmInner::get_wrapper`] read / [`super::VmInner::set_wrapper`]
 //! eager-insert), one GC mark pass + one sweep pass dispatched by
 //! [`WrapperKind::mark_agent`] / [`WrapperKind::retain`], and one
-//! `retain` preserving primary and document-lifetime Service Worker registrations
-//! across batch unbinds.
+//! `retain` preserving primary and document-lifetime registrations across batch
+//! unbinds.
 //!
 //! Each cache satisfied a Web IDL `[SameObject]` invariant: the same wrapper
 //! object must be returned on every access (`el.classList === el.classList`,

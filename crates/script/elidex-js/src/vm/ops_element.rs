@@ -244,16 +244,18 @@ impl VmInner {
                 }
                 let is_live_collection =
                     !matches!(self.get_object(id).kind, ObjectKind::NamedNodeMap);
-                // Two-phase lookup:
+                // A live collection goes through `with_collection`, which
+                // answers for the unbound and the released states and ends
+                // its DOM borrow itself.
+                //
+                // `NamedNodeMap` is looked up in two phases:
                 //
                 //   1. With a shared `&EcsDom` borrow (obtained
                 //      through a raw-pointer detach from
                 //      `HostData::dom_shared`), call the typed
-                //      helper to produce an `Entity` (for live
-                //      collections) or `(owner, qname_sid)`
-                //      (for NamedNodeMap).  The helper must not
-                //      itself allocate wrappers — doing so
-                //      would mutably reborrow `host_data`
+                //      helper to produce `(owner, qname_sid)`.  The
+                //      helper must not itself allocate wrappers —
+                //      doing so would mutably reborrow `host_data`
                 //      (`wrapper_cache` / `attr_states`) while
                 //      the `&EcsDom` derived from the same
                 //      `HostData` reborrow chain is still live,
@@ -261,33 +263,24 @@ impl VmInner {
                 //   2. Drop the `&EcsDom` borrow, then allocate
                 //      the wrapper on the clean `&mut VmInner`.
                 //
-                // `dom_shared()` panics when `HostData` is
-                // unbound.  Collection wrappers can outlive
-                // `Vm::unbind()` when they remain reachable
-                // from ordinary JS roots (e.g. `globalThis.hc
-                // = ...`); the side tables
-                // (`live_collection_states` /
-                // `named_node_map_states`) are NOT GC roots —
-                // they are pruned after the mark phase based on
-                // whether the key `ObjectId` was itself marked.
-                // Post-unbind indexed access on a retained
-                // wrapper therefore falls through to normal
-                // prototype lookup rather than panicking.
+                // `dom_shared()` panics when `HostData` is unbound, and
+                // a wrapper can outlive `Vm::unbind()`, so an unbound
+                // lookup falls through to normal prototype lookup.
                 let entity_hit: Option<elidex_ecs::Entity>;
                 let nnm_hit: Option<(elidex_ecs::Entity, super::value::StringId)>;
-                if let Some(hd) = self.host_data.as_deref().filter(|h| h.is_bound()) {
+                if is_live_collection {
+                    entity_hit = match super::host::dom_collection::try_indexed_get(self, id, key) {
+                        Ok(hit) => hit,
+                        Err(e) => return Some(Err(e)),
+                    };
+                    nnm_hit = None;
+                } else if let Some(hd) = self.host_data.as_deref().filter(|h| h.is_bound()) {
                     #[allow(unsafe_code)]
                     let dom_ptr: *const elidex_ecs::EcsDom = hd.dom_shared();
                     #[allow(unsafe_code)]
                     let dom = unsafe { &*dom_ptr };
-                    if is_live_collection {
-                        entity_hit =
-                            super::host::dom_collection::try_indexed_get(self, dom, id, key);
-                        nnm_hit = None;
-                    } else {
-                        entity_hit = None;
-                        nnm_hit = super::host::named_node_map::try_indexed_get(self, dom, id, key);
-                    }
+                    entity_hit = None;
+                    nnm_hit = super::host::named_node_map::try_indexed_get(self, dom, id, key);
                     // `dom` / `dom_ptr` fall out of scope here
                     // — subsequent wrapper allocation runs with
                     // no outstanding DOM borrow aliasing
