@@ -17,6 +17,8 @@ use crate::pipeline::error_document::{error_document, LoadFailure, NavigableFact
 // ---------------------------------------------------------------------------
 
 pub(super) enum IframeSource<'a> {
+    /// The `srcdoc` resource (HTML §4.8.5 *process the iframe attributes* step
+    /// 1.3): the markup of a document whose URL is `about:srcdoc`.
     Srcdoc(&'a elidex_plugin::DomString),
     Blank(url::Url),
     Url(url::Url),
@@ -91,7 +93,7 @@ pub(super) fn load_iframe(
         );
     }
 
-    let (content, document_url, about_base_url) = match source {
+    let (content, document_url, about_base_url, srcdoc_referrer_source) = match source {
         IframeSource::Url(url) => {
             return load_iframe_from_url(&url, iframe_data, sandbox_flags, referrer_policy, ctx)
         }
@@ -99,10 +101,17 @@ pub(super) fn load_iframe(
             std::borrow::Cow::Borrowed(""),
             Some(url),
             Some(ctx.creator_base_url.clone()),
+            None,
         ),
-        // The iframe document loader accepts scalar HTML. Keep the exact
-        // srcdoc in the attribute and the navigation comparison cache.
-        IframeSource::Srcdoc(html) => (html.to_scalar(), ctx.parent_referrer_source.clone(), None),
+        // HTML §4.8.5 *process the iframe attributes* step 1.3. The iframe
+        // document loader accepts scalar HTML. Keep the exact srcdoc in the
+        // attribute and the navigation comparison cache.
+        IframeSource::Srcdoc(html) => (
+            html.to_scalar(),
+            Some(elidex_ecs::about_srcdoc_url()),
+            Some(ctx.creator_base_url.clone()),
+            ctx.parent_referrer_source.clone(),
+        ),
     };
     let mut state = pre_eval_state(
         parent_inherited_origin(iframe_data, sandbox_flags, ctx),
@@ -112,6 +121,7 @@ pub(super) fn load_iframe(
         ctx,
     );
     state.about_base_url = about_base_url;
+    state.srcdoc_referrer_source = srcdoc_referrer_source;
     let pipeline = build_iframe_pipeline(&content, document_url, ctx, state);
 
     make_in_process_entry(pipeline)

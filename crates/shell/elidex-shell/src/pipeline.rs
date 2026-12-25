@@ -80,7 +80,8 @@ pub struct PreEvalFrameState {
     pub referrer: Option<url::Url>,
     /// The document's about base URL (HTML §3.1.1): the creator's API base URL
     /// as it was when the navigation started (HTML §7.4.2.2 *navigate* steps
-    /// 6.4 and 25.5.2). `Some` for an `about:blank` document only.
+    /// 6.4 and 25.5.2). `Some` for an `about:blank` or `about:srcdoc` document
+    /// only.
     pub about_base_url: Option<url::Url>,
     /// The top-level creation URL of the frame's Document (HTML §7.5.1 *create
     /// and initialize a Document object* steps 11.7 and 11.9.2). `Some` for

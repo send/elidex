@@ -27,6 +27,15 @@ pub fn about_blank_url() -> url::Url {
         .clone()
 }
 
+/// `about:srcdoc`, the URL of an iframe `srcdoc` document (HTML §4.8.5
+/// *process the iframe attributes* step 1.3).  Pre-parsed once on first call.
+#[must_use]
+pub fn about_srcdoc_url() -> url::Url {
+    static URL: std::sync::OnceLock<url::Url> = std::sync::OnceLock::new();
+    URL.get_or_init(|| url::Url::parse("about:srcdoc").expect("about:srcdoc is valid"))
+        .clone()
+}
+
 pub(crate) use components::ShadowHost;
 pub use components::{
     AboutBaseUrl, AnonymousTableMarker, AttrData, AttrEntityCache, AttributeKey, Attributes,

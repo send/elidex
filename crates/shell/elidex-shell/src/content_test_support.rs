@@ -143,8 +143,9 @@ pub(super) fn build_test_content_state(
 /// so the parent pipeline carries a real tuple origin (`SecurityOrigin::from_url`)
 /// and `state.pipeline.url` is `Some`. Iframe security tests use this: a
 /// sandboxed child's opaque origin is only distinguishable from "inherited the
-/// parent origin" when the parent origin is a tuple, and the srcdoc/blank
-/// iframe build feeds the parent URL into the child pipeline as its base URL.
+/// parent origin" when the parent origin is a tuple, which the srcdoc/blank
+/// iframe build hands to the child pipeline as its origin, beside the parent's
+/// base URL as its about base URL.
 pub(super) fn build_test_content_state_with_url(
     html: &str,
     url: url::Url,

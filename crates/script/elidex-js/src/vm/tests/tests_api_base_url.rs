@@ -356,3 +356,23 @@ fn an_opaque_origin_gives_a_window_no_referrer() {
         assert_eq!(referer_of_fetch(vm, &network), Some(script.to_owned()));
     });
 }
+
+/// HTML §8.5.1 step 3: the new document has the URL `about:srcdoc` and no about
+/// base URL.
+#[test]
+fn a_parsed_document_takes_no_base_from_a_srcdoc_document() {
+    let page = Page {
+        url: "about:srcdoc",
+        ..Page::about_blank()
+    };
+    page.run(|vm, _| {
+        assert_eq!(
+            eval_string(
+                vm,
+                "new DOMParser().parseFromString('<a href=x>', 'text/html')\
+                 .querySelector('a').href"
+            ),
+            "x"
+        );
+    });
+}
