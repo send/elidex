@@ -20,7 +20,7 @@ pub(crate) enum EventInterface {
     Focus,
     Input,
     PromiseRejection,
-    Error,
+    ErrorEvent,
     PopState,
     Submit,
     FormData,

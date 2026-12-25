@@ -753,7 +753,7 @@ impl VmInner {
             },
             error_event: EventLayout {
                 shape: error_event,
-                interface: EventInterface::Error,
+                interface: EventInterface::ErrorEvent,
             },
             pop_state_event: EventLayout {
                 shape: pop_state_event,

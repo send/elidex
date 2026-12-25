@@ -268,7 +268,7 @@ impl VmInner {
             E::Focus => self.focus_event_prototype,
             E::Input => self.input_event_prototype,
             E::PromiseRejection => self.promise_rejection_event_prototype,
-            E::Error => self.error_event_prototype,
+            E::ErrorEvent => self.error_event_prototype,
             E::PopState => self.pop_state_event_prototype,
             E::Submit => self.submit_event_prototype,
             E::FormData => self.formdata_event_prototype,
