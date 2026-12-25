@@ -125,7 +125,7 @@ another World cannot be bound to this VM (C1), so equal bits mean the same canva
 With the threshold formula in `gc/collect.rs` (`live * 128`, at least 32 KB) thousands of such lists fit before a collection **[predicted: over 100 MB]**. One long script has this today; C2 would extend it to every page.
 
 So C2 charges the vectors, as `Array` and `Map` do (`array_length.rs`, `collections.rs`): `LiveCollection::retained_bytes` (NEW) in `elidex-dom-api` gives the snapshot's capacity in bytes; the two allocation sites add it once, and `with_collection` adds the growth after `f`. It is one place because of §1.3. Decided by the rule that a table no longer
-cleared needs another bound **[principle]**. The cost is more collections for such pages; limit in O-1.
+cleared needs another bound **[principle]**. The cost is more collections for such pages; limits in §5.
 
 ### 1.5 Questions 4 and 5 — changes between turns; resize; workers
 
@@ -228,7 +228,7 @@ State today is from reading, not from a run **[predicted]**. "Shell" tests go th
 - **T13** — walker and filter that refer to each other: gone after a GC, both tables empty. A held context survives a GC between turns.
 - **T14** — `#[ignore = "#11-dom-api-attr-entity-model-unification"]`, the four `Attr` arms of U§5 C2: same object from `getAttributeNode` in the next turn; `setAttributeNode(a)` returns `a` and records nothing (step 4); after `removeAttribute` + `setAttribute` the held `a.value` is the old one; after a replace the held one is not changed by later writes.
 
-`requestAnimationFrame` cannot be tested: the engine does not have it (O-2).
+`requestAnimationFrame` cannot be tested: the engine does not have it (`git grep -n -w -i requestAnimationFrame -- crates` = 0, control `setTimeout` hits) **[grep]**. The timer and the click listener of T1 are later brackets, which is what the defect needs; the frame callback goes to `M4-13:#raf-tick` (PM 3596).
 
 ### Existing tests
 
@@ -250,7 +250,14 @@ The names were found by searching the test directories for `unbind` in test name
 Nothing new walks a growing table. `Vm::unbind` already walks the whole `wrapper_store` with `retain`, and that store already grows with every node the page has touched, since primaries are kept. C2 adds one entry per canvas with a context and removes three `clear()` calls. The collection and walker tables are not visited at unbind at all;
 GC walks them, as it does today **[read]**. So no measurement of `unbind`.
 
-What can cost is the charge of §1.4: more collections for a page that makes many large lists. Measure that one thing, after commit 3, with the existing bench `crates/script/elidex-js/benches/dom_collection.rs` (three groups: no change expected) plus one new group, `querySelectorAll('*').length` in a loop over its 1,000-node tree, against commit 2. Limit: O-1.
+What can cost is the charge of §1.4: more collections for a page that makes many large lists. Measure that one thing, after commit 3, with the existing bench `crates/script/elidex-js/benches/dom_collection.rs` (three groups: no change expected) plus one new group, `querySelectorAll('*').length` in a loop over its 1,000-node tree.
+
+| Bench | Limit, commit 3 against commit 2 | Also reported |
+|---|---|---|
+| new group | 1.10 | commit 3 against main: one long script is bounded only by GC on main too, so this shows what the charge changes there |
+| the three existing groups | 1.02 | the same |
+
+Over a limit: stop and ask the PM (PM 3596).
 
 ## §6. Size, commits, sweep, landing
 
@@ -290,22 +297,20 @@ Over 1,000 lines: `vm/mod.rs` (2,840) and `object_kind.rs` (1,681), field and va
 - `#11-dom-api-attr-entity-model-unification`: add T14 as its acceptance test.
 - `#11-vm-host-receiver-brand-check-unification`: the 2D retain leaves its PR-1b (PM 1872); add the options writes in `legacy_own.rs` to its list of unbound outcomes.
 - `#11-cross-batch-wrapper-identity`: re-evaluate; what is left of it is identity only, in the kinds of §1.2 marked so.
-- `M4-13:#raf-tick`: add T1 with a `requestAnimationFrame` callback to its acceptance (O-2).
+- `M4-13:#raf-tick`: add T1 with a `requestAnimationFrame` callback to its acceptance (PM 3596).
 - `#11-offscreen-canvas-worker-transfer`: add "the sending VM's 2D registration".
 - `docs/plans/2026-07-per-batch-unbind-document-lifetime-plan.md`: the two table rows "strict per-bracket pair" and "same-DOM-safe to keep clearing" get a note that U replaces them (U§7 L-2).
-- U: §5 C2 gets the two readers and the pin it misses; the u5 cell gets the kinds of §1.2.
 - Carved: nothing.
 
 ## §7. Open
 
 - **O-0 (user, PM 3590)** — C2 before or after O. Recommendation: before. §1.6 shows that what O adds for C2 is rows 1 and 2, which no page can cause, while the defect is met by any page that keeps a canvas context.
-- **O-1 (PM)** — limit for the charge. (a) 1.10 on the new bench group and 1.02 on the three old ones, stop and come back above; (b) no limit, memory first; (c) no charge now, a slot. Recommendation (a). Against (c): the bound would be gone from the day C2 lands.
-- **O-2 (PM)** — the asked test "drawn on inside a `requestAnimationFrame` callback" cannot exist: `git grep -n -w -i requestAnimationFrame -- crates` gives 0 lines (control: `setTimeout` hits) **[grep]**. (a) T1 with a timer and an event listener now — both are later brackets, which is what the defect needs — and the frame callback in `M4-13:#raf-tick`; (b) wait for
-  that slot. Recommendation (a).
+
+**Settled by PM 3596**: the charge is in C2's own PR, with the limits of §5 (no slot for it: the bound would be gone from the day C2 lands); the `requestAnimationFrame` form of T1 goes to `M4-13:#raf-tick`; the two readers in `host/legacy_own.rs` get their gate in the commit that keeps the row.
 
 ## §8. Verified and not verified
 
 - **Read at `f2e59927b`**: `Vm::unbind`, `teardown_document`, `WrapperKind` and its readers, every reader in §1.3, the GC prune, trace and trigger, `LiveCollection`, the version counter, both canvas crates, the worker entries, the tests named in §4.
 - **Spec**: section numbers, steps and quotes looked up with `.claude/tools/webref`.
 - **Not verified**: nothing was compiled or run. Predicted are: the red states in §4, that the list of pins is complete, the size, the 100 MB figure, the effect of the charge, and that `with_collection` can lend dom, string pool and row together (they are three separate fields, and `collection_named_item` does it today).
-- **Umbrella against main**: line numbers have moved; the retain has grown by the CSSOM kinds; two readers and one pin are missing (§1.3, §4).
+- **Umbrella against main**: line numbers have moved; the retain has grown by the CSSOM kinds; two readers and one pin were missing. The umbrella is corrected in the same PR as this plan.
