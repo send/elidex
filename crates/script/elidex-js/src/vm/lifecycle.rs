@@ -17,9 +17,10 @@ impl Vm {
         // `HostData::bind`), so a reason below that names another DOM no longer
         // holds. Each clear stays until its owner moves it
         // (`#11-unbind-clears-held-object-state`):
-        // - child C2: the secondary wrapper rows (live collections and
-        //   TreeWalker state are no longer cleared here:
-        //   `release_document_state` ends them);
+        // - child C2: the secondary wrapper rows that carry only identity
+        //   (live collections, TreeWalker state and the 2D context
+        //   registrations are not cleared here: `release_document_state` ends
+        //   them);
         // - child C3: the events-modern-input tables and the
         //   IntersectionObserver root; it also pins the transient queues
         //   (MutationObserver records, slot changes, custom element
@@ -138,6 +139,12 @@ impl Vm {
             // previous DOM's cached wrapper.  Clearing them keeps
             // post-rebind lookups allocate-fresh.
             //
+            // `Attr` is dropped here although an algorithm reads its
+            // registration (the freeze of a removed attribute, and
+            // `setAttributeNode` of an attribute the element already has), so
+            // those are not met across batches:
+            // `#11-dom-api-attr-entity-model-unification`.
+            //
             // Document teardown releases primary registrations. A bind to
             // another World is refused (`WorldBinding`), so the next bracket
             // resolves a retained registration in the World it was made in.
@@ -174,6 +181,12 @@ impl Vm {
                         || matches!(
                             key.kind,
                             WrapperKind::ServiceWorkerRegistration | WrapperKind::ServiceWorker
+                        )
+                        // A held 2D context is a valid receiver through this
+                        // registration (`require_2d_context`).
+                        || matches!(
+                            key.kind,
+                            WrapperKind::Canvas2dContext | WrapperKind::OffscreenCanvas2dContext
                         )
                 });
             }
@@ -395,7 +408,7 @@ impl Vm {
             //  2. DOCUMENT-LIFETIME dynamic wrapper — minted per-op, NOT
             //     globalThis-reachable (SW per-scope
             //     `ServiceWorkerRegistration` / `ServiceWorker`, live
-            //     collections, `TreeWalker`s): the data behind it survives a
+            //     collections, `TreeWalker`s, 2D contexts): the data behind it survives a
             //     per-turn unbind, and is dropped at `teardown_document`.
             //  3. PER-TURN / Entity-keyed transient — cleared every unbind
             //     (Node getter wrappers, validity/touch caches, IDB handles, the CE
@@ -623,9 +636,10 @@ impl Vm {
         }
 
         // The identities of the style sheets: `unbind` keeps them, so they end
-        // here, with the document. So do the registrations of the objects whose
-        // rows were cleared above: a read through a wrapper made after the
-        // release must build a new object, not hand out one without a row.
+        // here, with the document. So do the registrations of the 2D contexts,
+        // which `unbind` keeps too, and of the collections whose rows were
+        // cleared above: a read through a wrapper made after the release must
+        // build a new object, not hand out one without a row.
         if let Some(hd) = self.inner.host_data.as_deref_mut() {
             use super::wrapper_intern::WrapperKind;
             hd.cssom_identity = std::sync::Weak::new();
@@ -642,6 +656,8 @@ impl Vm {
                         | WrapperKind::TableSectionRows
                         | WrapperKind::TableRowCells
                         | WrapperKind::DatalistOptions
+                        | WrapperKind::Canvas2dContext
+                        | WrapperKind::OffscreenCanvas2dContext
                 )
             });
         }
