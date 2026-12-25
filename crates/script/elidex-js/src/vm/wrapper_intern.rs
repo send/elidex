@@ -16,9 +16,10 @@
 //! `el.attributes`, `sheet.cssRules[i].style`, `input.files`, …). The seam
 //! preserves that by construction — one identity per [`WrapperKey`].
 //!
-//! Store residence is **per-VM `HostData`**, cleared on `Vm::unbind`, NOT an
-//! ECS component: the value is a per-VM JS wrapper [`ObjectId`], which means
-//! nothing to another Vm that shares the `EcsDom`. A `Vm` is refused at a bind
+//! Store residence is **per-VM `HostData`**, NOT an ECS component. `Vm::unbind`
+//! keeps the kinds its `retain` names and drops the rest (see there). The value
+//! is a per-VM JS wrapper [`ObjectId`], which means nothing to another Vm that
+//! shares the `EcsDom`. A `Vm` is refused at a bind
 //! to a second World (`WorldBinding`), so the entity bits in a key keep their
 //! meaning for its whole life. Migration to a per-entity `WrapperRefs`
 //! component (`#11-wrapper-identity-component-migration`) waits for the

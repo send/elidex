@@ -591,7 +591,7 @@ fn held_into_a_later_turn(turn2: &str, rows: Rows<'_>, bitmap: Option<(usize, &s
     )
     .expect("setup");
     assert_eq!(
-        bitmap_pixel(&mut vm, &dom, "oc", 0),
+        bitmap_pixel(&mut vm, "oc", 0),
         "255,0,0,255",
         "setup: draws"
     );
@@ -605,7 +605,7 @@ fn held_into_a_later_turn(turn2: &str, rows: Rows<'_>, bitmap: Option<(usize, &s
     let mut rows = rows.to_vec();
     if let Some((x, expected)) = bitmap {
         out.push('\u{1}');
-        out.push_str(&bitmap_pixel(&mut vm, &dom, "oc", x));
+        out.push_str(&bitmap_pixel(&mut vm, "oc", x));
         rows.push(("bitmap pixel", "", expected));
     }
     compare("T7 OffscreenCanvas", &rows, &out);

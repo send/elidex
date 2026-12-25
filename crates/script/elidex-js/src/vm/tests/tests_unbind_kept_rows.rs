@@ -65,8 +65,9 @@ pub(super) fn check_rows(vm: &mut Vm, what: &str, rows: Rows<'_>) {
 }
 
 /// The pixel at (`x`, 0) of the bitmap component behind the canvas in the global
-/// `name`. `OffscreenCanvasRenderingContext2D` has no `getImageData` here.
-pub(super) fn bitmap_pixel(vm: &mut Vm, dom: &EcsDom, name: &str, x: usize) -> String {
+/// `name`, on a bound `vm`. `OffscreenCanvasRenderingContext2D` has no
+/// `getImageData` here.
+pub(super) fn bitmap_pixel(vm: &mut Vm, name: &str, x: usize) -> String {
     let Ok(JsValue::Object(id)) = vm.eval(name) else {
         panic!("setup: {name} is not an object");
     };
@@ -74,7 +75,10 @@ pub(super) fn bitmap_pixel(vm: &mut Vm, dom: &EcsDom, name: &str, x: usize) -> S
         panic!("setup: {name} is not a canvas");
     };
     let entity = Entity::from_bits(entity_bits).expect("setup: entity bits");
-    let canvas = dom
+    // The World is borrowed from the bound VM, after the `eval`.
+    let host = vm.inner.host_data.as_deref().expect("setup: host data");
+    let canvas = host
+        .dom_shared()
         .world()
         .get::<&Canvas2dContext>(entity)
         .expect("setup: a bitmap");
@@ -88,7 +92,7 @@ pub(super) fn bitmap_pixel(vm: &mut Vm, dom: &EcsDom, name: &str, x: usize) -> S
 pub(super) struct Page {
     pub(super) vm: Vm,
     session: Box<SessionCore>,
-    pub(super) dom: Box<EcsDom>,
+    dom: Box<EcsDom>,
     pub(super) doc: Entity,
 }
 
@@ -415,7 +419,7 @@ fn t9_unbound_2d_calls_throw_and_draw_nothing() {
         )],
     );
     assert_eq!(
-        bitmap_pixel(&mut page.vm, &page.dom, "oc", 0),
+        bitmap_pixel(&mut page.vm, "oc", 0),
         "0,0,0,0",
         "T9 offscreen pixel"
     );
@@ -657,6 +661,29 @@ fn t13_walker_and_filter_that_refer_to_each_other_are_collected() {
     page.vm.inner.collect_garbage();
     let [_, states, instances] = table_lengths(&page.vm);
     assert_eq!((states.1, instances.1), (0, 0), "T13 both tables empty");
+}
+
+#[test]
+fn t13_held_walker_keeps_its_filter_through_a_gc_between_turns() {
+    let mut page = Page::new();
+    page.setup(
+        "document.body.innerHTML = '<p id=a></p><p id=b></p>'; var calls = 0; \
+         var w = (function () { \
+           return document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, \
+             function (n) { calls++; return n.id === 'b' ? 1 : 3; }); \
+         })(); undefined;",
+    );
+    page.vm.unbind();
+    page.vm.inner.collect_garbage();
+    page.bind();
+    check_rows(
+        &mut page.vm,
+        "T13 held walker, filter held by nothing else",
+        &[
+            ("nextNode", "w.nextNode().id", "b"),
+            ("filter calls", "calls", "2"),
+        ],
+    );
 }
 
 #[test]

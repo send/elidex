@@ -423,8 +423,10 @@ fn require_collection_receiver(
 }
 
 /// Run `f` against the receiver's `LiveCollection`, the bound DOM and the string
-/// pool. This is the one reader of `live_collection_states`, so the two states in
-/// which there is nothing to read are told apart here (VM-defined):
+/// pool. Rows of `live_collection_states` are read in two places: here, and in
+/// [`super::html_options_collection::options_list`], which asks only for the root
+/// and the filter. Both tell apart the two states in which there is nothing to
+/// read; here (VM-defined):
 ///
 /// - unbound: `fallback`, and the row is left as it was;
 /// - bound without a row (the document was released): `TypeError`.

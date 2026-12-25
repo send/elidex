@@ -27,7 +27,7 @@ Marks: **[read]** the code was read; **[grep]** a search decided it; **[predicte
 | Specification first | A static collection has fixed members, a live one is a view of the tree, a walker has its *current*, a canvas has its *rendering context*. None of them has a turn in its text. Decides **that** the rows are kept |
 | ECS-native first | The tree changes between turns and only its version is read; the collection does not subscribe to anything. Against an "invalidate at bind" step |
 | Side-store → component | The kept values are per-VM handles (`ObjectId`) or sit behind one, so exception (a) holds: they stay per-VM until B1. No component |
-| One issue, one way | One release place (`release_document_state`), one reader of collection rows (§1.3). Against a gate written at each read |
+| One issue, one way | One release place (`release_document_state`), two functions that read collection rows, `with_collection` and `options_list` (§1.3). Against a gate written at each read |
 | Security by structure | C1's refusal, not a comment, keeps entity bits from meaning something in another World |
 | Layering mandate | How much memory a collection holds is known in `elidex-dom-api`; the VM only charges it (table below) |
 | Concurrency by phases | The end of a bracket is the one point in a turn where nothing runs, so a collection may start there (§1.4) |
@@ -91,7 +91,7 @@ So six kinds are already kept by the CSSOM work and two by the service worker wo
 Three states of a read: **bound** (row there), **unbound** (outcome of today, fixed by C2 as "no panic, no state change"; the outcome itself belongs to L3's program), **released** (bound again after the document end: a missing row throws `TypeError`, PM 1894, U§1). The last two are **[VM-defined]**.
 Today unbound and "row missing" are the same thing for collections, so the readers do not tell them apart. After C2 they must.
 
-**Collections.** `git grep -n 'live_collection_states' -- crates/script/elidex-js/src` **[grep]** gives eight reads, two inserts, the GC prune, the clear, and one test; the rest are comments and the field itself. All reads go through `with_collection` after C2:
+**Collections.** `git grep -n 'live_collection_states' -- crates/script/elidex-js/src` **[grep]** gives eight reads, two inserts, the GC prune, the clear, and one test; the rest are comments and the field itself. After C2 two functions read rows: `options_list` for the three option readers (root and filter only, below), and `with_collection` for all the others:
 
 ```rust
 /// Unbound: `fallback`. Bound without a row (the document was released): TypeError. VM-defined.
