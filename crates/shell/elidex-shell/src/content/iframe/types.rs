@@ -144,7 +144,7 @@ pub enum IframeHandle {
 /// An iframe entry stored in the `IframeRegistry`.
 pub struct IframeEntry {
     /// Connection for which the parent registered this child navigable.
-    pub(in crate::content) incarnation: Option<u64>,
+    pub(in crate::content) navigable: Option<elidex_ecs::NavigableId>,
     /// Handle to the iframe's pipeline (in-process or out-of-process).
     pub handle: IframeHandle,
     /// The `src` of the `IframeData` this entry was loaded from — the baseline the
@@ -173,7 +173,7 @@ impl IframeEntry {
         dom: &elidex_ecs::EcsDom,
         entity: elidex_ecs::Entity,
     ) -> bool {
-        self.incarnation.is_some() && self.incarnation == dom.iframe_incarnation(entity)
+        self.navigable.is_some() && self.navigable == dom.iframe_navigable(entity)
     }
 }
 
