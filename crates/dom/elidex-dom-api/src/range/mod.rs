@@ -367,19 +367,25 @@ pub(crate) fn adjust_ranges_for_normalize_merge(
 // Helpers
 // ---------------------------------------------------------------------------
 
-/// Get the index of a child within its parent.
-fn child_index(parent: Entity, child: Entity, dom: &EcsDom) -> usize {
-    dom.children_iter(parent)
-        .position(|c| c == child)
-        .unwrap_or(0)
+/// WHATWG DOM §1.1, index: count preceding tree siblings in the order
+/// exposed by `child_list_uncapped`, without allocating the whole list.
+/// A shadow root is absent from that list even when stored after light
+/// children. Keep the zero fallback for it and for a missing parent or
+/// cyclic predecessor chain.
+fn child_index(child: Entity, dom: &EcsDom) -> usize {
+    if dom.is_shadow_root(child) {
+        return 0;
+    }
+    dom.index_in_parent(child).unwrap_or(0)
 }
 
 /// Get the "length" of a node (WHATWG DOM §4.2 Node tree, "length of a
-/// node", `#concept-node-length`).
+/// node", steps 2–3 of `#concept-node-length`).
 ///
 /// For a CharacterData node (Text / CDATASection / Comment) the length is its
 /// data measured in UTF-16 code units; for any other node it is its child
-/// count. Comment is included so a Range boundary can validly land inside a
+/// count from `exposed_child_count`, maintained for the same children as
+/// `child_list_uncapped`. A Range boundary may land inside a
 /// Comment (Comment IS CharacterData) — without it `Range.setStart`/`setEnd`
 /// would reject any non-zero offset into a Comment (the node would report a
 /// child count of 0).
@@ -390,7 +396,7 @@ pub fn node_length(node: Entity, dom: &EcsDom) -> usize {
     if let Ok(cd) = dom.world().get::<&CommentData>(node) {
         return cd.0.len();
     }
-    dom.children_iter(node).count()
+    dom.exposed_child_count(node)
 }
 
 /// Compare boundary points in the same tree (DOM §5.2, boundary point position).
@@ -432,10 +438,9 @@ pub(crate) fn compare_points(
     }
 }
 
-/// Find the child index of `descendant`'s ancestor that is a direct child of `ancestor`.
-///
-/// Walks from `descendant` up to `ancestor`, then counts preceding siblings of the
-/// child of `ancestor` on that path.
+/// WHATWG DOM §5.2, position step 4: climb to the inclusive ancestor of
+/// `descendant` directly under `ancestor`, then use its index in
+/// `child_list_uncapped` just as for a boundary before or after that child.
 fn child_index_in_ancestor(descendant: Entity, ancestor: Entity, dom: &EcsDom) -> usize {
     let mut current = descendant;
     loop {
@@ -443,20 +448,27 @@ fn child_index_in_ancestor(descendant: Entity, ancestor: Entity, dom: &EcsDom) -
             return 0;
         };
         if parent == ancestor {
-            // Count siblings before `current`.
-            let mut index = 0;
-            let mut sib = dom.get_first_child(parent);
-            while let Some(s) = sib {
-                if s == current {
-                    return index;
-                }
-                index += 1;
-                sib = dom.get_next_sibling(s);
-            }
-            return index;
+            return child_index(current, dom);
         }
         current = parent;
     }
+}
+
+/// WHATWG DOM §5.6, same non-CharacterData container: `deleteContents()`
+/// step 4, extract step 10 and stringification step 4 select children at
+/// indices in [start, end). Own the `child_list_uncapped` snapshot before
+/// any mutation. For invalid raw offsets elidex clamps the end to the
+/// length, then the start to that end, so a reversed span is empty.
+fn children_between_offsets(
+    container: Entity,
+    start: usize,
+    end: usize,
+    dom: &EcsDom,
+) -> Vec<Entity> {
+    let mut list = dom.child_list_uncapped(container);
+    list.truncate(end);
+    list.drain(..start.min(list.len()));
+    list
 }
 
 /// Global pre-order next (not confined to a root).
@@ -487,3 +499,5 @@ fn next_in_preorder_global(current: Entity, dom: &EcsDom) -> Option<Entity> {
 mod tests;
 #[cfg(test)]
 mod tests_adjust;
+#[cfg(test)]
+mod tests_position;
