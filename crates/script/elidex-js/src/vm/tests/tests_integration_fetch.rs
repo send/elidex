@@ -414,7 +414,10 @@ fn fetch_response_headers_go_through_normalisation() {
         status: 200,
         // Broker emits mixed-case name + whitespace-padded value.
         // Normalisation must fold both to script-visible form.
-        headers: vec![("Content-TYPE".to_string(), "  text/plain  ".to_string())],
+        headers: vec![(
+            "Content-TYPE".to_string(),
+            "\r\n  text/plain \t\n".to_string(),
+        )],
         body: bytes::Bytes::from_static(b"hi"),
         url: parsed.clone(),
         version: HttpVersion::H1,

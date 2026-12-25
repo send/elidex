@@ -44,33 +44,19 @@ fn is_valid_header_name(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(is_tchar)
 }
 
-/// Spec §5.2 "header value": no `0x0D` (CR), `0x0A` (LF), or
-/// `0x00` (NUL).  Leading / trailing HTAB (`0x09`) and SP (`0x20`)
-/// must be trimmed *before* validation per §5.2 "normalize a byte
-/// sequence"; [`validate_and_normalise`] handles the trim.
+/// Fetch §2.2.2, header value. Check the bytes left after normalization.
 fn is_valid_header_value_content(s: &str) -> bool {
     !s.bytes().any(|b| matches!(b, 0x00 | 0x0A | 0x0D))
 }
 
-/// Trim leading/trailing HTAB (`0x09`) + SP (`0x20`) per WHATWG
-/// Fetch §5.2 "normalize a byte sequence".  Works on bytes directly
-/// because the spec only trims ASCII whitespace, and the input
-/// must already be ASCII for validation to have any chance of
-/// passing.
+/// Fetch §2.2.2 #concept-header-value-normalize and #http-whitespace-byte.
+/// Only the leading and trailing runs of HTTP whitespace are removed.
 fn trim_http_whitespace(s: &str) -> &str {
-    s.trim_matches(|c: char| c == '\t' || c == ' ')
+    s.trim_matches(['\t', ' ', '\r', '\n'])
 }
 
-/// Combined validation + interning pass: lowercase the name, trim
-/// the value, validate both, return interned `(name, value)`.
-///
-/// Returns `TypeError` per WHATWG Fetch §5.2 validation steps —
-/// `DOMException` would be the wrong choice here (spec says
-/// `TypeError`).
-/// `pub(super)` so the `fetch` module can route broker-delivered
-/// response headers through the same name/value invariants as
-/// script-constructed Headers (§5.2 normalisation — lowercased
-/// name, trimmed value, no CR/LF/NUL).
+/// Fetch §5.1, append a header and Headers.set, steps 1–2. Normalize the
+/// value before validation. Broker responses share this conversion.
 pub(in crate::vm::host) fn validate_and_normalise(
     vm: &mut VmInner,
     name_sid: StringId,
