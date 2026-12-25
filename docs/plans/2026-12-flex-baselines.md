@@ -207,11 +207,16 @@ minimum of its item (rows 80, 20 would go to 50, 50), as it does today in a defi
 (`limits_by_parent`), and they are applied to the result: only so can it be said whether a limit changed the size
 (`Set`) or not (`Content`). At place 8 `stack_block_children` takes the known size beside its input, whose height can be
 a `Content` one (place 12). Place 5 is not changed: the only `Set` height of FB-2, that of an absolutely positioned
-box, is also in its `containing`, which `measure_item_content` reads. **For FB-3**: in row 39 the 300 reach the grid as
-`available_height_if_indefinite`, once the main size of its column's item is `Set`, and `measure_item_content` does not
-read that. FB-3 has to pass it on, but not a `Content` height that place 12 puts there. A percentage inside `minmax()`,
+box, is also in its `containing`, which `measure_item_content` reads. A percentage inside `minmax()`,
 except as the maximum beside an `auto` minimum, is still 0 while the size of the grid is found; G4 of the grid plan
 makes it `auto`.
+
+**As built in FB-3.** `main_origin` turns the answer of `main_is_definite` into `Definite` or `Set`, for places 1, 2 and
+15. In row 39 the 300 now reach the grid as `available_height_if_indefinite`, not as `containing.height`, and place 5
+passes them on to its probes there, so that they are no reference. Place 12 puts a `Content` height in the same field.
+So the field says where its height comes from, `Set` or `Content`, and place 5 takes a `Set` one only: a grid that is a
+block child of M keeps its columns, and one in a centre row too. A grid in P gets the height for its probes as well. In a
+grid that is M, a flexible row is no longer below the minimum of its item (`set_row_minimums`, as in P).
 
 **The readers.** The search, over the production files of the six layout crates at 505c27e59: `git grep -n -P
 'definite_for_percentages|reference_or_else|available_height|basis\.size|\.basis\b|basis\.block\(|basis\.inline\(|

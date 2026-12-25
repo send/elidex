@@ -172,7 +172,9 @@ pub fn layout_multicol(
             Segment::Spanner(spanner_entity) => {
                 // Lay out spanner at full container width.
                 let mut spanner_input = LayoutInput {
-                    available_height_if_indefinite: known_height.filter(|_| is_horizontal),
+                    available_height_if_indefinite: known_height
+                        .filter(|_| is_horizontal)
+                        .map(|height| (height, elidex_layout_block::SizeOrigin::Set)),
                     basis: elidex_layout_block::PercentageBasis::new(
                         if is_horizontal {
                             Some(content_inline)
