@@ -63,19 +63,23 @@ pub async fn follow_redirects(
         }
         // Fetch §4.4 steps 4.4 and 6. Once response tainting becomes
         // cors it persists through a return to the initiator (§4.1).
-        if request.mode == RequestMode::Cors {
+        let cors = if request.mode == RequestMode::Cors {
             let origin = request
                 .origin
                 .as_ref()
                 .ok_or_else(|| NetError::new(NetErrorKind::CorsBlocked, "missing CORS origin"))?;
-            if tainted || !origin.same_origin_with_url(&request.url) {
+            let cors_tainted = tainted || !origin.same_origin_with_url(&request.url);
+            if cors_tainted {
                 crate::cors::cors_check(
                     &origin.serialize(),
                     &response.headers,
                     check_credentials == CredentialsMode::Include,
                 )?;
             }
-        }
+            Some((origin, cors_tainted))
+        } else {
+            None
+        };
         match redirect_mode {
             RedirectMode::Follow => {}
             RedirectMode::Manual => {
@@ -93,6 +97,8 @@ pub async fn follow_redirects(
                 ));
             }
         }
+        // Fetch §4.5 steps 3–8. Resolve and check the scheme before the limit.
+        let next_url = resolve_next_url(&request, &response, skip_ssrf)?;
         if redirects >= max_redirects {
             return Err(NetError::new(
                 NetErrorKind::TooManyRedirects,
@@ -102,7 +108,17 @@ pub async fn follow_redirects(
 
         redirects += 1;
 
-        let next_url = resolve_next_url(&request, &response, skip_ssrf)?;
+        // Fetch §4.5 steps 9–10 and URL Standard #include-credentials.
+        if let Some((origin, cors_tainted)) = cors {
+            let includes_credentials = !next_url.username().is_empty()
+                || next_url.password().is_some_and(|p| !p.is_empty());
+            if includes_credentials && (!origin.same_origin_with_url(&next_url) || cors_tainted) {
+                return Err(NetError::new(
+                    NetErrorKind::CorsBlocked,
+                    "CORS redirect blocked",
+                ));
+            }
+        }
         let crosses = !is_same_origin(&request.url, &next_url);
         // Fetch §4.5 returns to main fetch (§4.1, same-origin mode).
         if crosses && request.mode == RequestMode::SameOrigin {
@@ -183,7 +199,8 @@ fn resolve_next_url(
     // This is a URL-level check only — the real DNS-level guard is
     // in `Connector::resolve_and_validate()`, which validates
     // resolved IPs.
-    if !skip_ssrf {
+    // Allowing private IPs does not waive the HTTP(S) scheme check.
+    if !skip_ssrf || !matches!(next_url.scheme(), "http" | "https") {
         elidex_plugin::url_security::validate_url(&next_url)?;
     }
     Ok(next_url)
