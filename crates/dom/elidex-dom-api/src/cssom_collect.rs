@@ -185,6 +185,29 @@ mod tests {
         link
     }
 
+    #[test]
+    fn selector_set_same_version_link_replacement() {
+        let (mut dom, root) = dom_with_root();
+        let owner = append_loaded_link(&mut dom, root, "p{}");
+        let mut session = SessionCore::new();
+        let old = sync_and_get_state(owner, &mut session, &mut dom)
+            .parsed
+            .rules[0]
+            .rule_id;
+        let first = collect_document_stylesheets(root, &mut dom, parse_author);
+        dom.world_mut()
+            .get::<&mut LinkStylesheet>(owner)
+            .unwrap()
+            .source = "a{}".into();
+        let next = collect_document_stylesheets(root, &mut dom, parse_author);
+        assert!(!Arc::ptr_eq(&first[0], &next[0]));
+        let latest = &sync_and_get_state(owner, &mut session, &mut dom)
+            .parsed
+            .rules[0];
+        assert_ne!(latest.rule_id, old);
+        assert_eq!(latest.selector_text, "a");
+    }
+
     /// Make a re-parse observable: swap each owner's cached `parsed` for an
     /// empty sentinel `Arc` while keeping the version stamp. A cache hit
     /// returns the sentinel; a re-parse would return the real rules again.
