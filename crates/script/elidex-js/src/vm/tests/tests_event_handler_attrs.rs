@@ -121,9 +121,9 @@ fn idl_null_clears_handler() {
     });
 }
 
-// ---- F-6: set → null → set keeps original registration slot ----
+// ---- F-6: set → null → set appends a fresh listener ----
 #[test]
-fn set_null_set_restores_handler() {
+fn deactivate_then_set_appends_handler() {
     with_el(|vm| {
         vm.eval(
             "globalThis.order = ''; \
@@ -135,14 +135,14 @@ fn set_null_set_restores_handler() {
              el.dispatchEvent(new Event('click'));",
         )
         .unwrap();
-        // Handler slot keeps its original mid position → a, b, c.
-        assert_eq!(eval_str(vm, "globalThis.order"), "abc");
+        // HTML §8.1.8.1 deactivate step 5, activate step 6.
+        assert_eq!(eval_str(vm, "globalThis.order"), "acb");
     });
 }
 
-// ---- F-7: non-callable assignment → null, no-op ----
+// ---- F-7: non-object assignment → null, no-op ----
 #[test]
-fn non_callable_assignment_clears() {
+fn non_object_assignment_clears() {
     with_el(|vm| {
         vm.eval(
             "globalThis.n = 0; \
@@ -503,5 +503,113 @@ fn distinct_event_types_resolve_independently() {
         vm.eval("el.dispatchEvent(new Event('mousedown'));")
             .unwrap();
         assert_eq!(eval_str(vm, "globalThis.log"), "ab");
+    });
+}
+
+#[test]
+fn deactivate_during_dispatch_skips_old_id_and_nested_dispatch_sees_new_id() {
+    with_el(|vm| {
+        assert_eq!(
+            eval_str(
+                vm,
+                r#"
+            globalThis.log = '';
+            el.addEventListener('click', () => {
+                log += 'a';
+                el.removeAttribute('onclick');
+                el.onclick = () => { log += 'n'; };
+                el.dispatchEvent(new Event('click'));
+            }, {once:true});
+            el.setAttribute('onclick', "log += 'x';");
+            void el.onclick;
+            el.addEventListener('click', () => { log += 'b'; });
+            el.dispatchEvent(new Event('click'));
+            log
+        "#
+            ),
+            "abnb"
+        );
+    });
+}
+
+#[test]
+fn deactivate_on_window_and_vm_object_appends_on_reactivation() {
+    super::super::test_helpers::with_page(|vm| {
+        assert_eq!(
+            eval_str(
+                vm,
+                r"
+            globalThis.log = '';
+            function exercise(target, type) {
+                const key = 'on' + type;
+                target[key] = () => { log += 'x'; };
+                target.addEventListener(type, () => { log += 'a'; });
+                target[key] = null;
+                target[key] = () => { log += 'b'; };
+                target.dispatchEvent(new Event(type));
+            }
+            exercise(window, 'resize');
+            exercise(new AbortController().signal, 'abort');
+            log
+        "
+            ),
+            "abab"
+        );
+    });
+}
+
+#[test]
+fn deactivate_only_for_non_objects_and_keep_object_identity() {
+    super::super::test_helpers::with_page(|vm| {
+        assert!(eval_bool(
+            vm,
+            r"
+            globalThis.count = 0;
+            const obj = {get handleEvent() { count++; }};
+            el.onclick = obj;
+            window.onbeforeunload = obj;
+            const signal = new AbortController().signal;
+            signal.onabort = obj;
+            el.dispatchEvent(new Event('click'));
+            signal.dispatchEvent(new Event('abort'));
+            el.onclick === obj && window.onbeforeunload === obj && signal.onabort === obj && count === 0
+        "
+        ));
+    });
+}
+
+#[test]
+fn deactivate_content_releases_the_vm_root_without_a_later_getter() {
+    with_el(|vm| {
+        let stored = |vm: &Vm| vm.inner.host_data.as_ref().unwrap().listener_store.len();
+        let before = stored(vm);
+        vm.eval("el.setAttribute('onclick', 'return false;'); void el.onclick;")
+            .unwrap();
+        assert_eq!(stored(vm), before + 1);
+        vm.eval("el.removeAttribute('onclick');").unwrap();
+        vm.inner.collect_garbage();
+        assert_eq!(stored(vm), before);
+    });
+}
+
+#[test]
+fn syntax_failure_and_replacement_keep_the_registration_position() {
+    with_el(|vm| {
+        assert_eq!(
+            eval_str(
+                vm,
+                r"
+            globalThis.log = '';
+            el.setAttribute('onclick', ')');
+            void el.onclick;
+            el.addEventListener('click', () => { log += 'b'; });
+            el.onclick = () => { log += 'x'; };
+            el.onclick = () => { log += 'a'; };
+            el.dispatchEvent(new Event('click'));
+            log
+        "
+            ),
+            "ab"
+        );
     });
 }

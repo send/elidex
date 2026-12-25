@@ -7,7 +7,7 @@
 use std::fmt;
 
 use super::coerce::{self, PropertyResult};
-use super::value::{JsValue, ObjectId, PropertyKey, StringId};
+use super::value::{JsValue, ObjectId, ObjectKind, PropertyKey, StringId};
 use super::VmInner;
 
 /// The message of a stack probe's [`VmErrorKind::ResourceLimit`] error, and
@@ -197,6 +197,23 @@ impl VmInner {
         let name = name.unwrap_or_else(|| "Error".to_string());
         let message = message.unwrap_or_default();
         Some(join_name_message(name, message)).filter(|text| !text.is_empty())
+    }
+
+    /// Whether `id` has an `[[ErrorData]]` slot: an object an Error constructor
+    /// made (ECMA-262 §20.5.4), or a DOMException (WebIDL §3.14.1).
+    pub(crate) fn has_error_data(&self, id: ObjectId) -> bool {
+        matches!(self.get_object(id).kind, ObjectKind::Error) || self.is_dom_exception(id)
+    }
+
+    #[cfg(feature = "engine")]
+    fn is_dom_exception(&self, id: ObjectId) -> bool {
+        self.dom_exception_states.contains_key(&id)
+    }
+
+    #[cfg(not(feature = "engine"))]
+    #[allow(clippy::unused_self)]
+    fn is_dom_exception(&self, _id: ObjectId) -> bool {
+        false
     }
 
     /// A thrown DOMException's text, read from its engine-side state

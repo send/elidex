@@ -67,12 +67,8 @@ fn vm_event_parent(vm: &VmInner, id: ObjectId) -> Option<ObjectId> {
 ///   listeners only when `bubbles`.  So the ancestor walk must NOT stop at
 ///   `!bubbles` — a non-bubbling event (`success` / `complete` /
 ///   `versionchange`) still runs the capture phase; and
-/// - its callable is still live in `listener_store`.  A cleared
-///   event-handler (`o.onX = null`) intentionally keeps its `EventListeners`
-///   metadata entry (so a re-set reuses the original registration slot) but
-///   retires the callable. The entry is collected by `PhaseDriver::snapshot`
-///   yet skipped by `resolve_callable`, so counting it here would dispatch to
-///   nobody and defeat the lazy-allocation fast-path.
+/// - its value is still live in `listener_store`. This matches the
+///   lookup performed by `resolve_callable` during invocation.
 pub(in crate::vm) fn vm_path_has_listener(
     vm: &VmInner,
     target_id: ObjectId,

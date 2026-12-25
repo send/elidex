@@ -319,6 +319,11 @@ pub(super) fn trace_work_list(
                     mark_object(id, obj_marks, work);
                 }
             }
+            ObjectKind::RegExpStringIterator(state) => {
+                if let Some(state) = state {
+                    mark_object(state.search.id, obj_marks, work);
+                }
+            }
             ObjectKind::ArrayIterator(state) => {
                 if let Some(id) = state.array_id {
                     mark_object(id, obj_marks, work);

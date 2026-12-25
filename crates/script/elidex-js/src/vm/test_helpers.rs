@@ -281,7 +281,7 @@ pub fn make_event(
 /// [`EventListeners::default`] if the component is absent).
 ///
 /// Taking the DOM through `vm.host_data().dom()` — rather than via an
-/// external `&EcsDom` parameter — is deliberate: [`HostData::bind`]'s
+/// external `&EcsDom` parameter — is deliberate: `HostData::bind`'s
 /// safety contract forbids any Rust reference to `dom` / `session` for
 /// the duration of the binding (raw-pointer / `&mut` aliasing is UB
 /// under Stacked Borrows).  Routing the lookup through the bound
@@ -334,7 +334,7 @@ pub fn set_layout_box(vm: &mut crate::vm::Vm, entity: Entity, content: Rect) {
     // site for C-4's "zero reads outside producers" gate — the exact debt the seam
     // exists to retire.
     assert!(
-        dom.set_layout_box(entity, lb),
+        dom.put_output(entity, lb, elidex_ecs::Placement::Definitive),
         "set_layout_box: write rejected (entity despawned?)"
     );
 }

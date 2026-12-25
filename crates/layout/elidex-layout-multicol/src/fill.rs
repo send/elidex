@@ -2,7 +2,7 @@
 //!
 //! CSS Multi-column Layout Level 1 §7.1 (column-fill) and §8.2 (overflow columns).
 
-use elidex_ecs::{BoxFragment, ColumnFlowSlice, EcsDom, Entity, ImageData};
+use elidex_ecs::{BoxFragment, ColumnFlowSlice, EcsDom, Entity, ImageData, Placement};
 use elidex_layout_block::block::stack_block_children;
 use elidex_layout_block::{
     BreakToken, BreakTokenData, FragmentainerContext, FragmentationType, LayoutEnv, LayoutInput,
@@ -86,9 +86,10 @@ fn snapshot(
     dom: &mut EcsDom,
     entity: Entity,
     first_child: Option<usize>,
+    placement: Placement,
 ) -> Option<FragmentSnapshot> {
-    let box_fragment = BoxFragment::from(&*dom.world().get::<&LayoutBox>(entity).ok()?);
-    let flow = dom.world_mut().remove_one::<ColumnFlowSlice>(entity);
+    let box_fragment = BoxFragment::from(&*dom.output::<LayoutBox>(entity)?);
+    let flow = dom.take_output::<ColumnFlowSlice>(entity, placement);
     Some(FragmentSnapshot {
         entity,
         first_child,
@@ -189,7 +190,9 @@ pub fn fill_columns_sequential(
         let broken = broken_boxes(carry_break_token.as_ref(), result.break_token.as_ref());
         let box_snapshots = broken
             .into_iter()
-            .filter_map(|(entity, first_child)| snapshot(dom, entity, first_child))
+            .filter_map(|(entity, first_child)| {
+                snapshot(dom, entity, first_child, col_input.placement())
+            })
             .collect();
 
         fragments.push(ColumnFragment {
@@ -391,7 +394,7 @@ fn find_tallest_monolithic(dom: &EcsDom, children: &[Entity], wm: WritingModeCon
         }) || dom.world().get::<&ImageData>(child).is_ok();
 
         if is_monolithic {
-            if let Ok(lb) = dom.world().get::<&LayoutBox>(child) {
+            if let Some(lb) = dom.output::<LayoutBox>(child) {
                 let block_extent = if is_horizontal {
                     lb.content.size.height
                 } else {

@@ -15,7 +15,7 @@ fn same_thread_initial_script_is_released_by_registration() {
         ..elidex_ecs::IframeData::default()
     };
     let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
-    let entry = load_iframe(source, &data, &ctx);
+    let entry = load_iframe(source, &data, &ctx).expect("a document");
     let observed = |entry: &IframeEntry| {
         let IframeHandle::InProcess(child) = &entry.handle else {
             panic!("expected in-process child")
@@ -69,7 +69,7 @@ fn a_child_document_has_its_own_global_properties() {
         ..elidex_ecs::IframeData::default()
     };
     let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
-    let entry = load_iframe(source, &data, &ctx);
+    let entry = load_iframe(source, &data, &ctx).expect("a document");
     register_iframe_entry(
         &mut state,
         entity,
@@ -414,15 +414,11 @@ fn still_lazy_iframe_redefers_idempotently_on_rescan() {
     );
 }
 
-/// Finding #6 regression (iframe-unload chokepoint): detaching a registered
-/// in-process iframe and rescanning routes the REMOVE through
-/// `unload_iframe_entry` → `unload_iframe_handle`, which now calls
-/// `teardown_document()` on the outgoing pipeline (force-close WS/SSE +
-/// terminate workers, then unbind) instead of a bare drop that leaks the
-/// broker connection. This drives that teardown on a real bound in-process
-/// pipeline and asserts it completes cleanly + the entry/focus are cleared.
+/// Detaching a registered in-process iframe and rescanning destroys its document
+/// (`destroy()`: force-close WS/SSE, terminate workers, then unbind) and clears the entry
+/// and the focus.
 #[test]
-fn rescan_remove_unloads_registered_iframe_through_teardown_chokepoint() {
+fn rescan_remove_destroys_the_registered_iframe() {
     let (mut state, _guard) =
         build_test_content_state(r#"<iframe srcdoc="<p>hi</p>"></iframe>"#, "");
     let entity = single_iframe_entity(&state);
@@ -453,22 +449,18 @@ fn rescan_remove_unloads_registered_iframe_through_teardown_chokepoint() {
     );
     assert!(
         state.iframes.get(entity).is_none(),
-        "the detached iframe's entry must be unloaded + dropped from the registry"
+        "the detached iframe's entry must be destroyed + dropped from the registry"
     );
     assert_eq!(
         state.focused_iframe, None,
-        "unloading the focused iframe must clear focus tracking"
+        "removing the focused iframe must clear focus tracking"
     );
 }
 
-/// Finding #6 regression (navigate_iframe routing): `navigate_iframe` now
-/// routes the OLD entry through the same `unload_iframe_handle` teardown
-/// chokepoint (rather than an inline dispatch-then-drop that leaked the old
-/// document's WS/SSE + workers). This drives a re-navigation of a registered
-/// in-process iframe and asserts the old entry was torn down + a fresh entry
-/// took its place, exercising the chokepoint on a real pipeline.
+/// A navigation of a registered in-process iframe unloads its document, and a fresh entry
+/// takes its place.
 #[test]
-fn navigate_iframe_routes_old_entry_through_teardown_chokepoint() {
+fn navigate_iframe_replaces_the_old_entry() {
     let (mut state, _guard) =
         build_test_content_state(r#"<iframe srcdoc="<p>hi</p>"></iframe>"#, "");
     let entity = single_iframe_entity(&state);
@@ -481,8 +473,7 @@ fn navigate_iframe_routes_old_entry_through_teardown_chokepoint() {
     navigate_iframe(&mut state, entity, &url);
 
     // Over the disconnected test network the fetch fails and `navigate_iframe`
-    // force-loads a blank in-process fallback — the point is a FRESH entry
-    // replaced the torn-down old one (the teardown chokepoint ran cleanly).
+    // registers an error document: a FRESH entry replaced the old one.
     let entry = state
         .iframes
         .get(entity)
@@ -493,17 +484,18 @@ fn navigate_iframe_routes_old_entry_through_teardown_chokepoint() {
     );
 }
 
-/// Finding #6 (method-contract pin): `teardown_document` is idempotent — the
-/// chokepoints call it exactly once, but the engine-`Drop` backstop may follow,
-/// so a second call must be a harmless no-op. Also leaves the runtime unbound.
+/// Finding #6 (method-contract pin): `destroy` is idempotent — the engine-`Drop`
+/// backstop may follow it, so a second run of the teardown must be a harmless
+/// no-op. Also leaves the runtime unbound.
 #[test]
-fn teardown_document_is_idempotent() {
+fn destroy_is_idempotent() {
     let mut pipeline = crate::build_pipeline_interactive("<p>x</p>", "");
-    pipeline.teardown_document();
+    pipeline.destroy();
     // A second call (explicit-then-Drop backstop shape) must not panic.
-    pipeline.teardown_document();
+    pipeline.destroy();
+    assert!(pipeline.is_destroyed());
     assert!(
         pipeline.runtime.bound_dom_mut().is_none(),
-        "teardown_document unbinds the engine as its final step"
+        "destroy unbinds the engine as its final step"
     );
 }

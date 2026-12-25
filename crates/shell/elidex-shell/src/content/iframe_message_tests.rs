@@ -88,7 +88,7 @@ fn child_report(threaded: bool, nested: bool, html: &'static str) -> String {
         assert!(event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
         log = probe_attr(&state.pipeline, "log", "data-seen").unwrap();
     }
-    state.iframes.shutdown_all();
+    state.iframes.destroy_all();
     assert!(log.contains(":end;"), "missing child report: {log}");
     log
 }

@@ -344,11 +344,10 @@ fn native_worker_constructor(
         .as_ref()
         .map(|h| h.create_sibling_handle());
 
-    // Secure-context is inherited from the creator (this document), not derived
-    // from the worker script URL (WHATWG HTML §8.1.3.5) — so a `data:` / `blob:`
-    // worker spawned by a secure page is itself secure.
-    let is_secure_context =
-        super::worker_scope::url_is_secure_context(&ctx.vm.navigation.current_url);
+    // HTML §8.1.3.5 *Secure contexts*: a worker is a secure context if its
+    // owner is one (step 1.2.1), and the owner, this Window, is one by the
+    // top-level creation URL (steps 2 and 3). The worker script URL is not read.
+    let is_secure_context = ctx.vm.window_is_secure_context();
 
     let name = options.name;
     let worker_name = name.clone();

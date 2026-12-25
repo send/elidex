@@ -212,6 +212,7 @@ fn parse_body(
 
 /// The response to a request for a document, after its redirects.
 pub struct DocumentResponse {
+    status: u16,
     /// The final URL, after redirects.
     url: url::Url,
     redirected: bool,
@@ -260,6 +261,7 @@ pub fn receive_document(
         tracing::warn!("HTTP {}: {}", response.status, elidex_net::display_url(url));
     }
     Ok(DocumentResponse {
+        status: response.status,
         redirected: response.url_list.len() > 1,
         url: response.url,
         headers: response.headers,
@@ -270,19 +272,23 @@ pub fn receive_document(
 impl DocumentResponse {
     /// Decide whether the response may be shown in `embedding`. Its body is not read.
     ///
+    /// `None` if it may, but makes no document: its status is 204 or 205 (HTML §7.4.5
+    /// *attempt to populate the history entry's document* step 5.6). The navigable then
+    /// keeps the document it has (§7.4.2.3.1 *finalize a cross-document navigation*
+    /// step 3).
+    ///
     /// # Errors
     ///
     /// [`LoadError::FramingRefused`] if the check of [`Embedding::Framed`] says no.
-    pub fn accept(self, embedding: Embedding<'_>) -> Result<AcceptedResponse, LoadError> {
+    pub fn accept(self, embedding: Embedding<'_>) -> Result<Option<AcceptedResponse>, LoadError> {
         let allowed = match embedding {
             Embedding::TopLevel => true,
             Embedding::Framed(check) => check(&self.headers, &self.url),
         };
-        if allowed {
-            Ok(AcceptedResponse(self))
-        } else {
-            Err(LoadError::FramingRefused(self.url))
+        if !allowed {
+            return Err(LoadError::FramingRefused(self.url));
         }
+        Ok((!matches!(self.status, 204 | 205)).then(|| AcceptedResponse(self)))
     }
 }
 

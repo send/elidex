@@ -723,7 +723,7 @@ fn single_object_fields(vm: &super::super::VmInner) -> Vec<(&'static str, Option
         set_iterator_prototype,
         map_prototype, set_prototype, weak_map_prototype, weak_set_prototype,
         iterator_prototype, async_iterator_prototype, async_from_sync_prototype,
-        array_iterator_prototype, string_iterator_prototype, html_element_constructor,
+        array_iterator_prototype, string_iterator_prototype, regexp_iterator_prototype, html_element_constructor,
         object_constructor, promise_resolve, promise_then, promise_species, promise_constructor,
         promise_prototype, error_prototype, aggregate_error_prototype, generator_prototype,
         event_target_prototype, node_prototype, element_prototype, character_data_prototype,

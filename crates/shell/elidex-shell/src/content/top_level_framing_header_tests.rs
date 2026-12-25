@@ -89,7 +89,8 @@ fn standalone_document_loads() {
         Rc::clone(&network),
         std::sync::Arc::default(),
     )
-    .expect("the document loads");
+    .expect("the page loads")
+    .expect("the answer makes a document");
     assert_loaded(&pipeline, &page);
     assert_eq!(sent_requests(&network), requests_of_resource_page(&page));
 }

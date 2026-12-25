@@ -231,7 +231,7 @@ C0 and P0 touch no specification step. Preflight has no label for IndexedDB or F
 ## §4. Design decisions
 
 Each: the recommendation, the rejected alternative, and the rank that decided (specification, then principle).
-### §4.1 The record: a flat node table, generic over its strings
+### §4.1 The record: a flat node table, generic over its strings and BigInts
 
 ```rust
 pub struct SerializedValue<S: StringForm = StrId> {                // all fields private
@@ -241,11 +241,11 @@ pub struct NodeId(u32);
 pub struct Num(f64);                                               // made by `Num::new` only: every NaN is one bit pattern
 pub struct Run<T> { start: u32, len: u32, of: PhantomData<T> }     // of `props` (T = Prop) or `values` (T = Elem)
 pub struct StrId(u32);                                             // an index of the string table
-pub enum Value<S> { Undefined, Null, Boolean(bool), Number(Num), BigInt(Box<BigInt>), String(S), Node(NodeId) }
-pub enum Node<S> {
+pub enum Value<S: StringForm> { Undefined, Null, Boolean(bool), Number(Num), BigInt(S::BigInt), String(S), Node(NodeId) }
+pub enum Node<S: StringForm> {
     Object { run: Run<Prop> },
     Array { length: u32, run: Run<Elem>, rest: Vec<(u32, Value<S>)>, named: Vec<(S, Value<S>)> },
-    Boolean(bool), Number(Num), BigInt(BigInt), String(S),         // the four wrapper objects
+    Boolean(bool), Number(Num), BigInt(S::BigInt), String(S),      // the four wrapper objects
     Date(Num),
     RegExp { source: S, flags: S },
     ArrayBuffer { bytes: Vec<u8> },
@@ -255,19 +255,22 @@ pub enum Node<S> {
     Error { name: ErrorName, message: Option<S>, extra: Vec<(S, u8, Value<S>)> },
     Platform { interface: S, fields: Vec<(S, Field<S>)> },
 }
-pub enum Field<S> { Value(Value<S>), Bytes(Arc<[u8]>), Secret(Box<[u8]>) }
+pub enum Field<S: StringForm> { Value(Value<S>), Bytes(Arc<[u8]>), Secret(Box<[u8]>) }
 
-pub trait StringForm { type Table; }
-impl StringForm for StrId { type Table = Vec<Str>; }               // the string-table form
+pub trait StringForm { type BigInt: PartialEq + Debug; type Table; }
+impl StringForm for StrId { type BigInt = Box<BigInt>; type Table = Vec<Str>; }   // the string-table form
 /// Two handles are equal if and only if their texts are. The default fills a reserved slot, which no reader sees.
-pub trait StringHandle: Copy + Eq + Hash + Default {}              // the VM writes `impl StringHandle for StringId {}`
-impl<H: StringHandle> StringForm for H { type Table = PhantomData<*const ()>; }  // the handle form: no table, not Send
+/// Two handles of a BigInt may stand for one number.
+pub trait StringHandle: Copy + Eq + Hash + Default { type BigInt: Copy + PartialEq + Debug; }  // the VM's: `StringId`, `BigIntId`
+impl<H: StringHandle> StringForm for H { type BigInt = H::BigInt; type Table = PhantomData<*const ()>; }  // the handle form: no table, not Send
 ```
 
 **One type, two forms.** The *string-table form*, `SerializedValue` with its default parameter, is self-contained: each
 distinct string is held once in `strings` and named by `StrId`. The *handle form*, `SerializedValue<StringId>`, names a
-string by the VM's pool handle, so no string is copied, hashed or interned. The crate does not know the VM; the handle
-is a type parameter. The serializer writes the handle form and the deserializer reads it, whatever the caller.
+string by the VM's pool handle, so no string is copied, hashed or interned. A BigInt is the same: the VM's pool handle
+(`BigIntId`) in the handle form, the number itself in the string-table form, by the associated type `BigInt`. Both pools
+keep every entry for the life of the VM (§4.5), and a BigInt never changes, so script cannot tell a shared entry from a
+copy. The crate does not know the VM; the handle is a type parameter. The serializer writes the handle form and the deserializer reads it, whatever the caller.
 
 **The handle form cannot leave the VM**, by type:
 - `encode` is a method of `SerializedValue<StrId>` only and `decode` returns only that. `PutRecord` (S2b), the worker
@@ -278,19 +281,22 @@ is a type parameter. The serializer writes the handle form and the deserializer 
   the table would be takes them away for every handle type, with no act of the VM's. The string-table form is `Send`.
   This is said of the record, not of its parts: a lone `Node`, `Value` or `Field` of a handle type is as `Send` as the
   handle, and no consumer outside the VM takes one.
+- A BigInt's handle is held by the same two rules: `encode` does not compile on a record that has one, and a
+  `Value<StrId>` cannot be made from one (a `compile_fail` doctest beside one that compiles, S1a).
 - In the VM the handle form is a private alias of the module `vm/host/serialized_value/`. The module gives out a
   cloned `JsValue`, or from S2b a string-table record; no function returns the handle form.
 
-These declarations compile in S1a, and S1's acceptance 5 (§5.1) is the proof of the three points; the part of it that
+These declarations compile in S1a, and S1's acceptance 5 (§5.1) is the proof of the four points; the part of it that
 calls `encode` comes with S1b.
 
-**One pair of conversions**, both in the crate and both consuming the record. `into_table(self, text)` (NEW) asks the
-VM once for the code units of each distinct handle and gives the string-table form, or an error when the validation
-refuses it. It numbers the strings by first use in the order in which `encode` walks: the root, then the nodes by id,
-each in the field order of §4.4's table. `decode` does not ask for that order, as injection adds a string at the end.
+**One pair of conversions**, both in the crate and both consuming the record. `into_table(self, text, bigint)` (NEW)
+asks the VM once for the code units of each distinct handle and for the number at each place that names a BigInt, and
+gives the string-table form, or an error when the validation refuses it. It numbers the strings by first use in the
+order in which `encode` walks: the root, then the nodes by id, each in the field order of §4.4's table. `decode` does
+not ask for that order, as injection adds a string at the end.
 `StringHandle`'s contract is what makes one question per handle enough (`StringId` keeps it: the pool interns); the
-other way, `into_handles(self, enter)` (NEW) enters each table string once in the VM's pool and gives the handle form,
-or the error `enter` returns. The pool can be full: `intern_wtf16` (`wtf16.rs`) then answers with the empty string's
+other way, `into_handles(self, enter, enter_bigint)` (NEW) enters each table string once and each BigInt in the VM's
+pools and gives the handle form, or the first error of the two. The pool can be full: `intern_wtf16` (`wtf16.rs`) then answers with the empty string's
 handle, which would make two names equal, so the VM's `enter` returns "full" when a string that is not empty comes
 back as that handle. What a page sees of either error is in §4.9. S2b's `put` calls `into_table` after the
 serializer, when no more script runs, and its reads call `into_handles` before the deserializer. **Rejected: a serializer and a
@@ -354,11 +360,13 @@ pub enum BuildError { TooLarge, Unfilled }                                      
 
 impl<H: StringHandle> SerializedValue<H> {
     pub fn check<'a>(&self, text: impl Fn(H) -> &'a [u16]) -> Result<(), Invalid>;  // the VM's `debug_assert!`
-    pub fn into_table<'a>(self, text: impl Fn(H) -> &'a [u16]) -> Result<SerializedValue, Invalid>;
+    pub fn into_table<'a>(self, text: impl Fn(H) -> &'a [u16], bigint: impl Fn(H::BigInt) -> BigInt)
+        -> Result<SerializedValue, Invalid>;
     pub fn take_bytes(&mut self, id: NodeId) -> Option<Vec<u8>>;                 // moves an ArrayBuffer's bytes out
 }
 impl SerializedValue<StrId> {
-    pub fn into_handles<H: StringHandle, E>(self, enter: impl FnMut(&[u16]) -> Result<H, E>) -> Result<SerializedValue<H>, E>;
+    pub fn into_handles<H: StringHandle, E>(self, enter: impl FnMut(&[u16]) -> Result<H, E>,
+        enter_bigint: impl FnMut(&BigInt) -> Result<H::BigInt, E>) -> Result<SerializedValue<H>, E>;
     pub fn encode(&self) -> Vec<u8>;
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError>;
     pub fn text(&self, id: StrId) -> Option<&[u16]>;
@@ -389,7 +397,7 @@ The record is not `Clone`: it can hold key material.
 
 *Its small types.* `Str` is `Box<[u16]>` (UTF-16 code units); it is not `elidex_plugin::DomString`, which would be a
 dependency and has two storage forms where the bytes need one. `BigInt` is a sign and little-endian magnitude bytes,
-so the crate has no dependency; in a `Value` it is boxed, which keeps a `Value` at 16 bytes. Two closed enums have
+so the crate has no dependency; the string-table form boxes it, which keeps a `Value` at 16 bytes. Two closed enums have
 their one home here. `ErrorName` is the seven names of HTML §2.7.4 step 18.2. `ElementKind` is the 11 typed-array
 kinds the VM has, with `bytes_per_element` (ECMA-262 §23.2, Table 71), and `ViewKind` is `DataView` or an
 `ElementKind`; Float16Array is in the specification's table and not in the VM, so not in the enum (`#11-vm-float16array-global`). S2a-1 replaces the
@@ -430,18 +438,20 @@ moves them with it.
 - *Cycles and shared references*: a `Value::Node(id)` may point at any node, including an enclosing one. The
   serializer reserves the id at step 27, before the children are walked.
 - *Unpaired surrogates*: strings and property names are UTF-16 code units in both forms, never UTF-8.
-- *Three choices made for speed*, all in the measured form (§4.7): string handles inside the VM; the properties of all
-  objects in one `Vec` and the dense runs of all Arrays in another, so a small object allocates nothing of its own; no
-  validation of the handle form in a release build. A run is reserved from the key snapshot. Where a getter deletes a
-  later property the run ends up shorter than its reservation; the slots left over are outside every run, no reader
-  sees them, and `into_table` and `encode` walk runs only, so neither a slot nor its string reaches the string-table
-  form. None of the three changes what the record can express.
-- *One normal form for numbers, in both forms.* `Num::new` and `BigInt::new` (NEW) are the only ways to make these
-  values, and they normalize: every NaN becomes one bit pattern (VM-defined; ECMA-262 §25.1.3.17 step 3 leaves the
-  encoding of a NaN to the implementation), the sign of zero is kept, a BigInt loses zero bytes at its most
-  significant end, and a BigInt zero has no bytes and no sign. The VM does not give normal input: a Float64Array
-  element is its eight bytes as they are (`read_element_raw`, `vm/host/typed_array.rs`), and `to_bytes_le` of the VM's
-  BigInt type gives one zero byte for zero. Every path goes through the two, the direct read of §4.5 included.
+- *Three choices made for speed*, all in the measured form (§4.7): string handles inside the VM (the BigInt handles
+  came after the first measurement of S1's table, §5.1); the properties of all objects in one `Vec` and the dense runs
+  of all Arrays in another, so a small object allocates nothing of its own; no validation of the handle form in a
+  release build. A run is reserved from the key snapshot. Where a getter deletes a later property the run ends up
+  shorter than its reservation; the slots left over are outside every run, no reader sees them, and `into_table` and
+  `encode` walk runs only, so neither a slot nor its string reaches the string-table form. None of the three changes
+  what the record can express.
+- *One normal form for numbers.* `Num::new`, in both forms, and `BigInt::new`, in the string-table form (NEW), are the
+  only ways to make these values, and they normalize: every NaN becomes one bit pattern (VM-defined; ECMA-262
+  §25.1.3.17 step 3 leaves the encoding of a NaN to the implementation), the sign of zero is kept, a BigInt loses zero
+  bytes at its most significant end, and a BigInt zero has no bytes and no sign. The VM does not give normal input: a
+  Float64Array element is its eight bytes as they are (`read_element_raw`, `vm/host/typed_array.rs`), and
+  `to_bytes_le` of the VM's BigInt type gives one zero byte for zero. Every path goes through the two, the direct read
+  of §4.5 included.
 - *Depth*: no node contains another node, so decoding, key extraction, deserializing and dropping a record are loops
   over `nodes`. Two hundred or two million levels of nesting use no native stack outside the serializer (§4.5).
 - *No [[ArrayLength]] in a view.* HTML §2.7.4 step 15.5.2 has it; here it follows from the kind and `byte_length`, and
@@ -789,7 +799,7 @@ missing mandatory field, a RegExp source that does not compile.
 - **Untrusted input.** Every count is checked against the bytes that remain, by the least size of one item, before
   anything is allocated, so memory is bounded by the input: at most 3 × M + 4 × `size_of::<&[u16]>()` bytes per input
   byte, plus a constant. M is the largest of `size_of` over the least encoded size, taken over `Node` (1 byte), `Str`
-  (1), `Value` (1), a `Value` with its boxed `BigInt` (2), `(StrId, Value)` (2), `(u32, Value)` (2), `(Value, Value)`
+  (1), `Value` (1), a `Value` or a `Node` with its boxed `BigInt` (2), `(StrId, Value)` (2), `(u32, Value)` (2), `(Value, Value)`
   (2), `(StrId, u8, Value)` (3), `(StrId, Field)` (2); 3 covers a shared `Vec` that grows with old and new alive; the
   second term is the validation's sets of names and strings. The test (§5.1) computes it from `size_of` (*not run*).
   The `length` of an Array allocates nothing. The decoder has no recursion, no indexing without a bound check, no
@@ -868,7 +878,8 @@ missing mandatory field, a RegExp source that does not compile.
   does not mark a `StringId` (`vm/gc/roots.rs` and `vm/gc/prune.rs` call them pool-permanent). So a handle cannot dangle
   or be reused, whatever a getter or a collection does. If the pool ever becomes collected, a record is one more
   root, for the length of one call of the module (invariant E).
-  A `BigInt` is copied by value.
+  The same holds of a BigInt's handle: `BigIntPool` keeps every entry, and the collector does not mark a `BigIntId`
+  (`mark_value` in `vm/gc/mod.rs`).
 - **Deserializer: two passes, no script.** It consumes a handle-form record. Pass 1 allocates one object per node in
   id order (a view after its buffer: the serializer writes the buffer first and the validation checks it) and pushes
   it on the stack scope; the scope's slots are the memory map of step 24. Pass 2 fills properties, entries and
@@ -1057,7 +1068,7 @@ None is a change this program makes unless the row says so.
   | a Map with 1,000 string keys, and a Set of 1,000 strings | by size |
   | a Date | by size |
   | a TypeError with a message and a `cause` | by size |
-  | an object with five BigInt values (`clone_value` passes the pool handle through; the record copies the value) | by size |
+  | an object with five BigInt values (both pass the pool handle through; a record that copied the numbers took 271 ns more, past the line, on 2026-12-25) | by size |
   | a RegExp with a source of about 10 code units, and one with a source of about 1,000 (two rows) | the time of `new RegExp(source, flags)` in the same build, plus 0.10 µs: the matcher is compiled again (§4.1), where `clone_regexp` copies it |
   | an ArrayBuffer of 1 MB | by size |
   | a Uint8Array of 16 bytes (two nodes: view and buffer) | by size |
@@ -1076,12 +1087,12 @@ None is a change this program makes unless the row says so.
   multiple (and a DataView with the same odd numbers, accepted); a Date of 1.5, of 1e300 and of `-0`. One refused
   input per item of the decoder's own list in §4.4: each prefix of a valid encoding, a count of 2^32 − 1 in a ten-byte
   input, a minimal *int* of 2^32 where the field is `u32`. `finish` with a reserved node left is `Unfilled`; an error
-  from `enter` leaves `into_handles`; a wrong id or kind gives `None` in every reading function; the `Debug` text of a
+  from `enter` or `enter_bigint` leaves `into_handles`; a wrong id or kind gives `None` in every reading function; the `Debug` text of a
   `Secret` holds none of its bytes. (3) The mutation test of §4.4. (4) `cargo tree -p elidex-serialized-value` shows
   no workspace crate (*not run*). (5) The handle form cannot leave: `assert_not_impl_any!(SerializedValue<TestHandle>:
   Send, Sync)` and `assert_impl_all!(SerializedValue: Send)`; `compile_fail` doctests that call `encode` on a
-  handle-form record, pass one to a function that takes `SerializedValue`, and make a `Builder<StrId>`, each beside a
-  doctest that differs only in the form and compiles. (6) A `Value` is at most 16 bytes, by a constant assertion. (7)
+  handle-form record, pass one to a function that takes `SerializedValue`, make a `Builder<StrId>`, and put a BigInt's handle
+  in a `Value<StrId>`, each beside a doctest that differs only in the form and compiles. (6) A `Value` is at most 16 bytes, by a constant assertion. (7)
   The bound of §4.4: `tests/decode_allocations.rs` (NEW), a test binary of its own with a counting global allocator
   takes the peak of live bytes during `decode` (unlike `crates/dom/elidex-dom-api/tests/text_content_allocations.rs`, it
   subtracts in `dealloc`, keeps the maximum and leaves `realloc` at the trait's default, so that old and new both count)

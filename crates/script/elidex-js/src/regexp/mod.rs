@@ -8,6 +8,7 @@ mod escape;
 mod parser;
 mod unicode_property;
 
+pub(crate) use escape::is_regexp_syntax_char;
 use std::fmt;
 
 /// Maximum nesting depth for regexp groups.

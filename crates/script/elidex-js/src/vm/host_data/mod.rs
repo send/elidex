@@ -83,46 +83,23 @@ mod engine_feature {
         ///
         /// # Single-world invariant
         ///
-        /// This entity, along with `wrapper_cache` and
-        /// `listener_store`, is meaningful only within the `EcsDom` world that allocated
-        /// them.  **Callers must not rebind a `HostData` to a
-        /// different `EcsDom` world.**  Doing so would thread stale
-        /// `Entity` bits into `globalThis` and the wrapper cache.
-        ///
-        /// We do not enforce this with a pointer assert because
-        /// `EcsDom` is `!Pin` — the same world can legally move in
-        /// memory between unbind → bind cycles (e.g. `Vec` grow,
-        /// `mem::swap`), which would cause a false-positive panic.
-        /// A stable `EcsDom::world_id()` discriminator is tracked
-        /// as defer slot `#11-wrapper-cache-cross-dom-discriminator`
-        /// (no current milestone — opens when Web Workers VM port
-        /// land OR an observable cross-DOM aliasing bug surfaces);
-        /// until then the invariant is a caller contract.
-        /// **⚠ SUPERSEDED (2026-06-30, PR #434
-        /// `docs/plans/2026-06-agent-scoped-ecsdom-world.md`)**: the
-        /// `world_id` discriminator is retracted. The cross-DOM
-        /// resolution is the **agent-scoped `EcsDom` World** (1 agent =
-        /// 1 World = 1 Vm), under which this aliasing is unconstructable
-        /// by construction. The caller contract stays the interim
-        /// invariant; the full removal lands with the B1 implementation.
+        /// This entity, along with `wrapper_store` and `listener_store`, is
+        /// meaningful only within the `EcsDom` World that allocated it.
+        /// `HostData::bind` enforces that with `WorldBinding`: the `Vm` is
+        /// refused at a bind to another World. An address check would not do:
+        /// it would reject an `EcsDom` that moved in memory between an unbind
+        /// and the next bind.
         window_entity: Option<Entity>,
-        /// Monotonic bind-cycle counter — incremented on every
-        /// `unbind()`.  Used by `StaticRange.isValid()` to detect
-        /// retained instances whose captured `Entity` bits became
-        /// stale across rebind (a fresh `EcsDom` can reuse the
-        /// same slot for a different entity).  Copilot R9.
-        pub(crate) bind_epoch: u32,
+        pub(crate) handler_removals: elidex_script_session::HandlerRemovals,
         pub(crate) listener_store: HashMap<ListenerId, ObjectId>,
         /// Unified wrapper-identity store (`#11-wrapper-identity-seam`) —
         /// every `[SameObject]` DOM wrapper identity (node wrappers + the 23
         /// former per-purpose caches: classList / dataset / style / attr /
         /// cssRules / collections / FileList / DataTransferItem) keyed by
         /// [`WrapperKey`].  GC mark/sweep dispatch via
-        /// [`WrapperKind::mark_agent`] / [`WrapperKind::retain`].  Cleared on
-        /// `unbind` (per-VM, world_id-independent — see module docs).
-        /// ⚠ SUPERSEDED 2026-06-30: world_id retracted → agent-scoped EcsDom
-        /// World (PR #434 `docs/plans/2026-06-agent-scoped-ecsdom-world.md` §6);
-        /// interim form unchanged until B1.
+        /// [`WrapperKind::mark_agent`] / [`WrapperKind::retain`].  Per VM (see
+        /// the module docs of `wrapper_intern`); `unbind` keeps the primary
+        /// wrappers and a few other kinds and drops the rest.
         pub(crate) wrapper_store: HashMap<WrapperKey, ObjectId>,
         pub(crate) cssom_identity: std::sync::Weak<()>,
         /// Shared cookie storage owned by the embedding shell
@@ -248,10 +225,9 @@ mod engine_feature {
         /// is drained, unless independently JS-rooted.
         ///
         /// **Retained across `Vm::unbind`** — keyed by VM-monotonic
-        /// `observer_id`, not by `Entity` or recycled `ObjectId`, so
-        /// cross-DOM aliasing does not apply.  A retained `mo`
-        /// reference can re-`observe` after a rebind (same or
-        /// different DOM) and have its callback fire.  The binding **row** no
+        /// `observer_id`, not by `Entity` or recycled `ObjectId`.  A
+        /// retained `mo` reference can re-`observe` in a later bracket and
+        /// have its callback fire.  The binding **row** no
         /// longer leaks (S5-3c): `gc/prune.rs` sweep-prunes each row whose
         /// `instance` mark bit is clear, so a `disconnect()`ed / never-observed
         /// unreferenced observer's row is reclaimed at the next GC (the prior
@@ -389,7 +365,7 @@ mod engine_feature {
         /// Monotonic counter for `NodeIterator` IDs.  Per lesson
         /// #217 (post-unbind static sentinel stability): does NOT
         /// reset on `Vm::unbind` — retained references to a
-        /// `NodeIterator` re-bind across DOM swaps without
+        /// `NodeIterator` re-bind in a later bracket without
         /// collision.
         pub(crate) next_node_iterator_id: u64,
         /// VM-local `TreeWalker` state map.  NOT shared with the
@@ -493,13 +469,12 @@ mod engine_feature {
         /// `Vm::teardown_document` (document destruction) — so a
         /// `customElements.define()` in one script batch is visible to a
         /// later batch's upgrade / `whenDefined` (HTML §4.13.4/§4.13.5).
-        /// Survival is cross-DOM-safe by construction: a live `Vm` only
-        /// ever rebinds the SAME `EcsDom` (navigation allocates a new
-        /// `Vm`), so the per-VM constructor `ObjectId`s in
-        /// `ce_constructors` below ride the object heap validly across a
-        /// same-DOM turn (`#11-per-batch-unbind-document-lifetime-state`;
-        /// the grain migration to a per-realm component rides agent-scoped
-        /// EcsDom, docs/plans/2026-06-agent-scoped-ecsdom-world.md §5).
+        /// Survival is safe: a `Vm` is refused at a bind to another World
+        /// (`WorldBinding`), so the per-VM constructor `ObjectId`s in
+        /// `ce_constructors` below ride the object heap validly across a turn
+        /// (`#11-per-batch-unbind-document-lifetime-state`; the grain
+        /// migration to a per-realm component rides agent-scoped EcsDom,
+        /// docs/plans/2026-06-agent-scoped-ecsdom-world.md §5).
         pub(crate) ce_registry:
             std::sync::Arc<std::sync::Mutex<elidex_custom_elements::CustomElementRegistry>>,
         /// The elements with custom element reactions to run (HTML §4.13.7),
@@ -584,7 +559,7 @@ mod engine_feature {
                 dom_ptr: std::ptr::null_mut(),
                 document_entity: None,
                 window_entity: None,
-                bind_epoch: 0,
+                handler_removals: elidex_script_session::HandlerRemovals::default(),
                 listener_store: HashMap::new(),
                 wrapper_store: HashMap::new(),
                 cssom_identity: std::sync::Weak::new(),

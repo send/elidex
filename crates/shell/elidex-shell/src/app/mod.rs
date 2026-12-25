@@ -61,6 +61,10 @@ mod redirect_commit_tests;
 mod error_document_tests;
 
 #[cfg(test)]
+#[path = "../app_unload_tests.rs"]
+mod unload_tests;
+
+#[cfg(test)]
 #[path = "../app_framing_header_tests.rs"]
 mod framing_header_tests;
 
@@ -735,6 +739,11 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
+        // A drop runs no page script: a listener that panics in the unwinding of
+        // another panic would abort.
+        if let Some(interactive) = &mut self.interactive {
+            interactive.pipeline.destroy();
+        }
         if let Some(mgr) = &mut self.tab_manager {
             mgr.shutdown_all();
         }
@@ -865,6 +874,7 @@ impl ApplicationHandler<crate::WakeEvent> for App {
         // Handle events that always need processing regardless of egui.
         match &event {
             WindowEvent::CloseRequested => {
+                self.close_documents();
                 event_loop.exit();
                 return;
             }

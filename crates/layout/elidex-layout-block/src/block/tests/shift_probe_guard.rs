@@ -6,8 +6,8 @@
 //! the arm's writing-mode projection defaults to horizontal when the run-start has
 //! no styled parent).
 
-use elidex_ecs::{EcsDom, InlineFlow, InlineFlowLine, InlineFlowRun};
-use elidex_plugin::Vector;
+use elidex_ecs::{EcsDom, InlineFlow, InlineFlowLine, InlineFlowRun, Placement};
+use elidex_plugin::{LayoutBox, Vector};
 
 use crate::block::children::shift_descendants;
 
@@ -42,9 +42,11 @@ fn flow_coords(dom: &EcsDom, run_start: elidex_ecs::Entity) -> (f32, f32) {
 fn probe_shift_does_not_move_persisted_inline_flow() {
     let mut dom = EcsDom::new();
     let run_start = dom.world_mut().spawn(());
-    let _ = dom
-        .world_mut()
-        .insert_one(run_start, flow_at(100.0, 200.0, run_start));
+    dom.put_output(
+        run_start,
+        flow_at(100.0, 200.0, run_start),
+        Placement::Definitive,
+    );
 
     // Probe: the persisted (definitive) InlineFlow must NOT move — the probe does
     // not rebuild it, so shifting it would corrupt the render-consumed coords.
@@ -60,9 +62,11 @@ fn probe_shift_does_not_move_persisted_inline_flow() {
 fn definitive_shift_does_move_persisted_inline_flow() {
     let mut dom = EcsDom::new();
     let run_start = dom.world_mut().spawn(());
-    let _ = dom
-        .world_mut()
-        .insert_one(run_start, flow_at(100.0, 200.0, run_start));
+    dom.put_output(
+        run_start,
+        flow_at(100.0, 200.0, run_start),
+        Placement::Definitive,
+    );
 
     // Definitive (not a probe): the InlineFlow shifts with the subtree. Horizontal
     // default (no styled parent): block_start += delta.y, inline_start += delta.x.
@@ -72,4 +76,17 @@ fn definitive_shift_does_move_persisted_inline_flow() {
         (block_start - 170.0).abs() < 0.01 && (inline_start - 240.0).abs() < 0.01,
         "a definitive shift moves the InlineFlow by the delta (block={block_start}, inline={inline_start})"
     );
+}
+
+/// A probe moves the box that a probe wrote, not one that is placed.
+#[test]
+fn probe_shift_moves_only_what_a_probe_wrote() {
+    for (written, moved_by) in [(Placement::Probe, 70.0), (Placement::Definitive, 0.0)] {
+        let mut dom = EcsDom::new();
+        let node = dom.world_mut().spawn(());
+        dom.put_output(node, LayoutBox::default(), written);
+        shift_descendants(&mut dom, &[node], Vector::new(40.0, 70.0), true);
+        let y = dom.output::<LayoutBox>(node).unwrap().content.origin.y;
+        assert!((y - moved_by).abs() < 0.01, "{written:?}: {y}");
+    }
 }
