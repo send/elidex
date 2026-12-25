@@ -1186,7 +1186,7 @@ Landed as #1330. The section is the plan it was built from.
   | getters that return a new object without end | `RangeError` | the clone grows | §4.9; read, never run |
   | the depth at which the `DataCloneError` of `put` becomes a `RangeError` | `clone_recursive`'s | another | the table above |
   | until S2b, `put`, `add` or `cursor.update` of a value deeper than the native stack that JSON cannot store in its outer levels (200,000 Maps, one in the other) | `RangeError` of the clone | `DataCloneError` | the clone succeeds, and `reject_non_json_storable` meets the kind first |
-  | the same calls on a value deeper than the native stack whose in-line key is missing or invalid | `RangeError` of the clone | `DataError` | the key check follows the clone and precedes the JSON refusal |
+  | the same calls on a value deeper than the native stack whose in-line key is missing, invalid or, in `cursor.update`, not the cursor's | `RangeError` of the clone | `DataError` | the key check follows the clone and precedes the JSON refusal |
   | attributes of a cloned error's `message` | the source's | writable, non-enumerable, configurable | §2.7.7 steps 22.10–22.11 |
   | an own String `name` that is none of the seven (`"CompileError"`) | copied | the clone's `name` is `"Error"` | §2.7.4 step 18.2 |
   | an own `name` that is one of the six beside `Error`, enumerable | own and enumerable | own and hidden until E2 (§4.8): `Object.keys(clone)` has it no more | §2.7.7 step 22 defines no `name` |
