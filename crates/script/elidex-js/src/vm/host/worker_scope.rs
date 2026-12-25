@@ -21,6 +21,7 @@ use super::super::value::{
 };
 use super::super::{GlobalScopeKind, NativeFn, VmInner};
 use super::event_target_dispatch::dispatch_script_event;
+use crate::vm::event_state::EventData;
 
 /// `WorkerGlobalScope` prototype methods shared by every worker `globalThis`
 /// (WHATWG HTML §10.2.1.2 + §10.3.1).
@@ -335,21 +336,20 @@ impl VmInner {
             .expect("registered Event")
             .message;
         let ports = g.create_array_object(Vec::new());
-        let slots = [
-            data,
-            JsValue::String(origin_sid),
-            JsValue::String(last_event_id_sid),
-            JsValue::Null,
-            JsValue::Object(ports),
-        ]
-        .into_iter()
-        .map(PropertyValue::Data)
-        .collect();
-        let event_id = g.ua_event(
+        let event_id = g.typed_event(
+            None,
             message_type_sid,
             super::events::EventInit::default(),
             layout,
-            slots,
+            EventData::Message {
+                fields: elidex_plugin::MessageEventData {
+                    data,
+                    origin: origin_sid,
+                    last_event_id: last_event_id_sid,
+                },
+                source: JsValue::Null,
+                ports: JsValue::Object(ports),
+            },
         );
 
         g.set_dispatch_target(event_id, Some(target_wrapper));

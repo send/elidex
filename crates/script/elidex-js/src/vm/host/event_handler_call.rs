@@ -1,7 +1,8 @@
 //! HTML §8.1.8.1, the event handler processing algorithm, steps 5–7.
 use super::super::event_state::EventInterface;
-use super::super::value::{JsValue, ObjectId, ObjectKind, PropertyKey, PropertyValue, VmError};
+use super::super::value::{JsValue, ObjectId, ObjectKind, VmError};
 use super::super::{coerce, VmInner};
+use crate::vm::event_state::EventData;
 
 impl VmInner {
     /// Both dispatch drivers keep the event rooted and handle exceptions
@@ -37,16 +38,17 @@ impl VmInner {
                 .copied()
                 .eq("beforeunload".encode_utf16());
         let result = if special {
-            // Read the five ErrorEvent data properties by key, without invoking
-            // page accessors. Row 8 of the Event attributes plan moves the payload.
-            let k = &self.well_known;
-            let args = [k.message, k.filename, k.lineno, k.colno, k.error].map(|key| match object
-                .storage
-                .get(PropertyKey::String(key), &self.shapes)
-            {
-                Some((PropertyValue::Data(value), _)) => *value,
-                _ => JsValue::Undefined,
-            });
+            // HTML §8.1.8.1 reads the event even under page shadows.
+            let EventData::Error { fields, error } = &state.data else {
+                unreachable!("validated ErrorEvent")
+            };
+            let args = [
+                JsValue::String(fields.message),
+                JsValue::String(fields.filename),
+                JsValue::Number(fields.lineno),
+                JsValue::Number(fields.colno),
+                *error,
+            ];
             invoke(self, callback, this, &args)?
         } else {
             invoke(self, callback, this, &[JsValue::Object(event)])?

@@ -1523,14 +1523,10 @@ pub(crate) struct VmInner {
     /// `InputEvent.prototype` declares input getters and getTargetRanges.
     #[cfg(feature = "engine")]
     pub(crate) input_event_prototype: Option<ObjectId>,
-    /// `PromiseRejectionEvent.prototype` (HTML §8.1.4.7).  Chains to
-    /// [`Self::event_prototype`] (sibling of UIEvent, not descendant).  Adds
-    /// `promise` / `reason` own-data slots.
+    /// `PromiseRejectionEvent.prototype` declares the interface getters.
     #[cfg(feature = "engine")]
     pub(crate) promise_rejection_event_prototype: Option<ObjectId>,
-    /// `ErrorEvent.prototype` (HTML §8.1.4.6).  Chains to
-    /// [`Self::event_prototype`].  Adds `message` / `filename` / `lineno` /
-    /// `colno` / `error` own-data slots.
+    /// `ErrorEvent.prototype` declares the interface getters.
     #[cfg(feature = "engine")]
     pub(crate) error_event_prototype: Option<ObjectId>,
     /// `HashChangeEvent.prototype` (HTML §7.2.7.3).  Chains to
@@ -1554,9 +1550,7 @@ pub(crate) struct VmInner {
     /// UA-dispatch `transition` shape).
     #[cfg(feature = "engine")]
     pub(crate) transition_event_prototype: Option<ObjectId>,
-    /// `CloseEvent.prototype` (WebSockets §6). Chains to
-    /// [`Self::event_prototype`].  Adds `code` / `reason` / `wasClean`
-    /// own-data slots (reuses the UA-dispatch `close_event` shape).
+    /// `CloseEvent.prototype` declares the interface getters.
     #[cfg(feature = "engine")]
     pub(crate) close_event_prototype: Option<ObjectId>,
     /// `SubmitEvent.prototype` (HTML §4.10.22.10).  Chains to
@@ -1577,9 +1571,7 @@ pub(crate) struct VmInner {
     /// `ClipboardEvent.prototype` declares the clipboardData getter.
     #[cfg(feature = "engine")]
     pub(crate) clipboard_event_prototype: Option<ObjectId>,
-    /// `ProgressEvent.prototype` (XHR §10).  Chains to
-    /// [`Self::event_prototype`].  Adds `lengthComputable` / `loaded` / `total`
-    /// own-data slots.
+    /// `ProgressEvent.prototype` declares the interface getters.
     #[cfg(feature = "engine")]
     pub(crate) progress_event_prototype: Option<ObjectId>,
     /// `BeforeUnloadEvent.prototype` (HTML §7.2.7.7).  Chains to
@@ -1591,10 +1583,7 @@ pub(crate) struct VmInner {
     /// instances pass `instanceof BeforeUnloadEvent`.
     #[cfg(feature = "engine")]
     pub(crate) before_unload_event_prototype: Option<ObjectId>,
-    /// `MessageEvent.prototype` (HTML §9.4.4).  Chains to
-    /// [`Self::event_prototype`].  Adds `data` / `origin` / `lastEventId` /
-    /// `source` / `ports` own-data slots (reuses the UA-dispatch
-    /// `message` shape).
+    /// `MessageEvent.prototype` declares the interface getters.
     #[cfg(feature = "engine")]
     pub(crate) message_event_prototype: Option<ObjectId>,
     /// `WheelEvent.prototype`. Declares delta getters and DOM_DELTA_* constants.

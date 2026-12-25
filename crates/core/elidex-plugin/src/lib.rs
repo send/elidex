@@ -58,11 +58,11 @@ pub use computed_style::{
 pub use dom_string::DomString;
 pub use error::ParseError;
 pub use event_types::{
-    AnimationEventInit, ClipboardEventInit, CloseEventInit, CompositionEventData,
-    CompositionEventInit, EventPayload, EventPhase, FocusEventInit, HashChangeEventInit,
-    InputEventData, InputEventInit, KeyboardEventData, KeyboardEventInit, MouseEventInit,
-    PageTransitionEventInit, PointerEventData, TouchModifiers, TransitionEventInit, UiEventData,
-    WheelEventInit,
+    AnimationEventInit, ClipboardEventInit, CloseEventData, CloseEventInit, CompositionEventData,
+    CompositionEventInit, ErrorEventData, EventPayload, EventPhase, FocusEventInit,
+    HashChangeEventInit, InputEventData, InputEventInit, KeyboardEventData, KeyboardEventInit,
+    MessageEventData, MouseEventInit, PageTransitionEventInit, PointerEventData, ProgressEventData,
+    TouchModifiers, TransitionEventInit, UiEventData, WheelEventInit,
 };
 pub use ipc_channel::{IpcChannel, IpcRecvTimeoutError, IpcSendError, IpcTryRecvError};
 pub use js_value::JsValue;
