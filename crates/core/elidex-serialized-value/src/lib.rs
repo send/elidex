@@ -38,6 +38,32 @@
 //! }
 //! ```
 //!
+//! Only the self-contained form has bytes:
+//!
+//! ```
+//! use elidex_serialized_value::{SerializedValue, StringHandle};
+//! #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+//! struct Handle(u32);
+//! impl StringHandle for Handle {
+//!     type BigInt = u32;
+//! }
+//! fn keep(record: SerializedValue) -> Vec<u8> {
+//!     record.encode()
+//! }
+//! ```
+//!
+//! ```compile_fail,E0599
+//! use elidex_serialized_value::{SerializedValue, StringHandle};
+//! #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+//! struct Handle(u32);
+//! impl StringHandle for Handle {
+//!     type BigInt = u32;
+//! }
+//! fn keep(record: SerializedValue<Handle>) -> Vec<u8> {
+//!     record.encode()
+//! }
+//! ```
+//!
 //! Nor can a single BigInt that is a handle: a self-contained value holds the number.
 //!
 //! ```
@@ -72,11 +98,13 @@
 //! ```
 
 mod build;
+mod bytes;
 mod check;
 mod convert;
 mod value;
 
 pub use build::{BuildError, Builder, OpenRun, Reserved};
+pub use bytes::DecodeError;
 pub use check::Invalid;
 pub use value::{
     BigInt, Elem, ElementKind, ErrorName, Field, Node, NodeId, Num, Prop, Run, SerializedValue,

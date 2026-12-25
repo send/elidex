@@ -5,11 +5,14 @@ use static_assertions::{assert_impl_all, assert_not_impl_any};
 
 use crate::check::validate_table;
 use crate::{
-    BigInt, BuildError, Builder, ElementKind, ErrorName, Field, Invalid, Node, NodeId, Num,
-    SerializedValue, StrId, StringForm, StringHandle, Value, ViewKind,
+    BigInt, BuildError, Builder, DecodeError, ElementKind, ErrorName, Field, Invalid, Node, NodeId,
+    Num, Reserved, SerializedValue, StrId, StringForm, StringHandle, Value, ViewKind,
 };
 
 mod builder;
+mod bytes;
+mod corpus;
+mod mutation;
 mod record;
 mod refusals;
 
@@ -199,19 +202,24 @@ fn dump_table(record: &SerializedValue) -> String {
     })
 }
 
-/// Converts to the table form, back into another pool and to the table form
-/// again, comparing the content each time.
+/// Converts to the table form, through bytes, into another pool and to the table
+/// form again, comparing the content each time.
 fn round_trip(record: Record, pool: &Pool) -> SerializedValue {
     let before = pool.dump(&record);
     assert_eq!(record.check(|h| pool.text(h)), Ok(()));
     let table = pool.table(record).unwrap();
     assert_eq!(dump_table(&table), before);
 
+    let bytes = table.encode();
+    let decoded = SerializedValue::decode(&bytes).unwrap();
+    assert_eq!(dump_table(&decoded), before);
+    assert_eq!(decoded.encode(), bytes);
+
     let mut other = Pool::new();
     other.str("shifts every handle");
     let mut bigints = Pool::new();
     bigints.enter_bigint(false, &[]);
-    let back = table
+    let back = decoded
         .into_handles(
             |units| Ok::<_, ()>(other.units(units)),
             |n| Ok(bigints.enter_bigint(n.is_negative(), n.magnitude())),
