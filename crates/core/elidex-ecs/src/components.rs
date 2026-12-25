@@ -177,21 +177,44 @@ pub struct SrcdocReferrerSource(pub url::Url);
 /// invariants. Always use [`EcsDom`] mutation methods instead.
 ///
 /// [`EcsDom`]: crate::EcsDom
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct TreeRelation {
     pub(crate) parent: Option<Entity>,
     pub(crate) first_child: Option<Entity>,
     pub(crate) last_child: Option<Entity>,
+    // hecs uses u32 entity IDs. A parent takes one ID itself, so even
+    // a world with every other ID as a direct child fits both counters.
     /// Direct children exposed by childNodes, excluding internal shadow roots.
-    pub(crate) exposed_child_count: usize,
+    pub(crate) exposed_child_count: u32,
     /// Direct element children for ParentNode.children and childElementCount.
-    pub(crate) child_element_count: usize,
+    pub(crate) child_element_count: u32,
     pub(crate) next_sibling: Option<Entity>,
     pub(crate) prev_sibling: Option<Entity>,
     /// Monotonically increasing version counter for live collection cache invalidation.
     /// Bumped on any mutation (child add/remove, attribute change) that affects
     /// the subtree rooted at this entity. Propagated to ancestors via `rev_version()`.
     pub(crate) inclusive_descendants_version: u64,
+    // These are only hints derived from sibling order. Concurrent readers
+    // of the same tree find and publish the same endpoint in each direction.
+    element_ends: once_cell::race::OnceBox<element_ends::ElementEnds>,
+}
+
+mod element_ends;
+
+impl Clone for TreeRelation {
+    fn clone(&self) -> Self {
+        Self {
+            parent: self.parent,
+            first_child: self.first_child,
+            last_child: self.last_child,
+            exposed_child_count: self.exposed_child_count,
+            child_element_count: self.child_element_count,
+            next_sibling: self.next_sibling,
+            prev_sibling: self.prev_sibling,
+            inclusive_descendants_version: self.inclusive_descendants_version,
+            element_ends: once_cell::race::OnceBox::default(),
+        }
+    }
 }
 
 /// Text content for text nodes.

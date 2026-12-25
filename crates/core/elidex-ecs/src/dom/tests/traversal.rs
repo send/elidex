@@ -582,3 +582,77 @@ fn clone_created_self_only_reaches_past_max_ancestor_depth_in_shadow_tree() {
     assert_eq!(&visited[..3], &[host, sr, top]);
     assert_eq!(visited.last(), Some(&deepest));
 }
+
+#[test]
+fn element_ends_advance_across_removed_text_and_recycled_ids() {
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let first = elem(&mut dom, "a");
+    let middle = elem(&mut dom, "b");
+    let last = elem(&mut dom, "i");
+    let left = dom.create_text_ownerless_fixture(" ");
+    let right = dom.create_text_ownerless_fixture(" ");
+    let mut nodes: Vec<_> = (0..64)
+        .map(|_| dom.create_text_ownerless_fixture(" "))
+        .collect();
+    nodes.extend([first, left, middle, right, last]);
+    nodes.extend((0..64).map(|_| dom.create_text_ownerless_fixture(" ")));
+    assert!(dom.insert_children_before(parent, &nodes, None));
+    let version = dom.inclusive_descendants_version(parent);
+    let revision = dom.link_revision;
+    {
+        let rel = dom.world().get::<&TreeRelation>(parent).unwrap();
+        assert_eq!(dom.first_element_child(parent), Some(first));
+        assert_eq!(dom.last_element_child(parent), Some(last));
+        assert_eq!(rel.element_scan_start::<false>(), Some(first));
+        assert_eq!(rel.element_scan_start::<true>(), Some(last));
+    }
+    assert_eq!(version, dom.inclusive_descendants_version(parent));
+    assert_eq!(revision, dom.link_revision);
+
+    assert!(dom.destroy_entity(first));
+    let recycled = elem(&mut dom, "p");
+    assert_eq!(first.id(), recycled.id());
+    assert_ne!(first, recycled);
+    assert!(dom.remove_child(parent, last));
+    {
+        let rel = dom.world().get::<&TreeRelation>(parent).unwrap();
+        assert_eq!(rel.element_scan_start::<false>(), Some(left));
+        assert_eq!(rel.element_scan_start::<true>(), Some(right));
+    }
+    assert!(dom.append_child(recycled, left));
+    assert!(dom.remove_child(parent, right));
+    assert_eq!(dom.first_element_child(parent), Some(middle));
+    assert_eq!(dom.last_element_child(parent), Some(middle));
+
+    assert!(dom.insert_before(parent, last, nodes[0]));
+    assert_eq!(dom.first_element_child(parent), Some(last));
+    assert!(dom.append_child(parent, last));
+    assert_eq!(dom.first_element_child(parent), Some(middle));
+    assert_eq!(dom.last_element_child(parent), Some(last));
+    assert!(dom.replace_child(parent, recycled, middle));
+    assert_eq!(dom.first_element_child(parent), Some(recycled));
+}
+
+#[test]
+fn element_ends_skip_whitespace_during_repeated_fragment_removal() {
+    let mut dom = EcsDom::new();
+    let parent = dom.create_document_fragment_ownerless_fixture();
+    let mut elements = Vec::new();
+    for _ in 0..128 {
+        let whitespace = dom.create_text_ownerless_fixture("\n");
+        let child = elem(&mut dom, "b");
+        assert!(dom.append_child(parent, whitespace));
+        assert!(dom.append_child(parent, child));
+        elements.push(child);
+    }
+    for (i, child) in elements.into_iter().enumerate() {
+        assert_eq!(dom.first_element_child(parent), Some(child));
+        if i >= 64 {
+            let rel = dom.world().get::<&TreeRelation>(parent).unwrap();
+            assert_eq!(rel.element_scan_start::<false>(), Some(child));
+        }
+        assert!(dom.remove_child(parent, child));
+    }
+    assert_eq!(dom.first_element_child(parent), None);
+}

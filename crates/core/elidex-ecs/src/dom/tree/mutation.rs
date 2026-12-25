@@ -554,8 +554,11 @@ impl EcsDom {
             if next.is_none() {
                 rel.last_child = Some(node);
             }
-            rel.exposed_child_count += usize::from(exposed);
-            rel.child_element_count += usize::from(element);
+            rel.exposed_child_count += u32::from(exposed);
+            if element {
+                rel.child_element_count += 1;
+                rel.update_element_ends(None);
+            }
         });
         self.publish_link_version(
             parent,
@@ -589,8 +592,9 @@ impl EcsDom {
         self.update_rel(parent, |rel| {
             if !shadow_root {
                 rel.exposed_child_count -= 1;
-                rel.child_element_count -= usize::from(element);
+                rel.child_element_count -= u32::from(element);
             }
+            rel.update_element_ends(Some((entity, prev, next)));
             if rel.first_child == Some(entity) {
                 rel.first_child = next;
             }

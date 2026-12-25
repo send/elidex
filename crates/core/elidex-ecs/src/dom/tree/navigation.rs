@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use super::super::{ChildrenIter, ChildrenIterRev, EcsDom, MAX_ANCESTOR_DEPTH};
-use crate::components::{ShadowRoot, TagType};
+use crate::components::{ShadowRoot, TagType, TreeRelation};
 use hecs::Entity;
 
 #[cfg(any(test, feature = "fixtures"))]
@@ -140,13 +140,13 @@ impl EcsDom {
     /// roots, as for [`Self::child_list_uncapped`]. A missing node has none.
     #[must_use]
     pub fn exposed_child_count(&self, parent: Entity) -> usize {
-        self.read_rel(parent, |rel| rel.exposed_child_count)
+        self.read_rel(parent, |rel| rel.exposed_child_count as usize)
     }
 
     /// DOM §4.2.6, #dom-parentnode-childelementcount. A missing parent has no children.
     #[must_use]
     pub fn child_element_count(&self, parent: Entity) -> usize {
-        self.read_rel(parent, |rel| rel.child_element_count)
+        self.read_rel(parent, |rel| rel.child_element_count as usize)
     }
 
     /// First light child. Only the host’s own shadow root can be hidden.
@@ -243,25 +243,31 @@ impl EcsDom {
     /// the ParentNode reader mixin.
     #[must_use]
     pub fn first_element_child(&self, parent: Entity) -> Option<Entity> {
-        let mut child = self.get_first_child(parent);
-        while let Some(c) = child {
-            if self.is_element(c) {
-                return Some(c);
-            }
-            child = self.get_next_sibling(c);
-        }
-        None
+        self.element_endpoint::<false>(parent)
     }
 
     /// Return the last child of `parent` that is an element.
     #[must_use]
     pub fn last_element_child(&self, parent: Entity) -> Option<Entity> {
-        let mut child = self.get_last_child(parent);
+        self.element_endpoint::<true>(parent)
+    }
+
+    fn element_endpoint<const LAST: bool>(&self, parent: Entity) -> Option<Entity> {
+        let mut child = self.read_rel(parent, TreeRelation::element_scan_start::<LAST>);
+        let mut skipped = 0;
         while let Some(c) = child {
             if self.is_element(c) {
+                if skipped > 0 {
+                    self.read_rel(parent, |rel| rel.remember_element_end::<LAST>(c, skipped));
+                }
                 return Some(c);
             }
-            child = self.get_prev_sibling(c);
+            skipped += 1;
+            child = if LAST {
+                self.get_prev_sibling(c)
+            } else {
+                self.get_next_sibling(c)
+            };
         }
         None
     }
