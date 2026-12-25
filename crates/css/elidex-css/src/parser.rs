@@ -340,6 +340,21 @@ impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
     }
 }
 
+/// CSS Syntax 3 §4.3.7. An odd run of backslashes consumes the first
+/// following space or tab as part of the identifier. Keep that byte
+/// when trimming the whitespace before the opening brace.
+fn selector_source(text: &str) -> &str {
+    let text = text.trim_start_matches(crate::css_whitespace);
+    let trimmed = text.trim_end_matches(crate::css_whitespace);
+    if matches!(text.as_bytes().get(trimmed.len()), Some(b' ' | b'\t'))
+        && trimmed.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1
+    {
+        &text[..=trimmed.len()]
+    } else {
+        trimmed
+    }
+}
+
 impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
     /// `(selectors, selector_text)` — `selector_text` is captured raw so
     /// CSSOM `CSSStyleRule.cssText` / `selectorText` can return the source
@@ -357,7 +372,7 @@ impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
     ) -> Result<Self::Prelude, ParseError<'i, ()>> {
         let start_pos = input.position();
         let selectors = parse_selector_list(input).map_err(|()| input.new_custom_error(()))?;
-        let selector_text = crate::trim_css(input.slice_from(start_pos)).to_string();
+        let selector_text = selector_source(input.slice_from(start_pos)).to_string();
         Ok((selectors, selector_text))
     }
 
