@@ -74,6 +74,15 @@ pub(super) fn locale_string(
     frame.stack.push(v);
     let mut sub_ctx = NativeContext::new_call(&mut frame);
     let method = sub_ctx.vm.get_v(v, to_locale_key)?;
-    let result = sub_ctx.vm.call_value(method, v, invoke_args)?;
+    let result = match method {
+        JsValue::Object(id) if sub_ctx.get_object(id).kind.is_callable() => {
+            sub_ctx.call_function(id, v, invoke_args)?
+        }
+        _ => {
+            return Err(VmError::type_error(
+                "element's toLocaleString is not callable",
+            ))
+        }
+    };
     sub_ctx.to_string_val(result)
 }
