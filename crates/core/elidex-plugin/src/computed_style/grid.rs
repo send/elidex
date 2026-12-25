@@ -438,9 +438,16 @@ keyword_enum! {
     JustifyItems {
         Normal => "normal",
         Stretch => "stretch",
+        SelfStart => "self-start",
+        SelfEnd => "self-end",
         Start => "start",
         End => "end",
         Center => "center",
+        FlowStart => "flow-start",
+        FlowEnd => "flow-end",
+        FlexStart => "flex-start",
+        FlexEnd => "flex-end",
+        LastBaseline => "last baseline",
         Baseline => "baseline",
     }
 }
@@ -450,10 +457,17 @@ keyword_enum! {
     JustifySelf {
         Auto => "auto",
         Normal => "normal",
+        SelfStart => "self-start",
+        SelfEnd => "self-end",
         Start => "start",
         End => "end",
         Center => "center",
         Stretch => "stretch",
+        FlowStart => "flow-start",
+        FlowEnd => "flow-end",
+        FlexStart => "flex-start",
+        FlexEnd => "flex-end",
+        LastBaseline => "last baseline",
         Baseline => "baseline",
     }
 }

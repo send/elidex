@@ -321,12 +321,42 @@ pub(super) fn native_document_get_doctype(
 // cookie / referrer + forms / images / links (snapshot arrays)
 // ---------------------------------------------------------------------------
 
+/// The checks that the `document.cookie` getter and setter share (HTML §3.1.4).
+///
+/// `Ok(false)`: a *cookie-averse Document object*. Its browsing context is null, or its
+/// URL's scheme is not an HTTP(S) scheme. The getter answers the empty string and the
+/// setter does nothing. `Err`: the document's origin is opaque ("SecurityError").
+#[cfg(feature = "compat-webapi")]
+fn document_cookie_is_accessible(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+) -> Result<bool, VmError> {
+    // `None`: a Document wrapper of an unbound VM. Any other receiver throws.
+    let Some(doc) = document_receiver(ctx, this, "cookie")? else {
+        return Ok(false);
+    };
+    if !document_has_browsing_context(ctx, doc)
+        || !matches!(ctx.vm.navigation.current_url.scheme(), "http" | "https")
+    {
+        return Ok(false);
+    }
+    if matches!(
+        ctx.vm.document_origin(),
+        elidex_plugin::SecurityOrigin::Opaque(_)
+    ) {
+        return Err(VmError::dom_exception(
+            ctx.vm.well_known.dom_exc_security_error,
+            "document.cookie is not available to a document with an opaque origin",
+        ));
+    }
+    Ok(true)
+}
+
 /// `document.cookie` getter (WHATWG HTML §3.1.4).  Delegates to
 /// [`elidex_net::CookieJar::cookies_for_script`], which is the
 /// canonical script-visible filter (`HttpOnly` and Secure-on-non-HTTPS
-/// suppression both live there).  When no jar is installed (test
-/// harness, standalone VM) we fall back to the cookie-averse path
-/// and return `""`.
+/// suppression both live there).  Without a jar (test harness,
+/// standalone VM) the cookie-string is empty.
 // `compat-webapi`-gated (A3): `document.cookie` is `Legacy`, so the accessor glue
 // is compiled out of `App` builds (the `CookieJar` itself stays — HTTP cookies +
 // `navigator.cookieEnabled` need it in every mode).
@@ -336,17 +366,7 @@ pub(super) fn native_document_get_cookie(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // `document_receiver` returns `Ok(None)` for an unbound VM's HostObject
-    // receiver (a non-HostObject such as `getter.call({})` throws); that case
-    // must observe the cookie-averse fallback.
-    // `Ok(Some(doc))` for a non-bound Document (e.g. a clone made
-    // by `document.cloneNode(true)`) must also fall back, because
-    // browsing-context cookie state belongs to the active Document
-    // alone — see the `defaultView` accessor for the same guard.
-    let Some(doc) = document_receiver(ctx, this, "cookie")? else {
-        return Ok(JsValue::String(ctx.vm.well_known.empty));
-    };
-    if !document_has_browsing_context(ctx, doc) {
+    if !document_cookie_is_accessible(ctx, this)? {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     }
     // `host_if_bound` borrows `ctx` mutably, but
@@ -370,8 +390,7 @@ pub(super) fn native_document_get_cookie(
 /// [`elidex_net::CookieJar::set_cookie_from_script`], which is the
 /// canonical attribute parser (rejecting `HttpOnly` and
 /// Secure-over-HTTP per RFC 6265 §5.3).  When no jar is installed
-/// the assignment silently no-ops, matching the cookie-averse
-/// Document path the spec permits.
+/// the assignment silently no-ops.
 // `compat-webapi`-gated (A3): see [`native_document_get_cookie`].
 #[cfg(feature = "compat-webapi")]
 pub(super) fn native_document_set_cookie(
@@ -379,14 +398,7 @@ pub(super) fn native_document_set_cookie(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // Mirror the getter's two-stage guard — non-Document receivers
-    // *and* non-bound Document receivers (clones made by
-    // `document.cloneNode(true)`) must be unable to mutate the
-    // bound browsing context's cookie jar.
-    let Some(doc) = document_receiver(ctx, this, "cookie")? else {
-        return Ok(JsValue::Undefined);
-    };
-    if !document_has_browsing_context(ctx, doc) {
+    if !document_cookie_is_accessible(ctx, this)? {
         return Ok(JsValue::Undefined);
     }
     // Resolve the jar BEFORE coercing the assigned value: the

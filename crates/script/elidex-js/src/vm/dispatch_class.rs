@@ -1,7 +1,7 @@
 //! Class-related opcode handlers: `Op::SuperCall`, `Op::SuperCallSpread`,
-//! `Op::NewTarget`, plus the synchronous `[[Construct]]` helper
-//! (`construct_synchronous`) used to invoke a constructor via
-//! `super(...)`.
+//! `Op::NewTarget`, `Op::AssertConstructor`, plus the synchronous
+//! `[[Construct]]` helper (`construct_synchronous`) used to invoke a
+//! constructor via `super(...)`.
 //!
 //! Spec references via D-17b §0.5 citation table:
 //! - \[C11\] ECMA-262 §10.2.2 `[[Construct]]` semantics — new_target
@@ -34,6 +34,30 @@ impl VmInner {
             CallMode::Call => JsValue::Undefined,
         };
         self.stack.push(val);
+    }
+
+    /// `Op::AssertConstructor` — `[value -- ]`, the caller has popped `value`.
+    pub(super) fn op_assert_constructor(&mut self, value: JsValue) -> Result<(), VmError> {
+        // ECMA-262 §15.7.14 step 8
+        // ClassDefinitionEvaluation: the heritage value
+        // must be either `null` (step 8.f — protoParent
+        // = null, ctorParent = %Function.prototype%)
+        // or a constructor (step 8.g throws). Other values
+        // (arrow functions, other primitives, ordinary objects)
+        // throw TypeError at class-definition time. VM defect (#11-vm-symbol-bigint-class-heritage):
+        // CallableOnly also rejects Symbol and BigInt as heritage.
+        // Emitted by `compile_class` for the Expr arm
+        // BEFORE the prototype splices; the splice phase
+        // then runtime-branches on Null so the null path
+        // matches `ClassHeritage::Null`.
+        let ok = matches!(value, JsValue::Null)
+            || matches!(value, JsValue::Object(id) if super::construct_admission::is_constructor(self, id));
+        if !ok {
+            return Err(VmError::type_error(
+                "Class extends value is not a constructor or null",
+            ));
+        }
+        Ok(())
     }
 
     /// `Op::SuperCall <argc>` — `super(...)` invocation in a derived

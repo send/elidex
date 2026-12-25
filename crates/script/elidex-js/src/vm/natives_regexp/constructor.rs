@@ -26,6 +26,7 @@ impl VmInner {
             crate::vm::natives_collections::species,
             0,
         );
+        self.regexp_protocols[3] = Some(getter);
         self.define_shaped_property(
             ctor,
             PropertyKey::Symbol(self.well_known_symbols.species),
@@ -101,7 +102,10 @@ fn construct(
 }
 
 // §22.2.3.3 steps 1–4.
-fn string_or_empty(ctx: &mut NativeContext<'_>, value: JsValue) -> Result<StringId, VmError> {
+pub(super) fn string_or_empty(
+    ctx: &mut NativeContext<'_>,
+    value: JsValue,
+) -> Result<StringId, VmError> {
     if matches!(value, JsValue::Undefined) {
         Ok(ctx.intern(""))
     } else {

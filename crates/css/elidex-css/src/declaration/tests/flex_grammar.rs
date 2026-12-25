@@ -155,3 +155,42 @@ fn place_inline_declarations_stop_at_their_own_semicolon() {
         assert_eq!(parse_decls(&invalid), parse_decls("width:100px"));
     }
 }
+
+#[test]
+fn item_alignment_keywords_and_baselines_round_trip() {
+    for name in ["align-items", "align-self", "justify-items", "justify-self"] {
+        for (css, expected) in [
+            ("FLOW-start", "flow-start"),
+            ("flow-end", "flow-end"),
+            ("self-start", "self-start"),
+            ("safe self-end", "safe self-end"),
+            ("unsafe self-start", "unsafe self-start"),
+            ("safe flow-end", "safe flow-end"),
+            ("unsafe flow-start", "unsafe flow-start"),
+            ("safe flex-start", "safe flex-start"),
+            ("flex-end", "flex-end"),
+            ("first baseline", "baseline"),
+            ("baseline FIRST", "baseline"),
+            ("last BASELINE", "last baseline"),
+            ("baseline last", "last baseline"),
+        ] {
+            let values = parse_single(name, css);
+            assert_eq!(values.len(), 1, "{name}: {css}");
+            let stored = serialize_declaration_value_for_storage(name, &values[0].value, None);
+            assert_eq!(stored, expected);
+            assert_eq!(parse_single(name, &stored), values);
+        }
+        for css in [
+            "first",
+            "safe last baseline",
+            "unsafe baseline",
+            "unsafe stretch",
+            "safe auto",
+            "last flow-start",
+            "baseline first last",
+            r"last\ baseline",
+        ] {
+            assert!(parse_single(name, css).is_empty(), "{name}: {css}");
+        }
+    }
+}
