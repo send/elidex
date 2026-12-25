@@ -85,15 +85,15 @@ pub(super) fn bitmap_pixel(vm: &mut Vm, dom: &EcsDom, name: &str, x: usize) -> S
 
 /// A Vm over a document with a `<body>`, bound. `vm` is declared first so that it
 /// drops before the session and the World it points into.
-struct Page {
-    vm: Vm,
+pub(super) struct Page {
+    pub(super) vm: Vm,
     session: Box<SessionCore>,
-    dom: Box<EcsDom>,
-    doc: Entity,
+    pub(super) dom: Box<EcsDom>,
+    pub(super) doc: Entity,
 }
 
 impl Page {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut dom = Box::new(EcsDom::new());
         let doc = dom.create_document_root();
         let html = dom.create_element_ownerless_fixture("html", Attributes::default());
@@ -110,13 +110,13 @@ impl Page {
         page
     }
 
-    fn bind(&mut self) {
+    pub(super) fn bind(&mut self) {
         // SAFETY: the session and the World are boxed, outlive `vm`, and are not
         // touched while it is bound.
         unsafe { bind_vm(&mut self.vm, &mut self.session, &mut self.dom, self.doc) };
     }
 
-    fn setup(&mut self, source: &str) {
+    pub(super) fn setup(&mut self, source: &str) {
         if let Err(error) = self.vm.eval(source) {
             panic!("setup: {error:?}");
         }
@@ -433,6 +433,32 @@ fn t9_bound_read_after_an_unbound_length_is_right() {
     check_rows(&mut page.vm, "T9 unbound", &[("length", "hc.length", "0")]);
     page.bind();
     check_rows(&mut page.vm, "T9 bound", &[("length", "hc.length", "2")]);
+}
+
+#[test]
+fn t9_unbound_read_charges_nothing() {
+    let mut page = Page::new();
+    page.setup(
+        "document.body.appendChild(document.createElement('p')); \
+         var hc = document.getElementsByTagName('p'); \
+         globalThis.len = function () { return hc.length; };",
+    );
+    let (Ok(JsValue::Object(hc)), Ok(JsValue::Object(len))) =
+        (page.vm.eval("hc"), page.vm.eval("len"))
+    else {
+        panic!("setup: hc and len");
+    };
+    page.vm.unbind();
+    let state = |vm: &Vm| {
+        (
+            vm.inner.live_collection_states[&hc].retained_bytes(),
+            vm.inner.gc_bytes_since_last,
+        )
+    };
+    let before = state(&page.vm);
+    let length = page.vm.call(len, JsValue::Undefined, &[]);
+    assert_eq!(length.expect("unbound length"), JsValue::Number(0.0));
+    assert_eq!(state(&page.vm), before, "T9 retained bytes and counter");
 }
 
 // ---------------------------------------------------------------------------

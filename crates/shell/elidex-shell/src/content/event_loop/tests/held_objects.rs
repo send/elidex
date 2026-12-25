@@ -548,3 +548,56 @@ fn t6_walker_refuses_a_step_inside_its_filter_and_steps_again() {
         ],
     );
 }
+
+// ---------------------------------------------------------------------------
+// T12 — held objects while the turns after them collect
+// ---------------------------------------------------------------------------
+
+#[test]
+fn t12_held_objects_work_after_many_turns_of_lists() {
+    // 100 turns over 5,000 nodes charge about 4 MB, more than the GC threshold
+    // of a page this size, so the ends of those turns collect (VM-defined).
+    let mut page = String::from("<canvas id=c width=4 height=4></canvas><div id=h>");
+    page.push_str("<span id=s1></span><span id=s2></span></div>");
+    page.push_str(&"<p></p>".repeat(5000));
+    let (mut state, _browser) = build_test_content_state(&page, "");
+    turn(
+        &mut state,
+        "setup",
+        "globalThis.h = document.getElementById('h'); \
+         globalThis.list = h.querySelectorAll('span'); \
+         globalThis.w = document.createTreeWalker(h, NodeFilter.SHOW_ELEMENT); \
+         globalThis.ctx = document.getElementById('c').getContext('2d'); \
+         ctx.fillStyle = '#ff0000'; \
+         if (list.length !== 2 || w.nextNode().id !== 's1') throw Error('setup'); \
+         globalThis.n = 0; \
+         const id = setInterval(() => { \
+           document.querySelectorAll('*'); \
+           if (++globalThis.n === 100) clearInterval(id); \
+         }, 0);",
+    );
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while state.pipeline.runtime.next_timer_deadline().is_some() {
+        assert!(Instant::now() < deadline, "setup: the interval did not end");
+        let mut frame = Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .expect("setup: a clock over a second old");
+        assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    check(
+        &mut state,
+        "T12 held objects",
+        &[
+            ("setup: the turns ran", "globalThis.n", "100"),
+            ("list", "list.length + list[1].id", "2s2"),
+            ("walker current", "w.currentNode.id", "s1"),
+            ("walker step", "w.nextNode().id", "s2"),
+            (
+                "2D context",
+                "(ctx.fillRect(0, 0, 4, 4), ctx.getImageData(0, 0, 1, 1).data.join())",
+                "255,0,0,255",
+            ),
+        ],
+    );
+}

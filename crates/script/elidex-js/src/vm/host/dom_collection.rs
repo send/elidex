@@ -261,8 +261,17 @@ impl VmInner {
             prototype: Some(proto),
             extensible: true,
         });
-        self.live_collection_states.insert(id, coll);
+        self.insert_collection(id, coll);
         id
+    }
+
+    /// Give the wrapper its row, and charge what the row owns to the GC
+    /// (VM-defined). What a later read adds is charged by [`with_collection`].
+    fn insert_collection(&mut self, id: ObjectId, coll: LiveCollection) {
+        self.gc_bytes_since_last = self
+            .gc_bytes_since_last
+            .saturating_add(coll.retained_bytes());
+        self.live_collection_states.insert(id, coll);
     }
 }
 
@@ -357,7 +366,7 @@ fn alloc_form_collection_wrapper(
         prototype: Some(proto),
         extensible: true,
     });
-    vm.live_collection_states.insert(id, coll);
+    vm.insert_collection(id, coll);
     id
 }
 
@@ -431,7 +440,12 @@ pub(super) fn with_collection<R>(
     let Some(coll) = vm.live_collection_states.get_mut(&id) else {
         return Err(released_error());
     };
-    Ok(f(host.dom_shared(), &vm.strings, coll))
+    let before = coll.retained_bytes();
+    let out = f(host.dom_shared(), &vm.strings, coll);
+    // A live list fills its snapshot at a read, not at allocation.
+    let grown = coll.retained_bytes().saturating_sub(before);
+    vm.gc_bytes_since_last = vm.gc_bytes_since_last.saturating_add(grown);
+    Ok(out)
 }
 
 /// A collection held past the end of its document. VM-defined.

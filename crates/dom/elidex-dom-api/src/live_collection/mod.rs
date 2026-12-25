@@ -252,6 +252,37 @@ impl LiveCollection {
         &self.cached_snapshot
     }
 
+    /// Bytes of heap storage this collection owns: the capacity of its
+    /// snapshot and the heap storage of its filter. A host that collects
+    /// garbage charges this, and the growth of it after a read.
+    #[must_use]
+    pub fn retained_bytes(&self) -> usize {
+        let filter = match &self.filter {
+            CollectionFilter::ByTagName(tag) => tag.capacity(),
+            CollectionFilter::ByClassNames(names) => {
+                names.capacity() * size_of::<DomString>()
+                    + names.iter().map(DomString::heap_bytes).sum::<usize>()
+            }
+            CollectionFilter::ByName(name) => name.heap_bytes(),
+            CollectionFilter::DirectChildrenByTagName(tags) => {
+                tags.capacity() * size_of::<String>()
+                    + tags.iter().map(String::capacity).sum::<usize>()
+            }
+            CollectionFilter::Images
+            | CollectionFilter::Forms
+            | CollectionFilter::Links
+            | CollectionFilter::ChildNodes
+            | CollectionFilter::ElementChildren
+            | CollectionFilter::Snapshot
+            | CollectionFilter::FormControls
+            | CollectionFilter::Options
+            | CollectionFilter::DatalistOptions
+            | CollectionFilter::SelectedOptions
+            | CollectionFilter::TableRows => 0,
+        };
+        self.cached_snapshot.capacity() * size_of::<Entity>() + filter
+    }
+
     /// The filter this collection was created with.
     #[must_use]
     pub fn filter(&self) -> &CollectionFilter {

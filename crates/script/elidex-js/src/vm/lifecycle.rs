@@ -31,11 +31,87 @@ impl Vm {
         //   IndexedDB state maps, the Cache handle names, the WebAssembly
         //   stores and the `CryptoKey` rows.
         //
+        // The wrapper registrations are let go first, and then the collection
+        // below: a getter collection is marked while it is registered, so a
+        // collection that saw its registration would keep its row and reset
+        // the counter.
+        #[cfg(feature = "engine")]
+        {
+            // Retain primary wrapper registrations, including a closed Worker's
+            // weak registration, across batches of the same document. The Entity-keyed and
+            // ObjectId-keyed secondaries (classList / dataset / Attr /
+            // inline+CSSOM style / the `[SameObject]` collections /
+            // `<input>.files` FileList / DataTransferItem / …) all face
+            // the cross-DOM Entity-index aliasing risk (lesson #195):
+            // two `EcsDom::new()` worlds share entity-index space, so a
+            // retained `el2.classList` after a rebind could surface the
+            // previous DOM's cached wrapper.  Clearing them keeps
+            // post-rebind lookups allocate-fresh.
+            //
+            // `Attr` is dropped here although an algorithm reads its
+            // registration (the freeze of a removed attribute, and
+            // `setAttributeNode` of an attribute the element already has), so
+            // those are not met across batches:
+            // `#11-dom-api-attr-entity-model-unification`.
+            //
+            // Document teardown releases primary registrations. A bind to
+            // another World is refused (`WorldBinding`), so the next bracket
+            // resolves a retained registration in the World it was made in.
+            //
+            // The Scope-owned `ServiceWorkerRegistration` / `ServiceWorker`
+            // wrappers are ALSO retained (`#11-per-batch-unbind-document-
+            // lifetime-state`; Codex #459 R2): they are document-lifetime
+            // (their `sw_registrations` backing state + brand maps survive
+            // per-turn), so a page's retained registration must stay
+            // `reg === getRegistration()` across a per-turn unbind (SW §3.2.1
+            // service worker registration object map, `host/service_worker/mod.rs`). Unlike
+            // the Entity-keyed getter wrappers dropped below, these are
+            // `WrapperKey::scope` (String-keyed) → NO cross-DOM aliasing risk,
+            // so retaining them is safe without world_id / agent-scoped EcsDom.
+            // Released at `teardown_document` (the whole registration unit —
+            // data + brand + wrapper — clears together at document destruction).
+            //
+            // This one retain also covers caches the prior per-field
+            // clears OMITTED — `validity_state` / `options_collection` /
+            // `form_controls_collection` (Entity-keyed) and the FileList
+            // (ObjectId-keyed) were never cleared on unbind despite
+            // carrying the identical cross-DOM aliasing risk.  Folding
+            // them in is a net cross-DOM-safety improvement, not a
+            // behaviour regression.
+            if let Some(hd) = self.inner.host_data.as_deref_mut() {
+                use super::wrapper_intern::WrapperKind;
+                hd.wrapper_store.retain(|key, _| {
+                    key.kind.is_primary()
+                    || matches!(key.kind, WrapperKind::StyleSheet | WrapperKind::RootRuleList)
+                    // IDs allocated after binding start at this VM's watermark.
+                    // This assumes sessions have no IDs preallocated by a different VM.
+                    // Keep weak entries for deletion and same-DOM reuse.
+                    || matches!(key.subkey, super::wrapper_intern::WrapperSubkey::RuleId(_))
+                    || matches!(
+                        key.kind,
+                        WrapperKind::ServiceWorkerRegistration | WrapperKind::ServiceWorker
+                    )
+                    // A held 2D context is a valid receiver through this
+                    // registration (`require_2d_context`).
+                    || matches!(
+                        key.kind,
+                        WrapperKind::Canvas2dContext | WrapperKind::OffscreenCanvas2dContext
+                    )
+                });
+            }
+        }
         // The host bracket also unbinds while unwinding a Rust panic.
         // A later bracket must be able to start a fresh outer turn.
         #[cfg(feature = "engine")]
         if std::thread::panicking() {
             self.inner.task_turn = super::host::pending_tasks::TaskTurn::Idle;
+        } else if self.inner.is_bound() {
+            // The end of a bracket is the one point of a turn where nothing
+            // runs. A turn that allocates only inside natives has collected
+            // nothing, as GC is off in them. Bound, because unbound the GC
+            // keeps what it cannot ask the host about.
+            debug_assert!(self.inner.execution_context_stack_is_empty());
+            self.inner.collect_if_over_threshold(0);
         }
         if let Some(hd) = self.inner.host_data.as_deref_mut() {
             // D-8 PR-A2 — clear the `MutationBridge` from `EcsDom`
@@ -127,68 +203,6 @@ impl Vm {
             } = self.inner.get_object_mut(global_id).kind
             {
                 *entity_bits = 0;
-            }
-            // Retain primary wrapper registrations, including a closed Worker's
-            // weak registration, across batches of the same document. The Entity-keyed and
-            // ObjectId-keyed secondaries (classList / dataset / Attr /
-            // inline+CSSOM style / the `[SameObject]` collections /
-            // `<input>.files` FileList / DataTransferItem / …) all face
-            // the cross-DOM Entity-index aliasing risk (lesson #195):
-            // two `EcsDom::new()` worlds share entity-index space, so a
-            // retained `el2.classList` after a rebind could surface the
-            // previous DOM's cached wrapper.  Clearing them keeps
-            // post-rebind lookups allocate-fresh.
-            //
-            // `Attr` is dropped here although an algorithm reads its
-            // registration (the freeze of a removed attribute, and
-            // `setAttributeNode` of an attribute the element already has), so
-            // those are not met across batches:
-            // `#11-dom-api-attr-entity-model-unification`.
-            //
-            // Document teardown releases primary registrations. A bind to
-            // another World is refused (`WorldBinding`), so the next bracket
-            // resolves a retained registration in the World it was made in.
-            //
-            // The Scope-owned `ServiceWorkerRegistration` / `ServiceWorker`
-            // wrappers are ALSO retained (`#11-per-batch-unbind-document-
-            // lifetime-state`; Codex #459 R2): they are document-lifetime
-            // (their `sw_registrations` backing state + brand maps survive
-            // per-turn), so a page's retained registration must stay
-            // `reg === getRegistration()` across a per-turn unbind (SW §3.2.1
-            // service worker registration object map, `host/service_worker/mod.rs`). Unlike
-            // the Entity-keyed getter wrappers dropped below, these are
-            // `WrapperKey::scope` (String-keyed) → NO cross-DOM aliasing risk,
-            // so retaining them is safe without world_id / agent-scoped EcsDom.
-            // Released at `teardown_document` (the whole registration unit —
-            // data + brand + wrapper — clears together at document destruction).
-            //
-            // This one retain also covers caches the prior per-field
-            // clears OMITTED — `validity_state` / `options_collection` /
-            // `form_controls_collection` (Entity-keyed) and the FileList
-            // (ObjectId-keyed) were never cleared on unbind despite
-            // carrying the identical cross-DOM aliasing risk.  Folding
-            // them in is a net cross-DOM-safety improvement, not a
-            // behaviour regression.
-            if let Some(hd) = self.inner.host_data.as_deref_mut() {
-                use super::wrapper_intern::WrapperKind;
-                hd.wrapper_store.retain(|key, _| {
-                    key.kind.is_primary()
-                        || matches!(key.kind, WrapperKind::StyleSheet | WrapperKind::RootRuleList)
-                        // IDs allocated after binding start at this VM's watermark.
-                        // This assumes sessions have no IDs preallocated by a different VM.
-                        // Keep weak entries for deletion and same-DOM reuse.
-                        || matches!(key.subkey, super::wrapper_intern::WrapperSubkey::RuleId(_))
-                        || matches!(
-                            key.kind,
-                            WrapperKind::ServiceWorkerRegistration | WrapperKind::ServiceWorker
-                        )
-                        // A held 2D context is a valid receiver through this
-                        // registration (`require_2d_context`).
-                        || matches!(
-                            key.kind,
-                            WrapperKind::Canvas2dContext | WrapperKind::OffscreenCanvas2dContext
-                        )
-                });
             }
             // D-9 events-modern-input (slot
             // `#11-events-modern-input`).  Three state tables hold
