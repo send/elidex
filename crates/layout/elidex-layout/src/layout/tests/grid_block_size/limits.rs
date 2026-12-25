@@ -98,9 +98,9 @@ fn several_rows() {
         = min-height, no item
         G;position:relative;min-height:300px;grid-template-rows:minmax(10px,100px) 1fr{ABS;grid-row:1 / 2}{ABS;grid-row:2 / 3}
         0 0 300 300 | 0 0 300 100 | 0 100 300 200
-        = min-height, a percentage row: FB-2 of docs/plans/2026-12-flex-baselines.md
+        = min-height, a percentage row
         G;min-height:300px;grid-template-rows:10% 20px{20}{20}
-        0 0 300 300 | 0 0 300 20 | 0 20 300 20
+        0 0 300 300 | 0 0 300 30 | 0 30 300 20
         = min-height, a 0fr row
         G;min-height:300px;grid-template-rows:0fr 20px{40}{10}
         0 0 300 300 | 0 0 300 40 | 0 40 300 20
