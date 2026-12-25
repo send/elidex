@@ -893,13 +893,8 @@ fn options_collection_unbound_fallback_uses_options_prototype() {
 
 #[test]
 fn options_collection_methods_no_op_when_state_cleared() {
-    // Regression: `Vm::unbind` clears `live_collection_states`, so
-    // any HTMLOptionsCollection wrapper retained across the unbind
-    // boundary must behave like other inert post-unbind collection
-    // wrappers (return defaults / no-op) rather than throw "Illegal
-    // invocation".  Simulate by clearing `live_collection_states`
-    // between two evals — `add` / `remove` / `length=` /
-    // `selectedIndex=` should all pass through without throwing.
+    // An HTMLOptionsCollection wrapper held across `unbind` is inert while
+    // the VM stays unbound: its row is kept, and is not read (VM-defined).
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -908,15 +903,14 @@ fn options_collection_methods_no_op_when_state_cleared() {
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    // Allocate the options wrapper into a global, then clear the
-    // backing state so the wrapper goes inert.
+    // Allocate the options wrapper into a global, then unbind.
     vm.eval(
         "globalThis.s = document.createElement('option'); \
          globalThis.sel = document.createElement('select'); \
          globalThis.opts = sel.options;",
     )
     .unwrap();
-    vm.inner.live_collection_states.clear();
+    vm.unbind();
     // Each method should land in the inert branch and return its
     // default (Undefined) without throwing.  Test all four mutable
     // members (add / remove / length= / selectedIndex=).
@@ -936,7 +930,6 @@ fn options_collection_methods_no_op_when_state_cleared() {
     };
     let out = vm.inner.strings.get_utf8(sid);
     assert_eq!(out, "no-throw");
-    vm.unbind();
 }
 
 #[test]

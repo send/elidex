@@ -157,6 +157,8 @@ pub(crate) struct FlexItem {
     /// Flex base size before min/max clamping (CSS Flexbox §9.2 step 3). It is negative where
     /// `border-box` edges are larger than the specified size.
     pub(crate) flex_base_size: f32,
+    /// Whether the flex basis is a size, and not that of the content (CSS Flexbox 1 §9.8 item 2).
+    pub(crate) basis_is_definite: bool,
     /// Hypothetical main size: flex base size clamped by min/max (§9.5 step 5).
     pub(crate) hypo_main: f32,
     /// Max-content contribution (§9.9.3) without edges, where the container's size needs it.

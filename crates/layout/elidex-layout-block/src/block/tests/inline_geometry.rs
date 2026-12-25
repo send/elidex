@@ -203,7 +203,7 @@ fn a_vertical_box_is_sized_on_its_own_axis() {
 
     let mut indefinite = in_block(&fonts, None, LTR);
     assert_eq!(vertical(&style, &indefinite)[0], 1200.0);
-    indefinite.available_height_if_indefinite = Some(500.0);
+    indefinite.available_height_if_indefinite = Some((500.0, crate::SizeOrigin::Set));
     assert_eq!(vertical(&style, &indefinite)[0], 500.0);
 }
 

@@ -561,7 +561,8 @@ pub(super) fn oc_canvas_back_ref_getter(
     _: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let entity = require_offscreen_canvas_2d_context(ctx, this, "canvas")?;
-    // Cached at ctor; if unbinding has cleared it, return null (defensive).
+    // Cached at ctor. The registration check above has passed, so the document
+    // is not released; null is defensive.
     let wrapper = ctx
         .host()
         .get_cached_wrapper(entity)

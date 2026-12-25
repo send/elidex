@@ -530,7 +530,10 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
                         elidex_plugin::WritingModeContext::default(),
                     ),
                     containing: CssSize::width_only(300.),
-                    available_height_if_indefinite: Some(200.),
+                    available_height_if_indefinite: Some((
+                        200.,
+                        elidex_layout_block::SizeOrigin::Set,
+                    )),
                     ..input
                 };
                 dispatch_layout_child(&mut dom, grid, &input);

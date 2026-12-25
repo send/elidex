@@ -252,6 +252,44 @@ impl LiveCollection {
         &self.cached_snapshot
     }
 
+    /// Bytes of heap storage the snapshot owns. This is the part of
+    /// [`Self::retained_bytes`] that a read can change.
+    #[must_use]
+    pub fn snapshot_bytes(&self) -> usize {
+        self.cached_snapshot.capacity() * size_of::<Entity>()
+    }
+
+    /// Bytes of heap storage this collection owns: [`Self::snapshot_bytes`]
+    /// and the heap storage of its filter. A host that collects garbage
+    /// charges this once, and then what a read adds to the snapshot.
+    #[must_use]
+    pub fn retained_bytes(&self) -> usize {
+        let filter = match &self.filter {
+            CollectionFilter::ByTagName(tag) => tag.capacity(),
+            CollectionFilter::ByClassNames(names) => {
+                names.capacity() * size_of::<DomString>()
+                    + names.iter().map(DomString::heap_bytes).sum::<usize>()
+            }
+            CollectionFilter::ByName(name) => name.heap_bytes(),
+            CollectionFilter::DirectChildrenByTagName(tags) => {
+                tags.capacity() * size_of::<String>()
+                    + tags.iter().map(String::capacity).sum::<usize>()
+            }
+            CollectionFilter::Images
+            | CollectionFilter::Forms
+            | CollectionFilter::Links
+            | CollectionFilter::ChildNodes
+            | CollectionFilter::ElementChildren
+            | CollectionFilter::Snapshot
+            | CollectionFilter::FormControls
+            | CollectionFilter::Options
+            | CollectionFilter::DatalistOptions
+            | CollectionFilter::SelectedOptions
+            | CollectionFilter::TableRows => 0,
+        };
+        self.snapshot_bytes() + filter
+    }
+
     /// The filter this collection was created with.
     #[must_use]
     pub fn filter(&self) -> &CollectionFilter {

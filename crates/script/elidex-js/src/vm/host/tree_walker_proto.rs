@@ -38,6 +38,7 @@ use elidex_dom_api::traversal::{
 use elidex_ecs::Entity;
 use elidex_script_session::ScriptFailure;
 
+use super::super::host_data::TreeWalkerState;
 use super::super::shape;
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
@@ -193,15 +194,8 @@ fn native_tree_walker_get_root(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let walker_id = require_tree_walker_receiver(ctx, this, "root")?;
-    let root = ctx
-        .host()
-        .tree_walker_states
-        .get(&walker_id)
-        .map(|s| s.root);
-    match root {
-        Some(e) => Ok(JsValue::Object(ctx.vm.create_element_wrapper(e))),
-        None => Err(walker_detached_error("root")),
-    }
+    let root = require_walker_state(ctx, walker_id, "root")?.root;
+    Ok(JsValue::Object(ctx.vm.create_element_wrapper(root)))
 }
 
 fn native_tree_walker_get_what_to_show(
@@ -210,17 +204,10 @@ fn native_tree_walker_get_what_to_show(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let walker_id = require_tree_walker_receiver(ctx, this, "whatToShow")?;
-    // Copilot R10: a missing state-table entry signals a detached
-    // wrapper (post-`Vm::unbind()` / cleared state).  Return the
-    // same detached error as `root` / `currentNode` rather than
-    // pretending whatToShow is 0 (which a JS caller can mistake
-    // for "filter disabled" rather than "iterator is dead").
-    let mask = ctx
-        .host()
-        .tree_walker_states
-        .get(&walker_id)
-        .map(|s| s.what_to_show)
-        .ok_or_else(|| walker_detached_error("whatToShow"))?;
+    // Copilot R10: a detached walker throws rather than pretending
+    // whatToShow is 0 (which a JS caller can mistake for "filter
+    // disabled" rather than "iterator is dead").
+    let mask = require_walker_state(ctx, walker_id, "whatToShow")?.what_to_show;
     Ok(JsValue::Number(f64::from(mask)))
 }
 
@@ -230,13 +217,8 @@ fn native_tree_walker_get_filter(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let walker_id = require_tree_walker_receiver(ctx, this, "filter")?;
-    // Copilot R10: same detached-wrapper handling as whatToShow.
-    let state = ctx
-        .host()
-        .tree_walker_states
-        .get(&walker_id)
-        .ok_or_else(|| walker_detached_error("filter"))?;
-    Ok(match state.filter_object_id {
+    let filter = require_walker_state(ctx, walker_id, "filter")?.filter_object_id;
+    Ok(match filter {
         Some(bits) => JsValue::Object(ObjectId(bits as u32)),
         None => JsValue::Null,
     })
@@ -248,15 +230,8 @@ fn native_tree_walker_get_current_node(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let walker_id = require_tree_walker_receiver(ctx, this, "currentNode")?;
-    let entity = ctx
-        .host()
-        .tree_walker_states
-        .get(&walker_id)
-        .map(|s| s.current);
-    match entity {
-        Some(e) => Ok(JsValue::Object(ctx.vm.create_element_wrapper(e))),
-        None => Err(walker_detached_error("currentNode")),
-    }
+    let current = require_walker_state(ctx, walker_id, "currentNode")?.current;
+    Ok(JsValue::Object(ctx.vm.create_element_wrapper(current)))
 }
 
 fn native_tree_walker_set_current_node(
@@ -265,16 +240,9 @@ fn native_tree_walker_set_current_node(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let walker_id = require_tree_walker_receiver(ctx, this, "currentNode")?;
-    // Copilot R12: detached-state check BEFORE node coercion.
-    //   1. `require_node_arg` dereferences `ctx.host().dom()`, which
-    //      panics if the wrapper is retained across `Vm::unbind()`.
-    //   2. Consistency with the getter + traversal methods, which all
-    //      surface `walker_detached_error` when the state entry is
-    //      missing.  Without this gate the setter silently swallows the
-    //      assignment instead.
-    if ctx.host_if_bound().is_none() || !ctx.host().tree_walker_states.contains_key(&walker_id) {
-        return Err(walker_detached_error("currentNode"));
-    }
+    // Copilot R12: the check comes BEFORE node coercion, which
+    // dereferences `ctx.host().dom()`.
+    require_walker_state(ctx, walker_id, "currentNode")?;
     let value = args.first().copied().unwrap_or(JsValue::Undefined);
     let entity = super::node_proto::require_node_arg(ctx, value, "currentNode")?;
     let host = ctx.host();
@@ -292,6 +260,18 @@ fn walker_detached_error(method: &str) -> VmError {
     VmError::type_error(format!(
         "Failed to read '{method}' on 'TreeWalker': the walker has been detached."
     ))
+}
+
+/// The walker's row, for every member. Unbound, or bound without a row (the
+/// document was released), is the detached error. VM-defined.
+fn require_walker_state<'a>(
+    ctx: &'a mut NativeContext<'_>,
+    walker_id: u64,
+    method: &str,
+) -> Result<&'a mut TreeWalkerState, VmError> {
+    ctx.host_if_bound()
+        .and_then(|host| host.tree_walker_states.get_mut(&walker_id))
+        .ok_or_else(|| walker_detached_error(method))
 }
 
 /// Common scaffold: brand-check + active-flag set + run `step` with
@@ -315,17 +295,14 @@ where
     ) -> Result<Option<Entity>, FilterError>,
 {
     let walker_id = require_tree_walker_receiver(ctx, this, method)?;
-    // Active-flag check (§6.3 step 2).
+    let invalid_state = ctx.vm.well_known.dom_exc_invalid_state_error;
     let (root, what_to_show, filter_id, current) = {
-        let host = ctx.host();
-        let state = host
-            .tree_walker_states
-            .get_mut(&walker_id)
-            .ok_or_else(|| walker_detached_error(method))?;
+        // Before the active flag is read or set.
+        let state = require_walker_state(ctx, walker_id, method)?;
         // DOM §6 *filter a node* step 1; moves to elidex-dom-api under #11-traversal-filter-active-flag-in-host.
         if state.active {
             return Err(VmError::dom_exception(
-                ctx.vm.well_known.dom_exc_invalid_state_error,
+                invalid_state,
                 format!("Failed to execute '{method}' on 'TreeWalker': filter is already active."),
             ));
         }

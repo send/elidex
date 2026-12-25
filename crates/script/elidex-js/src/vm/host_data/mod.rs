@@ -374,6 +374,10 @@ mod engine_feature {
         /// walker's `currentNode` is allowed to go stale and
         /// recovers lazily on the next traversal call.  See plan
         /// v4 §A-NI-1 Round 2 IMP-2 verification.
+        ///
+        /// Document-lifetime (VM-defined): `Vm::unbind` keeps this and
+        /// `tree_walker_instances`, and `release_document_state` clears
+        /// both.
         pub(crate) tree_walker_states: HashMap<u64, TreeWalkerState>,
         /// Per-walker wrapper `ObjectId` cache.  Sweep tail prunes
         /// dead entries.
@@ -537,7 +541,8 @@ mod engine_feature {
         pub filter_object_id: Option<u64>,
         /// `currentNode` per spec §6.4.
         pub current: Entity,
-        /// Active-flag for filter re-entrancy detection (§6.3 step 2).
+        /// Active flag for filter re-entrancy detection (DOM §6 *filter a
+        /// node* step 1).
         pub active: bool,
     }
 

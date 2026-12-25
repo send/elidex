@@ -6,7 +6,10 @@ use super::super::value::{
     JsValue, NativeContext, ObjectId, ObjectKind, Property, PropertyKey, StringId, VmError,
 };
 use super::super::VmInner;
+use super::dom_collection::released_error;
+use super::html_options_collection::{options_list, OptionsList};
 use super::named_property_exotic::visible_for_get;
+use elidex_ecs::Entity;
 
 pub(in crate::vm) fn supports(kind: &ObjectKind) -> bool {
     match kind {
@@ -59,10 +62,10 @@ fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmEr
         ObjectKind::HtmlCollection | ObjectKind::NodeList => {
             let is_html_collection = matches!(ctx.get_object(id).kind, ObjectKind::HtmlCollection);
             let (len, names) = super::dom_collection::with_collection(
-                &mut ctx,
+                ctx.vm,
                 id,
                 (0, Vec::new()),
-                |dom, coll| {
+                |dom, _, coll| {
                     let len = coll.length(dom);
                     let names = if is_html_collection {
                         coll.supported_names(dom)
@@ -71,7 +74,7 @@ fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmEr
                     };
                     (len, names)
                 },
-            );
+            )?;
             return Ok((
                 len,
                 names
@@ -187,24 +190,32 @@ pub(in crate::vm) fn descriptor(
     if !named_only(&vm.get_object(id).kind) {
         // Web IDL §3.9.1. HTMLOptionsCollection has an indexed setter
         // but inherits the read-only HTMLCollection named getter.
-        prop.writable = index && has_indexed_setter(vm, id);
+        prop.writable = index && indexed_setter(vm, id)?.is_some();
         prop.enumerable = index;
     }
     Ok(Some(prop))
 }
 
-fn has_indexed_setter(vm: &VmInner, id: ObjectId) -> bool {
-    vm.live_collection_states
-        .get(&id)
-        .is_some_and(|coll| matches!(coll.filter(), elidex_dom_api::CollectionFilter::Options))
+/// The `<select>` behind the object's indexed setter, if it has one. A released
+/// collection throws, and an unbound one has none. VM-defined.
+fn indexed_setter(vm: &VmInner, id: ObjectId) -> Result<Option<Entity>, VmError> {
+    match options_list(vm, id) {
+        OptionsList::Select(select) => Ok(Some(select)),
+        OptionsList::Released => Err(released_error()),
+        OptionsList::NotCollection
+        | OptionsList::Unbound
+        | OptionsList::Snapshot
+        | OptionsList::Other => Ok(None),
+    }
 }
 
-fn set_option(vm: &mut VmInner, id: ObjectId, index: u32, value: JsValue) -> Result<bool, VmError> {
-    let select = vm
-        .live_collection_states
-        .get(&id)
-        .and_then(elidex_dom_api::LiveCollection::root)
-        .ok_or_else(|| VmError::type_error("Detached options collection"))?;
+fn set_option(
+    vm: &mut VmInner,
+    id: ObjectId,
+    select: Entity,
+    index: u32,
+    value: JsValue,
+) -> Result<bool, VmError> {
     let option = match value {
         JsValue::Null | JsValue::Undefined => JsValue::Null,
         JsValue::Object(o) if matches!(vm.get_object(o).kind, ObjectKind::HostObject { .. }) => {
@@ -244,9 +255,9 @@ pub(in crate::vm) fn try_set_index(
     let Some(index) = parse_array_index_u32(vm.strings.get(sid)) else {
         return Ok(false);
     };
-    if has_indexed_setter(vm, id) {
+    if let Some(select) = indexed_setter(vm, id)? {
         if same_receiver {
-            return set_option(vm, id, index, value);
+            return set_option(vm, id, select, index, value);
         }
     } else if supports_key(vm, id, sid)? {
         return Err(vm.read_only_error(key));
@@ -269,10 +280,10 @@ pub(in crate::vm) fn try_define(
     let obj = vm.get_object(id);
     if !named_only(&obj.kind) {
         if let Some(index) = parse_array_index_u32(vm.strings.get(sid)) {
-            if !has_indexed_setter(vm, id) {
+            let Some(select) = indexed_setter(vm, id)? else {
                 return Ok(Definition::Refused("Cannot define read-only index"));
-            }
-            set_option(vm, id, index, data()?)?;
+            };
+            set_option(vm, id, select, index, data()?)?;
             return Ok(Definition::Accepted);
         }
     }
