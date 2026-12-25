@@ -256,7 +256,7 @@ fn parse_compound_selector(
     let _ = input.try_parse(|i| -> Result<(), ()> {
         match i.next_including_whitespace().map_err(|_| ())? {
             Token::Ident(ref name) => {
-                components.push(SelectorComponent::Tag(name.to_ascii_lowercase()));
+                components.push(SelectorComponent::Tag(name.as_ref().into()));
                 specificity.tag = specificity.tag.saturating_add(1);
                 Ok(())
             }
@@ -294,7 +294,7 @@ fn parse_compound_selector(
                     }
                     Token::SquareBracketBlock => {
                         i.parse_nested_block(|block| {
-                            let name = block.expect_ident()?.as_ref().to_ascii_lowercase();
+                            let name = block.expect_ident()?.as_ref().into();
                             let Ok((matcher, case)) = parse_attribute_matcher(block) else {
                                 return Err(block.new_custom_error(()));
                             };
@@ -366,38 +366,6 @@ fn parse_compound_selector(
 fn adjacent_ident<'a>(input: &'a mut Parser) -> Result<&'a str, ()> {
     match input.next_including_whitespace().map_err(|_| ())? {
         Token::Ident(name) => Ok(name.as_ref()),
-        _ => Err(()),
-    }
-}
-
-// Selectors 4 §3.9: unsupported names invalidate the selector list.
-// Reject them here so neither a sibling selector nor negation can hide one.
-fn parse_pseudo_class(lower_name: &str) -> Result<PseudoClass, ()> {
-    match lower_name {
-        "root" => Ok(PseudoClass::Root),
-        "first-child" => Ok(PseudoClass::FirstChild),
-        "last-child" => Ok(PseudoClass::LastChild),
-        "only-child" => Ok(PseudoClass::OnlyChild),
-        "first-of-type" => Ok(PseudoClass::FirstOfType),
-        "last-of-type" => Ok(PseudoClass::LastOfType),
-        "only-of-type" => Ok(PseudoClass::OnlyOfType),
-        "empty" => Ok(PseudoClass::Empty),
-        "hover" => Ok(PseudoClass::Hover),
-        "focus" => Ok(PseudoClass::Focus),
-        "active" => Ok(PseudoClass::Active),
-        "link" => Ok(PseudoClass::Link),
-        "visited" => Ok(PseudoClass::Visited),
-        "disabled" => Ok(PseudoClass::Disabled),
-        "enabled" => Ok(PseudoClass::Enabled),
-        "indeterminate" => Ok(PseudoClass::Indeterminate),
-        "valid" => Ok(PseudoClass::Valid),
-        "invalid" => Ok(PseudoClass::Invalid),
-        "checked" => Ok(PseudoClass::Checked),
-        "required" => Ok(PseudoClass::Required),
-        "optional" => Ok(PseudoClass::Optional),
-        "read-only" => Ok(PseudoClass::ReadOnly),
-        "read-write" => Ok(PseudoClass::ReadWrite),
-        "defined" => Ok(PseudoClass::Defined),
         _ => Err(()),
     }
 }
@@ -593,7 +561,7 @@ fn parse_pseudo(
             }
         }
 
-        let pseudo = parse_pseudo_class(&pseudo_name)?;
+        let pseudo = PseudoClass::parse(&pseudo_name)?;
         components.push(SelectorComponent::PseudoClass(pseudo));
         specificity.class = specificity.class.saturating_add(1);
     }

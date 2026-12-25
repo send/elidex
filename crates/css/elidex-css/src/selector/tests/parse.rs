@@ -382,7 +382,7 @@ fn parse_slotted_selector() {
     assert_eq!(
         sel.components,
         vec![SelectorComponent::Slotted(vec![SelectorComponent::Tag(
-            "div".to_string()
+            "div".into()
         )])]
     );
     // ::slotted(div) specificity = (0, 0, 1) + (0, 0, 1) = (0, 0, 2).

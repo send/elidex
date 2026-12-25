@@ -64,19 +64,11 @@ pub struct CssRule {
     /// `let r = sheet.cssRules[1]; sheet.deleteRule(0); r.cssText`
     /// continues to address the right rule.
     pub rule_id: u64,
-    /// Raw source text of this rule (selector list + declaration block,
-    /// trimmed). Captured at parse time and used to back CSSOM
-    /// `CSSStyleRule.cssText` (read) and `CSSStyleSheet` re-serialisation
-    /// when `insertRule` / `deleteRule` writes back to `<style>.textContent`.
-    /// Selector and declaration serialisation are not implemented; storing
-    /// the source text avoids the round-trip.
+    /// Owner write-back retains the parsed source, including branches
+    /// discarded by forgiving selector-list parsing.
     pub source_text: String,
-    /// Raw selector portion of the rule's source text (everything
-    /// before the opening `{`, trimmed). Captured separately from
-    /// [`Self::source_text`] so CSSOM `CSSStyleRule.selectorText`
-    /// returns the spec-correct slice without a `split_once('{')`
-    /// heuristic — the heuristic mis-slices selectors that contain
-    /// `{` inside an attribute value (e.g. `[data-x="{"]`).
+    /// Original prelude prefix of [`Self::source_text`]. Its length locates
+    /// the body even if an attribute string contains an opening brace.
     pub selector_text: String,
     /// Innermost conditional group in the owning stylesheet.
     pub parent: Option<GroupId>,
@@ -340,10 +332,23 @@ impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
     }
 }
 
+/// CSS Syntax 3 §4.3.7. An odd run of backslashes consumes the first
+/// following space or tab as part of the identifier. Keep that byte
+/// when trimming the whitespace before the opening brace.
+fn selector_source(text: &str) -> &str {
+    let text = text.trim_start_matches(crate::css_whitespace);
+    let trimmed = text.trim_end_matches(crate::css_whitespace);
+    if matches!(text.as_bytes().get(trimmed.len()), Some(b' ' | b'\t'))
+        && trimmed.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1
+    {
+        &text[..=trimmed.len()]
+    } else {
+        trimmed
+    }
+}
+
 impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
-    /// `(selectors, selector_text)` — `selector_text` is captured raw so
-    /// CSSOM `CSSStyleRule.cssText` / `selectorText` can return the source
-    /// text without re-implementing selector serialisation.
+    /// Capture the original prelude separately for owner write-back.
     type Prelude = (Vec<Selector>, String);
     /// Sentinel (`()`): the produced [`CssRule`] is pushed into `self.sheet.rules`
     /// (tagged with the enclosing conditional group), not returned — see the
@@ -357,7 +362,7 @@ impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
     ) -> Result<Self::Prelude, ParseError<'i, ()>> {
         let start_pos = input.position();
         let selectors = parse_selector_list(input).map_err(|()| input.new_custom_error(()))?;
-        let selector_text = crate::trim_css(input.slice_from(start_pos)).to_string();
+        let selector_text = selector_source(input.slice_from(start_pos)).to_string();
         Ok((selectors, selector_text))
     }
 

@@ -204,7 +204,7 @@ fn match_simple<'s>(
         SelectorComponent::Not(inner) => !local(inner, entity, dom, host, mode)?,
         SelectorComponent::Universal => true,
         SelectorComponent::HtmlNamespace => dom.is_html_namespace(entity),
-        SelectorComponent::Tag(tag) => dom.has_tag(entity, tag),
+        SelectorComponent::Tag(tag) => dom.has_tag(entity, tag.html_key()),
         SelectorComponent::Class(class) => dom
             .world()
             .get::<&Attributes>(entity)
@@ -273,7 +273,7 @@ fn match_simple<'s>(
             name,
             matcher,
             case,
-        } => match_attr(name, matcher.as_ref(), *case, entity, dom),
+        } => match_attr(name.html_key(), matcher.as_ref(), *case, entity, dom),
         SelectorComponent::Host | SelectorComponent::HostFunction(_) => {
             matches!(host, Some(Host::Shadow(id) | Host::Slotted(id)) if id == entity)
                 && match component {

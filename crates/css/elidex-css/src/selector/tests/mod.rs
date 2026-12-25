@@ -9,6 +9,7 @@ mod matching;
 mod parse;
 mod positions;
 mod selector_is;
+mod serialization;
 mod specificity;
 mod typed;
 
