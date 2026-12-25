@@ -5,36 +5,12 @@ Draft, 2026-12-26. Base `aa9f4e6a1`. Implements the sheet-location part of
 contract for document base changes is still open (U3). No image request is
 issued by this change.
 
-## §0. Two decisions at the read boundary
+## §0. Sheet location and screen reuse
 
-**Freshness belongs to the engine.** A live declaration's value is read in
-`elidex-dom-api/src/computed_style.rs::GetComputedStyle`. For the canonical
-names `background-image` and `background`, request current style through
-SessionCore before borrowing ComputedStyle. Add `refresh_style` (NEW) to the
-existing LayoutReader contract in `elidex-script-session/src/session.rs` and
-forward it through SessionCore. The sole production implementation, ScreenRead
-in `elidex-shell/src/lib.rs`, shares the existing update path with geometry
-and rendered text. There is no property dispatch or sheet resolution in the VM.
-
-Keep this refresh separate from the used-value test. On a read, use the existing `Screen::current` query with FrameDuties::Open.
-On a hit retain its test-only forced comparison. On a miss follow the same
-capture, begin, animation sampling and finish path as the `update_layout` method of ScreenRead.
-The current pass couples style and layout, so a miss can run layout. The
-property still takes its computed value. Do not invoke geometry applicability,
-add it to `needs_screen_geometry`, mark frame duties done, build a list, collect
-image demand, run script or dispatch an event. When the renderer can publish
-style separately, the same reader contract can request only that stage.
-
-Apply the existing target eligibility check at the read, including rechecking
-flat-tree membership after the refresh. Keep the existing empty result for a
-nonparticipant. A session without a rendering owner can read only supplied
-style, as in the WPT harness after its explicit style pass. Do not invent a
-document URL or a renderer for that case. Keep the CSSOM pseudo argument and
-browsing-context support at their existing boundaries. This PR does not change
-which objects can be queried. Test the live object with getPropertyValue,
-including an object obtained before the edit. Use the existing property-name handling
-for both the freshness decision and serialization. Do not refresh all properties
-or use the geometry decision to identify a background read.
+Keep the existing CSSOM read path and eligibility checks. After the normal
+screen update or a geometry read that updates layout, a held declaration
+serializes the published computed value for background-image and background.
+This change adds no synchronous style update on a property read.
 
 **One reuse decision.** Extend `screen.rs::Inputs.links` from the projection
 (version, source Arc identity) to (version, source Arc identity, final href by
@@ -44,13 +20,13 @@ preserve the version and source allocation but change only the final location.
 It must miss. An equal href in a new allocation must compare equal. Store
 the captured string once per snapshot and compare the live borrowed string
 on the hit path. Allow the snapshot projection to compare by reference for
-this row so an unchanged CSSOM read need not allocate one string per link.
+this row so an unchanged screen check need not allocate one string per link.
 Keep source identity checks for same-version source replacements.
 
 The location belongs to style inputs. The document's normal update reason
 still schedules screen work. The only production loader attachment at this
 base occurs before publication. A synthetic raw replacement in the test calls
-the read and update explicitly. A future dynamic link publisher must also
+the update explicitly. A future dynamic link publisher must also
 schedule the owning document's update. Do not manufacture a DOM mutation
 when updating the derived sheet cache.
 
@@ -71,6 +47,8 @@ is named in elidex-css and elidex-style. The parser receives no DOM reference.
 Audit the constructors of Stylesheet, CascadeEntry and the collection stamp
 including test fixtures. Use a missing location for unattached parser input.
 A malformed attached location must not silently switch to the document base.
+
+On this base, the `parse_prelude` method of RuleListParser in `elidex-css/src/parser.rs` rejects `@import`, so there are no imported sheets to handle.
 
 ### §1.1 Collection, invalidation and specified values
 
@@ -128,14 +106,14 @@ the resulting URL. No URL joining during painting or serialization.
 | Declaration × substitution | The declaration receiving substituted tokens determines the URL. Specified text survives | V1, V2 |
 | Cascade × scope | Priority remains unchanged. No adjacent sheet or losing layer supplies provenance | V2, V3 |
 | Inheritance × location | A child does not rebase an inherited list | V4 |
-| Read timing × publication | A held CSSOM object answers before the next frame. Reads leave frame duties open | S1, S2 |
+| CSSOM × eligibility | Warm reads add no pass. Disconnected declarations are empty | S2 |
 | Resolution failure × serialization | Failure is local to one layer. Local and empty references preserve their special form | U4 |
 | Derived state × lifecycle | A cached parse or reused owner never lends location to another owner | L2, L3 |
 
 ## §3. Spec coverage map
 
 These five modules describe one value from its declaration to its first
-observable read. Shipping the location without the reuse check would leave
+observable read after publication. Shipping the location without the reuse check would leave
 a stale value on a cache hit. Keep both in this slice. U3 and all image work
 remain separate. The section names below are from webref.
 
@@ -180,10 +158,17 @@ particular do not substitute the top-level URL for embedded, inline, shadow or
 synthetic inputs. U3 remains open under
 [the document-base program](2026-12-document-base-url-umbrella.md).
 Once its invalidation contract lands, take the effective base from the
-document owner's existing functions at both initial and subsequent reads,
-extend the style input row and run U3 in the same task as the base change.
+document owner's existing functions and extend the style input row.
 The common URL step will take that supplied base where no sheet base or
-location applies. This PR makes no claim about U3 completion.
+location applies.
+
+After PR 1, a separate L1 change under
+`#11-forced-style-layout-flush-on-script-read` will use one read path for
+all properties without a property-name table. Before choosing the design,
+measure cost per read over 1,000 unchanged reads on a 5,000-element document
+and compare with repeated alternating writes and reads on the same fixture.
+The same-task guarantee in Document images §4 and U3 requires that follow-up.
+U3 also requires document-base invalidation.
 
 ## §5. Acceptance and verification
 
@@ -194,19 +179,18 @@ comparisons.
 | Cell | Fixture | Expected observation |
 |---|---|---|
 | L1 | Redirect a linked sheet to /b/theme.css. Declare url(tile.png) | Initial and subsequent computed strings use /b/tile.png on the final origin. Link CSSOM retains the declaration's relative text |
-| L2 | Replace only the final href, preserving source Arc and version. Then replace it by equal text in a fresh allocation | First read changes the absolute URL and misses once. Second read reuses both pass and parsed Arc. The original CSSOM wrapper stays usable |
+| L2 | Replace only the final href, preserving source Arc and version. Repeat with equal href text in a fresh allocation. After each replacement run the next screen update or force it with a geometry read, then read the held declaration | The changed href causes one miss and changes the absolute URL. Equal text reuses both pass and parsed Arc. The original CSSOM wrapper stays usable |
 | L3 | Share a source Arc across two link owners, remove one, then clone or replace an owner | No location crosses owners. Detached input no longer participates. A clone without attached source contributes no linked style |
 | V1 | /a/a.css defines --tile: url(x.png). /b/b.css uses it directly and in background with a fallback | Both resolve under /b/. Check the missing-variable fallback and unchanged custom property tokens |
 | V2 | Same spelling under different bases, important versus normal, group activation, invalid substitution | Winning source determines each URL. Unset remains unset. Priority does not change |
 | V3 | Mixed URL, none and gradient list on an element and its generated before box | Same base and order, independent of pseudo entity recreation. Inspect computed components for generated boxes |
 | V4 | Explicit inherit on a child styled by a different sheet | The parent's complete computed list survives byte-for-byte |
-| S1 | Hold a computed declaration, edit a linked rule with CSSOM, read background-image and background before a frame | Both reads expose the new location-resolved value. The first refreshes, the second reuses. The normal frame still runs its open duties |
-| S2 | Read twice on a warm screen, after a media change, on a boxless participant and after disconnect | No extra pass on an unchanged eligible screen. A changed winner refreshes. Boxless style is readable. A disconnected declaration is empty |
+| S2 | Read twice on a warm screen and again after disconnect | No extra pass on the warm screen. The disconnected declaration is empty |
 | U4 | Empty, fragment, bad absolute URL, query-only, escaped quote, non-ASCII and an unaffected second layer | Compare exact computed serialization with the URL parser's UTF-8 output, special spellings and CSS escaping. No damage to the second layer |
 
-For U1 run L1–L3 and S1–S2. For U2 run V1–V4. Run the forced screen
-comparison and verify that a CSSOM refresh never enters list building.
-Run the affected crate suites including the parser, style, DOM API, script
-session, shell, CSS background and JS integration fixtures. Inspect WPT's
+For U1 run L1–L3 and S2. For U2 run V1–V4. Run the forced screen
+comparison for the location-only change and the equal-location hit.
+Run the affected crate suites including the parser, style, DOM API,
+shell, CSS background and JS integration fixtures. Inspect WPT's
 explicit resolution path for parity. Check both Clippy configurations,
 private rustdoc, formatting and trip-wires before the implementation PR.
