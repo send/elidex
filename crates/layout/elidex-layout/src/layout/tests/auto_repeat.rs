@@ -182,20 +182,22 @@ fn a_positioned_grid_is_measured_without_its_columns() {
     )]);
 }
 
+/// For the count a track is at least 1px (§7.2.3.2, the suggested floor), so there are 100. An
+/// implicit track would be 30px wide.
 #[test]
-fn a_track_of_size_zero_repeats_once() {
+fn a_track_of_size_zero_counts_as_one_pixel() {
     check_inline(&[
         (
             "a minimum",
-            "*display:inline-grid;min-width:100px;\
-             grid-template-columns:repeat(auto-fill,0px){*grid-column:-2}",
-            &[[0., 100.], [0., 0.]],
+            "*display:inline-grid;min-width:100px;grid-auto-columns:30px;\
+             grid-template-columns:repeat(auto-fill,0px){*grid-column:101}",
+            &[[0., 100.], [0., 30.]],
         ),
         (
             "a maximum",
-            "*display:inline-grid;max-width:100px;\
-             grid-template-columns:repeat(auto-fill,0px){*grid-column:-2}",
-            &[[0., 0.], [0., 0.]],
+            "*display:inline-grid;max-width:100px;grid-auto-columns:30px;\
+             grid-template-columns:repeat(auto-fill,0px){*grid-column:101}",
+            &[[0., 30.], [0., 30.]],
         ),
     ]);
 }

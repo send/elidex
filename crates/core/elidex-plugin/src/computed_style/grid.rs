@@ -298,7 +298,8 @@ fn append_section_names(
 /// `Fits`: `fixed_space + N * pattern_space + (total_tracks - 1) * gap <= available`
 /// (`Fulfils`: `>=`), where `total_tracks = before.len() + N * pattern.len() + after.len()`.
 ///
-/// No track size is floored: a pattern of size 0 repeats once, and the cap bounds a tiny one.
+/// A repeated track counts as at least 1px, the floor that the specification suggests against a
+/// division by zero. Its used size is not changed.
 fn compute_auto_repeat_count(
     before: &[TrackSize],
     pattern: &[TrackSize],
@@ -316,16 +317,15 @@ fn compute_auto_repeat_count(
     let fixed_space: f32 = before
         .iter()
         .chain(after.iter())
-        .map(|ts| track_size_fixed_contribution(ts, available))
+        .filter_map(|ts| track_size_fixed_contribution(ts, available))
         .sum();
-    let pattern_space: f32 = pattern
+    let pattern_space: Option<f32> = pattern
         .iter()
-        .map(|ts| track_size_fixed_contribution(ts, available))
+        .map(|ts| track_size_fixed_contribution(ts, available).map(|size| size.max(1.0)))
         .sum();
-
-    if pattern_space <= 0.0 {
-        return 1;
-    }
+    let Some(pattern_space) = pattern_space else {
+        return 1; // A track with neither function definite.
+    };
 
     // Constraint: fixed_space + N * pattern_space + (B + N*P + A - 1) * gap <= available
     //   B = before.len(), P = pattern.len(), A = after.len()
@@ -351,10 +351,6 @@ fn compute_auto_repeat_count(
 
     #[allow(clippy::cast_precision_loss)]
     let per_repetition = pattern_space + pattern.len() as f32 * gap;
-    if per_repetition <= 0.0 {
-        return 1;
-    }
-
     let repetitions = remaining / per_repetition;
     // A size summed up from N repetitions gives N only up to rounding, which grows with N.
     let tolerance = repetitions * 1e-5;
@@ -395,7 +391,7 @@ impl TrackSize {
 
 /// CSS Grid 2 §7.2.3.2 counts a track with its maximum or minimum, whichever is definite, and
 /// with the larger one where both are.
-fn track_size_fixed_contribution(ts: &TrackSize, available: f32) -> f32 {
+fn track_size_fixed_contribution(ts: &TrackSize, available: f32) -> Option<f32> {
     match ts {
         TrackSize::FitContent(cap) => cap.used_value(Some(available)),
         TrackSize::MinMax(min, max) => [min, max]
@@ -404,7 +400,6 @@ fn track_size_fixed_contribution(ts: &TrackSize, available: f32) -> f32 {
             .reduce(f32::max),
         _ => ts.fixed_size(available),
     }
-    .unwrap_or_default()
 }
 
 /// Parsed `grid-template-areas` value (CSS Grid §8.2).
@@ -706,7 +701,7 @@ mod tests {
 
     #[test]
     fn auto_repeat_count_survives_the_rounding_of_a_sum() {
-        for size in [33.3_f32, 0.1, 7.7] {
+        for size in [33.3_f32, 1.1, 7.7] {
             for n in [1_u16, 3, 7, 100, 500] {
                 let sum: f32 = (0..n).map(|_| size).sum();
                 for space in [Fits(sum), Fulfils(sum)] {
@@ -719,8 +714,14 @@ mod tests {
 
     #[test]
     fn auto_repeat_count_is_bounded() {
-        for space in [Fits(100.), Fulfils(100.)] {
-            for (size, gap, count) in [(0., 0., 1), (0., 10., 1), (0.001, 0., 10_000)] {
+        // A track below 1px counts as 1px: with a gap of 10, n tracks take 11n - 10.
+        for (length, size, gap, count) in [
+            (100., 0., 0., 100),
+            (100., 0., 10., 10),
+            (100., 0.001, 0., 100),
+            (20_000., 1., 0., 10_000),
+        ] {
+            for space in [Fits(length), Fulfils(length)] {
                 let got = compute_auto_repeat_count(&[], &[px(size)], &[], space, gap);
                 assert_eq!(got, count, "{space:?}, tracks of {size}, gap {gap}");
             }
@@ -736,6 +737,7 @@ mod tests {
             (minmax(Percentage(50.), Length(20.)), 2),
             (minmax(Length(25.), Fr(1.)), 4),
             (minmax(Auto, Length(25.)), 4),
+            (minmax(Auto, Fr(1.)), 1),
         ] {
             let got =
                 compute_auto_repeat_count(&[], std::slice::from_ref(&track), &[], Fits(100.), 0.);
