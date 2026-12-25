@@ -17,12 +17,13 @@ and fetching for markers or generated content are outside these changes.
 ### Migration surface
 
 Keep `elidex-navigation/src/loader.rs::publish_document` and
-`resource.rs::extract_image_sources` as the entry for parsed images. Replace
-`load_images`, `resolve_and_fetch_binary` and `decode_image` in PR 2b. Keep the
-text path for scripts and sheets. Delete `fetch_background_images` and
-`fetch_and_cache` and move the only call, a test in
-`elidex-shell/src/pipeline/author_background.rs`, to the shared operation's
-fixtures. PR 3 exercises actual background selection through the public pipeline.
+`resource.rs::extract_image_sources` as the entry for parsed images. In PR 2a
+switch the body of `load_images` to the new driver and keep publication after all
+parsed attempts settle. Remove `resolve_and_fetch_binary`, the loader's
+`decode_image`, `fetch_background_images` and `fetch_and_cache` in the same PR.
+Keep the text path for scripts and sheets. Replace the only background helper
+call in `elidex-shell/src/pipeline/author_background.rs` with driver tests.
+PR 2b changes how the same results are stored and read. PR 3 exercises actual background selection through the public pipeline.
 
 ## §1. Where things live
 
@@ -111,7 +112,7 @@ dictionary, the webref section anchors are included in the step column.
 | CSS Images 3 §2 | image-values | Loading, failed or decoded | PRs 2a–3 | Partial, supported decoders | yes |
 | CSS Backgrounds 3 §2.1, §2.3, §2.11.1–2 | layering, background-image, root-background, body-background | Used URL, empty layer, no box | PR 3 | Partial, no occlusion test | yes |
 | HTML §2.1.2 | Critical subresources | CSS background | PR 3 | Partial, load timing | yes |
-| HTML §4.8.4.3.5 | Steps 21, 27 and 29 | HTML users | PR 2b | Partial, parsed src only | yes |
+| HTML §4.8.4.3.5 | Steps 21, 27 and 29 | HTML users | PRs 2a–2b | Partial, parsed src only | yes |
 | DOM §4.4 | Clone a single node | Derived state on document and element | PR 2b | Partial, component policy | yes |
 
 ### §3.1 User-input touch audit
@@ -183,7 +184,7 @@ to limit how much one page can occupy. The broker's `MAX_CONCURRENT_FETCHES`
 bounds the whole transport. A full broker yields a typed admission result and
 a place in a fair queue, not a failed image. Register for capacity and recheck
 under the broker's admission synchronization. On release, rotate waiting owners
-and retry their oldest requests first. Preserve the attempt and original deadline.
+and retry their oldest requests first. Preserve the attempt and its capacity deadline across retries.
 Do not infer saturation from an error string. No cap applies to total image count.
 
 Limit the document's body backlog by reserving one of six body positions before
@@ -209,9 +210,17 @@ empty from disconnected. No synchronous image fetch survives the migration.
 | Active document | Enqueue before signalling the owning loop, including for immediate buffered replies. The broker signals on arrival and disconnect. Arm the earliest deadline as a timer. A task in `content/event_loop.rs` runs the same drain through the document turn and PR F's frame turn |
 | Both | Disarm the pending wake and recheck every source under the queue lock or an equivalent sequence counter before sleeping. An arrival during disarm either keeps the drain running or owns a fresh wake |
 
+**Two deadlines.** Use monotonic time. Entering the document window starts a
+30-second capacity wait. A retry or capacity notification never resets it.
+At broker acceptance, atomically retire the capacity timer and start a fresh
+30-second response deadline from the acceptance timestamp. Local work without
+broker admission starts the response clock at dispatch. Keep that deadline
+through decode so a missing worker reply also expires. Check the attempt and
+phase on timer delivery. A stale capacity timer cannot expire accepted work.
+
 **Exactly one terminal result.** Identify work by a unique owner incarnation
-across worlds and an attempt generation. Start a monotonic 30-second deadline
-on admission to the document window, including broker capacity waits. A single
+across worlds and an attempt generation. Expiry of either active deadline races
+with acceptance or completion under the same synchronization. A single
 transition from pending wins for success, error, cancellation, disconnect,
 timeout or worker panic. A lost reply expires. Disconnect fails all outstanding
 transport waits on that receiver. Convert unwinds at the worker boundary to
@@ -416,22 +425,25 @@ if entity and attempt numbers repeat.
 ## §7. PRs and acceptance cells
 
 PR 1 can run alongside PR 2a → PR 2b. PR 3 requires PR 1 and PR 2b.
-Separating the request driver from migration lets us exercise stalled publication
-and resource accounting without changing the pixels in a production document.
+PR 2a drives parsed requests in production. It shares pending work within the
+load and publishes the resulting bitmap handles through the existing element
+path. PR 2b moves that state to the document and changes consumers together.
+Keep work that needs the new references in 2b. Include data URL parser boundary
+checks at and above the existing size limit in 2a and rerun them in 2b.
 
 | PR | Change and boundary | Acceptance |
 |---|---|---|
 | 1. Computed URLs | Carry provenance through `cssom_collect.rs`, `cssom_sheet.rs`, initial and subsequent cascade, CSSOM and CSS background resolution | U1–U4 |
-| 2a. Request driver | Add the asynchronous operation, broker integration, decoder, shared service and accounting. Exercise the driver with controlled consumers before connecting production | R1–R3, R5–R6 |
-| 2b. Document and img | Connect the driver, table, writer, layout inputs, paint readers and fixtures together. Delete the former image paths and helper test call in §0 | R1–R7, including the real publication boundary |
+| 2a. Request driver | Switch `load_images` to asynchronous submission and settlement before publication. Integrate broker, decoder, service and accounting. Remove the old helpers and test call in §0 | R1–R3, R5–R6 through parsed publication |
+| 2b. Document and img | Migrate to the document table, reference writer, layout inputs, paint readers and fixtures | Add R4 and R7. Rerun R1–R3 and R5–R6 with the table |
 | 3. Background uses | Reconcile screen demand, deliver completions and handle departure in every owner. Add the public pipeline test in `pipeline/author_background.rs` | B1–B9 |
 
 - Start PR 1 with sheet location. Effective base changes follow the document-base
   program. Its existing functions alone do not settle all changes of base. Keep
   U3 open until that invalidation contract lands. Preserve the parsed src
   resolution, timing and encoding handoff to that program's c1/d/f steps when
-  moving the caller in PR 2b.
-- PR 2b leaves no parsed img attempt pending at publication and can precede PR F.
+  switching the driver in PR 2a.
+- PRs 2a and 2b settle parsed img attempts before publication and can precede PR F.
   Coordinate the broker changes in PR 2a with network work. The frame retirement
   part of PR 3 follows PR F. Integrate at the one document-turn task entry in
   `content/event_loop.rs`. Coordinate the static capture condition with tooling.
@@ -446,8 +458,8 @@ one fixture that drives the table writer for img and CSS layers. Keep direct
 bitmap fixtures for canvas only. Include shell's inline replaced, frame timing,
 screen and frame reuse tests, render's Vello, columns, styling, canvas and paint
 tests, layout-block and layout fixture constructors and grid reference tests.
-Keep JS canvas and held-object tests on their own bitmap path. Preserve the
-old background helper's sharing and failure assertions in R1 and R2.
+Keep JS canvas and held-object tests on their own bitmap path. Carry forward
+the sharing and failure coverage moved into the production driver tests in PR 2a.
 
 ### §7.2 Acceptance cells
 
@@ -458,11 +470,11 @@ old background helper's sharing and failure assertions in R1 and R2.
 | U3 | Change document base and synchronously read inline, embedded and external styles before paint. Also query a disconnected element | Dependent URLs are fresh in the same task. External location is stable. Ineligible declarations are empty. No image request |
 | U4 | Empty, unresolvable, local and non-ASCII URLs in an external sheet | Assert empty function, specified spelling, fragment-only serialization and UTF-8 absolute URL respectively |
 | R1 | Join pending requests in one document. Equal spellings under two bases, different spellings resolving alike, distinct conditions and a second document | Two requests for differing bases, one for equivalent uses, isolation across contexts and documents. A corrupt first reply settles both joined uses. A new binding may succeed |
-| R2 | Valid image in a non-success response, corrupt bytes in a successful one, data URL at and above parser limits | Preserve parsed img display for the valid body. Failures terminate. No CSS fallback transfer |
-| R3 | Over 256 small images, a large photo and a deliberately tiny injected limit. Include 100 ordered sources and many frames saturating admission | Count alone never drops an image. FIFO first submissions, fair resumption on capacity, compare ordered and response-dependent results. Only the refused attempt fails and the next fits |
+| R2 | Regression test for response status and body combinations | Preserve the regression baseline |
+| R3 | Over 256 small images, a large photo and a deliberately tiny injected limit. Include 100 ordered sources and many frames saturating admission | Count alone never drops an image. FIFO first submissions, fair resumption on capacity, compare ordered and response-dependent results. Only the refused attempt fails and the next fits. Check the capacity timeline below |
 | R4 | Clone, adopt a parent with image descendants and destroy a subtree. Retain an old list and scene across replacement | Old uses and dimensions disappear, clone starts empty. A held blob remains charged until final drop. Same-size replacement has a new blob id |
 | R5 | §5.3 experiment, arithmetic overflow, all §5.2 guard exits, running cancellation versus completion and worker panic | Check permit and byte balances at every exit, including stale delivery and scene retention. Old list, parent publishing child and two simultaneous owners near the cap all finish without releasing live uses |
-| R6 | Script fetch in parallel. Mock immediate reply, registration or send failure, arrival during wake disarm, post-send disconnect, silence, panic, cancellation and late reply | Each attempt settles once with a controlled clock. No stolen replies. Capacity returns and subsequent work progresses. No active turn required for publication |
+| R6 | Script fetch in parallel. Mock immediate reply, registration or send failure, arrival during wake disarm, post-send disconnect, silence, panic, cancellation and late reply | Each attempt settles once with a controlled clock. No stolen replies. Capacity returns and subsequent work progresses. No active turn required for publication. Check permanent saturation and stale timers below |
 | R7 | Change img and canvas dimensions independently, including absence, then replace pixels at equal size | Screen observation agrees with a forced pass. Equal-size replacement changes the list without relayout |
 | B1 | Unmatched, overridden, hidden subtree and contents child. Reveal, hide, then remove the last site | Only used layers subscribe. Last removal alone cancels |
 | B2 | Delayed URL, none and gradient between differently positioned layers. Change only root color with a boxless body | First paint shows the other layers and correct positions. Canvas propagation changes uses without a duplicate. Completion repaints without layout |
@@ -473,6 +485,16 @@ old background helper's sharing and failure assertions in R1 and R2.
 | B7 | Hold parsed img reply, then apply two CSS layers sharing its key and another slow CSS URL | No publication before img settles. Both layers hit the ready entry. Window load fires before the other reply. One transfer and decode for the shared key |
 | B8 | Group, row and cell all paint index zero. Remove one of two cells, vary empty-cells, collapse and row opacity | Three distinct sources. A surviving site keeps its track reference. Final removal releases it |
 | B9 | Screen A → multiple printed pages with B at the same index and an unchanged layer → screen A | No new print fetch and no substitution of A for B. Matching pixels remain available. Screen bindings survive |
+
+**R3 and R6, controlled clock.** Hold 63 of 64 broker slots until second 20.
+Two small images enter the document window at second 0. Each takes 16 seconds
+after acceptance. A occupies the last slot immediately. B takes it at second 16
+and its response deadline is second 46. Deliver the retired capacity timer at
+second 30. Both images display after B arrives at second 32. In a second run
+no slot opens. Expire the capacity wait at second 30, remove the waiter and
+ignore a later notification. Also admit a silent request at second 16 and
+verify one timeout at second 46 even with a late response. Assert exactly one
+terminal result and one release per attempt in every run.
 
 ### §7.3 Follow-up scope
 
