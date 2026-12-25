@@ -64,10 +64,13 @@ pub(super) fn dispatch(
                 return Err(VmError::type_error("replaceAll requires a global RegExp"));
             }
         }
-        let method =
-            ctx.get_property_value(id, PropertyKey::Symbol(ctx.vm.well_known_symbols.replace))?;
-        if !matches!(method, JsValue::Undefined | JsValue::Null) {
-            return ctx.call_value(method, search, &[this, replacement]);
+        if let Some(result) = super::natives_regexp::protocol::call_symbol(
+            ctx,
+            id,
+            ctx.vm.well_known_symbols.replace,
+            &[this, replacement],
+        )? {
+            return Ok(result);
         }
     }
     let string = ctx.to_string_val(this)?;
