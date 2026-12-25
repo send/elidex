@@ -255,6 +255,11 @@ PR 1 の commit: 赤の試験 → 確保を減らす (§1.7) → shape と prope
 関数を多く作る普通の形も 1 行ずつ PR に書く: `array.map(x => x + 1)` を 100 万回、class を 1,000 個定義する script の登録と実行。
 closure 1 つあたりの bytes (`size_of` と slot の容量)。closure を作る loop は全部 1.05 以内。計算 key の method は名前の組み立てが増えるので、越えたら着地の前に driver に上げる。compile の時間は値を書く。
 
+**PR 1 の実装で違ったこと** (本文は 51a3f1f27 の code を読んで書いた):
+- 関数と呼び出しの型は `vm/value.rs` が 1,000 行を越えたので、先の commit で `vm/function_types.rs` に移した。`FunctionObject` はそこにある。
+- shape の slot を 1 回で埋めるのは `define_with_precomputed_shape` (vm/shape_ops.rs) で、engine feature の gate を外した。関数の object は空で作り、同じ所で埋める。
+- 共有の属性 `PropertyAttrs::READONLY_CONFIGURABLE` を足し、shape、`set_function_name`、`bind` が使う。
+
 ## §6. 台帳の証拠の行き先
 
 - **PR 1**: own の `length` / `name` が無い、`f(a, b = 0, ...c)`、`g(a, ...r)`、`f.name` (A1、A2)。無名の own の "" (A3)。`bind` の代わりの値と `param_count` (A10、A1)。
