@@ -8,18 +8,59 @@ use crate::ast::*;
 use crate::atom::Atom;
 use crate::bytecode::opcode::Op;
 use crate::scope::ScopeAnalysis;
+use crate::span::Span;
 
 use super::expr::{compile_expr, compile_property_key};
-use super::expr_assign::{compile_identifier_store, Store};
+use super::expr_assign::{
+    compile_identifier_store, emit_reference_for_store, emit_set_global_ref, Store, StoreVia,
+};
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
 use super::CompileError;
+
+/// The reference of a name that a pattern element binds, kept in a local of
+/// its own from before the element's value is read until it is stored.
+#[derive(Clone, Copy)]
+struct HeldReference {
+    slot: u16,
+    name: u32,
+    span: Span,
+}
+
+/// Resolve the name that `element` binds, if it binds one and the store needs a
+/// reference: before the value is read and before the default runs (ECMA-262
+/// §14.3.3.3, §8.6.3 SingleNameBinding), and for a rest element before what it
+/// collects (§14.3.3.2). The stack is left as it was.
+fn hold_reference(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    element: NodeId<Pattern>,
+    var_kind: VarKind,
+) -> Result<Option<HeldReference>, CompileError> {
+    let mut pattern = prog.patterns.get(element);
+    if let PatternKind::Assign { left, .. } = pattern.kind {
+        pattern = prog.patterns.get(left);
+    }
+    let PatternKind::Identifier(atom) = pattern.kind else {
+        return Ok(None);
+    };
+    let store = Store::Initialize(var_kind);
+    let via = emit_reference_for_store(fc, prog, analysis, func_scopes, atom, store, pattern.span)?;
+    let StoreVia::Reference { name, span } = via else {
+        return Ok(None);
+    };
+    let slot = func_scopes[fc.func_scope_idx].reserve_slot()?;
+    fc.emit_u16(Op::SetLocal, slot);
+    fc.emit(Op::Pop);
+    Ok(Some(HeldReference { slot, name, span }))
+}
 
 /// Compile a destructuring pattern.
 ///
 /// Assumes the value to destructure is on top of the stack.
 /// After compilation, the value is consumed (popped).
-#[allow(clippy::too_many_lines)]
 pub(super) fn compile_destructure_pattern(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -28,11 +69,32 @@ pub(super) fn compile_destructure_pattern(
     pattern_id: NodeId<Pattern>,
     var_kind: VarKind,
 ) -> Result<(), CompileError> {
+    compile_element(fc, prog, analysis, func_scopes, pattern_id, var_kind, None)
+}
+
+/// [`compile_destructure_pattern`], for an element whose name may already be
+/// resolved.
+#[allow(clippy::too_many_lines)]
+fn compile_element(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    pattern_id: NodeId<Pattern>,
+    var_kind: VarKind,
+    held: Option<HeldReference>,
+) -> Result<(), CompileError> {
     let pattern = prog.patterns.get(pattern_id);
     match &pattern.kind {
-        PatternKind::Identifier(atom) => {
-            compile_pattern_store(fc, prog, analysis, func_scopes, *atom, var_kind)?;
-        }
+        PatternKind::Identifier(atom) => match held {
+            Some(HeldReference { slot, name, span }) => {
+                fc.emit_u16(Op::GetLocal, slot);
+                fc.emit(Op::Swap);
+                emit_set_global_ref(fc, name, span)?;
+                fc.emit(Op::Pop);
+            }
+            None => compile_pattern_store(fc, prog, analysis, func_scopes, *atom, var_kind)?,
+        },
         PatternKind::Array { elements, rest } => {
             // Stack: [value]
             fc.emit(Op::GetIterator); // [iterator]
@@ -47,6 +109,7 @@ pub(super) fn compile_destructure_pattern(
                     default: def,
                 }) = elem
                 {
+                    let held = hold_reference(fc, prog, analysis, func_scopes, *p, var_kind)?;
                     fc.emit(Op::IteratorNext); // [iterator value done]
                     fc.emit(Op::Pop); // [iterator value]
 
@@ -61,7 +124,7 @@ pub(super) fn compile_destructure_pattern(
                         fc.patch_jump(skip); // [iterator value_or_default]
                     }
 
-                    compile_destructure_pattern(fc, prog, analysis, func_scopes, *p, var_kind)?;
+                    compile_element(fc, prog, analysis, func_scopes, *p, var_kind, held)?;
                 } else {
                     // Elision / hole: skip one iterator value.
                     fc.emit(Op::IteratorNext); // [iterator value done]
@@ -77,16 +140,10 @@ pub(super) fn compile_destructure_pattern(
 
             // Rest consumes the record. Neither rest nor normal close may
             // re-enter the handler for this pattern.
-            if let Some(rest_pattern) = rest {
+            if let Some(rest) = *rest {
+                let held = hold_reference(fc, prog, analysis, func_scopes, rest, var_kind)?;
                 fc.emit(Op::IteratorRest); // [rest_array]
-                compile_destructure_pattern(
-                    fc,
-                    prog,
-                    analysis,
-                    func_scopes,
-                    *rest_pattern,
-                    var_kind,
-                )?;
+                compile_element(fc, prog, analysis, func_scopes, rest, var_kind, held)?;
             } else {
                 fc.emit(Op::IteratorClose);
             }
@@ -105,11 +162,14 @@ pub(super) fn compile_destructure_pattern(
             };
             for prop in properties {
                 fc.emit(Op::Dup);
-                if let Some(idx) = compile_property_key(fc, prog, analysis, func_scopes, &prop.key)?
-                {
+                let key = compile_property_key(fc, prog, analysis, func_scopes, &prop.key)?;
+                let value = prop.value;
+                let held;
+                if let Some(idx) = key {
                     if rest.is_some() {
                         excluded.push(Excluded::Constant(idx));
                     }
+                    held = hold_reference(fc, prog, analysis, func_scopes, value, var_kind)?;
                     let ic = fc.alloc_ic_slot()?;
                     fc.emit_u32_u32(Op::GetProp, idx, ic);
                 } else {
@@ -119,11 +179,13 @@ pub(super) fn compile_destructure_pattern(
                         fc.emit_u16(Op::SetLocal, slot); // leaves the key for GetElem
                         excluded.push(Excluded::Local(slot));
                     }
+                    held = hold_reference(fc, prog, analysis, func_scopes, value, var_kind)?;
                     fc.emit(Op::GetElem);
                 }
-                compile_destructure_pattern(fc, prog, analysis, func_scopes, prop.value, var_kind)?;
+                compile_element(fc, prog, analysis, func_scopes, value, var_kind, held)?;
             }
-            if let Some(rest_pat) = rest {
+            if let Some(rest_pat) = *rest {
+                let held = hold_reference(fc, prog, analysis, func_scopes, rest_pat, var_kind)?;
                 let count = u16::try_from(excluded.len()).map_err(|_| limit())?;
                 fc.emit(Op::Dup);
                 fc.emit(Op::CreateObject);
@@ -135,7 +197,7 @@ pub(super) fn compile_destructure_pattern(
                     }
                 }
                 fc.emit_u16(Op::SpreadObject, count);
-                compile_destructure_pattern(fc, prog, analysis, func_scopes, *rest_pat, var_kind)?;
+                compile_element(fc, prog, analysis, func_scopes, rest_pat, var_kind, held)?;
             }
 
             fc.emit(Op::Pop); // pop original object
@@ -151,7 +213,7 @@ pub(super) fn compile_destructure_pattern(
             compile_expr(fc, prog, analysis, func_scopes, *right)?;
             fc.patch_jump(skip);
             // Stack: [actual_value_or_default]
-            compile_destructure_pattern(fc, prog, analysis, func_scopes, *left, var_kind)?;
+            compile_element(fc, prog, analysis, func_scopes, *left, var_kind, held)?;
         }
         PatternKind::Expression(_) | PatternKind::Error => {
             fc.emit(Op::Pop);

@@ -9,6 +9,7 @@
 
 mod bidi;
 mod canvas;
+mod clips;
 mod columns;
 mod form;
 mod glyph;
@@ -157,6 +158,7 @@ pub fn build_display_list_with_scroll(
         expected_generation: None,
         continuation_entities: None,
         columns: columns::PaintColumns::default(),
+        open: Vec::new(),
     };
     if let Some(document) = dom.document_root() {
         walk(
