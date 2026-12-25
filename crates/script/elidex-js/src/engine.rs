@@ -404,10 +404,12 @@ impl ScriptEngine for ElidexJsEngine {
             id
         };
         let mut g = self.vm.push_temp_root(JsValue::Object(event_obj_id));
-        let called = g.call(
+        let called = g.call_event_listener(
             listener_obj_id,
-            JsValue::Object(current_wrapper),
-            &[JsValue::Object(event_obj_id)],
+            current_wrapper,
+            event_obj_id,
+            is_handler,
+            crate::vm::VmInner::call,
         );
         drop(g);
         // A standalone call has no dispatch frame or listener checkpoint.
@@ -416,7 +418,7 @@ impl ScriptEngine for ElidexJsEngine {
         }
         // WHATWG DOM §2.9 *inner invoke* step 2.13.1: a listener that throws
         // is reported through `VmInner::report_exception`.
-        called.map(|_| ()).map_err(|err| {
+        called.map_err(|err| {
             self.vm.inner.report_exception("JS Listener Error", &err);
             ScriptFailure
         })
