@@ -254,9 +254,9 @@ fn compile_pattern(
             // §8.6.2 `BindingPattern : ObjectBindingPattern` step 1. A first
             // property with a constant key is read by `GetProp`, which throws
             // the same TypeError before any script runs.
-            if !properties
+            if properties
                 .first()
-                .is_some_and(|prop| constant_key(&prop.key).is_some())
+                .is_none_or(|prop| constant_key(&prop.key).is_none())
             {
                 fc.emit(Op::RequireObjectCoercible);
             }
