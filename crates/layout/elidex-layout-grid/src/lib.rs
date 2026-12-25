@@ -387,7 +387,7 @@ pub fn layout_grid(
                 &items,
                 &mut row_contribs,
                 &row_defs,
-                known_block.is_none(),
+                block_available.is_none(),
                 is_horizontal_wm,
             );
             let resolve_rows = |definitions: &[TrackSize], available, gap| {

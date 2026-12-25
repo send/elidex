@@ -344,7 +344,8 @@ pub(super) fn row_contributions(
 /// row with `from_rows`, as if it were `auto`. The rest stay `None`
 /// (#11-grid-track-ignores-minimum-contribution).
 ///
-/// `from_rows`: the rows gave the grid its size. A size that a parent set is not from them.
+/// `from_rows`: the rows, or a parent, gave the grid its size, and no percentage resolves
+/// against it.
 pub(crate) fn set_row_minimums(
     dom: &EcsDom,
     items: &[GridItem],

@@ -233,6 +233,12 @@ fn rows_in_a_set_height() {
             "RAISED;GRID;20px 1fr 20px{*}{*}{*}",
             &[[0., 100., 20.], [20., 100., 260.], [280., 100., 20.]],
         ),
+        (
+            "flexible rows in a height cut by the maximum: the first is not below its item",
+            "position:absolute;width:100px;max-height:100px;GRID;1fr 1fr\
+             {*height:80px}{*height:10px}",
+            &[[0., 100., 80.], [80., 100., 10.]],
+        ),
     ]);
 }
 
