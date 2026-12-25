@@ -9,7 +9,7 @@ use super::array_index::OwnKey;
 use super::coerce::to_integer_or_infinity;
 use super::shape::{self, PropertyAttrs};
 use super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, StringId, VmError,
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 
 /// Validate that `this` is a callable object, returning its `ObjectId`.
@@ -67,18 +67,11 @@ pub(super) fn native_function_bind(
         Vec::new()
     };
 
-    let (target_length, target_name) = target_function_length_name(ctx, target_id)?;
-    // §20.2.3.2 step 6.b.  +∞ stays +∞ and -∞ ends at 0; the addition turns a
-    // -0 into +0.
-    #[allow(clippy::cast_precision_loss)]
-    let bound_length = (target_length - bound_args.len() as f64).max(0.0) + 0.0;
-    // Step 10, SetFunctionName with the prefix "bound"; in WTF-16 so names with
-    // lone surrogates round-trip losslessly.
-    let mut name_units: Vec<u16> = "bound ".encode_utf16().collect();
-    name_units.extend_from_slice(ctx.vm.strings.get(target_name));
-    let name_id = ctx.vm.strings.intern_utf16(&name_units);
+    let arg_count = bound_args.len();
 
-    let func_proto = ctx.vm.function_prototype;
+    // Step 3, BoundFunctionCreate (§10.4.1.3): the bound function takes the
+    // target's [[Prototype]] as it is before the getters below run.
+    let prototype = ctx.get_object(target_id).prototype;
     let bound_id = ctx.alloc_object(Object {
         kind: ObjectKind::BoundFunction {
             target: target_id,
@@ -86,18 +79,49 @@ pub(super) fn native_function_bind(
             bound_args,
         },
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: func_proto,
+        prototype,
         extensible: true,
     });
+    // Rooted while the getters run: it keeps the target, the bound values and
+    // that prototype alive.
+    let mut roots = ctx.vm.push_stack_scope();
+    roots.stack.push(JsValue::Object(bound_id));
+    let ctx = &mut NativeContext::new_call(&mut roots);
 
     let length_key = super::value::PropertyKey::String(ctx.vm.well_known.length);
+    let name_key = super::value::PropertyKey::String(ctx.vm.well_known.name);
+
+    // Steps 4 to 6: only an own `length` that is a Number counts.
+    let mut target_length = 0.0;
+    if OwnKey::Named(length_key)
+        .current(ctx.vm, target_id)?
+        .is_some()
+    {
+        if let JsValue::Number(n) = ctx.get_property_value(target_id, length_key)? {
+            target_length = to_integer_or_infinity(n);
+        }
+    }
+    // Step 6.b.  +∞ stays +∞ and -∞ ends at 0; the addition turns a -0 into +0.
+    #[allow(clippy::cast_precision_loss)]
+    let bound_length = (target_length - arg_count as f64).max(0.0) + 0.0;
+    // Step 7.
     ctx.vm.define_shaped_property(
         bound_id,
         length_key,
         super::value::PropertyValue::Data(JsValue::Number(bound_length)),
         PropertyAttrs::READONLY_CONFIGURABLE,
     );
-    let name_key = super::value::PropertyKey::String(ctx.vm.well_known.name);
+
+    // Steps 8 and 9: `name` may be inherited.
+    let target_name = match ctx.get_property_value(target_id, name_key)? {
+        JsValue::String(name) => name,
+        _ => ctx.vm.well_known.empty,
+    };
+    // Step 10, SetFunctionName with the prefix "bound"; in WTF-16 so names with
+    // lone surrogates round-trip losslessly.
+    let mut name_units: Vec<u16> = "bound ".encode_utf16().collect();
+    name_units.extend_from_slice(ctx.vm.strings.get(target_name));
+    let name_id = ctx.vm.strings.intern_utf16(&name_units);
     ctx.vm.define_shaped_property(
         bound_id,
         name_key,
@@ -106,34 +130,6 @@ pub(super) fn native_function_bind(
     );
 
     Ok(JsValue::Object(bound_id))
-}
-
-/// What `bind` reads from its target (ECMA-262 §20.2.3.2 steps 4 to 9): the
-/// length before the bound arguments are subtracted, and the name without the
-/// prefix.  Exceptions from the getters propagate.
-fn target_function_length_name(
-    ctx: &mut NativeContext<'_>,
-    target_id: ObjectId,
-) -> Result<(f64, StringId), VmError> {
-    let length_key = super::value::PropertyKey::String(ctx.vm.well_known.length);
-    let name_key = super::value::PropertyKey::String(ctx.vm.well_known.name);
-
-    // Steps 4 to 6: only an own `length` that is a Number counts.
-    let mut length = 0.0;
-    if OwnKey::Named(length_key)
-        .current(ctx.vm, target_id)?
-        .is_some()
-    {
-        if let JsValue::Number(n) = ctx.get_property_value(target_id, length_key)? {
-            length = to_integer_or_infinity(n);
-        }
-    }
-    // Steps 8 and 9: `name` may be inherited.
-    let name = match ctx.get_property_value(target_id, name_key)? {
-        JsValue::String(name) => name,
-        _ => ctx.vm.well_known.empty,
-    };
-    Ok((length, name))
 }
 
 /// `Function.prototype.toString()` — ECMA-262 §20.2.3.5

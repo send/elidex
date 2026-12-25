@@ -17,9 +17,8 @@
 //! `walk_bound_chain` in `vm/dispatch_class.rs`.
 //! `unwrap_bound_function_chain` (collects the bound arguments; the
 //! admission uses it) and `bound_chain_target` (the target only; the
-//! predicate uses it) are its two forms.  The TypedArray resolver's
-//! walker (`unwrap_bound_chain` in `vm/host/typed_array_static.rs`) is
-//! `#11-vm-typed-array-create-construct`'s.
+//! predicate and the TypedArray resolver in
+//! `vm/host/typed_array_static.rs` use it) are its two forms.
 
 use super::value::{CallShape, JsValue, ObjectId, ObjectKind, PropertyKey, StringId, VmError};
 use super::VmInner;
