@@ -8,9 +8,9 @@
 //! - **P2** fragment-tree ancestor-shift: a subtree shift (`shift_descendants`)
 //!   moves a standalone box fragment too — else it would paint at its pre-shift
 //!   position once consumed.
-//! - **P3** precise mid-break signal: `col_children` membership (which drives the
-//!   column shift) uses the precise `BlockContinuation::InterruptedChild`, not the coarse positional
-//!   proxy, so a `break-before: column` deferral is not misclassified as mid-break.
+//! - **P3** precise mid-break signal: which boxes get a fragment comes from the chain of
+//!   `BlockContinuation::InterruptedChild`, not from the coarse positional proxy, so a
+//!   `break-before: column` deferral is not misclassified as mid-break.
 
 use super::box_fragment::add_spanning_block;
 use super::*;
@@ -79,12 +79,9 @@ fn add_multicol(dom: &mut EcsDom, parent: Entity, count: u32, height: f32) -> En
 fn p1_nested_multicol_in_balanced_probe_leaves_no_store_garbage() {
     // OUTER multicol balances (auto block-size → binary-search probes). Its child
     // is an INNER multicol whose spanning div breaks across the inner's two
-    // columns. Each outer probe re-lays the inner → the inner's
-    // `commit_columns` runs each time. Without P1 the inner would append
-    // its 2 box fragments on EVERY probe pass (≤12), accumulating garbage in the
-    // append-only store; with P1 the inner inherits `is_probe` during the outer's
-    // probes and writes its fragments ONLY on the outer's definitive pass — exactly
-    // 2. (The store analogue of F1, but for an ANCESTOR's probes.)
+    // columns. Each outer probe re-lays the inner. The inner inherits `is_probe` then and
+    // does not call `commit_columns`, so it writes its fragments ONLY on the outer's
+    // definitive pass — exactly 2. (The store analogue of F1, but for an ANCESTOR's probes.)
     let mut dom = EcsDom::new();
     let outer = elem(&mut dom, "div");
     let _ = dom.world_mut().insert_one(
@@ -366,20 +363,11 @@ fn p2_whole_nested_multicol_fragments_shift_with_outer_column() {
 }
 
 #[test]
-fn p3_deferred_whole_child_is_positioned_once_not_double_shifted() {
-    // P3 converges `col_children` (which drives the per-column LayoutBox/InlineFlow
-    // shift) onto the precise `BlockContinuation::InterruptedChild` signal the box capture already
-    // uses. The coarse `break_token.is_some()` positional proxy it replaces could,
-    // at a `next == prev` resume point with no actual child split, misclassify a
-    // deferred-WHOLE child as mid-break and additively double-shift it. That exact
-    // double-shift is currently UNREACHABLE (this engine defers a child to a clean
-    // column boundary before ever splitting it, so coarse and precise coincide —
-    // the Z-1a `BlockContinuation::InterruptedChild` investigation), but the precise signal removes
-    // the latent risk and is the single source for both the shift membership and
-    // the box snapshot. This pins the reachable guarantee: a whole sibling that
-    // does not fit in the remaining space is deferred whole to the NEXT column and
-    // positioned there exactly ONCE — its `LayoutBox` lands at that column's offset
-    // (no double-shift) and it gets NO box fragment (it is not a mid-break child).
+fn p3_deferred_whole_child_is_in_its_column_without_a_fragment() {
+    // The chain of `BlockContinuation::InterruptedChild` says which boxes a column breaks; a
+    // break token alone does not. A whole sibling that does not fit in the remaining space is
+    // deferred whole to the NEXT column: its `LayoutBox` lands at that column's offset and it
+    // gets NO box fragment (it is not a mid-break child).
     let mut dom = EcsDom::new();
     let container = elem(&mut dom, "div");
     let _ = dom.world_mut().insert_one(
@@ -400,8 +388,7 @@ fn p3_deferred_whole_child_is_positioned_once_not_double_shifted() {
     layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     // Container 600 wide, 2 columns, gap 0 → column width 300. B is deferred whole
-    // to column 1, so its single LayoutBox sits at x≈300 — shifted to the column
-    // exactly once (a double-shift would land it at 600).
+    // to column 1, so its single LayoutBox sits at x≈300.
     let b_x = dom
         .world()
         .get::<&LayoutBox>(b)
@@ -411,7 +398,7 @@ fn p3_deferred_whole_child_is_positioned_once_not_double_shifted() {
         .x;
     assert!(
         (b_x - 300.0).abs() < 1.0,
-        "deferred-whole B at column-1 offset x≈300 (positioned once, not double-shifted), got {b_x}"
+        "deferred-whole B at column-1 offset x≈300, got {b_x}"
     );
     assert_eq!(
         box_fragment_cols(&dom, b).len(),

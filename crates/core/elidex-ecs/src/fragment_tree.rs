@@ -364,16 +364,10 @@ impl FragmentTree {
     /// Upsert a root box fragment for `entity` in fragmentainer `fragmentainer` of
     /// `container`, returning its id. Z-1a fragments are flat roots (no parenting yet).
     ///
-    /// **Upsert, not append** (last definitive write wins, keyed on
-    /// `(entity, container, fragmentainer)`): a subtree can be laid out more than once within
-    /// a single layout pass — a multicol child attempted in one column then
-    /// deferred and re-laid in the next, a table cell's height-probe + final
-    /// relayout, a flex item's measure + reposition — and each definitive lay
-    /// re-commits the same `(entity, fragmentainer)` fragment. Replacing rather
-    /// than appending keeps exactly one fragment per `(entity, fragmentainer)` at
-    /// its final position, mirroring how the `InlineFlow`/`LayoutBox` components
-    /// use `insert_one` (replace). (Throwaway *probe* re-lays are suppressed
-    /// upstream by `is_probe`; this dedups the unavoidable definitive re-lays.)
+    /// A container pushes the fragments of a box in the order of the columns, after
+    /// [`remove_made_by`](Self::remove_made_by) took away those of its earlier layout. So only the
+    /// last fragment of the box can be of the same column, and that one is replaced (last write
+    /// wins). The cost does not depend on the number of fragments. A probe pushes nothing.
     ///
     /// `consumable`: see [`FragmentNode::consumable`].
     #[allow(clippy::cast_possible_truncation)]
@@ -386,17 +380,13 @@ impl FragmentTree {
         consumable: bool,
     ) -> FragmentId {
         self.invalidate_on_write();
-        // Replace an existing (entity, fragmentainer) node if one is present — the
-        // `consumable` flag is overwritten alongside the geometry, so a re-lay
-        // changes it in place (no stale latch).
-        if let Some(ids) = self.index.get(&entity) {
-            for &id in ids {
-                let node = &mut self.nodes[id.0 as usize];
-                if node.container == container && node.fragmentainer == fragmentainer {
-                    node.content = FragmentContent::Box(box_fragment);
-                    node.consumable = consumable;
-                    return id;
-                }
+        // The `consumable` flag is overwritten alongside the geometry (no stale latch).
+        if let Some(&id) = self.index.get(&entity).and_then(|ids| ids.last()) {
+            let node = &mut self.nodes[id.0 as usize];
+            if node.container == container && node.fragmentainer == fragmentainer {
+                node.content = FragmentContent::Box(box_fragment);
+                node.consumable = consumable;
+                return id;
             }
         }
         let id = FragmentId(self.nodes.len() as u32);

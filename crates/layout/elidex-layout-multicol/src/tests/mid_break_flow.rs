@@ -98,10 +98,8 @@ fn multicol_midbreak_ifc_persists_flow_with_per_column_lines() {
 
 #[test]
 fn multicol_midbreak_ifc_column_one_lines_not_double_shifted() {
-    // Double-shift guard (the highest-attention Option-D edge): the run-start's
-    // `InlineFlow` is built AFTER the per-column `shift_descendants` loop, so the
-    // column-1 lines carry the column offset baked EXACTLY ONCE (at commit). A
-    // double-shift (the col_children `shift_descendants` ALSO moving the flow) would
+    // The lines of column 1 are made at the place of that column, and nothing moves them
+    // after that. A second offset would
     // push the column-1 lines to x≈600, leaving NO line at x≈300. So asserting a
     // line EXISTS at x≈300 is the robust double-shift guard (it survives legit
     // overflow columns at x≈600).
@@ -130,7 +128,7 @@ fn multicol_midbreak_ifc_column_one_lines_not_double_shifted() {
     let at_col1 = pos.iter().any(|(x, _)| (x - 300.0).abs() < 50.0);
     assert!(
         at_col1,
-        "a column-1 line sits at x≈300 (one column delta, baked once) — \
+        "a column-1 line sits at x≈300 — \
          not double-shifted to x≈600, got {pos:?}"
     );
 }
@@ -222,7 +220,7 @@ fn multicol_midbreak_ifc_spanning_three_columns_lines_in_each() {
 #[test]
 fn multicol_whole_in_column_ifc_still_single_fragment() {
     // Dual-home: a whole-in-column IFC (fits one column) is NOT a mid-break — it
-    // persists its 1-fragment `InlineFlow` via the IFC path + column shift
+    // persists its 1-fragment `InlineFlow` via the IFC path
     // (I-multicol), unchanged by Z-1b. Pins that the mid-break path does not perturb
     // the whole-in-column home (each consumed by exactly one build site).
     let font_db = make_font_db();
@@ -314,19 +312,6 @@ fn multicol_balanced_midbreak_ifc_one_fragment_per_column_no_probe_leftover() {
         );
     }
 }
-
-// NOTE (vertical writing modes): the per-column line offset bake in
-// `commit_columns` (`run.inline_start_mut() += inline_offset`) is
-// **axis-agnostic** — `inline_start` already holds the writing-mode-projected
-// physical-per-axis coordinate (physical x for horizontal, physical y for
-// vertical), and `inline_offset` is the column delta along that same inline axis,
-// identical to the box snapshot's `Vector::x_only`/`y_only(inline_offset)` delta
-// which IS exercised for vertical by `geometry::vertical_rl_columns` /
-// `vertical_lr_columns`. So the vertical mid-break IFC bake is the composition of
-// already-tested pieces (the axis-agnostic fold + the vertical box delta), not a
-// new axis path — covered transitively, mirroring the I-multicol vertical-shift
-// transitive-coverage rationale in `inline_flow.rs`. (A dedicated vertical
-// mid-break-IFC integration test is deferred for the same reason.)
 
 #[test]
 fn multicol_midbreak_flow_survives_a_throwaway_probe() {
@@ -528,7 +513,7 @@ fn multicol_balanced_midbreak_flow_survives_probe_total_height() {
     // Codex PR#316 R2 (P2): `fill_columns_balanced` Step 1 (`probe_total_height`) lays
     // the IFC with NO fragmentainer (`is_probe=true`), so a mid-break IFC reaches the
     // `persist_flow` arm and (pre-fix) overwrote the live all-column mid-break flow
-    // with single-column col-0 probe geometry; the probe-guarded column positioning
+    // with single-column col-0 probe geometry; the probe-guarded `commit_columns`
     // does not rebuild it, so the corruption survives to render. The earlier
     // probe-survival test uses `column-fill:auto` (no `probe_total_height`); this one
     // uses `balance` to exercise the persist_flow WRITE face. Pin: lay definitively

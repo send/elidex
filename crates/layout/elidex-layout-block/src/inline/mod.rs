@@ -416,7 +416,9 @@ pub fn layout_inline_context_fragmented(
         packer.truncate_fragment(effective_line_count);
     }
 
-    let mut laid_out = pack::assign_inline_layout_boxes(
+    // Only a run that breaks between columns needs the names (`ColumnFlowSlice`).
+    let mut laid_out = (do_carrier && !env.is_probe).then(Vec::new);
+    pack::assign_inline_layout_boxes(
         dom,
         &packer.entity_bounds,
         content_origin,
@@ -424,6 +426,7 @@ pub fn layout_inline_context_fragmented(
         env.layout_generation,
         &unoffset_origins,
         &begun,
+        laid_out.as_mut(),
     );
 
     // Convert static positions from packer-relative to layout coordinates.
@@ -451,7 +454,9 @@ pub fn layout_inline_context_fragmented(
         })
         .collect();
 
-    laid_out.extend(unoffset_origins.keys().copied());
+    if let Some(laid_out) = &mut laid_out {
+        laid_out.extend(unoffset_origins.keys().copied());
+    }
     reconcile::reconcile_flows(
         dom,
         parent_entity,

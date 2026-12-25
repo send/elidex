@@ -1,6 +1,6 @@
-//! Terminal-Z C-2: an atomic inline in a mid-break inline formatting context is
-//! repositioned, with its subtree, to its column (`commit_columns`). The lines
-//! of the same context are tested in `mid_break_flow`.
+//! Terminal-Z C-2: an atomic inline in a mid-break inline formatting context is on its line,
+//! with its subtree, in its column (`reconcile_flows`). The lines of the same context are
+//! tested in `mid_break_flow`.
 
 use super::mid_break_flow::LONG_TEXT;
 use super::*;
@@ -86,14 +86,9 @@ fn box_origin(dom: &EcsDom, e: Entity) -> Point {
 fn multicol_midbreak_ifc_with_atomic_repositions_box_to_its_column() {
     // Terminal-Z C-2 (atomic-as-fragment): a mid-break IFC containing a static atomic
     // inline (an inline-block) repositions the atomic's `LayoutBox` to its per-column
-    // on-line position. The atomic is monolithic ⇒ it lands in exactly ONE column;
-    // `commit_columns` repositions its box (and subtree) to the
-    // born-absolute target carried by its `AtomicBox` run, and PRUNES it from the
-    // generic per-column shift so the column offset is applied exactly once. Pin: the
-    // atomic's box origin EQUALS its `AtomicBox` run's folded `inline_start` /
-    // `block_start` — pre-C-2 the box stayed at column-0 base (x≈0) while the run was
-    // folded to the column, so this assertion catches both the old gap AND a
-    // double-shift (which would land the box at `target + delta_col`).
+    // on-line position. The atomic is monolithic ⇒ it lands in exactly ONE column, which
+    // is laid out at its place, and nothing moves it after that. Pin: the atomic's box
+    // origin EQUALS its `AtomicBox` run's `inline_start` / `block_start`, in that column.
     let font_db = make_font_db();
     if !fonts_available(&font_db) {
         return;
@@ -174,13 +169,13 @@ fn multicol_midbreak_ifc_with_atomic_repositions_box_to_its_column() {
         })
         .expect("the inline-block atomic is carried as an AtomicBox run");
     // The atomic landed in a column past column 0 (so the reposition is non-trivial:
-    // delta_col ≠ 0 — a col-0-only test would mask the double-shift / pre-C-2 gap).
+    // in column 0 a box at the place of the first column would pass too).
     assert!(
         run_inline >= 300.0,
         "the atomic's run is folded to column ≥1 (x≈300+), got {run_inline}"
     );
     // C-2: the atomic's `LayoutBox` origin equals its run's folded position — the box
-    // is repositioned to its column, NOT left at column-0 base nor double-shifted.
+    // is in its column, NOT in column 0 nor one column further.
     // No margin/border/padding on the inline-block ⇒ content origin == margin-box
     // origin == the folded inline/block target.
     let lb = dom
@@ -239,7 +234,7 @@ fn multicol_midbreak_relpos_atomic_repositions_to_its_column() {
     // block crate, which use a baking layout function.
     assert!(
         (relpos_x - static_x).abs() < 0.01,
-        "relpos atomic repositioned to its column (born-absolute, no double-shift): \
+        "relpos atomic on its line in its column: \
          relpos {relpos_x} vs static {static_x}"
     );
 }
@@ -249,8 +244,8 @@ fn multicol_midbreak_atomic_subtree_follows_box_to_its_column() {
     // C-2 §2.1: `reposition_atomic_box` moves the atomic's WHOLE subtree
     // (`shift_descendants` of its composed children). Pin: an
     // inline-block with a block child — after reposition the child sits at the same
-    // offset INSIDE the atomic it had at column-0 base (rigid subtree move), and both
-    // are in the atomic's column (not stranded at column-0).
+    // offset INSIDE the atomic (rigid subtree move), and both are in the atomic's column
+    // (not in column 0).
     let font_db = make_font_db();
     if !fonts_available(&font_db) {
         return;
@@ -287,7 +282,7 @@ fn multicol_midbreak_atomic_subtree_follows_box_to_its_column() {
         "atomic box repositioned to its column: {} vs run {run_inline}",
         ib_origin.x
     );
-    // The child followed: it is inside the atomic's column (not at column-0 base),
+    // The child followed: it is inside the atomic's column,
     // at the SAME relative offset it had within the atomic (rigid subtree shift ⇒
     // child origin == atomic origin + the within-box offset; for a top-left child
     // with no atomic padding that offset is 0).
@@ -300,19 +295,11 @@ fn multicol_midbreak_atomic_subtree_follows_box_to_its_column() {
 }
 
 #[test]
-fn multicol_midbreak_atomic_reposition_is_definitive_only_and_idempotent() {
-    // C-2 §2.4: the atomic reposition runs ONLY on the definitive pass
-    // (`commit_columns` commit block is `!is_probe`-gated), so it never
-    // accumulates probe garbage. Unlike the `InlineFlow`/box-store (separate
-    // probe-gated components, protected from a probe so they keep the definitive
-    // value), the atomic's geometry lives in its `LayoutBox` — which EVERY pass
-    // re-lays at column-0 base (it is throwaway working geometry, not a probe-gated
-    // render component), so a probe re-lay + un-excluded column shift disturbs it on
-    // purpose; the always-last definitive pass is what render sees. Pin the realistic
-    // guarantee: a probe sandwiched between two definitive passes leaves the FINAL
-    // box exactly where the first definitive pass put it (the reposition is
-    // idempotent and recovers from a probe's disturbance — it does not, e.g.,
-    // double-apply the column offset on the second definitive pass).
+fn multicol_midbreak_atomic_place_recovers_from_a_probe() {
+    // The atomic's geometry lives in its `LayoutBox`, which EVERY pass writes, a probe too
+    // (unlike the `InlineFlow` and the box store, which a probe leaves alone). The
+    // always-last definitive pass is what render sees. Pin: a probe sandwiched between two
+    // definitive passes leaves the FINAL box exactly where the first definitive pass put it.
     let font_db = make_font_db();
     if !fonts_available(&font_db) {
         return;
@@ -340,11 +327,9 @@ fn multicol_midbreak_atomic_reposition_is_definitive_only_and_idempotent() {
 
 #[test]
 fn multicol_midbreak_atomic_in_column0_repositions_to_on_line_position() {
-    // C-2: a mid-break atomic in COLUMN 0 (delta_col = 0) is still repositioned to its
+    // C-2: a mid-break atomic in COLUMN 0 is repositioned to its
     // on-line position from the IFC top-left placement `layout_atomic_items` gave it.
-    // A col-0-only test would mask the double-shift (delta_col = 0), so this complements
-    // the col≥1 pins — it guards that the col-0 reposition is correct (box == run), not
-    // that the bug is exercised. Atomic placed FIRST so it lands on line 0 of column 0.
+    // This complements the col≥1 pins. Atomic placed FIRST so it lands on line 0 of column 0.
     let font_db = make_font_db();
     if !fonts_available(&font_db) {
         return;

@@ -22,7 +22,8 @@ use super::{
 /// not persisted.
 ///
 /// Every effect is a `dom` mutation; nothing is returned to the caller. `laid_out` are the
-/// atomics and the inline boxes that got their box in this call.
+/// atomics and the inline boxes that got their box in this call; there is a list only for a run
+/// that breaks between columns, and not in a probe.
 ///
 /// **The probe universal in the body below is scoped to THIS function.** The
 /// body states that "a probe neither PUSHes … SHIFTs … CLEARs … nor WRITEs
@@ -181,7 +182,7 @@ pub(super) fn reconcile_flows(
     unoffset_origins: &HashMap<Entity, Point>,
     flow_lines: HashMap<Entity, Vec<(usize, elidex_ecs::InlineFlowLine)>>,
     relpos_atomic_placements: &[(usize, Entity, f32, f32)],
-    laid_out: Vec<Entity>,
+    laid_out: Option<Vec<Entity>>,
 ) {
     // Reconcile InlineFlow across the IFC's render-run-groups every pass: persist
     // each group's lines on its run-start key (the top-level run-start + one per
@@ -290,14 +291,15 @@ pub(super) fn reconcile_flows(
     // between columns leaves what this column has of it on `parent_entity`; every other case
     // clears any stale one. `laid_out` also has what is in no flow: an atomic in a positioned
     // inline with a block child.
-    if persist_flow || env.is_probe || (carrier_groups.is_empty() && laid_out.is_empty()) {
-        let _ = dom.world_mut().remove_one::<ColumnFlowSlice>(parent_entity);
-    } else {
+    let laid_out = laid_out.filter(|names| !names.is_empty() || !carrier_groups.is_empty());
+    if let Some(laid_out) = laid_out {
         let slice = ColumnFlowSlice {
             flow_groups: carrier_groups,
             laid_out,
         };
         let _ = dom.world_mut().insert_one(parent_entity, slice);
+    } else {
+        let _ = dom.world_mut().remove_one::<ColumnFlowSlice>(parent_entity);
     }
     // Invariant: every persisted key must be a candidate (else it could never be
     // cleared on a later pass → stale-flow leak). Holds by construction — a

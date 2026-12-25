@@ -69,7 +69,7 @@ fn multicol_midbreak_block_populates_one_box_fragment_per_column() {
     layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     // Container 600 wide, 2 columns, gap 0 → column width 300. The div's col-0
-    // fragment sits at x≈0, its col-1 fragment shifted to x≈300 (i × (width+gap)).
+    // fragment sits at x≈0, its col-1 fragment at x≈300 (i × (width+gap)).
     let frags = box_fragments(&dom, span);
     assert_eq!(
         frags.len(),
@@ -85,7 +85,7 @@ fn multicol_midbreak_block_populates_one_box_fragment_per_column() {
     );
     assert!(
         (frags[1].1 - 300.0).abs() < 1.0,
-        "column-1 fragment shifted to the exact column offset x≈300, got {}",
+        "column-1 fragment at the exact column offset x≈300, got {}",
         frags[1].1
     );
 

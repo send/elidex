@@ -55,23 +55,30 @@ fn broken_boxes(
     start: Option<&BreakToken>,
     end: Option<&BreakToken>,
 ) -> Vec<(Entity, Option<usize>)> {
-    // The first token of a chain is that of the container itself.
-    let below = |token: &BreakToken| {
-        let tokens = token.chain().skip(1).enumerate();
-        let boxes = tokens.map(|(depth, token)| {
+    // The first token of a chain is that of the container itself. The depth is the index.
+    let below = |token: Option<&BreakToken>| {
+        let tokens = token.into_iter().flat_map(|token| token.chain().skip(1));
+        let boxes = tokens.enumerate().map(|(depth, token)| {
             let first_child = extract_child_index(Some(token));
             (first_child.is_some() || depth == 0).then_some((token.entity, first_child))
         });
-        boxes.flatten().collect::<Vec<_>>()
+        boxes.collect::<Vec<_>>()
     };
-    let mut boxes = start.map(below).unwrap_or_default();
-    for (entity, child) in end.map(below).unwrap_or_default() {
-        if !boxes.iter().any(|(other, _)| *other == entity) {
-            // It begins in this column.
-            boxes.push((entity, child.map(|_| 0)));
-        }
+    let at_start = below(start);
+    let mut at_end = below(end);
+    // A box that is broken at both ends has the same depth in both chains. The others at the end
+    // begin in this column.
+    for (depth, broken) in at_end.iter_mut().enumerate() {
+        let continued = at_start
+            .get(depth)
+            .copied()
+            .flatten()
+            .map(|(entity, _)| entity);
+        *broken = broken
+            .filter(|(entity, _)| continued != Some(*entity))
+            .map(|(entity, child)| (entity, child.map(|_| 0)));
     }
-    boxes
+    at_start.into_iter().chain(at_end).flatten().collect()
 }
 
 /// What this box has in the column that was just laid out. `None` if it has no box.
@@ -217,18 +224,11 @@ thread_local! {pub(crate) static BALANCE_LIMIT: std::cell::Cell<(bool, Option<f3
 /// (the minimal cap that decides feasibility); the definitive final pass is
 /// uncapped (`u32::MAX`) so it lays out the *full* child set.
 ///
-/// Laying out the *full* child set in the definitive pass is also what
-/// reconciles inline state. The unconstrained probe (Step 1) persists a
-/// generation-0 `InlineFlow` on each child's IFC run-start at the column-0
-/// position. A whole-in-column run persists its `InlineFlow` in its column, so
-/// the definitive pass re-lays-out each child in its column and *overwrites*
-/// that probe flow with the real per-column one (the per-run overwrite-safety
-/// the balanced path relies on — see `multicol_balanced_persists_one_fragment_per_run`).
-/// A child the definitive pass skipped is never overwritten, so its probe flow
-/// is stranded at column-0, which render paints as a ghost. The overwrite holds
-/// up to the [`MAX_OVERFLOW_COLUMNS`] runaway-safety cap (shared with the auto
-/// path): pathological content needing more columns than that is truncated, the
-/// same deliberate tradeoff that path already makes.
+/// The definitive pass must also reach every child because the probes write boxes: a
+/// `LayoutBox` that it does not write anew stays where the last probe put it. A probe writes
+/// no `InlineFlow` and no fragment. This holds up to the [`MAX_OVERFLOW_COLUMNS`]
+/// runaway-safety cap (shared with the auto path): pathological content needing more columns
+/// than that is truncated, the same deliberate tradeoff that path already makes.
 ///
 /// Returns `(fragments, resolved_column_height)`. The height is that of the tallest content
 /// where all of it fits in `geom.count` columns: the columns before a spanner are "shortened
@@ -312,8 +312,7 @@ pub fn fill_columns_balanced(
     // is uncapped (`u32::MAX`) because it must lay out the *full* child set: when
     // `high` (saturated at `max_height`) cannot fit the content in `geom.count`
     // columns, the surplus spills into overflow columns (§8.2) instead of being
-    // dropped — which also overwrites every child's column-0 probe `InlineFlow`
-    // with its real per-column flow (see the function doc).
+    // dropped, and no child keeps the box of a probe (see the function doc).
     // Definitive pass: probe=false. (It still inherits an ANCESTOR's probe via
     // `env.input.is_probe` inside `build_column_input` — this `false` only says
     // "not a balanced search probe of THIS multicol".)
