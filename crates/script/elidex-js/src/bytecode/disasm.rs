@@ -2,7 +2,7 @@
 
 use std::fmt::{self, Write as _};
 
-use super::compiled::{CompiledFunction, CompiledScript, Constant};
+use super::compiled::{CompiledFunction, CompiledScript, Constant, FunctionName};
 use super::control::{destination, handler_pc, word};
 use super::opcode::Op;
 
@@ -142,10 +142,12 @@ fn disassemble_function(func: &CompiledFunction, name: &str, out: &mut String, i
     // Disassemble nested functions.
     for (i, constant) in func.constants.iter().enumerate() {
         if let Constant::Function(nested) = constant {
-            let fallback = format!("<fn#{i}>");
-            let nested_name = nested.name.as_deref().unwrap_or(&fallback);
+            let nested_name = match &nested.name {
+                FunctionName::Source(units) if !units.is_empty() => String::from_utf16_lossy(units),
+                _ => format!("<fn#{i}>"),
+            };
             out.push('\n');
-            disassemble_function(nested, nested_name, out, indent + 2);
+            disassemble_function(nested, &nested_name, out, indent + 2);
         }
     }
 }
@@ -206,9 +208,10 @@ mod tests {
             constants,
             local_count: 0,
             param_count: 0,
+            length: 0,
             upvalues: Vec::new(),
             source_map: SourceMap::new(),
-            name: None,
+            name: FunctionName::default(),
             exception_handlers: Vec::new(),
             is_async: false,
             is_generator: false,

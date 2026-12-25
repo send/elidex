@@ -90,7 +90,6 @@ pub fn compile(
     let is_strict = analysis.scopes.first().is_some_and(|s| s.is_strict);
 
     let mut fc = FunctionCompiler::new(0, 0, is_strict);
-    fc.name = Some("<script>".to_string());
 
     initialize_var_slots(&mut fc, &func_scopes, 0);
     compile_body(&mut fc, program, analysis, &mut func_scopes, &program.body)?;
