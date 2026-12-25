@@ -121,3 +121,28 @@ fn phase_runner_ua_once_reentry_abort_and_throw_continue_in_order() {
         );
     });
 }
+
+#[test]
+fn related_transaction_excludes_itself_and_database_from_request_path() {
+    with_vm(|vm| {
+        vm.eval(
+            r"
+            globalThis.log = [];
+            const open = indexedDB.open('related', 1);
+            open.onupgradeneeded = () => open.result.createObjectStore('s');
+            open.onsuccess = () => {
+                const db = open.result, tx = db.transaction(['s'], 'readwrite');
+                const r = tx.objectStore('s').add('value', 1);
+                db.addEventListener('x', () => log.push('db'), true);
+                tx.addEventListener('x', () => log.push('tx'));
+                r.addEventListener('x', e => log.push(e.composedPath().length));
+                for (const relatedTarget of [tx, db, r]) {
+                    r.dispatchEvent(new FocusEvent('x', {bubbles:true, relatedTarget}));
+                }
+            };
+        ",
+        )
+        .unwrap();
+        assert_eq!(eval_string(vm, "log.join(',')"), "1,2,tx,db,3,tx");
+    });
+}

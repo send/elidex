@@ -143,7 +143,7 @@ fn a_frame_thread_document_loads_after_its_initial_scripts() {
         turn(&mut state);
     }
     assert_eq!(log(&state), "message;load;");
-    state.iframes.shutdown_all();
+    state.iframes.destroy_all();
 }
 
 #[test]
@@ -244,6 +244,8 @@ fn a_frame_thread_report_queued_before_a_reload_does_not_load() {
     let (child, generation) = threaded_frame(&mut state);
     report(&child, generation);
     drain_frames(&mut state);
+    // No thread is behind this end, so none would answer `BeforeUnload`.
+    drop(child);
     eval(
         &mut state.pipeline,
         "document.getElementById('a').srcdoc = '<p>y</p>';",
@@ -303,7 +305,7 @@ fn shutting_down_the_frames_empties_the_queue() {
     let (mut state, _browser) = page();
     append(&mut state, "srcdoc = '<p>x</p>'");
     assert!(state.iframes.has_finished_documents());
-    state.iframes.shutdown_all();
+    state.iframes.destroy_all();
     assert!(!state.iframes.has_finished_documents());
 }
 
