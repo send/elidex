@@ -714,3 +714,50 @@ fn response_redirect_type_is_opaque_redirect() {
         other => panic!("expected 'opaqueredirect', got {other:?}"),
     }
 }
+
+#[test]
+fn body_init_type_converted_strings() {
+    let mut vm = Vm::new();
+    vm.eval(r"
+        const url = 'https://example.com/';
+        const type = 'text/plain;charset=UTF-8';
+        globalThis.number = new Response(42).headers.get('content-type') === type;
+        globalThis.object = new Response({toString(){return 'x'}}).headers.get('content-type') === type;
+        globalThis.request = new Request(url, {method:'POST', body:42}).headers.get('content-type') === type;
+    ").unwrap();
+    let actual = ["number", "object", "request"].map(|key| vm.get_global(key));
+    assert_eq!(actual, [Some(JsValue::Boolean(true)); 3]);
+}
+
+#[test]
+fn body_init_type_binary_inputs() {
+    let mut vm = Vm::new();
+    vm.eval(
+        r"
+        globalThis.ok = true;
+        for (const body of [new ArrayBuffer(3), new Uint8Array(1), new Blob(['x'])]) {
+            if (new Response(body).headers.has('content-type')) globalThis.ok = false;
+        }
+    ",
+    )
+    .unwrap();
+    assert_eq!(vm.get_global("ok"), Some(JsValue::Boolean(true)));
+}
+
+#[test]
+fn body_init_type_fetch_post() {
+    let mut vm = Vm::new();
+    vm.inner.navigation.current_url = url::Url::parse("http://example.com/page").unwrap();
+    let handle = Rc::new(NetworkHandle::mock_with_responses(vec![]));
+    vm.install_network_handle(handle.clone());
+    vm.eval("fetch('http://example.com/', {method:'POST', body:42}).catch(()=>{});")
+        .unwrap();
+    let requests = handle.drain_recorded_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].body.as_ref(), b"42");
+    assert!(requests[0]
+        .headers
+        .iter()
+        .any(|(name, value)| name.eq_ignore_ascii_case("content-type")
+            && value == "text/plain;charset=UTF-8"));
+}
