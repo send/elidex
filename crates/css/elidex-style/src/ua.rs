@@ -110,6 +110,7 @@ mark { background-color: yellow; color: black; }
 /* Form-control default rendering (WHATWG HTML §15.3.10; the fieldset/legend
    rules below are §15.3.12). */
 input, textarea, select, button { display: inline-block; }
+input, button, textarea { letter-spacing: initial; word-spacing: initial; }
 input:not([type=checkbox]):not([type=radio]), textarea {
     border-top-width: 1px; border-right-width: 1px;
     border-bottom-width: 1px; border-left-width: 1px;
@@ -331,6 +332,39 @@ mod tests {
     /// Assert a UA rule exists for `tag` with `property: keyword_value`.
     fn assert_ua_keyword(tag: &str, property: &str, keyword: &str) {
         assert_ua_rule(tag, property, &CssValue::Keyword(keyword.to_string()));
+    }
+
+    /// HTML §15.3.10. The UA resets spacing only on these three controls.
+    #[test]
+    fn form_control_spacing_follows_the_cascade() {
+        use elidex_ecs::{Attributes, EcsDom};
+        use elidex_plugin::{ComputedStyle, Size};
+
+        let mut dom = EcsDom::new();
+        let document = dom.create_document_root();
+        let body = dom.create_element_ownerless_fixture("body", Attributes::default());
+        assert!(dom.append_child(document, body));
+        assert!(
+            dom.set_attribute(body, "style", "letter-spacing:5px;word-spacing:6px")
+                .did_set
+        );
+        let controls = ["input", "button", "textarea", "select", "input"].map(|tag| {
+            let element = dom.create_element_ownerless_fixture(tag, Attributes::default());
+            assert!(dom.append_child(body, element));
+            element
+        });
+        assert!(
+            dom.set_attribute(controls[4], "style", "letter-spacing:2px;word-spacing:3px")
+                .did_set
+        );
+        crate::resolve_styles(&mut dom, &[], Size::new(800., 600.));
+        let spacing = controls.map(|element| {
+            let style = dom.world().get::<&ComputedStyle>(element).unwrap();
+            (style.letter_spacing, style.word_spacing)
+        });
+        assert_eq!(spacing[..3], [(None, None); 3]);
+        assert_eq!(spacing[3], (Some(5.), Some(6.)));
+        assert_eq!(spacing[4], (Some(2.), Some(3.)));
     }
 
     #[test]

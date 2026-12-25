@@ -151,3 +151,30 @@ fn fallback_rtl_caret_uses_visual_face_order() {
         .any(|item| matches!(item, DisplayItem::SolidRect{rect,..}
         if rect.origin.x == 13. && rect.size.width == CARET_WIDTH)));
 }
+
+#[test]
+fn empty_focused_input_has_a_caret() {
+    let (db, style, lb) = fixture();
+    let state = FormControlState::from_element("input", &Attributes::default()).unwrap();
+    let mut dl = DisplayList::default();
+    emit_text_input(&lb, &state, &style, &db, &mut dl, true, true);
+    assert!(
+        matches!(dl.0.as_slice(), [DisplayItem::SolidRect { rect, .. }]
+        if *rect == Rect::new(0.,0.,CARET_WIDTH,30.))
+    );
+}
+
+#[test]
+fn empty_middle_line_has_a_caret() {
+    let (db, style, mut lb) = fixture();
+    lb.content.size.height = 40.;
+    let mut state = FormControlState::from_element("textarea", &Attributes::default()).unwrap();
+    state.set_value("a\n\nb".into());
+    state.set_cursor(2);
+    let mut dl = DisplayList::default();
+    emit_text_input(&lb, &state, &style, &db, &mut dl, true, true);
+    assert!(
+        matches!(dl.0.as_slice(), [DisplayItem::Text {..}, DisplayItem::SolidRect { rect, .. }, DisplayItem::Text {..}]
+        if *rect == Rect::new(0.,12.,CARET_WIDTH,12.))
+    );
+}
