@@ -25,8 +25,9 @@ Principles behind this. One issue, one way: the builder is the only maker of a l
 | File | Symbol | Change |
 |---|---|---|
 | `crates/api/elidex-api-observers/src/intersection/mod.rs` | `IntersectionObservation`, `gather_observations` | the registration holds the previous threshold index and the previous `isIntersecting` in place of the last ratio (PR O); a target's containers clip apart from the root (PR 5) |
-| `crates/core/elidex-ecs/src/dom/iframe_connection.rs` | `NavigableId` (moved here), `IframeConnection`, `EcsDom::iframe_navigable` (NEW) | the connection holds the id of its content navigable beside its token; made and cleared by `update_iframe_connections` |
-| `crates/script/elidex-script-session/src/window_message.rs` | `NavigableId` | re-exported from `elidex-ecs`; gains `Hash`, by the pointer that `Eq` compares |
+| `crates/core/elidex-plugin/src/navigable.rs` | `NavigableId` | shared pointer identity for equality and hashing |
+| `crates/core/elidex-ecs/src/dom/iframe_connection.rs` | `IframeConnection`, `EcsDom::iframe_navigable` (NEW) | the connection holds the id of its content navigable beside its token; made and cleared by `update_iframe_connections` |
+| `crates/script/elidex-script-session/src/window_message.rs` | `NavigableId` | re-exported from `elidex-plugin` |
 | `crates/core/elidex-render/src/display_list.rs` | `DisplayItem::Frame` (NEW) | replaces `SubDisplayList`; `IframeDisplayList` is deleted |
 | `crates/core/elidex-render/src/picture.rs` (NEW) | `Picture`, `PictureUpdate`, `FrameChange { Shows, Ended }` (all NEW) | the page's list and the table `NavigableId` → `Arc<DisplayList>`; `Picture::apply` (NEW) takes one update |
 | `crates/core/elidex-render/src/builder/walk.rs` | the iframe arm | emits `Frame` for an `<iframe>` with one box and a connection; reads no list |
@@ -125,9 +126,9 @@ So the key is `NavigableId`. HTML gives every navigable an id that is "a new uni
 
 **Where the id lives.** Today `NavigableId` is made by the shell for the document that owns a registry (`WindowInbox`), and no `<iframe>` has one. `IframeConnection` (private to `elidex-ecs`) already is the fact "this element has a content navigable": it is set at connection and cleared at removal. The id joins it there, written by the same function. This is the component rule of the project: the value is `Send + Sync`, it is a fact of one entity, and it is no handle into a VM.
 
-- The token of the connection (`Arc<u64>`) and the id stay two values. The token tells a sender that the connection has ended by having no owner left, so it must not be cloned. The id is cloned into items, tables and routes.
-- `iframe_incarnation` and the id name the same connection. The plan of PR 1 counts the readers of the number at its base and moves them to the id; two names for one fact do not stay. If PR F has landed, its component holds the id.
-- `NavigableId` moves to `elidex-ecs`, because `elidex-render` and `elidex-script-session` both depend on it and not on each other.
+- The token of the connection (the outer `Arc<NavigableId>`) and the id stay two values. The token tells a sender that the connection has ended by having no owner left, so it must not be cloned. The id is cloned into items, tables and routes.
+- At `6afb86612`, PR 1 replaces all 19 calls to `iframe_incarnation` with `iframe_navigable` and removes the numeric identity.
+- `elidex-plugin` defines `NavigableId` so readers can share the type without depending on DOM storage. Both `elidex-ecs` and `elidex-script-session` re-export it.
 - **One navigable has one id.** A frame gets its id from the connection of its `<iframe>`, and nothing else makes one for it. Two other places make an id today, both in `content/iframe/messages.rs`:
   - `WindowInbox` makes one for the document that owns a registry. Today that is only the page, so this is the id of the top-level navigable, and it stays where it is. When a frame owns a registry (`#11-nested-iframe-loading`), its `WindowInbox` takes the id of the frame's connection and makes none. That slot's plan carries this rule.
   - `WindowInbox::register` makes a placeholder for `top` when the parent is not the top document. No document has nested frames today, so it is not reached. It names no navigable. `#11-nested-iframe-top-message-delivery` replaces it with the id of the top-level navigable.
@@ -350,7 +351,7 @@ PR F loads one frame at the end of a turn and decided that a loaded frame asks f
 | PR | Content | Depends on | Hot path |
 |---|---|---|---|
 | 0 | split `viewport_tests.rs` (1367 lines), which PR 2 edits at 31 places (verified 2026-12-26 via `git grep -c DisplayListReady`); no other change | – | no |
-| 1 | the id: `NavigableId` in `elidex-ecs`, on the connection; `iframe_navigable`; the registry compares ids | – | no |
+| 1 | `elidex-plugin` defines `NavigableId`. The connection holds it, `iframe_navigable` returns it and the registry compares ids. | – | no |
 | O | the transition of an `IntersectionObserver` target: §6.3. Only `elidex-api-observers` | – | no |
 | 2 | the reference and the picture: the item, `Picture`, the builder arm, the backend, both messages' type, the outbox, the tab, inline mode, print, the tests. Frames in the page's thread go through the table, and registration records their first list. The wish for an animation frame gets its own message; the list field of `OutOfProcessIframe` goes. A page still renders when a frame does | 1, 0, the opacity PR | yes |
 | 3 | the turn: §6. `render_frames` after the page, `update_frame` in both kinds of thread, `needs_update` with the version in `PipelineResult`, routed input, the wheel, observers in a frame and not in a hidden document | 2, O, one turn for every document | yes |
