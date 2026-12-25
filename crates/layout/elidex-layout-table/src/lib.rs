@@ -23,6 +23,7 @@ mod fixup;
 mod fragment;
 mod grid;
 mod helpers;
+mod row_heights;
 mod structure;
 mod tracks;
 
@@ -55,6 +56,7 @@ use helpers::{
     build_table_layout_box, collect_col_info, compute_column_widths, layout_caption,
     TableColumnInput,
 };
+use row_heights::{final_heights, share_spans, RowSize, Span};
 pub use structure::{fixup_table, in_left_out_table, visit_table_text_boxes, TableDispatch};
 // Re-exported for tests (col_span.rs uses `crate::col_span_count`).
 #[cfg(test)]
@@ -140,31 +142,6 @@ fn collect_row_group_infos(dom: &EcsDom, all_rows: &[RowInfo]) -> Vec<RowGroupIn
         start_row = end_row;
     }
     infos
-}
-
-/// Redistribute surplus table height proportionally across rows.
-///
-/// CSS 2.1 §17.5.3 does not define how extra space is distributed
-/// ("CSS 2.1 does not define how extra space is distributed").
-/// We use proportional distribution based on content height,
-/// which matches Chromium behavior.
-#[allow(clippy::cast_precision_loss)] // row count is small
-fn redistribute_surplus(row_heights: &mut [f32], surplus: f32) {
-    let total: f32 = row_heights.iter().sum();
-    if total > f32::EPSILON {
-        for h in row_heights.iter_mut() {
-            let ratio = *h / total;
-            if ratio.is_finite() {
-                *h += surplus * ratio;
-            }
-        }
-    } else {
-        // All rows are zero height: distribute equally.
-        let per_row = surplus / row_heights.len().max(1) as f32;
-        for h in row_heights.iter_mut() {
-            *h += per_row;
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -526,23 +503,40 @@ pub fn layout_table(
     // resolution (CSS 2.1 §17.5.3). If the table has an explicit height, cell
     // percentage heights resolve against the content-box height; otherwise auto.
     let table_explicit_height = assigned_block.reference_or_else(explicit_block);
-    let used_height = assigned_block.used.or(table_explicit_height);
+    // The height that the rows share. That of the content was found without a height, so it is
+    // none.
+    let known_height = assigned_block.known_or_else(explicit_block);
+    let used_height = assigned_block.used.or(known_height);
+    let block_sizing = |style| AxisSizing::new(style, !is_horizontal_wm);
+    let percentage_of_known = |style| {
+        let sizing = block_sizing(style);
+        let size = sizing.specified(known_height, 0.0);
+        size.filter(|_| sizing.specified(None, 0.0).is_none())
+    };
 
-    // Compute row heights by laying out each cell with its resolved column width.
-    let mut row_heights = vec![0.0_f32; num_rows];
+    // Measure each cell with its resolved column width.
     let mut cell_layout_boxes: Vec<LayoutBox> = Vec::with_capacity(cells.len());
 
     for (i, cell) in cells.iter().enumerate() {
         // Calculate cell available width (sum of spanned columns + spacing between).
         let cell_width = cell_available_width(&col_widths, cell, spacing_h, num_cols);
 
-        // Layout the cell content (using block layout).
-        // Pass table explicit height as containing_height so cell percentage
-        // heights resolve correctly (CSS 2.1 §17.5.3).
+        // CSS Tables 3 §3.10.2: a cell with a percentage of a known height is measured at
+        // `auto`; the percentage comes in with the reference size of its row. The other cells
+        // still get the height (`#11-table-first-pass-percentage-height-basis`).
+        let by_percentage = percentage_of_known(&cell_styles[i]).is_some();
+        let reference = table_explicit_height.filter(|_| !by_percentage);
+        // The inline axis of an orthogonal cell takes no more than the width of the cell.
+        let orthogonal = is_horizontal_wm && !cell_styles[i].writing_mode.is_horizontal();
+        let space = known_height.map(|height| height.min(cell_width));
         let cell_input = LayoutInput {
             available_height_if_indefinite: None,
-            basis: cell_basis(table_explicit_height),
-            item_context: elidex_layout_block::ItemContext::NormalFlow,
+            basis: cell_basis(reference),
+            item_context: if by_percentage {
+                elidex_layout_block::ItemContext::TableCellMeasure
+            } else {
+                elidex_layout_block::ItemContext::NormalFlow
+            },
             assigned: cell_box::assignment(
                 &cell_styles[i],
                 cell_width,
@@ -551,7 +545,7 @@ pub fn layout_table(
             ),
             containing: CssSize {
                 width: cell_width,
-                height: table_explicit_height,
+                height: if orthogonal { space } else { reference },
             },
             offset: Point::ZERO, // temporary position, will be set later
             font_db,
@@ -583,13 +577,6 @@ pub fn layout_table(
             *extent = extent.max(natural);
         }
 
-        let cell_total_height = cell_box::block_extent(&cell_lb, is_horizontal_wm);
-
-        // Only single-row cells contribute to row height directly.
-        if cell.rowspan == 1 {
-            row_heights[cell.row] = row_heights[cell.row].max(cell_total_height);
-        }
-
         cell_layout_boxes.push(cell_lb);
     }
 
@@ -599,59 +586,66 @@ pub fn layout_table(
         .map(|cell| cell_baseline(cell, wm))
         .collect();
 
+    // The sizes of the rows (CSS Tables 3 §3.10.1, §3.10.5). A percentage counts in the
+    // reference sizes only, in a table of known height. A cell that spans one row sizes it; what
+    // the others and the row groups lack is shared below.
+    let mut rows = vec![RowSize::default(); num_rows];
+    let mut spans = Vec::new();
     // CSS Tables 3 §3.10.2: a spanning cell contributes its baseline to
     // its first row, but no height below it until span distribution.
     let mut row_baselines = vec![0.0_f32; num_rows];
     let mut below = vec![0.0_f32; num_rows];
     let mut first_has_baseline = false;
     for (i, cell) in cells.iter().enumerate() {
+        let row = cell.row;
+        let extent = cell_box::block_extent(&cell_layout_boxes[i], is_horizontal_wm);
+        let edges = cell_box::block_edges(&cell_layout_boxes[i], is_horizontal_wm);
+        let stated = block_sizing(&cell_styles[i])
+            .definite_content_size(known_height, edges)
+            .map(|size| size + edges);
+        if cell.rowspan > 1 {
+            spans.push(Span {
+                rows: row..span_end_row(cell, num_rows),
+                base: extent,
+                reference: stated.unwrap_or(0.0),
+            });
+        } else {
+            rows[row].base = rows[row].base.max(extent);
+            rows[row].raise(stated);
+        }
         if cell_styles[i].vertical_align == VerticalAlign::Baseline {
-            let row = cell.row;
             first_has_baseline |= row == 0;
             row_baselines[row] = row_baselines[row].max(cell_baselines[i]);
             if cell.rowspan == 1 {
-                let height = cell_box::block_extent(&cell_layout_boxes[i], is_horizontal_wm);
-                below[row] = below[row].max(height - cell_baselines[i]);
+                below[row] = below[row].max(extent - cell_baselines[i]);
             }
         }
     }
-    for r in 0..num_rows {
-        row_heights[r] = row_heights[r].max(row_baselines[r] + below[r]);
+    // Padding does not apply to a row (CSS 2 §8.4), so `box-sizing` makes no difference.
+    for (r, (row, style)) in rows.iter_mut().zip(&row_styles).enumerate() {
+        let sizing = block_sizing(style);
+        let length = sizing.specified(None, 0.0).unwrap_or(0.0);
+        row.base = row.base.max(row_baselines[r] + below[r]).max(length);
+        row.raise(sizing.specified(known_height, 0.0));
     }
-
-    // Handle rowspan: if spanning rows don't have enough combined height,
-    // distribute the deficit evenly across all spanned rows (CSS 2.1 §17.5.3).
-    for (i, cell) in cells.iter().enumerate() {
-        if cell.rowspan > 1 {
-            let cell_total_height = cell_box::block_extent(&cell_layout_boxes[i], is_horizontal_wm);
-            let span_end = span_end_row(cell, num_rows);
-            let spanned_height: f32 = row_heights[cell.row..span_end].iter().sum::<f32>()
-                + spacing_v * (cell.rowspan as f32 - 1.0);
-            if cell_total_height > spanned_height {
-                let deficit = cell_total_height - spanned_height;
-                let span_count = (span_end - cell.row) as f32;
-                if span_count <= 0.0 {
-                    continue; // Safety: avoid div/0 on degenerate span
-                }
-                let per_row = deficit / span_count;
-                for h in &mut row_heights[cell.row..span_end] {
-                    *h += per_row;
-                }
+    // The length of a row group is ignored (CSS Tables 3 §3.10.2). No section says how its
+    // percentage is divided: elidex takes the group as a cell that spans its rows.
+    for group in &row_group_infos {
+        if let Some(reference) = percentage_of_known(&group.style) {
+            for row in &mut rows[group.start_row..group.end_row] {
+                row.raise(Some(0.0));
             }
+            spans.push(Span {
+                rows: group.start_row..group.end_row,
+                base: 0.0,
+                reference,
+            });
         }
     }
-
-    // Height redistribution (CSS 2.1 §17.5.3): if the table has an explicit
-    // height larger than the sum of row heights, distribute the surplus
-    // proportionally across rows.
-    let pre_redistribution_row_height: f32 =
-        row_heights.iter().sum::<f32>() + spacing_v * (num_rows as f32 + 1.0);
-    let min_for_redistribution = caption_top_height + pre_redistribution_row_height;
-    let redistribution_height = used_height.unwrap_or(min_for_redistribution);
-    if redistribution_height > min_for_redistribution {
-        let surplus = redistribution_height - min_for_redistribution;
-        redistribute_surplus(&mut row_heights, surplus);
-    }
+    share_spans(&mut rows, &spans, spacing_v);
+    // The caption and the spacing are no part of what the rows share.
+    let around_rows = caption_top_height + spacing_v * (num_rows as f32 + 1.0);
+    let row_heights = final_heights(&rows, known_height.map(|height| height - around_rows));
 
     // --- Table fragmentation (CSS 2.1 §17.5.4) ---
     // CSS Fragmentation L3 §4: counter-increment should only happen on the first

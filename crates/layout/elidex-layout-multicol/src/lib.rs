@@ -8,7 +8,9 @@ pub mod algo;
 mod fill;
 
 use elidex_ecs::{EcsDom, Entity, InColumn, InlineFlow, InlineFragment, Placement};
-use elidex_layout_block::block::{inline_geometry, AxisSizing, InlineGeometry};
+use elidex_layout_block::block::{
+    inline_geometry, size_child_of_measured_cell, AxisSizing, InlineGeometry,
+};
 use elidex_layout_block::{
     clamp_min_max, composed_children_flat, helpers::is_text_node, resolve_dimension_value,
     resolve_padding, sanitize_border, FormattingDispatch, LayoutInput, LayoutOutcome,
@@ -169,7 +171,7 @@ pub fn layout_multicol(
             }
             Segment::Spanner(spanner_entity) => {
                 // Lay out spanner at full container width.
-                let spanner_input = LayoutInput {
+                let mut spanner_input = LayoutInput {
                     available_height_if_indefinite: known_height.filter(|_| is_horizontal),
                     basis: elidex_layout_block::PercentageBasis::new(
                         if is_horizontal {
@@ -210,6 +212,10 @@ pub fn layout_multicol(
                     layout_generation: input.layout_generation,
                     is_probe: input.is_probe,
                 };
+                if input.measures_cell() {
+                    let style = elidex_layout_block::get_style(dom, *spanner_entity);
+                    size_child_of_measured_cell(dom, *spanner_entity, &style, &mut spanner_input);
+                }
                 let outcome = dispatch.layout(dom, *spanner_entity, &spanner_input);
                 // Use margin_box() for spanner block extent.
                 let mb = outcome.layout_box.margin_box();
