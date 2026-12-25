@@ -597,7 +597,7 @@ impl VmInner {
     }
 }
 
-/// Web IDL §3.4.8 [LegacyTreatNonObjectAsNull]. Keep even a
+/// Web IDL §3.4.8 `[LegacyTreatNonObjectAsNull]`. Keep even a
 /// non-callable object so the IDL getter returns that same object.
 fn handler_value(args: &[JsValue]) -> Option<ObjectId> {
     match args.first() {
