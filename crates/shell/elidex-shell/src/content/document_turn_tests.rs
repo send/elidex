@@ -316,7 +316,10 @@ fn what_an_event_queues_runs_on_an_idle_page() {
 const SET_VALUE: &str = "document.getElementById('x').value = 'painted';";
 /// A callback's change of the tree.
 const ADD_TEXT: &str = "document.body.appendChild(document.createTextNode('painted'));";
-const FIELD: &str = "<body><input id=x></body>";
+/// The default family `serif` has no font on the Linux CI, and text without a font is not
+/// painted.
+const FIELD: &str = "<body><input id=x \
+    style='font-family:Arial,Liberation Sans,DejaVu Sans,Noto Sans'></body>";
 
 /// Runs `effect` in the callback `by` of the top document or of its frame, and says
 /// whether the display list of that document has changed by the end of the loop turn
