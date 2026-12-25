@@ -1,0 +1,169 @@
+//! Each document has its own receiver of network events: its `NetworkHandle`, a client
+//! of its own at the broker.
+
+use std::rc::Rc;
+
+use elidex_net::broker::{NetworkHandle, NetworkToRenderer};
+use elidex_net::ws::WsEvent;
+
+use super::iframe::IframeHandle;
+use super::test_support::{
+    base, build_test_content_state_with_network, iframe_entity, probe_body_attr, send, settle, url,
+};
+use super::ContentState;
+use crate::ipc::BrowserToContent;
+use crate::PipelineResult;
+
+/// Which of the two documents on the content thread.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Of {
+    Parent,
+    Frame,
+}
+
+/// Both orders in which the two documents can take their turns.
+const ORDERS: [[Of; 2]; 2] = [[Of::Parent, Of::Frame], [Of::Frame, Of::Parent]];
+
+fn document(state: &mut ContentState, of: Of) -> &mut PipelineResult {
+    if of == Of::Parent {
+        return &mut state.pipeline;
+    }
+    let element = iframe_entity(state);
+    match &mut state.iframes.get_mut(element).unwrap().handle {
+        IframeHandle::InProcess(frame) => &mut frame.pipeline,
+        IframeHandle::OutOfProcess(_) => panic!("the frame has its own thread"),
+    }
+}
+
+fn log(state: &mut ContentState, of: Of) -> Option<String> {
+    probe_body_attr(document(state, of), "data-log")
+}
+
+fn text_response(at: &url::Url, body: &'static str) -> elidex_net::Response {
+    elidex_net::Response {
+        status: 200,
+        headers: vec![("content-type".into(), "text/html".into())],
+        body: body.into(),
+        url: at.clone(),
+        version: elidex_net::HttpVersion::H1,
+        url_list: vec![at.clone()],
+        is_redirect_tainted: false,
+    }
+}
+
+fn mock(answers: &[(&str, &'static str)]) -> Rc<NetworkHandle> {
+    let answers = answers
+        .iter()
+        .map(|(at, body)| (url(at), Ok(text_response(&url(at), body))))
+        .collect();
+    Rc::new(NetworkHandle::mock_with_responses(answers))
+}
+
+/// Opens a socket, and appends each message of it to the body's `data-log`.
+const SOCKET: &str = "<body><script>
+    const socket = new WebSocket('wss://example.com/socket');
+    socket.onmessage = (e) => document.body.setAttribute('data-log',
+        (document.body.getAttribute('data-log') || '') + e.data + ';');
+</script></body>";
+
+/// Puts the events of the first socket of a document into `handle`: it opens and gets
+/// `text`.
+fn arrive(handle: &NetworkHandle, text: &str) {
+    let connected = WsEvent::Connected {
+        protocol: String::new(),
+        extensions: String::new(),
+    };
+    handle.rebuffer_events(vec![
+        NetworkToRenderer::WebSocketEvent(0, connected),
+        NetworkToRenderer::WebSocketEvent(0, WsEvent::TextMessage(text.to_owned())),
+    ]);
+}
+
+#[test]
+fn the_parent_and_a_frame_each_get_the_answer_to_their_own_fetch() {
+    let fetching = |path: &str| {
+        format!(
+            "<body><script>
+                fetch('https://example.com/{path}').then((r) => r.text())
+                    .then((text) => document.body.setAttribute('data-log', text));
+            </script></body>"
+        )
+    };
+    for order in ORDERS {
+        let network = mock(&[
+            ("https://example.com/parent", "for the parent"),
+            ("https://example.com/frame", "for the frame"),
+        ]);
+        let html = format!(
+            "{}<iframe srcdoc=\"{}\"></iframe>",
+            fetching("parent"),
+            fetching("frame")
+        );
+        let (mut state, _browser) = build_test_content_state_with_network(&html, base(), network);
+
+        let mut got = Vec::new();
+        for of in order {
+            document(&mut state, of).tick_network();
+            got.push([Of::Parent, Of::Frame].map(|of| log(&mut state, of)));
+        }
+
+        let (parent, frame) = (
+            Some("for the parent".to_owned()),
+            Some("for the frame".to_owned()),
+        );
+        let after_one = match order[0] {
+            Of::Parent => [parent.clone(), None],
+            Of::Frame => [None, frame.clone()],
+        };
+        assert_eq!(got, [after_one, [parent, frame]], "{order:?}");
+    }
+}
+
+#[test]
+fn the_parent_and_a_frame_each_get_the_messages_of_their_own_socket() {
+    for order in ORDERS {
+        let html = format!("{SOCKET}<iframe srcdoc=\"{SOCKET}\"></iframe>");
+        let (mut state, _browser) = build_test_content_state_with_network(&html, base(), mock(&[]));
+        arrive(&document(&mut state, Of::Parent).network_handle, "parent");
+        arrive(&document(&mut state, Of::Frame).network_handle, "frame");
+
+        for of in order {
+            document(&mut state, of).tick_network();
+        }
+
+        assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("parent;"));
+        assert_eq!(log(&mut state, Of::Frame).as_deref(), Some("frame;"));
+    }
+}
+
+/// The navigation cancels what the old document asked for. What still arrives for it is
+/// not an event of the new document, whose first socket has the same number.
+#[test]
+fn a_navigation_ends_the_requests_of_the_old_document() {
+    const NEXT: &str = "https://example.com/next";
+    let old_page = format!("{SOCKET}<script>fetch('/slow');</script>");
+    let (mut state, _browser) =
+        build_test_content_state_with_network(&old_page, base(), mock(&[(NEXT, SOCKET)]));
+    state.nav_controller.push(base());
+    let old = Rc::clone(&state.pipeline.network_handle);
+    let _ = old.drain_recorded_outgoing();
+
+    send(&mut state, BrowserToContent::Navigate(url(NEXT)));
+    settle(&mut state);
+
+    assert_eq!(state.pipeline.url, Some(url(NEXT)));
+    let kinds: Vec<_> = old
+        .drain_recorded_outgoing()
+        .iter()
+        .map(|message| message.split(['(', ' ']).next().unwrap().to_owned())
+        .collect();
+    assert_eq!(kinds, ["CancelFetch", "WebSocketClose", "WebSocketOpen"]);
+
+    arrive(&old, "old");
+    state.pipeline.tick_network();
+    assert_eq!(log(&mut state, Of::Parent), None);
+
+    arrive(&state.pipeline.network_handle, "new");
+    state.pipeline.tick_network();
+    assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("new;"));
+}

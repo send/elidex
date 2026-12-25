@@ -342,6 +342,10 @@ fn a_srcdoc_document_has_the_url_about_srcdoc_and_the_parent_base() {
         RECORD,
         "f.setAttribute('credentialless', '');",
     );
+    // This frame has a network of its own: its requests are recorded here instead.
+    let network = Rc::clone(&parent.network);
+    let credentialless = parent.frame("credentialless");
+    credentialless.runtime.install_network_handle(network);
     for id in ["plain", "sandboxed", "credentialless"] {
         assert_reads_as_srcdoc(&mut parent, id);
     }

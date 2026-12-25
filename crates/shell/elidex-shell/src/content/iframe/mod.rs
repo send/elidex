@@ -248,6 +248,8 @@ impl IframeRegistry {
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
+mod frame_network_tests;
+#[cfg(test)]
 mod unload_tests;
 
 #[cfg(test)]

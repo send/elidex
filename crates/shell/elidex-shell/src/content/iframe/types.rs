@@ -200,14 +200,13 @@ pub struct IframeLoadContext<'a> {
     pub top_level_creation_url: url::Url,
     /// Shared font database.
     pub font_db: &'a std::sync::Arc<elidex_text::FontDatabase>,
-    /// Network handle for communicating with the Network Process broker.
+    /// The parent document's network handle. What a frame loads with, and what the
+    /// handles of its documents are siblings of, is chosen in `load_iframe`.
     pub network_handle: &'a std::rc::Rc<elidex_net::broker::NetworkHandle>,
-    /// Parent's cookie jar (for same-origin iframe `document.cookie`).
+    /// The parent document's cookie jar.
     pub cookie_jar: Option<std::sync::Arc<elidex_net::CookieJar>>,
-    /// Process-wide `localStorage` backend, inherited by same-origin (non-
-    /// credentialless) in-process iframes so they share the parent's persisted +
-    /// live registry (F14 / §4.3.3). Credentialless frames get `None` (isolated,
-    /// per-VM in-memory), mirroring the cookie-jar isolation.
+    /// The parent document's `localStorage` backend, which is process-wide
+    /// (F14 / §4.3.3).
     pub web_storage: Option<std::sync::Arc<elidex_storage_core::WebStorageManager>>,
     /// Iframe nesting depth (for `MAX_IFRAME_DEPTH` enforcement).
     pub depth: usize,

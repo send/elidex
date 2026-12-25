@@ -1,6 +1,6 @@
 //! Async-fetch settlement: broker reply → Promise resolution.
 //!
-//! Hosts the three [`VmInner`] methods that drive the M4-12
+//! Hosts the [`VmInner`] methods that drive the M4-12
 //! PR5-async-fetch lifecycle:
 //!
 //! - [`VmInner::tick_network`] — public-facing per-tick drain entry.
@@ -20,6 +20,9 @@
 //! - [`VmInner::settle_fetch`] — private helper that settles a single
 //!   pending Promise from a `FetchResponse(id, result)` event,
 //!   pruning the matching back-refs / abort-observer entries.
+//! - [`VmInner::take_and_cancel_pending_fetches`] — ends every pending
+//!   fetch without settling its Promise: the end of the document, and the
+//!   first half of the next one.
 //! - [`VmInner::reject_pending_fetches_with_error`] — handle-swap
 //!   teardown invoked by [`super::super::Vm::install_network_handle`]
 //!   so in-flight fetches against the old handle don't strand
@@ -316,57 +319,45 @@ impl VmInner {
         }
     }
 
-    /// Reject every entry in [`Self::pending_fetches`] with a
-    /// `TypeError` carrying `msg`, tearing down the matching
-    /// `fetch_signal_back_refs` / `fetch_abort_observers` entries.
+    /// Take every entry out of [`Self::pending_fetches`], with what is keyed
+    /// on the entries (`pending_fetch_cors`, `fetch_signal_back_refs`,
+    /// `fetch_abort_observers`), and send one `CancelFetch` for each through
+    /// the installed handle, so that the broker stops the work.  Returns the
+    /// Promises.
+    ///
+    /// Nothing is settled and no script runs; a late answer finds no entry.
+    /// It needs no bound VM.  The returned Promises are not rooted any more:
+    /// a caller that allocates roots them first.
+    pub(in crate::vm) fn take_and_cancel_pending_fetches(&mut self) -> Vec<ObjectId> {
+        self.pending_fetch_cors.clear();
+        self.fetch_signal_back_refs.clear();
+        self.fetch_abort_observers.clear();
+        let mut promises = Vec::with_capacity(self.pending_fetches.len());
+        for (fetch_id, promise) in self.pending_fetches.drain() {
+            // Best effort: `false` from a handle without a broker.
+            if let Some(handle) = &self.network_handle {
+                let _ = handle.cancel_fetch(fetch_id);
+            }
+            promises.push(promise);
+        }
+        promises
+    }
+
+    /// Cancel every pending fetch
+    /// ([`Self::take_and_cancel_pending_fetches`]) and reject its Promise
+    /// with a `TypeError` carrying `msg`.
     /// Used by [`super::super::Vm::install_network_handle`] before
     /// a handle swap (R3.3): the old handle's broker-reply channel
     /// becomes unreachable, so otherwise-pending Promises would be
-    /// permanently un-settleable from the user's perspective.
+    /// permanently un-settleable from the user's perspective, and this
+    /// is the last chance to cancel through the old handle (R6.3).
     /// No-op when `pending_fetches` is empty (the common case —
     /// production embedders install the handle once at VM
     /// construction).
     pub(in crate::vm) fn reject_pending_fetches_with_error(&mut self, msg: &str) {
-        if self.pending_fetches.is_empty() {
-            return;
-        }
-        // Drain CORS meta alongside `pending_fetches` so the
-        // entries don't outlive their owning Promises.
-        self.pending_fetch_cors.clear();
-        // Snapshot the *current* handle (if any) for the cancel
-        // wave below — we want each pending fetch's broker-side
-        // work to halt promptly so the network thread doesn't
-        // keep running IO whose result will never be observed
-        // (R6.3).  The handle becomes unreachable from `self`
-        // immediately after the caller's `network_handle =
-        // Some(...)` swap, so the Rc clone here is the last
-        // chance to drive cancels through the old handle.
-        let outgoing_handle = self.network_handle.as_ref().map(std::rc::Rc::clone);
-        let stale: Vec<(FetchId, ObjectId)> = self.pending_fetches.drain().collect();
-        let mut roots = self.root_promise_batch(stale.iter().map(|&(_, p)| p));
-        for (fetch_id, promise) in stale {
-            // Tear down the back-refs so a subsequent
-            // `controller.abort()` does not chase a stale FetchId
-            // through the old handle.
-            if let Some(signal_id) = roots.fetch_signal_back_refs.remove(&fetch_id) {
-                if let Some(observers) = roots.fetch_abort_observers.get_mut(&signal_id) {
-                    observers.retain(|&id| id != fetch_id);
-                    if observers.is_empty() {
-                        roots.fetch_abort_observers.remove(&signal_id);
-                    }
-                }
-            }
-            // Best-effort cancel through the outgoing handle
-            // (R6.3).  Disconnected handles silently no-op via
-            // `send`'s bool return.  A successful send routes the
-            // broker through the same synthesised `Err("aborted")`
-            // path as a normal `controller.abort()`, but the
-            // renderer-side reply is unobservable from this point
-            // (the Promise was just rejected and `pending_fetches`
-            // drained).
-            if let Some(ref h) = outgoing_handle {
-                let _ = h.cancel_fetch(fetch_id);
-            }
+        let promises = self.take_and_cancel_pending_fetches();
+        let mut roots = self.root_promise_batch(promises.iter().copied());
+        for promise in promises {
             let err = VmError::type_error(format!("Failed to fetch: {msg}"));
             let reason = roots.vm_error_to_thrown(&err);
             reject_promise_sync(&mut roots, promise, reason);

@@ -257,7 +257,8 @@ pub struct PipelineResult {
     /// Whether the load of this document followed a redirect
     /// (`LoadedDocument::redirected`).
     pub redirected: bool,
-    /// Network handle for communicating with the Network Process broker.
+    /// This document's own handle at the Network Process broker, the one its VM
+    /// has. No other document reads it, and it ends with the document.
     /// `disconnected()` when no broker is available (standalone tests).
     pub network_handle: Rc<elidex_net::broker::NetworkHandle>,
     /// The document's cookie jar (a shared cross-cutting session resource,
@@ -280,8 +281,11 @@ pub struct PipelineResult {
     /// `Navigate` rebuild rather than reading it back. `None` on a top-level
     /// document / no referrer.
     pub referrer: Option<url::Url>,
-    /// Keeps the broker thread alive for standalone pipelines.
-    /// `None` when the App owns the broker (normal tab mode).
+    /// The broker behind `network_handle` if the App does not own it: that of a
+    /// standalone pipeline or of a `credentialless` frame. `None` in normal tab mode.
+    ///
+    /// Declared after `runtime` and `network_handle`, so that the handles are
+    /// dropped before it: dropping it ends the broker's thread.
     #[allow(dead_code)]
     pub(crate) broker_keepalive: Option<elidex_net::broker::NetworkProcessHandle>,
     /// CSS property registry (cached to avoid re-creation on each re-render).

@@ -355,7 +355,7 @@ pub(in crate::content) fn handle_navigate(
                 pipeline.device_facts,
                 activation,
             );
-            // The broker behind the network handle it shares with the old document.
+            // The broker behind its handle, a sibling of the old document's.
             document.broker_keepalive = pipeline.broker_keepalive.take();
             document
         }
