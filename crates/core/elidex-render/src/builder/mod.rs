@@ -43,7 +43,7 @@ fn group_alpha(style: &ComputedStyle) -> Option<f32> {
 // Re-export sub-module items used across sibling modules.
 use crate::display_list::DisplayItem;
 pub(super) use bidi::bidi_visual_order;
-pub(super) use glyph::{families_as_refs, place_glyphs, place_glyphs_vertical};
+pub(super) use glyph::{families_as_refs, place_glyphs_vertical};
 pub(super) use inline::{emit_inline_run, StyledTextSegment};
 pub use paged::{build_paged_display_lists, build_paged_display_lists_interleaved};
 pub(super) use paint::{

@@ -165,3 +165,22 @@ pub(crate) fn measure_segment_width(
     shape_segment(text, seg, font_db, ShapeAxis::Horizontal, 0.0)
         .map_or(0.0, |shaped| shaped.total_advance)
 }
+
+/// CSS Fonts 4 §§5.2–5.3. Controls and generated markers have display
+/// strings already, so keep their original byte indices for editing.
+pub(super) fn shape_label(
+    db: &FontDatabase,
+    style: &elidex_plugin::ComputedStyle,
+    text: &str,
+) -> Option<ShapedTextWithFonts> {
+    let families = families_as_refs(&style.font_family);
+    let params = TextMeasureParams {
+        families: &families,
+        font_size: style.font_size,
+        weight: style.font_weight,
+        style: to_fontdb_style(style.font_style),
+        letter_spacing: style.letter_spacing.unwrap_or_default(),
+        word_spacing: style.word_spacing.unwrap_or_default(),
+    };
+    shape_runs(db, &params, text, ShapeAxis::Horizontal)
+}
