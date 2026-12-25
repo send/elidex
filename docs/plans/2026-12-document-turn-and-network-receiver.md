@@ -132,6 +132,8 @@ A `PipelineResult` that is dropped without either (a one-shot build, an unwindin
 2. If something has arrived (`has_deliveries`, §5), one bracket with four calls in this order: `tick_network`, `drain_reactions`, `drain_worker_messages`, `drain_reactions`. The first `drain_reactions` runs what a network callback queued before any worker message, as today.
 3. If nothing is queued, due or arrived, `run_turn` opens no bracket: every bracket ends with a checkpoint, so none is owed, and opening one costs time that grows with the document (§6).
 
+A turn thus runs one generation of queued tasks: a message that a page posts to itself while tasks run waits for the next turn, in every document. A task that waits makes the next wait of the loop zero, so the next turn follows at once. The painted result is the same; a chain of n such messages takes n baselines instead of one.
+
 `PipelineResult::tick_network` and `PipelineResult::drain_worker_messages` fold into this step and are no longer public functions of their own. The one test that calls one of them (`worker_secure_context`, `content/iframe_document_url_tests.rs`) runs a turn instead.
 
 **A task for each answer.** Each delivered `fetch` answer is a task (HTML §8.1.7.3 step 2.8). `tick_network` performs the microtask checkpoint after each settled answer: before the next answer, and before the first socket event. An answer that reaches `dispatch_realtime_event` gets the same checkpoint. The answers of one turn are already out of the handle when the first reaction runs; if that reaction aborts a later one, `settle_fetch` finds no entry and does nothing. One more checkpoint stays at the end of `tick_network`: a call with no handle or no arrival still drains what is queued.
