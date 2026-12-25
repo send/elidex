@@ -21,10 +21,25 @@ pub enum EventPhase {
     Bubbling = 3,
 }
 
+/// Scalar data shared by the UI Events §3.2 family.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UiEventData {
+    /// Event-specific count, a Web IDL `long`.
+    pub detail: i32,
+}
+
 /// Initialization data for mouse events.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[allow(clippy::struct_excessive_bools)] // DOM UIEvent spec requires 4 modifier key booleans.
 pub struct MouseEventInit {
+    /// Horizontal screen coordinate.
+    pub screen_x: f64,
+    /// Vertical screen coordinate.
+    pub screen_y: f64,
+    /// Horizontal movement since the previous mouse event.
+    pub movement_x: i32,
+    /// Vertical movement since the previous mouse event.
+    pub movement_y: i32,
     /// Horizontal coordinate relative to the viewport.
     pub client_x: f64,
     /// Vertical coordinate relative to the viewport.
@@ -41,6 +56,36 @@ pub struct MouseEventInit {
     pub meta_key: bool,
     /// `true` if the Shift key was held.
     pub shift_key: bool,
+}
+
+/// Pointer Events §6. Scalar members added to the mouse event data.
+/// The host chooses the representation of the pointer type string.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointerEventData<S> {
+    /// PointerEvent.pointerId.
+    pub pointer_id: f64,
+    /// PointerEvent.width.
+    pub width: f64,
+    /// PointerEvent.height.
+    pub height: f64,
+    /// PointerEvent.pressure.
+    pub pressure: f64,
+    /// PointerEvent.tangentialPressure.
+    pub tangential_pressure: f64,
+    /// PointerEvent.tiltX.
+    pub tilt_x: f64,
+    /// PointerEvent.tiltY.
+    pub tilt_y: f64,
+    /// PointerEvent.twist.
+    pub twist: f64,
+    /// PointerEvent.altitudeAngle.
+    pub altitude_angle: f64,
+    /// PointerEvent.azimuthAngle.
+    pub azimuth_angle: f64,
+    /// PointerEvent.pointerType.
+    pub pointer_type: S,
+    /// PointerEvent.isPrimary.
+    pub is_primary: bool,
 }
 
 /// Initialization data for keyboard events.
@@ -127,6 +172,8 @@ pub struct WheelEventInit {
     pub delta_x: f64,
     /// Vertical scroll amount.
     pub delta_y: f64,
+    /// Scroll along the z axis.
+    pub delta_z: f64,
     /// Delta mode: 0 = pixel, 1 = line, 2 = page (`DOM_DELTA_*`).
     pub delta_mode: u32,
 }

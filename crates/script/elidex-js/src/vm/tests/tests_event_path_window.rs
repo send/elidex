@@ -347,12 +347,12 @@ fn dispatch_preserves_redefined_related_target() {
 
 #[test]
 fn dispatch_preserves_deleted_related_target() {
-    check_related_property("delete e.relatedTarget;", "undefined");
+    check_related_property("delete e.relatedTarget;", "host");
 }
 
 #[test]
 fn dispatch_preserves_frozen_related_target() {
-    check_related_property("Object.freeze(e);", "b");
+    check_related_property("Object.freeze(e);", "host");
 }
 
 #[test]
@@ -544,5 +544,80 @@ fn script_load_at_the_window_targets_the_window() {
     "
         ),
         "true,true"
+    );
+}
+
+#[test]
+fn related_target_on_signal_retargets_a_node_once_before_dispatch() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        const host=document.createElement('div'); body.appendChild(host);
+        const root=host.attachShadow({mode:'closed'});
+        const node=document.createElement('i'); root.appendChild(node);
+        const signal=new AbortController().signal;
+        const e=new FocusEvent('focus',{relatedTarget:node});
+        const seen=[];
+        signal.addEventListener('focus',ev=>{
+            seen.push(ev.relatedTarget===host);
+            body.appendChild(node);
+        });
+        signal.dispatchEvent(e);
+        seen.push(e.relatedTarget===host);
+        signal.dispatchEvent(e);
+        seen.join(',');
+    "
+        ),
+        "true,true,true"
+    );
+}
+
+#[test]
+fn related_target_signal_survives_a_node_dispatch_unless_both_endpoints_clear() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        const signal=new AbortController().signal;
+        const host=document.createElement('div'); body.appendChild(host);
+        const root=host.attachShadow({mode:'closed'});
+        const node=document.createElement('i'); root.appendChild(node);
+        const e=new FocusEvent('focus',{relatedTarget:signal});
+        const seen=[];
+        el.addEventListener('focus',ev=>seen.push(ev.relatedTarget===signal));
+        el.dispatchEvent(e);
+        seen.push(e.relatedTarget===signal);
+        node.addEventListener('focus',ev=>seen.push(ev.relatedTarget===signal));
+        node.dispatchEvent(e);
+        seen.push(e.target===null,e.relatedTarget===null);
+        el.dispatchEvent(e);
+        seen.join(',');
+    "
+        ),
+        "true,true,true,true,true,false"
+    );
+}
+
+#[test]
+fn ui_and_custom_detail_have_independent_brands_and_values() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        const obj={};
+        const custom=new CustomEvent('x',{detail:obj});
+        const mouse=new MouseEvent('x',{detail:7,clientX:8});
+        const c=Object.getOwnPropertyDescriptor(CustomEvent.prototype,'detail').get;
+        const u=Object.getOwnPropertyDescriptor(UIEvent.prototype,'detail').get;
+        const seen=[c.call(custom)===obj,u.call(mouse)===7];
+        for (const [get, value] of [[c,mouse],[u,custom]]) {
+            try { get.call(value); seen.push(false); }
+            catch(e) { seen.push(e instanceof TypeError); }
+        }
+        Object.defineProperty(mouse,'detail',{get(){throw 1;}});
+        seen.push(u.call(mouse)===7,!Object.getOwnPropertyDescriptor(mouse,'clientX'),
+            !Object.getOwnPropertyDescriptor(custom,'detail'));
+        seen.join(',');
+    "
+        ),
+        "true,true,true,true,true,true,true"
     );
 }

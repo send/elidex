@@ -1,5 +1,5 @@
 //! Internal Event interface identity, independent of the page's prototypes.
-use super::value::{ObjectId, ObjectKind, StringId};
+use super::value::{JsValue, ObjectId, ObjectKind, StringId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EventInterface {
@@ -59,9 +59,62 @@ impl ObjectKind {
     }
 }
 
+/// DOM §2.9 keeps the adjusted endpoint as the next dispatch's input.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) enum RelatedTarget {
+    #[default]
+    Absent,
+    Node(elidex_ecs::Entity, ObjectId),
+    Other(ObjectId),
+}
+
+impl RelatedTarget {
+    pub(crate) fn node(self) -> Option<elidex_ecs::Entity> {
+        match self {
+            Self::Node(node, _) => Some(node),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn object(self) -> Option<ObjectId> {
+        match self {
+            Self::Node(_, id) | Self::Other(id) => Some(id),
+            Self::Absent => None,
+        }
+    }
+}
+
+/// Mouse and derived interfaces share the same base data. Only their
+/// additional fields are mutually exclusive.
+#[derive(Debug, Clone)]
+pub(crate) struct MouseData {
+    pub(crate) base: elidex_plugin::MouseEventInit,
+    pub(crate) extra: MouseExtra,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum MouseExtra {
+    None,
+    Wheel(elidex_plugin::WheelEventInit),
+    Pointer(elidex_plugin::PointerEventData<StringId>),
+    Drag(JsValue),
+}
+
+/// DOM §2.4 and UI Events §3.2 declare unrelated detail attributes.
 #[derive(Debug, Clone, Copy)]
+pub(crate) enum EventDetail {
+    Ui(elidex_plugin::UiEventData),
+    Custom(JsValue),
+    None,
+}
+
+#[derive(Debug, Clone)]
 pub struct EventState {
     pub(crate) interface: EventInterface,
+    pub(crate) mouse: Option<Box<MouseData>>,
+    pub(crate) related: RelatedTarget,
+    pub(crate) view: JsValue,
+    pub(crate) detail: EventDetail,
     pub(crate) target: Option<ObjectId>,
     pub(crate) current: Option<ObjectId>,
     pub(crate) phase: elidex_plugin::EventPhase,
@@ -75,6 +128,10 @@ impl EventState {
             interface,
             trusted,
             timestamp,
+            mouse: None,
+            related: RelatedTarget::Absent,
+            view: JsValue::Null,
+            detail: EventDetail::None,
             target: None,
             current: None,
             phase: elidex_plugin::EventPhase::None,

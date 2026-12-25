@@ -44,7 +44,6 @@ fn alloc_event_with_path(vm: &mut Vm, path: Option<ObjectId>) -> ObjectId {
             bubbles: false,
             composed: false,
             composed_path: path,
-            related_target_bits: None,
         },
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
         prototype: None,
