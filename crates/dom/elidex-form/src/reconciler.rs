@@ -67,11 +67,14 @@ impl FormControlReconciler {
                     // A parser-created resettable element (HTML §4.10.2) that is not a
                     // form-associated custom element is reset (HTML §4.10.23) at its
                     // creation (HTML §13.2.6.1 *create an element for a token* step
-                    // 28), which elidex does by attaching `FormControlState`. A
-                    // fragment parse after the bind gets it from the `Insert` arm,
-                    // whose walk does not enter template contents (HTML §4.12.3):
+                    // 28), which elidex does by attaching `FormControlState`. When
+                    // a fragment parsed after the bind is placed in the tree, the
+                    // `Insert` arm attaches it, and its walk does not enter template
+                    // contents (HTML §4.12.3):
                     // `#11-form-control-state-template-contents-fragment-parse`, whose
-                    // fix goes in this arm (T3-pre memo §8.3 item 2). The form
+                    // fix goes in this arm (T3-pre memo §8.3 item 2). `DOMParser`'s
+                    // build sends no `Insert`: `parse_into_inert_document` attaches it
+                    // in a walk of its own, template contents included. The form
                     // *cloning steps* (HTML §4.10.5, §4.10.11; DOM §4.4 *clone a node*
                     // step 3) are the `Clone` arm's.
                     //

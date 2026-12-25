@@ -33,9 +33,9 @@ use crate::create_form_control_state;
 /// structural-fact-derived state a real parse would attach, and return the
 /// Document entity.
 ///
-/// `caller_base_url` is the calling document's URL (HTML §8.5.1 step 2:
-/// "Let document be a new Document … whose … URL is this's relevant global
-/// object's associated Document's URL"), used as the base-URL fallback when
+/// `caller_base_url` is the calling document's URL (HTML §8.5.1 step 3:
+/// "Let document be a new Document, whose … URL is relevantDocument's URL", with
+/// relevantDocument from step 2), used as the base-URL fallback when
 /// the parsed markup has no `<base href>`: a `<base>`-less DOMParser document
 /// then resolves relative URLs against the CALLER's page, not `about:blank`.
 ///
@@ -196,7 +196,7 @@ pub fn parse_into_inert_document(
     // Derive the throwaway document's `DocumentBaseUrl` from any parsed
     // `<base href>` (HTML §2.4.3), document-scoped to `doc`, via the engine-indep
     // base-url finalizer shared with the bind path (one-issue-one-way). The
-    // `caller_base_url` fallback (§8.5.1 step 2) is used both to resolve a
+    // `caller_base_url` fallback (§8.5.1 step 3) is used both to resolve a
     // relative `<base href>` and as the document base URL when there is no
     // `<base href>` at all — so a `<base>`-less parsed document resolves relative
     // URLs against the CALLER's page, not `about:blank`. Like FCS this is a PURE
@@ -208,7 +208,7 @@ pub fn parse_into_inert_document(
     // `about:blank` for it, and that is what the other readers of the fallback
     // take: the `<base>.href` IDL getter (`href_accessor::effective_base_url`)
     // and any POST-return `<base>` insert/remove/attribute reconcile (the live
-    // `BaseUrlMaintainer` arms). So §8.5.1 step 2 ("the new Document's URL is
+    // `BaseUrlMaintainer` arms). So §8.5.1 step 3 ("the new Document's URL is
     // the caller's") is applied to `baseURI` but only PARTIALLY to those derived
     // paths.
     elidex_dom_api::initialize_base_url_for_document(dom, doc, caller_base_url);
@@ -223,7 +223,7 @@ mod tests {
     use elidex_dom_api::element::document_base::document_base_url;
 
     /// A `<base href>`-less inert document adopts the CALLER URL as its base
-    /// (HTML §8.5.1 step 2), NOT `about:blank` — the R3-F1 fix.
+    /// (HTML §8.5.1 step 3), NOT `about:blank` — the R3-F1 fix.
     #[test]
     fn parse_into_inert_document_uses_caller_url_as_base_fallback() {
         let mut dom = EcsDom::new();

@@ -19,10 +19,12 @@ use super::{CreationCause, DispatcherSlot, EcsDom, MutationDispatcher, MutationE
 /// guard finds the slot taken and holds nothing, so code after its close still runs
 /// with the dispatcher out.
 ///
-/// **Queue**: a `FragmentParse` creation event fired inside the window
-/// ([`EcsDom::fire_subtree_created`]) waits in the slot. The close that restores the
-/// dispatcher then dispatches the waiting events in fire order, for the roots that
-/// are still alive. Every other event fired inside the window is dropped.
+/// **Queue**: a `FragmentParse` creation event fired while the slot is
+/// `DispatcherSlot::Taken` ([`EcsDom::fire_subtree_created`]) waits in the slot. The
+/// close of the guard that took the dispatcher restores it and then dispatches the
+/// waiting events in fire order, for the roots that are still alive. Every other
+/// event fired meanwhile is dropped. A window opened on a slot with no dispatcher
+/// leaves it `Absent`: nothing waits, and nothing is dispatched at its close.
 #[must_use = "close the window on every returning path"]
 pub struct DispatcherTake<'a> {
     dom: &'a mut EcsDom,
@@ -119,10 +121,11 @@ impl EcsDom {
     /// **Caller ordering contract**: MUST be invoked after the whole subtree exists
     /// and before the creating entry returns.
     ///
-    /// Inside an open [`DispatcherTake`] window (T3-pre memo §4.4), a
-    /// [`CreationCause::FragmentParse`] event is queued and dispatched at the close
-    /// of the window. A [`CreationCause::Clone`] event debug-asserts, and is dropped
-    /// in release builds.
+    /// While the slot is `DispatcherSlot::Taken` (T3-pre memo §4.4), a
+    /// [`CreationCause::FragmentParse`] event is queued, and the close of the
+    /// [`DispatcherTake`] that took the dispatcher dispatches it. A
+    /// [`CreationCause::Clone`] event then debug-asserts, and is dropped in release
+    /// builds. With no dispatcher installed, neither happens and nothing is notified.
     pub fn fire_subtree_created(&mut self, root: Entity, cause: CreationCause) {
         if let DispatcherSlot::Taken { pending } = &mut self.dispatcher {
             debug_assert!(
