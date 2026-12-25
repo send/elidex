@@ -12,9 +12,7 @@ use super::super::super::value::{
     JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, StringId, VmError,
 };
 use super::super::headers::{HeadersGuard, HeadersInit};
-use super::{
-    body_init::BodyInit, content_type_for_body, ensure_content_type, ResponseState, ResponseType,
-};
+use super::{body_init::BodyInit, ensure_content_type, ResponseState, ResponseType};
 
 /// `new Response(body?, init?)` (WHATWG §5.5).
 pub(super) fn native_response_constructor(
@@ -33,11 +31,8 @@ pub(super) fn native_response_constructor(
     let init = parse_response_init(ctx, init_arg)?;
     let (body_bytes, body_default_content_type) = match body {
         Some(body) => {
-            let (bytes, override_type) = body.extract(ctx);
-            (
-                Some(bytes),
-                override_type.or_else(|| content_type_for_body(ctx, body_arg)),
-            )
+            let (bytes, ty) = body.extract(ctx);
+            (Some(bytes), ty)
         }
         None => (None, None),
     };
