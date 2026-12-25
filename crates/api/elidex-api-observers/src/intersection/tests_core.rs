@@ -243,7 +243,7 @@ fn change_of_is_intersecting_queues_an_entry_at_the_same_ratio() {
 
 #[test]
 fn change_of_ratio_between_the_same_thresholds_queues_nothing() {
-    let shown = |width| Some(Rect::new(100.0 - width, 0.0, 10.0, 10.0));
+    let shown = |width: f32| Some(Rect::new(100.0 - width, 0.0, 10.0, 10.0));
     let mut one = OneTarget::new(vec![0.0, 0.5]);
     assert_eq!(one.update(shown(1.0)).len(), 1);
     assert!(one.update(shown(2.0)).is_empty());
