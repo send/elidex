@@ -398,13 +398,13 @@ Over 1,000 lines: `vm/mod.rs` (2,840) and `object_kind.rs` (1,681), field and va
 **Landing list** (file + symbol):
 
 - `#11-unbind-clears-held-object-state`: **stays open**, C2 done; left are C3 and C4. C4's part gets one more line: `width` / `height` of a `<canvas>` written by the host between brackets does not reach `CanvasReconciler`.
-- `#11-canvas-context-identity-across-batches-and-documents`: IMP 2 done — `Vm::unbind` retain and `require_2d_context`. IMP 1 stays with its Owner; to be measured again, since `require_2d_context` no longer compares documents **[read]**. Due 2026-12-26; proposed new Re-eval-date 2027-01-31.
+- `#11-canvas-context-identity-across-batches-and-documents`: IMP 2 done — `Vm::unbind` retain and `require_2d_context`. IMP 1 stays with its Owner; to be measured again, since `require_2d_context` no longer compares documents **[read]**. Re-eval-date 2027-01-31 (PM 3607).
 - `#11-dom-api-attr-entity-model-unification`: add T14 as its acceptance test.
-- `#11-vm-host-receiver-brand-check-unification`: the 2D retain leaves its PR-1b (PM 1872; if PR-1b landed first, see §1.3); add the options writes in `legacy_own.rs` to its list of unbound outcomes. Due 2026-12-26; proposed new Re-eval-date 2027-01-31.
+- `#11-vm-host-receiver-brand-check-unification`: the 2D retain leaves its PR-1b (PM 1872; if PR-1b landed first, see §1.3); add the options writes in `legacy_own.rs` to its list of unbound outcomes. Re-eval-date 2027-01-31 (PM 3607).
 - `#11-traversal-filter-active-flag-in-host`: the bound check of the walker comes before the flag write; keep it there when the write moves.
 - `#11-cross-batch-wrapper-identity`: re-evaluate; what is left of it is identity only, in the kinds of §1.2 marked so.
 - `M4-13:#raf-tick`: add T1 with a `requestAnimationFrame` callback to its acceptance (PM 3596).
-- `#11-offscreen-canvas-worker-transfer`: add "a canvas whose context mode is not *none* refuses the transfer with `InvalidStateError` (HTML §4.12.5.3 transfer steps, step 1)". The slot has no Owner and no date: owner: PM to name; the PM sets the Re-eval-date.
+- `#11-offscreen-canvas-worker-transfer`: add "a canvas whose context mode is not *none* refuses the transfer with `InvalidStateError` (HTML §4.12.5.3 transfer steps, step 1)". Owner CI/tools, Re-eval-date 2027-03-31, Trigger: S2b of the structured clone work has landed (PM 3607).
 - `#11-wrapper-identity-component-migration`: add the case "unreachable canvas": its 2D context, with what a script hung on it, stays until the document is released (§1.4).
 - `#11-vm-native-call-blocks-gc`: add that the end of a bracket collects since C2; a loop inside one bracket that allocates only in natives is still its own.
 - `#11-live-collection-full-rescan-per-mutation`: add the held live list that is read once per turn while the tree changes (§5).
@@ -416,7 +416,7 @@ Over 1,000 lines: `vm/mod.rs` (2,840) and `object_kind.rs` (1,681), field and va
 ## §7. Open
 
 - **O-0 (user, PM 3590)** — C2 before or after O. Recommendation: before. §1.6 shows that what O adds for C2 is rows 1 and 2, which no page can cause, while the defect is met by any page that keeps a canvas context.
-- **For the PM's notice** — the one thing worse than main, §1.4: the context of an unreachable canvas, with what a script hung on it, stays until the document is released.
+- **Accepted (PM 3607)** — the one thing worse than main, §1.4; it is also named in the PR body: the context of an unreachable canvas, with what a script hung on it, stays until the document is released.
 
 **Settled by PM 3599**: the rows are bounded between turns, and inside one long loop they do not get worse than main (§1.4, T12, T15).
 
