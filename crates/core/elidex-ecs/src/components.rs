@@ -133,6 +133,16 @@ pub struct BaseFrozenUrl(pub url::Url);
 #[derive(Debug, Clone)]
 pub struct DocumentBaseUrl(pub url::Url);
 
+/// A Document's about base URL (HTML §3.1.1), present where it is non-null.
+///
+/// Only an `about:blank` or `about:srcdoc` document has one. It is a snapshot
+/// that does not change for the life of the document.
+///
+/// Written by `elidex_dom_api::set_about_base_url` and copied to a clone of the
+/// Document.
+#[derive(Debug, Clone)]
+pub struct AboutBaseUrl(pub url::Url);
+
 /// Tree structure relationships linking entities into a DOM tree.
 ///
 /// Fields are `pub(crate)` to ensure tree mutations go through [`EcsDom`]

@@ -333,3 +333,38 @@ fn perspective_of_a_block_with_blocks() {
         assert_ne!(at(&broken, name), format!("{x},0 200x20"), "{name}");
     }
 }
+
+/// A rule is in the middle of the gap, "with the endpoints at opposing content edges of the
+/// multicol container" (css-multicol-1 §4). The content box begins at (35, 20) in a horizontal
+/// container and at (30, 25) in a vertical one, and the gap is 200 to 220 past it.
+#[test]
+fn rules_of_a_container_with_padding() {
+    let rules = |css: &str, content: Tree| -> Vec<String> {
+        let rule = "column-gap:20px;column-rule:4px solid rgb(1,2,3)";
+        let page = Page::laid_out(&format!("columns:2;{rule};{css}"), content);
+        let list = build_display_list(&page.dom, &page.fonts);
+        let rects = list.0.iter().filter_map(|item| match item {
+            DisplayItem::SolidRect { rect: of, color } if (color.r, color.b) == (1, 3) => {
+                Some(rect(*of))
+            }
+            _ => None,
+        });
+        rects.collect()
+    };
+    let horizontal = "width:420px;padding:20px 30px;border-left:5px solid";
+    let filled = format!("{horizontal};column-fill:auto;height:100px");
+    assert_eq!(rules(&filled, blocks(10)), ["243,20 4x100"]);
+    let spanner = div("S", "column-span:all;height:10px", Tree::new());
+    let content = [blocks(2), spanner, blocks(2)].concat();
+    assert_eq!(rules(horizontal, content), ["243,20 4x20", "243,50 4x20"]);
+
+    for mode in ["vertical-lr", "vertical-rl"] {
+        let vertical = "height:420px;width:100px;padding:20px 30px;border-top:5px solid";
+        let css = format!("writing-mode:{mode};column-fill:auto;{vertical}");
+        assert_eq!(
+            rules(&css, repeated(10, "width:20px")),
+            ["30,233 100x4"],
+            "{mode}"
+        );
+    }
+}

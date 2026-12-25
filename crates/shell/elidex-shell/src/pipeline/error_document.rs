@@ -113,6 +113,7 @@ pub(crate) fn error_document(
             iframe_depth: navigable.iframe_depth,
             credentialless: navigable.credentialless,
             referrer: navigable.referrer,
+            about_base_url: None,
         }),
     );
     // A text node, not HTML: the host is shown as it is.

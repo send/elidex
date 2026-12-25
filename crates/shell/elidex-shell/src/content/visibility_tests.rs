@@ -298,6 +298,7 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
         iframe_depth: 1,
         credentialless: false,
         referrer: None,
+        about_base_url: None,
     };
     let entry = iframe::make_out_of_process_entry(
         loaded,

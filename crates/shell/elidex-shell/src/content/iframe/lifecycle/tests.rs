@@ -9,12 +9,12 @@ fn same_thread_initial_script_is_released_by_registration() {
     let entity = single_iframe_entity(&state);
     state.iframes.remove(entity).unwrap();
     let origin = state.pipeline.runtime.origin();
-    let ctx = build_load_context(&state, entity, &origin);
+    let ctx = build_load_context(&state, entity, &origin, state.pipeline.api_base_url());
     let data = elidex_ecs::IframeData {
         srcdoc: Some("<div id='x'></div><script>document.getElementById('x').setAttribute('ran','yes')</script>".into()),
         ..elidex_ecs::IframeData::default()
     };
-    let source = IframeSource::from_attributes(&data, ctx.parent_url.as_ref());
+    let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
     let entry = load_iframe(source, &data, &ctx);
     let observed = |entry: &IframeEntry| {
         let IframeHandle::InProcess(child) = &entry.handle else {
@@ -56,7 +56,7 @@ fn a_child_document_has_its_own_global_properties() {
     let entity = single_iframe_entity(&state);
     state.iframes.remove(entity).unwrap();
     let origin = state.pipeline.runtime.origin();
-    let ctx = build_load_context(&state, entity, &origin);
+    let ctx = build_load_context(&state, entity, &origin, state.pipeline.api_base_url());
     let data = elidex_ecs::IframeData {
         srcdoc: Some(
             "<div id='x'></div><script>
@@ -68,7 +68,7 @@ fn a_child_document_has_its_own_global_properties() {
         ),
         ..elidex_ecs::IframeData::default()
     };
-    let source = IframeSource::from_attributes(&data, ctx.parent_url.as_ref());
+    let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
     let entry = load_iframe(source, &data, &ctx);
     register_iframe_entry(
         &mut state,
@@ -140,6 +140,26 @@ fn an_initial_iframe_resolves_against_the_url_an_initial_script_pushed() {
         crate::content::test_support::probe_attr(&frame.pipeline, "x", "doc").as_deref(),
         Some("child")
     );
+}
+
+/// The navigation reads the creator's base once: a context built after the
+/// creator's URL changed holds the value that it is given.
+#[test]
+fn a_load_context_holds_the_base_read_at_the_start_of_the_navigation() {
+    let url = |s| url::Url::parse(s).unwrap();
+    let (mut state, _browser) = crate::content::test_support::build_test_content_state_with_url(
+        "<iframe></iframe>",
+        url("https://parent.example/dir/page"),
+    );
+    let entity = single_iframe_entity(&state);
+    let read = state.pipeline.api_base_url();
+    state
+        .pipeline
+        .runtime
+        .set_current_url(Some(url("https://parent.example/new/p")));
+    let origin = state.pipeline.runtime.origin();
+    let ctx = build_load_context(&state, entity, &origin, read.clone());
+    assert_eq!(ctx.creator_base_url, read);
 }
 
 /// The single `<iframe>` entity in the parent DOM.
