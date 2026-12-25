@@ -416,6 +416,15 @@ The list is the driver's Step 0 measurement (U§4); the bodies were read here. C
 | `tests_worker_parent.rs:246` `closed_worker_handler_survives_batch_and_rejects_detached_entity` | W | the helper passes `session` / `dom` / `doc` to its closure; the Worker entity is despawned in the same `dom` before the rebind | itself |
 | `tests_worker_parent.rs:261` `closed_worker_handlers_survive_only_their_own_world` | F | becomes T7 | T7 |
 
+Six more came to main after that measurement; the first full run of `elidex-js` with the claim found them (2026-12-25, at `67bee34c2`: 7 failed, these six and T9u). All are W:
+
+| Test (under `vm/tests/`) | What happens | Property afterwards held by |
+|---|---|---|
+| `tests_cssom_sheet/generations.rs` `retained_declaration_cannot_read_a_different_document` | same `dom`, a new session per bracket. Renamed `retained_declaration_cannot_read_the_sheets_of_a_later_session`. Must be seen failing once with the `cssom_identity` retain of `HostData::bind` removed | itself; second World: T1 |
+| `tests_indexeddb_get_all.rs` `a_held_key_range_keeps_its_bounds` | both brackets on one `Page` (NEW, `tests_indexeddb_common.rs`) | itself |
+| `tests_indexeddb_open_step.rs` `x33_a_waiting_deletion_happens_at_unbind`, `x33_a_waiting_deletion_of_the_transactions_own_database`, `x33_a_waiting_open_is_dropped_at_unbind` | as above; `unbind_with_waiting` returns the `Page` | themselves |
+| `tests_promise_rejection_event.rs` `a_queued_report_stays_with_its_document` | after `teardown_document` the same World is bound again; the queued reports are gone | itself |
+
 That each W rewrite still reaches its branch is **[predicted]**. Each must be seen failing once with that branch removed locally. Each that despawns
 `assert!`s the result of `destroy_entity`, which can refuse (`ecs/dom/tree/teardown.rs:63`).
 
@@ -586,7 +595,7 @@ Conditions 2, 3, 5 and 6 stay as the umbrella has them.
 - **Read as a plan, not as code**: BX-1 (`9d4ce3f7`; R5 and R8 again at `9752b0c3`). If it lands in another shape, §0a and T11 are checked again.
 - **Run here**: every search quoted with a count; the webref lookups (Rev 1).
 - **Not run**: anything needing cargo — that the red tests of §8 are red today in the stated form and green after, that the W rewrites reach their branch, that clippy resolves the four hecs paths in this workspace (§5; the reviewer saw it on an isolated build), that no test depends on an absolute entity id (§1.3),
-  and that exactly these 8 tests bind a second World (the driver's Step 0 figure, taken as given).
+  and that exactly these 8 tests bind a second World (the driver's Step 0 figure; six later ones were found by the run, §7).
 
 ## §14. Answers to the gates
 
