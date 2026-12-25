@@ -877,6 +877,16 @@ impl VmInner {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
+                Op::IteratorSkip => {
+                    if let Err(e) = self.op_iterator_skip() {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
+                Op::RequireObjectCoercible => {
+                    if let Err(e) = super::coerce::require_object_coercible(self.peek()?) {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
                 Op::IteratorRest => {
                     if let Err(e) = self.op_iterator_rest() {
                         self.throw_error(e, entry_frame_depth)?;

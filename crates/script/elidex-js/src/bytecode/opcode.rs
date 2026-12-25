@@ -315,6 +315,11 @@ pub enum Op {
     YieldStar,
     /// `[record -- record value done]`
     IteratorNext,
+    /// IteratorStep: `next` without reading `value`, for an elision.
+    /// `[record -- record]`
+    IteratorSkip,
+    /// Throws a TypeError for null and undefined. `[value -- value]`
+    RequireObjectCoercible,
     /// `[record -- ]`
     IteratorClose,
     /// An incoming throw stays on the stack. [throw record -- throw]
@@ -326,7 +331,8 @@ pub enum Op {
     AsyncIteratorReturn,
     CheckIteratorReturn,
 
-    /// `[record -- array]`
+    /// Marks the record done, then collects what is left of its iterator.
+    /// `[record -- record array]`
     IteratorRest,
     /// Operand: u32 (constant index for name). `[object -- object value]`
     DestructureProp,
@@ -611,6 +617,8 @@ impl Op {
             | Self::GetIterator
             | Self::YieldStar
             | Self::IteratorNext
+            | Self::IteratorSkip
+            | Self::RequireObjectCoercible
             | Self::IteratorClose
             | Self::IteratorCloseThrow
             | Self::GetAsyncIterator
@@ -718,6 +726,8 @@ impl Op {
             | Self::GetIterator
             | Self::YieldStar
             | Self::IteratorNext
+            | Self::IteratorSkip
+            | Self::RequireObjectCoercible
             | Self::IteratorClose
             | Self::IteratorCloseThrow
             | Self::GetAsyncIterator

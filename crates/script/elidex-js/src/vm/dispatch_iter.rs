@@ -314,35 +314,50 @@ impl VmInner {
         Ok(key.ordinary(self, id).map(|p| p.enumerable))
     }
 
+    /// One step of the record on top of the stack: IteratorStep, or
+    /// IteratorStepValue with `read_value`. `None` once it is done; without
+    /// `read_value` a step that is not done yields undefined.
+    fn step_record(&mut self, read_value: bool) -> Result<Option<JsValue>, VmError> {
+        let (iterator, next, done) = self.iterator_parts()?;
+        if done {
+            return Ok(None);
+        }
+        // Both set `[[Done]]` on exhaustion and on an abrupt completion of
+        // `next`, `done` or `value` (ECMA-262 §7.4.9, §7.4.10).
+        let step = self.iter_step_with_method(iterator, next, read_value);
+        if !matches!(step, Ok(Some(_))) {
+            self.mark_iterator_done()?;
+        }
+        step
+    }
+
     /// `Op::IteratorNext` — call `iterator.next()` and push `value` + `done`.
     pub(super) fn op_iterator_next(&mut self) -> Result<(), VmError> {
-        let (iterator, next, done) = self.iterator_parts()?;
-        let value = if done {
-            None
-        } else {
-            // ECMA-262 IteratorStepValue sets [[Done]] on exhaustion and
-            // on abrupt completion of next, done or value access.
-            let step = self.iter_next_with_method(iterator, next);
-            if !matches!(step, Ok(Some(_))) {
-                self.mark_iterator_done()?;
-            }
-            step?
-        };
+        let value = self.step_record(true)?;
         self.stack.push(value.unwrap_or(JsValue::Undefined));
         self.stack.push(JsValue::Boolean(value.is_none()));
         Ok(())
+    }
+
+    /// `Op::IteratorSkip` — step over one element (ECMA-262 §13.15.5.5
+    /// Elision), leaving its `value` unread.
+    pub(super) fn op_iterator_skip(&mut self) -> Result<(), VmError> {
+        self.step_record(false).map(drop)
     }
 
     /// `Op::IteratorRest` — collect remaining iterator elements into a new array.
     pub(super) fn op_iterator_rest(&mut self) -> Result<(), VmError> {
         let (iterator, next, done) = self.iterator_parts()?;
         let elements = if done {
-            Ok(Vec::new())
+            Vec::new()
         } else {
-            self.collect_remaining(iterator, next, "Array allocation failed")
+            // The reading ends with the iterator done however it ends
+            // (§13.15.5.5 AssignmentRestElement step 4), and hitting the
+            // VM's length limit closes it itself. Nothing else is to close it.
+            self.mark_iterator_done()?;
+            self.collect_remaining(iterator, next, "Array allocation failed")?
         };
-        self.pop()?;
-        let arr = self.create_array_object(elements?);
+        let arr = self.create_array_object(elements);
         self.stack.push(JsValue::Object(arr));
         Ok(())
     }
