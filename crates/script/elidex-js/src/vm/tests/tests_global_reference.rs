@@ -1,9 +1,11 @@
 //! An assignment to a global name holds the reference its left side resolved to
 //! (ECMA-262 §13.15.2): what runs between the left side and the write does not
-//! move the write.
+//! change whether the name resolved. The base of the reference is the whole
+//! global environment, so the write asks the declarative record again
+//! (§9.1.1.4.5).
 //!
-//! The declarative binding that appears in between comes from a script that the
-//! right side loads with `importScripts`.
+//! Where a declarative binding appears in between, a script loaded with
+//! `importScripts` declares it.
 
 #![cfg(feature = "engine")]
 

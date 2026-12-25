@@ -7,8 +7,11 @@
 //! - the object record is the global object. Its own properties are the values
 //!   of all other global names, a script's `var` and functions among them.
 //!
-//! An assignment asks them once, when its left side is evaluated, and keeps the
-//! answer, a [`GlobalReference`], until the write.
+//! An assignment resolves its name when its left side is evaluated, and keeps
+//! the answer, a [`GlobalReference`], until the write. A binding of the
+//! declarative record stays where it is. For a name that resolved in the object
+//! record the write asks the declarative record again, as the base of the
+//! reference is the whole environment (§9.1.1.4.5).
 
 use hashbrown::HashMap;
 
@@ -72,7 +75,9 @@ impl DeclarativeBinding {
 pub(super) enum GlobalReference {
     /// Neither record had the name.
     Unresolvable,
-    /// The object record had it.
+    /// The object record had it and the declarative record did not. The write
+    /// asks the declarative record first all the same, which may have the name
+    /// by then (ECMA-262 §9.1.1.4.5 steps 1 and 2).
     Object,
     /// The declarative record had it, at this position.
     Declarative(usize),
@@ -208,6 +213,17 @@ impl VmInner {
         value.map_err(|refusal| self.binding_refused(refusal, name))
     }
 
+    /// SetMutableBinding of the declarative record.
+    fn set_declarative_value(
+        &mut self,
+        position: usize,
+        name: StringId,
+        value: JsValue,
+    ) -> Result<(), VmError> {
+        let written = self.global_declarative.at_mut(position).set_mutable(value);
+        written.map_err(|refusal| self.binding_refused(refusal, name))
+    }
+
     /// The value of a global identifier at a place without a cache to fill, or
     /// `None` if nothing binds it.
     #[inline]
@@ -251,12 +267,15 @@ impl VmInner {
 
     /// PutValue (ECMA-262 §6.2.5.6) through a reference to a global identifier.
     /// Step 2.a throws a ReferenceError when no binding was found (strict
-    /// code); step 6 is SetMutableBinding. For the object record that is
+    /// code); step 6 is SetMutableBinding of the Global Environment Record
+    /// (§9.1.1.4.5): the declarative record's if that has the name now (steps 1
+    /// and 2), else the object record's (steps 3 and 4). The latter is
     /// §9.1.1.2.5, which asks for the property again (steps 2 and 3) and then
     /// does Set with `throw` true.
     ///
-    /// `cache` is the inline cache of the place in the code. It records an own
-    /// data property of the global object, before a setter can run.
+    /// `cache` is the inline cache of the place in the code. Here it records
+    /// only an own data property of the global object whose name the
+    /// declarative record does not have, before a setter can run.
     pub(super) fn set_global_binding(
         &mut self,
         name: StringId,
@@ -267,10 +286,12 @@ impl VmInner {
         match reference {
             GlobalReference::Unresolvable => Err(self.global_not_assignable(name)),
             GlobalReference::Declarative(position) => {
-                let written = self.global_declarative.at_mut(position).set_mutable(value);
-                written.map_err(|refusal| self.binding_refused(refusal, name))
+                self.set_declarative_value(position, name, value)
             }
             GlobalReference::Object => {
+                if let Some(position) = self.global_declarative.position(name) {
+                    return self.set_declarative_value(position, name, value);
+                }
                 let global = self.global_object;
                 let found = self
                     .locate_in_object_record(name)
