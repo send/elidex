@@ -151,8 +151,8 @@ fn resolve_typed_array_constructor_in_chain(
 /// SpeciesConstructor steps 2 and 5 select the default. The inherited species getter returns
 /// this and takes the explicit constructor branch. For a built-in, Construct reaches
 /// AllocateTypedArray and GetPrototypeFromConstructor. The VM approximates this using its
-/// family walk and a prototype read from the unbound constructor. Linked subclass identity does not
-/// establish execution of its constructor or species result validation.
+/// family walk and a prototype read from the unbound constructor. Linked subclass identity
+/// does not establish execution of its constructor or species result validation.
 /// (TypedArraySpeciesCreate §23.2.4.3.) The missing constructor invocation is tracked by
 /// `#11-vm-typed-array-create-construct`.
 pub(super) fn species_constructor_for_typed_array(
