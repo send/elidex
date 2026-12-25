@@ -42,11 +42,12 @@
 
 use super::super::coerce;
 use super::super::value::{
-    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
+    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, StringId, VmError,
 };
 use super::super::VmInner;
 use super::event_target_dispatch::dispatch_script_event;
 use super::serialized_value::structured_clone;
+use crate::vm::event_state::EventData;
 use elidex_script_session::{TargetOrigin, WindowMessage};
 
 // ---------------------------------------------------------------------------
@@ -506,7 +507,7 @@ fn dispatch_post_message(
     let message_type_sid = vm.well_known.message;
 
     // Root `data` BEFORE allocating the event.  Between this call
-    // and the slot-install that stores `data` on the event, the
+    // and publishing the event data, the
     // payload is only reachable from this Rust local — which the
     // GC cannot see.  `drain_tasks` runs at eval boundaries with
     // `gc_enabled = true` (unlike inside native dispatch where the
@@ -520,21 +521,20 @@ fn dispatch_post_message(
         .expect("registered Event")
         .message;
     let ports = g.create_array_object(Vec::new());
-    let slots = [
-        data,
-        JsValue::String(origin_sid),
-        JsValue::String(last_event_id_sid),
-        source_window_id.map_or(JsValue::Null, JsValue::Object),
-        JsValue::Object(ports),
-    ]
-    .into_iter()
-    .map(PropertyValue::Data)
-    .collect();
-    let event_id = g.ua_event(
+    let event_id = g.typed_event(
+        None,
         message_type_sid,
         super::events::EventInit::default(),
         layout,
-        slots,
+        EventData::Message {
+            fields: elidex_plugin::MessageEventData {
+                data,
+                origin: origin_sid,
+                last_event_id: last_event_id_sid,
+            },
+            source: source_window_id.map_or(JsValue::Null, JsValue::Object),
+            ports: JsValue::Object(ports),
+        },
     );
 
     // Bracket `dispatched_events` membership around the dispatch.

@@ -193,3 +193,78 @@ attributes!(install_clipboard, Clipboard, "ClipboardEvent", s, {
         _ => unreachable!("validated ClipboardEvent"),
     },
 });
+
+// HTML MessageEvent and ErrorEvent carry IDL any values unchanged.
+fn message_fields(
+    state: &EventState,
+) -> &elidex_plugin::MessageEventData<crate::vm::value::StringId, JsValue> {
+    let EventData::Message { fields, .. } = &state.data else {
+        unreachable!("validated MessageEvent")
+    };
+    fields
+}
+attributes!(install_message, Message, "MessageEvent", s, {
+    data => message_fields(s).data,
+    origin => JsValue::String(message_fields(s).origin),
+    last_event_id => JsValue::String(message_fields(s).last_event_id),
+    source => match &s.data {
+        EventData::Message { source, .. } => *source,
+        _ => unreachable!("validated MessageEvent"),
+    },
+    ports => match &s.data {
+        EventData::Message { ports, .. } => *ports,
+        _ => unreachable!("validated MessageEvent"),
+    },
+});
+
+fn error_fields(state: &EventState) -> &elidex_plugin::ErrorEventData<crate::vm::value::StringId> {
+    let EventData::Error { fields, .. } = &state.data else {
+        unreachable!("validated ErrorEvent")
+    };
+    fields
+}
+attributes!(install_error, ErrorEvent, "ErrorEvent", s, {
+    message => JsValue::String(error_fields(s).message),
+    filename => JsValue::String(error_fields(s).filename),
+    lineno => JsValue::Number(error_fields(s).lineno),
+    colno => JsValue::Number(error_fields(s).colno),
+    error => match &s.data {
+        EventData::Error { error, .. } => *error,
+        _ => unreachable!("validated ErrorEvent"),
+    },
+});
+
+attributes!(install_promise_rejection, PromiseRejection, "PromiseRejectionEvent", s, {
+    promise => match &s.data {
+        EventData::Rejection { promise, .. } => *promise,
+        _ => unreachable!("validated PromiseRejectionEvent"),
+    },
+    reason => match &s.data {
+        EventData::Rejection { reason, .. } => *reason,
+        _ => unreachable!("validated PromiseRejectionEvent"),
+    },
+});
+
+fn close_fields(state: &EventState) -> &elidex_plugin::CloseEventData<crate::vm::value::StringId> {
+    let EventData::Close(fields) = &state.data else {
+        unreachable!("validated CloseEvent")
+    };
+    fields
+}
+attributes!(install_close, Close, "CloseEvent", s, {
+    was_clean => JsValue::Boolean(close_fields(s).was_clean),
+    code => JsValue::Number(f64::from(close_fields(s).code)),
+    reason => JsValue::String(close_fields(s).reason),
+});
+
+fn progress(state: &EventState) -> &elidex_plugin::ProgressEventData {
+    let EventData::Progress(fields) = &state.data else {
+        unreachable!("validated ProgressEvent")
+    };
+    fields
+}
+attributes!(install_progress, Progress, "ProgressEvent", s, {
+    length_computable => JsValue::Boolean(progress(s).length_computable),
+    loaded => JsValue::Number(progress(s).loaded),
+    total => JsValue::Number(progress(s).total),
+});

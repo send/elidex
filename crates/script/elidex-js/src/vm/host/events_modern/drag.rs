@@ -22,7 +22,7 @@ pub(in crate::vm) fn register_drag_event_global(vm: &mut VmInner) {
         vm.well_known.drag_event_global,
         |vm, id| {
             vm.drag_event_prototype = Some(id);
-            super::super::events_ui::attributes::install_drag(vm, id);
+            super::super::event_attributes::install_drag(vm, id);
         },
     );
 }

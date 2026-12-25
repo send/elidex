@@ -110,7 +110,7 @@ pub(in crate::vm) fn register_touch_event_global(vm: &mut VmInner) {
         vm.well_known.touch_event_global,
         |vm, id| {
             vm.touch_event_prototype = Some(id);
-            super::super::events_ui::attributes::install_touch(vm, id);
+            super::super::event_attributes::install_touch(vm, id);
         },
     );
 }

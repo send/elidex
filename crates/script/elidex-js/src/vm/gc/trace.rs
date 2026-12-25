@@ -405,7 +405,7 @@ pub(super) fn trace_work_list(
             } => {
                 #[cfg(feature = "engine")]
                 {
-                    use crate::vm::event_state::{EventData, EventDetail, MouseExtra};
+                    use crate::vm::event_state::EventDetail;
 
                     for id in [state.target, state.current, state.related.object()]
                         .into_iter()
@@ -417,22 +417,7 @@ pub(super) fn trace_work_list(
                     if let EventDetail::Custom(value) = state.detail {
                         mark_value(value, obj_marks, work);
                     }
-                    match &state.data {
-                        EventData::Mouse(mouse) => {
-                            if let MouseExtra::Drag(value) = mouse.extra {
-                                mark_value(value, obj_marks, work);
-                            }
-                        }
-                        EventData::Touch { lists, .. } => {
-                            for &list in lists {
-                                mark_object(list, obj_marks, work);
-                            }
-                        }
-                        EventData::Input(_, value) | EventData::Clipboard(value) => {
-                            mark_value(*value, obj_marks, work);
-                        }
-                        EventData::None | EventData::Keyboard(_) | EventData::Composition(_) => {}
-                    }
+                    state.data.visit_values(|value| mark_value(value, obj_marks, work));
                 }
                 if let Some(id) = *composed_path {
                     mark_object(id, obj_marks, work);

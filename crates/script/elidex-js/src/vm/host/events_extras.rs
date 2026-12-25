@@ -34,6 +34,7 @@ use super::super::value::{
 use super::super::{NativeFn, VmInner};
 use super::event_shapes::EventLayout;
 use super::events::{install_ctor, parse_event_init, type_arg, EventInit};
+use crate::vm::event_state::EventData;
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -179,8 +180,8 @@ impl VmInner {
             .as_ref()
             .expect("event shapes")
             .promise_rejection_event;
-        self.fire_global_event(
-            target,
+        let event = self.typed_event(
+            None,
             ty,
             EventInit {
                 bubbles: false,
@@ -188,11 +189,12 @@ impl VmInner {
                 composed: false,
             },
             shape,
-            vec![
-                PropertyValue::Data(JsValue::Object(promise)),
-                PropertyValue::Data(reason),
-            ],
-        )
+            EventData::Rejection {
+                promise: JsValue::Object(promise),
+                reason,
+            },
+        );
+        self.dispatch_global_event(target, event)
     }
 
     /// Dispatch a trusted event at the global and return whether it was canceled.
@@ -205,6 +207,10 @@ impl VmInner {
         payload_slots: Vec<PropertyValue>,
     ) -> bool {
         let event_id = self.ua_event(type_sid, init, shape, payload_slots);
+        self.dispatch_global_event(target, event_id)
+    }
+
+    fn dispatch_global_event(&mut self, target: elidex_ecs::Entity, event_id: ObjectId) -> bool {
         self.dispatched_events.insert(event_id);
         let mut ctx = NativeContext::new_call(self);
         let canceled = matches!(
@@ -223,7 +229,10 @@ impl VmInner {
             "PromiseRejectionEvent",
             native_promise_rejection_event_constructor,
             self.well_known.promise_rejection_event_global,
-            |vm, id| vm.promise_rejection_event_prototype = Some(id),
+            |vm, id| {
+                vm.promise_rejection_event_prototype = Some(id);
+                super::event_attributes::install_promise_rejection(vm, id);
+            },
         );
     }
 
@@ -233,7 +242,10 @@ impl VmInner {
             "ErrorEvent",
             native_error_event_constructor,
             self.well_known.error_event_global,
-            |vm, id| vm.error_event_prototype = Some(id),
+            |vm, id| {
+                vm.error_event_prototype = Some(id);
+                super::event_attributes::install_error(vm, id);
+            },
         );
     }
 
@@ -283,7 +295,10 @@ impl VmInner {
             "CloseEvent",
             native_close_event_constructor,
             self.well_known.close_event_global,
-            |vm, id| vm.close_event_prototype = Some(id),
+            |vm, id| {
+                vm.close_event_prototype = Some(id);
+                super::event_attributes::install_close(vm, id);
+            },
         );
     }
 
@@ -409,6 +424,8 @@ fn native_promise_rejection_event_constructor(
              required member promise is undefined.",
         ));
     }
+    let mut root = ctx.vm.push_temp_root(promise_val);
+    let ctx = &mut NativeContext::new_call(&mut root);
     let reason_val = match opts_id {
         Some(id) => read_any(ctx, id, k_reason, JsValue::Undefined)?,
         None => JsValue::Undefined,
@@ -419,20 +436,13 @@ fn native_promise_rejection_event_constructor(
         .as_ref()
         .expect("precomputed_event_shapes missing")
         .promise_rejection_event;
-    // Root `promise` + `reason` across allocation (they may be Objects;
-    // a GC during shape materialisation without these rooted would
-    // leave them pointing at reclaimed slots).
-    let mut g = ctx.vm.push_temp_root(promise_val);
-    let mut g = g.push_temp_root(reason_val);
-    let slots = vec![
-        PropertyValue::Data(promise_val),
-        PropertyValue::Data(reason_val),
-    ];
-    let proto = g
-        .promise_rejection_event_prototype
-        .expect("PromiseRejectionEvent.prototype must be registered before ctor");
-    let id = g.build_event_subclass_instance(this, type_sid, base, shape_id, proto, slots, mode);
-    drop(g);
+    let data = EventData::Rejection {
+        promise: promise_val,
+        reason: reason_val,
+    };
+    let id = ctx
+        .vm
+        .typed_event(Some((this, mode)), type_sid, base, shape_id, data);
     Ok(JsValue::Object(id))
 }
 
@@ -477,19 +487,18 @@ fn native_error_event_constructor(
         .as_ref()
         .expect("precomputed_event_shapes missing")
         .error_event;
-    let slots = vec![
-        PropertyValue::Data(JsValue::String(message_sid)),
-        PropertyValue::Data(JsValue::String(filename_sid)),
-        PropertyValue::Data(JsValue::Number(lineno)),
-        PropertyValue::Data(JsValue::Number(colno)),
-        PropertyValue::Data(error_val),
-    ];
-    let mut g = ctx.vm.push_temp_root(error_val);
-    let proto = g
-        .error_event_prototype
-        .expect("ErrorEvent.prototype must be registered before ctor");
-    let id = g.build_event_subclass_instance(this, type_sid, base, shape_id, proto, slots, mode);
-    drop(g);
+    let data = EventData::Error {
+        fields: elidex_plugin::ErrorEventData {
+            message: message_sid,
+            filename: filename_sid,
+            lineno,
+            colno,
+        },
+        error: error_val,
+    };
+    let id = ctx
+        .vm
+        .typed_event(Some((this, mode)), type_sid, base, shape_id, data);
     Ok(JsValue::Object(id))
 }
 
@@ -689,9 +698,6 @@ fn native_close_event_constructor(
     let init_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let base = parse_event_init(ctx, init_arg, "CloseEvent")?;
     let opts_id = opts_object_id(init_arg);
-    // Slot order matches `event_shapes.rs::CloseEvent` payload installer:
-    // code, reason, wasClean. WebSockets §6 defines the CloseEventInit
-    // defaults as 0, the empty string, and false, respectively.
     let (code, reason_sid, was_clean) = if let Some(opts_id) = opts_id {
         let k_code = ctx.vm.well_known.code;
         let k_reason = ctx.vm.well_known.reason;
@@ -710,18 +716,14 @@ fn native_close_event_constructor(
         .as_ref()
         .expect("precomputed_event_shapes missing")
         .close_event;
-    let slots = vec![
-        PropertyValue::Data(JsValue::Number(f64::from(code))),
-        PropertyValue::Data(JsValue::String(reason_sid)),
-        PropertyValue::Data(JsValue::Boolean(was_clean)),
-    ];
-    let proto = ctx
-        .vm
-        .close_event_prototype
-        .expect("CloseEvent.prototype must be registered before ctor");
+    let data = EventData::Close(elidex_plugin::CloseEventData {
+        code,
+        reason: reason_sid,
+        was_clean,
+    });
     let id = ctx
         .vm
-        .build_event_subclass_instance(this, type_sid, base, shape_id, proto, slots, mode);
+        .typed_event(Some((this, mode)), type_sid, base, shape_id, data);
     Ok(JsValue::Object(id))
 }
 
