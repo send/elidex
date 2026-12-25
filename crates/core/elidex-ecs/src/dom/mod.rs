@@ -20,6 +20,7 @@ mod attribute_reconcile;
 mod children_version;
 mod classify;
 mod document_loading;
+mod document_unloading;
 pub(crate) mod equality;
 mod error_document;
 mod geometry;

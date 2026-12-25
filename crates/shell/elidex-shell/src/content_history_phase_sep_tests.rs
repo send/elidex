@@ -777,7 +777,7 @@ fn interim_guard_dispatches_reentrant_when_not_applying() {
 
 /// **Interim reentrancy guard** (Codex PR#469 R8): a `Shutdown` arriving at the
 /// reentrancy vector (`dispatch_or_buffer_reentrant`) is handled IMMEDIATELY — it runs
-/// unload/teardown and sets `shutdown_requested` — and is NEVER buffered. This is the
+/// unload/teardown, which destroys the top document — and is NEVER buffered. This is the
 /// follow-on to R5: R5 made a buffered Shutdown's exit signal PROPAGATE on replay, but a
 /// buffered Shutdown still could not be OBSERVED until the SW-fetch wait loop unblocked,
 /// which — for a delayed/lost `SwFetchResponse` during an SW-controlled cross-document
@@ -795,12 +795,12 @@ fn interim_guard_dispatches_reentrant_when_not_applying() {
 ///
 /// Scope after the drain-unification flip: this pins the KEPT
 /// `dispatch_or_buffer_reentrant` short-circuit (immediate teardown, never buffered).
-/// The "pump then exits on the flag" property is NOT re-driven here: `pump_turn`'s
-/// step-0 entry invariant is a `debug_assert!(!shutdown_requested)` (the restructure
+/// The "pump then exits on it" property is NOT re-driven here: `pump_turn`'s
+/// step-0 entry invariant is a `debug_assert!(!is_destroyed)` (the restructure
 /// removed the per-phase shutdown re-check accretion — a live step-0 guard would re-add
-/// it for a by-construction-impossible state), so pre-setting the flag and then calling
+/// it for a by-construction-impossible state), so destroying the document and then calling
 /// `pump_turn` would (correctly) trip that assertion. The break-on-nested-shutdown path
-/// — the only way the flag is set in real operation, always with a same-turn Break — is
+/// — the only way a turn sees a destroyed document in real operation, always with a same-turn Break — is
 /// pinned by `interim_guard_nested_shutdown_in_sw_wait_breaks_the_pump`.
 #[test]
 fn interim_guard_shutdown_handled_immediately_not_buffered() {
@@ -808,18 +808,18 @@ fn interim_guard_shutdown_handled_immediately_not_buffered() {
     drain_browser(&browser);
 
     assert!(
-        !state.shutdown_requested,
+        !state.pipeline.is_destroyed(),
         "precondition: the thread is live"
     );
 
     // A Shutdown is re-dispatched from the SW-fetch wait loop (the reentrancy vector).
     super::drain_host::dispatch_or_buffer_reentrant(&mut state, BrowserToContent::Shutdown);
 
-    // Handled IMMEDIATELY: teardown ran (flag set) and it did NOT sit in the buffer
+    // Handled IMMEDIATELY: teardown ran and it did NOT sit in the buffer
     // waiting on the ~30s SW deadline (the R8 hang this pins).
     assert!(
-        state.shutdown_requested,
-        "a Shutdown at the reentrancy vector runs teardown immediately and flags the exit \
+        state.pipeline.is_destroyed(),
+        "a Shutdown at the reentrancy vector runs teardown immediately and destroys the document \
          — not deferred to a later re-delivery turn"
     );
     assert!(
@@ -832,22 +832,22 @@ fn interim_guard_shutdown_handled_immediately_not_buffered() {
 /// **Interim reentrancy guard** (Codex PR#469 R8, re-expressed for the message-held pump
 /// and the R14 intake probe): a nav-mutating message (`Navigate`/`Reload`/`GoBack`/
 /// `GoForward`) whose nested SW-wait consumes a re-dispatched `Shutdown` runs teardown +
-/// sets `shutdown_requested`, yet `handle_message` returns `true` (those arms discard
-/// `handle_navigate`'s `false`). Step 4's `shutdown_requested` check must Break the pump
+/// destroys the document, yet `handle_message` returns `true` (those arms discard
+/// `handle_navigate`'s `false`). Step 4's `is_destroyed` check must Break the pump
 /// right there — before the frame tick / bottom drain touch the torn-down pipeline, and
 /// before any later message is intaken.
 ///
 /// The nav is delivered from the CHANNEL (buffer empty, so step-1 `recv` reads it), with
 /// the `Shutdown` queued BEHIND it: the nav's SW-wait — NOT step-1 — reads the trailing
 /// `Shutdown` and re-dispatches it through the reentrant vector
-/// (`dispatch_or_buffer_reentrant`), which sets the flag. This is the distinct
+/// (`dispatch_or_buffer_reentrant`), which destroys the document. This is the distinct
 /// complement of teardown-priority: when a `Shutdown` is instead ALREADY waiting at
 /// step-1 with a non-empty buffer, the R14 intake probe surfaces it BEFORE any nav
-/// dispatches, so the flag is NOT set (a channel-`recv` teardown) — pinned by
+/// dispatches (a channel-`recv` teardown) — pinned by
 /// `history_pump_turn_tests::channel_shutdown_preempts_a_buffer_drain_turn`. Here the
 /// buffer is empty at step-1, so the probe is not taken and the nav dispatches, letting
 /// its SW-wait own the `Shutdown`. Exactly ONE `SwFetchRequest` reaches the browser (the
-/// nav's) — the pump broke on the flag before any further work. Drives the REAL SW-wait:
+/// nav's) — the pump broke before any further work. Drives the REAL SW-wait:
 /// seeding a controller scope makes an in-scope nav take the wait path, and a queued
 /// `Shutdown` is re-dispatched there immediately (no 30s deadline).
 #[test]
@@ -864,7 +864,7 @@ fn interim_guard_nested_shutdown_in_sw_wait_breaks_the_pump() {
     // A channel-delivered in-scope nav (step-1 `recv`, buffer empty), then the Shutdown
     // its nested SW-wait picks up immediately (no 30s deadline). Buffer empty ⇒ step-1
     // does NOT probe, so the nav dispatches and its SW-wait — not the intake — owns the
-    // Shutdown (the reentrant-vector flag set, distinct from teardown-priority).
+    // Shutdown (the reentrant vector, distinct from teardown-priority).
     browser
         .send(BrowserToContent::Navigate(
             url::Url::parse("https://example.com/app/one").unwrap(),
@@ -877,13 +877,13 @@ fn interim_guard_nested_shutdown_in_sw_wait_breaks_the_pump() {
 
     assert!(
         flow.is_break(),
-        "pump_turn Breaks at step 4's shutdown_requested check — before the frame tick / \
+        "pump_turn Breaks at step 4's is_destroyed check — before the frame tick / \
          bottom drain touch the torn-down pipeline"
     );
     assert!(
-        state.shutdown_requested,
-        "the nav's nested SW-wait consumed a Shutdown via the reentrant vector → teardown + \
-         flag set (NOT the channel-recv teardown-priority path, which leaves the flag clear)"
+        state.pipeline.is_destroyed(),
+        "the nav's nested SW-wait consumed a Shutdown via the reentrant vector → teardown \
+         (the channel-recv teardown-priority path tears down too)"
     );
     let mut sw_fetch_count = 0;
     while let Ok(msg) = browser.try_recv() {
@@ -893,7 +893,7 @@ fn interim_guard_nested_shutdown_in_sw_wait_breaks_the_pump() {
     }
     assert_eq!(
         sw_fetch_count, 1,
-        "only the nav dispatched (one SwFetchRequest); the pump broke on the flag before \
+        "only the nav dispatched (one SwFetchRequest); the pump broke before \
          any further work touched the torn-down pipeline"
     );
 }

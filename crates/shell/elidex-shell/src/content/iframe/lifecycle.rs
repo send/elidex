@@ -128,28 +128,27 @@ pub(super) fn unload_iframe_entry(
     }
 }
 
-/// Dispatch unload events or send shutdown for an iframe handle.
+/// Dispatch unload events for an in-process frame, then destroy the frame.
 ///
 /// Shared by `unload_iframe_entry` and `shutdown_all`.
-pub(super) fn unload_iframe_handle(handle: IframeHandle) {
+pub(super) fn unload_iframe_handle(mut handle: IframeHandle) {
+    if let IframeHandle::InProcess(ip) = &mut handle {
+        ip.pipeline.fire_beforeunload();
+        // What a frame's document queues for others has no reader.
+        let _ = ip.pipeline.unload();
+    }
+    destroy_iframe_handle(handle);
+}
+
+/// Destroy a frame without any event.
+pub(super) fn destroy_iframe_handle(handle: IframeHandle) {
     match handle {
         IframeHandle::InProcess(mut ip) => {
-            crate::pipeline::dispatch_unload_events(
-                &mut ip.pipeline.runtime,
-                &mut ip.pipeline.session,
-                &mut ip.pipeline.dom,
-                ip.pipeline.document,
-            );
-            // Document-destruction boundary: force-close this iframe's live
-            // WS/SSE connections + terminate its workers, then unbind (WHATWG
-            // HTML §7.1 "destroy a document"). The per-turn `unbind` deliberately
-            // KEEPS realtime connections alive across bracket storms, and the
-            // engine-`Drop` backstop runs unbound (its close is `is_bound()`-gated
-            // and skipped), so a plain drop of `ip` here would LEAK the broker
-            // connection. This is the single iframe document-destruction
-            // chokepoint (both the rescan REMOVE path via `unload_iframe_entry`
-            // and `navigate_iframe` route through here).
-            ip.pipeline.teardown_document();
+            // The per-turn `unbind` deliberately KEEPS realtime connections
+            // alive across bracket storms, and the engine-`Drop` backstop runs
+            // unbound (its close is `is_bound()`-gated and skipped), so a plain
+            // drop of `ip` here would LEAK the broker connection.
+            ip.pipeline.destroy();
         }
         IframeHandle::OutOfProcess(mut oop) => {
             let _ = oop.channel.send(BrowserToIframe::Shutdown);

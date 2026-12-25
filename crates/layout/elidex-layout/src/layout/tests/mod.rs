@@ -14,6 +14,7 @@ mod document_root;
 mod fixup_walk;
 mod fixup_walk_sets;
 mod flex_assignment;
+mod flex_automatic_minimum;
 mod flex_collapsed;
 mod flexible_lengths;
 mod formatting_contexts;

@@ -97,17 +97,6 @@ struct ContentState {
     /// interim guard; the FULL canonical serialization (routing every nav-mutating
     /// step through the traversal queue) is Slice 4.
     deferred_reentrant_messages: Vec<BrowserToContent>,
-    /// Set the instant a `Shutdown` is handled at the interim-reentrancy vector
-    /// (`drain_host::dispatch_or_buffer_reentrant`) DURING a guarded SW-fetch wait
-    /// — the message ran unload/teardown immediately and must NOT sit in
-    /// [`deferred_reentrant_messages`](Self::deferred_reentrant_messages) waiting
-    /// on the ~30s SW deadline (Codex PR#469 R8). Once set, the SW-wait loop breaks,
-    /// `handle_navigate` returns WITHOUT loading/committing against the torn-down
-    /// pipeline, the Phase-2 `apply_traversal` / `handle_history_action` seams
-    /// no-op (no post-teardown mutation), and `pump_turn` returns
-    /// [`ControlFlow::Break`](std::ops::ControlFlow::Break) so `run_event_loop`
-    /// exits promptly. Never cleared — a torn-down content thread is exiting.
-    shutdown_requested: bool,
     /// Number of the navigation or traversal that started last
     /// ([`navigation::OngoingNavigation`]).
     last_navigation: u64,
@@ -238,7 +227,6 @@ impl ContentState {
             nav_controller,
             traversal_queue: TraversalQueue::new(),
             deferred_reentrant_messages: Vec::new(),
-            shutdown_requested: false,
             last_navigation: 0,
             hover_chain: Vec::new(),
             active_chain: Vec::new(),
@@ -850,6 +838,10 @@ mod iframe_message_tests;
 mod loading_navigation_tests;
 #[cfg(test)]
 mod location_replace_tests;
+
+#[cfg(test)]
+#[path = "../content_unload_tests.rs"]
+mod unload_tests;
 
 #[cfg(test)]
 #[path = "../content_eh_attrs_bind_tests.rs"]
