@@ -358,6 +358,7 @@ impl FunctionCompiler {
                 .collect(),
             source_map: self.source_map,
             name: self.name,
+            span: Span::empty(0), // set by caller
             exception_handlers: self.exception_handlers,
             is_async: self.is_async,
             is_generator: self.is_generator,

@@ -202,6 +202,7 @@ impl Vm {
                 objects: Vec::new(),
                 free_objects: Vec::new(),
                 compiled_functions: Vec::new(),
+                script_sources: Vec::new(),
                 upvalues: Vec::new(),
                 free_upvalues: Vec::new(),
                 symbols,

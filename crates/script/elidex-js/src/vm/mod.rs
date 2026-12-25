@@ -219,6 +219,9 @@ pub(crate) struct VmInner {
     pub(crate) objects: Vec<Option<Object>>,
     pub(crate) free_objects: Vec<u32>,
     pub(crate) compiled_functions: Vec<CompiledFunction>,
+    /// The source text of each registered script that has functions, with the
+    /// id of its first function; in id order, as a script's ids are one run.
+    pub(crate) script_sources: Vec<(value::FuncId, std::sync::Arc<str>)>,
     pub(crate) upvalues: Vec<frame::Upvalue>,
     pub(crate) free_upvalues: Vec<u32>,
     /// Symbol table: indexed by `SymbolId`.

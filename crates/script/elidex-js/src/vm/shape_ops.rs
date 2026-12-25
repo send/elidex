@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use super::value::{self, JsValue, NativeContext, Object, ObjectId, ObjectKind, StringId, VmError};
 use super::{coerce, frame, shape, VmInner};
-use crate::bytecode::compiled::{CompiledFunction, Constant, FunctionName};
+use crate::bytecode::compiled::{CompiledFunction, CompiledScript, Constant, FunctionName};
 use value::{FuncId, NativeFunction, UpvalueId};
 
 impl VmInner {
@@ -415,7 +415,7 @@ impl VmInner {
     /// them.  Every cached fact is guarded by what it depends on (the
     /// receiver's layout, the prototype's identity and layout, the callee
     /// object's identity), never by which closure is running.
-    pub(crate) fn register_function(&mut self, func: CompiledFunction) -> FuncId {
+    fn register_function(&mut self, func: CompiledFunction) -> FuncId {
         let first = self.compiled_functions.len();
         self.compiled_functions.push(func);
         let mut parent = first;
@@ -439,6 +439,28 @@ impl VmInner {
             parent += 1;
         }
         FuncId(first as u32)
+    }
+
+    /// Register the code of a script, returning the `FuncId` of its top level.
+    /// The source text is kept only if the script has a function of its own.
+    pub(crate) fn register_script(&mut self, script: CompiledScript) -> FuncId {
+        let top_level = self.register_function(script.top_level);
+        if self.compiled_functions.len() > top_level.0 as usize + 1 {
+            self.script_sources.push((top_level, script.source));
+        }
+        top_level
+    }
+
+    /// The source text of the function `id`, which is not a script's top level,
+    /// as a string value.
+    pub(crate) fn intern_source_text(&mut self, id: FuncId) -> StringId {
+        let span = self.get_compiled(id).span;
+        let after = self
+            .script_sources
+            .partition_point(|(first, _)| first.0 <= id.0);
+        let (_, source) = &self.script_sources[after - 1];
+        self.strings
+            .intern(&source[span.start as usize..span.end as usize])
     }
 
     /// The `name` the function objects of `id` are created with: what

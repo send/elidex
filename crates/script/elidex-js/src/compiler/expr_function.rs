@@ -356,6 +356,7 @@ pub(super) fn compile_nested_function(
     compile_body(&mut child_fc, prog, analysis, func_scopes, &func.body)?;
 
     let mut compiled = child_fc.finish(&func_scopes[child_func_idx])?;
+    compiled.span = func.span;
     compiled.param_count = param_count;
     compiled.length = expected_argument_count(&func.params)?;
     compiled.has_rest_param = func.params.last().is_some_and(|p| p.rest);

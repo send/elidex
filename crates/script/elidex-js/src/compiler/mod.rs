@@ -98,7 +98,7 @@ pub fn compile(
 
     Ok(CompiledScript {
         top_level,
-        source: source.to_string(),
+        source: source.into(),
         line_starts: CompiledScript::compute_line_starts(source),
     })
 }
