@@ -14,7 +14,8 @@ use super::expr_member::{compile_member_ref, peel_paren, MemberRef};
 use super::expr_ops::compound_op_to_opcode;
 use super::function::FunctionCompiler;
 use super::resolve::{resolve_identifier, FunctionScope, VarLocation};
-use super::CompileError;
+use super::stmt_destructure::compile_assignment_pattern;
+use super::{CompileError, CompileErrorKind};
 
 /// Compile an identifier load (read).
 pub(super) fn compile_identifier_load(
@@ -153,6 +154,22 @@ pub(super) enum StoreVia {
     Reference { name: u32, span: Span },
 }
 
+/// Whether [`emit_reference_for_store`] pushes a reference for `atom`.
+pub(super) fn name_needs_reference(
+    fc: &FunctionCompiler,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    atom: Atom,
+    store: Store,
+) -> Result<bool, CompileError> {
+    if matches!(store, Store::Initialize(VarKind::Let | VarKind::Const)) {
+        return Ok(false);
+    }
+    let owner = fc.func_scope_idx;
+    let loc = resolve_identifier(atom, owner, fc.current_scope_idx, func_scopes, analysis)?;
+    Ok(matches!(loc, VarLocation::Global))
+}
+
 /// Evaluate the left side of a store to `atom`, at `span`, before the code of
 /// its value. Only a global name can come to mean something else in between: an
 /// assignment or a `var` initialization of one pushes its reference here.
@@ -165,12 +182,7 @@ pub(super) fn emit_reference_for_store(
     store: Store,
     span: Span,
 ) -> Result<StoreVia, CompileError> {
-    if matches!(store, Store::Initialize(VarKind::Let | VarKind::Const)) {
-        return Ok(StoreVia::Name);
-    }
-    let owner = fc.func_scope_idx;
-    let loc = resolve_identifier(atom, owner, fc.current_scope_idx, func_scopes, analysis)?;
-    if !matches!(loc, VarLocation::Global) {
+    if !name_needs_reference(fc, analysis, func_scopes, atom, store)? {
         return Ok(StoreVia::Name);
     }
     let name = fc.add_name_u16(prog.interner.get(atom))?;
@@ -220,18 +232,22 @@ fn logical_assign_jump(op: AssignOp) -> Option<Op> {
     }
 }
 
-/// The evaluated left side of an assignment to a simple target.
+/// The evaluated left side of a store: a name or a member.
 #[derive(Clone, Copy)]
 pub(super) enum AssignRef {
     /// `[ -- ]`, or `[ -- reference]` for a global name.
-    Name { atom: Atom, via: StoreVia },
+    Name {
+        atom: Atom,
+        via: StoreVia,
+        store: Store,
+    },
     /// The operands of the member Reference.
     Member(MemberRef),
 }
 
 impl AssignRef {
     /// The number of stack slots the reference holds.
-    fn ref_slots(self) -> u8 {
+    pub(super) fn ref_slots(self) -> u8 {
         match self {
             Self::Name {
                 via: StoreVia::Name,
@@ -270,8 +286,8 @@ impl AssignRef {
         func_scopes: &mut [FunctionScope],
     ) -> Result<(), CompileError> {
         match self {
-            Self::Name { atom, via } => {
-                compile_store_via(fc, prog, analysis, func_scopes, atom, via, Store::Assign)
+            Self::Name { atom, via, store } => {
+                compile_store_via(fc, prog, analysis, func_scopes, atom, via, store)
             }
             Self::Member(member) => member.emit_set(fc, prog),
         }
@@ -292,16 +308,10 @@ pub(super) fn compile_assign_ref(
     let target = prog.exprs.get(peel_paren(prog, target));
     Ok(match &target.kind {
         ExprKind::Identifier(atom) => {
-            let via = emit_reference_for_store(
-                fc,
-                prog,
-                analysis,
-                func_scopes,
-                *atom,
-                Store::Assign,
-                target.span,
-            )?;
-            Some(AssignRef::Name { atom: *atom, via })
+            let (atom, store) = (*atom, Store::Assign);
+            let span = target.span;
+            let via = emit_reference_for_store(fc, prog, analysis, func_scopes, atom, store, span)?;
+            Some(AssignRef::Name { atom, via, store })
         }
         ExprKind::Member {
             object,
@@ -324,11 +334,13 @@ pub(super) fn compile_assign_ref(
             )?;
             Some(AssignRef::Member(member))
         }
-        // An array or object pattern. Slot:
-        // `#11-vm-assignment-target-completeness`.
+        // The callers take the patterns, and the parser refuses the rest
+        // (ECMA-262 §8.6.4).
         _ => {
-            emit_unsupported(fc, "assignment to this target is not yet supported")?;
-            None
+            return Err(CompileError {
+                kind: CompileErrorKind::Syntax,
+                message: "malformed assignment target".into(),
+            })
         }
     })
 }
@@ -378,7 +390,8 @@ fn emit_logical_assign_tail(
 
 /// Compile an assignment expression (ECMA-262 §13.15.2). The left side is
 /// evaluated once: the compound and logical forms read and write through the
-/// same reference, so no getter or key conversion runs twice.
+/// same reference, so no getter or key conversion runs twice. A pattern takes
+/// the right side first (`=` steps 2 to 6), and a copy of it.
 pub(super) fn compile_assignment(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -388,6 +401,19 @@ pub(super) fn compile_assignment(
     op: AssignOp,
     right: NodeId<Expr>,
 ) -> Result<(), CompileError> {
+    if matches!(
+        prog.exprs.get(left).kind,
+        ExprKind::Array(_) | ExprKind::Object(_)
+    ) {
+        debug_assert_eq!(
+            op,
+            AssignOp::Assign,
+            "the parser takes a pattern for `=` only"
+        );
+        compile_expr(fc, prog, analysis, func_scopes, right)?;
+        fc.emit(Op::Dup);
+        return compile_assignment_pattern(fc, prog, analysis, func_scopes, left);
+    }
     let Some(place) = compile_assign_ref(fc, prog, analysis, func_scopes, left)? else {
         return Ok(());
     };
@@ -406,8 +432,8 @@ pub(super) fn compile_assignment(
 }
 
 /// The message for [`Op::ThrowTypeError`] when there is no store for this
-/// member target, or `None` when there is one. Assignments, `for` heads
-/// ([`compile_assign_ref`]) and updates ask here, before the split between
+/// member target, or `None` when there is one. Assignments, patterns, `for`
+/// heads ([`compile_assign_ref`]) and updates ask here, before the split between
 /// named and computed members and before any operand is compiled.
 ///
 /// Missing stores: a private name (`#11-vm-class-private-fields`) and a `super`

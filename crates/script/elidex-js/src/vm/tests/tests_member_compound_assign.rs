@@ -373,7 +373,6 @@ fn identifier_logical_assign_semantics() {
 #[test]
 fn forin_of_heads_share_the_assignment_admissibility_gate() {
     for src in [
-        "var a=[],b=[]; for ([a,b] of [[1,2]]) {}",
         "class C{#x=0; m(){ for (this.#x of [1]) {} }}; new C().m()",
         "class B{}; class D extends B{ m(){ for (super.x of [1]) {} } }; new D().m()",
     ] {
@@ -458,14 +457,11 @@ fn symbol_from_toprimitive_key_throws_known_divergence() {
 /// Targets with no store yet. Each throws where it is evaluated, rather than
 /// running the right side and writing nothing.
 ///
-/// Destructuring assignment is `#11-vm-assignment-target-completeness`. A
-/// `super` property has no `Op` to write it: `compile_expr` turns its base into
-/// `undefined`.
+/// A `super` property has no `Op` to write it: `compile_expr` turns its base
+/// into `undefined`.
 #[test]
 fn unlowerable_assignment_targets_throw_rather_than_silently_doing_nothing() {
     for src in [
-        "var a=1, b=2; [a,b] = [b,a]",
-        "var o = {}; ({x:o.p} = {x:1})",
         "class B{}; class D extends B{ m(){ super.x = 1 } }; new D().m()",
         "class B{}; class D extends B{ m(){ super.x += 1 } }; new D().m()",
     ] {

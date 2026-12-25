@@ -98,13 +98,15 @@ fn v1_rest_elements() {
 fn v1_property_names() {
     check_values(&[
         (
-            "var a, b, p; ({0: a, 'b c': b, __proto__: p} = {0: 1, 'b c': 2});
-             [a, b, p === Object.prototype].join()",
-            "1,2,true",
+            r#"var a, b, p; ({0: a, 'b c': b, __proto__: p} =
+                   JSON.parse('{"0": 1, "b c": 2, "__proto__": 3}'));
+               [a, b, p].join()"#,
+            "1,2,3",
         ),
         (
-            "var a, b; ({__proto__: a, '__proto__': b} = {}); String(a === b && a !== undefined)",
-            "true",
+            r#"var a, b; ({__proto__: a, '__proto__': b} = JSON.parse('{"__proto__": 3}'));
+               a + ',' + b"#,
+            "3,3",
         ),
         (
             "var a, get; ({a, get} = {a: 1, get: 2}); a + ',' + get",

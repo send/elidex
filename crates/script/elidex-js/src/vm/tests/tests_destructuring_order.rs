@@ -347,7 +347,7 @@ fn g1_what_only_the_pattern_holds_survives_collections() {
 fn g1_a_held_target_survives_a_suspension() {
     let run = |pattern: &str, source: &str| {
         format!(
-            "function* gen() {{ {pattern} = {source} }}
+            "function* gen() {{ ({pattern} = {source}) }}
              var h = gen(); h.next(); churn(); h.next(5); churn(); h.next(6)"
         )
     };
@@ -360,7 +360,7 @@ fn g1_a_held_target_survives_a_suspension() {
             &run("[mk('a')[key()] = yield 1]", "made(() => undefined)"),
             "a=5,ret",
         ),
-        (&run("({y: mk('a')[key()] = yield 1})", "{}"), "a=5"),
+        (&run("{y: mk('a')[key()] = yield 1}", "{}"), "a=5"),
         (
             &run(
                 "[mk('a')[(yield 1, key())] = yield 2]",
