@@ -117,3 +117,110 @@ fn a_fixed_box_leaves_the_clips_of_a_scrolled_page() {
     check("a fixed box in a fixed box", content, &want);
     pages.done();
 }
+
+#[test]
+fn nested_opacity_escapes_only_the_inner_clip() {
+    let content = div(
+        "A",
+        "opacity:.5",
+        div(
+            "B",
+            "opacity:.25",
+            box_and_next("position:absolute;left:60px;top:5px"),
+        ),
+    );
+    let page = Page::laid_out(
+        "position:relative;width:100px;height:100px;overflow:hidden",
+        div("I", "width:40px;height:40px;overflow:hidden", content),
+    );
+    let list = build_display_list(&page.dom, &page.fonts);
+    let painted = page.painted(&list);
+    let clip = |name: &str| {
+        painted
+            .iter()
+            .find(|p| p.what == name)
+            .unwrap()
+            .clip
+            .unwrap()
+    };
+    assert_eq!(clip("X").size.width, 100.);
+    assert_eq!(clip("N").size.width, 40.);
+    assert_eq!(
+        list.iter()
+            .filter(
+                |item| matches!(item, DisplayItem::PushClip { rect, .. } if rect.size.width == 100.)
+            )
+            .count(),
+        1
+    );
+    assert!(list.grouped_items().any(
+        |(item, groups)| matches!(item, DisplayItem::SolidRect { rect, .. } if rect.origin.x == 60.)
+            && groups == [0.5, 0.25]
+    ));
+}
+
+#[test]
+fn clipped_single_opacity_in_a_broken_group() {
+    use elidex_layout_block::column_effects::fragments_to_paint;
+
+    // Normal block overflow stays at the bottom of the first column.
+    // A horizontal overhang reaches the second column but is still clipped.
+    // An absolute child of the broken containing block uses its last fragment.
+    for (css, origin, clipped_child) in [
+        ("width:20px;height:20px", Point::new(0., 100.), true),
+        (
+            "width:20px;height:20px;margin-left:200px;margin-top:-20px",
+            Point::new(200., 80.),
+            true,
+        ),
+        (
+            "position:absolute;left:0;top:0;width:20px;height:20px",
+            Point::new(200., 0.),
+            false,
+        ),
+    ] {
+        let inner = div(
+            "S",
+            "height:20px;opacity:.25",
+            [
+                div("D", "height:20px", Tree::new()),
+                div("X", css, Tree::new()),
+            ]
+            .concat(),
+        );
+        let clipped = div(
+            "I",
+            "overflow:hidden",
+            [blocks(4), inner, blocks(5)].concat(),
+        );
+        let page = Page::laid_out(
+            &filled(2),
+            div("C", "opacity:.5;position:relative", clipped),
+        );
+        let list = build_display_list(&page.dom, &page.fonts);
+        let painted = page.painted(&list);
+        let fragments = |name| fragments_to_paint(&page.dom, page.named(name)).len();
+        assert_eq!((fragments("C"), fragments("I"), fragments("S")), (2, 2, 0));
+        let child = painted.iter().find(|p| p.what == "X").unwrap();
+        assert_eq!(child.rect.origin, origin, "{css}");
+        assert_eq!(child.clip.is_some(), clipped_child, "{css}");
+        let mut names = Vec::new();
+        for (item, groups) in list.grouped_items() {
+            if let DisplayItem::SolidRect { color, .. } = item {
+                let name = page.nodes[usize::from(color.r) * 256 + usize::from(color.g)]
+                    .0
+                    .as_str();
+                names.push(name);
+                if matches!(name, "S" | "D" | "X") {
+                    assert_eq!(groups, [0.5, 0.25], "{css}: {name}");
+                } else {
+                    assert_eq!(groups, [0.5], "{css}: {name}");
+                }
+            }
+        }
+        assert_eq!(
+            names,
+            ["C", "I", "b", "b", "b", "b", "S", "D", "X", "C", "I", "b", "b", "b", "b", "b"]
+        );
+    }
+}

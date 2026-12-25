@@ -134,10 +134,10 @@ fn inline_boxes_in_a_broken_paragraph() {
     ];
     pages.page("38", &filled(2), p(CLIPS, content), &want);
 
-    let parts = "no clip: P 0,0 200x100; P 200,0 200x60;";
+    let parts = "no clip: P 0,0 200x100;";
+    let next_part = "no clip: P 200,0 200x60;";
     let css = "overflow:hidden;opacity:0.5";
     let word = |css: &str| div("D", &format!("position:relative;{css}"), text("123"));
-    let first = format!("{FIRST} t 0: 20 40 60 80;");
     let short = "in 200,0 200x60:";
     for (page, moved, x) in [
         ("52", "", "0"),
@@ -147,9 +147,9 @@ fn inline_boxes_in_a_broken_paragraph() {
         let content = [span("S", "", word(moved)), text("\n"), lines(7)].concat();
         let want = [
             parts,
-            &first,
+            &format!("{FIRST} t 0: 20 40 60 80; D {x},0 30x20; t {x}: 0 (30 wide);"),
+            next_part,
             &format!("{short} t 200: 0 20 40;"),
-            &format!("{FIRST} D {x},0 30x20; t {x}: 0 (30 wide);"),
         ];
         pages.page(page, &filled(2), p(css, content), &want);
     }
@@ -157,6 +157,7 @@ fn inline_boxes_in_a_broken_paragraph() {
     let want = [
         parts,
         &format!("{FIRST} t 0: 0 20 40 60 80;"),
+        next_part,
         &format!("{short} t 200: 0 40; D 200,20 30x20; t 200: 20 (30 wide);"),
     ];
     pages.page("53", &filled(2), p(css, span("S", "", content)), &want);
@@ -368,4 +369,128 @@ fn a_fixed_box_in_a_broken_box_with_an_identity_transform() {
     // A box that is whole paints it as if the viewport contained it.
     let want = "no clip: P 0,-3 200x60; t 0: -3 17 37; X 5,5 20x20;";
     assert_eq!(painted(&laid_out(3)), [want]);
+}
+
+fn half_groups(list: &DisplayList) -> usize {
+    assert_nested(list);
+    list.iter()
+        .filter(|item| matches!(item, DisplayItem::PushOpacity { alpha } if *alpha == 0.5))
+        .count()
+}
+
+#[test]
+fn shared_inline_opacity_with_trailing_text() {
+    let inner = span(
+        "S",
+        "opacity:.5",
+        [text("1"), a("transform:translateX(-10px)")].concat(),
+    );
+    let page = Page::laid_out("width:200px", [inner, text("2")].concat());
+    let list = build_display_list(&page.dom, &page.fonts);
+    let painted = page.painted(&list);
+    assert_eq!(half_groups(&list), 1, "{:?}", report(&painted));
+    let layers: Vec<_> = list
+        .grouped_items()
+        .filter_map(|(item, groups)| match item {
+            DisplayItem::Text { .. } => Some(("text", groups)),
+            DisplayItem::SolidRect { .. } => Some(("atomic", groups)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        layers,
+        [("text", vec![0.5]), ("atomic", vec![0.5]), ("text", vec![])]
+    );
+}
+
+#[test]
+fn shared_inline_opacity_with_atomics_in_one_column() {
+    let inner = span(
+        "S",
+        "opacity:.5",
+        [
+            a(""),
+            atomic("B", "transform:translateX(-10px)", Tree::new()),
+        ]
+        .concat(),
+    );
+    let page = Page::laid_out(
+        &filled(2),
+        p(
+            "overflow:hidden;background:transparent",
+            [inner, text("\n"), lines(9)].concat(),
+        ),
+    );
+    let list = build_display_list(&page.dom, &page.fonts);
+    let painted = page.painted(&list);
+    assert_eq!(half_groups(&list), 1, "{:?}", report(&painted));
+    let grouped = list
+        .grouped_items()
+        .filter(|(item, groups)| matches!(item, DisplayItem::SolidRect { .. }) && groups == &[0.5])
+        .count();
+    assert_eq!(grouped, 2);
+    if let Some(pixels) = crate::vello_backend::tests::readback(&list) {
+        // A only, A under B, B only: the same red channel over white.
+        for x in [5_usize, 15, 25] {
+            let red = pixels[8 * 256 + x * 4];
+            assert!((127..=128).contains(&red), "x={x}, red={red}");
+        }
+    }
+}
+
+#[test]
+fn shared_inline_opacity_per_column() {
+    let content = [
+        a(""),
+        text("\n"),
+        lines(5),
+        text("\n"),
+        a("opacity:.25"),
+        text("\n"),
+        lines(3),
+    ]
+    .concat();
+    let page = Page::laid_out(
+        &filled(2),
+        p(
+            "overflow:hidden;transform:translateX(2px)",
+            span("S", "opacity:.5", content),
+        ),
+    );
+    let list = build_display_list(&page.dom, &page.fonts);
+    assert_eq!(half_groups(&list), 2);
+    let layers: Vec<_> = list
+        .grouped_items()
+        .filter_map(|(item, groups)| match item {
+            DisplayItem::SolidRect { .. } if !groups.is_empty() => Some(groups),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(layers, [vec![0.5], vec![0.5, 0.25]]);
+}
+
+#[test]
+fn shared_inline_opacity_preserves_text_positions() {
+    for css in ["direction:rtl", "writing-mode:vertical-rl;height:200px"] {
+        let positions = |alpha| {
+            let inner = span("I", alpha, [text("1"), a("")].concat());
+            let outer = span("S", alpha, [inner, text("2")].concat());
+            let page = Page::laid_out(
+                css,
+                [outer, span("T", alpha, [a(""), text("3")].concat())].concat(),
+            );
+            let list = build_display_list(&page.dom, &page.fonts);
+            assert_nested(&list);
+            assert_eq!(half_groups(&list), if alpha.is_empty() { 0 } else { 3 });
+            list.iter()
+                .filter_map(|item| match item {
+                    DisplayItem::Text { glyphs, .. } => glyphs.first().map(|glyph| glyph.position),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let opaque = positions("");
+        assert_eq!(opaque.len(), 3);
+        assert_eq!(positions("opacity:.5"), opaque);
+    }
 }

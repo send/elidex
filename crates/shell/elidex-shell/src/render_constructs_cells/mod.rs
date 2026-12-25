@@ -25,7 +25,7 @@ fn rect(p: &PipelineResult, name: &str) -> Rect {
 
 fn glyphs(p: &PipelineResult) -> Vec<(u32, Point)> {
     let mut out = vec![];
-    for item in p.display_list.iter() {
+    for item in p.display_list.ungrouped_items() {
         if let DisplayItem::Text { glyphs, .. } = item {
             out.extend(glyphs.iter().map(|g| (g.glyph_id, g.position)));
         }
@@ -110,7 +110,7 @@ fn root_position(html: &str, css: &str) -> (Rect, Vec<u8>) {
     assert_eq!(rect(&p, "abs"), a);
     let order: Vec<_> = p
         .display_list
-        .iter()
+        .ungrouped_items()
         .filter_map(|item| match item {
             DisplayItem::SolidRect { color, .. }
                 if color.g == 0 && (color.r == 255 || color.b == 255) =>
@@ -133,7 +133,7 @@ fn empty_cell(generated: bool) {
     let mut p=fixture("<table><tr><td></td></tr></table>",&format!("td{{width:40px;height:30px;empty-cells:hide;background:red;border:3px solid blue}}{rule}"));
     twice(&mut p, |p| {
         let solid = |red, blue| {
-            p.display_list.iter().any(|item|matches!(item,DisplayItem::SolidRect{color,..} if color.r==red&&color.g==0&&color.b==blue))
+            p.display_list.ungrouped_items().any(|item|matches!(item,DisplayItem::SolidRect{color,..} if color.r==red&&color.g==0&&color.b==blue))
         };
         assert_eq!((solid(255, 0), solid(0, 255)), (generated, generated));
     });

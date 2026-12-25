@@ -34,7 +34,7 @@ fn rect_of(p: &PipelineResult, name: &str) -> Option<Rect> {
 /// Each painted text run: its glyph ids and where it starts.
 fn runs(p: &PipelineResult) -> Vec<(Vec<u32>, Point)> {
     p.display_list
-        .iter()
+        .ungrouped_items()
         .filter_map(|item| match item {
             DisplayItem::Text { glyphs, .. } if !glyphs.is_empty() => Some((
                 glyphs.iter().map(|g| g.glyph_id).collect(),
@@ -274,7 +274,7 @@ fn a_block_hidden_input_has_no_box() {
     assert!(rect_of(&p, "h").is_none());
     let painted: Vec<_> = p
         .display_list
-        .iter()
+        .ungrouped_items()
         .filter(|item| matches!(item, DisplayItem::SolidRect { rect, .. } if rect.size.width > 0.0))
         .collect();
     assert!(painted.is_empty(), "{painted:?}");

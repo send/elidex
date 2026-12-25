@@ -157,7 +157,6 @@ fn review_1316_near_singular_transform_repeats_one_bounded_period() {
         viewport,
         clip,
         &pattern,
-        1.,
         &paint,
         Affine::IDENTITY,
     );

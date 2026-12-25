@@ -30,7 +30,7 @@ fn col_fragment(x: f32) -> BoxFragment {
 
 /// All `PushClip` rects in display-list order.
 fn push_clip_rects(dl: &crate::display_list::DisplayList) -> Vec<Rect> {
-    dl.0.iter()
+    dl.ungrouped_items()
         .filter_map(|i| match i {
             DisplayItem::PushClip { rect, .. } => Some(*rect),
             _ => None,
@@ -39,7 +39,7 @@ fn push_clip_rects(dl: &crate::display_list::DisplayList) -> Vec<Rect> {
 }
 
 fn count<F: Fn(&DisplayItem) -> bool>(dl: &crate::display_list::DisplayList, pred: F) -> usize {
-    dl.0.iter().filter(|i| pred(i)).count()
+    dl.ungrouped_items().filter(|i| pred(i)).count()
 }
 
 /// Build a `clip`ped (or not) mid-break IFC `div` spanning two columns, with the
@@ -268,7 +268,7 @@ fn bordered_midbreak_border_rects(
     let _ = dom.world_mut().insert_one(node, flow);
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
-    dl.0.iter()
+    dl.ungrouped_items()
         .filter_map(|i| match i {
             DisplayItem::SolidRect { rect, .. } => Some(*rect),
             _ => None,
@@ -377,10 +377,13 @@ fn a_broken_box_on_paper_has_a_clip_for_each_part() {
         counter_state: elidex_style::counter::CounterState::new(),
         paged: true,
         canvas_source: None,
+        screen_root: None,
         expected_generation: None,
         continuation_entities: None,
         columns: super::super::columns::PaintColumns::default(),
         open: Vec::new(),
+        clipped_groups: Vec::new(),
+        inline_parents: crate::builder::inline::InlineParents::default(),
     };
     let perspective = elidex_plugin::transform_math::Perspective::default();
     ctx.paint_child(div, &perspective, |ctx, perspective, columns| {

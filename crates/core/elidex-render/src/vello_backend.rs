@@ -169,7 +169,13 @@ impl VelloRenderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: TextureFormat::Rgba8Unorm,
-            usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
+            usage: TextureUsages::STORAGE_BINDING
+                | TextureUsages::TEXTURE_BINDING
+                | if cfg!(test) {
+                    TextureUsages::COPY_SRC
+                } else {
+                    TextureUsages::empty()
+                },
             view_formats: &[],
         });
 
@@ -339,14 +345,29 @@ fn build_scene_with_transform(
     let mut transform_stack: Vec<Affine> = vec![base_transform];
     let mut skipped_push_count: u32 = 0;
 
-    for item in display_list.iter() {
+    let mut items = display_list.0.iter();
+    while let Some(item) = items.next() {
+        // Compositing 1 §8.3. For one solid fill, compositing over
+        // transparent black and scaling that result is exactly scaling
+        // the brush alpha. Keep the same fill command and never distribute
+        // the group alpha across multiple paints.
+        let (item, fill_alpha) = match (item, items.as_slice()) {
+            (
+                DisplayItem::PushOpacity { alpha },
+                [fill @ DisplayItem::SolidRect { .. }, DisplayItem::PopOpacity, rest @ ..],
+            ) => {
+                items = rest.iter();
+                (fill, *alpha)
+            }
+            _ => (item, 1.0),
+        };
         let current_transform = *transform_stack
             .last()
             .expect("transform stack is never empty");
         match item {
             DisplayItem::SolidRect { rect, color } => {
                 let vello_rect = to_vello_rect(rect);
-                let vello_color = convert_color(*color);
+                let vello_color = convert_color(*color).multiply_alpha(fill_alpha);
                 scene.fill(
                     Fill::NonZero,
                     current_transform,
@@ -429,7 +450,6 @@ fn build_scene_with_transform(
                 pixels,
                 image_width,
                 image_height,
-                opacity,
             } => {
                 if *image_width > 0 && *image_height > 0 {
                     let image = PenikoImageData {
@@ -451,7 +471,6 @@ fn build_scene_with_transform(
                         viewport,
                         to_vello_rect(painting_area),
                         pattern,
-                        *opacity,
                         &Brush::Image(ImageBrush::new(image)),
                         brush,
                     );
@@ -463,7 +482,6 @@ fn build_scene_with_transform(
                 angle,
                 stops,
                 repeating,
-                opacity,
             } => {
                 let rect = to_vello_rect(painting_area);
                 let (start, end) = gradient_line_from_angle(*angle, &pattern.tile);
@@ -479,7 +497,6 @@ fn build_scene_with_transform(
                     viewport,
                     rect,
                     pattern,
-                    *opacity,
                     &Brush::Gradient(grad),
                     Affine::IDENTITY,
                 );
@@ -491,7 +508,6 @@ fn build_scene_with_transform(
                 radii,
                 stops,
                 repeating,
-                opacity,
             } => {
                 let rect = to_vello_rect(painting_area);
                 let cx = f64::from(if center.x.is_finite() { center.x } else { 0.0 });
@@ -528,7 +544,6 @@ fn build_scene_with_transform(
                     viewport,
                     rect,
                     pattern,
-                    *opacity,
                     &Brush::Gradient(grad),
                     brush_transform,
                 );
@@ -541,7 +556,6 @@ fn build_scene_with_transform(
                 end_angle,
                 stops,
                 repeating,
-                opacity,
             } => {
                 let rect = to_vello_rect(painting_area);
                 let cx = f64::from(if center.x.is_finite() { center.x } else { 0.0 });
@@ -572,11 +586,21 @@ fn build_scene_with_transform(
                     viewport,
                     rect,
                     pattern,
-                    *opacity,
                     &Brush::Gradient(grad),
                     Affine::IDENTITY,
                 );
             }
+            DisplayItem::PushOpacity { alpha } => {
+                let bounds = opacity_bounds(items.as_slice(), current_transform, viewport);
+                scene.push_layer(
+                    Fill::NonZero,
+                    Mix::Normal,
+                    *alpha,
+                    Affine::IDENTITY,
+                    &bounds,
+                );
+            }
+            DisplayItem::PopOpacity => scene.pop_layer(),
             DisplayItem::PushClip { rect, radii } => {
                 let clip = to_vello_rect(rect);
                 clips.push(viewport);
@@ -693,6 +717,62 @@ fn build_scene_with_transform(
     }
 }
 
+/// Tighten the layer to its painted area, including visible overflow.
+/// Flat fills and patterns have known extents. For glyphs, strokes and
+/// changes of coordinate system keep the physical clip as a conservative
+/// bound. Stop at a nested group so each command is examined at most once.
+fn opacity_bounds(items: &[DisplayItem], transform: Affine, viewport: VelloRect) -> VelloRect {
+    // Prior layers still impose the exact clip, including partial pixels.
+    let viewport = viewport.expand();
+    let mut area: Option<VelloRect> = None;
+    for item in items {
+        let rect = match item {
+            DisplayItem::SolidRect { rect, .. }
+            | DisplayItem::RoundedRect { rect, .. }
+            | DisplayItem::RoundedBorderRing {
+                outer_rect: rect, ..
+            }
+            | DisplayItem::Image {
+                painting_area: rect,
+                ..
+            }
+            | DisplayItem::LinearGradient {
+                painting_area: rect,
+                ..
+            }
+            | DisplayItem::RadialGradient {
+                painting_area: rect,
+                ..
+            }
+            | DisplayItem::ConicGradient {
+                painting_area: rect,
+                ..
+            }
+            | DisplayItem::SubDisplayList { clip: rect, .. } => to_vello_rect(rect),
+            DisplayItem::PushClip { .. } | DisplayItem::PopClip => continue,
+            DisplayItem::PopOpacity => {
+                // Fractional layer edges would apply edge coverage twice.
+                return area.map_or(viewport, |r| {
+                    transform
+                        .transform_rect_bbox(r)
+                        .expand()
+                        .intersect(viewport)
+                });
+            }
+            DisplayItem::PushOpacity { .. }
+            | DisplayItem::Text { .. }
+            | DisplayItem::StyledBorderSegment { .. }
+            | DisplayItem::StrokedRoundedRect { .. }
+            | DisplayItem::PushTransform { .. }
+            | DisplayItem::PopTransform
+            | DisplayItem::PushScrollOffset { .. }
+            | DisplayItem::PopScrollOffset => return viewport,
+        };
+        area = Some(area.map_or(rect, |r| r.union(rect)));
+    }
+    viewport
+}
+
 #[cfg(test)]
 #[path = "vello_tests.rs"]
-mod tests;
+pub(crate) mod tests;

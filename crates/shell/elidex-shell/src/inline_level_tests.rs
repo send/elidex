@@ -29,7 +29,7 @@ fn rect(p: &PipelineResult, name: &str) -> Rect {
 fn text_start(p: &PipelineResult, glyphs: usize) -> Point {
     let starts: Vec<Point> = p
         .display_list
-        .iter()
+        .ungrouped_items()
         .filter_map(|item| match item {
             DisplayItem::Text { glyphs: run, .. } if run.len() == glyphs => Some(run[0].position),
             _ => None,
@@ -123,7 +123,7 @@ fn closed_select_paints_only_its_selected_label() {
     }
     let text: Vec<_> = p
         .display_list
-        .iter()
+        .ungrouped_items()
         .filter_map(|item| match item {
             DisplayItem::Text { color, glyphs, .. } => Some((*color, glyphs.len())),
             _ => None,
@@ -158,7 +158,7 @@ fn closed_select_excludes_descendants_from_item_and_positioned_layout() {
             );
         }
         text_start(&p, 2);
-        assert!(!p.display_list.iter().any(|item| matches!(
+        assert!(!p.display_list.ungrouped_items().any(|item| matches!(
             item, DisplayItem::Text { color, .. } if *color == elidex_plugin::CssColor::BLUE
         )));
     }
@@ -202,7 +202,7 @@ fn closed_select_stops_exposing_previous_list_box_items() {
             .is_none());
         assert!(elidex_layout::screen_content_extent(&p.dom).height < before.height);
         let list = elidex_render::build_display_list(&p.dom, &p.font_db);
-        assert!(!list.iter().any(|item| matches!(
+        assert!(!list.ungrouped_items().any(|item| matches!(
             item, DisplayItem::Text { color, .. } if *color == elidex_plugin::CssColor::BLUE
         )));
         assert!(elidex_layout::hit_test(&p.dom, point).is_none_or(|hit| hit.entity != option));

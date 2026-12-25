@@ -241,7 +241,6 @@ pub(super) fn draw(
     viewport: VelloRect,
     clip: VelloRect,
     pattern: &TilePattern,
-    opacity: f32,
     paint: &Brush,
     brush: Affine,
 ) {
@@ -274,11 +273,11 @@ pub(super) fn draw(
         return;
     };
     let rounded = pattern.radii.iter().any(|r| *r > 0.);
-    if rounded || opacity < 1. {
+    if rounded {
         scene.push_layer(
             Fill::NonZero,
             Mix::Normal,
-            opacity,
+            1.0,
             transform,
             &clip.to_rounded_rect(to_vello_radii(&pattern.radii)),
         );
@@ -319,7 +318,7 @@ pub(super) fn draw(
             }
         }
     }
-    if rounded || opacity < 1. {
+    if rounded {
         scene.pop_layer();
     }
 }

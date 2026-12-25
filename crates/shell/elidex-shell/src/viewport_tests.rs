@@ -26,7 +26,7 @@ fn content_thread_setviewport_flips_width_media_query() {
     );
 
     let has_red = |dl: &elidex_render::DisplayList| {
-        dl.iter().any(|item| {
+        dl.ungrouped_items().any(|item| {
             matches!(
                 item,
                 elidex_render::DisplayItem::SolidRect { color, .. }
@@ -99,7 +99,7 @@ fn content_thread_first_frame_at_spawn_viewport() {
     );
 
     let has_red = |dl: &elidex_render::DisplayList| {
-        dl.iter().any(|item| {
+        dl.ungrouped_items().any(|item| {
             matches!(
                 item,
                 elidex_render::DisplayItem::SolidRect { color, .. }
@@ -171,7 +171,7 @@ fn content_thread_resize_listener_sees_fresh_matchmedia() {
     );
 
     let has_color = |dl: &elidex_render::DisplayList, c: elidex_plugin::CssColor| {
-        dl.iter().any(|item| {
+        dl.ungrouped_items().any(|item| {
             matches!(item, elidex_render::DisplayItem::SolidRect { color, .. } if *color == c)
         })
     };
@@ -258,7 +258,7 @@ fn content_thread_same_size_setviewport_is_idempotent() {
     );
 
     let has_color = |dl: &elidex_render::DisplayList, c: elidex_plugin::CssColor| {
-        dl.iter().any(|item| {
+        dl.ungrouped_items().any(|item| {
             matches!(item, elidex_render::DisplayItem::SolidRect { color, .. } if *color == c)
         })
     };
@@ -373,7 +373,7 @@ fn content_thread_builds_at_latest_published_cell_size() {
     );
 
     let has_red = |dl: &elidex_render::DisplayList| {
-        dl.iter().any(|item| {
+        dl.ungrouped_items().any(|item| {
             matches!(
                 item,
                 elidex_render::DisplayItem::SolidRect { color, .. }
@@ -440,7 +440,7 @@ fn content_thread_drops_stale_seq_viewport() {
     );
 
     let has_red = |dl: &elidex_render::DisplayList| {
-        dl.iter().any(|item| {
+        dl.ungrouped_items().any(|item| {
             matches!(
                 item,
                 elidex_render::DisplayItem::SolidRect { color, .. }
@@ -542,7 +542,7 @@ fn content_thread_drops_input_mapped_against_stale_placement() {
     );
 
     let has_red = |dl: &elidex_render::DisplayList| {
-        dl.iter().any(|item| {
+        dl.ungrouped_items().any(|item| {
             matches!(item, elidex_render::DisplayItem::SolidRect { color, .. }
                 if *color == elidex_plugin::CssColor::rgb(255, 0, 0))
         })

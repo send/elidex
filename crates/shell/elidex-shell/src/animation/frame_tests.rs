@@ -71,7 +71,7 @@ fn inherited_gradient_currentcolor_follows_the_child_animation() {
         }
         let list = elidex_render::build_display_list(&p.dom, &p.font_db);
         let colors: Vec<_> = list
-            .iter()
+            .ungrouped_items()
             .filter_map(|item| match item {
                 DisplayItem::LinearGradient { stops, .. } => Some(stops[0].1),
                 _ => None,

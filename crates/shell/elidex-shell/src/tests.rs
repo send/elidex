@@ -139,7 +139,7 @@ fn background_color_in_pipeline() {
         "div { display: block; }",
     );
     let has_rect = dl
-        .iter()
+        .ungrouped_items()
         .any(|item| matches!(item, DisplayItem::SolidRect { .. }));
     assert!(
         has_rect,
@@ -154,7 +154,7 @@ fn pipeline_with_stylesheet() {
         ".box { display: block; background-color: blue; width: 200px; height: 100px; }",
     );
     let rects: Vec<_> = dl
-        .iter()
+        .ungrouped_items()
         .filter(|item| matches!(item, DisplayItem::SolidRect { .. }))
         .collect();
     assert!(!rects.is_empty(), "Expected SolidRect for blue box");
@@ -553,7 +553,7 @@ fn inline_run_produces_single_text_item() {
     let css = "p { display: block; font-family: DejaVu Sans, Noto Sans, Arial, sans-serif; }";
     let dl = build_pipeline(html, css);
     let text_count = dl
-        .iter()
+        .ungrouped_items()
         .filter(|i| matches!(i, DisplayItem::Text { .. }))
         .count();
     // Styled inline runs: one text item per styled segment.

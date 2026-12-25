@@ -64,15 +64,19 @@ pending-migration:C-3e	crates/core/elidex-render/src/builder/slice.rs	pub(super)
 import	crates/core/elidex-render/src/builder/slice.rs	use elidex_plugin::{BoxModel, EdgeSizes, Rect, Vector, WritingMode};
 pending-migration:C-3e	crates/core/elidex-render/src/builder/transform.rs	lb: &LayoutBox,
 import	crates/core/elidex-render/src/builder/transform.rs	use elidex_plugin::{ComputedStyle, LayoutBox};
+pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	&& world.get::<&LayoutBox>(row).is_ok()
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	.get::<&LayoutBox>(entity)
 import	crates/core/elidex-render/src/builder/walk.rs	BorderCollapse, BoxDecorationBreak, BoxModel, ComputedStyle, Display, EmptyCells, LayoutBox,
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	fn emit_backgrounds_of_tracks(ctx: &mut PaintContext, cell: Entity, cell_box: &LayoutBox) {
+pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	fn emit_track(ctx: &mut PaintContext, track: Entity, cell_box: &LayoutBox) {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	if dom.world().get::<&LayoutBox>(entity).is_err() {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	if let Ok(lb) = ctx.dom.world().get::<&LayoutBox>(entity) {
+pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	lb: &LayoutBox,
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	let frag: &dyn BoxModel = match fragments.get(i) {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	let lb_owned: Option<LayoutBox> = ctx
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	let paint_box: &dyn BoxModel = sliced.as_ref().map_or(frag, |s| s as &dyn BoxModel);
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	None => match ctx.dom.world().get::<&LayoutBox>(child) {
+pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	world.get::<&LayoutBox>(cell),
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	world.get::<&LayoutBox>(track),
 import	crates/css/elidex-style/src/lib.rs	use elidex_plugin::{BoxModel, BoxSizing, Display, LengthUnit};
 pending-migration:C-3c	crates/dom/elidex-a11y/src/tree.rs	if let Ok(lb) = world.get::<&LayoutBox>(entity) {

@@ -27,23 +27,7 @@ use super::{
 /// Maximum depth for ancestor walks to prevent infinite loops on corrupted trees.
 const MAX_ANCESTOR_DEPTH: u32 = 1000;
 
-/// Apply opacity to a color by multiplying its alpha channel.
-#[must_use]
-pub(crate) fn apply_opacity(color: CssColor, opacity: f32) -> CssColor {
-    if opacity >= 1.0 {
-        return color;
-    }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let a = (f32::from(color.a) * opacity).round() as u8;
-    CssColor {
-        r: color.r,
-        g: color.g,
-        b: color.b,
-        a,
-    }
-}
-
-/// Emit background color + image layers with opacity applied.
+/// Emit background color + image layers.
 ///
 /// `decoration_offset` shifts each image layer's resolved background-position
 /// (css-break-3 §5.4.1 "Joining Boxes for slice"): for a `box-decoration-break:
@@ -57,7 +41,6 @@ pub(crate) fn emit_background(
     lb: &dyn BoxModel,
     bg: CssColor,
     border_radii: [f32; 4],
-    opacity: f32,
     bg_images: Option<&BackgroundImages>,
     style: &ComputedStyle,
     decoration_offset: Vector,
@@ -66,7 +49,7 @@ pub(crate) fn emit_background(
     // The source style and the destination box are independent.
     let lists = style.backgrounds();
     // CSS Backgrounds 3 §2.2: the last image slot determines the color clip.
-    let color = apply_opacity(bg, opacity);
+    let color = bg;
     if color.a > 0 {
         let (rect, border_radii) = clip_box(lb, lists.color_clip(), border_radii);
         let has_radius = border_radii.iter().any(|r| *r > 0.0);
@@ -93,7 +76,6 @@ pub(crate) fn emit_background(
             border_radii,
             None,
             style.color,
-            opacity,
             bg_images,
             decoration_offset,
         ) {
@@ -205,7 +187,6 @@ pub(super) fn background_layer(
     border_radii: [f32; 4],
     part: Option<Rect>,
     current_color: CssColor,
-    opacity: f32,
     bg_images: Option<&BackgroundImages>,
     decoration_offset: Vector,
 ) -> Option<DisplayItem> {
@@ -235,7 +216,6 @@ pub(super) fn background_layer(
             pixels: img.pixels.clone(),
             image_width: img.width,
             image_height: img.height,
-            opacity,
         });
     }
     // CSS Color 4 §15.5: an inherited stop still uses the background
@@ -243,12 +223,7 @@ pub(super) fn background_layer(
     let paint_stops = |stops: &[elidex_plugin::background::ColorStop]| {
         stops
             .iter()
-            .map(|s| {
-                (
-                    s.position,
-                    apply_opacity(s.color.unwrap_or(current_color), opacity),
-                )
-            })
+            .map(|s| (s.position, s.color.unwrap_or(current_color)))
             .collect()
     };
     let painting_area = pattern.tile;
@@ -261,7 +236,6 @@ pub(super) fn background_layer(
                 angle: lg.angle,
                 stops,
                 repeating: lg.repeating,
-                opacity,
             })
         }
         BackgroundImage::RadialGradient(rg) => {
@@ -286,7 +260,6 @@ pub(super) fn background_layer(
                 radii: Size::new(rx, ry),
                 stops,
                 repeating: rg.repeating,
-                opacity,
             })
         }
         BackgroundImage::ConicGradient(cg) => {
@@ -300,7 +273,6 @@ pub(super) fn background_layer(
                 end_angle: cg.end_angle,
                 stops,
                 repeating: cg.repeating,
-                opacity,
             })
         }
         _ => None,
@@ -377,7 +349,7 @@ fn compute_inner_radii_per_axis(
 ///
 /// Top and bottom borders span the full width. Left and right borders are
 /// inset by the top/bottom border widths to avoid overlapping at corners,
-/// which would cause visible darkening when `opacity < 1.0`.
+/// which would darken translucent border colors.
 ///
 /// `omit_edges` (physical `[top, right, bottom, left]`) suppresses the border on
 /// each flagged side: css-break-3 §5.4 `box-decoration-break: slice` inserts "no
@@ -402,7 +374,6 @@ pub(crate) fn emit_borders(
 ) {
     let bb = lb.border_box();
     let border = lb.border();
-    let opacity = style.opacity;
 
     // Collect which sides are active (style != None && width > 0 && not omitted).
     let sides = [
@@ -437,7 +408,7 @@ pub(crate) fn emit_borders(
                 outer_radii: radii,
                 inner_rect,
                 inner_radii,
-                color: apply_opacity(first_color, opacity),
+                color: first_color,
             });
             return;
         }
@@ -446,7 +417,7 @@ pub(crate) fn emit_borders(
     // Per-side border emission (SolidRect or StyledBorderSegment).
     // top (full width)
     if !omit_edges[0] && style.border_top.style != BorderStyle::None && border.top > 0.0 {
-        let color = apply_opacity(style.border_top.color, opacity);
+        let color = style.border_top.color;
         emit_h_line(
             style.border_top.style,
             bb.origin.x,
@@ -459,7 +430,7 @@ pub(crate) fn emit_borders(
     }
     // bottom (full width)
     if !omit_edges[2] && style.border_bottom.style != BorderStyle::None && border.bottom > 0.0 {
-        let color = apply_opacity(style.border_bottom.color, opacity);
+        let color = style.border_bottom.color;
         emit_h_line(
             style.border_bottom.style,
             bb.origin.x,
@@ -482,7 +453,7 @@ pub(crate) fn emit_borders(
         && border.right > 0.0
         && v_height > 0.0
     {
-        let color = apply_opacity(style.border_right.color, opacity);
+        let color = style.border_right.color;
         emit_v_line(
             style.border_right.style,
             bb.origin.y + v_inset_top,
@@ -499,7 +470,7 @@ pub(crate) fn emit_borders(
         && border.left > 0.0
         && v_height > 0.0
     {
-        let color = apply_opacity(style.border_left.color, opacity);
+        let color = style.border_left.color;
         emit_v_line(
             style.border_left.style,
             bb.origin.y + v_inset_top,
@@ -635,7 +606,7 @@ pub(crate) fn emit_list_marker_with_counter(
     let marker_y =
         content.origin.y + ascent * MARKER_Y_CENTER_FACTOR - marker_size * MARKER_Y_CENTER_FACTOR;
 
-    let color = apply_opacity(style.color, style.opacity);
+    let color = style.color;
 
     // Common marker rect for disc/circle/square (R2: hoisted before match).
     let marker_rect = Rect::new(marker_x, marker_y, marker_size, marker_size);
@@ -753,7 +724,7 @@ pub(crate) fn emit_column_rules(
     let rule_width = style.column_rule_width;
     // currentColor is already resolved to the text color during style resolution
     // (ComputedStyle initialises column_rule_color = color).
-    let color = apply_opacity(style.column_rule_color, style.opacity);
+    let color = style.column_rule_color;
 
     let origin = lb.content.origin;
     let is_horizontal = info.writing_mode.is_horizontal();

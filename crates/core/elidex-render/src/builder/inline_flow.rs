@@ -15,10 +15,11 @@ use elidex_plugin::{
 };
 use elidex_text::FontDatabase;
 
-use crate::display_list::DisplayList;
+use crate::display_list::{DisplayItem, DisplayList};
 
 use super::inline::{
-    emit_text_segment, emit_vertical_text_segment, vertical_text_orientation, StyledTextSegment,
+    emit_text_segment, emit_vertical_text_segment, vertical_text_orientation, InlineGroups,
+    StyledTextSegment,
 };
 use super::{bidi_visual_order, walk, PaintContext};
 
@@ -80,7 +81,8 @@ pub(super) fn fragment_matches_page(frag: &InlineFragment, expected: Option<u32>
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_inline_flow(
     ctx: &mut PaintContext,
-    first: Entity,
+    parent: Entity,
+    run: &[Entity],
     writing_mode: WritingMode,
     text_orientation: TextOrientation,
     direction: Direction,
@@ -88,6 +90,7 @@ pub(super) fn emit_inline_flow(
     child_perspective: &Perspective,
     in_transform: bool,
 ) {
+    let first = run[0];
     let vertical = !writing_mode.is_horizontal();
     let orient = vertical_text_orientation(writing_mode, text_orientation);
     // On the paged path, paint only the fragment(s) belonging to this page
@@ -95,34 +98,37 @@ pub(super) fn emit_inline_flow(
     // non-fragmented flow has exactly one (generation 0). The matching
     // gate mirrors the consume check in `emit_inline_run`.
     let expected = ctx.expected_generation;
-    // Atomic members collected here, walked after the `InlineFlow` borrow drops.
-    let mut atomics: Vec<Entity> = Vec::new();
-    {
-        // Copy the shared `&EcsDom` out so reads borrow the DOM (not `ctx`), leaving
-        // `ctx.font_db`/`dl` free for the text emit (disjoint fields).
-        let dom = ctx.dom;
+    let dom = ctx.dom;
+    let mut groups = InlineGroups::default();
+    let in_columns = !ctx.columns.effects.is_empty();
+    let mut atomics = Vec::new();
+    let paint_atomic = |ctx: &mut PaintContext, atomic| {
+        ctx.paint_child(atomic, child_perspective, |ctx, perspective, columns| {
+            walk(ctx, atomic, depth + 1, perspective, in_transform, columns);
+        });
+    };
+    let mut index = 0;
+    loop {
         let Ok(flow) = dom.world().get::<&InlineFlow>(first) else {
             return;
         };
-        let in_columns = !ctx.columns.effects.is_empty();
-        // The column whose effects are open, and whether anything of it is seen.
-        let mut opened = None;
-        for (column, line) in flow
-            .fragments
-            .iter()
-            .filter(|frag| fragment_matches_page(frag, expected))
-            .flat_map(|frag| frag.lines.iter().map(|line| (frag.column, line)))
+        let Some(fragment) = flow.fragments.get(index) else {
+            break;
+        };
+        index += 1;
+        if !fragment_matches_page(fragment, expected) || fragment.lines.is_empty() {
+            continue;
+        }
+        if in_columns
+            && ctx
+                .open_effects(ColumnPart::Line(first, fragment.column))
+                .is_none()
         {
-            if in_columns {
-                let is_seen = match opened {
-                    Some((of, is_seen)) if of == column => is_seen,
-                    _ => ctx.open_effects(ColumnPart::Line(first, column)).is_some(),
-                };
-                opened = Some((column, is_seen));
-                if !is_seen {
-                    continue;
-                }
-            }
+            continue;
+        }
+        let mut tree = FragmentPaint::for_fragment(ctx, parent, run, fragment, &mut groups);
+        let start = atomics.len();
+        for line in &fragment.lines {
             // Split the line's runs: `Text` runs (bidi-reordered for paint) vs atomics
             // (collected here, `walk()`-ed after the flow borrow drops — Option (c):
             // atomics are NOT in the reorder adapter, they paint at their baked box).
@@ -137,33 +143,29 @@ pub(super) fn emit_inline_flow(
                     InlineFlowRun::AtomicBox { entity, .. } => atomics.push(*entity),
                 }
             }
-            // UAX #9 L2 visual reorder (logical → visual) of this line's `Text` runs,
-            // under the IFC parent's paragraph direction. Fast path: under an **LTR**
-            // base, a line with NO strong-RTL character never reorders (every run
-            // resolves to the even base level 0), so skip the adapter allocation + bidi
-            // analysis and paint logical — the overwhelmingly common case, zero
-            // overhead. The fast path is gated on `direction == Ltr` because under an
-            // **RTL** base even neutral-only runs (punctuation/spaces) inherit the odd
-            // paragraph level and can be reordered by L2, which `text_has_rtl` (strong
-            // R/AL/AN only) would miss — so an RTL container always runs bidi. Otherwise
-            // build the `(text, idx)` adapter the legacy path also feeds
-            // `bidi_visual_order` — from `Text` runs ONLY (atomics excluded → no
-            // cross-type index confusion) — and reorder unless the result is still
-            // identity (e.g. a single run, or no actual L2 swap).
-            let needs_bidi = direction == Direction::Rtl
-                || text_runs
-                    .iter()
-                    .any(|&(_, text, _)| elidex_text::text_has_rtl(text));
-            let order = needs_bidi
-                .then(|| {
-                    let adapter: Vec<(String, usize)> = text_runs
-                        .iter()
-                        .enumerate()
-                        .map(|(i, (_, text, _))| ((*text).to_string(), i))
-                        .collect();
-                    bidi_visual_order(&adapter, direction)
-                })
-                .filter(|order| order.iter().enumerate().any(|(i, &vi)| i != vi));
+            let order = visual_order(&text_runs, direction);
+            let mut emit = |entity, text: &str, cursor: &mut f32| {
+                groups.path_to(dom, parent, Some(entity), &mut ctx.inline_parents);
+                let dl = if let Some(tree) = &mut tree {
+                    tree.text(parent, &groups.path)
+                } else {
+                    groups.switch(|item| ctx.opacity_boundary(item));
+                    &mut *ctx.dl
+                };
+                emit_flow_text_run(
+                    dom,
+                    entity,
+                    text,
+                    cursor,
+                    vertical,
+                    orient,
+                    line.block_start,
+                    line.block_size,
+                    line.justify_word_spacing,
+                    ctx.font_db,
+                    dl,
+                );
+            };
             if let Some(order) = order {
                 // The line needs reorder: paint runs in visual order from the line's
                 // visual inline-start, the shared cursor advancing by each run's shaped
@@ -186,19 +188,7 @@ pub(super) fn emit_inline_flow(
                 let mut cursor = line_start;
                 for &vi in &order {
                     let (entity, text, _) = text_runs[vi];
-                    emit_flow_text_run(
-                        dom,
-                        entity,
-                        text,
-                        &mut cursor,
-                        vertical,
-                        orient,
-                        line.block_start,
-                        line.block_size,
-                        line.justify_word_spacing,
-                        ctx.font_db,
-                        ctx.dl,
-                    );
+                    emit(entity, text, &mut cursor);
                 }
             } else {
                 // Logical order (LTR fast path, single RTL run, or empty line): paint
@@ -206,31 +196,166 @@ pub(super) fn emit_inline_flow(
                 // LTR regression. The cursor is reset per run (positions are absolute).
                 for &(entity, text, inline_start) in &text_runs {
                     let mut cursor = inline_start;
-                    emit_flow_text_run(
-                        dom,
-                        entity,
-                        text,
-                        &mut cursor,
-                        vertical,
-                        orient,
-                        line.block_start,
-                        line.block_size,
-                        line.justify_word_spacing,
-                        ctx.font_db,
-                        ctx.dl,
-                    );
+                    emit(entity, text, &mut cursor);
                 }
             }
         }
+        let last = index == flow.fragments.len();
+        drop(flow);
+        groups.close(|item| ctx.opacity_boundary(item));
+        if let Some(mut tree) = tree {
+            tree.add_atomics(ctx, parent, &mut groups, atomics.drain(start..));
+            tree.paint(ctx, parent, &paint_atomic);
+        }
+        if last {
+            break;
+        }
     }
-    // Paint each atomic inline-level box by walking it at its (layout-repositioned)
-    // `LayoutBox` — the same depth/perspective/in_transform a block child gets
-    // (`paint_non_sc` walks block children at `depth + 1`).
+    // Preserve the deferred order for boxes without a translucent inline ancestor.
     for atomic in atomics {
-        ctx.paint_child(atomic, child_perspective, |ctx, perspective, columns| {
-            walk(ctx, atomic, depth + 1, perspective, in_transform, columns);
-        });
+        paint_atomic(ctx, atomic);
     }
+}
+
+// CSS Color 4 §3.3, CSS Break 3 §5.5. Each inline ancestor has one
+// slot at its first contribution in this fragment. Text positions are
+// already final (including bidi, justification and vertical projection).
+#[derive(Default)]
+struct FragmentPaint(std::collections::HashMap<Entity, Vec<Piece>>);
+
+enum Piece {
+    Text(DisplayList),
+    Atomic(Entity),
+    Group(Entity, f32),
+    End,
+}
+
+impl FragmentPaint {
+    fn for_fragment(
+        ctx: &mut PaintContext,
+        parent: Entity,
+        run: &[Entity],
+        fragment: &InlineFragment,
+        groups: &mut InlineGroups,
+    ) -> Option<Self> {
+        let dom = ctx.dom;
+        fragment
+            .lines
+            .iter()
+            .flat_map(|line| &line.runs)
+            .any(|member| {
+                let InlineFlowRun::AtomicBox { entity, .. } = member else {
+                    return false;
+                };
+                // Top-level run members have no intervening box (only
+                // display:contents is flattened). Bound the membership
+                // scan so long runs still use the shared parent cache.
+                if run.len() <= 8 && run.contains(entity) {
+                    return false;
+                }
+                let owner = ctx.inline_parents.parent_of(dom, *entity);
+                !groups
+                    .path_to(dom, parent, owner, &mut ctx.inline_parents)
+                    .path
+                    .is_empty()
+            })
+            .then(Self::default)
+    }
+
+    fn children(&mut self, mut parent: Entity, path: &[(Entity, f32)]) -> &mut Vec<Piece> {
+        for &(entity, alpha) in path.iter().rev() {
+            if !self.0.contains_key(&entity) {
+                self.0
+                    .entry(parent)
+                    .or_default()
+                    .push(Piece::Group(entity, alpha));
+            }
+            parent = entity;
+        }
+        self.0.entry(parent).or_default()
+    }
+
+    fn text(&mut self, parent: Entity, path: &[(Entity, f32)]) -> &mut DisplayList {
+        let children = self.children(parent, path);
+        if !matches!(children.last(), Some(Piece::Text(_))) {
+            children.push(Piece::Text(DisplayList::default()));
+        }
+        let Some(Piece::Text(dl)) = children.last_mut() else {
+            unreachable!()
+        };
+        dl
+    }
+
+    fn add_atomics(
+        &mut self,
+        ctx: &mut PaintContext,
+        parent: Entity,
+        groups: &mut InlineGroups,
+        atomics: impl Iterator<Item = Entity>,
+    ) {
+        for atomic in atomics {
+            let owner = ctx.inline_parents.parent_of(ctx.dom, atomic);
+            groups.path_to(ctx.dom, parent, owner, &mut ctx.inline_parents);
+            self.children(parent, &groups.path)
+                .push(Piece::Atomic(atomic));
+        }
+    }
+
+    fn paint(
+        mut self,
+        ctx: &mut PaintContext,
+        parent: Entity,
+        atomic: &impl Fn(&mut PaintContext, Entity),
+    ) {
+        // Use an explicit stack even for deeply nested spans. The column
+        // effects stay open around the whole fragment, including atomics.
+        let mut pending = self.0.remove(&parent).unwrap_or_default();
+        pending.reverse();
+        while let Some(piece) = pending.pop() {
+            match piece {
+                Piece::Text(mut list) => ctx.dl.0.append(&mut list.0),
+                Piece::Atomic(entity) => atomic(ctx, entity),
+                Piece::Group(entity, alpha) => {
+                    ctx.opacity_boundary(DisplayItem::PushOpacity { alpha });
+                    pending.push(Piece::End);
+                    if let Some(children) = self.0.remove(&entity) {
+                        pending.extend(children.into_iter().rev());
+                    }
+                }
+                Piece::End => ctx.opacity_boundary(DisplayItem::PopOpacity),
+            }
+        }
+    }
+}
+
+// UAX #9 L2 visual reorder (logical → visual) of this line's `Text` runs,
+// under the IFC parent's paragraph direction. Fast path: under an **LTR**
+// base, a line with NO strong-RTL character never reorders (every run
+// resolves to the even base level 0), so skip the adapter allocation + bidi
+// analysis and paint logical — the overwhelmingly common case, zero
+// overhead. The fast path is gated on `direction == Ltr` because under an
+// **RTL** base even neutral-only runs (punctuation/spaces) inherit the odd
+// paragraph level and can be reordered by L2, which `text_has_rtl` (strong
+// R/AL/AN only) would miss — so an RTL container always runs bidi. Otherwise
+// build the `(text, idx)` adapter the legacy path also feeds
+// `bidi_visual_order` — from `Text` runs ONLY (atomics excluded → no
+// cross-type index confusion) — and reorder unless the result is still
+// identity (e.g. a single run, or no actual L2 swap).
+fn visual_order(text_runs: &[(Entity, &str, f32)], direction: Direction) -> Option<Vec<usize>> {
+    let needs_bidi = direction == Direction::Rtl
+        || text_runs
+            .iter()
+            .any(|&(_, text, _)| elidex_text::text_has_rtl(text));
+    needs_bidi
+        .then(|| {
+            let adapter: Vec<(String, usize)> = text_runs
+                .iter()
+                .enumerate()
+                .map(|(i, (_, text, _))| ((*text).to_string(), i))
+                .collect();
+            bidi_visual_order(&adapter, direction)
+        })
+        .filter(|order| order.iter().enumerate().any(|(i, &vi)| i != vi))
 }
 
 /// Paint one `InlineFlow` `Text` run at `cursor` (the inline-axis pen), advancing it
@@ -264,7 +389,7 @@ fn emit_flow_text_run(
     let visible = style.visibility == Visibility::Visible;
     // Style-only segment: the collapsed text comes from the flow member (`text`),
     // so the segment's own text field is unused.
-    let mut seg = StyledTextSegment::from_style(String::new(), &style);
+    let mut seg = StyledTextSegment::from_style(entity, String::new(), &style);
     seg.text_transform = TextTransform::None;
     if vertical {
         // Vertical text is start-aligned (no inter-word justification on the block

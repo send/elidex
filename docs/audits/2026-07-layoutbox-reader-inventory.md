@@ -215,7 +215,10 @@ the per-page `LayoutBox` path "until paged×multicol store unification" — so C
 | `builder/paint/mod.rs` `emit_bg_layer` | helper-param `&dyn BoxModel` | forwards to layer geometry | | pending-migration | C-3e |
 | `builder/paint/geometry.rs` `resolve` | helper-param `&dyn BoxModel` | positioning box and clip for each layer | | pending-migration | C-3e |
 | `builder/paint/mod.rs:376` `emit_borders` | helper-param `&dyn BoxModel` | `.border_box()`,`.border()`,`.padding_box()` | | pending-migration | C-3e |
-| `builder/walk.rs` `emit_backgrounds_of_tracks` | get<&LayoutBox> of the row and the row group, helper-param `&LayoutBox` of the cell | a cell draws the backgrounds of its tracks (CSS Tables 3 §5.3.2) | N=1 only | pending-migration | C-3e |
+| `builder/walk.rs` `emit_backgrounds_of_tracks` | get<&LayoutBox> of row for presence and helper-param `&LayoutBox` of cell | check whether the row painted its group before opacity, forward the cell area to `emit_track` | N=1 only, axis 5 presence | pending-migration | C-3e |
+| `builder/walk.rs` `emit_track` | get<&LayoutBox> of row or row group and helper-param `&LayoutBox` of cell | pass both to `emit_track_background` (CSS Tables 3 §5.3.2) | N=1 only | pending-migration | C-3e |
+| `builder/walk.rs` `emit_row_group` | get<&LayoutBox> of cell | check page membership via `.layout_generation`, forward to transform and track paint before row opacity | N=1 only, local borrow outside child recursion | pending-migration | C-3e |
+| `builder/walk.rs` `with_track_transform` | helper-param `&LayoutBox` of row or cell | forward to `element_transform` while painting ancestor layers | N=1 only, no recursive walk | pending-migration | C-3e |
 | `builder/paint/track.rs` `emit_track_background` | helper-params `&dyn BoxModel` (track, cell) | forwards track to layer geometry, `.border_box()` of the cell | | pending-migration | C-3e |
 | `builder/slice.rs:79` `sliced_box` | helper-param `&dyn BoxModel` | slices a fragment's edges | | pending-migration | C-3e |
 | `builder/paint/mod.rs:599` `emit_list_marker_with_counter` | helper-param `&LayoutBox` → `.content.origin` | | | pending-migration | C-3e |

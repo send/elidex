@@ -11,6 +11,9 @@ readme = "README.md"
 keywords = ["browser-engine", "rendering", "graphics"]
 categories = ["web-programming"]
 
+[features]
+fixtures = []
+
 [dependencies]
 elidex-plugin.workspace = true
 elidex-text.workspace = true
@@ -25,6 +28,7 @@ vello_cpu.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
+pollster.workspace = true
 elidex-style = { workspace = true, features = ["fixtures"] }
 elidex-shaping = { path = "../../text/elidex-shaping", features = ["fixtures"] }
 elidex-ecs = { workspace = true, features = ["fixtures"] }
