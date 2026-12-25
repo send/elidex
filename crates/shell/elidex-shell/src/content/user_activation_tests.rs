@@ -271,7 +271,7 @@ fn an_event_that_a_script_makes_does_not_activate() {
     let deadline = Instant::now() + Duration::from_secs(5);
     while event_log(&state.pipeline) != "click,mousedown" {
         assert!(Instant::now() < deadline, "the timer runs");
-        state.pipeline.pump_tasks_and_due_timers();
+        let _ = state.pipeline.pump_host_turn();
     }
     assert_eq!(active(&mut state), [false; 3]);
 }

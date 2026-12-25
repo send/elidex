@@ -54,6 +54,16 @@ impl WorkerHandle {
         self.channel.try_recv()
     }
 
+    /// Whether [`try_recv`](Self::try_recv) has something to say: a message
+    /// waits, or the thread has ended. A peek: it takes no message.
+    ///
+    /// `thread` is `None` after [`terminate`](Self::terminate). The parent then
+    /// waits for nothing from the worker, so its end is not a delivery.
+    #[must_use]
+    pub fn has_delivery(&self) -> bool {
+        !self.channel.is_empty() || self.thread.as_ref().is_some_and(JoinHandle::is_finished)
+    }
+
     /// Terminate the worker thread.
     ///
     /// Sends `Shutdown` and drops the `JoinHandle` to detach the thread.

@@ -203,7 +203,7 @@ fn worker_secure_context(frame: &mut crate::PipelineResult) -> String {
     );
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        frame.drain_worker_messages();
+        let _ = frame.pump_host_turn();
         if let Some(flag) = probe_body_attr(frame, "data-r") {
             return flag;
         }
@@ -224,7 +224,7 @@ fn a_worker_of_a_frame_takes_the_secure_context_of_the_top_level() {
     }
 }
 
-/// The frame runs in a thread, which delivers no worker message, so the flag is
+/// The frame runs in a thread, where the test cannot evaluate a script, so the flag is
 /// read from `register`, which rejects where it is false and waits where it is
 /// true.
 #[test]
@@ -342,6 +342,10 @@ fn a_srcdoc_document_has_the_url_about_srcdoc_and_the_parent_base() {
         RECORD,
         "f.setAttribute('credentialless', '');",
     );
+    // This frame has a network of its own: its requests are recorded here instead.
+    let network = Rc::clone(&parent.network);
+    let credentialless = parent.frame("credentialless");
+    credentialless.runtime.install_network_handle(network);
     for id in ["plain", "sandboxed", "credentialless"] {
         assert_reads_as_srcdoc(&mut parent, id);
     }

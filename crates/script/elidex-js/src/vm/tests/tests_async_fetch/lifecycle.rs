@@ -1,6 +1,6 @@
 //! Basic Promise lifecycle (`tick_network`, microtask drain), WS/SSE
-//! interaction with the same handle, and `install_network_handle`
-//! semantics.
+//! interaction with the same handle, `install_network_handle`
+//! semantics, and the end of the document.
 //!
 //! Companion to [`super::abort`] (`controller.abort()` fan-out) and
 //! [`super::cors`] (PR5-cors Stages 3 / 4 / 5).
@@ -290,4 +290,80 @@ fn install_network_handle_rejects_signal_bound_pending_fetch() {
         }
         other => panic!("expected reject message, got {other:?}"),
     }
+}
+
+/// WHATWG HTML §7.5.11 *abort* a document, step 2: the fetches are cancelled
+/// and what arrives for them is discarded.  The cancels need no bound VM; the
+/// close of a socket does.
+#[test]
+#[allow(unsafe_code)]
+fn the_end_of_the_document_cancels_its_fetches_without_settling_them() {
+    for bound in [true, false] {
+        let mut vm = mock_vm(vec![]);
+        let handle = vm.inner.network_handle.clone().expect("handle installed");
+        let mut session = elidex_script_session::SessionCore::new();
+        let mut dom = elidex_ecs::EcsDom::new();
+        let doc = dom.create_document_root();
+        let mut expected = Vec::new();
+        if bound {
+            // SAFETY: `session` and `dom` outlive the `unbind` below.
+            unsafe {
+                super::super::super::test_helpers::bind_vm(&mut vm, &mut session, &mut dom, doc);
+            }
+            vm.eval("globalThis.socket = new WebSocket('ws://example.com/socket');")
+                .unwrap();
+            expected.push("WebSocketClose(0)".to_owned());
+        }
+        vm.eval(
+            "globalThis.ran = 0;
+             globalThis.controller = new AbortController();
+             const run = () => { ran++; };
+             fetch('http://example.com/a').then(run, run);
+             fetch('http://example.com/b', { signal: controller.signal }).then(run, run);",
+        )
+        .unwrap();
+        assert_eq!(vm.inner.pending_fetches.len(), 2);
+        expected.extend(
+            vm.inner
+                .pending_fetches
+                .keys()
+                .map(|id| format!("CancelFetch({id:?})")),
+        );
+        expected.sort();
+        let _ = handle.drain_recorded_outgoing();
+
+        vm.release_document_state();
+
+        let mut outgoing = handle.drain_recorded_outgoing();
+        outgoing.sort();
+        assert_eq!(outgoing, expected, "bound: {bound}");
+        assert!(vm.inner.pending_fetches.is_empty());
+        assert!(vm.inner.pending_fetch_cors.is_empty());
+        assert!(vm.inner.fetch_signal_back_refs.is_empty());
+        assert!(vm.inner.fetch_abort_observers.is_empty());
+
+        // The answers are in the handle, and find nothing to settle.
+        vm.tick_network();
+        assert_eq!(vm.eval("ran").unwrap(), JsValue::Number(0.0));
+
+        vm.release_document_state();
+        assert!(handle.drain_recorded_outgoing().is_empty());
+        vm.unbind();
+    }
+}
+
+/// An engine that is dropped without an explicit end of its document cancels
+/// the fetches too.
+#[test]
+fn a_dropped_engine_cancels_its_fetches() {
+    let mut engine = crate::ElidexJsEngine::new();
+    let handle = Rc::new(NetworkHandle::mock_with_responses(vec![]));
+    engine.vm().install_network_handle(Rc::clone(&handle));
+    engine.vm().eval("fetch('http://example.com/a');").unwrap();
+    drop(engine);
+    let outgoing = handle.drain_recorded_outgoing();
+    assert!(
+        matches!(&outgoing[..], [only] if only.starts_with("CancelFetch(")),
+        "{outgoing:?}"
+    );
 }

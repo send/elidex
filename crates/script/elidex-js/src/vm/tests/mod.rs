@@ -11,6 +11,7 @@ mod tests_api_base_url;
 mod tests_array_binding;
 mod tests_array_buffer;
 mod tests_array_buffer_detach;
+mod tests_array_es2023;
 mod tests_array_length;
 mod tests_array_like;
 mod tests_array_mutation;

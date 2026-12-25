@@ -217,10 +217,21 @@ impl LiveCollection {
         }
     }
 
+    // DOM §4.2.6 and §4.4. Only unfiltered direct child lists have
+    // counts maintained by the parent. Keep any snapshot at its own version.
+    fn direct_child_count(&self, dom: &EcsDom) -> Option<usize> {
+        let root = self.root?;
+        match self.filter {
+            CollectionFilter::ChildNodes => Some(dom.exposed_child_count(root)),
+            CollectionFilter::ElementChildren => Some(dom.child_element_count(root)),
+            _ => None,
+        }
+    }
+
     /// Number of entities in the collection.
     pub fn length(&mut self, dom: &EcsDom) -> usize {
-        if let (CollectionFilter::ChildNodes, Some(root)) = (&self.filter, self.root) {
-            return dom.exposed_child_count(root);
+        if let Some(len) = self.direct_child_count(dom) {
+            return len;
         }
         self.refresh_if_stale(dom);
         self.cached_snapshot.len()
@@ -228,18 +239,25 @@ impl LiveCollection {
 
     /// Return the entity at `index`, or `None` if out of bounds.
     pub fn item(&mut self, index: usize, dom: &EcsDom) -> Option<Entity> {
-        // DOM §4.2.10.1, #dom-node-childnodes. Read the exposed endpoints
-        // directly. Leave cached_version untouched until a full refresh.
-        if let (CollectionFilter::ChildNodes, Some(root)) = (&self.filter, self.root) {
-            let len = dom.exposed_child_count(root);
+        // DOM §4.2.10.1–2. Read endpoints without materializing the list.
+        if let (Some(root), Some(len)) = (self.root, self.direct_child_count(dom)) {
+            let elements = matches!(self.filter, CollectionFilter::ElementChildren);
             if index >= len {
                 return None;
             }
             if index == 0 {
-                return dom.first_exposed_child(root);
+                return if elements {
+                    dom.first_element_child(root)
+                } else {
+                    dom.first_exposed_child(root)
+                };
             }
             if index == len - 1 {
-                return dom.last_exposed_child(root);
+                return if elements {
+                    dom.last_element_child(root)
+                } else {
+                    dom.last_exposed_child(root)
+                };
             }
         }
         self.refresh_if_stale(dom);

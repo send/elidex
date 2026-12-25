@@ -305,6 +305,7 @@ impl EcsDom {
                 rel.first_child = None;
                 rel.last_child = None;
                 rel.exposed_child_count = 0;
+                rel.child_element_count = 0;
             });
             self.rev_version(entity);
         }

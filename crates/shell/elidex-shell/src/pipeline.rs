@@ -426,6 +426,18 @@ pub(super) fn build_paged_pipeline(
     (display, pages)
 }
 
+/// The network handle of a new document: a client of its own at the broker
+/// behind `source`, which only this document reads.
+///
+/// `source` is given up here, so a builder has no other handle to give the
+/// document.
+#[allow(clippy::needless_pass_by_value)]
+fn document_network_handle(
+    source: Rc<elidex_net::broker::NetworkHandle>,
+) -> Rc<elidex_net::broker::NetworkHandle> {
+    Rc::new(source.create_sibling_handle())
+}
+
 // ---------------------------------------------------------------------------
 // Pipeline builders (moved from lib.rs — touch-time 1000-line split, S5-4b F-f)
 // ---------------------------------------------------------------------------
@@ -525,7 +537,8 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     result
 }
 
-/// Like [`build_pipeline_interactive`] but with a `NetworkHandle` for network access.
+/// Like [`build_pipeline_interactive`] but with network access: the document gets
+/// a handle of its own, a sibling of `network_handle`.
 pub(crate) fn build_pipeline_interactive_with_network(
     html: &str,
     css: &str,
@@ -535,6 +548,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
     viewport: Size,
     device_facts: crate::ipc::DeviceFacts,
 ) -> PipelineResult {
+    let network_handle = document_network_handle(network_handle);
     let activation = crate::DocumentActivation::new(true);
     let html = html_with_author_style(html, css);
     let parse_result = parse_progressive_str(html.as_ref());
@@ -609,8 +623,9 @@ pub(crate) fn build_pipeline_interactive_with_network(
 
 /// Build a pipeline from HTML, sharing the parent's resources.
 ///
-/// Like [`build_pipeline_interactive`], but uses the provided `font_db`,
-/// `network_handle`, and `registry` instead of creating fresh instances.
+/// Like [`build_pipeline_interactive`], but uses the provided `font_db` and
+/// `registry` instead of creating fresh instances. The document gets a network
+/// handle of its own, a sibling of `network_handle`.
 // Mirrors `prepare_script_runtime`: the construction inputs (resources + viewport +
 // device facts) are each distinct values fed straight through to the builder; bundling
 // them into a struct would only move the argument list, not reduce it.
@@ -628,6 +643,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     activation: crate::DocumentActivation,
     pre_eval_state: Option<PreEvalFrameState>,
 ) -> PipelineResult {
+    let network_handle = document_network_handle(network_handle);
     let parse_result = parse_progressive_str(html);
     for err in &parse_result.errors {
         eprintln!("HTML parse warning: {err}");
@@ -707,7 +723,8 @@ pub(crate) fn build_pipeline_interactive_shared(
 /// Build a pipeline from a pre-loaded document (from [`elidex_navigation::publish_document`]).
 ///
 /// Merges all stylesheets, executes all scripts in document order,
-/// resolves styles, computes layout, and builds the display list.
+/// resolves styles, computes layout, and builds the display list. The document
+/// gets a network handle of its own, a sibling of `network_handle`, which loaded it.
 ///
 /// `pre_eval_state` is `Some` on iframe builds (in-process AND the OOP iframe
 /// thread): it installs the sandbox flags / origin / depth on the bridge
@@ -732,6 +749,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     pre_eval_state: Option<PreEvalFrameState>,
     history_state: Option<Vec<u8>>,
 ) -> PipelineResult {
+    let network_handle = document_network_handle(network_handle);
     let elidex_navigation::LoadedDocument {
         mut dom,
         document,

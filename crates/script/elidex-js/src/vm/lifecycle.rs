@@ -492,9 +492,10 @@ impl Vm {
         }
     }
 
-    /// Release everything whose lifetime is the document: force-close every
-    /// live WebSocket / EventSource connection, terminate every dedicated
-    /// worker, and clear the side stores that outlive the per-turn
+    /// Release everything whose lifetime is the document: cancel every
+    /// pending fetch (WHATWG HTML §7.5.11 *abort* a document, step 2),
+    /// force-close every live WebSocket / EventSource connection, terminate
+    /// every dedicated worker, and clear the side stores that outlive the per-turn
     /// [`unbind`](Self::unbind).  This is the WHATWG HTML §10.2.4 "terminate a
     /// worker" / WebSockets connection-teardown-on-Document-destruction moment
     /// (document unloading / pipeline replacement), NOT a per-turn event:
@@ -504,10 +505,13 @@ impl Vm {
     /// (`HostDriver::teardown_document`), because closing the connections needs
     /// the bound state; on an unbound VM it skips the closes and does the rest.
     /// It does not unbind.  Idempotent: once the side tables and the worker
-    /// registry are empty, a second call sends no `Close` and terminates no
-    /// worker.
+    /// registry are empty, a second call sends no cancel and no `Close` and
+    /// terminates no worker.
     #[cfg(feature = "engine")]
     pub(crate) fn release_document_state(&mut self) {
+        // The promises stay unsettled: no reaction runs in a document that ends.
+        let _ = self.inner.take_and_cancel_pending_fetches();
+
         // D-12 `#11-net-ws-sse` (CRIT-A): snapshot the active
         // realtime conn_ids BEFORE clearing HostData side-tables
         // so we can emit a `WebSocketClose` / `EventSourceClose`

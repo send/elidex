@@ -371,7 +371,7 @@ impl App {
                 activation,
             ),
         };
-        // The network process behind the handle that both documents use.
+        // The network process behind the handles of both documents.
         new_pipeline.broker_keepalive = interactive.pipeline.broker_keepalive.take();
         interactive.pipeline = new_pipeline;
         interactive.pipeline.run_initial_scripts();

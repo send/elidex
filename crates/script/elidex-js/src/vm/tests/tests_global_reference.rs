@@ -1,9 +1,11 @@
 //! An assignment to a global name holds the reference its left side resolved to
 //! (ECMA-262 §13.15.2): what runs between the left side and the write does not
-//! move the write.
+//! change whether the name resolved. The base of the reference is the whole
+//! global environment, so the write asks the declarative record again
+//! (§9.1.1.4.5).
 //!
-//! The declarative binding that appears in between comes from a script that the
-//! right side loads with `importScripts`.
+//! Where a declarative binding appears in between, a script loaded with
+//! `importScripts` declares it.
 
 #![cfg(feature = "engine")]
 
@@ -13,6 +15,7 @@ use elidex_net::broker::NetworkHandle;
 use url::Url;
 
 use super::super::Vm;
+use super::assert_eval_string;
 use super::tests_script_evaluation::{assert_refused, assert_true, check_after, run};
 use super::tests_worker::{js_response, with_worker_vm, WORKER_URL};
 use crate::bytecode::disasm::disassemble_script;
@@ -21,6 +24,11 @@ use crate::compiler::compile_script;
 /// Run `scripts`, each one script, in a worker that can load `helpers` once
 /// each, then check `last`.
 fn worker_check(helpers: &[(&str, &'static str)], scripts: &[&str], last: &str) {
+    worker_reads(helpers, scripts, &format!("String({last})"), "true");
+}
+
+/// [`worker_check`] for a string: `last` evaluates to `expected`.
+fn worker_reads(helpers: &[(&str, &'static str)], scripts: &[&str], last: &str, expected: &str) {
     let responses = helpers
         .iter()
         .map(|&(name, body)| {
@@ -32,7 +40,7 @@ fn worker_check(helpers: &[(&str, &'static str)], scripts: &[&str], last: &str) 
     with_worker_vm("", WORKER_URL, true, |vm| {
         vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(responses)));
         run(vm, scripts);
-        assert_true(vm, last);
+        assert_eval_string(vm, last, expected);
     });
 }
 
@@ -193,13 +201,16 @@ fn a_constant_and_an_uninitialized_name_throw_after_the_right_side() {
     assert_true(&mut vm, "ran === 1");
 }
 
-/// L22.
+/// L22: the reference has the global environment, whose SetMutableBinding
+/// (§9.1.1.4.5) asks the declarative record when it writes. An unresolvable
+/// reference stays one.
 #[test]
-fn a_lexical_name_that_the_right_side_declares_does_not_take_the_write() {
-    worker_check(
+fn a_lexical_name_that_the_right_side_declares_takes_the_write() {
+    worker_reads(
         &[("q.js", "let q22 = 5")],
         &["globalThis.q22 = 1", "q22 = (importScripts('q.js'), 2)"],
-        "globalThis.q22 === 2 && q22 === 5",
+        "[globalThis.q22, q22].join()",
+        "1,2",
     );
     worker_check(
         &[("m.js", "let m22 = 5")],
@@ -209,36 +220,40 @@ fn a_lexical_name_that_the_right_side_declares_does_not_take_the_write() {
     );
 }
 
+/// The value comes from the property, read before the right side; the write
+/// goes to the binding.
 #[test]
-fn a_lexical_name_does_not_take_a_compound_or_logical_write() {
+fn a_lexical_name_that_appears_takes_a_compound_or_logical_write() {
     for (before, op, after) in [
         ("1", "+=", "3"),
         ("0", "||=", "2"),
         ("1", "&&=", "2"),
         ("null", "??=", "2"),
     ] {
-        worker_check(
+        worker_reads(
             &[("x.js", "let x = 100")],
             &[
                 &format!("globalThis.x = {before}"),
                 &format!("x {op} (importScripts('x.js'), 2)"),
             ],
-            &format!("globalThis.x === {after} && x === 100"),
+            "[String(globalThis.x), x].join()",
+            &format!("{before},{after}"),
         );
     }
 }
 
 /// The conversion of the old value declares the name.
 #[test]
-fn a_lexical_name_that_a_conversion_declares_does_not_take_the_update() {
+fn a_lexical_name_that_a_conversion_declares_takes_the_update() {
     for (update, after) in [("u++", "2"), ("--u", "0"), ("u += 1", "2")] {
-        worker_check(
+        worker_reads(
             &[("u.js", "let u = 5")],
             &[
                 "globalThis.u = { valueOf() { importScripts('u.js'); return 1 } }",
                 update,
             ],
-            &format!("globalThis.u === {after} && u === 5"),
+            "[typeof globalThis.u, u].join()",
+            &format!("object,{after}"),
         );
     }
 }
@@ -256,12 +271,12 @@ fn an_update_of_a_name_that_its_conversion_deletes_throws() {
     );
 }
 
-/// The write through a place whose caches are filled, after the name is
-/// shadowed: the first write goes where the left side resolved, the next one to
-/// the new binding.
+/// The write through a place whose caches are filled, while and after the name
+/// is shadowed: the write whose right side declares the name and every later one
+/// go to the binding.
 #[test]
 fn a_filled_cache_follows_the_shadowing() {
-    worker_check(
+    worker_reads(
         &[("x.js", "let x = 5")],
         &[
             "globalThis.x = 0; function f(v) { x = v() } f(() => 1); f(() => 1);",
@@ -269,22 +284,107 @@ fn a_filled_cache_follows_the_shadowing() {
              globalThis.first = [globalThis.x, x].join();
              f(() => 4); f(() => 4);",
         ],
-        "first === '3,5' && globalThis.x === 3 && x === 4",
+        "[first, globalThis.x, x].join()",
+        "1,3,1,4",
     );
 }
 
 /// The same place runs again, with the new binding, while the outer run holds
-/// its reference to the property.
+/// its reference to the global environment. The inner runs write the `let`; the
+/// outer write comes after them and asks the declarative record too (§9.1.1.4.5
+/// steps 1 and 2), so the `let` ends with 3 and the property keeps 1. A later
+/// run writes the `let` too.
 #[test]
-fn an_inner_run_of_the_place_does_not_move_the_outer_write() {
-    worker_check(
+fn the_outer_write_after_an_inner_run_of_the_place_takes_the_new_binding() {
+    for (later, expected) in [("", "1,3"), ("f(() => 9)", "1,9")] {
+        worker_reads(
+            &[("x.js", "let x = 5")],
+            &[
+                "globalThis.x = 0; function f(v) { x = v() } f(() => 1); f(() => 1);",
+                "f(() => { importScripts('x.js'); f(() => 7); f(() => 7); return 3 })",
+                later,
+            ],
+            "[globalThis.x, x].join()",
+            expected,
+        );
+    }
+}
+
+/// Two runs of the place hold a reference that they resolved before the name was
+/// declared. The inner one writes after the declaration and must not cache the
+/// property for the place, or the outer write would hit that cache.
+#[test]
+fn a_write_after_the_declaration_leaves_no_cache_of_the_property() {
+    worker_reads(
         &[("x.js", "let x = 5")],
         &[
             "globalThis.x = 0; function f(v) { x = v() } f(() => 1); f(() => 1);",
-            "f(() => { importScripts('x.js'); f(() => 7); f(() => 7); return 3 })",
+            "f(() => { f(() => { importScripts('x.js'); return 7 }); return 3 })",
         ],
-        "globalThis.x === 3 && x === 7",
+        "[globalThis.x, x].join()",
+        "1,3",
     );
+}
+
+/// Places whose caches are filled, then another script declares the name:
+/// their next runs write the `let`, and so do the ones after.
+#[test]
+fn a_filled_cache_does_not_write_the_property_of_a_shadowed_name() {
+    let mut vm = Vm::new();
+    run(
+        &mut vm,
+        &[
+            "globalThis.q = 0;
+             function set(v) { q = v } function add() { q += 1 } function inc() { q++ }
+             set(1); set(1); add(); add(); inc(); inc();",
+            "let q = 10",
+            "set(20); add(); inc();",
+        ],
+    );
+    assert_eval_string(&mut vm, "[globalThis.q, q].join()", "5,22");
+    run(&mut vm, &["set(30); add(); inc();"]);
+    assert_eval_string(&mut vm, "[globalThis.q, q].join()", "5,32");
+}
+
+/// The right side of each form, or the conversion of the old value for `++`,
+/// brings in a binding of the name that takes no value: the error is that of the
+/// binding (§9.1.1.1.5), and the property is not written.
+fn a_new_binding_refuses_every_form(helper: &'static str, error: &str, binding: &str) {
+    const LOAD: &str = "(() => { try { importScripts('x.js') } catch (e) {} })()";
+    for (before, write, kept) in [
+        ("1", format!("x = ({LOAD}, 2)"), "1"),
+        ("1", format!("x += ({LOAD}, 2)"), "1"),
+        ("0", format!("x ||= ({LOAD}, 2)"), "0"),
+        (
+            "{ valueOf() { try { importScripts('x.js') } catch (e) {} return 1 } }",
+            "x++".to_string(),
+            "object",
+        ),
+    ] {
+        worker_reads(
+            &[("x.js", helper)],
+            &[
+                &format!("globalThis.x = {before}"),
+                &format!(
+                    "globalThis.caught = 'nothing'; try {{ {write} }} catch (e) {{ caught = e.name }}"
+                ),
+            ],
+            "[caught,
+              typeof globalThis.x === 'object' ? 'object' : globalThis.x,
+              (() => { try { return x } catch (e) { return e.name } })()].join()",
+            &format!("{error},{kept},{binding}"),
+        );
+    }
+}
+
+#[test]
+fn a_constant_that_appears_refuses_the_write() {
+    a_new_binding_refuses_every_form("const x = 100", "TypeError", "100");
+}
+
+#[test]
+fn an_uninitialized_binding_that_appears_refuses_the_write() {
+    a_new_binding_refuses_every_form("throw 0; let x", "ReferenceError", "ReferenceError");
 }
 
 // ── `var` and binding patterns ───────────────────────────────
@@ -313,9 +413,9 @@ fn a_pattern_consumes_the_reference_it_holds() {
 }
 
 /// L22 for `var`: every name is resolved before its value is read and before
-/// its default runs.
+/// its default runs, and the write asks the declarative record again.
 #[test]
-fn a_lexical_name_does_not_take_a_var_initialization() {
+fn a_lexical_name_that_appears_takes_a_var_initialization() {
     const LOAD: &str = "(importScripts('v.js'), 2)";
     let load_in_getter = "{ get k() { importScripts('v.js'); return 2 } }";
     let load_in_iterator = "{ [Symbol.iterator]() { return { next() { \
@@ -331,34 +431,30 @@ fn a_lexical_name_does_not_take_a_var_initialization() {
         format!("var {{ k: v }} = {load_in_getter}"),
         format!("var [v] = {load_in_iterator}"),
     ] {
-        worker_check(
+        worker_reads(
             &[("v.js", "let v = 5")],
             &["globalThis.v = 1", &declaration],
-            "globalThis.v === 2 && v === 5",
+            "[globalThis.v, v].join()",
+            "1,2",
         );
     }
 }
 
 #[test]
-fn a_lexical_name_does_not_take_a_rest_element() {
+fn a_lexical_name_that_appears_takes_a_rest_element() {
     let load_in_getter = "{ get k() { importScripts('v.js'); return 2 } }";
     let load_in_iterator = "{ [Symbol.iterator]() { let done = false; return { next() { \
          if (!done) importScripts('v.js'); const last = done; done = true; \
          return { value: 2, done: last } } } } }";
-    for (declaration, check) in [
-        (
-            format!("var {{ ...v }} = {load_in_getter}"),
-            "globalThis.v.k === 2",
-        ),
-        (
-            format!("var [...v] = {load_in_iterator}"),
-            "globalThis.v.join() === '2'",
-        ),
+    for (declaration, read) in [
+        (format!("var {{ ...v }} = {load_in_getter}"), "v.k"),
+        (format!("var [...v] = {load_in_iterator}"), "v.join()"),
     ] {
-        worker_check(
+        worker_reads(
             &[("v.js", "let v = 5")],
             &["globalThis.v = 1", &declaration],
-            &format!("{check} && v === 5"),
+            &format!("[globalThis.v, {read}].join()"),
+            "1,2",
         );
     }
 }
