@@ -70,7 +70,6 @@ pub(crate) fn eval_bool(source: &str) -> bool {
 /// suites under `tests_websocket` / `tests_event_source` /
 /// `tests_realtime` bind once per `with_*_vm` and then evaluate many
 /// scripts against the same VM).
-#[cfg(feature = "engine")]
 pub(crate) fn assert_eval_number(vm: &mut Vm, src: &str, expected: f64) {
     match vm.eval(src).unwrap() {
         JsValue::Number(n) => assert!(

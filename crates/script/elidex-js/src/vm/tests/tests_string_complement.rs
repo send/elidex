@@ -599,16 +599,15 @@ fn to_primitive_honors_at_to_primitive_on_wrapper() {
 }
 
 #[test]
-fn bind_name_coerces_non_string_via_to_string() {
-    // The VM stringifies this numeric name. ECMA-262 §20.2.3.2 steps 8–10
-    // specify an empty target name for every non-String value.
+fn bind_name_is_empty_for_a_non_string_name() {
+    // §20.2.3.2 step 9.
     assert_eq!(
         eval_string(
             "function foo() {}
              Object.defineProperty(foo, 'name', { value: 42, configurable: true });
              foo.bind(null).name;"
         ),
-        "bound 42"
+        "bound "
     );
 }
 

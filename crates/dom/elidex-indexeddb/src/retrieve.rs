@@ -223,7 +223,7 @@ mod tests {
             let got = select_records(&b, &source, None, Next, None, None, false);
             assert!(matches!(got, Err(BackendError::Internal(_))));
         }
-        let got = index::index_get_key(&b, "db", "s", "by_tag", &IdbKey::String("b".into()));
+        let got = index::index_get_key(&b, "db", "s", "by_tag", &IdbKey::string("b"));
         assert!(matches!(got, Err(BackendError::Internal(_))));
     }
 
@@ -301,7 +301,7 @@ mod tests {
                             .iter()
                             .map(|&id| Record {
                                 key: if is_index {
-                                    IdbKey::String(tag_of(id).into())
+                                    IdbKey::string(tag_of(id))
                                 } else {
                                     number(id)
                                 },
@@ -330,7 +330,7 @@ mod tests {
         assert_eq!(ids(Next, None), [number(2), number(3), number(4)]);
         assert_eq!(ids(Prev, Some(2)), [number(4), number(3)]);
 
-        let tags = IdbKeyRange::upper_bound(IdbKey::String("b".into()), false);
+        let tags = IdbKeyRange::upper_bound(IdbKey::string("b"), false);
         let got = retrieve_multiple_items(&b, &by_tag(), Some(&tags), PrevUnique, None, false)
             .unwrap()
             .into_iter()

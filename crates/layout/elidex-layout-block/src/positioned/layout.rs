@@ -141,25 +141,35 @@ pub fn containing_box_of(dom: &EcsDom, entity: Entity) -> Option<Entity> {
     containing_box_around(dom, entity, position)
 }
 
+/// The nodes around `entity`, inside out, that are inside the box of [`containing_box_of`], if
+/// `entity` has this `position`. It goes up only as far as it is read.
+pub fn nodes_inside_containing_box(
+    dom: &EcsDom,
+    entity: Entity,
+    position: Position,
+) -> impl Iterator<Item = Entity> + '_ {
+    nodes_around(dom, entity).take_while(move |&node| !contains_box(dom, node, position))
+}
+
 /// The nearest box around `entity`, not itself, that contains a box with this `position`.
 fn containing_box_around(dom: &EcsDom, entity: Entity, position: Position) -> Option<Entity> {
-    let style = |node| dom.world().get::<&elidex_plugin::ComputedStyle>(node).ok();
-    let mut current = entity;
-    for _ in 0..MAX_ANCESTOR_DEPTH {
-        current = dom.get_parent(current)?;
-        if dom.is_document_root(current) {
-            return None;
-        }
-        let Some(style) = style(current) else {
-            continue;
-        };
-        let is_owner =
-            super::owns_positioned_descendants(&style) || dom.get_parent(current).is_none();
-        if is_owner && contains_position(&style, position) {
-            return Some(current);
-        }
-    }
-    None
+    nodes_around(dom, entity).find(|&node| contains_box(dom, node, position))
+}
+
+/// The nodes above `entity`, without the document.
+fn nodes_around(dom: &EcsDom, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
+    std::iter::successors(dom.get_parent(entity), |&node| dom.get_parent(node))
+        .take(MAX_ANCESTOR_DEPTH)
+        .take_while(|&node| !dom.is_document_root(node))
+}
+
+/// Whether the box of `node` contains a box with this `position` further in.
+fn contains_box(dom: &EcsDom, node: Entity, position: Position) -> bool {
+    let style = dom.world().get::<&elidex_plugin::ComputedStyle>(node);
+    style.is_ok_and(|style| {
+        contains_position(&style, position)
+            && (super::owns_positioned_descendants(&style) || dom.get_parent(node).is_none())
+    })
 }
 
 /// Whether `found`, the answer of [`containing_box_of`] for a box with this `position`, agrees
