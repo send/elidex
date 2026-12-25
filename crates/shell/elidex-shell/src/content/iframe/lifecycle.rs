@@ -362,12 +362,25 @@ fn build_load_context<'a>(
     // field (B18 — the `HostDriver` trait installs the jar but has no getter,
     // so the shell retains its own copy rather than reading it back).
     let parent_depth = state.pipeline.runtime.iframe_depth();
+    let parent_url = state.pipeline.runtime.current_url();
+    let parent_document_url = parent_url
+        .clone()
+        .unwrap_or_else(elidex_ecs::about_blank_url);
+    let parent_referrer_source = parent_url.map(|url| {
+        elidex_dom_api::referrer_source_url(&state.pipeline.dom, state.pipeline.document, &url)
+    });
+    let top_level_creation_url = elidex_dom_api::top_level_creation_url(
+        &state.pipeline.dom,
+        state.pipeline.document,
+        &parent_document_url,
+    );
     IframeLoadContext {
         activation: crate::DocumentActivation::new(state.system_visible).after_publication(),
         transition_generation: &state.pipeline.transition_generation,
         parent_origin,
-        parent_url: state.pipeline.runtime.current_url(),
+        parent_referrer_source,
         creator_base_url,
+        top_level_creation_url,
         font_db: &state.pipeline.font_db,
         network_handle: &state.pipeline.network_handle,
         cookie_jar: state.pipeline.cookie_jar.clone(),

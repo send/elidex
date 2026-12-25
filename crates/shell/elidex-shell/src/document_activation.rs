@@ -31,6 +31,9 @@ pub(crate) struct PreEvalFrameInputs {
     pub iframe_depth: usize,
     /// Referrer URL (parent document URL); carried across the rebuild unchanged.
     pub referrer: Option<url::Url>,
+    /// The top-level creation URL of the frame's Document, carried across the
+    /// rebuild unchanged.
+    pub top_level_creation_url: Option<url::Url>,
     /// The origin of the parent's document, for the framing check. A copy of the
     /// parent runtime's origin, which its URL does not always give.
     pub parent_origin: elidex_plugin::SecurityOrigin,
@@ -49,7 +52,7 @@ pub(crate) enum UrlLoadTarget {
     /// A top-level document: URL-derived origin, unsandboxed, no framing check.
     TopLevel,
     /// The document of a frame with these facts.
-    Framed(PreEvalFrameInputs),
+    Framed(Box<PreEvalFrameInputs>),
 }
 
 /// Activate a loaded top-level document in a visible window.

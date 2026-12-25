@@ -538,6 +538,8 @@ fn oop_iframe_vm_native_hidden_runs_focus_fixup() {
             credentialless: false,
             referrer: None,
             about_base_url: None,
+            top_level_creation_url: None,
+            srcdoc_referrer_source: None,
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
