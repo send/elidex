@@ -319,9 +319,7 @@ impl VmInner {
         );
 
         // --- IDBVersionChangeEvent : Event ---------------------------------
-        // `oldVersion` / `newVersion` are installed as own data properties on
-        // each event instance by `fire_version_change_event`, so the prototype
-        // only needs to exist + chain to `Event.prototype`.
+        // The prototype getters read oldVersion and newVersion from the event.
         let vce_proto = self.alloc_idb_proto(event_proto);
         super::super::event_attributes::install_version_change(self, vce_proto);
         self.idb_version_change_event_prototype = Some(vce_proto);

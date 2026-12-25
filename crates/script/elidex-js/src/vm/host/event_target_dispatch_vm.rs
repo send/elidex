@@ -250,7 +250,7 @@ pub(super) fn fire_vm_event(
     payload: crate::vm::event_state::EventData,
 ) -> Result<VmDispatchOutcome, VmError> {
     // No observer anywhere on the (flat or ancestor) path → allocate
-    // nothing (matches `fire_idb_event_with_props`'s lazy-alloc gate).
+    // nothing (matches `fire_idb_event_with_data`'s lazy-alloc gate).
     let type_str = ctx.vm.strings.get_utf8(type_sid);
     if !vm_path_has_listener(ctx.vm, target_id, &type_str, init.bubbles) {
         return Ok(VmDispatchOutcome {

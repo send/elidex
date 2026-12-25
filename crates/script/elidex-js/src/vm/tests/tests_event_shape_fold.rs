@@ -386,17 +386,8 @@ fn composition_payload_values() {
 // ---------------------------------------------------------------------------
 // UA-vs-ctor `getOwnPropertyNames` symmetry locks (one per family).
 //
-// Compares the SET of own property names — not the values.  Per the
-// UI Events §3.2.1.2, UA / ctor paths deliberately diverge
-// on `view` (UA defaults to `window`, ctor defaults to `null`); any
-// value-equality assertion would falsely flag that asymmetry.
-//
-// Symmetry holds because UA-side `dispatch_payload` and the per-
-// family ctor share the SAME `*_event_constructed` ShapeId since the
-// shape-fold.  Asserting on names (not ShapeIds) keeps the test
-// observable from a userland perspective and survives a hypothetical
-// future implementation that allocates equivalent shapes from
-// different transition chains.
+// Both factories expose only isTrusted on the instance. UI Events §3.2.1.2
+// gives view different defaults for the two paths, so compare own names.
 // ---------------------------------------------------------------------------
 
 #[test]
