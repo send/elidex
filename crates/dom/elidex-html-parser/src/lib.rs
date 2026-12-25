@@ -347,6 +347,9 @@ pub(crate) mod test_helpers;
 mod tests;
 
 #[cfg(test)]
+mod tests_dispatcher_window;
+
+#[cfg(test)]
 mod tests_node_document;
 
 #[cfg(test)]

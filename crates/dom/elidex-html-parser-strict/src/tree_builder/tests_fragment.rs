@@ -747,14 +747,32 @@ fn fragment_build_suppresses_mutation_dispatch() {
     );
 }
 
+/// Parse `<p></p>` into `ctx` with the append-panic fixture armed for the build's
+/// first append (`begin_detached_fragment` appends once, so nth = 2), and check that
+/// the unwind is the fixture's.
+fn unwind_inside_the_build(dom: &mut EcsDom, ctx: Entity) {
+    dom.arm_append_panic_fixture(2);
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        parse_fragment_strict("<p></p>", ctx, dom, ParseFragmentOptions::default())
+    }));
+    let payload = outcome.expect_err("the armed append panics inside the build");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or_default();
+    assert!(
+        message.contains("append-panic fixture fired"),
+        "the unwind comes from the fixture, not another panic: {message:?}"
+    );
+}
+
 // ----- the build borrows the caller's dom (unwind and return-path restore) -----
 
 #[test]
 fn fragment_build_unwind_keeps_the_callers_document() {
     // A panic inside the strict build must leave the caller's tree in the
-    // caller's dom (the builder borrows it; it is never moved out). The
-    // append-panic fixture raises the panic at the build's first append
-    // (`begin_detached_fragment` appends once, so nth = 2).
+    // caller's dom (the builder borrows it; it is never moved out).
     // Pins `#11-strict-fragment-parse-unwind-loses-document`.
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();
@@ -767,20 +785,7 @@ fn fragment_build_unwind_keeps_the_callers_document() {
     let doc_children = dom.children(doc);
     let ctx_children = dom.children(ctx);
 
-    dom.arm_append_panic_fixture(2);
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        parse_fragment_strict("<p></p>", ctx, &mut dom, ParseFragmentOptions::default())
-    }));
-    let payload = outcome.expect_err("the armed append panics inside the build");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or_default();
-    assert!(
-        message.contains("append-panic fixture fired"),
-        "the unwind comes from the fixture, not another panic: {message:?}"
-    );
+    unwind_inside_the_build(&mut dom, ctx);
 
     assert!(
         dom.contains(doc),
@@ -795,6 +800,28 @@ fn fragment_build_unwind_keeps_the_callers_document() {
     // The fixture disarmed itself when it fired.
     let extra = dom.create_element_ownerless_fixture("span", Attributes::default());
     assert!(dom.append_child(ctx, extra));
+}
+
+#[test]
+fn fragment_build_restores_dispatcher_on_unwind() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, ctx));
+    let count = Arc::new(AtomicUsize::new(0));
+    dom.set_mutation_dispatcher(Box::new(CountingDispatcher {
+        count: count.clone(),
+    }));
+
+    unwind_inside_the_build(&mut dom, ctx);
+
+    assert_eq!(count.load(Ordering::SeqCst), 0, "nothing fired inside");
+    let extra = dom.create_element_ownerless_fixture("span", Attributes::default());
+    assert!(dom.append_child(ctx, extra));
+    assert!(
+        count.load(Ordering::SeqCst) > 0,
+        "the unwind put the dispatcher back"
+    );
 }
 
 #[test]
