@@ -453,10 +453,7 @@ impl DomApiHandler for GetChildElementCount {
         _session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let count = dom
-            .children_iter(this)
-            .filter(|&c| dom.is_element(c))
-            .count();
+        let count = dom.child_element_count(this);
         #[allow(clippy::cast_precision_loss)] // DOM IDL uses f64 for all numeric values
         Ok(JsValue::Number(count as f64))
     }
@@ -948,6 +945,21 @@ mod tests {
             .invoke(div, &[], &mut session, &mut dom)
             .unwrap();
         assert_eq!(result, JsValue::Number(2.0));
+    }
+
+    #[test]
+    fn child_element_count_reaches_beyond_the_traversal_limit() {
+        let mut dom = EcsDom::new();
+        let parent = dom.create_document_fragment_ownerless_fixture();
+        let children: Vec<_> = (0..elidex_ecs::MAX_ANCESTOR_DEPTH + 2)
+            .map(|_| dom.create_element_ownerless_fixture("i", Attributes::default()))
+            .collect();
+        assert!(dom.insert_children_before(parent, &children, None));
+        let count = GetChildElementCount
+            .invoke(parent, &[], &mut SessionCore::new(), &mut dom)
+            .unwrap();
+        let expected = u32::try_from(children.len()).unwrap();
+        assert_eq!(count, JsValue::Number(f64::from(expected)));
     }
 
     // --- hasChildNodes ---

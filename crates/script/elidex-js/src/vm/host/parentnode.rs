@@ -200,10 +200,7 @@ pub(super) fn native_pn_child_element_count(
         return Ok(JsValue::Number(0.0));
     };
     let dom = ctx.host().dom();
-    let count = dom
-        .children_iter(entity)
-        .filter(|c| dom.is_element(*c))
-        .count();
+    let count = dom.child_element_count(entity);
     #[allow(clippy::cast_precision_loss)]
     let count_f = count as f64;
     Ok(JsValue::Number(count_f))

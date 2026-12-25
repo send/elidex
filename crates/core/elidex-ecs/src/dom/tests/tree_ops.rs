@@ -423,6 +423,13 @@ fn exposed_child_count_tracks_links_not_subtree_changes() {
                 dom.exposed_child_count(id),
                 dom.child_list_uncapped(id).len()
             );
+            assert_eq!(
+                dom.child_element_count(id),
+                dom.child_list_uncapped(id)
+                    .into_iter()
+                    .filter(|&child| dom.is_element(child))
+                    .count()
+            );
         }
     };
     assert!(dom.append_child(root, leaf));

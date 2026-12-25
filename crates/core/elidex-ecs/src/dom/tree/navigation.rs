@@ -100,7 +100,7 @@ impl EcsDom {
         let mut previous = None;
         let mut admitted = 0;
         #[cfg(debug_assertions)]
-        let mut exposed = 0;
+        let (mut exposed, mut elements) = (0, 0);
         while let Some(child) = next {
             #[cfg(any(test, feature = "fixtures"))]
             STRUCTURAL_EDGE_STEPS.with(|steps| steps.set(steps.get() + 1));
@@ -116,6 +116,7 @@ impl EcsDom {
             #[cfg(debug_assertions)]
             {
                 exposed += usize::from(!self.is_shadow_root(child));
+                elements += usize::from(self.is_element(child));
             }
             admit(child);
             admitted += 1;
@@ -126,7 +127,10 @@ impl EcsDom {
             return Err(InconsistentLink(last.unwrap_or(parent)).into());
         }
         #[cfg(debug_assertions)]
-        debug_assert_eq!(self.exposed_child_count(parent), exposed);
+        {
+            debug_assert_eq!(self.exposed_child_count(parent), exposed);
+            debug_assert_eq!(self.child_element_count(parent), elements);
+        }
         Ok(())
     }
 
@@ -137,6 +141,12 @@ impl EcsDom {
     #[must_use]
     pub fn exposed_child_count(&self, parent: Entity) -> usize {
         self.read_rel(parent, |rel| rel.exposed_child_count)
+    }
+
+    /// DOM §4.2.6, #dom-parentnode-childelementcount. A missing parent has no children.
+    #[must_use]
+    pub fn child_element_count(&self, parent: Entity) -> usize {
+        self.read_rel(parent, |rel| rel.child_element_count)
     }
 
     /// First light child. Only the host’s own shadow root can be hidden.
