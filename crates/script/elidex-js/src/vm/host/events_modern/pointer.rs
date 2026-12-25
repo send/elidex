@@ -19,6 +19,7 @@ use super::super::events_ui::{
     opts_object_id, parse_mouse_event_members, parse_ui_event_init, register_descendant,
     MouseEventMembers,
 };
+use crate::vm::event_state::EventInterface;
 
 // ---------------------------------------------------------------------------
 // VmInner: registration glue
@@ -183,14 +184,9 @@ fn native_pointer_event_constructor(
     let ctx = &mut NativeContext::new_call(&mut root);
     let pointer_members = parse_pointer_event_members(ctx, opts_id)?;
 
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .pointer_event_constructed;
+    let interface = EventInterface::Pointer;
     let g = &mut *ctx.vm;
-    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, mode);
+    let id = g.build_ui_event_instance(this, type_sid, ui, interface, mode);
     g.seed_mouse(
         id,
         base,
@@ -217,7 +213,7 @@ fn native_pointer_event_get_coalesced_events(
     super::super::events::require_event_subclass_receiver(
         ctx,
         this,
-        crate::vm::event_state::EventInterface::Pointer,
+        EventInterface::Pointer,
         "PointerEvent",
         || "getCoalescedEvents",
         super::super::events::BrandCheckKind::Operation,
@@ -236,7 +232,7 @@ fn native_pointer_event_get_predicted_events(
     super::super::events::require_event_subclass_receiver(
         ctx,
         this,
-        crate::vm::event_state::EventInterface::Pointer,
+        EventInterface::Pointer,
         "PointerEvent",
         || "getPredictedEvents",
         super::super::events::BrandCheckKind::Operation,

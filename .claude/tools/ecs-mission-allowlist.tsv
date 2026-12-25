@@ -47,7 +47,6 @@ N	-	crates/script/elidex-js/src/vm/host/custom_elements/define.rs	// (Chrome acc
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/custom_elements/define.rs	// match Chrome / Firefox arg-count wording.
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/custom_elements/lookup.rs	// a TypeError matching Chrome / Firefox wording.
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/element_insert_adjacent.rs	/// is not an Element wrapper. Matches the Blink / Gecko message form.
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/event_shapes.rs	// dispatch_toggle_event hand-rolled allocation + Chrome
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/event_target.rs	// `TypeError`, matching `addEventListener` and browser behaviour
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/event_target.rs	/// Treating it as a no-op matches browser behaviour for unattached
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_extras.rs	// Chrome. Collapsing `null` into a coercion error would

@@ -117,25 +117,31 @@ pub type KeyboardEventInit = KeyboardEventData<String>;
 
 /// Initialization data for CSS transition events (CSS Transitions Level 1 §6).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct TransitionEventInit {
+pub struct TransitionEventData<S> {
     /// The CSS property name that completed the transition.
-    pub property_name: String,
+    pub property_name: S,
     /// The elapsed time of the transition in seconds.
     pub elapsed_time: f64,
     /// The `::pseudo-element` selector (empty string if not a pseudo-element).
-    pub pseudo_element: String,
+    pub pseudo_element: S,
 }
+
+/// Host-side TransitionEvent initialization with owned strings.
+pub type TransitionEventInit = TransitionEventData<String>;
 
 /// Initialization data for CSS animation events (CSS Animations Level 1 §4.2).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct AnimationEventInit {
+pub struct AnimationEventData<S> {
     /// The `@keyframes` animation name.
-    pub animation_name: String,
+    pub animation_name: S,
     /// The elapsed time of the animation in seconds.
     pub elapsed_time: f64,
     /// The `::pseudo-element` selector (empty string if not a pseudo-element).
-    pub pseudo_element: String,
+    pub pseudo_element: S,
 }
+
+/// Host-side AnimationEvent initialization with owned strings.
+pub type AnimationEventInit = AnimationEventData<String>;
 
 /// Input event initialization data (UI Events §3.4.1.2, `InputEventInit`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -259,12 +265,15 @@ pub enum EventPayload {
 
 /// Initialization data for hashchange events (WHATWG HTML §7.7.4).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HashChangeEventInit {
+pub struct HashChangeEventData<S> {
     /// The previous URL (before the hash change).
-    pub old_url: String,
+    pub old_url: S,
     /// The new URL (after the hash change).
-    pub new_url: String,
+    pub new_url: S,
 }
+
+/// Host-side HashChangeEvent initialization with owned strings.
+pub type HashChangeEventInit = HashChangeEventData<String>;
 
 /// Initialization data for pagehide/pageshow events (WHATWG HTML §7.2.7.6).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

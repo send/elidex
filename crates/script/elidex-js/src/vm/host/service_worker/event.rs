@@ -9,14 +9,14 @@
 
 #![cfg(feature = "engine")]
 
-use super::super::super::shape::{self, PropertyAttrs};
+use super::super::super::shape;
 use super::super::super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
-    PropertyValue, VmError,
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::super::{NativeFn, VmInner};
 use super::super::event_target_dispatch::dispatch_script_event;
 use super::{install_interface, ExtendableEventState, FetchEventState};
+use crate::vm::event_state::EventInterface;
 
 // ---------------------------------------------------------------------------
 // Interface registration
@@ -51,6 +51,7 @@ pub(crate) fn register_fetch_event_interface(vm: &mut VmInner) {
         prototype: Some(parent),
         extensible: true,
     });
+    super::super::event_attributes::install_fetch(vm, proto);
     let methods: &[(&str, NativeFn)] = &[("respondWith", native_fetch_event_respond_with)];
     vm.install_methods(proto, methods);
     vm.fetch_event_prototype = Some(proto);
@@ -66,17 +67,12 @@ pub(crate) fn register_fetch_event_interface(vm: &mut VmInner) {
 /// The returned event is dispatched via [`dispatch_event_at_sw_scope`].
 pub(crate) fn create_extendable_event(vm: &mut VmInner, event_type: &str) -> ObjectId {
     let type_sid = vm.strings.intern(event_type);
-    let layout = vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("registered Event")
-        .core
-        .with_interface(crate::vm::event_state::EventInterface::Extendable);
+    let interface = EventInterface::Extendable;
     let id = vm.ua_event(
         type_sid,
         super::super::events::EventInit::default(),
-        layout,
-        Vec::new(),
+        interface,
+        crate::vm::event_state::EventData::None,
     );
     vm.extendable_event_states.insert(
         id,
@@ -88,13 +84,9 @@ pub(crate) fn create_extendable_event(vm: &mut VmInner, event_type: &str) -> Obj
 }
 
 /// Allocate a `fetch` `FetchEvent` (SW §4.6) over `FetchEvent.prototype`
-/// with its `request` / `clientId` / `resultingClientId` own attributes +
-/// register both the [`FetchEventState`] (respondWith) and
-/// [`ExtendableEventState`] (inherited waitUntil) brands.
-///
-/// `request_obj` must already be rooted by the caller (it becomes an
-/// own-data prop of the returned event, which the caller roots across
-/// dispatch).
+/// with a traced request reference and both client IDs. The dispatch
+/// protocol uses [`FetchEventState`] for respondWith and
+/// [`ExtendableEventState`] for inherited waitUntil.
 pub(crate) fn create_fetch_event(
     vm: &mut VmInner,
     request_obj: ObjectId,
@@ -102,24 +94,17 @@ pub(crate) fn create_fetch_event(
     resulting_client_id: &str,
 ) -> ObjectId {
     let type_sid = vm.strings.intern("fetch");
-    let layout = vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("registered Event")
-        .core
-        .with_interface(crate::vm::event_state::EventInterface::Fetch);
+    let data = crate::vm::event_state::EventData::Fetch {
+        request: request_obj,
+        client_id: vm.strings.intern(client_id),
+        resulting_client_id: vm.strings.intern(resulting_client_id),
+    };
     let id = vm.ua_event(
         type_sid,
         super::super::events::EventInit::default(),
-        layout,
-        Vec::new(),
+        EventInterface::Fetch,
+        data,
     );
-
-    let cid = vm.strings.intern(client_id);
-    let rcid = vm.strings.intern(resulting_client_id);
-    define_ro(vm, id, "request", JsValue::Object(request_obj));
-    define_ro(vm, id, "clientId", JsValue::String(cid));
-    define_ro(vm, id, "resultingClientId", JsValue::String(rcid));
 
     vm.fetch_event_states.insert(
         id,
@@ -135,17 +120,6 @@ pub(crate) fn create_fetch_event(
         },
     );
     id
-}
-
-/// Define a readonly own-data attribute on an SW event object.
-fn define_ro(vm: &mut VmInner, id: ObjectId, name: &str, value: JsValue) {
-    let key = PropertyKey::String(vm.strings.intern(name));
-    vm.define_shaped_property(
-        id,
-        key,
-        PropertyValue::Data(value),
-        PropertyAttrs::WEBIDL_RO,
-    );
 }
 
 // ---------------------------------------------------------------------------
