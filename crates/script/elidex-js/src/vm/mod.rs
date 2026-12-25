@@ -260,6 +260,8 @@ pub(crate) struct VmInner {
     pub(crate) regexp_exec: Option<ObjectId>,
     // Keep the original flags accessor identities live even after replacement.
     pub(crate) regexp_flag_getters: [Option<ObjectId>; 9],
+    // Original match, search, replace and species getter, even after a slot rewrite.
+    pub(crate) regexp_protocols: [Option<ObjectId>; 4],
     pub(crate) regexp_initial_shape: Option<shape::ShapeId>,
     pub(crate) map_iterator_prototype: Option<ObjectId>,
     pub(crate) set_iterator_prototype: Option<ObjectId>,

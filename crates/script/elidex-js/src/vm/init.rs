@@ -223,6 +223,7 @@ impl Vm {
                 regexp_constructor: None,
                 regexp_exec: None,
                 regexp_flag_getters: [None; 9],
+                regexp_protocols: [None; 4],
                 regexp_initial_shape: None,
                 map_iterator_prototype: None,
                 set_iterator_prototype: None,
