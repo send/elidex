@@ -437,3 +437,139 @@ fn apply_rejects_primitives_and_oversized_lists_before_index_access() {
     "
     ));
 }
+
+// ---------------------------------------------------------------------------
+// The bound function's [[Prototype]] (§10.4.1.3 BoundFunctionCreate)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn bind_of_a_plain_function_has_function_prototype() {
+    assert!(super::eval_bool(
+        "function f() {} Object.getPrototypeOf(f.bind()) === Function.prototype;"
+    ));
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn bind_of_a_typed_array_constructor_inherits_its_statics() {
+    assert!(super::eval_bool(
+        "var B = Uint8Array.bind(null);
+         Object.getPrototypeOf(B) === Object.getPrototypeOf(Uint8Array)
+             && B.from === Uint8Array.from;"
+    ));
+}
+
+#[test]
+fn bind_of_a_derived_class_has_the_parent_class() {
+    assert!(super::eval_bool(
+        "class A { static who() { return 'A'; } }
+         class B extends A {}
+         var C = B.bind(null);
+         Object.getPrototypeOf(C) === A && C.who() === 'A';"
+    ));
+}
+
+#[test]
+fn bind_of_a_null_prototype_function_has_a_null_prototype() {
+    assert!(super::eval_bool(
+        "function f() {}
+         Object.setPrototypeOf(f, null);
+         var g = Function.prototype.bind.call(f, null);
+         Object.getPrototypeOf(g) === null;"
+    ));
+}
+
+#[test]
+fn bind_twice_keeps_the_prototype() {
+    assert!(super::eval_bool(
+        "class A {}
+         class B extends A {}
+         Object.getPrototypeOf(B.bind(null).bind(null)) === A;"
+    ));
+}
+
+#[test]
+fn bind_reads_the_prototype_before_the_length_getter() {
+    assert!(super::eval_bool(
+        "var before = {}, after = {};
+         function f() {}
+         Object.setPrototypeOf(f, before);
+         Object.defineProperty(f, 'length', {
+             get() { Object.setPrototypeOf(f, after); return 1; }
+         });
+         var g = Function.prototype.bind.call(f, null);
+         Object.getPrototypeOf(g) === before && Object.getPrototypeOf(f) === after;"
+    ));
+}
+
+#[test]
+fn bound_constructor_still_constructs() {
+    assert!(super::eval_bool(
+        "function F(x) { this.x = x; }
+         var Bound = F.bind(null, 5);
+         var o = new Bound();
+         o.x === 5 && o instanceof F;"
+    ));
+}
+
+#[test]
+fn bind_keeps_the_prototype_alive_across_a_collection_in_the_length_getter() {
+    use super::super::value::{JsValue, NativeContext, VmError};
+
+    fn collect(
+        ctx: &mut NativeContext<'_>,
+        _this: JsValue,
+        _args: &[JsValue],
+    ) -> Result<JsValue, VmError> {
+        ctx.vm.collect_garbage();
+        Ok(JsValue::Undefined)
+    }
+
+    let mut vm = super::super::Vm::new();
+    let gc = vm.inner.create_native_function("gc", collect);
+    vm.set_global("gc", JsValue::Object(gc));
+    // The old prototype is referenced by the bound function alone once the
+    // getter has replaced it; the filler takes over any slot that was freed.
+    let result = vm
+        .eval(
+            "var f = function () { return 7; };
+             Object.setPrototypeOf(f, { marker: 'old' });
+             var filler = [];
+             Object.defineProperty(f, 'length', {
+                 get() {
+                     Object.setPrototypeOf(f, null);
+                     gc();
+                     for (var i = 0; i < 64; i++) filler.push({ marker: 'new' });
+                     return 0;
+                 }
+             });
+             var g = Function.prototype.bind.call(f, null);
+             gc();
+             for (var i = 0; i < 64; i++) filler.push({ marker: 'new' });
+             Object.getPrototypeOf(g).marker === 'old' && g() === 7;",
+        )
+        .unwrap();
+    assert_eq!(result, JsValue::Boolean(true));
+}
+
+#[test]
+fn bind_propagates_a_throwing_length_getter() {
+    use super::super::value::JsValue;
+
+    let mut vm = super::super::Vm::new();
+    let stack = vm.inner.stack.len();
+    let thrown = vm
+        .eval(
+            "var sentinel = {};
+             function f() {}
+             Object.defineProperty(f, 'length', { get() { throw sentinel; } });
+             var caught = false;
+             try { f.bind(null); } catch (e) { caught = e === sentinel; }
+             caught;",
+        )
+        .unwrap();
+    assert_eq!(thrown, JsValue::Boolean(true));
+    assert_eq!(vm.inner.stack.len(), stack);
+    let later = vm.eval("(function (a) { return a; }).bind(null)(3) === 3;");
+    assert_eq!(later.unwrap(), JsValue::Boolean(true));
+}
