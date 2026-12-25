@@ -1,5 +1,6 @@
 # VM P4 — held-object content across same-document bind brackets (umbrella plan)
 
+**Rev 2.7** (2026-12-25): the engine-independent functions C2 adds are in the layering table of §5b (§9).
 **Rev 2.6** (2026-12-25): what C2's plan (`2026-12-vm-unbind-c2-kept-rows.md`) found missing here, two readers and one pin (§9).
 **Rev 2.5** (2026-12-19). Rev 2.4 `d0305ccf` got a single re-check (C4 region CRIT 0 / IMP 1 / MIN 4, rest
 MIN 1). Rev 2.5 folds its findings, the architect's ruling
@@ -1036,7 +1037,7 @@ Layering (CLAUDE.md Layering mandate — `vm/host/` = prototype install, brand c
 | Child | Stays in `vm/host/` / VM (engine-bound) | Algorithm home (engine-independent) |
 |---|---|---|
 | C1 | the bind-time call, the binding's field (placed by C1's plan, §3 condition 3), StaticRange brand check | `WorldBinding` / `claim_binding` in `elidex-ecs`; the one-World rule in the `HostDriver` contract (`elidex-script-session`); StaticRange *valid* — C1's plan places it |
-| C2 | table lifetime (`LC`, `release_document_state`), reader gates, wrapper_store retain | collection walkers and TreeWalker steps already in `elidex-dom-api` (unchanged); 2D context state is the `Canvas2dContext` component (`crates/web/elidex-web-canvas/src/context.rs:177`; `elidex-api-canvas` has the plumbing only). No `Attr` algorithm is added or moved (PM 1863) |
+| C2 | table lifetime (`LC`, `release_document_state`), reader gates, wrapper_store retain, the charge and the collection at the end of a bracket | collection walkers and TreeWalker steps already in `elidex-dom-api` (unchanged); **new**: `LiveCollection::retained_bytes` in `elidex-dom-api` and `DomString::heap_bytes` in `elidex-plugin`, the size of a collection for the GC trigger (C2's plan §1.4); 2D context state is the `Canvas2dContext` component (`crates/web/elidex-web-canvas/src/context.rs:177`; `elidex-api-canvas` has the plumbing only). No `Attr` algorithm is added or moved (PM 1863) |
 | C3 | Touch / TouchList / DataTransfer state lifetime; IO registration call | none added: the drag data store algorithms stay where `#11-data-transfer-drag-data-store-layering`'s plan decides; UA drag → `#11-ua-drag-and-drop-processing-model`; IO registry and root handling in `elidex-api-observers` |
 | C4 | when the dispatcher is installed and removed; registry lifetime; reader gates | boundary updates and pre-remove steps in the dispatcher consumers (`elidex-dom-api`), RC-1a's `LiveRangeRef`. **Custom element reactions: the dispatcher consumer in `elidex-custom-elements` is the only producer, for every DOM mutation; the host-side record leg (`vm/host/custom_elements/records.rs`) goes** (D4). No bound-state branch enters a consumer |
 
@@ -1404,3 +1405,4 @@ or requirement changed inside an existing §), **C** = clerical (cite, wording, 
 | 2.5 | Delta check of `8399c70c` (CRIT 0 / IMP 1 / MIN 6): roots and BX-1 (IMP-1); guards that do not depend on a production writer; NodeIterator half named; lens line; four hecs calls; classes per property; Q26 closed (PM 1906) | §1; §3; §5 C1, C4 (3), (9); §5a C1; §5b; §6; §7; §8 | D |
 | 2.5 | C1's PR (its plan §12, 1–3): the hecs calls are held by clippy; what the check does not say; BX-1 is in, D9 withdrawn | §3 conditions 1, 4; §5 C1; §5a C1; §5b; §7 | C |
 | 2.6 | C2's plan: `has_indexed_setter` and `set_option` need the bound gate; the pin `options_collection_methods_no_op_when_state_cleared`; the kinds of u5 | §4 u5, pins; §5 C2 | D |
+| 2.7 | Review of C2's plan, finding i: C2 adds engine-independent API | §5b layering C2 | C |
