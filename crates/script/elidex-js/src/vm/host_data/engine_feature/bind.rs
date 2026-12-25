@@ -165,7 +165,7 @@ impl HostData {
     /// # Safety
     ///
     /// The two `&mut` borrows produced here alias *different*
-    /// allocations, by [`Self::bind`]'s third caller-enforced
+    /// allocations, by `bind`'s third caller-enforced
     /// invariant: `bind` requires `session` and `dom` to point
     /// at disjoint allocations.  Creating both `&mut`s at once
     /// therefore does not violate Rust's

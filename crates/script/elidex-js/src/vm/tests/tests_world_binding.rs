@@ -124,7 +124,7 @@ fn a_swapped_inner_world_is_refused() {
 #[test]
 #[should_panic(expected = "has no identity")]
 fn a_replaced_inner_world_is_refused() {
-    rebind_after(|dom, _| *dom.world_mut() = Default::default());
+    rebind_after(|dom, _| drop(std::mem::take(dom.world_mut())));
 }
 
 #[test]
