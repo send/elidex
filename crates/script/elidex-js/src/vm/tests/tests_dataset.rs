@@ -685,3 +685,46 @@ fn property_key_dataset_symbol_membership() {
         "false"
     );
 }
+
+#[test]
+fn get_v_strategy_byte_length() {
+    assert_eq!(
+        run(
+            "var d=document.createElement('div').dataset;d.byteLength='7';
+             var size=new ByteLengthQueuingStrategy({highWaterMark:1}).size;
+             typeof size(d)+':'+size(d)"
+        ),
+        "string:7"
+    );
+}
+
+fn locale_method(operation: &str) -> String {
+    run(&format!(
+        "var d=document.createElement('div').dataset;
+        d.toLocaleString='x'; d.toString='x';
+        delete Number.prototype.toLocaleString;
+        Object.setPrototypeOf(Number.prototype,d);
+        (function(){{try{{{operation}; return 'ok'}}catch(e){{return e.name}}}})()"
+    ))
+}
+
+#[test]
+fn get_v_typed_array_locale_method() {
+    assert_eq!(
+        locale_method("new Uint8Array([1]).toLocaleString()"),
+        "TypeError"
+    );
+}
+
+#[test]
+fn get_v_array_locale_method() {
+    assert_eq!(locale_method("[1].toLocaleString()"), "TypeError");
+}
+
+#[test]
+fn get_v_object_locale_method() {
+    assert_eq!(
+        locale_method("Object.prototype.toLocaleString.call(d)"),
+        "TypeError"
+    );
+}
