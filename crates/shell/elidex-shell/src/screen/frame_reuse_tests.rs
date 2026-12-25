@@ -584,7 +584,10 @@ fn scrolled_to(list: &DisplayList, offset: Vector) -> bool {
 /// U2: typing, the caret and scrolling only paint.
 #[test]
 fn typing_caret_and_scroll_reuse_the_pass() {
-    const INPUT: &str = "<body><input id=x value=ab>";
+    // The default family `serif` has no font on the Linux CI, and text without a font is
+    // not painted.
+    const INPUT: &str = "<body><input id=x value=ab \
+        style='font-family:Arial,Liberation Sans,DejaVu Sans,Noto Sans'>";
     const FOCUS: &str = "document.getElementById('x').focus()";
     let rows = [
         PaintRow {
