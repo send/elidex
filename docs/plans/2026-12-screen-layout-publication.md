@@ -218,9 +218,14 @@ Checks (the assertion of §0.4 is active in all of them): tests of elidex-ecs, t
 
 A write costs one more read of the stamp and no more archetype moves than main, which already inserts box and generation as one bundle. A read costs one more lookup. The sweep is one pass over the holders of each type, with no structural change on an unchanged tree.
 
-Release build, `layout_tree` only, on 1,000 and 10,000 element trees (block, inline text, one flex and one table per 100): 15 alternating pairs against main and an A/A run, 50 passes each after warm-up, median. Limit 1.05. A median from 1.03 to 1.05, or an A/A spread wider than the limit, is settled by retired instructions (`/usr/bin/time -l`, three runs each, median ratio, limit 1.02). Over the limit: stop and report to the PM and Layout; the shape is not changed for it.
+Release build, `layout_tree` only, on 1,000 and 10,000 element trees (block, inline text, one flex and one table per 100), with the small in-memory font: 15 alternating pairs against main and an A/A run.
 
-| Tree | Case | Main | PR | Ratio | Limit | Instructions (if borderline) |
+- A sample is one pass; in the `display: none` case it is one round, a pass with the half hidden and one with it shown. The two passes of a round take different times, so a median over single passes would jump between them.
+- The result is the ratio of the medians of the samples. Limit 1.05. The ratio of all totals may be reported and decides nothing: one outlier moves it.
+- The A/A run uses the same statistic. If it is off by more than 1.05, time decides nothing: the retired instructions of the hidden and of the shown passes are compared apart, and each ratio is at most 1.02.
+- Over the limit: stop and report to the PM and Layout; the shape is not changed for it.
+
+| Tree | Case | Main | PR | Ratio | Limit | Instructions (if A/A is off) |
 |---|---|---|---|---|---|---|
 | 1k | unchanged frames | | | | 1.05 | |
 | 1k | half the tree alternates `display: none` | | | | 1.05 | |
