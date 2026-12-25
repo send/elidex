@@ -1,10 +1,10 @@
 //! `Element.prototype` intrinsic (WHATWG DOM §4.9).
 //!
-//! Holds **Element-only** members — sibling tree navigation
+//! Holds sibling tree navigation
 //! (`nextElementSibling`, `previousElementSibling`), attribute
 //! manipulation (`getAttribute`, `setAttribute`, …), selector
 //! helpers (`matches`, `closest`), `tagName` / `id` / `className`,
-//! and the `ChildNode` mixin method `remove()`.  The ParentNode
+//! and the `ChildNode` mixin. The ParentNode
 //! mixin's read surface (`children`, `firstElementChild`,
 //! `querySelector`, …) is installed via
 //! [`install_parent_node_readers`](crate::vm::VmInner::install_parent_node_readers) and so
@@ -96,13 +96,8 @@ impl VmInner {
             None,
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
-        self.install_element_tree_nav(proto_id);
+        self.install_non_document_type_child_node_mixin(proto_id);
         self.install_element_attributes(proto_id);
-        // ChildNode mixin (WHATWG §5.2.2) — `before` / `after` /
-        // `replaceWith` / `remove`.  The same native fns are installed
-        // on `CharacterData.prototype` from
-        // `register_character_data_prototype`, matching WHATWG's
-        // mixin-on-multiple-interfaces pattern.
         self.install_child_node_mixin(proto_id);
         // ParentNode mixin (WHATWG §4.2.6) — mutation (`prepend` /
         // `append` / `replaceChildren`) + read surface (`children` /
@@ -177,23 +172,16 @@ impl VmInner {
         );
     }
 
-    /// Install Element-only sibling accessors from the
-    /// NonDocumentTypeChildNode mixin (WHATWG DOM §4.4).  The four
-    /// ParentNode-mixin reader accessors (`firstElementChild`,
-    /// `lastElementChild`, `children`, `childElementCount`) install
-    /// via [`Self::install_parent_node_readers`] from the shared
-    /// [`super::parentnode`] module.  Node-level accessors
-    /// (`parentNode`, `parentElement`, `firstChild`, `childNodes`, …)
-    /// live on `Node.prototype`.
-    fn install_element_tree_nav(&mut self, proto_id: ObjectId) {
+    /// DOM §4.2.7. Element and CharacterData include NonDocumentTypeChildNode.
+    pub(in crate::vm) fn install_non_document_type_child_node_mixin(&mut self, proto_id: ObjectId) {
         for (name_sid, getter) in [
             (
                 self.well_known.next_element_sibling,
-                native_element_get_next_element_sibling as NativeFn,
+                native_get_next_element_sibling as NativeFn,
             ),
             (
                 self.well_known.previous_element_sibling,
-                native_element_get_previous_element_sibling,
+                native_get_previous_element_sibling,
             ),
         ] {
             self.install_accessor_pair(
@@ -341,7 +329,7 @@ impl VmInner {
 // Natives: tree-navigation accessors
 // ---------------------------------------------------------------------------
 
-fn native_element_get_next_element_sibling(
+fn native_get_next_element_sibling(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
@@ -349,7 +337,7 @@ fn native_element_get_next_element_sibling(
     tree_nav_getter(ctx, this, elidex_ecs::EcsDom::next_element_sibling)
 }
 
-fn native_element_get_previous_element_sibling(
+fn native_get_previous_element_sibling(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],

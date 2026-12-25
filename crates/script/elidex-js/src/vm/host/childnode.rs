@@ -1,12 +1,8 @@
 //! ChildNode mixin — `before` / `after` / `replaceWith` / `remove`
 //! (WHATWG DOM §4.2.8).
 //!
-//! The mixin is installed on `Element.prototype` and
-//! `CharacterData.prototype`, so Element, Text, and Comment wrappers
-//! share these natives.  WHATWG also defines the mixin on
-//! `DocumentType`, but elidex has no JS surface for creating
-//! DocumentType wrappers yet — install on `DocumentType.prototype`
-//! lands alongside `document.doctype` / `DOMImplementation`.
+//! Element, CharacterData and DocumentType each install the mixin on
+//! their own prototype. Text and Comment inherit it from CharacterData.
 //!
 //! # Convergence (B1.2b)
 //!
@@ -31,12 +27,7 @@ use super::super::{NativeFn, VmInner};
 use elidex_ecs::NodeKind;
 
 impl VmInner {
-    /// Install `before` / `after` / `replaceWith` / `remove` onto
-    /// `proto_id` (Element.prototype or CharacterData.prototype —
-    /// WHATWG ChildNode mixin is shared between Element / CharacterData
-    /// / DocumentType).  Re-installing `remove` on
-    /// CharacterData.prototype lets Text / Comment wrappers call it
-    /// without duplicating dispatch logic.
+    /// DOM §4.2.8. Install the four ChildNode methods on an including prototype.
     pub(in crate::vm) fn install_child_node_mixin(&mut self, proto_id: ObjectId) {
         for (name_sid, func) in [
             (self.well_known.before, native_child_node_before as NativeFn),
@@ -131,13 +122,11 @@ pub(super) fn dispatch_child_parent_mixin(
 // Natives (thin dispatchers)
 // ---------------------------------------------------------------------------
 
-/// ChildNode mixin receivers must be Element, Text, Comment, or
-/// other CharacterData kinds (DocumentType is also valid per spec
-/// but its prototype wrapper isn't installed yet — see module doc).
 fn is_child_node_kind(k: NodeKind) -> bool {
     matches!(
         k,
         NodeKind::Element
+            | NodeKind::DocumentType
             | NodeKind::Text
             | NodeKind::Comment
             | NodeKind::CdataSection
