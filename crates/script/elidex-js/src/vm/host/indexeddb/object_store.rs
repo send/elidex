@@ -356,10 +356,7 @@ fn add_or_put(
     // The storage form's own limits (VM-defined) come after the spec's steps.
     let json = value::clone_to_json(ctx, clone)?;
     let record = checked.into_record(json).ok_or_else(|| {
-        value::reject_unstorable(
-            ctx,
-            "a Date or binary key, or a generated key in an Array or primitive wrapper",
-        )
+        value::reject_unstorable(ctx, "a generated key in an Array or primitive wrapper")
     })?;
     let op = if is_add {
         RequestOperation::Add {

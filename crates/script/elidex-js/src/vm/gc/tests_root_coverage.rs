@@ -30,7 +30,6 @@ const UNTRACED: &[(&str, &str, Why)] = &[
     ("VmInner", "dom_rect_states", Pruned("key is the wrapper")),
     ("VmInner", "abort_listener_back_refs", Pruned("value is the signal")),
     ("VmInner", "vm_event_listeners", Pruned("key is the target; callbacks are in listener_store")),
-    ("VmInner", "before_unload_return_values", Pruned("key is the event")),
     ("VmInner", "headers_states", Pruned("key is the wrapper")),
     ("VmInner", "body_data", Pruned("key is the wrapper")),
     ("VmInner", "disturbed", Pruned("member is the wrapper")),

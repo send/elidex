@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use super::value::{self, JsValue, NativeContext, Object, ObjectId, ObjectKind, StringId, VmError};
 use super::{coerce, frame, shape, VmInner};
-use crate::bytecode::compiled::{CompiledFunction, Constant};
+use crate::bytecode::compiled::{CompiledFunction, CompiledScript, Constant, FunctionName};
 use value::{FuncId, NativeFunction, UpvalueId};
 
 impl VmInner {
@@ -149,7 +149,8 @@ impl VmInner {
     /// transition walk.
     ///
     /// Used by hot paths where the final property layout is fixed at
-    /// VM creation time (e.g. event objects via `PrecomputedEventShapes`):
+    /// VM creation time (function objects, and event objects via
+    /// `PrecomputedEventShapes`):
     /// allocate the object at `ROOT_SHAPE` with an empty slot vec,
     /// then call this API once with the precomputed terminal shape and
     /// the pre-assembled slot values.  Replaces ~N `define_shaped_property`
@@ -176,13 +177,6 @@ impl VmInner {
     /// caller should only route objects that have never left
     /// `Shaped` (freshly-allocated event objects never transition to
     /// Dictionary).
-    //
-    // Engine-feature gated — the sole consumer is
-    // `host::events::create_event_object`, which is itself engine-only
-    // (no DOM events to dispatch in non-engine builds).  A future
-    // non-engine caller can relax this, but for now it keeps the
-    // non-engine build free of dead-code warnings.
-    #[cfg(feature = "engine")]
     pub(crate) fn define_with_precomputed_shape(
         &mut self,
         obj_id: ObjectId,
@@ -421,11 +415,15 @@ impl VmInner {
     /// them.  Every cached fact is guarded by what it depends on (the
     /// receiver's layout, the prototype's identity and layout, the callee
     /// object's identity), never by which closure is running.
-    pub(crate) fn register_function(&mut self, func: CompiledFunction) -> FuncId {
+    fn register_function(&mut self, func: CompiledFunction) -> FuncId {
         let first = self.compiled_functions.len();
         self.compiled_functions.push(func);
         let mut parent = first;
         while parent < self.compiled_functions.len() {
+            let name = &mut self.compiled_functions[parent].name;
+            if let FunctionName::Source(units) = name {
+                *name = FunctionName::Interned(self.strings.intern_utf16(units));
+            }
             for index in 0..self.compiled_functions[parent].constants.len() {
                 let id = FuncId(self.compiled_functions.len() as u32);
                 let constant = &mut self.compiled_functions[parent].constants[index];
@@ -441,6 +439,38 @@ impl VmInner {
             parent += 1;
         }
         FuncId(first as u32)
+    }
+
+    /// Register the code of a script, returning the `FuncId` of its top level.
+    /// The source text is kept only if the script has a function of its own.
+    pub(crate) fn register_script(&mut self, script: CompiledScript) -> FuncId {
+        let top_level = self.register_function(script.top_level);
+        if self.compiled_functions.len() > top_level.0 as usize + 1 {
+            self.script_sources.push((top_level, script.source));
+        }
+        top_level
+    }
+
+    /// The source text of the function `id`, which is not a script's top level,
+    /// as a string value.
+    pub(crate) fn intern_source_text(&mut self, id: FuncId) -> StringId {
+        let span = self.get_compiled(id).span;
+        let after = self
+            .script_sources
+            .partition_point(|(first, _)| first.0 <= id.0);
+        let (_, source) = &self.script_sources[after - 1];
+        self.strings
+            .intern(&source[span.start as usize..span.end as usize])
+    }
+
+    /// The `name` the function objects of `id` are created with, which the
+    /// class call error shows too.
+    #[inline]
+    pub(crate) fn initial_function_name(&self, id: FuncId) -> StringId {
+        match self.get_compiled(id).name {
+            FunctionName::Interned(name) => name,
+            FunctionName::Source(_) => unreachable!("register_function interns every name"),
+        }
     }
 
     /// Get a reference to a compiled function.

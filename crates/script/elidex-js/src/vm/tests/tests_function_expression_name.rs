@@ -220,15 +220,14 @@ fn short_circuiting_assignment_does_not_write() {
     ]);
 }
 
-/// A defect against ECMA-262 §15.2.5 step 9 (SetFunctionName): a function with
-/// a name of its own gets no `name` property, as a function declaration gets
-/// none.
+/// §15.2.5 step 9 (SetFunctionName): the `name` property is the function's
+/// own name, not the variable's.
 #[test]
-fn known_deviation_no_name_property() {
+fn name_property_is_the_own_name() {
     check(&[
-        "(function f() {}).name === undefined;",
-        "var g = function f() { return f; }; g.name === undefined;",
-        "function h() {} h.name === undefined;",
+        "(function f() {}).name === 'f';",
+        "var g = function f() { return f; }; g.name === 'f';",
+        "function h() {} h.name === 'h';",
     ]);
 }
 

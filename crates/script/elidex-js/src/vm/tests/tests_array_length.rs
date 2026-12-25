@@ -45,11 +45,13 @@ fn all_writers_share_length() {
 fn length_is_not_a_named_slot_or_write_cache() {
     let mut vm = Vm::new();
     let JsValue::Object(id)=vm.eval("function resize(a,n){a.length=n;} var a=[1,2,3]; resize(a,2);resize(a,1);resize(a,0);a").unwrap() else {panic!()};
+    let resize =
+        crate::bytecode::compiled::FunctionName::Interned(vm.inner.strings.intern("resize"));
     let f = vm
         .inner
         .compiled_functions
         .iter()
-        .find(|f| f.name.as_deref() == Some("resize"))
+        .find(|f| f.name == resize)
         .unwrap();
     assert!(!f.ic_slots.is_empty());
     assert!(f.ic_slots.iter().all(Option::is_none));

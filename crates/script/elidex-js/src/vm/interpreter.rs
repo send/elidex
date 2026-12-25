@@ -69,7 +69,7 @@ impl VmInner {
     /// global environment, whose GetThisBinding (§9.1.1.4.9) returns
     /// `[[GlobalThisValue]]`.
     pub fn run_script(&mut self, script: CompiledScript) -> Result<JsValue, VmError> {
-        let func_id = self.register_function(script.top_level);
+        let func_id = self.register_script(script);
         self.run_function(func_id, JsValue::Object(self.global_object), &[])
     }
 

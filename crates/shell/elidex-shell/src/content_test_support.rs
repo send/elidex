@@ -134,7 +134,7 @@ pub(super) fn build_test_content_state(
         crate::ipc::DeviceFacts::default(),
     );
     (
-        finalize_test_content_state(content, pipeline, viewport),
+        finalize_test_content_state(content, pipeline, viewport, test_web_storage()),
         browser,
     )
 }
@@ -153,6 +153,7 @@ pub(super) fn build_test_content_state_with_url(
     LocalChannel<BrowserToContent, ContentToBrowser>,
 ) {
     let (browser, content, nh, viewport) = test_content_scaffold();
+    let web_storage = test_web_storage();
     let pipeline = crate::build_pipeline_interactive_shared(
         html,
         Some(url),
@@ -160,7 +161,7 @@ pub(super) fn build_test_content_state_with_url(
         nh,
         std::sync::Arc::new(crate::create_css_property_registry()),
         None,
-        Some(test_web_storage()),
+        Some(std::sync::Arc::clone(&web_storage)),
         viewport,
         crate::ipc::DeviceFacts::default(),
         crate::DocumentActivation::new(true),
@@ -168,7 +169,7 @@ pub(super) fn build_test_content_state_with_url(
         None,
     );
     (
-        finalize_test_content_state(content, pipeline, viewport),
+        finalize_test_content_state(content, pipeline, viewport, web_storage),
         browser,
     )
 }
@@ -185,13 +186,14 @@ fn finalize_test_content_state(
     content: LocalChannel<ContentToBrowser, BrowserToContent>,
     pipeline: crate::PipelineResult,
     viewport: elidex_plugin::Size,
+    web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
 ) -> ContentState {
     let viewport_cell = crate::ipc::ViewportCell::new(viewport);
     let mut state = ContentState::new(
         super::BrowserChannel::new(content, Box::new(|| {})),
         elidex_navigation::NavigationController::new(),
         pipeline,
-        test_web_storage(),
+        web_storage,
         viewport_cell,
         0,
         0,

@@ -17,6 +17,7 @@ use elidex_plugin::background::BackgroundImage;
 use elidex_plugin::{ComputedStyle, DomString, SandboxingFlagSet};
 use elidex_script_element::{ScriptSchedule, ScriptSource};
 
+use crate::document_scheme::{document_scheme, DocumentScheme};
 use crate::resource::{extract_image_sources, extract_style_sources, StyleSource};
 
 /// A fully loaded document with parsed DOM and resolved sub-resources.
@@ -114,6 +115,8 @@ pub enum LoadError {
     Network(NetError),
     /// The URL is invalid or unsupported.
     InvalidUrl(String),
+    /// elidex loads no documents with this scheme ([`document_scheme()`]).
+    UnsupportedScheme(String),
     /// The response, whose final URL this is, may not be shown in its frame.
     FramingRefused(url::Url),
 }
@@ -123,6 +126,7 @@ impl fmt::Display for LoadError {
         match self {
             Self::Network(e) => write!(f, "network error: {e}"),
             Self::InvalidUrl(msg) => write!(f, "invalid URL: {msg}"),
+            Self::UnsupportedScheme(scheme) => write!(f, "unsupported scheme: {scheme}"),
             Self::FramingRefused(url) => write!(
                 f,
                 "framing refused by frame-ancestors or X-Frame-Options: {}",
@@ -136,7 +140,7 @@ impl std::error::Error for LoadError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Network(e) => Some(e),
-            Self::InvalidUrl(_) | Self::FramingRefused(_) => None,
+            Self::InvalidUrl(_) | Self::UnsupportedScheme(_) | Self::FramingRefused(_) => None,
         }
     }
 }
@@ -235,11 +239,19 @@ pub struct AcceptedResponse(DocumentResponse);
 ///
 /// When `request` is `Some`, that request is sent instead of a default GET.
 /// This enables POST form submissions.
+///
+/// # Errors
+///
+/// [`LoadError::UnsupportedScheme`], without a request, if [`document_scheme()`] says that
+/// the document is not fetched, and [`LoadError::Network`] if there is no response.
 pub fn receive_document(
     url: &url::Url,
     request: Option<elidex_net::Request>,
     network_handle: &NetworkHandle,
 ) -> Result<DocumentResponse, LoadError> {
+    if document_scheme(url) != DocumentScheme::Fetched {
+        return Err(LoadError::UnsupportedScheme(url.scheme().to_owned()));
+    }
     let req = request.unwrap_or_else(|| make_get_request(url.clone()));
     let response = network_handle
         .fetch_blocking(req)

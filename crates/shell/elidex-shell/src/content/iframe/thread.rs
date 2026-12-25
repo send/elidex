@@ -5,12 +5,12 @@ use std::time::{Duration, Instant};
 use elidex_plugin::{SecurityOrigin, Size};
 use elidex_script_session::HostDriver;
 
-use super::load::error_document;
 use super::types::{BrowserToIframe, IframeToBrowser};
 
 use crate::content::user_activation::key_activates;
 use crate::document_activation::UrlLoadTarget;
 use crate::ipc::LocalChannel;
+use crate::pipeline::error_document::{error_document, LoadFailure, NavigableFacts};
 
 /// Build a `MouseEventInit` from a `MouseClickEvent`, preserving modifier keys.
 ///
@@ -299,7 +299,14 @@ pub(in crate::content) fn handle_navigate(
                 elidex_net::display_url(url)
             );
             let mut document = error_document(
-                inputs,
+                NavigableFacts {
+                    sandbox_flags: inputs.sandbox_flags,
+                    credentialless: inputs.credentialless,
+                    iframe_depth: inputs.iframe_depth,
+                    referrer: inputs.referrer,
+                },
+                LoadFailure::from(&e),
+                url.host_str(),
                 pipeline.font_db.clone(),
                 pipeline.network_handle.clone(),
                 pipeline.registry.clone(),

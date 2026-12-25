@@ -6,7 +6,9 @@ use hashbrown::{hash_table::Entry, HashTable};
 
 use crate::arena::NodeId;
 use crate::ast::{Program, Stmt};
-use crate::bytecode::compiled::{CompiledFunction, Constant, ExceptionHandler, UpvalueDesc};
+use crate::bytecode::compiled::{
+    CompiledFunction, Constant, ExceptionHandler, FunctionName, UpvalueDesc,
+};
 use crate::bytecode::control::{displacement, NO_HANDLER};
 use crate::bytecode::opcode::{Op, ThisEnvRead};
 use crate::bytecode::source_map::SourceMap;
@@ -56,7 +58,7 @@ pub struct FunctionCompiler {
     pub exception_handlers: Vec<ExceptionHandler>,
     pub(super) regions: Vec<super::exit::Region>,
     /// Function metadata.
-    pub name: Option<String>,
+    pub name: FunctionName,
     pub is_async: bool,
     pub is_generator: bool,
     pub is_arrow: bool,
@@ -96,7 +98,7 @@ impl FunctionCompiler {
             source_map: SourceMap::new(),
             exception_handlers: Vec::new(),
             regions: Vec::new(),
-            name: None,
+            name: FunctionName::default(),
             is_async: false,
             is_generator: false,
             is_arrow: false,
@@ -344,6 +346,7 @@ impl FunctionCompiler {
             constants: self.constants,
             local_count: func_scope.next_local,
             param_count: 0, // set by caller
+            length: 0,      // set by caller
             upvalues: func_scope
                 .upvalues
                 .iter()
@@ -355,6 +358,7 @@ impl FunctionCompiler {
                 .collect(),
             source_map: self.source_map,
             name: self.name,
+            span: Span::empty(0), // set by caller
             exception_handlers: self.exception_handlers,
             is_async: self.is_async,
             is_generator: self.is_generator,

@@ -121,7 +121,9 @@ mod tests_frame_receiver_gc;
 mod tests_function_code_sharing;
 mod tests_function_expression_name;
 mod tests_function_global;
+mod tests_function_own_properties;
 mod tests_function_prototype;
+mod tests_function_source_text;
 mod tests_gc_audit;
 #[cfg(feature = "engine")]
 mod tests_gc_host_objects;
@@ -162,6 +164,7 @@ mod tests_indexeddb_failed_operations;
 mod tests_indexeddb_gc;
 mod tests_indexeddb_get_all;
 mod tests_indexeddb_key_path;
+mod tests_indexeddb_keys;
 mod tests_indexeddb_microtasks;
 mod tests_indexeddb_null_query;
 mod tests_indexeddb_open_step;

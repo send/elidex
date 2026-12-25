@@ -27,12 +27,12 @@
 
 #![cfg(feature = "engine")]
 
-use super::super::shape::ShapeId;
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
     PropertyValue, StringId, VmError,
 };
 use super::super::{NativeFn, VmInner};
+use super::event_shapes::EventLayout;
 use super::events::{install_ctor, parse_event_init, type_arg, EventInit};
 
 // ---------------------------------------------------------------------------
@@ -188,7 +188,6 @@ impl VmInner {
                 composed: false,
             },
             shape,
-            self.promise_rejection_event_prototype,
             vec![
                 PropertyValue::Data(JsValue::Object(promise)),
                 PropertyValue::Data(reason),
@@ -202,44 +201,11 @@ impl VmInner {
         target: elidex_ecs::Entity,
         type_sid: StringId,
         init: EventInit,
-        shape: ShapeId,
-        proto_override: Option<ObjectId>,
+        shape: EventLayout,
         payload_slots: Vec<PropertyValue>,
     ) -> bool {
-        // Build + GC-root the event inside a `push_stack_scope`: pin any
-        // Object-valued payload slot (a 5c `history.state` object; 5b's null +
-        // hashchange strings have none) across `create_fresh_event_object`'s
-        // internal alloc, then release once the event holds the slots AND is
-        // bracketed in `dispatched_events` (a real GC root). Mirrors
-        // `fire_vm_event_unchecked`.
-        let event_id = {
-            let mut frame = self.push_stack_scope();
-            for slot in &payload_slots {
-                if let PropertyValue::Data(v @ JsValue::Object(_)) = slot {
-                    frame.stack.push(*v);
-                }
-            }
-            // Call-mode + `Undefined` receiver allocates a fresh trusted `Event`
-            // (`is_trusted = true`) and appends `payload_slots` in `shape` order.
-            let id = frame.create_fresh_event_object(
-                JsValue::Undefined,
-                type_sid,
-                init,
-                shape,
-                payload_slots,
-                true,
-                super::super::value::CallMode::Call,
-            );
-            if let Some(proto) = proto_override {
-                frame.get_object_mut(id).prototype = Some(proto);
-            }
-            // §2.9 step 1 dispatch flag + GC root for the dispatch window.
-            frame.dispatched_events.insert(id);
-            id
-        };
-
-        // `dispatch_script_event` seeds `target`/`currentTarget` to the global
-        // wrapper and clears them at finalize, so the `Null` seed is correct.
+        let event_id = self.ua_event(type_sid, init, shape, payload_slots);
+        self.dispatched_events.insert(event_id);
         let mut ctx = NativeContext::new_call(self);
         let canceled = matches!(
             super::event_target_dispatch::dispatch_script_event(&mut ctx, event_id, target),
@@ -339,26 +305,14 @@ impl VmInner {
     /// Shared across the four non-UIEvent ctors (PromiseRejectionEvent
     /// / ErrorEvent / HashChangeEvent / PopStateEvent).
     ///
-    /// The prototype is left as set by
-    /// `create_fresh_event_object.ensure_instance_or_alloc` — in
-    /// construct-mode that preserves `new.target.prototype` (i.e.
-    /// `PromiseRejectionEvent.prototype` for direct construction,
-    /// or `Sub.prototype` for `class Sub extends PromiseRejectionEvent
-    /// ; new Sub()`).  A prior revision unconditionally overwrote
-    /// the prototype to `descendant_proto`, which silently broke
-    /// subclass chains.  `_descendant_proto` is retained in the
-    /// signature as a load-bearing registration-check (callers
-    /// `.expect()` their `VmInner::<name>_prototype` so a missed
-    /// registration panics at ctor entry instead of producing a
-    /// latent wrong-chain bug) but the value itself is no longer
-    /// applied.
+    /// Construct preserves the supplied prototype even for a derived class.
     #[allow(clippy::too_many_arguments)] // mirrors create_fresh_event_object's surface + descendant proto registration handle
     fn build_event_subclass_instance(
         &mut self,
         this: JsValue,
         type_sid: StringId,
         base: EventInit,
-        shape_id: ShapeId,
+        shape_id: EventLayout,
         _descendant_proto: ObjectId,
         payload_slots: Vec<PropertyValue>,
         mode: super::super::value::CallMode,

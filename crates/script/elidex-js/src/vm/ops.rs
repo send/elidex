@@ -1,13 +1,16 @@
 //! VM operation helpers: function calls, exception handling, upvalue management,
 //! and operator helpers. Property access methods live in `ops_property.rs`.
 
+use std::sync::Arc;
+
 use super::coerce::{to_boolean, to_number, to_string, PropertyResult};
 use super::coerce_ops::{
     abstract_relational, op_bitwise, op_numeric_binary, BitwiseOp, NumericBinaryOp,
 };
 use super::frame::{HandlerEntry, Upvalue, UpvalueState};
 use super::value::{
-    FrameCompletion, FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue, VmError, VmErrorKind,
+    FrameCompletion, FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue, UpvalueId, VmError,
+    VmErrorKind,
 };
 use super::VmInner;
 use crate::bytecode::compiled::Constant;
@@ -790,56 +793,15 @@ impl VmInner {
         };
 
         let compiled = self.get_compiled(func_id);
-        let upvalue_descs = compiled.upvalues.clone();
+        let upvalue_count = compiled.upvalues.len();
         let is_arrow = compiled.is_arrow;
         let generator = compiled.is_generator && !compiled.is_async;
         let is_class_ctor = compiled.is_class_ctor;
         let observes_this_environment = compiled.observes_this_environment;
-        let name = compiled.name.clone();
+        let length = compiled.length;
+        let name = self.initial_function_name(func_id);
 
-        // Build upvalue IDs from descriptors.
-        let frame = self.frames.last().unwrap();
-        let frame_base = frame.base;
-        let parent_upvalues = frame.upvalue_ids.clone();
-
-        let mut upvalue_ids = Vec::with_capacity(upvalue_descs.len());
-        for desc in &upvalue_descs {
-            let uv_id = if desc.is_local {
-                // Capture from parent's locals.  Closures over one binding
-                // share its cell (ECMA-262 §9.1: a closure keeps the
-                // environment record, not a copy), until the entry of its
-                // scope is closed.  Where a slot stands for two bindings at
-                // once, a parameter that the body declares again
-                // (`#11-vm-parameter-environment-instantiation`), every
-                // closure gets its own cell.
-                let slot = usize::from(desc.index);
-                let frame = self.frames.last().unwrap();
-                let shared = frame.shared_upvalues.get(slot).copied().flatten();
-                shared.unwrap_or_else(|| {
-                    let id = self.alloc_upvalue(Upvalue {
-                        state: UpvalueState::Open {
-                            frame_base,
-                            slot: desc.index,
-                        },
-                    });
-                    let frame = self.frames.last_mut().unwrap();
-                    // Track on the current frame, which closes it when it ends.
-                    if desc.one_binding {
-                        if frame.shared_upvalues.len() <= slot {
-                            frame.shared_upvalues.resize(slot + 1, None);
-                        }
-                        frame.shared_upvalues[slot] = Some(id);
-                    } else {
-                        frame.local_upvalue_ids.push(id);
-                    }
-                    id
-                })
-            } else {
-                // Capture from parent's upvalues.
-                parent_upvalues[desc.index as usize]
-            };
-            upvalue_ids.push(uv_id);
-        }
+        let upvalue_ids = self.capture_upvalues(func_id, upvalue_count);
 
         let this_mode = if is_arrow {
             super::value::ThisMode::Lexical
@@ -847,11 +809,15 @@ impl VmInner {
             super::value::ThisMode::Strict
         };
 
+        // What the allocations below may collect around: the upvalue cells and
+        // the this-environment record are held by the current frame, the name
+        // is an interned string, and the prototype object is on the VM stack
+        // until the function object, which takes its place there, refers to it.
+        //
         // An arrow that observes the this-environment (the compiler's flag,
         // `false` for every non-arrow function) shares the enclosing
         // record (a function's, or the script / eval entry frame's): box it
-        // now (or reuse the cell).  The cell is
-        // held by the frame before the function object's allocation below.
+        // now (or reuse the cell).
         let this_env = if observes_this_environment {
             debug_assert!(
                 is_arrow,
@@ -862,14 +828,28 @@ impl VmInner {
             None
         };
 
-        let name_id = name.map(|n| self.strings.intern(&n));
+        // ECMA-262 §10.2.5 MakeConstructor.  A generator's prototype object
+        // inherits %GeneratorPrototype% and has no `constructor` (§15.5.4).
+        let prototype = (!is_arrow).then(|| {
+            let prototype = self.alloc_object(super::value::Object {
+                kind: ObjectKind::Ordinary,
+                storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
+                prototype: if generator {
+                    self.generator_prototype
+                } else {
+                    self.object_prototype
+                },
+                extensible: true,
+            });
+            self.stack.push(JsValue::Object(prototype));
+            prototype
+        });
 
         let func_obj = self.alloc_object(super::value::Object {
             kind: ObjectKind::Function(super::value::FunctionObject {
                 func_id,
-                upvalue_ids: upvalue_ids.into(),
+                upvalue_ids,
                 this_mode,
-                name: name_id,
                 this_env,
                 instance_elements: None,
             }),
@@ -878,56 +858,94 @@ impl VmInner {
             extensible: true,
         });
 
-        // Root the closure before allocating its prototype.
-        self.stack.push(JsValue::Object(func_obj));
-        if !is_arrow {
-            self.install_closure_prototype(func_obj, generator, is_class_ctor);
+        // The slots in shape order (§10.2.10, §10.2.9, §10.2.5).
+        let length = PropertyValue::Data(JsValue::Number(f64::from(length)));
+        let name = PropertyValue::Data(JsValue::String(name));
+        let Some(prototype) = prototype else {
+            self.define_with_precomputed_shape(
+                func_obj,
+                super::shape::CLOSURE_SHAPE,
+                vec![length, name],
+            );
+            self.stack.push(JsValue::Object(func_obj));
+            return Ok(());
+        };
+        self.define_with_precomputed_shape(
+            func_obj,
+            if is_class_ctor {
+                super::shape::CLASS_SHAPE
+            } else {
+                super::shape::CLOSURE_WITH_PROTOTYPE_SHAPE
+            },
+            vec![
+                length,
+                name,
+                PropertyValue::Data(JsValue::Object(prototype)),
+            ],
+        );
+        if !generator {
+            self.define_with_precomputed_shape(
+                prototype,
+                super::shape::PROTOTYPE_OBJECT_SHAPE,
+                vec![PropertyValue::Data(JsValue::Object(func_obj))],
+            );
         }
+        *self
+            .stack
+            .last_mut()
+            .expect("the prototype object was pushed above") = JsValue::Object(func_obj);
         Ok(())
     }
 
-    // ECMA-262 §15.5.4. The per-function generator prototype inherits
-    // %GeneratorPrototype% without an ordinary constructor backlink.
-    fn install_closure_prototype(
-        &mut self,
-        func_obj: super::value::ObjectId,
-        generator: bool,
-        is_class_ctor: bool,
-    ) {
-        let obj_proto = if generator {
-            self.generator_prototype
+    /// The upvalues that a closure of `func_id`, created by the current frame,
+    /// captures: `count` of them, collected straight into the shared slice; an
+    /// empty one needs no allocation.
+    fn capture_upvalues(&mut self, func_id: FuncId, count: usize) -> Arc<[UpvalueId]> {
+        if count == 0 {
+            Arc::default()
         } else {
-            self.object_prototype
-        };
-        let proto_obj = self.alloc_object(super::value::Object {
-            kind: ObjectKind::Ordinary,
-            storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
-            prototype: obj_proto,
-            extensible: true,
-        });
-        if !generator {
-            let ctor_key = PropertyKey::String(self.well_known.constructor);
-            self.define_shaped_property(
-                proto_obj,
-                ctor_key,
-                PropertyValue::Data(JsValue::Object(func_obj)),
-                super::shape::PropertyAttrs::METHOD,
-            );
+            let frame = self.frames.last().unwrap();
+            let frame_base = frame.base;
+            let parent_upvalues = frame.upvalue_ids.clone();
+            (0..count)
+                .map(|i| {
+                    let desc = self.get_compiled(func_id).upvalues[i];
+                    if desc.is_local {
+                        // Capture from parent's locals.  Closures over one binding
+                        // share its cell (ECMA-262 §9.1: a closure keeps the
+                        // environment record, not a copy), until the entry of its
+                        // scope is closed.  Where a slot stands for two bindings at
+                        // once, a parameter that the body declares again
+                        // (`#11-vm-parameter-environment-instantiation`), every
+                        // closure gets its own cell.
+                        let slot = usize::from(desc.index);
+                        let frame = self.frames.last().unwrap();
+                        let shared = frame.shared_upvalues.get(slot).copied().flatten();
+                        shared.unwrap_or_else(|| {
+                            let id = self.alloc_upvalue(Upvalue {
+                                state: UpvalueState::Open {
+                                    frame_base,
+                                    slot: desc.index,
+                                },
+                            });
+                            let frame = self.frames.last_mut().unwrap();
+                            // Track on the current frame, which closes it when it ends.
+                            if desc.one_binding {
+                                if frame.shared_upvalues.len() <= slot {
+                                    frame.shared_upvalues.resize(slot + 1, None);
+                                }
+                                frame.shared_upvalues[slot] = Some(id);
+                            } else {
+                                frame.local_upvalue_ids.push(id);
+                            }
+                            id
+                        })
+                    } else {
+                        // Capture from parent's upvalues.
+                        parent_upvalues[desc.index as usize]
+                    }
+                })
+                .collect()
         }
-        // Set .prototype on the function object: non-enumerable,
-        // non-configurable, and writable except for a class (ECMA-262
-        // §10.2.5 MakeConstructor; §15.7.14 passes `writablePrototype`
-        // false).
-        let proto_key = PropertyKey::String(self.well_known.prototype);
-        self.define_shaped_property(
-            func_obj,
-            proto_key,
-            PropertyValue::Data(JsValue::Object(proto_obj)),
-            if is_class_ctor {
-                super::shape::PropertyAttrs::BUILTIN
-            } else {
-                super::shape::PropertyAttrs::WRITABLE_HIDDEN
-            },
-        );
     }
 }

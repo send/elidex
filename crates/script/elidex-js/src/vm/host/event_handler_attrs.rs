@@ -48,7 +48,7 @@
 
 use elidex_ecs::NodeKind;
 use elidex_script_session::{
-    event_handler_attr_event_type, event_handler_attr_spec_level, HandlerCompiled,
+    event_handler_attr_event_type, event_handler_attr_spec_level, EventListeners, HandlerCompiled,
     HandlerReconcile, HandlerScope, ListenerId, ScriptFailure,
     DEDICATED_WORKER_EVENT_HANDLER_ATTRS, EVENT_HANDLER_ATTRS, WORKER_EVENT_HANDLER_ATTRS,
     WORKER_OBJECT_EVENT_HANDLER_ATTRS,
@@ -561,7 +561,15 @@ impl VmInner {
             });
         match action {
             HandlerReconcile::Compile(source) => {
-                let compiled = self.lazy_compile_handler(&event_handler_source_for_vm(&source));
+                let name = self.host_data.as_deref_mut().and_then(|host| {
+                    let listeners = host.dom().world().get::<&EventListeners>(entity).ok()?;
+                    Some(format!("on{}", listeners.find_entry(id)?.event_type))
+                });
+                let Some(name) = name else {
+                    return Err(VmError::internal("a raw handler has no listener entry"));
+                };
+                let compiled =
+                    self.lazy_compile_handler(&name, &event_handler_source_for_vm(&source));
                 // A callable stored for an earlier value is stale whatever the
                 // outcome is: the value is raw.
                 self.remove_listener_and_prune_back_ref(id);
@@ -685,10 +693,11 @@ fn activate_event_handler(
 }
 
 impl VmInner {
-    /// Compile an inline handler body as `function (event) { <body> }` and
-    /// return the callable's `ObjectId` (WHATWG HTML §8.1.8.1 "getting the
-    /// current value of the event handler" — compile step). Returns `Ok(None)`
-    /// if the body is not parsable, after reporting the SyntaxError (steps
+    /// Compile an inline handler body as `function name(event) { <body> }`
+    /// ([`handler_script`]) and return the callable's `ObjectId` (WHATWG HTML
+    /// §8.1.8.1 "getting the current value of the event handler" — compile
+    /// step). Returns `Ok(None)` if the body is not parsable, after reporting
+    /// the SyntaxError (steps
     /// 3.7.2-3.7.3), and `Err` if the compile stopped for another reason.
     /// Shared by [`Self::ensure_event_handler_current`] across all
     /// dispatch paths and the getter.
@@ -706,13 +715,15 @@ impl VmInner {
     /// with(form-owner) with(element)`) is deferred
     /// (`#11-event-handler-attribute-edge-cases`, facet 1); `event` + `this` = currentTarget
     /// cover the common case. The 5-argument `onerror` signature is deferred
-    /// (`#11-event-handler-attribute-edge-cases`, facet 2).
+    /// (`#11-event-handler-attribute-edge-cases`, facet 2). It cannot arise from
+    /// a content attribute today: `<body onerror>` stays on the body element
+    /// (`#11-event-handler-target-determination`, facet 4).
     pub(in crate::vm) fn lazy_compile_handler(
         &mut self,
-        source: &str,
+        name: &str,
+        body: &str,
     ) -> Result<Option<ObjectId>, VmError> {
-        let wrapped = format!("(function (event) {{\n{source}\n}})");
-        let script = match compile_function_expression(&wrapped) {
+        let script = match compile_function_expression(&handler_script(name, body)) {
             Ok(script) => script,
             Err(e) if e.is_resource_limit() => return Err(e.into()),
             Err(e) => {
@@ -728,6 +739,23 @@ impl VmInner {
             ))),
         }
     }
+}
+
+/// The script whose value is an inline handler's function: in parentheses, the
+/// `sourceText` of HTML §8.1.8.1 *get the current value of the event handler*
+/// step 3.9, which is then the function's own text.
+fn handler_script(name: &str, body: &str) -> String {
+    format!("(function {name}(event) {{\n{body}\n}})")
+}
+
+#[test]
+fn handler_script_keeps_the_body_on_its_lines() {
+    let script = handler_script("onclick", "1;\n)");
+    let errors = crate::parse_script(&script).errors;
+    let starts = crate::bytecode::compiled::CompiledScript::compute_line_starts(&script);
+    // The body's second line, after the line of the function's head.
+    let location = crate::span::SourceLocation::from_offset(errors[0].span.start, &starts);
+    assert_eq!(location.line, 3);
 }
 
 /// The VM compiler currently accepts scalar source. The final X37 PR

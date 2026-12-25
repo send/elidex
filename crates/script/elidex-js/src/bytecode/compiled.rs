@@ -1,6 +1,9 @@
 //! Compilation unit structures for the elidex-js bytecode.
 
-use crate::span::SourceLocation;
+use std::sync::Arc;
+
+use crate::span::{SourceLocation, Span};
+use crate::vm::value::StringId;
 
 use super::source_map::SourceMap;
 
@@ -9,8 +12,9 @@ use super::source_map::SourceMap;
 pub struct CompiledScript {
     /// The top-level function (script body or module body).
     pub top_level: CompiledFunction,
-    /// Original source text (kept for error messages).
-    pub source: String,
+    /// Original source text. A VM that registers the code keeps it for
+    /// `Function.prototype.toString`, shared by all the script's functions.
+    pub source: Arc<str>,
     /// Byte offsets of line starts in `source`, for line:column computation.
     pub line_starts: Vec<u32>,
 }
@@ -36,6 +40,22 @@ impl CompiledScript {
     }
 }
 
+/// The name a function object is created with (ECMA-262 §10.2.9
+/// `SetFunctionName`); empty for an unnamed function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FunctionName {
+    /// As the compiler emits it.
+    Source(Vec<u16>),
+    /// Interned by the VM that registered the code.
+    Interned(StringId),
+}
+
+impl Default for FunctionName {
+    fn default() -> Self {
+        Self::Source(Vec::new())
+    }
+}
+
 /// A single compiled function (or script body, class initializer, eval).
 ///
 /// Not `Clone`: once registered, its inline caches and `RegisteredFunction` ids
@@ -53,12 +73,18 @@ pub struct CompiledFunction {
     pub local_count: u16,
     /// Number of parameters (not counting rest).
     pub param_count: u16,
+    /// The `length` of the function object (ECMA-262 §15.1.5
+    /// `ExpectedArgumentCount`).
+    pub length: u16,
     /// Upvalue descriptors: how to capture each upvalue.
     pub upvalues: Vec<UpvalueDesc>,
     /// Source map: bytecode offset → source Span.
     pub source_map: SourceMap,
-    /// Function name (for stack traces).
-    pub name: Option<String>,
+    /// The initial `name` of the function object.
+    pub name: FunctionName,
+    /// Where the function's source text is in its script's source (ECMA-262
+    /// `[[SourceText]]`): empty for code that no script can get as a function.
+    pub span: Span,
     /// Exception handler table (sorted by start offset).
     pub exception_handlers: Vec<ExceptionHandler>,
     /// Flags.
@@ -117,9 +143,11 @@ impl CompiledFunction {
             constants: Vec::new(),
             local_count: 0,
             param_count: 0,
+            length: 0,
             upvalues: Vec::new(),
             source_map: SourceMap::new(),
-            name: None,
+            name: FunctionName::default(),
+            span: Span::empty(0),
             exception_handlers: Vec::new(),
             is_async: false,
             is_generator: false,
