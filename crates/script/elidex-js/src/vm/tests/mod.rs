@@ -282,6 +282,8 @@ mod tests_typed_array_methods;
 mod tests_typed_array_reduce_sort;
 mod tests_typed_array_static;
 mod tests_ui_event_constructor;
+mod tests_unbind_gc;
+mod tests_unbind_kept_rows;
 mod tests_unbind_survivor;
 mod tests_upvalue_identity;
 mod tests_url;

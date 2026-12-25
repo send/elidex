@@ -2243,6 +2243,10 @@ pub(crate) struct VmInner {
     /// the trace step does nothing. The sweep tail prunes entries
     /// whose key `ObjectId` was collected, same pattern as
     /// `headers_states` / `blob_data`.
+    ///
+    /// Document-lifetime (VM-defined): [`Vm::unbind`] keeps the rows, and
+    /// `release_document_state` ends them.  Read through `with_collection`,
+    /// which answers for an unbound VM and for a released document.
     #[cfg(feature = "engine")]
     pub(crate) live_collection_states: HashMap<ObjectId, elidex_dom_api::LiveCollection>,
     /// Content-thread `NetworkHandle` used by the `fetch()` host

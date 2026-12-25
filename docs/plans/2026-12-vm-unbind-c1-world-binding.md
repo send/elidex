@@ -6,7 +6,7 @@ Status: Rev 7 narrowed C1 to the check at bind, and Rev 8 states what that check
 Lands after **PR-0a** (PM Q3; done by VM P4, PM 3590). **BX-1** has landed (#1196, §0a). Review of the implementation PR: one Codex
 review, and the PM reads the diff (PM 3590, in place of PM 1910's three gates).
 
-"**The ownership stage**" below is the program that makes one value create and hold World, engine and session (PM 2015, decided by the user; ruling `2026-12-20-cross-world-reach-through-vm.md` r2; Owner VM P4, its own plan). It comes before C3 and C4; whether C2 waits for it is with the user (PM 3590). No edge to C1.
+"**The ownership stage**" below is the program that makes one value create and hold World, engine and session (PM 2015, decided by the user; ruling `2026-12-20-cross-world-reach-through-vm.md` r2; Owner VM P4, its own plan). It comes before C3 and C4; C2 does not wait for it (user, 2026-12-26, PM 3657). No edge to C1.
 
 **Settled, not reopened here**: W2′ and the six conditions of ruling 12-13 r2 (PM 1858; U§3, "condition n" below); the token as a
 component inside the hecs World (PM 1904); D5 (the one-World rule goes into `HostDriver`); Q24 as answered by PM 1894 (§7).

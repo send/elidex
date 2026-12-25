@@ -63,7 +63,7 @@ use super::super::value::{
     PropertyValue, VmError, ARRAY_ITER_KIND_VALUES,
 };
 use super::super::wrapper_intern::{WrapperKey, WrapperKind};
-use super::super::{NativeFn, VmInner};
+use super::super::{NativeFn, StringPool, VmInner};
 
 // -------------------------------------------------------------------------
 // Prototype registration
@@ -261,8 +261,17 @@ impl VmInner {
             prototype: Some(proto),
             extensible: true,
         });
-        self.live_collection_states.insert(id, coll);
+        self.insert_collection(id, coll);
         id
+    }
+
+    /// Give the wrapper its row, and charge what the row owns to the GC
+    /// (VM-defined). What a later read adds is charged by [`with_collection`].
+    fn insert_collection(&mut self, id: ObjectId, coll: LiveCollection) {
+        self.gc_bytes_since_last = self
+            .gc_bytes_since_last
+            .saturating_add(coll.retained_bytes());
+        self.live_collection_states.insert(id, coll);
     }
 }
 
@@ -357,7 +366,7 @@ fn alloc_form_collection_wrapper(
         prototype: Some(proto),
         extensible: true,
     });
-    vm.live_collection_states.insert(id, coll);
+    vm.insert_collection(id, coll);
     id
 }
 
@@ -413,23 +422,38 @@ fn require_collection_receiver(
     Ok((id, kind_is_html))
 }
 
-/// Run `f` against the receiver's `LiveCollection` and the bound DOM,
-/// returning `fallback` when the VM is unbound or the receiver has no
-/// entry in `live_collection_states`. Wraps the disjoint-borrow
-/// accessor pattern that every collection method uses.
+/// Run `f` against the receiver's `LiveCollection`, the bound DOM and the string
+/// pool. Rows of `live_collection_states` are read in two places: here, and in
+/// [`super::html_options_collection::options_list`], which asks only for the root
+/// and the filter. Both tell apart the two states in which there is nothing to
+/// read; here (VM-defined):
+///
+/// - unbound: `fallback`, and the row is left as it was;
+/// - bound without a row (the document was released): `TypeError`.
 pub(super) fn with_collection<R>(
-    ctx: &mut NativeContext<'_>,
+    vm: &mut VmInner,
     id: ObjectId,
     fallback: R,
-    f: impl FnOnce(&elidex_ecs::EcsDom, &mut LiveCollection) -> R,
-) -> R {
-    let Some((dom, states)) = ctx.dom_and_collection_states_if_bound() else {
-        return fallback;
+    f: impl FnOnce(&elidex_ecs::EcsDom, &StringPool, &mut LiveCollection) -> R,
+) -> Result<R, VmError> {
+    let Some(host) = vm.host_data.as_deref().filter(|h| h.is_bound()) else {
+        return Ok(fallback);
     };
-    let Some(coll) = states.get_mut(&id) else {
-        return fallback;
+    let Some(coll) = vm.live_collection_states.get_mut(&id) else {
+        return Err(released_error());
     };
-    f(dom, coll)
+    let before = coll.snapshot_bytes();
+    let out = f(host.dom_shared(), &vm.strings, coll);
+    // A live list fills its snapshot at a read, not at allocation. The filter,
+    // the other part of the charge, never changes.
+    let grown = coll.snapshot_bytes().saturating_sub(before);
+    vm.gc_bytes_since_last = vm.gc_bytes_since_last.saturating_add(grown);
+    Ok(out)
+}
+
+/// A collection held past the end of its document. VM-defined.
+pub(super) fn released_error() -> VmError {
+    VmError::type_error("Failed to access a collection: its document has been released")
 }
 
 /// Resolve the backing entity list for a live collection receiver as
@@ -437,8 +461,13 @@ pub(super) fn with_collection<R>(
 /// (`@@iterator`, `forEach`); fast-path
 /// methods like `length` / `item(i)` should use [`with_collection`]
 /// directly to avoid the per-call clone.
-fn resolve_receiver_entities(ctx: &mut NativeContext<'_>, id: ObjectId) -> Vec<Entity> {
-    with_collection(ctx, id, Vec::new(), |dom, coll| coll.snapshot(dom).to_vec())
+fn resolve_receiver_entities(
+    ctx: &mut NativeContext<'_>,
+    id: ObjectId,
+) -> Result<Vec<Entity>, VmError> {
+    with_collection(ctx.vm, id, Vec::new(), |dom, _, coll| {
+        coll.snapshot(dom).to_vec()
+    })
 }
 
 // Per-interface `length` getter wrappers — shared body, per-
@@ -467,7 +496,7 @@ fn collection_length_get_impl(
     let (id, _) = require_collection_receiver(ctx, this, "length", interface)?;
     // Direct `LiveCollection::length` call avoids the per-access Vec
     // clone that `resolve_receiver_entities` performs.
-    let len = with_collection(ctx, id, 0, |dom, coll| coll.length(dom));
+    let len = with_collection(ctx.vm, id, 0, |dom, _, coll| coll.length(dom))?;
     #[allow(clippy::cast_precision_loss)]
     Ok(JsValue::Number(len as f64))
 }
@@ -529,7 +558,7 @@ fn collection_item_impl(
     // Direct `LiveCollection::item` call avoids the per-access Vec
     // clone; the entity is copied out before `create_element_wrapper`
     // re-acquires `&mut ctx.vm`.
-    let entity = with_collection(ctx, id, None, |dom, coll| coll.item(index, dom));
+    let entity = with_collection(ctx.vm, id, None, |dom, _, coll| coll.item(index, dom))?;
     Ok(match entity {
         Some(e) => JsValue::Object(ctx.vm.create_element_wrapper(e)),
         None => JsValue::Null,
@@ -559,17 +588,9 @@ pub(super) fn collection_named_item(
         return Err(VmError::type_error("Failed to execute 'namedItem' on 'HTMLCollection': 1 argument required, but only 0 present."));
     };
     let sid = super::super::coerce::to_string(ctx.vm, arg)?;
-    let vm = &mut *ctx.vm;
-    let key = vm.strings.get(sid);
-    let result = vm
-        .host_data
-        .as_deref()
-        .filter(|h| h.is_bound())
-        .and_then(|h| {
-            vm.live_collection_states
-                .get_mut(&id)?
-                .named_item(h.dom_shared(), key)
-        });
+    let result = with_collection(ctx.vm, id, None, |dom, strings, coll| {
+        coll.named_item(dom, strings.get(sid))
+    })?;
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, result))
 }
 
@@ -597,7 +618,7 @@ fn collection_iterator_impl(
     interface: &'static str,
 ) -> Result<JsValue, VmError> {
     let (id, _) = require_collection_receiver(ctx, this, "@@iterator", interface)?;
-    let entities = resolve_receiver_entities(ctx, id);
+    let entities = resolve_receiver_entities(ctx, id)?;
     let values: Vec<JsValue> = entities
         .into_iter()
         .map(|e| JsValue::Object(ctx.vm.create_element_wrapper(e)))
@@ -643,7 +664,7 @@ fn native_node_list_for_each(
             "Failed to execute 'forEach' on 'NodeList': callback is not callable".to_string(),
         ));
     }
-    let entities = resolve_receiver_entities(ctx, id);
+    let entities = resolve_receiver_entities(ctx, id)?;
     for (idx, entity) in entities.into_iter().enumerate() {
         let value = JsValue::Object(ctx.vm.create_element_wrapper(entity));
         #[allow(clippy::cast_precision_loss)]
@@ -666,29 +687,27 @@ fn native_node_list_for_each(
 /// path (so non-index lookups like `coll.length` still see the
 /// prototype accessor).
 ///
-/// Returns the backing `Entity` rather than a wrapped `JsValue`
-/// so the caller can drop the `&EcsDom` borrow before invoking
-/// `create_element_wrapper`.  The wrapper path mutably borrows
-/// `VmInner::host_data::wrapper_cache`, which aliases the shared
-/// reborrow chain used to obtain this `&elidex_ecs::EcsDom` from
-/// `HostData`; splitting the phases eliminates the Stacked-Borrows
-/// violation.
+/// A key that is not an index returns `None` for a `NodeList` before the
+/// row is read: a `NodeList` has no names, so even a released one falls
+/// through for them.
+///
+/// Returns the backing `Entity` rather than a wrapped `JsValue`: the
+/// wrapper is made after the DOM borrow in [`with_collection`] has ended.
 pub(crate) fn try_indexed_get(
     vm: &mut VmInner,
-    dom: &elidex_ecs::EcsDom,
     id: ObjectId,
     key: JsValue,
-) -> Option<Entity> {
+) -> Result<Option<Entity>, VmError> {
     let is_html_collection = matches!(vm.get_object(id).kind, ObjectKind::HtmlCollection);
     match key {
         JsValue::Number(n) if n.is_finite() => {
             let trunc = n.trunc();
             if (trunc - n).abs() > f64::EPSILON || trunc < 0.0 {
-                None
+                Ok(None)
             } else {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 let idx = trunc as usize;
-                vm.live_collection_states.get_mut(&id)?.item(idx, dom)
+                with_collection(vm, id, None, |dom, _, coll| coll.item(idx, dom))
             }
         }
         JsValue::String(sid) => {
@@ -698,21 +717,21 @@ pub(crate) fn try_indexed_get(
             // `coll['01']` does NOT alias `coll[1]`.  Reuses the
             // shared `parse_array_index_u32` helper that already
             // enforces the leading-zero + length constraints.
-            let key_units = vm.strings.get(sid);
-            if let Some(idx_u32) = super::super::coerce_format::parse_array_index_u32(key_units) {
+            let index = super::super::coerce_format::parse_array_index_u32(vm.strings.get(sid));
+            if let Some(idx_u32) = index {
                 let idx = idx_u32 as usize;
-                vm.live_collection_states.get_mut(&id)?.item(idx, dom)
+                with_collection(vm, id, None, |dom, _, coll| coll.item(idx, dom))
             } else if !is_html_collection {
                 // Non-canonical-index string on a NodeList → no
                 // named-property path (WHATWG; see HTMLCollection-
                 // only `namedItem` below).
-                None
+                Ok(None)
             } else {
-                vm.live_collection_states
-                    .get_mut(&id)?
-                    .named_item(dom, key_units)
+                with_collection(vm, id, None, |dom, strings, coll| {
+                    coll.named_item(dom, strings.get(sid))
+                })
             }
         }
-        _ => None,
+        _ => Ok(None),
     }
 }

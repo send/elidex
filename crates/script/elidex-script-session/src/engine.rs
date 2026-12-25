@@ -187,8 +187,7 @@ pub trait HostDriver {
     // event dispatch, a frame drain) with one bind/unbind; the per-turn methods
     // (`ScriptEngine::eval` / `drain_*`, and the deliver/drain methods below)
     // run **assuming bound**. Binding is per-batch, never per-call — a per-call
-    // unbind would tear down cross-script wrapper / live-collection / open-IDB
-    // state mid-batch.
+    // unbind would tear down cross-script wrapper / open-IDB state mid-batch.
 
     /// Open a batch bracket: bind the engine to `ctx` for a run of calls.
     ///
