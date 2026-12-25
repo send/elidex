@@ -313,7 +313,15 @@ fn compile_pattern(
             fc.emit(Op::Pop); // the source
         }
         // The parser's error placeholders.
-        _ => fc.emit(Op::Pop),
+        PatternKind::Expression(_) | PatternKind::Error => fc.emit(Op::Pop),
+        // `compile_pattern_element` binds a name itself and has opened the
+        // default, so neither comes here from a well-formed tree.
+        PatternKind::Identifier(_) | PatternKind::Assign { .. } => {
+            return Err(CompileError {
+                kind: super::CompileErrorKind::Syntax,
+                message: "malformed binding pattern".into(),
+            });
+        }
     }
     Ok(())
 }
