@@ -9,7 +9,7 @@ use super::column_flex_cross::{Page, VIEWPORT};
 use super::*;
 use std::fmt::Write as _;
 
-const SHORT: [(&str, &str); 15] = [
+const SHORT: [(&str, &str); 16] = [
     // An item whose height, 300px, comes from the flexing of a column with a minimum height.
     (
         "GROWN;",
@@ -35,6 +35,7 @@ const SHORT: [(&str, &str); 15] = [
     ("TBODY;", "display:table-row-group;"),
     ("TR;", "display:table-row;"),
     ("TD;", "display:table-cell;"),
+    ("CAPTION", "display:table-caption;height:40px"),
     // A block with one line of text, 40px high.
     ("T2", "line-height:40px{T}"),
 ];

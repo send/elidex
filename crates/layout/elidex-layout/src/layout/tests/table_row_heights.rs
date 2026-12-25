@@ -355,3 +355,83 @@ fn row_group_percentage() {
         ),
     ]);
 }
+
+/// CSS 2 §17.4: the caption is outside the box that the height of the table is for. A height
+/// that the parent gives is that of the box around both.
+#[test]
+fn caption_is_beside_the_height_of_the_table() {
+    check_rows(&[
+        (
+            "above a row that fills the table",
+            "*STATED;{*CAPTION}{*TR;{TD;height:100%}}",
+            &[[0., 340.], [0., 40.], [40., 300.]],
+        ),
+        (
+            "below a row that fills the table",
+            "*STATED;{*caption-side:bottom;CAPTION}{*TR;{TD;height:100%}}",
+            &[[0., 340.], [300., 40.], [0., 300.]],
+        ),
+        (
+            "above rows higher than the table",
+            "*STATED;{*CAPTION}{*TR;{TD;height:400px}}",
+            &[[0., 440.], [0., 40.], [40., 400.]],
+        ),
+        (
+            "in a table that its parent raised",
+            "*RAISED;TABLE;{*CAPTION}{*TR;{TD;{T}}}{*TR;{TD;{T}}}",
+            &[[0., 300.], [0., 40.], [40., 130.], [170., 130.]],
+        ),
+        (
+            "in a table without rows",
+            "*STATED;{*CAPTION}",
+            &[[0., 340.], [0., 40.]],
+        ),
+        (
+            "in a table with a minimum and no rows",
+            "*TABLE;width:100px;min-height:100px{*CAPTION}",
+            &[[0., 140.], [0., 40.]],
+        ),
+    ]);
+}
+
+/// The content still sizes a collapsed row: `#11-table-visibility-collapse-tracks`.
+#[test]
+fn collapsed_row_takes_no_height_of_its_own() {
+    check_rows(&[
+        (
+            "a length",
+            "TABLE;width:100px{*TR;visibility:collapse;height:100px{TD;}}{*TR;{TD;{T}}}",
+            &[[0., 0.], [0., 20.]],
+        ),
+        (
+            "the rest beside an auto row",
+            "STATED;{*TR;visibility:collapse{TD;}}{*TR;{TD;{T}}}",
+            &[[0., 0.], [0., 300.]],
+        ),
+        (
+            "the rest beside a stated row",
+            "STATED;{*TR;visibility:collapse{TD;}}{*TR;height:100px{TD;{T}}}",
+            &[[0., 0.], [0., 300.]],
+        ),
+        (
+            "a percentage beside rows that exceed the table",
+            "STATED;{*TR;visibility:collapse;height:50%{TD;}}\
+             {*TR;{TD;height:75%{T}}}{*TR;{TD;height:50%{T}}}",
+            &[[0., 0.], [0., 179.10], [179.10, 120.90]],
+        ),
+        (
+            "content",
+            "STATED;{*TR;visibility:collapse{TD;{T}}}{*TR;{TD;{T}}}",
+            &[[0., 20.], [20., 280.]],
+        ),
+    ]);
+}
+
+#[test]
+fn percentages_whose_sum_is_beyond_f32() {
+    check_rows(&[(
+        "two rows of the same percentage",
+        "STATED;{*TR;height:1e38%{TD;}}{*TR;height:1e38%{TD;}}",
+        &[[0., 150.], [150., 150.]],
+    )]);
+}
