@@ -610,7 +610,8 @@ From PR 3, one table holds every pair. The table is a type of its own, `Interfac
 realm holds. `VmInner` has one such value, because a VM is one realm today. It is not a group of fields in `VmInner`.
 
 The table has three reads and two writers. The reads are `interface_prototype` (NEW) and
-`interface_object` (NEW), which give an `Option<ObjectId>` as the fields do, and `nearest_prototype`. Its storage is private to its module, so the build
+`interface_object` (NEW), which give an `Option<ObjectId>` as the fields do, and `nearest_prototype`. Its storage is
+private to its module, so the build
 refuses a direct index. PR 3 rewrites the about 500 uses of the fields to these reads and to nothing else:
 `self.headers_prototype` becomes `self.interface_prototype(PlatformInterface::Headers)`. The type is the same, so
 whatever follows the read today (`.expect`, `.or`, a test for `None`) stays as it is, and no use gets a new abort. An
@@ -797,7 +798,8 @@ keeps and what this plan gives it:
   of an instance stated; was the function made by the installer), so both stay, and PR 2 or S2a-2, whichever is
   second, makes them read the same list of ECMA-262 names.
 - **P0** of the same plan gives prototypes a constructor of their own, `alloc_prototype_object` (NEW). For an
-  interface prototype object its callers are phase 1, `alloc_scope_prototype` and `nearest_prototype`, and no hook. The second of these allocates without a parent (§5.2), so the form that is agreed takes an optional parent.
+  interface prototype object its callers are phase 1, `alloc_scope_prototype` and `nearest_prototype`, and no hook.
+  The second of these allocates without a parent (§5.2), so the form that is agreed takes an optional parent.
 
 ## §6. PRs
 
