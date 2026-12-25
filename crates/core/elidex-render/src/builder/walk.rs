@@ -229,7 +229,7 @@ pub(crate) fn walk(
                     with_track_transform(ctx, style, lb, parent_perspective, |ctx| {
                         let perspective = resolve_child_perspective(style, &lb.border_box());
                         emit_row_group(ctx, &children, &perspective);
-                    })
+                    });
                 }
                 Display::TableCell if is_visible && !skip_cell_paint => {
                     with_track_transform(ctx, style, lb, parent_perspective, |ctx| {
@@ -548,7 +548,7 @@ fn emit_row_group(ctx: &mut PaintContext, children: &[Entity], perspective: &Per
             continue;
         };
         with_track_transform(ctx, &style, &lb, perspective, |ctx| {
-            emit_track(ctx, group, &lb)
+            emit_track(ctx, group, &lb);
         });
     }
 }
