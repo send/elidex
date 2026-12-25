@@ -7,6 +7,7 @@
 
 mod accessors;
 mod constructor;
+pub(super) mod protocol;
 pub(super) use accessors::ordinary_flags;
 
 use super::value::{JsValue, NativeContext, ObjectKind, PropertyKey, VmError};

@@ -3,18 +3,12 @@
 use super::{
     append, replacement_for_match, resolve_replacer, stringify_result, MatchRecord, Replacer,
 };
-use crate::vm::natives_regexp::{exec_on_subject, named_groups, ordinary_flags, run_regexp};
-use crate::vm::natives_string::{get_regexp_last_index, set_regexp_last_index};
-use crate::vm::value::{JsValue, NativeContext, ObjectId, PropertyKey, StringId, VmError};
+use crate::vm::natives_regexp::{named_groups, ordinary_flags, run_regexp};
+use crate::vm::natives_string::set_regexp_last_index;
+use crate::vm::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
 use crate::vm::{array_like, coerce};
 
-#[derive(Clone, Copy)]
-struct Search {
-    id: ObjectId,
-    string: StringId,
-    global: bool,
-    unicode: bool,
-}
+use crate::vm::natives_regexp::protocol::{advance, exec, match_string, Search};
 
 pub(crate) fn replace(
     ctx: &mut NativeContext<'_>,
@@ -57,18 +51,6 @@ pub(crate) fn replace(
         observable(ctx, search, &subject, &replacer, &mut output)?;
     }
     Ok(JsValue::String(ctx.intern_utf16(&output)))
-}
-
-/// §22.2.7.3 AdvanceStringIndex, measured in UTF-16 code units.
-fn advance(ctx: &mut NativeContext<'_>, search: Search, subject: &[u16]) -> Result<(), VmError> {
-    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-    let i = get_regexp_last_index(ctx, search.id)? as usize;
-    let pair = search.unicode
-        && matches!(
-            subject.get(i..),
-            Some([0xd800..=0xdbff, 0xdc00..=0xdfff, ..])
-        );
-    set_regexp_last_index(ctx, search.id, i.saturating_add(if pair { 2 } else { 1 }))
 }
 
 // §22.2.6.11 step 12 finishes lastIndex writes even if assembling the
@@ -133,39 +115,6 @@ fn builtin(
         end = m.end();
     }
     append(out, &subject[end..])
-}
-
-/// §22.2.7.1 RegExpExec. Resolve exec anew for every match.
-fn exec(
-    ctx: &mut NativeContext<'_>,
-    search: Search,
-    subject: &[u16],
-) -> Result<Option<ObjectId>, VmError> {
-    let method = ctx.get_property_value(search.id, PropertyKey::String(ctx.vm.well_known.exec))?;
-    let args = [JsValue::String(search.string)];
-    let this = JsValue::Object(search.id);
-    let value = match method {
-        JsValue::Object(f)
-            if Some(f) != ctx.vm.regexp_exec && ctx.get_object(f).kind.is_callable() =>
-        {
-            ctx.call_function(f, this, &args)?
-        }
-        _ => exec_on_subject(ctx, search.id, subject, search.string)?,
-    };
-    match value {
-        JsValue::Null => Ok(None),
-        JsValue::Object(result) => Ok(Some(result)),
-        _ => Err(VmError::type_error(
-            "RegExp exec must return an object or null",
-        )),
-    }
-}
-
-fn match_string(ctx: &mut NativeContext<'_>, result: ObjectId) -> Result<StringId, VmError> {
-    let v = ctx
-        .vm
-        .get_element(JsValue::Object(result), JsValue::Number(0.0))?;
-    stringify_result(ctx, v)
 }
 
 fn read_record(

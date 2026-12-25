@@ -228,6 +228,7 @@ mod tests_realtime_keepalive;
 mod tests_regexp_accessors;
 mod tests_regexp_compile;
 mod tests_regexp_constructor;
+mod tests_regexp_dispatch;
 mod tests_regexp_grammar;
 mod tests_regexp_last_index_overrun;
 mod tests_remove_event_listener;

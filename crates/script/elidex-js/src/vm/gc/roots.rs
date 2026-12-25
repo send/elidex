@@ -35,6 +35,7 @@ pub(super) struct GcRoots<'a> {
     pub(super) saved_completion_stack: &'a [JsValue],
     pub(super) current_exception: JsValue,
     pub(super) proto_roots: [Option<ObjectId>; 246],
+    pub(super) regexp_protocols: &'a [Option<ObjectId>],
     pub(super) regexp_flag_getters: &'a [Option<ObjectId>],
     /// Per-subclass TypedArray prototype slots, addressed by
     /// [`super::super::value::ElementKind::index`].  Held as a borrowed
@@ -303,6 +304,7 @@ pub(super) fn mark_roots(
         .proto_roots
         .iter()
         .chain(roots.regexp_flag_getters.iter())
+        .chain(roots.regexp_protocols.iter())
         .chain(roots.subclass_array_proto_roots.iter())
         .chain(roots.subclass_array_ctor_roots.iter())
         .flatten()
