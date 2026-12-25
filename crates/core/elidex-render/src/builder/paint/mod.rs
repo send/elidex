@@ -733,7 +733,8 @@ fn emit_text_marker(
 /// Emit column rules between columns of a multicol container.
 ///
 /// CSS Multi-column L1 §4: column rules are drawn between columns that both
-/// have content. For spanners, rules are not drawn in the spanner area.
+/// have content, in the middle of the gap. For spanners, rules are not drawn in the spanner
+/// area. The columns and `info.segments` count from the content box.
 ///
 /// Writing-mode aware:
 /// - `horizontal-tb`: vertical rules between horizontal columns.
@@ -754,7 +755,7 @@ pub(crate) fn emit_column_rules(
     // (ComputedStyle initialises column_rule_color = color).
     let color = apply_opacity(style.column_rule_color, style.opacity);
 
-    let pb = lb.padding_box();
+    let origin = lb.content.origin;
     let is_horizontal = info.writing_mode.is_horizontal();
 
     for &(actual_count, seg_start, seg_extent) in &info.segments {
@@ -771,8 +772,8 @@ pub(crate) fn emit_column_rules(
 
             if is_horizontal {
                 // Vertical rule line.
-                let rule_x = pb.origin.x + rule_inline_pos;
-                let rule_y = pb.origin.y + seg_start;
+                let rule_x = origin.x + rule_inline_pos;
+                let rule_y = origin.y + seg_start;
                 emit_v_line(
                     style.column_rule_style,
                     rule_y,
@@ -784,8 +785,8 @@ pub(crate) fn emit_column_rules(
                 );
             } else {
                 // Horizontal rule line (vertical writing mode).
-                let rule_y = pb.origin.y + rule_inline_pos;
-                let rule_x = pb.origin.x + seg_start;
+                let rule_y = origin.y + rule_inline_pos;
+                let rule_x = origin.x + seg_start;
                 emit_h_line(
                     style.column_rule_style,
                     rule_x,
