@@ -942,7 +942,7 @@ None is a change this program makes unless the row says so.
 | where a message is deserialized | `structuredClone` and the same-window `postMessage` deserialize at the call, where §2.7.9 and HTML §9.3.3 do it in the posted task, in the target realm; with one realm per VM a page cannot tell | VM-defined |
 | QuotaExceededError | its own interface in Web IDL §2.8.3; the VM builds it as a DOMException and S2a-2 clones it as one | `#11-quotaexceedederror-interface` |
 | %Object.prototype% | exempt from step 24 and serialized by step 25; the VM's is an `Ordinary`, so it is | as specified |
-| a `-0` key | read back from the store as `0`: the bytes hold one zero, as §2.4 compares the two as equal, where §7.3 gives a Number equal to the key's value, sign included | defect, older than this program; not changed |
+| a `-0` key | read back from the store as `0`: the bytes hold one zero, as §2.4 compares the two as equal, where §7.3 gives a Number equal to the key's value, sign included | defect, older than this program; `#11-idb-negative-zero-key-reads-back-as-zero` |
 | a hole in a multiEntry Array (§7.4 multiEntry step 1.5.1 is a plain Get) | skipped: the user agent defines the clone's realm (§4.5 step 9), here one whose `Array.prototype` has no elements | VM-defined |
 | list and empty key paths (§7.1 evaluate steps 1, 2) | read on the record like any other; a store with a key generator has neither, so injection sees one non-empty string | as specified |
 | HTML §2.7.4 steps 14.1, 14.2.5, 20.1, 20.4; §2.7.7 steps 4, 13, 14, 16 | nothing in the VM is shared, resizable, detachable as a platform object, or restricted to an agent cluster | vacuous |
@@ -1045,6 +1045,8 @@ None is a change this program makes unless the row says so.
 
 - **C0.** `vm/host/serialized_value/classify.rs` (NEW directory and file) takes `CloneKind`, `classify` and
   `data_clone_error` from `vm/host/structured_clone.rs`, unchanged: 285 lines moved, no behaviour, no test edited.
+- **Carried from KEY's review.** S2a-1 moves `buffer_source_to_vec`, its error type and `is_buffer_source` from
+  `vm/host/text_encoding.rs` to `vm/host/array_buffer.rs`, whose reads they wrap.
 - **Entry conditions of S2a-1.** C0 merged; the branch stacked on S1. To merge: S1 merged.
 - **Commit order of S2a-1.** First the table and order tests of acceptance 1 and 2 on `clone_value`, and the storage
   bench with its reference number. Then: (i) the path value → record → value, complete, beside `clone_value` and
