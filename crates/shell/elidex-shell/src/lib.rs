@@ -39,8 +39,6 @@ pub mod quota;
 #[cfg(test)]
 mod forced_break_tests;
 #[cfg(test)]
-mod generated_text_tests;
-#[cfg(test)]
 mod inline_form_control_tests;
 #[cfg(test)]
 mod inline_level_tests;
@@ -52,6 +50,8 @@ mod net_test_support;
 mod render_constructs_cells;
 #[cfg(test)]
 mod render_constructs_effects;
+#[cfg(test)]
+mod selector_input_tests;
 #[cfg(test)]
 mod slot_projection_tests;
 #[cfg(test)]

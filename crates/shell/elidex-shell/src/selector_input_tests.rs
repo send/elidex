@@ -1,6 +1,6 @@
-//! `::before` and `::after` text is not in the document tree, so neither `dir=auto` nor `:empty`
-//! reads it. The text stays on its element until the next cascade reaches that element, so a
-//! reader above it, or before it, would see the text of the frame before.
+//! The direction and the selectors read what the document says, not what an earlier cascade left
+//! on it. `::before` and `::after` text is not in the document tree, and it stays on its element
+//! until the next cascade reaches that element. Whether an element is a link follows its `href`.
 
 use elidex_plugin::{ComputedStyle, Direction, Display};
 
@@ -73,4 +73,22 @@ fn empty_counts_no_generated_text() {
          if (document.querySelectorAll('b:empty').length !== 1) throw Error('authored')",
     );
     assert_eq!(displays(&p), [Display::Block, Display::Inline], "text");
+}
+
+#[test]
+fn link_follows_the_href_attribute() {
+    let mut p = build_pipeline_interactive(
+        "<a id=a href=x>a</a><a id=b>b</a>",
+        "a{display:inline} a:link{display:block}",
+    );
+    let displays = |p: &PipelineResult| ["a", "b"].map(|id| style(p, id, |s| s.display));
+    assert_eq!(displays(&p), [Display::Block, Display::Inline], "load");
+    frame(
+        &mut p,
+        "const [a, b] = ['a', 'b'].map((id) => document.getElementById(id));
+         a.removeAttribute('href'); b.setAttribute('href', 'x');
+         const links = document.querySelectorAll(':link');
+         if (links.length !== 1 || links[0] !== b) throw Error('before a cascade')",
+    );
+    assert_eq!(displays(&p), [Display::Inline, Display::Block], "swapped");
 }
