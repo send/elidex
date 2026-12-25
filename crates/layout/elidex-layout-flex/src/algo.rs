@@ -5,6 +5,7 @@ use elidex_layout_block::{clamp_min_max, total_gap, LayoutInput, SizeOrigin};
 use elidex_plugin::{AlignItems, CssSize, EdgeSizes, FlexWrap, Point, Size};
 
 use super::align::compute_justify_offsets;
+use super::main_size::ContainerSizing;
 use elidex_layout_block::content_alignment::ContentAlignment;
 
 use super::{rounds::Strut, FlexContext, FlexItem};
@@ -141,6 +142,15 @@ pub(crate) fn layout_items_cross(
             }
             continue;
         }
+        // CSS Flexbox 1 §9.8 item 3. The single line already has its
+        // width. Nothing uses the measured width of a stretched item
+        // before stretch sets it again, even in the first collapse round.
+        if !ctx.horizontal && ctx.wrap == FlexWrap::Nowrap && item.stretches() {
+            if let ContainerSizing::Known(width) = ctx.cross_sizing {
+                item.final_cross = stretched_cross(item, width);
+                continue;
+            }
+        }
         let child_containing = if ctx.horizontal {
             item.final_main
         } else {
@@ -219,6 +229,11 @@ pub(crate) fn line_metrics(items: &[FlexItem], ctx: &FlexContext) -> (f32, Optio
     (size.max(above + below), Some(distance))
 }
 
+fn stretched_cross(item: &FlexItem, line_cross: f32) -> f32 {
+    let content = (line_cross - item.margin_cross - item.pb_cross).max(0.0);
+    clamp_min_max(content, item.min_cross, item.max_cross) + item.pb_cross
+}
+
 pub(crate) fn stretch_items(
     items: &mut [FlexItem],
     line_ranges: &[(usize, usize)],
@@ -228,9 +243,7 @@ pub(crate) fn stretch_items(
         let line_cross = line_cross_sizes[idx];
         for item in &mut items[start..end] {
             if item.stretches() {
-                let content = (line_cross - item.margin_cross - item.pb_cross).max(0.0);
-                item.final_cross =
-                    clamp_min_max(content, item.min_cross, item.max_cross) + item.pb_cross;
+                item.final_cross = stretched_cross(item, line_cross);
             }
         }
     }

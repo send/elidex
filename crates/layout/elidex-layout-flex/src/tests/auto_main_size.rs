@@ -252,15 +252,9 @@ fn nested_columns_are_laid_out_this_often() {
     let powers = |base: usize| (1..=8).map(|n| base.pow(n)).collect::<Vec<_>>();
     let zero = FlexBasis::Length(0.);
     for (basis, grow, min, nested, blocks) in [
-        (
-            &zero,
-            1.,
-            Dimension::ZERO,
-            (1..=8).map(|n| 2_usize.pow(n + 1) - 1).collect(),
-            powers(2),
-        ),
-        (&zero, 1., Dimension::Auto, powers(3), powers(2)),
-        (&FlexBasis::Auto, 0., Dimension::ZERO, powers(3), powers(2)),
+        (&zero, 1., Dimension::ZERO, (2..=9).collect(), powers(2)),
+        (&zero, 1., Dimension::Auto, powers(2), powers(2)),
+        (&FlexBasis::Auto, 0., Dimension::ZERO, powers(2), powers(2)),
     ] {
         let item = ComputedStyle {
             display: Display::Block,
