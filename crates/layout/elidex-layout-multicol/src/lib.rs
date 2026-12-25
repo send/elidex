@@ -10,8 +10,8 @@ mod fill;
 use elidex_ecs::{EcsDom, Entity, InColumn, InlineFlow, InlineFragment};
 use elidex_layout_block::block::{inline_geometry, AxisSizing, InlineGeometry};
 use elidex_layout_block::{
-    clamp_min_max, composed_children_flat, resolve_dimension_value, resolve_padding,
-    sanitize_border, FormattingDispatch, LayoutInput, LayoutOutcome,
+    clamp_min_max, composed_children_flat, helpers::is_text_node, resolve_dimension_value,
+    resolve_padding, sanitize_border, FormattingDispatch, LayoutInput, LayoutOutcome,
 };
 use elidex_plugin::{
     ColumnFill, ColumnSpan, ComputedStyle, CssSize, Display, Float, LayoutBox, MulticolInfo, Point,
@@ -345,7 +345,14 @@ fn commit_columns(
             .entry(snap.entity)
             .or_insert_with(|| composed_children_flat(dom, snap.entity));
         for child in children.drain(first.min(children.len())..) {
-            let _ = dom.world_mut().insert_one(child, InColumn(column));
+            if !is_text_node(dom, child) {
+                let _ = dom.world_mut().insert_one(child, InColumn(column));
+            } else if let Ok(mut flow) = dom.world_mut().get::<&mut InlineFlow>(child) {
+                // A whole run that begins here. That of a run that breaks is written below.
+                for lines in &mut flow.fragments {
+                    lines.column = Some(column);
+                }
+            }
         }
     }
     let mut flows: HashMap<Entity, Vec<InlineFragment>> = HashMap::new();

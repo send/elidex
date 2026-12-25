@@ -190,6 +190,18 @@ fn lines_and_blocks_in_a_broken_block() {
         &format!("{FIRST} A 0,0 20x20;"),
     ];
     pages.page("44", &filled(2), c(IN_FRONT, content), &want);
+    // Derived. Whole runs that begin with a text, one of them in a box that is no box.
+    let run = || text("1");
+    let no_box = span("D", "display:contents", run());
+    let content = [run(), blocks(3), no_box, blocks(4), run()].concat();
+    let want = [
+        parts,
+        &format!("{FIRST} b 0: 20 40 60;"),
+        &format!("{SECOND} b 200: 0 20 40 60;"),
+        &format!("{FIRST} t 0: 0 80;"),
+        &format!("{SECOND} t 200: 80;"),
+    ];
+    pages.page("whole runs", &filled(2), c(CLIPS, content), &want);
     pages.done();
 }
 

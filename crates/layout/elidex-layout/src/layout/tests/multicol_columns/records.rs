@@ -369,6 +369,37 @@ fn the_column_of_a_part_in_a_run() {
     assert_eq!(page.places(["A", "Y", "X", "K"]), ["P 0"; 4]);
 }
 
+/// A text has no box, so the column of a whole run that begins with one is on its lines.
+#[test]
+fn a_whole_run_that_begins_with_a_text_has_its_column() {
+    let content = [
+        text("1"),
+        blocks(4),
+        span("D", "display:contents", text("1")),
+        blocks(4),
+        text("1"),
+        span("S", "", text("1")),
+    ];
+    let mut page = laid_out(&filled(2), div("C", "", content.concat()));
+    let of_runs = |page: &Page| -> Vec<Option<u32>> {
+        let world = page.dom.world();
+        let texts = page.entries.iter().filter_map(|entry| {
+            assert!(
+                !matches!(entry.part, Part::Text) || world.get::<&InColumn>(entry.entity).is_err()
+            );
+            world.get::<&InlineFlow>(entry.entity).ok()
+        });
+        texts.map(|flow| flow.fragments[0].column).collect()
+    };
+    assert_eq!(page.fragments("C").len(), 3);
+    assert_eq!(of_runs(&page), [Some(0), Some(1), Some(2)]);
+    // Not the first node of its run, so it has a record.
+    assert_eq!(page.records(["S", "D"]), [Some(2), None]);
+    page.restyle("M", "");
+    page.lay_out();
+    assert_eq!(of_runs(&page), [None; 3]);
+}
+
 /// The lines of a run that begins with an atomic are not all in the column of that one.
 #[test]
 fn the_column_of_a_line_after_an_atomic() {

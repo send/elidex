@@ -89,8 +89,9 @@ pub struct InlineFragment {
     /// [`InlineFlow`] component, not by generation comparison.
     pub generation: u32,
     /// The column of the multicol container in which these lines are, if the run breaks
-    /// between columns: then it has one fragment for each of its columns. `None` for a run
-    /// that is whole; the column of such a run is not recorded.
+    /// between columns: then it has one fragment for each of its columns. Also for a whole run
+    /// that begins with a text directly in a broken box: a text has no box, so it has no
+    /// [`InColumn`](super::InColumn). `None` for every other run.
     pub column: Option<u32>,
     /// This fragment's line boxes in block order, continuation-rebased so the
     /// first kept line sits at the fragmentainer's block-start (absolute,
