@@ -134,10 +134,10 @@ fn inline_boxes_in_a_broken_paragraph() {
     ];
     pages.page("38", &filled(2), p(CLIPS, content), &want);
 
-    let parts = "no clip: P 0,0 200x100; P 200,0 200x60;";
+    let parts = "no clip: P 0,0 200x100;";
+    let next_part = "no clip: P 200,0 200x60;";
     let css = "overflow:hidden;opacity:0.5";
     let word = |css: &str| div("D", &format!("position:relative;{css}"), text("123"));
-    let first = format!("{FIRST} t 0: 20 40 60 80;");
     let short = "in 200,0 200x60:";
     for (page, moved, x) in [
         ("52", "", "0"),
@@ -147,9 +147,9 @@ fn inline_boxes_in_a_broken_paragraph() {
         let content = [span("S", "", word(moved)), text("\n"), lines(7)].concat();
         let want = [
             parts,
-            &first,
+            &format!("{FIRST} t 0: 20 40 60 80; D {x},0 30x20; t {x}: 0 (30 wide);"),
+            next_part,
             &format!("{short} t 200: 0 20 40;"),
-            &format!("{FIRST} D {x},0 30x20; t {x}: 0 (30 wide);"),
         ];
         pages.page(page, &filled(2), p(css, content), &want);
     }
@@ -157,6 +157,7 @@ fn inline_boxes_in_a_broken_paragraph() {
     let want = [
         parts,
         &format!("{FIRST} t 0: 0 20 40 60 80;"),
+        next_part,
         &format!("{short} t 200: 0 40; D 200,20 30x20; t 200: 20 (30 wide);"),
     ];
     pages.page("53", &filled(2), p(css, span("S", "", content)), &want);

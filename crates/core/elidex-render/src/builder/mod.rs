@@ -40,8 +40,7 @@ pub(super) use glyph::{families_as_refs, place_glyphs, place_glyphs_vertical};
 pub(super) use inline::{emit_inline_run, StyledTextSegment};
 pub use paged::{build_paged_display_lists, build_paged_display_lists_interleaved};
 pub(super) use paint::{
-    apply_opacity, emit_background, emit_borders, emit_list_marker_with_counter,
-    find_nearest_layout_box,
+    emit_background, emit_borders, emit_list_marker_with_counter, find_nearest_layout_box,
 };
 pub(super) use text::{compute_text_align_offset, resolve_text_align};
 pub(super) use walk::{walk, PaintContext};
@@ -141,6 +140,18 @@ pub fn build_display_list_with_scroll(
     let mut dl = DisplayList::default();
     let has_scroll = scroll_offset.x.abs() > f32::EPSILON || scroll_offset.y.abs() > f32::EPSILON;
 
+    // Compositing 1 §8.3: the propagated canvas background and the
+    // document are one group, even if the body supplied the background.
+    let screen_root = dom
+        .document_root()
+        .and_then(|doc| dom.first_element_child(doc));
+    let root_alpha = screen_root
+        .and_then(|root| dom.world().get::<&elidex_plugin::ComputedStyle>(root).ok())
+        .filter(|style| style.display != elidex_plugin::Display::None && style.opacity < 1.0)
+        .map(|style| style.opacity);
+    if let Some(alpha) = root_alpha {
+        dl.push(DisplayItem::PushOpacity { alpha });
+    }
     let canvas_source = canvas::paint(dom, has_scroll.then_some(scroll_offset), &mut dl);
     if has_scroll {
         dl.push(DisplayItem::PushScrollOffset { scroll_offset });
@@ -155,6 +166,7 @@ pub fn build_display_list_with_scroll(
         counter_state: CounterState::new(),
         paged: false,
         canvas_source,
+        screen_root,
         expected_generation: None,
         continuation_entities: None,
         columns: columns::PaintColumns::default(),
@@ -175,5 +187,8 @@ pub fn build_display_list_with_scroll(
         dl.push(DisplayItem::PopScrollOffset);
     }
 
+    if root_alpha.is_some() {
+        dl.push(DisplayItem::PopOpacity);
+    }
     dl
 }

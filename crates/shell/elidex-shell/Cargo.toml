@@ -53,6 +53,7 @@ egui-winit.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+elidex-render = { workspace = true, features = ["fixtures"] }
 elidex-shaping = { path = "../../text/elidex-shaping", features = ["fixtures"] }
 image.workspace = true
 elidex-css = { workspace = true, features = ["fixtures"] }

@@ -92,7 +92,7 @@ fn c_slot_gen() {
     let expected = literal("123");
     twice(&mut p, |p| {
         assert_eq!(text(p), expected);
-        for item in p.display_list.iter() {
+        for item in p.display_list.ungrouped_items() {
             if let DisplayItem::Text { color, .. } = item {
                 assert_eq!((color.r, color.g, color.b), (255, 0, 0));
             }

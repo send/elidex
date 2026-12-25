@@ -51,7 +51,7 @@ fn rect(p: &PipelineResult, name: &str) -> Option<Rect> {
 
 /// The start of each text run and its number of glyphs, in paint order.
 fn runs(list: &DisplayList) -> Vec<(usize, Point)> {
-    list.iter()
+    list.ungrouped_items()
         .filter_map(|item| match item {
             DisplayItem::Text { glyphs, .. } => Some((glyphs.len(), glyphs[0].position)),
             _ => None,
@@ -61,7 +61,7 @@ fn runs(list: &DisplayList) -> Vec<(usize, Point)> {
 
 /// The filled rectangles in one of the test colours, in paint order.
 fn fills(list: &DisplayList) -> Vec<([u8; 3], Rect)> {
-    list.iter()
+    list.ungrouped_items()
         .filter_map(|item| match item {
             DisplayItem::SolidRect { rect, color } => Some(([color.r, color.g, color.b], *rect)),
             _ => None,
@@ -745,7 +745,7 @@ fn row_background_layers_paint_back_to_front_in_each_cell() {
     let p = page(GROUPED, "#r1 { color:red; background-image: linear-gradient(currentcolor, red), linear-gradient(blue, blue); background-repeat: no-repeat } td { color:green }");
     let colors: Vec<_> = p
         .display_list
-        .iter()
+        .ungrouped_items()
         .filter_map(|item| match item {
             DisplayItem::LinearGradient { stops, .. } => {
                 let color = stops.first().expect("gradient stop").1;
@@ -771,7 +771,7 @@ fn a_spanning_cell_is_filled_by_the_image_of_its_row() {
         assert_eq!(rect(&p, "a"), Some(Rect::new(0., 0., 40., 60.)));
         let layers: Vec<_> = p
             .display_list
-            .iter()
+            .ungrouped_items()
             .filter_map(|item| match item {
                 DisplayItem::LinearGradient {
                     painting_area,
@@ -920,4 +920,24 @@ fn print_paints_text_and_backgrounds_in_the_cells() {
     let mut expected = cells.map(|cell| (GREEN, cell)).to_vec();
     expected.push((RED, cells[3]));
     assert_eq!(fills(&printed.pages[0]), expected);
+}
+
+#[test]
+fn translucent_row_groups_both_cell_backgrounds_and_their_text() {
+    let p = page(GROUPED, "#r1 { opacity:.5; background:red }");
+    let mut cells = 0;
+    let mut runs = Vec::new();
+    for (item, groups) in p.display_list.grouped_items() {
+        match item {
+            DisplayItem::SolidRect { color, .. } if [color.r, color.g, color.b] == RED => {
+                assert_eq!(groups, [0.5]);
+                assert_eq!(color.a, 255);
+                cells += 1;
+            }
+            DisplayItem::Text { .. } => runs.push(groups),
+            _ => {}
+        }
+    }
+    assert_eq!(cells, 2);
+    assert_eq!(runs, [vec![0.5], vec![0.5], vec![], vec![]]);
 }

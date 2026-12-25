@@ -63,6 +63,8 @@ pub(crate) struct PaintContext<'a> {
     pub(crate) paged: bool,
     /// The element that already contributed its background to the screen canvas.
     pub(crate) canvas_source: Option<Entity>,
+    /// Its opacity encloses the screen canvas as well as the box tree.
+    pub(crate) screen_root: Option<Entity>,
     /// Expected layout generation for per-fragment paged media rendering.
     ///
     /// When `Some(gen)`, the walk skips entities whose `LayoutBox.layout_generation`
@@ -206,6 +208,17 @@ pub(crate) fn walk(
         .is_some_and(|s| s.creates_stacking_context())
         || ctx.dom.get_parent(entity).is_none(); // root is always a SC
 
+    let alpha = style_ref.as_ref().map_or(1.0, |s| s.opacity);
+    let grouped = alpha < 1.0 && ctx.screen_root != Some(entity);
+    let broken = grouped && !fragments.is_empty();
+    let outer_group = if broken {
+        ctx.begin_fragments(entity, &fragments)
+    } else {
+        if grouped {
+            ctx.opacity_boundary(DisplayItem::PushOpacity { alpha });
+        }
+        None
+    };
     let mut has_transform_push = false;
     let outside = ctx.open.len();
     // The box paint runs only with BOTH a LayoutBox and a ComputedStyle (a LayoutBox
@@ -227,6 +240,9 @@ pub(crate) fn walk(
             match element_transform(style, lb, parent_perspective) {
                 TransformResult::BackfaceHidden => {
                     // CSS Transforms L2 §5: back-facing → skip entire subtree.
+                    if grouped {
+                        ctx.opacity_boundary(DisplayItem::PopOpacity);
+                    }
                     ctx.counter_state.pop_scope();
                     return;
                 }
@@ -310,6 +326,12 @@ pub(crate) fn walk(
                 Vector::<f32>::ZERO
             };
 
+            if broken {
+                ctx.select_fragment(fragments[i].fragmentainer);
+            }
+            if i == 0 && style.display == Display::ListItem {
+                maybe_emit_list_marker(ctx, entity);
+            }
             let shown = match (fragments.get(i), &effects) {
                 (Some(node), Some(effects)) => {
                     ctx.open_fragment(node.fragmentainer, effects.matrix(i))
@@ -325,7 +347,6 @@ pub(crate) fn walk(
                         paint_box,
                         style.background_color,
                         radii,
-                        style.opacity,
                         bg_images.as_deref(),
                         style,
                         bg_offset,
@@ -343,14 +364,13 @@ pub(crate) fn walk(
                         super::paint::emit_column_rules(lb, style, &info, ctx.dl);
                     }
                     if let Ok(image_data) = ctx.dom.world().get::<&ImageData>(entity) {
-                        if style.opacity > 0.0 && image_data.width > 0 && image_data.height > 0 {
+                        if image_data.width > 0 && image_data.height > 0 {
                             ctx.dl.push(DisplayItem::Image {
                                 painting_area: lb.content,
                                 pixels: image_data.pixels.clone(),
                                 image_width: image_data.width,
                                 image_height: image_data.height,
                                 pattern: crate::TilePattern::new(lb.content, Size::ZERO, [0.; 4]),
-                                opacity: style.opacity,
                             });
                         }
                     }
@@ -432,6 +452,11 @@ pub(crate) fn walk(
         if single_box && !is_open {
             ctx.close_to(outside);
         }
+        if broken {
+            ctx.finish_fragments(alpha, outer_group);
+        } else if grouped {
+            ctx.opacity_boundary(DisplayItem::PopOpacity);
+        }
         ctx.counter_state.pop_scope();
         return;
     }
@@ -457,6 +482,9 @@ pub(crate) fn walk(
         content(ctx);
     }
 
+    if grouped {
+        ctx.opacity_boundary(DisplayItem::PopOpacity);
+    }
     // CSS counter scope: pop scope on element exit.
     ctx.counter_state.pop_scope();
 }
@@ -534,7 +562,6 @@ fn paint_stacking_context_layers(
 
     // Layer 3: in-flow non-positioned blocks (DOM order).
     for &child in &layers.in_flow_blocks {
-        maybe_emit_list_marker(ctx, child);
         walk_child_with_fixed_check(ctx, child, depth, child_perspective, in_transform);
     }
 
@@ -638,8 +665,6 @@ fn paint_non_sc(
                 );
                 inline_run.clear();
             }
-
-            maybe_emit_list_marker(ctx, child);
 
             // Recurse into block child.
             ctx.paint_child(child, child_perspective, |ctx, perspective, columns| {

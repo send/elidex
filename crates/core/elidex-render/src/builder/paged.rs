@@ -62,6 +62,7 @@ pub fn build_paged_display_lists(
                 counter_state,
                 paged: true,
                 canvas_source: None,
+                screen_root: None,
                 expected_generation: None,
                 continuation_entities: None,
                 columns: super::columns::PaintColumns::default(),
@@ -192,6 +193,7 @@ pub fn build_paged_display_lists_interleaved(
                 counter_state,
                 paged: true,
                 canvas_source: None,
+                screen_root: None,
                 expected_generation: Some(generation),
                 continuation_entities: if continuations.is_empty() {
                     None

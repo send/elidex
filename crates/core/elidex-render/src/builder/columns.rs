@@ -5,7 +5,7 @@ use elidex_layout_block::column_effects::{BoxEffects, ColumnEffects, InColumns, 
 use elidex_layout_block::positioned::ColumnPart;
 use elidex_plugin::transform_math::Perspective;
 
-use super::PaintContext;
+use super::{DisplayItem, PaintContext};
 
 /// The broken boxes around the current box, and which of their effects are open in the
 /// display list.
@@ -13,6 +13,18 @@ use super::PaintContext;
 pub(crate) struct PaintColumns {
     pub(super) effects: ColumnEffects,
     open: Vec<OpenEffects>,
+    /// Only allocated for a broken box that establishes an opacity group.
+    group: Option<Box<FragmentGroup>>,
+}
+
+/// CSS Break 3 §5.5. Background and descendants arrive in different
+/// passes. Accumulate their balanced display-list ranges by fragment.
+pub(super) struct FragmentGroup {
+    owner: Entity,
+    first: u32,
+    active: usize,
+    start: usize,
+    parts: Vec<Vec<DisplayItem>>,
 }
 
 struct OpenEffects {
@@ -22,6 +34,57 @@ struct OpenEffects {
 }
 
 impl PaintContext<'_> {
+    pub(super) fn begin_fragments(
+        &mut self,
+        owner: Entity,
+        nodes: &[&FragmentNode],
+    ) -> Option<Box<FragmentGroup>> {
+        self.close_effects(0);
+        self.columns.group.replace(Box::new(FragmentGroup {
+            owner,
+            first: nodes[0].fragmentainer,
+            active: 0,
+            start: self.dl.len(),
+            parts: (0..nodes.len()).map(|_| Vec::new()).collect(),
+        }))
+    }
+
+    pub(super) fn select_fragment(&mut self, column: u32) {
+        let Some(group) = &self.columns.group else {
+            return;
+        };
+        // As in BoxEffects::at, columns past the last use the last fragment.
+        let index = column
+            .checked_sub(group.first)
+            .map_or(usize::MAX, |i| i as usize)
+            .min(group.parts.len() - 1);
+        if index == group.active {
+            return;
+        }
+        self.close_effects(0);
+        if let Some(group) = &mut self.columns.group {
+            group.parts[group.active].extend(self.dl.0.drain(group.start..));
+            group.active = index;
+        }
+    }
+
+    pub(super) fn finish_fragments(&mut self, alpha: f32, outer: Option<Box<FragmentGroup>>) {
+        self.close_effects(0);
+        let Some(mut group) = std::mem::replace(&mut self.columns.group, outer) else {
+            return;
+        };
+        group.parts[group.active].extend(self.dl.0.drain(group.start..));
+        for (index, mut items) in group.parts.into_iter().enumerate() {
+            if items.is_empty() {
+                continue;
+            }
+            self.select_fragment(group.first + u32::try_from(index).expect("column index"));
+            self.opacity_boundary(DisplayItem::PushOpacity { alpha });
+            self.dl.0.append(&mut items);
+            self.opacity_boundary(DisplayItem::PopOpacity);
+        }
+    }
+
     /// Close all but the outermost `keep` effects.
     fn close_effects(&mut self, keep: usize) {
         if let Some(outside) = self.columns.open.get(keep).map(|open| open.outside) {
@@ -32,6 +95,15 @@ impl PaintContext<'_> {
 
     /// Open exactly these effects. Those that are open from the part before stay open.
     pub(super) fn open_exactly(&mut self, part: &PartEffects) {
+        if let Some(group) = &self.columns.group {
+            if let Some(column) = part
+                .boxes
+                .iter()
+                .find_map(|&((entity, column), _)| column.filter(|_| entity == group.owner))
+            {
+                self.select_fragment(column);
+            }
+        }
         let both = self.columns.open.iter().zip(&part.boxes);
         let same = both.take_while(|(open, (key, _))| open.key == *key).count();
         self.close_effects(same);
@@ -110,7 +182,12 @@ impl PaintContext<'_> {
     /// Paint the content of a broken or open box with `paint`.
     pub(super) fn paint_content(&mut self, effects: BoxEffects, paint: impl FnOnce(&mut Self)) {
         let entity = effects.entity();
-        let pushed = self.columns.effects.push(effects);
+        let grouped = self
+            .columns
+            .group
+            .as_ref()
+            .is_some_and(|group| group.owner == entity);
+        let pushed = self.columns.effects.push_for_parts(effects, grouped);
         paint(self);
         if !pushed {
             return;

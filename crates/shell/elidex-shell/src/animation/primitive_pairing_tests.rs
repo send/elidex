@@ -6,7 +6,7 @@ use elidex_render::DisplayItem;
 fn check_frame(p: &mut PipelineResult, target: Entity, left: f64, right: f64, probes: [f32; 2]) {
     let mut affine = None;
     let mut bounds = None;
-    for item in p.display_list.iter() {
+    for item in p.display_list.ungrouped_items() {
         match item {
             DisplayItem::PushTransform { affine: transform } => affine = Some(*transform),
             DisplayItem::PopTransform => affine = None,

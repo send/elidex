@@ -18,7 +18,8 @@ use elidex_text::FontDatabase;
 use crate::display_list::DisplayList;
 
 use super::inline::{
-    emit_text_segment, emit_vertical_text_segment, vertical_text_orientation, StyledTextSegment,
+    emit_text_segment, emit_vertical_text_segment, vertical_text_orientation, InlineGroups,
+    StyledTextSegment,
 };
 use super::{bidi_visual_order, walk, PaintContext};
 
@@ -80,6 +81,7 @@ pub(super) fn fragment_matches_page(frag: &InlineFragment, expected: Option<u32>
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_inline_flow(
     ctx: &mut PaintContext,
+    parent: Entity,
     first: Entity,
     writing_mode: WritingMode,
     text_orientation: TextOrientation,
@@ -97,6 +99,8 @@ pub(super) fn emit_inline_flow(
     let expected = ctx.expected_generation;
     // Atomic members collected here, walked after the `InlineFlow` borrow drops.
     let mut atomics: Vec<Entity> = Vec::new();
+    let mut groups = InlineGroups::default();
+    let in_columns = !ctx.columns.effects.is_empty();
     {
         // Copy the shared `&EcsDom` out so reads borrow the DOM (not `ctx`), leaving
         // `ctx.font_db`/`dl` free for the text emit (disjoint fields).
@@ -104,7 +108,6 @@ pub(super) fn emit_inline_flow(
         let Ok(flow) = dom.world().get::<&InlineFlow>(first) else {
             return;
         };
-        let in_columns = !ctx.columns.effects.is_empty();
         // The column whose effects are open, and whether anything of it is seen.
         let mut opened = None;
         for (column, line) in flow
@@ -116,7 +119,10 @@ pub(super) fn emit_inline_flow(
             if in_columns {
                 let is_seen = match opened {
                     Some((of, is_seen)) if of == column => is_seen,
-                    _ => ctx.open_effects(ColumnPart::Line(first, column)).is_some(),
+                    _ => {
+                        groups.close(|item| ctx.opacity_boundary(item));
+                        ctx.open_effects(ColumnPart::Line(first, column)).is_some()
+                    }
                 };
                 opened = Some((column, is_seen));
                 if !is_seen {
@@ -137,33 +143,23 @@ pub(super) fn emit_inline_flow(
                     InlineFlowRun::AtomicBox { entity, .. } => atomics.push(*entity),
                 }
             }
-            // UAX #9 L2 visual reorder (logical → visual) of this line's `Text` runs,
-            // under the IFC parent's paragraph direction. Fast path: under an **LTR**
-            // base, a line with NO strong-RTL character never reorders (every run
-            // resolves to the even base level 0), so skip the adapter allocation + bidi
-            // analysis and paint logical — the overwhelmingly common case, zero
-            // overhead. The fast path is gated on `direction == Ltr` because under an
-            // **RTL** base even neutral-only runs (punctuation/spaces) inherit the odd
-            // paragraph level and can be reordered by L2, which `text_has_rtl` (strong
-            // R/AL/AN only) would miss — so an RTL container always runs bidi. Otherwise
-            // build the `(text, idx)` adapter the legacy path also feeds
-            // `bidi_visual_order` — from `Text` runs ONLY (atomics excluded → no
-            // cross-type index confusion) — and reorder unless the result is still
-            // identity (e.g. a single run, or no actual L2 swap).
-            let needs_bidi = direction == Direction::Rtl
-                || text_runs
-                    .iter()
-                    .any(|&(_, text, _)| elidex_text::text_has_rtl(text));
-            let order = needs_bidi
-                .then(|| {
-                    let adapter: Vec<(String, usize)> = text_runs
-                        .iter()
-                        .enumerate()
-                        .map(|(i, (_, text, _))| ((*text).to_string(), i))
-                        .collect();
-                    bidi_visual_order(&adapter, direction)
-                })
-                .filter(|order| order.iter().enumerate().any(|(i, &vi)| i != vi));
+            let order = visual_order(&text_runs, direction);
+            let mut emit = |entity, text: &str, cursor: &mut f32| {
+                groups.switch(dom, parent, Some(entity), |item| ctx.opacity_boundary(item));
+                emit_flow_text_run(
+                    dom,
+                    entity,
+                    text,
+                    cursor,
+                    vertical,
+                    orient,
+                    line.block_start,
+                    line.block_size,
+                    line.justify_word_spacing,
+                    ctx.font_db,
+                    ctx.dl,
+                );
+            };
             if let Some(order) = order {
                 // The line needs reorder: paint runs in visual order from the line's
                 // visual inline-start, the shared cursor advancing by each run's shaped
@@ -186,19 +182,7 @@ pub(super) fn emit_inline_flow(
                 let mut cursor = line_start;
                 for &vi in &order {
                     let (entity, text, _) = text_runs[vi];
-                    emit_flow_text_run(
-                        dom,
-                        entity,
-                        text,
-                        &mut cursor,
-                        vertical,
-                        orient,
-                        line.block_start,
-                        line.block_size,
-                        line.justify_word_spacing,
-                        ctx.font_db,
-                        ctx.dl,
-                    );
+                    emit(entity, text, &mut cursor);
                 }
             } else {
                 // Logical order (LTR fast path, single RTL run, or empty line): paint
@@ -206,31 +190,62 @@ pub(super) fn emit_inline_flow(
                 // LTR regression. The cursor is reset per run (positions are absolute).
                 for &(entity, text, inline_start) in &text_runs {
                     let mut cursor = inline_start;
-                    emit_flow_text_run(
-                        dom,
-                        entity,
-                        text,
-                        &mut cursor,
-                        vertical,
-                        orient,
-                        line.block_start,
-                        line.block_size,
-                        line.justify_word_spacing,
-                        ctx.font_db,
-                        ctx.dl,
-                    );
+                    emit(entity, text, &mut cursor);
                 }
             }
         }
+    }
+    if in_columns {
+        groups.close(|item| ctx.opacity_boundary(item));
     }
     // Paint each atomic inline-level box by walking it at its (layout-repositioned)
     // `LayoutBox` — the same depth/perspective/in_transform a block child gets
     // (`paint_non_sc` walks block children at `depth + 1`).
     for atomic in atomics {
         ctx.paint_child(atomic, child_perspective, |ctx, perspective, columns| {
+            // The atomic box opens its own group in walk, but its inline
+            // ancestors have no walk frame. The column effects must surround
+            // the group, so finish it here if those effects may change.
+            groups.switch(ctx.dom, parent, ctx.dom.flat_tree_parent(atomic), |item| {
+                ctx.opacity_boundary(item);
+            });
             walk(ctx, atomic, depth + 1, perspective, in_transform, columns);
+            if in_columns {
+                groups.close(|item| ctx.opacity_boundary(item));
+            }
         });
     }
+    groups.close(|item| ctx.opacity_boundary(item));
+}
+
+// UAX #9 L2 visual reorder (logical → visual) of this line's `Text` runs,
+// under the IFC parent's paragraph direction. Fast path: under an **LTR**
+// base, a line with NO strong-RTL character never reorders (every run
+// resolves to the even base level 0), so skip the adapter allocation + bidi
+// analysis and paint logical — the overwhelmingly common case, zero
+// overhead. The fast path is gated on `direction == Ltr` because under an
+// **RTL** base even neutral-only runs (punctuation/spaces) inherit the odd
+// paragraph level and can be reordered by L2, which `text_has_rtl` (strong
+// R/AL/AN only) would miss — so an RTL container always runs bidi. Otherwise
+// build the `(text, idx)` adapter the legacy path also feeds
+// `bidi_visual_order` — from `Text` runs ONLY (atomics excluded → no
+// cross-type index confusion) — and reorder unless the result is still
+// identity (e.g. a single run, or no actual L2 swap).
+fn visual_order(text_runs: &[(Entity, &str, f32)], direction: Direction) -> Option<Vec<usize>> {
+    let needs_bidi = direction == Direction::Rtl
+        || text_runs
+            .iter()
+            .any(|&(_, text, _)| elidex_text::text_has_rtl(text));
+    needs_bidi
+        .then(|| {
+            let adapter: Vec<(String, usize)> = text_runs
+                .iter()
+                .enumerate()
+                .map(|(i, (_, text, _))| ((*text).to_string(), i))
+                .collect();
+            bidi_visual_order(&adapter, direction)
+        })
+        .filter(|order| order.iter().enumerate().any(|(i, &vi)| i != vi))
 }
 
 /// Paint one `InlineFlow` `Text` run at `cursor` (the inline-axis pen), advancing it
@@ -264,7 +279,7 @@ fn emit_flow_text_run(
     let visible = style.visibility == Visibility::Visible;
     // Style-only segment: the collapsed text comes from the flow member (`text`),
     // so the segment's own text field is unused.
-    let mut seg = StyledTextSegment::from_style(String::new(), &style);
+    let mut seg = StyledTextSegment::from_style(entity, String::new(), &style);
     seg.text_transform = TextTransform::None;
     if vertical {
         // Vertical text is start-aligned (no inter-word justification on the block

@@ -49,6 +49,13 @@ impl TilePattern {
 /// A single paint operation in the display list.
 #[derive(Clone, Debug)]
 pub enum DisplayItem {
+    /// CSS Color 4 §3.3. Start an isolated group, including descendants.
+    PushOpacity {
+        /// Alpha applied once when the completed group is composited.
+        alpha: f32,
+    },
+    /// Composite the current group into the enclosing one.
+    PopOpacity,
     /// Fill a rectangle with a solid color.
     SolidRect {
         /// The rectangle to fill.
@@ -88,8 +95,6 @@ pub enum DisplayItem {
         image_width: u32,
         /// Image height in pixels.
         image_height: u32,
-        /// Element opacity (0.0–1.0).
-        opacity: f32,
     },
     /// Draw a linear gradient.
     LinearGradient {
@@ -103,8 +108,6 @@ pub enum DisplayItem {
         stops: Vec<(f32, CssColor)>,
         /// Whether this is a repeating gradient.
         repeating: bool,
-        /// Element opacity (0.0–1.0).
-        opacity: f32,
     },
     /// Draw a radial gradient.
     RadialGradient {
@@ -120,8 +123,6 @@ pub enum DisplayItem {
         stops: Vec<(f32, CssColor)>,
         /// Whether this is a repeating gradient.
         repeating: bool,
-        /// Element opacity (0.0–1.0).
-        opacity: f32,
     },
     /// Draw a conic gradient.
     ConicGradient {
@@ -139,8 +140,6 @@ pub enum DisplayItem {
         stops: Vec<(f32, CssColor)>,
         /// Whether this is a repeating gradient.
         repeating: bool,
-        /// Element opacity (0.0–1.0).
-        opacity: f32,
     },
     /// Draw a border ring between an outer and inner rounded rectangle.
     /// Used when border-radius is set with uniform border color.
@@ -242,6 +241,54 @@ impl DisplayList {
     /// Iterate over display items in painter's order.
     pub fn iter(&self) -> impl Iterator<Item = &DisplayItem> {
         self.0.iter()
+    }
+
+    /// Inspect commands in painter's order with the opacity groups that enclose
+    /// each command, outermost first. For fixture assertions only. The individual
+    /// alphas are not multipliers on the paint colors (CSS Color 4 §3.3).
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn grouped_items(&self) -> impl Iterator<Item = (&DisplayItem, Vec<f32>)> {
+        let mut groups = Vec::new();
+        let mut out = Vec::new();
+        for item in &self.0 {
+            match item {
+                DisplayItem::PushOpacity { alpha } => groups.push(*alpha),
+                DisplayItem::PopOpacity => {
+                    groups.pop().expect("unmatched opacity end");
+                }
+                DisplayItem::SolidRect { .. }
+                | DisplayItem::RoundedRect { .. }
+                | DisplayItem::StrokedRoundedRect { .. }
+                | DisplayItem::RoundedBorderRing { .. }
+                | DisplayItem::StyledBorderSegment { .. }
+                | DisplayItem::Image { .. }
+                | DisplayItem::LinearGradient { .. }
+                | DisplayItem::RadialGradient { .. }
+                | DisplayItem::ConicGradient { .. }
+                | DisplayItem::PushClip { .. }
+                | DisplayItem::PopClip
+                | DisplayItem::PushTransform { .. }
+                | DisplayItem::PopTransform
+                | DisplayItem::PushScrollOffset { .. }
+                | DisplayItem::PopScrollOffset
+                | DisplayItem::SubDisplayList { .. }
+                | DisplayItem::Text { .. } => out.push((item, groups.clone())),
+            }
+        }
+        assert!(groups.is_empty(), "unclosed opacity group");
+        out.into_iter()
+    }
+
+    /// Inspect a fixture that expects no opacity groups around its commands.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn ungrouped_items(&self) -> impl Iterator<Item = &DisplayItem> {
+        self.grouped_items().map(|(item, groups)| {
+            assert!(
+                groups.is_empty(),
+                "unexpected groups {groups:?} around {item:?}"
+            );
+            item
+        })
     }
 
     /// Returns the number of display items.

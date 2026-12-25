@@ -53,7 +53,7 @@ fn rect(p: &PipelineResult, name: &str) -> Rect {
 fn text_start(p: &PipelineResult, glyphs: usize) -> Point {
     let starts: Vec<Point> = p
         .display_list
-        .iter()
+        .ungrouped_items()
         .filter_map(|item| match item {
             DisplayItem::Text { glyphs: run, .. } if run.len() == glyphs => Some(run[0].position),
             _ => None,
@@ -65,7 +65,7 @@ fn text_start(p: &PipelineResult, glyphs: usize) -> Point {
 
 /// The areas pictures are painted into.
 fn pictures(list: &DisplayList) -> Vec<Rect> {
-    list.iter()
+    list.ungrouped_items()
         .filter_map(|item| match item {
             DisplayItem::Image { painting_area, .. } => Some(*painting_area),
             _ => None,
@@ -252,7 +252,7 @@ fn an_iframe_stays_between_the_words_with_its_page() {
     assert_eq!(found.size, Size::new(300., 150.));
     let lists: Vec<Rect> = p
         .display_list
-        .iter()
+        .ungrouped_items()
         .filter_map(|item| match item {
             DisplayItem::SubDisplayList { clip, list, .. } if Arc::ptr_eq(list, &inner) => {
                 Some(*clip)

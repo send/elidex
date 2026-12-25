@@ -72,6 +72,7 @@ fn paged_consume_paints_only_matching_generation() {
         counter_state: elidex_style::counter::CounterState::new(),
         paged: true,
         canvas_source: None,
+        screen_root: None,
         expected_generation: Some(2),
         continuation_entities: None,
         columns: super::super::super::columns::PaintColumns::default(),

@@ -240,28 +240,6 @@ fn background_without_border_radius_emits_solid_rect() {
     ));
 }
 
-#[test]
-fn opacity_cases() {
-    use elidex_plugin::CssColor;
-    let cases: &[(CssColor, f32, u8)] = &[
-        (CssColor::new(255, 0, 0, 200), 0.5, 100),
-        (CssColor::RED, 0.0, 0),
-        (CssColor::RED, 1.0, 255),
-    ];
-    for &(color, opacity, expected_a) in cases {
-        let result = apply_opacity(color, opacity);
-        assert_eq!(
-            result.a, expected_a,
-            "opacity={opacity}, color.a={}",
-            color.a
-        );
-        // RGB channels should be preserved.
-        assert_eq!(result.r, color.r);
-        assert_eq!(result.g, color.g);
-        assert_eq!(result.b, color.b);
-    }
-}
-
 /// When both `border-radius` and uniform `border` are set, a single
 /// `RoundedBorderRing` item is emitted instead of 4 axis-aligned `SolidRect`.
 #[test]
@@ -535,7 +513,7 @@ fn no_image_data_no_image_item() {
 }
 
 #[test]
-fn image_opacity_zero_skipped() {
+fn image_in_zero_opacity_group() {
     let (mut dom, img) = setup_block_element(
         elidex_plugin::ComputedStyle {
             display: elidex_plugin::Display::Block,
@@ -559,11 +537,14 @@ fn image_opacity_zero_skipped() {
 
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
-    let image_count =
-        dl.0.iter()
-            .filter(|i| matches!(i, crate::display_list::DisplayItem::Image { .. }))
-            .count();
-    assert_eq!(image_count, 0);
+    assert!(matches!(
+        dl.0.as_slice(),
+        [
+            DisplayItem::PushOpacity { alpha: 0.0 },
+            DisplayItem::Image { .. },
+            DisplayItem::PopOpacity
+        ]
+    ));
 }
 
 // ---------------------------------------------------------------------------

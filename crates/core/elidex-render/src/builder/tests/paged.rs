@@ -128,7 +128,7 @@ fn page_margin_box_items() {
         .is_some()
     {
         let text_items: Vec<_> = paged_dl.pages[0]
-            .iter()
+            .ungrouped_items()
             .filter(|i| matches!(i, crate::display_list::DisplayItem::Text { .. }))
             .collect();
         assert!(
@@ -237,7 +237,7 @@ fn margin_box_with_background_color() {
 
     // Should have at least a SolidRect (background) item.
     let rect_items: Vec<_> = paged_dl.pages[0]
-        .iter()
+        .ungrouped_items()
         .filter(|i| matches!(i, crate::display_list::DisplayItem::SolidRect { .. }))
         .collect();
     assert!(
@@ -270,7 +270,7 @@ fn margin_box_with_border() {
 
     // Should have a SolidRect for the bottom border.
     let rect_items: Vec<_> = paged_dl.pages[0]
-        .iter()
+        .ungrouped_items()
         .filter(|i| matches!(i, crate::display_list::DisplayItem::SolidRect { .. }))
         .collect();
     assert!(
@@ -314,6 +314,7 @@ fn continued_block_paints_each_child_and_page_counter_once() {
     let (mut dom, block) = setup_block_element(
         ComputedStyle {
             display: Display::Block,
+            opacity: 0.5,
             counter_increment: vec![("page".into(), 10)],
             ..Default::default()
         },
@@ -353,7 +354,7 @@ fn continued_block_paints_each_child_and_page_counter_once() {
         (CssColor::BLUE, two.as_slice()),
     ]) {
         let commands: Vec<_> = page.iter().collect();
-        let [DisplayItem::SolidRect { rect, color }, DisplayItem::PushClip { rect: clip, radii }, DisplayItem::PopClip, DisplayItem::Text {
+        let [DisplayItem::PushOpacity { alpha: 0.5 }, DisplayItem::SolidRect { rect, color }, DisplayItem::PushClip { rect: clip, radii }, DisplayItem::PopClip, DisplayItem::PopOpacity, DisplayItem::Text {
             glyphs, font_size, ..
         }] = commands.as_slice()
         else {
@@ -477,7 +478,7 @@ fn continued_percentage_width_tracks_the_page_in_count_and_paint() {
     {
         assert_eq!(counted[i].page_number, i + 1);
         assert_eq!(counted[i].layout_box.content.size.width, width);
-        assert!(painted.pages[i].iter().any(|item| matches!(item, DisplayItem::SolidRect{rect,color:c} if *c==color && rect.size.width==width)));
+        assert!(painted.pages[i].ungrouped_items().any(|item| matches!(item, DisplayItem::SolidRect{rect,color:c} if *c==color && rect.size.width==width)));
     }
     assert_eq!(
         dom.world().get::<&ComputedStyle>(root).unwrap().width,

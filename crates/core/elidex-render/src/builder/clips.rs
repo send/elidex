@@ -19,6 +19,27 @@ pub(crate) enum Open {
 }
 
 impl PaintContext<'_> {
+    /// Put the group outside the trailing clips. An absolutely positioned
+    /// descendant can leave any of these clips (CSS 2 §11.1.1) without
+    /// leaving the opacity group. Transforms establish a containing block.
+    pub(super) fn opacity_boundary(&mut self, item: DisplayItem) {
+        if !matches!(self.open.last(), Some(Open::Clip(..))) {
+            self.dl.push(item);
+            return;
+        }
+        let clips = self
+            .open
+            .iter()
+            .rev()
+            .take_while(|effect| matches!(effect, Open::Clip(..)))
+            .count();
+        let keep = self.open.len() - clips;
+        let left = self.open.split_off(keep);
+        self.dl.0.extend(left.iter().map(|_| DisplayItem::PopClip));
+        self.dl.push(item);
+        self.open_again(left);
+    }
+
     /// Open this matrix, if it does anything.
     pub(super) fn open_transform(&mut self, affine: [f64; 6]) {
         if !is_affine_identity(&affine) {

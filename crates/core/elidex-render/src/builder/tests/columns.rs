@@ -203,6 +203,7 @@ impl Page {
 
     fn painted(&self, list: &DisplayList) -> Vec<Painted> {
         let mut out = Vec::new();
+        let mut groups = Vec::new();
         let mut matrices = vec![IDENTITY];
         let mut clips: Vec<Rect> = Vec::new();
         for item in &list.0 {
@@ -217,6 +218,13 @@ impl Page {
                 });
             };
             match item {
+                DisplayItem::PushOpacity { alpha } => {
+                    assert!((0.0..1.0).contains(alpha));
+                    groups.push((matrices.len(), clips.len()));
+                }
+                DisplayItem::PopOpacity => {
+                    assert_eq!(groups.pop(), Some((matrices.len(), clips.len())));
+                }
                 DisplayItem::PushTransform { affine } => {
                     matrices.push(mul_affine(matrix, *affine));
                 }
@@ -272,9 +280,16 @@ impl Page {
                     let (x, y) = (f64::from(scroll_offset.x), f64::from(scroll_offset.y));
                     matrices.push(mul_affine(matrix, [1.0, 0.0, 0.0, 1.0, -x, -y]));
                 }
-                other => panic!("{other:?}"),
+                DisplayItem::StrokedRoundedRect { .. }
+                | DisplayItem::LinearGradient { .. }
+                | DisplayItem::RadialGradient { .. }
+                | DisplayItem::ConicGradient { .. }
+                | DisplayItem::RoundedBorderRing { .. }
+                | DisplayItem::StyledBorderSegment { .. }
+                | DisplayItem::SubDisplayList { .. } => panic!("{item:?}"),
             }
         }
+        assert!(groups.is_empty());
         assert_eq!((matrices.len(), clips.len()), (1, 0), "all is closed");
         out
     }
@@ -449,4 +464,52 @@ impl Differences {
     fn done(self) {
         assert!(self.0.is_empty(), "{}", self.0);
     }
+}
+
+#[test]
+fn opacity_groups_each_fragment_with_its_own_children() {
+    for css in [
+        "opacity:.5",
+        "opacity:.5;overflow:hidden;transform:rotate(180deg)",
+    ] {
+        let page = Page::laid_out(&filled(2), div("C", css, blocks(10)));
+        let list = build_display_list(&page.dom, &page.fonts);
+        let painted = page.painted(&list);
+        let mut groups = Vec::new();
+        let mut current = None;
+        for item in &list.0 {
+            match item {
+                DisplayItem::PushOpacity { alpha } => {
+                    assert_eq!(*alpha, 0.5);
+                    assert!(current.replace(0).is_none());
+                }
+                DisplayItem::SolidRect { .. } => *current.as_mut().unwrap() += 1,
+                DisplayItem::PopOpacity => groups.push(current.take().unwrap()),
+                _ => {}
+            }
+        }
+        assert_eq!(groups, [6, 6]);
+        for (column, items) in painted.as_chunks::<6>().0.iter().enumerate() {
+            assert_eq!(items[0].what, "C");
+            let x = if column == 0 { 0. } else { 200. };
+            assert!(items.iter().all(|p| p.rect.origin.x == x));
+        }
+    }
+}
+
+#[test]
+fn nested_opacity_groups_follow_each_fragment() {
+    let page = Page::laid_out(
+        &filled(2),
+        div("C", "opacity:.5", div("W", "opacity:.25", blocks(10))),
+    );
+    let list = build_display_list(&page.dom, &page.fonts);
+    let fills: Vec<_> = list
+        .grouped_items()
+        .filter_map(|(item, groups)| {
+            matches!(item, DisplayItem::SolidRect { .. }).then_some(groups)
+        })
+        .collect();
+    let column = [vec![vec![0.5]], vec![vec![0.5, 0.25]; 6]].concat();
+    assert_eq!(fills, [column.clone(), column].concat());
 }

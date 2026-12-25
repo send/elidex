@@ -15,8 +15,8 @@ use crate::display_list::{DisplayItem, DisplayList};
 use super::inline_flow::{emit_inline_flow, fragment_matches_page};
 use super::text::shape_segment;
 use super::{
-    apply_opacity, bidi_visual_order, collapse_segments, compute_text_align_offset,
-    find_nearest_layout_box, place_glyphs, place_glyphs_vertical, resolve_text_align, PaintContext,
+    bidi_visual_order, collapse_segments, compute_text_align_offset, find_nearest_layout_box,
+    place_glyphs, place_glyphs_vertical, resolve_text_align, PaintContext,
     DECORATION_THICKNESS_DIVISOR, LINE_THROUGH_POSITION_FACTOR, OVERLINE_POSITION_FACTOR,
     UNDERLINE_POSITION_FACTOR,
 };
@@ -31,6 +31,7 @@ use elidex_text::ShapeAxis;
 /// `collapse_segments`, `bidi_visual_order`, and the display-list builder,
 /// so the allocation is accepted here.
 pub(crate) struct StyledTextSegment {
+    pub(crate) owner: Option<Entity>,
     pub(crate) text: String,
     pub(crate) color: CssColor,
     pub(crate) font_family: Vec<String>,
@@ -43,13 +44,13 @@ pub(crate) struct StyledTextSegment {
     pub(crate) text_decoration_color: Option<CssColor>,
     pub(crate) letter_spacing: f32,
     pub(crate) word_spacing: f32,
-    pub(crate) opacity: f32,
 }
 
 impl StyledTextSegment {
     /// Create a segment from text content and a computed style.
-    pub(super) fn from_style(text: String, style: &ComputedStyle) -> Self {
+    pub(super) fn from_style(owner: Entity, text: String, style: &ComputedStyle) -> Self {
         Self {
+            owner: Some(owner),
             text,
             color: style.color,
             font_family: style.font_family.clone(),
@@ -62,13 +63,14 @@ impl StyledTextSegment {
             text_decoration_color: style.text_decoration_color,
             letter_spacing: style.letter_spacing.unwrap_or(0.0),
             word_spacing: style.word_spacing.unwrap_or(0.0),
-            opacity: style.opacity,
         }
     }
 }
 
 /// Grouped parameters for [`emit_styled_segments`], reducing argument count.
 pub(crate) struct InlineRunContext<'a> {
+    dom: &'a EcsDom,
+    parent: Entity,
     pub(crate) segments: &'a [StyledTextSegment],
     pub(crate) collapsed: &'a [(String, usize)],
     pub(crate) lb: &'a LayoutBox,
@@ -132,6 +134,7 @@ pub(crate) fn emit_inline_run(
                 );
             emit_inline_flow(
                 ctx,
+                parent,
                 first,
                 writing_mode,
                 text_orientation,
@@ -153,7 +156,7 @@ pub(crate) fn emit_inline_run(
         return;
     };
 
-    let segments = collect_styled_inline_text(ctx.dom, run, &parent_style, 0);
+    let segments = collect_styled_inline_text(ctx.dom, parent, run, &parent_style, 0);
     if segments.is_empty() {
         return;
     }
@@ -176,6 +179,8 @@ pub(crate) fn emit_inline_run(
     }
 
     let run_ctx = InlineRunContext {
+        dom: ctx.dom,
+        parent,
         segments: &segments,
         collapsed: &collapsed,
         lb: &lb,
@@ -191,6 +196,7 @@ pub(crate) fn emit_inline_run(
 /// for their children's text. `display: none` elements are skipped.
 fn collect_styled_inline_text(
     dom: &EcsDom,
+    owner: Entity,
     entities: &[Entity],
     parent_style: &ComputedStyle,
     depth: u32,
@@ -219,6 +225,7 @@ fn collect_styled_inline_text(
                     if let Ok(tc) = dom.world().get::<&TextContent>(entity) {
                         if !tc.0.is_empty() {
                             segments.push(StyledTextSegment::from_style(
+                                entity,
                                 tc.0.to_scalar().into_owned(),
                                 &style,
                             ));
@@ -231,6 +238,7 @@ fn collect_styled_inline_text(
             let children = elidex_layout_block::helpers::box_children(dom, entity);
             segments.extend(collect_styled_inline_text(
                 dom,
+                entity,
                 &children,
                 &style,
                 depth + 1,
@@ -244,6 +252,7 @@ fn collect_styled_inline_text(
             if let Ok(tc) = dom.world().get::<&TextContent>(entity) {
                 if !tc.0.is_empty() {
                     segments.push(StyledTextSegment::from_style(
+                        owner,
                         tc.0.to_scalar().into_owned(),
                         parent_style,
                     ));
@@ -262,6 +271,8 @@ fn collect_styled_inline_text(
 // Vertical path already extracted; horizontal path is a single linear pass.
 fn emit_styled_segments(ctx: &InlineRunContext<'_>, font_db: &FontDatabase, dl: &mut DisplayList) {
     let InlineRunContext {
+        dom,
+        parent,
         segments,
         collapsed,
         lb,
@@ -290,6 +301,7 @@ fn emit_styled_segments(ctx: &InlineRunContext<'_>, font_db: &FontDatabase, dl: 
     // Emit display items (single shaping pass per segment).
     let mut cursor_x = lb.content.origin.x + align_result.offset;
 
+    let mut groups = InlineGroups::default();
     for &vi in &visual_order {
         let Some((ref text, idx)) = collapsed.get(vi) else {
             continue;
@@ -297,6 +309,7 @@ fn emit_styled_segments(ctx: &InlineRunContext<'_>, font_db: &FontDatabase, dl: 
         let Some(seg) = segments.get(*idx) else {
             continue;
         };
+        groups.switch(dom, parent, seg.owner, |item| dl.push(item));
         // The whole horizontal run shares one line at the parent content-box top
         // (this legacy path does not line-break — see `emit_inline_flow` for the
         // converged, per-line-positioned path).
@@ -313,6 +326,7 @@ fn emit_styled_segments(ctx: &InlineRunContext<'_>, font_db: &FontDatabase, dl: 
             dl,
         );
     }
+    groups.close(|item| dl.push(item));
 }
 
 /// Shape one collapsed text segment and emit its glyphs + text-decoration at the
@@ -350,7 +364,7 @@ pub(super) fn emit_text_segment(
     ) else {
         return;
     };
-    let text_color = apply_opacity(seg.color, seg.opacity);
+    let text_color = seg.color;
     let ascent = shaped.metrics.ascent;
     let descent = shaped.metrics.descent;
     let baseline_y = line_top_y + ascent;
@@ -379,8 +393,7 @@ pub(super) fn emit_text_segment(
 
     // Text decoration.
     let decoration_thickness = (seg.font_size / DECORATION_THICKNESS_DIVISOR).max(1.0);
-    let decoration_color =
-        apply_opacity(seg.text_decoration_color.unwrap_or(seg.color), seg.opacity);
+    let decoration_color = seg.text_decoration_color.unwrap_or(seg.color);
     if seg.text_decoration_line.underline {
         let y = baseline_y - descent * UNDERLINE_POSITION_FACTOR;
         emit_decoration_line(
@@ -431,6 +444,8 @@ fn emit_styled_segments_vertical(
     dl: &mut DisplayList,
 ) {
     let InlineRunContext {
+        dom,
+        parent,
         segments,
         collapsed,
         lb,
@@ -461,6 +476,7 @@ fn emit_styled_segments_vertical(
     let center_x = lb.content.center().x;
     let mut cursor_y = lb.content.origin.y + align_offset;
 
+    let mut groups = InlineGroups::default();
     for &vi in &visual_order {
         let Some((ref text, idx)) = collapsed.get(vi) else {
             continue;
@@ -468,6 +484,7 @@ fn emit_styled_segments_vertical(
         let Some(seg) = segments.get(*idx) else {
             continue;
         };
+        groups.switch(dom, parent, seg.owner, |item| dl.push(item));
         emit_vertical_text_segment(
             text,
             seg,
@@ -480,6 +497,7 @@ fn emit_styled_segments_vertical(
             dl,
         );
     }
+    groups.close(|item| dl.push(item));
 }
 
 /// CSS Writing Modes Level 4 §5.1: `sideways-rl`/`sideways-lr` force all glyphs
@@ -529,7 +547,7 @@ pub(super) fn emit_vertical_text_segment(
     ) else {
         return;
     };
-    let text_color = apply_opacity(seg.color, seg.opacity);
+    let text_color = seg.color;
     let seg_start_y = *cursor_y;
     *cursor_y += shaped.total_advance;
     if !visible {
@@ -561,8 +579,7 @@ pub(super) fn emit_vertical_text_segment(
     if seg_height > 0.0 {
         let ascent = seg.font_size;
         let decoration_thickness = ascent / DECORATION_THICKNESS_DIVISOR;
-        let decoration_color =
-            apply_opacity(seg.text_decoration_color.unwrap_or(seg.color), seg.opacity);
+        let decoration_color = seg.text_decoration_color.unwrap_or(seg.color);
         // Underline: +x side of the column center (writing-mode-agnostic, see above).
         if seg.text_decoration_line.underline {
             let x = center_x + ascent * UNDERLINE_POSITION_FACTOR;
@@ -808,5 +825,59 @@ fn emit_repeating_decoration(
         });
         cx += step;
         count += 1;
+    }
+}
+
+/// The IFC box is already grouped by walk. Runs below it can share an
+/// inline ancestor even after visual reordering (CSS Color 4 §3.3).
+#[derive(Default)]
+pub(super) struct InlineGroups {
+    open: Vec<Entity>,
+    path: Vec<(Entity, f32)>,
+}
+
+impl InlineGroups {
+    pub(super) fn switch(
+        &mut self,
+        dom: &EcsDom,
+        parent: Entity,
+        mut owner: Option<Entity>,
+        mut emit: impl FnMut(DisplayItem),
+    ) {
+        if owner == Some(parent) && self.open.is_empty() {
+            return;
+        }
+        self.path.clear();
+        for _ in 0..elidex_ecs::MAX_ANCESTOR_DEPTH {
+            let Some(entity) = owner else { break };
+            if entity == parent {
+                break;
+            }
+            if let Ok(style) = dom.world().get::<&ComputedStyle>(entity) {
+                if style.opacity < 1.0 {
+                    self.path.push((entity, style.opacity));
+                }
+            }
+            owner = dom.flat_tree_parent(entity);
+        }
+        let common = self
+            .open
+            .iter()
+            .zip(self.path.iter().rev())
+            .take_while(|(a, (b, _))| **a == *b)
+            .count();
+        for _ in self.open.drain(common..) {
+            emit(DisplayItem::PopOpacity);
+        }
+        for &(entity, alpha) in self.path.iter().rev().skip(common) {
+            emit(DisplayItem::PushOpacity { alpha });
+            self.open.push(entity);
+        }
+    }
+
+    pub(super) fn close(&mut self, mut emit: impl FnMut(DisplayItem)) {
+        for _ in self.open.drain(..) {
+            emit(DisplayItem::PopOpacity);
+        }
     }
 }
