@@ -2,6 +2,14 @@
 
 Owner: VM P4. Go: PM 3656. Base: `d06a89358`. Tier: (1), product code. This is an umbrella plan: it fixes the
 mechanism, the census and the order of the PRs. Each PR in §6 gets its own short plan and its own review.
+Structure review: PASS (architect, 2026-12-26, r1, at `5a8a1996e`). §10 has its decisions.
+
+**Order.** All edges are here, and no other section repeats them:
+
+- PR 1 → PR 2 → PR 3 → PR 4 → PR 5 → PR 6.
+- PR 7 depends on nothing.
+- PR 4 → the publication of `EventTarget` (DOM lane).
+- PR 7 → the publication of `Node` and `Element` (DOM lane).
 
 ## §0. Goal and scope
 
@@ -70,13 +78,13 @@ Every pair, one line each:
 | Pair | How the plan holds it |
 |---|---|
 | I × P | The parent is an `InterfaceId`, looked up in the pair table. It is never read back from a global name, which script can rewrite. |
-| I × R | A pair is made once per VM, and a VM is one realm. A realm outside the declared set makes no pair. |
+| I × R | A pair is made once per realm, and today a VM is one realm. A realm outside the declared set makes no pair. For more than one realm in a VM, see §5.3. |
 | I × C | The constructor steps find their own function by `InterfaceId`. The `HTMLElement` steps compare NewTarget with it. |
 | I × A | `prototype` is { ¬W, ¬E, ¬C }, so the link to the pair is fixed. `constructor` and the global are { W, ¬E, C }: script may replace them, and the table does not change. |
-| I × G | A gated interface has no pair, and code that makes its instances sits behind the same gate. |
-| I × O | The table is the only home of the pair (from PR 3), and one loop roots it. |
+| I × G | A gated interface has nothing: no pair and no prototype alone. The gate is read first, before `exposed` and `open`. Code that makes its instances sits behind the same gate. |
+| I × O | The table is the only home of the pair (from PR 3), and one loop roots it. An entry is empty, a prototype alone, or a pair. |
 | I × V | The table is a dense array indexed by `InterfaceId`. A lookup is an index. |
-| P × R | The exposure set of a child is a subset of its parent's (§3.3.7), so a parent is always there. A test checks this over the table. |
+| P × R | The exposure set of a child is a subset of its parent's (§3.3.7), so a parent is always there. Where a prototype stays alone in a realm (§5.5), its parent's prototype is there too. A test checks both over the table. |
 | P × C | `super()` in a class that extends an interface goes through the function's own [[Construct]]. The parent link does not change admission. |
 | P × A | The class string is on each prototype itself. No interface gets the string of its parent. |
 | P × G | The gate of a parent must admit whenever the child's does. A test checks this in every engine mode. |
@@ -84,16 +92,16 @@ Every pair, one line each:
 | P × V | One link per object, set when it is allocated. |
 | R × C | The call shape is the same in every realm. |
 | R × A | One set of attributes for every realm. Members exposed in fewer realms than their interface are the hook's work, as today. |
-| R × G | Both are conditions on one row, evaluated in one function. No `if` stays around a call. |
-| R × O | A row that is not exposed allocates nothing and leaves an empty table entry. |
-| R × V | Correct exposure makes a worker cheaper: 34 fewer interfaces (§4.3). |
+| R × G | Both are conditions on one row, evaluated in one function. No `if` stays around the install of an interface. §5.5 says which PR deletes which branch. |
+| R × O | A row that is not exposed allocates nothing and leaves an empty table entry. The exception is written in the row: with `PrototypeStays` it allocates the prototype alone, and with `Overexposed` the pair. When no row has either, there is no exception. |
+| R × V | Correct exposure makes a worker cheaper: 34 functions and bindings fewer from PR 6 (§4.3), and their prototypes when L3 has removed the cause. |
 | C × A | `length` is 0 without a constructor operation, else the shortest constructor overload. It is declared beside the steps. |
 | C × G | The engine mode decides whether the interface is there. It never changes a call shape. |
 | C × O | The steps are a function pointer, so nothing has to be registered first. |
 | C × V | The shape is a field that dispatch already reads. |
 | A × G | None: attributes do not depend on the mode. |
 | A × O | The class string and `length` come from the row, so they are written in phase 1. |
-| A × V | The function's `length`, `name` and `prototype` share one shape for all interfaces. The class string is written first on the prototype, so that step shares one shape too. Its place among the keys is not visible, because symbols are listed after strings. |
+| A × V | The function's `length`, `name` and `prototype` share one shape for all interfaces. The class string is written first on the prototype, so that step shares one shape too. Symbols are listed after strings, so its place shows only among the symbols. There it comes first, because the spec gives the object its class string when it is created (§3). |
 | G × O | The mode is fixed before `register_globals` runs. |
 | G × V | One comparison per row. |
 | O × V | The collector is off while globals are registered (`gc_enabled` in `vm/init.rs`), so phase 1 needs no temporary roots. |
@@ -105,28 +113,32 @@ Seeded by `.claude/tools/webref coverage-map webidl 3.3.7 webidl 3.3.13 webidl 3
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
 | Web IDL §2.2 Interfaces | qualified name | with and without a namespace | class string in the installer | ✓ | no |
-| Web IDL §3.3.7 [Exposed] | exposed in a realm, step 1 | Window, dedicated worker, service worker | `exposed` in the declaration | ✓ (no shared worker realm exists) | no |
-| Web IDL §3.3.13 [SecureContext] | exposed in a realm, step 2 | not gated today | none, stays with `#11-secure-context-window-interface-gating` | ✗ (§5.5) | no |
+| Web IDL §3 JavaScript binding | class string | attributes, and when it is defined | phase 1 | ✓ | no |
+| Web IDL §3.3.7 [Exposed] | exposed in a realm, step 1 | Window, dedicated worker, service worker | `exposed` in the declaration | ✓ (no shared worker realm exists; step 3 applies to no row, since none has `[CrossOriginIsolated]`) | no |
+| Web IDL §3.3.13 [SecureContext] | Web IDL §3.3.7, exposed in a realm, step 2 | not gated today | `Open` kind `SecureContextNotGated` on each such row; the gate itself is `#11-secure-context-window-interface-gating` | ✗ (§5.5) | no |
 | Web IDL §3.4.4 [LegacyNamespace] | holder | the five `WebAssembly` interfaces | `holder` in the declaration | ✓ | no |
 | Web IDL §3.4.11 [LegacyWindowAlias] | alias on Window | `DOMRect` and `URL` have one | none | ✗ (§7, new slot) | no |
 | Web IDL §3.7.1 Interface object | 1 | no constructor operation; no NewTarget | `CallShape` | ✓ | yes |
 | Web IDL §3.7.1 Interface object | 2–3 | root; parent | phase 1 | ✓ | no |
-| Web IDL §3.7.1 Interface object | 4–6 | `length` 0, or the shortest overload | phase 1 | ✓ | no |
+| Web IDL §3.7.1 Interface object | 4–6 | `length` 0, or the shortest overload; the function itself | phase 1 | ✓ | no |
+| Web IDL §3.7.1 Interface object | 7–10 | unforgeable members | none, instances get them where they are made | ✗ (not touched) | no |
 | Web IDL §3.7.1 Interface object | 11–12 | `prototype` attributes | phase 1 | ✓ | no |
 | Web IDL §3.7.1 Interface object | 13–15 | constants; static members | phase 2; the member hook | ✓ constants, members as today | no |
 | Web IDL §3.7.3 Interface prototype object | 3–5 | parent; `DOMException`; %Object.prototype% | phase 1 | ✓ | no |
-| Web IDL §3.7.3 Interface prototype object | 9, 11 | immutable prototype; unscopables | none, the member hook's work | ✗ (not touched) | no |
+| Web IDL §3.7.3 Interface prototype object | 2, 8, 9, 11 | named properties object; mutable or immutable prototype; unscopables | none | ✗ (not touched) | no |
 | Web IDL §3.7.3 Interface prototype object | 12–14 | members, constants, `constructor` | phase 2 | ✓ | no |
 | Web IDL §3.7.5 Constants | attributes | on function and prototype | `define_constants` (NEW) | ✓ | no |
-| Web IDL §3.8 Platform objects implementing interfaces | define the global property references | interface; namespace holder | phase 2 | ✓ | no |
+| Web IDL §3.8 Platform objects implementing interfaces | define the global property references, 3.1 and 4 | interface; callback interface | phase 2 | ✓ (legacy factory functions, 3.2: no published interface has one) | no |
+| Web IDL §3.13.1 Namespace object | 5 | the five `WebAssembly` interfaces | phase 2, `holder` | ✓ | no |
 | Web IDL §3.11.1 Legacy callback interface object | 1–4 | `NodeFilter` | installer | ✓ | yes |
 | Web IDL §3.14.1 DOMException custom bindings | prototype parent | %Error.prototype% | `Parent::ErrorPrototype` (NEW) | ✓ | no |
 | ECMA-262 §7.2.4 IsConstructor | whole | interface with no constructor operation | `vm/construct_admission.rs` | ✓ | yes |
 | ECMA-262 §10.3.4 CreateBuiltinFunction | `length`, `name`, prototype | as given by Web IDL | phase 1 | ✓ | no |
+| ECMA-262 §20.5.6.3.1 NativeError.prototype.constructor | attributes (ECMA-262 §18) | the three `WebAssembly` error classes (WebAssembly JavaScript Interface §5.10) | `install_wasm_error_class`, outside the installer | ✓ | no |
 
-**Breadth**: K=2, M=19
+**Breadth**: K=2, M=23
 
-**Split decision**: K is small and M is close to 20, and eight invariants meet. The work is split into the PRs of §6.
+**Split decision**: K is small, M is above 20, and eight invariants meet. The work is split into the PRs of §6.
 
 ### §3.1 User-input touch audit
 
@@ -159,13 +171,17 @@ the 118 interfaces of the census that sit on the global object are the same set.
 `WebAssembly`. The names only that test has are `CSS`, `console`, `WebAssembly` (namespaces) and `NodeFilter` (a
 callback interface).
 
-Realms today: a Window has 119 of them, a dedicated worker 90, a service worker 94. The IDL columns below come from
-`webref idl`, one query for each interface.
+Realms today: a Window has 119 of them, a dedicated worker 90, a service worker 94. The IDL columns below agree with
+the IDL in all 123 rows. The script in Appendix A checks this. It reads every IDL file that webref has, so an
+interface that one spec only extends is found in the spec that defines it.
 
 Not in the property, and outside:
 
-- The three error classes of `WebAssembly` (`vm/host/wasm/errors.rs`). They are not Web IDL interfaces. Their
-  prototype's `constructor` is { ¬W, ¬E, ¬C }, which looks wrong too. The driver should file it.
+- The three error classes of `WebAssembly` (`vm/host/wasm/errors.rs`). They are not Web IDL interfaces: WebAssembly
+  JavaScript Interface §5.10 Error Objects gives them the NativeError Object Structure of ECMA-262 §20.5.6. So they
+  get no row in the table. Their prototype's `constructor` is { ¬W, ¬E, ¬C }, and ECMA-262 §18 makes it { W, ¬E, C }.
+  PR 4 corrects this (B11). They are linked as the ECMA-262 constructors are, with `link_constructor_prototype`. That
+  is `wire_constructor_global` without the global binding, since these classes are bound on `WebAssembly`.
 - ECMA-262 constructors.
 
 ### §4.2 The table
@@ -313,7 +329,7 @@ exceptions. `CustomElementRegistry` and `IDBVersionChangeEvent` have constructor
 | D4 | The prototype's parent is %Object.prototype% instead of `EventTarget.prototype`. | `ServiceWorker`, `ServiceWorkerRegistration`, `ServiceWorkerContainer` | B4 |
 | D5 | Constants are configurable. | `Range`, `WheelEvent`, `NodeFilter` | B5 |
 | D6 | Constants are not enumerable. | `WebSocket`, `EventSource`, `FileReader` | B5 |
-| D7 | Constants are missing. | `Event` (4), `KeyboardEvent` (4), `DOMException` (25), and those `CSSRule` declares for rule kinds the VM lacks | B6 |
+| D7 | Constants are missing. | `Event` (4), `KeyboardEvent` (4), `DOMException` (25), 10 of the 13 of `CSSRule`, and on the unpublished `Node.prototype` all 18 (§4.5) | B6 |
 | D8 | The prototype's `constructor` is { ¬W, ¬E, ¬C }. | the five `WebAssembly` interfaces | B7 |
 | D9 | `NodeFilter` is an ordinary object, not a function. | `NodeFilter` | B8 |
 | D10 | An interface with no constructor operation is not a constructor for IsConstructor. | every "no constructor" row | B9 |
@@ -332,6 +348,38 @@ The VM also has prototypes for interfaces it does not publish: `EventTarget`, `N
 `ValidityState`, `CSSStyleSheet`, `StyleSheetList`, `CSSStyleDeclaration`, `Window`, the two worker scope prototypes,
 and 55 `HTML*Element` prototypes. `vm/mod.rs` has 228 fields named `*_prototype`, and 193 of them belong to Web IDL
 interfaces. Of these prototypes only `Text` and `CDATASection` have a class string.
+
+By the IDL (Appendix A) all of them are `Exposed=Window` except `EventTarget` (`*`) and the worker scopes. The parents
+in the VM are those of the IDL, with these exceptions:
+
+- `Attr` inherits from `Node`. In the VM its prototype inherits from %Object.prototype%, because an `Attr` is not an
+  entity there. `#11-dom-api-attr-entity-model-unification` changes that.
+- `CSSStyleSheet` inherits from `StyleSheet`, which the VM does not have.
+- The IDL has `WorkerGlobalScope` and two interfaces that inherit from it, `DedicatedWorkerGlobalScope`
+  (`Exposed=DedicatedWorker`) and `ServiceWorkerGlobalScope` (`Exposed=ServiceWorker`, `[SecureContext]`). The VM has
+  one prototype in each kind of worker, with the members of both levels.
+
+`HTMLImageElement` and `HTMLOptionElement` also have a `[LegacyFactoryFunction]` (`Image`, `Option`). It comes with
+the publication of the interface.
+
+### §4.5 Constants
+
+These are all constants of the interfaces in §4.2 and §4.4 and of `NodeFilter` (Appendix A). Every constant that the
+VM has carries the right value.
+
+| Interface | Constants by IDL | In the VM |
+|---|---|---|
+| `Event` | `NONE` 0, `CAPTURING_PHASE` 1, `AT_TARGET` 2, `BUBBLING_PHASE` 3 | none |
+| `KeyboardEvent` | `DOM_KEY_LOCATION_STANDARD` 0, `DOM_KEY_LOCATION_LEFT` 1, `DOM_KEY_LOCATION_RIGHT` 2, `DOM_KEY_LOCATION_NUMPAD` 3 | none |
+| `DOMException` | `INDEX_SIZE_ERR` 1, `DOMSTRING_SIZE_ERR` 2, `HIERARCHY_REQUEST_ERR` 3, `WRONG_DOCUMENT_ERR` 4, `INVALID_CHARACTER_ERR` 5, `NO_DATA_ALLOWED_ERR` 6, `NO_MODIFICATION_ALLOWED_ERR` 7, `NOT_FOUND_ERR` 8, `NOT_SUPPORTED_ERR` 9, `INUSE_ATTRIBUTE_ERR` 10, `INVALID_STATE_ERR` 11, `SYNTAX_ERR` 12, `INVALID_MODIFICATION_ERR` 13, `NAMESPACE_ERR` 14, `INVALID_ACCESS_ERR` 15, `VALIDATION_ERR` 16, `TYPE_MISMATCH_ERR` 17, `SECURITY_ERR` 18, `NETWORK_ERR` 19, `ABORT_ERR` 20, `URL_MISMATCH_ERR` 21, `QUOTA_EXCEEDED_ERR` 22, `TIMEOUT_ERR` 23, `INVALID_NODE_TYPE_ERR` 24, `DATA_CLONE_ERR` 25 | none |
+| `CSSRule` | `STYLE_RULE` 1, `CHARSET_RULE` 2, `IMPORT_RULE` 3, `MEDIA_RULE` 4, `FONT_FACE_RULE` 5, `PAGE_RULE` 6, `KEYFRAMES_RULE` 7, `KEYFRAME_RULE` 8, `MARGIN_RULE` 9, `NAMESPACE_RULE` 10, `COUNTER_STYLE_RULE` 11, `SUPPORTS_RULE` 12, `FONT_FEATURE_VALUES_RULE` 14 | `STYLE_RULE`, `MEDIA_RULE`, `SUPPORTS_RULE` |
+| `Range` | `START_TO_START` 0, `START_TO_END` 1, `END_TO_END` 2, `END_TO_START` 3 | all |
+| `WheelEvent` | `DOM_DELTA_PIXEL` 0, `DOM_DELTA_LINE` 1, `DOM_DELTA_PAGE` 2 | all |
+| `NodeFilter` | `FILTER_ACCEPT` 1, `FILTER_REJECT` 2, `FILTER_SKIP` 3, `SHOW_ALL` 0xFFFFFFFF, `SHOW_ELEMENT` 0x1, `SHOW_ATTRIBUTE` 0x2, `SHOW_TEXT` 0x4, `SHOW_CDATA_SECTION` 0x8, `SHOW_ENTITY_REFERENCE` 0x10, `SHOW_ENTITY` 0x20, `SHOW_PROCESSING_INSTRUCTION` 0x40, `SHOW_COMMENT` 0x80, `SHOW_DOCUMENT` 0x100, `SHOW_DOCUMENT_TYPE` 0x200, `SHOW_DOCUMENT_FRAGMENT` 0x400, `SHOW_NOTATION` 0x800 | all |
+| `WebSocket` | `CONNECTING` 0, `OPEN` 1, `CLOSING` 2, `CLOSED` 3 | all |
+| `EventSource` | `CONNECTING` 0, `OPEN` 1, `CLOSED` 2 | all |
+| `FileReader` | `EMPTY` 0, `LOADING` 1, `DONE` 2 | all |
+| `Node` (unpublished) | `ELEMENT_NODE` 1, `ATTRIBUTE_NODE` 2, `TEXT_NODE` 3, `CDATA_SECTION_NODE` 4, `ENTITY_REFERENCE_NODE` 5, `ENTITY_NODE` 6, `PROCESSING_INSTRUCTION_NODE` 7, `COMMENT_NODE` 8, `DOCUMENT_NODE` 9, `DOCUMENT_TYPE_NODE` 10, `DOCUMENT_FRAGMENT_NODE` 11, `NOTATION_NODE` 12, `DOCUMENT_POSITION_DISCONNECTED` 0x01, `DOCUMENT_POSITION_PRECEDING` 0x02, `DOCUMENT_POSITION_FOLLOWING` 0x04, `DOCUMENT_POSITION_CONTAINS` 0x08, `DOCUMENT_POSITION_CONTAINED_BY` 0x10, `DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC` 0x20 | none |
 
 ## §5. The mechanism
 
@@ -363,12 +411,29 @@ enum InterfaceObject {
 - This is static dispatch for built-ins, as "Plugin-first" asks. There is no runtime registration, because nothing
   would use it.
 - `Open` is how a known difference is written down. It always names a slot. The kinds are:
-  - `Unpublished { realms, slot }`: the prototype exists, the function and the binding do not.
-  - `Overexposed { realms, slot }`: installed in a realm where the IDL does not expose it.
+  - `Unpublished { realms, slot }`: the IDL exposes it, and only the prototype exists. The function and the binding do
+    not.
+  - `Overexposed { realms, slot }`: the IDL does not expose it in these realms, and it is installed there.
+  - `PrototypeStays { realms, slot }`: the IDL does not expose it in these realms, and only the prototype exists there.
+  - `SecureContextNotGated { slot }`: the IDL says `[SecureContext]`, and the interface is installed in every context.
   - `ConstructorRefused { slot }`: the IDL has a constructor operation and the VM refuses it.
-  - `ParentMissing { name, slot }`: the IDL parent has no declaration at all.
+  - `ParentMissing { name, slot }`: the prototype does not inherit from the IDL parent. That parent has no
+    declaration, or (`Attr` only) the objects are not yet of its kind.
 
-Where the interface goes is computed from `exposed` and `open`. A site does not decide it.
+What a realm gets is computed from the row, and a site does not decide it. The gate of `level` comes first. If it does
+not admit, there is nothing. After it:
+
+| `exposed` has the realm | `open` for the realm | The realm gets |
+|---|---|---|
+| yes | none | the pair and the binding |
+| yes | `Unpublished` | the prototype alone |
+| no | none | nothing |
+| no | `Overexposed` | the pair and the binding |
+| no | `PrototypeStays` | the prototype alone |
+
+A prototype alone has its parent, its members, its constants and its class string. It has no `constructor`.
+
+A field of the declaration comes with the PR that reads it: `length` with PR 4, `constants` with PR 5.
 
 New symbols in this section are `InterfaceDecl` (NEW), `InterfaceId` (NEW), `InterfacePair` (NEW), `Parent` (NEW),
 `InterfaceObject` (NEW), `Holder` (NEW), `Realms` (NEW), `Open` (NEW) and `Level` (NEW).
@@ -380,28 +445,43 @@ called today. By then the ECMA-262 intrinsics exist, %Error.prototype% among the
 
 **Phase 1** walks the table in order. For each row that this realm and mode have, it allocates the prototype with its
 parent and the class string, and the function with its parent, `length`, `name` and `prototype`. It stores the pair.
+For a row that gets the prototype alone it makes no function.
 
 **Phase 2** walks the table again. For each pair it calls `members` (attributes, operations, static members), then
-writes the constants on both objects, then `constructor`, then the binding on the global object or the namespace. The
-constants go through `define_constants` (NEW), the only writer of Web IDL constants.
+writes the constants on both objects, then `constructor`, then the binding on the global object (Web IDL §3.8) or the
+namespace (Web IDL §3.13.1 step 5). The constants go through `define_constants` (NEW), the only writer of Web IDL constants.
 
 A hook can use any other pair, since phase 1 is finished. So the hidden call order of §1 is gone. The objects that
 exist once per global (`crypto`, `caches`, `indexedDB`, `navigator`, the `WebAssembly` namespace object) are not
 interface objects. Their functions stay, and run after the installer. The namespace object is allocated before it.
 
 `NodeFilter` is a callback interface. It has no prototype and no members, so it is not an `InterfaceDecl`. The
-installer makes its function in a separate step (§3.11.1) that uses the same `define_constants`.
+installer makes its function in a separate step (Web IDL §3.11.1) that uses the same `define_constants`, and the same
+`exposed` and `open` with the same function that reads them.
 
 ### §5.3 Where the pair lives
 
-From PR 3, one table in `VmInner` holds every pair, indexed by `InterfaceId`. Code that reads
-`self.headers_prototype` today reads `self.interface(InterfaceId::Headers).prototype`. The 193 fields go away, and so
+From PR 3, one table holds every pair, indexed by `InterfaceId`. The table is a type of its own, `InterfaceTable`
+(NEW): one value that a realm holds. `VmInner` has one such value, because a VM is one realm today. It is not a group
+of fields in `VmInner`.
+
+The table is reached through one accessor, `self.interface(id)`. There is no direct index into it anywhere, and PR 3
+rewrites its about 500 uses to the accessor and to nothing else. The table's storage is private to its module, so the
+build refuses another way in. Code that reads `self.headers_prototype` today reads
+`self.interface(InterfaceId::Headers).prototype`. The 193 fields go away, and so
 do their rows in `vm/init.rs` and `vm/gc/collect.rs`. One loop marks the table. Then publishing an interface needs no
 edit outside its declaration and the list.
 
 Check against the side-store rule of CLAUDE.md: a pair is a fact about a realm and not about an entity, and it holds
 `ObjectId`s of one VM. It is not a candidate for a component. The table is not cleared on unbind, because its lifetime
 is the realm's.
+
+**More than one realm in a VM.** B1 brings this (`docs/plans/2026-06-agent-scoped-ecsdom-world.md` §5 req 7: one heap,
+N Window realms, a prototype chain for each). Then there is one `InterfaceTable` for each realm, and the accessor
+takes the realm. A constructor's steps then need the pair of the realm that their function belongs to, and not the
+pair of the running realm: Web IDL §3.7.1 step 1 makes the object in the realm that the interface object was created
+in. The steps find their function by `InterfaceId`, which is unique only while a VM has one realm. The receiver is
+B1's multi-realm work (§8 of that plan, "Multi-realm `Vm` rollout").
 
 Until PR 3 the pairs are local to the installer's run, and the hooks set the fields as today. So there is never a
 second lasting home for the same value.
@@ -415,7 +495,7 @@ parent's row, so when the owner removes `Unpublished` from `EventTarget`, all it
 
 `NodeRange` has no row, so `Range` and `StaticRange` carry `ParentMissing`.
 
-The open set is exactly these 19:
+Among the 123 interfaces the open set is exactly these 19:
 
 | Missing parent | Interfaces | Closed by |
 |---|---|---|
@@ -427,17 +507,63 @@ The open set is exactly these 19:
 `EventTarget`, `Element` and `NodeRange` are there. A test computes the open set from the table and compares it with
 these 19 names, so nobody can add to it or close part of it unseen.
 
+PR 3 adds rows for prototypes that are not published, and four of them do not have the parent of the IDL either
+(§4.4). They carry `ParentMissing`, and PR 3 adds them to the list in the test:
+
+| Row | Missing parent | Slot |
+|---|---|---|
+| `Attr` | `Node` | `#11-dom-api-attr-entity-model-unification` |
+| `CSSStyleSheet` | `StyleSheet` | none yet |
+| `DedicatedWorkerGlobalScope`, `ServiceWorkerGlobalScope` | `WorkerGlobalScope` | none yet |
+
+The two missing slots must be registered before PR 3 starts.
+
 ### §5.5 Realms and secure contexts
 
-`exposed` holds what the IDL says. PRs 2 to 5 keep today's behaviour with `Overexposed` rows that name
-`#11-worker-scope-exposes-window-only-interfaces`. PR 6 removes those rows. The four interfaces of D12 stay open:
-`Worker` in a dedicated worker with `#11-nested-dedicated-worker`, and the service worker ones with a new slot (§7).
-They need behaviour behind them and not only a binding.
+**One declaration.** `exposed` holds what the IDL says. This table is the only place where exposure is declared. PR-E
+of L3's brand-check plan (`docs/plans/2026-11-vm-host-receiver-brand-check.md` §4.2, on the branch
+`vm-host-brand-check-plan`) is replaced by PR 6 of this plan (PM 3668). The brand table of that plan has no exposure
+column.
 
-`[SecureContext]` applies to seven interfaces here: `Cache`, `CacheStorage`, `CryptoKey`, `SubtleCrypto` and the three
-of D4. The VM knows this at creation for a worker. For a Window it does not: the answer comes from the document, which
-is bound later. The plan does not add a field that nothing reads. `#11-secure-context-window-interface-gating` adds it
-together with its use (question 5).
+**Window-only interfaces in workers.** PRs 2 to 5 keep today's behaviour: the 34 rows of D11 carry
+`Overexposed { workers }`. PR 6 turns each of these entries into `PrototypeStays { workers }`. So in a worker the
+function and the binding are gone, and the prototype stays alone. It stays because a worker's VM is bound to an
+internal document, and wrappers of that document may still need it. Both entries name
+`#11-worker-scope-exposes-window-only-interfaces` (owner L3). L3's PR on the cause removes the entry and with it the
+prototype (expected 2027-02-28). From then on these rows get nothing in a worker.
+
+The unpublished prototypes of §4.4 that a worker has today, though they are `Exposed=Window`, carry `PrototypeStays`
+from PR 3, with the same slot and the same end. So §2's R × O has these exceptions and no others, and each is an entry
+that test 4 of §9 lists. I × G has none: the two gated interfaces are not in workers.
+
+**Interfaces that workers lack.** The four of D12 stay as they are: `Worker` in a dedicated worker with
+`#11-nested-dedicated-worker`, and the service worker ones with `#11-service-worker-interfaces-in-workers`. They need
+behaviour behind them and not only a binding.
+
+**Branches by scope.** `register_globals` has eight `if` on the kind of the global and one `match`. The declaration
+holds the exposure from PR 2 on, so the `if` go before PR 6:
+
+| Branch around | Deleted by | What moves |
+|---|---|---|
+| `register_storage_global`; `register_storage_event_global` | PR 2 | the gate by spec level becomes `level` in the two rows |
+| `register_media_query_list_global` | PR 2 | |
+| `register_screen_global`, `register_visual_viewport_global` | PR 2 | |
+| `register_dom_parser_global`, `register_xml_serializer_global` | PR 2 | |
+| `register_custom_element_registry_global`, `register_html_element_constructor`, `register_foreign_element_prototypes` | PR 2 | the object `customElements` goes to the Window arm of the `match` |
+| `register_service_worker_globals` (`is_service_worker`) | PR 2 | the object `clients` goes to the service worker arm of the `match` |
+| `register_cssom_sheet_prototypes` | PR 3 | PR 2 takes its interfaces, and PR 3 the prototypes of `CSSStyleSheet` and `StyleSheetList` |
+| the `match` | stays | PR 2 takes `Worker` and the three service worker interfaces out of it, and PR 3 the prototypes of `Document`, `Window` and the worker scopes |
+
+The `match` that stays installs no interface. It links the global object to its prototype and makes the objects that
+exist once per global (`navigator`, `location`, `history`, `performance` and the like), with the data of each kind of
+global. That is not exposure. PR 6 checks that no other branch by scope is left in `vm/globals.rs`.
+
+**Secure contexts.** `[SecureContext]` applies to seven interfaces here: `Cache`, `CacheStorage`, `CryptoKey`,
+`SubtleCrypto` and the three of D4. Their rows carry `SecureContextNotGated`, which names
+`#11-secure-context-window-interface-gating`. From PR 3 the row of `ServiceWorkerGlobalScope` carries it too. Test 4
+of §9 reads these entries. The VM knows the answer at creation for a worker. For a Window it does not: the answer
+comes from the document, which is bound later. That slot adds the condition, for every realm at once, and removes the
+entries. For it, the secure context of a Window has to be known before its VM is made.
 
 ### §5.6 IsConstructor
 
@@ -668,3 +794,90 @@ and tested, so it is not taken for a root.
 - Whether code in worker VMs needs the prototypes of Window-only interfaces (PR 6 keeps them).
 - The no-`engine` build. It only has the `EventTarget` prototype, whose removal belongs to
   `#11-elidex-js-no-default-features-support`.
+
+## Appendix A. The check of the declarations against the IDL
+
+It compares parent, exposure, `[SecureContext]` and `length` of every row of §4.2 with the IDL that webref has. From
+the root of the checkout:
+
+```sh
+P=docs/plans/2026-12-vm-interface-object-installer.md
+awk '/^```python/{on=1;next} /^```/{on=0} on' $P | python3 - . $P                    # the table
+awk '/^```python/{on=1;next} /^```/{on=0} on' $P | python3 - . $P Event Node Attr    # facts of single interfaces
+```
+
+Result on 2026-12-26: "123 rows, 356 IDL files, 0 rows differ". Control: with a wrong `length` for `Blob` and
+without "secure" for `Cache` in a copy of the plan, it reports these two rows. The second form gave the facts of §4.4
+and §4.5: parent, exposure, `length`, constants with their values, legacy extended attributes.
+
+```python
+# usage: python3 - <repo> <plan> [name ...]   (with names: print their facts)
+import re, sys
+from concurrent.futures import ThreadPoolExecutor
+repo, plan, *names = sys.argv[1:]
+sys.path.insert(0, repo + "/.claude/tools")
+from _webref.sources.webref_data import fetch_bytes, fetch_json
+
+DECL = re.compile(r"(partial\s+)?(callback\s+interface|interface\s+mixin|interface|namespace)\s+(\w+)"
+                  r"\s*(?::\s*(\w+))?\s*\{")
+ATTRS = r"(?:\[.*?\]\s*)?"
+
+def split(text, sep):                      # at `sep`, outside brackets
+    out, depth, cur = [], 0, ""
+    for c in text:
+        depth += (c in "([{<") - (c in ")]}>")
+        if c == sep and not depth: out.append(cur.strip()); cur = ""
+        else: cur += c
+    return out + ([cur.strip()] if cur.strip() else [])
+
+def attributes(text, end):                 # the [...] list just before a declaration
+    head = text[:end].rstrip()
+    if not head.endswith("]"): return []
+    depth, i = 0, len(head)
+    while True:
+        i -= 1
+        depth += (head[i] == "]") - (head[i] == "[")
+        if not depth: return split(head[i + 1:-1], ",")
+
+files = {r["idl"]: r["shortname"] for r in fetch_json("index.json")["results"]
+         if r.get("idl") and r["shortname"] != "DOM-Level-2-Style"}      # replaced by cssom-1
+with ThreadPoolExecutor(4) as pool: texts = list(pool.map(fetch_bytes, files))
+defs, mixins = {}, {}
+for text in texts:
+    text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text.decode(), flags=re.S)
+    for m in DECL.finditer(text):
+        depth, end = 1, m.end()
+        while depth: depth += (text[end] == "{") - (text[end] == "}"); end += 1
+        body = split(text[m.end():end - 1], ";")
+        defs.setdefault(m[3], []).append((bool(m[1]), m[4], attributes(text, m.start()), body))
+    for a, b in re.findall(r"(\w+)\s+includes\s+(\w+)\s*;", text): mixins.setdefault(a, set()).add(b)
+
+def required(args):                        # arguments before the first optional or variadic one
+    n = 0
+    for a in split(args, ","):
+        a = re.sub("^" + ATTRS, "", a)
+        if a.startswith("optional") or "..." in a: break
+        n += 1
+    return n
+
+def facts(name):
+    whole = [d for d in defs.get(name, []) if not d[0]]
+    assert len(whole) == 1, (name, len(whole))
+    _, parent, attrs, _ = whole[0]
+    exposed = next(a.split("=")[1].replace(" ", "") for a in attrs if a.startswith("Exposed"))
+    own = [m for d in defs[name] for m in d[3]]
+    mixed = [m for x in mixins.get(name, ()) for d in defs[x] for m in d[3]]
+    ctors = [re.match(ATTRS + r"constructor\s*\((.*)\)$", m, re.S) for m in own]
+    lengths = [required(c[1]) for c in ctors if c]
+    consts = [re.match(ATTRS + r"const\s.*?(\w+)\s*=\s*(\S+)$", m, re.S) for m in own + mixed]
+    return (parent or "none", exposed + (", secure" if "SecureContext" in attrs else ""),
+            str(min(lengths)) if lengths else "0, no constructor",
+            [(c[1], c[2]) for c in consts if c], [a for a in attrs if a.startswith("Legacy")])
+
+for name in names: print(name, *facts(name))
+if not names:
+    table = open(plan).read().split("### §4.2")[1].split("### §4.3")[0]
+    rows = [[c.strip() for c in line.strip("|").split("|")] for line in table.splitlines() if "| `host/" in line]
+    wrong = [(r[0], r[2:5], facts(r[0])[:3]) for r in rows if tuple(r[2:5]) != facts(r[0])[:3]]
+    print(f"{len(rows)} rows, {len(texts)} IDL files, {len(wrong)} rows differ", *wrong, sep="\n")
+```
