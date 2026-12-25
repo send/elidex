@@ -739,7 +739,7 @@ pub(crate) fn auto_repeat_space(
     if let Some(size) = assigned.or_else(|| sizing.definite_content_size(reference, pb)) {
         TrackRepeat::Fits(size)
     } else if max.is_finite() {
-        TrackRepeat::Fits(max.max(min)) // CSS 2 §10.4, §10.7: the minimum wins.
+        TrackRepeat::FitsMaximum(max.max(min)) // CSS 2 §10.4, §10.7: the minimum wins.
     } else if min > 0.0 {
         TrackRepeat::Fulfils(min)
     } else {
@@ -770,7 +770,10 @@ pub fn compute_grid_intrinsic(
     let gap = resolve_gap(&style.column_gap, None);
     let (cols, rows) = (&style.grid_template_columns, &style.grid_template_rows);
     let col_section = cols.expand_with_names(col_repeat, gap);
-    let row_section = rows.expand_with_names(row_repeat, resolve_gap(&style.row_gap, None));
+    // A percentage row gap resolves where the style makes the block size definite, as in the layout.
+    let block_size =
+        AxisSizing::new(style, !horizontal).definite_content_size(block_reference, block_edges);
+    let row_section = rows.expand_with_names(row_repeat, resolve_gap(&style.row_gap, block_size));
     // #11-intrinsic-contribution-producer: area-defined tracks are missing from the intrinsic count.
     let explicit_cols = col_section.tracks.len();
     let explicit_rows = row_section.tracks.len();
@@ -819,15 +822,12 @@ pub fn compute_grid_intrinsic(
         .map(|item| {
             // No percentage reference: a grid item's is its grid area, which the column
             // measure has not sized (PR 4 hands it, plan §7.1(b)).
-            let indefinite = elidex_plugin::Size {
-                width: None,
-                height: None,
-            };
+            let (width, height) = (None, None);
             let sizes = elidex_layout_block::intrinsic::intrinsic_contribution(
                 dom,
                 item.entity,
                 owner_flow,
-                indefinite,
+                Size { width, height },
                 &deeper,
             );
             track::TrackContribution {
