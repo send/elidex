@@ -3,8 +3,8 @@
 Umbrella: `docs/plans/2026-12-vm-unbind-held-object-state.md` (U), child C2 (U§5). Slot `#11-unbind-clears-held-object-state`, Owner VM P4.
 Base: this branch at `6ffad1094`, which contains the two PRs C2 stands on: PR-0a (`9b09d1a4b`, branch `vm-teardown-guard`; gives `release_document_state`) and C1 (`67bee34c2`, branch `vm-world-binding`; gives the refusal of a second World at bind). Every code claim was read there.
 
-**Status: draft for review. No code starts yet.** Order PR-0a → C1 → C2 is settled. Whether C2 may land before the ownership stage O is with the user (PM 3590). This plan is written for "before O": it rests on C1's refusal alone, and §1.6 lists in one place what that
-does not cover, what O looks at again, and what changes for each answer.
+**Status: accepted (PM 3607), in work.** Order PR-0a (#1363) → C1 (#1369) → C2, and C2 lands before the ownership stage O (user, 2026-12-26, PM 3657); C3 and C4 stay after O. So C2 rests on C1's refusal alone, and §1.6 lists in one place what that
+does not cover and what O looks at again.
 
 Marks: **[read]** the code was read; **[grep]** a search decided it; **[predicted]** nothing was built or run. No cargo command was run for this plan. Paths without a crate are under `crates/script/elidex-js/src/vm/`.
 
@@ -219,10 +219,7 @@ C1 answers one question: does this VM belong to this World? No page can cause an
 | 6 | a dispatcher of one World installed in another | no kept row is updated by the dispatcher; only the bitmap behind a `<canvas>` context is, on a resize (§1.5) | nothing here; C4's concern |
 | 7 | code inside `elidex-js` that does 1 or 2 by hand; an `Entity` passed to a public call | as 1 and 2 | outside for good (PM 1931) |
 
-**Receiver**: `docs/plans/2026-12-vm-world-engine-ownership.md` (branch `vm-ownership-stage-plan`, `c060db23f`), rows 1 and 2 of its work. That plan says today that O comes before C2: line 5 (place in the umbrella), line 161 ("C2 and C3 wait for both C1 and O"), line 256 (the edge O → C2 starts at O2), line 271 (the order table). The order is the user's to decide:
-
-- *C2 first*: those four lines change for C2 (§6 landing), and O's plan takes a task: re-read rows 1 and 2 with kept rows, and run T1–T13 and T15 unchanged.
-- *O first*: those lines stay. This section shrinks to rows 5 and 7, T10 is written against O's entry instead of `Vm::bind`, and the rest of this plan is unchanged.
+**Receiver**: `docs/plans/2026-12-vm-world-engine-ownership.md` (branch `vm-ownership-stage-plan`, `c060db23f`), rows 1 and 2 of its work. That plan said that O comes before C2: line 5 (place in the umbrella), line 161 ("C2 and C3 wait for both C1 and O"), line 256 (the edge O → C2 starts at O2), line 271 (the order table). The user decided C2 first (PM 3657), so those four lines change for C2, and O's plan takes a task: re-read rows 1 and 2 with kept rows, and run T1–T13 and T15 unchanged.
 
 ## §2. Coupled invariants
 
@@ -409,13 +406,13 @@ Over 1,000 lines: `vm/mod.rs` (2,840) and `object_kind.rs` (1,681), field and va
 - `#11-vm-native-call-blocks-gc`: add that the end of a bracket collects since C2; a loop inside one bracket that allocates only in natives is still its own.
 - `#11-live-collection-full-rescan-per-mutation`: add the held live list that is read once per turn while the tree changes (§5).
 - `#11-render-constructs-in-dom-tree`: add the counterexample for BX-3: a TreeWalker held across turns whose *current* is a `::before` text node is stuck after a restyle (§1.3).
-- `docs/plans/2026-12-vm-world-engine-ownership.md` (branch `vm-ownership-stage-plan`): **if C2 lands first**, lines 5, 161, 256 and 271 no longer put O before C2 (C3 and C4 as they are), and its tasks gain "re-read rows 1 and 2 of C2's plan §1.6". **If O lands first**, nothing changes there.
+- `docs/plans/2026-12-vm-world-engine-ownership.md` (branch `vm-ownership-stage-plan`): lines 5, 161, 256 and 271 no longer put O before C2 (C3 and C4 as they are), and its tasks gain "re-read rows 1 and 2 of C2's plan §1.6". Done on that branch with this change of order.
 - `docs/plans/2026-07-per-batch-unbind-document-lifetime-plan.md`: the two table rows "strict per-bracket pair" and "same-DOM-safe to keep clearing" get a note that U replaces them (U§7 L-2).
 - Carved: nothing.
 
 ## §7. Open
 
-- **O-0 (user, PM 3590)** — C2 before or after O. Recommendation: before. §1.6 shows that what O adds for C2 is rows 1 and 2, which no page can cause, while the defect is met by any page that keeps a canvas context.
+- **O-0: decided** — C2 before O (user, 2026-12-26, PM 3657). §1.6 shows that what O adds for C2 is rows 1 and 2, which no page can cause, while the defect is met by any page that keeps a canvas context.
 - **Accepted (PM 3607)** — the one thing worse than main, §1.4; it is also named in the PR body: the context of an unreachable canvas, with what a script hung on it, stays until the document is released.
 
 **Settled by PM 3599**: the rows are bounded between turns, and inside one long loop they do not get worse than main (§1.4, T12, T15).
