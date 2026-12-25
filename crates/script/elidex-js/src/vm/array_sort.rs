@@ -1,6 +1,6 @@
 //! ECMA-262 §23.1.3.30 Array.prototype.sort and §23.1.3.30.1
 //! SortIndexedProperties. Comparisons may throw or mutate the receiver.
-use super::array_like::{boxed, length, number};
+use super::array_like::{append, boxed, length, number, result_array};
 use super::array_mutation::{delete_index_or_throw, set_index, try_dense_mutation};
 use super::value::{JsValue, NativeContext, ObjectId, VmError};
 
@@ -100,7 +100,7 @@ fn sort_by_string(ctx: &mut NativeContext<'_>, values: &mut [JsValue]) -> Result
     Ok(())
 }
 
-pub(super) fn native_array_sort(
+pub(super) fn native_array_sort<const COPY: bool>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
@@ -113,12 +113,23 @@ pub(super) fn native_array_sort(
     boxed(ctx, this, |ctx, id| {
         ctx.vm.stack.extend_from_slice(args);
         let len = length(ctx.vm, id)?;
+        // §23.1.3.34. ArrayCreate precedes the first indexed Get.
+        let out = if COPY {
+            Some(result_array(ctx, len)?)
+        } else {
+            None
+        };
         let mut values = Vec::new();
         let mut undefined = 0_u64;
         // A later getter can remove a previously collected value. Keep
         // the entire snapshot alive through the final observable Set.
         for i in 0..len {
-            match ctx.vm.get_present_index(id, number(i))? {
+            let item = if COPY {
+                Some(ctx.vm.get_element(JsValue::Object(id), number(i))?)
+            } else {
+                ctx.vm.get_present_index(id, number(i))?
+            };
+            match item {
                 None => {}
                 Some(JsValue::Undefined) => undefined += 1,
                 Some(v) => {
@@ -131,6 +142,15 @@ pub(super) fn native_array_sort(
             sort_by_callback(ctx, &mut values, callback)?;
         } else {
             sort_by_string(ctx, &mut values)?;
+        }
+        if let Some(out) = out {
+            for v in values {
+                append(ctx, out, v)?;
+            }
+            for _ in 0..undefined {
+                append(ctx, out, JsValue::Undefined)?;
+            }
+            return Ok(out);
         }
         let present = values.len() as u64;
         // Calls above may change the length or install an indexed setter.
