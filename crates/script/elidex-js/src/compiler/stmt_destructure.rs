@@ -312,8 +312,8 @@ fn compile_pattern(
 
             fc.emit(Op::Pop); // the source
         }
-        // The parser's error placeholders.
-        PatternKind::Expression(_) | PatternKind::Error => fc.emit(Op::Pop),
+        // The parser's error placeholder.
+        PatternKind::Error => fc.emit(Op::Pop),
         // `compile_pattern_element` binds a name itself and has opened the
         // default, so neither comes here from a well-formed tree.
         PatternKind::Identifier(_) | PatternKind::Assign { .. } => {

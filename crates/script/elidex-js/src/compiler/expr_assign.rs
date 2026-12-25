@@ -384,18 +384,11 @@ pub(super) fn compile_assignment(
     prog: &Program,
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
-    left: &AssignTarget,
+    left: NodeId<Expr>,
     op: AssignOp,
     right: NodeId<Expr>,
 ) -> Result<(), CompileError> {
-    let target = match left {
-        AssignTarget::Simple(target) => *target,
-        AssignTarget::Pattern(_) => {
-            // Slot: `#11-vm-assignment-target-completeness`.
-            return emit_unsupported(fc, "destructuring assignment is not yet supported");
-        }
-    };
-    let Some(place) = compile_assign_ref(fc, prog, analysis, func_scopes, target)? else {
+    let Some(place) = compile_assign_ref(fc, prog, analysis, func_scopes, left)? else {
         return Ok(());
     };
     if let Some(jump_op) = logical_assign_jump(op) {
