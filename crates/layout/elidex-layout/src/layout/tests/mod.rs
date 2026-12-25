@@ -18,6 +18,7 @@ mod flex_assignment;
 mod flex_automatic_minimum;
 mod flex_baseline;
 mod flex_collapsed;
+mod flex_placement;
 mod flexible_lengths;
 mod formatting_contexts;
 mod fragmentation;

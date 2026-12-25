@@ -101,7 +101,7 @@ pub(super) fn build_net_request(
                 mode,
             };
             attach_default_origin(&mut request);
-            attach_default_referer(&ctx.vm.navigation.current_url, &mut request);
+            attach_default_referer(ctx.vm.referrer_source().as_ref(), &mut request);
             return Ok((request, cors_meta));
         }
     }
@@ -147,7 +147,7 @@ pub(super) fn build_net_request(
         mode,
     };
     attach_default_origin(&mut request);
-    attach_default_referer(&ctx.vm.navigation.current_url, &mut request);
+    attach_default_referer(ctx.vm.referrer_source().as_ref(), &mut request);
     Ok((request, cors_meta))
 }
 
@@ -367,14 +367,13 @@ fn attach_default_origin(request: &mut elidex_net::Request) {
 /// - HTTPS → HTTP (TLS downgrade) → no header.
 /// - Non-HTTP/HTTPS source or target → no header.
 ///
-/// **Opaque-origin note** (deferred → `#11-referrer-policy`): this path
-/// derives the Referer from the tuple `source` URL, so a sandboxed
-/// (opaque-origin) document that now sends `Origin: null` (S5-4d) still
-/// emits a tuple `Referer`.  NOT an S5-4d regression — the Referer
-/// leaked identically pre-S5-4d and the Origin isolation is a strict
-/// improvement; suppressing an opaque origin's Referer is the
-/// referrer-policy surface's concern, tracked by that slot.
-fn attach_default_referer(source: &Url, request: &mut elidex_net::Request) {
+/// `source` is the request's referrer source (Referrer Policy §8.3 *Determine
+/// request's Referrer* step 3, "client"; `VmInner::referrer_source`): in a
+/// Window whose Document has an opaque origin there is none (step 2.2), and an
+/// iframe `srcdoc` document gives the URL of its nearest container document
+/// that is not `srcdoc` (steps 2.3 and 2.4). Of step 8, one policy is applied
+/// here; the others are `#11-referrer-policy`'s.
+fn attach_default_referer(source: Option<&Url>, request: &mut elidex_net::Request) {
     const REFERER: &str = "Referer";
     let already_set = request
         .headers
@@ -383,7 +382,7 @@ fn attach_default_referer(source: &Url, request: &mut elidex_net::Request) {
     if already_set {
         return;
     }
-    if let Some(value) = compute_default_referer(source, &request.url) {
+    if let Some(value) = source.and_then(|source| compute_default_referer(source, &request.url)) {
         request.headers.push((REFERER.to_string(), value));
     }
 }
