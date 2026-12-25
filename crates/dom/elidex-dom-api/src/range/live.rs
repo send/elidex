@@ -147,6 +147,7 @@ impl LiveRangeBridge {
             ),
             MutationEvent::AttributeChange { .. }
             | MutationEvent::CloneCreated { .. }
+            | MutationEvent::SubtreeCreated { .. }
             | MutationEvent::Adopt { .. } => {
                 // Range live-tracking does not depend on attribute
                 // mutations — Range boundaries are tree-positional.  A clone

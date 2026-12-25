@@ -8,7 +8,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::dispatch_guard::CountHook;
+use super::dispatch_guard::{install_creation_log, parsed, CountHook};
 use super::*;
 use crate::components::ElementState;
 use crate::dom::tree::TeardownWindow;
@@ -191,4 +191,18 @@ fn teardown_window_close_pays_then_restores() {
     assert!(!state.contains(ElementState::FOCUS), "the focus reset ran");
     assert!(dom.inclusive_descendants_version(parent) > before);
     assert_installed_and_counting(&mut dom, parent, &count);
+}
+
+/// A teardown window flushes its queue like any other, after its flags are back.
+#[test]
+fn teardown_window_close_dispatches_its_queue_with_the_flags_back() {
+    let Page { mut dom, child, .. } = page();
+    let log = install_creation_log(&mut dom, false);
+    let mut window = TeardownWindow::open(&mut dom);
+    window
+        .dom()
+        .fire_subtree_created(child, CreationCause::FragmentParse);
+    assert_eq!(*log.lock().unwrap(), []);
+    window.close();
+    assert_eq!(*log.lock().unwrap(), [parsed(child)]);
 }

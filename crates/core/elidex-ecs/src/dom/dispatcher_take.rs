@@ -1,7 +1,9 @@
 //! The dispatcher-take window: a scope in which no mutation event reaches the
 //! installed dispatcher.
 
-use super::{DispatcherSlot, EcsDom, MutationDispatcher};
+use hecs::Entity;
+
+use super::{CreationCause, DispatcherSlot, EcsDom, MutationDispatcher, MutationEvent};
 
 /// A dispatcher-take window: the only way to take the mutation dispatcher out of
 /// an [`EcsDom`].
@@ -74,5 +76,12 @@ impl Drop for DispatcherTake<'_> {
     /// dispatches nothing.
     fn drop(&mut self) {
         self.restore();
+    }
+}
+
+impl EcsDom {
+    /// Fire [`MutationEvent::SubtreeCreated`].
+    pub fn fire_subtree_created(&mut self, root: Entity, cause: CreationCause) {
+        self.dispatch_event(&MutationEvent::SubtreeCreated { root, cause });
     }
 }

@@ -45,7 +45,9 @@ pub use dispatcher_take::DispatcherTake;
 pub use geometry::{FragmentView, ScreenGeometry};
 pub use global_root::TRANSIENT_ACTIVATION_DURATION;
 pub use layout_output::{layout_output_types, LayoutOutput, Placement, SweepCounts};
-pub use mutation_event::{AdoptedContents, CloneScope, MutationDispatcher, MutationEvent};
+pub use mutation_event::{
+    AdoptedContents, CloneScope, CreationCause, MutationDispatcher, MutationEvent,
+};
 pub use node_document::NewNodeOwner;
 pub use tree::{FragmentInsertion, TemplateContentsWalk};
 pub use world_binding::WorldBinding;

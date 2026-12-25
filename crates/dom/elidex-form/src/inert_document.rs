@@ -340,6 +340,44 @@ mod tests {
         assert!(count.load(Ordering::SeqCst) > 0, "the dispatcher is back");
     }
 
+    /// The build's creation events wait for its window to close: they arrive after
+    /// the placement, and no other event of the build does.
+    #[test]
+    fn parse_into_inert_document_dispatches_creation_events_at_its_close() {
+        use elidex_ecs::{CreationCause, MutationEvent};
+        use std::sync::{Arc, Mutex};
+
+        /// `(root, its cause, its parent at the dispatch)`; `None` for any other event.
+        type Seen = Option<(Entity, CreationCause, Option<Entity>)>;
+        struct Recorder(Arc<Mutex<Vec<Seen>>>);
+        impl elidex_ecs::MutationDispatcher for Recorder {
+            fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+                self.0.lock().unwrap().push(match *event {
+                    MutationEvent::SubtreeCreated { root, cause } => {
+                        Some((root, cause, dom.get_parent(root)))
+                    }
+                    _ => None,
+                });
+            }
+        }
+
+        let mut dom = EcsDom::new();
+        let _page = dom.create_document_root();
+        let caller = Url::parse("https://example.com/").unwrap();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        dom.set_mutation_dispatcher(Box::new(Recorder(log.clone())));
+
+        let doc = parse_into_inert_document(&mut dom, "<body><p></p></body>", &caller);
+
+        let html = dom.children(doc)[0];
+        let [head, body] = dom.children(html)[..] else {
+            panic!("the build has a head and a body");
+        };
+        assert!(dom.has_tag(head, "head") && dom.has_tag(body, "body"));
+        let created = |root| Some((root, CreationCause::FragmentParse, Some(html)));
+        assert_eq!(*log.lock().unwrap(), [created(head), created(body)]);
+    }
+
     /// No script of the document runs, and one counts as started only if
     /// *prepare the script element* got that far. The others run once they are
     /// complete and in the page.

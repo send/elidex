@@ -156,6 +156,7 @@ impl MutationDispatcher for MockHook {
                     .unwrap()
                     .push(MockEvent::CloneCreated { root, scope });
             }
+            MutationEvent::SubtreeCreated { .. } => {}
         }
     }
 }

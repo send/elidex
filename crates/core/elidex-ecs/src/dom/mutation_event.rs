@@ -58,6 +58,15 @@ pub enum CloneScope {
     SelfOnly,
 }
 
+/// What created the subtree of a [`MutationEvent::SubtreeCreated`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreationCause {
+    /// DOM §4.4 *clone a node*.
+    Clone(CloneScope),
+    /// One fragment parse (HTML §13.4).
+    FragmentParse,
+}
+
 /// One contents segment of a [`MutationEvent::Adopt`]: a `<template>`'s
 /// contents fragment that the adopt walk reached and re-homed, with the pair
 /// that fragment's own *adopt* runs with.
@@ -384,6 +393,9 @@ pub enum MutationEvent<'a> {
     /// entry, after the whole copy exists and before the entry returns.
     /// Walk the created set with `EcsDom::for_each_clone_created`.
     CloneCreated { root: Entity, scope: CloneScope },
+
+    /// `cause` created `root` and the nodes that hang from it.
+    SubtreeCreated { root: Entity, cause: CreationCause },
 
     /// WHATWG DOM §4.5 *adopt* (`#concept-node-adopt`) re-homed `node`'s
     /// shadow-including inclusive descendants: fired once per adopt call,
