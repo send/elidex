@@ -34,9 +34,12 @@ struct Control {
     options: Vec<bool>,
 }
 
-/// A host turn can drain several message generations. Keep one baseline
-/// from the first message through the last drain, including network and
-/// worker checkpoints. No queued work means no form-value copies.
+/// Whether one turn of one document needs a paint.
+///
+/// A turn can run script in several brackets: queued tasks and due timers, the
+/// delivery of network events and workers' messages, and what the caller runs next.
+/// One baseline, taken before the first of them that is compared, serves through the
+/// last checkpoint. A turn with no script to run copies no form values.
 #[derive(Default)]
 pub(crate) enum TurnRender {
     #[default]
@@ -46,6 +49,9 @@ pub(crate) enum TurnRender {
 }
 
 impl TurnRender {
+    /// Call before running queued tasks. Window messages alone are compared with a
+    /// baseline, and any other task asks for a paint. With no task queued, nothing
+    /// changes.
     pub(crate) fn before_tasks(&mut self, pipeline: &PipelineResult) {
         if matches!(self, Self::Required) || !pipeline.runtime.has_queued_tasks() {
             return;
@@ -57,13 +63,16 @@ impl TurnRender {
         }
     }
 
-    /// Call before running script that is not a queued task.
+    /// Call before running script that is not a queued task, such as a delivery of
+    /// network events and workers' messages. It takes the baseline if the turn has
+    /// none.
     pub(crate) fn before_script(&mut self, pipeline: &PipelineResult) {
         if matches!(self, Self::Idle) {
             *self = Self::Compare(pipeline.render_inputs());
         }
     }
 
+    /// Call after the last script of the turn.
     pub(crate) fn needs_render(self, pipeline: &PipelineResult) -> bool {
         match self {
             Self::Idle => false,
@@ -187,6 +196,7 @@ impl PipelineResult {
             self.run_tasks_and_due_timers(render);
         }
         if self.runtime.has_deliveries() {
+            render.before_script(self);
             self.deliver_arrivals();
         }
     }

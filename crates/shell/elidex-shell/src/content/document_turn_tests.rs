@@ -310,3 +310,85 @@ fn what_an_event_queues_runs_on_an_idle_page() {
         }
     }
 }
+
+/// A callback's change of the value of the field, which leaves the version of the
+/// document as it was.
+const SET_VALUE: &str = "document.getElementById('x').value = 'painted';";
+/// A callback's change of the tree.
+const ADD_TEXT: &str = "document.body.appendChild(document.createTextNode('painted'));";
+const FIELD: &str = "<body><input id=x></body>";
+
+/// Runs `effect` in the callback `by` of the top document or of its frame, and says
+/// whether the display list of that document has changed by the end of the loop turn
+/// that runs it.
+fn is_painted(by: &str, effect: &str, in_frame: bool) -> bool {
+    let page = if in_frame {
+        format!("<body><iframe srcdoc=\"{FIELD}\"></iframe></body>")
+    } else {
+        FIELD.to_owned()
+    };
+    let (mut state, _browser) =
+        build_test_content_state_with_network(&page, base(), network(Vec::new()));
+    let document = |state: &mut ContentState| -> (String, f64) {
+        let pipeline = if in_frame {
+            frame(state)
+        } else {
+            &mut state.pipeline
+        };
+        (
+            format!("{:?}", pipeline.display_list),
+            pipeline.runtime.eval_f64("ran"),
+        )
+    };
+    for _ in 0..3 {
+        assert!(pump_turn(&mut state, &mut Instant::now()).is_continue());
+    }
+    let pipeline = if in_frame {
+        frame(&mut state)
+    } else {
+        &mut state.pipeline
+    };
+    let run = format!("{effect} globalThis.ran = 1;");
+    eval(
+        pipeline,
+        &format!("globalThis.ran = 0; {}", by.replace("RUN", &run)),
+    );
+    let (before, ran) = document(&mut state);
+    assert_eq!(ran, 0.0);
+
+    let deadline = Instant::now() + LIMIT;
+    let after = loop {
+        assert!(Instant::now() < deadline, "the callback runs");
+        assert!(pump_turn(&mut state, &mut Instant::now()).is_continue());
+        let (now, ran) = document(&mut state);
+        if ran == 1.0 {
+            break now;
+        }
+    };
+    state.iframes.destroy_all();
+    before != after
+}
+
+#[test]
+fn what_an_arrival_changes_in_a_frame_is_painted() {
+    let mut wrong = Vec::new();
+    for by in [ON_ANSWER, ON_MESSAGE] {
+        for effect in [ADD_TEXT, SET_VALUE] {
+            if !is_painted(by, effect, true) {
+                wrong.push(format!("{by} / {effect}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_value_that_an_arrival_sets_at_top_level_is_painted() {
+    let mut wrong = Vec::new();
+    for by in [ON_ANSWER, ON_MESSAGE] {
+        if !is_painted(by, SET_VALUE, false) {
+            wrong.push(by);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
