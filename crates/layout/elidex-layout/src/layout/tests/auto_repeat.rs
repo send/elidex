@@ -212,6 +212,24 @@ fn a_percentage_gap_counts_as_zero_only_while_the_width_is_found() {
     )]);
 }
 
+/// A percentage limit on the width is cyclic while the width is found, so one column decides it,
+/// and the layout counts the same. The specification has 200px and seven columns:
+/// `#11-grid-auto-repeat-counts-a-fitted-width`.
+#[test]
+fn a_percentage_limit_of_a_fitted_width_counts_nowhere() {
+    let page = |limit| {
+        format!(
+            "width:400px{{*display:inline-grid;column-gap:10px;{limit}-width:50%;\
+             grid-template-columns:repeat(auto-fill,20px){{*grid-column:-2}}}}"
+        )
+    };
+    let [maximum, minimum] = ["max", "min"].map(page);
+    check_inline(&[
+        ("a maximum", maximum.as_str(), &[[0., 20.], [0., 20.]]),
+        ("a minimum", minimum.as_str(), &[[0., 200.], [0., 20.]]),
+    ]);
+}
+
 /// The limits are those of the content box: 100px here.
 #[test]
 fn padding_is_taken_off_a_border_box_limit() {

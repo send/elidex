@@ -226,13 +226,30 @@ pub fn layout_grid(
     }
 
     // A shrink-to-fit width, or a height that is no reference for percentages, comes from the
-    // content: the style decides there.
+    // content: the style decides there. A percentage limit was cyclic when that width was
+    // measured, so it does not count here either.
     let shrunk = matches!(input.assigned.fit, FitTarget::ShrinkToFit(_));
     let inline = (!shrunk).then_some(container_inline_size);
+    let mut col_reference = input.basis.size;
+    if shrunk {
+        (col_reference.width, col_reference.height) = (None, None);
+    }
+    let inline_edges = inline_pb(&wm, &padding, &border);
+    let col_repeat = auto_repeat_space(
+        &style,
+        is_horizontal_wm,
+        inline,
+        col_reference,
+        inline_edges,
+    );
     let block = assigned_block.reference_or_else(|| None);
-    let repeat = |width, stated, pb| auto_repeat_space(&style, width, stated, input.basis.size, pb);
-    let col_repeat = repeat(is_horizontal_wm, inline, inline_pb(&wm, &padding, &border));
-    let row_repeat = repeat(!is_horizontal_wm, block, block_edges);
+    let row_repeat = auto_repeat_space(
+        &style,
+        !is_horizontal_wm,
+        block,
+        input.basis.size,
+        block_edges,
+    );
     let col_section = col_track_list.expand_with_names(col_repeat, gap_col);
     let row_section = row_track_list.expand_with_names(row_repeat, unsized_gap_row);
     let expanded_cols = &col_section.tracks;

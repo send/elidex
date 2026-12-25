@@ -312,7 +312,8 @@ fn compute_auto_repeat_count(
     space: TrackRepeat,
     gap: f32,
 ) -> usize {
-    /// In repetitions: a size summed up from N of them gives N only up to rounding.
+    /// In repetitions: a size summed up from N of them gives N only up to rounding. This is
+    /// enough for about 100.
     const TOLERANCE: f32 = 1e-4;
     let (TrackRepeat::Fits(available) | TrackRepeat::Fulfils(available)) = space else {
         return 1;

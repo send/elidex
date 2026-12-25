@@ -698,9 +698,12 @@ Sizing §2, whose definition includes "stretch-fit"; it is a stated size here. A
 came from the content, so the grid's own style decides.
 
 `compute_grid_intrinsic`, which measures the content for that width, counts by the same rule, without a size from the
-parent, so the measured width has the columns of the layout. Two percentages are the exception. A percentage gap is 0
-in that measure and is resolved against the container in `layout_grid`, and a percentage limit on the inline axis is
-cyclic and no limit there: with these the two numbers can differ.
+parent, so the measured width has the columns of the layout. A percentage limit on the inline axis is cyclic there and
+no limit, and `layout_grid` leaves it out too where the width was shrunk to fit. A percentage gap is the exception: it is
+0 in that measure and is resolved against the container in `layout_grid`, so the two numbers can differ.
+
+**Left** (`#11-grid-auto-repeat-counts-a-fitted-width`): a grid item that is not stretched, an item of a flex container
+and an absolutely positioned grid get their content's width as an assigned one, so there the count fits that width.
 
 The number is between 1 and 10,000. The specification says that "the UA must floor the track size to a UA-specified
 value to avoid division by zero"; elidex has no such floor: a pattern of size 0 repeats once, and the cap bounds the
