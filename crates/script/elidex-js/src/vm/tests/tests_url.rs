@@ -760,11 +760,9 @@ fn gc_keeps_url_alive_through_search_params_reference() {
     // then mutate and verify the URL wrapper plus its
     // `url_states` entry survived (mutation routing through
     // `usp_parent_url` would otherwise drop on the floor).
-    // Pin the searchParams reference on `globalThis` so it
-    // survives across `vm.eval` calls — `let` declarations are
-    // script-local in this VM.
+    // The declarative record holds it between the scripts (L15).
     let mut vm = Vm::new();
-    vm.eval("globalThis.p = new URL('https://x.com/?a=1').searchParams;")
+    vm.eval("let p = new URL('https://x.com/?a=1').searchParams;")
         .unwrap();
     vm.inner.collect_garbage();
     // After GC, mutate via the orphaned-from-the-script-side URL

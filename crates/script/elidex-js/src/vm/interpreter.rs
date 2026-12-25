@@ -69,7 +69,7 @@ impl VmInner {
     /// global environment, whose GetThisBinding (§9.1.1.4.9) returns
     /// `[[GlobalThisValue]]`.
     pub fn run_script(&mut self, script: CompiledScript) -> Result<JsValue, VmError> {
-        let func_id = self.register_function(script.top_level);
+        let func_id = self.register_script(script);
         self.run_function(func_id, JsValue::Object(self.global_object), &[])
     }
 
@@ -103,7 +103,7 @@ impl VmInner {
     /// value for as long as it runs.  `frames` would not do: a built-in function
     /// pushes none.
     #[cfg(feature = "engine")]
-    fn execution_context_stack_is_empty(&self) -> bool {
+    pub(crate) fn execution_context_stack_is_empty(&self) -> bool {
         self.saved_completion_stack.is_empty()
     }
 

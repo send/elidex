@@ -124,13 +124,11 @@ impl VmInner {
             .as_ref()
             .expect("precomputed_event_shapes built during VM init")
             .pop_state_event;
-        let proto = self.pop_state_event_prototype;
         self.fire_global_event(
             window_entity,
             type_sid,
             HISTORY_EVENT_INIT,
             shape,
-            proto,
             vec![PropertyValue::Data(state)],
         );
     }
@@ -161,19 +159,11 @@ pub(super) fn dispatch_hashchange_task(
         .as_ref()
         .expect("precomputed_event_shapes built during VM init")
         .hash_change;
-    let proto = vm.hash_change_event_prototype;
     // Slot order matches `event_shapes.rs::hash_change` + the constructor:
     // `oldURL`, then `newURL`.
     let payload = vec![
         PropertyValue::Data(JsValue::String(old_url_sid)),
         PropertyValue::Data(JsValue::String(new_url_sid)),
     ];
-    vm.fire_global_event(
-        window_entity,
-        type_sid,
-        HISTORY_EVENT_INIT,
-        shape,
-        proto,
-        payload,
-    );
+    vm.fire_global_event(window_entity, type_sid, HISTORY_EVENT_INIT, shape, payload);
 }

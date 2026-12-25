@@ -67,7 +67,7 @@ impl Parser<'_> {
         if is_async {
             self.advance(); // skip `async`
         }
-        let func = self.parse_function_inner(is_async);
+        let func = self.parse_function_inner(is_async, start);
         // B11: function declarations require a name (except export default)
         if func.name.is_none() {
             self.error(
@@ -92,7 +92,7 @@ impl Parser<'_> {
         is_async: bool,
         start: Span,
     ) -> NodeId<Expr> {
-        let func = self.parse_function_inner(is_async);
+        let func = self.parse_function_inner(is_async, start);
         let end = func.span;
         self.exprs.alloc(Expr {
             kind: ExprKind::Function(Box::new(func)),
@@ -100,8 +100,8 @@ impl Parser<'_> {
         })
     }
 
-    pub(crate) fn parse_function_inner(&mut self, is_async: bool) -> Function {
-        let start = self.span();
+    /// `start` is the first token of the function's text: `async` or `function`.
+    pub(crate) fn parse_function_inner(&mut self, is_async: bool, start: Span) -> Function {
         let _ = self.expect_keyword(Keyword::Function);
 
         let is_generator = if matches!(self.at(), TokenKind::Star) {
@@ -122,14 +122,13 @@ impl Parser<'_> {
         let params = self.parse_formal_params(is_async, is_generator);
         let body = self.with_function_context(is_async, is_generator, Self::parse_block_body);
 
-        let end = self.span();
         Function {
             name,
             params,
             body,
             is_async,
             is_generator,
-            span: start.merge(end),
+            span: self.span_from(start),
         }
     }
 
@@ -393,14 +392,13 @@ impl Parser<'_> {
             }
         }
 
-        let end = self.span();
         let _ = self.expect(&TokenKind::RBrace);
 
         Class {
             name,
             super_class,
             body,
-            span: start.merge(end),
+            span: self.span_from(start),
         }
     }
 
@@ -440,6 +438,9 @@ impl Parser<'_> {
             }
         }
 
+        // The MethodDefinition's text starts here: `static` is not part of it.
+        let method_start = self.span();
+
         // R5: shared method prefix parsing (async/*/get/set)
         let prefixes = self.parse_method_prefixes(true);
         let is_async = prefixes.is_async;
@@ -458,7 +459,8 @@ impl Parser<'_> {
             self.advance();
 
             if matches!(self.at(), TokenKind::LParen) {
-                let func = self.parse_method_function(is_async, is_generator, false, false);
+                let func =
+                    self.parse_method_function(method_start, is_async, is_generator, false, false);
                 self.validate_accessor_params(method_kind, &func.params);
                 let end = func.span;
                 return ClassMember {
@@ -487,6 +489,7 @@ impl Parser<'_> {
 
         self.parse_class_method_or_field(
             start,
+            method_start,
             is_static,
             is_async,
             is_generator,
@@ -501,6 +504,7 @@ impl Parser<'_> {
     fn parse_class_method_or_field(
         &mut self,
         start: Span,
+        method_start: Span,
         is_static: bool,
         is_async: bool,
         is_generator: bool,
@@ -556,8 +560,13 @@ impl Parser<'_> {
         if is_method {
             let is_ctor = *method_kind == MethodKind::Constructor;
             // V11: super() only allowed in constructors of classes with extends
-            let func =
-                self.parse_method_function(is_async, is_generator, is_ctor, is_ctor && has_super);
+            let func = self.parse_method_function(
+                method_start,
+                is_async,
+                is_generator,
+                is_ctor,
+                is_ctor && has_super,
+            );
             self.validate_accessor_params(*method_kind, &func.params);
             let end = func.span;
             return ClassMember {

@@ -7,7 +7,7 @@
 //! already made from `content_history_drain_tests` to
 //! `content_history_phase_sep_tests`. The sibling `app_history_drain_tests` keeps
 //! the core same-turn drain — Resolution-A supersede-and-discard plus cursor
-//! atomicity / failed-load; this module keeps how a turn PARTITIONS: I1 ordering
+//! atomicity; this module keeps how a turn PARTITIONS: I1 ordering
 //! inside the handler (axis a), the Resolution-E no-op peek-classify (axis e), the
 //! Resolution-B default-suppression consumer through the real click path, and the
 //! I3 liveness-inert bounded snapshot (axis b).
@@ -52,16 +52,10 @@ use elidex_navigation::DrainHost;
 
 use super::test_support::{
     app_at, base, current_index, current_url, cursor_over_content, entry_url, eval, history_len,
-    pipeline_url, popstate_once, seed_same_document_pair, staged_session_history_work, stamped,
+    is_error_document, pipeline_url, popstate_once, seed_same_document_pair,
+    staged_session_history_work, stamped,
 };
 use super::App;
-
-/// Whether a `popstate` listener ran — the direct probe for "the SAME-DOCUMENT
-/// traversal arm was taken" (§7.4.6.2 step 7.4.3 fires popstate in place; the
-/// cross-document rebuild arm does not).
-fn popstate_fired(app: &App) -> bool {
-    stamped(app, "p", "data-popstate")
-}
 
 // ---------------------------------------------------------------------------
 // Phase-sep ordering (axis a / I1 app-leg)
@@ -161,15 +155,14 @@ fn app_trailing_syncupdate_canceled_behind_cursor_moving_traversal() {
 /// this test pins: `peek_delta(Go(0))` resolves to the current entry, so the step is
 /// IN-RANGE and enqueues as a partition barrier, and `resolve_traversal` returns
 /// **`Rebuild`** — not same-document — whenever the target IS the current index. So
-/// Phase 2 attempts a document rebuild, i.e. the reload. That rebuild FAILS over the
-/// disconnected harness, leaving the cursor and entry list untouched and reporting no
-/// own-context action.
+/// Phase 2 rebuilds the document, i.e. the reload. Its load fails over the disconnected
+/// harness, so the new document is an error document; the cursor and the entry list stay.
 ///
 /// **Which arm ran is the whole point, so it is asserted directly.** `history_len`
 /// and `current_url` are *invariants of both arms* — a same-document `go(0)` commits
 /// the index it already has and rewrites `pipeline.url` to the URL it already has —
-/// so neither can tell the arms apart. Two facts can: the same-document arm fires
-/// **popstate** (§7.4.6.2 step 7.4.3) and **ships**, the rebuild arm does neither.
+/// so neither can tell the arms apart. The document can: the same-document arm keeps it
+/// and fires **popstate** (§7.4.6.2 step 7.4.3), the rebuild arm replaces it.
 #[test]
 fn app_go_zero_is_an_in_range_barrier_that_rebuilds() {
     let mut app = app_at(
@@ -188,17 +181,13 @@ fn app_go_zero_is_an_in_range_barrier_that_rebuilds() {
         outcome.suppress_default,
         "an in-range go(0) is a barrier → the caller's default is suppressed"
     );
-    // DISCRIMINATOR (1): only the same-document arm fires popstate.
+    // DISCRIMINATOR: only the rebuild arm replaces the document.
     assert!(
-        !popstate_fired(&app),
-        "go(0) took the REBUILD arm — no popstate. A same-document apply would have \
-         restored state and fired popstate in place"
+        is_error_document(&app),
+        "go(0) took the REBUILD arm. A same-document apply would have restored state and \
+         fired popstate in place"
     );
-    // DISCRIMINATOR (2): only the same-document arm ships (the rebuild's load fails).
-    assert!(
-        !outcome.shipped,
-        "the rebuild's load fails in the disconnected harness → nothing shipped"
-    );
+    assert!(outcome.shipped, "the rebuild ships the new document");
     // Invariants of BOTH arms — they pin the reload's no-op-ness, not the arm.
     assert_eq!(
         history_len(&app),

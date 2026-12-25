@@ -7,6 +7,7 @@ use crate::atom::Atom;
 use crate::bytecode::compiled::Constant;
 use crate::bytecode::opcode::Op;
 use crate::scope::{BindingKind, ScopeAnalysis};
+use crate::span::Span;
 
 use super::expr::compile_expr;
 use super::expr_member::compile_member_key;
@@ -122,8 +123,14 @@ pub(super) fn compile_identifier_store(
         VarLocation::Upvalue(idx) => fc.emit_u16(Op::SetUpvalue, idx),
         VarLocation::Global => {
             let idx = fc.add_name_u16(prog.interner.get(atom))?;
-            let ic = fc.alloc_ic_slot()?;
-            fc.emit_u32_u32(Op::SetGlobal, idx, ic);
+            if let Store::Initialize(VarKind::Let | VarKind::Const) = store {
+                fc.emit_u32(Op::InitializeGlobalBinding, idx);
+            } else {
+                // A `for` head, which resolves the name and writes at once. An
+                // assignment holds a reference ([`emit_reference_for_store`]).
+                let ic = fc.alloc_ic_slot()?;
+                fc.emit_u32_u32(Op::SetGlobal, idx, ic);
+            }
         }
         // Slot: `#11-vm-assignment-target-completeness`.
         VarLocation::Module(_) => emit_unsupported(
@@ -134,6 +141,54 @@ pub(super) fn compile_identifier_store(
             },
         )?,
     }
+    Ok(())
+}
+
+/// What the store of a name uses, decided before its value is compiled.
+#[derive(Clone, Copy)]
+pub(super) enum StoreVia {
+    /// [`compile_identifier_store`].
+    Name,
+    /// The reference that `Op::ResolveGlobal` pushed.
+    Reference { name: u32, span: Span },
+}
+
+/// Evaluate the left side of a store to `atom`, at `span`, before the code of
+/// its value. Only a global name can come to mean something else in between: an
+/// assignment or a `var` initialization of one pushes its reference here.
+pub(super) fn emit_reference_for_store(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    atom: Atom,
+    store: Store,
+    span: Span,
+) -> Result<StoreVia, CompileError> {
+    if matches!(store, Store::Initialize(VarKind::Let | VarKind::Const)) {
+        return Ok(StoreVia::Name);
+    }
+    let owner = fc.func_scope_idx;
+    let loc = resolve_identifier(atom, owner, fc.current_scope_idx, func_scopes, analysis)?;
+    if !matches!(loc, VarLocation::Global) {
+        return Ok(StoreVia::Name);
+    }
+    let name = fc.add_name_u16(prog.interner.get(atom))?;
+    let ic = fc.alloc_ic_slot()?;
+    fc.source_map.add(fc.pc(), span);
+    fc.emit_u32_u32(Op::ResolveGlobal, name, ic);
+    Ok(StoreVia::Reference { name, span })
+}
+
+/// `[reference value -- value]`, on the line of the left side.
+pub(super) fn emit_set_global_ref(
+    fc: &mut FunctionCompiler,
+    name: u32,
+    span: Span,
+) -> Result<(), CompileError> {
+    let ic = fc.alloc_ic_slot()?;
+    fc.source_map.add(fc.pc(), span);
+    fc.emit_u32_u32(Op::SetGlobalRef, name, ic);
     Ok(())
 }
 
@@ -162,6 +217,8 @@ enum LogicalStore {
     Elem,
     /// Named member: `[object value -- value]`, 1 reference slot.
     Prop { name_idx: u32, ic: u32 },
+    /// Global name: `[reference value -- value]`, 1 reference slot.
+    GlobalRef { name: u32, span: Span },
 }
 
 impl LogicalStore {
@@ -171,7 +228,7 @@ impl LogicalStore {
         match self {
             Self::Ident(_) => 0,
             Self::Elem => 2,
-            Self::Prop { .. } => 1,
+            Self::Prop { .. } | Self::GlobalRef { .. } => 1,
         }
     }
 }
@@ -212,6 +269,7 @@ fn emit_logical_assign_tail(
         }
         LogicalStore::Elem => fc.emit(Op::SetElem),
         LogicalStore::Prop { name_idx, ic } => fc.emit_u32_u32(Op::SetProp, name_idx, ic),
+        LogicalStore::GlobalRef { name, span } => emit_set_global_ref(fc, name, span)?,
     }
     // Short-circuit path: drop the reference slots under the retained value in
     // one instruction rather than an `n`-fold `Swap; Pop` dance.  An identifier
@@ -244,10 +302,25 @@ pub(super) fn compile_assignment(
             let target = prog.exprs.get(*target_id);
             match &target.kind {
                 ExprKind::Identifier(atom) => {
+                    let via = emit_reference_for_store(
+                        fc,
+                        prog,
+                        analysis,
+                        func_scopes,
+                        *atom,
+                        Store::Assign,
+                        target.span,
+                    )?;
                     // Logical assignment short-circuits (ECMA-262 §13.15.2) —
                     // one lowering for every target shape.
                     if let Some(jump_op) = logical_assign_jump(op) {
                         compile_identifier_load(fc, prog, analysis, func_scopes, *atom)?;
+                        let store = match via {
+                            StoreVia::Name => LogicalStore::Ident(*atom),
+                            StoreVia::Reference { name, span } => {
+                                LogicalStore::GlobalRef { name, span }
+                            }
+                        };
                         return emit_logical_assign_tail(
                             fc,
                             prog,
@@ -255,7 +328,7 @@ pub(super) fn compile_assignment(
                             func_scopes,
                             right,
                             jump_op,
-                            LogicalStore::Ident(*atom),
+                            store,
                         );
                     }
 
@@ -267,14 +340,17 @@ pub(super) fn compile_assignment(
                     if op != AssignOp::Assign {
                         fc.emit(compound_op_to_opcode(op));
                     }
-                    compile_identifier_store(
-                        fc,
-                        prog,
-                        analysis,
-                        func_scopes,
-                        *atom,
-                        Store::Assign,
-                    )?;
+                    match via {
+                        StoreVia::Name => compile_identifier_store(
+                            fc,
+                            prog,
+                            analysis,
+                            func_scopes,
+                            *atom,
+                            Store::Assign,
+                        )?,
+                        StoreVia::Reference { name, span } => emit_set_global_ref(fc, name, span)?,
+                    }
                 }
                 ExprKind::Member {
                     object,
@@ -531,22 +607,24 @@ mod tests {
 
     #[test]
     fn const_store_update_converts_before_rejecting_local_and_captured_writes() {
-        use crate::bytecode::compiled::Constant;
+        use crate::bytecode::compiled::{CompiledFunction, Constant};
         use crate::compiler::compile_script;
+
+        fn nested(function: &CompiledFunction) -> Option<&CompiledFunction> {
+            function.constants.iter().find_map(|c| match c {
+                Constant::Function(f) => Some(f.as_ref()),
+                _ => None,
+            })
+        }
 
         for (token, numeric) in [("++", Op::IncrementNumeric), ("--", Op::DecrementNumeric)] {
             for update in [format!("x{token}"), format!("{token}x")] {
-                let source = format!("const x = 1; {update}; function f() {{ {update}; }}");
+                let source = format!(
+                    "function g() {{ const x = 1; {update}; function f() {{ {update}; }} }}"
+                );
                 let script = compile_script(&source).unwrap();
-                let outer = &script.top_level;
-                let inner = outer
-                    .constants
-                    .iter()
-                    .find_map(|c| match c {
-                        Constant::Function(f) => Some(f.as_ref()),
-                        _ => None,
-                    })
-                    .unwrap();
+                let outer = nested(&script.top_level).unwrap();
+                let inner = nested(outer).unwrap();
                 for (function, load) in [(outer, Op::GetLocal), (inner, Op::GetUpvalue)] {
                     // Decode instruction boundaries so an operand cannot match an opcode.
                     let mut code = function.bytecode.as_slice();
@@ -568,15 +646,15 @@ mod tests {
 
     #[test]
     fn const_store_distinguishes_initialization_for_both_locations() {
-        let program = parse_script("const x=1; function f(){return x}").program;
+        let program = parse_script("function f(){const x=1; return function(){return x}}").program;
         let analysis = analyze_scopes(&program);
         let mut scopes = build_function_scopes(&analysis).unwrap();
         let name = program.interner.lookup("x");
-        for owner in [0, 1] {
+        for owner in [1, 2] {
             let index = analysis.function_roots[owner];
             let mut fc = FunctionCompiler::new(owner, index, true);
             let loc = resolve_identifier(name, owner, index, &mut scopes, &analysis).unwrap();
-            assert_eq!(matches!(loc, VarLocation::Upvalue(_)), owner == 1);
+            assert_eq!(matches!(loc, VarLocation::Upvalue(_)), owner == 2);
             assert!(!rejects_write(
                 &mut fc,
                 &analysis,

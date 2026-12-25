@@ -63,7 +63,7 @@ fn ordinary_and_rest_parameters_share_the_source_limit() {
 
 pub(super) fn too_many_locals() -> String {
     use std::fmt::Write;
-    let mut source = String::new();
+    let mut source = String::from("{ ");
     for prefix in ["a", "b"] {
         source.push_str("let ");
         for i in 0..32_768 {
@@ -71,6 +71,7 @@ pub(super) fn too_many_locals() -> String {
             write!(source, "{prefix}{i}{end}").unwrap();
         }
     }
+    source.push_str(" }");
     source
 }
 

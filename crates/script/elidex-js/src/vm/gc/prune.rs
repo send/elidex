@@ -64,13 +64,6 @@ impl VmInner {
             .retain(|id, _| bit_get(marks, id.0));
         // DOMRect value-type side table (GC contract on the field doc).
         self.dom_rect_states.retain(|id, _| bit_get(marks, id.0));
-        // BeforeUnloadEvent.returnValue side table — pool-permanent
-        // StringId payload (no trace step), but the key ObjectId
-        // entry must be pruned when the event instance is collected
-        // so a recycled slot can't observe a stale string written
-        // by a previous BeforeUnloadEvent.
-        self.before_unload_return_values
-            .retain(|id, _| bit_get(marks, id.0));
         // D-9 events-modern-input — sweep tail prunes the three
         // new side tables + the DataTransferItem identity cache.
         self.data_transfer_states

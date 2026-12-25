@@ -15,9 +15,10 @@
 
 #![cfg(feature = "engine")]
 
+use super::super::super::event_state::EventInterface;
 use super::super::super::shape::PropertyAttrs;
 use super::super::super::value::{
-    CallMode, JsValue, NativeContext, ObjectId, PropertyKey, PropertyValue, StringId,
+    JsValue, NativeContext, ObjectId, PropertyKey, PropertyValue, StringId,
 };
 use super::super::super::VmInner;
 use super::super::event_target_dispatch_vm::{dispatch_vm_event, vm_path_has_listener};
@@ -49,7 +50,15 @@ pub(crate) fn fire_idb_event(
     cancelable: bool,
     bubbles: bool,
 ) -> FireResult {
-    fire_idb_event_with_props(ctx, target, event_type, cancelable, bubbles, None, &[])
+    fire_idb_event_with_props(
+        ctx,
+        target,
+        event_type,
+        cancelable,
+        bubbles,
+        EventInterface::Event,
+        &[],
+    )
 }
 
 /// Fire an `IDBVersionChangeEvent` (§4.2) at `target` — a base `Event`
@@ -73,8 +82,15 @@ pub(crate) fn fire_version_change_event(
         (old_sid, JsValue::Number(old_version as f64)),
         (new_sid, new_v),
     ];
-    let proto = ctx.vm.idb_version_change_event_prototype;
-    fire_idb_event_with_props(ctx, target, event_type, false, false, proto, &props)
+    fire_idb_event_with_props(
+        ctx,
+        target,
+        event_type,
+        false,
+        false,
+        EventInterface::VersionChange,
+        &props,
+    )
 }
 
 /// The versions for an event that `request_id` queued `task` for; `None` if the
@@ -200,8 +216,7 @@ impl VmInner {
     }
 }
 
-/// Shared UA-fire seam.  `proto_override` reparents the event to a subclass
-/// prototype (e.g. `IDBVersionChangeEvent.prototype`); `extra_props`
+/// Shared UA-fire seam. `extra_props`
 /// installs own data properties before dispatch.  Builds the event lazily
 /// — only when a node on the propagation path actually has a listener /
 /// handler (a fire at an unobserved target allocates nothing) — brackets it
@@ -213,7 +228,7 @@ fn fire_idb_event_with_props(
     event_type: StringId,
     cancelable: bool,
     bubbles: bool,
-    proto_override: Option<ObjectId>,
+    interface: EventInterface,
     extra_props: &[(StringId, JsValue)],
 ) -> FireResult {
     // No observer anywhere on the path → no event object is allocated
@@ -238,18 +253,8 @@ fn fire_idb_event_with_props(
         cancelable,
         composed: false,
     };
-    let event_id = ctx.vm.create_fresh_event_object(
-        JsValue::Undefined,
-        event_type,
-        init,
-        shape,
-        Vec::new(),
-        true,
-        CallMode::Call,
-    );
-    if let Some(proto) = proto_override {
-        ctx.vm.get_object_mut(event_id).prototype = Some(proto);
-    }
+    let layout = shape.with_interface(interface);
+    let event_id = ctx.vm.ua_event(event_type, init, layout, Vec::new());
     for &(key, value) in extra_props {
         ctx.vm.define_shaped_property(
             event_id,

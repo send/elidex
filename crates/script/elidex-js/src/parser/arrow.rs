@@ -134,19 +134,16 @@ impl Parser<'_> {
             }
         });
 
-        let end = match &body {
-            ArrowBody::Expression(e) => self.exprs.get(*e).span,
-            ArrowBody::Block(stmts) => stmts.last().map_or(start, |s| self.stmts.get(*s).span),
-        };
-
+        // To the end of the body: its `}`, or its closing parenthesis.
+        let span = self.span_from(start);
         self.exprs.alloc(Expr {
             kind: ExprKind::Arrow(Box::new(ArrowFunction {
                 params,
                 body,
                 is_async,
-                span: start.merge(end),
+                span,
             })),
-            span: start.merge(end),
+            span,
         })
     }
 

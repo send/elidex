@@ -21,6 +21,7 @@ elidex-layout.workspace = true
 elidex-form.workspace = true
 elidex-style.workspace = true
 vello.workspace = true
+vello_cpu.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]

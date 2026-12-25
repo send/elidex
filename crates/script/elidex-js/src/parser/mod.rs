@@ -84,6 +84,8 @@ pub(crate) struct Parser<'a> {
     lexer: Lexer<'a>,
     current: Token,
     had_newline_before: bool,
+    /// Where the last consumed token ended.
+    prev_end: u32,
     /// One-token lookahead buffer for `peek_kind()`.
     peeked: Option<(Token, bool)>,
     pub(crate) context: ParseContext,
@@ -116,6 +118,7 @@ impl<'a> Parser<'a> {
             lexer,
             current: first_token,
             had_newline_before: had_newline,
+            prev_end: 0,
             peeked: None,
             atoms,
             context: ParseContext {
@@ -227,6 +230,11 @@ impl<'a> Parser<'a> {
         self.current.span
     }
 
+    /// The text from the token at `start` to the end of the last consumed token.
+    pub(crate) fn span_from(&self, start: Span) -> Span {
+        Span::new(start.start, self.prev_end.max(start.start))
+    }
+
     /// Advance to the next token, returning the consumed token.
     pub(crate) fn advance(&mut self) -> Token {
         let prev = std::mem::replace(
@@ -236,6 +244,7 @@ impl<'a> Parser<'a> {
                 span: Span::empty(0),
             },
         );
+        self.prev_end = prev.span.end;
         if let Some((tok, had_nl)) = self.peeked.take() {
             self.current = tok;
             self.had_newline_before = had_nl;

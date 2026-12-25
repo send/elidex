@@ -64,6 +64,23 @@ pub trait ScriptEngine {
     /// `EvalResult::error` is for a caller that needs the outcome.
     fn eval(&mut self, source: &str, ctx: &mut ScriptContext<'_>) -> EvalResult;
 
+    /// Scope a single, lazily materialized Event across all listeners.
+    fn with_event_dispatch(
+        &mut self,
+        _targets: crate::event_dispatch::FinalTargets,
+        invoke: impl FnOnce(&mut Self),
+    ) where
+        Self: Sized,
+    {
+        invoke(self);
+    }
+
+    /// DOM §2.9 inner invoke 2.11–14. Finish callback cleanup before
+    /// clearing the passive flag and reading back the cancellation state.
+    fn finish_event_listener(&mut self, _event: &mut DispatchEvent, ctx: &mut ScriptContext<'_>) {
+        self.run_microtasks(ctx);
+    }
+
     /// Invoke a single event listener by ID.
     ///
     /// Called by the shared `script_dispatch_event` function for each

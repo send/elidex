@@ -202,6 +202,7 @@ impl Vm {
                 objects: Vec::new(),
                 free_objects: Vec::new(),
                 compiled_functions: Vec::new(),
+                script_sources: Vec::new(),
                 upvalues: Vec::new(),
                 free_upvalues: Vec::new(),
                 symbols,
@@ -220,6 +221,7 @@ impl Vm {
                 function_prototype: None,
                 function_has_instance: None,
                 regexp_prototype: None,
+                regexp_constructor: None,
                 regexp_exec: None,
                 regexp_flag_getters: [None; 9],
                 regexp_initial_shape: None,
@@ -236,6 +238,7 @@ impl Vm {
                 string_iterator_prototype: None,
                 // Placeholder — immediately replaced by register_globals().
                 global_object: ObjectId(0),
+                global_declarative: super::global_env::GlobalDeclarativeRecord::default(),
                 completion_value: JsValue::Undefined,
                 saved_completion_stack: Vec::new(),
                 current_exception: JsValue::Undefined,
@@ -570,6 +573,7 @@ impl Vm {
                 dom_rect_states: HashMap::new(),
                 window_prototype: None,
                 event_prototype: None,
+                event_trust_getter: None,
                 #[cfg(feature = "engine")]
                 custom_event_prototype: None,
                 #[cfg(feature = "engine")]
@@ -612,8 +616,6 @@ impl Vm {
                 progress_event_prototype: None,
                 #[cfg(feature = "engine")]
                 before_unload_event_prototype: None,
-                #[cfg(feature = "engine")]
-                before_unload_return_values: HashMap::new(),
                 #[cfg(feature = "engine")]
                 message_event_prototype: None,
                 #[cfg(feature = "engine")]
@@ -919,6 +921,7 @@ impl Vm {
             },
         };
 
+        vm.inner.install_function_shapes();
         vm.inner.register_globals();
         vm.inner.shape_transition_limit = Some(shape::TRANSITION_LIMIT);
         vm.inner.gc_enabled = true;

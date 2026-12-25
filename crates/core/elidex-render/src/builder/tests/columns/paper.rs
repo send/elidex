@@ -89,3 +89,25 @@ fn columns_on_paper() {
     pages.check("second page", &page.printed(320.0), &want);
     pages.done();
 }
+
+/// Page 55, and with a containing block between two clips: the same as on the screen.
+#[test]
+fn clips_on_paper() {
+    let mut pages = Differences::default();
+    let outer = "width:100px;height:100px;overflow:hidden;opacity:0.5";
+    let small = |css: &str| div("X", &format!("width:20px;height:20px;{css}"), Tree::new());
+    let content = small("position:fixed;left:200px;top:5px");
+    let mut page = Page::new(&div("M", outer, content));
+    let want = ["page 1", "no clip: X 200,5 20x20;"];
+    pages.check("fixed", &page.printed(320.0), &want);
+    let inner = "width:40px;height:40px;overflow:hidden;opacity:0.5";
+    let inner = div("I", inner, small("position:absolute;left:60px;top:5px"));
+    let content = div("R", "position:relative;height:80px", inner);
+    let mut page = Page::new(&div("M", outer, content));
+    let want = [
+        "page 1",
+        "in 0,0 100x100: R 0,0 100x80; I 0,0 40x40; X 60,5 20x20;",
+    ];
+    pages.check("absolute", &page.printed(320.0), &want);
+    pages.done();
+}

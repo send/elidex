@@ -356,12 +356,12 @@ fn an_anonymous_function_is_named_after_its_field() {
             "class C { static f = class { static name = 'field'; }; } return C.f.name;",
             "field",
         ),
-        // Not an anonymous function definition, so the field does not name it.
-        // The empty name it should carry from creation (ECMA-262 §15.3.4 steps 1
-        // and 6) is `#11-vm-ordinary-function-name-length`'s, not this test's.
+        // Not an anonymous function definition, so the field does not name it
+        // and it keeps the empty name from creation (ECMA-262 §15.3.4 steps 1
+        // and 6).
         (
-            "class C { static f = (0, () => {}); } return String(C.f.name === 'f');",
-            "false",
+            "class C { static f = (0, () => {}); } return String(C.f.name === '');",
+            "true",
         ),
     ]);
 }
@@ -562,14 +562,14 @@ fn a_function_with_too_many_locals_is_rejected() {
         format!("let {};", names.join(","))
     };
     let full = format!("{}{}", names(0..40_000), names(40_000..65_535));
-    assert_accepted(&[&full]);
+    assert_accepted(&[&format!("{{ {full} }}")]);
     for one_more in [
         "let b;",
         "for (a0 of []) {}",
         "(class { static [0]; });",
         "(class extends Object {});",
     ] {
-        let source = format!("{full}{one_more}");
+        let source = format!("{{ {full}{one_more} }}");
         let error = compile_script(&source).map(|_| ()).expect_err(one_more);
         assert!(error.message.contains("local"), "{error}: {one_more}");
     }

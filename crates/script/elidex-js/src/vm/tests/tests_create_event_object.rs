@@ -15,9 +15,16 @@ use elidex_script_session::SessionCore;
 
 use super::super::test_helpers::{bind_vm, make_event};
 use super::super::value::{
-    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,
+    JsValue, ObjectId, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,
 };
 use super::super::Vm;
+
+fn attribute(vm: &mut Vm, obj: ObjectId, name: &str) -> JsValue {
+    let key = vm.inner.strings.lookup(name).unwrap();
+    vm.inner
+        .get_property_val(JsValue::Object(obj), key)
+        .unwrap()
+}
 
 /// Read a named own property off an object and assert it is a Data
 /// property with the expected `JsValue`.
@@ -62,16 +69,20 @@ fn core_properties_installed_and_typed() {
     let ev = make_event("click", true, EventPayload::None, el);
     let obj = vm.inner.create_event_object(&ev, target, current, false);
 
-    assert!(js_string_eq(&vm, expect_data(&vm, obj, "type"), "click"));
-    assert_eq!(expect_data(&vm, obj, "bubbles"), JsValue::Boolean(false));
-    assert_eq!(expect_data(&vm, obj, "cancelable"), JsValue::Boolean(true));
-    assert_eq!(expect_data(&vm, obj, "eventPhase"), JsValue::Number(2.0));
-    assert_eq!(expect_data(&vm, obj, "target"), JsValue::Object(target));
+    let ty = attribute(&mut vm, obj, "type");
+    assert!(js_string_eq(&vm, ty, "click"));
+    assert_eq!(attribute(&mut vm, obj, "bubbles"), JsValue::Boolean(false));
     assert_eq!(
-        expect_data(&vm, obj, "currentTarget"),
+        attribute(&mut vm, obj, "cancelable"),
+        JsValue::Boolean(true)
+    );
+    assert_eq!(attribute(&mut vm, obj, "eventPhase"), JsValue::Number(2.0));
+    assert_eq!(attribute(&mut vm, obj, "target"), JsValue::Object(target));
+    assert_eq!(
+        attribute(&mut vm, obj, "currentTarget"),
         JsValue::Object(current)
     );
-    let ts = match expect_data(&vm, obj, "timeStamp") {
+    let ts = match attribute(&mut vm, obj, "timeStamp") {
         JsValue::Number(n) => n,
         other => panic!("timeStamp: expected Number, got {other:?}"),
     };
@@ -79,8 +90,8 @@ fn core_properties_installed_and_typed() {
         ts.is_finite() && ts >= 0.0,
         "timeStamp must be a finite non-negative number, got {ts}"
     );
-    assert_eq!(expect_data(&vm, obj, "composed"), JsValue::Boolean(false));
-    assert_eq!(expect_data(&vm, obj, "isTrusted"), JsValue::Boolean(true));
+    assert_eq!(attribute(&mut vm, obj, "composed"), JsValue::Boolean(false));
+    assert_eq!(attribute(&mut vm, obj, "isTrusted"), JsValue::Boolean(true));
 
     vm.unbind();
 }
@@ -118,24 +129,17 @@ fn default_prevented_is_accessor_and_reflects_flag_live() {
         .get(PropertyKey::String(dp_sid), &vm.inner.shapes)
         .unwrap();
     assert!(attrs.is_accessor, "defaultPrevented must be an accessor");
-    let getter_id = match slot {
+    assert!(matches!(
+        slot,
         PropertyValue::Accessor {
-            getter: Some(g), ..
-        } => *g,
-        other => panic!("defaultPrevented: expected accessor with getter, got {other:?}"),
-    };
-
-    // Pre-mutation: getter returns false.
-    {
-        let mut ctx = NativeContext::new_call(&mut vm.inner);
-        let got = match &ctx.vm.get_object(getter_id).kind {
-            ObjectKind::NativeFunction(nf) => {
-                (nf.func)(&mut ctx, JsValue::Object(obj), &[]).unwrap()
-            }
-            _ => panic!("getter must be NativeFunction"),
-        };
-        assert_eq!(got, JsValue::Boolean(false));
-    }
+            getter: Some(_),
+            setter: None
+        }
+    ));
+    assert_eq!(
+        attribute(&mut vm, obj, "defaultPrevented"),
+        JsValue::Boolean(false)
+    );
 
     // Flip the internal-slot flag.
     if let ObjectKind::Event {
@@ -146,17 +150,10 @@ fn default_prevented_is_accessor_and_reflects_flag_live() {
         *default_prevented = true;
     }
 
-    // Post-mutation: getter returns true (live, not stale).
-    {
-        let mut ctx = NativeContext::new_call(&mut vm.inner);
-        let got = match &ctx.vm.get_object(getter_id).kind {
-            ObjectKind::NativeFunction(nf) => {
-                (nf.func)(&mut ctx, JsValue::Object(obj), &[]).unwrap()
-            }
-            _ => panic!("getter must be NativeFunction"),
-        };
-        assert_eq!(got, JsValue::Boolean(true));
-    }
+    assert_eq!(
+        attribute(&mut vm, obj, "defaultPrevented"),
+        JsValue::Boolean(true)
+    );
 
     vm.unbind();
 }
@@ -406,10 +403,10 @@ fn timestamp_is_monotonic_and_shares_origin_with_performance_now() {
     };
     let obj2 = vm.inner.create_event_object(&ev, target, target, false);
 
-    let JsValue::Number(ts1) = expect_data(&vm, obj1, "timeStamp") else {
+    let JsValue::Number(ts1) = attribute(&mut vm, obj1, "timeStamp") else {
         unreachable!()
     };
-    let JsValue::Number(ts2) = expect_data(&vm, obj2, "timeStamp") else {
+    let JsValue::Number(ts2) = attribute(&mut vm, obj2, "timeStamp") else {
         unreachable!()
     };
     assert!(ts1 >= 0.0 && ts1.is_finite(), "ts1 = {ts1}");
@@ -561,4 +558,38 @@ fn scroll_and_none_share_core_shape() {
     );
 
     vm.unbind();
+}
+
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn storage_ua_event_has_trusted_event_getters_and_rejects_clone() {
+    let mut vm = Vm::new();
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let target = vm.inner.global_object;
+    let ev = make_event(
+        "storage",
+        false,
+        EventPayload::Storage {
+            key: Some("x".into()),
+            old_value: None,
+            new_value: Some("y".into()),
+            url: String::new(),
+        },
+        doc,
+    );
+    let obj = vm.inner.create_event_object(&ev, target, target, false);
+    vm.set_global("storageEvent", JsValue::Object(obj));
+    assert_eq!(
+        vm.eval(
+            r"
+        let blocked = false;
+        try { structuredClone(storageEvent); } catch(e) { blocked = e.name === 'DataCloneError'; }
+        blocked && storageEvent instanceof StorageEvent && storageEvent.isTrusted &&
+            storageEvent.type === 'storage' && storageEvent.key === 'x'
+    "
+        )
+        .unwrap(),
+        JsValue::Boolean(true)
+    );
 }

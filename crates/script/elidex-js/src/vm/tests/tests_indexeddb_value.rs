@@ -36,23 +36,6 @@ fn add_cyclic_value_throws_data_clone_error() {
 }
 
 #[test]
-fn date_is_not_a_valid_key() {
-    with_vm(|vm| {
-        // §7.4 admits Date keys, but index keys are read from the stored JSON
-        // and a result key has no Date form (see `host/indexeddb/value.rs`) —
-        // deferred to `#11-idb-binary-key`.  Until the backend lands, the VM now has a
-        // `Date` builtin, so a Date key is reachable and must be a DataError
-        // rather than an explicit-key-only half-support.  Exercised
-        // synchronously via `indexedDB.cmp` → `js_to_idb_key`.
-        assert!(eval_bool(
-            vm,
-            "(() => { try { indexedDB.cmp(new Date(1000), new Date(2000)); return false; } \
-             catch (e) { return e.name === 'DataError'; } })()"
-        ));
-    });
-}
-
-#[test]
 fn add_date_value_throws_data_clone_error() {
     with_vm(|vm| {
         // A Date is structured-cloneable but not JSON-representable: the
@@ -95,26 +78,6 @@ fn add_with_explicit_key_on_inline_store_throws_sync_data_error() {
         )
         .unwrap();
         assert_eq!(eval_string(vm, "globalThis.__err"), "DataError");
-    });
-}
-
-#[test]
-fn lone_surrogate_string_key_is_rejected() {
-    with_vm(|vm| {
-        // R9 #4: an unpaired-surrogate string key has no UTF-8 representation
-        // and would alias under the backend's UTF-8 key storage — reject with
-        // DataError rather than lossy-convert.
-        assert!(eval_bool(
-            vm,
-            "(() => { try { indexedDB.cmp('\\uD800', 'a'); return false; } \
-             catch (e) { return e.name === 'DataError'; } })()"
-        ));
-        // A well-formed surrogate pair (😀) is a valid key — no false reject.
-        assert!(eval_bool(
-            vm,
-            "(() => { try { indexedDB.cmp('\\uD83D\\uDE00', 'a'); return true; } \
-             catch (e) { return false; } })()"
-        ));
     });
 }
 
@@ -436,6 +399,117 @@ fn no_error_object_is_stored() {
             "subclass:DataCloneError,reprototyped:DataCloneError,wasm:DataCloneError,\
              aggregate:DataCloneError,caught:DataCloneError,put:DataCloneError,\
              update:DataCloneError"
+        );
+    });
+}
+
+/// A record whose key holds U+0000 is listed like any other, in key order, by
+/// the object store and by an index.
+#[test]
+fn a_key_that_holds_u0000_is_listed() {
+    with_vm(|vm| {
+        vm.eval(
+            r"globalThis.__log = [];
+             const show = (k) => JSON.stringify(k).replaceAll('\uFFFF', '~');
+             const open = indexedDB.open('db_nul', 1);
+             open.onupgradeneeded = () => {
+                 const store = open.result.createObjectStore('s');
+                 const index = store.createIndex('i', 'k');
+                 const keys = [['a\0'], 'a\u0001', 'a\0b', ['a', 1], 'a\0', '\0\uFFFF', 'a', 'a\uFFFF'];
+                 for (const k of keys) store.put({ k }, k);
+                 const log = (name, r) => {
+                     r.onsuccess = () => __log.push(name + ' ' + show(r.result));
+                     r.onerror = () => __log.push(name + ' ' + r.error.name);
+                 };
+                 for (const [name, source] of [['store', store], ['index', index]]) {
+                     log(name + ' keys', source.getAllKeys());
+                     log(name + ' range', source.getAllKeys(IDBKeyRange.bound('a', 'a\0b', true)));
+                     log(name + ' getKey', source.getKey('a\0'));
+                     log(name + ' first', source.getKey(IDBKeyRange.lowerBound('a', true)));
+                     const walked = [];
+                     const r = source.openKeyCursor();
+                     r.onsuccess = () => {
+                         const c = r.result;
+                         if (!c) { __log.push(name + ' cursor ' + show(walked)); return; }
+                         walked.push(c.key);
+                         if (c.key === 'a') c.continue('a\0b'); else c.continue();
+                     };
+                 }
+                 const sorted = keys.slice().sort((a, b) => indexedDB.cmp(a, b));
+                 __log.push('cmp ' + show(sorted));
+             };",
+        )
+        .unwrap();
+        let all = r#"["\u0000~","a","a\u0000","a\u0000b","a\u0001","a~",["a",1],["a\u0000"]]"#;
+        let walked = r#"["\u0000~","a","a\u0000b","a\u0001","a~",["a",1],["a\u0000"]]"#;
+        let mut want = vec![format!("cmp {all}")];
+        for name in ["store", "index"] {
+            want.push(format!("{name} keys {all}"));
+            want.push(format!(r#"{name} range ["a\u0000","a\u0000b"]"#));
+            want.push(format!(r#"{name} getKey "a\u0000""#));
+            want.push(format!(r#"{name} first "a\u0000""#));
+            want.push(format!("{name} cursor {walked}"));
+        }
+        want.sort();
+        let log = eval_string(vm, "globalThis.__log.sort().join('\\n')");
+        assert_eq!(log.lines().collect::<Vec<_>>(), want);
+    });
+}
+
+/// Every kind of object the clone step passes on: the JSON storage form holds
+/// the kinds below the line, and an object of any other kind is refused by name,
+/// not stored as something else (VM-defined; `#11-idb-structured-clone-storage`).
+#[test]
+fn an_object_the_storage_form_cannot_hold_is_refused() {
+    with_vm(|vm| {
+        vm.eval(
+            r"globalThis.__log = [];
+             const refused = [
+                 ['a Map', new Map([[1, 2]])],
+                 ['a Set', new Set([1])],
+                 ['a Date', new Date(0)],
+                 ['a RegExp', /a/g],
+                 ['an Error', new Error('m')],
+                 ['an ArrayBuffer', new ArrayBuffer(1)],
+                 ['a typed array', new Uint8Array(1)],
+                 ['a DataView', new DataView(new ArrayBuffer(1))],
+                 ['a Blob', new Blob(['x'])],
+                 ['a BigInt object', Object(1n)],
+             ];
+             const held = [{ x: 1 }, [1], [1, , 3], new Number(1), new String('s'), new Boolean(false)];
+             const attempt = (store, value) => {
+                 try {
+                     const r = store.get((store.put(value, 1), 1));
+                     return new Promise((resolve) => {
+                         r.onsuccess = () => resolve('stored ' + JSON.stringify(r.result));
+                     });
+                 } catch (e) { return e.name + ': ' + e.message.split(' is not yet')[0]; }
+             };
+             const run = async (key) => {
+                 refused.push(['a CryptoKey', key]);
+                 const open = indexedDB.open('db_kinds', 1);
+                 open.onupgradeneeded = () => {
+                     const store = open.result.createObjectStore('s');
+                     for (const [name, value] of refused) {
+                         for (const v of [value, { a: value }, [[value]]]) {
+                             const got = attempt(store, v);
+                             if (got !== 'DataCloneError: ' + name) {
+                                 Promise.resolve(got).then((g) => __log.push(name + ' -> ' + g));
+                             }
+                         }
+                     }
+                     for (const v of held) {
+                         Promise.resolve(attempt(store, v)).then((g) => __log.push(g));
+                     }
+                 };
+             };
+             crypto.subtle.importKey('raw', new Uint8Array(16), 'AES-CTR', false, ['encrypt'])
+                 .then(run).catch((e) => __log.push('setup ' + e.name + ' ' + e.message));",
+        )
+        .unwrap();
+        assert_eq!(
+            eval_string(vm, "globalThis.__log.join('\\n')"),
+            "stored {\"x\":1}\nstored [1]\nstored [1,null,3]\nstored 1\nstored \"s\"\nstored false"
         );
     });
 }

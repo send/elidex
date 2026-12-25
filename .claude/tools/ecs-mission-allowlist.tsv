@@ -41,6 +41,7 @@ T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/parser/expr_tes
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/coerce.rs	/// Error messages mirror V8's
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/dispatch.rs	// V8 / SpiderMonkey error text for
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/error.rs	/// matches Chrome's WebIDL surface.
+T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/function_types.rs	/// only "throw a TypeError"); the wording matches Chrome's WebIDL
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/crypto.rs	// Firefox both throw). Placed before the §11.1 step 2 quota
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/crypto.rs	// detached view, divergent from browser behaviour (Chrome /
 N	-	crates/script/elidex-js/src/vm/host/custom_elements/define.rs	// (Chrome accepts non-object loosely; spec-strict rejects.)
@@ -50,8 +51,6 @@ T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/element
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/event_shapes.rs	// dispatch_toggle_event hand-rolled allocation + Chrome
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/event_target.rs	// `TypeError`, matching `addEventListener` and browser behaviour
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/event_target.rs	/// Treating it as a no-op matches browser behaviour for unattached
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/event_target_dispatch.rs	// newState then oldState (matches Chrome DevTools enumeration).
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/event_target_dispatch.rs	/// order is `(newState, oldState)` per Chrome DevTools enumeration
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_extras.rs	// Chrome. Collapsing `null` into a coercion error would
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_extras.rs	// that the value is a Promise-shaped object (matches Chrome's
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_misc.rs	// Chrome wording, mirrors PromiseRejectionEvent precedent).
@@ -78,7 +77,6 @@ T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/storage
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/storage_event.rs	/// type as `Storage?`, but Chrome / Firefox / Safari all accept
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/text_encoding.rs	/// message prefix so JS-visible errors match Chrome's wording.
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/text_encoding.rs	/// render Chrome-parity `parameter N` text in the rejection
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/text_encoding.rs	/// silently process zero bytes — divergent from browser behaviour).
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/url/mod.rs	// identity comparison holds (matches V8 + boa precedent).
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/websocket.rs	//! TypeError with the Chrome / Firefox parity message
 N	-	crates/script/elidex-js/src/vm/host/worker_scope.rs	("product", "Gecko"),
@@ -91,7 +89,6 @@ T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/tests/tests_
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/tests/tests_file_api.rs	// file entries (Chrome behaviour).
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/tests/tests_mutation_observer/setup.rs	// both required. Match Chrome/Firefox arg-count error message
 N	-	crates/script/elidex-js/src/vm/tests/tests_string_complement.rs	// and prototype chain differ from V8 but the own-property absence is
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/value.rs	/// only "throw a TypeError"); the wording matches Chrome's WebIDL
 N	-	crates/script/elidex-script-session/src/lib.rs	//! (`SpiderMonkey`, V8, etc.) and the elidex ECS-based DOM. It includes:
 T	#11-replace-child-self-records	crates/script/elidex-script-session/src/mutation/child_list.rs	// here while the spec queues two (`#11-replace-child-self-records`: Chromium
 T	#11-replace-child-self-records	crates/script/elidex-script-session/src/mutation/tests.rs	// Chromium unmeasured).

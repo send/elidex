@@ -65,12 +65,17 @@ impl App {
                         tab.can_go_back = can_go_back;
                         tab.can_go_forward = can_go_forward;
                     }
-                    ContentToBrowser::UrlChanged(url) => {
+                    ContentToBrowser::UrlChanged {
+                        url,
+                        error_document,
+                    } => {
                         redraw = true;
                         tab.chrome.set_url(&url);
-                        tab.current_origin = Some(url.origin().ascii_serialization());
-                        // Record visit in browser.sqlite history.
-                        if let Some(ref db) = self.browser_db {
+                        // The origin of an error document is opaque (HTML §7.5.7 step 1).
+                        tab.current_origin =
+                            (!error_document).then(|| url.origin().ascii_serialization());
+                        // Record visit in browser.sqlite history. A failed load is no visit.
+                        if let Some(db) = self.browser_db.as_ref().filter(|_| !error_document) {
                             let title = &tab.window_title;
                             if let Err(e) = db.history().record_visit(
                                 &elidex_net::display_url(&url),

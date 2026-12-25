@@ -94,6 +94,9 @@ pub(super) fn dispatch_lifecycle_events(
     let mut load_event = DispatchEvent::new("load", window_target);
     load_event.bubbles = false;
     load_event.cancelable = false;
+    // HTML §13.2.7 step 11.5: legacy target override flag set, so `event.target`
+    // is the Document.
+    load_event.legacy_target_override = true;
     dispatch_event_bracketed(runtime, session, dom, document, &mut load_event);
 
     dom.mark_completely_loaded(document);
@@ -120,8 +123,9 @@ fn transition_ready_state(
 
 /// Dispatch `beforeunload` and `unload` events before navigation or shutdown.
 ///
-/// Per HTML spec §7.1.8: `beforeunload` is cancelable (can prevent navigation),
-/// `unload` is not cancelable. Both fire on the **Window** — after the VM flip
+/// `beforeunload` is cancelable, so it can prevent the navigation (HTML
+/// §7.4.2.4); `unload` is not cancelable (HTML §7.5.9). Both fire on the
+/// **Window** — after the VM flip
 /// `window.addEventListener('beforeunload'|'unload', …)` / `window.onbeforeunload`
 /// record their listeners against the dedicated Window entity. Dispatch
 /// there for the at-target phase (DOM §2.9),
@@ -140,6 +144,7 @@ pub(crate) fn dispatch_unload_events(
     let window_target = runtime.window_entity().unwrap_or(document);
     // beforeunload: cancelable (returnValue or preventDefault can block navigation).
     let mut beforeunload = DispatchEvent::new("beforeunload", window_target);
+    beforeunload.payload = elidex_plugin::EventPayload::BeforeUnload;
     beforeunload.cancelable = true;
     beforeunload.bubbles = false;
     let prevented = dispatch_event_bracketed(runtime, session, dom, document, &mut beforeunload);
@@ -154,6 +159,8 @@ pub(crate) fn dispatch_unload_events(
     let mut unload = DispatchEvent::new("unload", window_target);
     unload.bubbles = false;
     unload.cancelable = false;
+    // HTML §7.5.9 *unload* a Document, step 12: legacy target override flag set.
+    unload.legacy_target_override = true;
     dispatch_event_bracketed(runtime, session, dom, document, &mut unload);
     flush_with_ce_reactions(runtime, session, dom, document);
     true

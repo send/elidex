@@ -252,10 +252,8 @@ fn c1_6_observing_arrow_captures_once() {
 #[test]
 fn c1_7_arrow_cell_survives_after_constructor_returns() {
     with_vm(|vm| {
-        // The collection must run between the two scripts, and a top-level `let`
-        // does not outlive its own (GDI-3 of
-        // `#11-vm-script-global-declaration-instantiation`), so `f` is a `var`.
-        vm.eval("var f; class A { constructor(){ this.tag = 42; f = () => this } } new A();")
+        // The collection runs between the two scripts.
+        vm.eval("let f; class A { constructor(){ this.tag = 42; f = () => this } } new A();")
             .expect("setup");
         vm.inner.collect_garbage();
         assert_eq!(
@@ -335,8 +333,7 @@ fn c1_9_suspended_generator_cell_is_sole_root() {
 
 /// C1-11 (green after only; red under a per-arrow copy — mutant): two arrows
 /// created before `super()` share one record, so after the constructor
-/// returns both read the same rebound object (the pre-allocation contract's
-/// swap, `overwrite_this_for_pre_allocation`).
+/// returns both read the same object installed by BindThisValue.
 #[test]
 fn c1_11_two_arrows_share_one_cell() {
     assert_true(
@@ -428,4 +425,35 @@ fn c1_15_controls_emission_rule() {
             assert_eq!(arrow_this_env(vm, v).is_some(), observed, "C1-15: `{src}`");
         }
     });
+}
+
+#[test]
+fn second_super_preserves_dispatched_event_and_its_brand() {
+    for parent in ["AbortController", "Event", "Array", "Map"] {
+        assert_true(
+            &format!(
+                r"
+            const dest = new AbortController().signal;
+            const ev = new Event('x');
+            let rejected = false, next = false;
+            ev.keep = 42;
+            dest.addEventListener('x', e => {{
+                class A {{ constructor() {{return e;}} }}
+                class B extends A {{ constructor() {{
+                    super();
+                    Object.setPrototypeOf(B,{parent});
+                    try {{ super({}); }} catch(err) {{ rejected = err.name === 'ReferenceError' && this === e; }}
+                }} }}
+                new B();
+            }});
+            dest.addEventListener('x', e => {{ next = e === ev && e.currentTarget === dest; }});
+            dest.dispatchEvent(ev);
+            rejected && next && ev.type === 'x' && ev.keep === 42 && ev.currentTarget === null &&
+                ev.target === dest && !('signal' in ev)
+        ",
+                if parent == "Event" { "'other'" } else { "" }
+            ),
+            parent,
+        );
+    }
 }

@@ -9,6 +9,7 @@ use super::coerce::{abstract_eq, strict_eq, to_boolean, to_number, typeof_str};
 use super::coerce_ops::{op_bitnot, op_neg, op_not, op_pos, op_void, BitwiseOp, NumericBinaryOp};
 use super::dispatch_iter::{CloseCompletion, DelegateStep};
 use super::frame::{FrameKind, HandlerEntry};
+use super::global_env::GlobalReference;
 use super::ops::{parse_array_index_u16, try_as_array_index};
 use super::value::{
     FrameCompletion, GeneratorStatus, JsValue, ObjectId, ObjectKind, PropertyKey, VmError,
@@ -209,6 +210,38 @@ impl VmInner {
                     if let Err(e) = self.ic_set_global(func_id, name_idx, ic_idx, val) {
                         self.throw_error(e, entry_frame_depth)?;
                     }
+                }
+                Op::ResolveGlobal => {
+                    let name_idx = self.read_u32_op();
+                    let ic_idx = self.read_u32_op() as usize;
+                    match self.ic_resolve_global(func_id, name_idx, ic_idx) {
+                        Ok(reference) => self.stack.push(reference.to_stack_value()),
+                        Err(e) => self.throw_error(e, entry_frame_depth)?,
+                    }
+                }
+                Op::SetGlobalRef => {
+                    let name_idx = self.read_u32_op();
+                    let ic_idx = self.read_u32_op() as usize;
+                    // The value stays on the stack, a root, while a setter runs.
+                    let value = self.peek()?;
+                    let below = self.stack.len().checked_sub(2);
+                    let reference = below
+                        .and_then(|at| GlobalReference::from_stack_value(self.stack[at]))
+                        .ok_or_else(|| VmError::internal("no reference under the value"))?;
+                    match self.ic_set_global_ref(func_id, name_idx, ic_idx, reference, value) {
+                        Ok(()) => {
+                            self.pop()?;
+                            self.pop()?;
+                            self.stack.push(value);
+                        }
+                        Err(e) => self.throw_error(e, entry_frame_depth)?,
+                    }
+                }
+                Op::InitializeGlobalBinding => {
+                    let name_idx = self.read_u32_op();
+                    let name = self.constant_to_string_id(func_id, name_idx)?;
+                    let value = self.peek()?;
+                    self.initialize_global_binding(name, value)?;
                 }
                 Op::GlobalDeclarationInstantiation => {
                     let table = self.read_u32_op();

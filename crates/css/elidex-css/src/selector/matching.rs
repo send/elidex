@@ -318,6 +318,13 @@ fn is_document_white_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r')
 }
 
+/// `a` and `area` elements with an `href` attribute match `:link` (WHATWG HTML §4.16.3; an
+/// SVG `a` also by `xlink:href`). No link is treated as visited.
+fn is_link(entity: Entity, dom: &EcsDom) -> bool {
+    (dom.has_tag(entity, "a") || dom.has_tag(entity, "area"))
+        && dom.has_attribute(entity, dom.href_reference_name(entity))
+}
+
 /// CSS Selectors L4 §13.2 `:empty`: an element matches iff it has no children
 /// except, optionally, document white space and comments / processing
 /// instructions (which never affect emptiness). Any element child — or a text
@@ -327,21 +334,21 @@ fn is_document_white_space(c: char) -> bool {
 /// that whitespace-only elements — common from source-formatting indentation —
 /// are `:empty`.)
 fn matches_empty(entity: Entity, dom: &EcsDom) -> bool {
+    // A text node is allowed only if its data is entirely document white space (an
+    // empty-string text node trivially qualifies).
+    let is_content_text = |child: Entity| {
+        dom.node_kind(child) == Some(NodeKind::Text)
+            && !dom
+                .world()
+                .get::<&TextContent>(child)
+                .is_ok_and(|tc| tc.0.to_scalar().chars().all(is_document_white_space))
+    };
+    let mut has_content_text = false;
     for child in dom.children_iter(entity) {
         match dom.node_kind(child) {
             // Comments / PIs / doctype do not affect emptiness.
             Some(NodeKind::Comment | NodeKind::ProcessingInstruction | NodeKind::DocumentType) => {}
-            // A text node is allowed only if its data is entirely document
-            // white space (an empty-string text node trivially qualifies).
-            Some(NodeKind::Text) => {
-                let ws_only = dom
-                    .world()
-                    .get::<&TextContent>(child)
-                    .is_ok_and(|tc| tc.0.to_scalar().chars().all(is_document_white_space));
-                if !ws_only {
-                    return false;
-                }
-            }
+            Some(NodeKind::Text) => has_content_text |= is_content_text(child),
             // Element children make it non-empty. (CDATA sections are also
             // content nodes per §13.2, but the engine never builds a
             // `NodeKind::CdataSection` tree node — the parser emits CDATA as
@@ -350,7 +357,12 @@ fn matches_empty(entity: Entity, dom: &EcsDom) -> bool {
             _ => return false,
         }
     }
-    true
+    // `::before` and `::after` text is not in the document tree: only authored text counts.
+    if has_content_text {
+        has_content_text = false;
+        dom.visit_authored_children(entity, |child| has_content_text |= is_content_text(child));
+    }
+    !has_content_text
 }
 
 fn match_pseudo_class(pseudo: PseudoClass, entity: Entity, dom: &EcsDom) -> bool {
@@ -384,7 +396,7 @@ fn match_pseudo_class(pseudo: PseudoClass, entity: Entity, dom: &EcsDom) -> bool
         PseudoClass::Hover => has_state(ElementState::HOVER),
         PseudoClass::Focus => has_state(ElementState::FOCUS),
         PseudoClass::Active => has_state(ElementState::ACTIVE),
-        PseudoClass::Link => has_state(ElementState::LINK),
+        PseudoClass::Link => is_link(entity, dom),
         PseudoClass::Visited => has_state(ElementState::VISITED),
         // Selectors Level 4 §5.4 delegates :defined to the host language.
         // HTML §4.16.3 uses DOM §4.9’s defined states: uncustomized and custom.

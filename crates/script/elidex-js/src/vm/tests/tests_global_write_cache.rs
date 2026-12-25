@@ -36,10 +36,11 @@ fn check(source: &str, expected: &str) {
     assert_eval_string(&mut filled_vm(), source, expected);
 }
 
-/// The own cached position of each place in `names`.
+/// The own cached position of each place in `names`. It is the last cache of
+/// the function: an assignment has one more before it, for its left side.
 fn cached(vm: &Vm, names: [&str; 3]) -> Vec<Option<(LayoutId, u16)>> {
     let place = |name| {
-        let cache = caches(vm, name)[0].clone()?;
+        let cache = caches(vm, name).last().expect(name).clone()?;
         assert!(matches!(cache.holder, ICHolder::Own), "{name}");
         Some((cache.receiver_layout, cache.slot))
     };
@@ -134,8 +135,7 @@ fn a_global_object_with_a_shape_is_written_in_place() {
          log.push(look(), before, after);
          define(this, 'x', { writable: false });
          // The first refusal records the new shape; the second starts from it.
-         const refused = [() => write(1), up, down].map((f) => twice(thrown, f));
-         log.push(...refused, look());
+         log.push(...[() => write(1), up, down].map((f) => twice(thrown, f)), look());
          define(this, 'x', { get: () => 40, set: (v) => { log.push('set ' + v); } });
          write(1);
          log.push(up(), down());

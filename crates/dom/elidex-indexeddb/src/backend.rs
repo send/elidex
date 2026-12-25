@@ -416,7 +416,7 @@ impl IdbBackend {
     /// Get and atomically increment the next auto-increment key for a store.
     ///
     /// W3C §2.11: If the current number exceeds 2^53, returns `ConstraintError`.
-    pub fn next_auto_key(&self, db_name: &str, store_name: &str) -> Result<IdbKey, BackendError> {
+    pub fn next_auto_key(&self, db_name: &str, store_name: &str) -> Result<f64, BackendError> {
         /// Maximum auto-increment value per W3C `IndexedDB` §2.11.
         const MAX_KEY: i64 = 1_i64 << 53; // 9007199254740992
 
@@ -435,7 +435,7 @@ impl IdbBackend {
             params![db_name, store_name],
         )?;
         #[allow(clippy::cast_precision_loss)]
-        Ok(IdbKey::Number(current as f64))
+        Ok(current as f64)
     }
 
     /// Update the next auto-increment key if the provided key is >= current.
@@ -646,9 +646,9 @@ mod tests {
         let k2 = b.next_auto_key("db", "s").unwrap();
         let k3 = b.next_auto_key("db", "s").unwrap();
 
-        assert_eq!(k1, IdbKey::Number(1.0));
-        assert_eq!(k2, IdbKey::Number(2.0));
-        assert_eq!(k3, IdbKey::Number(3.0));
+        assert_eq!(k1.to_bits(), 1.0_f64.to_bits());
+        assert_eq!(k2.to_bits(), 2.0_f64.to_bits());
+        assert_eq!(k3.to_bits(), 3.0_f64.to_bits());
     }
 
     #[test]
@@ -661,7 +661,7 @@ mod tests {
         b.maybe_bump_auto_key("db", "s", &IdbKey::Number(99.5))
             .unwrap();
         let k = b.next_auto_key("db", "s").unwrap();
-        assert_eq!(k, IdbKey::Number(100.0));
+        assert_eq!(k.to_bits(), 100.0_f64.to_bits());
     }
 
     #[test]

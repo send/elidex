@@ -175,8 +175,8 @@ impl FunctionScope {
 ///
 /// Walks the scope tree and groups scopes into function boundaries.
 /// Each function scope gets local slot assignments for all bindings
-/// declared within it, except the names that a script puts on the global
-/// object (`ScopeAnalysis::is_global_object_binding`).
+/// declared within it, except the names that a script declares in the global
+/// environment (`ScopeAnalysis::declares_globals`).
 ///
 /// Scope analysis assigns each scope to its function before emission.
 pub fn build_function_scopes(analysis: &ScopeAnalysis) -> Result<Vec<FunctionScope>, CompileError> {
@@ -218,6 +218,9 @@ pub fn build_function_scopes(analysis: &ScopeAnalysis) -> Result<Vec<FunctionSco
         }
     }
     for (scope_idx, scope) in scopes.iter().enumerate() {
+        if analysis.declares_globals(scope_idx) {
+            continue;
+        }
         let func_idx = scope_to_func[scope_idx];
         let func = &mut func_scopes[func_idx];
 
@@ -229,9 +232,7 @@ pub fn build_function_scopes(analysis: &ScopeAnalysis) -> Result<Vec<FunctionSco
             // visit_pattern_binding has already hoisted every var to its
             // function root. Parameters are also there, and nested lexical
             // bindings with the same name belong to different slots.
-            if func.locals.contains_key(&(scope_idx, binding.name))
-                || analysis.is_global_object_binding(scope_idx, binding.name)
-            {
+            if func.locals.contains_key(&(scope_idx, binding.name)) {
                 continue;
             }
             func.add_local(scope_idx, binding.name, binding.kind)?;
@@ -273,7 +274,7 @@ pub fn resolve_identifier(
     //    `in_scope` updates `current_scope_idx` on entry to and exit from a
     //    scope, so it is the reference's lexical position.
     if let Some(found) = analysis.binding_scope(name, current_scope_idx) {
-        if analysis.is_global_object_binding(found, name) {
+        if analysis.declares_globals(found) {
             return Ok(VarLocation::Global);
         }
         let owner = analysis.scope_to_func[found];
@@ -394,18 +395,23 @@ mod tests {
     }
 
     #[test]
-    fn var_and_function_of_a_script_take_no_slot() {
-        let (_analysis, func_scopes) = setup("var x = 1; function f() { var y; }");
+    fn declarations_at_the_top_of_a_script_take_no_slot() {
+        let (_analysis, func_scopes) =
+            setup("var x = 1; let l; const c = 1; function f() { var y; }");
         assert_eq!(func_scopes.len(), 2);
         assert!(func_scopes[0].locals.is_empty());
         assert_eq!(func_scopes[0].next_local, 0);
         // `y` and `arguments`.
         assert_eq!(func_scopes[1].locals.len(), 2);
+        // The one local is the class's own binding of its name, in its body.
+        let (_analysis, func_scopes) = setup("class K {}");
+        assert_eq!(func_scopes[0].next_local, 1);
+        assert!(func_scopes[0].locals.keys().all(|(scope, _)| *scope != 0));
     }
 
     #[test]
     fn local_let_const() {
-        let (_analysis, func_scopes) = setup("let x = 1; const y = 2;");
+        let (_analysis, func_scopes) = setup("{ let x = 1; const y = 2; }");
         assert_eq!(func_scopes[0].locals.len(), 2);
         for info in func_scopes[0].locals.values() {
             assert!(info.needs_tdz);
@@ -445,7 +451,7 @@ mod tests {
 
     #[test]
     fn capture_of_an_unmarked_binding_is_an_error() {
-        let source = "let x; (() => x);";
+        let source = "{ let x; (() => x); }";
         let output = parse_script(source);
         let mut analysis = analyze_scopes(&output.program);
         for scope in &mut analysis.scopes {

@@ -18,17 +18,11 @@ pub(crate) fn parse_stored_value(
     })
 }
 
-/// Convert an `IdbKey` to a `serde_json::Value`.
-pub(crate) fn idb_key_to_json(key: &IdbKey) -> serde_json::Value {
-    match key {
-        IdbKey::Number(v) | IdbKey::Date(v) => serde_json::Value::Number(
-            serde_json::Number::from_f64(*v).unwrap_or_else(|| serde_json::Number::from(0)),
-        ),
-        IdbKey::String(s) => serde_json::Value::String(s.clone()),
-        IdbKey::Array(items) => {
-            serde_json::Value::Array(items.iter().map(idb_key_to_json).collect())
-        }
-    }
+/// A stored key.  One that cannot be read is an error here, never a record that
+/// is missing from the result.
+pub(crate) fn stored_key(bytes: &[u8]) -> Result<IdbKey, BackendError> {
+    IdbKey::deserialize(bytes)
+        .ok_or_else(|| BackendError::Internal("a stored key cannot be read".into()))
 }
 
 /// Build a data table name for an object store: `store_{db}_{name}`.

@@ -257,11 +257,14 @@ impl Rect {
     /// rectangle types (Vello `kurbo::Rect`, AccessKit `Rect`, etc.).
     #[must_use]
     pub fn to_f64_bounds(&self) -> (f64, f64, f64, f64) {
+        // At 2^24 a one-pixel extent can disappear if added in f32.
+        let x = f64::from(self.origin.x);
+        let y = f64::from(self.origin.y);
         (
-            f64::from(self.origin.x),
-            f64::from(self.origin.y),
-            f64::from(self.right()),
-            f64::from(self.bottom()),
+            x,
+            y,
+            x + f64::from(self.size.width),
+            y + f64::from(self.size.height),
         )
     }
 

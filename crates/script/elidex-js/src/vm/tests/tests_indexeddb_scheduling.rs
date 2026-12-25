@@ -42,7 +42,7 @@ fn x0_a_checkpoint_alone_starts_no_transaction() {
             "{queued:?}"
         );
         let backend = backend(vm);
-        let key = IdbKey::String("k".into());
+        let key = IdbKey::string("k");
         assert_eq!(
             elidex_indexeddb::ops::get(&backend, "x0", "s", &key).unwrap(),
             None
@@ -110,8 +110,8 @@ fn x13_an_aborted_first_upgrade_leaves_the_database_at_version_0() {
         assert_eq!(log, "open:upgradeneeded 0,open:error AbortError");
         let log = run_logged(
             vm,
-            "const o = watch('again', indexedDB.open('n'));
-             o.addEventListener('success', () => log(o.result.version));
+            "const again = watch('again', indexedDB.open('n'));
+             again.addEventListener('success', () => log(again.result.version));
              indexedDB.databases().then((all) => log(all.map((d) => d.name).join('+')));",
         );
         assert_eq!(log, "x13,again:success,0");
@@ -125,12 +125,14 @@ fn run_put_cases(vm: &mut super::super::Vm, db: &str, options_js: &str, body: &s
     vm.eval(&format!(
         "globalThis.__log = [];
          globalThis.__ran = false;
+         {{
          const store = {db}.transaction('s', 'readwrite').objectStore('s');
          const attempt = (label, fn) => {{
              try {{ fn(); globalThis.__log.push(label + ':ok'); }}
              catch (e) {{ globalThis.__log.push(label + ':' + e.name); }}
          }};
-         {body}"
+         {body}
+         }}"
     ))
     .unwrap();
     eval_string(vm, "globalThis.__log.join(',')")
@@ -205,9 +207,8 @@ fn x15_ii_control_the_getter_runs_for_a_put_that_passes_the_checks() {
 /// (`DataCloneError`, VM-defined).  Without a generator, `undefined` is a
 /// failure (§7.1) → step 11.4.1, and `{}` is an invalid key → step 11.2.
 /// The generator cases pass step 11 and meet the guard; the spec stores all
-/// three (a generated, a Date and a binary key) — an existing defect, slots
-/// `#11-idb-structured-clone-storage` and `#11-idb-binary-key`, not a core
-/// expectation.
+/// three (a generated, a Date and a binary key) — an existing defect, slot
+/// `#11-idb-structured-clone-storage`, not a core expectation.
 #[test]
 fn x15_v_step_11_precedes_the_storage_guard() {
     with_vm(|vm| {

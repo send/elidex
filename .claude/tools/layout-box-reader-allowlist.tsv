@@ -40,14 +40,20 @@ pending-migration:C-3e	crates/core/elidex-render/src/builder/form.rs	lb: &Layout
 import	crates/core/elidex-render/src/builder/form.rs	use elidex_plugin::{ComputedStyle, CssColor, LayoutBox, Rect};
 import	crates/core/elidex-render/src/builder/inline.rs	ComputedStyle, CssColor, Direction, Display, FontStyle as PluginFontStyle, LayoutBox,
 pending-migration:C-3e	crates/core/elidex-render/src/builder/inline.rs	pub(crate) lb: &'a LayoutBox,
+test	crates/core/elidex-render/src/builder/paint/geometry.rs	..LayoutBox::default()
+test	crates/core/elidex-render/src/builder/paint/geometry.rs	LayoutBox,
+import	crates/core/elidex-render/src/builder/paint/geometry.rs	clip_box, resolve_bg_position, resolve_bg_size, BackgroundLayer, BgSize, BoxArea, BoxModel,
+pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/geometry.rs	lb: &dyn BoxModel,
+test	crates/core/elidex-render/src/builder/paint/geometry.rs	let lb = LayoutBox {
 import	crates/core/elidex-render/src/builder/paint/mod.rs	BorderStyle, BoxModel, ComputedStyle, CssColor, LayoutBox, ListStyleType, Point, Rect, Size,
+pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/mod.rs	fn clip_box(lb: &dyn BoxModel, area: BoxArea, border_radii: [f32; 4]) -> (Rect, [f32; 4]) {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/mod.rs	if let Ok(lb) = dom.world().get::<&LayoutBox>(current) {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/mod.rs	lb: &LayoutBox,
 pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/mod.rs	lb: &dyn BoxModel,
 pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/mod.rs	pub(crate) fn find_nearest_layout_box(dom: &EcsDom, entity: Entity) -> Option<LayoutBox> {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/track.rs	cell: &dyn BoxModel,
 pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/track.rs	track: &dyn BoxModel,
-import	crates/core/elidex-render/src/builder/paint/track.rs	use elidex_plugin::{BoxModel, ComputedStyle, Point, Rect, Size, Vector};
+import	crates/core/elidex-render/src/builder/paint/track.rs	use elidex_plugin::{BoxModel, ComputedStyle, Vector};
 type-def	crates/core/elidex-render/src/builder/slice.rs	impl BoxModel for SlicedBox {
 type-def	crates/core/elidex-render/src/builder/slice.rs	impl BoxModel for TestBox {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/slice.rs	pub(super) fn sliced_box(frag: &dyn BoxModel, omit: [bool; 4]) -> SlicedBox {
@@ -128,6 +134,7 @@ test	crates/layout/elidex-layout/src/hit_test.rs	let bb = dom.world().get::<&Lay
 pending-migration:C-3c	crates/layout/elidex-layout/src/hit_test.rs	let layout_box_opt = dom.world().get::<&LayoutBox>(entity).ok();
 test	crates/layout/elidex-layout/src/hit_test.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout/src/hit_test.rs	use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector, Visibility};
+pending-migration:C-3d	crates/layout/elidex-layout/src/layout/mod.rs	if let Ok(layout_box) = dom.world().get::<&LayoutBox>(entity) {
 import	crates/layout/elidex-layout/src/layout/mod.rs	ComputedStyle, CssSize, Display, LayoutBox, PageSelector, Position, PreparedPages, Size,
 producer	crates/layout/elidex-layout/src/layout/mod.rs	FormattingContext::Contents => LayoutBox {
 producer	crates/layout/elidex-layout/src/layout/mod.rs	lb: &LayoutBox,
@@ -141,12 +148,8 @@ pending-migration:C-3d	crates/shell/elidex-shell/src/content/event_handlers.rs	.
 import	crates/shell/elidex-shell/src/content/event_handlers.rs	use elidex_plugin::{ComputedStyle, LayoutBox};
 pending-migration:C-3d	crates/shell/elidex-shell/src/content/event_handlers.rs	w.get::<&LayoutBox>(target).ok().and_then(|lb| {
 pending-migration:C-3d	crates/shell/elidex-shell/src/content/iframe/lifecycle.rs	.get::<&elidex_plugin::LayoutBox>(entity)
-test	crates/shell/elidex-shell/src/content/scroll.rs	..LayoutBox::default()
-pending-migration:C-3d	crates/shell/elidex-shell/src/content/scroll.rs	if let Ok(layout_box) = dom.world().get::<&LayoutBox>(entity) {
 pending-migration:C-3d	crates/shell/elidex-shell/src/content/scroll.rs	let border_box = dom.world().get::<&LayoutBox>(element).ok()?.border_box();
-test	crates/shell/elidex-shell/src/content/scroll.rs	let lb = LayoutBox {
-import	crates/shell/elidex-shell/src/content/scroll.rs	use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Size, Vector};
-import	crates/shell/elidex-shell/src/content/scroll.rs	use elidex_plugin::{ComputedStyle, LayoutBox, Point, Rect, Size};
+import	crates/shell/elidex-shell/src/content/scroll.rs	use elidex_plugin::{LayoutBox, Point, Vector};
 test	crates/shell/elidex-shell/src/render_constructs_cells/bx1.rs	let has_box = p.dom.world().get::<&LayoutBox>(e).is_ok();
 import	crates/shell/elidex-shell/src/render_constructs_cells/mod.rs	use elidex_plugin::{LayoutBox, Point, Rect};
 test	crates/shell/elidex-shell/src/render_constructs_effects/hypotheses.rs	.get::<&LayoutBox>(id(&p, "inner"))

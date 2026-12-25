@@ -208,7 +208,7 @@ before GlobalDeclarationInstantiation can be written over it (GDI-1a, §5), and 
 | A2×A4 | declarative first: a `let p` shadows an earlier `globalThis.p`, and a later script's `p` sees the `let` |
 | A2×A5 | step 15 creates the bindings uninitialized after every check passed; steps 3.a and 4.a read the record before |
 | A2×A6 | the record's binding state is the TDZ: `Uninitialized` until InitializeBinding at the declaration's evaluation |
-| A2×A7 | the record's values are marked by root (c) (`vm/gc/roots.rs:280`), re-pointed from the map to the record |
+| A2×A7 | the record's values are marked by root (d) (`vm/gc/roots.rs:298`), re-pointed from the map to the record |
 | A2×A8 | the record lives exactly as long as the realm's global object (one `VmInner`); no reset of its own (§9 S-4) |
 | A3×A4 | resolution moves from compile time (slot) to run time (name) for root-scope names only; reads, writes and `typeof` go through D-3's and D-9's by-name opcodes and nothing else |
 | A3×A5 | the compiler supplies the step 1 / 2 / 5 lists (LexicallyDeclaredNames, VarDeclaredNames, VarScopedDeclarations) from scope analysis's root scope, and the step-8 order (last declaration wins, first-element insert); the early errors of §14.2.1 must reject the script before these lists exist (D-5) |
@@ -365,8 +365,9 @@ ReferenceError (PutValue step 2.a); `typeof` of an unresolvable name answers `"u
 **Cost.** A global read is one hash probe in the global object's index (D-8), then the prototype chain on a miss; GDI-3 adds
 one probe of the declarative record before it. Today the same op probes the `globals` map first, so a read stays in the
 same cost class. The object record has a per-op inline cache for reads (#1257) and writes (GDI-2, per-PR memo §6). GDI-3
-extends both: a hit in the object record must also fail once the declarative record holds the name (a version counter;
-declarative hits never move, as core never deletes a declarative binding). The cost
+extends both to the declarative record, whose positions never change, as core never deletes a declarative binding. When a
+script adds names to it, the global object gets a new layout number, so that no cached property answers for a name that is
+now declarative; no version counter is compared at a hit (per-PR memo §4.3). The cost
 conditions that must hold are D-8's; each child also records the `dom_collection` benchmark reading (per-PR memo §6).
 
 - Spec: decides the order (§9.1.1.4.1) and that global names resolve at run time (other scripts' declarations are not
@@ -467,12 +468,16 @@ cost of a read step by step and the acceptance conditions are in the GDI-1a memo
 §13.15.2 evaluates the left side to a Reference Record, then the right side, then PutValue on that record. A frame local,
 an upvalue or a module import is fixed at compile time, so only a global name can change in between. For those:
 
-- `Op::ResolveGlobal <name>` (NEW) pushes the reference: `GlobalReference` (NEW, `vm/global_env.rs`) `Unresolvable` or
-  `Object`; GDI-3 adds `Declarative`. On the stack it is a small integer no script can read. It never throws for an
-  unresolvable name.
-- `Op::SetGlobalRef <name>` (NEW), `[ref value -- value]`: `Unresolvable` → ReferenceError (PutValue step 2.a);
+- `Op::ResolveGlobal <name, ic>` (NEW) pushes the reference: `GlobalReference` (NEW, `vm/global_env.rs`) `Unresolvable`,
+  `Object` or `Declarative(position)`. On the stack it is a small integer no script can read. It never throws for an
+  unresolvable name. Its cache holds the position in the declarative record, or the place of the found property, own or
+  inherited; a miss that finds nothing leaves it.
+- `Op::SetGlobalRef <name, ic>` (NEW), `[ref value -- value]`: `Unresolvable` → ReferenceError (PutValue step 2.a);
   `Object` → HasProperty again, a miss is a ReferenceError (§9.1.1.2.5 steps 2-3), then Set with throw; `Declarative` →
   that record's SetMutableBinding.
+- A `Declarative` reference names its binding, so `Op::SetGlobalRef` writes there and uses no cache. Its cache serves
+  `Object` only, holds only an own data property and is never read as a declarative entry, so a reference to the object
+  record cannot write a binding that appeared after it.
 
 | Form | Spec | Lowering | Covered by |
 |---|---|---|---|

@@ -14,7 +14,7 @@
 //! `render_state` is `None`) over a **disconnected** network, so a *successful*
 //! cross-document rebuild is reachable only when a test installs a response handle
 //! ([`serve_page`] / [`serve_redirected_page`]); otherwise a document load always
-//! fails, leaving the pipeline + cursor unchanged. Traversals between entries that share a
+//! fails and commits an error document. Traversals between entries that share a
 //! `document_sequence` (seeded with [`seed_same_document_pair`], or created by
 //! `pushState`) take the no-fetch `same_document_step` path, so their Phase-2
 //! apply SUCCEEDS here — that is the path every "the traversal landed" assertion
@@ -182,7 +182,7 @@ pub(super) fn seed_same_document_triple(app: &mut App) {
 
 /// Seed `[base, /a]` as two DISTINCT documents (fresh `document_sequence`s), cursor
 /// on `/a` — a `back()` here classifies `Rebuild`, and its cross-document load FAILS
-/// in the disconnected harness (the failed-load / cursor-atomicity path).
+/// in the disconnected harness, which commits an error document.
 ///
 /// The ONLY difference from [`seed_same_document_pair`] is `push` vs
 /// `push_same_document`; everything downstream of the cursor move is the shared
@@ -195,6 +195,26 @@ pub(super) fn seed_cross_document_pair(app: &mut App) {
         .nav_controller
         .push(a.clone());
     activate_seeded_entry(app, a);
+}
+
+/// Seed `[base, about:blank, /a]` as three documents, cursor on `/a`: a `back()` has a
+/// target entry, whose URL gives a top-level navigation no document.
+pub(super) fn seed_back_target_without_document(app: &mut App) {
+    app.interactive
+        .as_mut()
+        .unwrap()
+        .nav_controller
+        .push(url("about:blank"));
+    seed_cross_document_pair(app);
+}
+
+/// Whether the app shows an error document.
+pub(super) fn is_error_document(app: &App) -> bool {
+    app.interactive
+        .as_ref()
+        .unwrap()
+        .pipeline
+        .is_error_document()
 }
 
 /// The shared tail of the two seeds: point the ACTIVE-DOCUMENT facts at the entry
@@ -284,8 +304,8 @@ pub(super) fn eval(app: &mut App, script: &str) {
 }
 
 /// The history CURSOR's entry URL — the drain-specific complement of
-/// [`pipeline_url`] (the active document's URL): a traversal that moved the cursor
-/// but whose document load failed leaves the two disagreeing.
+/// [`pipeline_url`] (the active document's URL): an error document has no URL, and its
+/// entry has the requested one.
 pub(super) fn current_url(app: &App) -> Option<String> {
     app.interactive
         .as_ref()

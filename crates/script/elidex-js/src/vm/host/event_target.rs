@@ -600,17 +600,10 @@ pub(super) fn native_event_target_dispatch_event(
     Ok(JsValue::Boolean(false))
 }
 
-/// `EventTarget.prototype.dispatchEvent(event)` — WHATWG DOM §2.9.
+/// `EventTarget.prototype.dispatchEvent(event)` — WHATWG DOM §2.7.
 ///
-/// Runs the script-side dispatch algorithm on a user-constructed
-/// `Event` (from `new Event(...)` / `CustomEvent` / a specialized
-/// constructor).  Unlike the UA-initiated path, which rebuilds a
-/// fresh JS event per listener invocation, this path **reuses the
-/// caller's single event object**: `target` / `currentTarget` /
-/// `eventPhase` are mutated in-place on its core-9 shape slots as
-/// the dispatch walks the tree, so all listeners see the same
-/// Event identity (`e === e` inside every handler, required by
-/// WHATWG §2.9).
+/// DOM §2.9 reuses the caller's event throughout the walk, including when
+/// script redispatches an event retained from a browser listener.
 ///
 /// Returns true if the event's canceled flag is unset (DOM §2.9 dispatch
 /// step 13), including for a noncancelable event. Invalid event arguments
@@ -631,7 +624,11 @@ pub(super) fn native_event_target_dispatch_event(
     // paths stay observable regardless of receiver state.
     let event_id = match args.first().copied() {
         Some(JsValue::Object(id))
-            if matches!(ctx.vm.get_object(id).kind, ObjectKind::Event { .. }) =>
+            if ctx
+                .vm
+                .get_object(id)
+                .kind
+                .implements_event_interface(crate::vm::event_state::EventInterface::Event) =>
         {
             id
         }
@@ -671,7 +668,12 @@ pub(super) fn native_event_target_dispatch_event(
         ));
     }
 
-    // ---- 4. Perform the dispatch ----
+    // DOM §2.7 dispatchEvent step 2. Only public dispatch clears trust.
+    // Browser delivery shares the walks below, and a rejected reentrant
+    // dispatch must leave the outer listener's event unchanged.
+    ctx.vm.event_state_mut(event_id).trusted = false;
+
+    // ---- 4. Perform the dispatch (step 3) ----
     // Bracketed with `dispatched_events` insert/remove so a throw
     // from any post-precondition step (very rare — listener
     // throws are caught inside the walk, but a VM-level error

@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 
 use super::super::frame::{CallFrame, Upvalue};
+use super::super::global_env::GlobalDeclarativeRecord;
 use super::super::natives_promise::Microtask;
 use super::super::value::{JsValue, Object, ObjectId};
 #[cfg(feature = "engine")]
@@ -33,7 +34,7 @@ pub(super) struct GcRoots<'a> {
     /// moved the storage to this dedicated stack.
     pub(super) saved_completion_stack: &'a [JsValue],
     pub(super) current_exception: JsValue,
-    pub(super) proto_roots: [Option<ObjectId>; 244],
+    pub(super) proto_roots: [Option<ObjectId>; 246],
     pub(super) regexp_flag_getters: &'a [Option<ObjectId>],
     /// Per-subclass TypedArray prototype slots, addressed by
     /// [`super::super::value::ElementKind::index`].  Held as a borrowed
@@ -53,6 +54,8 @@ pub(super) struct GcRoots<'a> {
     /// builds.
     pub(super) subclass_array_ctor_roots: &'a [Option<ObjectId>],
     pub(super) global_object: ObjectId,
+    /// The top-level `let`, `const` and `class` of every script so far.
+    pub(super) global_declarative: &'a GlobalDeclarativeRecord,
     /// `globalThis.HTMLElement` constructable function (D-17b §3.4 /
     /// §4.1). Held as a strong root so the user-observable identity
     /// check (`native_html_element_ctor` step 1 `new_target ==
@@ -292,7 +295,7 @@ pub(super) fn mark_roots(
     }
     mark_value(roots.current_exception, obj_marks, work);
 
-    // (d) Prototype ObjectIds + global object (its own properties are the
+    // (d) Prototype ObjectIds + global object and declarative record (the
     // values of the global names).  Subclass TypedArray prototypes share the
     // same mark step via the chained slice so adding a 12th subclass is a
     // single VmInner array bump rather than a per-entry edit here.
@@ -307,6 +310,9 @@ pub(super) fn mark_roots(
         mark_object(id, obj_marks, work);
     }
     mark_object(roots.global_object, obj_marks, work);
+    for value in roots.global_declarative.values() {
+        mark_value(value, obj_marks, work);
+    }
     if let Some(id) = roots.html_element_constructor {
         mark_object(id, obj_marks, work);
     }

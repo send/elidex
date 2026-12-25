@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 use crate::ast::*;
-use crate::bytecode::compiled::{Constant, GlobalDeclarations};
+use crate::bytecode::compiled::{Constant, FunctionName, GlobalDeclarations};
 use crate::bytecode::opcode::Op;
 
 use super::function::FunctionCompiler;
@@ -101,9 +101,9 @@ pub(super) fn initialize_var_slots(
 /// one name only the last is (§10.2.11 step 14).  Leaves the stack as it was.
 ///
 /// At the top of a script this is the whole of GlobalDeclarationInstantiation
-/// (§16.1.7), `var` names included: the function objects are made first and
-/// stay on the stack, and one op checks every name before it creates any.
-/// Making them early cannot be observed: no user code runs, and a refused
+/// (§16.1.7), `var` and lexical names included: the function objects are made
+/// first and stay on the stack, and one op checks every name before it creates
+/// any.  Making them early cannot be observed: no user code runs, and a refused
 /// script leaves them unreachable.
 pub(super) fn instantiate_functions(
     fc: &mut FunctionCompiler,
@@ -168,11 +168,17 @@ pub(super) fn instantiate_functions(
         let mut seen = HashSet::new();
         for binding in &root.bindings {
             let name = binding.name;
-            if binding.kind == BindingKind::Var && !last.contains_key(&name) && seen.insert(name) {
-                declarations.vars.push(prog.interner.get(name).to_vec());
+            let text = || prog.interner.get(name).to_vec();
+            match binding.kind {
+                BindingKind::Var if !last.contains_key(&name) && seen.insert(name) => {
+                    declarations.vars.push(text());
+                }
+                BindingKind::Let | BindingKind::Class => declarations.lexical.push((text(), false)),
+                BindingKind::Const => declarations.lexical.push((text(), true)),
+                _ => {}
             }
         }
-        if !declarations.functions.is_empty() || !declarations.vars.is_empty() {
+        if !root.bindings.is_empty() {
             let table = fc.add_constant(Constant::GlobalDeclarations(Box::new(declarations)))?;
             // One op checks every name, so its span is that of the whole
             // script, from its first statement to its last.
@@ -265,6 +271,15 @@ pub(super) fn parameter_count(len: usize) -> Result<u16, CompileError> {
     u16::try_from(len).map_err(|_| CompileError::limit("parameter count"))
 }
 
+/// ECMA-262 §15.1.5 `ExpectedArgumentCount`: the parameters before the first
+/// one with a default value or the rest parameter.
+fn expected_argument_count(params: &[Param]) -> Result<u16, CompileError> {
+    let expected = params
+        .iter()
+        .take_while(|param| param.default.is_none() && !param.rest);
+    parameter_count(expected.count())
+}
+
 /// Compile a nested `Function` (declaration or expression) into a `CompiledFunction`.
 ///
 /// This is `pub(super)` so that `stmt.rs` can call it for `FunctionDeclaration`.
@@ -289,7 +304,9 @@ pub(super) fn compile_nested_function(
     let is_strict = analysis.scopes[root_scope_idx].is_strict;
 
     let mut child_fc = FunctionCompiler::new(child_func_idx, root_scope_idx, is_strict);
-    child_fc.name = func.name.map(|a| prog.interner.get_utf8(a));
+    if let Some(name) = func.name {
+        child_fc.name = FunctionName::Source(prog.interner.get(name).to_vec());
+    }
     child_fc.is_async = func.is_async;
     child_fc.is_generator = func.is_generator;
 
@@ -339,7 +356,9 @@ pub(super) fn compile_nested_function(
     compile_body(&mut child_fc, prog, analysis, func_scopes, &func.body)?;
 
     let mut compiled = child_fc.finish(&func_scopes[child_func_idx])?;
+    compiled.span = func.span;
     compiled.param_count = param_count;
+    compiled.length = expected_argument_count(&func.params)?;
     compiled.has_rest_param = func.params.last().is_some_and(|p| p.rest);
     compiled.has_construct = creation.has_construct(func);
     // User-written class constructor: marks `home_class` threading
@@ -388,7 +407,9 @@ pub(super) fn compile_arrow_function(
     }
 
     let mut compiled = child_fc.finish(&func_scopes[child_func_idx])?;
+    compiled.span = arrow.span;
     compiled.param_count = param_count;
+    compiled.length = expected_argument_count(&arrow.params)?;
     compiled.has_rest_param = arrow.params.last().is_some_and(|p| p.rest);
     Ok(compiled)
 }

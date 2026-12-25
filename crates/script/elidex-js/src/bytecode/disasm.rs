@@ -2,7 +2,7 @@
 
 use std::fmt::{self, Write as _};
 
-use super::compiled::{CompiledFunction, CompiledScript, Constant};
+use super::compiled::{CompiledFunction, CompiledScript, Constant, FunctionName};
 use super::control::{destination, handler_pc, word};
 use super::opcode::Op;
 
@@ -142,10 +142,12 @@ fn disassemble_function(func: &CompiledFunction, name: &str, out: &mut String, i
     // Disassemble nested functions.
     for (i, constant) in func.constants.iter().enumerate() {
         if let Constant::Function(nested) = constant {
-            let fallback = format!("<fn#{i}>");
-            let nested_name = nested.name.as_deref().unwrap_or(&fallback);
+            let nested_name = match &nested.name {
+                FunctionName::Source(units) if !units.is_empty() => String::from_utf16_lossy(units),
+                _ => format!("<fn#{i}>"),
+            };
             out.push('\n');
-            disassemble_function(nested, nested_name, out, indent + 2);
+            disassemble_function(nested, &nested_name, out, indent + 2);
         }
     }
 }
@@ -164,10 +166,19 @@ fn format_constant(c: &Constant) -> String {
                 let names: Vec<_> = names.iter().map(|n| String::from_utf16_lossy(n)).collect();
                 names.join(", ")
             };
+            let lexical: Vec<_> = declarations
+                .lexical
+                .iter()
+                .map(|(name, constant)| {
+                    let kind = if *constant { "const " } else { "" };
+                    format!("{kind}{}", String::from_utf16_lossy(name))
+                })
+                .collect();
             format!(
-                "functions: [{}], vars: [{}]",
+                "functions: [{}], vars: [{}], lexical: [{}]",
                 list(&declarations.functions),
-                list(&declarations.vars)
+                list(&declarations.vars),
+                lexical.join(", ")
             )
         }
     }
@@ -197,9 +208,11 @@ mod tests {
             constants,
             local_count: 0,
             param_count: 0,
+            length: 0,
             upvalues: Vec::new(),
             source_map: SourceMap::new(),
-            name: None,
+            name: FunctionName::default(),
+            span: crate::span::Span::empty(0),
             exception_handlers: Vec::new(),
             is_async: false,
             is_generator: false,
@@ -220,7 +233,7 @@ mod tests {
     fn disasm_empty() {
         let script = CompiledScript {
             top_level: simple_function(vec![], vec![]),
-            source: String::new(),
+            source: "".into(),
             line_starts: vec![0],
         };
         let output = disassemble_script(&script);
@@ -235,7 +248,7 @@ mod tests {
                 vec![Op::PushConst as u8, 0, 0, 0, 0, Op::Return as u8],
                 vec![Constant::Number(42.0)],
             ),
-            source: String::new(),
+            source: "".into(),
             line_starts: vec![0],
         };
         let output = disassemble_script(&script);
@@ -265,7 +278,7 @@ mod tests {
         code.extend_from_slice(&[1, Op::Return as u8]);
         let script = CompiledScript {
             top_level: simple_function(code, vec![]),
-            source: String::new(),
+            source: "".into(),
             line_starts: vec![0],
         };
         let output = disassemble_script(&script);
@@ -293,7 +306,7 @@ mod tests {
         code.push(Op::Return as u8);
         let script = CompiledScript {
             top_level: simple_function(code, vec![]),
-            source: String::new(),
+            source: "".into(),
             line_starts: vec![0],
         };
         let output = disassemble_script(&script);
@@ -306,7 +319,7 @@ mod tests {
     fn disasm_jump() {
         let script = CompiledScript {
             top_level: simple_function(vec![Op::Jump as u8, 1, 0, 0, 0, Op::Pop as u8], vec![]),
-            source: String::new(),
+            source: "".into(),
             line_starts: vec![0],
         };
         let output = disassemble_script(&script);

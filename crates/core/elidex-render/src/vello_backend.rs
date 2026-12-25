@@ -12,7 +12,10 @@ use vello::peniko::{
 use vello::{AaConfig, AaSupport, Glyph, RenderParams, Renderer, RendererOptions, Scene};
 use wgpu::{Device, Queue, Texture, TextureDescriptor, TextureFormat, TextureUsages};
 
-use elidex_plugin::{CssColor, Point, Rect, Size, Vector};
+#[cfg(test)]
+use elidex_plugin::Vector;
+use elidex_plugin::{CssColor, Point, Rect, Size};
+use vello::peniko::{Brush, ImageBrush};
 
 use crate::display_list::{DisplayItem, DisplayList};
 
@@ -123,6 +126,7 @@ impl VelloRenderer {
         // region outside the clip keeps `base_color`. Without it (legacy/inline),
         // the list is painted full-surface at the identity transform.
         self.scene.reset();
+        let surface = VelloRect::new(0., 0., f64::from(width), f64::from(height));
         match content {
             Some(cp) => {
                 // The clip rect is in physical surface coordinates, so the clip
@@ -135,10 +139,22 @@ impl VelloRenderer {
                     Affine::IDENTITY,
                     &cp.clip_rect(),
                 );
-                build_scene_with_transform(&mut self.scene, display_list, cp.base_transform());
+                build_scene_with_transform(
+                    &mut self.scene,
+                    display_list,
+                    cp.base_transform(),
+                    surface.intersect(cp.clip_rect()),
+                );
                 self.scene.pop_layer();
             }
-            None => build_scene(&mut self.scene, display_list),
+            None => {
+                build_scene_with_transform(
+                    &mut self.scene,
+                    display_list,
+                    Affine::IDENTITY,
+                    surface,
+                );
+            }
         }
 
         // Create the render target texture.
@@ -193,131 +209,7 @@ fn to_vello_radii(radii: &[f32; 4]) -> (f64, f64, f64, f64) {
     )
 }
 
-/// Maximum number of tiles to prevent excessive rendering.
-const MAX_TILES: usize = 10_000;
-
-/// Compute tile positions for background-image repeat modes.
-///
-/// Returns a list of `(x, y)` offsets relative to the painting area origin.
-/// CSS Backgrounds Level 3 §2.4:
-/// - `no-repeat`: single placement at `position`
-/// - `repeat`: tile from `position`, covering the painting area
-/// - `space`: whole tiles only, excess space distributed evenly
-/// - `round`: adjust tile size so tiles fill exactly
-#[must_use]
-#[allow(clippy::trivially_copy_pass_by_ref)]
-fn compute_tile_positions(
-    painting_area: &Rect,
-    position: &Point,
-    size: &Size,
-    gap: &Size,
-    repeat: &elidex_plugin::background::BgRepeat,
-) -> Vec<Vector> {
-    use elidex_plugin::background::BgRepeatAxis;
-
-    let pw = painting_area.size.width;
-    let ph = painting_area.size.height;
-
-    // Compute tile size, adjusting for `round`
-    let tile_w = match repeat.x {
-        BgRepeatAxis::Round if size.width > 0.0 => {
-            let n = (pw / size.width).round().max(1.0);
-            pw / n
-        }
-        _ => size.width,
-    };
-    let tile_h = match repeat.y {
-        BgRepeatAxis::Round if size.height > 0.0 => {
-            let n = (ph / size.height).round().max(1.0);
-            ph / n
-        }
-        _ => size.height,
-    };
-
-    if tile_w <= 0.0 || tile_h <= 0.0 {
-        return vec![];
-    }
-
-    // Compute x positions
-    let xs = axis_tile_positions(repeat.x, position.x, tile_w, gap.width, pw);
-    // Compute y positions
-    let ys = axis_tile_positions(repeat.y, position.y, tile_h, gap.height, ph);
-
-    // Cartesian product, capped at MAX_TILES
-    let cap = xs.len().saturating_mul(ys.len()).min(MAX_TILES);
-    let mut positions = Vec::with_capacity(cap);
-    for &y in &ys {
-        for &x in &xs {
-            positions.push(Vector::new(x, y));
-            if positions.len() >= MAX_TILES {
-                return positions;
-            }
-        }
-    }
-    positions
-}
-
-/// Compute tile positions along a single axis.
-fn axis_tile_positions(
-    mode: elidex_plugin::background::BgRepeatAxis,
-    origin: f32,
-    tile_size: f32,
-    gap: f32,
-    area_size: f32,
-) -> Vec<f32> {
-    use elidex_plugin::background::BgRepeatAxis;
-
-    if !origin.is_finite()
-        || !gap.is_finite()
-        || gap < 0.0
-        || !tile_size.is_finite()
-        || !area_size.is_finite()
-        || tile_size <= 0.0
-        || area_size <= 0.0
-    {
-        return vec![];
-    }
-    match mode {
-        BgRepeatAxis::NoRepeat => vec![origin],
-        BgRepeatAxis::Repeat | BgRepeatAxis::Round => {
-            // CSS Backgrounds 3 §2.4. Start with the tile intersecting
-            // zero. Adding a small tile to a large f32 can make no progress,
-            // so limit the integer index before allocating either axis.
-            let step = f64::from(tile_size) + f64::from(gap);
-            let phase = f64::from(origin) % step;
-            // Keep a negative phase when its tile still crosses zero.
-            let first = if phase > f64::from(gap) {
-                phase - step
-            } else if phase <= -f64::from(tile_size) {
-                phase + step
-            } else {
-                phase
-            };
-            #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-            (0..MAX_TILES)
-                .map(|index| (first + index as f64 * step) as f32)
-                .take_while(|&pos| pos < area_size)
-                .collect()
-        }
-        BgRepeatAxis::Space => {
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let count = (area_size / tile_size).floor().min(10_000.0) as usize;
-            if count == 0 {
-                return vec![];
-            }
-            if count == 1 {
-                // Single tile: use background-position (CSS Backgrounds L3 §2.4).
-                return vec![origin];
-            }
-            #[allow(clippy::cast_precision_loss)]
-            let spacing = (area_size - tile_size * count as f32) / (count - 1) as f32;
-            #[allow(clippy::cast_precision_loss)]
-            (0..count)
-                .map(|i| i as f32 * (tile_size + spacing))
-                .collect()
-        }
-    }
-}
+mod pattern;
 
 /// Compute gradient line start and end points from an angle and painting area.
 ///
@@ -349,8 +241,8 @@ fn gradient_line_from_angle(
     } else {
         0.0
     };
-    let cx = f64::from(ax + aw / 2.0);
-    let cy = f64::from(ay + ah / 2.0);
+    let cx = f64::from(ax) + f64::from(aw) / 2.0;
+    let cy = f64::from(ay) + f64::from(ah) / 2.0;
     let w = f64::from(aw);
     let h = f64::from(ah);
 
@@ -372,11 +264,14 @@ fn gradient_line_from_angle(
     (start, end)
 }
 
-/// Convert a [`DisplayList`] into a Vello [`Scene`].
-#[allow(clippy::too_many_lines)]
-// Single match dispatcher over display list item variants.
+#[cfg(test)]
 pub(crate) fn build_scene(scene: &mut Scene, display_list: &DisplayList) {
-    build_scene_with_transform(scene, display_list, Affine::IDENTITY);
+    build_scene_with_transform(
+        scene,
+        display_list,
+        Affine::IDENTITY,
+        VelloRect::new(-1e9, -1e9, 1e9, 1e9),
+    );
 }
 
 /// Sub-transform for an iframe `SubDisplayList`: compose the iframe `offset`
@@ -403,6 +298,7 @@ fn build_scene_with_transform(
     scene: &mut Scene,
     display_list: &DisplayList,
     base_transform: Affine,
+    viewport: VelloRect,
 ) {
     debug_assert_eq!(
         display_list
@@ -438,6 +334,8 @@ fn build_scene_with_transform(
         "PushScrollOffset/PopScrollOffset must be balanced in display list"
     );
 
+    let mut clips = Vec::new();
+    let mut viewport = viewport;
     let mut transform_stack: Vec<Affine> = vec![base_transform];
     let mut skipped_push_count: u32 = 0;
 
@@ -527,31 +425,13 @@ fn build_scene_with_transform(
             }
             DisplayItem::Image {
                 painting_area,
+                pattern,
                 pixels,
                 image_width,
                 image_height,
-                position,
-                size,
-                repeat,
-                gap,
                 opacity,
             } => {
-                if *image_width > 0
-                    && *image_height > 0
-                    && size.width > 0.0
-                    && size.height > 0.0
-                    && size.width.is_finite()
-                    && size.height.is_finite()
-                {
-                    let clip = to_vello_rect(painting_area);
-                    // Always clip to painting area (tiled images must not overflow)
-                    scene.push_layer(
-                        Fill::NonZero,
-                        Mix::Normal,
-                        if *opacity < 1.0 { *opacity } else { 1.0 },
-                        current_transform,
-                        &clip,
-                    );
+                if *image_width > 0 && *image_height > 0 {
                     let image = PenikoImageData {
                         data: pixels.clone(),
                         format: ImageFormat::Rgba8,
@@ -559,53 +439,54 @@ fn build_scene_with_transform(
                         width: *image_width,
                         height: *image_height,
                     };
-                    let image_dims = Vector::new(f64::from(*image_width), f64::from(*image_height));
-                    let scale = size.to_vector_f64() / image_dims;
-
-                    let tile_positions =
-                        compute_tile_positions(painting_area, position, size, gap, repeat);
-                    for tp in tile_positions {
-                        let draw_pt = (painting_area.origin + tp).to_f64();
-                        let transform = current_transform
-                            * Affine::translate(draw_pt.to_tuple())
-                            * Affine::scale_non_uniform(scale.x, scale.y);
-                        scene.draw_image(&image, transform);
-                    }
-                    scene.pop_layer();
+                    let tile = to_vello_rect(&pattern.tile);
+                    let brush = Affine::translate((tile.x0, tile.y0))
+                        * Affine::scale_non_uniform(
+                            f64::from(pattern.tile.size.width) / f64::from(*image_width),
+                            f64::from(pattern.tile.size.height) / f64::from(*image_height),
+                        );
+                    pattern::draw(
+                        scene,
+                        current_transform,
+                        viewport,
+                        to_vello_rect(painting_area),
+                        pattern,
+                        *opacity,
+                        &Brush::Image(ImageBrush::new(image)),
+                        brush,
+                    );
                 }
             }
             DisplayItem::LinearGradient {
                 painting_area,
+                pattern,
                 angle,
                 stops,
                 repeating,
                 opacity,
             } => {
                 let rect = to_vello_rect(painting_area);
-                let (start, end) = gradient_line_from_angle(*angle, painting_area);
+                let (start, end) = gradient_line_from_angle(*angle, &pattern.tile);
                 let vello_stops: Vec<(f32, Color)> =
                     stops.iter().map(|(p, c)| (*p, convert_color(*c))).collect();
                 let mut grad = Gradient::new_linear(start, end).with_stops(vello_stops.as_slice());
                 if *repeating {
                     grad = grad.with_extend(Extend::Repeat);
                 }
-                let needs_layer = *opacity < 1.0;
-                if needs_layer {
-                    scene.push_layer(
-                        Fill::NonZero,
-                        Mix::Normal,
-                        *opacity,
-                        current_transform,
-                        &rect,
-                    );
-                }
-                scene.fill(Fill::NonZero, current_transform, &grad, None, &rect);
-                if needs_layer {
-                    scene.pop_layer();
-                }
+                pattern::draw(
+                    scene,
+                    current_transform,
+                    viewport,
+                    rect,
+                    pattern,
+                    *opacity,
+                    &Brush::Gradient(grad),
+                    Affine::IDENTITY,
+                );
             }
             DisplayItem::RadialGradient {
                 painting_area,
+                pattern,
                 center,
                 radii,
                 stops,
@@ -636,34 +517,25 @@ fn build_scene_with_transform(
                 if *repeating {
                     grad = grad.with_extend(Extend::Repeat);
                 }
-                let needs_layer = *opacity < 1.0;
-                if needs_layer {
-                    scene.push_layer(
-                        Fill::NonZero,
-                        Mix::Normal,
-                        *opacity,
-                        current_transform,
-                        &rect,
-                    );
-                }
                 // Apply aspect ratio transform for ellipse
                 let aspect = ry / rx;
                 let brush_transform = Affine::translate((cx, cy))
                     * Affine::scale_non_uniform(1.0, aspect)
                     * Affine::translate((-cx, -cy));
-                scene.fill(
-                    Fill::NonZero,
+                pattern::draw(
+                    scene,
                     current_transform,
-                    &grad,
-                    Some(brush_transform),
-                    &rect,
+                    viewport,
+                    rect,
+                    pattern,
+                    *opacity,
+                    &Brush::Gradient(grad),
+                    brush_transform,
                 );
-                if needs_layer {
-                    scene.pop_layer();
-                }
             }
             DisplayItem::ConicGradient {
                 painting_area,
+                pattern,
                 center,
                 start_angle,
                 end_angle,
@@ -694,23 +566,21 @@ fn build_scene_with_transform(
                 if *repeating {
                     grad = grad.with_extend(Extend::Repeat);
                 }
-                let needs_layer = *opacity < 1.0;
-                if needs_layer {
-                    scene.push_layer(
-                        Fill::NonZero,
-                        Mix::Normal,
-                        *opacity,
-                        current_transform,
-                        &rect,
-                    );
-                }
-                scene.fill(Fill::NonZero, current_transform, &grad, None, &rect);
-                if needs_layer {
-                    scene.pop_layer();
-                }
+                pattern::draw(
+                    scene,
+                    current_transform,
+                    viewport,
+                    rect,
+                    pattern,
+                    *opacity,
+                    &Brush::Gradient(grad),
+                    Affine::IDENTITY,
+                );
             }
             DisplayItem::PushClip { rect, radii } => {
                 let clip = to_vello_rect(rect);
+                clips.push(viewport);
+                viewport = viewport.intersect(current_transform.transform_rect_bbox(clip));
                 let all_zero = radii.iter().all(|r| *r == 0.0);
                 if all_zero {
                     scene.push_layer(Fill::NonZero, Mix::Normal, 1.0, current_transform, &clip);
@@ -720,6 +590,7 @@ fn build_scene_with_transform(
                 }
             }
             DisplayItem::PopClip => {
+                viewport = clips.pop().unwrap_or(viewport);
                 scene.pop_layer();
             }
             DisplayItem::PushTransform { affine } => {
@@ -786,7 +657,12 @@ fn build_scene_with_transform(
                     f64::from(clip.size.height),
                 );
                 scene.push_layer(Fill::NonZero, Mix::Normal, 1.0, sub_transform, &local_clip);
-                build_scene_with_transform(scene, list, sub_transform);
+                build_scene_with_transform(
+                    scene,
+                    list,
+                    sub_transform,
+                    viewport.intersect(sub_transform.transform_rect_bbox(local_clip)),
+                );
                 scene.pop_layer();
             }
             DisplayItem::Text {

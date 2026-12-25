@@ -142,16 +142,15 @@ pub(crate) fn select_records(
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
-    Ok(rows
-        .into_iter()
-        .filter_map(|(key, primary_key, value)| {
-            Some(Record {
-                key: IdbKey::deserialize(&key)?,
-                primary_key: IdbKey::deserialize(&primary_key)?,
+    rows.into_iter()
+        .map(|(key, primary_key, value)| {
+            Ok(Record {
+                key: crate::util::stored_key(&key)?,
+                primary_key: crate::util::stored_key(&primary_key)?,
                 value,
             })
         })
-        .collect())
+        .collect()
 }
 
 /// The `WHERE` clause and its parameters for `range` and `start`.
@@ -206,6 +205,27 @@ mod tests {
     use crate::{index, ops};
 
     use CursorDirection::{Next, NextUnique, Prev, PrevUnique};
+
+    /// A key that cannot be read is an error, not a record that is missing.
+    #[test]
+    fn a_record_whose_key_cannot_be_read_is_an_error() {
+        let b = setup();
+        let bad = [0x03_u8, 0x00];
+        let data = b.data_table("db", "s");
+        let by_tag_table = crate::util::index_table_name("db", "s", "by_tag");
+        for sql in [
+            format!("UPDATE [{data}] SET key_data = ?1 WHERE rowid = 3"),
+            format!("UPDATE [{by_tag_table}] SET primary_key = ?1 WHERE rowid = 3"),
+        ] {
+            assert_eq!(b.conn().execute(&sql, [&bad[..]]).unwrap(), 1);
+        }
+        for source in [store(), by_tag()] {
+            let got = select_records(&b, &source, None, Next, None, None, false);
+            assert!(matches!(got, Err(BackendError::Internal(_))));
+        }
+        let got = index::index_get_key(&b, "db", "s", "by_tag", &IdbKey::string("b"));
+        assert!(matches!(got, Err(BackendError::Internal(_))));
+    }
 
     /// Records 1 to 5, with the index keys "a" (1, 2), "b" (3) and "c" (4, 5).
     fn setup() -> IdbBackend {
@@ -281,7 +301,7 @@ mod tests {
                             .iter()
                             .map(|&id| Record {
                                 key: if is_index {
-                                    IdbKey::String(tag_of(id).into())
+                                    IdbKey::string(tag_of(id))
                                 } else {
                                     number(id)
                                 },
@@ -310,7 +330,7 @@ mod tests {
         assert_eq!(ids(Next, None), [number(2), number(3), number(4)]);
         assert_eq!(ids(Prev, Some(2)), [number(4), number(3)]);
 
-        let tags = IdbKeyRange::upper_bound(IdbKey::String("b".into()), false);
+        let tags = IdbKeyRange::upper_bound(IdbKey::string("b"), false);
         let got = retrieve_multiple_items(&b, &by_tag(), Some(&tags), PrevUnique, None, false)
             .unwrap()
             .into_iter()

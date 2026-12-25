@@ -69,6 +69,7 @@ impl VmInner {
                 self.function_prototype,
                 self.bigint_prototype,
                 self.regexp_prototype,
+                self.regexp_constructor,
                 self.regexp_exec,
                 self.map_iterator_prototype,
                 self.set_iterator_prototype,
@@ -94,6 +95,7 @@ impl VmInner {
                 self.element_prototype,
                 self.window_prototype,
                 self.event_prototype,
+                self.event_trust_getter,
                 #[cfg(feature = "engine")]
                 self.abort_signal_prototype,
                 #[cfg(not(feature = "engine"))]
@@ -1237,6 +1239,7 @@ impl VmInner {
             #[cfg(not(feature = "engine"))]
             subclass_array_ctor_roots: &[],
             global_object: self.global_object,
+            global_declarative: &self.global_declarative,
             html_element_constructor: self.html_element_constructor,
             object_constructor: self.object_constructor,
             upvalues: &self.upvalues,
