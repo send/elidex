@@ -650,7 +650,7 @@ Own deferrals: **0**.
    against the invariant of §4.2, step by step; the windows of §4.5 are read for a return without a close; the sizes
    of §5.3 are measured, and a file that would pass 1000 gets its standalone split first (CLAUDE.md "1000-line debt").
 2. `/elidex-plan-review` passes on this memo (§1.3).
-3. Red-first: U-T10, U-T11 (a), (e), (g), (h), U-T12 and U-T13 are committed failing, and the fix makes them green. U-T11
+3. Red-first: U-T10, U-T11 (a), the nested half of (b), (e), (g), (h), U-T12 and U-T13 are committed failing, and the fix makes them green. U-T11
    (c), (d), the first half of (b) and the renamed RC-2a cells are green at the head.
 4. Structural greps at the head:
    - the event: `git grep -n -e CloneCreated -e fire_clone_created -- crates` → 0 (control: `git grep -n
