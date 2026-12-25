@@ -10,12 +10,24 @@ use super::natives::{
     native_syntax_error_constructor, native_type_error_constructor, native_uri_error_constructor,
 };
 use super::shape::{self, PropertyAttrs};
-#[cfg(feature = "engine")]
-use super::value::ObjectId;
-use super::value::{JsValue, Object, ObjectKind, PropertyKey, PropertyStorage, PropertyValue};
+use super::value::{
+    JsValue, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,
+};
 use super::{NativeFn, VmInner};
 
 impl VmInner {
+    /// `Error.isError` (ECMA-262 §20.5.2.1), on the Error constructor alone.
+    fn install_error_is_error(&mut self, error_ctor: ObjectId) {
+        let is_error = self.create_native_with_arity("isError", native_error_is_error, 1);
+        let key = PropertyKey::String(self.strings.intern("isError"));
+        self.define_shaped_property(
+            error_ctor,
+            key,
+            PropertyValue::Data(JsValue::Object(is_error)),
+            PropertyAttrs::METHOD,
+        );
+    }
+
     /// Allocate `Error.prototype` + all error-subclass constructors
     /// (`Error`, `TypeError`, `ReferenceError`, `RangeError`,
     /// `SyntaxError`, `URIError`, `AggregateError`) and publish them on
@@ -85,14 +97,7 @@ impl VmInner {
                 PropertyAttrs::BUILTIN,
             );
             if name == "Error" {
-                let is_error = self.create_native_with_arity("isError", native_error_is_error, 1);
-                let is_error_key = PropertyKey::String(self.strings.intern("isError"));
-                self.define_shaped_property(
-                    fn_id,
-                    is_error_key,
-                    PropertyValue::Data(JsValue::Object(is_error)),
-                    PropertyAttrs::METHOD,
-                );
+                self.install_error_is_error(fn_id);
             }
             let name_id = self.strings.intern(name);
             self.define_global_property(

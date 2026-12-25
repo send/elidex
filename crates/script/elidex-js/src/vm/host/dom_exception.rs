@@ -279,6 +279,16 @@ impl VmInner {
                 PropertyAttrs::WEBIDL_RO_ACCESSOR,
             );
         }
+        // The class string of an interface prototype object (WebIDL §3.7.3).
+        self.define_shaped_property(
+            proto_id,
+            PropertyKey::Symbol(self.well_known_symbols.to_string_tag),
+            PropertyValue::Data(JsValue::String(self.well_known.dom_exception)),
+            PropertyAttrs {
+                configurable: true,
+                ..PropertyAttrs::BUILTIN
+            },
+        );
         self.dom_exception_prototype = Some(proto_id);
 
         // ---- DOMException constructor + global ----

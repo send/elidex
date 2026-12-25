@@ -120,6 +120,10 @@ fn a_dom_exception_without_its_tag_is_an_error_to_to_string() {
     check(
         r"
         row('with the tag', () => tag(new DOMException('m')) === '[object DOMException]');
+        row('the tag', () => {
+            const d = Object.getOwnPropertyDescriptor(DOMException.prototype, Symbol.toStringTag);
+            return d.value === 'DOMException' && !d.writable && !d.enumerable && d.configurable;
+        });
         row('without', () => {
             const e = Object.setPrototypeOf(new DOMException('m'), null);
             return tag(e) === '[object Error]';
