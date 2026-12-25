@@ -302,7 +302,6 @@ pub fn layout_grid(
             container_inline_size,
             item_flow,
             input,
-            known_block.filter(|_| block_available.is_none()),
             dispatch,
         );
 

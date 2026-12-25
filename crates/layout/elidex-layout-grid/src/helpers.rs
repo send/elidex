@@ -156,11 +156,8 @@ pub(crate) fn measure_item_content(
     container_inline: f32,
     owner_flow: WritingModeContext,
     input: &LayoutInput<'_>,
-    block_if_indefinite: Option<f32>,
     dispatch: FormattingDispatch,
 ) {
-    // The grid's own height, where it is known but no reference for percentages.
-    let known_height = block_if_indefinite.filter(|_| owner_flow.is_horizontal());
     let probe_area = |inline| {
         if owner_flow.is_horizontal() {
             CssSize {
@@ -219,7 +216,6 @@ pub(crate) fn measure_item_content(
             item_context: elidex_layout_block::ItemContext::Independent,
             assigned,
             containing: probe_area(1.),
-            available_height_if_indefinite: known_height,
             subgrid: probe_subgrid,
             ..LayoutInput::probe(
                 &probe_env,
@@ -240,7 +236,6 @@ pub(crate) fn measure_item_content(
             item_context: elidex_layout_block::ItemContext::Independent,
             assigned,
             containing: probe_area(container_inline),
-            available_height_if_indefinite: known_height,
             subgrid: probe_subgrid,
             ..LayoutInput::probe(
                 &probe_env,

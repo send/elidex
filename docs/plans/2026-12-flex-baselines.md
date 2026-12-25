@@ -206,10 +206,12 @@ minimum of its item (rows 80, 20 would go to 50, 50), as it does today in a defi
 **As built in FB-2.** An absolutely positioned box is measured without its own limits on the block axis
 (`limits_by_parent`), and they are applied to the result: only so can it be said whether a limit changed the size
 (`Set`) or not (`Content`). At place 8 `stack_block_children` takes the known size beside its input, whose height can be
-a `Content` one (place 12). Place 5 passes the grid's own known height only where it is not definite. **For FB-3**: in
-row 39 the grid has no known height of its own once the main size of its column's item is `Set`; the 300 reach it as
-`available_height_if_indefinite`, which `measure_item_content` does not read. FB-3 has to pass it on, but not a
-`Content` height that place 12 puts there.
+a `Content` one (place 12). Place 5 is not changed: the only `Set` height of FB-2, that of an absolutely positioned
+box, is also in its `containing`, which `measure_item_content` reads. **For FB-3**: in row 39 the 300 reach the grid as
+`available_height_if_indefinite`, once the main size of its column's item is `Set`, and `measure_item_content` does not
+read that. FB-3 has to pass it on, but not a `Content` height that place 12 puts there. A percentage inside `minmax()`,
+except as the maximum beside an `auto` minimum, is still 0 while the size of the grid is found; G4 of the grid plan
+makes it `auto`.
 
 **The readers.** The search, over the production files of the six layout crates at 505c27e59: `git grep -n -P
 'definite_for_percentages|reference_or_else|available_height|basis\.size|\.basis\b|basis\.block\(|basis\.inline\(|
@@ -667,7 +669,7 @@ gate exists.
 - **FB-2, AR and FB-3 rely on the two grid PRs, which are on main by then.** They built more than this
   plan expected of them (§4.2, "On main since #1303"): the free space, the row gap and `align-content` use a height that
   the parent set too, so row 47 and the gap of row 48 are right before FB-2, and rows 34, 35 and 37 do not need it for
-  FB-3. What FB-2 changes in the grid is the percentage rows (rows 36, 48, 49) and place 5. AR needs the grid-limits
+  FB-3. What FB-2 changes in the grid is the percentage rows (rows 36, 48, 49). AR needs the grid-limits
   PR for the height of the box (§7.1). No row here has content in an `fr` row of unknown height, so none expects a
   number that the first defect hides.
 - **FB-B is before FB-M**: FB-M hands on what is left of a height, and with columns up to 1px too high a block that fits
