@@ -352,12 +352,28 @@ fn compute_auto_repeat_count(
     #[allow(clippy::cast_precision_loss)]
     let per_repetition = pattern_space + pattern.len() as f32 * gap;
     let repetitions = remaining / per_repetition;
-    // A size summed up from N repetitions gives N only up to rounding, which grows with N.
-    let tolerance = repetitions * 1e-5;
-    let count = if matches!(space, TrackRepeat::Fulfils(_)) {
-        (repetitions - tolerance).ceil()
+    let nearest = repetitions.round().clamp(1.0, 10_000.0);
+    // A size that was summed up from the tracks, which rounds at each of them, holds them exactly.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    let summed = || {
+        let repeated = std::iter::repeat_n(pattern, nearest as usize).flatten();
+        let tracks = before.iter().chain(repeated).chain(after);
+        let gaps = (tracks.clone().count() - 1) as f32 * gap;
+        let sizes = tracks.filter_map(|ts| track_size_fixed_contribution(ts, available));
+        sizes.sum::<f32>() + gaps
+    };
+    // The first comparison allows for the rounding of the lengths and of the division above.
+    #[allow(clippy::float_cmp)]
+    let count = if (repetitions - nearest).abs() <= nearest * 5e-7 || summed() == available {
+        nearest
+    } else if matches!(space, TrackRepeat::Fulfils(_)) {
+        repetitions.ceil()
     } else {
-        (repetitions + tolerance).floor()
+        repetitions.floor()
     };
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     (count as usize).clamp(1, 10_000)
@@ -681,6 +697,9 @@ mod tests {
             (Fulfils(5.), 10., 1),
             (Once, 10., 1),
             (Fulfils(100.), 0., 5),
+            // Near a whole number is not rounding.
+            (Fits(1999.99), 0., 99),
+            (Fulfils(2000.01), 0., 101),
         ] {
             let got = compute_auto_repeat_count(&[], &[px(20.)], &[], space, gap);
             assert_eq!(got, count, "{space:?}, gap {gap}");

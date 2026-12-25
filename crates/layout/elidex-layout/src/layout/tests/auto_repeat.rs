@@ -214,6 +214,18 @@ fn a_percentage_gap_counts_as_zero_only_while_the_width_is_found() {
     )]);
 }
 
+/// The row gap is a percentage of the height, which is definite also while the width is found: one
+/// row of 20px and a gap of 100px, so the two items are beside each other.
+#[test]
+fn a_percentage_row_gap_counts_while_the_width_is_found() {
+    check_inline(&[(
+        "a stated height",
+        "*display:inline-grid;height:100px;grid-auto-flow:column;row-gap:100%;\
+         grid-template-rows:repeat(auto-fill,20px){width:30px;height:20px}{*width:30px;height:20px}",
+        &[[0., 60.], [30., 30.]],
+    )]);
+}
+
 /// A percentage limit on the width is cyclic while the width is found, so one column decides it.
 /// The limit then applies to that width, and the columns are those that fit it. The specification
 /// has 200px and seven columns also for the maximum: `#11-grid-auto-repeat-counts-a-fitted-width`.
