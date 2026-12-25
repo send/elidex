@@ -7,8 +7,9 @@ PR of §6, each reviewed before code (CLAUDE.md "Edge-dense work").
 **Binding input**: the architect's ruling `2026-12-25-legacy-semantics-boundary-and-start.md`, section r2 (PM 3531) and
 its correction, the structure review `2026-12-vm-legacy-semantics.md-9d76960e5.md`, and the cause confirmed on a real page (PM 3542). This plan does not reopen r2; §1 restates it as the program's rules.
 
-Paths without a crate are relative to `crates/script/elidex-js/src/`. Code was read on branch
-`vm-legacy-semantics-umbrella` at `22952b3ee`. Nothing was built or run; every statement about what a change will do
+Paths without a crate are relative to `crates/script/elidex-js/src/`. Code was read at
+`22952b3ee`; what this plan cites from files that changed after that was read again at `5859c86b2` (main, with #1378).
+A statement that names no commit holds at both. Nothing was built or run; every statement about what a change will do
 is a prediction and is marked so where it matters.
 
 ## §0. Context
@@ -116,8 +117,9 @@ The chosen form, concretely:
 
 - **Instructions.** `Op` (`crates/script/elidex-js/src/bytecode/opcode.rs`) gains variants under
   `#[cfg(feature = "compat-webapi")]`, placed after every core variant so that no core discriminant moves (R-4).
-  `Op::from_byte` accepts up to the last variant of the build. Each legacy variant has its row in the operand-size and
-  stack-effect tables under the same `cfg`.
+  `Op::from_byte` accepts up to the last variant of the build. Each legacy variant has its arm in
+  `Op::operand_size` and `Op::reads_this_environment` under the same `cfg`; its stack effect is in its comment, as for
+  every core variant (there is no table of stack effects). At `5859c86b2` the last core variant is `Op::ToNumeric`.
 - **Bodies.** A module `vm/legacy/` (NEW), compiled only under the feature, owns the body of each legacy instruction.
   The arm in `vm/dispatch.rs` decodes the operands and calls it, as core arms do. The body calls core functions
   (name resolution, `[[Set]]`, the IC helpers); it holds no copy of them.
@@ -167,8 +169,10 @@ For the first slice `Lowering` is asked there and may emit `Op::LegacySetGlobalR
 One fact is missing at the seam: that the store is the plain `=`. `compile_assignment` knows it
 (`op == AssignOp::Assign`), but `AssignRef::store` passes `Store::Assign` for compound and logical forms too. The
 per-PR plan threads that fact to the seam. The other emitters of the seam keep `Op::SetGlobalRef`: verified
-2026-12-25 via `git grep -n 'compile_store_via(' -- crates/script/elidex-js/src` (expr_assign.rs `AssignRef::store`,
-stmt.rs `var` initializer, stmt_destructure.rs) and `compile_assign_ref(` (stmt_loop.rs `for` heads).
+2026-12-26 at `5859c86b2` via `git grep -n -P 'compile_store_via\(|compile_assign_ref\(|compile_identifier_store\('`
+(expr_assign.rs `AssignRef::store`, stmt.rs `var` initializer, stmt_destructure.rs). A `for` head with a name does not
+come to this seam: it goes through `compile_identifier_store` and emits `Op::SetGlobal` (stmt_loop.rs, which calls
+`compile_assign_ref` for a member target only). An update does not come here either (`Op::IncGlobal`, `Op::DecGlobal`).
 
 What the legacy body does, by reference kind (PutValue §6.2.5.6 with [[Strict]] false):
 
@@ -178,8 +182,11 @@ What the legacy body does, by reference kind (PutValue §6.2.5.6 with [[Strict]]
 | Object record | property gone → ReferenceError; refused write → TypeError | asks HasProperty again, goes on either way; Set with `throw` false; a setter's throw propagates | `resolve_global_binding`, `set_named::<false>`, `ic_global_data`, `fill_get_prop_ic` |
 | Declarative record | `const` → TypeError; uninitialized → ReferenceError | the same (a `const` is a strict binding, §9.1.1.1.5 step 2) | `DeclarativeBinding::set_mutable`, `binding_refused` |
 
-The non-throwing `[[Set]]` is already core (`set_named<const THROW: bool>`, used by `vm/host/dom_bridge.rs`), so
-nothing new enters core for this slice except visibility of the shared functions to `vm/legacy/`.
+The non-throwing `[[Set]]` is already core (`set_named<const THROW: bool>`, used by `vm/host/dom_bridge.rs`), and it
+is silent for each refusal that the global object can give: a read-only property, own or inherited, an accessor
+without a setter, a new name on a non-extensible object (`ordinary_set_with_throw`, read at `5859c86b2`). It is not
+silent for every receiver; what is missing concerns row 7 of §5 only. So nothing new enters core for this slice except
+visibility of the shared functions to `vm/legacy/`.
 
 ### D-3 How the policy reaches the compiler
 
@@ -258,8 +265,8 @@ test IsStrict, [[Strict]] or a `strict` argument (rows 20–28). Looked up with 
 | 3 | Legacy octal and `\8` `\9` escapes in strings | §12.9.4.1 | lexer error (`lexer/literal.rs`) | LS | yes | `#11-vm-legacy-octal-literals` (new) |
 | 4 | Plain `=` to a name that nothing binds creates a global property | §6.2.5.6 step 2 | ReferenceError (`set_global_binding`, unresolvable arm) | LS | no | **slice A (PR-3)** |
 | 5 | Plain `=` to a global name of the object record: property removed meanwhile is created again; a refused write is silent | §9.1.1.2.5 steps 3–4 | ReferenceError / TypeError (`set_global_binding`, object arm) | LS | no | **slice A (PR-3)** |
-| 6 | The same two for every other store to a global name: compound, logical, update, `var` initializer, `for` head, destructuring target | §6.2.5.6 steps 2, 6 | as rows 4–5 (`Op::SetGlobalRef`, `Op::SetGlobal`, `update_global_binding`) | LS | no | `#11-vm-legacy-global-name-other-stores` (new) |
-| 7 | A refused write through a property reference is silent | §6.2.5.6 step 3.e | TypeError (`set_property_val` = `set_named::<true>`) | LS | no | `#11-vm-legacy-sloppy-refused-write` |
+| 6 | The writes of rows 4–5 for every other store to a global name: compound, logical, update, `var` initializer, `for` head, destructuring target. A compound, logical or update form of a name that nothing binds is a ReferenceError in both modes, from the read (§6.2.5.5 step 2); for those forms only the removed property and the refused write differ | §6.2.5.6 steps 2, 6 | as rows 4–5: `Op::SetGlobalRef` (compound, logical, `var`), `Op::SetGlobal` (`for` head), `Op::IncGlobal` / `Op::DecGlobal` (update) | LS | no | `#11-vm-legacy-global-name-other-stores` (new) |
+| 7 | A refused write through a property reference is silent. This includes a write to a primitive base (`"s".x = 1`), and the update forms (`"s".x++`, `o.x++` on a property that refuses the write) | §6.2.5.6 steps 3.d–3.e; for the primitive base §10.1.9.2 step 2.b | TypeError on every path (list below the table) | LS | no | `#11-vm-legacy-sloppy-refused-write` |
 | 8 | `eval` / `arguments` as the target of an assignment or update | §8.6.4 | parser error (`check_eval_arguments_target`) | LS | yes | `#11-vm-legacy-identifier-forms` (new) |
 | 9 | `eval` / `arguments` as a binding name, a function name or a catch parameter | §13.1.1, §15.2.1, §14.15.1 | parser error (`check_reserved_binding`) and scope error (R1) | LS | yes | `#11-vm-legacy-identifier-forms` (new) |
 | 10 | `arguments.callee`: a throwing accessor (strict) or the function (mapped) | §10.4.4.6 step 8, §10.4.4.7 step 21 | no `callee` property at all (`op_create_arguments`) | LS for the mapped half | no | `#11-vm-legacy-mapped-arguments` (new); the missing strict accessor is a core defect, §9 |
@@ -268,7 +275,7 @@ test IsStrict, [[Strict]] or a `strict` argument (rows 20–28). Looked up with 
 | 13 | Non-strict direct eval declares into the caller's variable environment | §19.2.1.1 steps 13–19, §19.2.1.4 | no `eval` global | core for the strict half, LS for the rest | no | core: `#11-eval-direct-vs-indirect-flag`; LS: `#11-vm-legacy-sloppy-eval-declarations` (new) |
 | 14 | `this`: undefined / null become the global, primitives are wrapped (also through `call` / `apply`) | §10.2.1.2 step 6 | `create_closure` (`vm/ops.rs`) chooses only `ThisMode::Lexical` or `Strict` | LS | no | `#11-vm-legacy-this-coercion` (new) |
 | 15 | `delete name` | §13.5.1.1, §13.5.1.2 steps 3, 5–7 | parser error (`parser/expr.rs`) | LS | yes | `#11-vm-legacy-delete-identifier` (new) |
-| 16 | A refused `delete` answers false | §13.5.1.2 step 4.f | TypeError always (`finish_delete`, `vm/dispatch_objects.rs`) | LS | no | `#11-vm-legacy-sloppy-refused-write` |
+| 16 | A refused `delete` answers false | §13.5.1.2 step 4.f | TypeError always (`finish_delete`, and the array path of `op_delete_elem`, `vm/dispatch_objects.rs`) | LS | no | `#11-vm-legacy-sloppy-refused-write` |
 | 17 | `with` | §14.11.1, §14.11.2 | parser error (`parser/control_flow.rs`) | LS | yes | `#11-vm-legacy-with-statement` (new) |
 | 18 | Duplicate parameter names | §15.2.1 | scope error (R2) | LS | yes | `#11-vm-legacy-identifier-forms` (new) |
 | 19 | Own `caller` / `arguments` of non-strict functions (the spec only forbids them for strict ones) | §17.1, §10.2.4 | none exist (0 hits for `"caller"` under `vm/`) | LS, optional | no | `#11-vm-legacy-function-caller-property` (new) |
@@ -285,6 +292,32 @@ test IsStrict, [[Strict]] or a `strict` argument (rows 20–28). Looked up with 
 Counts: 28 rows; 2 with a slice; 26 with a slot. Slots reused: 4 (`#11-vm-legacy-sloppy-refused-write`,
 `#11-vm-function-constructor-global`, `#11-vm-timer-string-handler-dynamic-code`, `#11-eval-direct-vs-indirect-flag`).
 New slot names proposed: 11 (the PM registers them; this plan edits no ledger).
+
+**Row 6 after #1378** (read at `5859c86b2`). An update of a global name converts as the specification says:
+`update_global_binding` resolves the name, reads it, and runs `update_numeric` (one ToNumeric by `to_numeric` in
+`vm/coerce_ops.rs`, then the step for a Number or a BigInt), with the reference held across the conversion. The
+conversion does not depend on strictness, and nothing of it is left for LegacySemantics. What is left is the last step,
+PutValue (§13.4.2.1 step 6 and the three productions like it): it is `set_global_binding`, which throws. `Op::ToNumeric`
+is emitted only for the postfix update of a captured variable, which no row concerns. The cached path of
+`ic_update_global` writes only a Number to an own writable property, so it is right in both modes.
+
+**Row 7, the places on main** (read at `5859c86b2`):
+
+| Form | Emitter | Instruction | Ends in |
+|---|---|---|---|
+| `o.x = v`, compound, logical, member target of a `for` head | `MemberRef::emit_set` (`compiler/expr_member.rs`) | `Op::SetProp` | `ic_set_prop`, then `set_property_val` = `set_named::<true>` |
+| `o[k] = v`, compound, logical, member target of a `for` head | `MemberRef::emit_set` | `Op::SetElem` | `set_element` |
+| `o.x++`, `--o.x` | `compile_update_expr` (`compiler/expr_ops.rs`) | `Op::IncProp`, `Op::DecProp` | `op_inc_dec_prop`, then `set_property_val` |
+| `o[k]++`, `--o[k]` | `compile_update_expr` | `Op::IncElem`, `Op::DecElem` | `op_inc_dec_elem`, then `set_element` |
+
+- `op_inc_dec_prop` writes to a primitive base too, so `"s".x++` is a TypeError on main, as strict code requires.
+- A hit of the cache in `ic_set_prop` writes only an own writable data property, so it is right in both modes.
+- A write to a `super` property or a private name has no store on main (`unsupported_member_target`). A refused write to
+  a private name throws in both modes (§6.2.5.6 step 3.b).
+- The non-throwing form in core is not complete for these receivers. `set_named::<false>` still throws for a primitive
+  receiver (`write_data_to_receiver`), for an index or the `length` of a String object, and where the array and
+  legacy-platform-object paths refuse; `set_element` has no such form. The slice needs `[[Set]]` in core to give back
+  its Boolean. That is a modern operation (`Set` with `throw` false), so it may enter core under r2 3(d).
 
 Not a difference, recorded so it is not mistaken for one: `==` is IsLooselyEqual (§7.2.13) in both modes
 (§13.11.1); `var` hoisting to the function is the same in both modes; a script's top-level `this` is the global
@@ -309,7 +342,8 @@ PR-2 and PR-3 each have a per-PR plan and `/elidex-plan-review`. Later slices ar
 and each gets its own per-PR plan under this umbrella; a slice that adds a form of D-1 not used before (an object
 kind, a syntax change) goes back through the structure review.
 
-**The program rule: strict bytecode is compared before and after (PR-1).** Two checked-in fixtures, each a list of
+**The program rule: strict bytecode is compared before and after (PR-1).** The baseline is the bytecode of main as it
+is now, with #1378 (`Op::ToNumeric`, and the update of a captured variable that uses it). Two checked-in fixtures, each a list of
 sources with, per source, the full `disassemble_script` text and the raw bytes of every function:
 
 - *strict corpus*: sources that are strict by the spec (a directive at the top, or inside a class). The dump must be
@@ -347,8 +381,8 @@ Red-first tests:
   Acceptance: `undeclared-assignment-stops-script.html` reveals its text; the control page is unchanged; both
   fixtures as stated above.
 
-1000-line files PR-3 touches: `vm/dispatch.rs` (1061 lines; one flat `match` of instruction arms — predicted to be
-the "flat case table" exception; the per-PR plan gives the verdict). `vm/mod.rs` (2840 lines) is not touched: the
+1000-line files PR-3 touches: `vm/dispatch.rs` (1041 lines at `5859c86b2`; one flat `match` of instruction arms — predicted to be
+the "flat case table" exception; the per-PR plan gives the verdict). `vm/mod.rs` (2793 lines) is not touched: the
 policy field exists.
 
 ## §7. Speed
@@ -401,10 +435,10 @@ accessor (§10.4.4.6 step 8). Proposed slot: `#11-vm-arguments-callee-thrower` (
 - **Counts of what the sites hit**: not available. The only record is one site (three loads: three lines for the
   undeclared assignment, three for a missing interface object). The next slice is chosen from the `[JS Script Error]`
   lines of the remaining sites, and from how many scripts fail in the parser and on which form.
-- Not read: the bodies of `ic_global_data`, `fill_get_prop_ic` and `ordinary_set_with_throw`; how a worker's first
+- Not read: the body of `fill_get_prop_ic`; how a worker's first
   script enters (assumed `eval`); the string token's shape in the lexer (whether it already records that an escape
-  occurred); every site that matches on `ObjectKind::Arguments` (nine files by `git grep`, relevant to the
-  mapped-`arguments` slice only); `is_valid_assign_target` beyond its identifier and member arms.
+  occurred); every site that matches on `ObjectKind::Arguments` (eight files under `vm/` by `git grep`, relevant to the
+  mapped-`arguments` slice only).
 - Predictions, not measurements: that PR-2 changes no instruction; that `Op` variants after the last core variant
   leave every core discriminant in place; that the legacy body needs no new core function; the 1.02 bounds.
 - Spec text: every section number and title in this plan was looked up on 2026-12-25; step numbers were read from
