@@ -513,6 +513,7 @@ enum LevelSource { Modern, WebApi(fn() -> WebApiSpecLevel), Dom(fn() -> DomSpecL
 | `ConstructorRefused { slot }` | The IDL has a constructor operation and the VM refuses it. |
 | `ParentUnlinked { slot }` | The parent has a prototype, and this prototype does not inherit from it (`Attr` only). |
 | `PrototypeShape { missing, slot }` | The prototype is an ordinary object, and the spec asks for more: a named properties object as its parent, an immutable prototype, or `@@unscopables` (§5.4). |
+| `MadeOnFirstUse { slot }` | Only the prototype exists, and not before its first use. Phase 1 leaves the entry empty, and the function that makes the prototype fills it (`CSSStyleDeclaration` only, §5.3). |
 | `Interim { what }` | The installer writes what the site writes today and not what the row says: the prototype's parent (D4) or the attributes of `constructor` (D8). It names no slot, because PR 4 removes the entries and the kind. |
 
 What a realm gets is computed from the row, and a site does not decide it. The gate of `level` comes first. If it does
@@ -523,6 +524,7 @@ not admit, there is nothing. After it:
 | yes | none | the pair and the binding |
 | yes | `Unpublished` | the prototype alone |
 | yes | `Absent` | nothing |
+| yes | `MadeOnFirstUse` | the prototype alone, at its first use |
 | no | none | nothing |
 | no | `Overexposed` | the pair and the binding |
 | no | `PrototypeStays` | the prototype alone |
@@ -605,17 +607,23 @@ refuses a direct index. PR 3 rewrites the about 500 uses of the fields to these 
 whatever follows the read today (`.expect`, `.or`, a test for `None`) stays as it is, and PR 3 adds no new abort. An
 entry is empty where the field is `None` today: a row that the gate or the realm leaves out, and a row under `cfg`.
 
-192 of the 193 fields go away, and so do their rows in `vm/init.rs` and `vm/gc/collect.rs`.
+The 193 fields go away, and so do their rows in `vm/init.rs` and `vm/gc/collect.rs`.
 `VmInner::html_element_constructor` goes with them: it is the function of the `HTMLElement` row, and its readers
 take it from the table. One loop marks the table. Then publishing an interface needs no edit outside its declaration
 and the list.
 
+**One entry is filled later.** `CSSStyleDeclaration.prototype` is made on first use (`ensure_style_prototype`), because
+it has an accessor for every style property and most VMs never read one (V). It has a row like the others, since L3's
+brand check needs the variant (§5.7), with `MadeOnFirstUse`. In PR 3 `ensure_style_prototype` reads and writes the
+table entry instead of a field, and it stays the only function that makes this prototype. Before that the entry is
+empty, as the field is `None` today. The code that makes a wrapper of this interface goes
+through that function, as today, and not through `nearest_prototype`. In a worker nothing makes it: the row is not
+exposed there.
+`#11-cssstyleproperties-interface` ends the entry: a published interface has its pair at creation, and that slot
+measures what this costs. PR 1 records the prototype as not made.
+
 **What stays outside the table**, by name:
 
-- `CSSStyleDeclaration.prototype`. It is made on first use (`ensure_style_prototype`), because it has an accessor
-  for every style property and most VMs never read one (V). It keeps its field, its root and that function, and it
-  has no row and no variant until the interface is published. `#11-cssstyleproperties-interface` receives it, and
-  measures there what making it at creation costs. PR 1 records it as not made.
 - The prototypes of the three pair iterators (`Headers`, `URLSearchParams`, `FormData`). They are iterator prototype
   objects, which Web IDL §3.1 lists apart from interface prototype objects. They keep their fields.
 - The prototypes of the three `WebAssembly` error classes (§4.1).
@@ -777,7 +785,7 @@ behaviour changes are never in the same PR. The edges between the PRs and to oth
 |---|---|---|---|
 | 1 | A test that records, for each realm, every interface object and prototype on the global object and `WebAssembly`, and the prototypes of §4.4: own keys with attributes, both parents, `length`, class string, constants. It records the order of the own keys too, and the order in which the globals are defined, apart from the rest ("The record" below). | none | none |
 | 2 | The mechanism, the enum of §5.1 (new, or extended if another plan was first), and all 123 interfaces moved to it. The rows of the five parents that are not among them: `EventTarget`, `Node`, `Element` (`Unpublished`), `NodeRange`, `AbstractRange` (`Absent`). `install_ctor`, its wrappers, `css_interface` and `wire_rect_constructor` are deleted. `create_illegal_constructor_function` becomes private to the installer. Seven of the eight branches by scope in `vm/globals.rs` go (§5.5). | none but the order of keys ("Key order" below) | `elidex-plugin` (the enum); DOM (`events*.rs`, `events_modern/`), CS (`headers/`, `request_response/`, `cache/`, `readable_stream/`), CI/tools (`indexeddb/`), L3 (`range_proto.rs`, `static_range_proto.rs`, `custom_elements/`, `foreign_elements.rs`, `intersection_observer.rs`), L1 (`cssom_sheet/`) |
-| 3 | The other unpublished prototypes of §4.4 get rows, all but that of `CSSStyleDeclaration`. The pair table replaces 192 fields, `html_element_constructor` and their hand-written roots, and every use goes through the table's reads (§5.3). `fills` goes. The last `if` by scope in `vm/globals.rs` goes (§5.5). | none | nearly every file under `vm/host/`, one expression at a time |
+| 3 | The other unpublished prototypes of §4.4 get rows, that of `CSSStyleDeclaration` with `MadeOnFirstUse`. The pair table replaces the 193 fields, `html_element_constructor` and their hand-written roots, and every use goes through the table's reads (§5.3). `fills` goes. The last `if` by scope in `vm/globals.rs` goes (§5.5). | none | nearly every file under `vm/host/`, one expression at a time |
 | 4 | `length`, class strings, function parents, the service worker prototypes, `constructor` on `WebAssembly` (B1–B4, B7). `Open::Interim` and its entries go. The `constructor` of the prototypes of the three `WebAssembly` error classes, outside the installer, with a red test first (B11). | yes | none, the change is in the installer, in rows and in `vm/host/wasm/errors.rs` |
 | 5 | Constants, each from its owner (§4.5), and `NodeFilter` (B5, B6, B8) | yes | rows in DOM, CS and L3 files; `NodeKind::node_type` in `elidex-ecs` becomes `const` |
 | 6 | Window-only interface objects leave workers (B10): `Overexposed` becomes `PrototypeStays` (§5.5). No branch by scope around an interface is left in `vm/globals.rs`. | yes | none. L3 has agreed (PM 3668) and removes the prototypes with the cause. |
@@ -817,11 +825,11 @@ when it starts. A lane that adds an interface before PR 2 uses the old helper, a
 ways after PR 2 is in §5.3.
 
 **Files over 1,000 lines.** `VmInner` has a slot of its own for this question, `#11-vm-inner-substruct-decomposition`
-(VM P4). The pair table is the cohesion seam for the prototype fields, so PR 3 takes that part of the slot: 192
+(VM P4). The pair table is the cohesion seam for the prototype fields, so PR 3 takes that part of the slot: 193
 fields leave `vm/mod.rs` (2,793 lines), with their rows in the flat lists of `vm/gc/collect.rs` (1,581) and
 `vm/init.rs` (936). What is left of `VmInner` stays with the slot. Nothing is split before PR 2: PR 2 leaves
 `vm/globals.rs` (984) smaller and adds no field. `vm/well_known.rs` (1,608) is a flat name table and loses the names
-nobody reads. `vm/tests/tests_css_style_declaration.rs` (1,029) is not touched, since its field stays. The driver
+nobody reads. `vm/tests/tests_css_style_declaration.rs` (1,029) changes in one line, the read of the field. The driver
 confirms this for each PR against the tree of that day.
 
 ## §7. Slots
@@ -842,7 +850,7 @@ show yet, and "proposed" is what this plan asks for.
 | `#11-storage-event-mode-aware-delivery` | none, 2026-12-31 | untouched | With it, no `StorageEvent` is made where the row is gated (§2, I × G). |
 | `#11-dom-api-attr-entity-model-unification` | L3, 2026-12-26 | untouched | When an `Attr` is an entity, its row loses `ParentUnlinked` (§5.4). |
 | `#11-cssom-stylesheet-interface-missing` | decided L3, 2027-03-31 (PM 3672) | untouched | `StyleSheet` loses `Absent` and becomes the parent of `CSSStyleSheet` (§5.4). Proposed: it also publishes `CSSStyleSheet` and `StyleSheetList`. |
-| `#11-cssstyleproperties-interface` | L3, 2027-01-31 | untouched | Proposed: it receives the row of `CSSStyleDeclaration` and the measurement of §5.3. |
+| `#11-cssstyleproperties-interface` | L3, 2027-01-31 | untouched | Proposed: it ends `MadeOnFirstUse` of `CSSStyleDeclaration` and makes the measurement of §5.3. |
 | `#11-webidl-global-interface-members-own` | L3, 2027-03-31 | untouched | It receives `WorkerGlobalScope` (§5.4) and the members of the `[Global]` interfaces (§7.1). |
 | `#11-window-platform-object-rigor-engine-wide` | none, 2026-12-31; decided 2027-03-31 (PM 3659) | untouched | See §7.1. |
 | `#11-webidl-operations-not-enumerable` | DOM, 2027-02-28 | untouched | Operations are installed by the member helpers, which the hooks go on using. |
@@ -919,7 +927,7 @@ it yet. Tests over the table loop over the declarations and do not hold a copy o
 
 1. (PR 2) A row's parent comes before it. The exposure set of a child is a subset of its parent's, and the parent's
    gate admits whenever the child's does. In every realm where a row has a prototype, the nearest parent that is not
-   `Absent` has one.
+   `Absent` has one. A row with `MadeOnFirstUse` has no children.
 2. (PR 2) The function's `prototype` is the row's prototype, and that prototype's `constructor` is the function.
 3. (PR 2) The prototype's parent is what `nearest_prototype` gives for the row's parent, except for the rows with
    `ParentUnlinked` or `Interim`. (PR 4) The function's parent is the parent's function where the parent has one,
@@ -927,8 +935,8 @@ it yet. Tests over the table loop over the declarations and do not hold a copy o
 4. (PR 2, longer from PR 3) The open set is the 19 names of §5.4, and the rows whose prototype differs are those of
    its second table. The set of every `Open` entry equals a list in the test, with slots, the
    `SecureContextNotGated` ones among them. This is the one hand-written list, and its purpose is that a change to
-   it is seen in review. The realms of `Unpublished` and `Absent` are in `exposed`, those of `Overexposed` and
-   `PrototypeStays` are not.
+   it is seen in review. The realms of `Unpublished`, `Absent` and `MadeOnFirstUse` are in `exposed`,
+   those of `Overexposed` and `PrototypeStays` are not.
 5. (PR 2) Every function on the global object or on `WebAssembly` that has an own `prototype` is in the table or in
    the test's list of ECMA-262 names. The three `WebAssembly` error classes are in that list, as named exceptions.
    This is what finds a new site that wires by hand.
@@ -990,9 +998,8 @@ Source: the architect's structure review of 2026-12-26 (r1, at `5a8a1996e`), §2
    secure context of a Window before its VM is made, and to gate everywhere.
 6. This plan writes the rows of the unpublished prototypes, in PR 3.
 
-Two of these are narrower in the plan than in their wording here. For 1, the declarations live in the VM and the
-identity of an interface lives below it (§5.1, PM 3696). For 4 and 6, one prototype keeps its field and gets no row
-(§5.3).
+One of these is narrower in the plan than in its wording here. For 1, the declarations live in the VM and the
+identity of an interface lives below it (§5.1, PM 3696).
 
 ## §11. Not checked
 
