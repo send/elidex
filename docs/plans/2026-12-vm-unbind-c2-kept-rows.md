@@ -106,21 +106,23 @@ The string pool is passed for the named lookups, `collection_named_item` and the
 | `with_collection` (`host/dom_collection.rs`): `length`, `item`, `@@iterator`, `forEach`; `prefix` in `host/legacy_own.rs` (own keys, `in`, supported names) | bound | unchanged when unbound |
 | `collection_named_item` | bound | through `with_collection` |
 | `try_indexed_get`, three reads; caller `try_host_property` in `ops_element.rs` | bound, in the caller | through `with_collection`; returns a `Result`. **A `NodeList` with a key that is not an index returns "nothing" before `with_collection`, as today**: a `NodeList` has no names, and otherwise a released list would throw for any property. The caller's raw-pointer borrow stays only for `NamedNodeMap` |
-| `require_options_collection_receiver` (`host/html_options_collection.rs`): `add`, `remove`, `length =`, `selectedIndex` | **none** | through the options function below, after the object-kind check; "nothing" while unbound is "inert". An unbound non-options collection stays inert, as today, instead of "Illegal invocation" |
+| `require_options_collection_receiver` (`host/html_options_collection.rs`): `add`, `remove`, `length =`, `selectedIndex` | **none** | through the options function below, after the object-kind check. An unbound non-options collection stays inert, as today, instead of "Illegal invocation" |
 | `has_indexed_setter` (`host/legacy_own.rs`) | **none** | see below |
 | `set_option` (`host/legacy_own.rs`) | **none** | see below |
 
 **The last two.** `options[i] = x` and `Object.defineProperty(options, i, …)` ask `has_indexed_setter`, then `set_option`, then `invoke_dom_api`, which asserts that the VM is bound. Today the missing row answers "no setter" while unbound. **With the row kept and no gate, this path panics while unbound** **[read]**.
-All three option readers become one function with four answers **[VM-defined]**:
+All three option readers ask one function, which says which case it is (an enum, not an `Option`) **[VM-defined]**:
 
-| State | Answer | `descriptor` (writable flag) | `try_set_index`, *[[Set]]* | `try_define`, *[[DefineOwnProperty]]* |
+| State | Receiver check of `add`, `remove`, `length =`, `selectedIndex` | `descriptor` (writable) | `try_set_index`, *[[Set]]* | `try_define`, *[[DefineOwnProperty]]* |
 |---|---|---|---|---|
-| not an `HtmlCollection` object (`NamedNodeMap` and others reach it too) | nothing | not writable | read-only, as today | refused, as today |
-| unbound | nothing | not writable | as today | refused, as today |
-| released: bound, `HtmlCollection`, no row | `TypeError` | throws | throws | throws |
-| row there | the select, if the filter is `Options` | writable | sets the option | sets the option |
+| not an `HtmlCollection` object (`NodeList`, `NamedNodeMap` and others) | "Illegal invocation", before the question | no | goes on to `supports_key`; a released `NodeList` throws there, through `with_collection` | refused |
+| unbound | inert | no | as today | refused, as today |
+| released: bound, `HtmlCollection`, no row | throws | throws | throws | throws |
+| row with a `Snapshot` filter (the object an unbound `select.options` read gives) | inert | no | as today | refused, as today |
+| row with any other filter but `Options` | "Illegal invocation" | no | read-only, as today | refused, as today |
+| row with the `Options` filter: the select | goes on | yes | sets the option | sets the option |
 
-The third line is why "unbound" and "released" stay apart: without it a define on a released options object would be refused as if the interface had no setter. It has one, so Web IDL §3.9.3 step 1.3 calls it, and the setter is what throws. (§3.9.3 step 1.2 refuses only when there is no setter.)
+*Released throws* is this VM's choice **[VM-defined]**, not a step of Web IDL. The filter went with the row, so the VM can no longer tell an options list from any other. For a `getElementsByTagName` list Web IDL §3.9.3 step 1.2 would return false (no setter), and for an accessor descriptor step 1.1 would. One outcome for every released object is U§1's rule, and in strict code a false is a `TypeError` too. "Unbound" has to stay apart from it: there the outcome of today is kept.
 The option writes are `[CEReactions]` (HTML §4.13.7); the element queue around `set_option` stays as it is.
 
 **TreeWalker** (`host/tree_walker_proto.rs`). A missing row throws `walker_detached_error` today, unbound or not, so both states already have one outcome. C2 puts one check in front **[VM-defined]** — bound, and row present, else that error — for `root`, `whatToShow`, `filter`, `currentNode` (get), and in `run_walker_step`
@@ -169,15 +171,15 @@ pub(crate) fn collect_if_over_threshold(&mut self, upcoming: usize)   // NEW, `i
 
 - *Nothing runs there.* `Vm::unbind` is called by `HostDriver::unbind`, by the guard of `with_bound`, and by `teardown_document` from the engine's `Drop` (`engine.rs`); the rest are tests and benches. A native gets `&mut VmInner`, and `unbind` is a method of `Vm`; `with_bound` needs `&mut ElidexJsEngine`, which is borrowed while script runs. `HostData::bind` asserts that
   it is not bound, so brackets do not nest. A `debug_assert!(execution_context_stack_is_empty())` at the check holds this. Worker VMs never unbind; they have no DOM collections.
-- *It comes first in `unbind`, while the host is still bound.* Three steps of a collection ask the host: the live CSS rule ids, the check whether an observer still has targets, and the match of a `MediaQueryList` with the current document. Unbound, each of them keeps too much (`gc/keepalive.rs`, `host/media_query.rs` `keepalive_worthy`): safe, but observers would never go.
-  So the check is made only if `is_bound()`; the `Drop` path on an unbound VM does not collect. It runs before the retain drops the getter collections of this turn (`select.options`, `table.rows`), so those go in the next collection.
+- *Place in `unbind`: first the `wrapper_store.retain`, then the check, then everything else; the host is still bound.* The retain moves up from behind the table clears. It looks at keys only, and nothing between the two places reads the store **[read]**, so the move changes nothing else. It has to come first because a getter collection (`table.rows`, `select.options`) is marked while it is registered and its owner has a wrapper: with the check first, the collection would keep these rows and set the counter to 0, and the retain would then let them go uncounted.
+- *Why bound.* Four steps of a collection ask the host: the live CSS rule ids; the detached CSS rules (`gc/cssom.rs`, and their removal at the end of `gc/collect.rs`); whether an observer still has targets; the match of a `MediaQueryList` with the current document. Unbound, each of them keeps too much (`gc/keepalive.rs`, `host/media_query.rs` `keepalive_worthy`): safe, but what it should end stays. So the check is made only if `is_bound()`; the `Drop` path on an unbound VM does not collect.
+- *What `unbind` still lets go after the check*: the Selection object and its range, the cached `Storage` and `crypto` objects, a `MutationObserver` that is alive only by undelivered records or a transient registration, and the IndexedDB rows. A list or walker that script hung on one of these survives a collection at this bracket end and is then unreachable but not counted,until the next collection. That is the general rule of the counter, on main too: it counts what was made since the last collection, not what survived it. It does not add up over turns: only the turn that collects leaves such rows, and the next collection takes them. So the other clears stay where they are.
 - *No Rust code keeps an unrooted handle over an `unbind`.* `crates/shell` names no `ObjectId` or `JsValue`, and `EvalResult` carries none **[grep]**. In the engine, the field `dispatches` of `ElidexJsEngine` holds `ObjectId`s, which are rooted through the field `dispatched_events` of `VmInner` and used inside one bracket. The fields of `VmInner` and `HostData` are held by the test `gc/tests_root_coverage.rs`.
 - *Panic.* `Vm::unbind` asks `std::thread::panicking()` first; the check is in the other branch, so the guard's `unbind` during unwinding does not collect. A panic caught inside the bracket has restored the stack, the frames and `gc_enabled` (`with_call_mode`).
 
-**The bound** **[principle: a table no longer cleared needs another bound]**. Let `T` be `gc_threshold` (`live objects × 128`, at least 32,768). After a bracket end, the unreachable rows made since the last collection are fewer than `T / (E + charge)`. T12.
+**The bound** **[principle: a table no longer cleared needs another bound]**. Let `T` be `gc_threshold` (`live objects × 128`, at least 32,768). After a bracket end, the unreachable rows *made since the last collection* are fewer than `T / (E + charge)`. T12.
 
-**Inside one long bracket** the claim is: *the peak of unreachable rows is not higher than on main* (PM 3599). On main nothing but GC ends a row inside a bracket, and a collection starts at the latest after `T / E` objects, wherever one can start. C2 has the same places, the same `T`, and a counter that grows at least as fast. Rows carried in from earlier turns are in the counter already, because `unbind`
-does not reset it; so they are part of the same `T / E`, not added to it. T15. Where no collection can start, in a loop that allocates in natives only, main and C2 both keep every row until the bracket ends. Then C2 collects.
+**Inside one long bracket** (PM 3599) the claim is: *never more unreachable rows than main has in the same loop, plus those carried in, and together never more than `T / E`*. On main and in C2 only GC ends a row inside a bracket, at the same places, and the charge can only make it earlier. `T` follows the same formula; C2's differs only by the few objects it keeps longer (a walker's filter, a 2D context). The carried rows are those made since the last collection, in turns whose end stayed below `T`. They have added their bytes, and `unbind` does not reset the counter without collecting, so each carried row also brings the first collection of the loop nearer. After that collection they are gone and the numbers are main's. T15. Where no collection can start, in a loop that allocates in natives only, main and C2 both keep every row until the bracket ends. Then C2 collects.
 That case, and every other collection inside a native, stays with `#11-vm-native-call-blocks-gc` (Owner VM P4, Re-eval 2027-01-31). C2 takes only the end of the bracket and does not widen that slot.
 
 ### 1.5 Questions 4 and 5 — changes between turns; resize; workers
@@ -229,7 +231,7 @@ Axes: **H** rows survive a turn; **W** one World per VM (C1); **U** unbound outc
 - **H × W** — a kept entity handle keeps its meaning only because a second World is refused. C2 must not land without C1. T10.
 - **H × U** — the row's absence was the unbound check in five readers (options receiver, `has_indexed_setter`, `set_option`, walker getters, walker steps). Each gets the bound gate in the commit that keeps the row. T8, T9.
 - **H × R** — the release drops what `unbind` no longer drops, also on the unbound `Drop` path. T11.
-- **H × G, collections and walkers** — nothing but GC ends a row inside a document, so GC must see its size and must get a chance to start. T12, T13, T15.
+- **H × G, collections and walkers** — nothing but GC ends a row inside a document, so GC must see its size and must get a chance to start. The registrations that `unbind` drops go before the check, or their rows leave uncounted (§1.4). T12, T13, T15.
 - **H × G, 2D kinds** — GC does not end these; the release does. Bounded by the number of canvases (§1.4). T11.
 - **V × G** — a live view fills its cache at a read, not at allocation, so the read has to charge it. The live arm of T12.
 - **H × V** — a live cache now outlives a turn; the version in the World decides, not the turn. T3.
@@ -289,16 +291,19 @@ State today is from reading, not from a run **[predicted]**. "Shell" tests go th
 | T6 | shell | TreeWalker with a filter function, moved in turn 1, goes on from its *current* in turn 2; `filter` is the same object; a step called from inside the filter in turn 2 throws `InvalidStateError` (*filter a node* step 1), and the next step outside works (step 7) | `TypeError` |
 | T7 | `tests_offscreen_canvas.rs`, `tests_canvas.rs` | T1's identity and drawing for `OffscreenCanvas`. And for `OffscreenCanvas` and `<canvas>` each: script sets `width` in turn 2; `getContext('2d')` is the same object, the bitmap is empty, `fillStyle` is the default, the held context still draws | `TypeError` |
 | T10 | `tests_canvas.rs` | with a 2D context registered, binding a second World panics "belongs to another World" (`should_panic`; form of C1's T7) | after C1: green for the wrong reason, the registration is gone. The test asserts the registration first, with another message, so it is red |
+| T9, second half | `tests_unbind_kept_rows.rs` | after unbound calls and a new bind, the walker steps on from where it was | `TypeError` |
+| T11 (a), (b) | same | held collections after a release (below) | (a) the list still works, since the release does not clear it; (b) length 0, no exception |
+| T13, second half | same | a held 2D context after a GC between turns, checked through `fillRect` and `getImageData` | `TypeError` |
 
 ### Guards — green before and after; red if a gate is forgotten
 
 New files, so that no test file crosses 1,000 lines: T8, T9, T11, T13 and T14 in `tests/tests_unbind_kept_rows.rs` (NEW), T12 and T15 in `tests/tests_unbind_gc.rs` (NEW), both under `vm/`.
 
 - **T8** — while unbound, called from Rust: every collection member, `opts[0] = x`, `Object.defineProperty(opts, 0, …)`, `opts.add`, `opts.length = 0`, `opts.selectedIndex` in both directions. Same outcomes as before C2. The option writes must be in this list by name: without the gate they panic.
-- **T9** — while unbound, each TreeWalker member throws; after a bind the walker steps on from where it was, so no active flag stayed set. A call to a 2D member throws and draws nothing. For a live collection never read before: an unbound `length` leaves its `retained_bytes` and `gc_bytes_since_last` as they were, and the next bound read is right.
+- **T9** — while unbound, each TreeWalker member throws; the walker then steps on after a bind, so no active flag stayed set. A call to a 2D member throws and draws nothing. For a live collection never read before: the bound read after an unbound `length` is right; and (commit 3) the unbound read leaves its `retained_bytes` and `gc_bytes_since_last` as they were.
 - **T11** — three parts. (a) `release_document_state` inside a bracket: a held object of each kind throws, `Object.defineProperty(opts, 0, {value: o})` and `opts[0] = o` among them, with the `TypeError` of a released object and not "Cannot define"; a held `NodeList` still answers `list.foo` with `undefined`; a fresh `select.options` is a new object and works.
   (b) The same readers after `teardown_document` and a rebind to the same World; then a GC, which finds wrappers without rows and does not panic. (c) `release_document_state` on an unbound VM, the path of the engine's `Drop`: the three tables are empty and the ten kinds of §1.1 have no registration. It is called directly, since nothing can be read after a `Drop`.
-- **T12** — *between turns*. One function per arm, called once per bracket through `Vm::call`, whose only allocations are inside natives; about ten times as many turns as the limit. After every `unbind` the table has at most `gc_threshold / (E + charge) + 1` rows. Threshold and `E` (`object_alloc_estimate()`) are read from the VM, not written down. By row count, not by time.
+- **T12** — *between turns*. One function per arm, called once per bracket through `Vm::call`, whose only allocations are inside natives; as many turns as make ten times the limit **in rows**, so for the walker arm a fifth of the limit in turns. After every `unbind` the table has at most `gc_threshold / (E + charge) + 1` rows. Threshold and `E` (`object_alloc_estimate()`) are read from the VM, not written down. By row count, not by time.
   **Every arm is red without the check at the bracket end.** Besides:
 
   | Arm | The turn | Charge in the limit | Also red without |
@@ -308,10 +313,17 @@ New files, so that no test file crosses 1,000 lines: T8, T9, T11, T13 and T14 in
   | class names | `document.getElementsByClassName(s)`, `s` one name of 8,000 characters, no match | 8,000 | the filter strings in `retained_bytes` |
   | walker | 50 × `document.createTreeWalker(document)` | 0: the row has a fixed size, `E` stands for it | — |
 
-  The walker arm reads `tree_walker_states` and `tree_walker_instances`. One **shell** test runs the static arm from `setInterval` turns through the pump, and checks that the document still works at the end and that fewer rows than turns remain.
+  The walker arm reads `tree_walker_states` and `tree_walker_instances`. A fifth arm runs the static turn from `setInterval` through `ElidexJsEngine`, whose rows a test in the crate can read; it goes on until the turns are more than twice `T / (E + charge)`, with `T` read again after each.
+  One **shell** test does the same through the pump. The shell cannot read the tables, so it checks the effect: 100 turns over 5,000 nodes, 4 MB of charge, which is more than `T` for any page below 31,000 live objects **[predicted for this page]**; a list, a walker and a 2D context held from the first turn still work at the end.
 - **T13** — walker and filter that refer to each other: gone after a GC, both tables empty. A held context survives a GC between turns.
-- **T15** — *inside one bracket* (PM 3599). First, native-only turns that stay just under the threshold, so that rows are carried in. Then one bracket whose script loops: a `querySelectorAll('*')` and a `({})`, whose allocation is in bytecode and can start a collection. For three loop lengths, up to ten times the limit, the rows read while still bound are at most `gc_threshold / E + 1`,
-  the number that holds on main for the same loop. Also green on main, where nothing is carried in; red if carried rows come on top of the counter.
+- **T15** — *inside one bracket*, three arms. Each starts with a GC and reads `T` then. The list is `document.querySelectorAll('x-none')`, which matches nothing, so its charge is 0 and `E` is all there is; `n = T / 2E`. All are green on main too. The loops of (a) and (b) make a list and a `({})` each time; the second is allocated in bytecode and can start a collection.
+
+  | Arm | Script | Limit | Red when |
+  |---|---|---|---|
+  | (a) carried rows | native-only turns up to 0.9 `T / E` lists, no collection yet; then one bracket with `n - 1` rounds | rows `≤ T / E + 1`, read while bound | carried rows are not in the counter, for example if `unbind` resets it without collecting. `n - 1` is the last round before a loop that starts from 0 would collect, so nothing would collect and 0.9 + 0.5 = 1.4 `T / E` rows remain. Right, the loop collects after about 0.05 `T / E` rounds |
+  | (b) against main | nothing carried; one bracket with `3n` rounds | rows `≤ T / 2E + 1`, `T` read again at the end: main's number for this loop | the collection in the loop comes later than on main, or the charge or the shared function loses bytes |
+  | (c) getter rows | turn 0 makes and wraps 100 tables and 100 selects. Turn 1 reads `rows` / `options` of each, then makes lists until the counter is over `T` | after the `unbind` of turn 1 the table has as many rows as before turn 1 | the check runs before the retain: the 200 rows survive with the counter at 0 |
+
 - **T14** — `#[ignore = "#11-dom-api-attr-entity-model-unification"]`, the four `Attr` arms of U§5 C2: same object from `getAttributeNode` in the next turn; `setAttributeNode(a)` returns `a` and records nothing (*set an attribute* step 4, before any write); after `removeAttribute` + `setAttribute` the held `a.value` is the old one (*remove* step 3; `setAttribute()` then finds none and creates another, steps 5, 7, 8); after `setAttributeNode` with another attribute of that name (step 6, *replace* step 5) the held one is not changed by later writes.
 
 `requestAnimationFrame` cannot be tested: the engine does not have it (`git grep -n -w -i requestAnimationFrame -- crates` = 0, control `setTimeout` hits) **[grep]**. The timer and the click listener of T1 are later brackets, which is what the defect needs; the frame callback goes to `M4-13:#raf-tick` (PM 3596).
@@ -332,7 +344,7 @@ The names were found by searching the test directories for `unbind` in test name
 
 ## §5. Question 7 — cost at each turn
 
-Nothing new walks a growing table. `Vm::unbind` already walks the whole `wrapper_store` with `retain`, and that store already grows with every node the page has touched, since primaries are kept. C2 adds one entry per canvas with a context and removes three `clear()` calls. The collection and walker tables are not visited at unbind at all;
+Nothing new walks a growing table. `Vm::unbind` already walks the whole `wrapper_store` with `retain`, and that store already grows with every node the page has touched, since primaries are kept. C2 adds one entry per canvas with a context and removes three `clear()` calls; the retain only moves. The collection and walker tables are not visited at unbind at all;
 GC walks them, as it does today **[read]**. So no measurement of `unbind`.
 
 Three things can cost:
@@ -375,11 +387,11 @@ Over 1,000 lines: `vm/mod.rs` (2,840) and `object_kind.rs` (1,681), field and va
 
 **Commits**, each green, tests with the code they need:
 
-1. *Collections and TreeWalker*: `with_collection`, the walker check, the release with the eight collection kinds, T2–T6, T8, T9, T11, T13, the changed pin. Gates and kept rows in one commit (H × U).
-2. *2D contexts*: retain and release, T1, T7, T10, the flipped pin, T14 with the `Attr` comment on the retain.
-3. *Bound*: `retained_bytes`, the charge, the check at the bracket end, T12, T15, the bench group. It must be in the same PR as commit 1.
+1. *Collections and TreeWalker*: `with_collection`, the walker check, the release with the eight collection kinds, T2–T6, T8, T9 without its counter part, T11, T13 without the context, the changed pin. Gates and kept rows in one commit (H × U).
+2. *2D contexts*: retain and release, T1, T7, T10, the 2D parts of T9, T11 and T13, the flipped pin, T14 with the `Attr` comment on the retain.
+3. *Bound*: `retained_bytes`, the charge, the retain moved to the head of `unbind`, the check behind it, T12, T15, the counter part of T9, the bench group. It must be in the same PR as commit 1.
 
-**Comments that become false** (searched again on C1's head): `lifecycle.rs` — the C2 line in the list at the head of `Vm::unbind`, the paragraph "D-8 PR-A2 — Range / TreeWalker / NodeIterator state clearing on unbind" (TreeWalker leaves it), the paragraph above `live_collection_states.clear()`, the list of dropped kinds above the retain, the taxonomy (collections, walkers and 2D contexts join class 2, and its "String/Scope-keyed" goes; the words "Wrapper-lifetime taxonomy" stay, CLAUDE.md searches for them); `wrapper_intern.rs` module doc ("cleared on `Vm::unbind`"); `host/html_options_collection.rs` (receiver doc, branch 2);
+**Comments that become false** (searched again on C1's head): `lifecycle.rs` — the C2 line in the list at the head of `Vm::unbind`, the paragraph "D-8 PR-A2 — Range / TreeWalker / NodeIterator state clearing on unbind" (TreeWalker leaves it), the paragraph above `live_collection_states.clear()`, the list of dropped kinds above the retain (it moves with the retain, and "dropped below" in it stays true), "the `wrapper_store.retain` below now keeps" at the service worker maps (the retain is above them, today already), the taxonomy (collections, walkers and 2D contexts join class 2, and its "String/Scope-keyed" goes; the words "Wrapper-lifetime taxonomy" stay, CLAUDE.md searches for them); `wrapper_intern.rs` module doc ("cleared on `Vm::unbind`"); `host/html_options_collection.rs` (receiver doc, branch 2);
 `host/tree_walker_proto.rs` (`whatToShow` getter, `currentNode` setter; and "Active-flag check (§6.3 step 2)", a wrong citation: §6.3 is Interface NodeFilter, the check is step 1 of *filter a node* in §6; the same number is on the `active` field in `host_data/mod.rs`); `host/canvas/mod.rs` (`require_2d_context`: "Unbind clears context registrations", "C2 … removes this clear") and the comment in the offscreen `canvas` getter; `ops_element.rs` (the "Post-unbind indexed access" paragraph); `host_data/mod.rs` (walker fields); `vm/mod.rs` (`live_collection_states`); `typed.rs`;
 `HostDriver` in `crates/script/elidex-script-session/src/engine.rs` (a per-call unbind would tear down "live-collection" state). The phrase "must be cleared on unbind" stays at its C3 and IDB sites: CLAUDE.md searches for it (U§7 L-3).
 
@@ -414,5 +426,5 @@ Over 1,000 lines: `vm/mod.rs` (2,840) and `object_kind.rs` (1,681), field and va
 
 - **Read at `6ffad1094`**: `Vm::unbind`, its callers, `release_document_state`, `WrapperKind` and its readers, every reader in §1.3, the GC prune, trace, trigger and keepalive, `LiveCollection`, the version counter, both canvas crates, the worker entries, the tests named in §4.
 - **Spec**: section numbers, steps and quotes looked up with `.claude/tools/webref`.
-- **Not verified**: nothing was compiled or run. Predicted are: the red states in §4, that the list of pins is complete, the size, the 100 MB figure, the effect of the charge, the row numbers of T12 and T15, that no unit test keeps an unrooted id over an `unbind`, and that `with_collection` can lend dom, string pool and row together (they are three separate fields, and `collection_named_item` does it today).
+- **Not verified**: nothing was compiled or run. Predicted are: the red states in §4, that the list of pins is complete, the size, the effect of the charge, the row numbers of T12 and T15, that no unit test keeps an unrooted id over an `unbind`, and that `with_collection` can lend dom, string pool and row together (they are three separate fields, and `collection_named_item` does it today).
 - **Umbrella against main**: line numbers have moved; the retain has grown by the CSSOM kinds; two readers and one pin were missing. The umbrella is corrected in the same PR as this plan; Rev 2.7 adds the two new functions to its layer table.
