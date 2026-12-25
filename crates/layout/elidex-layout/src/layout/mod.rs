@@ -554,7 +554,7 @@ fn content_extent(dom: &EcsDom) -> Size {
             if style.display == Display::None {
                 continue;
             }
-            if let Ok(layout_box) = dom.world().get::<&LayoutBox>(entity) {
+            if let Some(layout_box) = dom.output::<LayoutBox>(entity) {
                 let border_box = layout_box.border_box();
                 extent.width = extent.width.max(border_box.right());
                 extent.height = extent.height.max(border_box.bottom());

@@ -14,7 +14,7 @@ pub(crate) fn read_item_baselines(dom: &EcsDom, items: &mut [FlexItem], horizont
         .iter_mut()
         .filter(|item| item.aligns_by_baseline(horizontal))
     {
-        if let Ok(child_lb) = dom.world().get::<&elidex_plugin::LayoutBox>(item.entity) {
+        if let Some(child_lb) = dom.output::<elidex_plugin::LayoutBox>(item.entity) {
             let cross_start_pb = child_lb.padding.top + child_lb.border.top;
             item.first_baseline = child_lb
                 .first_baseline

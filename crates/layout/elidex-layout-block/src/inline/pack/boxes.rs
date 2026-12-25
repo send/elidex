@@ -73,7 +73,7 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
             continue;
         }
         if atomics.contains_key(entity)
-            || (begun.contains(entity) && dom.world().get::<&LayoutBox>(*entity).is_ok())
+            || (begun.contains(entity) && dom.output::<LayoutBox>(*entity).is_some())
         {
             continue;
         }

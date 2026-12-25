@@ -648,7 +648,7 @@ impl LinePacker {
                 // CSS 2.1 §10.8.1: atomic inline boxes use their own first_baseline,
                 // or fall back to the margin-box bottom edge.
                 if self.first_baseline.is_none() && !is_vertical {
-                    if let Ok(child_lb) = dom.world().get::<&LayoutBox>(*entity) {
+                    if let Some(child_lb) = dom.output::<LayoutBox>(*entity) {
                         // Fallback: content-bottom + padding.bottom + border.bottom + margin.bottom
                         // (the remaining distance from content top to margin-box bottom).
                         let bl = child_lb.first_baseline.unwrap_or(

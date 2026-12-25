@@ -429,62 +429,79 @@ else
   fi
 fi
 
-echo "wire #5: no TOKEN-BEARING raw LayoutBox component write outside the EcsDom chokepoint"
-# The seam's phase guard (terminal-Z C-3a §2) is only sound if EVERY `LayoutBox` component
-# write invalidates. That is enforced structurally by routing all writes through
-# `EcsDom::set_layout_box` / `layout_box_mut` — but "all writes" is a claim about the whole
-# tree, so it needs a gate, exactly like the reader inventory above. Without this wire the
-# guard degrades to the review convention it replaced: an earlier revision invalidated at
-# `elidex_layout::dispatch_layout_child` instead, which was both bypassable (the algorithms
-# below it are `pub` and called cross-crate) and over-eager (it demoted on `display:
-# contents`, which writes nothing) — Codex PR#488 R3+R4, the two directions of one root.
+echo "wire #5: no TYPE-NAMING raw access to layout output beside the functions of dom/layout_output.rs"
+# Layout output on nodes is six component types. A pass reads back only what it wrote, and
+# the screen geometry is published only for what the pass placed. Both rest on the stamp that
+# `EcsDom::put_output` / `output_mut` / `take_output` keep (dom/layout_output.rs), and on the
+# invalidation of the published pass that is in the same functions. So:
+#   * writes: no production code in crates/ writes or removes one of the six in the world itself;
+#   * reads: no production code in crates/layout reads one of the six from the world itself. It
+#     uses `EcsDom::output`. Two files read after the pass, when the sweep has left only placed
+#     output: hit_test.rs, and positioned/column.rs. Readers outside crates/layout run after
+#     the pass too, and are not checked here.
 #
-# ⚠ WHAT THIS BOUNDS, EXACTLY — it is NOT "every write". It bans the two raw write shapes
-# that NAME THE TYPE at the write site: `get::<&mut LayoutBox>` and
-# `insert_one(e, LayoutBox { … })`. It does **NOT** catch a write through an
-# already-declared `LayoutBox`-typed BINDING (`let lb = LayoutBox { … }; …
-# insert_one(e, lb)`) — which is how all 16 migrated sites were written, so the residual is
-# real, not theoretical. grep cannot type-infer `lb`, and banning "insert_one with an
-# identifier argument" fires on every `style` / `info` / `anon_style` insert in the same
-# files.
-# This is the SAME binding-opacity limit the header records for the READ side as case (d),
-# now on the write side; slot `#11-layoutbox-field-typed-reader-coverage` owns closing both.
-# What the gate still buys: the binding's DECLARATION line carries the token, so wire #1
-# forces a new allowlist row + classification for it — a new write path cannot land
-# invisibly, only unrejected.
-# ⚠ Do NOT restate this wire as "all writes are chokepointed". A previous wire #5 in this
-# script was withdrawn for exactly that overclaim (see the header) — and C-4's delete
-# decision is taken against these claims.
-# Test code is excluded on the same basis as wire #1 (tests own their fixtures and never
-# feed the seam). The chokepoint's own body is excluded by path — it IS the sanctioned write.
-CHOKEPOINT_PATH='crates/core/elidex-ecs/src/dom/geometry.rs'
-raw_write_hits="$( { cd "$ROOT" && git grep -nE 'get::<&mut[[:space:]]+(elidex_plugin::)?LayoutBox>|insert_one\([^;]*,[[:space:]]*(elidex_plugin::)?LayoutBox[[:space:]]*\{|remove_one::<(elidex_plugin::)?LayoutBox>' -- 'crates/**/*.rs' || true; } \
-  | strip_comments \
-  | { grep -vE "$(test_path_re ':')" || true; } \
-  | { grep -vE "^$CHOKEPOINT_PATH:" || true; } )"
-if [ -n "$raw_write_hits" ]; then
-  red "FAIL: a raw LayoutBox COMPONENT write bypasses the EcsDom chokepoint. Such a write"
-  red "      leaves a published CompletedScreen standing over fresh component geometry, so"
-  red "      screen_geometry() would serve a MIXED GENERATION. Use EcsDom::set_layout_box"
-  red "      (whole-value) or EcsDom::layout_box_mut (read-modify-write):"
-  printf '%s\n' "$raw_write_hits" | sed 's/^/  /'
-  fail=1
-else
-  # Positive control, same discipline as wire #2: a ban wire that cannot fire is
-  # indistinguishable from a clean tree, so prove both shapes hit before reporting OK.
-  w5_control_ok=0
-  for probe in 'let _ = dom.world_mut().insert_one(e, LayoutBox { content: r });' \
-               'if let Ok(mut lb) = dom.world_mut().get::<&mut LayoutBox>(e) {' \
-               'let _ = dom.world_mut().remove_one::<LayoutBox>(e);'; do
-    printf '%s\n' "$probe" \
-      | grep -qE 'get::<&mut[[:space:]]+(elidex_plugin::)?LayoutBox>|insert_one\([^;]*,[[:space:]]*(elidex_plugin::)?LayoutBox[[:space:]]*\{|remove_one::<(elidex_plugin::)?LayoutBox>' \
+# ⚠ WHAT THIS BOUNDS, EXACTLY. It matches one line, and only shapes that NAME THE TYPE there:
+# `get::<&mut T>` and a query with `&mut T`; `insert_one(e, T { … })`, `T(…)` and `T::new(…)`;
+# `remove_one::<T>`; for reads `get::<&T>`, `satisfies::<&T>` and a query with `&T`. It does
+# NOT see
+#   * a write through a binding (`let lb = LayoutBox { … }; … insert_one(e, lb)`), which has
+#     the type only at its declaration. For `LayoutBox` wire #1 lists that declaration; for
+#     the other five nothing does. Slot `#11-layoutbox-field-typed-reader-coverage` owns it;
+#   * a value in a bundle (`insert(e, (…))`, `spawn((…))`);
+#   * a call that is broken over lines between its name and the type;
+#   * whether a caller passes the right `Placement`.
+# Test code is excluded on the same basis as wire #1 (tests own their fixtures).
+OUTPUT_TYPES='LayoutBox InlineClientRects InlineFlow ColumnFlowSlice InColumn MulticolInfo'
+W5_TYPE="([A-Za-z_]+::)*($(printf '%s' "$OUTPUT_TYPES" | tr ' ' '|'))"
+W5_CALL='(get|satisfies|query[a-z_]*)::<([^;]*[^A-Za-z0-9_;])?&'
+W5_WRITE="$W5_CALL"'mut[[:space:]]+'"$W5_TYPE"'([^A-Za-z0-9_]|$)|insert_one\([^;]*,[[:space:]]*'"$W5_TYPE"'[[:space:]]*(\{|\(|::)|remove_one::<'"$W5_TYPE"'>'
+W5_READ="$W5_CALL$W5_TYPE"'([^A-Za-z0-9_]|$)'
+W5_READERS='crates/layout/elidex-layout/src/hit_test\.rs|crates/layout/elidex-layout-block/src/positioned/column\.rs'
+w5_scan() { { cd "$ROOT" && git grep -nE "$1" -- "$2" || true; } | strip_comments | { grep -vE "$(test_path_re ':')" || true; }; }
+w5_control_ok=0
+# Positive control, same discipline as wire #2: a ban that cannot fire looks like a clean tree.
+for type in $OUTPUT_TYPES; do
+  for probe in "let _ = dom.world_mut().insert_one(e, $type { a: b });" \
+               "let _ = dom.world_mut().insert_one(e, $type(b));" \
+               "let _ = dom.world_mut().insert_one(e, $type::default());" \
+               "if let Ok(mut v) = dom.world_mut().get::<&mut elidex_plugin::$type>(e) {" \
+               "for (e, v) in dom.world_mut().query::<(Entity, &mut $type)>().iter() {" \
+               "let _ = dom.world_mut().remove_one::<elidex_ecs::$type>(e);"; do
+    grep -qE "$W5_WRITE" <<<"$probe" \
       || { red "FAIL: wire #5 self-test — a known raw write was NOT matched: $probe"; w5_control_ok=1; }
   done
-  if [ "$w5_control_ok" -ne 0 ]; then
-    fail=1
-  else
-    green "OK (no token-bearing raw write; both banned shapes verified live against a control)"
-  fi
+  for probe in "if let Ok(v) = dom.world().get::<&$type>(e) {" \
+               ".get::<&elidex_plugin::$type>(e)" \
+               "for (e, v) in &mut world.query::<(Entity, &$type)>() {"; do
+    grep -qE "$W5_READ" <<<"$probe" \
+      || { red "FAIL: wire #5 self-test — a known raw read was NOT matched: $probe"; w5_control_ok=1; }
+  done
+  for probe in "dom.output::<$type>(e)" "dom.output_mut::<$type>(e, placement)" \
+               "dom.take_output::<$type>(e, placement)" "dom.put_output(e, $type::default(), placement)"; do
+    if grep -qE "$W5_WRITE|$W5_READ" <<<"$probe"; then
+      red "FAIL: wire #5 self-test — an access through EcsDom WAS matched: $probe"; w5_control_ok=1
+    fi
+  done
+done
+raw_writes="$(w5_scan "$W5_WRITE" 'crates/**/*.rs')"
+raw_reads="$(w5_scan "$W5_READ" 'crates/layout/**/*.rs' | { grep -vE "^($W5_READERS):" || true; })"
+if [ -n "$raw_writes" ]; then
+  red "FAIL: a raw write or removal of layout output. It has no stamp, so the pass neither reads"
+  red "      nor keeps it, and it leaves a published pass standing over changed geometry. Use"
+  red "      EcsDom::put_output, output_mut or take_output:"
+  printf '%s\n' "$raw_writes" | sed 's/^/  /'
+  fail=1
+fi
+if [ -n "$raw_reads" ]; then
+  red "FAIL: a raw read of layout output in crates/layout. It can be output of an earlier pass."
+  red "      Use EcsDom::output:"
+  printf '%s\n' "$raw_reads" | sed 's/^/  /'
+  fail=1
+fi
+if [ "$w5_control_ok" -ne 0 ]; then
+  fail=1
+elif [ -z "$raw_writes$raw_reads" ]; then
+  green "OK (no type-naming raw access; every banned shape verified live against a control for each of the six types)"
 fi
 
 if [ "$fail" -ne 0 ]; then

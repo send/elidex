@@ -92,8 +92,8 @@ producer	crates/layout/elidex-layout-block/src/inline/mod.rs	dom.output_mut::<el
 type-def	crates/layout/elidex-layout-block/src/inline/mod.rs	pub(crate) use elidex_plugin::LayoutBox;
 producer	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Point, Rect};
-producer	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	|| (begun.contains(entity) && dom.world().get::<&LayoutBox>(*entity).is_ok())
-pending-migration:C-3c	crates/layout/elidex-layout-block/src/inline/pack/mod.rs	if let Ok(child_lb) = dom.world().get::<&LayoutBox>(*entity) {
+producer	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	|| (begun.contains(entity) && dom.output::<LayoutBox>(*entity).is_some())
+pending-migration:C-3c	crates/layout/elidex-layout-block/src/inline/pack/mod.rs	if let Some(child_lb) = dom.output::<LayoutBox>(*entity) {
 import	crates/layout/elidex-layout-block/src/inline/pack/mod.rs	use elidex_plugin::{Direction, LayoutBox, Point, TextAlign, WhiteSpace};
 producer	crates/layout/elidex-layout-block/src/lib.rs	) -> LayoutBox {
 type-def	crates/layout/elidex-layout-block/src/lib.rs	fn from(lb: LayoutBox) -> Self {
@@ -105,9 +105,9 @@ producer	crates/layout/elidex-layout-block/src/lib.rs	pub layout_box: LayoutBox,
 import	crates/layout/elidex-layout-block/src/lib.rs	use elidex_plugin::{CssSize, EdgeSizes, LayoutBox, Point, Size, WritingModeContext};
 producer	crates/layout/elidex-layout-block/src/positioned/layout.rs	let lb = elidex_plugin::LayoutBox {
 producer	crates/layout/elidex-layout-block/src/positioned/mod.rs	lb: &mut elidex_plugin::LayoutBox,
-pending-migration:C-3c	crates/layout/elidex-layout-flex/src/baseline.rs	if let Ok(child_lb) = dom.world().get::<&elidex_plugin::LayoutBox>(item.entity) {
-pending-migration:C-3c	crates/layout/elidex-layout-flex/src/lib.rs	.get::<&LayoutBox>(first_item.entity)
+pending-migration:C-3c	crates/layout/elidex-layout-flex/src/baseline.rs	if let Some(child_lb) = dom.output::<elidex_plugin::LayoutBox>(item.entity) {
 import	crates/layout/elidex-layout-flex/src/lib.rs	FlexDirection, FlexWrap, JustifyContent, LayoutBox, Point, Rect, WritingMode,
+pending-migration:C-3c	crates/layout/elidex-layout-flex/src/lib.rs	dom.output::<LayoutBox>(first_item.entity).and_then(|lb| {
 producer	crates/layout/elidex-layout-flex/src/lib.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout-grid/src/helpers.rs	JustifyItems, JustifySelf, LayoutBox, Rect, Size, TrackBreadth, TrackSize, WritingModeContext,
 producer	crates/layout/elidex-layout-grid/src/helpers.rs	lb: &LayoutBox,
@@ -115,11 +115,11 @@ import	crates/layout/elidex-layout-grid/src/lib.rs	JustifyItems, LayoutBox, Poin
 producer	crates/layout/elidex-layout-grid/src/lib.rs	let lb = LayoutBox {
 producer	crates/layout/elidex-layout-grid/src/lib.rs	row_measurement: Option<(f32, LayoutBox)>,
 producer	crates/layout/elidex-layout-grid/src/position.rs	) -> (LayoutInput<'a>, LayoutBox) {
-pending-migration:C-3c	crates/layout/elidex-layout-grid/src/position.rs	.get::<&LayoutBox>(first_item.entity)
 import	crates/layout/elidex-layout-grid/src/position.rs	AlignItems, CssSize, Direction, GridTrackList, JustifyItems, LayoutBox, Point, Size,
+pending-migration:C-3c	crates/layout/elidex-layout-grid/src/position.rs	dom.output::<LayoutBox>(first_item.entity).and_then(|lb| {
 producer	crates/layout/elidex-layout-grid/src/position.rs	fn item_baseline(lb: &LayoutBox, x_axis: bool) -> f32 {
-producer	crates/layout/elidex-layout-multicol/src/fill.rs	if let Ok(lb) = dom.world().get::<&LayoutBox>(child) {
-producer	crates/layout/elidex-layout-multicol/src/fill.rs	let lb = dom.world().get::<&LayoutBox>(entity).ok()?;
+producer	crates/layout/elidex-layout-multicol/src/fill.rs	if let Some(lb) = dom.output::<LayoutBox>(child) {
+producer	crates/layout/elidex-layout-multicol/src/fill.rs	let lb = dom.output::<LayoutBox>(entity)?;
 import	crates/layout/elidex-layout-multicol/src/fill.rs	use elidex_plugin::{ComputedStyle, CssSize, LayoutBox, Overflow, Point, WritingModeContext};
 import	crates/layout/elidex-layout-multicol/src/lib.rs	ColumnFill, ColumnSpan, ComputedStyle, CssSize, Display, Float, InlineClientRects, LayoutBox,
 producer	crates/layout/elidex-layout-multicol/src/lib.rs	let lb = LayoutBox {
@@ -145,7 +145,7 @@ test	crates/layout/elidex-layout/src/hit_test.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout/src/hit_test.rs	use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector, Visibility};
 import	crates/layout/elidex-layout/src/layout/mod.rs	ComputedStyle, CssSize, Display, LayoutBox, PageSelector, Position, PreparedPages, Size,
 producer	crates/layout/elidex-layout/src/layout/mod.rs	FormattingContext::Contents => LayoutBox {
-pending-migration:C-3d	crates/layout/elidex-layout/src/layout/mod.rs	if let Ok(layout_box) = dom.world().get::<&LayoutBox>(entity) {
+pending-migration:C-3d	crates/layout/elidex-layout/src/layout/mod.rs	if let Some(layout_box) = dom.output::<LayoutBox>(entity) {
 producer	crates/layout/elidex-layout/src/layout/mod.rs	if let Some(mut lb) = dom.output_mut::<LayoutBox>(entity, input.placement()) {
 producer	crates/layout/elidex-layout/src/layout/mod.rs	lb: &LayoutBox,
 producer	crates/layout/elidex-layout/src/layout/mod.rs	pub layout_box: LayoutBox,

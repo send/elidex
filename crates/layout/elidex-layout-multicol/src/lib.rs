@@ -565,7 +565,7 @@ fn commit_columns(
     // is empty under a probe (the commit block is guarded), so this is a no-op there.
     for (run_start, fragments) in flows {
         debug_assert!(
-            dom.world().get::<&InlineFlow>(run_start).is_err(),
+            dom.output::<InlineFlow>(run_start).is_none(),
             "mid-break run-start must carry no InlineFlow at build time (cleared each \
              column by clear_inline_flows) — else the per-column shift double-applied \
              the column offset before this build"

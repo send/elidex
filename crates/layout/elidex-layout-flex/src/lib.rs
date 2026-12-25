@@ -525,13 +525,10 @@ pub fn layout_flex(
     } else if !items.is_empty() {
         // Fallback: first item's own baseline.
         let first_item = &items[0];
-        dom.world()
-            .get::<&LayoutBox>(first_item.entity)
-            .ok()
-            .and_then(|lb| {
-                lb.first_baseline
-                    .map(|bl| lb.content.origin.y - ctx.content_origin.y + bl)
-            })
+        dom.output::<LayoutBox>(first_item.entity).and_then(|lb| {
+            lb.first_baseline
+                .map(|bl| lb.content.origin.y - ctx.content_origin.y + bl)
+        })
     } else {
         None
     };

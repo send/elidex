@@ -81,12 +81,12 @@ pub struct FragmentSnapshot {
     pub line_rects: Vec<Entity>,
 }
 
-/// Snapshot an entity's current `LayoutBox` as a [`BoxFragment`] (box-model
+/// Snapshot the `LayoutBox` that this pass wrote on an entity as a [`BoxFragment`] (box-model
 /// geometry minus the component-era `layout_generation`). `None` if the entity
 /// has no `LayoutBox` (e.g. it was suppressed) — captured at this column's
 /// base coords; the column inline-offset is applied at commit.
 fn snapshot_box(dom: &EcsDom, entity: Entity) -> Option<BoxFragment> {
-    let lb = dom.world().get::<&LayoutBox>(entity).ok()?;
+    let lb = dom.output::<LayoutBox>(entity)?;
     Some(BoxFragment::from(&*lb))
 }
 
@@ -482,7 +482,7 @@ fn find_tallest_monolithic(dom: &EcsDom, children: &[Entity], wm: WritingModeCon
         }) || dom.world().get::<&ImageData>(child).is_ok();
 
         if is_monolithic {
-            if let Ok(lb) = dom.world().get::<&LayoutBox>(child) {
+            if let Some(lb) = dom.output::<LayoutBox>(child) {
                 let block_extent = if is_horizontal {
                     lb.content.size.height
                 } else {

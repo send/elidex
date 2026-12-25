@@ -661,13 +661,10 @@ pub(crate) fn position_items(
             .iter()
             .find(|i| i.row_start == 0)
             .and_then(|first_item| {
-                dom.world()
-                    .get::<&LayoutBox>(first_item.entity)
-                    .ok()
-                    .and_then(|lb| {
-                        lb.first_baseline
-                            .map(|bl| lb.content.origin.y - content_y + bl)
-                    })
+                dom.output::<LayoutBox>(first_item.entity).and_then(|lb| {
+                    lb.first_baseline
+                        .map(|bl| lb.content.origin.y - content_y + bl)
+                })
             })
     }
 }

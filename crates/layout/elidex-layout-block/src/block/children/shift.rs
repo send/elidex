@@ -193,7 +193,7 @@ fn shift_descendants_inner(
             // `inline_start` = physical x (horizontal) / y (vertical) — so the physical
             // `delta` projects onto each field by the IFC's writing mode (the run-start
             // entity carrying the flow is a direct child of the IFC element).
-            if dom.world().get::<&InlineFlow>(child).is_ok() {
+            if dom.output::<InlineFlow>(child).is_some() {
                 let is_vertical = dom
                     .get_parent(child)
                     .and_then(|p| crate::try_get_style(dom, p))
