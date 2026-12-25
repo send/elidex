@@ -935,3 +935,25 @@ fn deactivate_worker_handler_preserves_object_then_appends_new_listener() {
         assert_eq!(eval_str_on(vm, "log"), "aab");
     });
 }
+
+#[test]
+fn fetch_redirect_steps_import_status() {
+    let url = Url::parse(WORKER_URL).unwrap().join("helper.js").unwrap();
+    let mut response = js_response(
+        url.as_str(),
+        "application/javascript",
+        b"globalThis.imported = 1",
+    );
+    response.status = 302;
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![(
+            url,
+            Ok(response),
+        )])));
+        assert!(eval_bool_on(
+            vm,
+            "try { importScripts('helper.js'); false }
+             catch (e) { e.name === 'NetworkError' && globalThis.imported === undefined }"
+        ));
+    });
+}

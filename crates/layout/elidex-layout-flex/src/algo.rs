@@ -5,6 +5,7 @@ use elidex_layout_block::{clamp_min_max, total_gap, LayoutInput, SizeOrigin};
 use elidex_plugin::{AlignItems, CssSize, EdgeSizes, FlexWrap, Point, Size};
 
 use super::align::compute_justify_offsets;
+use super::main_size::ContainerSizing;
 use elidex_layout_block::content_alignment::ContentAlignment;
 
 use super::{rounds::Strut, FlexContext, FlexItem};
@@ -141,6 +142,15 @@ pub(crate) fn layout_items_cross(
             }
             continue;
         }
+        // CSS Flexbox 1 §9.8 item 3. The single line already has its
+        // width. Nothing uses the measured width of a stretched item
+        // before stretch sets it again, even in the first collapse round.
+        if !ctx.horizontal && ctx.wrap == FlexWrap::Nowrap && item.stretches() {
+            if let ContainerSizing::Known(width) = ctx.cross_sizing {
+                item.final_cross = stretched_cross(item, width);
+                continue;
+            }
+        }
         let child_containing = if ctx.horizontal {
             item.final_main
         } else {
@@ -191,25 +201,37 @@ pub(crate) fn layout_items_cross(
     }
 }
 
-/// CSS Flexbox 1 §§8.3, 9.4. Size the line for both sides of the shared
-/// baseline. Keep the distance from cross-start until stretch is known.
+/// CSS Flexbox 1 §§8.3, 9.4 step 2. Size the line for both sides of the shared baseline: the
+/// distances have a sign, and only their sum is limited to zero. Keep the distance from
+/// cross-start until stretch is known.
 pub(crate) fn line_metrics(items: &[FlexItem], ctx: &FlexContext) -> (f32, Option<f32>) {
-    let mut largest = 0.0_f32;
-    let mut above = 0.0_f32;
-    let mut below = 0.0_f32;
-    let mut participates = false;
+    let mut size = 0.0_f32;
+    // The largest distances above and below the shared baseline.
+    let mut distances: Option<(f32, f32)> = None;
     for item in items {
         let outer = item.final_cross + item.margin_cross;
-        largest = largest.max(outer);
         if item.aligns_by_baseline(ctx.horizontal) {
-            participates = true;
-            let baseline = item.baseline_or_synthesized();
-            above = above.max(baseline);
-            below = below.max(outer - baseline);
+            let above = item.baseline_or_synthesized();
+            let below = outer - above;
+            distances = Some(
+                distances.map_or((above, below), |(most_above, most_below)| {
+                    (most_above.max(above), most_below.max(below))
+                }),
+            );
+        } else {
+            size = size.max(outer);
         }
     }
+    let Some((above, below)) = distances else {
+        return (size, None);
+    };
     let distance = if ctx.reversed_cross() { below } else { above };
-    (largest.max(above + below), participates.then_some(distance))
+    (size.max(above + below), Some(distance))
+}
+
+fn stretched_cross(item: &FlexItem, line_cross: f32) -> f32 {
+    let content = (line_cross - item.margin_cross - item.pb_cross).max(0.0);
+    clamp_min_max(content, item.min_cross, item.max_cross) + item.pb_cross
 }
 
 pub(crate) fn stretch_items(
@@ -221,9 +243,7 @@ pub(crate) fn stretch_items(
         let line_cross = line_cross_sizes[idx];
         for item in &mut items[start..end] {
             if item.stretches() {
-                let content = (line_cross - item.margin_cross - item.pb_cross).max(0.0);
-                item.final_cross =
-                    clamp_min_max(content, item.min_cross, item.max_cross) + item.pb_cross;
+                item.final_cross = stretched_cross(item, line_cross);
             }
         }
     }

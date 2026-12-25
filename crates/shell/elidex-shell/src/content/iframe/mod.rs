@@ -63,7 +63,7 @@ pub struct IframeRegistry {
     entries: HashMap<Entity, IframeEntry>,
     pub(in crate::content) inbox: messages::WindowInbox,
     /// Entities awaiting lazy load (`loading="lazy"` iframes not yet in viewport).
-    lazy_pending: Vec<(Entity, u64)>,
+    lazy_pending: Vec<(Entity, elidex_ecs::NavigableId)>,
     /// Frame documents that finished loading, oldest first.
     /// `fire_finished_frame_loads` takes them, and skips one that its element no
     /// longer shows.
@@ -225,9 +225,10 @@ impl IframeRegistry {
     // --- Lazy loading management ---
 
     /// Add an entity to the lazy-pending list.
-    pub fn add_lazy_pending(&mut self, entity: Entity, incarnation: u64) {
-        if !self.lazy_pending.contains(&(entity, incarnation)) {
-            self.lazy_pending.push((entity, incarnation));
+    pub fn add_lazy_pending(&mut self, entity: Entity, navigable: elidex_ecs::NavigableId) {
+        let pending = (entity, navigable);
+        if !self.lazy_pending.contains(&pending) {
+            self.lazy_pending.push(pending);
         }
     }
 
@@ -277,7 +278,7 @@ mod tests {
             entity,
             IframeEntry {
                 handle,
-                incarnation: None,
+                navigable: None,
                 loaded_src: None,
                 loaded_srcdoc: None,
             },
@@ -339,11 +340,12 @@ mod tests {
         let (entity, _) = make_test_entry();
 
         assert!(!registry.has_lazy_pending());
-        registry.add_lazy_pending(entity, 1);
+        let id = elidex_ecs::NavigableId::fresh();
+        registry.add_lazy_pending(entity, id.clone());
         assert!(registry.has_lazy_pending());
 
         // Duplicate add is idempotent.
-        registry.add_lazy_pending(entity, 1);
+        registry.add_lazy_pending(entity, id);
         assert_eq!(registry.lazy_pending_iter().count(), 1);
 
         registry.remove_lazy_pending(entity);

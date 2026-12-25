@@ -81,7 +81,7 @@ fn stub_frame(
             display_list: elidex_render::DisplayList::default(),
             thread: Some(std::thread::spawn(move || run(child))),
         }),
-        incarnation: state.pipeline.dom.iframe_incarnation(element),
+        navigable: state.pipeline.dom.iframe_navigable(element),
         loaded_src: None,
         loaded_srcdoc: None,
     };
@@ -587,7 +587,7 @@ fn a_busy_frame_thread_is_asked_after_its_initial_scripts() {
         "const end = Date.now() + 200; while (Date.now() < end) {}
          parent.postMessage('ready', '*');",
     );
-    entry.incarnation = state.pipeline.dom.iframe_incarnation(element);
+    entry.navigable = state.pipeline.dom.iframe_navigable(element);
     let parent = NavigableId::fresh();
     let posts = Arc::clone(&log);
     let routes = WindowRoutes {

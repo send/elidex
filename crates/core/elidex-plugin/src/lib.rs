@@ -25,6 +25,7 @@ pub mod ipc_channel;
 mod js_value;
 mod layout_types;
 mod logical;
+mod navigable;
 mod numeric_interpolation;
 pub mod origin;
 pub mod process_sandbox;
@@ -72,6 +73,7 @@ pub use layout_types::{
     Rect, RenderedTextItem, Size, Vector,
 };
 pub use logical::{LogicalEdges, LogicalRect, LogicalSize, WritingModeContext};
+pub use navigable::NavigableId;
 pub use numeric_interpolation::weighted_sum;
 pub use origin::{
     can_have_url_rewritten, check_x_frame_options, hex_encode_for_path, is_framing_allowed,

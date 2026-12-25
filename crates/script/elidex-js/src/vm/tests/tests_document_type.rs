@@ -208,3 +208,41 @@ fn referrer_getter_returns_empty_string() {
     );
     assert_eq!(out, "");
 }
+
+#[test]
+fn doctype_child_node_inserts_and_replaces_in_document_order() {
+    let out = run_with(
+        r"
+        var dt = document.doctype, proto = Object.getPrototypeOf(dt);
+        var a = document.createComment('a'), b = document.createComment('b');
+        var c = document.createComment('c');
+        dt.before(a);
+        dt.after(b);
+        var ordered = dt.previousSibling === a && dt.nextSibling === b;
+        dt.replaceWith(c);
+        String(ordered && document.doctype === null && dt.parentNode === null
+            && a.nextSibling === c && c.nextSibling === b
+            && !('previousElementSibling' in dt) && !('nextElementSibling' in dt)
+            && ['before','after','replaceWith','remove'].every(k => proto.hasOwnProperty(k)));
+        ",
+        |dom| build_doctype_fixture(dom, "", ""),
+    );
+    assert_eq!(out, "true");
+}
+
+#[test]
+fn doctype_child_node_checks_document_validity_and_removes() {
+    let out = run_with(
+        r"
+        var dt = document.doctype, error = '';
+        try { dt.after('text'); } catch (e) { error = e.name; }
+        var same = document.doctype === dt;
+        dt.remove();
+        dt.remove();
+        String(error === 'HierarchyRequestError' && same && document.doctype === null
+            && dt.parentNode === null && document.firstChild === document.documentElement);
+        ",
+        |dom| build_doctype_fixture(dom, "", ""),
+    );
+    assert_eq!(out, "true");
+}
