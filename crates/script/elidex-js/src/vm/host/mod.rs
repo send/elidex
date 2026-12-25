@@ -344,8 +344,6 @@ pub(super) mod storage;
 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
 pub(super) mod storage_event;
 #[cfg(feature = "engine")]
-pub(super) mod structured_clone;
-#[cfg(feature = "engine")]
 pub(super) mod structured_clone_binding;
 #[cfg(feature = "engine")]
 pub(super) mod structured_serialize;

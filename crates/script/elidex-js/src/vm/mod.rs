@@ -121,6 +121,8 @@ use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
 use frame::CallFrame;
 use pools::{BigIntPool, StringPool};
+#[cfg(feature = "engine")]
+use value::ElementKindExt;
 use value::{
     JsValue, NativeContext, NativeFunction, Object, ObjectId, StringId, SymbolId, SymbolRecord,
     VmError,
@@ -1762,7 +1764,7 @@ pub(crate) struct VmInner {
     /// no shared mutability needed inside `body_data`).  Cross-
     /// subsystem callers that need to ferry bytes across an
     /// ownership boundary (`fetch` HTTP handoff,
-    /// `body_mixin::take_body_bytes`, `structured_clone`,
+    /// `body_mixin::take_body_bytes`, `serialized_value`,
     /// `array_buffer::array_buffer_view_bytes`) take an owned
     /// snapshot at the boundary — by `clone`, `remove`, or
     /// sub-range `to_vec` depending on whether the consumer is
@@ -2008,7 +2010,7 @@ pub(crate) struct VmInner {
     #[cfg(feature = "engine")]
     pub(crate) data_view_prototype: Option<ObjectId>,
     /// Per-subclass TypedArray prototypes (ECMA-262 §23.2.7), addressed
-    /// by [`value::ElementKind::index`].  Each entry chains to
+    /// by [`value::element_kind_index`].  Each entry chains to
     /// [`Self::typed_array_prototype`].  Slots stay `None` until
     /// `register_typed_array_subclass()` runs for the corresponding
     /// [`value::ElementKind`] during `register_globals()`.  Stored
@@ -2019,7 +2021,7 @@ pub(crate) struct VmInner {
     pub(crate) subclass_array_prototypes: [Option<ObjectId>; value::ElementKind::COUNT],
     /// Per-subclass TypedArray constructors (ECMA-262 §23.2.6), parallel
     /// to [`Self::subclass_array_prototypes`] and addressed by the
-    /// same [`value::ElementKind::index`].  Reverse mapping
+    /// same [`value::element_kind_index`].  Reverse mapping
     /// (`ctor ObjectId → ElementKind`) supports the static
     /// `%TypedArray%.of` / `%TypedArray%.from` natives, which
     /// inspect `this` (the calling subclass ctor) to decide which

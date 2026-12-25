@@ -155,20 +155,8 @@ impl VmInner {
     }
 }
 
-/// The names an error can be serialized under (HTML §2.7.4
-/// StructuredSerializeInternal step 18.2): one for each intrinsic prototype that
-/// §2.7.7 StructuredDeserialize steps 22.1-22.7 can choose.
 #[cfg(feature = "engine")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ErrorName {
-    Error,
-    EvalError,
-    RangeError,
-    ReferenceError,
-    SyntaxError,
-    TypeError,
-    UriError,
-}
+pub(super) use elidex_serialized_value::ErrorName;
 
 /// HTML §2.7.4 StructuredSerializeInternal step 18.2: a value that is not one of
 /// the seven names, a value that is not a String included, gives "Error". The

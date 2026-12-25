@@ -563,7 +563,7 @@ fn get_all_with_null_query_returns_all_records() {
 #[test]
 fn add_value_with_cloneable_non_json_type_throws_data_clone_error() {
     with_vm(|vm| {
-        // R18 §5.11 v1 JSON-storage gap: `clone_value` accepts these as
+        // R18 §5.11 v1 JSON-storage gap: the clone step accepts these as
         // structured-cloneable, but the JSON storage path would silently
         // coerce them to `{}` / index-keyed objects (e.g.
         // `new Uint8Array([1])` -> `{"0":1}`), corrupting the stored value.

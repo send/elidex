@@ -95,6 +95,13 @@ impl Collection {
         self.index.len()
     }
 
+    /// Room in the index for `more` entries that the caller holds.
+    #[cfg(feature = "engine")]
+    pub(super) fn reserve(&mut self, more: usize) {
+        self.index
+            .reserve(more.min(MAX_ENTRIES.saturating_sub(self.len())));
+    }
+
     pub(super) fn has(&self, key: JsValue) -> bool {
         self.index.contains_key(&canonical(key).0)
     }

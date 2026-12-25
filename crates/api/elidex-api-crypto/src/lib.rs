@@ -29,6 +29,7 @@
 //!   through [`ops`], so `pub(crate)`.
 //! - [`jwk`] — `oct` / EC / RSA JSON Web Key parse / serialize (§15).
 //! - [`key`] — the [`key::CryptoKeyData`] model (§13).
+//! - [`serialized`] — a key as the fields of a serialized record (§13.5).
 //! - [`ops`] — operation-level entry points owning all spec validation.
 //! - [`error`] — the [`error::AlgorithmError`] → DOMException taxonomy.
 
@@ -46,6 +47,7 @@ pub mod ops;
 pub(crate) mod pbkdf2;
 pub(crate) mod rng;
 pub(crate) mod rsa;
+pub mod serialized;
 
 #[cfg(test)]
 mod tests;

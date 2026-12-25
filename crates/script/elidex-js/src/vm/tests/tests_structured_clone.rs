@@ -1,5 +1,5 @@
-//! Tests for the HTML §2.7.11 `structuredClone` binding and its fused
-//! no-transfer implementation in `vm::host::structured_clone`.
+//! Tests for the HTML §2.7.11 `structuredClone` binding and the
+//! implementation in `vm::host::serialized_value`.
 //!
 //! Covers primitives, cycles, nested clones, RegExp `lastIndex`
 //! reset, Error subclass proto preservation, wrapper protos,
@@ -180,13 +180,8 @@ fn error_subclass_proto_preserved() {
 // Primitive wrappers — target realm prototypes, not Object.prototype
 // ---------------------------------------------------------------------------
 
-// Only `String` exposes a constructable wrapper ctor in elidex
-// (PR4b left `Number` / `Boolean` non-constructable; `Object(prim)`
-// is not yet callable either).  StringWrapper covers the generic
-// wrapper-clone code path; NumberWrapper / BooleanWrapper
-// correctness follows from the same `alloc_wrapper` helper and is
-// exercised at the VM unit-test layer in `tests_structured_clone::
-// string_wrapper_clone_has_string_prototype`.
+// The clones of `new Number` and `new Boolean` are rows of the table in
+// `tests_serialize_results`.
 #[test]
 fn string_wrapper_clone_has_string_prototype() {
     let mut vm = Vm::new();
@@ -420,9 +415,9 @@ fn options_primitive_string_throws_type_error() {
 }
 
 // ---------------------------------------------------------------------------
-// Copilot R1 #4 regression — `clone_error` must install its
-// `src → new_id` cycle memo BEFORE walking properties AND
-// recursively clone each data property's value.  Without the memo
+// Copilot R1 #4 regression — an Error must enter the memo
+// BEFORE its properties are walked AND each data property's
+// value must be cloned.  Without the memo
 // insert, cyclic Errors diverge; without the value recurse,
 // object-valued `cause` shares identity with the source.
 // ---------------------------------------------------------------------------
@@ -763,4 +758,54 @@ fn clone_reentry_transfer_detach_order() {
             return false;
         })()"
     ));
+}
+
+/// Which error wins when two apply: an invalid or duplicate transferable, then
+/// what the serialization throws, then a detached buffer, then the VM-defined
+/// refusal.
+#[test]
+fn transfer_error_order() {
+    let mut vm = Vm::new();
+    let detach = vm.inner.create_native_function("detach", |ctx, _, args| {
+        let JsValue::Object(id) = args[0] else {
+            panic!()
+        };
+        crate::vm::host::array_buffer::array_buffer_detach(ctx.vm, id);
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("detach", JsValue::Object(detach));
+    let failed = eval_string(
+        &mut vm,
+        "var bad = [], hits = 0;
+         const thrower = () => ({get x() { hits++; throw 42; }});
+         const error = (value, transfer) => {
+             try { structuredClone(value, {transfer}); return 'nothing'; } catch (e) { return e; }
+         };
+         const row = (name, f) => { hits = 0; if (!f()) bad.push(name); };
+         row('duplicate of a later buffer, before the getter', () => {
+             const a = new ArrayBuffer(1), b = new ArrayBuffer(1);
+             return error(thrower(), [a, b, b]).name === 'DataCloneError' && hits === 0;
+         });
+         row('getter after a view of a transferred buffer', () => {
+             const b = new ArrayBuffer(4);
+             const value = [new Uint8Array(b), thrower()];
+             return error(value, [b]) === 42 && hits === 1 && !b.detached;
+         });
+         row('getter before a detached buffer', () => {
+             const b = new ArrayBuffer(4);
+             return error({get x() { detach(b); throw 42; }}, [b]) === 42 && b.detached;
+         });
+         row('detached before the refusal', () => {
+             const b = new ArrayBuffer(4);
+             const e = error({get x() { detach(b); return 1; }}, [b]);
+             return e.name === 'DataCloneError' && e.message.includes('detached');
+         });
+         row('the refusal', () => {
+             const b = new ArrayBuffer(4);
+             const e = error(new Uint8Array(b), [b]);
+             return e.name === 'DataCloneError' && e.message.includes('not yet supported');
+         });
+         bad.join();",
+    );
+    assert_eq!(failed, "");
 }

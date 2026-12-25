@@ -2,9 +2,9 @@
 //! (the argument checks, the `options` dictionary read, and the
 //! transfer-list conversion that `window.postMessage` shares).
 //!
-//! The clone algorithm itself is [`super::structured_clone`]; this module
+//! The clone algorithm itself is [`super::serialized_value`]; this module
 //! only receives `structuredClone`'s arguments and hands `value` to
-//! [`super::structured_clone::clone_value`].
+//! [`super::serialized_value::structured_clone`].
 
 #![cfg(feature = "engine")]
 
@@ -12,7 +12,7 @@ use super::super::shape::PropertyAttrs;
 use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
 use super::super::webidl_sequence::{webidl_sequence_to_vec, SeqMessages};
 use super::super::VmInner;
-use super::structured_clone::clone_value;
+use super::serialized_value::{check_pending_transfer, structured_clone};
 
 // ---------------------------------------------------------------------------
 // Global registration
@@ -51,7 +51,7 @@ fn native_structured_clone(
     let options = args.get(1).copied().unwrap_or(JsValue::Undefined);
     convert_transfer(ctx, options)?.check(ctx, value)?;
 
-    clone_value(ctx.vm, value)
+    structured_clone(ctx.vm, value)
 }
 
 fn convert_transfer(
@@ -109,6 +109,6 @@ impl TransferList {
         if self.0.is_empty() {
             return Ok(());
         }
-        super::structured_clone::check_pending_transfer(ctx.vm, message, &self.0)
+        check_pending_transfer(ctx.vm, message, &self.0)
     }
 }

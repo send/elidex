@@ -11,7 +11,8 @@ use super::super::super::super::coerce;
 use super::super::super::super::value::{
     ElementKind, JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, StringId, VmError,
 };
-use super::super::super::text_encoding::{extract_buffer_source_member, is_buffer_source};
+use super::super::super::array_buffer::is_buffer_source;
+use super::super::super::text_encoding::extract_buffer_source_member;
 
 /// Web IDL conversion of an `AlgorithmIdentifier` argument to its
 /// `(object or DOMString)` union form — the **argument-conversion** step,
