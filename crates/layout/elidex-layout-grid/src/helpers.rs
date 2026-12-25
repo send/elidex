@@ -210,7 +210,7 @@ pub(crate) fn measure_item_content(
 
         // Min-content probe: layout at near-zero width (CSS Grid §12.3).
         // Save descendant styles first — layout probes can mutate styles
-        // (e.g. flex's relayout_item_at_position overwrites child widths).
+        // (e.g. flex's place_items overwrites child widths).
         let saved_styles = elidex_layout_block::save_descendant_styles(dom, item.entity);
         let min_input = LayoutInput {
             item_context: elidex_layout_block::ItemContext::Independent,
