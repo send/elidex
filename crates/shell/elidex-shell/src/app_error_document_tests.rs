@@ -1,17 +1,183 @@
-//! What the browser records of an error document.
+//! App-mode (legacy inline) mirror of `content_error_document_tests`, and what the
+//! browser records of an error document.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use elidex_net::broker::NetworkHandle;
+use elidex_plugin::Vector;
+use elidex_script_session::NavigationType;
 
 use super::tab::TabManager;
-use super::test_support::{app_at, base, url};
+use super::test_support::{
+    app_at, attr_value, base, current_index, entry_url, eval, history_len,
+    seed_cross_document_pair, serve_page, url,
+};
 use super::App;
-use crate::chrome::ChromeState;
+use crate::chrome::{ChromeAction, ChromeState};
 use crate::ipc::BrowserToContent;
+use crate::net_test_support::sent_requests;
+use crate::pipeline::error_document::error_text;
+use crate::PipelineResult;
 
 const MISSING: &str = "https://example.com/x";
+const NO_ANSWER: &str = "The page of example.com could not be loaded: there was no answer.";
+const TALL: &str = r#"<body style="margin: 0"><div id="x" style="height: 5000px"></div></body>"#;
+
+fn pipeline(app: &mut App) -> &mut PipelineResult {
+    &mut app.interactive.as_mut().unwrap().pipeline
+}
+
+fn chrome_address(app: &App) -> &str {
+    &app.interactive.as_ref().unwrap().chrome.address_text
+}
+
+/// The network records the requests and answers none.
+fn no_answers(app: &mut App) {
+    pipeline(app).network_handle = std::rc::Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
+}
+
+fn requests(app: &mut App) -> Vec<String> {
+    sent_requests(&pipeline(app).network_handle)
+}
+
+/// A navigation fails, a reload fails, a reload is answered, and a way back fails.
+#[test]
+fn app_a_failed_load_commits_an_error_document() {
+    let mut app = app_at("<p>doc</p>", base());
+    no_answers(&mut app);
+
+    app.navigate(&url(MISSING), NavigationType::Push);
+    assert_eq!(requests(&mut app), [format!("GET {MISSING}")]);
+    assert_eq!(error_text(pipeline(&mut app)), NO_ANSWER);
+    assert_eq!(history_len(&app), 2);
+    assert_eq!(current_index(&app), 1);
+    assert_eq!(entry_url(&app, 1).as_deref(), Some(MISSING));
+    assert_eq!(chrome_address(&app), MISSING);
+    assert_eq!(
+        app.interactive.as_ref().unwrap().window_title,
+        format!("elidex \u{2014} {MISSING}")
+    );
+
+    app.handle_chrome_action(ChromeAction::Reload);
+    assert_eq!(requests(&mut app), [format!("GET {MISSING}")]);
+    assert_eq!(error_text(pipeline(&mut app)), NO_ANSWER);
+    assert_eq!(history_len(&app), 2);
+
+    serve_page(&mut app, &url(MISSING), "<div doc='answer'></div>");
+    app.handle_chrome_action(ChromeAction::Reload);
+    assert_eq!(requests(&mut app), [format!("GET {MISSING}")]);
+    assert_eq!(attr_value(&app, "div", "doc").as_deref(), Some("answer"));
+    assert!(!pipeline(&mut app).is_error_document());
+    assert_eq!(history_len(&app), 2);
+
+    app.handle_chrome_action(ChromeAction::Back);
+    assert_eq!(requests(&mut app), [format!("GET {}", base())]);
+    assert_eq!(error_text(pipeline(&mut app)), NO_ANSWER);
+    assert_eq!(current_index(&app), 0);
+    assert_eq!(history_len(&app), 2);
+    assert_eq!(chrome_address(&app), base().as_str());
+}
+
+/// `traverse_to` handled the step, also when its document is an error document.
+#[test]
+fn app_a_traversal_to_an_error_document_is_handled() {
+    let mut app = app_at("<p>doc</p>", base());
+    seed_cross_document_pair(&mut app);
+    assert!(app.traverse_to(0, &base()));
+    assert_eq!(error_text(pipeline(&mut app)), NO_ANSWER);
+    assert_eq!(current_index(&app), 0);
+}
+
+/// The pipeline that owns the network process passes it to the next document.
+#[test]
+fn app_the_network_process_outlives_the_document() {
+    let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
+    let mut app = app_at("<p>doc</p>", base());
+    no_answers(&mut app);
+    pipeline(&mut app).broker_keepalive = Some(process);
+
+    app.navigate(&url(MISSING), NavigationType::Push);
+    assert!(pipeline(&mut app).is_error_document());
+    assert!(pipeline(&mut app).broker_keepalive.is_some());
+
+    serve_page(&mut app, &url(MISSING), "<p>next</p>");
+    app.navigate(&url(MISSING), NavigationType::Reload);
+    assert!(!pipeline(&mut app).is_error_document());
+    assert!(pipeline(&mut app).broker_keepalive.is_some());
+}
+
+/// A URL that is refused, and a URL whose scheme gives no document: the page, its script
+/// state and the history stay. An unknown scheme gives an error document.
+#[test]
+fn app_only_an_unknown_scheme_commits_an_error_document() {
+    for target in [
+        "javascript:document.body.id='ran'",
+        "mailto:x",
+        "tel:1",
+        "blob:https://example.com/7c1a6a3e-3f43-4a0e-9d0c-0d6f3f7f6a11",
+        "data:text/html,x",
+        "about:blank",
+    ] {
+        for typed in [true, false] {
+            let mut app = app_at("<p>doc</p>", base());
+            no_answers(&mut app);
+            eval(&mut app, "globalThis.kept = 'kept'");
+            if typed {
+                app.handle_chrome_action(ChromeAction::Navigate(target.to_owned()));
+            } else if !target.starts_with("javascript:") {
+                app.navigate(&url(target), NavigationType::Push);
+            }
+            assert!(requests(&mut app).is_empty(), "{target}");
+            let page = pipeline(&mut app);
+            assert_eq!(
+                page.runtime.eval_string("globalThis.kept"),
+                "kept",
+                "{target}"
+            );
+            assert_eq!(page.url, Some(base()), "{target}");
+            assert_eq!(history_len(&app), 1, "{target}");
+        }
+    }
+
+    let mut app = app_at("<p>doc</p>", base());
+    no_answers(&mut app);
+    app.navigate(&url("foo:x"), NavigationType::Push);
+    assert!(requests(&mut app).is_empty());
+    assert_eq!(
+        error_text(pipeline(&mut app)),
+        "The page could not be loaded: this kind of address is not supported."
+    );
+    assert_eq!(entry_url(&app, 1).as_deref(), Some("foo:x"));
+}
+
+/// The entry keeps the scroll offset of its page while an error document stands for it.
+#[test]
+fn app_a_failed_load_keeps_the_scroll_offset_of_the_entry() {
+    let scrolled = Vector::new(0.0, 500.0);
+    // A reload fails.
+    let mut app = app_at(TALL, base());
+    no_answers(&mut app);
+    pipeline(&mut app).scroll_offset = scrolled;
+    app.handle_chrome_action(ChromeAction::Reload);
+    serve_page(&mut app, &base(), TALL);
+    app.handle_chrome_action(ChromeAction::Reload);
+    assert!(!pipeline(&mut app).is_error_document());
+    assert_eq!(pipeline(&mut app).scroll_offset, scrolled);
+
+    // The way back to the page fails.
+    let mut app = app_at(TALL, base());
+    pipeline(&mut app).scroll_offset = scrolled;
+    serve_page(&mut app, &url(MISSING), "<p>next</p>");
+    app.navigate(&url(MISSING), NavigationType::Push);
+    app.handle_chrome_action(ChromeAction::Back);
+    assert_eq!(current_index(&app), 0);
+    assert_eq!(pipeline(&mut app).scroll_offset, Vector::new(0.0, 0.0));
+    serve_page(&mut app, &base(), TALL);
+    app.handle_chrome_action(ChromeAction::Reload);
+    assert!(!pipeline(&mut app).is_error_document());
+    assert_eq!(pipeline(&mut app).scroll_offset, scrolled);
+}
 
 /// Handle the messages of the one tab until its address is `address`.
 #[track_caller]
