@@ -1,12 +1,12 @@
 # C1 — World binding and bind-time refusal; delete `bind_epoch`
 
 Per-PR plan of child **C1** of `docs/plans/2026-12-vm-unbind-held-object-state.md` ("the umbrella", Rev 2.5; `U§n` below).
-Slot `#11-unbind-clears-held-object-state`, Owner VM P4. **Rev 8**, 2026-12-20, code read with `origin/main` `375aeb19` merged (line numbers are those of `3504ad0a`).
+Slot `#11-unbind-clears-held-object-state`, Owner VM P4. **Rev 9**, 2026-12-25: Rev 8 with its measured facts repeated on `origin/main` `f2e59927b`; the design is unchanged (§14). Line numbers not re-measured in Rev 9 are those of `3504ad0a`: find the place by the symbol named beside them.
 Status: Rev 7 narrowed C1 to the check at bind, and Rev 8 states what that check guarantees and what it does not (§14): the check at the mutation dispatcher is out (PM 2012), the roots PR is out (PM 1982), and closing the public entries goes to the ownership stage (§1.5, PM 2020). Edge-dense by U§2, so this plan is mandatory.
-Lands after **PR-0a** (PM Q3) and **BX-1** (§0a). Gates of the implementation PR: an Astra gate, a Sol gate and
-Claude Stages 3–5, all on the same head (PM 1910).
+Lands after **PR-0a** (PM Q3; done by VM P4, PM 3590). **BX-1** has landed (#1196, §0a). Review of the implementation PR: one Codex
+review, and the PM reads the diff (PM 3590, in place of PM 1910's three gates).
 
-"**The ownership stage**" below is the program that makes one value create and hold World, engine and session (PM 2015, decided by the user; ruling `2026-12-20-cross-world-reach-through-vm.md` r2; Owner VM P4, its own plan). It comes before C2, C3 and C4. No edge to C1.
+"**The ownership stage**" below is the program that makes one value create and hold World, engine and session (PM 2015, decided by the user; ruling `2026-12-20-cross-world-reach-through-vm.md` r2; Owner VM P4, its own plan). It comes before C3 and C4; whether C2 waits for it is with the user (PM 3590). No edge to C1.
 
 **Settled, not reopened here**: W2′ and the six conditions of ruling 12-13 r2 (PM 1858; U§3, "condition n" below); the token as a
 component inside the hecs World (PM 1904); D5 (the one-World rule goes into `HostDriver`); Q24 as answered by PM 1894 (§7).
@@ -41,7 +41,7 @@ path binds a second World (U§3 reachability block).
 
 ## §0a. C1's base contains BX-1
 
-BX-1 (Owner L3, `docs/plans/2026-12-render-constructs-bx1-document-root.md`) lands first (PM 1982). It deletes `EcsDom::root_entities` and the three `find_roots`; style, layout, paint and the hit test start from
+BX-1 (Owner L3, `docs/plans/2026-12-render-constructs-bx1-document-root.md`) landed as #1196 (`0feb566aa`). It deletes `EcsDom::root_entities` and the three `find_roots`; style, layout, paint and the hit test start from
 `document_root()`, the entity that carries a marker only `create_document_root` writes. The two enumerations that would have returned the token's entity (§1.3) are then gone, and C1 changes no root enumeration.
 Three tests share the proof that no pass visits the token's entity, each for its own part:
 
@@ -52,13 +52,13 @@ Three tests share the proof that no pass visits the token's entity, each for its
 | T11 (C1) | the real token's entity has the shape R5 assumes (no `NodeKind`, no parent), and no `EcsDom` lookup returns it. It runs no pass, so it would not notice a scan |
 
 
-**Merge condition**: `git grep -n -P 'fn (root_entities|find_roots)\b' -- 'crates/*.rs'` = 0 at C1's base (control: 4 today).
+**Merge condition**: `git grep -n -P 'fn (root_entities|find_roots)\b' -- 'crates/*.rs'` = 0 at C1's base: met at `f2e59927b` (control: `fn document_root\b` = 1).
 
 ## §1. Mechanism
 
 ### 1.1 Types (`elidex-ecs`) **[principle: Security by structure]**
 
-New module `world_binding` (NEW file `world_binding.rs` in the crate's `dom` module directory; `dom/mod.rs` is at 949 lines and gets only
+New module `world_binding` (NEW file `world_binding.rs` in the crate's `dom` module directory; `dom/mod.rs` is at 964 lines and gets only
 the `mod` line, one field and two lines in `new`). `WorldBinding` is re-exported from the crate root.
 
 ```rust
@@ -162,10 +162,10 @@ git ls-files 'crates/*.rs' | xargs perl -0777 -ne 's{//[^\n]*}{}g; while(/EXPR/g
 
 | EXPR | Hits | With the dedicated entity |
 |---|---|---|
-| `\.\s*(query\|query_mut\|view\|view_mut)\s*::\s*<` | 70 (also the control) | 68 name a non-optional component it lacks **[read]** |
-| the same with no `&` in the type | 2: `navigation.rs:474`, `walk.rs:88` | gone with BX-1 (§0a) |
-| `\bworld(_mut)?\s*(\(\s*\))?\s*\.\s*iter(_mut)?\s*\(` | 3 | `invalidate_world_projections` (`ecs/dom/slot/evidence.rs:35`) changes nothing on it **[read]**; two test helpers (`elidex-dom-api` `child_node/tests/mutations.rs:473`, `elidex-html-parser` `tests_template_owner.rs:17`) filter by a node predicate |
-| `\bworld(_mut)?\s*(\(\s*\))?\s*\.\s*(len\|is_empty)\s*\(` | 26 | 6 are production loop bounds (`tree/mod.rs:52`, `mutation.rs:318`, `navigation.rs:167`, `select/mod.rs:201`, `:350`, `animation/frame.rs:25`), each one larger; 20 are tests comparing before and after, none absolute |
+| `\.\s*(query\|query_mut\|view\|view_mut)\s*::\s*<` | 86 (also the control) | 85 name a non-optional component it lacks **[read]** |
+| the same with no `&` in the type | 1: `entities` in shell's `render_constructs_cells/mod.rs`, a test helper | its callers (`bx3.rs`, `bx4.rs`, `bx5.rs`) compare two sets taken from one World, and the entity is in both **[read]** |
+| `\bworld(_mut)?\s*(\(\s*\))?\s*\.\s*iter(_mut)?\s*\(` | 4 | `invalidate_world_projections` (`ecs/dom/slot/evidence.rs:35`) changes nothing on it **[read]**; two test helpers (`elidex-dom-api` `child_node/tests/mutations.rs:473`, `elidex-html-parser` `tests_template_owner.rs:17`) filter by a node predicate; `component_types` (layout's `output_census.rs`) compares before and after, and the entity is the same in both |
+| `\bworld(_mut)?\s*(\(\s*\))?\s*\.\s*(len\|is_empty)\s*\(` | 34 | 7 are production loop bounds (`tree/mod.rs:52`, `mutation.rs:318`, `navigation.rs:167`, `select/mod.rs:201`, `:350`, `animation/frame.rs:25`, and `remaining` in elidex-dom-api's `element/tree.rs`), each one larger; 27 are tests comparing before and after, none absolute |
 | `\.\s*(archetypes\|archetypes_generation\|find_entity_from_id\|freelist)\s*\(` | 0 | — |
 
 **GC**: `git grep -n -P '\.query::<|world(\(\))?\.iter\(' -- crates/script/elidex-js/src/vm/gc` = 0 (control: the same over `crates/script/elidex-js/src` = 8).
@@ -340,7 +340,7 @@ keeps only that removal. No edge either way: if L3 lands first, C1 moves the pre
 
 ## §5. Trip-wire
 
-New `world-binding-trip-wire.sh` (NEW) beside the six existing `*-trip-wire.sh` scripts in `.claude/tools`, plus one line in `REQUIRED_WIRES`
+New `world-binding-trip-wire.sh` (NEW) beside the eight existing `*-trip-wire.sh` scripts in `.claude/tools`, plus one line in `REQUIRED_WIRES`
 (`scripts/trip-wires.sh:85`). It then runs in `mise run trip-wires` and in the ungated CI job; no new mechanism.
 Comment lines are stripped as `native-ctor-guard-trip-wire.sh` does.
 
@@ -350,14 +350,13 @@ Comment lines are stripped as `native-ctor-guard-trip-wire.sh` does.
 | 2 | construction = possible reset | `\bWorldBinding\s*::` over `crates`, minus `crates/core/elidex-ecs` | exactly 2: `vm/init.rs`, and the in-file test of `bind.rs` |
 | 3 | who touches the field | `\bworld_binding\b` over `crates/script` | exactly 4: `vm/mod.rs` (declaration), `vm/init.rs`, `vm/vm_api.rs` × 2 (the two binds) |
 | 4 | the types' surface and the token's one writer | in the new ecs module: `derive\(.*\b(Default\|Clone\|Copy)\b`, `impl\b.*\bfor World(Binding\|Token)`, `pub fn\|pub const fn`; over `crates/core/elidex-ecs/src`: `\bspawn_world_identity\b` | no such derive, no trait impl; exactly `unbound` and `claim_binding`; exactly 2 lines (definition, `EcsDom::new`) |
-| 5 | the lint below is not switched off | `\bdisallowed_methods\b`, over `crates` and `Cargo.toml`; `\b(allow\|expect)\s*\(.*\b(warnings\|clippy::(all\|style))\b`, over `crates` | exactly the 4 lines of its control test; none (today 0) |
+| 5 | the lint below is not switched off | `\bdisallowed_methods\b`, over `crates` and `Cargo.toml`; `\b(allow\|expect)\s*\(.*\b(warnings\|clippy::(all\|style))\b`, over `crates` | exactly the 4 lines of its control test and the 2 on main (`Cargo.toml`'s `deny`, the `allow` in elidex-net's `connector.rs`); none (today 0) |
 
-**The hecs calls are forbidden by clippy, not by a search** (gate F3). A new `clippy.toml` (NEW) at the workspace root:
+**The hecs calls are forbidden by clippy, not by a search** (gate F3). The workspace's `clippy.toml` (added by #1201 for outgoing connections; the lint is `deny` in `Cargo.toml`) gets four more entries:
 
 ```toml
-disallowed-methods = [   # each with reason = "writes or moves entity handles past the World's identity; #11-ecs-component-write-capability"
+  # each with reason = "writes or moves entity handles past the World's identity; #11-ecs-component-write-capability"
   "hecs::World::take", "hecs::World::spawn_at", "hecs::World::spawn_column_batch_at", "hecs::World::set_freelist",
-]
 ```
 
 `take` is also a method of `Option` and `Iterator`, so a search has to guess from the text. Rev 2's expression missed `src.take(e)` with `.unwrap()` on the next line, `src.take(get_entity()).unwrap()`, and
@@ -367,8 +366,7 @@ disallowed-methods = [   # each with reason = "writes or moves entity handles pa
 *It can fail, and stays able to*: a test in `elidex-ecs` calls each of the four on a scratch World, each under its own `#[expect(clippy::disallowed_methods)]`. If a path in `clippy.toml` stops resolving, that
 expectation is unfulfilled, which `-D warnings` turns into an error. The test uses the spellings above (an alias, a qualified path, a line break). **[predicted]**: that clippy resolves these four paths. If one does not, stop and report.
 
-`clippy.toml` matches only the `rust` key of `.github/ci-paths.yml`, so the same commit adds it to `RUST_ONLY` in `scripts/test_ci_paths_complement.py`, with the reason "clippy's config; neither the dependency graph nor a license".
-Without that row the `tools` suite is red.
+The `RUST_ONLY` row for `clippy.toml` in `scripts/test_ci_paths_complement.py` is already there (#1201).
 
 **The lint guards against accidents, not against someone who writes an `allow` on purpose** (PM 1931). What it and check 5 do not reach:
 
@@ -465,7 +463,6 @@ cargo test -p elidex-ecs --all-features world_binding
 cargo test -p elidex-dom-api --all-features static_range
 cargo test -p elidex-js --all-features            # incl. the 8 tests and T1–T8
 cargo test -p elidex-js --all-features --release world_binding   # the refusal is not a debug_assert
-python3 scripts/test_ci_paths_complement.py                       # the RUST_ONLY row of clippy.toml
 cargo test -p elidex-shell --all-features static_range
 cargo clippy --workspace --all-targets --all-features -- -D warnings  # the lint of §5 and its control
 bash scripts/trip-wires.sh
@@ -526,7 +523,7 @@ exception (a) stays true, and B1 owns its revision.
 
 One PR on a base that contains BX-1 (§0a), each commit green by itself:
 
-1. `elidex-ecs`: the token and its entity, `WorldBinding`, `claim_binding`, T11; `clippy.toml`, its control and its `RUST_ONLY` row.
+1. `elidex-ecs`: the token and its entity, `WorldBinding`, `claim_binding`, T11; the four `clippy.toml` entries and their control.
 2. `elidex-js` + `HostDriver` docs: the field, the claim in `HostData::bind`, T1–T8 and controls, the 8 tests. The claim and the 8 cannot be separated:
    the 8 panic as soon as the claim exists.
 3. `elidex-dom-api` + `elidex-js`: `static_range_is_valid`, `bind_epoch` deleted, T10, and T9 and T9u where they apply (§8).
@@ -592,6 +589,17 @@ Conditions 2, 3, 5 and 6 stay as the umbrella has them.
   and that exactly these 8 tests bind a second World (the driver's Step 0 figure, taken as given).
 
 ## §14. Answers to the gates
+
+**Rev 9 against `f2e59927b`** (PM 3588, PM 3590; no new plan review, the PM reads this diff)
+
+| Fact | Where | Change |
+|---|---|---|
+| BX-1 landed | Status, §0a | the merge condition is met |
+| `clippy.toml` exists (#1201) | §5, §8, §10 | four entries are added to it; no new file, no new `RUST_ONLY` row; check 5 expects main's 2 lines too |
+| World enumerations grew | §1.3 | the counts, and why the new ones are not affected |
+| review of the implementation PR | Status | one Codex review and the PM's reading |
+
+`bind_epoch` (30 lines), the two pointer stores, the 8 tests of §7 and the searches of §4 with an expected 0 are as Rev 8 has them.
 
 **Rev 8 against `0f4ec5c0`** (PM 2025)
 
