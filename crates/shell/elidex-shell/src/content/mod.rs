@@ -641,7 +641,7 @@ fn content_thread_main_url(
 /// entry, and send the first-load notifications. A load that fails gives an error
 /// document (HTML §7.4.5 *attempt to populate the history entry's document*, step 5.4),
 /// and `NavigationFailed` follows the notifications. `None`, with nothing sent, when the
-/// scheme of `url` gives a top-level navigation no document.
+/// scheme of `url` or the answer gives the navigation no document.
 ///
 /// The entry has the committed document's URL (the post-redirect
 /// `LoadedDocument::url`), and `url` for an error document.
@@ -658,6 +658,7 @@ fn load_initial_document(
     }
     let loaded = elidex_navigation::receive_document(url, None, &nh)
         .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
+        .transpose()?
         .map(|accepted| {
             elidex_navigation::publish_document(
                 accepted,
@@ -812,6 +813,9 @@ mod iframe_security_tests;
 #[cfg(test)]
 #[path = "../content_error_document_tests.rs"]
 mod error_document_tests;
+
+#[cfg(test)]
+mod no_document_answer_tests;
 
 #[cfg(test)]
 mod iframe_about_base_url_tests;

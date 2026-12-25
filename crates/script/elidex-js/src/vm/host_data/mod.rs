@@ -90,6 +90,7 @@ mod engine_feature {
         /// it would reject an `EcsDom` that moved in memory between an unbind
         /// and the next bind.
         window_entity: Option<Entity>,
+        pub(crate) handler_removals: elidex_script_session::HandlerRemovals,
         pub(crate) listener_store: HashMap<ListenerId, ObjectId>,
         /// Unified wrapper-identity store (`#11-wrapper-identity-seam`) —
         /// every `[SameObject]` DOM wrapper identity (node wrappers + the 23
@@ -558,6 +559,7 @@ mod engine_feature {
                 dom_ptr: std::ptr::null_mut(),
                 document_entity: None,
                 window_entity: None,
+                handler_removals: elidex_script_session::HandlerRemovals::default(),
                 listener_store: HashMap::new(),
                 wrapper_store: HashMap::new(),
                 cssom_identity: std::sync::Weak::new(),

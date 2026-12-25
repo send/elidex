@@ -118,7 +118,7 @@ pub(super) fn iframe_thread_main(
                     );
                 }
                 BrowserToIframe::Navigate { url, activation } => {
-                    handle_navigate(
+                    let replaced = handle_navigate(
                         &mut pipeline,
                         &url,
                         activation,
@@ -127,8 +127,10 @@ pub(super) fn iframe_thread_main(
                         parent_origin,
                         crate::document_activation::build_pipeline_from_url_for_activation,
                     );
-                    awaiting_frame = false;
-                    system_visible = activation.visible;
+                    if replaced {
+                        awaiting_frame = false;
+                        system_visible = activation.visible;
+                    }
                 }
             },
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
@@ -229,7 +231,9 @@ pub(in crate::content) fn dispatch_key_in_pipeline(
 ///
 /// If the build fails, or the response refuses framing by a document of
 /// `parent_origin`, the frame shows an [`error_document`] (HTML §7.4.5). Either
-/// way the new document replaces the old one and has `activation`'s generation.
+/// way the new document replaces the old one and has `activation`'s generation. If the
+/// answer makes no document, the old one stays and nothing is reported. Returns whether
+/// the document was replaced.
 pub(in crate::content) fn handle_navigate(
     pipeline: &mut crate::PipelineResult,
     url: &url::Url,
@@ -242,8 +246,8 @@ pub(in crate::content) fn handle_navigate(
         Size,
         crate::DocumentActivation,
         UrlLoadTarget,
-    ) -> Result<crate::PipelineResult, elidex_navigation::LoadError>,
-) {
+    ) -> Result<Option<crate::PipelineResult>, elidex_navigation::LoadError>,
+) -> bool {
     // Rebuild at the iframe's current box (tracked in `pipeline.viewport` via
     // SetViewport), not DEFAULT — consistent with the top-level navigation fix (C1).
     let viewport = pipeline.viewport;
@@ -302,7 +306,8 @@ pub(in crate::content) fn handle_navigate(
     let activation = activation.after_publication();
     let target = UrlLoadTarget::Framed(Box::new(inputs.clone()));
     let mut new_pipeline = match build(url, viewport, activation, target) {
-        Ok(new_pipeline) => new_pipeline,
+        Ok(Some(new_pipeline)) => new_pipeline,
+        Ok(None) => return false,
         Err(e) => {
             eprintln!(
                 "OOP iframe navigate to {} failed: {e}",
@@ -340,4 +345,5 @@ pub(in crate::content) fn handle_navigate(
         needs_animation_frame: pipeline.needs_animation_frame(),
     });
     let _ = channel.send(IframeToBrowser::DocumentLoaded(pipeline.generation));
+    true
 }

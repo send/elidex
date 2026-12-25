@@ -287,7 +287,7 @@ impl App {
     /// step 5.4); one tail installs both kinds. Returns the URL for the history entry:
     /// the committed document's (`LoadedDocument::url`), or `url` for an error document,
     /// which has none. The caller reads `redirected` from `interactive.pipeline`. `None`
-    /// when the scheme of `url` gives a top-level navigation no document: the old
+    /// when the scheme of `url` or the answer gives the navigation no document: the old
     /// document stays (HTML §7.4.2.3.1 *finalize a cross-document navigation*, step 3).
     fn load_url_into_pipeline(&mut self, url: &url::Url) -> Option<url::Url> {
         // Clone the process-wide manager before the `&mut self.interactive` borrow
@@ -302,7 +302,8 @@ impl App {
         let network_handle = std::rc::Rc::clone(&interactive.pipeline.network_handle);
         let font_db = std::sync::Arc::clone(&interactive.pipeline.font_db);
         let accepted = elidex_navigation::receive_document(url, None, &network_handle)
-            .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
+            .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
+            .transpose()?;
         if let Err(e) = &accepted {
             eprintln!("Navigation error: {e}");
         }

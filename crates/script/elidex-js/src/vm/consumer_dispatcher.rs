@@ -103,7 +103,7 @@ impl ConsumerDispatcher {
         live_range: LiveRangeBridge,
         node_iter: NodeIteratorAdjuster,
         custom_elements: CustomElementReactionConsumer,
-        spec_level_policy: elidex_plugin::SpecLevelPolicy,
+        event_handler_attrs: EventHandlerAttributeConsumer,
     ) -> Self {
         Self {
             live_range,
@@ -113,7 +113,7 @@ impl ConsumerDispatcher {
             // A2: gate the content-attribute handler-attr seam by the same engine-wide
             // policy as the IDL accessor seam, so a `Legacy` attr (`onstorage`) is absent
             // together in `BrowserCore`/`App` (no split surface via `<body onstorage=…>`).
-            event_handler_attrs: EventHandlerAttributeConsumer::with_policy(spec_level_policy),
+            event_handler_attrs,
             canvas: CanvasReconciler,
             custom_elements,
         }

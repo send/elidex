@@ -22,7 +22,8 @@ fn response(url: &Url, content_type: &str, body: &'static str) -> (Url, Result<R
 fn load(url: &Url, handle: &NetworkHandle) -> LoadedDocument {
     let accepted = receive_document(url, None, handle)
         .and_then(|response| response.accept(Embedding::TopLevel))
-        .unwrap();
+        .unwrap()
+        .expect("a document");
     publish_document(accepted, handle, SandboxingFlagSet::unsandboxed())
 }
 
