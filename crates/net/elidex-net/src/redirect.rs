@@ -108,16 +108,8 @@ pub async fn follow_redirects(
 
         redirects += 1;
 
-        // Fetch §4.5 steps 9–10 and URL Standard #include-credentials.
         if let Some((origin, cors_tainted)) = cors {
-            let includes_credentials = !next_url.username().is_empty()
-                || next_url.password().is_some_and(|p| !p.is_empty());
-            if includes_credentials && (!origin.same_origin_with_url(&next_url) || cors_tainted) {
-                return Err(NetError::new(
-                    NetErrorKind::CorsBlocked,
-                    "CORS redirect blocked",
-                ));
-            }
+            check_cors_location(origin, cors_tainted, &next_url)?;
         }
         let crosses = !is_same_origin(&request.url, &next_url);
         // Fetch §4.5 returns to main fetch (§4.1, same-origin mode).
@@ -157,6 +149,23 @@ pub async fn follow_redirects(
                 .await?;
         }
     }
+}
+
+/// Fetch §4.5 steps 9–10 and URL Standard #include-credentials.
+fn check_cors_location(
+    origin: &elidex_plugin::SecurityOrigin,
+    cors_tainted: bool,
+    location: &url::Url,
+) -> Result<(), NetError> {
+    let includes_credentials =
+        !location.username().is_empty() || location.password().is_some_and(|p| !p.is_empty());
+    if includes_credentials && (!origin.same_origin_with_url(location) || cors_tainted) {
+        return Err(NetError::new(
+            NetErrorKind::CorsBlocked,
+            "CORS redirect blocked",
+        ));
+    }
+    Ok(())
 }
 
 /// Resolve the redirect target URL from a 3xx response's
