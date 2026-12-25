@@ -293,6 +293,24 @@ fn data_view_bigint_set_number_throws_type_error() {
     ));
 }
 
+/// ToBigInt (§7.1.15) reads a String with StringToBigInt (§7.1.16).
+#[test]
+fn data_view_bigint_set_reads_a_string_as_a_bigint() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var dv = new DataView(new ArrayBuffer(8)); dv.setBigInt64(0, 7n); \
+         var ok = false; \
+         try { dv.setBigInt64(0, ''); ok = dv.getBigInt64(0) === 0n; } catch (e) {} ok;"
+    ));
+    assert!(eval_bool(
+        &mut vm,
+        "var dv = new DataView(new ArrayBuffer(8)); var ok = false; \
+         try { dv.setBigInt64(0, '1_000'); } \
+         catch (e) { ok = e.name === 'SyntaxError'; } ok;"
+    ));
+}
+
 #[test]
 fn data_view_ctor_requires_new() {
     super::assert_ctor_requires_new("DataView(new ArrayBuffer(8))", "DataView");
