@@ -328,11 +328,12 @@ fn event_constructor_never_promotes_a_previous_super_result() {
         const kept = {k:7};
         class B {constructor(){return kept}}
         class X extends B {constructor(){super(); Object.setPrototypeOf(X,Event); super('x')}}
-        try { new X() } catch (_) {}
+        let refused = false;
+        try { new X() } catch (err) { refused = err.name === 'ReferenceError'; }
         let rejected = false;
         try { Event.prototype.preventDefault.call(kept); }
         catch (e) { rejected = e.name === 'TypeError'; }
-        rejected && kept.k === 7 && Object.keys(kept).join() === 'k'
+        refused && rejected && kept.k === 7 && Object.keys(kept).join() === 'k'
     "
     ));
 }

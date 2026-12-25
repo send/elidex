@@ -572,3 +572,20 @@ fn second_super_type_error_does_not_reuse_first_error() {
         "ReferenceError,a",
     )]);
 }
+
+#[test]
+fn second_super_from_escaped_arrow_uses_the_bound_record() {
+    check_with_helpers(&[(
+        "let again, read;
+         class A { constructor(n) { log(n); log(this); } }
+         class X extends A { constructor(){
+             again = () => super(log('arg'));
+             read = () => this;
+             super('first');
+         } }
+         const x = new X();
+         try { again(); } catch (e) { log(e.name); }
+         return [r[0],r[1]===x,r[2],r[3],r[4]!==x,r[5],read()===x].join();",
+        "first,true,arg,arg,true,ReferenceError,true",
+    )]);
+}
