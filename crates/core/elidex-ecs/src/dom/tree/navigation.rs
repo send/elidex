@@ -195,19 +195,19 @@ impl EcsDom {
 
     /// Returns the **exposed** (light-tree) index of `entity` in its
     /// parent's child list, or `None` if `entity` has no parent OR the
-    /// predecessor chain is cyclic. Shadow roots are excluded from the index.
+    /// predecessor chain is cyclic. Only the root named by the parent's
+    /// `ShadowHost` is hidden. During attachment the root is appended last,
+    /// so it cannot precede another child before that link is installed.
     #[must_use]
     pub fn index_in_parent(&self, entity: Entity) -> Option<usize> {
-        self.get_parent(entity)?;
+        let parent = self.get_parent(entity)?;
+        let shadow_root = self.get_shadow_root(parent);
         let mut index = 0usize;
         let mut current = self.get_prev_sibling(entity);
         let mut remaining = self.world.len();
         while let Some(prev) = current {
             remaining = remaining.checked_sub(1)?;
-            // Skip shadow-root siblings — they are not exposed as DOM
-            // children, so light-tree consumers see the host's
-            // remaining children with the lower index.
-            if self.world.get::<&ShadowRoot>(prev).is_err() {
+            if Some(prev) != shadow_root {
                 index += 1;
             }
             current = self.get_prev_sibling(prev);
