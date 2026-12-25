@@ -6,15 +6,15 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use elidex_layout::HitTestQuery;
-use elidex_navigation::{DrainCoordinator, TraversalKind};
+use elidex_navigation::TraversalKind;
 use elidex_net::broker::NetworkHandle;
 use elidex_plugin::{LayoutBox, Point, Vector};
 use elidex_script_session::HostDriver;
 
 use super::navigation::{handle_navigate, HistoryCursorOp};
 use super::test_support::{
-    base, build_test_content_state_with_url, drain_browser, entity, eval, probe_attr, serve_page,
-    test_web_storage, url,
+    base, build_test_content_state_with_url, drain_browser, entity, eval, probe_attr, send,
+    serve_page, settle, test_web_storage, url,
 };
 use super::{event_handlers, message_dispatch, ContentState};
 use crate::ipc::{
@@ -53,24 +53,13 @@ fn no_answers(state: &mut ContentState) {
     state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
 }
 
-fn send(state: &mut ContentState, message: BrowserToContent) {
-    assert!(message_dispatch::handle_message(message, state));
-}
-
-/// Run what the document queued, three turns long.
-fn settle(state: &mut ContentState) {
-    for _ in 0..3 {
-        let _ = DrainCoordinator::drain_same_turn(state);
-    }
-}
-
 fn run(state: &mut ContentState, script: &str) {
     eval(&mut state.pipeline, script);
     settle(state);
 }
 
 /// A primary click on the middle of the element `id`.
-fn click(state: &mut ContentState, id: &str) {
+pub(super) fn click(state: &mut ContentState, id: &str) {
     let target = entity(state, id);
     let bounds = state
         .pipeline

@@ -43,7 +43,7 @@ pub(super) use thread::{click_event_types, mouse_event_init_from_click};
 pub(super) use thread::{dispatch_click_in_pipeline, dispatch_key_in_pipeline};
 pub use types::*;
 
-use lifecycle::unload_iframe_handle;
+use lifecycle::{destroy_iframe_handle, unload_iframe_handle};
 
 // ---------------------------------------------------------------------------
 // IframeRegistry
@@ -190,6 +190,16 @@ impl IframeRegistry {
         self.finished_documents.clear();
         for (_, entry) in self.entries.drain() {
             unload_iframe_handle(entry.handle);
+        }
+    }
+
+    /// Destroy all iframes without any event.
+    pub(in crate::content) fn destroy_all(&mut self) {
+        self.inbox.disconnect_all();
+        self.lazy_pending.clear();
+        self.finished_documents.clear();
+        for (_, entry) in self.entries.drain() {
+            destroy_iframe_handle(entry.handle);
         }
     }
 

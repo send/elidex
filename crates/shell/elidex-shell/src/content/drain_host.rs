@@ -81,7 +81,7 @@ use super::ContentState;
 /// close during an SW-controlled cross-document traversal would hang teardown for
 /// up to 30s even though the `Shutdown` was already consumed from the channel.
 /// Instead, handle `Shutdown` IMMEDIATELY here: run unload/teardown
-/// (`handle_message_public`) and set [`ContentState::shutdown_requested`], which
+/// (`handle_message_public`), which destroys the top document. That
 /// breaks the SW-wait loop, aborts the in-flight `handle_navigate` before it can
 /// load/commit against the torn-down pipeline, no-ops the remaining Phase-2 apply
 /// seams, and makes `pump_turn` return `ControlFlow::Break` — a prompt exit with no
@@ -91,9 +91,8 @@ use super::ContentState;
 /// `ControlFlow` exit-propagation is unnecessary).
 pub(super) fn dispatch_or_buffer_reentrant(state: &mut ContentState, msg: BrowserToContent) {
     if matches!(msg, BrowserToContent::Shutdown) {
-        // Teardown NOW (unload → iframes.shutdown_all → teardown_document).
+        // Teardown NOW (unload → iframes.shutdown_all → destroy).
         super::message_dispatch::handle_message_public(msg, state);
-        state.shutdown_requested = true;
     } else if state.traversal_queue.is_applying() {
         // Buffer EVERY reentrant non-`Shutdown` message (not just nav-mutating ones):
         // "nav-mutating" is NOT a static message-TYPE property — nearly every
@@ -135,8 +134,8 @@ pub(super) fn dispatch_or_buffer_reentrant(state: &mut ContentState, msg: Browse
 /// R14).** A `Shutdown` handled mid-drain at the interim reentrancy guard
 /// ([`dispatch_or_buffer_reentrant`], reached from a seam's `handle_navigate`
 /// SW-wait — for EITHER reentrancy vector's SW-wait, since `Shutdown` short-circuits
-/// before the `is_applying()` branch) runs teardown and sets
-/// [`ContentState::shutdown_requested`]. Because
+/// before the `is_applying()` branch) runs teardown, and the top document is then
+/// destroyed ([`crate::PipelineResult::is_destroyed`]). Because
 /// [`DrainCoordinator`](elidex_navigation::DrainCoordinator) touches the pipeline
 /// ONLY through these `DrainHost` methods, guarding every **pipeline-mutating** seam
 /// at ENTRY makes post-teardown pipeline work impossible BY CONSTRUCTION — the
@@ -152,7 +151,7 @@ pub(super) fn dispatch_or_buffer_reentrant(state: &mut ContentState, msg: Browse
 ///   victim: it is the ONLY seam whose SW-wait tears our pipeline down, and nothing
 ///   earlier in the same drain does (Phase 1a `route_window_opens` routes to an
 ///   isolated iframe pipeline, Phase 1b `handle_history_action` is same-document
-///   no-SW), so at its entry `shutdown_requested` is always false and its own pre-nav
+///   no-SW), so at its entry the top document is never destroyed and its own pre-nav
 ///   `send_display_list` runs on the still-live pipeline BEFORE `handle_navigate`. A
 ///   guard there would be dead code, so it is documented, not added.
 ///
@@ -160,7 +159,7 @@ pub(super) fn dispatch_or_buffer_reentrant(state: &mut ContentState, msg: Browse
 /// (accessor), [`take_pending_history`](Self::take_pending_history) (drains the VM
 /// FIFO, ships nothing), [`classify_traversal`](Self::classify_traversal) /
 /// [`pending_traversal`](Self::pending_traversal) (peek + value construction).
-/// `pump_turn`'s own `shutdown_requested` checks are thereby demoted to prompt
+/// `pump_turn`'s own `is_destroyed` checks are thereby demoted to prompt
 /// loop-exit + a guard for the DIRECT (non-seam) pump work (the held `handle_message`
 /// + the frame tick).
 impl DrainHost for ContentState {
@@ -180,8 +179,8 @@ impl DrainHost for ContentState {
         // teardown; do NOT re-render / ship a frame from the torn-down pipeline. Every
         // pipeline-mutating `DrainHost` seam fails closed at entry (the provable
         // teardown-safety invariant; see the impl-level doc comment). The pump breaks on
-        // `shutdown_requested` right after the drain (Codex PR#469 R14 / HOLE A).
-        if self.shutdown_requested {
+        // `is_destroyed` right after the drain (Codex PR#469 R14 / HOLE A).
+        if self.pipeline.is_destroyed() {
             return;
         }
         let window_opens = self.pipeline.runtime.take_pending_window_opens();
@@ -212,8 +211,8 @@ impl DrainHost for ContentState {
     fn handle_history_action(&mut self, action: &HistoryAction) {
         // A `Shutdown` handled mid-drain (`dispatch_or_buffer_reentrant`) already ran
         // teardown; a trailing Phase-2 `SyncUpdate` must NOT mutate the torn-down
-        // pipeline (Codex PR#469 R8). The pump breaks on the flag right after the drain.
-        if self.shutdown_requested {
+        // pipeline (Codex PR#469 R8). The pump breaks on it right after the drain.
+        if self.pipeline.is_destroyed() {
             return;
         }
         handle_history_action(self, action);
@@ -296,8 +295,8 @@ impl DrainHost for ContentState {
         // If a `Shutdown` tore this thread down mid-drain (an earlier step's SW-wait
         // saw it — `dispatch_or_buffer_reentrant`), do NOT peek/commit a further
         // queued traversal against the torn-down pipeline (Codex PR#469 R8). Report
-        // no apply; the pump breaks on `shutdown_requested` right after the drain.
-        if self.shutdown_requested {
+        // no apply; the pump breaks on `is_destroyed` right after the drain.
+        if self.pipeline.is_destroyed() {
             return false;
         }
         apply_traversal_delta(self, traversal.delta)
@@ -308,7 +307,7 @@ impl DrainHost for ContentState {
         // SW-wait can tear down before `ship_if_needed` reaches here, and shipping the
         // torn-down pipeline's display list would surface a dead frame (Codex PR#469 R14
         // / HOLE B). Same seam-boundary invariant as the other `DrainHost` seams.
-        if self.shutdown_requested {
+        if self.pipeline.is_destroyed() {
             return;
         }
         self.send_display_list();
