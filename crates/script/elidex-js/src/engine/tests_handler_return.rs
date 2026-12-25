@@ -335,3 +335,21 @@ fn noncancelable_beforeunload_still_records_the_handler_result() {
         );
     });
 }
+
+#[test]
+fn message_and_error_family_window_error_ignores_shadowing_descriptors() {
+    page(|engine, _, _, _| {
+        engine.vm().eval(ERROR_HANDLER).unwrap();
+        check(
+            engine,
+            r"
+            let reads = 0;
+            for (const key of ['message','filename','lineno','colno','error']) {
+                Object.defineProperty(failure, key, {get() {reads++; throw 1;}});
+            }
+            Object.freeze(failure);
+            !window.dispatchEvent(failure) && argsOK && reads === 0
+        ",
+        );
+    });
+}

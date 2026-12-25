@@ -31,13 +31,13 @@
 
 #![cfg(feature = "engine")]
 
-pub(super) mod attributes;
 use super::super::event_state::{MouseData, MouseExtra};
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, StringId,
     VmError,
 };
 use super::super::{NativeFn, VmInner};
+use super::event_attributes as attributes;
 use super::event_shapes::EventLayout;
 use super::events::{install_ctor, parse_event_init, type_arg, EventInit};
 use crate::vm::event_state::EventData;
