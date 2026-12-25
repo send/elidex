@@ -7,7 +7,7 @@
 
 ## §0. What this decides
 
-1. **A failed top-level load commits an error document (PR 0).** The old document does not stay. One function makes error documents, for frames and for the top level (§4). Basis: HTML §7.4.5 *attempt to populate the history entry's document* step 5.4. After this, every navigation that started its fetch ends in a commit (until the PR for 204 / 205, whose answers make no document), so the rest of the plan has no case "asked, fetched, not replaced".
+1. **A failed top-level load commits an error document (PR 0).** The old document does not stay. One function makes error documents, for frames and for the top level (§4). Basis: HTML §7.4.5 *attempt to populate the history entry's document* step 5.4. After this, every navigation that started its fetch ends in a commit or, for an answer with status 204 or 205, leaves the document that is there. That is the one case "asked, fetched, not replaced".
 2. **Two functions, two places in each mode.** `PipelineResult::ask_to_unload` (NEW) is called at one place before the fetch, `PipelineResult::unload_with_frames` (NEW) at the one place where a new document is committed. The content thread and app mode are two navigation drivers (`#11-app-mode-second-navigation-driver`), so each place exists once in each; the order inside a place is in the function, not in the driver (§5). `dispatch_unload_events`, which fires both, goes away with its calls. Basis: HTML *navigate* step 25.1 is before the fetch (25.9), and *apply the history step* step 14.12 is after it.
 3. **A document ends in one of two ways.** `unload` = events, then destroy. `destroy` = no event. Both are NEW methods of `PipelineResult`. `teardown_document` becomes private to the module that defines them, so no code in the shell can run the teardown without choosing one. A plain drop of a pipeline is still possible in Rust; the content thread destroys its document when its loop ends, whatever ended it (§5). Basis: HTML §7.5.9 and §7.5.10 are two algorithms.
 4. **The facts are on the Document entity**, as components in `elidex-ecs`: `Unloading` (NEW) and `Destroyed` (NEW). `destroy` marks; `fire_beforeunload` (NEW) and `unload` do nothing on a destroyed document. So nothing is fired twice, whoever calls. `ContentState::shutdown_requested` says the same as `Destroyed` on the top document, so it is deleted (CLAUDE.md, "One issue, one way").
@@ -64,7 +64,7 @@ b = `beforeunload`, u = `unload`. "at commit" is place P2 of §5. "Today" is mai
 | App mode: close | yes | yes | none; the pipeline is dropped | *definitely close* | 1 |
 | Fragment only | no | no | none | *navigate* 16 | holds |
 | Same-document traversal, `pushState` | no | no | none | *apply* 14.11 | holds |
-| 204 / 205 | yes | no | a document is made, so as any answer | §7.4.5 step 5.6; *finalize* 3 | `#11-navigation-no-content-answer-makes-a-document` |
+| 204 / 205 | yes | no | `beforeunload` at the top level | §7.4.5 step 5.6; *finalize* 3 | holds; frames 2 (`beforeunload`) |
 | Download | yes | no | `Content-Disposition` is not read; a document is made, so as any answer | §7.4.5 step 5.5 | `#11-attachment-response-becomes-document` |
 | `javascript:` URL, top level | no | only if the script gives a string | link, form, `location`: none, nothing runs; typed: both, then the load fails | *navigate* 22; §7.4.2.3.2 | 0 (typed: nothing happens); the script: `#11-javascript-url-navigation-not-run` |
 | Schemes with no document: `mailto`, `tel`, `sms`; for now `about`, `blob`, `data`, `file` | yes | no | address bar: both, and the page stays; others: none | §7.4.5 step 5.3; *finalize* 3 | 0 (no commit); 1 (the events) |
@@ -81,7 +81,7 @@ Greps for the "not implemented" rows: `/usr/bin/grep -rniE --include='*.rs' 'con
 - I-5: when the content thread ends, its top document is `Destroyed`; and when the top document is `Destroyed` outside a commit, the loop ends in the same turn.
 - I-6: no navigation of a document starts while its event runs.
 - I-7: a removed frame gets no event.
-- I-8: a navigation that started its fetch commits exactly one document: the answer's, or an error document. One that was superseded, met a close or has a scheme that makes no document ends before its fetch and commits none. The PR for 204 / 205 adds the one case after the fetch.
+- I-8: a navigation that started its fetch commits exactly one document: the answer's, or an error document. One that was superseded, met a close or has a scheme that makes no document ends before its fetch and commits none. One whose answer has status 204 or 205 ends after its fetch and commits none.
 
 | Pair | Where they meet | What holds |
 |---|---|---|
@@ -127,7 +127,7 @@ Neither style nor layout reads the three components, so `screen.rs` `Inputs` doe
 | WHATWG HTML §7.4.2.2 Beginning navigation | navigate 25.2 | superseded | `still_applies` before the fetch (unchanged) | ✓ | yes |
 | WHATWG HTML §7.4.2.2 Beginning navigation | navigate 25.3 | abort the old document | none | ✗ (§8) | no |
 | WHATWG HTML §7.4.2.2 Beginning navigation | navigate 25.6 | the entry's URL is the requested one | `commit_document`, PR 0 | ✗ (the URL after a redirect that then fails, §8) | yes |
-| WHATWG HTML §7.4.2.3.1 The usual cross-document navigation case | finalize 3 | no document: no entry, no unload | the outcome "no document", PR 0; P2 is reached only with a document | ✗ (204 makes one, §8) | yes |
+| WHATWG HTML §7.4.2.3.1 The usual cross-document navigation case | finalize 3 | no document: no entry, no unload | the outcome "no document", PR 0; P2 is reached only with a document | ✓ | yes |
 | WHATWG HTML §7.4.2.3.1 The usual cross-document navigation case | finalize 5, 9 | replace, or append | `commit_document` for both kinds of document, PR 0 | ✓ | no |
 | WHATWG HTML §7.4.2.4 Preventing navigation | check 1, 7, 8 | all documents, no early end | `ask_documents_to_unload` (NEW), PR 2 | ✓ | no |
 | WHATWG HTML §7.4.2.4 Preventing navigation | check 4 | the traversable first | no `navigate` event, and it is the only one asked | ✗ (`navigate` event) | no |
@@ -137,7 +137,7 @@ Neither style nor layout reads the three components, so `screen.rs` `Inputs` doe
 | WHATWG HTML §7.4.5 Populating a session history entry | 5.1 | superseded: nothing | `still_applies`, before the fetch | ✓ | no |
 | WHATWG HTML §7.4.5 Populating a session history entry | 5.4 | no response: an error document | the `Err` arm of `handle_navigate`, of `load_initial_document` and of `load_url_into_pipeline`, PR 0 | ✗ (the content policy and embedder policy branches) | yes |
 | WHATWG HTML §7.4.5 Populating a session history entry | 5.3; *attempt to create a non-fetch scheme document* 3, 4 | handled externally: no document; not supported: inline content | the scheme function in `elidex-navigation` (NEW), PR 0 | ✗ (the hand-off, §8) | yes |
-| WHATWG HTML §7.4.5 Populating a session history entry | 5.5, 5.6 | download; 204 / 205 | none | ✗ (§8) | yes |
+| WHATWG HTML §7.4.5 Populating a session history entry | 5.5, 5.6 | download; 204 / 205 | none; `DocumentResponse::accept` | 5.5 ✗ (§8); 5.6 ✓ | yes |
 | WHATWG HTML §7.5.7 Loading a document for inline content that doesn't have a DOM | 1, 5 | the error document | `error_document`, moved, PR 0 | ✓ | no |
 | WHATWG HTML §7.4.6.1 Updating the traversable | apply 5, 8.4 | ask, then begin | P1 for `Commit` / `Keep` | ✓ | yes |
 | WHATWG HTML §7.4.6.1 Updating the traversable | apply 12.8 | a reload or a traversal populates its entry | the same `Err` arm, PR 0 | ✓ | yes |
@@ -199,12 +199,12 @@ App mode's tail also moves `broker_keepalive` from the old pipeline to the new o
 **Other answers.**
 
 - A response with a status of 4xx or 5xx is a document, as today (`receive_document` only warns).
-- 204 / 205 and downloads make a document today. PR 0 does not touch them; their slots own them (§8).
-- **No document at all (top level only; a frame always gets a document, §5.3).** The load has a third outcome beside a document and an error: none. The navigation then ends as in *finalize* step 3: no entry, no commit, no `NavigationFailed`; the page stays, and `handle_navigate` returns `false`. One function in `elidex-navigation` decides it from the scheme, before the fetch:
+- A download makes a document today. PR 0 does not touch it; its slot owns it (§8).
+- **No document at all.** From the scheme, at the top level only; from the answer, in frames too (§5.3). The load has a third outcome beside a document and an error: none. The navigation then ends as in *finalize* step 3: no entry, no commit, no `NavigationFailed`; the page stays, and `handle_navigate` returns `false`. One function in `elidex-navigation` decides it from the scheme, before the fetch:
   - `mailto`, `tel`, `sms`: schemes that are handled externally. Basis: §7.4.5 step 5.3, *attempt to create a non-fetch scheme document* step 3, "a mechanism that does not affect navigable". The list is in this function only. The hand-off itself is `#11-external-scheme-not-handed-off`.
   - `about`, `blob`, `data`, `file`: fetch schemes whose documents elidex does not load (`validate_url` lets only http and https through). The spec loads them; until elidex does, the page stays as on main, so that a click on `<a download href="blob:…">` does not lose it (§8 item 13).
   - Any other scheme (`foo:x`): an error document. Basis: step 4 of the same algorithm, "an error message because the specified scheme is not one of the supported protocols".
-  - `#11-navigation-no-content-answer-makes-a-document` uses the same outcome for 204 / 205, decided from the answer.
+  - An answer with status 204 or 205 has the same outcome: `DocumentResponse::accept` gives no accepted response.
 - A typed `javascript:` or `vbscript:` URL does nothing, as from a link, a form or `location` today. On main the address bar is the one entry that does not ask `nav_scheme_allowed` (`app/navigation.rs`): the load fails and the page stays. With PR 0 alone the page would be lost, and by *navigate* step 22 a `javascript:` URL does not replace it unless the script gives a string. So the `Navigate` arm (`content/message_dispatch.rs`) and app mode's `ChromeAction::Navigate` (`app/navigation.rs`) ask the same function, before anything else, in PR 0.
 - A navigation that another one superseded has not fetched: after the service-worker wait `still_applies` returns before `receive_document`, and no message is handled between the fetch and the commit. So it makes no error document and sends no `NavigationFailed` (§7.4.5 step 5.1 is before 5.4). If the superseding navigation fails, that one commits the error document.
 - A `Shutdown` during the wait: no fetch, no error document.
@@ -275,7 +275,7 @@ The spec wants two waits: for all `beforeunload` before the fetch (check, step 8
 
 ### §5.3 A frame's navigation
 
-`try_load_iframe_entity` today unloads the old entry and then loads. New order: ask, `load_iframe`, `unload` of the old entry, `register_iframe_entry` (which runs the new document's scripts). For an old entry in a thread that is `BeforeUnload` and its answer before `load_iframe`, then `Unload` and the join after it. A frame always gets a document, an error document if the load fails, so its `unload` always comes. `load_iframe` fetches and builds in one call, so the new document's sub-resources are fetched before the old one's `unload`; §8 lists it. F (`docs/plans/2026-12-window-load-waits.md`) moves this sequence into a queue. The program of `#11-parent-display-list-holds-child-lists` changes how a frame's list reaches the page, in the same registry and message enums. Whichever of F, that program and PR 2 lands later keeps this order.
+At the base, `try_load_iframe_entity` unloads the old entry and then loads. The PR of `#11-navigation-no-content-answer-makes-a-document` lands before PR 2 and already puts `load_iframe` before the `unload`; PR 2 adds the ask and the messages of a thread. New order: ask, `load_iframe`, `unload` of the old entry, `register_iframe_entry` (which runs the new document's scripts). For an old entry in a thread that is `BeforeUnload` and its answer before `load_iframe`, then `Unload` and the join after it. `load_iframe` gives a document, an error document if the load fails, and then `unload` comes. It gives none for an answer with status 204 or 205: the old entry stays, without `unload`. `load_iframe` fetches and builds in one call, so the new document's sub-resources are fetched before the old one's `unload`; §8 lists it. F (`docs/plans/2026-12-window-load-waits.md`) moves this sequence into a queue. The program of `#11-parent-display-list-holds-child-lists` changes how a frame's list reaches the page, in the same registry and message enums. Whichever of F, that program and PR 2 lands later keeps this order.
 
 ### §5.4 What a listener queued for others
 
@@ -320,13 +320,13 @@ After the wait nothing handles a message until the commit, so the check before t
 
 ## §7. `#11-unload-fires-for-failed-navigation`, the new acceptance
 
-A navigation whose fetch fails fires the old document's `unload` once, when the error document is committed. `unload` fires 0 times for a navigation that another one superseded. It fires 0 times for an answer that does not replace the document. PR 1 closes the slot by the structure: `unload` is fired at P2 and nowhere else, so it follows the commit. A2 and A4 show the first two. A16 shows the third for a scheme that makes no document. For answers, elidex today replaces the document on a 204 and on a download (§8 item 3), so `unload` follows that commit; when those slots stop the commit, 0 follows with no change at P2, and their cells show it.
+A navigation whose fetch fails fires the old document's `unload` once, when the error document is committed. `unload` fires 0 times for a navigation that another one superseded. It fires 0 times for an answer that does not replace the document. PR 1 closes the slot by the structure: `unload` is fired at P2 and nowhere else, so it follows the commit. A2 and A4 show the first two. A16 shows the third for a scheme that makes no document, and `content/no_document_answer_tests.rs` for the statuses 204 and 205. elidex today replaces the document on a download (§8 item 3), so `unload` follows that commit; when its slot stops the commit, 0 follows with no change at P2, and its cells show it.
 
 ## §8. Known differences
 
 1. No abort of the old document when a navigation begins (*navigate* 25.3, §7.5.11): its fetches go on until the commit, and a request that a `beforeunload` listener starts is not canceled. `#11-navigation-does-not-abort-old-document`.
 2. The text of an error document names four kinds of failure only (§4); DNS and TLS are not told apart. If the failure comes after a redirect, the entry has the requested URL, not the last redirect's (*create navigation params by fetching* step 21.22): the loader does not report it. A navigation from an error document does not ask a service worker, because the check reads the current document's controller. A fragment typed on an error document (`/x` failed, then `/x#y`) loads `/x#y` again. By *navigate* step 16 it would be a fragment navigation, because the entry's URL matches. elidex classifies against the document's URL, which an error document does not have; and the same-document step sets the document's URL, from which the VM takes the origin, so the error document would get the origin of the URL that failed.
-3. 204 / 205 and downloads make a document, so `unload` is fired. `#11-navigation-no-content-answer-makes-a-document` for the first; `#11-attachment-response-becomes-document` for the second. P2 needs no change when they are fixed.
+3. A download makes a document, so `unload` is fired. `#11-attachment-response-becomes-document`. P2 needs no change when it is fixed.
 4. `javascript:` URLs are not run, at the top level and in a frame's `src` (`#11-javascript-url-navigation-not-run`).
 5. `beforeunload` is a plain `Event` until the DOM lane's PR (`#11-beforeunload-event-object-and-prompt` (a)); no prompt until PR 3.
 6. No `pagehide`, no change of visibility at the unload (`#11-pageshow-never-fired`).
@@ -337,6 +337,7 @@ A navigation whose fetch fails fires the old document's `unload` once, when the 
 11. If the browser's end of the channel closes without `Shutdown`, the documents are destroyed without events. The spec allows it: "User agents may destroy a top-level traversable at any time" (§7.3.1.6).
 12. A frame's queued storage changes and service-worker messages have no reader (§5.4).
 13. A URL with an external scheme leaves the page as it is, but nothing is handed to the system (`#11-external-scheme-not-handed-off`). `about:`, `blob:`, `data:` and `file:` documents are not loaded at the top level; the page stays, as on main (`#11-top-level-non-http-documents-not-loaded`). A new tab whose first URL makes no document has none, as on main.
+14. A traversal whose target gives no document (status 204 or 205, or a scheme without one) leaves the cursor of the history where it was. In HTML the navigable keeps its active entry, but *apply the history step* step 20 moves the traversable's current step to the target. elidex has one index for both.
 
 ## §9. The PRs
 
@@ -378,7 +379,7 @@ Unless said, the page is loaded with `handle_navigate`, and its listeners append
 | E3 | a link fails; back message; forward message | back fetches the first page again and commits it; forward requests the failed URL again | red: no entry to go back from | the error entry shares the old document's identity (a same-document step, no fetch) |
 | E4 | the first load of a tab, no answer | the thread runs; an error document; one entry with the requested URL; `NavigationFailed` once; `Shutdown` ends the thread | red: no document, the thread has ended | `load_initial_document` still returns `None` |
 | E5 | a reload waits for the service worker; an address-bar navigation N2 arrives, no answer | one error document, for N2; one `NavigationFailed`, with N2's URL; no request for the reload | red: the old document stays | the superseded navigation also commits an error document; the check of `still_applies` after the fetch |
-| E6 | an answer with status 404 and a body; an answer with status 204 | 404: its body is the document. 204: a document, as today (§8 item 3) | guard | every status but 2xx is a failure; 204 becomes an error document here |
+| E6 | an answer with status 404 and a body | its body is the document | guard | every status but 2xx is a failure |
 | E7 | app mode: `navigate` fails; `traverse_to` (new document) fails; chrome reload after a failure, with an answer; the pipeline had a `broker_keepalive` | as E1 to E3; the chrome's URL is the entry's | red | one of the three app paths keeps the old pipeline; `chrome.set_url` is skipped without a pipeline URL; the `broker_keepalive` is dropped |
 | E8 | a frame whose load fails, in-process and in a thread; a frame whose answer refuses framing | the document, URL and origin as today (`iframe_error_document_tests.rs`), with the text of its kind; one line for `git grep -n 'pub(crate) fn error_document' -- crates/shell` | red for the text, guard for the rest | a second maker; the move changes the frame's facts; one text for all kinds |
 | E10 | content thread and app mode: typed `javascript:0`; a link to `mailto:x`, `tel:1`, `blob:…`, `data:text/html,x`, `about:blank`; a link to `foo:x` | the first two groups: no request, no commit, no `NavigationFailed`, the page, its script state and the history as before. `foo:x`: an error document, one entry | page: guard; `NavigationFailed`: red; `foo:x`: red | either arm does not ask `nav_scheme_allowed`; a scheme missing from the function; "no document" sends `NavigationFailed` or adds an entry; every unknown scheme is "no document" |

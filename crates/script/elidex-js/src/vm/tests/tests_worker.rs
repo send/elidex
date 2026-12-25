@@ -891,3 +891,24 @@ fn handler_return_worker_global_error_uses_five_arguments_and_true_cancels() {
         ));
     });
 }
+
+#[test]
+fn deactivate_worker_handler_preserves_object_then_appends_new_listener() {
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        vm.eval(
+            r"
+            globalThis.log = '';
+            const obj = {get handleEvent() { log += 'x'; }};
+            self.onmessage = obj;
+            self.addEventListener('message', () => { log += 'a'; });
+        ",
+        )
+        .unwrap();
+        assert!(eval_bool_on(vm, "self.onmessage === obj"));
+        vm.inner.dispatch_worker_message("null", "");
+        vm.eval("self.onmessage = null; self.onmessage = () => { log += 'b'; };")
+            .unwrap();
+        vm.inner.dispatch_worker_message("null", "");
+        assert_eq!(eval_str_on(vm, "log"), "aab");
+    });
+}

@@ -59,8 +59,9 @@ impl<'a> IframeSource<'a> {
 /// 3. Creates a `PipelineResult` (DOM, JS runtime, styles, layout)
 /// 4. Wraps it in an `InProcessIframe` (same-origin) or `OutOfProcessIframe` (cross-origin)
 ///
-/// Always returns an `IframeEntry`. If the load fails, the response refuses
-/// framing, or the nesting limit is reached, it holds an [`error_document`].
+/// If the load fails, the response refuses framing, or the nesting limit is reached, the
+/// entry holds an [`error_document`]. `None` if the answer to a request makes no document
+/// ([`DocumentResponse::accept`](elidex_navigation::DocumentResponse::accept)).
 ///
 /// `ctx.depth` is the nesting depth of this iframe (`parent_depth + 1`).
 /// It is stored on the iframe's bridge so nested iframes can compute their own depth.
@@ -68,7 +69,7 @@ pub(super) fn load_iframe(
     source: IframeSource<'_>,
     iframe_data: &elidex_ecs::IframeData,
     ctx: &IframeLoadContext<'_>,
-) -> IframeEntry {
+) -> Option<IframeEntry> {
     // Parse sandbox flags once, before the depth guard — every path (including
     // the guard's error document) reuses them without re-parsing.
     let sandbox_flags = parse_sandbox(iframe_data);
@@ -83,14 +84,14 @@ pub(super) fn load_iframe(
             IframeSource::Url(url) => url.host_str(),
             IframeSource::Blank(_) | IframeSource::Srcdoc(_) => None,
         };
-        return error_entry(
+        return Some(error_entry(
             LoadFailure::NestedTooDeep,
             host,
             iframe_data,
             sandbox_flags,
             referrer_policy,
             ctx,
-        );
+        ));
     }
 
     let (content, document_url, about_base_url, srcdoc_referrer_source) = match source {
@@ -124,7 +125,7 @@ pub(super) fn load_iframe(
     state.srcdoc_referrer_source = srcdoc_referrer_source;
     let pipeline = build_iframe_pipeline(&content, document_url, ctx, state);
 
-    make_in_process_entry(pipeline)
+    Some(make_in_process_entry(pipeline))
 }
 
 /// Load an iframe from a URL, handling security checks and origin-based dispatch.
@@ -135,7 +136,7 @@ fn load_iframe_from_url(
     sandbox_flags: SandboxingFlagSet,
     referrer_policy: &str,
     ctx: &IframeLoadContext<'_>,
-) -> IframeEntry {
+) -> Option<IframeEntry> {
     // Credentialless iframes use an isolated broker (no shared cookies).
     // Non-credentialless iframes share the parent's NetworkHandle.
     let credentialless_broker = if iframe_data.credentialless {
@@ -151,8 +152,9 @@ fn load_iframe_from_url(
     let effective_handle: &elidex_net::broker::NetworkHandle =
         credentialless_handle.as_ref().unwrap_or(ctx.network_handle);
     let accepted = elidex_navigation::receive_document(resolved, None, effective_handle)
-        .and_then(|response| response.accept(framed_embedding(ctx.parent_origin, sandbox_flags)));
-    match accepted {
+        .and_then(|response| response.accept(framed_embedding(ctx.parent_origin, sandbox_flags)))
+        .transpose()?;
+    Some(match accepted {
         Ok(accepted) => {
             let loaded =
                 elidex_navigation::publish_document(accepted, effective_handle, sandbox_flags);
@@ -199,14 +201,14 @@ fn load_iframe_from_url(
                 // serialized absolute URL (stripped source URL or origin-as-URL),
                 // so this parse never fails in practice.
                 .and_then(|s| url::Url::parse(&s).ok());
-                return make_out_of_process_entry(
+                return Some(make_out_of_process_entry(
                     loaded,
                     state,
                     ctx.device_facts,
                     ctx.transition_generation.clone(),
                     ctx.activation,
                     ctx.parent_origin.clone(),
-                );
+                ));
             }
 
             // Use credentialless handle if applicable, otherwise parent's.
@@ -292,7 +294,7 @@ fn load_iframe_from_url(
                 ctx,
             )
         }
-    }
+    })
 }
 
 // ---------------------------------------------------------------------------

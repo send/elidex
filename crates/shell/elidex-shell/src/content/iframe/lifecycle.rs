@@ -191,7 +191,7 @@ fn try_load_iframe_entity(
         .map(|d| (*d).clone());
     let Some(data) = iframe_data else { return };
     // What this document hands to the navigation, read once as it starts: the
-    // unload of the frame's old document comes later.
+    // unload of the frame's old document comes later, when there is a new one.
     let creator_base_url = state.pipeline.api_base_url();
 
     // A target can be selected before the turn's reconciliation pass.
@@ -213,8 +213,9 @@ fn try_load_iframe_entity(
         // HTML §4.8.5 creates an initial blank before processing src/srcdoc.
         let ctx = build_load_context(state, entity, &parent_origin, creator_base_url.clone());
         if matches!(request, FrameLoad::Attributes) && matches!(source, IframeSource::Blank(_)) {
-            let initial = load_iframe(source, &data, &ctx);
-            register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Now);
+            if let Some(initial) = load_iframe(source, &data, &ctx) {
+                register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Now);
+            }
             return;
         }
         let initial = load_iframe(
@@ -222,7 +223,9 @@ fn try_load_iframe_entity(
             &data,
             &ctx,
         );
-        register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Never);
+        if let Some(initial) = initial {
+            register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Never);
+        }
     }
     if matches!(request, FrameLoad::Attributes)
         && data.loading == elidex_ecs::LoadingAttribute::Lazy
@@ -231,12 +234,19 @@ fn try_load_iframe_entity(
         return;
     }
     state.iframes.remove_lazy_pending(entity);
+    let ctx = build_load_context(state, entity, &parent_origin, creator_base_url);
+    let Some(entry) = load_iframe(source, &data, &ctx) else {
+        // The frame keeps its document, and these attributes have been processed.
+        if let Some(kept) = state.iframes.get_mut(entity) {
+            kept.loaded_src.clone_from(&data.src);
+            kept.loaded_srcdoc.clone_from(&data.srcdoc);
+        }
+        return;
+    };
     // Keep the navigable while this connection changes documents.
     if let Some(previous) = state.iframes.entries.remove(&entity) {
         unload_iframe_entry(state, entity, previous);
     }
-    let ctx = build_load_context(state, entity, &parent_origin, creator_base_url);
-    let entry = load_iframe(source, &data, &ctx);
     register_iframe_entry(state, entity, &data, entry, FrameLoadEvent::AfterLoading);
 }
 
@@ -327,8 +337,8 @@ pub(in crate::content) fn find_iframe_by_name(
 
 /// Navigate an iframe to a new URL.
 ///
-/// Dispatches unload events on the old iframe, removes it, loads the new URL,
-/// and inserts the new entry.
+/// Loads the URL, dispatches unload events on the old iframe, removes it and inserts the
+/// new entry. If the answer makes no document, the old iframe stays.
 pub(in crate::content) fn navigate_iframe(
     state: &mut crate::content::ContentState,
     iframe_entity: Entity,

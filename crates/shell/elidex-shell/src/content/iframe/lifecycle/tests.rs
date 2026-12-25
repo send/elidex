@@ -15,7 +15,7 @@ fn same_thread_initial_script_is_released_by_registration() {
         ..elidex_ecs::IframeData::default()
     };
     let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
-    let entry = load_iframe(source, &data, &ctx);
+    let entry = load_iframe(source, &data, &ctx).expect("a document");
     let observed = |entry: &IframeEntry| {
         let IframeHandle::InProcess(child) = &entry.handle else {
             panic!("expected in-process child")
@@ -69,7 +69,7 @@ fn a_child_document_has_its_own_global_properties() {
         ..elidex_ecs::IframeData::default()
     };
     let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
-    let entry = load_iframe(source, &data, &ctx);
+    let entry = load_iframe(source, &data, &ctx).expect("a document");
     register_iframe_entry(
         &mut state,
         entity,
