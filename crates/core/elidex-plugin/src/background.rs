@@ -64,8 +64,9 @@ pub struct ConicGradient {
 /// A resolved color stop in a gradient.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ColorStop {
-    /// The stop color.
-    pub color: CssColor,
+    /// None preserves currentcolor until paint, including across inheritance
+    /// (CSS Color 4 §§6.4, 15.5). Transparent is an explicit color.
+    pub color: Option<CssColor>,
     /// Position along the gradient line (0.0–1.0 for linear/radial, degrees for conic).
     pub position: f32,
 }

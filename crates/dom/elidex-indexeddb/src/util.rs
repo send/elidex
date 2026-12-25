@@ -18,6 +18,13 @@ pub(crate) fn parse_stored_value(
     })
 }
 
+/// A stored key.  One that cannot be read is an error here, never a record that
+/// is missing from the result.
+pub(crate) fn stored_key(bytes: &[u8]) -> Result<IdbKey, BackendError> {
+    IdbKey::deserialize(bytes)
+        .ok_or_else(|| BackendError::Internal("a stored key cannot be read".into()))
+}
+
 /// Convert an `IdbKey` to a `serde_json::Value`.
 pub(crate) fn idb_key_to_json(key: &IdbKey) -> serde_json::Value {
     match key {

@@ -50,16 +50,24 @@ fn parse_linear_inner<'i>(
                     return Ok(AngleOrDirection::Angle(angle));
                 }
                 i.expect_ident_matching("to")?;
+                // CSS Images 3 §3.1.1: [left | right] || [top | bottom].
                 let mut sides = Vec::new();
+                let mut first_horizontal = None;
                 while let Ok(ident) = i.try_parse(cssparser::Parser::expect_ident_cloned) {
                     let lower = ident.to_ascii_lowercase();
-                    match lower.as_str() {
-                        "top" | "bottom" | "left" | "right" => sides.push(lower),
+                    let horizontal = match lower.as_str() {
+                        "left" | "right" => true,
+                        "top" | "bottom" => false,
                         _ => return Err(i.new_custom_error(())),
+                    };
+                    if first_horizontal == Some(horizontal) {
+                        return Err(i.new_custom_error(()));
                     }
-                    if sides.len() >= 2 {
+                    sides.push(lower);
+                    if sides.len() == 2 {
                         break;
                     }
+                    first_horizontal = Some(horizontal);
                 }
                 if sides.is_empty() {
                     return Err(i.new_custom_error(()));
@@ -264,9 +272,9 @@ fn parse_color_stop_list<'i>(
     let mut stops = Vec::new();
 
     loop {
-        let css_color =
-            elidex_css::parse_color(input).map_err(|()| input.new_custom_error::<(), ()>(()))?;
-        let color = CssValue::Color(css_color);
+        // CSS Images 3 §3.4.1 accepts a <color>, including currentcolor.
+        let color = elidex_css::parse_color_with_currentcolor(input)
+            .map_err(|_| input.new_custom_error::<(), ()>(()))?;
 
         // Try one or two position values
         let pos1 = input.try_parse(parse_stop_position).ok();
