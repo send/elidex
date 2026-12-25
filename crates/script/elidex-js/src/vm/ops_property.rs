@@ -193,9 +193,8 @@ impl VmInner {
         obj: JsValue,
         key: StringId,
     ) -> Result<JsValue, VmError> {
-        // §7.2.1 RequireObjectCoercible: property reads on null/undefined
-        // must throw TypeError before any prototype-chain walk.
-        super::coerce::require_object_coercible(obj)?;
+        // Before any prototype-chain walk.
+        self.require_readable_base(obj, JsValue::String(key))?;
         let pk = PropertyKey::String(key);
         match obj {
             JsValue::Object(id) => {
@@ -448,6 +447,44 @@ impl VmInner {
             PropertyKey::String(id) => self.strings.get_utf8(id),
             PropertyKey::Symbol(_) => "[symbol]".to_string(),
         }
+    }
+
+    /// RequireObjectCoercible (ECMA-262 §7.2.1) of `base`, for a read of its
+    /// property `key`.
+    #[inline]
+    pub(super) fn require_readable_base(
+        &mut self,
+        base: JsValue,
+        key: JsValue,
+    ) -> Result<(), VmError> {
+        match base {
+            JsValue::Null | JsValue::Undefined | JsValue::Empty => {
+                Err(self.unreadable_base(base, key))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The text is VM-defined and names the property. The conversion of a key
+    /// that is an object would run script, so such a key is not named.
+    #[cold]
+    #[inline(never)]
+    fn unreadable_base(&mut self, base: JsValue, key: JsValue) -> VmError {
+        let base = match base {
+            JsValue::Null => "null",
+            _ => "undefined",
+        };
+        let named = match key {
+            JsValue::Object(_) => None,
+            primitive => self.make_property_key(primitive).ok(),
+        };
+        VmError::type_error(match named {
+            Some(key) => {
+                let name = self.key_message_text(key);
+                format!("Cannot read property '{name}' of {base}")
+            }
+            None => format!("Cannot read a property of {base}"),
+        })
     }
 
     /// The TypeError of a refused write to a read-only property. The text
