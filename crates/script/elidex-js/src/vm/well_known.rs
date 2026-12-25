@@ -263,12 +263,9 @@ define_well_known_strings! {
     }
 
     "Event payload property keys" {
-        // Pre-interned so `create_event_object`'s payload installation
-        // can feed them directly into the precomputed-shape slot array
-        // without per-dispatch `strings.intern(name)` calls.  Also used
-        // by `VmInner::build_precomputed_event_shapes` to walk the
-        // shape-transition chain once at `register_globals` time.
-        //
+        fetch_request => "request",
+        client_id => "clientId",
+        resulting_client_id => "resultingClientId",
         // Shared keys (used by multiple payload variants) are defined
         // once: `alt_key`, `ctrl_key`, `meta_key`, `shift_key`, `data`,
         // `code`, `elapsed_time`, `pseudo_element`, `key`.

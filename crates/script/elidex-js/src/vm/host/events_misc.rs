@@ -61,7 +61,10 @@ impl VmInner {
             "SubmitEvent",
             native_submit_event_constructor,
             self.well_known.submit_event_global,
-            |vm, id| vm.submit_event_prototype = Some(id),
+            |vm, id| {
+                vm.submit_event_prototype = Some(id);
+                super::event_attributes::install_submit(vm, id);
+            },
         );
     }
 
@@ -71,7 +74,10 @@ impl VmInner {
             "FormDataEvent",
             native_formdata_event_constructor,
             self.well_known.formdata_event_global,
-            |vm, id| vm.formdata_event_prototype = Some(id),
+            |vm, id| {
+                vm.formdata_event_prototype = Some(id);
+                super::event_attributes::install_formdata(vm, id);
+            },
         );
     }
 
@@ -81,7 +87,10 @@ impl VmInner {
             "ToggleEvent",
             native_toggle_event_constructor,
             self.well_known.toggle_event_global,
-            |vm, id| vm.toggle_event_prototype = Some(id),
+            |vm, id| {
+                vm.toggle_event_prototype = Some(id);
+                super::event_attributes::install_toggle(vm, id);
+            },
         );
     }
 
@@ -251,7 +260,10 @@ impl VmInner {
             "PageTransitionEvent",
             native_page_transition_event_constructor,
             self.well_known.page_transition_event_global,
-            |vm, id| vm.page_transition_event_prototype = Some(id),
+            |vm, id| {
+                vm.page_transition_event_prototype = Some(id);
+                super::event_attributes::install_page_transition(vm, id);
+            },
         );
     }
 
@@ -322,19 +334,14 @@ fn native_submit_event_constructor(
         Some(id) => read_any(ctx, id, ctx.vm.well_known.submitter, JsValue::Null)?,
         None => JsValue::Null,
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .submit_event;
-    let slots = vec![PropertyValue::Data(submitter)];
-    let mut g = ctx.vm.push_temp_root(submitter);
-    let _proto = g
-        .submit_event_prototype
-        .expect("SubmitEvent.prototype must be registered before ctor");
-    let id = g.create_fresh_event_object(this, type_sid, base, shape_id, slots, false, mode);
-    drop(g);
+    let data = crate::vm::event_state::EventData::Submit(submitter);
+    let id = ctx.vm.typed_event(
+        Some((this, mode)),
+        type_sid,
+        base,
+        crate::vm::event_state::EventInterface::Submit,
+        data,
+    );
     Ok(JsValue::Object(id))
 }
 
@@ -401,19 +408,14 @@ fn native_formdata_event_constructor(
              member formData is not of type 'FormData'.",
         ));
     }
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .formdata_event;
-    let slots = vec![PropertyValue::Data(form_data_val)];
-    let mut g = ctx.vm.push_temp_root(form_data_val);
-    let _proto = g
-        .formdata_event_prototype
-        .expect("FormDataEvent.prototype must be registered before ctor");
-    let id = g.create_fresh_event_object(this, type_sid, base, shape_id, slots, false, mode);
-    drop(g);
+    let data = crate::vm::event_state::EventData::FormData(form_data_val);
+    let id = ctx.vm.typed_event(
+        Some((this, mode)),
+        type_sid,
+        base,
+        crate::vm::event_state::EventInterface::FormData,
+        data,
+    );
     Ok(JsValue::Object(id))
 }
 
@@ -441,25 +443,17 @@ fn native_toggle_event_constructor(
         let empty = ctx.vm.strings.intern("");
         (empty, empty)
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .toggle_event;
-    // Slot order matches the shape transition: newState, oldState
-    // (matches DevTools enumeration + dispatch_toggle_event).
-    let slots = vec![
-        PropertyValue::Data(JsValue::String(new_state_sid)),
-        PropertyValue::Data(JsValue::String(old_state_sid)),
-    ];
-    let _proto = ctx
-        .vm
-        .toggle_event_prototype
-        .expect("ToggleEvent.prototype must be registered before ctor");
-    let id = ctx
-        .vm
-        .create_fresh_event_object(this, type_sid, base, shape_id, slots, false, mode);
+    let data = crate::vm::event_state::EventData::Toggle {
+        old_state: old_state_sid,
+        new_state: new_state_sid,
+    };
+    let id = ctx.vm.typed_event(
+        Some((this, mode)),
+        type_sid,
+        base,
+        crate::vm::event_state::EventInterface::Toggle,
+        data,
+    );
     Ok(JsValue::Object(id))
 }
 
@@ -482,15 +476,10 @@ fn native_composition_event_constructor(
     } else {
         ctx.vm.strings.intern("")
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .composition_event_constructed;
+    let interface = crate::vm::event_state::EventInterface::Composition;
     let id = ctx
         .vm
-        .build_ui_event_instance(this, type_sid, ui, shape_id, mode);
+        .build_ui_event_instance(this, type_sid, ui, interface, mode);
     ctx.vm.event_state_mut(id).data =
         crate::vm::event_state::EventData::Composition(elidex_plugin::CompositionEventData {
             data: data_sid,
@@ -528,14 +517,15 @@ fn native_clipboard_event_constructor(
         }
         None => JsValue::Null,
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .clipboard_event_constructed;
+    let interface = crate::vm::event_state::EventInterface::Clipboard;
     let mut g = ctx.vm.push_temp_root(clipboard_data);
-    let id = g.create_fresh_event_object(this, type_sid, base, shape_id, Vec::new(), false, mode);
+    let id = g.typed_event(
+        Some((this, mode)),
+        type_sid,
+        base,
+        interface,
+        crate::vm::event_state::EventData::None,
+    );
     g.event_state_mut(id).data = crate::vm::event_state::EventData::Clipboard(clipboard_data);
     Ok(JsValue::Object(id))
 }
@@ -575,12 +565,7 @@ fn native_progress_event_constructor(
     } else {
         (false, 0.0, 0.0)
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .progress_event;
+    let interface = crate::vm::event_state::EventInterface::Progress;
     let data = EventData::Progress(elidex_plugin::ProgressEventData {
         length_computable,
         loaded,
@@ -588,7 +573,7 @@ fn native_progress_event_constructor(
     });
     let id = ctx
         .vm
-        .typed_event(Some((this, mode)), type_sid, base, shape_id, data);
+        .typed_event(Some((this, mode)), type_sid, base, interface, data);
     Ok(JsValue::Object(id))
 }
 
@@ -692,12 +677,7 @@ fn native_message_event_constructor(
                 JsValue::Object(arr),
             )
         };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .message;
+    let interface = crate::vm::event_state::EventInterface::Message;
     let data = EventData::Message {
         fields: elidex_plugin::MessageEventData {
             data: data_val,
@@ -709,7 +689,7 @@ fn native_message_event_constructor(
     };
     let id = ctx
         .vm
-        .typed_event(Some((this, mode)), type_sid, base, shape_id, data);
+        .typed_event(Some((this, mode)), type_sid, base, interface, data);
     Ok(JsValue::Object(id))
 }
 
@@ -759,14 +739,9 @@ fn native_wheel_event_constructor(
         delta_z,
         delta_mode,
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .wheel_event_constructed;
+    let interface = crate::vm::event_state::EventInterface::Wheel;
     let g = &mut *ctx.vm;
-    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, mode);
+    let id = g.build_ui_event_instance(this, type_sid, ui, interface, mode);
     g.seed_mouse(
         id,
         base,
@@ -795,21 +770,16 @@ fn native_page_transition_event_constructor(
     } else {
         false
     };
-    // Reuses the UA-dispatch `page_transition` shape (single
-    // `persisted` slot).
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .page_transition;
-    let slots = vec![PropertyValue::Data(JsValue::Boolean(persisted))];
-    let _proto = ctx
-        .vm
-        .page_transition_event_prototype
-        .expect("PageTransitionEvent.prototype must be registered before ctor");
-    let id = ctx
-        .vm
-        .create_fresh_event_object(this, type_sid, base, shape_id, slots, false, mode);
+    let data =
+        crate::vm::event_state::EventData::PageTransition(elidex_plugin::PageTransitionEventInit {
+            persisted,
+        });
+    let id = ctx.vm.typed_event(
+        Some((this, mode)),
+        type_sid,
+        base,
+        crate::vm::event_state::EventInterface::PageTransition,
+        data,
+    );
     Ok(JsValue::Object(id))
 }

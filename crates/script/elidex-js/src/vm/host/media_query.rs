@@ -47,14 +47,14 @@
 //!
 //! `MediaQueryListEvent` (CSSOM-View §4.2) — the `change` event type — IS
 //! exposed here (Window-only, constructible: `new MediaQueryListEvent(type,
-//! {matches, media})`), built as `ObjectKind::Event` + a precomputed shape
-//! (no own brand, MessageEvent precedent — lesson #276). The host-driven
+//! {matches, media})`). The host-driven
 //! report-changes *fire* (transport → flip → dispatch) is
 //! [`VmInner::deliver_media_query_changes`] (Slice 2b-ii), driven from the
 //! shell's update-the-rendering step after a `set_media_environment` push.
 
 #![cfg(feature = "engine")]
 
+use crate::vm::event_state::EventInterface;
 use elidex_css::media::{evaluate, parse_media_query_list, MediaEnvironment, MediaQueryList};
 use elidex_ecs::Entity;
 
@@ -479,11 +479,7 @@ impl VmInner {
             // dispatch invariants are read up front (all `Copy`); the
             // per-iteration `NativeContext` is built from the temp-root guard so
             // the MQL is GC-rooted across the fire (below).
-            let shape = self
-                .precomputed_event_shapes
-                .as_ref()
-                .expect("precomputed_event_shapes built during VM init")
-                .media_query_list_event;
+            let interface = EventInterface::MediaQueryList;
             let change_sid = self.well_known.change;
             for (id, seq, now) in flips {
                 // Per-id liveness + identity re-check: an earlier `change`
@@ -518,12 +514,10 @@ impl VmInner {
                     continue;
                 };
                 let media_sid = self.strings.intern(&media);
-                // Slot order matches `event_shapes.rs::media_query_list_event`
-                // + the constructor: `media`, then `matches`.
-                let payload = vec![
-                    PropertyValue::Data(JsValue::String(media_sid)),
-                    PropertyValue::Data(JsValue::Boolean(now)),
-                ];
+                let payload = crate::vm::event_state::EventData::MediaQueryList {
+                    media: media_sid,
+                    matches: now,
+                };
                 let init = EventInit {
                     bubbles: false,
                     cancelable: false,
@@ -539,7 +533,7 @@ impl VmInner {
                 // discipline.
                 let mut guard = self.push_temp_root(JsValue::Object(id));
                 let mut ctx = NativeContext::new_call(&mut guard);
-                let _ = fire_vm_event(&mut ctx, id, change_sid, init, shape, payload);
+                let _ = fire_vm_event(&mut ctx, id, change_sid, init, interface, payload);
             }
         }
 

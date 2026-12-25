@@ -574,6 +574,8 @@ impl Vm {
                 dom_rect_states: HashMap::new(),
                 window_prototype: None,
                 event_prototype: None,
+                #[cfg(feature = "engine")]
+                event_trust_shape: super::shape::ROOT_SHAPE,
                 event_trust_getter: None,
                 #[cfg(feature = "engine")]
                 custom_event_prototype: None,
@@ -888,8 +890,6 @@ impl Vm {
                 dispatched_events: HashSet::new(),
                 #[cfg(feature = "engine")]
                 vm_event_listeners: HashMap::new(),
-                #[cfg(feature = "engine")]
-                precomputed_event_shapes: None,
                 generator_yielded: None,
                 current_microtask: None,
                 timer_queue: BinaryHeap::new(),

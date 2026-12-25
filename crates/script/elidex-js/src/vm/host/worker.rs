@@ -30,6 +30,7 @@
 #![cfg(feature = "engine")]
 
 use crate::vm::event_state::EventData;
+use crate::vm::event_state::EventInterface;
 use elidex_api_workers::{
     resolve_worker_script_url, spawn_worker, validate_credentials, validate_worker_type, WorkerId,
     WorkerScriptError, WorkerToParent,
@@ -238,16 +239,12 @@ impl VmInner {
         // representation (consistent with the JSON-messaging approximation) —
         // expose it as a JS string rather than the spec's `any` value.
         let error_sid = self.strings.intern(error_value);
-        let shape_id = self
-            .precomputed_event_shapes
-            .as_ref()
-            .expect("precomputed_event_shapes built during VM init")
-            .error_event;
+        let interface = EventInterface::ErrorEvent;
         let event_id = self.typed_event(
             None,
             type_sid,
             super::events::EventInit::default(),
-            shape_id,
+            interface,
             EventData::Error {
                 fields: elidex_plugin::ErrorEventData {
                     message: message_sid,

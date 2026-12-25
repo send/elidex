@@ -951,18 +951,6 @@ impl VmInner {
         #[cfg(feature = "engine")]
         self.register_wasm_namespace();
 
-        // Precomputed Shape terminals per EventPayload variant.
-        // Must run *after* payload-key WellKnownStrings are interned
-        // (done in `Vm::new` before `register_globals`) so the
-        // shape-transition walk uses the interned StringIds.  Also
-        // after `event_prototype` so no field ordering assumes shapes
-        // exist without the prototype.
-        #[cfg(feature = "engine")]
-        {
-            let shapes = self.build_precomputed_event_shapes();
-            self.precomputed_event_shapes = Some(shapes);
-        }
-
         // A1 gate proof (test-only): `Legacy`-classified probes routed through the
         // **same** general `installs(level)` predicate the real seams use, so each
         // VM install seam is shown to honor the gate end-to-end (the A0 acceptance

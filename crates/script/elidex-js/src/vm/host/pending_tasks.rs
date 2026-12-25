@@ -48,6 +48,7 @@ use super::super::VmInner;
 use super::event_target_dispatch::dispatch_script_event;
 use super::structured_clone::clone_value;
 use crate::vm::event_state::EventData;
+use crate::vm::event_state::EventInterface;
 use elidex_script_session::{TargetOrigin, WindowMessage};
 
 // ---------------------------------------------------------------------------
@@ -515,17 +516,13 @@ fn dispatch_post_message(
     // `alloc_object` may trigger a cycle that collects the data
     // Object.
     let mut g = vm.push_temp_root(data);
-    let layout = g
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("registered Event")
-        .message;
+    let interface = EventInterface::Message;
     let ports = g.create_array_object(Vec::new());
     let event_id = g.typed_event(
         None,
         message_type_sid,
         super::events::EventInit::default(),
-        layout,
+        interface,
         EventData::Message {
             fields: elidex_plugin::MessageEventData {
                 data,

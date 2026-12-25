@@ -25,10 +25,7 @@
 //!
 //! `IDBVersionChangeEvent` IS spec-constructible (it has an
 //! `IDBVersionChangeEventInit` dictionary), but the bridge only ever
-//! constructs it internally (`fire_version_change_event` builds the
-//! `oldVersion` / `newVersion` props dynamically — there is no precomputed
-//! event shape for it).  A constructible `new IDBVersionChangeEvent(...)`
-//! needs a precomputed shape (`event_shapes.rs`) + an init-dict constructor
+//! constructs it internally. A script constructor still needs dictionary conversion
 //! (`oldVersion` `[EnforceRange] unsigned long long`, `newVersion`
 //! `unsigned long long?`); that feature work is DEFERRED to
 //! `#11-idbversionchangeevent-constructor`.  Until then it is installed
@@ -326,6 +323,7 @@ impl VmInner {
         // each event instance by `fire_version_change_event`, so the prototype
         // only needs to exist + chain to `Event.prototype`.
         let vce_proto = self.alloc_idb_proto(event_proto);
+        super::super::event_attributes::install_version_change(self, vce_proto);
         self.idb_version_change_event_prototype = Some(vce_proto);
         self.idb_install_interface(vce_proto, "IDBVersionChangeEvent");
     }

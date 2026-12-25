@@ -567,9 +567,19 @@ fn respond_with_survives_gc_in_listener() {
 #[test]
 fn fetch_event_request_marshals_url_method_headers() {
     let h = Harness::spawn(
-        "self.onfetch = e => e.respondWith(new Response(
-            e.request.method + ' ' + e.request.url + ' ' + e.request.headers.get('x-test') +
-            ' ' + e.clientId));",
+        "self.onfetch = e => {
+            const p = FetchEvent.prototype;
+            const get = Object.getOwnPropertyDescriptor(p, 'request').get;
+            const request = get.call(e);
+            const keys = Object.getOwnPropertyNames(p).slice(0,4).join();
+            if (keys !== 'request,clientId,resultingClientId,respondWith' ||
+                request !== e.request || Object.getOwnPropertyDescriptor(e,'request')) throw new Error(keys);
+            Object.defineProperty(e, 'request', {value:null});
+            if (get.call(e) !== request) throw new Error('request identity');
+            e.respondWith(new Response(
+                request.method + ' ' + request.url + ' ' + request.headers.get('x-test') +
+                ' ' + e.clientId));
+        };",
     );
     h.send(fetch_event("https://example.com/data?q=1", "client-9"));
     match h.recv() {

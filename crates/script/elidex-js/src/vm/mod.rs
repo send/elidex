@@ -1501,6 +1501,9 @@ pub(crate) struct VmInner {
     /// `ObjectKind::Event` (UA-initiated or script-constructed)
     /// chains through this prototype.
     pub(crate) event_prototype: Option<ObjectId>,
+    /// Initial own property layout for every Event, independent of the payload.
+    #[cfg(feature = "engine")]
+    pub(crate) event_trust_shape: shape::ShapeId,
     /// Shared getter for the unforgeable Event attribute.
     pub(crate) event_trust_getter: Option<ObjectId>,
     /// `CustomEvent.prototype` (WebIDL §2.3).  Chains to
@@ -2626,18 +2629,6 @@ pub(crate) struct VmInner {
     /// `fetch_abort_observers`.
     #[cfg(feature = "engine")]
     pub(crate) fetch_signal_back_refs: HashMap<elidex_net::broker::FetchId, ObjectId>,
-    /// Terminal `ShapeId` per `EventPayload` variant, built once
-    /// during `register_globals`.  `None` on non-engine builds
-    /// (events don't dispatch there), `Some` on engine builds after
-    /// VM creation.
-    ///
-    /// Allows `create_event_object` to allocate at the final shape
-    /// instead of walking `shape_add_transition` 9-17 times per event
-    /// — the hot path for high-frequency dispatchers like mousemove.
-    /// See `host/event_shapes.rs` module doc for the per-variant
-    /// property list.
-    #[cfg(feature = "engine")]
-    pub(crate) precomputed_event_shapes: Option<host::event_shapes::PrecomputedEventShapes>,
     /// Set by `Op::Yield` to signal the enclosing `resume_generator` of
     /// the yielded value.  `None` outside a yield dispatch.
     pub(crate) generator_yielded: Option<JsValue>,
