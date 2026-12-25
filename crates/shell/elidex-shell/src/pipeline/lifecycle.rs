@@ -1,4 +1,4 @@
-//! Lifecycle event dispatch for the pipeline builders and navigation.
+//! Lifecycle event dispatch for the pipeline builders.
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_js::ElidexJsEngine;
@@ -23,7 +23,7 @@ use super::flush_with_ce_reactions;
 /// `flush_with_ce_reactions`) never overlap, so the bound `*mut dom` aliasing
 /// contract holds.
 #[allow(unsafe_code)]
-fn dispatch_event_bracketed(
+pub(super) fn dispatch_event_bracketed(
     runtime: &mut ElidexJsEngine,
     session: &mut SessionCore,
     dom: &mut EcsDom,
@@ -116,37 +116,5 @@ fn transition_ready_state(
     event.bubbles = false;
     event.cancelable = false;
     dispatch_event_bracketed(runtime, session, dom, document, &mut event);
-    flush_with_ce_reactions(runtime, session, dom, document);
-}
-
-/// Dispatch `beforeunload` and `unload` events before navigation or shutdown.
-///
-/// HTML §7.4.2.4, steps to fire beforeunload, step 6. Canceling the
-/// event can request a prompt. Until the shell can show one there is
-/// no refusal, so continue to unload (HTML §7.5.9).
-pub(crate) fn dispatch_unload_events(
-    runtime: &mut ElidexJsEngine,
-    session: &mut SessionCore,
-    dom: &mut EcsDom,
-    document: Entity,
-) {
-    // Event TARGET = the VM Window entity (so window-registered listeners fire);
-    // the ScriptContext still binds to `document` (the active document), exactly
-    // like the `resize` dispatch (event target Window, binding document).
-    let window_target = runtime.window_entity().unwrap_or(document);
-    let mut beforeunload = DispatchEvent::new("beforeunload", window_target);
-    beforeunload.payload = elidex_plugin::EventPayload::BeforeUnload;
-    beforeunload.cancelable = true;
-    beforeunload.bubbles = false;
-    dispatch_event_bracketed(runtime, session, dom, document, &mut beforeunload);
-    flush_with_ce_reactions(runtime, session, dom, document);
-
-    // unload: not cancelable, not bubble.
-    let mut unload = DispatchEvent::new("unload", window_target);
-    unload.bubbles = false;
-    unload.cancelable = false;
-    // HTML §7.5.9 *unload* a Document, step 12: legacy target override flag set.
-    unload.legacy_target_override = true;
-    dispatch_event_bracketed(runtime, session, dom, document, &mut unload);
     flush_with_ce_reactions(runtime, session, dom, document);
 }
