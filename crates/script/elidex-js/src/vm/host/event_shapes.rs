@@ -128,11 +128,8 @@ pub(super) fn dispatch_payload(
 
     match payload {
         EventPayload::Keyboard(k) => {
-            // Order matches `keyboard_event_constructed` (
-            // 9 keyboard slots: key, code, location, ctrlKey,
-            // shiftKey, altKey, metaKey, repeat, isComposing).  UA
-            // payload omits location / isComposing — defaults to 0 /
-            // false per WebIDL §3.4.
+            // Follow `keyboard_event_constructed` order. UA events default
+            // location to zero and isComposing to false.
             let key_sid = vm.strings.intern(&k.key);
             let code_sid = vm.strings.intern(&k.code);
             push_str(slots, key_sid);
@@ -162,14 +159,8 @@ pub(super) fn dispatch_payload(
             push_str(slots, pe_sid);
         }
         EventPayload::Input(i) => {
-            // Order matches `input_event_constructed` (
-            // data, isComposing, inputType, dataTransfer).  Note this
-            // is NOT the historical UA order (inputType, data,
-            // isComposing) — the ctor shape lists data first per the
-            // WebIDL declaration in Input Events L2 §5.  UA payload
-            // omits `dataTransfer`; defaults to null until a future
-            // host-side input flow populates real clipboard /
-            // composition DataTransfer payloads.
+            // Follow `input_event_constructed` order. UA events default
+            // dataTransfer to null.
             let type_sid = vm.strings.intern(&i.input_type);
             let data_val = match &i.data {
                 Some(str_) => JsValue::String(vm.strings.intern(str_)),
