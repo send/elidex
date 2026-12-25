@@ -102,7 +102,7 @@ impl VmInner {
                 (
                     self.well_known.selector_text,
                     native_style_rule_selector_text_get,
-                    None,
+                    Some(super::native_style_rule_selector_text_set),
                 ),
                 (self.well_known.style, native_style_rule_style_get, None),
             ],

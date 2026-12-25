@@ -24,12 +24,15 @@
 //!   credentials thread, `Response.type` classification matrix,
 //!   cache-mode header injection) + signal back-ref pruning +
 //!   the `pending_fetch_cors` meta-missing fail-closed regression.
+//! - [`tasks`] — the microtask checkpoint after each answer, and a
+//!   dedicated worker's `close()` between two of them.
 
 #![cfg(feature = "engine")]
 
 mod abort;
 mod cors;
 mod lifecycle;
+mod tasks;
 
 use std::rc::Rc;
 

@@ -11,6 +11,8 @@
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+#[cfg(feature = "test-hooks")]
+use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -162,6 +164,10 @@ impl Drop for NetworkProcessHandle {
 // NetworkHandle (Renderer / Content thread side)
 // ---------------------------------------------------------------------------
 
+/// Test-only: the answers of a mock handle, by URL.
+#[cfg(feature = "test-hooks")]
+type MockResponses = std::collections::HashMap<String, Result<Response, String>>;
+
 /// Handle held by a content thread for communicating with the Network Process.
 ///
 /// All network operations go through this handle. The content thread never
@@ -252,9 +258,11 @@ pub struct NetworkHandle {
     /// needs the same URL to answer twice, either (a) use two
     /// distinct URLs, or (b) upgrade the store to
     /// `HashMap<String, VecDeque<...>>` first — R28.2.
+    ///
+    /// The siblings of a mock handle share this map and the two logs
+    /// below; each has its own queue of arrived answers (`buffered`).
     #[cfg(feature = "test-hooks")]
-    pub(super) mock_responses:
-        Option<std::cell::RefCell<std::collections::HashMap<String, Result<Response, String>>>>,
+    pub(super) mock_responses: Option<Arc<Mutex<MockResponses>>>,
     /// Test-only: log of every [`Request`] handed to
     /// [`Self::fetch_blocking`] on a mock handle.  Populated only
     /// when `mock_responses` is `Some` (i.e. the handle came from
@@ -264,7 +272,7 @@ pub struct NetworkHandle {
     /// tests should call that periodically because the log is
     /// unbounded.
     #[cfg(feature = "test-hooks")]
-    pub(super) recorded_requests: Option<std::cell::RefCell<Vec<Request>>>,
+    pub(super) recorded_requests: Option<Arc<Mutex<Vec<Request>>>>,
     /// Test-only: log of every [`RendererToNetwork`] message
     /// handed to [`Self::send`] on a mock handle.  Populated only
     /// when `mock_responses` is `Some` (i.e. the handle came from
@@ -283,7 +291,7 @@ pub struct NetworkHandle {
     /// appear" without dragging a `Clone` impl onto every variant
     /// payload.
     #[cfg(feature = "test-hooks")]
-    pub(super) recorded_outgoing: Option<std::cell::RefCell<Vec<String>>>,
+    pub(super) recorded_outgoing: Option<Arc<Mutex<Vec<String>>>>,
 }
 
 impl NetworkHandle {
@@ -325,9 +333,12 @@ impl NetworkHandle {
 
     /// Create a sibling handle sharing the same Network Process broker.
     ///
-    /// Used to create handles for Web Workers spawned by this content thread.
+    /// Used to create the handle of each document and of each Web Worker.
     /// The sibling gets its own client ID and response channel but shares
     /// the request and control channels (same broker, same cookie jar).
+    ///
+    /// The sibling of a [`disconnected`](Self::disconnected) handle is a
+    /// disconnected handle: there is no broker to register it with.
     ///
     /// **Blocks** on the broker's `RegisterRenderer` ack with the
     /// same 500 ms timeout semantics as
@@ -367,6 +378,14 @@ impl NetworkHandle {
     /// sibling too, and a sibling made after it is pre-unregistered.
     #[must_use]
     pub fn create_sibling_handle(&self) -> Self {
+        // Client id 0 is that of every disconnected handle.
+        if self.client_id == 0 {
+            let sibling = Self::disconnected();
+            #[cfg(feature = "test-hooks")]
+            let sibling = sibling.with_mock_of(self);
+            return sibling;
+        }
+
         let client_id = CLIENT_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
         let (response_tx, response_rx) = crossbeam_channel::unbounded();
         let pre_unregistered = register_with_ack(
@@ -417,6 +436,16 @@ impl NetworkHandle {
         self.client_id
     }
 
+    /// This handle, answering from the map of `source` and writing to its
+    /// logs if `source` is a mock.
+    #[cfg(feature = "test-hooks")]
+    fn with_mock_of(mut self, source: &Self) -> Self {
+        self.mock_responses.clone_from(&source.mock_responses);
+        self.recorded_requests.clone_from(&source.recorded_requests);
+        self.recorded_outgoing.clone_from(&source.recorded_outgoing);
+        self
+    }
+
     /// Construct a mock handle that answers `fetch_blocking` from a
     /// pre-populated `URL → Result<Response, String>` map.  Intended
     /// for downstream unit tests (the Fetch surface in `elidex-js`)
@@ -425,6 +454,7 @@ impl NetworkHandle {
     ///
     /// Entries are consumed on first match.  A request whose URL is
     /// not in the map resolves to `Err("mock: no response for {url}")`.
+    /// The siblings of the handle answer from the same map.
     #[cfg(feature = "test-hooks")]
     #[must_use]
     pub fn mock_with_responses(responses: Vec<(url::Url, Result<Response, String>)>) -> Self {
@@ -433,28 +463,28 @@ impl NetworkHandle {
             .map(|(u, r)| (u.to_string(), r))
             .collect();
         let mut handle = Self::disconnected();
-        handle.mock_responses = Some(std::cell::RefCell::new(map));
-        handle.recorded_requests = Some(std::cell::RefCell::new(Vec::new()));
-        handle.recorded_outgoing = Some(std::cell::RefCell::new(Vec::new()));
+        handle.mock_responses = Some(Arc::new(Mutex::new(map)));
+        handle.recorded_requests = Some(Arc::new(Mutex::new(Vec::new())));
+        handle.recorded_outgoing = Some(Arc::new(Mutex::new(Vec::new())));
         handle
     }
 
     /// Drain and return the [`Request`]s observed by this mock
-    /// handle since the last drain.  Returns `Vec::new()` for
+    /// handle and its siblings since the last drain.  Returns `Vec::new()` for
     /// non-mock handles.  Test-only.
     #[cfg(feature = "test-hooks")]
     #[must_use]
     pub fn drain_recorded_requests(&self) -> Vec<Request> {
         self.recorded_requests
             .as_ref()
-            .map(|log| log.borrow_mut().drain(..).collect())
+            .map(|log| log.lock().unwrap().drain(..).collect())
             .unwrap_or_default()
     }
 
     /// Drain and return the debug-formatted
     /// [`RendererToNetwork`] messages observed by this mock
-    /// handle's [`Self::send`] since the last drain.  Returns
-    /// `Vec::new()` for non-mock handles.  Test-only — used by
+    /// handle's [`Self::send`], and by that of its siblings, since the
+    /// last drain.  Returns `Vec::new()` for non-mock handles.  Test-only — used by
     /// the elidex-js WebSocket / EventSource teardown tests to
     /// assert `Vm::unbind` emits the per-conn `WebSocketClose` /
     /// `EventSourceClose` messages before clearing side-tables
@@ -464,7 +494,7 @@ impl NetworkHandle {
     pub fn drain_recorded_outgoing(&self) -> Vec<String> {
         self.recorded_outgoing
             .as_ref()
-            .map(|log| log.borrow_mut().drain(..).collect())
+            .map(|log| log.lock().unwrap().drain(..).collect())
             .unwrap_or_default()
     }
 
@@ -509,11 +539,12 @@ impl NetworkHandle {
             // never flips, but skipping the gate altogether
             // keeps this branch a pure deterministic answer.
             if let Some(ref log) = self.recorded_requests {
-                log.borrow_mut().push(request.clone());
+                log.lock().unwrap().push(request.clone());
             }
             let url_str = request.url.to_string();
             let result = map
-                .borrow_mut()
+                .lock()
+                .unwrap()
                 .remove(&url_str)
                 .unwrap_or_else(|| Err(format!("mock: no response for {url_str}")));
             self.buffered
@@ -628,11 +659,12 @@ impl NetworkHandle {
             // header verification, etc.).  Cloned because the
             // request itself is consumed below by the URL lookup.
             if let Some(ref log) = self.recorded_requests {
-                log.borrow_mut().push(request.clone());
+                log.lock().unwrap().push(request.clone());
             }
             let url_str = request.url.to_string();
-            let mut guard = map.borrow_mut();
-            return guard
+            return map
+                .lock()
+                .unwrap()
                 .remove(&url_str)
                 .unwrap_or_else(|| Err(format!("mock: no response for {url_str}")));
         }
@@ -724,7 +756,7 @@ impl NetworkHandle {
         }
         #[cfg(feature = "test-hooks")]
         if let Some(ref log) = self.recorded_outgoing {
-            log.borrow_mut().push(format!("{msg:?}"));
+            log.lock().unwrap().push(format!("{msg:?}"));
         }
         self.request_tx
             .send((self.client_id, BrokerRequest::Message(msg)))
@@ -867,19 +899,29 @@ impl std::fmt::Debug for NetworkHandle {
 /// Spawn the Network Process thread.
 ///
 /// Returns a [`NetworkProcessHandle`] for the browser thread to manage
-/// renderer registrations and lifecycle.
+/// renderer registrations and lifecycle. For the start of the browser, which
+/// cannot go on without it.
+///
+/// # Panics
+///
+/// If the thread cannot be started ([`try_spawn_network_process`]).
 #[must_use]
 pub fn spawn_network_process(client: NetClient) -> NetworkProcessHandle {
+    try_spawn_network_process(client).expect("failed to spawn network process thread")
+}
+
+/// Spawn the Network Process thread, or return the error if the thread cannot
+/// be started.
+pub fn try_spawn_network_process(client: NetClient) -> std::io::Result<NetworkProcessHandle> {
     spawn_network_process_with_limit(client, MAX_CONCURRENT_FETCHES)
 }
 
-/// [`spawn_network_process`] with an explicit bound on concurrent fetch
+/// [`try_spawn_network_process`] with an explicit bound on concurrent fetch
 /// workers (production uses [`MAX_CONCURRENT_FETCHES`]).
-#[must_use]
 pub(crate) fn spawn_network_process_with_limit(
     client: NetClient,
     max_concurrent_fetches: usize,
-) -> NetworkProcessHandle {
+) -> std::io::Result<NetworkProcessHandle> {
     let (control_tx, control_rx) = crossbeam_channel::unbounded();
     let (request_tx, request_rx) = crossbeam_channel::unbounded();
 
@@ -889,13 +931,12 @@ pub(crate) fn spawn_network_process_with_limit(
         .name("elidex-network".into())
         .spawn(move || {
             network_process_main(client, request_rx, control_rx, max_concurrent_fetches);
-        })
-        .expect("failed to spawn network process thread");
+        })?;
 
-    NetworkProcessHandle {
+    Ok(NetworkProcessHandle {
         control_tx,
         request_tx,
         thread: Some(thread),
         cookie_jar,
-    }
+    })
 }

@@ -815,6 +815,11 @@ mod iframe_security_tests;
 mod error_document_tests;
 
 #[cfg(test)]
+mod document_network_tests;
+#[cfg(test)]
+mod document_turn_tests;
+
+#[cfg(test)]
 mod no_document_answer_tests;
 
 #[cfg(test)]

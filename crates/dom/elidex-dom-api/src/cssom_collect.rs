@@ -103,9 +103,12 @@ pub fn collect_with_registry(
             .get::<&CollectedStylesheet>(owner)
             .ok()
             .filter(|c| {
-                c.version == version
-                    && c.source.as_ref().map(Arc::as_ptr) == source.as_ref().map(Arc::as_ptr)
-                    && c.registry.as_ref().map(Arc::as_ptr) == registry.map(Arc::as_ptr)
+                crate::cssom_sheet::same_source(
+                    c.version,
+                    c.source.as_ref(),
+                    version,
+                    source.as_ref(),
+                ) && c.registry.as_ref().map(Arc::as_ptr) == registry.map(Arc::as_ptr)
             })
             .map(|c| Arc::clone(&c.parsed));
         if let Some(parsed) = cached {
@@ -183,6 +186,101 @@ mod tests {
             },
         );
         link
+    }
+
+    fn set_selector(
+        owner: Entity,
+        id: u64,
+        text: &str,
+        session: &mut SessionCore,
+        dom: &mut EcsDom,
+    ) {
+        use elidex_plugin::JsValue;
+        use elidex_script_session::DomApiHandler;
+        #[allow(clippy::cast_precision_loss)]
+        let args = [JsValue::Number(id as f64), JsValue::String(text.into())];
+        crate::cssom_sheet::SetRuleSelectorText
+            .invoke(owner, &args, session, dom)
+            .unwrap();
+    }
+
+    #[test]
+    fn selector_set_same_version_link_replacement() {
+        let (mut dom, root) = dom_with_root();
+        let owner = append_loaded_link(&mut dom, root, "p{}");
+        let mut session = SessionCore::new();
+        let old = sync_and_get_state(owner, &mut session, &mut dom)
+            .parsed
+            .rules[0]
+            .rule_id;
+        let first = collect_document_stylesheets(root, &mut dom, parse_author);
+        dom.world_mut()
+            .get::<&mut LinkStylesheet>(owner)
+            .unwrap()
+            .source = "a{}".into();
+        let next = collect_document_stylesheets(root, &mut dom, parse_author);
+        assert!(!Arc::ptr_eq(&first[0], &next[0]));
+        set_selector(owner, old, ".stale", &mut session, &mut dom);
+        assert_eq!(sheet_version(owner, &dom), 1);
+        let latest = &sync_and_get_state(owner, &mut session, &mut dom)
+            .parsed
+            .rules[0];
+        assert_ne!(latest.rule_id, old);
+        assert_eq!(latest.selector_text, "a");
+    }
+
+    #[test]
+    fn selector_set_recollects_only_real_changes() {
+        for append in [append_style, append_loaded_link] {
+            let (mut dom, root) = dom_with_root();
+            let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+            assert!(dom.append_child(root, html));
+            let owner = append(&mut dom, html, "p{color:red}");
+            let targets = ["p", "span"].map(|tag| {
+                let node = dom.create_element_ownerless_fixture(tag, Attributes::default());
+                assert!(dom.append_child(html, node));
+                node
+            });
+            let mut session = SessionCore::new();
+            let id = sync_and_get_state(owner, &mut session, &mut dom)
+                .parsed
+                .rules[0]
+                .rule_id;
+            let colors = |dom: &mut EcsDom, sheet: &Stylesheet| {
+                elidex_style::resolve_styles(dom, &[sheet], elidex_plugin::Size::new(800., 600.));
+                targets.map(|node| {
+                    dom.world()
+                        .get::<&elidex_plugin::ComputedStyle>(node)
+                        .unwrap()
+                        .color
+                })
+            };
+            let before = collect_document_stylesheets(root, &mut dom, parse_author);
+            let [red, other] = colors(&mut dom, &before[0]);
+            assert_ne!(red, other);
+            let key = sheet_version(owner, &dom);
+            let version = dom.inclusive_descendants_version(root);
+            for input in [" p ", "a, :unknown", ""] {
+                set_selector(owner, id, input, &mut session, &mut dom);
+                assert_eq!(sheet_version(owner, &dom), key);
+                assert_eq!(dom.inclusive_descendants_version(root), version);
+            }
+            let same = collect_document_stylesheets(root, &mut dom, parse_author);
+            assert!(Arc::ptr_eq(&before[0], &same[0]));
+            set_selector(owner, id, "span", &mut session, &mut dom);
+            assert!(sheet_version(owner, &dom) > key);
+            assert!(dom.inclusive_descendants_version(root) > version);
+            assert_eq!(
+                sync_and_get_state(owner, &mut session, &mut dom)
+                    .parsed
+                    .rules[0]
+                    .rule_id,
+                id
+            );
+            let after = collect_document_stylesheets(root, &mut dom, parse_author);
+            assert!(!Arc::ptr_eq(&before[0], &after[0]));
+            assert_eq!(colors(&mut dom, &after[0]), [other, red]);
+        }
     }
 
     /// Make a re-parse observable: swap each owner's cached `parsed` for an

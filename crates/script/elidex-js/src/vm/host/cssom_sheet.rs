@@ -719,6 +719,24 @@ fn native_style_rule_selector_text_get(
     )
 }
 
+fn native_style_rule_selector_text_set(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let (sheet, rule_id) = require_style_rule_receiver(ctx, this, "selectorText")?;
+    let text = coerce_first_arg_to_string_id(ctx, args)?;
+    if ctx.host_if_bound().is_none() {
+        return Ok(JsValue::Undefined);
+    }
+    invoke_dom_api(
+        ctx,
+        "rule.selectorText.set",
+        sheet,
+        &[rule_id_to_js(rule_id), JsValue::String(text)],
+    )
+}
+
 fn native_style_rule_style_get(
     ctx: &mut NativeContext<'_>,
     this: JsValue,

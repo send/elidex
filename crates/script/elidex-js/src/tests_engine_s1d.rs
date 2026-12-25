@@ -1,7 +1,7 @@
 //! S1d (boa→VM cutover): the `HostDriver` contract — the shell↔engine
 //! host-drive surface ([`ElidexJsEngine`] as `HostDriver`). Covers the two NEW
 //! accessors (`next_timer_deadline` lazy-cancel filtering, `sw_controller_scope`
-//! round-trip), a real `install_network_handle` + `tick_network` fetch settle,
+//! round-trip), a real `install_network_handle` + `deliver_arrivals` fetch settle,
 //! and a generic-dispatch driver that both **locks** the §2.2 decision (the
 //! shell pipeline is generic `E: ScriptEngine + HostDriver`, never
 //! `dyn HostDriver`) and exercises the per-turn deliver/drain forwards against a
@@ -106,9 +106,8 @@ fn drive<E: ScriptEngine + HostDriver>(engine: &mut E, ctx: &mut ScriptContext<'
             e.deliver_mutation_records(&[]);
             e.deliver_resize_observations();
             e.deliver_intersection_observations();
-            e.tick_network();
+            e.deliver_arrivals();
             e.sync_dirty_canvases();
-            e.drain_worker_messages();
             let _ = e.drain_sw_client_requests();
             e.set_navigation_referrer(Some(url("https://ref.example/p")));
         });
@@ -212,11 +211,11 @@ fn seed_sw_client_round_trips_through_sw_controller_scope() {
 }
 
 // ---------------------------------------------------------------------------
-// install_network_handle + tick_network — real fetch settlement
+// install_network_handle + deliver_arrivals — real fetch settlement
 // ---------------------------------------------------------------------------
 
 #[test]
-fn install_network_handle_then_tick_network_settles_fetch() {
+fn install_network_handle_then_deliver_arrivals_settles_fetch() {
     let (mut engine, mut session, mut dom, doc) = fresh_unbound();
     // Same-origin http context so the fetch classifies as Basic (not opaque-cors).
     engine.set_current_url(Some(url("http://example.com/page")));
@@ -236,17 +235,17 @@ fn install_network_handle_then_tick_network_settles_fetch() {
     .outcome
     .is_ok());
 
-    // `HostDriver::tick_network` fuses fetch settlement + the microtask
+    // `HostDriver::deliver_arrivals` fuses fetch settlement + the microtask
     // checkpoint; loop until the pending fetch settles (mirrors the VM
     // fetch-test harness `drain_fetch_replies`).
     for _ in 0..16 {
-        engine.tick_network();
+        engine.deliver_arrivals();
     }
     engine.unbind();
 
     assert_eq!(
         global_string(&mut engine, "body"),
         "hello-s1d",
-        "tick_network settled the installed mock handle's fetch reply"
+        "deliver_arrivals settled the installed mock handle's fetch reply"
     );
 }

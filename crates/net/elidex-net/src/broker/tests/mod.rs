@@ -16,6 +16,7 @@
 //! - [`teardown`] — `UnregisterRenderer` / broker `Shutdown` / the
 //!   realtime-only `RendererToNetwork::Shutdown` semantics, stale-handle
 //!   gating, and synthetic-aborted-reply delivery on teardown.
+//! - [`sibling`] — the siblings of a disconnected handle and of a mock.
 //!
 //! [`test_client`] is the shared NetClient builder — every sub-file
 //! imports it via `use super::test_client;`.
@@ -28,6 +29,7 @@ mod cancel;
 mod family;
 mod fetch;
 mod lifecycle;
+mod sibling;
 mod teardown;
 mod wire;
 

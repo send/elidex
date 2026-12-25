@@ -170,6 +170,13 @@ impl NetworkHandle {
         }
     }
 
+    /// Whether an event waits for a drain, in the internal buffer or in the
+    /// channel.  A peek: it takes nothing and moves nothing.
+    #[must_use]
+    pub fn has_events(&self) -> bool {
+        !self.buffered.borrow().is_empty() || !self.response_rx.is_empty()
+    }
+
     /// Number of events currently in the internal buffer — the finite
     /// realtime batch size for the elidex-js VM's `tick_network`
     /// count-bounded drain.  Snapshotted AFTER

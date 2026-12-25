@@ -1,6 +1,6 @@
 //! Async-fetch settlement: broker reply → Promise resolution.
 //!
-//! Hosts the three [`VmInner`] methods that drive the M4-12
+//! Hosts the [`VmInner`] methods that drive the M4-12
 //! PR5-async-fetch lifecycle:
 //!
 //! - [`VmInner::tick_network`] — public-facing per-tick drain entry.
@@ -14,12 +14,17 @@
 //!   [`pop_buffered_front`](elidex_net::broker::NetworkHandle::pop_buffered_front)
 //!   (Codex R4: hard-bounds the tick against a busy-stream livelock;
 //!   a fetch reply that reaches the realtime arm is SETTLED there, not
-//!   dropped — Codex R5-F1, see `dispatch_realtime_event`).  Always
-//!   runs the post-tick microtask checkpoint, even when no handle is
-//!   installed (R4.1).
+//!   dropped — Codex R5-F1, see `dispatch_realtime_event`).  Each
+//!   settled reply and each realtime event is a task of its own,
+//!   followed by its microtask checkpoint (HTML §8.1.7.3 step 2.8).
+//!   One more checkpoint always runs at the end, even when no handle
+//!   is installed (R4.1).
 //! - [`VmInner::settle_fetch`] — private helper that settles a single
 //!   pending Promise from a `FetchResponse(id, result)` event,
 //!   pruning the matching back-refs / abort-observer entries.
+//! - [`VmInner::take_and_cancel_pending_fetches`] — ends every pending
+//!   fetch without settling its Promise: the end of the document, and the
+//!   first half of the next one.
 //! - [`VmInner::reject_pending_fetches_with_error`] — handle-swap
 //!   teardown invoked by [`super::super::Vm::install_network_handle`]
 //!   so in-flight fetches against the old handle don't strand
@@ -66,14 +71,25 @@ impl VmInner {
     /// event ordering across the handle is preserved by the broker API —
     /// see that method's doc for the order guarantee.
     ///
-    /// Always runs the microtask checkpoint at the end, even when
+    /// Each reply and each event is a task (HTML §8.1.7.3 step 2.8): its
+    /// microtask checkpoint runs before the next one.  A reaction can
+    /// abort a later reply of the same batch; `settle_fetch` then finds
+    /// no entry.  In a dedicated worker a reaction can also call
+    /// `close()`: *close a worker* step 1 (HTML §10.2.1.2) discards the
+    /// tasks that wait, so nothing after it is delivered.
+    ///
+    /// Always runs one more microtask checkpoint at the end, even when
     /// no handle is installed — `tick_network` is also a generic
     /// "advance the event loop one beat" hook for embedders that
     /// only use the VM's microtask queue (R4.1).
     pub(in crate::vm) fn tick_network(&mut self) {
         if let Some(handle) = self.network_handle.clone() {
             for (fetch_id, result) in handle.drain_fetch_responses_only() {
+                if self.worker_close_requested {
+                    break;
+                }
                 self.settle_fetch(fetch_id, result);
+                self.drain_microtasks();
             }
             // D-12 `#11-net-ws-sse` (IMP-6): single Vm-API surface
             // for realtime — partition the broker handle's
@@ -83,11 +99,10 @@ impl VmInner {
             // `HostData::ws_conn_to_object` /
             // `sse_conn_to_object` reverse maps.  Fetch
             // settlements run BEFORE realtime per `buffered.rs`
-            // ordering invariant so a `fetch().then(...)` that
-            // happens to share a renderer tick with a stream of
-            // WS frames lands its `.then` reactions in the same
-            // microtask checkpoint, ahead of the WS frame
-            // dispatch.
+            // ordering invariant, each with its own microtask
+            // checkpoint, so a `fetch().then(...)` that happens to
+            // share a renderer tick with a stream of WS frames runs
+            // its reactions ahead of the WS frame dispatch.
             //
             // Per-event variant dispatch lives in
             // `dispatch_realtime_event` below; this loop only
@@ -114,18 +129,18 @@ impl VmInner {
             // finding 3 sibling-conn keepalive).
             let batch = handle.buffered_len();
             for _ in 0..batch {
+                if self.worker_close_requested {
+                    break;
+                }
                 let Some(event) = handle.pop_buffered_front() else {
                     break;
                 };
                 self.dispatch_realtime_event(event);
             }
         }
-        // Microtask checkpoint — `.then` reactions attached to a
-        // settled Promise (or any other queued reaction) must run
-        // before this call returns so the shell event loop's
-        // per-tick observable order matches a real browser's
-        // microtask drain at the end of every task.  Runs even
-        // when no handle is installed (R4.1) so the public API's
+        // The checkpoint of the call itself: what was queued before it
+        // runs before it returns, also when nothing has arrived and when
+        // no handle is installed (R4.1), so the public API's
         // unconditional contract holds for handle-less embedders.
         self.drain_microtasks();
     }
@@ -172,6 +187,7 @@ impl VmInner {
     /// through the shared `fire_vm_*` / `typed_event`
     /// core, which restores `vm.stack` before returning, so the outer
     /// entry survives with identity intact).
+    #[allow(clippy::too_many_lines)] // One arm for each kind of event.
     fn dispatch_realtime_event(&mut self, event: elidex_net::broker::NetworkToRenderer) {
         use elidex_net::broker::NetworkToRenderer;
         use elidex_net::sse::SseEvent;
@@ -303,12 +319,13 @@ impl VmInner {
             // window-agnostic — correctness no longer depends on the count bound
             // keeping fetch replies out of the batch — and `settle_fetch` is
             // idempotent on an already-settled id (`pending_fetches.remove` →
-            // `else return`), so a benign double-arrival is a no-op. Settlement only
-            // enqueues the Promise reaction (no synchronous JS), so it drains at the
-            // same end-of-`tick_network` microtask checkpoint as the normal
-            // fetch-before-realtime order — the out-of-usual-order settle is not
-            // observable.
-            NetworkToRenderer::FetchResponse(id, result) => self.settle_fetch(id, result),
+            // `else return`), so a benign double-arrival is a no-op. The reply is a
+            // task like any other, so its microtask checkpoint runs before the next
+            // event.
+            NetworkToRenderer::FetchResponse(id, result) => {
+                self.settle_fetch(id, result);
+                self.drain_microtasks();
+            }
             // The `RendererUnregistered` marker is consumed at settle-time
             // (`process_response`) and synthesised into `FetchResponse(id, Err(..))`
             // stragglers, so a bare marker never reaches here — exhaustive no-op.
@@ -316,57 +333,45 @@ impl VmInner {
         }
     }
 
-    /// Reject every entry in [`Self::pending_fetches`] with a
-    /// `TypeError` carrying `msg`, tearing down the matching
-    /// `fetch_signal_back_refs` / `fetch_abort_observers` entries.
+    /// Take every entry out of [`Self::pending_fetches`], with what is keyed
+    /// on the entries (`pending_fetch_cors`, `fetch_signal_back_refs`,
+    /// `fetch_abort_observers`), and send one `CancelFetch` for each through
+    /// the installed handle, so that the broker stops the work.  Returns the
+    /// Promises.
+    ///
+    /// Nothing is settled and no script runs; a late answer finds no entry.
+    /// It needs no bound VM.  The returned Promises are not rooted any more:
+    /// a caller that allocates roots them first.
+    pub(in crate::vm) fn take_and_cancel_pending_fetches(&mut self) -> Vec<ObjectId> {
+        self.pending_fetch_cors.clear();
+        self.fetch_signal_back_refs.clear();
+        self.fetch_abort_observers.clear();
+        let mut promises = Vec::with_capacity(self.pending_fetches.len());
+        for (fetch_id, promise) in self.pending_fetches.drain() {
+            // Best effort: `false` from a handle without a broker.
+            if let Some(handle) = &self.network_handle {
+                let _ = handle.cancel_fetch(fetch_id);
+            }
+            promises.push(promise);
+        }
+        promises
+    }
+
+    /// Cancel every pending fetch
+    /// ([`Self::take_and_cancel_pending_fetches`]) and reject its Promise
+    /// with a `TypeError` carrying `msg`.
     /// Used by [`super::super::Vm::install_network_handle`] before
     /// a handle swap (R3.3): the old handle's broker-reply channel
     /// becomes unreachable, so otherwise-pending Promises would be
-    /// permanently un-settleable from the user's perspective.
+    /// permanently un-settleable from the user's perspective, and this
+    /// is the last chance to cancel through the old handle (R6.3).
     /// No-op when `pending_fetches` is empty (the common case —
     /// production embedders install the handle once at VM
     /// construction).
     pub(in crate::vm) fn reject_pending_fetches_with_error(&mut self, msg: &str) {
-        if self.pending_fetches.is_empty() {
-            return;
-        }
-        // Drain CORS meta alongside `pending_fetches` so the
-        // entries don't outlive their owning Promises.
-        self.pending_fetch_cors.clear();
-        // Snapshot the *current* handle (if any) for the cancel
-        // wave below — we want each pending fetch's broker-side
-        // work to halt promptly so the network thread doesn't
-        // keep running IO whose result will never be observed
-        // (R6.3).  The handle becomes unreachable from `self`
-        // immediately after the caller's `network_handle =
-        // Some(...)` swap, so the Rc clone here is the last
-        // chance to drive cancels through the old handle.
-        let outgoing_handle = self.network_handle.as_ref().map(std::rc::Rc::clone);
-        let stale: Vec<(FetchId, ObjectId)> = self.pending_fetches.drain().collect();
-        let mut roots = self.root_promise_batch(stale.iter().map(|&(_, p)| p));
-        for (fetch_id, promise) in stale {
-            // Tear down the back-refs so a subsequent
-            // `controller.abort()` does not chase a stale FetchId
-            // through the old handle.
-            if let Some(signal_id) = roots.fetch_signal_back_refs.remove(&fetch_id) {
-                if let Some(observers) = roots.fetch_abort_observers.get_mut(&signal_id) {
-                    observers.retain(|&id| id != fetch_id);
-                    if observers.is_empty() {
-                        roots.fetch_abort_observers.remove(&signal_id);
-                    }
-                }
-            }
-            // Best-effort cancel through the outgoing handle
-            // (R6.3).  Disconnected handles silently no-op via
-            // `send`'s bool return.  A successful send routes the
-            // broker through the same synthesised `Err("aborted")`
-            // path as a normal `controller.abort()`, but the
-            // renderer-side reply is unobservable from this point
-            // (the Promise was just rejected and `pending_fetches`
-            // drained).
-            if let Some(ref h) = outgoing_handle {
-                let _ = h.cancel_fetch(fetch_id);
-            }
+        let promises = self.take_and_cancel_pending_fetches();
+        let mut roots = self.root_promise_batch(promises.iter().copied());
+        for promise in promises {
             let err = VmError::type_error(format!("Failed to fetch: {msg}"));
             let reason = roots.vm_error_to_thrown(&err);
             reject_promise_sync(&mut roots, promise, reason);
@@ -578,9 +583,8 @@ mod tests {
             "the realtime arm must settle (remove) the pending fetch, not drop it",
         );
 
-        // Drain the queued `.then` reaction (handle-less microtask
-        // checkpoint) and confirm the Promise fulfilled with status 200.
-        vm.tick_network();
+        // The checkpoint of the reply ran the `.then` reaction: the
+        // Promise fulfilled with status 200.
         match vm.get_global("r") {
             Some(JsValue::Number(n)) => assert!(
                 (n - 200.0).abs() < f64::EPSILON,

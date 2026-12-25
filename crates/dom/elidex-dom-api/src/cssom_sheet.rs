@@ -8,7 +8,7 @@
 //! populated lazily on first CSSOM access; on every entry the handler
 //! checks the owner's source version against the cached snapshot version,
 //! and reparses on a generation change. Style owners track HTML children
-//! changed steps, and link owners use their source version. The cascade
+//! changed steps, and link owners use source identity and version. The cascade
 //! still uses the broader document versions. Deletion moves a rule into
 //! the session’s detached trees until no wrapper can reach it.
 //!
@@ -24,6 +24,8 @@
 //! childList mutation — CSSOM edits are invisible to `MutationObserver`); for `<link>`
 //! into the `LinkStylesheet` component (the void element has no text node).
 //!
+use std::sync::Arc;
+
 use elidex_css::{serialize_stylesheet, Stylesheet};
 use elidex_ecs::{EcsDom, Entity, LinkStylesheet};
 use elidex_plugin::JsValue;
@@ -49,6 +51,17 @@ pub(crate) fn sheet_version(sheet_entity: Entity, dom: &EcsDom) -> u64 {
             |_| dom.inclusive_descendants_version(sheet_entity),
             |link| link.version,
         )
+}
+
+/// A link can start at the same version after component replacement.
+/// Style owners use their caller-specific version and have no link source.
+pub(crate) fn same_source(
+    old_version: u64,
+    old: Option<&Arc<str>>,
+    version: u64,
+    source: Option<&Arc<str>>,
+) -> bool {
+    old_version == version && old.map(Arc::as_ptr) == source.map(Arc::as_ptr)
 }
 
 /// Apply `parse` to `owner`'s raw stylesheet source: `<link>` lends its
@@ -90,16 +103,23 @@ fn sync_with_ids<'a>(
     session: &'a mut SessionCore,
     dom: &mut EcsDom,
 ) -> (&'a mut CssomSheetState, &'a mut u64) {
-    let link_version = dom
+    let link = dom
         .world()
         .get::<&LinkStylesheet>(sheet_entity)
         .ok()
-        .map(|link| link.version);
-    let version = link_version.unwrap_or_else(|| dom.track_children_version(sheet_entity));
-    let needs_reparse = session
-        .cssom_sheets
-        .get(&sheet_entity)
-        .is_none_or(|s| s.snapshot_version != version);
+        .map(|link| (link.version, Arc::clone(&link.source)));
+    let (version, source) = match link {
+        Some((version, source)) => (version, Some(source)),
+        None => (dom.track_children_version(sheet_entity), None),
+    };
+    let needs_reparse = session.cssom_sheets.get(&sheet_entity).is_none_or(|s| {
+        !same_source(
+            s.snapshot_version,
+            s.link_source.as_ref(),
+            version,
+            source.as_ref(),
+        )
+    });
     if needs_reparse {
         with_owner_source(sheet_entity, dom, |css| {
             let parsed = Stylesheet::parse_with_ids(
@@ -113,6 +133,7 @@ fn sync_with_ids<'a>(
                 CssomSheetState {
                     parsed,
                     snapshot_version: version,
+                    link_source: source,
                 },
             );
         });
@@ -160,14 +181,14 @@ pub(crate) fn flush_sheet_mutation(
     // scrutinee borrow would extend into the else arm and conflict.
     let is_link = dom.world().get::<&LinkStylesheet>(sheet_entity).is_ok();
     if is_link {
-        let new_version = {
+        let (new_version, source) = {
             let mut link = dom
                 .world_mut()
                 .get::<&mut LinkStylesheet>(sheet_entity)
                 .expect("LinkStylesheet present (checked above)");
             link.source = serialized.into();
             link.version = link.version.saturating_add(1);
-            link.version
+            (link.version, Arc::clone(&link.source))
         };
         // A `<link>`-sheet CSSOM write-back is a document-visible style
         // mutation, but the raw component write above bumps no tree version —
@@ -184,6 +205,7 @@ pub(crate) fn flush_sheet_mutation(
         dom.rev_version_preserving_assignment(sheet_entity);
         if let Some(state) = session.cssom_sheets.get_mut(&sheet_entity) {
             state.snapshot_version = new_version;
+            state.link_source = Some(source);
         }
     } else {
         // Engine-internal CSSOM↔source sync: replace the <style>'s text (bumping
@@ -289,24 +311,34 @@ pub fn media_rule_matches(
             .condition_matches(id, Some(environment))
 }
 
+enum Edit<R> {
+    Changed(R),
+    Unchanged(R),
+}
+
 fn edit_sheet<R>(
     owner: Entity,
-    parent: Option<u64>,
+    target: Option<u64>,
     session: &mut SessionCore,
     dom: &mut EcsDom,
-    edit: impl FnOnce(&mut Stylesheet, &mut u64) -> Result<R, DomApiError>,
+    edit: impl FnOnce(&mut Stylesheet, &mut u64) -> Result<Edit<R>, DomApiError>,
 ) -> Result<R, DomApiError> {
-    if let Some(id) = parent.filter(|&id| session.detached_rules.get(owner, id).is_some()) {
+    let detached = target.filter(|&id| session.detached_rules.get(owner, id).is_some());
+    let result = if let Some(id) = detached {
         let ids = &mut session.cssom_next_rule_id;
-        return session
+        session
             .detached_rules
             .edit(owner, id, |tree| edit(tree, ids))
-            .expect("detached membership checked");
+            .expect("detached membership checked")?
+    } else {
+        let (state, ids) = sync_with_ids(owner, session, dom);
+        edit(&mut state.parsed, ids)?
+    };
+    if detached.is_none() && matches!(result, Edit::Changed(_)) {
+        flush_sheet_mutation(owner, session, dom);
     }
-    let (state, ids) = sync_with_ids(owner, session, dom);
-    let result = edit(&mut state.parsed, ids)?;
-    flush_sheet_mutation(owner, session, dom);
-    Ok(result)
+    let (Edit::Changed(value) | Edit::Unchanged(value)) = result;
+    Ok(value)
 }
 
 fn edit_error(error: &elidex_css::RuleEditError) -> DomApiError {
@@ -371,7 +403,7 @@ impl DomApiHandler for MediaEdit {
         }
         edit_sheet(this, Some(id), session, dom, |sheet, _| {
             sheet.tree.replace_media(id, &list);
-            Ok(JsValue::Undefined)
+            Ok(Edit::Changed(JsValue::Undefined))
         })
     }
 }
@@ -413,7 +445,7 @@ impl DomApiHandler for InsertRule {
             sheet
                 .insert_rule_at(parent, index, &rule_text, ids)
                 .map_err(|error| edit_error(&error))?;
-            Ok(JsValue::Number(index_f))
+            Ok(Edit::Changed(JsValue::Number(index_f)))
         })
     }
 }
@@ -452,6 +484,7 @@ impl DomApiHandler for DeleteRule {
         let detached = edit_sheet(this, parent, session, dom, |sheet, _| {
             sheet
                 .remove_rule_at(parent, index)
+                .map(Edit::Changed)
                 .map_err(|error| edit_error(&error))
         })?;
         let root = detached
@@ -565,8 +598,45 @@ impl DomApiHandler for RuleCssText {
     }
 }
 
-/// CSSOM §6.4.3, serialize the associated selector list. Setter is
-/// deferred to slot `#11-css-rule-selector-text-set`.
+/// CSSOM §6.4.3. Resolve the original ID after Web IDL conversion,
+/// which may have removed the rule or replaced the owner's source.
+pub struct SetRuleSelectorText;
+
+impl DomApiHandler for SetRuleSelectorText {
+    fn method_name(&self) -> &'static str {
+        "rule.selectorText.set"
+    }
+
+    fn invoke(
+        &self,
+        this: Entity,
+        args: &[JsValue],
+        session: &mut SessionCore,
+        dom: &mut EcsDom,
+    ) -> Result<JsValue, DomApiError> {
+        let Some(id) = rule_id_arg(args) else {
+            return Ok(JsValue::Undefined);
+        };
+        let text = require_string_arg(args, 1)?;
+        if !dom.world().contains(this) && session.detached_rules.get(this, id).is_none() {
+            return Ok(JsValue::Undefined);
+        }
+        edit_sheet(this, Some(id), session, dom, |sheet, _| {
+            let changed = sheet
+                .rules
+                .iter_mut()
+                .find(|rule| rule.rule_id == id)
+                .is_some_and(|rule| rule.set_selector_text(&text));
+            Ok(if changed {
+                Edit::Changed(JsValue::Undefined)
+            } else {
+                Edit::Unchanged(JsValue::Undefined)
+            })
+        })
+    }
+}
+
+/// CSSOM §6.4.3, serialize the associated selector list.
 pub struct RuleSelectorText;
 
 impl DomApiHandler for RuleSelectorText {

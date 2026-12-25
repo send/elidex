@@ -558,8 +558,8 @@ impl HostDriver for ElidexJsEngine {
         self.vm.deliver_intersection_observations();
     }
 
-    fn tick_network(&mut self) {
-        self.vm.tick_network();
+    fn deliver_arrivals(&mut self) {
+        self.vm.inner.deliver_arrivals();
     }
 
     fn sync_dirty_canvases(&mut self) {
@@ -594,8 +594,8 @@ impl HostDriver for ElidexJsEngine {
 
     // ── engine → host drain / read (per-turn) ─────────────────────────────
 
-    fn drain_worker_messages(&mut self) {
-        self.vm.drain_worker_messages();
+    fn has_deliveries(&self) -> bool {
+        self.vm.has_deliveries()
     }
 
     fn drain_sw_client_requests(&mut self) -> Vec<elidex_api_sw::SwClientRequest> {
@@ -918,9 +918,9 @@ impl Drop for ElidexJsEngine {
         // not strand the broker I/O thread + worker OS threads until process
         // exit. Runs UNBOUND: `Vm::teardown_document`'s realtime force-close is
         // `is_bound()`-gated and so is skipped here (the broker connections fall
-        // back to `NetworkHandle` Drop), but the worker OS threads ARE terminated
-        // (the registry teardown needs no binding). Idempotent: a no-op when an
-        // explicit `teardown_document` already drained the tables.
+        // back to `NetworkHandle` Drop), but the pending fetches ARE cancelled and
+        // the worker OS threads terminated (neither needs a binding). Idempotent:
+        // a no-op when an explicit `teardown_document` already drained the tables.
         //
         // GATED on the VM being UNBOUND (`!self.vm.is_bound()`). An unbound VM
         // has NULL pointers, so `Vm::teardown_document`'s internal `unbind`

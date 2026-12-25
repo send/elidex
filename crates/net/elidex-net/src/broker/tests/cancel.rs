@@ -453,7 +453,7 @@ fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
     }));
 
     // Capacity 1: fetch A's worker holds the only slot.
-    let np = spawn_network_process_with_limit(client, 1);
+    let np = spawn_network_process_with_limit(client, 1).unwrap();
     let renderer = np.create_renderer_handle();
     // Dropping `release_tx` (also on assertion unwind) un-parks worker A.
     let release_guard = release_tx;

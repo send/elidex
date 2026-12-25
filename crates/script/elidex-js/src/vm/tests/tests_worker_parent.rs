@@ -331,6 +331,34 @@ fn main_worker_terminate_uncaches_wrapper() {
     });
 }
 
+/// A thread that ends without a last message is a delivery too: the next drain
+/// releases the worker.
+#[test]
+fn a_worker_whose_thread_ends_is_released_by_the_next_delivery() {
+    with_main_vm(|vm| {
+        vm.eval(r#"globalThis.w = new Worker("data:text/javascript,self.onmessage=function(){}")"#)
+            .unwrap();
+        let entity = *vm.inner.worker_entities.values().next().unwrap();
+        let ended = vm
+            .inner
+            .worker_registry
+            .register(spawn_worker(String::new(), |_channel| {}));
+        vm.inner.worker_entities.insert(ended, entity);
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !vm.has_deliveries() {
+            assert!(Instant::now() < deadline, "the end of the thread is seen");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        vm.drain_worker_messages();
+
+        assert!(!vm.inner.worker_entities.contains_key(&ended));
+        assert!(vm.inner.worker_registry.get(ended).is_none());
+        assert_eq!(vm.inner.worker_entities.len(), 1, "the other one lives");
+        assert!(!vm.has_deliveries());
+    });
+}
+
 #[test]
 fn drain_live_set_drops_terminated_workers() {
     with_main_vm(|vm| {

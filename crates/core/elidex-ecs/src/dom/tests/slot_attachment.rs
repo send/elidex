@@ -465,6 +465,7 @@ fn hidden_slot_tracks_its_wrapper_across_an_attachment() {
         relation.first_child = None;
         relation.last_child = None;
         relation.exposed_child_count = 0;
+        relation.child_element_count = 0;
     });
     dom.prepare_slot_projections();
     assert_eq!(

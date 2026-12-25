@@ -158,6 +158,7 @@ fn check_foreign_slot_unlink(removal: ForeignSlotRemoval) {
             links.first_child = Some(first);
             links.last_child = Some(first);
             links.exposed_child_count = 1;
+            links.child_element_count = 1;
         });
     };
     if matches!(removal, ForeignSlotRemoval::BulkWithSharedChild) {
@@ -213,6 +214,7 @@ fn teardown_does_not_splice_an_unrelated_hosts_light_children() {
             links.first_child = Some(first);
             links.last_child = Some(first);
             links.exposed_child_count = 1;
+            links.child_element_count = 1;
         });
         dom.edit_slot_topology_fixture(first, |w| {
             let mut links = w.get::<&mut TreeRelation>(first).unwrap();
@@ -274,6 +276,7 @@ fn teardown_advances_a_surviving_projection_subscribers_document() {
             links.first_child = None;
             links.last_child = None;
             links.exposed_child_count = 0;
+            links.child_element_count = 0;
         });
         dom.prepare_slot_projections();
         let before = dom.inclusive_descendants_version(document);
@@ -367,6 +370,7 @@ fn observe_parent_teardown(hidden: bool) {
             rel.first_child = None;
             rel.last_child = None;
             rel.exposed_child_count = 0;
+            rel.child_element_count = 0;
         } else {
             w.get::<&mut TreeRelation>(first).unwrap().prev_sibling = Some(first);
         }
@@ -563,6 +567,7 @@ fn recovery_stamps_remote_subscriber_until_full_exclusive_preparation() {
             rel.first_child = None;
             rel.last_child = None;
             rel.exposed_child_count = 0;
+            rel.child_element_count = 0;
         });
         let peer = elem(&mut dom, "section");
         let peer_root = dom.attach_shadow(peer, ShadowRootMode::Open).unwrap();
@@ -644,6 +649,7 @@ fn fragment_finish_rejects_a_foreign_child_before_reclamation() {
         rel.first_child = Some(x);
         rel.last_child = Some(x);
         rel.exposed_child_count = 1;
+        rel.child_element_count = 1;
     });
     assert!(build.finish_detached_fragment(root, document).is_none());
     window.close();

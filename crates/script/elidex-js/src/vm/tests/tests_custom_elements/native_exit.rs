@@ -744,6 +744,19 @@ fn e16_a_write_outside_a_native_waits_for_the_checkpoint() {
     });
 }
 
+/// The delivery of the network events and the workers' messages ends with the same
+/// checkpoint.
+#[test]
+fn e16b_a_write_outside_a_native_runs_its_reaction_in_a_delivery() {
+    on_page(|vm| {
+        let x = page_entity(vm, "x");
+        write(&mut vm.inner, x, "open", "");
+        vm.inner.deliver_arrivals();
+        assert_eq!(vm.inner.element_queue_length(), 0);
+        assert_eq!(read(vm, "log.join()"), "x.open=");
+    });
+}
+
 #[test]
 fn e17_unbind_drops_the_pending_reactions() {
     let mut vm = Vm::new();

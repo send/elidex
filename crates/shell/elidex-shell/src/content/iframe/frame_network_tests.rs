@@ -1,0 +1,152 @@
+//! The network of a frame (`FrameNetwork`): every kind of document that a load can end
+//! in is built from it, and the load uses it.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use elidex_net::broker::{NetworkHandle, RendererToNetwork};
+
+use super::load::FrameNetwork;
+use super::*;
+use crate::content::test_support::{
+    base, build_test_content_state_with_network, eval, iframe_entity, url,
+};
+use crate::content::ContentState;
+use crate::net_test_support::{page_with_headers, sent_requests};
+use crate::PipelineResult;
+
+/// The attributes that give a frame each kind of document, whether the frame is at the
+/// nesting limit, and whether its document is an error document.
+const KINDS: [(&str, bool, bool); 5] = [
+    ("srcdoc='<p>x</p>'", false, false),
+    ("src='about:blank'", false, false),
+    ("", false, false),
+    ("src='data:text/html,x'", false, true),
+    ("srcdoc='<p>x</p>'", true, true),
+];
+
+/// Loads `<iframe {attributes}>` in the document of `state`.
+fn load(state: &mut ContentState, attributes: &str) {
+    eval(
+        &mut state.pipeline,
+        &format!("document.body.innerHTML = \"<iframe {attributes}></iframe>\";"),
+    );
+    assert!(rescan_iframes_by_diff(state));
+}
+
+fn frame(state: &mut ContentState) -> &mut PipelineResult {
+    let element = iframe_entity(state);
+    match &mut state.iframes.get_mut(element).unwrap().handle {
+        IframeHandle::InProcess(frame) => &mut frame.pipeline,
+        IframeHandle::OutOfProcess(_) => panic!("the frame has its own thread"),
+    }
+}
+
+/// A page with a cookie jar, over `network`, that holds a frame of one of [`KINDS`].
+fn page_with_frame(
+    network: &Rc<NetworkHandle>,
+    attributes: &str,
+    at_the_limit: bool,
+) -> ContentState {
+    let (mut state, _browser) =
+        build_test_content_state_with_network("<body></body>", base(), Rc::clone(network));
+    state.pipeline.cookie_jar = Some(Arc::new(elidex_net::CookieJar::new()));
+    if at_the_limit {
+        let runtime = &mut state.pipeline.runtime;
+        runtime.set_iframe_depth(elidex_plugin::MAX_IFRAME_DEPTH - 1);
+    }
+    load(&mut state, attributes);
+    state
+}
+
+fn silent() -> Rc<NetworkHandle> {
+    Rc::new(NetworkHandle::mock_with_responses(Vec::new()))
+}
+
+const MESSAGE: RendererToNetwork = RendererToNetwork::WebSocketClose(7);
+
+#[test]
+fn every_document_of_a_credentialless_frame_is_on_the_broker_of_the_frame() {
+    for (attributes, at_the_limit, is_error) in KINDS {
+        let name = format!("{attributes}, at the limit: {at_the_limit}");
+        let network = silent();
+        let attributes = format!("credentialless {attributes}");
+        let mut state = page_with_frame(&network, &attributes, at_the_limit);
+
+        let document = frame(&mut state);
+        assert_eq!(document.is_error_document(), is_error, "{name}");
+        assert!(document.cookie_jar.is_none(), "{name}");
+        assert!(!document.runtime.web_storage_installed(), "{name}");
+        assert!(document.network_handle.send(MESSAGE), "{name}");
+        document
+            .broker_keepalive
+            .take()
+            .expect("the broker of the frame")
+            .shutdown();
+        assert!(!document.network_handle.send(MESSAGE), "{name}");
+        assert!(network.drain_recorded_outgoing().is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn every_document_of_another_frame_is_on_the_network_of_the_parent() {
+    for (attributes, at_the_limit, is_error) in KINDS {
+        let name = format!("{attributes}, at the limit: {at_the_limit}");
+        let network = silent();
+        let mut state = page_with_frame(&network, attributes, at_the_limit);
+        let jar = state.pipeline.cookie_jar.clone().unwrap();
+
+        let document = frame(&mut state);
+        assert_eq!(document.is_error_document(), is_error, "{name}");
+        let frame_jar = document.cookie_jar.as_ref().expect("a cookie jar");
+        assert!(Arc::ptr_eq(frame_jar, &jar), "{name}");
+        // An error document has an origin of its own, and so nothing to store.
+        assert_eq!(
+            document.runtime.web_storage_installed(),
+            !is_error,
+            "{name}"
+        );
+        assert!(document.broker_keepalive.is_none(), "{name}");
+        let _ = network.drain_recorded_outgoing();
+        document.network_handle.send(MESSAGE);
+        assert_eq!(
+            network.drain_recorded_outgoing(),
+            ["WebSocketClose(7)"],
+            "{name}"
+        );
+    }
+}
+
+/// The document of a URL has its own thread here, so the load is what can be seen: the
+/// network of the parent would answer it.
+#[test]
+fn the_load_of_a_frame_uses_the_network_of_the_frame() {
+    // A local address, which the network of a `credentialless` frame does not reach.
+    let target = url("http://127.0.0.1:9/page");
+    for credentialless in [true, false] {
+        let network = page_with_headers(&target, &[], "<p>x</p>");
+        let attribute = if credentialless { "credentialless" } else { "" };
+        let mut state = page_with_frame(&network, &format!("{attribute} src='{target}'"), false);
+
+        if credentialless {
+            assert!(sent_requests(&network).is_empty());
+            assert!(frame(&mut state).is_error_document());
+        } else {
+            assert_eq!(sent_requests(&network), [format!("GET {target}")]);
+        }
+        state.iframes.destroy_all();
+    }
+}
+
+#[test]
+fn a_frame_whose_broker_cannot_be_started_has_no_network() {
+    let network = FrameNetwork::own(Err(std::io::Error::other("no thread")));
+    assert_eq!(
+        network.handle.client_id(),
+        NetworkHandle::disconnected().client_id()
+    );
+    assert!(!network.handle.send(MESSAGE));
+    assert!(network.cookie_jar.is_none());
+    assert!(network.web_storage.is_none());
+    assert!(network.broker.is_none());
+}

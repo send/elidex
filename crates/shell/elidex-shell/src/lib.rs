@@ -257,7 +257,8 @@ pub struct PipelineResult {
     /// Whether the load of this document followed a redirect
     /// (`LoadedDocument::redirected`).
     pub redirected: bool,
-    /// Network handle for communicating with the Network Process broker.
+    /// This document's own handle at the Network Process broker, the one its VM
+    /// has. No other document reads it, and it ends with the document.
     /// `disconnected()` when no broker is available (standalone tests).
     pub network_handle: Rc<elidex_net::broker::NetworkHandle>,
     /// The document's cookie jar (a shared cross-cutting session resource,
@@ -280,8 +281,11 @@ pub struct PipelineResult {
     /// `Navigate` rebuild rather than reading it back. `None` on a top-level
     /// document / no referrer.
     pub referrer: Option<url::Url>,
-    /// Keeps the broker thread alive for standalone pipelines.
-    /// `None` when the App owns the broker (normal tab mode).
+    /// The broker behind `network_handle` if the App does not own it: that of a
+    /// standalone pipeline or of a `credentialless` frame. `None` in normal tab mode.
+    ///
+    /// Declared after `runtime` and `network_handle`, so that the handles are
+    /// dropped before it: dropping it ends the broker's thread.
     #[allow(dead_code)]
     pub(crate) broker_keepalive: Option<elidex_net::broker::NetworkProcessHandle>,
     /// CSS property registry (cached to avoid re-creation on each re-render).
@@ -526,10 +530,10 @@ impl PipelineResult {
     }
 
     /// Run the tasks this document's script left queued, if there are any, and
-    /// say whether there were.  An embedded document needs this once per loop
-    /// turn: it has no network tick, and a rendering update only queues
-    /// (HTML §8.1.7.3: the update is one task, and the tasks it queues are
-    /// later ones).
+    /// say whether there were.  A rendering update only queues (HTML §8.1.7.3:
+    /// the update is one task, and the tasks it queues are later ones).
+    /// `run_turn` runs them with the other work of a turn; this is the
+    /// step for tasks alone.
     ///
     /// After [`Self::eval_script`] or [`Self::drain_timers`], call once per
     /// host turn until this returns false. A listener can keep posting forever.
@@ -634,43 +638,6 @@ impl PipelineResult {
         unsafe {
             self.runtime.with_bound(&mut ctx, |engine, ctx| {
                 engine.deliver_sw_client_update(update);
-                engine.drain_reactions(ctx);
-            });
-        }
-    }
-
-    /// Deliver any parent-side dedicated/shared worker `postMessage`s that
-    /// arrived since the last turn, in ONE batch bracket (§4.1). Assume-bound
-    /// (it dispatches at the bound VM's `Worker` objects); `drain_reactions`
-    /// follows the bracket contract, draining the microtask + CE reactions the
-    /// `message` handlers produced.
-    #[allow(unsafe_code)]
-    pub fn drain_worker_messages(&mut self) {
-        self.bind_layout_reader();
-        let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
-        // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
-        unsafe {
-            self.runtime.with_bound(&mut ctx, |engine, ctx| {
-                engine.drain_worker_messages();
-                engine.drain_reactions(ctx);
-            });
-        }
-    }
-
-    /// Advance the network/event-loop turn for THIS document, in ONE batch
-    /// bracket (§4.1): settle resolved `fetch()` promises, dispatch
-    /// `WebSocket` / `EventSource` messages, and run a microtask checkpoint —
-    /// the engine-native fused step. Assume-bound (it dispatches at the bound
-    /// VM's realtime wrappers); `drain_reactions` follows the bracket contract,
-    /// draining the microtask + CE reactions the message handlers produced.
-    #[allow(unsafe_code)]
-    pub fn tick_network(&mut self) {
-        self.bind_layout_reader();
-        let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
-        // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
-        unsafe {
-            self.runtime.with_bound(&mut ctx, |engine, ctx| {
-                engine.tick_network();
                 engine.drain_reactions(ctx);
             });
         }
