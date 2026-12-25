@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use elidex_layout::HitTestQuery;
 use elidex_navigation::DrainCoordinator;
 use elidex_net::broker::NetworkHandle;
-use elidex_plugin::{LayoutBox, Point};
+use elidex_plugin::{LayoutBox, Point, Vector};
 use elidex_script_session::HostDriver;
 
 use super::navigation::{handle_navigate, HistoryCursorOp};
@@ -33,6 +33,7 @@ const PAGE: &str = r#"<a id="link" style="display: block" href="/x">next</a>
     <form action="/x"><button id="get" name="b" value="v">get</button></form>
     <form action="/x" method="post"><button id="post">post</button></form>
     <div id="x"></div>"#;
+const TALL: &str = r#"<body style="margin: 0"><div id="x" style="height: 5000px"></div></body>"#;
 
 /// History `[FIRST, base(), LAST]` with the cursor on `base()`, whose document is
 /// `html`. The network records the requests and answers none.
@@ -112,7 +113,7 @@ struct Sent {
 impl Sent {
     fn add(&mut self, message: ContentToBrowser) {
         match message {
-            ContentToBrowser::UrlChanged(url) => self.urls.push(url.into()),
+            ContentToBrowser::UrlChanged { url, .. } => self.urls.push(url.into()),
             ContentToBrowser::NavigationFailed { url, .. } => self.failed.push(url.into()),
             ContentToBrowser::StorageChanged { key, .. } => self.storage_keys.push(key),
             ContentToBrowser::NavigationState {
@@ -461,6 +462,33 @@ fn an_unknown_scheme_commits_an_error_document() {
     );
     assert_eq!(entries(&state), [FIRST, base().as_str(), "foo:x"]);
     assert_eq!(sent(&browser).failed, ["foo:x"]);
+}
+
+/// The entry keeps the scroll offset of its page while an error document stands for it.
+#[test]
+fn a_failed_load_keeps_the_scroll_offset_of_the_entry() {
+    let scrolled = Vector::new(0.0, 500.0);
+    // A reload fails.
+    let (mut state, _browser) = in_the_middle(TALL);
+    state.viewport_scroll.scroll_offset = scrolled;
+    send(&mut state, BrowserToContent::Reload);
+    serve_page(&mut state, &base(), TALL);
+    send(&mut state, BrowserToContent::Reload);
+    assert_eq!(state.pipeline.url, Some(base()));
+    assert_eq!(state.viewport_scroll.scroll_offset, scrolled);
+
+    // The way back to the page fails.
+    let (mut state, _browser) = in_the_middle(TALL);
+    state.viewport_scroll.scroll_offset = scrolled;
+    serve_page(&mut state, &url(MISSING), "<p>next</p>");
+    send(&mut state, BrowserToContent::Navigate(url(MISSING)));
+    send(&mut state, BrowserToContent::GoBack);
+    assert_eq!(state.nav_controller.current_index(), 1);
+    assert_eq!(state.viewport_scroll.scroll_offset, Vector::new(0.0, 0.0));
+    serve_page(&mut state, &base(), TALL);
+    send(&mut state, BrowserToContent::Reload);
+    assert_eq!(state.pipeline.url, Some(base()));
+    assert_eq!(state.viewport_scroll.scroll_offset, scrolled);
 }
 
 /// The document that is left hands on the storage changes it queued, once.

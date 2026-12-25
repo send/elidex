@@ -127,7 +127,6 @@ pub(crate) fn error_document(
 
 impl crate::PipelineResult {
     /// Whether the document is an [`error_document`].
-    #[cfg(test)]
     pub(crate) fn is_error_document(&self) -> bool {
         self.dom.is_error_document(self.document)
     }

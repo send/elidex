@@ -673,8 +673,13 @@ fn same_document_step(
 /// `commit_index`) — so a capture placed after that reset would persist the top of
 /// the page. `set_current_scroll` writes the CURRENT entry: the cursor has not
 /// moved (peek does not commit). Auto mode only (the `Manual`-mode suppression is
-/// `#11-history-scroll-restoration-manual-mode`).
+/// `#11-history-scroll-restoration-manual-mode`). An error document saves nothing
+/// (HTML §7.4.5 *attempt to populate the history entry's document*, step 5.4.3): its
+/// entry keeps the offset of the document that was there before.
 fn capture_scroll_on_leave(state: &mut ContentState) {
+    if state.pipeline.is_error_document() {
+        return;
+    }
     let offset = state.viewport_scroll.scroll_offset;
     state
         .nav_controller

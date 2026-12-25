@@ -174,7 +174,10 @@ impl ContentState {
 
     /// Send URL change notification to the browser thread (+ wake).
     fn send_url_changed(&self, url: &url::Url) {
-        self.notify_browser(ContentToBrowser::UrlChanged(url.clone()));
+        self.notify_browser(ContentToBrowser::UrlChanged {
+            url: url.clone(),
+            error_document: self.pipeline.is_error_document(),
+        });
     }
 
     /// Send a window-title change to the browser thread (+ wake). The single

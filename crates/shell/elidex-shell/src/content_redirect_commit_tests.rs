@@ -43,7 +43,7 @@ fn notifications(
     let (mut urls, mut titles) = (Vec::new(), Vec::new());
     while let Ok(msg) = browser.try_recv() {
         match msg {
-            ContentToBrowser::UrlChanged(url) => urls.push(url),
+            ContentToBrowser::UrlChanged { url, .. } => urls.push(url),
             ContentToBrowser::TitleChanged(t) => titles.push(t),
             _ => {}
         }
