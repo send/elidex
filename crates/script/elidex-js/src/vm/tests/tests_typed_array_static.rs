@@ -555,3 +555,52 @@ fn typed_array_from_invokes_iterator_getter_exactly_once() {
         1.0
     );
 }
+
+// `[[Construct]]` of a bound function (§10.4.1.2 step 5) reads `prototype`
+// from the target, not from the bound function.
+
+#[test]
+fn bound_typed_array_constructor_gives_the_target_prototype() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var Bound = Uint8Array.bind(null); \
+         Object.getPrototypeOf(Bound.of(1)) === Uint8Array.prototype && \
+         Object.getPrototypeOf(Bound.from([1])) === Uint8Array.prototype;"
+    ));
+}
+
+#[test]
+fn twice_bound_typed_array_constructor_gives_the_target_prototype() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var Bound = Uint8Array.bind(null).bind(null); \
+         Object.getPrototypeOf(Bound.of(1)) === Uint8Array.prototype;"
+    ));
+}
+
+#[test]
+fn bound_species_constructor_gives_the_target_prototype() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var a = new Uint8Array([1, 2]); \
+         var species = {}; \
+         species[Symbol.species] = Int16Array.bind(null); \
+         a.constructor = species; \
+         var m = a.map(function (x) { return x; }); \
+         Object.getPrototypeOf(m) === Int16Array.prototype && m.length === 2;"
+    ));
+}
+
+#[test]
+fn own_prototype_of_a_bound_typed_array_constructor_is_not_read() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var Bound = Uint8Array.bind(null); \
+         Object.defineProperty(Bound, 'prototype', { value: {} }); \
+         Object.getPrototypeOf(Bound.of(1)) === Uint8Array.prototype;"
+    ));
+}

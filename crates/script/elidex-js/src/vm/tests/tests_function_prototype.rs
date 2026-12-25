@@ -573,3 +573,13 @@ fn bind_propagates_a_throwing_length_getter() {
     let later = vm.eval("(function (a) { return a; }).bind(null)(3) === 3;");
     assert_eq!(later.unwrap(), JsValue::Boolean(true));
 }
+
+#[test]
+fn new_of_a_bound_derived_class_uses_the_target_prototype() {
+    assert!(super::eval_bool(
+        "class A {}
+         class B extends A {}
+         var o = new (B.bind(null))();
+         Object.getPrototypeOf(o) === B.prototype && o instanceof B;"
+    ));
+}
