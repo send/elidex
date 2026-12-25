@@ -885,6 +885,10 @@ mod fragment_nav_tests;
 mod viewport_tests;
 
 #[cfg(test)]
+#[path = "../device_facts_tests.rs"]
+mod device_facts_tests;
+
+#[cfg(test)]
 #[path = "../content_event_path_window_tests.rs"]
 mod event_path_window_tests;
 
