@@ -111,7 +111,6 @@ fn disassemble_function(func: &CompiledFunction, name: &str, out: &mut String, i
                     | Op::JumpIfFalse
                     | Op::JumpIfNullish
                     | Op::JumpIfNotNullish
-                    | Op::DefaultIfUndefined
             ) =>
             {
                 if pc + 5 <= func.bytecode.len() {

@@ -677,6 +677,11 @@ fn place_substitution_and_css_wide_values() {
     for (name, value, expected) in [
         ("place-items", "safe center", "safe center"),
         ("place-self", "auto end", "auto end"),
+        ("place-items", "last baseline", "last baseline"),
+        ("place-self", "baseline last", "last baseline"),
+        ("place-items", "safe flow-start", "safe flow-start"),
+        ("place-self", "flex-start", "flex-start"),
+        ("place-items", "safe stretch", "normal"),
         ("place-content", "last baseline", "last baseline"),
         ("place-content", "baseline start", "baseline"),
         (
@@ -698,4 +703,26 @@ fn place_substitution_and_css_wide_values() {
         "safe center end"
     );
     assert_eq!(serialize_resolved_value("place-self", &style), "auto");
+}
+
+#[test]
+fn computed_grid_lengths_keep_both_terms() {
+    for name in [
+        "grid-template-columns",
+        "grid-template-rows",
+        "grid-auto-columns",
+        "grid-auto-rows",
+    ] {
+        for track in [
+            "calc(50% - 10px)",
+            "minmax(calc(10% + 5px), 1fr)",
+            "fit-content(calc(50% - 10px))",
+        ] {
+            assert_eq!(
+                computed_custom(&format!("{name}:{track}"), name),
+                track,
+                "{name}"
+            );
+        }
+    }
 }

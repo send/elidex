@@ -345,9 +345,8 @@ fn navigator_cookie_enabled_true_at_about_blank_with_jar() {
     // §8.10.1.5: "the user agent attempts to handle cookies"), NOT per-document
     // write-eligibility. A cookie-capable session (a jar bound) reports `true`
     // even at host-less `about:blank` — matching the A3 design
-    // SSoT (independent of the current document's origin). The host-less
-    // `document.cookie` write behavior is the separate
-    // `#11-cookie-opaque-origin-securityerror` concern, not this signal. This
+    // SSoT (independent of the current document's origin). What
+    // `document.cookie` answers there is HTML §3.1.4's, not this signal. This
     // guards against re-narrowing `cookieEnabled` by host (a reverted R1 attempt).
     let mut vm = Vm::new();
     let mut session = SessionCore::new();

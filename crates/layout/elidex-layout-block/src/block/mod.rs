@@ -27,10 +27,7 @@ use elidex_text::FontDatabase;
 
 use crate::{sanitize_border, LayoutInput, MAX_LAYOUT_DEPTH};
 
-pub use children::{
-    flow_child, shift_descendants, shift_descendants_excluding_own_fragments, stack_block_children,
-    FlowChild, StackResult,
-};
+pub use children::{flow_child, shift_descendants, stack_block_children, FlowChild, StackResult};
 pub use inline_geometry::{inline_geometry, InlineGeometry};
 pub use margin::resolve_margin;
 
@@ -574,7 +571,7 @@ pub fn layout_block_inner(
         layout_generation: 0,
     };
 
-    dom.set_layout_box(entity, lb.clone());
+    dom.put_output(entity, lb.clone(), input.placement());
 
     if intrinsic.is_some() {
         return lb.into();

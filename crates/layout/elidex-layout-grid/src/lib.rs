@@ -35,7 +35,7 @@ use elidex_layout_block::{
 };
 use elidex_plugin::{
     AlignContent, AlignItems, EdgeSizes, GridAutoFlow, GridLine, GridTrackList, JustifyContent,
-    JustifyItems, LayoutBox, Point, Rect, Size, TrackSize, WritingModeContext,
+    LayoutBox, Point, Rect, Size, TrackSize, WritingModeContext,
 };
 
 use helpers::{
@@ -78,7 +78,10 @@ struct GridItem {
     inline_safety: Option<elidex_plugin::AlignmentSafety>,
     block_safety: Option<elidex_plugin::AlignmentSafety>,
     /// Justify-self for this item.
-    justify: JustifyItems,
+    justify: AlignItems,
+    /// Resolves self-start/end on either physical axis, including orthogonal items.
+    self_flow: WritingModeContext,
+    has_auto_margin: bool,
     /// Max-content size from initial layout (at container width).
     content_size: Size,
     /// Min-content size from narrow-probe layout.
@@ -196,6 +199,7 @@ pub fn layout_grid(
                 margin,
                 layout_generation: input.layout_generation,
             },
+            input.placement(),
         )
         .into();
     }
@@ -544,7 +548,7 @@ pub fn layout_grid(
         first_baseline,
         layout_generation: 0,
     };
-    dom.set_layout_box(entity, lb.clone());
+    dom.put_output(entity, lb.clone(), input.placement());
 
     // --- 15. Layout positioned descendants ---
     // CSS Grid 2 §10.1: Grid containers establish containing blocks for abs-pos

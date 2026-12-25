@@ -29,9 +29,9 @@ use elidex_script_session::{apply_set_attribute, DomApiError, DomApiHandler, Ses
 
 /// Resolve `entity`'s effective base URL for `href` resolution.
 ///
-/// - `<base>` receivers: the document's FALLBACK base URL (currently
-///   [`about_blank_url`](elidex_ecs::about_blank_url) in elidex's stub; will become the document
-///   URL once `#11-document-url-real-navigation` lands).  Per WHATWG
+/// - `<base>` receivers: the node document's FALLBACK base URL (its about
+///   base URL, or [`about_blank_url`](elidex_ecs::about_blank_url) in elidex's stub, which becomes
+///   the document URL once `#11-document-base-url` lands).  Per WHATWG
 ///   HTML §4.2.3 IDL `href` getter, `<base>.href` parses the raw href
 ///   against the document's fallback (NOT the document base URL —
 ///   that would be recursive — and NOT the element's own
@@ -46,7 +46,11 @@ use elidex_script_session::{apply_set_attribute, DomApiError, DomApiHandler, Ses
 ///   reflects any installed `<base>` per HTML §2.4.3).
 fn effective_base_url(dom: &EcsDom, entity: Entity) -> Url {
     if dom.is_base_element(entity) {
-        return elidex_ecs::about_blank_url();
+        return dom
+            .node_document(entity)
+            .map_or_else(elidex_ecs::about_blank_url, |doc| {
+                crate::element::document_base::fallback_base_url(dom, doc)
+            });
     }
     // HTML §2.4.3: the document base URL of the element's node document.
     crate::element::document_base::node_document_base_url(dom, entity)

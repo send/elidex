@@ -404,10 +404,12 @@ impl ScriptEngine for ElidexJsEngine {
             id
         };
         let mut g = self.vm.push_temp_root(JsValue::Object(event_obj_id));
-        let called = g.call(
+        let called = g.call_event_listener(
             listener_obj_id,
-            JsValue::Object(current_wrapper),
-            &[JsValue::Object(event_obj_id)],
+            current_wrapper,
+            event_obj_id,
+            is_handler,
+            crate::vm::VmInner::call,
         );
         drop(g);
         // A standalone call has no dispatch frame or listener checkpoint.
@@ -416,7 +418,7 @@ impl ScriptEngine for ElidexJsEngine {
         }
         // WHATWG DOM §2.9 *inner invoke* step 2.13.1: a listener that throws
         // is reported through `VmInner::report_exception`.
-        called.map(|_| ()).map_err(|err| {
+        called.map_err(|err| {
             self.vm.inner.report_exception("JS Listener Error", &err);
             ScriptFailure
         })
@@ -512,14 +514,13 @@ impl HostDriver for ElidexJsEngine {
 
     #[allow(unsafe_code)]
     unsafe fn teardown_document(&mut self, ctx: &mut ScriptContext<'_>) {
-        // Bind so the realtime force-close (needs the live `NetworkHandle` + the
-        // `is_bound()` gate) and the worker wrapper-uncache (needs wrapper access)
-        // run WHILE BOUND; `Vm::teardown_document` calls `unbind()` itself as its
-        // final step, leaving the VM unbound.
+        // Inside the one bracket form, so a panic in the release leaves the VM
+        // unbound like any other bracket. The release runs WHILE BOUND: the
+        // realtime force-close is gated on `is_bound()`.
         // SAFETY: forwarded from `HostDriver::teardown_document`'s `# Safety`
-        // contract — `ctx` stays valid + unaliased for this call.
-        unsafe { self.bind(ctx) };
-        self.vm.teardown_document();
+        // contract — `ctx` stays valid + unaliased for this call, and the
+        // closure does not touch it.
+        unsafe { self.with_bound(ctx, |engine, _| engine.vm.release_document_state()) }
     }
 
     #[allow(unsafe_code)]
@@ -940,3 +941,6 @@ impl Drop for ElidexJsEngine {
         }
     }
 }
+
+#[cfg(test)]
+mod tests_handler_return;

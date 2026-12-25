@@ -349,6 +349,75 @@ impl super::super::VmInner {
         }
     }
 
+    /// The API base URL of this realm's settings object, against which a
+    /// relative URL is parsed.
+    ///
+    /// In a Window with a bound Document it is the engine-independent
+    /// [`elidex_dom_api::api_base_url`] of that Document (HTML §7.2.2.6);
+    /// in a worker, or with no Document bound, it is the current URL.
+    pub(crate) fn api_base_url(&self) -> Url {
+        let document_url = &self.navigation.current_url;
+        let bound = self.host_data.as_deref().and_then(|hd| {
+            hd.document_entity_opt()
+                .map(|document| (hd.dom_shared(), document))
+        });
+        match (&self.global_scope_kind, bound) {
+            (super::super::GlobalScopeKind::Window, Some((dom, document))) => {
+                elidex_dom_api::api_base_url(dom, document, document_url)
+            }
+            _ => document_url.clone(),
+        }
+    }
+
+    /// Whether the environment of this realm's Window is a secure context, as
+    /// [`elidex_dom_api::is_secure_context`] answers for the bound Document;
+    /// `false` with no Document bound.
+    pub(crate) fn window_is_secure_context(&self) -> bool {
+        self.host_data.as_deref().is_some_and(|hd| {
+            hd.document_entity_opt().is_some_and(|document| {
+                elidex_dom_api::is_secure_context(
+                    hd.dom_shared(),
+                    document,
+                    &self.navigation.current_url,
+                )
+            })
+        })
+    }
+
+    /// The referrer source of a request that this realm makes, before
+    /// stripping (Referrer Policy §8.3 step 3, "client"); `None` for no
+    /// referrer.
+    ///
+    /// In a Window: none if the origin of its Document is opaque (step 2.2),
+    /// else [`elidex_dom_api::referrer_source_url`] of the bound Document
+    /// (steps 2.3 and 2.4). In a worker: `current_url`, whatever its origin
+    /// (step 3 takes the creation URL).
+    pub(crate) fn referrer_source(&self) -> Option<Url> {
+        let document_url = &self.navigation.current_url;
+        if !matches!(
+            self.global_scope_kind,
+            super::super::GlobalScopeKind::Window
+        ) {
+            return Some(document_url.clone());
+        }
+        if matches!(
+            self.document_origin(),
+            elidex_plugin::SecurityOrigin::Opaque(_)
+        ) {
+            return None;
+        }
+        let bound = self.host_data.as_deref().and_then(|hd| {
+            hd.document_entity_opt()
+                .map(|document| (hd.dom_shared(), document))
+        });
+        Some(match bound {
+            Some((dom, document)) => {
+                elidex_dom_api::referrer_source_url(dom, document, document_url)
+            }
+            None => document_url.clone(),
+        })
+    }
+
     /// The origin STRING that partitions origin-scoped storage (WHATWG
     /// "obtain a storage key"), derived from the canonical [`Self::document_origin`]
     /// resolver — **not** `current_url.origin()` (S1b §5): a sandboxed iframe has a

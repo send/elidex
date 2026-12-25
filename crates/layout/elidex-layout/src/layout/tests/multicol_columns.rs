@@ -559,9 +559,9 @@ fn boxes_that_were_something_else() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x82 | 0,0 200x81 | 200,0 200x82",
-            "E 200,0 200x82",
-            "W 201,1 198x80",
-            "blocks x 201 y 1 21 41 61 1 21 41 61",
+            "E 200,0 200x82 | 0,0 200x81 | 200,0 200x82",
+            "W 201,1 198x80 | 1,1 198x80 | 201,1 198x80",
+            "blocks x 1 y 1 21 41 61; x 201 y 1 21 41 61",
         ],
     );
     let info = page
@@ -569,8 +569,7 @@ fn boxes_that_were_something_else() {
         .world()
         .get::<&elidex_plugin::MulticolInfo>(page.named("E"))
         .is_ok();
-    // So a reader takes the direction of the columns from the container that a fragment names.
-    assert!(info, "E keeps what it had as a multicol");
+    assert!(!info, "E is no multicol, and has no record of one");
 
     // `#11-resumed-flex-grid-table-one-row-per-fragment`.
     let content = div("C", "transform:rotate(180deg)", div("F", "", blocks(10)));
@@ -578,6 +577,6 @@ fn boxes_that_were_something_else() {
     page.lay_out();
     page.restyle("F", "display:flex;flex-direction:column");
     page.lay_out();
-    differences.check("36", &page.report(), &["M 0,0 400x100", "C 3000,0 200x200 | 0,0 200x100 | 200,0 200x120 | 400,0 200x140 | 600,0 200x160 | 800,0 200x180 | 1000,0 200x200", "F 3000,0 200x200", "blocks x 3000 y 0 20 40 60 80 100 120 140 160 180"]);
+    differences.check("36", &page.report(), &["M 0,0 400x100", "C 1000,0 200x200 | 0,0 200x100 | 200,0 200x120 | 400,0 200x140 | 600,0 200x160 | 800,0 200x180 | 1000,0 200x200", "F 1000,0 200x200", "blocks x 1000 y 0 20 40 60 80 100 120 140 160 180"]);
     differences.done();
 }

@@ -58,7 +58,6 @@ impl VmInner {
             ("padEnd", native_string_pad_end),
             ("concat", native_string_concat),
             ("replaceAll", native_string_replace_all),
-            ("split", native_string_split),
             ("startsWith", native_string_starts_with),
             ("endsWith", native_string_ends_with),
             ("replace", native_string_replace),
@@ -108,6 +107,13 @@ impl VmInner {
                 super::natives_string::native_string_to_well_formed,
                 0,
             ),
+            (
+                proto_id,
+                "matchAll",
+                super::natives_regexp::protocol::native_string_match_all,
+                1,
+            ),
+            (proto_id, "split", native_string_split, 2),
             (ctor_id, "raw", super::natives_string::native_string_raw, 1),
         ] {
             let id = self.create_native_with_arity(name, func, arity);
@@ -286,17 +292,49 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(exec)),
             PropertyAttrs::METHOD,
         );
-        let replace = self.create_native_with_arity(
-            "[Symbol.replace]",
-            super::string_replace::regexp::replace,
-            2,
-        );
-        self.define_shaped_property(
-            proto_id,
-            PropertyKey::Symbol(self.well_known_symbols.replace),
-            PropertyValue::Data(JsValue::Object(replace)),
-            PropertyAttrs::METHOD,
-        );
+        let symbols = &self.well_known_symbols;
+        let methods = [
+            (
+                symbols.r#match,
+                "[Symbol.match]",
+                super::natives_regexp::protocol::match_method as NativeFn,
+                1,
+            ),
+            (
+                symbols.search,
+                "[Symbol.search]",
+                super::natives_regexp::protocol::search_method,
+                1,
+            ),
+            (
+                symbols.replace,
+                "[Symbol.replace]",
+                super::string_replace::regexp::replace,
+                2,
+            ),
+            (
+                symbols.match_all,
+                "[Symbol.matchAll]",
+                super::natives_regexp::iteration::match_all,
+                1,
+            ),
+            (
+                symbols.split,
+                "[Symbol.split]",
+                super::natives_regexp::iteration::split,
+                2,
+            ),
+        ];
+        for (i, (symbol, name, function, arity)) in methods.into_iter().enumerate() {
+            let id = self.create_native_with_arity(name, function, arity);
+            self.regexp_protocols[i] = Some(id);
+            self.define_shaped_property(
+                proto_id,
+                PropertyKey::Symbol(symbol),
+                PropertyValue::Data(JsValue::Object(id)),
+                PropertyAttrs::METHOD,
+            );
+        }
         self.install_regexp_constructor(proto_id);
         self.install_regexp_accessors(proto_id);
         self.regexp_prototype = Some(proto_id);
@@ -388,6 +426,9 @@ impl VmInner {
             ("isConcatSpreadable", wk.is_concat_spreadable),
             ("replace", wk.replace),
             ("match", wk.r#match),
+            ("search", wk.search),
+            ("matchAll", wk.match_all),
+            ("split", wk.split),
             ("unscopables", wk.unscopables), // ECMA-262 §20.4.2.18
         ];
         for (prop_name, sid) in well_known_props {

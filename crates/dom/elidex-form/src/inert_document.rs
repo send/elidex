@@ -197,20 +197,15 @@ pub fn parse_into_inert_document(
     // URLs against the CALLER's page, not `about:blank`. Like FCS this is a PURE
     // component attach (NO script reactions), safe inside the suppressed window.
     //
-    // BOUNDARY (`#11-document-url-real-navigation`): `caller_base_url` is a
-    // one-shot SEED for `DocumentBaseUrl` only — it is NOT stored as this
-    // document's URL fact. The OTHER base-URL consumers that fall back to a
-    // document URL therefore still see `about:blank` for this throwaway
-    // document: the `<base>.href` IDL getter (`href_accessor::effective_base_url`)
+    // BOUNDARY (`#11-document-base-url`): `caller_base_url` is a one-shot SEED
+    // for `DocumentBaseUrl` only — it is NOT stored as this document's URL fact.
+    // This document has no `AboutBaseUrl`, so `fallback_base_url` is
+    // `about:blank` for it, and that is what the other readers of the fallback
+    // take: the `<base>.href` IDL getter (`href_accessor::effective_base_url`)
     // and any POST-return `<base>` insert/remove/attribute reconcile (the live
-    // `BaseUrlMaintainer` arms all fall back to `about_blank_url()`). So
-    // §8.5.1 step 2 ("the new Document's URL is the caller's") is applied to
-    // `baseURI` but only PARTIALLY to those derived paths. The full fix is the
-    // engine-wide document-URL-as-stored-fact graduation — shared with the page
-    // document (which carries the same `about:blank` stub) and owned by that
-    // slot, NOT this DOMParser slice (a DOMParser-only `DocumentUrl` component
-    // would be a strangler half-migration). VM ≥ boa is preserved (boa never
-    // stored a document URL either). Codex R4-F1.
+    // `BaseUrlMaintainer` arms). So §8.5.1 step 2 ("the new Document's URL is
+    // the caller's") is applied to `baseURI` but only PARTIALLY to those derived
+    // paths.
     elidex_dom_api::initialize_base_url_for_document(dom, doc, caller_base_url);
 
     if let Some(dispatcher) = saved_dispatcher {

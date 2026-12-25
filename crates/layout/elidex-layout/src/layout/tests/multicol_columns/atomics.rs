@@ -216,3 +216,41 @@ fn atomics_in_a_multicol_that_was_put_off() {
     );
     pages.done();
 }
+
+/// Atomics of a run that is not that of a child of the container, or has another writing mode
+/// than the columns.
+#[test]
+fn atomics_of_other_runs() {
+    let mut pages = Differences::default();
+    let below = |count| div("C", "", paragraph("", run(count, two(""))));
+    pages.atomics("below a child", &filled(2), below(10), &[FIRST, SECOND]);
+    pages.atomics(
+        "below a child, three columns",
+        &filled(3),
+        below(15),
+        &[FIRST, SECOND],
+    );
+    // Its lines are in no flow: `#11-multicol-direct-inline-flow`.
+    pages.atomics(
+        "in the container",
+        &filled(2),
+        run(10, two("")),
+        &[
+            "A 10,20 20x20, child 15,20 10x10, line []",
+            "B 210,20 20x20, child 215,20 10x10, line []",
+        ],
+    );
+    // All of the paragraph belongs in the first column, so `B` at 10,120:
+    // `#11-multicol-breaks-orthogonal-block-along-its-own-lines`.
+    pages.atomics(
+        "a horizontal paragraph in vertical columns",
+        "columns:2;column-gap:0;column-fill:auto;width:100px;height:400px;\
+         writing-mode:vertical-lr",
+        paragraph("writing-mode:horizontal-tb", run(10, two(""))),
+        &[
+            "A 10,20 20x20, child 15,20 10x10, line [0.0, 10.0, 30.0]",
+            "B 10,220 20x20, child 15,220 10x10, line [0.0, 10.0, 30.0]",
+        ],
+    );
+    pages.done();
+}

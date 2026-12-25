@@ -27,10 +27,11 @@ use crate::{
     DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH,
 };
 
+mod document_end;
+pub(crate) use document_end::QueuedForOthers;
 pub(crate) mod error_document;
 mod lifecycle;
 use lifecycle::dispatch_lifecycle_events;
-pub(crate) use lifecycle::dispatch_unload_events;
 
 /// Frame state installed on the JS bridge **before the first eval**. It bundles
 /// two concerns that share the same pre-eval install point but not the same
@@ -68,14 +69,29 @@ pub struct PreEvalFrameState {
     /// (`apply_sandbox_origin`, predates S5-4b); `PreEvalFrameState` only carries
     /// the flag so `Navigate` stays consistent with the initial load.
     pub credentialless: bool,
-    /// The document's referrer — the parent document URL for an iframe (WHATWG
-    /// HTML §4.8.5). Installed at the same pre-eval chokepoint as origin/flags
+    /// The document's `document.referrer`, computed for an iframe from its
+    /// parent's referrer source. It is not the referrer source of the
+    /// document's own requests (`srcdoc_referrer_source`, or the document's
+    /// URL). Installed at the same pre-eval chokepoint as origin/flags
     /// so the initial scripts read a populated `document.referrer` instead of
     /// `""`. `None` = no referrer (top-level, or parent has no URL). Already a
     /// parsed `url::Url` (the `compute_referrer` output is parsed once at the
     /// construction site) so the pre-eval seam hands it to the engine's
     /// `set_navigation_referrer(Option<url::Url>)` without re-parsing.
     pub referrer: Option<url::Url>,
+    /// The document's about base URL (HTML §3.1.1): the creator's API base URL
+    /// as it was when the navigation started (HTML §7.4.2.2 *navigate* steps
+    /// 6.4 and 25.5.2). `Some` for an `about:blank` or `about:srcdoc` document
+    /// only.
+    pub about_base_url: Option<url::Url>,
+    /// The top-level creation URL of the frame's Document (HTML §7.5.1 *create
+    /// and initialize a Document object* steps 11.7 and 11.9.2). `Some` for
+    /// every frame.
+    pub top_level_creation_url: Option<url::Url>,
+    /// The referrer source of an iframe `srcdoc` document's requests (Referrer
+    /// Policy §8.3 step 3, "client", steps 2.3 and 2.4). `Some` for a `srcdoc`
+    /// document only.
+    pub srcdoc_referrer_source: Option<url::Url>,
 }
 
 /// Flush pending DOM mutations, then deliver the resulting records to the
@@ -214,6 +230,17 @@ fn prepare_script_runtime(
         // B23: `.bridge().set_*` → trait methods (1:1 name/signature).
         runtime.set_sandbox_flags(state.sandbox_flags);
         runtime.set_origin(state.origin);
+        // Installed with the origin, so that it is there before the first
+        // script and before any `<base>` of the document is frozen.
+        if let Some(about_base_url) = state.about_base_url {
+            elidex_dom_api::set_about_base_url(dom, document, about_base_url);
+        }
+        if let Some(url) = state.top_level_creation_url {
+            elidex_dom_api::set_top_level_creation_url(dom, document, url);
+        }
+        if let Some(url) = state.srcdoc_referrer_source {
+            elidex_dom_api::set_srcdoc_referrer_source(dom, document, url);
+        }
         runtime.set_iframe_depth(state.iframe_depth);
         // TODO(S5-6b stage2 — B19/§4.5 credentialless is shell-owned): the VM has
         // no `set_credentialless` (its behavior derives from `set_origin`, S5-4b);
@@ -283,6 +310,18 @@ fn prepare_script_runtime(
 }
 
 impl PipelineResult {
+    /// The API base URL of this document's Window (HTML §7.2.2.6), which is
+    /// also what it hands to a frame it makes.
+    pub(crate) fn api_base_url(&self) -> url::Url {
+        // The VM's URL: a script's `pushState` changes it at once, the shell's
+        // copy only when the history work is drained.
+        let document_url = self
+            .runtime
+            .current_url()
+            .unwrap_or_else(elidex_ecs::about_blank_url);
+        elidex_dom_api::api_base_url(&self.dom, self.document, &document_url)
+    }
+
     #[cfg(test)]
     pub(crate) fn print_sheets(&mut self) -> Vec<Stylesheet> {
         screen_sheets(&mut self.dom, self.document, &self.registry)

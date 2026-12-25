@@ -55,8 +55,8 @@ fn cannot_show_simple_dialogs(ctx: &mut NativeContext<'_>) -> bool {
         return true;
     }
     // Step 4: the permanent UA opt-in (see above; step 2 is unobservable
-    // behind it, step 3's termination nesting level is never nonzero here —
-    // the VM has no `close()`-driven termination nesting).
+    // behind it, as is step 3's termination nesting level, which is nonzero
+    // while `beforeunload` or `unload` runs).
     true
 }
 
@@ -186,6 +186,13 @@ pub(super) fn native_window_open(
         v => {
             coerce::to_string(ctx.vm, v)?;
         }
+    }
+
+    // HTML §7.2.2.1 *window open steps* step 1: while the event loop's termination
+    // nesting level is not 0, return null. Only the document whose `beforeunload`
+    // or `unload` runs can run script then.
+    if super::location::is_unloading(ctx) {
+        return Ok(JsValue::Null);
     }
 
     // Steps 3-4: the urlRecord starts null and is set ONLY when `url` is not

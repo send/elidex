@@ -455,6 +455,9 @@ fn oop_iframe_flags_installed_before_initial_scripts() {
             iframe_depth: 1,
             credentialless: false,
             referrer: None,
+            about_base_url: None,
+            top_level_creation_url: None,
+            srcdoc_referrer_source: None,
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
@@ -492,6 +495,9 @@ fn oop_sandboxed_iframe_initial_script_observes_opaque_origin() {
             iframe_depth: 1,
             credentialless: false,
             referrer: None,
+            about_base_url: None,
+            top_level_creation_url: None,
+            srcdoc_referrer_source: None,
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
@@ -510,6 +516,44 @@ fn oop_sandboxed_iframe_initial_script_observes_opaque_origin() {
         "the initial script must observe the opaque sandbox origin at eval \
          time, not the URL-derived tuple origin"
     );
+}
+
+/// `document.cookie` throws "SecurityError" in a document whose sandboxing gives it an
+/// opaque origin (HTML §3.1.4), for the getter and the setter.
+#[test]
+fn document_cookie_throws_in_a_sandboxed_frame_with_an_opaque_origin() {
+    let entry = make_out_of_process_entry(
+        synth_loaded(
+            r#"<script>
+                function attempt(f) {
+                    try { f(); parent.postMessage("no exception", "*"); }
+                    catch (e) { parent.postMessage(e.name, "*"); }
+                }
+                attempt(function () { return document.cookie; });
+                attempt(function () { document.cookie = "a=1"; });
+            </script>"#,
+            "https://other.example/",
+        ),
+        crate::PreEvalFrameState {
+            origin: elidex_plugin::SecurityOrigin::opaque(),
+            sandbox_flags: elidex_plugin::parse_sandboxing_directive("allow-scripts"),
+            iframe_depth: 1,
+            credentialless: false,
+            referrer: None,
+            about_base_url: None,
+            top_level_creation_url: None,
+            srcdoc_referrer_source: None,
+        },
+        crate::ipc::DeviceFacts::default(),
+        std::sync::Arc::default(),
+        crate::DocumentActivation::new(true),
+        elidex_plugin::SecurityOrigin::opaque(),
+    );
+    let posts: Vec<_> = run_oop_and_collect_posts(entry)
+        .into_iter()
+        .map(|(data, _)| data)
+        .collect();
+    assert_eq!(posts, ["SecurityError", "SecurityError"]);
 }
 
 /// Unsandboxed OOP control (regression pin + oracle discrimination): a
@@ -531,6 +575,9 @@ fn oop_unsandboxed_iframe_initial_script_observes_tuple_origin() {
             iframe_depth: 1,
             credentialless: false,
             referrer: None,
+            about_base_url: None,
+            top_level_creation_url: None,
+            srcdoc_referrer_source: None,
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
@@ -578,6 +625,9 @@ fn oop_cross_origin_iframe_initial_script_observes_parent_origin_referrer() {
             // The cross-origin default: parent ORIGIN-as-URL (trailing slash,
             // R3-F1), not the full parent URL.
             referrer: Some(url::Url::parse("https://parent.example/").unwrap()),
+            about_base_url: None,
+            top_level_creation_url: None,
+            srcdoc_referrer_source: None,
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
@@ -618,6 +668,7 @@ fn navigate_inputs_derive_origin_from_loaded_url() {
         iframe_depth: 2,
         referrer: Some(url::Url::parse("https://parent.example/").unwrap()),
         parent_origin: elidex_plugin::SecurityOrigin::opaque(),
+        top_level_creation_url: None,
     };
     let loaded = url::Url::parse("https://final.example/page").unwrap();
     let state = inputs.into_pre_eval_state(&loaded);
@@ -649,6 +700,7 @@ fn navigate_inputs_credentialless_stays_opaque() {
         iframe_depth: 1,
         referrer: None,
         parent_origin: elidex_plugin::SecurityOrigin::opaque(),
+        top_level_creation_url: None,
     };
     let loaded = url::Url::parse("https://final.example/page").unwrap();
     let state = inputs.into_pre_eval_state(&loaded);

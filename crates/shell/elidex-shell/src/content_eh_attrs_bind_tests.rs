@@ -209,6 +209,9 @@ fn e5_oop_iframe_initial_html_handler_runs() {
             iframe_depth: 1,
             credentialless: false,
             referrer: None,
+            about_base_url: None,
+            top_level_creation_url: None,
+            srcdoc_referrer_source: None,
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
@@ -390,4 +393,42 @@ fn c8e_iv_ua_dispatch_reconciles_set_then_removed_attribute() {
         "C8e (iv): the removed handler did not run on the second UA dispatch"
     );
     assert_head_control(&pipeline, "2");
+}
+
+#[test]
+fn deactivate_between_ua_dispatches_retires_the_old_handler() {
+    let (mut pipeline, _np) = build_main_document(
+        "<body><button id=b onclick=\"document.body.dataset.order+='x'\"></button></body>",
+    );
+    eval_ok(
+        &mut pipeline,
+        r"
+        document.body.dataset.order = '';
+        const button = document.getElementById('b');
+        button.addEventListener('click', () => { document.body.dataset.order += 'a'; });
+    ",
+    );
+    click(&mut pipeline, "b");
+    eval_ok(
+        &mut pipeline,
+        "document.getElementById('b').removeAttribute('onclick')",
+    );
+    let target = pipeline.dom.find_by_id(pipeline.document, "b").unwrap();
+    // The script bracket has unbound. Only the ordinary listener remains.
+    assert!(pipeline
+        .dom
+        .world()
+        .get::<&elidex_script_session::EventListeners>(target)
+        .unwrap()
+        .find_event_handler("click")
+        .is_none());
+    eval_ok(
+        &mut pipeline,
+        "document.getElementById('b').onclick = () => { document.body.dataset.order += 'b'; };",
+    );
+    click(&mut pipeline, "b");
+    assert_eq!(
+        probe_body_attr(&pipeline, "data-order").as_deref(),
+        Some("xaab")
+    );
 }

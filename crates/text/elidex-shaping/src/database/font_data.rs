@@ -1,4 +1,4 @@
-//! Whole font files, held once per file, for the renderer.
+//! Whole font files, held once per file, for shaping and painting.
 //!
 //! A [`Blob`] carries an id that is unique in the process, and the renderer's glyph
 //! cache is keyed by it: handing out clones of one `Blob` per file keeps font
@@ -61,9 +61,25 @@ impl FontFiles {
         Self { slot_of, slots }
     }
 
+    fn slot(&self, db: &fontdb::Database, id: fontdb::ID) -> Option<(&Slot, u32)> {
+        Some((&self.slots[*self.slot_of.get(&id)?], db.face(id)?.index))
+    }
+
+    pub(super) fn probe<R>(
+        &self,
+        db: &fontdb::Database,
+        id: fontdb::ID,
+        f: impl FnOnce(&[u8], u32) -> R,
+    ) -> Option<R> {
+        let (slot, index) = self.slot(db, id)?;
+        match slot.blob.get() {
+            Some(blob) => Some(f(blob.as_ref()?.data(), index)),
+            None => db.with_face_data(id, f),
+        }
+    }
+
     pub(super) fn get(&self, db: &fontdb::Database, id: fontdb::ID) -> Option<(&Blob<u8>, u32)> {
-        let index = db.face(id)?.index;
-        let slot = &self.slots[*self.slot_of.get(&id)?];
+        let (slot, index) = self.slot(db, id)?;
         let blob = slot.blob.get_or_init(|| match &slot.origin {
             Origin::Path(path) => std::fs::read(path).ok().map(Blob::from),
             Origin::Binary(data) => Some(Blob::new(Arc::clone(data))),

@@ -62,6 +62,7 @@ fn track_size_to_css(ts: &TrackSize) -> CssValue {
         TrackSize::Length(px) => CssValue::Length(*px, LengthUnit::Px),
         TrackSize::Fr(f) => CssValue::Length(*f, LengthUnit::Fr),
         TrackSize::Percentage(p) => CssValue::Percentage(*p),
+        TrackSize::Calc(v) => CssValue::ComputedLength(elidex_plugin::Dimension::Calc(v.clone())),
         TrackSize::Auto => CssValue::Auto,
         TrackSize::MinMax(min, max) => {
             CssValue::GridMinMax(Box::new([breadth_to_css(min), breadth_to_css(max)]))
@@ -76,6 +77,9 @@ fn breadth_to_css(b: &TrackBreadth) -> CssValue {
         TrackBreadth::Length(px) => CssValue::Length(*px, LengthUnit::Px),
         TrackBreadth::Fr(f) => CssValue::Length(*f, LengthUnit::Fr),
         TrackBreadth::Percentage(p) => CssValue::Percentage(*p),
+        TrackBreadth::Calc(v) => {
+            CssValue::ComputedLength(elidex_plugin::Dimension::Calc(v.clone()))
+        }
         TrackBreadth::Auto => CssValue::Auto,
         TrackBreadth::MinContent => CssValue::Keyword("min-content".to_string()),
         TrackBreadth::MaxContent => CssValue::Keyword("max-content".to_string()),

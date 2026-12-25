@@ -91,16 +91,11 @@ pub(super) fn flush_inline_run(
     );
     // Collect each anonymous run's independently keyed groups before the next
     // flush uses the same block owner for its transient carrier.
-    if let Ok(slice) = dom
-        .world_mut()
-        .remove_one::<elidex_ecs::ColumnFlowSlice>(parent_entity)
+    if let Some(slice) =
+        dom.take_output::<elidex_ecs::ColumnFlowSlice>(parent_entity, env.placement())
     {
         column_runs.flow_groups.extend(slice.flow_groups);
-        column_runs
-            .atomic_repositions
-            .extend(slice.atomic_repositions);
-        column_runs.atomics.extend(slice.atomics);
-        column_runs.line_rects.extend(slice.line_rects);
+        column_runs.laid_out.extend(slice.laid_out);
     }
     static_positions.extend(result.static_positions);
 
@@ -373,8 +368,7 @@ pub(super) fn layout_float(
             elidex_plugin::Vector::new(final_block, final_inline)
         };
 
-    // Overwrite the LayoutBox that `dispatch.layout` inserted at a temporary
-    // position — hecs `insert_one` on an existing component is an upsert.
+    // Overwrite the LayoutBox that `dispatch.layout` wrote at a temporary position.
     let lb = LayoutBox {
         content: elidex_plugin::Rect::from_origin_size(final_origin, child_box.content.size),
         padding,
@@ -383,7 +377,7 @@ pub(super) fn layout_float(
         first_baseline: child_box.first_baseline,
         layout_generation: input.layout_generation,
     };
-    dom.set_layout_box(child, lb);
+    dom.put_output(child, lb, input.placement());
 
     // Reposition descendants relative to the new origin.
     let delta = final_origin - child_box.content.origin;

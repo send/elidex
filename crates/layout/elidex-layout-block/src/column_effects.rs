@@ -85,27 +85,29 @@ pub struct BoxEffects {
     /// The column of the first of `fragments`. The others are in the columns after it, without
     /// a gap ([`fragment_or_last`](elidex_ecs::FragmentTree::fragment_or_last)).
     first_column: u32,
+    /// Of an open box one, that of its `LayoutBox`. Never empty.
     fragments: Vec<FragmentEffects>,
-    /// Those of the `LayoutBox`, for an open box and for the parts of a broken one that have
-    /// no recorded column.
-    layout_box: FragmentEffects,
 }
 
 impl BoxEffects {
-    /// A box with these [`fragments_to_paint`] and this border box of its `LayoutBox`. `outer`
-    /// are the effects around it, and `perspective` is that of the parent if there are none.
+    /// A box with these [`fragments_to_paint`], of which there is at least one. `outer` are the
+    /// effects around it, and `perspective` is that of the parent if there are none.
     #[must_use]
     pub fn broken(
         entity: Entity,
         style: &ComputedStyle,
-        border_box: Rect,
         fragments: &[&FragmentNode],
         outer: &ColumnEffects,
         perspective: &Perspective,
     ) -> Self {
-        let around = |column| outer.boxes.last().map(|outer| outer.at(column).perspective);
+        let around = |column| {
+            outer
+                .boxes
+                .last()
+                .map(|outer| outer.at(Some(column)).perspective)
+        };
         let of_fragment = |node: &&FragmentNode| {
-            let perspective = around(Some(node.fragmentainer)).unwrap_or(*perspective);
+            let perspective = around(node.fragmentainer).unwrap_or(*perspective);
             FragmentEffects::new(style, node.border_box(), &perspective)
         };
         Self {
@@ -113,11 +115,6 @@ impl BoxEffects {
             container: fragments.first().map(|node| node.container),
             first_column: fragments.first().map_or(0, |node| node.fragmentainer),
             fragments: fragments.iter().map(of_fragment).collect(),
-            layout_box: FragmentEffects::new(
-                style,
-                border_box,
-                &around(None).unwrap_or(*perspective),
-            ),
         }
     }
 
@@ -144,10 +141,9 @@ impl BoxEffects {
             entity,
             container: None,
             first_column: 0,
-            fragments: Vec::new(),
-            layout_box: box_and_style.map_or(none, |(border_box, style)| {
+            fragments: vec![box_and_style.map_or(none, |(border_box, style)| {
                 FragmentEffects::new(style, border_box, perspective)
-            }),
+            })],
         }
     }
 
@@ -156,13 +152,9 @@ impl BoxEffects {
         self.entity
     }
 
-    /// Clip the content of the fragment with this index, or that of an open box. The clip of
-    /// the last fragment is also that of the parts without a recorded column.
+    /// Clip the content of the fragment with this index; an open box has only the index 0.
     pub fn set_clip(&mut self, index: usize, clip: Rect) {
-        if let Some(effects) = self.fragments.get_mut(index) {
-            effects.clip = Some(clip);
-        }
-        self.layout_box.clip = Some(clip);
+        self.fragments[index].clip = Some(clip);
     }
 
     /// The matrix of the fragment with this index.
@@ -201,25 +193,24 @@ impl BoxEffects {
     /// Whether the box turns or moves what is in it.
     #[must_use]
     pub fn transforms(&self) -> bool {
-        self.all()
+        self.fragments
+            .iter()
             .any(|effects| !effects.matrix.is_some_and(|m| is_affine_identity(&m)))
     }
 
     fn is_any(&self) -> bool {
         self.transforms()
             || self
-                .all()
+                .fragments
+                .iter()
                 .any(|effects| effects.clip.is_some() || effects.perspective.distance.is_some())
     }
 
-    fn all(&self) -> impl Iterator<Item = &FragmentEffects> {
-        self.fragments.iter().chain([&self.layout_box])
-    }
-
+    /// Those in this column, or the last ones if the box has none there.
     fn at(&self, column: Option<u32>) -> &FragmentEffects {
         let index = column.and_then(|column| column.checked_sub(self.first_column));
         let fragment = index.and_then(|index| self.fragments.get(index as usize));
-        fragment.unwrap_or(&self.layout_box)
+        fragment.unwrap_or_else(|| &self.fragments[self.fragments.len() - 1])
     }
 }
 
@@ -332,7 +323,6 @@ impl ColumnEffects {
         let place = ColumnPlace {
             block,
             column,
-            recorded: true,
             is_open: false,
         };
         self.collect(self.boxes.len(), Some(&place))
@@ -362,10 +352,7 @@ impl ColumnEffects {
             if is_broken && index >= around {
                 continue;
             }
-            // What has no recorded column was laid out against the `LayoutBox` of the block.
-            let column = place
-                .filter(|place| is_broken && (place.recorded || place.block != effects.entity))
-                .map(|place| place.column);
+            let column = place.filter(|_| is_broken).map(|place| place.column);
             let at = effects.at(column);
             at.matrix?;
             if index + 1 == self.boxes.len() {

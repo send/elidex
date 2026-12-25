@@ -346,18 +346,16 @@ pub(crate) fn set_inline_handler(
     }
 }
 
-/// Content-attribute removal (`removeAttribute('onclick')`): mark the
-/// handler cleared (WHATWG HTML §8.1.8.1 — the handler value becomes
-/// null). The listener entry is kept for registration-order stability;
-/// the `cleared` flag makes the VM-side getter/dispatch drop any already-
-/// compiled callable (which this engine-independent crate cannot reach)
-/// and treat the handler as null until it is reactivated.
-pub(crate) fn clear_inline_handler(entity: Entity, event_type: &str, dom: &mut EcsDom) {
-    if let Ok(mut listeners) = dom.world_mut().get::<&mut EventListeners>(entity) {
-        if let Some(id) = listeners.find_event_handler(event_type) {
-            listeners.mark_cleared(id);
-        }
-    }
+/// HTML §8.1.8.1 attribute change steps: removal deactivates the handler.
+pub(crate) fn clear_inline_handler(
+    entity: Entity,
+    event_type: &str,
+    dom: &mut EcsDom,
+) -> Option<crate::ListenerId> {
+    dom.world_mut()
+        .get::<&mut EventListeners>(entity)
+        .ok()?
+        .deactivate_handler(event_type)
 }
 
 /// Attach an empty [`EventListeners`] component if absent (so the

@@ -59,7 +59,7 @@ pub(crate) fn layout_caption(
     };
     let lb = dispatch.layout(dom, caption, &caption_input).layout_box;
     let outer = lb.margin_box().size;
-    dom.set_layout_box(caption, lb);
+    dom.put_output(caption, lb, input.placement());
     if horizontal {
         outer.height
     } else {

@@ -6,7 +6,7 @@
 use super::super::super::value::{JsValue, Object, ObjectId, ObjectKind, PropertyStorage};
 use super::super::super::{shape, VmInner};
 use super::super::headers::HeadersGuard;
-use super::super::request_response::{ResponseState, ResponseType};
+use super::super::request_response::{RequestCredentials, ResponseState, ResponseType};
 
 /// Wrap a broker [`Response`](elidex_net::Response) in a VM
 /// `Response` object.  Headers are lowercased name-side (matches
@@ -27,6 +27,7 @@ pub(in crate::vm::host) fn create_response_from_net(
     vm: &mut VmInner,
     response: elidex_net::Response,
     classification: super::super::cors::CorsClassification,
+    credentials: RequestCredentials,
 ) -> ObjectId {
     let proto = vm.response_prototype;
     let inst_id = vm.alloc_object(Object {
@@ -75,7 +76,10 @@ pub(in crate::vm::host) fn create_response_from_net(
     let header_pairs: Vec<(String, String)> = if opaque_shape {
         Vec::new()
     } else if matches!(response_type, ResponseType::Cors) {
-        super::super::cors::filter_headers_for_cors_response(response.headers)
+        elidex_api_fetch::filter_headers_for_cors_response(
+            credentials == RequestCredentials::Include,
+            response.headers,
+        )
     } else {
         response.headers
     };
@@ -142,7 +146,8 @@ pub(in crate::vm::host) fn create_response_from_net(
             .intern(&response.url[..url::Position::AfterQuery])
     };
     let status_text_sid = g2.well_known.empty;
-    let redirected = response.url_list.len() > 1;
+    // Fetch §2.2.6 and §5.5. Only the opaque filter empties the URL list.
+    let redirected = response_type != ResponseType::Opaque && response.url_list.len() > 1;
 
     g2.response_states.insert(
         inst_id,

@@ -97,17 +97,6 @@ struct ContentState {
     /// interim guard; the FULL canonical serialization (routing every nav-mutating
     /// step through the traversal queue) is Slice 4.
     deferred_reentrant_messages: Vec<BrowserToContent>,
-    /// Set the instant a `Shutdown` is handled at the interim-reentrancy vector
-    /// (`drain_host::dispatch_or_buffer_reentrant`) DURING a guarded SW-fetch wait
-    /// — the message ran unload/teardown immediately and must NOT sit in
-    /// [`deferred_reentrant_messages`](Self::deferred_reentrant_messages) waiting
-    /// on the ~30s SW deadline (Codex PR#469 R8). Once set, the SW-wait loop breaks,
-    /// `handle_navigate` returns WITHOUT loading/committing against the torn-down
-    /// pipeline, the Phase-2 `apply_traversal` / `handle_history_action` seams
-    /// no-op (no post-teardown mutation), and `pump_turn` returns
-    /// [`ControlFlow::Break`](std::ops::ControlFlow::Break) so `run_event_loop`
-    /// exits promptly. Never cleared — a torn-down content thread is exiting.
-    shutdown_requested: bool,
     /// Number of the navigation or traversal that started last
     /// ([`navigation::OngoingNavigation`]).
     last_navigation: u64,
@@ -238,7 +227,6 @@ impl ContentState {
             nav_controller,
             traversal_queue: TraversalQueue::new(),
             deferred_reentrant_messages: Vec::new(),
-            shutdown_requested: false,
             last_navigation: 0,
             hover_chain: Vec::new(),
             active_chain: Vec::new(),
@@ -653,7 +641,7 @@ fn content_thread_main_url(
 /// entry, and send the first-load notifications. A load that fails gives an error
 /// document (HTML §7.4.5 *attempt to populate the history entry's document*, step 5.4),
 /// and `NavigationFailed` follows the notifications. `None`, with nothing sent, when the
-/// scheme of `url` gives a top-level navigation no document.
+/// scheme of `url` or the answer gives the navigation no document.
 ///
 /// The entry has the committed document's URL (the post-redirect
 /// `LoadedDocument::url`), and `url` for an error document.
@@ -670,6 +658,7 @@ fn load_initial_document(
     }
     let loaded = elidex_navigation::receive_document(url, None, &nh)
         .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
+        .transpose()?
         .map(|accepted| {
             elidex_navigation::publish_document(
                 accepted,
@@ -826,6 +815,15 @@ mod iframe_security_tests;
 mod error_document_tests;
 
 #[cfg(test)]
+mod no_document_answer_tests;
+
+#[cfg(test)]
+mod iframe_about_base_url_tests;
+
+#[cfg(test)]
+mod iframe_document_url_tests;
+
+#[cfg(test)]
 mod iframe_error_document_tests;
 
 #[cfg(test)]
@@ -844,6 +842,10 @@ mod iframe_message_tests;
 mod loading_navigation_tests;
 #[cfg(test)]
 mod location_replace_tests;
+
+#[cfg(test)]
+#[path = "../content_unload_tests.rs"]
+mod unload_tests;
 
 #[cfg(test)]
 #[path = "../content_eh_attrs_bind_tests.rs"]
@@ -888,3 +890,7 @@ mod change_on_blur_tests;
 #[cfg(test)]
 #[path = "../content_focus_fixup_tests.rs"]
 mod focus_fixup_tests;
+
+#[cfg(test)]
+#[path = "../pass_output_tests.rs"]
+mod pass_output_tests;

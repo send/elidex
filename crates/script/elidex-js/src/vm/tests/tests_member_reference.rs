@@ -476,8 +476,8 @@ const BYTECODE: &[(&str, &str)] = &[
   0010: GetProp 1, ic=1 ; "p"
   0019: JumpIfNotNullish 24 (-> 48)
   0024: Pop
-  0025: GetGlobal 2, ic=3 ; "v"
-  0034: SetProp 1, ic=2 ; "p"
+  0025: GetGlobal 2, ic=2 ; "v"
+  0034: SetProp 1, ic=3 ; "p"
   0043: Jump 2 (-> 50)
   0048: PopUnder 1
   0050: PopCompletion

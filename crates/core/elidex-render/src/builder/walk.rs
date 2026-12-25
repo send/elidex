@@ -200,8 +200,7 @@ pub(crate) fn walk(
     // `style` in scope, the no-box arm reads it via `style_ref` — same predicate), so
     // compute them once here. Only `child_perspective` differs (a box anchors it to its
     // border box; a box-less element has none), so it stays per-arm.
-    let children = ctx.dom.composed_children(entity);
-    let children = elidex_layout_block::flatten_contents(ctx.dom, &children);
+    let children = elidex_layout_block::composed_children_flat(ctx.dom, entity);
     let is_sc = style_ref
         .as_ref()
         .is_some_and(|s| s.creates_stacking_context())
@@ -219,7 +218,6 @@ pub(crate) fn walk(
             Some(BoxEffects::broken(
                 entity,
                 style,
-                border_box,
                 &fragments,
                 &ctx.columns.effects,
                 parent_perspective,
@@ -337,8 +335,8 @@ pub(crate) fn walk(
                 emit_borders(paint_box, style, omit, radii, ctx.dl);
 
                 // Per-entity replaced content / form / column rules: single-box only
-                // (a consumable multicol IFC mid-break carries none of these
-                // components). Kept in the pre-C-1 paint order — background, border,
+                // (a box that broke as a block container is none of these; it can keep a
+                // `MulticolInfo` of an earlier layout). Kept in the pre-C-1 paint order — background, border,
                 // then column-rules / image / iframe / form.
                 if single_box {
                     if let Ok(info) = ctx.dom.world().get::<&MulticolInfo>(entity) {

@@ -254,13 +254,18 @@ pub fn effective_align(item_align: AlignSelf, container_align: AlignItems) -> Al
     match item_align {
         AlignSelf::Auto => container_align,
         AlignSelf::Normal => AlignItems::Normal,
+        AlignSelf::SelfStart => AlignItems::SelfStart,
+        AlignSelf::SelfEnd => AlignItems::SelfEnd,
         AlignSelf::Start => AlignItems::Start,
         AlignSelf::End => AlignItems::End,
         AlignSelf::Stretch => AlignItems::Stretch,
         AlignSelf::FlexStart => AlignItems::FlexStart,
         AlignSelf::FlexEnd => AlignItems::FlexEnd,
         AlignSelf::Center => AlignItems::Center,
+        AlignSelf::FlowStart => AlignItems::FlowStart,
+        AlignSelf::FlowEnd => AlignItems::FlowEnd,
         AlignSelf::Baseline => AlignItems::Baseline,
+        AlignSelf::LastBaseline => AlignItems::LastBaseline,
     }
 }
 
@@ -313,13 +318,23 @@ pub fn resolve_explicit_height(
         .specified(containing_height, vertical_pb(padding, border))
 }
 
-/// Get composed children with `display: contents` flattened.
-///
-/// Combines `EcsDom::composed_children()` and `flatten_contents()` into a single call.
+/// Children for box generation, painting and hit testing. A drop-down
+/// substitutes its label for the options (HTML §15.5.16). Even an inline
+/// option without a box would otherwise contribute text to a paint run.
 #[must_use]
 pub fn composed_children_flat(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
-    let raw = dom.composed_children(entity);
+    let raw = box_children(dom, entity);
     flatten_contents_impl(dom, &raw, 0)
+}
+
+/// Composed children before flattening, for walks that need inline wrappers.
+#[must_use]
+pub fn box_children(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
+    if elidex_form::is_drop_down_select(dom, entity) {
+        Vec::new()
+    } else {
+        dom.composed_children(entity)
+    }
 }
 
 /// Flatten `display: contents` entities in a child list.
@@ -333,18 +348,29 @@ pub fn composed_children_flat(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
 /// Recursion is capped at `MAX_LAYOUT_DEPTH` to prevent stack overflow.
 #[must_use]
 pub fn flatten_contents(dom: &EcsDom, children: &[Entity]) -> Vec<Entity> {
-    flatten_contents_impl(dom, children, 0)
+    flatten_with(dom, children, 0, EcsDom::composed_children)
 }
 
+// Layout omits drop-down descendants at any depth. DOM text collection
+// above still visits them when a display: contents wrapper is flattened.
 pub(crate) fn flatten_contents_impl(dom: &EcsDom, children: &[Entity], depth: u32) -> Vec<Entity> {
+    flatten_with(dom, children, depth, box_children)
+}
+
+fn flatten_with(
+    dom: &EcsDom,
+    children: &[Entity],
+    depth: u32,
+    children_of: impl Fn(&EcsDom, Entity) -> Vec<Entity> + Copy,
+) -> Vec<Entity> {
     let mut result = Vec::with_capacity(children.len());
     if depth >= MAX_LAYOUT_DEPTH {
         return result;
     }
     for &child in children {
         if try_get_style(dom, child).is_some_and(|s| s.display == Display::Contents) {
-            let grandchildren = dom.composed_children(child);
-            result.extend(flatten_contents_impl(dom, &grandchildren, depth + 1));
+            let grandchildren = children_of(dom, child);
+            result.extend(flatten_with(dom, &grandchildren, depth + 1, children_of));
         } else {
             result.push(child);
         }

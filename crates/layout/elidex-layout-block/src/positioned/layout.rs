@@ -674,7 +674,7 @@ pub fn layout_absolutely_positioned(
         first_baseline: child_lb.first_baseline,
         layout_generation: env.layout_generation,
     };
-    dom.set_layout_box(entity, lb);
+    dom.put_output(entity, lb, env.placement());
 
     // Shift descendants to match final position.
     let delta = content_origin - child_lb.content.origin;

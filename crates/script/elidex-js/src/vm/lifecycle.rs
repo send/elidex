@@ -42,6 +42,7 @@ impl Vm {
                 // (currently `()`); we don't read the result — Drop
                 // on the boxed bridge handles cleanup.
                 hd.dom().clear_mutation_dispatcher();
+                hd.retire_removed_handlers();
                 // Custom element reactions that have not run are dropped: the
                 // elements listed in the queues, and the reactions on each of
                 // them. An element with a reaction is always listed, so none
@@ -496,23 +497,22 @@ impl Vm {
         }
     }
 
-    /// Release the browsing-context-scoped resources this document owns —
-    /// force-close every live WebSocket / EventSource connection and terminate
-    /// every dedicated worker — then `unbind`.  This is the WHATWG HTML §10.2.4
-    /// "terminate a worker" / WebSockets connection-teardown-on-Document-
-    /// destruction moment (document unloading / pipeline replacement), NOT a
-    /// per-turn event: the per-turn [`unbind`](Self::unbind) re-establishment
-    /// boundary deliberately KEEPS these connections + workers alive across the
-    /// bracket storm (their lifetime is the document, bounded by this call or
-    /// the engine-Drop backstop, not the turn).
+    /// Release everything whose lifetime is the document: force-close every
+    /// live WebSocket / EventSource connection, terminate every dedicated
+    /// worker, and clear the side stores that outlive the per-turn
+    /// [`unbind`](Self::unbind).  This is the WHATWG HTML §10.2.4 "terminate a
+    /// worker" / WebSockets connection-teardown-on-Document-destruction moment
+    /// (document unloading / pipeline replacement), NOT a per-turn event:
+    /// `unbind` deliberately KEEPS these across the bracket storm.
     ///
-    /// Runs the close/terminate **while still bound** (both need the live
-    /// `NetworkHandle` / worker registry + wrapper access), then calls
-    /// `unbind()` as its final step.  Idempotent: after the first call the
-    /// realtime side-tables + worker registry are empty, so a second call
-    /// (explicit-then-Drop backstop) sends no `Close` and terminates no worker.
+    /// The host calls it inside an ordinary bracket
+    /// (`HostDriver::teardown_document`), because closing the connections needs
+    /// the bound state; on an unbound VM it skips the closes and does the rest.
+    /// It does not unbind.  Idempotent: once the side tables and the worker
+    /// registry are empty, a second call sends no `Close` and terminates no
+    /// worker.
     #[cfg(feature = "engine")]
-    pub fn teardown_document(&mut self) {
+    pub(crate) fn release_document_state(&mut self) {
         // D-12 `#11-net-ws-sse` (CRIT-A): snapshot the active
         // realtime conn_ids BEFORE clearing HostData side-tables
         // so we can emit a `WebSocketClose` / `EventSourceClose`
@@ -569,7 +569,7 @@ impl Vm {
         // (`#11-per-batch-unbind-document-lifetime-state`).  Pure map clears
         // with no emit side-effect, so a double-fire (explicit call then the
         // engine-Drop backstop) is a trivial no-op.  NOT cleared here (they
-        // stay on the per-turn scrub in `unbind`, called last below):
+        // stay on the per-turn scrub in `unbind`):
         // `ce_element_queues` + the SW worker-side per-dispatch state.  The SW
         // wrapper-brand maps (`sw_registration_states` / `service_worker_states`)
         // ARE released here (they are document-lifetime + GC-sweep-pruned, so a
@@ -645,8 +645,8 @@ impl Vm {
             host.window_inbox = None;
         }
 
-        // Un-bind the pointers + drop the per-turn caches as the final step.
-        self.unbind();
+        // The identities of the style sheets: `unbind` keeps them, so they end
+        // here, with the document.
         if let Some(hd) = self.inner.host_data.as_deref_mut() {
             hd.cssom_identity = std::sync::Weak::new();
             hd.wrapper_store.retain(|key, _| {
@@ -657,5 +657,14 @@ impl Vm {
                 )
             });
         }
+    }
+
+    /// `release_document_state`, then
+    /// [`unbind`](Self::unbind): for a caller that has no bracket of its own
+    /// to close (the backstop in `ElidexJsEngine`'s `Drop`).
+    #[cfg(feature = "engine")]
+    pub fn teardown_document(&mut self) {
+        self.release_document_state();
+        self.unbind();
     }
 }

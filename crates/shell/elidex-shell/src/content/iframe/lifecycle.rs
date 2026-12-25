@@ -128,28 +128,27 @@ pub(super) fn unload_iframe_entry(
     }
 }
 
-/// Dispatch unload events or send shutdown for an iframe handle.
+/// Dispatch unload events for an in-process frame, then destroy the frame.
 ///
 /// Shared by `unload_iframe_entry` and `shutdown_all`.
-pub(super) fn unload_iframe_handle(handle: IframeHandle) {
+pub(super) fn unload_iframe_handle(mut handle: IframeHandle) {
+    if let IframeHandle::InProcess(ip) = &mut handle {
+        ip.pipeline.fire_beforeunload();
+        // What a frame's document queues for others has no reader.
+        let _ = ip.pipeline.unload();
+    }
+    destroy_iframe_handle(handle);
+}
+
+/// Destroy a frame without any event.
+pub(super) fn destroy_iframe_handle(handle: IframeHandle) {
     match handle {
         IframeHandle::InProcess(mut ip) => {
-            crate::pipeline::dispatch_unload_events(
-                &mut ip.pipeline.runtime,
-                &mut ip.pipeline.session,
-                &mut ip.pipeline.dom,
-                ip.pipeline.document,
-            );
-            // Document-destruction boundary: force-close this iframe's live
-            // WS/SSE connections + terminate its workers, then unbind (WHATWG
-            // HTML §7.1 "destroy a document"). The per-turn `unbind` deliberately
-            // KEEPS realtime connections alive across bracket storms, and the
-            // engine-`Drop` backstop runs unbound (its close is `is_bound()`-gated
-            // and skipped), so a plain drop of `ip` here would LEAK the broker
-            // connection. This is the single iframe document-destruction
-            // chokepoint (both the rescan REMOVE path via `unload_iframe_entry`
-            // and `navigate_iframe` route through here).
-            ip.pipeline.teardown_document();
+            // The per-turn `unbind` deliberately KEEPS realtime connections
+            // alive across bracket storms, and the engine-`Drop` backstop runs
+            // unbound (its close is `is_bound()`-gated and skipped), so a plain
+            // drop of `ip` here would LEAK the broker connection.
+            ip.pipeline.destroy();
         }
         IframeHandle::OutOfProcess(mut oop) => {
             let _ = oop.channel.send(BrowserToIframe::Shutdown);
@@ -191,6 +190,9 @@ fn try_load_iframe_entity(
         .ok()
         .map(|d| (*d).clone());
     let Some(data) = iframe_data else { return };
+    // What this document hands to the navigation, read once as it starts: the
+    // unload of the frame's old document comes later, when there is a new one.
+    let creator_base_url = state.pipeline.api_base_url();
 
     // A target can be selected before the turn's reconciliation pass.
     if state
@@ -203,18 +205,17 @@ fn try_load_iframe_entity(
     let source = match request {
         FrameLoad::Navigate(url) => IframeSource::from_url(url.clone()),
         FrameLoad::Attributes | FrameLoad::Resume => {
-            // The VM's URL: a script's `pushState` changes it at once, the shell's
-            // copy only when the history work is drained.
-            IframeSource::from_attributes(&data, state.pipeline.runtime.current_url().as_ref())
+            IframeSource::from_attributes(&data, &creator_base_url)
         }
     };
     let parent_origin = state.pipeline.runtime.origin();
     if state.iframes.get(entity).is_none() {
         // HTML §4.8.5 creates an initial blank before processing src/srcdoc.
-        let ctx = build_load_context(state, entity, &parent_origin);
+        let ctx = build_load_context(state, entity, &parent_origin, creator_base_url.clone());
         if matches!(request, FrameLoad::Attributes) && matches!(source, IframeSource::Blank(_)) {
-            let initial = load_iframe(source, &data, &ctx);
-            register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Now);
+            if let Some(initial) = load_iframe(source, &data, &ctx) {
+                register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Now);
+            }
             return;
         }
         let initial = load_iframe(
@@ -222,7 +223,9 @@ fn try_load_iframe_entity(
             &data,
             &ctx,
         );
-        register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Never);
+        if let Some(initial) = initial {
+            register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Never);
+        }
     }
     if matches!(request, FrameLoad::Attributes)
         && data.loading == elidex_ecs::LoadingAttribute::Lazy
@@ -231,12 +234,19 @@ fn try_load_iframe_entity(
         return;
     }
     state.iframes.remove_lazy_pending(entity);
+    let ctx = build_load_context(state, entity, &parent_origin, creator_base_url);
+    let Some(entry) = load_iframe(source, &data, &ctx) else {
+        // The frame keeps its document, and these attributes have been processed.
+        if let Some(kept) = state.iframes.get_mut(entity) {
+            kept.loaded_src.clone_from(&data.src);
+            kept.loaded_srcdoc.clone_from(&data.srcdoc);
+        }
+        return;
+    };
     // Keep the navigable while this connection changes documents.
     if let Some(previous) = state.iframes.entries.remove(&entity) {
         unload_iframe_entry(state, entity, previous);
     }
-    let ctx = build_load_context(state, entity, &parent_origin);
-    let entry = load_iframe(source, &data, &ctx);
     register_iframe_entry(state, entity, &data, entry, FrameLoadEvent::AfterLoading);
 }
 
@@ -327,8 +337,8 @@ pub(in crate::content) fn find_iframe_by_name(
 
 /// Navigate an iframe to a new URL.
 ///
-/// Dispatches unload events on the old iframe, removes it, loads the new URL,
-/// and inserts the new entry.
+/// Loads the URL, dispatches unload events on the old iframe, removes it and inserts the
+/// new entry. If the answer makes no document, the old iframe stays.
 pub(in crate::content) fn navigate_iframe(
     state: &mut crate::content::ContentState,
     iframe_entity: Entity,
@@ -355,17 +365,32 @@ fn build_load_context<'a>(
     state: &'a crate::content::ContentState,
     _entity: Entity,
     parent_origin: &'a elidex_plugin::SecurityOrigin,
+    creator_base_url: url::Url,
 ) -> IframeLoadContext<'a> {
     // `iframe_depth` converges to the engine-agnostic `HostDriver` trait; the
     // cookie jar is threaded from the shell-owned `PipelineResult::cookie_jar`
     // field (B18 — the `HostDriver` trait installs the jar but has no getter,
     // so the shell retains its own copy rather than reading it back).
     let parent_depth = state.pipeline.runtime.iframe_depth();
+    let parent_url = state.pipeline.runtime.current_url();
+    let parent_document_url = parent_url
+        .clone()
+        .unwrap_or_else(elidex_ecs::about_blank_url);
+    let parent_referrer_source = parent_url.map(|url| {
+        elidex_dom_api::referrer_source_url(&state.pipeline.dom, state.pipeline.document, &url)
+    });
+    let top_level_creation_url = elidex_dom_api::top_level_creation_url(
+        &state.pipeline.dom,
+        state.pipeline.document,
+        &parent_document_url,
+    );
     IframeLoadContext {
         activation: crate::DocumentActivation::new(state.system_visible).after_publication(),
         transition_generation: &state.pipeline.transition_generation,
         parent_origin,
-        parent_url: state.pipeline.runtime.current_url(),
+        parent_referrer_source,
+        creator_base_url,
+        top_level_creation_url,
         font_db: &state.pipeline.font_db,
         network_handle: &state.pipeline.network_handle,
         cookie_jar: state.pipeline.cookie_jar.clone(),

@@ -186,6 +186,7 @@ pub enum ObjectKind {
     PairIterator(super::host::pair_iterator::Cursor),
     /// String iterator state (for `String.prototype[Symbol.iterator]()`).
     StringIterator(StringIterState),
+    RegExpStringIterator(Option<std::rc::Rc<super::natives_regexp::iteration::State>>),
     /// The `arguments` array-like object for non-arrow functions.
     Arguments {
         values: Vec<JsValue>,

@@ -21,7 +21,7 @@ mod whitespace;
 
 use std::collections::HashMap;
 
-use elidex_ecs::{ColumnFlowSlice, EcsDom, Entity, InColumn, InlineFlow, InlineFlowRun};
+use elidex_ecs::{ColumnFlowSlice, EcsDom, Entity, InColumn, InlineFlow, InlineFlowRun, Placement};
 use elidex_plugin::Point;
 // Kept as its own statement: the C-3a LayoutBox reader-audit allowlist tracks this
 // line verbatim, so folding the other test-only re-exports into it would show up as
@@ -90,9 +90,8 @@ pub struct InlineFragConstraint {
     /// `InlineFlow` per page (slice 4 / I-paged — per-page slice + continuation rebase,
     /// consumed via the page generation); `Column` (multicol) runs persist only when
     /// **whole in their column** (slice 4 / I-multicol — no incoming progress and no
-    /// fragment break, shifted to the column offset by the multicol column shift). A
-    /// mid-IFC column break (continuation or truncation) stays gated to legacy,
-    /// deferred to the standalone fragment tree (Z).
+    /// fragment break). The lines of a run that breaks between columns go through
+    /// `ColumnFlowSlice`, and the multicol container writes their flow.
     pub fragmentation_type: crate::FragmentationType,
 }
 
@@ -172,7 +171,7 @@ pub fn layout_inline_context_fragmented(
     // which also serves callers that only read.
     if !env.is_probe {
         for &child in &candidate_keys {
-            let _ = dom.world_mut().remove_one::<InColumn>(child);
+            dom.take_output::<InColumn>(child, env.placement());
         }
     }
     let progress = frag_constraint.and_then(|c| c.progress.as_ref());
@@ -187,8 +186,8 @@ pub fn layout_inline_context_fragmented(
     // entity that could have been a run-start key in a prior pass (§ reconcile).
     let no_persisted: std::collections::HashSet<Entity> = std::collections::HashSet::new();
     if items.is_empty() {
-        clear_inline_flows(dom, &candidate_keys, &no_persisted);
-        let _ = dom.world_mut().remove_one::<ColumnFlowSlice>(parent_entity);
+        clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
+        dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
         return InlineLayoutResult {
             height: 0.0,
             static_positions: HashMap::new(),
@@ -228,8 +227,8 @@ pub fn layout_inline_context_fragmented(
             InlineItem::Atomic { .. } | InlineItem::Placeholder(_) => false,
         });
         if !any_font && !items.iter().any(|i| matches!(i, InlineItem::Atomic { .. })) {
-            clear_inline_flows(dom, &candidate_keys, &no_persisted);
-            let _ = dom.world_mut().remove_one::<ColumnFlowSlice>(parent_entity);
+            clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
+            dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
             return InlineLayoutResult {
                 height: 0.0,
                 static_positions: HashMap::new(),
@@ -279,7 +278,7 @@ pub fn layout_inline_context_fragmented(
             .is_some_and(|p| p.contains(parent_entity, items[index].source().0, start));
         if skipped {
             if let InlineItem::Text(run) = &items[index] {
-                begun.insert(run.entity);
+                begun.insert(run.box_element);
             }
         }
         !skipped
@@ -385,48 +384,24 @@ pub fn layout_inline_context_fragmented(
     // positions baked in `flush_line`/`bake_justify`, like the other three alignments
     // — CSS Text 3 §6), and member-kind divergences are likewise gone (slice 3p-a
     // static-atomic / 3p-b relpos/sticky inline / 3p-b-2 relative/sticky atomic).
-    // Every run persists — non-fragmented, **paged** (slice 4 / I-paged: the per-page
+    // Every run persists here — non-fragmented, **paged** (slice 4 / I-paged: the per-page
     // slice + continuation rebase below model the per-page geometry, fragment stamped
     // with the page generation), **multicol whole-in-column** (slice 4 / I-multicol) —
-    // except a multicol run that is NOT whole in its column, the last legacy route
-    // (→ Z). Whole = the run starts at line 0 (not a continuation carried from a
-    // prior column) AND is not truncated by a fragment break.
-    // A continuation with incoming progress would render only the tail (the prior
-    // column's lines were gated out → lost); a truncation (`break_after_line.is_some()`)
-    // drops its tail to a column the column shift won't reach. Either ⇒ legacy, so no
-    // lines are lost. Mid-IFC column break converges with box fragments at Z (G11: one
-    // LayoutBox/InlineFlow per entity; the column shift moves a run-start's whole
-    // subtree by one delta, so a two-fragment run-start cannot split across columns).
-    // A column run that resolves mid-break here isn't persisted — its recorded lines
-    // leave via the `ColumnFlowSlice` carrier (next paragraph); box geometry is
-    // recording-independent — the packer commits it unconditionally.
+    // except a multicol run that is NOT whole in its column. Whole = the run starts at
+    // line 0 (not a continuation carried from a prior column) AND is not truncated by a
+    // fragment break.
     let frag_is_paged =
         frag_constraint.is_some_and(|c| c.fragmentation_type == crate::FragmentationType::Page);
     let frag_is_column =
         frag_constraint.is_some_and(|c| c.fragmentation_type == crate::FragmentationType::Column);
     let column_is_whole = progress.is_none() && break_after_line.is_none();
     let persist_flow = !frag_is_column || column_is_whole;
-    // Multicol mid-break (the last non-persisted column route): the per-column line
-    // slice does not go to an `InlineFlow` here (the IFC runs per column at column-0
-    // base and does not know the column inline offset). It is captured into the
-    // transient `ColumnFlowSlice` carrier on `parent_entity`, drained by multicol
-    // fill, and folded into the run-start's `InlineFlow` (offset per column) by
-    // `commit_columns` (Z-1b, Option D). The dichotomy is definitional:
-    // `do_carrier = !persist_flow` (by De Morgan, exactly the mid-break condition
-    // `frag_is_column && !column_is_whole`), so persist-vs-carry is one bit and no
-    // both-true or neither state exists.
-    //
-    // A mid-break IFC whose own block clips overflow ALSO carries now (terminal-Z
-    // C-1, retiring the #316 `midbreak_clips` legacy-fallback): render's
-    // fragment-walk consumes this entity's per-column box store fragments and pushes
-    // a SEPARATE clip per column, then re-emits the converged all-column `InlineFlow`
-    // under each disjoint column clip (each line survives in exactly one column). So
-    // the carrier + the per-column box store (Z-1a, always populated for clipping
-    // mid-break — `!is_probe` only, not clip-gated) coincide on the same entity, and
-    // the `consumable` store flag steers render to the per-fragment path. Carrying
-    // for the clipping case is the chain that fixes the col-0-clipped-away regression
-    // #316 deferred (§2.6 hard invariant: this term and the C-1 render consume land
-    // together).
+    // A run that breaks between columns: the lines of this column, at their place, wait in the
+    // transient `ColumnFlowSlice` on `parent_entity`. The multicol fill takes them when the column
+    // ends, and `commit_columns` writes the `InlineFlow` with a fragment per column. The next
+    // column lays the block container out again, which clears its flows, so the flow is complete
+    // only after the last one. `do_carrier = !persist_flow` is one bit: no both-true or neither
+    // state exists.
     let do_carrier = !persist_flow;
     let total_block: f32 = packer
         .line_boxes
@@ -441,7 +416,9 @@ pub fn layout_inline_context_fragmented(
         packer.truncate_fragment(effective_line_count);
     }
 
-    let line_rects = pack::assign_inline_layout_boxes(
+    // Only a run that breaks between columns needs the names (`ColumnFlowSlice`).
+    let mut laid_out = (do_carrier && !env.is_probe).then(Vec::new);
+    pack::assign_inline_layout_boxes(
         dom,
         &packer.entity_bounds,
         content_origin,
@@ -449,6 +426,8 @@ pub fn layout_inline_context_fragmented(
         env.layout_generation,
         &unoffset_origins,
         &begun,
+        env.placement(),
+        laid_out.as_mut(),
     );
 
     // Convert static positions from packer-relative to layout coordinates.
@@ -476,6 +455,9 @@ pub fn layout_inline_context_fragmented(
         })
         .collect();
 
+    if let Some(laid_out) = &mut laid_out {
+        laid_out.extend(unoffset_origins.keys().copied());
+    }
     reconcile::reconcile_flows(
         dom,
         parent_entity,
@@ -487,15 +469,8 @@ pub fn layout_inline_context_fragmented(
         &unoffset_origins,
         packer.flow_lines,
         &packer.relpos_atomic_placements,
+        laid_out,
     );
-    if do_carrier {
-        if let Ok(mut slice) = dom.world_mut().get::<&mut ColumnFlowSlice>(parent_entity) {
-            // A column without a recorded line or place leaves its rectangles where they are.
-            if !slice.flow_groups.is_empty() || !slice.atomic_repositions.is_empty() {
-                slice.line_rects = line_rects;
-            }
-        }
-    }
 
     InlineLayoutResult {
         height: total_block,
@@ -527,15 +502,7 @@ pub fn layout_inline_context_fragmented(
 /// a vertical-rl asymmetric box correct (its un-offset origin ≠ `content_origin`).
 /// `None` (atomic absent from the map — should not happen for a laid-out atomic)
 /// skips the reposition.
-///
-/// Exposed `pub` so the multicol definitive seam (`commit_columns`) can
-/// reuse the SAME reposition for a **mid-break** atomic — there the basis is carried
-/// out via the per-column [`ColumnFlowSlice`] carrier (terminal-Z C-2), so a static
-/// or relpos atomic logically in column *i* lands at its per-column on-line position
-/// (the folded `inline_start` already carries the column inline offset → the box is
-/// born-absolute and is pruned from the generic column shift, see the multicol
-/// `exclude_subtrees` walk).
-pub fn reposition_atomic_box(
+fn reposition_atomic_box(
     dom: &mut EcsDom,
     atomic: Entity,
     inline_abs: f32,
@@ -563,20 +530,19 @@ pub fn reposition_atomic_box(
     }
     let children = dom.composed_children(atomic);
     crate::block::shift_descendants(dom, &children, delta, is_probe);
-    if let Some(mut lb) = dom.layout_box_mut(atomic) {
+    if let Some(mut lb) =
+        dom.output_mut::<elidex_plugin::LayoutBox>(atomic, Placement::from_probe(is_probe))
+    {
         lb.content.origin += delta;
     }
 }
 
 /// Build the atomic-reposition records for the **static** atomics (`AtomicBox` flow
 /// members) in `lines`: `(entity, inline_abs, block_abs, basis)` at the lines' own
-/// (IFC-absolute, column-0 base) coords — the on-line inline target is the run's
-/// `inline_start`, the block target the line's `block_start`, and the delta basis the
-/// atomic's un-offset margin-box origin. An atomic absent from `unoffset_origins` is
-/// skipped (its reposition would no-op on a `None` basis anyway). This is the SINGLE
-/// derivation shared by both the `persist_flow` sink (reposition immediately) and the
-/// `do_carrier` sink (carry to the multicol seam) — one record shape, one place to
-/// change how a static atomic's target is computed.
+/// (IFC-absolute) coords — the on-line inline target is the run's `inline_start`, the block
+/// target the line's `block_start`, and the delta basis the atomic's un-offset margin-box
+/// origin. An atomic absent from `unoffset_origins` is skipped (its reposition would no-op on a
+/// `None` basis anyway).
 fn static_atomic_reposition_records(
     lines: &[elidex_ecs::InlineFlowLine],
     unoffset_origins: &HashMap<Entity, Point>,
@@ -601,8 +567,7 @@ fn static_atomic_reposition_records(
 /// Build the atomic-reposition records for the **relpos/sticky** atomics (NOT flow
 /// members) from the packer's IFC-root-local `placements`, folded to IFC-absolute
 /// with `(inline_origin, block_origin)`. Same `(entity, inline_abs, block_abs, basis)`
-/// shape as [`static_atomic_reposition_records`] so both atomic kinds reposition
-/// uniformly through the same sink (immediate or carried).
+/// shape as [`static_atomic_reposition_records`].
 fn relpos_atomic_reposition_records(
     placements: &[(usize, Entity, f32, f32)],
     inline_origin: f32,
@@ -635,10 +600,11 @@ fn clear_inline_flows(
     dom: &mut EcsDom,
     candidates: &[Entity],
     persisted: &std::collections::HashSet<Entity>,
+    placement: Placement,
 ) {
     for &c in candidates {
         if !persisted.contains(&c) {
-            let _ = dom.world_mut().remove_one::<InlineFlow>(c);
+            dom.take_output::<InlineFlow>(c, placement);
         }
     }
 }

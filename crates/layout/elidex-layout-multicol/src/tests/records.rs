@@ -103,7 +103,7 @@ fn what_is_past_the_last_column_is_recorded_in_it() {
     };
     let mut lay_out = |limit| {
         let columns = fill_columns_sequential(&mut dom, &[broken], &env, LINE, limit, false);
-        crate::commit_columns(&mut dom, owner, &columns, &geom, wm, false, 0);
+        crate::commit_columns(&mut dom, owner, &columns, 0);
         records(&dom, &atomics)
     };
     assert_eq!(lay_out(10), [0, 1, 2, 3, 4].map(Some));

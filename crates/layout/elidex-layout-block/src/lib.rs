@@ -21,7 +21,7 @@ pub mod table_parts;
 #[path = "source_progress/ordered_map.rs"]
 mod ordered_map;
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity, Placement};
 use elidex_plugin::{CssSize, EdgeSizes, LayoutBox, Point, Size, WritingModeContext};
 use elidex_text::FontDatabase;
 
@@ -108,6 +108,20 @@ pub struct BreakToken {
     pub consumed_block_size: f32,
     /// Layout-mode-specific data for resumption.
     pub mode_data: Option<BreakTokenData>,
+}
+
+impl BreakToken {
+    /// This token, then that of the child in which the break is, and so on inwards. The token of
+    /// a flex, grid or table container is the last.
+    pub fn chain(&self) -> impl Iterator<Item = &Self> {
+        std::iter::successors(Some(self), |token| match &token.mode_data {
+            Some(BreakTokenData::Block {
+                continuation: BlockContinuation::InterruptedChild(child),
+                ..
+            }) => Some(&**child),
+            _ => None,
+        })
+    }
 }
 
 /// How block layout resumes at its recorded child index.
@@ -552,6 +566,12 @@ pub struct LayoutInput<'a> {
 }
 
 impl<'a> LayoutInput<'a> {
+    /// What the layout output written for this input is.
+    #[must_use]
+    pub fn placement(&self) -> Placement {
+        Placement::from_probe(self.is_probe)
+    }
+
     /// Resolve the outer grid-item box before the inner formatter lays out its contents.
     #[must_use]
     pub fn resolve_item(self, style: &elidex_plugin::ComputedStyle) -> Self {
@@ -664,6 +684,12 @@ impl<'a> LayoutEnv<'a> {
         }
     }
 
+    /// What the layout output written in this environment is.
+    #[must_use]
+    pub fn placement(&self) -> Placement {
+        Placement::from_probe(self.is_probe)
+    }
+
     /// Return a copy with `depth` incremented by 1 and the "no probe" mark set
     /// ([`Self::no_probe`]).
     #[must_use]
@@ -717,6 +743,7 @@ pub fn empty_container_box(
     dom: &mut EcsDom,
     entity: Entity,
     params: &EmptyContainerParams,
+    placement: Placement,
 ) -> LayoutBox {
     let lb = LayoutBox {
         content: elidex_plugin::Rect::new(
@@ -731,7 +758,7 @@ pub fn empty_container_box(
         first_baseline: None,
         layout_generation: params.layout_generation,
     };
-    dom.set_layout_box(entity, lb.clone());
+    dom.put_output(entity, lb.clone(), placement);
     lb
 }
 

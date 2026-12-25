@@ -260,6 +260,9 @@ impl VmInner {
         };
         let array = concrete(native_array_iterator_next);
         let string = concrete(native_string_iterator_next);
+        let regexp = concrete(super::natives_regexp::iteration::next);
+        self.install_builtin_tag(regexp, "RegExp String Iterator");
+        self.regexp_iterator_prototype = Some(regexp);
         self.install_builtin_tag(array, "Array Iterator"); // ECMA-262 §23.1.5.2.2
         self.array_iterator_prototype = Some(array);
         self.install_builtin_tag(string, "String Iterator"); // ECMA-262 §22.1.5.1.2
