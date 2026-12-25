@@ -394,37 +394,46 @@ pub(super) fn native_string_trim(
     Ok(JsValue::String(id))
 }
 
+/// §§22.1.3.23 and 22.2.6.14 share ToUint32 and the undefined default.
+pub(super) fn split_limit(ctx: &mut NativeContext<'_>, limit: JsValue) -> Result<usize, VmError> {
+    Ok(if matches!(limit, JsValue::Undefined) {
+        u32::MAX
+    } else {
+        super::coerce::to_uint32(ctx.vm, limit)?
+    } as usize)
+}
+
 pub(super) fn native_string_split(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let sid = coerce_this_string(ctx, this)?;
-    let sep_id = ctx.to_string_val(args.first().copied().unwrap_or(JsValue::Undefined))?;
-    // ECMA-262 §22.1.3.23 step 5 defaults an undefined limit to 2^32 - 1
-    // and applies ToUint32 (§7.1.9) otherwise. Step 7 returns an empty
-    // array for a zero limit.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let limit: usize = match args.get(1).copied() {
-        None | Some(JsValue::Undefined) => u32::MAX as usize,
-        Some(val) => {
-            let n = ctx.to_number(val)?;
-            if n.is_finite() {
-                // Taking the remainder before truncating gives incorrect limits for negative
-                // fractions: ToUint32(-0.5) is zero, while this path produces 4294967295.
-                let modded = n.rem_euclid(4_294_967_296.0);
-                modded.trunc() as usize
-            } else {
-                0
-            }
+    super::coerce::require_object_coercible(this)?;
+    let separator = super::array_like::arg(args, 0);
+    let limit = super::array_like::arg(args, 1);
+    if let JsValue::Object(id) = separator {
+        if let Some(value) = super::natives_regexp::protocol::call_symbol(
+            ctx,
+            id,
+            ctx.vm.well_known_symbols.split,
+            &[this, limit],
+        )? {
+            return Ok(value);
         }
-    };
+    }
+    let sid = ctx.to_string_val(this)?;
+    let limit = split_limit(ctx, limit)?;
+    let sep_id = ctx.to_string_val(separator)?;
+    if limit == 0 {
+        return Ok(create_array(ctx, Vec::new()));
+    }
+    if matches!(separator, JsValue::Undefined) {
+        return Ok(create_array(ctx, vec![JsValue::String(sid)]));
+    }
     // sep must be owned: we need it across intern_utf16 calls that borrow ctx mutably.
     let sep = ctx.get_u16(sep_id).to_vec();
     let mut parts: Vec<JsValue> = Vec::new();
-    if limit == 0 {
-        return Ok(create_array(ctx, parts));
-    }
+
     if sep.is_empty() {
         // Split into individual code units — no full-string clone needed.
         let len = ctx.get_u16(sid).len().min(limit);

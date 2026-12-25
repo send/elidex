@@ -24,12 +24,16 @@ pub(in crate::vm) fn advance(
 ) -> Result<(), VmError> {
     #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
     let i = get_regexp_last_index(ctx, search.id)? as usize;
-    let pair = search.unicode
+    set_regexp_last_index(ctx, search.id, next_index(subject, i, search.unicode))
+}
+
+pub(super) fn next_index(subject: &[u16], i: usize, unicode: bool) -> usize {
+    let pair = unicode
         && matches!(
             subject.get(i..),
             Some([0xd800..=0xdbff, 0xdc00..=0xdfff, ..])
         );
-    set_regexp_last_index(ctx, search.id, i.saturating_add(if pair { 2 } else { 1 }))
+    i.saturating_add(if pair { 2 } else { 1 })
 }
 
 /// §22.2.7.1 RegExpExec. Resolve exec anew for every match.
@@ -82,7 +86,7 @@ pub(in crate::vm) fn ordinary_protocol(ctx: &NativeContext<'_>, id: ObjectId) ->
     {
         return None;
     }
-    for (symbol, expected) in [wk.r#match, wk.search, wk.replace]
+    for (symbol, expected) in [wk.r#match, wk.search, wk.replace, wk.match_all, wk.split]
         .into_iter()
         .zip(vm.regexp_protocols)
     {
@@ -93,7 +97,7 @@ pub(in crate::vm) fn ordinary_protocol(ctx: &NativeContext<'_>, id: ObjectId) ->
         }
     }
     matches!(ctx.get_object(ctor).storage.get(PropertyKey::Symbol(wk.species),shapes),
-        Some((PropertyValue::Accessor{getter:Some(g),..},_)) if Some(*g)==vm.regexp_protocols[3])
+        Some((PropertyValue::Accessor{getter:Some(g),..},_)) if Some(*g)==vm.regexp_protocols[5])
     .then_some(flags)
 }
 
@@ -127,7 +131,15 @@ pub(in crate::vm) fn native_string_search(
     dispatch(ctx, this, arg(args, 0), ctx.vm.well_known_symbols.search)
 }
 
-// §22.1.3.13 and §22.1.3.21. Only objects participate in step 3.
+pub(in crate::vm) fn native_string_match_all(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    dispatch(ctx, this, arg(args, 0), ctx.vm.well_known_symbols.match_all)
+}
+
+// §§22.1.3.13–14 and §22.1.3.21. Only objects participate in step 3.
 fn dispatch(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -135,8 +147,11 @@ fn dispatch(
     key: SymbolId,
 ) -> Result<JsValue, VmError> {
     coerce::require_object_coercible(this)?;
+    let all = key == ctx.vm.well_known_symbols.match_all;
     if let JsValue::Object(id) = pattern {
-        if let JsValue::String(string) = this {
+        if all {
+            crate::vm::string_replace::require_global(ctx, id)?;
+        } else if let JsValue::String(string) = this {
             if let Some(flags) = ordinary_protocol(ctx, id) {
                 return if key == ctx.vm.well_known_symbols.r#match {
                     matches(ctx, id, string, Some(flags))
@@ -152,13 +167,17 @@ fn dispatch(
     let string = ctx.to_string_val(this)?;
     // §22.2.3.1 RegExpCreate followed by Invoke, including a modified prototype.
     let pattern = super::constructor::string_or_empty(ctx, pattern)?;
-    let compiled = ctx.vm.compile_regexp(ctx.get_u16(pattern), &[])?;
-    let regexp = ctx.vm.new_regexp(
-        pattern,
-        ctx.vm.well_known.empty,
-        compiled,
-        ctx.vm.regexp_prototype,
-    );
+    let flags = if all {
+        ctx.intern("g")
+    } else {
+        ctx.vm.well_known.empty
+    };
+    let compiled = ctx
+        .vm
+        .compile_regexp(ctx.get_u16(pattern), ctx.get_u16(flags))?;
+    let regexp = ctx
+        .vm
+        .new_regexp(pattern, flags, compiled, ctx.vm.regexp_prototype);
     let JsValue::Object(id) = regexp else {
         return Err(VmError::internal("Expected RegExp"));
     };

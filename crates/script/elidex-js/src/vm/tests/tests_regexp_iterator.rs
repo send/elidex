@@ -127,3 +127,24 @@ fn iterator_traces_matcher_through_collection() {
         JsValue::Boolean(true)
     );
 }
+
+#[test]
+fn split_reloads_exec_after_limit_and_capture_getters() {
+    assert!(eval_bool(
+        r"
+        let calls=0;
+        const out='abc'.split(/a/,{valueOf(){
+            RegExp.prototype.exec=function(){
+                calls++;
+                this.lastIndex=1;
+                return {length:2,get 1(){
+                    RegExp.prototype.exec=function(){calls++;return null};
+                    return 'capture'
+                }}
+            };
+            return 4
+        }});
+        out.join('|')==='|capture|bc' && calls===3
+    "
+    ));
+}

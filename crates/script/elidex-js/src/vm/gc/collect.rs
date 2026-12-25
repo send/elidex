@@ -83,6 +83,7 @@ impl VmInner {
                 self.async_from_sync_prototype,
                 self.array_iterator_prototype,
                 self.string_iterator_prototype,
+                self.regexp_iterator_prototype,
                 self.promise_species,
                 self.promise_resolve,
                 self.promise_then,
