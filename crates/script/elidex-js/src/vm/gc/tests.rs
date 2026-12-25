@@ -719,7 +719,7 @@ fn single_object_fields(vm: &super::super::VmInner) -> Vec<(&'static str, Option
     let fields = read! {
         string_prototype, symbol_prototype, object_prototype, array_prototype, number_prototype,
         date_prototype, boolean_prototype, bigint_prototype, function_prototype,
-        function_has_instance, regexp_prototype, regexp_exec, map_iterator_prototype,
+        function_has_instance, regexp_prototype, regexp_constructor, regexp_exec, map_iterator_prototype,
         set_iterator_prototype,
         map_prototype, set_prototype, weak_map_prototype, weak_set_prototype,
         iterator_prototype, async_iterator_prototype, async_from_sync_prototype,

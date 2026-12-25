@@ -8,7 +8,7 @@ use crate::wtf16::find_u16;
 pub(super) mod regexp;
 
 // ECMA-262 §7.2.6 IsRegExp. An explicit Symbol.match overrides the brand.
-fn is_regexp(ctx: &mut NativeContext<'_>, id: ObjectId) -> Result<bool, VmError> {
+pub(super) fn is_regexp(ctx: &mut NativeContext<'_>, id: ObjectId) -> Result<bool, VmError> {
     let key = PropertyKey::Symbol(ctx.vm.well_known_symbols.r#match);
     let m = ctx.get_property_value(id, key)?;
     Ok(if matches!(m, JsValue::Undefined) {
