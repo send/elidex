@@ -224,3 +224,55 @@ fn grid_names_count_each_physical_line_once() {
         0 0 300 10 | 100 0 200 10
     ");
 }
+
+#[test]
+fn auto_fill_with_percentage_calc() {
+    check(
+        "
+        = two columns and a gap
+        G;grid-template-columns:repeat(auto-fill,calc(50% - 10px));column-gap:20px{10}{10}
+        0 0 300 10 | 0 0 140 10 | 160 0 140 10
+        = fixed prefix
+        G;grid-template-columns:calc(50% - 10px) repeat(auto-fill,100px){10}{10}
+        0 0 300 10 | 0 0 140 10 | 140 0 100 10
+    ",
+    );
+}
+
+#[test]
+fn calculated_tracks_use_their_axis() {
+    check(
+        "
+        = fixed sidebar
+        G;grid-template-columns:calc(100% - 100px) 100px{10}{10}
+        0 0 300 10 | 0 0 200 10 | 200 0 100 10
+        = minimum wins over the remaining space
+        G;grid-template-columns:minmax(calc(10% + 5px),1fr) 280px{10}{10}
+        0 0 300 10 | 0 0 35 10 | 35 0 280 10
+        = auto height uses content
+        G;grid-template-rows:calc(50% + 5px){40}
+        0 0 300 40 | 0 0 300 40
+        = negative result clamps to zero
+        G;grid-template-columns:calc(10% - 50px) 100px{10}{10}
+        0 0 300 10 | 0 0 0 10 | 0 0 100 10
+        = a cap on a two-word contribution
+        G;grid-template-columns:fit-content(calc(20% - 10px)) 20px{{~text:AAA AAA}}
+        0 0 300 40 | 0 0 50 40
+        = implicit column and row
+        G;height:100px;grid-auto-columns:calc(50% + 10px);grid-auto-rows:calc(50% - 10px){}
+        0 0 300 100 | 0 0 160 40
+    ",
+    );
+}
+
+#[test]
+fn indefinite_minmax_row_handles_mixed_and_plain_percentages_alike() {
+    let row = |min: &str| super::boxes(&format!("G;grid-template-rows:minmax({min},20px){{10}}"));
+    assert_eq!(row("calc(10% + 5px)"), row("10%"));
+    let cap = |max: &str| {
+        super::boxes(&format!(
+            "G;grid-template-rows:minmax(auto,{max}){{min-height:0;height:40px}}"
+        ))
+    };
+    assert_eq!(cap("calc(50% - 5px)"), cap("50%"));
+}

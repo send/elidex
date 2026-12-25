@@ -97,11 +97,6 @@ impl Vm {
         self.inner.get_object_mut(id)
     }
 
-    /// Register a compiled function in the VM, returning its `FuncId`.
-    pub fn register_function(&mut self, func: CompiledFunction) -> FuncId {
-        self.inner.register_function(func)
-    }
-
     /// Get a reference to a compiled function.
     #[inline]
     pub fn get_compiled(&self, id: FuncId) -> &CompiledFunction {

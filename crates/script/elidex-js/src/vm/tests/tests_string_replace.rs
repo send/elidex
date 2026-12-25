@@ -499,7 +499,6 @@ fn h02() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-match"]
 fn h03() {
     assert_eq!(eval_string("String('😀'.match(/(?:)/gu).length)"), "2");
 }

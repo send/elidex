@@ -166,6 +166,7 @@ define_well_known_strings! {
         target => "target",
         current_target => "currentTarget",
         time_stamp => "timeStamp",
+        src_element => "srcElement",
         composed => "composed",
         is_trusted => "isTrusted",
         default_prevented => "defaultPrevented",
@@ -1569,6 +1570,7 @@ pub(crate) struct WellKnownSymbols {
     pub(crate) is_concat_spreadable: SymbolId,
     pub(crate) replace: SymbolId,
     pub(crate) r#match: SymbolId,
+    pub(crate) search: SymbolId,
     pub(crate) unscopables: SymbolId,
 }
 
@@ -1597,6 +1599,7 @@ impl WellKnownSymbols {
             is_concat_spreadable: alloc("Symbol.isConcatSpreadable"),
             replace: alloc("Symbol.replace"),
             r#match: alloc("Symbol.match"),
+            search: alloc("Symbol.search"),
             unscopables: alloc("Symbol.unscopables"),
         };
         (well_known, symbols)

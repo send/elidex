@@ -103,6 +103,16 @@ pub enum Op {
     /// Operands: u32 (constant index for name), u32 (inline cache slot).
     /// `[value -- value]`
     SetGlobal,
+    /// Operands: u32 (constant index for name), u32 (inline cache slot).
+    /// `[ -- reference]`  Evaluate the left side of an assignment to a global
+    /// name (ECMA-262 §9.4.2 ResolveBinding), before the value. It does not
+    /// throw for a name that nothing binds. The reference is for
+    /// `SetGlobalRef` only; no script can read it.
+    ResolveGlobal,
+    /// Operands: u32 (constant index for name), u32 (inline cache slot).
+    /// `[reference value -- value]`  PutValue (§6.2.5.6) through what
+    /// `ResolveGlobal` answered.
+    SetGlobalRef,
     /// Operand: u32 (constant index for name). `[value -- value]`  ECMA-262
     /// §9.1.1.4.4 InitializeBinding for a top-level `let`, `const` or `class`.
     /// It runs once for each declaration, so it has no inline cache.
@@ -517,6 +527,8 @@ impl Op {
             | Self::SetUpvalue
             | Self::GetGlobal
             | Self::SetGlobal
+            | Self::ResolveGlobal
+            | Self::SetGlobalRef
             | Self::InitializeGlobalBinding
             | Self::GlobalDeclarationInstantiation
             | Self::GetProp
@@ -798,6 +810,8 @@ impl Op {
             | Self::DefineSetter => 5,
             Self::GetGlobal
             | Self::SetGlobal
+            | Self::ResolveGlobal
+            | Self::SetGlobalRef
             | Self::GetProp
             | Self::SetProp
             | Self::PushExceptionHandler => 8,

@@ -1,7 +1,7 @@
 //! Class-related opcode handlers: `Op::SuperCall`, `Op::SuperCallSpread`,
-//! `Op::NewTarget`, plus the synchronous `[[Construct]]` helper
-//! (`construct_synchronous`) used to invoke a constructor via
-//! `super(...)`.
+//! `Op::NewTarget`, `Op::AssertConstructor`, plus the synchronous
+//! `[[Construct]]` helper (`construct_synchronous`) used to invoke a
+//! constructor via `super(...)`.
 //!
 //! Spec references via D-17b §0.5 citation table:
 //! - \[C11\] ECMA-262 §10.2.2 `[[Construct]]` semantics — new_target
@@ -36,6 +36,30 @@ impl VmInner {
         self.stack.push(val);
     }
 
+    /// `Op::AssertConstructor` — `[value -- ]`, the caller has popped `value`.
+    pub(super) fn op_assert_constructor(&mut self, value: JsValue) -> Result<(), VmError> {
+        // ECMA-262 §15.7.14 step 8
+        // ClassDefinitionEvaluation: the heritage value
+        // must be either `null` (step 8.f — protoParent
+        // = null, ctorParent = %Function.prototype%)
+        // or a constructor (step 8.g throws). Other values
+        // (arrow functions, other primitives, ordinary objects)
+        // throw TypeError at class-definition time. VM defect (#11-vm-symbol-bigint-class-heritage):
+        // CallableOnly also rejects Symbol and BigInt as heritage.
+        // Emitted by `compile_class` for the Expr arm
+        // BEFORE the prototype splices; the splice phase
+        // then runtime-branches on Null so the null path
+        // matches `ClassHeritage::Null`.
+        let ok = matches!(value, JsValue::Null)
+            || matches!(value, JsValue::Object(id) if super::construct_admission::is_constructor(self, id));
+        if !ok {
+            return Err(VmError::type_error(
+                "Class extends value is not a constructor or null",
+            ));
+        }
+        Ok(())
+    }
+
     /// `Op::SuperCall <argc>` — `super(...)` invocation in a derived
     /// class constructor body. Pops `argc` args from the stack,
     /// resolves the super class via `home_class.[[Prototype]]`
@@ -54,7 +78,7 @@ impl VmInner {
 
     fn dispatch_super_inner(&mut self, args: &[JsValue]) -> Result<(), VmError> {
         let frame_idx = self.frames.len() - 1;
-        let (home, new_target, receiver) = self.super_receiver(&self.frames[frame_idx])?;
+        let (home, new_target) = self.constructor_context(&self.frames[frame_idx])?;
         // GetSuperConstructor (ECMA-262 §13.3.7.2): home.[[Prototype]],
         // an Object or `null`.  The read does not refuse: SuperCall
         // Evaluation (§13.3.7.1) step 5's IsConstructor, `null` included,
@@ -63,6 +87,9 @@ impl VmInner {
             .get_object(home)
             .prototype
             .map_or(JsValue::Null, JsValue::Object);
+        let receiver = self
+            .take_super_receiver(frame_idx)?
+            .unwrap_or(JsValue::Undefined);
         let pre_alloc = match receiver {
             JsValue::Object(id) => Some(id),
             _ => None,
@@ -79,7 +106,7 @@ impl VmInner {
 
         // Update the shared record, including when an arrow called super().
         if matches!(result, JsValue::Object(_)) {
-            self.overwrite_this_for_pre_allocation(frame_idx, result)?;
+            self.bind_this(frame_idx, result)?;
         }
 
         self.stack.push(result);
@@ -226,25 +253,31 @@ impl VmInner {
         // `args`) and before any frame push or callee body.  The
         // admission owns every refusal and unwraps a bound chain.
         let (ctor_id, prepended) = self.admit_construct(callee, entry, args.len())?;
-        // A fresh Construct with no supplied receiver (NewPromiseCapability).
-        // Bound [[Construct]] forwards the unwrapped target as newTarget.
         let mut allocation = self.push_stack_scope();
-        let (receiver, mode, pre_alloc_instance) = if matches!(entry, ConstructEntry::New)
-            && pre_alloc_instance.is_none()
-            && matches!(receiver, JsValue::Undefined)
-        {
-            let id = allocation.new_receiver(ctor_id)?;
-            allocation.stack.push(JsValue::Object(id));
-            (
-                JsValue::Object(id),
-                CallMode::Construct {
-                    new_target: ctor_id,
-                },
-                Some(id),
-            )
-        } else {
-            (receiver, mode, pre_alloc_instance)
-        };
+        let (receiver, mode, pre_alloc_instance) =
+            if pre_alloc_instance.is_none() && matches!(receiver, JsValue::Undefined) {
+                // NewPromiseCapability forwards the unwrapped target. A repeated
+                // SuperCall keeps the original new.target (§13.3.7.1 step 6).
+                let target = match (entry, mode) {
+                    (ConstructEntry::Super, CallMode::Construct { new_target }) => new_target,
+                    _ => ctor_id,
+                };
+                // Reading the prototype may run script after arguments were popped.
+                allocation.stack.push(JsValue::Object(ctor_id));
+                allocation.stack.extend_from_slice(&prepended);
+                allocation.stack.extend_from_slice(args);
+                let id = allocation.new_receiver(target)?;
+                allocation.stack.push(JsValue::Object(id));
+                (
+                    JsValue::Object(id),
+                    CallMode::Construct { new_target: target },
+                    Some(id),
+                )
+            } else {
+                // An escaped arrow can consume the cell's last receiver root.
+                allocation.stack.push(receiver);
+                (receiver, mode, pre_alloc_instance)
+            };
         let combined_args: Vec<JsValue> = if prepended.is_empty() {
             args.to_vec()
         } else {

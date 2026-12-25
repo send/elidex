@@ -1,6 +1,7 @@
-//! Object and array creation opcode handlers extracted from the main dispatch loop.
+//! Object and array opcode handlers extracted from the main dispatch loop.
 
 use super::coerce;
+use super::ops::{parse_array_index_u16, try_as_array_index};
 use super::value::{
     JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyValue, VmError,
 };
@@ -13,6 +14,22 @@ fn accessor_prefix(is_getter: bool) -> &'static str {
         "get"
     } else {
         "set"
+    }
+}
+
+/// ECMA-262 §13.5.1.2 Runtime Semantics: Evaluation, `UnaryExpression : delete
+/// UnaryExpression` step 4.f: strict-mode TypeError message when `[[Delete]]`
+/// returns `false`.
+const NON_CONFIGURABLE_DELETE_MSG: &str = "Cannot delete property: property is not configurable";
+
+/// ECMA-262 §13.5.1.2 `UnaryExpression : delete UnaryExpression` step 4.c
+/// `? ToObject(ref.[[Base]])`.  Null/undefined throw TypeError (via ToObject);
+/// other primitives are boxed to their wrapper so their `[[Delete]]` applies to
+/// the (temporary) wrapper.
+fn resolve_delete_base(vm: &mut VmInner, obj: JsValue) -> Result<super::value::ObjectId, VmError> {
+    match obj {
+        JsValue::Object(id) => Ok(id),
+        _ => super::coerce::to_object(vm, obj),
     }
 }
 
@@ -266,8 +283,9 @@ impl VmInner {
     /// (step 5.a adds it).  The key is a property key: a private name reaches
     /// here as the string of its description (step 3).  Preserve UTF-16 code
     /// units in property names and distinguish an absent Symbol description
-    /// from an empty one (step 2).  Step 1 asserts that the function has no own
-    /// `name` yet; every caller names a function it has just created.
+    /// from an empty one (step 2).  The function already has the `name` slot
+    /// it was created with, so only its value is written; every caller names a
+    /// function it has just created, before any script runs.
     fn set_function_name(
         &mut self,
         id: super::value::ObjectId,
@@ -290,18 +308,15 @@ impl VmInner {
             }
         }
         let name = self.strings.intern_utf16(&name);
-        if let ObjectKind::Function(f) = &mut self.get_object_mut(id).kind {
-            f.name = Some(name);
-        }
-        self.define_shaped_property(
+        self.write_own_property(
             id,
             PropertyKey::String(self.well_known.name),
-            PropertyValue::Data(JsValue::String(name)),
-            super::shape::PropertyAttrs {
-                configurable: true,
-                ..super::shape::PropertyAttrs::BUILTIN
-            },
-        );
+            super::value::Property::from_attrs(
+                PropertyValue::Data(JsValue::String(name)),
+                super::shape::PropertyAttrs::READONLY_CONFIGURABLE,
+            ),
+        )
+        .expect("a function object takes every property write");
     }
 
     /// The accessor property that a `get` or `set` element defines: the other
@@ -454,5 +469,118 @@ impl VmInner {
             }
         }
         Ok(self.lookup_property(obj_id, pk)?.is_some())
+    }
+
+    /// `DeleteProp` — `delete obj.name`.
+    pub(super) fn op_delete_prop(
+        &mut self,
+        obj_val: JsValue,
+        name_id: super::value::StringId,
+    ) -> Result<(), VmError> {
+        let pk = PropertyKey::String(name_id);
+        let id = resolve_delete_base(self, obj_val)?;
+        self.finish_delete(id, pk)
+    }
+
+    /// `DeleteElem` — `delete obj[key]`.
+    pub(super) fn op_delete_elem(&mut self, obj_val: JsValue, key: JsValue) -> Result<(), VmError> {
+        let id = resolve_delete_base(self, obj_val)?;
+        // Resolve array index from Number or String key.
+        let arr_idx = match key {
+            JsValue::Number(n) => try_as_array_index(n),
+            JsValue::String(sid) => parse_array_index_u16(self.strings.get(sid)),
+            _ => None,
+        };
+        // Fast path: array element present → set to Empty.
+        if let Some(allowed) = arr_idx.and_then(|idx| self.delete_present_dense(id, idx)) {
+            if !allowed {
+                return Err(VmError::type_error(NON_CONFIGURABLE_DELETE_MSG));
+            }
+            self.stack.push(JsValue::Boolean(true));
+            Ok(())
+        } else {
+            let pk = self.make_property_key(key)?;
+            self.finish_delete(id, pk)
+        }
+    }
+
+    /// The shared end of the two delete opcodes: `[[Delete]]`, then push `true`.
+    fn finish_delete(&mut self, id: ObjectId, pk: PropertyKey) -> Result<(), VmError> {
+        // §13.5.1.2 step 4.f: `delete` operator throws TypeError in strict
+        // mode when [[Delete]] returns false.  All code is strict, so we
+        // always throw.
+        if !self.try_delete_property(id, pk)? {
+            return Err(VmError::type_error(NON_CONFIGURABLE_DELETE_MSG));
+        }
+        self.stack.push(JsValue::Boolean(true));
+        Ok(())
+    }
+
+    /// `CreateArguments` — build the `arguments` object of the current frame.
+    pub(super) fn op_create_arguments(&mut self) {
+        let frame_idx = self.frames.len() - 1;
+        let args = self.frames[frame_idx]
+            .actual_args
+            .take()
+            .unwrap_or_default();
+        let len = args.len();
+        // GC safety: args (taken from frame) are in a Rust-local Vec.
+        let saved_gc = self.gc_enabled;
+        self.gc_enabled = false;
+        let args_obj = self.alloc_object(super::value::Object {
+            kind: ObjectKind::Arguments { values: args },
+            storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
+            prototype: self.object_prototype,
+            extensible: true,
+        });
+        self.gc_enabled = saved_gc;
+        // Set the `length` property.
+        let length_key = PropertyKey::String(self.well_known.length);
+        #[allow(clippy::cast_precision_loss)]
+        // arguments.length is non-enumerable (§10.4.4.5).
+        self.define_shaped_property(
+            args_obj,
+            length_key,
+            super::value::PropertyValue::Data(JsValue::Number(len as f64)),
+            super::shape::PropertyAttrs::METHOD,
+        );
+        self.stack.push(JsValue::Object(args_obj));
+    }
+
+    /// `SetPrototype` / `SetLiteralPrototype` (`literal`). `child` stays on the
+    /// stack.
+    pub(super) fn op_set_prototype(
+        &mut self,
+        child: JsValue,
+        parent: JsValue,
+        literal: bool,
+    ) -> Result<(), VmError> {
+        // Class setup and object initializers both have a fresh,
+        // extensible receiver that cannot yet be in the parent
+        // chain. Object.setPrototypeOf needs the full checks.
+        let JsValue::Object(child_id) = child else {
+            return Err(VmError::type_error(
+                "SetPrototype: receiver must be an object",
+            ));
+        };
+        let new_proto: Option<ObjectId> = match parent {
+            JsValue::Object(id) => Some(id),
+            JsValue::Null => None,
+            // §13.2.5.6 step 7.b leaves the literal unchanged.
+            _ if literal => return Ok(()),
+            _ => {
+                // Spec-aligned class-heritage wording (ECMA-262
+                // §15.7.14 ClassDefinitionEvaluation step 8.h.ii
+                // throws TypeError when protoParent,
+                // `Get(superclass, "prototype")`, is neither an
+                // Object nor null). The message text is
+                // VM-defined.
+                return Err(VmError::type_error(
+                    "Class extends value is not a constructor or null",
+                ));
+            }
+        };
+        self.get_object_mut(child_id).prototype = new_proto;
+        Ok(())
     }
 }

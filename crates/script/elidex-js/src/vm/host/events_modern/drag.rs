@@ -68,6 +68,7 @@ fn native_drag_event_constructor(
         .drag_event_prototype
         .expect("DragEvent.prototype must be registered before ctor");
     let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, drag_proto, slots, mode);
+    g.seed_related_target(id, related_target);
     drop(g);
     drop(g0);
     Ok(JsValue::Object(id))

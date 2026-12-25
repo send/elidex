@@ -9,12 +9,13 @@ use super::*;
 use crate::display_list::{DisplayItem, DisplayList};
 use elidex_ecs::{EcsDom, Entity, ImageData, ShadowRootMode};
 use elidex_plugin::transform_math::{mul_affine, IDENTITY};
-use elidex_plugin::{LayoutBox, Point, Size};
+use elidex_plugin::{Point, Size};
 use elidex_text::FontDatabase;
 use std::fmt::Write as _;
 
 mod blocks;
 mod changes;
+mod clips;
 mod paper;
 
 mod records;

@@ -19,6 +19,8 @@ pub enum TrackSize {
     Length(f32),
     /// A percentage of the grid container's size.
     Percentage(f32),
+    /// CSS Grid 2 §7.2. Resolve both terms against the same grid axis.
+    Calc(crate::css_resolve::MixedLength),
     /// A flexible length (`fr` unit).
     Fr(f32),
     /// `auto` — sized by content.
@@ -37,6 +39,8 @@ pub enum TrackBreadth {
     Length(f32),
     /// A percentage of the grid container's size.
     Percentage(f32),
+    /// CSS Grid 2 §7.2. Resolve both terms against the same grid axis.
+    Calc(crate::css_resolve::MixedLength),
     /// A flexible length (`fr` unit).
     Fr(f32),
     /// `auto` — sized by content.
@@ -342,30 +346,42 @@ fn compute_auto_repeat_count(
     count.clamp(1, 10_000)
 }
 
-/// Get the fixed pixel contribution of a track size for auto-repeat counting.
-///
-/// `Length` contributes its pixel value. `Percentage` resolves against the
-/// available size. `MinMax` uses the max breadth if definite, else the min
-/// breadth if definite (CSS Grid §7.2.3.2). `Fr` and `Auto` contribute 0.
+impl TrackBreadth {
+    /// CSS Grid 2 §7.2.3.2 and §12.4 use the same percentage basis.
+    #[must_use]
+    pub fn fixed_size(&self, available: f32) -> Option<f32> {
+        match self {
+            Self::Length(px) => Some(*px),
+            Self::Percentage(p) => Some(crate::css_resolve::percentage_of(available, *p)),
+            Self::Calc(value) => value.used_value(Some(available)),
+            _ => None,
+        }
+    }
+}
+
+impl TrackSize {
+    /// Resolve a fixed size against the available space of its axis.
+    #[must_use]
+    pub fn fixed_size(&self, available: f32) -> Option<f32> {
+        match self {
+            Self::Length(px) => Some(*px),
+            Self::Percentage(p) => Some(crate::css_resolve::percentage_of(available, *p)),
+            Self::Calc(value) => value.used_value(Some(available)),
+            _ => None,
+        }
+    }
+}
+
+/// CSS Grid 2 §7.2.3.2 counts repetitions using the definite maximum or minimum.
 fn track_size_fixed_contribution(ts: &TrackSize, available: f32) -> f32 {
     match ts {
-        TrackSize::Length(px) => *px,
-        TrackSize::FitContent(cap) => cap.used_value(Some(available)).unwrap_or_default(),
-        TrackSize::Percentage(pct) => pct / 100.0 * available,
-        TrackSize::MinMax(min, max) => {
-            // Use max if definite length/percentage, else min if definite, else 0.
-            match **max {
-                TrackBreadth::Length(px) => px,
-                TrackBreadth::Percentage(pct) => pct / 100.0 * available,
-                _ => match **min {
-                    TrackBreadth::Length(px) => px,
-                    TrackBreadth::Percentage(pct) => pct / 100.0 * available,
-                    _ => 0.0,
-                },
-            }
-        }
-        TrackSize::Fr(_) | TrackSize::Auto => 0.0,
+        TrackSize::FitContent(cap) => cap.used_value(Some(available)),
+        TrackSize::MinMax(min, max) => max
+            .fixed_size(available)
+            .or_else(|| min.fixed_size(available)),
+        _ => ts.fixed_size(available),
     }
+    .unwrap_or_default()
 }
 
 /// Parsed `grid-template-areas` value (CSS Grid §8.2).
@@ -438,9 +454,16 @@ keyword_enum! {
     JustifyItems {
         Normal => "normal",
         Stretch => "stretch",
+        SelfStart => "self-start",
+        SelfEnd => "self-end",
         Start => "start",
         End => "end",
         Center => "center",
+        FlowStart => "flow-start",
+        FlowEnd => "flow-end",
+        FlexStart => "flex-start",
+        FlexEnd => "flex-end",
+        LastBaseline => "last baseline",
         Baseline => "baseline",
     }
 }
@@ -450,10 +473,17 @@ keyword_enum! {
     JustifySelf {
         Auto => "auto",
         Normal => "normal",
+        SelfStart => "self-start",
+        SelfEnd => "self-end",
         Start => "start",
         End => "end",
         Center => "center",
         Stretch => "stretch",
+        FlowStart => "flow-start",
+        FlowEnd => "flow-end",
+        FlexStart => "flex-start",
+        FlexEnd => "flex-end",
+        LastBaseline => "last baseline",
         Baseline => "baseline",
     }
 }

@@ -278,7 +278,8 @@ impl Parser<'_> {
 
         // `export default function [name] () {}`
         if matches!(*self.at(), TokenKind::Keyword(Keyword::Function)) {
-            let func = self.parse_function_inner(false);
+            let start = self.span();
+            let func = self.parse_function_inner(false, start);
             let end = func.span;
             return self.alloc_export(ExportKind::DefaultFunction(func), start, end);
         }
@@ -297,7 +298,7 @@ impl Parser<'_> {
             if matches!(*self.at(), TokenKind::Keyword(Keyword::Function))
                 && !self.had_newline_before
             {
-                let func = self.parse_function_inner(true);
+                let func = self.parse_function_inner(true, async_start);
                 let end = func.span;
                 return self.alloc_export(ExportKind::DefaultFunction(func), start, end);
             }

@@ -62,7 +62,7 @@ impl VmInner {
             .last()
             .ok_or_else(|| VmError::internal("InitializeFields: no frame"))?;
         // §13.3.7.1 step 12 also runs in arrows sharing the constructor's record.
-        let (ctor, _, receiver) = self.super_receiver(frame)?;
+        let (ctor, _) = self.constructor_context(frame)?;
         let ObjectKind::Function(function) = &self.get_object(ctor).kind else {
             return Err(VmError::internal("InitializeFields: not a function"));
         };
@@ -70,6 +70,7 @@ impl VmInner {
             self.stack.push(JsValue::Undefined);
             return Ok(());
         };
+        let receiver = self.this_binding(&frame.this_env)??;
         let initializer = elements.initializer;
         let key_count = elements.computed_keys.len();
         let callee = self

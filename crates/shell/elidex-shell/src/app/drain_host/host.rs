@@ -188,7 +188,7 @@ impl DrainHost for App {
     /// **⚠ That `true` is UNCONDITIONAL — the known applied/shipped conflation**
     /// (slot `#11-nav-applied-shipped-decouple`, carved on PR #469 R15).
     /// [`App::navigate`](super::App::navigate) returns `()` and early-returns when
-    /// `load_url_into_pipeline` fails, so a **failed** load still reports `true`
+    /// `load_url_into_pipeline` gives **no document**, and that still reports `true`
     /// here — setting BOTH [`own_context_action`](elidex_navigation::DrainOutcome::own_context_action)
     /// (→ the `<a href>` click default is suppressed) AND
     /// [`shipped`](elidex_navigation::DrainOutcome::shipped) (→ the coordinator's trailing

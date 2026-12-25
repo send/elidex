@@ -6,6 +6,7 @@ use super::super::ic::{ICHolder, LayoutId, PropertyIC};
 use super::super::value::{JsValue, NativeContext, ObjectId, PropertyStorage, VmError};
 use super::super::Vm;
 use super::assert_eval_string;
+use crate::bytecode::compiled::FunctionName;
 
 /// `dict` returns an object with `props` whose storage is a dictionary: a
 /// deletion takes it out of the shared shapes. `twice` fills the cache.
@@ -49,7 +50,9 @@ fn check(source: &str, expected: &str) {
 /// The caches of the function named `name`.
 pub(super) fn caches(vm: &Vm, name: &str) -> Vec<Option<PropertyIC>> {
     let functions = &vm.inner.compiled_functions;
-    let mut found = functions.iter().filter(|f| f.name.as_deref() == Some(name));
+    let mut found = functions.iter().filter(
+        |f| matches!(f.name, FunctionName::Interned(id) if vm.inner.strings.get_utf8(id) == name),
+    );
     found
         .next()
         .expect("a function of this name")

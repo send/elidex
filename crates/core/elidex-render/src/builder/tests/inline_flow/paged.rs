@@ -75,6 +75,7 @@ fn paged_consume_paints_only_matching_generation() {
         expected_generation: Some(2),
         continuation_entities: None,
         columns: super::super::super::columns::PaintColumns::default(),
+        open: Vec::new(),
     };
     emit_inline_run(
         &mut ctx,

@@ -273,8 +273,8 @@ impl NavigationController {
     /// `(index, URL)` a [`go_back`](Self::go_back) WOULD land on, or `None` at
     /// the start of history. Paired with [`commit_index`](Self::commit_index) for
     /// an **atomic traversal** — the shell peeks the target, loads it, and
-    /// commits the cursor ONLY on a successful load, so a failed traversal never
-    /// leaves the cursor speculatively moved (this retires the eager-move +
+    /// commits the cursor ONLY together with the document, so a traversal that ends
+    /// without one never leaves the cursor speculatively moved (this retires the eager-move +
     /// rollback pattern a capture/restore cursor would need).
     pub fn peek_back(&self) -> Option<(usize, &url::Url)> {
         let target = self.index.filter(|&i| i > 0)? - 1;

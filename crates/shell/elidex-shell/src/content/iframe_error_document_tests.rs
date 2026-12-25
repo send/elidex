@@ -15,6 +15,7 @@ use super::test_support::{
 };
 use super::ContentState;
 use crate::net_test_support::{page_with_headers, sent_requests};
+use crate::pipeline::error_document::error_text;
 
 /// Adds an `<iframe src>` to the document of `state` and loads it. The body's
 /// `data-log` lists the `load` and `error` events of the element.
@@ -69,6 +70,10 @@ fn assert_refused(name: &str, value: &str) {
     load_frame(&mut state, child.as_str());
     assert_eq!(observed(&state), error_document());
     let frame = &in_process_entry(&state).pipeline;
+    assert_eq!(
+        error_text(frame),
+        "The page of child.example does not allow other pages to show it in a frame."
+    );
     assert!(frame.dom.find_by_id(frame.document, "x").is_none());
 }
 
@@ -82,15 +87,19 @@ fn frame_refused_by_frame_ancestors_shows_an_error_document() {
     assert_refused("content-security-policy", "frame-ancestors 'none'");
 }
 
-/// Loads `src` through a network process that serves `client`.
+/// Loads `src` through a network process that serves `client`. The frame says `text`.
 #[track_caller]
-fn assert_load_fails(client: NetClient, src: &str) {
+fn assert_load_fails(client: NetClient, src: &str, text: &str) {
     let process = spawn_network_process(client);
     let (mut state, _browser) = build_test_content_state_with_url("<body></body>", base());
     state.pipeline.network_handle = Rc::new(process.create_renderer_handle());
     load_frame(&mut state, src);
     assert_eq!(observed(&state), error_document());
+    assert_eq!(error_text(&in_process_entry(&state).pipeline), text);
 }
+
+const UNSUPPORTED: &str = "The page could not be loaded: this kind of address is not supported.";
+const NO_ANSWER: &str = "The page of 127.0.0.1 could not be loaded: there was no answer.";
 
 pub(super) fn client(allow_private_ips: bool) -> NetClient {
     NetClient::with_config(NetClientConfig {
@@ -104,7 +113,7 @@ pub(super) fn client(allow_private_ips: bool) -> NetClient {
 
 #[test]
 fn data_url_frame_shows_an_error_document() {
-    assert_load_fails(client(false), "data:text/html,<p>x</p>");
+    assert_load_fails(client(false), "data:text/html,<p>x</p>", UNSUPPORTED);
 }
 
 #[test]
@@ -112,12 +121,13 @@ fn blob_url_frame_shows_an_error_document() {
     assert_load_fails(
         client(false),
         "blob:https://example.com/7c1a6a3e-3f43-4a0e-9d0c-0d6f3f7f6a11",
+        UNSUPPORTED,
     );
 }
 
 #[test]
 fn file_url_frame_shows_an_error_document() {
-    assert_load_fails(client(false), "file:///tmp/page.html");
+    assert_load_fails(client(false), "file:///tmp/page.html", UNSUPPORTED);
 }
 
 /// A local URL that no server listens on.
@@ -128,12 +138,12 @@ fn unserved_url() -> String {
 
 #[test]
 fn frame_at_a_blocked_address_shows_an_error_document() {
-    assert_load_fails(client(false), &unserved_url());
+    assert_load_fails(client(false), &unserved_url(), NO_ANSWER);
 }
 
 #[test]
 fn frame_with_a_refused_connection_shows_an_error_document() {
-    assert_load_fails(client(true), &unserved_url());
+    assert_load_fails(client(true), &unserved_url(), NO_ANSWER);
 }
 
 #[test]
@@ -147,6 +157,10 @@ fn frame_at_the_nesting_limit_shows_an_error_document() {
         .set_iframe_depth(elidex_plugin::MAX_IFRAME_DEPTH - 1);
     load_frame(&mut state, child.as_str());
     assert_eq!(observed(&state), error_document());
+    assert_eq!(
+        error_text(&in_process_entry(&state).pipeline),
+        "The page of example.com was not loaded: too many frames are inside each other."
+    );
     assert!(state
         .pipeline
         .network_handle
@@ -161,12 +175,13 @@ pub(super) fn navigation_target() -> url::Url {
 
 /// Navigates a frame, through the frame thread's handler, to
 /// [`navigation_target`]. The parent's origin is that of [`base`], and `network`
-/// gives no response or one that refuses framing.
+/// gives no response or one that refuses framing; the frame then says `text`.
 #[track_caller]
 pub(super) fn assert_failed_navigation(
     network: &Rc<NetworkHandle>,
     sandbox_flags: SandboxingFlagSet,
     credentialless: bool,
+    text: &str,
 ) {
     let target = navigation_target();
     let referrer = Some(base());
@@ -209,7 +224,7 @@ pub(super) fn assert_failed_navigation(
     let origin = frame.runtime.origin();
     assert!(matches!(origin, SecurityOrigin::Opaque(_)), "{origin:?}");
     assert_ne!(origin, old_origin);
-    assert_eq!(frame.url, None);
+    assert_eq!(error_text(frame), text);
     assert_eq!(frame.runtime.sandbox_flags(), sandbox_flags);
     assert_eq!(frame.runtime.iframe_depth(), 3);
     assert_eq!(frame.credentialless, credentialless);
@@ -225,13 +240,22 @@ pub(super) fn assert_failed_navigation(
     assert!(parent.try_recv().is_err());
 }
 
+/// What a frame says when [`navigation_target`] does not answer.
+const TARGET_NO_ANSWER: &str =
+    "The page of child.example could not be loaded: there was no answer.";
+
 fn no_responses() -> Rc<NetworkHandle> {
     Rc::new(NetworkHandle::mock_with_responses(Vec::new()))
 }
 
 #[test]
 fn failed_navigation_of_a_frame_replaces_its_document() {
-    assert_failed_navigation(&no_responses(), SandboxingFlagSet::unsandboxed(), false);
+    assert_failed_navigation(
+        &no_responses(),
+        SandboxingFlagSet::unsandboxed(),
+        false,
+        TARGET_NO_ANSWER,
+    );
 }
 
 #[test]
@@ -240,6 +264,7 @@ fn failed_navigation_of_a_sandboxed_credentialless_frame_keeps_the_frame_facts()
         &no_responses(),
         elidex_plugin::parse_sandboxing_directive("allow-scripts"),
         true,
+        TARGET_NO_ANSWER,
     );
 }
 

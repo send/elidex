@@ -57,6 +57,10 @@ mod turn_completion_tests;
 mod redirect_commit_tests;
 
 #[cfg(test)]
+#[path = "../app_error_document_tests.rs"]
+mod error_document_tests;
+
+#[cfg(test)]
 #[path = "../app_framing_header_tests.rs"]
 mod framing_header_tests;
 

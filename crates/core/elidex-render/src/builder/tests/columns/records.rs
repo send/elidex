@@ -2,7 +2,7 @@
 //! boxes that are broken in each other. All values are derived.
 
 use super::*;
-use elidex_ecs::{BoxFragment, InColumn};
+use elidex_ecs::InColumn;
 
 impl Page {
     fn record(&mut self, name: &str, column: Option<u32>) {
@@ -14,9 +14,9 @@ impl Page {
         }
     }
 
-    fn has_record(&self, name: &str) -> bool {
-        let world = self.dom.world();
-        world.get::<&InColumn>(self.named(name)).is_ok()
+    fn recorded(&self, name: &str) -> Option<u32> {
+        let record = self.dom.world().get::<&InColumn>(self.named(name)).ok();
+        record.map(|column| column.0)
     }
 }
 
@@ -57,17 +57,21 @@ fn a_record_that_fits_no_fragment() {
 #[test]
 fn records_of_a_box_that_was_something_else() {
     let mut pages = Differences::default();
-    // Once a block, now in a `span`: the layout of the run takes the old record away.
+    // Once a block, now in a `span`: the layout of the run takes the old record away, and a run
+    // that breaks makes a new one.
     let word = || div("D", "position:relative", text("123"));
     let broken = [span("S", "", word()), text("\n"), lines(7)].concat();
     let whole = [span("S", "", word()), blocks(9)].concat();
-    for (name, content) in [("in a run that breaks", broken), ("in a whole run", whole)] {
+    for (name, content, record) in [
+        ("in a run that breaks", broken, Some(0)),
+        ("in a whole run", whole, None),
+    ] {
         let css = "overflow:hidden;opacity:0.5";
         let mut page = Page::laid_out(&filled(2), div("C", css, content));
         let want = report(&page.paint());
         page.record("D", Some(9));
         page.lay_out();
-        assert!(!page.has_record("D"));
+        assert_eq!(page.recorded("D"), record);
         let want: Vec<_> = want.iter().map(String::as_str).collect();
         pages.laid_out(name, &page, &want);
     }
@@ -76,15 +80,15 @@ fn records_of_a_box_that_was_something_else() {
     let atomic = atomic("X", "", Tree::new());
     let content = [text("1\n1"), atomic, lines(7)].concat();
     let mut page = Page::laid_out(&filled(2), div("C", CLIPS, content));
-    assert!(page.has_record("X"));
+    assert_eq!(page.recorded("X"), Some(0));
+    page.record("X", Some(9));
     page.restyle("X", "display:block;height:20px");
     page.lay_out();
-    assert!(!page.has_record("X"));
+    assert_eq!(page.recorded("X"), Some(0));
     let want = [
         "no clip: C 0,0 200x100; C 200,0 200x100;",
         // Blocks are painted before inline content (CSS 2 Appendix E).
-        "in 200,0 200x100: X 200,40 200x20; t 200: 0 20;",
-        "in 0,0 200x100: t 0: 60 80;",
+        "in 0,0 200x100: X 0,40 200x20; t 0: 0 20 60 80;",
         "in 200,0 200x100: t 200: 0 20 40 60 80;",
     ];
     pages.laid_out("a block", &page, &want);
@@ -143,11 +147,10 @@ fn lines_past_the_last_column() {
     pages.done();
 }
 
-/// Three boxes in each other, each broken over the same columns. Layout does not record that
-/// yet, so the test does.
+/// Three boxes in each other, each broken over the same columns.
 #[test]
 fn boxes_that_are_broken_in_each_other() {
-    let css = "position:absolute;width:20px;height:20px";
+    let css = "position:absolute;left:0;top:0;width:20px;height:20px";
     let inner = [blocks(15), div("A", css, Tree::new())].concat();
     let turned_clip = format!("{TURNED};{CLIPS}");
     let content = div(
@@ -155,43 +158,8 @@ fn boxes_that_are_broken_in_each_other() {
         &turned_clip,
         div("V", "", div("W", "width:100px;overflow:hidden", inner)),
     );
-    let mut page = Page::laid_out(&filled(3), content);
-    let [container, absolute] = ["M", "A"].map(|name| page.named(name));
-    let broken = ["C", "V", "W"].map(|name| page.named(name));
-    let place = |page: &mut Page, entity, x: f32, y: f32| {
-        let mut layout_box = LayoutBox::clone(&page.dom.world().get::<&LayoutBox>(entity).unwrap());
-        layout_box.content.origin = Point::new(x, y);
-        assert!(page.dom.put_output(
-            entity,
-            layout_box.clone(),
-            elidex_ecs::Placement::Definitive
-        ));
-        layout_box
-    };
-    for column in 0..3_u8 {
-        for entity in broken {
-            let layout_box = place(&mut page, entity, f32::from(column) * 200.0, 0.0);
-            let fragment = BoxFragment::from(&layout_box);
-            let store = page.dom.fragment_tree_mut();
-            store.push_box(entity, container, column.into(), fragment, true);
-        }
-    }
-    let nodes = page.nodes.iter().filter(|node| node.0 == "b");
-    let blocks: Vec<_> = nodes.map(|node| node.1).collect();
-    for (index, &entity) in (0_u8..).zip(&blocks) {
-        let (column, row) = (index / 5, index % 5);
-        place(
-            &mut page,
-            entity,
-            f32::from(column) * 200.0,
-            f32::from(row) * 20.0,
-        );
-        let world = page.dom.world_mut();
-        world.insert_one(entity, InColumn(column.into())).unwrap();
-    }
     // `A` is in `W`, but `C` contains it: it is turned by `C`, and not under the clip of `W`.
-    place(&mut page, absolute, 400.0, 0.0);
-
+    let page = Page::laid_out(&filled(3), content);
     let mut pages = Differences::default();
     let want = [
         "no clip: C 0,0 200x100; C 200,0 200x100; C 400,0 200x100;",

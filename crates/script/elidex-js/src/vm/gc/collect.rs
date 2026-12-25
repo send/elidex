@@ -57,6 +57,7 @@ impl VmInner {
             completion_value: self.completion_value,
             saved_completion_stack: &self.saved_completion_stack,
             current_exception: self.current_exception,
+            regexp_protocols: &self.regexp_protocols,
             regexp_flag_getters: &self.regexp_flag_getters,
             proto_roots: [
                 self.string_prototype,
@@ -69,6 +70,7 @@ impl VmInner {
                 self.function_prototype,
                 self.bigint_prototype,
                 self.regexp_prototype,
+                self.regexp_constructor,
                 self.regexp_exec,
                 self.map_iterator_prototype,
                 self.set_iterator_prototype,
@@ -94,6 +96,7 @@ impl VmInner {
                 self.element_prototype,
                 self.window_prototype,
                 self.event_prototype,
+                self.event_trust_getter,
                 #[cfg(feature = "engine")]
                 self.abort_signal_prototype,
                 #[cfg(not(feature = "engine"))]

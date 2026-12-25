@@ -28,8 +28,11 @@ mod dispatch_ic;
 mod dispatch_iter;
 mod dispatch_objects;
 mod error;
+#[cfg(feature = "engine")]
+mod event_state;
 mod exotic_define;
 pub mod frame;
+mod function_types;
 pub(crate) mod gc;
 mod global_env;
 mod globals;
@@ -218,6 +221,9 @@ pub(crate) struct VmInner {
     pub(crate) objects: Vec<Option<Object>>,
     pub(crate) free_objects: Vec<u32>,
     pub(crate) compiled_functions: Vec<CompiledFunction>,
+    /// The source text of each registered script that has functions, with the
+    /// id of its first function; in id order, as a script's ids are one run.
+    pub(crate) script_sources: Vec<(value::FuncId, std::sync::Arc<str>)>,
     pub(crate) upvalues: Vec<frame::Upvalue>,
     pub(crate) free_upvalues: Vec<u32>,
     /// Symbol table: indexed by `SymbolId`.
@@ -253,10 +259,14 @@ pub(crate) struct VmInner {
     pub(crate) function_has_instance: Option<ObjectId>,
     /// RegExp.prototype (prototype for RegExp instances).
     pub(crate) regexp_prototype: Option<ObjectId>,
+    /// %RegExp% for call identity even after the global binding changes.
+    pub(crate) regexp_constructor: Option<ObjectId>,
     /// Identity of the original exec even after RegExp.prototype.exec changes.
     pub(crate) regexp_exec: Option<ObjectId>,
     // Keep the original flags accessor identities live even after replacement.
     pub(crate) regexp_flag_getters: [Option<ObjectId>; 9],
+    // Original match, search, replace and species getter, even after a slot rewrite.
+    pub(crate) regexp_protocols: [Option<ObjectId>; 4],
     pub(crate) regexp_initial_shape: Option<shape::ShapeId>,
     pub(crate) map_iterator_prototype: Option<ObjectId>,
     pub(crate) set_iterator_prototype: Option<ObjectId>,
@@ -1491,6 +1501,8 @@ pub(crate) struct VmInner {
     /// `ObjectKind::Event` (UA-initiated or script-constructed)
     /// chains through this prototype.
     pub(crate) event_prototype: Option<ObjectId>,
+    /// Shared getter for the unforgeable Event attribute.
+    pub(crate) event_trust_getter: Option<ObjectId>,
     /// `CustomEvent.prototype` (WebIDL §2.3).  Chains to
     /// [`Self::event_prototype`] and adds the `detail` accessor.  Set by
     /// `register_custom_event_global` during `register_globals`.
@@ -1601,14 +1613,6 @@ pub(crate) struct VmInner {
     /// instances pass `instanceof BeforeUnloadEvent`.
     #[cfg(feature = "engine")]
     pub(crate) before_unload_event_prototype: Option<ObjectId>,
-    /// Per-`BeforeUnloadEvent` instance `returnValue` slot, keyed by
-    /// the instance's `ObjectId`.  Lazy: only present after a setter
-    /// invocation; the getter returns the empty string for missing
-    /// entries.  GC contract: sweep tail prunes entries whose key
-    /// `ObjectId` was collected so a recycled slot can't observe a
-    /// stale string.
-    #[cfg(feature = "engine")]
-    pub(crate) before_unload_return_values: HashMap<ObjectId, StringId>,
     /// `MessageEvent.prototype` (HTML §9.4.4).  Chains to
     /// [`Self::event_prototype`].  Adds `data` / `origin` / `lastEventId` /
     /// `source` / `ports` own-data slots (reuses the UA-dispatch

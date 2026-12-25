@@ -130,6 +130,8 @@ pub(super) mod element_shadow;
 pub(super) mod elements;
 #[cfg(feature = "engine")]
 pub(super) mod event_handler_attrs;
+#[cfg(feature = "engine")]
+mod event_handler_call;
 pub(super) mod event_shapes;
 #[cfg(feature = "engine")]
 pub(super) mod event_source;
@@ -327,6 +329,8 @@ pub(super) mod resize_observer;
 pub(super) mod screen;
 #[cfg(feature = "engine")]
 pub(super) mod selection_api;
+#[cfg(feature = "engine")]
+pub(super) mod serialized_value;
 #[cfg(feature = "engine")]
 pub(crate) mod service_worker;
 #[cfg(feature = "engine")]

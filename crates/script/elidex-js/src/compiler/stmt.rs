@@ -8,6 +8,7 @@ use crate::scope::{ScopeAnalysis, ScopePart};
 
 use super::exit::Region;
 use super::expr::{compile_class, compile_expr};
+use super::expr_assign::{emit_reference_for_store, emit_set_global_ref, Store, StoreVia};
 use super::function::{with_scope, FunctionCompiler};
 use super::resolve::FunctionScope;
 use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store};
@@ -118,35 +119,7 @@ pub fn compile_stmt(
         }
 
         StmtKind::VariableDeclaration { kind, declarators } => {
-            for decl in declarators {
-                if let Some(init) = decl.init {
-                    compile_expr(fc, prog, analysis, func_scopes, init)?;
-                } else if *kind == VarKind::Var {
-                    // `var` without an initializer does nothing here: the binding was
-                    // made on entry to the function or script.
-                    continue;
-                } else {
-                    // let/const without init: push undefined (will be assigned).
-                    fc.emit(Op::PushUndefined);
-                }
-
-                let pattern = prog.patterns.get(decl.pattern);
-                match &pattern.kind {
-                    PatternKind::Identifier(atom) => {
-                        compile_pattern_store(fc, prog, analysis, func_scopes, *atom, *kind)?;
-                    }
-                    _ => {
-                        compile_destructure_pattern(
-                            fc,
-                            prog,
-                            analysis,
-                            func_scopes,
-                            decl.pattern,
-                            *kind,
-                        )?;
-                    }
-                }
-            }
+            compile_declarators(fc, prog, analysis, func_scopes, *kind, declarators)?;
         }
 
         StmtKind::Block(body) => {
@@ -364,6 +337,66 @@ fn compile_statements(
 ) -> Result<(), CompileError> {
     for &stmt_id in statements {
         compile_stmt(fc, prog, analysis, func_scopes, stmt_id)?;
+    }
+    Ok(())
+}
+
+/// The declarators of a `var`, `let` or `const`, in a statement or in a `for`
+/// initializer (ECMA-262 §14.3.1.2, §14.3.2.1).
+pub(super) fn compile_declarators(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    kind: VarKind,
+    declarators: &[Declarator],
+) -> Result<(), CompileError> {
+    for decl in declarators {
+        if decl.init.is_none() && kind == VarKind::Var {
+            // `var` without an initializer does nothing here: the binding was
+            // made on entry to the function or script.
+            continue;
+        }
+        let pattern = prog.patterns.get(decl.pattern);
+        let name = match pattern.kind {
+            PatternKind::Identifier(atom) => Some(atom),
+            _ => None,
+        };
+        // §14.3.2.1 step 2: the name is resolved before the initializer runs.
+        // The initializer of a pattern runs before any of its names.
+        let via = match name {
+            Some(atom) => {
+                let store = Store::Initialize(kind);
+                emit_reference_for_store(
+                    fc,
+                    prog,
+                    analysis,
+                    func_scopes,
+                    atom,
+                    store,
+                    pattern.span,
+                )?
+            }
+            None => StoreVia::Name,
+        };
+        if let Some(init) = decl.init {
+            compile_expr(fc, prog, analysis, func_scopes, init)?;
+        } else {
+            // `let` / `const` without an initializer: undefined ends the TDZ.
+            fc.emit(Op::PushUndefined);
+        }
+        match (name, via) {
+            (Some(_), StoreVia::Reference { name, span }) => {
+                emit_set_global_ref(fc, name, span)?;
+                fc.emit(Op::Pop);
+            }
+            (Some(atom), StoreVia::Name) => {
+                compile_pattern_store(fc, prog, analysis, func_scopes, atom, kind)?;
+            }
+            (None, _) => {
+                compile_destructure_pattern(fc, prog, analysis, func_scopes, decl.pattern, kind)?;
+            }
+        }
     }
     Ok(())
 }

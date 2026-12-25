@@ -95,11 +95,7 @@ pub(super) fn flush_inline_run(
         dom.take_output::<elidex_ecs::ColumnFlowSlice>(parent_entity, env.placement())
     {
         column_runs.flow_groups.extend(slice.flow_groups);
-        column_runs
-            .atomic_repositions
-            .extend(slice.atomic_repositions);
-        column_runs.atomics.extend(slice.atomics);
-        column_runs.line_rects.extend(slice.line_rects);
+        column_runs.laid_out.extend(slice.laid_out);
     }
     static_positions.extend(result.static_positions);
 

@@ -228,6 +228,16 @@ pub(crate) fn collect_flex_items(
             final_main: hypo_main,
             final_cross: 0.0,
             align: effective_align(child_style.align_self, ctx.align_items),
+            align_safety: if child_style.align_self == elidex_plugin::AlignSelf::Auto {
+                ctx.align_items_safety
+            } else {
+                child_style.align_self_safety
+            },
+            self_start_is_far: super::cross_start_is_far(
+                ctx.horizontal,
+                child_style.writing_mode,
+                child_style.direction,
+            ),
             cross_is_own_inline: child_style.writing_mode.is_horizontal() != ctx.horizontal,
             cross_size_auto,
             preferred_cross,

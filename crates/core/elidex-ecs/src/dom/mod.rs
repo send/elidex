@@ -21,6 +21,7 @@ mod children_version;
 mod classify;
 mod document_loading;
 pub(crate) mod equality;
+mod error_document;
 mod geometry;
 mod global_root;
 mod iframe_connection;

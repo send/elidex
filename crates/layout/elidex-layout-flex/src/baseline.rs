@@ -22,26 +22,3 @@ pub(crate) fn read_item_baselines(dom: &EcsDom, items: &mut [FlexItem], horizont
         }
     }
 }
-
-/// Compute per-line maximum baseline for baseline alignment.
-///
-/// For each line, returns the maximum baseline offset (from the margin-box
-/// cross-start edge) among the items that are aligned by their baseline, 0 if none is.
-pub(crate) fn compute_line_baselines(
-    items: &[FlexItem],
-    line_ranges: &[(usize, usize)],
-    horizontal: bool,
-) -> Vec<f32> {
-    line_ranges
-        .iter()
-        .map(|&(s, e)| {
-            items[s..e]
-                .iter()
-                .filter(|item| item.aligns_by_baseline(horizontal))
-                // CSS Flexbox §9.4: synthesized baseline = border-box bottom
-                // from margin-box cross-start = margin_cross_start + final_cross.
-                .map(FlexItem::baseline_or_synthesized)
-                .fold(0.0_f32, f32::max)
-        })
-        .collect()
-}

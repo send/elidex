@@ -54,9 +54,10 @@ pub(crate) fn layout_lines(
     // Read baselines from children after cross-size layout.
     baseline::read_item_baselines(dom, items, ctx.horizontal);
 
-    let line_baselines = baseline::compute_line_baselines(items, &line_ranges, ctx.horizontal);
-    let mut line_cross_sizes =
-        algo::compute_line_cross_sizes(items, &line_ranges, &line_baselines, ctx.horizontal);
+    let (mut line_cross_sizes, mut line_baselines): (Vec<_>, Vec<_>) = line_ranges
+        .iter()
+        .map(|&(start, end)| algo::line_metrics(&items[start..end], ctx))
+        .unzip();
     for (strut, &line) in struts.iter().zip(&strut_lines) {
         line_cross_sizes[line] = line_cross_sizes[line].max(strut.size);
     }
@@ -71,7 +72,7 @@ pub(crate) fn layout_lines(
     }
     #[cfg(test)]
     super::tests::LINE_SIZES.with_borrow_mut(|sizes| sizes.clone_from(&line_cross_sizes));
-    let aligned = align::compute_align_content_offsets(
+    let mut aligned = align::compute_align_content_offsets(
         &line_cross_sizes,
         container_cross,
         ctx.align_content,
@@ -79,6 +80,19 @@ pub(crate) fn layout_lines(
         ctx.wrap,
         ctx.gap_cross,
     );
+    // CSS Flexbox 1 §§5.2, 8.5. Resolve the physical positions once for
+    // both item placement and baseline export, after stretching the lines.
+    if ctx.reversed_cross() {
+        for ((offset, baseline), &size) in aligned
+            .offsets
+            .iter_mut()
+            .zip(&mut line_baselines)
+            .zip(&aligned.effective_line_sizes)
+        {
+            *offset = container_cross - *offset - size;
+            *baseline = baseline.map(|distance| size - distance);
+        }
+    }
     Round {
         lines: LineGeometry {
             line_ranges,
@@ -145,7 +159,9 @@ pub(crate) fn place_collapsed(
         line_ranges: (0..collapsed.len()).map(|i| (i, i + 1)).collect(),
         line_cross_sizes: of_line(&round.lines.line_cross_sizes),
         line_offsets: of_line(&round.lines.line_offsets),
-        line_baselines: of_line(&round.lines.line_baselines),
+        // CSS Flexbox 1 §4.4: a strut retains the line size but does not
+        // join the surviving items' baseline group in the second round.
+        line_baselines: vec![None; collapsed.len()],
         ..round.lines
     };
     algo::stretch_items(collapsed, &lines.line_ranges, &lines.line_cross_sizes);

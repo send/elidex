@@ -49,12 +49,12 @@ pub(in crate::inline) struct EntityBounds {
 /// tracked: its text counts for the element around it (`StyledRun::box_element`).
 ///
 /// Every pass writes the boxes anew: what is shifted after the inline layout (by
-/// `vertical-align` in a cell, a relative offset or a column) is shifted from here again.
+/// `vertical-align` in a cell or a relative offset) is shifted from here again.
 /// Two kinds of entity keep the box they have: an atomic inline (a key of `atomics`),
 /// whose own layout made it, and an element that has `begun` in an earlier fragment of
 /// its inline context, which keeps the box of that fragment.
 ///
-/// Returns the elements that got the rectangles of their lines here.
+/// `laid_out`, if there is one, gets the elements that got their box here.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::inline) fn assign_inline_layout_boxes(
     dom: &mut EcsDom,
@@ -65,8 +65,8 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
     atomics: &HashMap<Entity, Point>,
     begun: &HashSet<Entity>,
     placement: Placement,
-) -> Vec<Entity> {
-    let mut with_line_rects = Vec::new();
+    mut laid_out: Option<&mut Vec<Entity>>,
+) {
     let (origin_x, origin_y) = (content_origin.x, content_origin.y);
     for (entity, bounds) in entity_bounds {
         if dom.world().get::<&ComputedStyle>(*entity).is_err() {
@@ -101,6 +101,9 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
             layout_generation,
         };
         dom.put_output(*entity, lb, placement);
+        if let Some(laid_out) = &mut laid_out {
+            laid_out.push(*entity);
+        }
 
         // Store per-line rects for getClientRects() (CSSOM View §6): one border-box
         // fragment per line. A single-line element (`len() == 1` after the per-line
@@ -129,10 +132,8 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
                 })
                 .collect();
             dom.put_output(*entity, elidex_plugin::InlineClientRects(rects), placement);
-            with_line_rects.push(*entity);
         } else {
             dom.take_output::<elidex_plugin::InlineClientRects>(*entity, placement);
         }
     }
-    with_line_rects
 }
