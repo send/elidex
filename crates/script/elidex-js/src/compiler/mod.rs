@@ -109,9 +109,10 @@ pub fn compile_script(source: &str) -> Result<CompiledScript, CompileError> {
 }
 
 /// [`compile_script`] for a source built by putting a function body between
-/// `(function name(…) {` and `})`, the name being that of an event handler: a body that closes the function itself
-/// (`}), f(), (function () {`) is not a FunctionBody, so it is a syntax error
-/// here although the whole text is a valid script.
+/// `(function name(…) {` and `})`, the name being that of an event handler: a
+/// body that closes the function itself (`}), f(), (function () {`) is not a
+/// FunctionBody, so it is a syntax error here although the whole text is a valid
+/// script.
 ///
 /// The name is taken off the function before scope analysis. It is in the
 /// function's source text, but HTML §8.1.8.1 *get the current value of the event

@@ -694,10 +694,10 @@ fn activate_event_handler(
 
 impl VmInner {
     /// Compile an inline handler body as `function name(event) { <body> }`
-    /// ([`handler_script`]) and
-    /// return the callable's `ObjectId` (WHATWG HTML §8.1.8.1 "getting the
-    /// current value of the event handler" — compile step). Returns `Ok(None)`
-    /// if the body is not parsable, after reporting the SyntaxError (steps
+    /// ([`handler_script`]) and return the callable's `ObjectId` (WHATWG HTML
+    /// §8.1.8.1 "getting the current value of the event handler" — compile
+    /// step). Returns `Ok(None)` if the body is not parsable, after reporting
+    /// the SyntaxError (steps
     /// 3.7.2-3.7.3), and `Err` if the compile stopped for another reason.
     /// Shared by [`Self::ensure_event_handler_current`] across all
     /// dispatch paths and the getter.
