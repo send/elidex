@@ -198,8 +198,8 @@ The parent is `https://parent.example/dir/page?q#f` unless the cell says otherwi
 | Commit | Content |
 |---|---|
 | 1 `feat(dom)` | `AboutBaseUrl`, `set_about_base_url`, `fallback_base_url` and its callers, the clone row; cell a15 |
-| 2 `refactor(vm)` | `api_base_url`, `VmInner::api_base_url`, the seven sites; steps 5 and 6 of `getRegistration`; cells a11, a13, a14, a16, a18, a19, a20 |
-| 3 `fix(workers)` | `resolve_worker_script_url` takes the origin; cell a12 |
+| 2 `fix(workers)` | `resolve_worker_script_url` takes the origin, so that the check does not follow the base when commit 3 moves it |
+| 3 `refactor(vm)` | `api_base_url`, `VmInner::api_base_url`, the seven sites; steps 5 and 6 of `getRegistration`; cells a11 to a13, a14, a16, a18, a19, a20 |
 | 4 `fix(shell)` | `PipelineResult::api_base_url`, the snapshot, `IframeLoadContext`, `PreEvalFrameState`, the `Blank` arm; the other cells |
 
 - `PreEvalFrameState` is built at 12 sites: two in `content/iframe/load.rs`, one in `pipeline/error_document.rs`, nine in tests (`git grep -nE 'PreEvalFrameState \{$' -- crates/shell` has 15 lines at `3a0da18bf`: these, the type and two signatures). There is no `Default`, so each must name the new field.
