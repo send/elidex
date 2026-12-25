@@ -1,6 +1,7 @@
 //! Box sizing shared by normal flow and grid item layout.
 
-use elidex_plugin::{BoxSizing, ComputedStyle, Dimension, EdgeSizes, Size};
+use elidex_ecs::{EcsDom, Entity};
+use elidex_plugin::{BoxSizing, ComputedStyle, Dimension, Display, EdgeSizes, Size};
 
 use crate::{
     adjust_min_max_for_border_box, clamp_min_max, resolve_min_max, LayoutInput, UsedAssignment,
@@ -109,6 +110,38 @@ impl<'a> AxisSizing<'a> {
         }
         (min, max)
     }
+}
+
+/// Size `child` while the cell that is its parent is measured at `auto`: "descendants of table
+/// cells whose height depends on percentages of their parent cell's height" are `auto`, or 0 if
+/// they are scroll containers and not replaced (CSS Tables 3 §3.10.2). `auto` follows from the
+/// basis in `input`; the 0 is assigned here, within the limits of the child. A table is no
+/// scroll container (§3.6.1).
+pub fn size_child_of_measured_cell(
+    dom: &EcsDom,
+    child: Entity,
+    style: &ComputedStyle,
+    input: &mut LayoutInput<'_>,
+) {
+    if !(style.overflow_x.is_scroll_container() || style.overflow_y.is_scroll_container())
+        || matches!(style.display, Display::Table | Display::InlineTable)
+        || crate::helpers::replaced_size(dom, child, None).is_some()
+    {
+        return;
+    }
+    let padding = crate::resolve_padding(style, input.basis.inline().unwrap_or(0.0));
+    let border = crate::sanitize_border(style);
+    let basis = input.basis.size;
+    let collapsed = |width, basis: Option<f32>, pb| {
+        let axis = AxisSizing::new(style, width);
+        (basis.is_none() && axis.preferred.depends_on_percentage())
+            .then(|| axis.constrained(0.0, None, pb))
+    };
+    let content = &mut input.assigned.content;
+    let pb = padding.horizontal() + border.horizontal();
+    content.width = collapsed(true, basis.width, pb).or(content.width);
+    let pb = padding.vertical() + border.vertical();
+    content.height = collapsed(false, basis.height, pb).or(content.height);
 }
 
 /// Fit an auto inline content box within the available margin-box space

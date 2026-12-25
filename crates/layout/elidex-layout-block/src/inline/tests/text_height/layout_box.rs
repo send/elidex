@@ -36,6 +36,7 @@ fn inline_span_gets_layout_box() {
         layout_generation: 0,
         is_probe: false,
         no_probe: false,
+        measures_cell: false,
     };
     let _result = layout_inline_context(
         &mut dom,
@@ -104,6 +105,7 @@ fn whitespace_only_inline_span_gets_no_layout_box() {
         layout_generation: 0,
         is_probe: false,
         no_probe: false,
+        measures_cell: false,
     };
     let _ = layout_inline_context(&mut dom, &children, 800.0, parent, Point::ZERO, &env);
 
@@ -146,6 +148,7 @@ fn multi_line_inline_box_unions_fragment_bounds() {
         layout_generation: 0,
         is_probe: false,
         no_probe: false,
+        measures_cell: false,
     };
     let _ = layout_inline_context(&mut dom, &children, 8000.0, parent, Point::ZERO, &env);
 
@@ -186,6 +189,7 @@ fn parent_entity_does_not_get_inline_layout_box() {
         layout_generation: 0,
         is_probe: false,
         no_probe: false,
+        measures_cell: false,
     };
     let _result = layout_inline_context(&mut dom, &children, 800.0, parent, Point::ZERO, &env);
 

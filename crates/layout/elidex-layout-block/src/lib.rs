@@ -488,6 +488,9 @@ pub enum ItemContext {
     NormalFlow,
     /// The table finishes positioned descendants after aligning the cell contents.
     TableCell,
+    /// A table cell with a percentage height, measured before its row has a height (CSS Tables 3
+    /// §3.10.2, [`block::size_child_of_measured_cell`]). Else as [`Self::NormalFlow`].
+    TableCellMeasure,
     /// Flex items and intrinsic Grid probes establish an independent context.
     Independent,
     /// CSS Grid 2 §§6.1–6.2: fit the item in its definite grid area.
@@ -547,7 +550,8 @@ pub struct LayoutInput<'a> {
     pub basis: PercentageBasis,
     /// Available physical height when the percentage reference in `containing.height` is indefinite.
     pub available_height_if_indefinite: Option<f32>,
-    /// Whether this box establishes an independent context as a flex item (Flexbox §4).
+    /// The context of this box. In the input that [`block::stack_block_children`] gets, that of
+    /// the box whose children it stacks.
     pub item_context: ItemContext,
     /// Assignments for this box only.
     pub assigned: UsedAssignment,
@@ -597,6 +601,12 @@ impl<'a> LayoutInput<'a> {
     #[must_use]
     pub fn placement(&self) -> Placement {
         Placement::from_probe(self.is_probe)
+    }
+
+    /// Whether this box is a cell measured under [`ItemContext::TableCellMeasure`].
+    #[must_use]
+    pub fn measures_cell(&self) -> bool {
+        matches!(self.item_context, ItemContext::TableCellMeasure)
     }
 
     /// Resolve the outer grid-item box before the inner formatter lays out its contents.
@@ -693,6 +703,9 @@ pub struct LayoutEnv<'a> {
     /// probe layout, so the atomic term adds no way into a probe. Layout entries start with
     /// it off ([`Self::from_input`]).
     pub no_probe: bool,
+    /// Whether the boxes laid out in this environment are children of a cell being measured
+    /// ([`LayoutInput::measures_cell`]).
+    pub measures_cell: bool,
 }
 
 impl<'a> LayoutEnv<'a> {
@@ -708,6 +721,7 @@ impl<'a> LayoutEnv<'a> {
             layout_generation: input.layout_generation,
             is_probe: input.is_probe,
             no_probe: false,
+            measures_cell: input.measures_cell(),
         }
     }
 
