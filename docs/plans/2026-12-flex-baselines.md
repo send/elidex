@@ -722,9 +722,10 @@ and an absolutely positioned grid get their content's width as an assigned one, 
 
 The number is between 1 and 10,000. The specification says that "the UA must floor the track size to a UA-specified
 value to avoid division by zero" and suggests 1px, which is the floor here: for the count only, and only for a repeated
-track with a definite size. With neither function definite there is one repetition. A size that was summed up from n
-repetitions gives n again: the count compares it with the same sum. Any other size may miss a whole number only by the
-rounding of `f32`, 5 in 10 million, so tracks of 100px fit 99 times in 9999.95px.
+track with a definite size. With neither function definite there is one repetition. A percentage counts only against
+a definite size; where a maximum or a minimum decides, it is `auto` (§7.2.1). The layout adds the tracks up in `f64`, so
+the size of n repetitions gives n again. A size may miss a whole number only by the rounding of `f32`, 5 in 10 million
+of the size, so tracks of 100px fit 99 times in 9999.95px.
 
 docs/plans/2026-11-grid-track-lengths.md has the same rule among its fixtures (three repetitions of 35px for a minimum
 of 100px); AR builds it, and that plan keeps it.

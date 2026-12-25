@@ -715,7 +715,7 @@ pub(crate) fn auto_repeat_space(
     if let Some(size) = assigned.or_else(|| sizing.definite_content_size(reference, pb)) {
         TrackRepeat::Fits(size)
     } else if max.is_finite() {
-        TrackRepeat::Fits(max.max(min)) // CSS 2 §10.4, §10.7: the minimum wins.
+        TrackRepeat::FitsMaximum(max.max(min)) // CSS 2 §10.4, §10.7: the minimum wins.
     } else if min > 0.0 {
         TrackRepeat::Fulfils(min)
     } else {

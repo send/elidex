@@ -214,6 +214,31 @@ fn a_percentage_gap_counts_as_zero_only_while_the_width_is_found() {
     )]);
 }
 
+/// A percentage has no definite size to resolve against where only a minimum or a maximum limits
+/// the height, so neither function of the second track is definite: one repetition, two rows.
+#[test]
+fn a_percentage_of_an_automatic_height_does_not_count() {
+    const ROWS: &str = "grid-template-rows:repeat(auto-fill,35px minmax(10%,1fr)){*grid-row:-2}";
+    let [minimum, maximum, definite] = ["min-height", "max-height", "height"]
+        .map(|limit| format!("display:grid;{limit}:100px;{ROWS}"));
+    check_block(&[
+        ("a minimum", minimum.as_str(), &[[35., 65.]]),
+        ("a maximum", maximum.as_str(), &[[35., 3.5]]),
+        ("a height", definite.as_str(), &[[85., 15.]]),
+    ]);
+}
+
+/// The second repetition would need 102px, because a track counts as at least 1px.
+#[test]
+fn a_track_below_the_floor_counts_as_the_floor() {
+    check_inline(&[(
+        "0.9px",
+        "display:grid;width:101.8px;column-gap:100px;\
+         grid-template-columns:repeat(auto-fill,0.9px){*grid-column:-2}",
+        &[[0., 0.9]],
+    )]);
+}
+
 /// The box around the grid is as wide as the tracks with the padding and border of the grid. The
 /// grid fills that box: it takes its padding and border off and counts again. The number is the one
 /// that the minimum width asked for.
