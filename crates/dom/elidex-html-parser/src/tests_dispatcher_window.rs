@@ -12,7 +12,8 @@ use elidex_ecs::{
     Attributes, CreationCause, DispatcherTake, EcsDom, Entity, MutationDispatcher, MutationEvent,
 };
 
-use crate::{parse_fragment_progressive_checked, parse_html_fragment, ParseFragmentOptions};
+use crate::test_helpers::parse_html_fragment;
+use crate::{parse_fragment_progressive_checked, ParseFragmentOptions};
 
 /// Counts the events it receives.
 struct CountingDispatcher(Arc<AtomicUsize>);

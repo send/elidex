@@ -2,10 +2,11 @@
 //! §13.2.6.4.4 (a start tag "script") and the order of their end tags.
 
 use elidex_ecs::{Attributes, EcsDom, Entity, ScriptState};
+use elidex_html_parser_strict::parse_fragment_strict;
 
+use crate::test_helpers::parse_html_fragment;
 use crate::{
-    parse_fragment_progressive, parse_fragment_strict, parse_html, parse_html_fragment,
-    parse_strict, ParseFragmentOptions, ParseResult,
+    parse_fragment_progressive, parse_html, parse_strict, ParseFragmentOptions, ParseResult,
 };
 
 fn texts(dom: &EcsDom, scripts: &[Entity]) -> Vec<elidex_plugin::DomString> {

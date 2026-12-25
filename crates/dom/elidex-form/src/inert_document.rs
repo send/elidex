@@ -66,7 +66,11 @@ use crate::create_form_control_state;
 /// ## Structural-fact reconcilers re-run here vs. script-activation suppressed
 ///
 /// The dispatcher suppression silences ALL seven mutation consumers
-/// (`elidex_js::vm::consumer_dispatcher`) for the inert build. Those consumers
+/// (`elidex_js::vm::consumer_dispatcher`) for the inert build. One event is not
+/// silenced but deferred: the build's `MutationEvent::SubtreeCreated` with the cause
+/// `FragmentParse` is queued in the window and dispatched at its close (T3-pre memo
+/// §4.4). No consumer acts on it yet (the window, and what ends it:
+/// T3-pre memo DoD item 7), so the build still runs no reaction. Those consumers
 /// split into two classes, and only one class must be re-run document-scoped
 /// here — this is the engine-indep home for that DOM-semantics decision (it
 /// closes the "host owns the reconciler list" trap):
