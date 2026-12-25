@@ -298,11 +298,12 @@ fn require_worker(
     Ok((entity, worker_id))
 }
 
-/// `new Worker(scriptURL, options)` (WHATWG HTML §10.2.6.3). Resolves the
-/// script URL same-origin against the document base URL, validates the `type` /
-/// `credentials` options, mints a `Send` sibling `NetworkHandle` on this (main)
-/// thread, spawns the worker thread, registers its transport handle, and
-/// returns a `Worker` `HostObject` backed by a fresh `NodeKind::Worker` entity.
+/// `new Worker(scriptURL, options)` (WHATWG HTML §10.2.6.3). Parses the
+/// script URL against the current URL, refuses one that is not same origin
+/// with the document's origin, validates the `type` / `credentials` options,
+/// mints a `Send` sibling `NetworkHandle` on this (main) thread, spawns the
+/// worker thread, registers its transport handle, and returns a `Worker`
+/// `HostObject` backed by a fresh `NodeKind::Worker` entity.
 #[allow(clippy::needless_pass_by_value)]
 fn native_worker_constructor(
     ctx: &mut NativeContext<'_>,
@@ -320,7 +321,8 @@ fn native_worker_constructor(
     let options = parse_worker_options(ctx, args.get(1).copied())?;
 
     let base = ctx.vm.navigation.current_url.clone();
-    let resolved = resolve_worker_script_url(&base, &url_str)
+    let origin = ctx.vm.document_origin();
+    let resolved = resolve_worker_script_url(&base, &origin, &url_str)
         .map_err(|e| marshal_worker_script_error(ctx.vm, &e))?;
     validate_worker_type(options.type_opt.as_deref())
         .map_err(|e| marshal_worker_script_error(ctx.vm, &e))?;
