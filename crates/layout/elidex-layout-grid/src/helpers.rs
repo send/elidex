@@ -8,7 +8,7 @@ use elidex_layout_block::{
     block_pb,
     content_alignment::{ContentAlignment, ContentDistribution},
     effective_align, inline_pb, resolve_gap, sanitize_border, sanitize_padding, FormattingDispatch,
-    LayoutEnv, LayoutInput, UsedAssignment,
+    LayoutEnv, LayoutInput, SizeOrigin, UsedAssignment,
 };
 use elidex_plugin::{
     AlignItems, AlignmentSafety, ComputedStyle, CssSize, Display, EdgeSizes, GridAutoFlow,
@@ -171,6 +171,11 @@ pub(crate) fn measure_item_content(
             CssSize::definite(input.containing.width, inline)
         }
     };
+    // A height that a parent set is space for the items and no reference for percentages. That of
+    // the content is neither: it was found without a height.
+    let set_height = input
+        .available_height_if_indefinite
+        .filter(|(_, origin)| owner_flow.is_horizontal() && *origin == SizeOrigin::Set);
     let containing_inline_size = input.basis.inline().unwrap_or(0.0);
     let parent_subgrid = input.subgrid;
     let probe_env = LayoutEnv::from_input(input, dispatch);
@@ -218,6 +223,7 @@ pub(crate) fn measure_item_content(
         let min_input = LayoutInput {
             item_context: elidex_layout_block::ItemContext::Independent,
             assigned,
+            available_height_if_indefinite: set_height,
             containing: probe_area(1.),
             subgrid: probe_subgrid,
             ..LayoutInput::probe(
@@ -238,6 +244,7 @@ pub(crate) fn measure_item_content(
         let max_input = LayoutInput {
             item_context: elidex_layout_block::ItemContext::Independent,
             assigned,
+            available_height_if_indefinite: set_height,
             containing: probe_area(container_inline),
             subgrid: probe_subgrid,
             ..LayoutInput::probe(

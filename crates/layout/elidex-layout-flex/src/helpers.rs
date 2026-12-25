@@ -221,6 +221,7 @@ pub(crate) fn collect_flex_items(
             source_order,
             order: child_style.order,
             flex_base_size,
+            basis_is_definite: basis.is_some(),
             hypo_main,
             main_contribution: hypo_main,
             grow: child_style.flex_grow,

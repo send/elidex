@@ -236,8 +236,9 @@ pub enum SizeOrigin {
     #[default]
     Definite,
     /// The algorithm of the parent set it, not the content: a minimum or maximum that changed the
-    /// size of an absolutely positioned box. The content is laid out in it, but it is no
-    /// reference for percentages.
+    /// size of an absolutely positioned box, or flexing on a vertical main axis (CSS Flexbox 1
+    /// §9.8 names the cases where that size is definite). The content is laid out in it, but it
+    /// is no reference for percentages.
     Set,
     /// The size of the content, handed back: a flex item that is not stretched, an absolutely
     /// positioned box. It was found without a size on this axis, so it is no space for the
@@ -548,8 +549,9 @@ impl PercentageBasis {
 pub struct LayoutInput<'a> {
     /// Containing block references, independent of the available space.
     pub basis: PercentageBasis,
-    /// Available physical height when the percentage reference in `containing.height` is indefinite.
-    pub available_height_if_indefinite: Option<f32>,
+    /// Available physical height when the percentage reference in `containing.height` is
+    /// indefinite, and where it comes from: [`SizeOrigin::Set`] or [`SizeOrigin::Content`].
+    pub available_height_if_indefinite: Option<(f32, SizeOrigin)>,
     /// The context of this box. In the input that [`block::stack_block_children`] gets, that of
     /// the box whose children it stacks.
     pub item_context: ItemContext,
@@ -637,9 +639,9 @@ impl<'a> LayoutInput<'a> {
     /// Physical space for auto layout, including a measured but percentage-indefinite height.
     #[must_use]
     pub fn available_height(&self) -> Option<f32> {
-        self.containing
-            .height
-            .or(self.available_height_if_indefinite)
+        self.containing.height.or(self
+            .available_height_if_indefinite
+            .map(|(height, _)| height))
     }
 
     /// Create a probe `LayoutInput` for intrinsic sizing (min/max-content).
