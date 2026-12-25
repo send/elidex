@@ -94,7 +94,7 @@ fn boxes(source: &str) -> Vec<elidex_plugin::Rect> {
 
 /// Compares what `measure` finds on each page; one failure lists all the pages that differ.
 #[track_caller]
-fn check<const N: usize>(
+pub(super) fn check<const N: usize>(
     cases: &[(&str, &str, &[[f32; N]])],
     measure: impl Fn(&[elidex_plugin::Rect]) -> Vec<[f32; N]>,
 ) {

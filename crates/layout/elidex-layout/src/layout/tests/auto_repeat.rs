@@ -1,0 +1,271 @@
+//! How often `repeat(auto-fill | auto-fit, …)` repeats (CSS Grid 2 §7.2.3.2): the largest number
+//! that fits a definite size or maximum, else the smallest that fulfils a definite minimum, else 1.
+//!
+//! The pages have the form of known_height.rs. `*grid-column:-2` is an item in the last explicit
+//! column, so its place shows the number.
+
+use super::known_height::check;
+
+/// `[x, width]` of each shown box.
+#[track_caller]
+fn check_inline(cases: &[(&str, &str, &[[f32; 2]])]) {
+    check(cases, |boxes| {
+        boxes
+            .iter()
+            .map(|rect| [rect.origin.x, rect.size.width])
+            .collect()
+    });
+}
+
+/// `[y, height]` of each shown box.
+#[track_caller]
+fn check_block(cases: &[(&str, &str, &[[f32; 2]])]) {
+    check(cases, |boxes| {
+        boxes
+            .iter()
+            .map(|rect| [rect.origin.y, rect.size.height])
+            .collect()
+    });
+}
+
+/// One form of the table: the sizes of the grid on the axis, and what comes out.
+struct Form {
+    /// The size properties; `SIZE` stands for `width` or `height`.
+    sizes: &'static str,
+    /// `auto-fill`: where the last explicit track starts, and the size of the grid.
+    last_track: f32,
+    fill: f32,
+    /// `auto-fit` with two items: where the second column starts, and the width and the height.
+    second_column: f32,
+    fit_width: f32,
+    fit_height: f32,
+}
+
+/// docs/plans/2026-12-flex-baselines.md §7.1: n tracks take 30n − 10.
+const FORMS: [Form; 5] = [
+    Form {
+        sizes: "SIZE:100px",
+        last_track: 60.,
+        fill: 100.,
+        second_column: 30.,
+        fit_width: 100.,
+        fit_height: 100.,
+    },
+    Form {
+        sizes: "max-SIZE:100px",
+        last_track: 60.,
+        fill: 80.,
+        second_column: 30.,
+        fit_width: 50.,
+        fit_height: 50.,
+    },
+    Form {
+        sizes: "min-SIZE:100px",
+        last_track: 90.,
+        fill: 110.,
+        second_column: 30.,
+        fit_width: 100.,
+        fit_height: 100.,
+    },
+    // The second item is in the next row: at x 0, and in an implicit row for the rows.
+    Form {
+        sizes: "",
+        last_track: 0.,
+        fill: 20.,
+        second_column: 0.,
+        fit_width: 20.,
+        fit_height: 50.,
+    },
+    // The minimum wins (CSS 2 §10.4, §10.7).
+    Form {
+        sizes: "min-SIZE:160px;max-SIZE:100px",
+        last_track: 120.,
+        fill: 160.,
+        second_column: 30.,
+        fit_width: 160.,
+        fit_height: 160.,
+    },
+];
+
+/// `(page, boxes)` for each form and mode, on the axis of `size` and `track`.
+fn pages(size: &str, track: &str) -> Vec<(String, Vec<[f32; 2]>)> {
+    let columns = track == "column";
+    let grid = if columns { "inline-grid" } else { "grid" };
+    let mut pages = Vec::new();
+    for form in &FORMS {
+        let sizes = form.sizes.replace("SIZE", size);
+        let page = |mode, items| {
+            format!(
+                "*display:{grid};{track}-gap:10px;\
+                 grid-template-{track}s:repeat({mode},20px);{sizes}{items}"
+            )
+        };
+        let last = format!("{{*grid-{track}:-2}}");
+        pages.push((
+            page("auto-fill", last.as_str()),
+            vec![[0., form.fill], [form.last_track, 20.]],
+        ));
+        let (fit, second) = if columns {
+            (form.fit_width, form.second_column)
+        } else {
+            (form.fit_height, 30.)
+        };
+        pages.push((
+            page("auto-fit", "{*20}{*20}"),
+            vec![[0., fit], [0., 20.], [second, 20.]],
+        ));
+    }
+    pages
+}
+
+/// The pages as `check` takes them.
+fn cases(pages: &[(String, Vec<[f32; 2]>)]) -> Vec<(&str, &str, &[[f32; 2]])> {
+    pages
+        .iter()
+        .map(|(page, want)| ("a form", page.as_str(), want.as_slice()))
+        .collect()
+}
+
+#[test]
+fn auto_repeat_forms_of_columns() {
+    check_inline(&cases(&pages("width", "column")));
+}
+
+#[test]
+fn auto_repeat_forms_of_rows() {
+    check_block(&cases(&pages("height", "row")));
+}
+
+/// The width that a box takes from its content is no size that the columns have to fit.
+#[test]
+fn the_shrunk_width_is_not_a_stated_size() {
+    check_inline(&[
+        (
+            "no limits, a wide implicit column",
+            "*display:inline-grid;column-gap:10px;grid-auto-columns:100px;\
+             grid-template-columns:repeat(auto-fill,20px){*grid-column:2}",
+            &[[0., 130.], [30., 100.]],
+        ),
+        // Two columns count 110 with their maximum. The minimum makes the grid 100 wide, and
+        // two columns of 50 do not fit that. By §12.6 each column would be 45 wide
+        // (#11-grid-maximize-tracks-takes-the-growth-limit).
+        (
+            "a minimum above the width of the container",
+            "width:70px{*display:inline-grid;column-gap:10px;min-width:100px;\
+             grid-template-columns:repeat(auto-fill,minmax(20px,50px)){*grid-column:-2}}",
+            &[[0., 100.], [60., 50.]],
+        ),
+    ]);
+}
+
+/// The width 99.9 is made from three columns, and has to give three again.
+#[test]
+fn a_width_made_from_the_columns_gives_their_number_again() {
+    check_inline(&[(
+        "a positioned grid with a maximum",
+        "*position:absolute;display:grid;max-width:100px;\
+         grid-template-columns:repeat(auto-fill,33.3px){*grid-column:-2}",
+        &[[0., 99.9], [66.6, 33.3]],
+    )]);
+}
+
+#[test]
+fn a_track_of_size_zero_repeats_once() {
+    check_inline(&[
+        (
+            "a minimum",
+            "*display:inline-grid;min-width:100px;\
+             grid-template-columns:repeat(auto-fill,0px){*grid-column:-2}",
+            &[[0., 100.], [0., 0.]],
+        ),
+        (
+            "a maximum",
+            "*display:inline-grid;max-width:100px;\
+             grid-template-columns:repeat(auto-fill,0px){*grid-column:-2}",
+            &[[0., 0.], [0., 0.]],
+        ),
+    ]);
+}
+
+/// While the width is found a percentage gap is 0 (CSS Gaps 1 §2.3), so five columns fit and the
+/// grid is 100 wide. In that width the gap is 10, and three columns fit.
+#[test]
+fn a_percentage_gap_counts_as_zero_only_while_the_width_is_found() {
+    check_inline(&[(
+        "a maximum",
+        "*display:inline-grid;column-gap:10%;max-width:100px;\
+         grid-template-columns:repeat(auto-fill,20px){*grid-column:-2}",
+        &[[0., 100.], [60., 20.]],
+    )]);
+}
+
+/// The limits are those of the content box: 100px here.
+#[test]
+fn padding_is_taken_off_a_border_box_limit() {
+    check_inline(&[(
+        "a maximum",
+        "*display:inline-grid;box-sizing:border-box;padding:0 10px;column-gap:10px;\
+         max-width:120px;grid-template-columns:repeat(auto-fill,20px){*grid-column:-2}",
+        &[[0., 100.], [70., 20.]],
+    )]);
+}
+
+/// Six items, 30px wide, fill columns of five rows.
+#[test]
+fn the_number_of_rows_decides_the_width_of_a_column_flow() {
+    const GRID: &str = "display:inline-grid;grid-auto-flow:column;\
+                        grid-template-rows:repeat(auto-fill,20px)";
+    const ITEM: &str = "{width:30px;height:20px}";
+    let items = ITEM.repeat(5) + "{*width:30px;height:20px}";
+    let length = format!("*{GRID};max-height:100px{items}");
+    let percentage = format!("height:200px{{*{GRID};max-height:50%{items}}}");
+    let want: &[_] = &[[0., 60.], [30., 30.]];
+    check_inline(&[
+        ("a length", length.as_str(), want),
+        (
+            "a percentage of a definite height",
+            percentage.as_str(),
+            want,
+        ),
+    ]);
+}
+
+/// The columns of a vertical grid follow its height.
+#[test]
+fn columns_of_a_vertical_grid_are_counted_by_its_height() {
+    check(
+        &[(
+            "a minimum",
+            "*display:inline-grid;writing-mode:vertical-rl;column-gap:10px;min-height:100px;\
+             grid-template-columns:repeat(auto-fill,20px)",
+            &[[110.]],
+        )],
+        |boxes| boxes.iter().map(|rect| [rect.size.height]).collect(),
+    );
+}
+
+/// Row 57 of the plan: an item of a column that is at least 300px high. Its content is measured
+/// without its limits, which still decide the number of rows there.
+#[test]
+fn repetitions_in_a_flexed_grid() {
+    const GROWN: &str = "GROWN;GRID;repeat(auto-fill,20px)";
+    let page = |limit| format!("{GROWN}{limit}{{*grid-row:-2}}");
+    let [fulfilled, grown, cut, free] = [
+        ";min-height:310px",
+        ";min-height:100px",
+        ";max-height:300px",
+        "",
+    ]
+    .map(page);
+    let fifteen: &[_] = &[[280., 20.]];
+    check_block(&[
+        (
+            "sixteen rows fulfil the minimum",
+            fulfilled.as_str(),
+            &[[300., 20.]],
+        ),
+        ("a minimum, grown", grown.as_str(), fifteen),
+        ("a maximum, grown", cut.as_str(), fifteen),
+        ("no limits, grown", free.as_str(), fifteen),
+    ]);
+}
