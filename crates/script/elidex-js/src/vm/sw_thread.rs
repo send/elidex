@@ -127,6 +127,8 @@ fn obtain_sw_source(script_url: &url::Url, handle: &NetworkHandle) -> Result<Str
         origin: Some(elidex_plugin::SecurityOrigin::from_url(script_url)),
         credentials: CredentialsMode::SameOrigin,
         mode: elidex_net::RequestMode::SameOrigin,
+        // Service Workers, Update, perform the fetch for the top-level script.
+        redirect: elidex_net::RedirectMode::Error,
         headers: vec![("Service-Worker".to_string(), "script".to_string())],
         ..Default::default()
     };

@@ -339,6 +339,18 @@ pub async fn run_preflight(
     request: &Request,
     cancel: Option<&crate::CancelHandle>,
 ) -> Result<(), NetError> {
+    run_preflight_with_wire_mode(transport, cache, request, request.credentials, cancel).await
+}
+
+/// Validate with the original credentials mode (Fetch §4.8 and §4.10).
+/// Elidex also limits cache reuse and insertion to the wire mode.
+pub(crate) async fn run_preflight_with_wire_mode(
+    transport: &HttpTransport,
+    cache: &PreflightCache,
+    request: &Request,
+    wire_credentials: crate::CredentialsMode,
+    cancel: Option<&crate::CancelHandle>,
+) -> Result<(), NetError> {
     let Some(key) = PreflightCacheKey::from_request(request) else {
         // `run_preflight` is only entered after `requires_preflight`
         // returned true, which already requires `mode = Cors` plus
@@ -351,21 +363,22 @@ pub async fn run_preflight(
             "preflight: cors-mode request reached preflight stage without origin context",
         ));
     };
-    // §4.4 step 4.1: incompatible credentials mean a miss. Give the
-    // server a chance to authorize this request with a new preflight.
+    // On a wire-mode hit, elidex rejects an incompatible original
+    // mode locally instead of issuing another OPTIONS (§4.4 step 4.1).
     if let Some(allowance) = cache
         .lookup(&key)
-        .filter(|entry| entry.matches_credentials(request.credentials))
+        .filter(|entry| entry.matches_credentials(wire_credentials))
     {
         return validate_actual_against_allowance(request, &allowance);
     }
     let preflight_req = build_preflight_request(request);
     let preflight_resp = transport.send(&preflight_req, cancel).await?;
-    let allowance = validate_preflight_response(request, &preflight_resp)?;
+    let mut allowance = validate_preflight_response(request, &preflight_resp)?;
     // Re-validate the actual request before storing — the cache
     // should never hold an entry that the actual request itself
     // can't satisfy.
     validate_actual_against_allowance(request, &allowance)?;
+    allowance.allow_credentials &= wire_credentials == crate::CredentialsMode::Include;
     cache.store(key, allowance);
     Ok(())
 }

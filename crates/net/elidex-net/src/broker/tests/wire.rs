@@ -157,10 +157,12 @@ async fn redirect_case(
     let client = scripted_client();
     let urls: Vec<_> = hosts
         .iter()
-        .map(|host| Url::parse(&format!("https://{host}.example.test/")).unwrap())
+        .enumerate()
+        .map(|(i, host)| Url::parse(&format!("https://{host}.example.test/{i}")).unwrap())
         .collect();
     let mut peers = Vec::new();
-    for (i, url) in urls.iter().enumerate() {
+    // The HTTP/1 pool takes the last idle connection for each host first.
+    for (i, url) in urls.iter().enumerate().rev() {
         let response = if let Some(next) = urls.get(i + 1) {
             let fields = if i + 2 < urls.len() {
                 "Access-Control-Allow-Origin: *\r\n"
@@ -191,7 +193,7 @@ async fn redirect_case(
     let result = receive(&requester, id).await;
     broker.shutdown();
     assert_eq!(result.is_ok(), allowed, "{hosts:?}");
-    for (i, peer) in peers.into_iter().enumerate() {
+    for (i, peer) in peers.into_iter().rev().enumerate() {
         let received = tokio::time::timeout(TIMEOUT, peer).await.unwrap().unwrap();
         assert_eq!(
             received.is_some(),
@@ -214,6 +216,8 @@ async fn fetch_redirect_response_tainting() {
 #[tokio::test]
 async fn fetch_redirect_script_modes() {
     use crate::RequestMode::SameOrigin;
+    redirect_case(SameOrigin, crate::RedirectMode::Error, &["a", "a"], false).await;
+    redirect_case(SameOrigin, crate::RedirectMode::Follow, &["a", "a"], true).await;
     redirect_case(SameOrigin, crate::RedirectMode::Error, &["a", "b"], false).await;
     redirect_case(SameOrigin, crate::RedirectMode::Follow, &["a", "b"], false).await;
 }
@@ -247,8 +251,21 @@ async fn redirected_options(cached: bool) {
             },
         );
     }
-    let a=tokio::spawn(serve_once(client.transport.script_http1(&first).await,format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {last}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")));
-    let b=tokio::spawn(serve_once(client.transport.script_http1(&last).await,"HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: PUT\r\nConnection: close\r\n\r\n".into()));
+    let redirect = format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {last}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    let options = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\n\
+                   Access-Control-Allow-Methods: PUT\r\nConnection: close\r\n\r\n";
+    let a = tokio::spawn(serve_once(
+        client.transport.script_http1(&first).await,
+        redirect,
+    ));
+    let actual = tokio::spawn(serve_once(
+        client.transport.script_http1(&last).await,
+        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+    ));
+    let b = tokio::spawn(serve_once(
+        client.transport.script_http1(&last).await,
+        options.into(),
+    ));
     let broker = spawn_network_process(client);
     let requester = broker.create_renderer_handle();
     let id = requester.fetch_async(request);
@@ -260,7 +277,20 @@ async fn redirected_options(cached: bool) {
         second.as_deref(),
         (!cached).then_some("OPTIONS / HTTP/1.1\r\n")
     );
-    assert!(result.is_err());
+    assert!(tokio::time::timeout(TIMEOUT, actual)
+        .await
+        .unwrap()
+        .unwrap()
+        .is_none());
+    let error = result.unwrap_err();
+    assert!(
+        error.contains(if cached {
+            "preflight cache"
+        } else {
+            "Access-Control-Allow-Origin"
+        }),
+        "{error}"
+    );
 }
 
 #[tokio::test]

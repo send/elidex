@@ -451,7 +451,7 @@ impl VmInner {
                     response.status,
                     &response.headers,
                     response.is_redirect_tainted,
-                    response.credentialed_network,
+                    cors_meta.credentials == super::request_response::RequestCredentials::Include,
                 );
                 match outcome {
                     CorsOutcome::Ok(classification) => {

@@ -506,6 +506,30 @@ fn import_scripts_failed_fetch_throws_network_error_without_url() {
 }
 
 #[test]
+fn fetch_redirect_import_scripts_sequence() {
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        let base = Url::parse(WORKER_URL).unwrap();
+        let first = base.join("first.js").unwrap();
+        let next = base.join("next.js").unwrap();
+        let response = js_response(
+            next.as_str(),
+            "application/javascript",
+            b"globalThis.ran = true;",
+        );
+        let handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+            (first.clone(), Err("network error".into())),
+            (next, Ok(response)),
+        ]));
+        vm.install_network_handle(handle.clone());
+        assert!(eval_bool_on(vm, "try { importScripts('first.js','next.js'); false } catch(e) { e.name === 'NetworkError' && !globalThis.ran }"));
+        let requests = handle.drain_recorded_requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].url, first);
+        assert_eq!(requests[0].mode, elidex_net::RequestMode::SameOrigin);
+    });
+}
+
+#[test]
 fn import_scripts_rejects_non_js_mime() {
     let helper = "https://example.com/app/helper.js";
     let response = js_response(helper, "text/html", b"globalThis.imported = 1;");

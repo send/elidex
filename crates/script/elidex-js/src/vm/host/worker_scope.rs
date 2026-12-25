@@ -431,13 +431,8 @@ pub(in crate::vm) fn native_import_scripts(
             ))
         }
     };
-    // The worker's own origin + an explicit `SameOrigin` request mode gate
-    // cookie attachment and reject cross-origin imports at the broker (WHATWG
-    // HTML §10.3.1). Without these the request would default to `origin = None`
-    // (cookies attach unconditionally) + `NoCors` (CORS bypass), and a
-    // `{ credentials: 'include' }` worker could leak cookies cross-origin.
-    // Cross-origin classic `importScripts` (no-cors) is intentionally
-    // restricted to this PR's same-origin scope.
+    // Elidex restricts importScripts to same-origin URLs throughout.
+    // HTML, fetch a classic worker-imported script, permits no-cors.
     let worker_origin = elidex_plugin::SecurityOrigin::from_url(&base);
     // HTML, fetch a classic worker-imported script, step 7. Keep transport
     // details and the final URL out of the exception visible to script.
