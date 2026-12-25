@@ -508,7 +508,9 @@ for it; the window is stated once, in the T3-pre memo DoD item 7.
    `html_style_proto.rs:90`). So an SVG or MathML element whose local name is an HTML tag (`a`, `script`, `style`,
    `title`, `div`, …) gets that HTML interface's prototype, and every other foreign element gets
    `HTMLElement.prototype`; no `SVGElement` / `MathMLElement` interface is exposed, nor `SVGSVGElement` with its
-   WindowEventHandlers attributes (HTML §3.2.2 Elements in the DOM states HTML interfaces for the HTML namespace
+   WindowEventHandlers attributes [stale since #1266 `d5288231b`: `SVGElement` and `MathMLElement` are exposed with the
+   GlobalEventHandlers accessors, and the prototype is chosen by namespace first; `SVGSVGElement` was still missing at
+   `e01e9536a` and is the DOM lane's PR, PM decision 3778] (HTML §3.2.2 Elements in the DOM states HTML interfaces for the HTML namespace
    only; WHATWG DOM §4.5 *element interface*; SVG2 §4.4.1, §5.13.2; MathML Core §2.2.3). Since T3-b (#<PR>,
    `<squash>`) the `body` arm and `HTMLBodyElement`'s receiver check also require the HTML namespace
    (`is_html_body_element`; T3-b memo D-T11), so a foreign `body` takes `HTMLElement.prototype`. The rest is in two

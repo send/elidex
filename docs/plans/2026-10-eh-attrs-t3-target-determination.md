@@ -44,20 +44,30 @@ three questions were answered the same day by PM decision 3730, and the answers 
    e01e9536a:docs/plans/2026-10-eh-attrs-t3-target-determination.md` (rev 6.5.1, 2,161 lines; its changelog names the
    earlier revisions' shas). Decisions keep their ids (D-T1 to D-T13) and PM decision numbers.
 
-**Rev 7.1 (2026-12-26; this revision)** closes the plan review of rev 7 (`handoff/layout/t3-plan-review-0730c6ab8.md`;
-one line per finding in `handoff/layout/t3-plan-review-dispositions.md`), with PM decision 3739. What it changes in
-the design: the target function takes `Option<ActiveDocument>` (D-T3: a worker has no Window), and the session crate
-decides the compile form (D-T14). In the proof: foreign elements are a class of their own, and two sequences are
-**named exceptions** to K-0 (§1.2). In the tests: §5.2 is derived from a search, and six cells are new (§9 item 3).
+**Rev 7.1 (2026-12-26)** closed the plan review of rev 7 (`handoff/layout/t3-plan-review-0730c6ab8.md`; one line per
+finding in `handoff/layout/t3-plan-review-dispositions.md`), with PM decision 3739. In the design: the target function
+takes `Option<ActiveDocument>` (D-T3: a worker has no Window), and the session crate decides the compile form (D-T14).
+In the proof: foreign elements are a class of their own, and there are named exceptions to K-0 (§1.2). In the tests:
+§5.2 is derived from a search.
+
+**Rev 7.2 (2026-12-26; this revision)** closes the re-check of rev 7.1 (`handoff/layout/t3-plan-review-fa846f5b8.md`),
+with PM decisions 3772 and 3778. Rev 7.1's exception E-2 was false (SVG and MathML elements have the
+GlobalEventHandlers accessors since #1266) and is deleted; the accessors are now counted from the installers (§1.2).
+The `svg` element × the 18 WindowEventHandlers names is not an exception but an **edge**: the DOM lane's
+`SVGSVGElement` PR lands before T3. The FN part of the proof is rewritten, and doing so found one sequence that is
+worse than main and not accepted by anyone yet: **E-3, open, Q-R5** (§10).
 
 **Order (PM decisions 153, 722, 3661).** N1 → C0 → C1 → T3-a ∥ T3-b (all landed) → L3's ig (landed) → **T3-pre** →
-**T3** → slice b. L3's tree-model program and io run in parallel with T3-pre and T3 and are not T3's predecessors.
+**T3** → slice b. **The DOM lane's `SVGSVGElement` PR → T3's implementation PR** (PM decision 3778; §8.2, §9 item 2).
+L3's tree-model program and io run in parallel with T3-pre and T3 and are not T3's predecessors.
 PM decision 153 is the user's (2026-10-31): N1 → C0 → C1 → T3 → slice b.
 
 **T3 is not split (PM 3561).** Everything that changes a target or a processing time ships in one PR with the
-fragment creation path. PM decision 129 (user, 2026-10-31) holds; the option text the user saw: 「HEAD より悪い状態が
-main に載らない。T3 は大きくなり、slice b の設計を少し先取りする。plan-review で確かめる」. The unification of the applied-name
-lookup (PM 782) ships inside T3, not earlier (PM 3561).
+fragment creation path. PM decision 129 is the user's (2026-10-31); the option text the user saw: 「HEAD より悪い状態が
+main に載らない。T3 は大きくなり、slice b の設計を少し先取りする。plan-review で確かめる」. That the outcomes of §1.2 which equal
+neither main nor the spec (R-pipeline, E-1) do not break it is **the PM's reading** of that decision (PM 3730 (3), PM
+3739 (1)), not the user's: it is reported to the user afterwards and can be reversed until T3 lands (§9 item 2). The
+unification of the applied-name lookup (PM 782) ships inside T3, not earlier (PM 3561).
 
 **Scope.**
 - One function realises *determine the target of an event handler* (WHATWG HTML §8.1.8.1 Event handlers), steps 1–4,
@@ -183,8 +193,8 @@ inside WD, **XW** = `body` × the 18 (main targets the Window) and **EW** = the 
   `HostData::active_document()` is `None` in two states. *Unbound*: the accessors return before the call, as on main;
   this is the host's only early return. *A bound worker or service worker VM*: it is bound to an internal document
   and has no Window, and its global (a `NodeKind::Worker` entity) comes through the same accessors, so
-  `self.onmessage = f` must still reach step 1 (cells T-35, T-37). *Rejected:* a required `ActiveDocument` with `None`
-  as a no-op in the host (a worker's handlers would store nothing).
+  `self.onmessage = f` must still reach step 1 (the two worker guards of §6.1, T-37). *Rejected:* a required
+  `ActiveDocument` with `None` as a no-op in the host (a worker's handlers would store nothing).
   `EcsDom::window_entity` loses its only production reader (H-2) and is deleted, with the one `elidex-ecs` test
   line that reads it (`ecs/dom/world_binding.rs:205`) rewritten to read the entity's `NodeKind`. PM decision 132:
   the pair is browsing-context state, not a per-element fact; its ECS home is
@@ -298,8 +308,8 @@ event and queue (x14); A14 the walker on main (`elidex-ecs`, L3's; no edge, §8.
 ### §1.2 Is T3 no worse than main? K-0 over sequences (PM decision 129's premise; PM 3561)
 
 **Criterion (K-0).** For every sequence of operations and every observable, T3's outcome equals main's, or equals
-the spec's. An outcome equal to neither is "worse". It holds with two named exceptions, E-1 and E-2, at the end of
-this section; the steps below that lean on them say so.
+the spec's. An outcome equal to neither is "worse". It holds with one named exception, E-1, and one open case, E-3,
+both at the end of this section; the steps below that lean on them say so.
 
 **Why rows did not prove it.** A table of single operations, each marked "equal to main" or "equal to the spec",
 proves K-0 for a sequence only if every row that writes one piece of state carries the same mark. Two rows with
@@ -341,33 +351,36 @@ sequence without such an IDL access, and (o1) to (o4) are functions of the state
 the bind nothing has run a script (H-10), and the bind pass writes what creation-time processing would have written
 (umbrella K-6).
 
-**Transitions on an FN pair.** At T3 a foreign `body` or `frameset` is an ordinary element (D-T5); on main the
-tag-only classifier re-raws its pairs at every insertion. **Pages make one:** in SVG or MathML content the HTML parser
-breaks out at a `body` start tag but not at `frameset` (HTML §13.2.6.5; `BREAKOUT_TAGS` in the strict parser's
-`foreign.rs`), so `<svg><frameset onfocus=H>` is a foreign `frameset`, in the initial document and in every fragment
-parse. Its target is the element on main, at T3 and in the spec (FN-1); the page Window is main's target only for a
-foreign `body` × the 18 (FN-2, harness only). elidex installs no handler accessor on a foreign element (E-2), so its
-entry is written from the content attribute alone and always holds the attribute's current value. Main's re-raw at an
-insertion therefore writes the value and keeps the position that are already there; all it adds is a second compile (a
-syntax error is reported again), which the spec does not do. So T3 differs from main only in when the entry first
-appears: at the creation of a clone, a fragment parse or DOMParser's build, which is the spec's time (SQ-16 to SQ-21).
+**Transitions on an FN pair: every T3 transition is the ordinary one.** At T3 a foreign `body` or `frameset` is an
+ordinary element (D-T5), so its pairs follow the OR paragraph below. Its handlers are written by the content attribute
+and by the IDL accessors alike (`SVGElement.prototype` and `MathMLElement.prototype` have the GlobalEventHandlers
+names; the table below). **Pages make one:** in SVG or MathML content the HTML parser breaks out at a `body` start tag
+but not at `frameset` (HTML §13.2.6.5; `BREAKOUT_TAGS` in the strict parser's `tree_builder/modes/foreign.rs:166`), so
+`<svg><frameset onfocus=H>` is a foreign `frameset`, in the initial document and in every fragment parse. Its target is
+the element on main, at T3 and in the spec (FN-1); the page Window is main's target only for a foreign `body` × the 18
+(FN-2, harness only). Main takes the Window-delegating path: it never counts the pair as ordinary and re-raws it at
+every insertion, over an IDL write too, so T3 differs from main in when the entry first appears (SQ-19) **and in what a
+later insertion leaves** (SQ-24). In both T3 is the spec's, because the element was processed at its creation or at the
+bind; the one population that was not is E-3's.
 
-**Transitions on an OR pair (the element's own entry and mark).** An element is either processed at its creation (a
-clone, a fragment parse, DOMParser's build: delivered and marked, D-T7) or it is not (an element with no creation
-event: `createElement`, whose attribute list is empty at creation; the pre-bind tree, processed at bind; template
-contents and the like of the pre-bind parse, slice b's). For the first kind every later T3 transition is the spec's:
-an insertion finds the mark and writes nothing, the write-side entry returns at the mark, an attribute change and an
-IDL write act directly (on an SVG or MathML element there is no IDL write: E-2). For the second kind T3's code path is
-main's, unchanged except that the target function returns the element, as main's does for OR. No operation moves an
-element from the second kind to the first (Creation runs only at creation; a clone of it is another element). The
-state of an OR pair is on its own element, so elements do not interact. Hence each element's whole history is the
+**Transitions on an OR pair (the element's own entry and mark).** An element's silently written handler attributes are
+either processed at its creation (a clone, a fragment parse, DOMParser's build; the pre-bind tree at the bind, before
+any script: delivered and marked, D-T7) or they are not (template contents of the pre-bind parse, slice b's). An
+element with none (`createElement`, or created without one) is marked at its first `setAttribute` of an ordinary
+handler name, which is then its only one (D-8). For the first kind every later T3 transition is the spec's: an
+insertion finds the mark and writes nothing, the write-side entry returns at the mark, an attribute change and an IDL
+write act directly. For the second kind T3's transition on an OR pair **of an element that is not FN** is main's: the
+target function returns the element, as main's does, and the once rule and D-8 are unchanged. On an FN element it is
+not main's (main takes the Window-delegating path, T3 the ordinary one), which is E-3. No operation moves an element
+from the second kind to the first (Creation runs only at creation; a clone of it is another element). The state of an
+OR pair is on its own element, so elements do not interact. Hence, E-3 apart, each element's whole history is the
 spec's or is main's.
 
 **Event targets that are not elements keep main's behaviour.** For a Document, the Window, and a worker's or a
 service worker's global, step 1 returns the target without reading the active document (D-T3), as main's receiver
 does; a VM object's accessors do not call the function (D-T1).
 
-**Sequences checked (23).** Each was traced by hand on the code of H-1 to H-19 for main, on §4.2 for T3 and on the
+**Sequences checked (26).** Each was traced by hand on the code of H-1 to H-19 for main, on §4.2 for T3 and on the
 spec text of §3; none was run. `L` is a listener added with `addEventListener`, `F` a function assigned to
 `window.on<T>`, `H` the content attribute's handler; an order is the order of calls at a dispatch at the Window.
 
@@ -395,24 +408,49 @@ spec text of §3; none was run. `L` is a listener added with `addEventListener`,
 | SQ-20 | (FN) DOMParser `<svg><frameset onfocus=H>`; dispatch in P; insert into A; dispatch | nothing; `H` | nothing; `H` | nothing; `H` | both |
 | SQ-21 | (FN) SQ-18's element: `removeAttribute('onfocus')`; add `L` to it; `setAttribute('onfocus', H)`; dispatch | `L`, `H` | `L`, `H` | `L`, `H` | both |
 | SQ-22 | `f = createElement('frameset')`; `f.setAttribute('onhashchange', H)`; `f.onhashchange = F`; dispatch at the Window | nothing | `H` | `F` | **neither: E-1** |
-| SQ-23 | `c = rect.cloneNode()` of an SVG `<rect onclick=H>`; `c.onclick = F`; click `c` before any insertion | nothing | `H` | `F` | **neither: E-2** |
+| SQ-23 | `c` = a clone of an SVG `<rect onclick=H>` (or of a MathML `<mi onclick=H>`); `c.onclick = F`; click `c` before any insertion | `F` (the write processes the clone's only handler attribute first, then `F` replaces it) | `F` (raw `H` at creation, then `F`) | `F` | both (T-40) |
+| SQ-24 | (FN) SQ-16's `frameset` `f` (from `innerHTML` or the initial document); `f.onfocus = F`; move `f`; dispatch `focus` at `f` | `H` (re-raw over `F`) | `F` | `F` | spec (T-39) |
+| SQ-25 | `el.innerHTML = '<svg onhashchange=H></svg>'`; `c = el.firstChild.cloneNode()`; `c.onhashchange = F`; dispatch `hashchange` at `c`. **All three with the DOM lane's `SVGSVGElement` PR landed** | `F`, by SQ-23's route (`native_event_handler_set` on the element; the pair is ordinary, the namespace is SVG) | `F` | `F` (step 1 returns the element) | both, **under the edge only** (T-41). Without that PR the write makes an ordinary property: main nothing, T3 `H`, equal to neither |
+| SQ-26 | (FN) initial document `<template><svg><frameset onfocus=H onclick=G></frameset></svg></template>`; take the `frameset` `f` from the contents; `f.onclick = F`; insert `f` into A; click | `F` (`onfocus` does not count for D-8, so the write processes `onclick` and marks) | `G` (two ordinary names, so the write processes nothing; the first insertion re-raws) | `F` | **neither: E-3 (open)** |
 
-**Result: of 23 sequences, 21 equal main or the spec, and 2 equal neither (SQ-22, SQ-23), the two named exceptions.**
-Two more would be worse under rev 6.5.1's design and are the reason for D-T7's and D-T14's rev 7 changes (SQ-2,
-SQ-4).
+**Result: of 26 sequences, 24 equal main or the spec (SQ-25 under the edge), and 2 equal neither: SQ-22 (E-1,
+accepted) and SQ-26 (E-3, open).** Two more would be worse under rev 6.5.1's design and are the reason for D-T7's and
+D-T14's rev 7 changes (SQ-2, SQ-4).
 
-**Named exceptions to K-0.** Both have one cause that T3 does not own: an IDL accessor the spec defines and elidex
-lacks, so script's `x.on<T> = F` makes an ordinary property. Main and T3 both differ from the spec; at T3 only the
-content attribute's side comes closer to it, so `H` runs where main ran nothing. No handler that ran on main on
-these pages stops running.
-- **E-1 — `frameset` × the 18 WindowEventHandlers names (SQ-22).** Cause: there is no `HTMLFrameSetElement`
-  interface (HTML §16.3.2; `#11-htmlframesetelement-interface`, compat, owner VM P4, taken up after the installer's
-  PR 3 lands, Re-eval 2027-03-31). Accepted by PM decision 3739.
-- **E-2 — an SVG or MathML element × the GlobalEventHandlers names (SQ-23).** Cause: the spec's `SVGElement` and
-  `MathMLElement` include `GlobalEventHandlers`, and elidex installs the handler accessors on
-  `HTMLElement.prototype`, `Document` and `Window` only. The difference shows where T3 processes at a creation what
-  main processes at the first insertion; after that insertion T3 equals main. Found by this revision, **put to the
-  PM** (Q-R4), with the slot text of §8.1 item 9.
+**The accessors, counted from the installers.** An exception of E-1's kind needs a name that is an element's event
+handler content attribute, has an accessor in the spec, and has none in elidex. The names of `EVENT_HANDLER_ATTRS` are
+installed by scope through `install_event_handler_attrs` (`elidex-js/vm/host/event_handler_attrs.rs:77`) and
+`install_body_weh_delegation` (`:218`), and by nothing else; below, paths are under `elidex-js/vm/host/`, and *G* =
+the `Global` and `DocumentElement` rows, *W* = the 18 `Window` rows.
+
+| Object | Installed in elidex, by | Specification | Content attribute without its accessor |
+|---|---|---|---|
+| every HTML element | *G*: `install_element_mixins` (`html_element_proto.rs:110`, `:168`) | `HTMLElement includes GlobalEventHandlers` | none |
+| HTML `body` | and *W*: `register_html_passive_brand_only_prototypes` → `install_body_weh_delegation` (`html_passive_protos.rs`) | `HTMLBodyElement includes WindowEventHandlers` | none |
+| HTML `frameset` | *G* only (no prototype of its own) | `HTMLFrameSetElement includes WindowEventHandlers` | *W*: **E-1** |
+| every SVG element | *G*: `register_foreign_element_prototypes` (`foreign_elements.rs:16`) | `SVGElement includes GlobalEventHandlers` | none (*W* and `DocumentOnly` names are content attributes there, SVG2 §15.8, with no accessor in the spec either) |
+| SVG `svg` | *G* only at `e01e9536a` | `SVGSVGElement includes WindowEventHandlers` | *W*: **closed by the edge** (PM decision 3778) |
+| every MathML element | *G*: the same function (`foreign_elements.rs:19`) | `MathMLElement includes GlobalEventHandlers` | none (*W* names are not content attributes there) |
+| Window; Document | *G* without `DocumentElement`, and *W* (`window.rs:682`); *G* and `DocumentOnly` (`document.rs:342`) | both mixins; `GlobalEventHandlers` and Document's own | no content attributes |
+| worker and service worker globals; `Worker`; VM objects | fixed lists (`event_handler_attrs.rs:99`, `:132`; `:115`; `:192`) | — | no content attributes |
+
+So the gaps are two, `frameset` × *W* and `svg` × *W*; with the edge, **one named exception, E-1**.
+
+**Named exception to K-0: E-1 — `frameset` × the 18 WindowEventHandlers names (SQ-22).** Cause: there is no
+`HTMLFrameSetElement` interface (HTML §16.3.2; `#11-htmlframesetelement-interface`, compat, owner VM P4, taken up after
+the installer's PR 3 lands, Re-eval 2027-03-31), so `f.on<T> = F` makes an ordinary property. T3 does not own it. Main
+and T3 both differ from the spec; at T3 only the content attribute's side comes closer to it, so `H` runs where main
+ran nothing. No handler that a UA-dispatched event ran on main stops running (a script that dispatches `hashchange` at
+the `frameset` itself ran `H` on main and runs nothing at T3, as the spec: P3 of §5.2). Accepted by the PM (PM decision
+3739 (1)) as a reading of PM decision 129, reported to the user afterwards, reversible until T3 lands (§9 item 2).
+
+**Open case: E-3 — a foreign `frameset` in template contents of the pre-bind parse (SQ-26; Q-R5).** Found by this
+revision; **not accepted by anyone**. The bind pass skips template contents (`TemplateContentsWalk::Exclude`,
+`mod.rs:193`), so such an element is still unprocessed when script takes it out. D-T5 makes its reflecting and
+WindowEventHandlers names ordinary, so they count for the D-8 restriction, and an IDL write that main keeps is lost at
+the first insertion. Where no write is lost, the position can still be neither: `f.addEventListener('focus', L)`, insert
+`f`, `f.onfocus = F`, move `f`, dispatch gives `L`, `H` on main, `L`, `F` at T3 and `F`, `L` in the spec. Every other
+element of the pre-bind parse in template contents is OR and equals main. Q-R5 has the options.
 
 **What the proof does not cover, stated plainly.**
 - **R-pipeline (a page-level difference T3 exposes; not a sequence of the table above).** The proof is over
@@ -501,7 +539,7 @@ tabled these seams as S1 to S7.)
 Document kinds: **A**, **P**, **I** (§1.2), **U** (no resolvable node document; test-built). The table is the
 per-operation record; §1.2 is the proof. "spec" = T3 equals the spec and differs from main; "both" = all three
 equal. Every WD row is "spec" or "both" (§1.2's rule) but for the IDL accessors of `frameset` × the 18, which are
-absent on main and at T3 (E-1).
+absent on main and at T3 (E-1). FN and OR rows are per operation; E-3 (§1.2) is a composition of FN-7 with OR-1's D-8.
 
 | Row | Class | Operation | Kind | Main | T3 | Spec | T3 is | Cells |
 |---|---|---|---|---|---|---|---|---|
@@ -523,7 +561,7 @@ absent on main and at T3 (E-1).
 | WD-16 | `body` × `onerror` | compile | A | not reachable | five parameters | five | spec | T-32 |
 | FN-1 | SVG or MathML `body` / `frameset` × a reflecting name; SVG `frameset` × the 18 | attribute change | any | element | element | element (SVG2 §15.8 for SVG) | both | T-9b, T-39 |
 | FN-2 | SVG `body` × the 18 (harness only) | attribute change | any | Window (tag-only) | element | element (SVG2 §15.8: "available on all SVG elements") | spec | T-9 |
-| FN-7 | FN pairs | bind, creation, insertion | any | nothing at creation; re-raw at every insertion (tag-only classifier) | as OR-1 to OR-6 | nothing at an insertion | as OR-1 to OR-6 (§1.2 *FN*) | U-T6, U-T12, T-39 |
+| FN-7 | FN pairs | bind, creation, insertion | any | nothing at creation; re-raw at every insertion (tag-only classifier) | as OR-1 to OR-6 | nothing at an insertion | as OR-1 to OR-6, but where OR-1 says main, main differs (§1.2 *FN*, E-3) | U-T6, U-T12, T-39 |
 | OR-1 | OR | every operation on an element with no creation event | any | element; once at the first insertion; D-8 | the same code path | at creation | main (unchanged) | slice a's cells |
 | OR-2 | OR | clone | any | nothing at creation; processed at the first insertion | at creation, marked | at creation | spec | T-20, T-38, C9 |
 | OR-3 | OR | fragment parse, light tree, **under a shadow root included** | any | at the placement's insertion (H-15) | at creation, marked | at creation | both (no script between creation and placement) | T-25, U-T9 |
@@ -749,6 +787,13 @@ itself) and an insertion, a clone, a parse or a bind (`python3 eh_cells.py` in t
 such an operation, all read; the expected values of 11 change**: eight VM cells (C8, C17, C18, C19b, C19c, P3, C9,
 C8g) and three session cells (U2, P1 (i), U-T8). `elidex-form` has none. Each is confirmed by its red run.
 
+*Limit of the search.* It is not a proof that no other test changes. It keeps a test only if it has an operation word,
+so one that only calls `setAttribute` or writes an IDL attribute on a `body` / `frameset` in A (WD-4) is outside it, and
+its pattern does not see an attribute without a value, `x.on<T> = …`, upper case, a name built by `format!`, a helper or
+constant in another file, a file that is not `.rs`, or a crate other than the four. The re-check looked for such cells
+(`body` / `frameset` × the reflecting six in all crates; the 46 tests with an attribute and no operation word) and
+found none that changes. The full test run of §9 item 5 is what decides.
+
 | Test (`elidex-js/vm/tests/tests_event_handler_attrs_window_delegating.rs`) | Main | T3 | Why |
 |---|---|---|---|
 | C8 `c8_moved_body_reraws_window_handler` (`:16`) | `true,true` | `true,false` | no re-raw at the move (WD-7); renamed |
@@ -806,9 +851,11 @@ than C8g.
 - Tests: `session/event_handler_processing/tests_target.rs` (NEW), `tests_bind.rs`, `tests_insertion_and_write.rs`,
   `tests_applicability.rs`; `elidex-js/vm/tests/tests_event_handler_target.rs` (NEW),
   `tests_event_handler_attrs_window_delegating.rs`, `tests_event_handler_attrs_once.rs`,
-  `tests_event_handler_scripting_gates.rs`, `tests_worker.rs`, `tests_service_worker.rs`;
+  `tests_event_handler_scripting_gates.rs`, `tests_worker.rs`;
   `crates/shell/elidex-shell/src/content_eh_attrs_bind_tests.rs` (434; cell T-E1).
-- Docs: the umbrella (§8.4).
+- Docs: the umbrella (§8.4); `docs/plans/2026-10-ibp-sandbox-handler-gates.md`, whose lines say that C8g inverts at
+  slice b's S-5 (NR8 (a), the C8g row and the lines that cite them; `git grep -n -w C8g`): it inverts at T3 (§5.2), and
+  T3's own PR corrects them (PM decision 3772).
 
 Not touched: `session/mutation/html_fragment.rs`; `session/scripting.rs`; the parsers;
 `crates/dom/elidex-dom-api/src/node_methods/clone.rs`; `ecs/dom/tree/walkers.rs`; `ecs/dom/mod.rs`;
@@ -830,6 +877,8 @@ Not touched: `session/mutation/html_fragment.rs`; `session/scripting.rs`; the pa
   §8.2 lists what they keep.
 - **R8 — the R-pipeline difference** (§1.2): after T3 a `<body onload>` runs before a listener that a head script
   registered, where the spec runs it after. Accepted by PM decision 3730; recorded, not fixed (§8.1 item 7).
+- **R9 — the `SVGSVGElement` edge.** T3 merged without that PR would carry SQ-25's outcome, equal to neither. §9 item 2
+  stops it.
 
 ## §6. Test plan
 
@@ -882,11 +931,17 @@ are derived by reading and are confirmed by the red run.
 | T-31 | guard (SQ-3; #1362 on the new target) | `document.body.setAttribute('onresize','window.o += "H"'); document.body.removeAttribute('onresize'); window.o = ''; window.addEventListener('resize', () => { window.o += 'L' }); window.onresize = () => { window.o += 'F' }; window.dispatchEvent(new Event('resize')); r.push(window.o)` | `"LF"` | `"LF"` (a removal that keeps the slot: `"FL"`) |
 | T-32 | **red (SQ-4; D-T14)** | `document.body.setAttribute('onerror','window.got = [event, source, lineno, colno, error].join()'); h = window.onerror; r.push(h ? h.length : -1); if (h) { r.push(h.toString() === 'function onerror(event, source, lineno, colno, error) {\nwindow.got = [event, source, lineno, colno, error].join()\n}'); h.call(window, 1, 2, 3, 4, 5); r.push(window.got === '1,2,3,4,5'); } el.setAttribute('onerror','1'); r.push(el.onerror.length, el.onerror.toString() === 'function onerror(event) {\n1\n}')` | `-1,1,true` | `5,true,true,1,true` (one parameter everywhere: `1,…`; another order: the second and third values) |
 | T-34 | **red (OR-6; DOMParser's template contents)** | `dd = new DOMParser().parseFromString('<template><p onclick="window.c = 1" onfocus="window.d = 1"></p></template>','text/html'); p = dd.querySelector('template').content.firstChild; p.onclick = fn; document.body.append(p); p.dispatchEvent(new Event('click')); r.push(fnRan === 1, window.c === undefined)` | `false,false` | `true,true` |
-| T-35 | guard (D-T3; a worker's global; in `tests_worker.rs`, `with_worker_vm`) | `self.onmessage = f` where `f` records `e.data`; `self.onmessage === f`; then `dispatch_worker_message("\"hello\"", "")` | `true`; `f` ran with `"hello"` | the same (`None` treated as a no-op: `false`, and nothing runs) |
 | T-36 | **red (WD-5; SQ-6's rule on a removal and on null)** | `dd = parseFromString('<body onhashchange="1"></body>','text/html'); window.onhashchange = fn; dd.body.removeAttribute('onhashchange'); r.push(window.onhashchange === fn); window.onhashchange = fn; dd.body.onhashchange = null; r.push(window.onhashchange === fn)` | `false,false` | `true,true` |
-| T-37 | guard (D-T3; a service worker's global; in `tests_service_worker.rs`) | `self.onfetch = f; self.onfetch === f` | `true` | `true` |
+| T-37 | guard (D-T3; a service worker's global; in `tests_worker.rs`, on the pattern of `service_worker_handler_attributes_are_own` (`:218`): `Vm::new_service_worker` + `bind_worker_vm`, no thread) | `self.onfetch = f; self.onfetch === f` | `true` | `true` |
 | T-38 | **red (OR-2; SQ-14)** | `d = document.createElement('div'); d.setAttribute('onclick','window.hit = 1'); d.setAttribute('onfocus','1'); c = d.cloneNode(); c.onclick = fn; el.append(c); c.dispatchEvent(new Event('click')); r.push(fnRan === 1, window.hit === undefined)` | `false,false` | `true,true` |
-| T-39 | **red (FN-1, FN-7; a foreign `frameset` made by the parser; SQ-16, SQ-17, SQ-19)** | `el.innerHTML = '<svg><frameset onfocus="window.n = (window.n \|\| 0) + 1" onhashchange="window.m = 1"></frameset></svg>'; f = el.firstChild.firstChild; r.push(window.onfocus === null, window.onhashchange === null); f.dispatchEvent(new Event('focus')); document.body.append(f); f.dispatchEvent(new Event('focus')); f.dispatchEvent(new Event('hashchange')); r.push(window.n === 2, window.m === 1); f.cloneNode().dispatchEvent(new Event('focus')); r.push(window.n === 3)` | `true,true,true,true,false` | `true,true,true,true,true` (a tag-only class test: `false,false,…`) |
+| T-39 | **red (FN-1, FN-7; a foreign `frameset` made by the parser; SQ-16, SQ-17, SQ-19, SQ-24)** | `el.innerHTML = '<svg><frameset onfocus="window.n = (window.n \|\| 0) + 1" onhashchange="window.m = 1"></frameset></svg>'; f = el.firstChild.firstChild; r.push(window.onfocus === null, window.onhashchange === null); f.dispatchEvent(new Event('focus')); document.body.append(f); f.dispatchEvent(new Event('focus')); f.dispatchEvent(new Event('hashchange')); r.push(window.n === 2, window.m === 1); f.cloneNode().dispatchEvent(new Event('focus')); r.push(window.n === 3); f.onfocus = fn; el.append(f); f.dispatchEvent(new Event('focus')); r.push(fnRan === 1)` | `true,true,true,true,false,false` | `true,true,true,true,true,true` (a tag-only class test: `false,false,…`) |
+| T-40 | guard (SQ-23; the foreign accessors after a creation) | `el.innerHTML = '<svg><rect onclick="window.hit = 1"></rect></svg><math><mi onclick="window.hit = 1"></mi></math>'; for (const e of [el.firstChild.firstChild, el.lastChild.firstChild]) { const c = e.cloneNode(); c.onclick = fn; c.dispatchEvent(new Event('click')); } r.push(fnRan === 2, window.hit === undefined)` | `true,true` | `true,true` (no accessor on the two prototypes: `false,false`) |
+| T-41 | guard **once the DOM lane's `SVGSVGElement` PR has landed** (SQ-25) | `el.innerHTML = '<svg onhashchange="window.hit = 1"></svg>'; c = el.firstChild.cloneNode(); c.onhashchange = fn; c.dispatchEvent(new Event('hashchange')); r.push(fnRan === 1, window.hit === undefined)` | with that PR: `true,true`; without: `false,true` | with that PR: `true,true`; without: `false,false` |
+
+**A dedicated worker's global (D-T3) needs no new cell** (T-35 is withdrawn): two cells of `tests_worker.rs` that run on
+main are the guards. `onmessage_handler_receives_data_and_empty_origin` (`:327`) sets `self.onmessage` and delivers
+through `dispatch_worker_message`; `deactivate_worker_handler_preserves_object_then_appends_new_listener` (`:919`) also
+reads `self.onmessage === obj` back.
 
 The production paths of the creation set (PM 3661's condition): `innerHTML` (T-22, T-28), `setHTMLUnsafe` (T-27),
 DOMParser (T-26, T-34) and clone (T-16, T-16b, T-20). In the clone path a walk that misses a shadow tree is seen
@@ -929,7 +984,7 @@ read.
 | class test without the namespace | T-9, T-9b, T-39, U-T1, U-T12 |
 | an IDL accessor bypassing D-T1 | T-1 (body pair), T-5, T-7 (normal pair) |
 | step 3 asked for a set but not for a removal or an IDL null | T-36 (each half) |
-| no active document treated as a null target for every pair | T-35, T-37 |
+| no active document treated as a null target for every pair | the two worker guards of §6.1, T-37 |
 | the policy filter skipped for a WD pair at Bind or Creation | U3 (ii) as §5.2 rewrites it |
 | step 3 asking whether the element is connected | T-8a, T-8b, T-23, T-24 |
 | a WD pair delivered at an insertion (X-W kept, for XW or for EW) | T-30, C8, U2, T-3; T-14, T-15, U-T6 |
@@ -956,7 +1011,7 @@ read.
 | creation-time processing of what the pre-bind parse created in declarative shadow trees and template contents (OR) | slice b's S-1 | slice b |
 | the custom-element consumer's `FragmentParse` arm | T3 does not change custom-element behaviour (PM decision 711, its O-12 line) | `#11-custom-element-upgrade-at-fragment-creation` (L3; registered, PM 719) |
 | the `HTMLFrameSetElement` interface (E-1) | compat (PM decision 130) | `#11-htmlframesetelement-interface` (registered, PM 783) |
-| the handler accessors of SVG and MathML elements (E-2) | an interface surface, not handler processing | §8.1 item 9 (put to the PM, Q-R4) |
+| the WindowEventHandlers accessors of the SVG `svg` element | an interface surface, not handler processing | the DOM lane's `SVGSVGElement` PR, before T3 (PM decision 3778; §8.2). That PR owns what it changes on `#11-svg-interfaces-incomplete`; T3 appends nothing there |
 | the tag name's ASCII-case-insensitive compare in `is_body_or_frameset` (an HTML-namespace element named `BODY` would pass) | unreachable: every producer of HTML elements lowercases, and the VM has no `createElementNS` (H-21) | recorded on `#11-vm-create-element-ns-missing`, whose wiring makes it reachable |
 | Range element clones (`cloneContents`, `extractContents`) | not implemented; through the canonical cloner (L3's RC-2b) they fire `SubtreeCreated` with the `Clone` cause and need nothing of T3 | `#11-range-full-impl` |
 | the attribute's namespace test (HTML §2.1.4 step 1) | no attribute namespace is modelled | `#11-attribute-namespace-model` (L3; PM decision 770) |
@@ -967,8 +1022,8 @@ read.
 | the `pub` table `EVENT_HANDLER_ATTRS` and the name-only `event_handler_attr_event_type` stay reachable without an element | PM decision 825: not T3's | `#11-event-handler-attrs-table-reader-visibility` (registered, PM 842; §8.1 item 6) |
 | when the initial document's scripts run relative to its parse (R-pipeline) | script execution, not handler processing | `#11-parser-blocking-script-execution` (L3; the facet of §8.1 item 7) |
 
-Own deferrals: **1** (the table's reader visibility, PM decision 825). Residuals: **3**, stated in §1.2:
-R-pipeline (PM decision 3730), E-1 (PM decision 3739), E-2 (put to the PM).
+Own deferrals: **1** (the table's reader visibility, PM decision 825). Residuals: **2**, stated in §1.2:
+R-pipeline (PM decision 3730) and E-1 (PM decision 3739). Open: E-3 (Q-R5).
 
 ## §8. Edges, hand-offs, records
 
@@ -997,21 +1052,20 @@ registered before rev 7 (1 → §8.3 item 9; 2 and 4 → the T3-a and T3-b memos
    spec calls `L` then `H`; elidex calls `H` then `L` from T3 on (before T3 `H` did not run). `<body onhashchange=H>`
    has the same order already before T3. ⚠ No remedy reviewed."
 8. **Code comments that cite superseded step numbers** — a hand-over through the PM to the citation-sweep lane (CS),
-   not a T3 deferral: outside the docstrings T3 rewrites (§4.4), comments on main still say *create an element for a
-   token* "step 17.2" and attribute change steps "1–5.6". T3 measured only the ones it edits; the sweep takes the
-   census. No slot holds this yet; the PM assigns it when this text is handed over (§9 item 6).
-9. **SVG and MathML elements have no event handler IDL accessors** (E-2; put to the PM, Q-R4). Proposed as a facet of
-   `#11-svg-interfaces-incomplete` (owner DOM, Re-eval 2027-03-31), the nearest existing row, or a slot of its own:
-   "`SVGElement` and `MathMLElement` include `GlobalEventHandlers` (SVG2 `#InterfaceSVGElement`, MathML Core
-   `#dom-and-javascript`), but `install_event_handler_attrs` runs for `HTMLElement.prototype`, `Document` and `Window`
-   only, so `svgEl.onclick = F` makes an ordinary property and `F` never runs, while the content attribute works.
-   Trigger: an SVG or MathML interface PR. ⚠ No remedy reviewed."
+   into its existing list, after T3 lands; no new slot (PM decision 3772). T3 corrects the comments in the files it
+   edits (§4.4). The others, looked up one by one, are in
+   `handoff/pending-at-landing/eh-attrs-t3-step-numbers.md` (file, symbol, number now, correct number).
 
 ### §8.2 Hand-offs
 
 - **T3-pre** (umbrella x14). T3 relies on (p1) to (p5) of §4.5. T3's landing gives the `FragmentParse` cause its
   first acting consumer unless the custom-element or form slot's fix did so first; that window and its upper limit
   are the T3-pre memo DoD item 7's. L3's final plan (`6a1ac75c9`) gives (p1) to (p5) in its §8.2; T3 edits none of it.
+- **The DOM lane's `SVGSVGElement` PR → T3's implementation PR** (a precondition; PM decision 3778). It adds the
+  interface (inheriting `SVGGraphicsElement`), installs the `HandlerScope::Window` accessors on its prototype, acting on
+  the element itself, and gives `node_wrapper_prototype`'s SVG branch (`elidex-js/vm/host/elements.rs:180`) an `svg` arm.
+  Delegation to the Window stays with HTML `body` and `frameset`. T3 needs only the outcome of SQ-25; cell T-41 is
+  green only with it. Check: §9 item 2.
 - **LegacySemantics PR-3** (VM lane, `docs/plans/2026-12-vm-legacy-semantics.md` §2 A4×A7): a merge contact, no edge. It
   changes the options `lazy_compile_handler` compiles with; D-T14 changes the parameter text the same function is
   given. Either may land first; the second keeps both.
@@ -1114,7 +1168,7 @@ lines (the marked shortcut, the Insertion arm, `is_x_w_pair`, `handle_attribute_
 With PM decision 3730: every place that said X-W remains for `body` × the WindowEventHandlers names until slice b's
 S-5; the window's upper limit; the last four places that said nothing fires under a shadow root. The umbrella's
 changelog entry lists them. With rev 7.1: §4.1's `Option<ActiveDocument>`, §3's step numbers, U9, the owners and dates
-of §8.1 and §8.2, x13, x14, x16.
+of §8.1 and §8.2, x13, x14, x16. With rev 7.2: §7 G3 names the one exception, the open case and the DOM lane's edge.
 
 ## §9. Definition of done
 
@@ -1123,16 +1177,22 @@ of §8.1 and §8.2, x13, x14, x16.
    The base of item 4's zero-hit checks is taken first: `git grep -n -w event_handler_attr_lookup -- crates | wc
    -l` and the same for `is_event_handler_content_attribute_of` and `resolve_handler_target` → 6, 11 and 10 at
    `e01e9536a`. Nothing of L3's tree-model program or io is a condition of this item.
-2. `/elidex-plan-review` passes on this memo (mandatory, §1.3). Before T3 lands: PM decision 3730 (3) (Q-R3, the
-   R-pipeline order) was not reversed after the report to the user, and Q-R4 is answered; the PR description cites both.
+2. `/elidex-plan-review` passes on this memo (mandatory, §1.3). **Before the implementation starts:** Q-R5 (E-3) is
+   answered. **Before T3 merges:** (i) the PM's readings of PM decision 129, R-pipeline (PM 3730 (3), Q-R3) and E-1 (PM
+   3739 (1)), were reported to the user and not reversed; the PR description cites both. (ii) The DOM lane's
+   `SVGSVGElement` PR has landed and is in T3's base or merged into its branch (T-41 green); if it has not landed when
+   T3 is ready to merge, T3 goes to the PM before the merge (PM decision 3778).
 3. Tests. **Committed failing, before the fix** (the VM and shell cells, and the rewritten session cells, that compile
    on T3's base): T-1 to T-7, T-8b, T-9, T-14, T-15, T-15b, T-16, T-16b, T-16c, T-17, T-20, T-20b, T-22, T-22b,
    T-22c, T-22d, T-23, T-24, T-26, T-27, T-28, T-29, T-30, T-32, T-34, T-36, T-38, T-39, U-T2, U-T3, U-T12, T-E1 and
    §5.2's VM cells, U2 and P1 (i). **Committed with the code** (they call a function or a signature T3 adds, so before
    it the whole test target would not compile and would hide the other cells' red): U-T1, U-T4, U-T6, U-T7, U-T9,
    U-T8's and U3 (ii)'s rewrites; each is shown to fail by its mutant of §6.4. **Green before and after:** T-6b, T-8a,
-   T-9b, T-16d, T-18, T-25, T-26b, T-31, T-35, T-37, U-T9w. New in rev 7.1: T-35 to T-39 and U-T12, and U3 (ii)'s new
-   form.
+   T-9b, T-16d, T-18, T-25, T-26b, T-31, T-37, T-40, U-T9w. **T-41** is green before and after only on a base that has the
+   DOM lane's `SVGSVGElement` PR; it is committed once that PR is in the branch, not before. **Five red-first cells
+   cannot stay as first written:** U-T2, U-T3, U-T12, U2 and P1 (i) call `init_fresh` / `install` or read
+   `dom.window_entity()`; T3 changes those signatures and deletes that function, so the code commit edits their calls a
+   second time, their expected values unchanged.
 4. Structural checks at T3's head. Zero hits, each with its control from item 1: `git grep -n -w
    resolve_handler_target -- crates`, `git grep -n -w is_body_element -- crates/script/elidex-script-session`, `git
    grep -n -w event_handler_attr_lookup -- crates`, `git grep -n -w is_event_handler_content_attribute_of -- crates`,
@@ -1160,8 +1220,15 @@ of §8.1 and §8.2, x13, x14, x16.
 ## §10. Open questions
 
 **One open, for the PM:**
-- **Q-R4** — E-2 (§1.2): is the difference on SVG and MathML elements accepted as a second named exception, on the
-  ground PM decision 3739 gave for E-1, and which row takes §8.1 item 9's text?
+- **Q-R5** — E-3 (§1.2, SQ-26): a foreign `frameset` in template contents of the initial document can lose an IDL write
+  that main keeps. Options: **(a)** T3's bind pass also walks template contents (`TemplateContentsWalk::Include` at
+  `mod.rs:193`), so those elements are processed at the bind, before any script, and E-3 and OR-1's same loss for every
+  other element in them go away. No WD pair is delivered there: the parser makes no HTML `body` / `frameset` in template
+  contents (§4.5 *Visit order*), and step 3 is null in I. It takes that part of slice b's S-1 and turns cell U8 (ii)
+  round. **(b)** Accept E-3 until slice b's S-1. *Recommended:* (a), on the ground PM decision 3778 gave (a cause that
+  can be fixed small is fixed, not accepted). This revision writes neither into the design.
+
+Q-R4 (rev 7.1) is withdrawn: its premise was false (PM decision 3772).
 
 Rev 7's three are answered by PM decision 3730:
 - **Q-R1** — X-W ends in T3 for every Window-delegating pair, `body` × the 18 names included (D-T7).
@@ -1175,10 +1242,11 @@ Rev 7's three are answered by PM decision 3730:
 711 (its O-12 line), 719; Q-T1, Q-T2 → 756; Q-T3 → 825; the erratum → 782, 786, 823; the order → 714 as revised by
 3661; no split → 3561.
 
-**Not verified in rev 7.** Nothing was built or run: every *Main* value of §5.2 and §6 and every trace of §1.2 is
+**Not verified in rev 7 to 7.2.** Nothing was built or run: every *Main* value of §5.2 and §6 and every trace of §1.2 is
 by reading. Not re-read at `e01e9536a`: `EcsDom::node_document` and the adoption sites (H-8), the pipeline (H-10,
 taken from the 12-25 ruling's reading), the control flow around the two `attach_template_contents` calls (H-20),
 `with_page`'s helpers, whether `ErrorEvent` can be constructed from script (T-32 does not need it), and the shell
-cells E1 to E8 beyond their names. The DOM lane's unlanded branch was not read.
+cells E1 to E8 beyond their names. The DOM lane's unlanded branches were not read; the `SVGSVGElement` columns of SQ-25
+and T-41 are derived from PM decision 3778's description of that PR and the setter on main.
 
 No browser measurement is needed: every outcome in §6 is spec-defined.
