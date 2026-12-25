@@ -598,3 +598,55 @@ fn explicit_cross_size_already_definite() {
         gc_lb.content.size.height,
     );
 }
+
+// CSS Flexbox 1 §§5.2, 8.5: first line in flex order, in physical coordinates.
+#[test]
+fn exported_baseline_follows_the_placed_line() {
+    use elidex_plugin::{
+        Direction::{Ltr, Rtl},
+        WritingMode::{HorizontalTb, VerticalRl},
+    };
+    let fonts = FontDatabase::new();
+    for (mode, direction, flex_direction, start) in [
+        (VerticalRl, Rtl, FlexDirection::Column, 80.),
+        (VerticalRl, Ltr, FlexDirection::Column, 0.),
+        (HorizontalTb, Rtl, FlexDirection::Row, 0.),
+    ] {
+        for (flex_wrap, y) in [
+            (FlexWrap::Wrap, start),
+            (FlexWrap::WrapReverse, 80. - start),
+        ] {
+            let style = ComputedStyle {
+                display: Display::Flex,
+                writing_mode: mode,
+                direction,
+                flex_direction,
+                flex_wrap,
+                align_items: AlignItems::Baseline,
+                align_content: AlignContent::FlexStart,
+                width: Dimension::Length(100.),
+                height: Dimension::Length(100.),
+                ..Default::default()
+            };
+            let (mut dom, c, items) =
+                make_flex_dom(style, &[flex_item(60., 20.), flex_item(60., 20.)]);
+            let container = do_layout_flex(
+                &mut dom,
+                c,
+                100.,
+                Some(100.),
+                Point::ZERO,
+                &fonts,
+                0,
+                BLOCK_ONLY,
+            );
+            let child = get_lb(&dom, items[0]);
+            assert_eq!(child.content.origin.y, y);
+            assert_eq!(
+                container.first_baseline,
+                Some(child.border_box().bottom()),
+                "{mode:?} {direction:?} {flex_wrap:?}"
+            );
+        }
+    }
+}

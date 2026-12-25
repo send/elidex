@@ -677,6 +677,11 @@ fn place_substitution_and_css_wide_values() {
     for (name, value, expected) in [
         ("place-items", "safe center", "safe center"),
         ("place-self", "auto end", "auto end"),
+        ("place-items", "last baseline", "last baseline"),
+        ("place-self", "baseline last", "last baseline"),
+        ("place-items", "safe flow-start", "safe flow-start"),
+        ("place-self", "flex-start", "flex-start"),
+        ("place-items", "safe stretch", "normal"),
         ("place-content", "last baseline", "last baseline"),
         ("place-content", "baseline start", "baseline"),
         (
