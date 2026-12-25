@@ -50,12 +50,14 @@ takes `Option<ActiveDocument>` (D-T3: a worker has no Window), and the session c
 In the proof: foreign elements are a class of their own, and there are named exceptions to K-0 (§1.2). In the tests:
 §5.2 is derived from a search.
 
-**Rev 7.2 (2026-12-26; this revision)** closes the re-check of rev 7.1 (`handoff/layout/t3-plan-review-fa846f5b8.md`),
+**Rev 7.2 (2026-12-26)** closes the re-check of rev 7.1 (`handoff/layout/t3-plan-review-fa846f5b8.md`),
 with PM decisions 3772 and 3778. Rev 7.1's exception E-2 was false (SVG and MathML elements have the
 GlobalEventHandlers accessors since #1266) and is deleted; the accessors are now counted from the installers (§1.2).
 The `svg` element × the 18 WindowEventHandlers names is not an exception but an **edge**: the DOM lane's
-`SVGSVGElement` PR lands before T3. The FN part of the proof is rewritten, and doing so found one sequence that is
-worse than main and not accepted by anyone yet: **E-3, open, Q-R5** (§10).
+`SVGSVGElement` PR lands before T3. The FN part of the proof is rewritten; doing so raised Q-R5.
+
+**Rev 7.3 (2026-12-26; this revision)** carries PM decision 3780 on Q-R5: **T3's bind pass also visits template
+contents** (D-T15). It takes that part of slice b's S-1; E-1 is again the only named exception to K-0.
 
 **Order (PM decisions 153, 722, 3661).** N1 → C0 → C1 → T3-a ∥ T3-b (all landed) → L3's ig (landed) → **T3-pre** →
 **T3** → slice b. **The DOM lane's `SVGSVGElement` PR → T3's implementation PR** (PM decision 3778; §8.2, §9 item 2).
@@ -66,7 +68,8 @@ PM decision 153 is the user's (2026-10-31): N1 → C0 → C1 → T3 → slice b.
 fragment creation path. PM decision 129 is the user's (2026-10-31); the option text the user saw: 「HEAD より悪い状態が
 main に載らない。T3 は大きくなり、slice b の設計を少し先取りする。plan-review で確かめる」. That the outcomes of §1.2 which equal
 neither main nor the spec (R-pipeline, E-1) do not break it is **the PM's reading** of that decision (PM 3730 (3), PM
-3739 (1)), not the user's: it is reported to the user afterwards and can be reversed until T3 lands (§9 item 2). The
+3739 (1)), not the user's, and so is that D-T15 is inside its "slice b の設計を少し先取りする" (PM decision 3780): each is
+reported to the user afterwards and can be reversed until T3 lands (§9 item 2). The
 unification of the applied-name lookup (PM 782) ships inside T3, not earlier (PM 3561).
 
 **Scope.**
@@ -80,13 +83,12 @@ unification of the applied-name lookup (PM 782) ships inside T3, not earlier (PM
   spec delivers it and nowhere else: at the element's creation (the first bind for the pre-bind tree, a clone, a
   fragment parse, DOMParser's build), at an attribute change and at an IDL write. It is never delivered at an
   insertion. Every element a clone or a fragment parse creates has every pair class processed at its creation.
+- **The bind pass visits template contents** (D-T15; PM decision 3780), nested ones and the shadow trees in them included.
 - **The one element-aware lookup** (PM decisions 782, 825; umbrella §4.1).
 - **The Window's `onerror` parameter list** (D-T14; PM decision 3730).
 
 **Not in scope.** The D-8 restriction (slice b's S-5) and processing at insertion for ordinary pairs (its S-1;
-umbrella §1.4); creation-time processing of declarative shadow content and template contents created by the pre-bind
-document parse (slice b's S-1; for a Window-delegating pair the bind pass already reaches the first and step 3 is null
-in the second); the creation event, its fire points, its queue and every other consumer's migration (T3-pre); the
+umbrella §1.4); the creation event, its fire points, its queue and every other consumer's migration (T3-pre); the
 custom-element consumer's fragment cause (`#11-custom-element-upgrade-at-fragment-creation`, L3); `document.body`'s
 class test (PM decision 133); the attribute namespace test (`#11-attribute-namespace-model`, PM decision 770); the
 `HTMLFrameSetElement` interface (`#11-htmlframesetelement-interface`, compat, PM decision 130); CSP
@@ -271,6 +273,31 @@ inside WD, **XW** = `body` × the 18 (main targets the Window) and **EW** = the 
   `#11-event-handler-attribute-edge-cases` (§8.3 item 4). *Rejected:* leaving it to that slot (rev 6.5.1's R4): the
   outcome at T3 would be equal to neither main (`window.onerror` is null) nor the spec (a five-parameter function);
   comparing with `HostData::window_entity()` in the host (a second place that decides a step of the algorithm).
+- **D-T15 — the bind pass visits template contents (PM decision 3780; the answer to Q-R5).** `process_bound_document`
+  passes `TemplateContentsWalk::Include` (`mod.rs:193`). *[spec]* HTML §13.2.6.1 *create an element for a token* step 25
+  appends the attributes of an element in template contents at its creation, like any other's; the bind is the
+  creation-equivalent point of the pre-bind parse (umbrella K-6). *Why main excludes them:* the C1 plan's H-C15 records
+  it, "`Exclude` stays for slice a's K-5 / K-6" (`docs/plans/2026-10-eh-attrs-c1-template-owner-document.md` §0.2 and §4.6
+  item 3): before C1 the contents' node document was the active document, so a raw value there would have compiled and
+  run. Since C1 it is the inert template document (its INV-C, §4.6 item 1), and that reason is gone. *Checked in the code
+  at `e01e9536a`:*
+  - *Null and silent while in the contents.* The getter (`read_event_handler`) and a dispatch (`resolve_callable`) both
+    go through `ensure_event_handler_current` (`event_handler_attrs.rs`), whose gate
+    `scripting_disabled_for_platform_object` (`session/scripting.rs`) is true where the node document is not the bound one;
+    `reconcile_event_handler` then returns `Suppressed` and keeps the source.
+  - *What makes it run afterwards* is the node document, not the insertion's `Insert`: the insertion adopts
+    (`adopt_walk`, `ecs/dom/tree/adoption.rs`, which stamps the element and, with a host, its shadow tree), the gate is
+    false, and the same raw source compiles at the next read or dispatch.
+  - *No WD pair is delivered from there.* No HTML `body` or `frameset` is in template contents at the bind: the strict
+    parser returns an error at either start tag "in body" (`modes/in_body.rs`; "in template" goes there), and the
+    tolerant one (html5ever 0.40.1, `rules.rs`) follows HTML §13.2.6.4.7, whose tests a `template` on the stack always
+    fails (§4.5 *Visit order*); no script has run (H-10). Step 3 is null in I as well.
+  - *The walk's order is not observable.* Including the contents changes no relative order among the other nodes, and
+    every pair in the contents is written to its own element, whose order is its own listener list's.
+  - *A second bind does nothing:* `process_bound_document` returns at the document's mark before it walks.
+  - *Cost:* once per document, one visit and one attribute scan per node in template contents. Beyond visits, an element
+    there with a handler attribute gets its `EventListeners` entry (with a copy of the source) and its mark, as one in
+    the light tree does; main made them at its first insertion, so a template that is never used now pays for them.
 
 ## §1. Shape and verdict
 
@@ -300,7 +327,8 @@ event and queue (x14); A14 the walker on main (`elidex-ecs`, L3's; no edge, §8.
 - A clone's and a fragment-parsed element's handler content attributes are processed at creation: an ordinary
   clone reads its function before any insertion; a `body` / `frameset` cloned or fragment-parsed in the active
   document writes the Window at creation; declarative shadow content and template contents of a fragment parse,
-  and DOMParser's elements, carry their raw handlers from creation.
+  and DOMParser's elements, carry their raw handlers from creation; template contents of the initial document, from
+  the bind.
 - A foreign-namespace `body` or `frameset` is not step 1's class: it is an ordinary element (FN rows). A page makes
   the `frameset` (§1.2 *FN*); a foreign `body` is made by the test harness only.
 - `<body onerror>` compiles with the Window's five parameters.
@@ -308,8 +336,8 @@ event and queue (x14); A14 the walker on main (`elidex-ecs`, L3's; no edge, §8.
 ### §1.2 Is T3 no worse than main? K-0 over sequences (PM decision 129's premise; PM 3561)
 
 **Criterion (K-0).** For every sequence of operations and every observable, T3's outcome equals main's, or equals
-the spec's. An outcome equal to neither is "worse". It holds with one named exception, E-1, and one open case, E-3,
-both at the end of this section; the steps below that lean on them say so.
+the spec's. An outcome equal to neither is "worse". It holds with one named exception, E-1, at the end of this
+section; the steps below that lean on it say so.
 
 **Why rows did not prove it.** A table of single operations, each marked "equal to main" or "equal to the spec",
 proves K-0 for a sequence only if every row that writes one piece of state carries the same mark. Two rows with
@@ -361,26 +389,39 @@ the element on main, at T3 and in the spec (FN-1); the page Window is main's tar
 (FN-2, harness only). Main takes the Window-delegating path: it never counts the pair as ordinary and re-raws it at
 every insertion, over an IDL write too, so T3 differs from main in when the entry first appears (SQ-19) **and in what a
 later insertion leaves** (SQ-24). In both T3 is the spec's, because the element was processed at its creation or at the
-bind; the one population that was not is E-3's.
+bind, in template contents too (D-T15, SQ-26).
 
 **Transitions on an OR pair (the element's own entry and mark).** An element's silently written handler attributes are
-either processed at its creation (a clone, a fragment parse, DOMParser's build; the pre-bind tree at the bind, before
-any script: delivered and marked, D-T7) or they are not (template contents of the pre-bind parse, slice b's). An
-element with none (`createElement`, or created without one) is marked at its first `setAttribute` of an ordinary
-handler name, which is then its only one (D-8). For the first kind every later T3 transition is the spec's: an
-insertion finds the mark and writes nothing, the write-side entry returns at the mark, an attribute change and an IDL
-write act directly. For the second kind T3's transition on an OR pair **of an element that is not FN** is main's: the
-target function returns the element, as main's does, and the once rule and D-8 are unchanged. On an FN element it is
-not main's (main takes the Window-delegating path, T3 the ordinary one), which is E-3. No operation moves an element
-from the second kind to the first (Creation runs only at creation; a clone of it is another element). The state of an
-OR pair is on its own element, so elements do not interact. Hence, E-3 apart, each element's whole history is the
-spec's or is main's.
+processed at its creation (a clone, a fragment parse, DOMParser's build) or at the bind, before any script (the whole
+pre-bind tree: light, shadow and template contents): delivered and marked (D-T7, D-T15). An element with none
+(`createElement`, or created without one) is marked at its first `setAttribute` of an ordinary handler name, which is
+then its only one (D-8). So every element that a production path makes with an ordinary handler attribute is marked before a
+script can reach it, and every later T3 transition is the spec's: an insertion finds the mark and writes nothing, the write-side
+entry returns at the mark, an attribute change and an IDL write act directly. (An element with silently written
+attributes that nothing processed is test-built or created while unbound, `#11-unbound-attribute-writes-bypass-consumers`;
+there T3 keeps main's once rule and D-8, unchanged.) The state of an OR pair is on its own element, so elements do not
+interact. Hence each element's whole history is the spec's.
+
+**An element in template contents that the bind marked (D-T15), at every step that reads the mark.** The mark has two
+readers outside tests, `process_handler_content_attributes` and `process_before_handler_write`; `EventListeners` is read
+per entity, never by a query over the World.
+- *Insertion* (alone, inside its fragment, or with a host): the arm returns at the mark. Right: the raw value is there
+  already, and an IDL or attribute write made in the contents stays.
+- *Handler write, IDL or attribute change*, in the contents or after: the write-side entry returns at the mark and the
+  write acts on the entry the bind made, so it replaces the value in the attribute's position; a removal deactivates it.
+  Main's D-8 case (two names: the write is lost at the insertion) does not arise.
+- *Clone* (of the element, its template, or `content`): neither the mark nor `EventListeners` is copied
+  (`ecs/dom/tree_clone.rs`, the clone-policy table), so the copy starts unmarked and its Creation processes its
+  attributes, as the spec's *append an attribute* does; an IDL value of the source is not copied, as in the spec.
+- *Adopt:* no reader of the mark. `document.adoptNode(tpl.content)` makes the raw values compile with no insertion (INV-C
+  (c)), the spec's outcome; on main they read null.
+- *A later bind:* returns at the document's mark.
 
 **Event targets that are not elements keep main's behaviour.** For a Document, the Window, and a worker's or a
 service worker's global, step 1 returns the target without reading the active document (D-T3), as main's receiver
 does; a VM object's accessors do not call the function (D-T1).
 
-**Sequences checked (26).** Each was traced by hand on the code of H-1 to H-19 for main, on §4.2 for T3 and on the
+**Sequences checked (28).** Each was traced by hand on the code of H-1 to H-19 for main, on §4.2 for T3 and on the
 spec text of §3; none was run. `L` is a listener added with `addEventListener`, `F` a function assigned to
 `window.on<T>`, `H` the content attribute's handler; an order is the order of calls at a dispatch at the Window.
 
@@ -411,11 +452,12 @@ spec text of §3; none was run. `L` is a listener added with `addEventListener`,
 | SQ-23 | `c` = a clone of an SVG `<rect onclick=H>` (or of a MathML `<mi onclick=H>`); `c.onclick = F`; click `c` before any insertion | `F` (the write processes the clone's only handler attribute first, then `F` replaces it) | `F` (raw `H` at creation, then `F`) | `F` | both (T-40) |
 | SQ-24 | (FN) SQ-16's `frameset` `f` (from `innerHTML` or the initial document); `f.onfocus = F`; move `f`; dispatch `focus` at `f` | `H` (re-raw over `F`) | `F` | `F` | spec (T-39) |
 | SQ-25 | `el.innerHTML = '<svg onhashchange=H></svg>'`; `c = el.firstChild.cloneNode()`; `c.onhashchange = F`; dispatch `hashchange` at `c`. **All three with the DOM lane's `SVGSVGElement` PR landed** | `F`, by SQ-23's route (`native_event_handler_set` on the element; the pair is ordinary, the namespace is SVG) | `F` | `F` (step 1 returns the element) | both, **under the edge only** (T-41). Without that PR the write makes an ordinary property: main nothing, T3 `H`, equal to neither |
-| SQ-26 | (FN) initial document `<template><svg><frameset onfocus=H onclick=G></frameset></svg></template>`; take the `frameset` `f` from the contents; `f.onclick = F`; insert `f` into A; click | `F` (`onfocus` does not count for D-8, so the write processes `onclick` and marks) | `G` (two ordinary names, so the write processes nothing; the first insertion re-raws) | `F` | **neither: E-3 (open)** |
+| SQ-26 | (FN) initial document `<template><svg><frameset onfocus=H onclick=G></frameset></svg></template>`; take the `frameset` `f` from the contents; `f.onclick = F`; insert `f` into A; click | `F` (`onfocus` does not count for D-8, so the write processes `onclick` and marks) | `F` (marked at the bind) | `F` | both (T-42). With the bind pass of main: `G`, equal to neither |
+| SQ-27 | initial document `<template><b onfocus=H onclick=G></b></template>`; take `b` out; `b.onclick = F`; insert `b`; click | `G` (two names: the write does not process, the insertion re-raws) | `F` | `F` | spec (T-43, T-44) |
+| SQ-28 | initial document `<template><b onclick=H></b></template>`; take `b` out; add `L` to it; insert `b`; click | `L`, `H` | `H`, `L` | `H`, `L` | spec (T-46) |
 
-**Result: of 26 sequences, 24 equal main or the spec (SQ-25 under the edge), and 2 equal neither: SQ-22 (E-1,
-accepted) and SQ-26 (E-3, open).** Two more would be worse under rev 6.5.1's design and are the reason for D-T7's and
-D-T14's rev 7 changes (SQ-2, SQ-4).
+**Result: of 28 sequences, 27 equal main or the spec (SQ-25 under the edge), and 1 equals neither: SQ-22 (E-1,
+accepted).** Three more would be worse without D-T7's and D-T14's rev 7 changes (SQ-2, SQ-4) and D-T15 (SQ-26).
 
 **The accessors, counted from the installers.** An exception of E-1's kind needs a name that is an element's event
 handler content attribute, has an accessor in the spec, and has none in elidex. The names of `EVENT_HANDLER_ATTRS` are
@@ -444,14 +486,6 @@ ran nothing. No handler that a UA-dispatched event ran on main stops running (a 
 the `frameset` itself ran `H` on main and runs nothing at T3, as the spec: P3 of §5.2). Accepted by the PM (PM decision
 3739 (1)) as a reading of PM decision 129, reported to the user afterwards, reversible until T3 lands (§9 item 2).
 
-**Open case: E-3 — a foreign `frameset` in template contents of the pre-bind parse (SQ-26; Q-R5).** Found by this
-revision; **not accepted by anyone**. The bind pass skips template contents (`TemplateContentsWalk::Exclude`,
-`mod.rs:193`), so such an element is still unprocessed when script takes it out. D-T5 makes its reflecting and
-WindowEventHandlers names ordinary, so they count for the D-8 restriction, and an IDL write that main keeps is lost at
-the first insertion. Where no write is lost, the position can still be neither: `f.addEventListener('focus', L)`, insert
-`f`, `f.onfocus = F`, move `f`, dispatch gives `L`, `H` on main, `L`, `F` at T3 and `F`, `L` in the spec. Every other
-element of the pre-bind parse in template contents is OR and equals main. Q-R5 has the options.
-
 **What the proof does not cover, stated plainly.**
 - **R-pipeline (a page-level difference T3 exposes; not a sequence of the table above).** The proof is over
   sequences of operations **as elidex executes them**. For one markup the spec can execute a different sequence:
@@ -477,8 +511,8 @@ element of the pre-bind parse in template contents is OR and equals main. Q-R5 h
 outside couplings (§2). CLAUDE.md "Edge-dense work" applies; plan-review is mandatory. T3 is a per-PR slice under the
 approved umbrella (the rule's base case). Breadth: `.claude/tools/webref coverage-map html 2.1.4 html 8.1.8.1 html
 8.1.8.2 html 7.3.2 html 8.1.3.3.4 html 13.2.6.1 html 13.4 html 13.2.6.4.4 html 13.2.6.4.7 html 13.2.6.4.16 html
-13.2.6.5 html 8.5.1 html 16.3.2 dom 4.4 dom 4.9 SVG2 15.8` → 3 specs, 16 entries, "ok → single PR scope" (2026-12-26).
-Preflight counts §3's 21 rows and recommends a split; the answer is the next paragraph.
+13.2.6.5 html 8.5.1 html 16.3.2 html 4.12.3 dom 4.4 dom 4.9 SVG2 15.8` → 3 specs, 17 entries, "ok → single PR scope" (2026-12-26).
+Preflight counts §3's 22 rows and recommends a split; the answer is the next paragraph.
 
 **Not split (PM 3561).** A part that changes a target or a time cannot land before the creation paths: without the
 fragment path a fragment-parsed `<body onfocus>` is delivered nowhere and its getter reads null (SQ-1); without the
@@ -539,7 +573,7 @@ tabled these seams as S1 to S7.)
 Document kinds: **A**, **P**, **I** (§1.2), **U** (no resolvable node document; test-built). The table is the
 per-operation record; §1.2 is the proof. "spec" = T3 equals the spec and differs from main; "both" = all three
 equal. Every WD row is "spec" or "both" (§1.2's rule) but for the IDL accessors of `frameset` × the 18, which are
-absent on main and at T3 (E-1). FN and OR rows are per operation; E-3 (§1.2) is a composition of FN-7 with OR-1's D-8.
+absent on main and at T3 (E-1). FN and OR rows are per operation.
 
 | Row | Class | Operation | Kind | Main | T3 | Spec | T3 is | Cells |
 |---|---|---|---|---|---|---|---|---|
@@ -561,17 +595,19 @@ absent on main and at T3 (E-1). FN and OR rows are per operation; E-3 (§1.2) is
 | WD-16 | `body` × `onerror` | compile | A | not reachable | five parameters | five | spec | T-32 |
 | FN-1 | SVG or MathML `body` / `frameset` × a reflecting name; SVG `frameset` × the 18 | attribute change | any | element | element | element (SVG2 §15.8 for SVG) | both | T-9b, T-39 |
 | FN-2 | SVG `body` × the 18 (harness only) | attribute change | any | Window (tag-only) | element | element (SVG2 §15.8: "available on all SVG elements") | spec | T-9 |
-| FN-7 | FN pairs | bind, creation, insertion | any | nothing at creation; re-raw at every insertion (tag-only classifier) | as OR-1 to OR-6 | nothing at an insertion | as OR-1 to OR-6, but where OR-1 says main, main differs (§1.2 *FN*, E-3) | U-T6, U-T12, T-39 |
-| OR-1 | OR | every operation on an element with no creation event | any | element; once at the first insertion; D-8 | the same code path | at creation | main (unchanged) | slice a's cells |
+| FN-7 | FN pairs | bind, creation, insertion | any | nothing at creation; re-raw at every insertion (tag-only classifier) | as OR-1 to OR-7 | nothing at an insertion | as OR-2 to OR-7 (main differs: §1.2 *FN*) | U-T6, U-T12, T-39, T-42 |
+| OR-1 | OR | every operation on an element that neither a creation event nor the bind reached (test-built, or created while unbound) | any | element; once at the first insertion; D-8 | the same code path | at creation | main (unchanged) | slice a's cells |
 | OR-2 | OR | clone | any | nothing at creation; processed at the first insertion | at creation, marked | at creation | spec | T-20, T-38, C9 |
 | OR-3 | OR | fragment parse, light tree, **under a shadow root included** | any | at the placement's insertion (H-15) | at creation, marked | at creation | both (no script between creation and placement) | T-25, U-T9 |
 | OR-4 | OR | DOMParser's build, then an IDL write, then insertion into A | P → A | the first insertion re-raws over the write | at creation; the write stays | the same | spec | T-26, T-26b |
 | OR-5 | OR | fragment parse, declarative shadow content | A | not processed (H-16) | at creation | at creation | spec | T-27, U-T9 |
 | OR-6 | OR | fragment parse or DOMParser's build, template contents | I → A | unprocessed until the first insertion into A, which re-raws over a write | at creation; the write stays | the same | spec | T-28, T-34, U-T9 |
+| OR-7 | OR | bind, template contents of the pre-bind parse (nested, and shadow trees in them), then a write, then insertion into A | I → A | unprocessed until the first insertion into A, which re-raws over a write; in a shadow tree whose host is inserted: never | at the bind, marked; the write stays | at creation | spec | T-43 to T-46, U8 (ii) |
 | CI-1 | OR, WD | clone-internal `Insert` (every clone element but the root, H-18) | the copy's | OR: element, marked. XW: the page Window. EW: the element | OR: the same values, written again at Creation. WD: nothing | no step | both for OR; spec for WD | T-16c, T-16d |
 
 Rows not listed follow a listed one: a later bind processes nothing (the bind mark); the bind pass walks only the
-bound document, so WD in P or I at bind does not occur.
+bound document and its template contents, where the parser makes no HTML `body` or `frameset` (D-T15), so WD in P or I at
+bind does not occur.
 
 ## §3. Spec coverage map
 
@@ -591,6 +627,7 @@ bound document, so WD in P or I at bind does not occur.
 | WHATWG DOM §4.9 Interface Element | *append an attribute* step 4; *handle attribute changes* step 3 | the attribute change steps run for each appended attribute | `ProcessingTiming::Creation` (NEW) in `event_handler_processing/mod.rs:61` | ✗ | yes |
 | WHATWG HTML §13.2.6.1 Creating and inserting nodes | *create an element for a token* steps 6, 25 | document = the target parent's node document; each attribute appended at creation | `process_created_subtree` (NEW), cause `FragmentParse`; the event is T3-pre's | ✗ | yes |
 | WHATWG HTML §13.4 Parsing HTML fragments | *HTML fragment parsing algorithm* step 2 | the parsed elements are created in the node document of the parse's target, not in the parser's own Document | C0b's redirection (landed); read through D-T4 | ✗ | yes |
+| WHATWG HTML §4.12.3 The template element | *template contents*; *appropriate template contents owner document* | the contents' node document is an inert Document, so a raw value there does not compile | `process_bound_document` `mod.rs:183` (`TemplateContentsWalk::Include`, D-T15); C1 (landed) | ✗ | yes |
 | WHATWG HTML §13.2.6.4.4 The "in head" insertion mode | start tag "template" with `shadowrootmode` | a declarative shadow root's children are created inside the parse | the `FragmentParse` walk (`TemplateContentsWalk::Include`) | ✗ | yes |
 | WHATWG HTML §13.2.6.4.7 The "in body" insertion mode | start tags "body", "frameset" (**relied on, not touched**) | no HTML `body` or `frameset` is created inside a `template` or a declarative shadow root; a second `body` token merges its missing attributes into the existing element; "frameset" step 3 creates one in place of the `body` | no site; §4.5 *Visit order* rests on it; witness T-29 | ✗ | yes |
 | WHATWG HTML §13.2.6.4.16 The "in template" insertion mode | "Any other start tag" (**relied on, not touched**) | inside a `template`, `body` and `frameset` start tags reach §13.2.6.4.7's rules | no site | ✗ | yes |
@@ -642,6 +679,7 @@ around it. CSP is not changed.
 | steps 1–2 | `is_window_delegating_pair` (kept) | D-T2 |
 | the row of an element's event handler content attribute | `event_handler_content_attribute_row` (NEW); signature and steps: the umbrella's §4.1 | PM decision 782 |
 | creation processing | `process_created_subtree` (NEW), `pub(crate)`, same module; `ProcessingTiming::Creation` (NEW); the element mark (existing) | D-T10, D-T12, D-T13 |
+| the bind pass's set | `process_bound_document` (existing), its walker argument → `TemplateContentsWalk::Include` | D-T15 |
 | the creation event and its queue | T3-pre's; T3 consumes | the T3-pre memo §4 |
 | the compile form | `HandlerParameters` (NEW), a field of `HandlerReconcile::Compile`, decided by `reconcile_event_handler` (`session/event_handler_reconcile.rs`); the host turns it into text | D-T14 |
 | deleted | `resolve_handler_target`, `is_body_element`, `EcsDom::window_entity`, `is_event_handler_content_attribute_of`, `event_handler_attr_lookup` | D-T1, D-T3, PM decision 782 |
@@ -669,6 +707,8 @@ pub(crate) fn process_created_subtree(          // (NEW); called by the consumer
 ) { /* Clone(scope): for_each_clone_created, then each first-level template's contents;
        FragmentParse: for_each_uncapped_shadow_inclusive(root, TemplateContentsWalk::Include);
        each element: process at Creation */ }
+
+// in process_bound_document (D-T15): TemplateContentsWalk::Exclude → TemplateContentsWalk::Include
 
 // in process_handler_content_attributes (D-T7):
 if marked && matches!(timing, ProcessingTiming::Insertion | ProcessingTiming::HandlerWrite) { return; }
@@ -718,6 +758,8 @@ the function text from the form `reconcile_event_handler` returns (D-T14).
 | `event_handler_content_attribute_row` (NEW) | HTML §2.1.4 *attribute change steps for the HTML Standard* step 12 ("the name of an event handler content attribute on element"), in place of the predicate's "step 1, local-name half"; the rest of T3-a's docstring carried over with its `match` (`mod.rs:208-254`); it is the only function that returns a row, and returns none without the element |
 | `process_handler_content_attributes`, `handle_attribute_change` | HTML §8.1.8.1 *synchronize event handlers* steps 1–3, 8, 9 (replacing "attribute change steps 1–5.6"); DOM §4.9 *append an attribute* step 4. Of the "Not realised" paragraph (`mod.rs:76-81`) the step-3 clause goes; step 4 (CSP) stays, and "step 1's namespace half" becomes HTML §2.1.4 step 1. `handle_attribute_change`'s inner comment "step 1, local-name half" becomes §2.1.4 step 12. The X-W paragraph (`:83-88`) is rewritten for D-T7 |
 | `ProcessingTiming` (`mod.rs:57-68`) and the module docs (`mod.rs:1-9`, `event_handler_consumer.rs:1-31`) | four timings, with `Creation` (the spec's own point: DOM §4.4 *clone a single node* step 2.6; HTML §13.2.6.1 *create an element for a token* step 25); the bind pass's "step 17.2" (`mod.rs:45`, `event_handler_consumer.rs:395`) → step 25; a Window-delegating pair is delivered at bind and creation, never at insertion or at the first write |
+| `process_bound_document` (`mod.rs:180-182`) | "uncapped, template contents excluded" → "uncapped, template contents included (HTML §4.12.3): their node document is the inert template document, so a raw value written there reads null and does not run until the element is adopted out (*get the current value of the event handler* step 3.2)". The same set in `initialize_from_tree`'s doc (`event_handler_consumer.rs:393`) |
+| `PreBindHandlerAttrsProcessed` (`mod.rs:41-49`) | "The bound Document's pre-bind tree" → "… shadow-including tree, and the template contents in it, nested ones included"; its step number as in the `ProcessingTiming` row |
 | `process_created_subtree` (NEW) and the consumer's arm | the two creation steps above; DOM §4.4 *clone a node* steps 5 and 6.7 (the clone walk's order); the fragment walk = every element reachable from the returned root, in the parser's creation order wherever order is observable (T3 memo §4.5); D-T13: *get the current value of the event handler* step 3.2 |
 | the accessors (`native_event_handler_get` / `_set`, the body pair) | HTML §8.1.8.1 getter steps 1–3, setter steps 1–4 |
 | `event_handler_attrs.rs`'s module doc (`:26-35`) | "the body-delegation pair … redirects the target to the Window" is no longer true: the target comes from `determine_event_handler_target` for both pairs, and the body pair differs in its receiver check only |
@@ -748,7 +790,8 @@ fire and its dispatch, and nothing but the placement changes the tree in between
   tree, declarative shadow trees and template contents at any depth, uncapped. The set is what is reachable from
   the returned root (PM 711 (3)); it is not "every node the parser allocated". `handle_insert` keeps its own set
   (H-16).
-- **These are T3's two calls of the walker.** io rewrites both, with every other caller, to its `WalkScope` and
+- **These are T3's two new calls of the walker;** the bind pass's call is on main and T3 changes its argument (D-T15). io
+  rewrites all three, with every other caller, to its `WalkScope` and
   its visitor's argument list (PM 3661; §8.2).
 - **Visit order.** The walker's order is a node, its template contents, its shadow tree, its light children
   (H-17). T3 claims only this: **wherever two created elements write one handler, the walk visits them in the
@@ -784,8 +827,14 @@ command: `html_fragment.rs` lines 100/182/217/227/245/256).
 levels), and keeps those that hold an event handler content attribute (a name of `EVENT_HANDLER_ATTRS`, or the table
 itself) and an insertion, a clone, a parse or a bind (`python3 eh_cells.py` in the repository root; the script is in
 `handoff/layout/t3-plan-review-dispositions.md`). Result: 10,462 tests → 152 with such an attribute → **106 with
-such an operation, all read; the expected values of 11 change**: eight VM cells (C8, C17, C18, C19b, C19c, P3, C9,
-C8g) and three session cells (U2, P1 (i), U-T8). `elidex-form` has none. Each is confirmed by its red run.
+such an operation, all read; the expected values of 12 change**: eight VM cells (C8, C17, C18, C19b, C19c, P3, C9,
+C8g) and four session cells (U2, P1 (i), U-T8, U8 (ii)). `elidex-form` has none. Each is confirmed by its red run.
+
+*Re-run for D-T15:* every `#[test]` of all crates that names a template and builds or parses a tree before a bind, with
+the same helper expansion: 17,944 tests → 192 with a template → 77 of those with such a tree → **6 that also hold a
+handler attribute, all read**: `t23_route_i_parsed_strict`, `t23_route_i_parsed_tolerant`, `t23_control`, U8 (i) / (ii),
+U8 (iii), E7. **Only U8 (ii) changes.** C1's T23 route (i) reads the two `ownerDocument` legs only: `true,true` stays; its
+handler leg, which the C1 plan left to slice b, is T-45. U8 (iii) and E7 read a shadow tree outside template contents.
 
 *Limit of the search.* It is not a proof that no other test changes. It keeps a test only if it has an operation word,
 so one that only calls `setAttribute` or writes an IDL attribute on a `body` / `frameset` in A (WD-4) is outside it, and
@@ -813,6 +862,9 @@ found none that changes. The full test run of §9 item 5 is what decides.
 - U2 `u2_window_delegating_pair_reraw_at_move` (`session/…/tests_insertion_and_write.rs:59`): no write at the move.
 - P1 (i) `p1_i_window_delegating_only_element_unmarked` (`:238`): after the insertion the Window's `hashchange` entry
   is absent (WD-7); the element stays unmarked.
+- **U8 (ii)** in `u8_i_ii_bind_skips_other_document_and_template_contents` (`session/…/tests_bind.rs:74`): the `<div>` in
+  the template contents has raw `window.hit = 2` and is marked. (i), the second document's element, keeps no entry and no
+  mark. Split into two tests and renamed, with the file's header (`:8-9`).
 - U3 (ii) `u3_ii_excluded_window_delegating_pair_not_wired` (`:113`) would pass at an insertion under any policy, so it
   is **rewritten on the two deliveries that are left**: under `BrowserCore`, `<body onstorage=…>` at Bind and at
   Creation writes no `storage` entry on the Window (control: the compat policy writes it in both).
@@ -851,7 +903,9 @@ than C8g.
 - Tests: `session/event_handler_processing/tests_target.rs` (NEW), `tests_bind.rs`, `tests_insertion_and_write.rs`,
   `tests_applicability.rs`; `elidex-js/vm/tests/tests_event_handler_target.rs` (NEW),
   `tests_event_handler_attrs_window_delegating.rs`, `tests_event_handler_attrs_once.rs`,
-  `tests_event_handler_scripting_gates.rs`, `tests_worker.rs`;
+  `tests_event_handler_scripting_gates.rs`, `tests_worker.rs`; `parsed_page_cell`, private on main in both
+  `tests_template_owner_document.rs` and `tests_insertion_adoption.rs`, moves to `elidex-js/vm/test_helpers.rs` (372) and the
+  three files use the one copy;
   `crates/shell/elidex-shell/src/content_eh_attrs_bind_tests.rs` (434; cell T-E1).
 - Docs: the umbrella (§8.4); `docs/plans/2026-10-ibp-sandbox-handler-gates.md`, whose lines say that C8g inverts at
   slice b's S-5 (NR8 (a), the C8g row and the lines that cite them; `git grep -n -w C8g`): it inverts at T3 (§5.2), and
@@ -864,7 +918,7 @@ Not touched: `session/mutation/html_fragment.rs`; `session/scripting.rs`; the pa
 ### §5.4 Named risks
 
 - **R5 — clone-path and fragment-path cost.** One more walk of the created subtree and one attribute scan per
-  element; at a placement each OR element then returns at the mark.
+  element; at a placement each OR element then returns at the mark. The bind pass's added cost is D-T15's.
 - **R6 — a future creation path that bypasses the cloner entry or the fragment return point**
   (`Range.createContextualFragment` is the known one, `#11-range-full-impl`): it fires no creation event, so its OR
   pairs are processed at the first insertion (slice a's fallback) and **its WD pairs never** (D-T7), where main
@@ -884,7 +938,8 @@ Not touched: `session/mutation/html_fragment.rs`; `session/scripting.rs`; the pa
 
 Red-first where the cell compiles on T3's base; §9 item 3 says which. VM cells use `with_page` / `run`
 (`elidex-js/vm/test_helpers.rs`): `dp` is a DOMParser document with an empty body, `el` a connected element, `fn`
-counts its calls in `fnRan`, `svgBody` is the harness-built SVG `body` (`test_helpers.rs:184-203`; its note that no
+counts its calls in `fnRan`, `page(HTML)` = the cell runs through `parsed_page_cell` on a conforming document with that
+body, once per parser tier (strict and tolerant), with `tpl` its `#p` template and `fn` defined, `svgBody` is the harness-built SVG `body` (`test_helpers.rs:184-203`; its note that no
 script can create a foreign `body` stays right, and does not extend to `frameset`: T-39). *Main* values
 are derived by reading and are confirmed by the red run.
 
@@ -937,6 +992,11 @@ are derived by reading and are confirmed by the red run.
 | T-39 | **red (FN-1, FN-7; a foreign `frameset` made by the parser; SQ-16, SQ-17, SQ-19, SQ-24)** | `el.innerHTML = '<svg><frameset onfocus="window.n = (window.n \|\| 0) + 1" onhashchange="window.m = 1"></frameset></svg>'; f = el.firstChild.firstChild; r.push(window.onfocus === null, window.onhashchange === null); f.dispatchEvent(new Event('focus')); document.body.append(f); f.dispatchEvent(new Event('focus')); f.dispatchEvent(new Event('hashchange')); r.push(window.n === 2, window.m === 1); f.cloneNode().dispatchEvent(new Event('focus')); r.push(window.n === 3); f.onfocus = fn; el.append(f); f.dispatchEvent(new Event('focus')); r.push(fnRan === 1)` | `true,true,true,true,false,false` | `true,true,true,true,true,true` (a tag-only class test: `false,false,…`) |
 | T-40 | guard (SQ-23; the foreign accessors after a creation) | `el.innerHTML = '<svg><rect onclick="window.hit = 1"></rect></svg><math><mi onclick="window.hit = 1"></mi></math>'; for (const e of [el.firstChild.firstChild, el.lastChild.firstChild]) { const c = e.cloneNode(); c.onclick = fn; c.dispatchEvent(new Event('click')); } r.push(fnRan === 2, window.hit === undefined)` | `true,true` | `true,true` (no accessor on the two prototypes: `false,false`) |
 | T-41 | guard **once the DOM lane's `SVGSVGElement` PR has landed** (SQ-25) | `el.innerHTML = '<svg onhashchange="window.hit = 1"></svg>'; c = el.firstChild.cloneNode(); c.onhashchange = fn; c.dispatchEvent(new Event('hashchange')); r.push(fnRan === 1, window.hit === undefined)` | with that PR: `true,true`; without: `false,true` | with that PR: `true,true`; without: `false,false` |
+| T-42 | guard (SQ-26; D-T15) | `page('<template id=p><svg><frameset onfocus="1" onclick="window.hit = 1"></frameset></svg></template>')`; `f = tpl.content.firstChild.firstChild; f.onclick = fn; document.body.append(f); f.dispatchEvent(new Event('click')); r.push(fnRan === 1, window.hit === undefined)` | `true,true` | `true,true` (`Exclude`: `false,false`) |
+| T-43 | **red (SQ-27; OR-7)** | `page('<template id=p><b onfocus="1" onclick="window.hit = 1"></b></template>')`; `b = tpl.content.firstChild; b.onclick = fn; document.body.append(b); b.dispatchEvent(new Event('click')); r.push(fnRan === 1, window.hit === undefined)` | `false,false` | `true,true` (`Exclude`: `false,false`) |
+| T-44 | **red (OR-7; a nested template, and a declarative shadow tree in the contents)** | `page('<template id=p><div><template><b onfocus="1" onclick="window.hit = 1"></b></template></div><div><template shadowrootmode="open"><b onfocus="1" onclick="window.hit = 1"></b><i onclick="window.n = 1"></i></template></div></template>')`; `a = tpl.content.firstChild.firstChild.content.firstChild; h = tpl.content.lastChild; s = h.shadowRoot.firstChild; i = h.shadowRoot.lastChild; a.onclick = fn; s.onclick = fn; document.body.append(a, s, h); for (const e of [a, s, i]) e.dispatchEvent(new Event('click')); r.push(fnRan === 2, window.hit === undefined, window.n === 1)` | `false,false,false` | `true,true,true` (`Exclude`: `false,false,false`; a walk that misses either the nested contents or the shadow tree: `false,false,…`) |
+| T-45 | guard (OR-7; null and silent in the contents, runs after the move, unwritten) | `page('<template id=p><b onclick="window.n = (window.n \|\| 0) + 1"></b></template>')`; `b = tpl.content.firstChild; r.push(b.onclick === null); b.dispatchEvent(new Event('click')); r.push(window.n === undefined); document.body.append(b); b.dispatchEvent(new Event('click')); r.push(window.n === 1)` | `true,true,true` | `true,true,true` (`Exclude`: the same, by main's route; the bind marking without writing the raw value: `true,true,false`; a compile gate that lets the inert document pass: `false,false,false`) |
+| T-46 | **red (SQ-28; the position)** | `page('<template id=p><b onclick="window.o += \'H\'"></b></template>')`; `window.o = ''; b = tpl.content.firstChild; b.addEventListener('click', () => { window.o += 'L' }); document.body.append(b); b.dispatchEvent(new Event('click')); r.push(window.o)` | `"LH"` | `"HL"` (`Exclude`: `"LH"`) |
 
 **A dedicated worker's global (D-T3) needs no new cell** (T-35 is withdrawn): two cells of `tests_worker.rs` that run on
 main are the guards. `onmessage_handler_receives_data_and_empty_origin` (`:327`) sets `self.onmessage` and delivers
@@ -998,6 +1058,8 @@ read.
 | fragment walk = the insertion-time set (no shadow trees, no template contents, capped) | U-T9, T-27, T-28, T-34 |
 | fragment walk in another order than preorder | T-29 |
 | Creation in a document without a browsing context marking without writing | T-26b |
+| the bind pass with `TemplateContentsWalk::Exclude` | U8 (ii), T-42, T-43, T-44, T-46 (not T-45) |
+| the bind marking an element in template contents without writing its raw value | T-45, U8 (ii) |
 | DOMParser's creation event dropped | T-26, T-34 (and T3-pre's cells) |
 | a removal that keeps the listener slot | T-31 |
 | one parameter for the Window's `onerror`; five for an element's; five in another order or under other names | T-32 |
@@ -1007,8 +1069,7 @@ read.
 
 | Item | Why not T3 | Home |
 |---|---|---|
-| the D-8 restriction; processing at insertion for OR | slice b's S-5; its S-1 (umbrella §1.4) | slice b; `#11-eh-attrs-creation-time-call-sites` |
-| creation-time processing of what the pre-bind parse created in declarative shadow trees and template contents (OR) | slice b's S-1 | slice b |
+| the D-8 restriction; the removal of processing at insertion for OR | slice b's S-5; its S-1 (umbrella §1.4) | slice b; `#11-eh-attrs-creation-time-call-sites` |
 | the custom-element consumer's `FragmentParse` arm | T3 does not change custom-element behaviour (PM decision 711, its O-12 line) | `#11-custom-element-upgrade-at-fragment-creation` (L3; registered, PM 719) |
 | the `HTMLFrameSetElement` interface (E-1) | compat (PM decision 130) | `#11-htmlframesetelement-interface` (registered, PM 783) |
 | the WindowEventHandlers accessors of the SVG `svg` element | an interface surface, not handler processing | the DOM lane's `SVGSVGElement` PR, before T3 (PM decision 3778; §8.2). That PR owns what it changes on `#11-svg-interfaces-incomplete`; T3 appends nothing there |
@@ -1023,7 +1084,7 @@ read.
 | when the initial document's scripts run relative to its parse (R-pipeline) | script execution, not handler processing | `#11-parser-blocking-script-execution` (L3; the facet of §8.1 item 7) |
 
 Own deferrals: **1** (the table's reader visibility, PM decision 825). Residuals: **2**, stated in §1.2:
-R-pipeline (PM decision 3730) and E-1 (PM decision 3739). Open: E-3 (Q-R5).
+R-pipeline (PM decision 3730) and E-1 (PM decision 3739).
 
 ## §8. Edges, hand-offs, records
 
@@ -1073,15 +1134,17 @@ registered before rev 7 (1 → §8.3 item 9; 2 and 4 → the T3-a and T3-b memos
   cells green (PM 3661).** T3's code reads no stored parent and no raw child link: the target function reads the
   tag, the namespace and the stored node document; the creation walks go through `for_each_clone_created` and
   `for_each_uncapped_shadow_inclusive`. Each of those units keeps green, and says so in its own plan: **the sets**
-  U-T9, U-T9w, T-27, T-28, T-34; **the clone path** U-T7, T-16b; **the fragment order** T-29. `ts` tests directly
+  U-T9, U-T9w, T-27, T-28, T-34, U8 (ii), T-44; **the clone path** U-T7, T-16b; **the fragment order** T-29. `ts` tests directly
   that attaching a shadow root notifies nothing and that a direct placement under it notifies (H-15); T-25 and
   CI-1 rest on the second. **If a set or an observable order would change, the unit stops and goes to the PM.**
-  **io rewrites T3's two walker calls and their tests** with every other caller: the type name
+  **io rewrites T3's two walker calls, the bind pass's and their tests** with every other caller: the type name
   (`TemplateContentsWalk::Include` → its `WalkScope`) and the visitor's argument list; nothing else of T3's
   changes with it.
 - **Slice b.** What is left of S-5 is the removal of the D-8 restriction (ordinary pairs only); **X-W is T3's whole**
-  (PM decision 3730). Processing at insertion for ordinary pairs ends with S-1 (umbrella §1.4). S-1's
-  remaining paths call `process_created_subtree` or add a cause to T3-pre's event.
+  (PM decision 3730). **No creation path is left to S-1:** the clone, the fragment parse and DOMParser's build are T3's; of
+  the pre-bind parse, declarative shadow trees have been the bind pass's since slice a (umbrella K-6; E7, U8 (iii)) and
+  template contents are from T3 (D-T15). What S-1 keeps is the removal of processing at insertion (umbrella §1.4), with
+  the detection and the census that must come with it (S-4, S-7).
 - **B1** (`docs/plans/2026-06-agent-scoped-ecsdom-world.md`): `ActiveDocument` is the single-browsing-context form
   of steps 3–4; B1 replaces its constructor and the target function's body, and no caller changes.
 - **`#11-capped-walker-deep-element-processing`** (L3): if its one bounding rule lands before T3, T3's three walker
@@ -1104,12 +1167,14 @@ T3-a memo before rev 7. Item 6 (umbrella K-0's E-G1 (i): an initial `<body onloa
    → new text against the ledger row **as it stands on the landing day**. Slice a's windows, by letter: *K-2 / K-3
    residual* (a); *G5 / K3* (b); *K2* (c); *G2 rest* (d); *W-K5* (e); *Post-bind width cap* (f); *X-W* (g). By letter:
    (a) defect (1): not for an element a clone, a fragment parse or a DOMParser build created (processed and marked at
-   creation), so the pin C8g the row says S-5 closes is inverted by T3 (§5.2). (b) defect (2), a never-inserted clone
+   creation) nor for the pre-bind parse's template contents (D-T15); what remains is elements created while unbound
+   (`#11-unbound-attribute-writes-bypass-consumers`). So the pin C8g the row says S-5 closes is inverted by T3 (§5.2). (b) defect (2), a never-inserted clone
    reads null: **closed**. (c) defect (3), the Window's handler overwritten at each insertion of a cloned `body`:
    **closed** (rev 7; rev 6.5.1 narrowed it to the WindowEventHandlers names). (d) defect (4): not for an element a
    fragment parse or a clone created, shadow content included; and since #1082 not for a placement directly under a
-   shadow root. (e) defect (5): not for a DOMParser build's elements nor for template contents a fragment parse or a
-   clone creates; what remains is the pre-bind parse's template contents. (f) defect (6): both creation walks are
+   shadow root. (e) defect (5): **closed**: a DOMParser build's elements and the template contents a fragment parse or a
+   clone creates are processed at creation, the pre-bind parse's template contents at the bind (D-T15); its second clause
+   was closed by N1 and C1. (f) defect (6): both creation walks are
    uncapped. (g) defect (7), Window-delegating pairs re-raw'd at every insertion and delivered to the page Window from
    a non-active document: **closed** (rev 7; rev 6.5.1 kept the `body` × WindowEventHandlers part). (h) the
    classification sentence's subset counts are recounted on the landing day. (i) **Closes** stays slice b's landing,
@@ -1168,7 +1233,8 @@ lines (the marked shortcut, the Insertion arm, `is_x_w_pair`, `handle_attribute_
 With PM decision 3730: every place that said X-W remains for `body` × the WindowEventHandlers names until slice b's
 S-5; the window's upper limit; the last four places that said nothing fires under a shadow root. The umbrella's
 changelog entry lists them. With rev 7.1: §4.1's `Option<ActiveDocument>`, §3's step numbers, U9, the owners and dates
-of §8.1 and §8.2, x13, x14, x16. With rev 7.2: §7 G3 names the one exception, the open case and the DOM lane's edge.
+of §8.1 and §8.2, x13, x14, x16. With rev 7.2: §7 G3 names the one exception and the DOM lane's edge. With rev 7.3 (PM decision 3780): D-11, K-5, K-6 and
+every line that gave the pre-bind parse's template contents to slice b; the changelog entry lists them.
 
 ## §9. Definition of done
 
@@ -1177,20 +1243,20 @@ of §8.1 and §8.2, x13, x14, x16. With rev 7.2: §7 G3 names the one exception,
    The base of item 4's zero-hit checks is taken first: `git grep -n -w event_handler_attr_lookup -- crates | wc
    -l` and the same for `is_event_handler_content_attribute_of` and `resolve_handler_target` → 6, 11 and 10 at
    `e01e9536a`. Nothing of L3's tree-model program or io is a condition of this item.
-2. `/elidex-plan-review` passes on this memo (mandatory, §1.3). **Before the implementation starts:** Q-R5 (E-3) is
-   answered. **Before T3 merges:** (i) the PM's readings of PM decision 129, R-pipeline (PM 3730 (3), Q-R3) and E-1 (PM
-   3739 (1)), were reported to the user and not reversed; the PR description cites both. (ii) The DOM lane's
+2. `/elidex-plan-review` passes on this memo (mandatory, §1.3). **Before T3 merges:** (i) the PM's
+   readings of PM decision 129, R-pipeline (PM 3730 (3), Q-R3), E-1 (PM 3739 (1)) and D-T15 (PM 3780), were reported to
+   the user and not reversed; the PR description cites the three. (ii) The DOM lane's
    `SVGSVGElement` PR has landed and is in T3's base or merged into its branch (T-41 green); if it has not landed when
    T3 is ready to merge, T3 goes to the PM before the merge (PM decision 3778).
 3. Tests. **Committed failing, before the fix** (the VM and shell cells, and the rewritten session cells, that compile
    on T3's base): T-1 to T-7, T-8b, T-9, T-14, T-15, T-15b, T-16, T-16b, T-16c, T-17, T-20, T-20b, T-22, T-22b,
-   T-22c, T-22d, T-23, T-24, T-26, T-27, T-28, T-29, T-30, T-32, T-34, T-36, T-38, T-39, U-T2, U-T3, U-T12, T-E1 and
-   §5.2's VM cells, U2 and P1 (i). **Committed with the code** (they call a function or a signature T3 adds, so before
+   T-22c, T-22d, T-23, T-24, T-26, T-27, T-28, T-29, T-30, T-32, T-34, T-36, T-38, T-39, T-43, T-44, T-46, U-T2, U-T3, U-T12, T-E1
+   and §5.2's VM cells, U2, P1 (i) and U8 (ii). **Committed with the code** (they call a function or a signature T3 adds, so before
    it the whole test target would not compile and would hide the other cells' red): U-T1, U-T4, U-T6, U-T7, U-T9,
    U-T8's and U3 (ii)'s rewrites; each is shown to fail by its mutant of §6.4. **Green before and after:** T-6b, T-8a,
-   T-9b, T-16d, T-18, T-25, T-26b, T-31, T-37, T-40, U-T9w. **T-41** is green before and after only on a base that has the
-   DOM lane's `SVGSVGElement` PR; it is committed once that PR is in the branch, not before. **Five red-first cells
-   cannot stay as first written:** U-T2, U-T3, U-T12, U2 and P1 (i) call `init_fresh` / `install` or read
+   T-9b, T-16d, T-18, T-25, T-26b, T-31, T-37, T-40, T-42, T-45, U-T9w. **T-41** is green before and after only on a base that has the
+   DOM lane's `SVGSVGElement` PR; it is committed once that PR is in the branch, not before. **Six red-first cells
+   cannot stay as first written:** U-T2, U-T3, U-T12, U2, P1 (i) and U8 (ii) call `init_fresh` / `install` or read
    `dom.window_entity()`; T3 changes those signatures and deletes that function, so the code commit edits their calls a
    second time, their expected values unchanged.
 4. Structural checks at T3's head. Zero hits, each with its control from item 1: `git grep -n -w
@@ -1201,6 +1267,7 @@ of §8.1 and §8.2, x13, x14, x16. With rev 7.2: §7 G3 names the one exception,
    calls; `event_handler_content_attribute_row(` outside tests → the definition and four calls; `git grep -n -w
    EVENT_HANDLER_ATTRS -- crates/script/elidex-script-session/src ':!*tests*'` without comment lines → 7, as on main
    (the lookup's scan replaces the name-only lookup's); `process_created_subtree(` → the definition and one call; `git
+   grep -n 'TemplateContentsWalk::Exclude' -- crates/script/elidex-script-session` → 0 (1 on main, `mod.rs:193`); `git
    grep -n 'fn active_document' -- crates` → three, as on main (T3 adds none); `git grep -n -E 'ActiveDocument \{' --
    crates ':!*/tests/*' ':!*tests*.rs' ':!*test_*.rs'` → the definition and one construction, as on main; `git grep -n
    -P '^\s*impl\b[^{;]*\bActiveDocument\b' -- crates` → 0, as on main. Step 3.9's branch: `git grep -n WindowError --
@@ -1219,14 +1286,11 @@ of §8.1 and §8.2, x13, x14, x16. With rev 7.2: §7 G3 names the one exception,
 
 ## §10. Open questions
 
-**One open, for the PM:**
-- **Q-R5** — E-3 (§1.2, SQ-26): a foreign `frameset` in template contents of the initial document can lose an IDL write
-  that main keeps. Options: **(a)** T3's bind pass also walks template contents (`TemplateContentsWalk::Include` at
-  `mod.rs:193`), so those elements are processed at the bind, before any script, and E-3 and OR-1's same loss for every
-  other element in them go away. No WD pair is delivered there: the parser makes no HTML `body` / `frameset` in template
-  contents (§4.5 *Visit order*), and step 3 is null in I. It takes that part of slice b's S-1 and turns cell U8 (ii)
-  round. **(b)** Accept E-3 until slice b's S-1. *Recommended:* (a), on the ground PM decision 3778 gave (a cause that
-  can be fixed small is fixed, not accepted). This revision writes neither into the design.
+None open.
+
+- **Q-R5** — answered by PM decision 3780: (a), T3's bind pass also visits template contents (D-T15). Rejected: (b), to
+  accept until slice b's S-1 that a foreign `frameset` there loses an IDL write main keeps (SQ-26). Read by the PM as
+  inside PM decision 129's "takes part of slice b's design early", reported to the user afterwards (§9 item 2).
 
 Q-R4 (rev 7.1) is withdrawn: its premise was false (PM decision 3772).
 
@@ -1242,7 +1306,7 @@ Rev 7's three are answered by PM decision 3730:
 711 (its O-12 line), 719; Q-T1, Q-T2 → 756; Q-T3 → 825; the erratum → 782, 786, 823; the order → 714 as revised by
 3661; no split → 3561.
 
-**Not verified in rev 7 to 7.2.** Nothing was built or run: every *Main* value of §5.2 and §6 and every trace of §1.2 is
+**Not verified in rev 7 to 7.3.** Nothing was built or run: every *Main* value of §5.2 and §6 and every trace of §1.2 is
 by reading. Not re-read at `e01e9536a`: `EcsDom::node_document` and the adoption sites (H-8), the pipeline (H-10,
 taken from the 12-25 ruling's reading), the control flow around the two `attach_template_contents` calls (H-20),
 `with_page`'s helpers, whether `ErrorEvent` can be constructed from script (T-32 does not need it), and the shell
