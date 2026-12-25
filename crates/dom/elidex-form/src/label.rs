@@ -50,8 +50,7 @@ pub fn is_labelable_element(dom: &EcsDom, entity: Entity) -> bool {
 
 /// HTML §4.10.4 considers only the first element in the label's tree
 /// whose ID matches `for`. If that element is not labelable, the label
-/// has no labeled control. This walk can skip it and return a later
-/// match (`#11-label-first-id-match-not-labelable`).
+/// has no labeled control.
 #[must_use]
 pub fn resolve_label_for(dom: &EcsDom, label_entity: Entity) -> Option<Entity> {
     let for_id = {
@@ -63,28 +62,19 @@ pub fn resolve_label_for(dom: &EcsDom, label_entity: Entity) -> Option<Entity> {
         v.to_owned()
     };
 
-    // Include the tree root in the search. traverse_descendants starts
-    // below it. The combined predicate tests labelability at every match.
+    // find_by_id starts below the root. Check the root first and decide
+    // labelability only after selecting the first matching element.
     let root = dom.find_tree_root(label_entity);
-    if matches_id_and_labelable(dom, root, &for_id) {
-        return Some(root);
-    }
-    let mut candidate = None;
-    dom.traverse_descendants(root, |entity| {
-        if matches_id_and_labelable(dom, entity, &for_id) {
-            candidate = Some(entity);
-            return false;
-        }
-        true
-    });
-    candidate
-}
-
-fn matches_id_and_labelable(dom: &EcsDom, entity: Entity, id: &elidex_plugin::DomString) -> bool {
-    dom.world()
-        .get::<&Attributes>(entity)
-        .is_ok_and(|a| a.get("id") == Some(id))
-        && is_labelable_element(dom, entity)
+    let first = if dom
+        .world()
+        .get::<&Attributes>(root)
+        .is_ok_and(|attrs| attrs.get("id") == Some(&for_id))
+    {
+        root
+    } else {
+        dom.find_by_id(root, for_id)?
+    };
+    is_labelable_element(dom, first).then_some(first)
 }
 
 /// HTML §4.10.4 uses the first labelable descendant in tree order only
@@ -229,10 +219,8 @@ mod tests {
     }
 
     #[test]
-    fn resolve_label_for_skips_non_labelable_when_id_collision() {
+    fn resolve_label_for_stops_at_non_labelable_first_match() {
         // HTML §4.10.4 stops at the matching div and yields no control.
-        // The assertion records the later input returned by the current
-        // walk (#11-label-first-id-match-not-labelable).
         let mut dom = EcsDom::new();
         // Root <div id="foo"> — has matching id but not labelable.
         let mut div_attrs = Attributes::default();
@@ -250,7 +238,12 @@ mod tests {
         let label = dom.create_element_ownerless_fixture("label", label_attrs);
         let _ = dom.append_child(div_root, label);
 
-        assert_eq!(resolve_label_for(&dom, label), Some(input));
+        assert_eq!(resolve_label_for(&dom, label), None);
+
+        // Exercise the descendant search with the same collision.
+        let outer = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(dom.append_child(outer, div_root));
+        assert_eq!(resolve_label_for(&dom, label), None);
     }
 
     #[test]
