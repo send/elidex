@@ -6,15 +6,15 @@ use std::net::TcpListener;
 fn script_close_precedes_upgrade_even_while_broker_is_paused() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = url::Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
-    let (inbox, requests) = crossbeam_channel::unbounded();
     let mut renderer = NetworkHandle::disconnected();
-    renderer.request_tx = inbox;
     let cid = renderer.client_id();
     let mut broker = NetworkProcessState::new(1);
     let (feedback, rx) = crossbeam_channel::unbounded();
     broker.clients.insert(cid, feedback);
+    renderer.request_tx = broker.requests.register(cid);
     // Install the loopback worker directly. The production broker disallows private URLs.
     let (commands, port) = crate::ws::ws_command_channel();
+    assert!(port.bind(cid));
     let worker = crate::ws::spawn_with_dial(
         url,
         vec![],
@@ -46,8 +46,7 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
         std::thread::yield_now();
     }
     broker.cleanup_finished();
-    let (cid, request) = requests.try_recv().unwrap();
-    broker.handle_request(cid, request, &Arc::new(test_client()));
+    broker.drain_requests(&Arc::new(test_client()));
     broker.forward_ws_events();
     drop(peer);
     let first = rx.try_recv().expect("failed terminal must survive cleanup");
@@ -68,4 +67,25 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
     );
     assert!(rx.is_empty());
     assert!(!broker.ws_handles.contains_key(&(cid, 0)));
+}
+
+#[test]
+fn connection_owns_socket_commands() {
+    let mut requests = Requests::new();
+    let mut owner = NetworkHandle::disconnected();
+    owner.client_id = 1;
+    owner.request_tx = requests.register(1);
+    let mut other = NetworkHandle::disconnected();
+    other.client_id = 2;
+    other.request_tx = requests.register(2);
+    let (commands, port) = crate::ws::ws_command_channel();
+    assert!(owner.send(RendererToNetwork::WebSocketOpen {
+        conn_id: 1,
+        url: url::Url::parse("ws://example.org/").unwrap(),
+        commands: port,
+        protocols: vec![],
+        origin: "http://example.org".into(),
+    }));
+    assert!(owner.send_ws_command(&commands, WsCommand::Close(1000, String::new())));
+    assert!(!other.send_ws_command(&commands, WsCommand::Close(1000, String::new())));
 }

@@ -21,7 +21,7 @@
 
 use std::time::Duration;
 
-use super::{NetworkProcessControl, NetworkToRenderer};
+use super::{requests::RequestSender, NetworkProcessControl, NetworkToRenderer};
 
 /// Slot #10.6c: upper bound a renderer-creation call waits for
 /// the broker's `RegisterRenderer` ack.
@@ -61,10 +61,10 @@ pub(super) const REGISTER_ACK_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Slot #10.6c: send `RegisterRenderer { client_id, response_tx,
 /// ack_tx }` on `control_tx` and block on the ack receiver up
-/// to [`REGISTER_ACK_TIMEOUT`].  Returns `true` when the caller
+/// to [`REGISTER_ACK_TIMEOUT`].  Returns `None` when the caller
 /// should construct a **pre-unregistered** [`super::handle::NetworkHandle`]
 /// (the ack was lost — broker is hung or already gone),
-/// `false` on a healthy ack.
+/// and the connection sender on a healthy ack.
 ///
 /// `caller_label` distinguishes the warn-log emit site
 /// (`create_renderer_handle` vs `create_sibling_handle`) so an
@@ -84,7 +84,7 @@ pub(super) fn register_with_ack(
     client_id: u64,
     response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
     caller_label: &'static str,
-) -> bool {
+) -> Option<RequestSender> {
     register_with_ack_for_test(
         control_tx,
         client_id,
@@ -106,7 +106,7 @@ fn register_with_ack_for_test(
     response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
     caller_label: &'static str,
     timeout: Duration,
-) -> bool {
+) -> Option<RequestSender> {
     let (ack_tx, ack_rx) = crossbeam_channel::bounded(1);
 
     if control_tx
@@ -127,11 +127,11 @@ fn register_with_ack_for_test(
             "RegisterRenderer send failed — broker is gone; \
              returning a pre-unregistered handle"
         );
-        return true;
+        return None;
     }
 
     match ack_rx.recv_timeout(timeout) {
-        Ok(()) => false,
+        Ok(sender) => Some(sender),
         Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
             tracing::warn!(
                 client_id,
@@ -165,7 +165,7 @@ fn register_with_ack_for_test(
             // unconditionally so any orphan would have been
             // dropped too.
             let _ = control_tx.send(NetworkProcessControl::UnregisterRenderer { client_id });
-            true
+            None
         }
         Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
             tracing::warn!(
@@ -180,7 +180,7 @@ fn register_with_ack_for_test(
             // got dropped along with `control_rx`) OR the ack_tx
             // was dropped without a send.  Either way there is
             // no live `clients` entry to clean up.
-            true
+            None
         }
     }
 }
@@ -220,7 +220,7 @@ mod tests {
         let (response_tx, _response_rx) = crossbeam_channel::unbounded();
 
         let started = std::time::Instant::now();
-        let pre_unregistered = register_with_ack_for_test(
+        let sender = register_with_ack_for_test(
             &control_tx,
             999,
             response_tx,
@@ -229,7 +229,7 @@ mod tests {
         );
         let elapsed = started.elapsed();
         assert!(
-            pre_unregistered,
+            sender.is_none(),
             "timeout branch must return pre-unregistered=true"
         );
         assert!(
@@ -269,7 +269,7 @@ mod tests {
     /// Slot #10.6c regression: if `control_tx` is already
     /// disconnected (broker has exited), `register_with_ack`
     /// must take the SendError fast-fail branch and return
-    /// `pre_unregistered=true` synchronously — no waiting on
+    /// `no sender` synchronously — no waiting on
     /// the ack channel at all.  Disconnect-after-Send is
     /// covered separately by the integration tests.
     #[test]
@@ -279,7 +279,7 @@ mod tests {
         let (response_tx, _response_rx) = crossbeam_channel::unbounded();
 
         let started = std::time::Instant::now();
-        let pre_unregistered = register_with_ack_for_test(
+        let sender = register_with_ack_for_test(
             &control_tx,
             42,
             response_tx,
@@ -290,7 +290,7 @@ mod tests {
             Duration::from_secs(10),
         );
         let elapsed = started.elapsed();
-        assert!(pre_unregistered);
+        assert!(sender.is_none());
         assert!(
             elapsed < Duration::from_millis(100),
             "fast-fail branch took {elapsed:?}; expected sub-100 ms — \
@@ -300,7 +300,7 @@ mod tests {
 
     /// Slot #10.6c happy path sanity: when the broker's
     /// surrogate sends the ack promptly, `register_with_ack`
-    /// returns `false` (live handle).  The control_rx side
+    /// returns a sender.  The control_rx side
     /// drives a tiny ack-relay thread to mimic the broker's
     /// `dispatch::handle_control::RegisterRenderer` path.
     #[test]
@@ -315,14 +315,14 @@ mod tests {
             if let Ok(NetworkProcessControl::RegisterRenderer { ack_tx, .. }) =
                 control_rx.recv_timeout(Duration::from_secs(2))
             {
-                let _ = ack_tx.send(());
+                let _ = ack_tx.send(RequestSender::disconnected());
             }
         });
 
-        let pre_unregistered =
+        let sender =
             register_with_ack_for_test(&control_tx, 7, response_tx, "test", Duration::from_secs(2));
         assert!(
-            !pre_unregistered,
+            sender.is_some(),
             "ack received from surrogate broker — live handle expected"
         );
         surrogate.join().expect("surrogate broker thread panicked");
@@ -333,8 +333,8 @@ mod tests {
     /// (`send_error_fast_fail_when_broker_already_gone`), the
     /// `RecvTimeoutError::Disconnected` branch fires when the
     /// broker received the RegisterRenderer message (taking
-    /// ownership of `ack_tx`) but exited before invoking
-    /// `ack_tx.send(())` — at that point all senders for the
+    /// ownership of `ack_tx`) but exited before sending
+    /// the registration reply — at that point all senders for the
     /// ack channel are dropped and `recv_timeout` returns
     /// `Disconnected` rather than `Timeout`.  This branch
     /// **intentionally** does NOT emit a follow-up
@@ -363,7 +363,7 @@ mod tests {
         let control_tx_for_helper = control_tx.clone();
         let helper = std::thread::spawn(move || {
             let started = std::time::Instant::now();
-            let pre_unregistered = register_with_ack_for_test(
+            let sender = register_with_ack_for_test(
                 &control_tx_for_helper,
                 123,
                 response_tx,
@@ -374,7 +374,7 @@ mod tests {
                 // mis-classified as Timeout.
                 Duration::from_secs(5),
             );
-            (pre_unregistered, started.elapsed())
+            (sender, started.elapsed())
         });
 
         // Receive the Register message on the test thread,
@@ -405,10 +405,10 @@ mod tests {
         // ack_tx is now gone; helper's `recv_timeout` returns
         // `Disconnected` synchronously.
 
-        let (pre_unregistered, elapsed) = helper.join().expect("helper thread panicked");
+        let (sender, elapsed) = helper.join().expect("helper thread panicked");
 
         assert!(
-            pre_unregistered,
+            sender.is_none(),
             "Disconnect branch must return pre-unregistered=true"
         );
         assert!(

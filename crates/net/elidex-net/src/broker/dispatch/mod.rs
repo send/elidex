@@ -9,6 +9,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::requests::{Requests, Turn};
 use crossbeam_channel::{self, TryRecvError};
 
 use crate::sse::{SseCommand, SseEvent, SseHandle};
@@ -20,6 +21,8 @@ use super::{
     BrokerRequest, FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork, Request,
 };
 
+#[cfg(test)]
+mod request_tests;
 #[cfg(test)]
 mod sse_tests;
 mod teardown;
@@ -34,7 +37,6 @@ mod ws_tests;
 #[allow(clippy::needless_pass_by_value)] // Owned channels consumed by the thread.
 pub(super) fn network_process_main(
     client: Arc<NetClient>,
-    request_rx: crossbeam_channel::Receiver<(u64, BrokerRequest)>,
     control_rx: crossbeam_channel::Receiver<NetworkProcessControl>,
     max_concurrent_fetches: usize,
 ) {
@@ -49,7 +51,7 @@ pub(super) fn network_process_main(
             let mut sel = crossbeam_channel::Select::new();
             sel.recv(&state.worker_done_rx);
             sel.recv(&control_rx);
-            sel.recv(&request_rx);
+            state.requests.listen(&mut sel);
             for handle in state.ws_handles.values() {
                 sel.recv(&handle.event_rx);
             }
@@ -74,13 +76,7 @@ pub(super) fn network_process_main(
         }
 
         // 2. Renderer requests (up to 64 per iteration).
-        for _ in 0..64 {
-            match request_rx.try_recv() {
-                Ok((cid, msg)) => state.handle_request(cid, msg, &client),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => return,
-            }
-        }
+        state.drain_requests(&client);
 
         state.active_workers -= state.worker_done_rx.try_iter().count();
         state.start_waiting_fetches(&client);
@@ -103,6 +99,7 @@ pub(super) const MAX_CONCURRENT_FETCHES: usize = 64;
 
 /// Internal state of the Network Process.
 struct NetworkProcessState {
+    requests: Requests,
     /// Registered renderer clients: `client_id` → response sender.
     clients: HashMap<u64, crossbeam_channel::Sender<NetworkToRenderer>>,
     /// Active WebSocket connections: `(client_id, conn_id)` → `WsHandle`.
@@ -147,12 +144,26 @@ impl NetworkProcessState {
             worker_done_rx,
             waiting: VecDeque::new(),
             max_concurrent_fetches,
+            requests: Requests::new(),
             clients: HashMap::new(),
             ws_handles: HashMap::new(),
             sse_handles: HashMap::new(),
             active_workers: 0,
             cancel_tokens: Arc::new(std::sync::Mutex::new(HashMap::new())),
             pending_teardowns: Vec::new(),
+        }
+    }
+
+    fn drain_requests(&mut self, client: &Arc<NetClient>) {
+        for _ in 0..64 {
+            match self.requests.next() {
+                Some(Turn::Request(cid, msg)) => self.handle_request(cid, msg, client),
+                Some(Turn::Closed(client_id)) => {
+                    self.handle_control(NetworkProcessControl::UnregisterRenderer { client_id });
+                }
+                Some(Turn::Retired) => {}
+                None => break,
+            }
         }
     }
 
@@ -452,7 +463,7 @@ impl NetworkProcessState {
                 // (the stale-cid gate would silently drop it);
                 // see [`super::NetworkProcessControl::RegisterRenderer`]
                 // for the full rationale.
-                let _ = ack_tx.send(());
+                let _ = ack_tx.send(self.requests.register(client_id));
                 true
             }
             NetworkProcessControl::UnregisterRenderer { client_id } => {
@@ -472,6 +483,7 @@ impl NetworkProcessState {
                 self.close_all_for_client(client_id);
                 self.cancel_inflight_fetches_for(client_id);
                 self.emit_renderer_unregistered(client_id);
+                self.requests.remove(client_id);
                 self.clients.remove(&client_id);
                 true
             }

@@ -20,6 +20,7 @@ use crate::{NetClient, Request, Response};
 
 use super::dispatch::{network_process_main, MAX_CONCURRENT_FETCHES};
 use super::register::register_with_ack;
+use super::requests::RequestSender;
 use super::{
     BrokerRequest, FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork,
     CLIENT_ID_COUNTER,
@@ -35,7 +36,6 @@ use super::{
 /// Process lifecycle.
 pub struct NetworkProcessHandle {
     control_tx: crossbeam_channel::Sender<NetworkProcessControl>,
-    request_tx: crossbeam_channel::Sender<(u64, BrokerRequest)>,
     thread: Option<JoinHandle<()>>,
     /// Shared cookie jar from the `NetClient` (for `document.cookie` access).
     cookie_jar: Arc<crate::CookieJar>,
@@ -79,16 +79,17 @@ impl NetworkProcessHandle {
     pub fn create_renderer_handle(&self) -> NetworkHandle {
         let client_id = CLIENT_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
         let (response_tx, response_rx) = crossbeam_channel::unbounded();
-        let pre_unregistered = register_with_ack(
+        let sender = register_with_ack(
             &self.control_tx,
             client_id,
             response_tx,
             "create_renderer_handle",
         );
+        let pre_unregistered = sender.is_none();
 
         NetworkHandle {
             client_id,
-            request_tx: self.request_tx.clone(),
+            request_tx: sender.unwrap_or_else(RequestSender::disconnected),
             control_tx: self.control_tx.clone(),
             response_rx,
             buffered: std::cell::RefCell::new(VecDeque::new()),
@@ -163,8 +164,8 @@ type MockResponses = std::collections::HashMap<String, Result<Response, String>>
 pub struct NetworkHandle {
     /// Unique client identifier for this renderer.
     pub(super) client_id: u64,
-    /// Shared request channel (all renderers → Network Process).
-    pub(super) request_tx: crossbeam_channel::Sender<(u64, BrokerRequest)>,
+    /// Dedicated sender returned by the broker at registration.
+    pub(super) request_tx: RequestSender,
     /// Control channel for registering sibling handles (e.g., for workers).
     pub(super) control_tx: crossbeam_channel::Sender<NetworkProcessControl>,
     /// Dedicated response channel (Network Process → this renderer).
@@ -287,7 +288,7 @@ impl NetworkHandle {
     pub fn disconnected() -> Self {
         // Create a channel pair and immediately drop the receiver,
         // making all sends on request_tx fail silently.
-        let (request_tx, _request_rx) = crossbeam_channel::unbounded();
+        let request_tx = RequestSender::disconnected();
         let (control_tx, _control_rx) = crossbeam_channel::unbounded();
         let (_response_tx, response_rx) = crossbeam_channel::unbounded();
         Self {
@@ -367,16 +368,17 @@ impl NetworkHandle {
 
         let client_id = CLIENT_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
         let (response_tx, response_rx) = crossbeam_channel::unbounded();
-        let pre_unregistered = register_with_ack(
+        let sender = register_with_ack(
             &self.control_tx,
             client_id,
             response_tx,
             "create_sibling_handle",
         );
+        let pre_unregistered = sender.is_none();
 
         Self {
             client_id,
-            request_tx: self.request_tx.clone(),
+            request_tx: sender.unwrap_or_else(RequestSender::disconnected),
             control_tx: self.control_tx.clone(),
             response_rx,
             buffered: std::cell::RefCell::new(VecDeque::new()),
@@ -552,7 +554,7 @@ impl NetworkHandle {
         // leaking the entry forever (R1.1).
         if self
             .request_tx
-            .send((self.client_id, BrokerRequest::Fetch(fetch_id, request)))
+            .send(BrokerRequest::Fetch(fetch_id, request))
             .is_err()
         {
             self.outstanding_fetches.borrow_mut().remove(&fetch_id);
@@ -652,7 +654,7 @@ impl NetworkHandle {
         self.outstanding_fetches.borrow_mut().insert(fetch_id);
         let _ = self
             .request_tx
-            .send((self.client_id, BrokerRequest::Fetch(fetch_id, request)));
+            .send(BrokerRequest::Fetch(fetch_id, request));
 
         let mut buf = self.buffered.borrow_mut();
         loop {
@@ -729,9 +731,12 @@ impl NetworkHandle {
         if let Some(ref log) = self.recorded_outgoing {
             log.lock().unwrap().push(format!("{msg:?}"));
         }
-        self.request_tx
-            .send((self.client_id, BrokerRequest::Message(msg)))
-            .is_ok()
+        if let RendererToNetwork::WebSocketOpen { commands, .. } = &msg {
+            if !commands.bind(self.client_id) {
+                return false;
+            }
+        }
+        self.request_tx.send(BrokerRequest::Message(msg)).is_ok()
     }
 
     /// Enqueue a script command at the worker boundary, in script order.
@@ -741,7 +746,7 @@ impl NetworkHandle {
         socket: &crate::ws::WsCommandSender,
         cmd: crate::ws::WsCommand,
     ) -> bool {
-        !self.check_unregistered() && socket.0.send(cmd).is_ok()
+        !self.check_unregistered() && socket.send(self.client_id, cmd)
     }
 
     /// Slot #10.6b helper: drain pending events on the response
@@ -894,19 +899,17 @@ pub(crate) fn spawn_network_process_with_limit(
     max_concurrent_fetches: usize,
 ) -> std::io::Result<NetworkProcessHandle> {
     let (control_tx, control_rx) = crossbeam_channel::unbounded();
-    let (request_tx, request_rx) = crossbeam_channel::unbounded();
 
     let cookie_jar = client.cookie_jar_arc();
     let client = Arc::new(client);
     let thread = std::thread::Builder::new()
         .name("elidex-network".into())
         .spawn(move || {
-            network_process_main(client, request_rx, control_rx, max_concurrent_fetches);
+            network_process_main(client, control_rx, max_concurrent_fetches);
         })?;
 
     Ok(NetworkProcessHandle {
         control_tx,
-        request_tx,
         thread: Some(thread),
         cookie_jar,
     })
