@@ -515,14 +515,14 @@ fn event_leg_and_record_leg_share_one_classification() {
     }
 }
 
-/// Engine-level pin for the `CloneCreated` arm: exactly ONE `Upgrade` per
+/// Engine-level pin for the `Clone` cause of the `SubtreeCreated` arm: exactly ONE `Upgrade` per
 /// created candidate (a duplicated enqueue is hidden at the JS level, where
 /// the second `Upgrade` is a `prepare_upgrade` Skip and the constructor still
 /// runs once), in creation order, and `scope` decides whether the root's light
 /// descendants are candidates at all.
 #[test]
 fn clone_created_arm_enqueues_one_upgrade_per_candidate_and_honours_scope() {
-    use elidex_ecs::{CloneScope, MutationEvent, Namespace};
+    use elidex_ecs::{CloneScope, CreationCause, MutationEvent, Namespace};
     use std::sync::{Arc, Mutex};
 
     let mut dom = EcsDom::new();
@@ -562,9 +562,9 @@ fn clone_created_arm_enqueues_one_upgrade_per_candidate_and_honours_scope() {
     };
 
     consumer.handle(
-        &MutationEvent::CloneCreated {
+        &MutationEvent::SubtreeCreated {
             root,
-            scope: CloneScope::Subtree,
+            cause: CreationCause::Clone(CloneScope::Subtree),
         },
         &mut dom,
     );
@@ -575,9 +575,9 @@ fn clone_created_arm_enqueues_one_upgrade_per_candidate_and_honours_scope() {
     );
 
     consumer.handle(
-        &MutationEvent::CloneCreated {
+        &MutationEvent::SubtreeCreated {
             root,
-            scope: CloneScope::SelfOnly,
+            cause: CreationCause::Clone(CloneScope::SelfOnly),
         },
         &mut dom,
     );

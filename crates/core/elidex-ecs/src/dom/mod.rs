@@ -120,7 +120,7 @@ pub struct EcsDom {
     /// `append_child` / `insert_before` / `remove_child` /
     /// `replace_child` / `destroy_entity` / `set_text_data` /
     /// `replace_text_data` / `set_attribute` / `attr_remove` /
-    /// `fire_split_text` / `fire_normalize_merge` / `fire_clone_created`.  Single dispatcher
+    /// `fire_split_text` / `fire_normalize_merge` / `fire_subtree_created`.  Single dispatcher
     /// per [`Self`] — multi-consumer composition is handled by a
     /// typed composer (`elidex_js::vm::consumer_dispatcher::ConsumerDispatcher`) impl'ing
     /// [`MutationDispatcher`] with typed consumer fields.
@@ -396,23 +396,6 @@ impl EcsDom {
             merged_child_index,
         };
         self.dispatch_event(&event);
-    }
-
-    /// Fire [`MutationEvent::CloneCreated`]: a DOM §4.4 "clone a node" call
-    /// created `root` and (per `scope`) its descendants.
-    ///
-    /// **Caller ordering contract**: MUST be invoked after the whole copy
-    /// exists and before the cloning entry returns.  Debug-asserts that the
-    /// dispatcher slot is not `Taken` (see [`DispatcherTake`]).
-    pub fn fire_clone_created(&mut self, root: Entity, scope: CloneScope) {
-        debug_assert!(
-            !matches!(self.dispatcher, DispatcherSlot::Taken { .. }),
-            "fire_clone_created while the mutation dispatcher is taken out \
-             (inside an open DispatcherTake window): the CloneCreated \
-             event would be dropped and the clone's custom-element upgrade and form-state \
-             passes lost.  Close the window before cloning."
-        );
-        self.dispatch_event(&MutationEvent::CloneCreated { root, scope });
     }
 
     /// Install the integration that captures owned payloads immediately before

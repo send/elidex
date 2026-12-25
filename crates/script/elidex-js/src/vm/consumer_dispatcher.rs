@@ -54,7 +54,7 @@ pub struct ConsumerDispatcher {
     /// steps + WHATWG DOM §4.9 attribute change steps.  Added last in
     /// field order so previous consumers' invariants are preserved
     /// before form-derived state is updated.  Also runs the HTML §4.10.5 /
-    /// §4.10.11 cloning steps on `MutationEvent::CloneCreated`; that arm
+    /// §4.10.11 cloning steps on a clone's `MutationEvent::SubtreeCreated`; that arm
     /// writes `FormControlState` (and sweeps `ClonedFrom`), which the
     /// custom-element arm never reads, so the two stay order-independent.
     form_control: FormControlReconciler,
@@ -87,7 +87,7 @@ pub struct ConsumerDispatcher {
     /// (`VmInner::leave_element_queue`), or at the next
     /// `VmInner::flush_ce_reactions` when there is none. Order-independent —
     /// only adds to the elements' reaction queues, which no other consumer
-    /// reads.  On `MutationEvent::CloneCreated` it also writes
+    /// reads.  On a clone's `MutationEvent::SubtreeCreated` it also writes
     /// `CustomElementState.is_value` (async-autonomous null-is rule), which
     /// no other consumer reads, so it stays order-independent.
     custom_elements: CustomElementReactionConsumer,

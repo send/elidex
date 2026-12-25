@@ -63,9 +63,10 @@ impl MutationDispatcher for CreationLog {
             _ => Seen::Other,
         };
         self.log.lock().unwrap().push(seen);
-        if std::mem::take(&mut self.panic_once) {
-            panic!("intentional panic in the creation log");
-        }
+        assert!(
+            !std::mem::take(&mut self.panic_once),
+            "intentional panic in the creation log"
+        );
     }
 }
 
@@ -141,31 +142,35 @@ fn dispatch_event_restores_dispatcher_and_depth_after_panic() {
 #[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "dispatcher is taken out")]
-fn fire_clone_created_asserts_while_dispatcher_is_taken() {
+fn fire_subtree_created_for_a_clone_asserts_while_dispatcher_is_taken() {
     let mut dom = EcsDom::new();
     let el = dom.create_element_ownerless_fixture("div", Attributes::default());
     dom.set_mutation_dispatcher(Box::new(CountHook::default()));
     let mut window = DispatcherTake::open(&mut dom);
-    window.dom().fire_clone_created(el, CloneScope::Subtree);
+    window
+        .dom()
+        .fire_subtree_created(el, CreationCause::Clone(CloneScope::Subtree));
 }
 
 /// (w2) A take that finds nothing leaves the slot `Absent`: the unbound `EcsDom` stays a
 /// silent no-op.
 #[test]
-fn fire_clone_created_is_silent_after_empty_take() {
+fn fire_subtree_created_for_a_clone_is_silent_after_empty_take() {
     let mut dom = EcsDom::new();
     let el = dom.create_element_ownerless_fixture("div", Attributes::default());
-    dom.fire_clone_created(el, CloneScope::Subtree);
+    dom.fire_subtree_created(el, CreationCause::Clone(CloneScope::Subtree));
     let mut window = DispatcherTake::open(&mut dom);
     assert!(matches!(window.dom().dispatcher, DispatcherSlot::Absent));
-    window.dom().fire_clone_created(el, CloneScope::Subtree);
+    window
+        .dom()
+        .fire_subtree_created(el, CreationCause::Clone(CloneScope::Subtree));
     window.close();
     assert!(matches!(dom.dispatcher, DispatcherSlot::Absent));
 }
 
 /// (w3) After the window is closed the event dispatches.
 #[test]
-fn fire_clone_created_dispatches_after_take_and_restore() {
+fn fire_subtree_created_for_a_clone_dispatches_after_take_and_restore() {
     let mut dom = EcsDom::new();
     let el = dom.create_element_ownerless_fixture("div", Attributes::default());
     let hook = CountHook::default();
@@ -178,7 +183,7 @@ fn fire_clone_created_dispatches_after_take_and_restore() {
     ));
     window.close();
     assert!(matches!(dom.dispatcher, DispatcherSlot::Installed(_)));
-    dom.fire_clone_created(el, CloneScope::SelfOnly);
+    dom.fire_subtree_created(el, CreationCause::Clone(CloneScope::SelfOnly));
     assert_eq!(*count.lock().unwrap(), 1);
     assert_eq!(dom.dispatch_depth, 0);
 }
@@ -212,11 +217,13 @@ fn clear_inside_a_take_window_is_undone_by_its_close() {
         matches!(window.dom().dispatcher, DispatcherSlot::Absent),
         "clear must leave the slot Absent, not Taken"
     );
-    window.dom().fire_clone_created(el, CloneScope::Subtree);
+    window
+        .dom()
+        .fire_subtree_created(el, CreationCause::Clone(CloneScope::Subtree));
     assert_eq!(*count.lock().unwrap(), 0);
     window.close();
     assert!(matches!(dom.dispatcher, DispatcherSlot::Installed(_)));
-    dom.fire_clone_created(el, CloneScope::Subtree);
+    dom.fire_subtree_created(el, CreationCause::Clone(CloneScope::Subtree));
     assert_eq!(*count.lock().unwrap(), 1);
 }
 
@@ -225,17 +232,17 @@ fn clear_inside_a_take_window_is_undone_by_its_close() {
 #[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "violates re-entry contract")]
-fn fire_clone_created_from_inside_dispatch_hits_reentry_assertion() {
+fn fire_subtree_created_for_a_clone_from_inside_dispatch_hits_reentry_assertion() {
     struct Reenter(Entity);
     impl MutationDispatcher for Reenter {
         fn dispatch(&mut self, _event: &MutationEvent<'_>, dom: &mut EcsDom) {
-            dom.fire_clone_created(self.0, CloneScope::Subtree);
+            dom.fire_subtree_created(self.0, CreationCause::Clone(CloneScope::Subtree));
         }
     }
     let mut dom = EcsDom::new();
     let el = dom.create_element_ownerless_fixture("div", Attributes::default());
     dom.set_mutation_dispatcher(Box::new(Reenter(el)));
-    dom.fire_clone_created(el, CloneScope::Subtree);
+    dom.fire_subtree_created(el, CreationCause::Clone(CloneScope::Subtree));
 }
 
 /// A dispatcher installed from inside its own dispatch trips the debug

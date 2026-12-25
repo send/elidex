@@ -5,7 +5,7 @@
 //! synchronously at clone time so a detached clone reads correctly.
 //!
 //! Slot `#11-clone-cloning-steps-event`. The engine-indep copy lives in
-//! `FormControlReconciler`'s `MutationEvent::CloneCreated` arm (elidex-form,
+//! `FormControlReconciler`'s `MutationEvent::SubtreeCreated` arm (elidex-form,
 //! unit-tested there); these drive it through the real VM `cloneNode` native,
 //! whose dom-api clone entry fires the event.
 
