@@ -19,7 +19,13 @@ mod refusals;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 struct TestHandle(u32);
 
-impl StringHandle for TestHandle {}
+impl StringHandle for TestHandle {
+    type BigInt = TestBigInt;
+}
+
+/// A place in the pool's BigInts.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct TestBigInt(usize);
 
 assert_not_impl_any!(SerializedValue<TestHandle>: Send, Sync);
 
@@ -36,12 +42,12 @@ type N = Node<TestHandle>;
 /// The text of the default handle, which no record may show.
 const RESERVED: &str = "reserved slot";
 
-/// An interning pool: equal texts give equal handles.
-struct Pool(Vec<Vec<u16>>);
+/// An interning pool: equal texts give equal handles. The BigInts are not interned.
+struct Pool(Vec<Vec<u16>>, Vec<(bool, Vec<u8>)>);
 
 impl Pool {
     fn new() -> Self {
-        Self(vec![RESERVED.encode_utf16().collect()])
+        Self(vec![RESERVED.encode_utf16().collect()], Vec::new())
     }
 
     fn units(&mut self, units: &[u16]) -> TestHandle {
@@ -59,6 +65,26 @@ impl Pool {
     fn text(&self, handle: TestHandle) -> &[u16] {
         &self.0[handle.0 as usize]
     }
+
+    fn enter_bigint(&mut self, negative: bool, magnitude: &[u8]) -> TestBigInt {
+        self.1.push((negative, magnitude.to_vec()));
+        TestBigInt(self.1.len() - 1)
+    }
+
+    fn bigint(&self, handle: TestBigInt) -> BigInt {
+        let (negative, magnitude) = &self.1[handle.0];
+        BigInt::new(*negative, magnitude.clone())
+    }
+
+    fn table(&self, record: Record) -> Result<SerializedValue, Invalid> {
+        record.into_table(|h| self.text(h), |n| self.bigint(n))
+    }
+
+    fn dump(&self, record: &Record) -> String {
+        dump(record, &|h| self.text(h).to_vec(), &|n| {
+            format!("{:?}", self.bigint(*n))
+        })
+    }
 }
 
 fn number(n: f64) -> V {
@@ -67,13 +93,17 @@ fn number(n: f64) -> V {
 
 /// The whole content of a record, with its strings read, in the order of ids.
 #[allow(clippy::too_many_lines)] // one arm per node kind
-fn dump<S: StringForm + Copy>(record: &SerializedValue<S>, text: &dyn Fn(S) -> Vec<u16>) -> String {
+fn dump<S: StringForm + Copy>(
+    record: &SerializedValue<S>,
+    text: &dyn Fn(S) -> Vec<u16>,
+    bigint: &dyn Fn(&S::BigInt) -> String,
+) -> String {
     let value = |v: &Value<S>| match v {
         Value::Undefined => "undefined".to_owned(),
         Value::Null => "null".to_owned(),
         Value::Boolean(b) => b.to_string(),
         Value::Number(n) => format!("{:x}", n.get().to_bits()),
-        Value::BigInt(n) => format!("{n:?}"),
+        Value::BigInt(n) => bigint(n),
         Value::String(s) => format!("str{:?}", text(*s)),
         Value::Node(id) => format!("#{}", id.index()),
     };
@@ -109,7 +139,7 @@ fn dump<S: StringForm + Copy>(record: &SerializedValue<S>, text: &dyn Fn(S) -> V
             ),
             Node::Boolean(b) => format!("boolean {b}"),
             Node::Number(n) => format!("number {:x}", n.get().to_bits()),
-            Node::BigInt(n) => format!("bigint {n:?}"),
+            Node::BigInt(n) => format!("bigint {}", bigint(n)),
             Node::String(s) => format!("string {:?}", text(*s)),
             Node::Date(n) => format!("date {:x}", n.get().to_bits()),
             Node::RegExp { source, flags } => {
@@ -167,15 +197,17 @@ fn dump<S: StringForm + Copy>(record: &SerializedValue<S>, text: &dyn Fn(S) -> V
 }
 
 fn dump_table(record: &SerializedValue) -> String {
-    dump(record, &|id| record.text(id).unwrap().to_vec())
+    dump(record, &|id| record.text(id).unwrap().to_vec(), &|n| {
+        format!("{n:?}", n = **n)
+    })
 }
 
 /// Converts to the table form, through bytes, into another pool and to the table
 /// form again, comparing the content each time.
 fn round_trip(record: Record, pool: &Pool) -> SerializedValue {
-    let before = dump(&record, &|h| pool.text(h).to_vec());
+    let before = pool.dump(&record);
     assert_eq!(record.check(|h| pool.text(h)), Ok(()));
-    let table = record.into_table(|h| pool.text(h)).unwrap();
+    let table = pool.table(record).unwrap();
     assert_eq!(dump_table(&table), before);
 
     let bytes = table.encode();
@@ -185,11 +217,17 @@ fn round_trip(record: Record, pool: &Pool) -> SerializedValue {
 
     let mut other = Pool::new();
     other.str("shifts every handle");
+    let mut bigints = Pool::new();
+    bigints.enter_bigint(false, &[]);
     let back = decoded
-        .into_handles(|units| Ok::<_, ()>(other.units(units)))
+        .into_handles(
+            |units| Ok::<_, ()>(other.units(units)),
+            |n| Ok(bigints.enter_bigint(n.is_negative(), n.magnitude())),
+        )
         .unwrap();
-    assert_eq!(dump(&back, &|h| other.text(h).to_vec()), before);
-    let again = back.into_table(|h| other.text(h)).unwrap();
+    other.1 = bigints.1;
+    assert_eq!(other.dump(&back), before);
+    let again = other.table(back).unwrap();
     assert_eq!(dump_table(&again), before);
     again
 }
