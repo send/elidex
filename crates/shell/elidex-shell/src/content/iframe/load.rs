@@ -26,18 +26,17 @@ impl<'a> IframeSource<'a> {
     /// HTML §4.8.5 shared attribute processing and §2.4.1 matches about:blank.
     pub(super) fn from_attributes(
         data: &'a elidex_ecs::IframeData,
-        parent: Option<&url::Url>,
+        creator_base_url: &url::Url,
     ) -> Self {
         if let Some(html) = data.srcdoc.as_ref() {
             return Self::Srcdoc(html);
         }
         let blank = elidex_ecs::about_blank_url();
-        let base = parent.unwrap_or(&blank);
         let url = data
             .src
             .as_ref()
             .filter(|s| !s.is_empty())
-            .and_then(|s| base.join(&s.to_scalar()).ok())
+            .and_then(|s| creator_base_url.join(&s.to_scalar()).ok())
             .unwrap_or(blank);
         Self::from_url(url)
     }
@@ -92,27 +91,28 @@ pub(super) fn load_iframe(
         );
     }
 
-    let (content, document_url) = match source {
+    let (content, document_url, about_base_url) = match source {
         IframeSource::Url(url) => {
             return load_iframe_from_url(&url, iframe_data, sandbox_flags, referrer_policy, ctx)
         }
-        IframeSource::Blank(url) => (std::borrow::Cow::Borrowed(""), Some(url)),
+        IframeSource::Blank(url) => (
+            std::borrow::Cow::Borrowed(""),
+            Some(url),
+            Some(ctx.creator_base_url.clone()),
+        ),
         // The iframe document loader accepts scalar HTML. Keep the exact
         // srcdoc in the attribute and the navigation comparison cache.
-        IframeSource::Srcdoc(html) => (html.to_scalar(), ctx.parent_url.clone()),
+        IframeSource::Srcdoc(html) => (html.to_scalar(), ctx.parent_url.clone(), None),
     };
-    let pipeline = build_iframe_pipeline(
-        &content,
-        document_url,
+    let mut state = pre_eval_state(
+        parent_inherited_origin(iframe_data, sandbox_flags, ctx),
+        sandbox_flags,
+        iframe_data.credentialless,
+        referrer_policy,
         ctx,
-        pre_eval_state(
-            parent_inherited_origin(iframe_data, sandbox_flags, ctx),
-            sandbox_flags,
-            iframe_data.credentialless,
-            referrer_policy,
-            ctx,
-        ),
     );
+    state.about_base_url = about_base_url;
+    let pipeline = build_iframe_pipeline(&content, document_url, ctx, state);
 
     make_in_process_entry(pipeline)
 }
@@ -499,6 +499,7 @@ fn pre_eval_state(
         iframe_depth: ctx.depth,
         credentialless,
         referrer: same_origin_referrer(referrer_policy, ctx),
+        about_base_url: None,
     }
 }
 
@@ -684,6 +685,7 @@ impl crate::PreEvalFrameInputs {
             iframe_depth: self.iframe_depth,
             credentialless: self.credentialless,
             referrer: self.referrer,
+            about_base_url: None,
         }
     }
 }

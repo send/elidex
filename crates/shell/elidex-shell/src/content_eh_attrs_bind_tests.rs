@@ -209,6 +209,7 @@ fn e5_oop_iframe_initial_html_handler_runs() {
             iframe_depth: 1,
             credentialless: false,
             referrer: None,
+            about_base_url: None,
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
