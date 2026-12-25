@@ -69,20 +69,6 @@ fn ctor_to_element_kind(vm: &VmInner, ctor_id: ObjectId) -> Option<ElementKind> 
         .and_then(ElementKind::from_index)
 }
 
-/// The runtime depth limit belongs to the VM admission predicate. Bound `[[Construct]]`
-/// (§10.4.1.2 steps 5–6) substitutes the target when newTarget is the bound function,
-/// then delegates construction to the target.
-fn unwrap_bound_chain(vm: &VmInner, id: ObjectId) -> ObjectId {
-    let mut current = id;
-    for _ in 0..=crate::vm::MAX_BIND_CHAIN_DEPTH {
-        match &vm.get_object(current).kind {
-            ObjectKind::BoundFunction { target, .. } => current = *target,
-            _ => return current,
-        }
-    }
-    current
-}
-
 /// For an admitted constructor with a linked built-in chain, read its prototype through Get. A
 /// manually linked Sub can yield (Sub.of(...)).constructor === Sub. The VM skips Construct and
 /// its result validation. The abstract intrinsic passes the spec predicate and throws if
@@ -131,7 +117,9 @@ fn resolve_typed_array_constructor_in_chain(
     ctx: &mut NativeContext<'_>,
     ctor_id: ObjectId,
 ) -> Result<Option<(ElementKind, Option<ObjectId>)>, VmError> {
-    let chain_start = unwrap_bound_chain(ctx.vm, ctor_id);
+    // Bound `[[Construct]]` (§10.4.1.2 steps 5–6) substitutes the target when
+    // newTarget is the bound function, then constructs the target.
+    let chain_start = ctx.vm.bound_chain_target(ctor_id)?;
     let mut visited: Vec<ObjectId> = Vec::new();
     let mut current = Some(chain_start);
     while let Some(id) = current {
