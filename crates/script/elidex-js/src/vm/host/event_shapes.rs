@@ -1,12 +1,8 @@
 //! Precomputed shape table for [`ObjectKind::Event`](crate::vm::value::ObjectKind::Event) objects.
 //!
-//! A single event dispatch builds one JS event object per listener
-//! invocation (see `events.rs` module doc for the per-listener rebuild
-//! rationale).  Without a precomputed shape, each build walks the
-//! property transition table 9 + N times — one hashmap lookup per
-//! core property, one per payload property — so a mouse event with 5
-//! listeners costs ~85 shape-transition hashmap probes + 40
-//! `strings.intern` calls just to produce the event objects.
+//! The first callable listener in a UA dispatch needs a JS event.
+//! Precomputing its shape avoids a transition lookup for every core
+//! and payload property.
 //!
 //! Since the final property layout of an event object is fixed by its
 //! payload variant (the set of payload keys never changes at runtime),

@@ -417,6 +417,50 @@ fn get_computed_bg_image_url() {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn gradient_currentcolor_survives_a_change_of_color() {
+    for kind in ["linear", "radial", "conic"] {
+        for prefix in ["", "repeating-"] {
+            let css = format!("{prefix}{kind}-gradient(CurrentColor, transparent)");
+            let specified = parse_value("background-image", &css);
+            assert!(specified.to_css_string().contains("currentcolor"), "{css}");
+            let mut style = ComputedStyle {
+                background_lists: Some(std::sync::Arc::new(BackgroundLists {
+                    images: BackgroundList::single(crate::resolve_bg_image(&specified)),
+                    ..BackgroundLists::initial().clone()
+                })),
+                ..Default::default()
+            };
+            for color in [CssColor::RED, CssColor::BLUE] {
+                style.color = color;
+                let value = BackgroundHandler.get_computed("background-image", &style);
+                let text = value.as_keyword().unwrap();
+                assert!(text.contains("currentcolor"), "{text}");
+                assert!(text.contains("rgba(0, 0, 0, 0)"), "{text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn gradient_currentcolor_direction_requires_distinct_axes() {
+    for first in ["left", "right", "top", "bottom"] {
+        for second in ["left", "right", "top", "bottom"] {
+            let css = format!("linear-gradient(to {first} {second}, red, blue)");
+            let mut input = cssparser::ParserInput::new(&css);
+            let mut parser = cssparser::Parser::new(&mut input);
+            let valid = BackgroundHandler
+                .parse("background-image", &mut parser)
+                .is_ok();
+            assert_eq!(
+                valid,
+                matches!(first, "left" | "right") != matches!(second, "left" | "right"),
+                "{css}"
+            );
+        }
+    }
+}
+
+#[test]
 fn parse_linear_gradient_basic() {
     let v = parse_value("background-image", "linear-gradient(red, blue)");
     assert!(matches!(v, CssValue::Gradient(_)));
@@ -656,11 +700,11 @@ fn get_computed_linear_gradient_serialization() {
                 angle: 45.0,
                 stops: vec![
                     ColorStop {
-                        color: CssColor::RED,
+                        color: Some(CssColor::RED),
                         position: 0.0,
                     },
                     ColorStop {
-                        color: CssColor::BLUE,
+                        color: Some(CssColor::BLUE),
                         position: 1.0,
                     },
                 ],
@@ -686,11 +730,11 @@ fn get_computed_linear_gradient_default_angle() {
                 angle: 180.0,
                 stops: vec![
                     ColorStop {
-                        color: CssColor::RED,
+                        color: Some(CssColor::RED),
                         position: 0.0,
                     },
                     ColorStop {
-                        color: CssColor::BLUE,
+                        color: Some(CssColor::BLUE),
                         position: 1.0,
                     },
                 ],
@@ -718,11 +762,11 @@ fn get_computed_repeating_linear_gradient() {
                 angle: 90.0,
                 stops: vec![
                     ColorStop {
-                        color: CssColor::RED,
+                        color: Some(CssColor::RED),
                         position: 0.0,
                     },
                     ColorStop {
-                        color: CssColor::BLUE,
+                        color: Some(CssColor::BLUE),
                         position: 0.5,
                     },
                 ],
@@ -746,11 +790,11 @@ fn get_computed_radial_gradient_serialization() {
                 radii: Size::new(100.0, 100.0),
                 stops: vec![
                     ColorStop {
-                        color: CssColor::RED,
+                        color: Some(CssColor::RED),
                         position: 0.0,
                     },
                     ColorStop {
-                        color: CssColor::BLUE,
+                        color: Some(CssColor::BLUE),
                         position: 1.0,
                     },
                 ],
@@ -776,11 +820,11 @@ fn get_computed_radial_gradient_custom_center() {
                 radii: Size::new(100.0, 100.0),
                 stops: vec![
                     ColorStop {
-                        color: CssColor::RED,
+                        color: Some(CssColor::RED),
                         position: 0.0,
                     },
                     ColorStop {
-                        color: CssColor::BLUE,
+                        color: Some(CssColor::BLUE),
                         position: 1.0,
                     },
                 ],
@@ -805,11 +849,11 @@ fn get_computed_conic_gradient_serialization() {
                 end_angle: 405.0,
                 stops: vec![
                     ColorStop {
-                        color: CssColor::RED,
+                        color: Some(CssColor::RED),
                         position: 0.0,
                     },
                     ColorStop {
-                        color: CssColor::BLUE,
+                        color: Some(CssColor::BLUE),
                         position: 360.0,
                     },
                 ],
@@ -839,11 +883,11 @@ fn get_computed_conic_gradient_default_angle_custom_center() {
                 end_angle: 360.0,
                 stops: vec![
                     ColorStop {
-                        color: CssColor::RED,
+                        color: Some(CssColor::RED),
                         position: 0.0,
                     },
                     ColorStop {
-                        color: CssColor::BLUE,
+                        color: Some(CssColor::BLUE),
                         position: 360.0,
                     },
                 ],

@@ -252,10 +252,8 @@ fn c1_6_observing_arrow_captures_once() {
 #[test]
 fn c1_7_arrow_cell_survives_after_constructor_returns() {
     with_vm(|vm| {
-        // The collection must run between the two scripts, and a top-level `let`
-        // does not outlive its own (GDI-3 of
-        // `#11-vm-script-global-declaration-instantiation`), so `f` is a `var`.
-        vm.eval("var f; class A { constructor(){ this.tag = 42; f = () => this } } new A();")
+        // The collection runs between the two scripts.
+        vm.eval("let f; class A { constructor(){ this.tag = 42; f = () => this } } new A();")
             .expect("setup");
         vm.inner.collect_garbage();
         assert_eq!(

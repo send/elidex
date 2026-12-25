@@ -19,6 +19,10 @@ const TAG_ARRAY: u8 = 0x05;
 const TAG_ARRAY_END: u8 = 0x00;
 /// Sentinel for end-of-string (0x0000 in UTF-16, encoded as 2 zero bytes).
 const STRING_TERMINATOR: [u8; 2] = [0x00, 0x00];
+/// Follows the 0x0000 of a U+0000 inside a string.  After a terminator come the
+/// end of the key, `TAG_ARRAY_END` or a tag, all less than 0xFF: the two are told
+/// apart, and a string sorts before a longer one that goes on with U+0000.
+const NUL_MARK: [u8; 2] = [0xFF, 0xFF];
 
 /// Maximum nesting depth for array keys (prevents stack overflow from malicious input).
 pub(crate) const MAX_KEY_DEPTH: usize = 64;
@@ -71,6 +75,9 @@ impl IdbKey {
                 // and the terminator ensures shorter prefixes sort less.
                 for u in s.encode_utf16() {
                     buf.extend_from_slice(&u.to_be_bytes());
+                    if u == 0 {
+                        buf.extend_from_slice(&NUL_MARK);
+                    }
                 }
                 buf.extend_from_slice(&STRING_TERMINATOR);
             }
@@ -117,7 +124,7 @@ impl IdbKey {
                 Some((Self::Date(v), pos + 8))
             }
             TAG_STRING => {
-                // Terminator-based: read UTF-16 BE code units until 0x0000
+                // Read UTF-16 BE code units until a 0x0000 without the mark
                 let mut units = Vec::new();
                 let mut cursor = pos;
                 loop {
@@ -125,7 +132,10 @@ impl IdbKey {
                     let lo = *data.get(cursor + 1)?;
                     cursor += 2;
                     if hi == 0 && lo == 0 {
-                        break; // terminator
+                        if !data[cursor..].starts_with(&NUL_MARK) {
+                            break; // terminator
+                        }
+                        cursor += NUL_MARK.len();
                     }
                     units.push(u16::from_be_bytes([hi, lo]));
                 }
@@ -388,6 +398,55 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Strings with U+0000 and U+FFFF, by themselves and in arrays, in key
+    /// order: the bytes read back as the same key and sort in the same order.
+    #[test]
+    fn a_string_that_holds_u0000_reads_back_and_sorts() {
+        let s = |v: &str| IdbKey::String(v.into());
+        let strings = [
+            "",
+            "\0",
+            "\0\0",
+            "\0\u{1}",
+            "\0a",
+            "\0\u{FFFF}",
+            "\u{1}",
+            "a",
+            "a\0",
+            "a\0\0",
+            "a\0b",
+            "a\0\u{FFFF}",
+            "a\u{1}",
+            "a\u{FFFF}",
+            "a\u{FFFF}\0",
+            "b",
+            "\u{FFFF}",
+        ];
+        let mut keys: Vec<_> = strings.iter().map(|v| s(v)).collect();
+        for v in strings {
+            keys.push(IdbKey::Array(vec![s(v)]));
+            keys.push(IdbKey::Array(vec![s(v), IdbKey::Array(vec![])]));
+            keys.push(IdbKey::Array(vec![s(v), IdbKey::Number(1.0)]));
+            keys.push(IdbKey::Array(vec![s(v), s("")]));
+            keys.push(IdbKey::Array(vec![IdbKey::Array(vec![s(v)]), s("\0")]));
+        }
+        for a in &keys {
+            assert_eq!(IdbKey::deserialize(&a.serialize()).as_ref(), Some(a));
+            for b in &keys {
+                assert_eq!(
+                    a.serialize().cmp(&b.serialize()),
+                    a.cmp(b),
+                    "byte order mismatch: {a:?} and {b:?}"
+                );
+            }
+        }
+        // §2.4: by code unit, and a shorter array before a longer one.
+        for (less, greater) in [("a", "a\0"), ("a\0", "a\0b"), ("a\0b", "a\u{1}")] {
+            assert!(s(less) < s(greater), "{less:?} {greater:?}");
+        }
+        assert!(IdbKey::Array(vec![s("a"), IdbKey::Number(1.0)]) < IdbKey::Array(vec![s("a\0")]));
     }
 
     #[test]

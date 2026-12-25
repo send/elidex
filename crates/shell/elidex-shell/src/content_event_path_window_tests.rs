@@ -148,3 +148,142 @@ fn moving_the_target_does_not_change_later_focus_listeners() {
         "c>h,c>h"
     );
 }
+
+#[test]
+fn lifecycle_load_targets_the_document() {
+    let (p, _network) = build_main_document(
+        "<body><script>
+        const log=[];
+        function record(name) {
+            return function (e) {
+                log.push([name, e.target===document, e.currentTarget===window, this===window,
+                    e.eventPhase, e.composedPath().length, e.composedPath()[0]===window].join(' '));
+                document.body.setAttribute('data-load', log.join(','));
+            };
+        }
+        window.addEventListener('load', record('bubble'));
+        window.addEventListener('load', record('capture'), true);
+        </script></body>",
+    );
+    assert_eq!(
+        probe_body_attr(&p, "data-load").as_deref(),
+        Some("capture true true true 2 1 true,bubble true true true 2 1 true")
+    );
+}
+
+#[test]
+fn lifecycle_load_handler_targets_the_document() {
+    let (p, _network) = build_main_document(
+        "<body><script>
+        window.onload=function (e) {
+            document.body.setAttribute('data-on', [e.target===document, this===window].join(','));
+        };
+        </script></body>",
+    );
+    assert_eq!(probe_body_attr(&p, "data-on").as_deref(), Some("true,true"));
+}
+
+#[test]
+fn unload_targets_the_document_and_beforeunload_the_window() {
+    let (mut p, _network) = build_main_document(
+        "<body><script>
+        const log=[];
+        function record(e) {
+            const target = e.target===window ? 'window' : e.target===document ? 'document' : 'other';
+            log.push([e.type, target, e.currentTarget===window].join(' '));
+            document.body.setAttribute('data-unload', log.join(','));
+        }
+        window.addEventListener('beforeunload', record);
+        window.addEventListener('unload', record);
+        </script></body>",
+    );
+    assert!(crate::pipeline::dispatch_unload_events(
+        &mut p.runtime,
+        &mut p.session,
+        &mut p.dom,
+        p.document,
+    ));
+    assert_eq!(
+        probe_body_attr(&p, "data-unload").as_deref(),
+        Some("beforeunload window true,unload document true")
+    );
+}
+
+#[test]
+fn frame_load_targets_the_frame_document() {
+    let (mut state, _browser) = build_test_content_state_with_url(
+        "<body><script>
+        window.addEventListener('load', e=>document.body.setAttribute('data-load', e.target===document));
+        </script><iframe></iframe></body>",
+        base(),
+    );
+    let frame = iframe_entity(&state);
+    state.pipeline.dom.set_attribute(
+        frame,
+        "srcdoc",
+        "<body><script>
+            window.addEventListener('load', e=>document.body.setAttribute('data-load', e.target===document));
+        </script></body>",
+    );
+    assert!(super::iframe::rescan_iframes_by_diff(&mut state));
+    assert_eq!(
+        probe_body_attr(&in_process_entry(&state).pipeline, "data-load").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        probe_body_attr(&state.pipeline, "data-load").as_deref(),
+        Some("true")
+    );
+}
+
+#[test]
+fn retained_load_keeps_the_document_target_and_clears_the_window_path() {
+    let (mut p, _network) = build_main_document(
+        "<body><script>
+        window.addEventListener('load', e=>{
+            globalThis.kept = e;
+            document.body.setAttribute('data-during',
+                [e.target===document, e.currentTarget===window, e.composedPath()[0]===window].join(','));
+        });
+        </script></body>",
+    );
+    assert_eq!(
+        probe_body_attr(&p, "data-during").as_deref(),
+        Some("true,true,true")
+    );
+    assert!(p.eval_script(
+        "document.body.setAttribute('data-after',
+            [kept.target===document, kept.currentTarget===null, kept.composedPath().length].join(','));"
+    ).outcome.is_ok());
+    assert_eq!(
+        probe_body_attr(&p, "data-after").as_deref(),
+        Some("true,true,0")
+    );
+}
+
+#[test]
+fn a_kept_load_event_dispatched_again_targets_the_window() {
+    let (mut p, _network) = build_main_document(
+        "<body><script>
+        window.addEventListener('load', e=>{ globalThis.kept = e; });
+        </script></body>",
+    );
+    assert!(p
+        .eval_script(
+            "const k = globalThis.kept;
+            const first = k.target===document;
+            let seen = [];
+            window.addEventListener('load', e=>{
+                seen = [e.target===window, e.composedPath()[0]===window];
+            });
+            window.dispatchEvent(k);
+            document.body.setAttribute('data-kept',
+                [first, seen[0], seen[1], k.target===window].join(','));"
+        )
+        .outcome
+        .is_ok());
+    assert_eq!(
+        probe_body_attr(&p, "data-kept").as_deref(),
+        Some("true,true,true,true")
+    );
+}

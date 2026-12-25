@@ -179,13 +179,13 @@ are in the **`elidex-js` host closures** — this is the current live observer-g
 |---|---|---|---|---|---|
 | `elidex-js/.../host/intersection_observer.rs:489` (`rect_fn`) | get<&LayoutBox> → `.border_box()` | IO target rect (doc-space) | screen-post-layout | pending-migration | C-3d |
 | `elidex-js/.../host/resize_observer.rs:405` (`size_fn`) | get<&LayoutBox> → `.content_rect_local()`, `.border_box().size` | RO contentRect + borderBoxSize | screen-post-layout | pending-migration | C-3d |
-| `elidex-shell/.../content/scroll.rs` `content_extent` | **walk of the document root's flat tree**, `get::<&LayoutBox>` → `.border_box()` | scroll-extent (max far edge, skip display:none) | screen-post-layout | pending-migration | C-3d |
+| `elidex-layout/src/layout/mod.rs` `content_extent` | **walk of the document root's flat tree**, `get::<&LayoutBox>` → `.border_box()` | scroll-extent (max far edge, skip display:none) | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/scroll.rs:236` `scroll_offset_for_fragment` | get<&LayoutBox> → `.border_box()` | URL-fragment nav scroll target | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/event_handlers.rs:374` `update_scroll_offset` | get<&LayoutBox> → `.content.size.width` | single-line text caret tracking | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/event_handlers.rs:807` `try_route_click_to_iframe` | get<&LayoutBox> → `.content.origin` | iframe click-routing offset (parent→child point translation) | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/iframe/lifecycle.rs:267` `check_lazy_iframes` | get<&LayoutBox> → `.content.origin`/`.size` | lazy-iframe viewport-proximity (200px margin) | screen-post-layout | pending-migration | C-3d |
 
-### `elidex-render` — render residual → **C-3e** (26 reader sites, 18 rows)
+### `elidex-render` — render residual → **C-3e** (29 reader sites, 21 rows)
 
 Render is a **consumer** (paints from geometry), not a producer. It **already** consumes the
 fragment store for consumable multicol on the **screen** path (C-1, `walk.rs:207–218`); the
@@ -210,10 +210,13 @@ the per-page `LayoutBox` path "until paged×multicol store unification" — so C
 | `builder/walk.rs` list marker | get<&LayoutBox> → `.content` | the item without fragments to paint; a broken item has its marker beside its first fragment | N=1 only | pending-migration | C-3e |
 | `builder/paint/mod.rs:789-792` `find_nearest_layout_box` | fn→`Option<LayoutBox>`, get<&LayoutBox> | inline-text anchor (seed 5) | **selection problem, no store signal** — `box_fragments(ancestor)` yields N; nothing maps an inline run to its column (I-lines) | pending-migration | C-3e |
 | `builder/transform.rs:19` `element_transform` | helper-param `&LayoutBox` → `.border_box()` | computes the PushTransform basis | render is the transform *producer*; reads pre-transform (correct) | pending-migration | C-3e |
-| `builder/paint/mod.rs:56` `emit_background` | helper-param `&dyn BoxModel` | `.border_box()`,`.padding_box()` | | pending-migration | C-3e |
+| `builder/paint/mod.rs` `emit_background` | helper-param `&dyn BoxModel` | forwards to color clip and layers | | pending-migration | C-3e |
+| `builder/paint/mod.rs` `clip_box` | helper-param `&dyn BoxModel` | border, padding and content boxes and insets | | pending-migration | C-3e |
+| `builder/paint/mod.rs` `emit_bg_layer` | helper-param `&dyn BoxModel` | forwards to layer geometry | | pending-migration | C-3e |
+| `builder/paint/geometry.rs` `resolve` | helper-param `&dyn BoxModel` | positioning box and clip for each layer | | pending-migration | C-3e |
 | `builder/paint/mod.rs:376` `emit_borders` | helper-param `&dyn BoxModel` | `.border_box()`,`.border()`,`.padding_box()` | | pending-migration | C-3e |
 | `builder/walk.rs` `emit_backgrounds_of_tracks` | get<&LayoutBox> of the row and the row group, helper-param `&LayoutBox` of the cell | a cell draws the backgrounds of its tracks (CSS Tables 3 §5.3.2) | N=1 only | pending-migration | C-3e |
-| `builder/paint/track.rs` `emit_track_background` | helper-params `&dyn BoxModel` (track, cell) | `.padding_box()` of the track, `.border_box()` of the cell | | pending-migration | C-3e |
+| `builder/paint/track.rs` `emit_track_background` | helper-params `&dyn BoxModel` (track, cell) | forwards track to layer geometry, `.border_box()` of the cell | | pending-migration | C-3e |
 | `builder/slice.rs:79` `sliced_box` | helper-param `&dyn BoxModel` | slices a fragment's edges | | pending-migration | C-3e |
 | `builder/paint/mod.rs:599` `emit_list_marker_with_counter` | helper-param `&LayoutBox` → `.content.origin` | | | pending-migration | C-3e |
 | `builder/paint/mod.rs:672` `emit_text_marker` | helper-param `&LayoutBox` → `.content.origin` | | | pending-migration | C-3e |
@@ -387,16 +390,16 @@ the contentRect padding-offset composition needs **no dom-api**, so it belongs e
 none. 8 **transform-basis** **pre-transform** — RO §3.3.1 *"observations will not be triggered by CSS
 transforms"* → `box_fragments` correct.
 
-### C-3d — shell scroll-extent (`scroll.rs`, `content_extent`)
+### C-3d — shell and canvas scroll extent (`elidex-layout/src/layout/mod.rs`, `content_extent`)
 
 1 **frame** doc-space (far edges of border boxes → content extent). 2 **phase** screen-post-layout
-(after `re_render`; the production `ScrollState` makes `accumulated_scroll_offset` non-zero). 3
+(after positioning and before the screen pass publishes its geometry. The production `ScrollState` makes `accumulated_scroll_offset` non-zero). 3
 **boxless** skips `display:none` via the co-read `ComputedStyle` — box-absent contributes nothing.
 4 **source-vs-routing** source-change at N>1. 5 **reduction** — a **CROSS-ENTITY AGGREGATE** (max over
 the far edges of the entities in the document root's flat tree), **not a per-entity projection**: `box_fragments(entity)` cannot express it
-(seed 7). 6 **home+shape** `elidex-shell`; **cross-entity aggregate with a `display!=None` co-read** —
-needs a walk from the document root, not `box_fragments(entity)` (the axis-6 poster child). 7 **identity/lifetime** none
-(accumulates a max scalar). 8 **transform-basis** scroll extent is layout-based → pre-transform
+(seed 7). 6 **home+shape** `elidex-layout` (shared by shell scroll limits and canvas image clipping); **cross-entity aggregate with a `display!=None` co-read** —
+needs a walk from the document root, not `box_fragments(entity)` (the axis-6 poster child). 7 **identity/lifetime** screen pass
+(the document stores the two maximum edges until the next screen layout). 8 **transform-basis** scroll extent is layout-based → pre-transform
 (uncited; do not assert painted).
 
 ### C-3d — shell URL-fragment nav (`scroll.rs:236`, `scroll_offset_for_fragment`)
@@ -574,7 +577,7 @@ citation (so it is *not* "the anon-box / flattened-`contents` insert" either).
 | 4 | gBCR source-change | `layout_query.rs:26→:338` — never consults getClientRects today | source-change (axis 4) | C-3b |
 | 5 | render inline-text anchor | `paint/mod.rs:789-792` `find_nearest_layout_box` | selection problem, no store signal (axis 5, I-lines) | C-3e |
 | 6 | render paged-gen gate | `walk.rs:108-109` — `lb.layout_generation` | NOT a geometry read (axis 5); re-home (hand-off row 4) | C-3e→C-4 |
-| 7 | shell scroll-extent | `scroll.rs` `content_extent` (walk of the document root's flat tree) | cross-entity aggregate (axis 6) | C-3d |
+| 7 | shell and canvas scroll extent | `elidex-layout/src/layout/mod.rs` `content_extent` (walk of the document root's flat tree) | cross-entity aggregate (axis 6) | C-3d |
 | 8 | flex/grid baseline in-layout | `flex/lib.rs:474`, `flex/baseline.rs:18`, `grid/position.rs:444` (+ sweep sibling `inline/pack/mod.rs:613`) — **four** sites | in-layout (axis 2) + local frames (axis 1) → stay on `LayoutBox` | C-3c |
 | 9 | ScrollIntoView == URL-fragment nav | `layout_query.rs:257-276` `ScrollIntoView` + `scroll.rs:210-246` `scroll_offset_for_fragment` | same algorithm (cssom-view "scroll a target into view") — one shared helper | C-3b + C-3d |
 

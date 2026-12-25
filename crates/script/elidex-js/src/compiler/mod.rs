@@ -227,9 +227,17 @@ mod tests {
 
     #[test]
     fn compile_let_decl() {
-        let output = compile_and_disasm("let x = 10;");
+        let output = compile_and_disasm("function f() { let x = 10; }");
         assert!(output.contains("InitLocal"));
         assert!(output.contains("SetLocal"));
+        let output = compile_and_disasm("let x = 10; const c = 1;");
+        assert!(output.contains("lexical: [x, const c]"), "{output}");
+        assert_eq!(output.matches("InitializeGlobalBinding").count(), 2);
+        assert!(!output.contains("Local"), "{output}");
+        // The class has a second binding of its name, for its own body.
+        let output = compile_and_disasm("class K {}");
+        assert!(output.contains("lexical: [K]"), "{output}");
+        assert_eq!(output.matches("InitializeGlobalBinding").count(), 1);
     }
 
     #[test]
