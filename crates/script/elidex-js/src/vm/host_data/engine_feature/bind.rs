@@ -469,9 +469,9 @@ impl HostData {
     /// `HostData` to be currently bound — the Window entity is
     /// VM-owned (allocated by `Vm::bind` through
     /// `dom().create_window_root()`) and remains valid for the
-    /// lifetime of the `HostData`, which is bound to a single
-    /// `EcsDom` world by caller contract (see the single-world
-    /// invariant documented on [`Self::window_entity`] field).
+    /// lifetime of the `HostData`, whose `Vm` is refused at a bind to another
+    /// `EcsDom` World (see the single-world invariant documented on the
+    /// `window_entity` field).
     pub fn window_entity(&self) -> Option<Entity> {
         self.window_entity
     }

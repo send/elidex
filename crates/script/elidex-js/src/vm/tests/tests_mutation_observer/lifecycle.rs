@@ -111,13 +111,12 @@ fn mutation_observer_observe_after_unbind_does_not_panic() {
 fn mutation_observer_unbind_retains_callback_maps() {
     // Inverse contract from initial Phase C5 sketch: callbacks +
     // instance wrappers persist across `unbind()` so a retained
-    // `mo` reference can re-observe after a `bind()` to the same
-    // (or another) DOM and still have its callback fire.  The maps
-    // are keyed by VM-monotonic `observer_id`, not by `Entity` or
-    // recycled `ObjectId`, so cross-DOM aliasing cannot apply.
-    // Only `clear_pending_records` drains the per-observer record
-    // queues (which hold `Entity` refs); observation targets are
-    // world-scoped `MutationObservedBy` components needing no scrub.
+    // `mo` reference can re-observe after the next `bind()` and still have its
+    // callback fire.  The maps are keyed by VM-monotonic `observer_id`, not by
+    // `Entity` or recycled `ObjectId`.  Only `clear_pending_records` drains the
+    // per-observer record queues (which hold `Entity` refs); observation
+    // targets are world-scoped `MutationObservedBy` components needing no
+    // scrub.
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -180,10 +179,9 @@ fn mutation_observer_unbind_drains_pending_records() {
     vm.unbind();
 
     // `unbind` drains the per-observer record queues (they hold `Entity`
-    // refs from the outgoing world).  The observation itself is a
-    // `MutationObservedBy` component scoped to `dom`'s world — despawned
-    // with that world on rebind — so no Entity-index-collision can occur
-    // and no manual target scrub is needed.
+    // refs).  The observation itself is a `MutationObservedBy` component in
+    // `dom`'s World — despawned with its entity — so no manual target scrub is
+    // needed.
     assert!(
         !vm.inner
             .host_data

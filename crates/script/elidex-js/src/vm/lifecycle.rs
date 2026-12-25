@@ -13,6 +13,22 @@ impl Vm {
     /// Clear host pointers after JS execution.  No-op if unbound.
     #[allow(clippy::too_many_lines)] // bookkeeping over many side tables — splitting would just add forwarding noise
     pub fn unbind(&mut self) {
+        // No bind reaches another World (`WorldBinding`, claimed at
+        // `HostData::bind`), so a reason below that names another DOM no longer
+        // holds. Each clear stays until its owner moves it
+        // (`#11-unbind-clears-held-object-state`):
+        // - child C2: live collections, TreeWalker state and the secondary
+        //   wrapper rows;
+        // - child C3: the events-modern-input tables and the
+        //   IntersectionObserver root; it also pins the transient queues
+        //   (MutationObserver records, slot changes, custom element
+        //   reactions) empty;
+        // - child C4: the mutation dispatcher, and the Range, NodeIterator and
+        //   Selection rows;
+        // - PR-0b (`#11-wasm-objects-lose-storage-across-bind-brackets`): the
+        //   IndexedDB state maps, the Cache handle names, the WebAssembly
+        //   stores and the `CryptoKey` rows.
+        //
         // The host bracket also unbinds while unwinding a Rust panic.
         // A later bracket must be able to start a fresh outer turn.
         #[cfg(feature = "engine")]
@@ -132,9 +148,9 @@ impl Vm {
             // previous DOM's cached wrapper.  Clearing them keeps
             // post-rebind lookups allocate-fresh.
             //
-            // Document teardown releases primary registrations. Rebinding to a
-            // different world without teardown can alias reused entity bits until
-            // the agent-scoped EcsDom World migration (B1).
+            // Document teardown releases primary registrations. A bind to
+            // another World is refused (`WorldBinding`), so a retained
+            // registration cannot alias reused entity bits.
             //
             // The Scope-owned `ServiceWorkerRegistration` / `ServiceWorker`
             // wrappers are ALSO retained (`#11-per-batch-unbind-document-
@@ -232,8 +248,8 @@ impl Vm {
             // a page's retained `ServiceWorkerRegistration` / `ServiceWorker`
             // wrapper stays a valid receiver across batches
             // (`#11-per-batch-unbind-document-lifetime-state`).  Survival is
-            // cross-DOM-safe: the keys are per-VM `ObjectId` / `String` and a
-            // live `Vm` only ever rebinds the SAME `EcsDom`.
+            // safe: the keys are per-VM `ObjectId` / `String`, and a `Vm` is
+            // refused at a bind to another World (`WorldBinding`).
             //
             // The wrapper-brand maps `sw_registration_states` /
             // `service_worker_states` (`ObjectId → scope`) SURVIVE too, in
@@ -319,11 +335,9 @@ impl Vm {
                 // `customElements.define()` SURVIVES the per-batch
                 // (BATCH-BIND) unbind and is visible to a later batch's
                 // upgrade / `whenDefined` (HTML §4.13.4/§4.13.5).
-                // Survival is cross-DOM-safe by construction: a live
-                // `Vm` only ever rebinds the SAME `EcsDom` (navigation
-                // allocates a NEW `Vm`, see `host/media_query.rs`), so
-                // the per-VM ctor `ObjectId`s ride the object heap
-                // validly across a same-DOM turn.
+                // Survival is safe: a `Vm` is refused at a bind to another
+                // World (`WorldBinding`), so the per-VM ctor `ObjectId`s ride
+                // the object heap validly across a turn.
                 // (`#11-per-batch-unbind-document-lifetime-state`; the
                 // grain migration to per-realm components rides
                 // agent-scoped EcsDom,
@@ -372,44 +386,9 @@ impl Vm {
             // batches AND drop a `visualViewport` resize listener registered in an
             // earlier batch — the next frame-drain producer would fire at a
             // freshly-allocated, listener-less singleton (Codex R4-B).
-            // These wrappers carry no per-origin / per-document payload in their
-            // internal brand slots (script-attached expandos are the exception —
-            // see Codex R11-2 below), so there is no internal state to scrub. The
-            // cross-DOM identity reset on an actual navigation is the world-id
-            // discriminator's job (`#11-wrapper-cache-cross-dom-discriminator`),
-            // not a per-batch cache clear.
-            // ⚠ SUPERSEDED 2026-06-30: world_id retracted → agent-scoped EcsDom
-            // World (PR #434 docs/plans/2026-06-agent-scoped-ecsdom-world.md §6);
-            // interim form unchanged until B1.
-            // Codex R6-A: a script-registered `visualViewport` resize listener
-            // therefore also survives unbind — but this is the SAME engine-wide
-            // property `window.addEventListener('resize', …)` already has: the
-            // Window global's `ObjectId` is the realm global (stable across the
-            // `unbind doc1 → bind doc2` navigation rebind, `HostData::window_entity`),
-            // and `vm_event_listeners` / `listener_store` are never cleared on
-            // unbind (GC-pruned only). So a navigation-time listener scrub for
-            // stable-identity globals (window + the payload-free singletons) is
-            // the SAME navigation-vs-batch discriminator the world-id slot owns
-            // (`#11-wrapper-cache-cross-dom-discriminator`) — NOT a VisualViewport-
-            // only unbind clear, which would re-drop the cross-batch listener
-            // (R4-B) and be a lone-outlier. S5-6 (the flip that first drives the
-            // VM producer in production) is the hard gate for landing that
-            // engine-wide scrub before the producer goes live.
-            // ⚠ SUPERSEDED 2026-06-30: nav-scrub-as-S5-6-hard-gate is RETRACTED
-            // (the flip is cross-DOM-neutral) — PR #434
-            // docs/plans/2026-06-agent-scoped-ecsdom-world.md §6.2.
-            // Codex R11-2: these singletons are `extensible` (spec-correct —
-            // `screen` / `visualViewport` accept expandos), so a script-attached
-            // own property (`screen.token = …`) ALSO survives unbind. That is
-            // per-document JS state, not a payload-free read — but it is again the
-            // SAME engine-wide leak `window.foo = …` has (the realm global
-            // survives the rebind), so it folds into the SAME world-id
-            // navigation-scrub (reset identity → drop expandos + listeners on a
-            // real navigation), not a screen/VV-only clear that would wipe the
-            // page's own state every batch.
-            // ⚠ SUPERSEDED 2026-06-30: nav-scrub-as-S5-6-hard-gate is RETRACTED
-            // (the flip is cross-DOM-neutral) — PR #434
-            // docs/plans/2026-06-agent-scoped-ecsdom-world.md §6.2.
+            // These singletons, their listeners and expandos live as long as
+            // the realm. A navigation builds a new `Vm`; binding another World
+            // is refused (`WorldBinding`), so no identity has to be reset here.
             // ── Wrapper-lifetime taxonomy (Codex #459 R1–R4; the SoT so each
             // field's class is not re-litigated per review round) ──
             //  1. REALM-STRUCTURAL singleton — the wrapper belongs to the

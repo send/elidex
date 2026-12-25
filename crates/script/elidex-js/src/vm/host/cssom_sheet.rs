@@ -281,8 +281,8 @@ impl VmInner {
 /// Brand-check a JS receiver and decode its branded payload via
 /// `decode`. `Illegal invocation` covers both "wrong receiver type" and
 /// "stale entity bits" — distinguishing the two is not observable
-/// (entity-bit decode failure only happens after a cross-EcsDom rebind
-/// where the wrapper itself is also unusable). Returning a single
+/// (a `Vm` is refused at a bind to another World, so decoded bits are always
+/// this World's). Returning a single
 /// TypeError matches the WebIDL §3.10 brand-check shape.
 fn require_branded<T>(
     ctx: &NativeContext<'_>,

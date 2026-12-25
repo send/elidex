@@ -994,11 +994,10 @@ pub enum ObjectKind {
     /// ≥1 pending undelivered record, NOT for-life; a never-observed /
     /// disconnected unreferenced observer is collectible and its binding-map row
     /// is sweep-pruned by the `instance` mark bit (`gc/prune.rs`).  `Vm::unbind`
-    /// drains each registry's per-observer target lists (so a rebind
-    /// to a different `EcsDom` cannot match a stale `Entity`) but
-    /// intentionally retains the binding maps (keyed by per-registry
-    /// monotonic `observer_id`, no cross-DOM aliasing risk) so a
-    /// retained `mo` / `ro` / `io` reference can re-observe after a
+    /// drains each registry's per-observer record queues but intentionally
+    /// retains the binding maps (keyed by per-registry monotonic
+    /// `observer_id`) so a retained `mo` / `ro` / `io` reference can
+    /// re-observe after a
     /// rebind with its callback intact.
     #[cfg(feature = "engine")]
     Observer {
@@ -1064,6 +1063,8 @@ pub enum ObjectKind {
     /// prunes `data_transfer_states` entries whose key was
     /// collected.  `Vm::unbind` additionally clears the entire
     /// state map because `drag_image_entity` is cross-DOM.
+    /// (No bind reaches another DOM since `WorldBinding`; child C3 of
+    /// `#11-unbind-clears-held-object-state` removes this clear.)
     #[cfg(feature = "engine")]
     DataTransfer,
     /// `DataTransferItem` wrapper (HTML §6.11.3.2).  Carries the
