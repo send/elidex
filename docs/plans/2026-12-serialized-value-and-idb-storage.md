@@ -482,7 +482,7 @@ its bytes, and the core layer would enumerate API-layer types. Rank: design prin
 | · HKDF, PBKDF2 | — | | |
 | · ECDSA, ECDH | `namedCurve` | String | |
 | · RSASSA-PKCS1-v1_5, RSA-PSS, RSA-OAEP | `modulusLength`, `publicExponent`, `hash` | Number, `Bytes`, String | |
-| | `usages` | String | [[usages]] in the order of `normalize_usages`, one space between two |
+| | `usages` | String | [[usages]] in the order of `normalize_usages`, one space between two; empty for no usage, as an ECDH public key has |
 | · material `Raw` | `raw` | `Secret` | |
 | · material `Ec` | `publicPoint`; `privateScalar` if there is one | `Secret` | |
 | · material `Rsa` | `spki`; `pkcs8` if there is one | `Secret` | |
@@ -498,7 +498,7 @@ unknown word, a missing or extra field or `usages` in another order included, is
 
 | Algorithm | `type` | Material |
 |---|---|---|
-| HMAC | secret | `raw` of ⌈`length` / 8⌉ bytes |
+| HMAC | secret | `raw` of ⌈`length` / 8⌉ bytes (`div_ceil`, as `length` + 7 may not fit) |
 | AES | secret | `length` 128, 192 or 256; `raw` of `length` / 8 bytes |
 | HKDF, PBKDF2 | secret | `raw` |
 | ECDSA, ECDH | public, or private exactly when `privateScalar` is there | `publicPoint` of 1 + 2 × `coordinate_len` bytes, `privateScalar` of `coordinate_len` |
@@ -847,13 +847,15 @@ missing mandatory field, a RegExp source that does not compile.
   the root or a second reference to it is found, and a graph of one object never allocates the map. (d) The run for
   the properties and the slots of the new object are sized before they are filled.
 - **Serializer: a view against the copied bytes.** After the buffer's node exists, the view's `byte_offset +
-  byte_length` is compared with the bytes that node holds; past their end it is a `DataCloneError`, as for a view that is
-  out of bounds (§2.7.4 step 15.1). The two can differ because the copy is made once: Wasm code that a getter calls can
+  byte_length` is compared with the number of bytes copied; past their end it is a `DataCloneError`, as for a view that is
+  out of bounds (§2.7.4 step 15.1). The serializer keeps that number beside the memo, by the buffer's node, as the
+  builder cannot be asked for it. The two can differ because the copy is made once: Wasm code that a getter calls can
   lengthen its memory after the copy, and a view made then is longer than the copy.
 - **Serializer: the transfer mode** (`check_pending_transfer`). Before the walk, one node is reserved for each buffer of
   the list and its source entered in the memo. The first buffer of the list is node 0, so its source is in the field of
   (c) above and not in the map: the test for a duplicate asks both, or `[b, b]` would pass. These nodes are never filled,
-  `finish` is never called, and the record is dropped with the refusal.
+  `finish` is never called, and the record is dropped with the refusal. Nothing was copied of them, so a view of one is
+  not compared with a copy.
 - **Rejected: recursion with the guard** as in `clone_recursive`: it keeps a `RangeError` at a depth the
   specification does not have. Rank: specification.
 - **Roots while serializing.** One stack scope for the whole operation. Every memoized source is pushed (a getter
@@ -1133,8 +1135,9 @@ Landed as #1330. The section is the plan it was built from.
   the storage bench, this build and the reference build in turn. If a line is passed at (ii), the work stops before
   (iii); if the bench is past its bound after (iii), it stops there. Either way neither PR merges, the breakdown goes to
   the program owner, and no second mechanism is added to get under the line. Every commit compiles without a warning:
-  until (iii), `serialized_value/mod.rs` declares the new modules under `#[cfg(test)]`, which the unit tests and the release test
-  binary of (ii) both have, and (iii) takes the attribute off. No `allow(dead_code)` is written.
+  until (iii), everything this PR adds to `serialized_value/mod.rs` (the modules, the alias, the functions that callers
+  will use and their `use` lines) is under `#[cfg(test)]`, which the unit tests and the release test binary of (ii) both
+  have, and (iii) takes the attribute off. No `allow(dead_code)` is written.
 - **Scope.** `vm/host/serialized_value/`: `mod.rs` (the private alias of the handle form, `impl StringHandle for
   StringId`, the functions callers use: §4.1; `StringId` gains `Default`), `serialize.rs`, `deserialize.rs`,
   `interfaces.rs` (the steps table; entries Blob and CryptoKey, which `clone_blob` and `clone_crypto_key` implement
@@ -1166,7 +1169,8 @@ Landed as #1330. The section is the plan it was built from.
   `stack_guard::ensure_stack`.
 - **`put` by depth, until S2b** (`MAX_JSON_DEPTH`, `vm/natives_json/mod.rs`, is 600 in a debug build and 1,000 in a
   release build). The three bands are today's; only the function that ends the second one changes, and with it the depth
-  at which that happens. S2b removes the table: every depth is stored.
+  at which that happens. The table holds for a value of kinds that JSON can store, whose key passes the check; for the
+  others see "Changed results". S2b removes the table: every depth is stored.
 
   | Nesting | Result | Ended today by | Ended after S2a-1 by |
   |---|---|---|---|
@@ -1178,21 +1182,26 @@ Landed as #1330. The section is the plan it was built from.
 
   | Value | Today | After | Why |
   |---|---|---|---|
-  | finite nesting deeper than the native stack, in `structuredClone` and `postMessage` | `RangeError` | equal | no recursion (§4.5) |
+  | finite nesting deeper than the native stack, in `structuredClone` and `postMessage` | `RangeError` | equal; with a value inside that cannot be cloned, `DataCloneError` | no recursion (§4.5) |
   | getters that return a new object without end | `RangeError` | the clone grows | §4.9; read, never run |
   | the depth at which the `DataCloneError` of `put` becomes a `RangeError` | `clone_recursive`'s | another | the table above |
+  | until S2b, `put`, `add` or `cursor.update` of a value deeper than the native stack that JSON cannot store in its outer levels (200,000 Maps, one in the other) | `RangeError` of the clone | `DataCloneError` | the clone succeeds, and `reject_non_json_storable` meets the kind first |
+  | the same calls on a value deeper than the native stack whose in-line key is missing or invalid | `RangeError` of the clone | `DataError` | the key check follows the clone and precedes the JSON refusal |
   | attributes of a cloned error's `message` | the source's | writable, non-enumerable, configurable | §2.7.7 steps 22.10–22.11 |
   | an own String `name` that is none of the seven (`"CompileError"`) | copied | the clone's `name` is `"Error"` | §2.7.4 step 18.2 |
   | an own `name` that is one of the six beside `Error`, enumerable | own and enumerable | own and hidden until E2 (§4.8): `Object.keys(clone)` has it no more | §2.7.7 step 22 defines no `name` |
+  | an own `name` that is one of the six, with other attributes (`Object.freeze(new TypeError())`) | the source's attributes | those the constructors give: writable, not enumerable, configurable | the same |
   | an own `name` `"Error"`, which `new Error()` has here | own | not own | the same |
   | a `name` that is inherited or an accessor and gives one of the six | the clone's `name` is `"Error"` | the resolved name | §2.7.4 steps 18.1–18.2 |
   | a view longer than the bytes copied of its buffer (§4.5) | a view past the end of the clone's buffer | `DataCloneError` | §2.7.4 step 15.1 |
   | a RegExp that does not compile again (§4.9) | equal | `RangeError` | the matcher is not in the record |
-  | until S2b, `put` with key path `name`, no key generator, of an Error whose clone is named `Error` | `DataCloneError` when the source has an own String `name` | `DataError`: the clone has no own `name` | order of `put`: step 11 precedes the JSON refusal |
+  | until S2b, `put` or `add` with key path `name` (or a path that ends there), no key generator, of an Error whose clone is named `Error` | `DataCloneError` when the source has an own String `name` | `DataError`: the clone has no own `name` | order of `put`: step 11 precedes the JSON refusal |
   | the same, of an Error named one of the six by an inherited `name` or an accessor | `DataError` | `DataCloneError`: the key is found, the value refused | the same |
 
-  In the last two rows a store with a key generator gives `DataCloneError` before and after. From S2b no Error has an
-  own `name` for the key path, so without a generator all of them are `DataError`.
+  In the last two rows a store with a key generator gives `DataCloneError` before and after. `cursor.update` compares the
+  key it finds with the cursor's, generator or not, so it changes in the same two ways wherever the key it finds was or
+  becomes the cursor's. From S2b no Error has an own `name` for the key path: without a generator, and in
+  `cursor.update`, all of them are `DataError`.
 - **Lines, by part** (read off `structured_clone.rs`, 876 lines at the base). Added: serializer 480 (the walk, the
   leading run and frames 330, the Error branch 60, buffers and views 60, the transfer mode 30); deserializer 340;
   steps of Blob 30 and CryptoKey 20 in the host; `serialized.rs` 170; callers, `check_pending_transfer` and the guard
@@ -1209,7 +1218,8 @@ Landed as #1330. The section is the plan it was built from.
      one. A NaN is compared with `Number.isNaN`, as the record keeps one bit pattern (§4.1). The bands of `put` run on a
      thread of 8 MiB (`on_thread`, `vm/tests/tests_stack_guard.rs`), so the result does not depend on the test runner:
      `MAX_JSON_DEPTH` + 1 levels give `DataCloneError`, 200,000 levels `RangeError` (42 bytes of stack a level, less than
-     any frame), and `structuredClone` of the latter is equal. For the RegExp row the test builds a record with a deeply
+     any frame), and `structuredClone` of the latter is equal: script builds and compares it by a loop, a level at a time,
+     as a comparison that recurses would end in a `RangeError` of its own. For the RegExp row the test builds a record with a deeply
      grouped source and deserializes it on a thread whose stack is too small to compile it.
   2. *Order, written first and unchanged by the switch.* An object whose getters log, nested in a Map inside an Array,
      logs each getter once in the order of HTML §2.7.4 step 28; an Error whose `name` getter and whose `message`'s
@@ -1233,7 +1243,8 @@ Landed as #1330. The section is the plan it was built from.
      T-CLONE-MEMO and T-CLONE-MSG-GC of `tests_error_data.rs`, and T-IDB-FAKE, T-IDB-SUB and T-IDB-MSG of
      `tests_indexeddb_value.rs`, pass unedited, but for two edits: T-CLONE-MSG's attribute assertion, and the `name`
      row of T-CLONE-ACC, which becomes `c.name === 'TypeError'` with one getter call and so holds after E2 too.
-  4. *Transfer.* `check_pending_transfer` keeps today's order and exception types: an invalid or duplicate
+  4. *Transfer.* A getter that throws after a view of a transferred buffer still gives its own error.
+     `check_pending_transfer` keeps today's order and exception types: an invalid or duplicate
      transferable (`DataCloneError`), then the serialize with its getters and errors, then a detached buffer
      (`DataCloneError`), then the VM-defined refusal. One test per position shows which error wins when two apply. The
      duplicates are `[b, b]` and `[a, b, b]`: the first is found through the field of node 0, the second in the memo.
@@ -1246,7 +1257,8 @@ Landed as #1330. The section is the plan it was built from.
      through `into_table`, `encode`, `decode` and `into_handles` before it is deserialized: the validation passes on
      everything the serializer wrote, and the second record encodes to the same bytes. The suite runs in a debug
      build, so the `debug_assert!` of §4.1 covers every other clone in it. `StringId`'s record is asserted not `Send`.
-  7. *CryptoKey and Blob* (§4.2). Every algorithm and form of material goes through fields and back equal; one refused
+  7. *CryptoKey and Blob* (§4.2). Every algorithm and form of material, the public ECDH key with no usage among them,
+     goes through fields and back equal; one refused
      field set per row of the refusal table, and per kind of defect in a field, is a `DataCloneError`; no byte of
      [[handle]] is in a field that is not `Secret`.
   8. The IndexedDB suite, `tests_structured_clone.rs`, `tests_error_data.rs` and the `postMessage` tests pass with
