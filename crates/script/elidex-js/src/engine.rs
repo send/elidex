@@ -514,14 +514,13 @@ impl HostDriver for ElidexJsEngine {
 
     #[allow(unsafe_code)]
     unsafe fn teardown_document(&mut self, ctx: &mut ScriptContext<'_>) {
-        // Bind so the realtime force-close (needs the live `NetworkHandle` + the
-        // `is_bound()` gate) and the worker wrapper-uncache (needs wrapper access)
-        // run WHILE BOUND; `Vm::teardown_document` calls `unbind()` itself as its
-        // final step, leaving the VM unbound.
+        // Inside the one bracket form, so a panic in the release leaves the VM
+        // unbound like any other bracket. The release runs WHILE BOUND: the
+        // realtime force-close is gated on `is_bound()`.
         // SAFETY: forwarded from `HostDriver::teardown_document`'s `# Safety`
-        // contract — `ctx` stays valid + unaliased for this call.
-        unsafe { self.bind(ctx) };
-        self.vm.teardown_document();
+        // contract — `ctx` stays valid + unaliased for this call, and the
+        // closure does not touch it.
+        unsafe { self.with_bound(ctx, |engine, _| engine.vm.release_document_state()) }
     }
 
     #[allow(unsafe_code)]
