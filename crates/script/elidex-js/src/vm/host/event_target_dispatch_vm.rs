@@ -8,8 +8,8 @@
 //!
 //! Split from [`super::event_target_dispatch`] to keep both files under the
 //! repo's ~1000-line convention.  A `VmObject` has no DOM-tree / shadow
-//! presence, so there is no retarget / element-wrapper materialization
-//! here: the propagation path is the §2.7 get-the-parent chain
+//! presence. A Node relatedTarget is retargeted outside every shadow tree.
+//! The propagation path is the §2.7 get-the-parent chain
 //! ([`vm_event_parent`]) — flat (at-target only) for `AbortSignal` /
 //! `WebSocket` / `EventSource` / `FileReader`, the
 //! `IDBRequest → IDBTransaction → IDBDatabase` chain for IndexedDB —
@@ -106,12 +106,13 @@ pub(in crate::vm) fn vm_path_has_listener(
 }
 
 /// Freeze the VM parent chain without keeping any listener borrows.
-fn vm_path(vm: &VmInner, target_id: ObjectId) -> Vec<ObjectId> {
+fn vm_path(vm: &VmInner, target_id: ObjectId, related: Option<ObjectId>) -> Vec<ObjectId> {
     // Ancestor chain, target → root.
     let mut chain = vec![target_id];
     let mut cur = target_id;
     while let Some(parent) = vm_event_parent(vm, cur) {
-        if chain.len() >= VM_DISPATCH_MAX_DEPTH {
+        // DOM §2.9 step 6.9.7. IDB parents are neither Window nor Node.
+        if Some(parent) == related || chain.len() >= VM_DISPATCH_MAX_DEPTH {
             break;
         }
         chain.push(parent);
@@ -190,7 +191,20 @@ pub(super) fn dispatch_vm_event(
     };
     let event_type = ctx.vm.strings.get_utf8(type_sid);
 
-    let path = vm_path(ctx.vm, target_id);
+    // DOM §2.9 steps 4 and 6. Each VM invocation target is outside all
+    // shadow trees, so each adjustment has the same frozen result.
+    if let Some(node) = ctx.vm.event_state_mut(event_id).related.node() {
+        if let Some(host) = ctx.host_if_bound() {
+            let adjusted = elidex_script_session::event_dispatch::retarget_against(
+                host.dom_shared(),
+                node,
+                None,
+            );
+            ctx.vm.set_event_related_target(event_id, Some(adjusted));
+        }
+    }
+    let related = ctx.vm.event_state_mut(event_id).related.object();
+    let path = vm_path(ctx.vm, target_id, related);
 
     // §2.9: `target` is set for the whole dispatch and stays observable
     // after — the VM object itself (no element wrapper).

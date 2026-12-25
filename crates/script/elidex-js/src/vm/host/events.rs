@@ -3,9 +3,12 @@
 
 #![cfg(feature = "engine")]
 
+use elidex_plugin::EventPayload;
 use elidex_script_session::event_dispatch::{DispatchEvent, DispatchFlags};
 
-use super::super::event_state::{EventInterface, EventState};
+use super::super::event_state::{
+    EventDetail, EventInterface, EventState, MouseData, MouseExtra, RelatedTarget,
+};
 use super::super::natives_event::{
     native_event_attribute, native_event_composed_path, native_event_prevent_default,
     native_event_stop_immediate_propagation, native_event_stop_propagation,
@@ -25,7 +28,6 @@ fn event_kind(
     init: EventInit,
     flags: DispatchFlags,
     passive: bool,
-    related: Option<u64>,
 ) -> ObjectKind {
     ObjectKind::Event {
         state: Box::new(state),
@@ -38,7 +40,6 @@ fn event_kind(
         propagation_stopped: flags.propagation_stopped,
         immediate_propagation_stopped: flags.immediate_propagation_stopped,
         composed_path: None,
-        related_target_bits: related.map(|bits| (bits, bits)),
     }
 }
 
@@ -59,50 +60,22 @@ impl VmInner {
         }
     }
 
-    /// DOM §2.9 invoke step 4 updates the internal endpoint. Only refresh
-    /// its JS mirror if the constructor's own data property is still intact.
+    /// DOM §2.9 invoke step 4. No page property participates in dispatch.
     pub(super) fn set_event_related_target(
         &mut self,
         event: ObjectId,
         entity: Option<elidex_ecs::Entity>,
     ) {
-        let ObjectKind::Event {
-            related_target_bits,
-            ..
-        } = &mut self.get_object_mut(event).kind
-        else {
-            return;
-        };
-        let next = entity.map(|e| e.to_bits().get());
-        let Some(&(_, last)) = related_target_bits.as_ref() else {
-            return;
-        };
-        *related_target_bits = next.map(|bits| (bits, last));
-        if Some(last) == next {
-            return;
-        }
-        let key = PropertyKey::String(self.well_known.related_target);
-        let Some((PropertyValue::Data(JsValue::Object(current)), PropertyAttrs::WEBIDL_RO)) =
-            self.get_object(event).storage.get(key, &self.shapes)
-        else {
-            return;
-        };
-        if !matches!(self.get_object(*current).kind, ObjectKind::HostObject { entity_bits } if entity_bits == last)
-        {
-            return;
-        }
-        let value = entity.map_or(JsValue::Null, |e| {
-            JsValue::Object(self.create_element_wrapper(e))
-        });
-        if write_event_data(self, event, key, value) {
-            if let ObjectKind::Event {
-                related_target_bits,
-                ..
-            } = &mut self.get_object_mut(event).kind
-            {
-                *related_target_bits = next.map(|bits| (bits, bits));
+        let related = match entity {
+            Some(node) => {
+                if self.event_state_mut(event).related.node() == Some(node) {
+                    return;
+                }
+                RelatedTarget::Node(node, self.create_element_wrapper(node))
             }
-        }
+            None => RelatedTarget::Absent,
+        };
+        self.event_state_mut(event).related = related;
     }
 
     /// Web IDL §3.7.3, §3.7.6 and DOM §2.2. Install attributes before operations.
@@ -210,11 +183,41 @@ impl VmInner {
             cancelable: event.cancelable,
             composed: event.composed,
         };
-        let related = match &event.payload {
-            elidex_plugin::EventPayload::Focus(f) => f.related_target,
-            _ => None,
-        };
-        let kind = event_kind(state, type_sid, init, event.flags, passive, related);
+        if matches!(
+            event.payload,
+            EventPayload::Mouse(_)
+                | EventPayload::Wheel(_)
+                | EventPayload::Keyboard(_)
+                | EventPayload::Focus(_)
+                | EventPayload::Input(_)
+                | EventPayload::Composition(_)
+        ) {
+            state.view = JsValue::Object(g.global_object);
+            state.detail = EventDetail::Ui(elidex_plugin::UiEventData::default());
+        }
+        match &event.payload {
+            EventPayload::Mouse(base) => {
+                state.mouse = Some(Box::new(MouseData {
+                    base: base.clone(),
+                    extra: MouseExtra::None,
+                }));
+            }
+            EventPayload::Wheel(data) => {
+                state.mouse = Some(Box::new(MouseData {
+                    base: elidex_plugin::MouseEventInit::default(),
+                    extra: MouseExtra::Wheel(data.clone()),
+                }));
+            }
+            EventPayload::Focus(data) => {
+                if let Some(node) = data.related_target.and_then(elidex_ecs::Entity::from_bits) {
+                    let wrapper = g.create_element_wrapper(node);
+                    g.stack.push(JsValue::Object(wrapper));
+                    state.related = RelatedTarget::Node(node, wrapper);
+                }
+            }
+            _ => {}
+        }
+        let kind = event_kind(state, type_sid, init, event.flags, passive);
         let id = g.publish_event(layout, prototype, kind, slots);
         if !event.composed_path.is_empty() {
             g.stack.push(JsValue::Object(id));
@@ -247,7 +250,7 @@ impl VmInner {
             is_trusted,
             self.start_instant.elapsed().as_secs_f64() * 1000.0,
         );
-        let kind = event_kind(state, type_sid, init, DispatchFlags::default(), false, None);
+        let kind = event_kind(state, type_sid, init, DispatchFlags::default(), false);
         let mut slots = Vec::with_capacity(1 + payload.len());
         slots.push(self.trust_accessor());
         slots.extend(payload);
@@ -272,21 +275,19 @@ impl VmInner {
         )
     }
 
-    /// Keep the validated input for path construction until the UI migration.
+    /// Preserve the validated wrapper even for a non-Node EventTarget.
     pub(super) fn seed_related_target(&mut self, id: ObjectId, related: JsValue) {
         let JsValue::Object(other) = related else {
             return;
         };
-        let ObjectKind::HostObject { entity_bits } = self.get_object(other).kind else {
-            return;
+        let endpoint = match self.get_object(other).kind {
+            ObjectKind::HostObject { entity_bits } => RelatedTarget::Node(
+                elidex_ecs::Entity::from_bits(entity_bits).expect("validated related target"),
+                other,
+            ),
+            _ => RelatedTarget::Other(other),
         };
-        if let ObjectKind::Event {
-            related_target_bits,
-            ..
-        } = &mut self.get_object_mut(id).kind
-        {
-            *related_target_bits = Some((entity_bits, entity_bits));
-        }
+        self.event_state_mut(id).related = endpoint;
     }
 
     pub(super) fn event_state_mut(&mut self, id: ObjectId) -> &mut EventState {
@@ -373,7 +374,6 @@ impl VmInner {
             prototype: Some(event_proto),
             extensible: true,
         });
-        // Until the UI migration, own detail shadows the fallback getter.
         self.install_accessor_pair(
             proto_id,
             self.well_known.detail,
@@ -681,40 +681,28 @@ fn native_custom_event_constructor(
         .expect("precomputed_event_shapes missing — register_globals did not run")
         .custom_event;
     let mode = ctx.mode;
-    let payload_slots = vec![PropertyValue::Data(detail)];
-    let id = ctx.vm.create_fresh_event_object(
-        this,
-        type_sid,
-        base,
-        shape_id,
-        payload_slots,
-        false,
-        mode,
-    );
+    let mut vm = ctx.vm.push_temp_root(detail);
+    let id = vm.create_fresh_event_object(this, type_sid, base, shape_id, Vec::new(), false, mode);
+    vm.event_state_mut(id).detail = EventDetail::Custom(detail);
     Ok(JsValue::Object(id))
 }
 
-/// `get CustomEvent.prototype.detail` — fallback accessor for
-/// subclass instances (or direct prototype reads) that don't carry
-/// the `detail` own-data slot.  Most instances hit the own property
-/// first and never reach this getter.
+/// DOM §2.4 CustomEvent.detail holds an arbitrary value.
 fn native_custom_event_get_detail(
-    _ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    Ok(JsValue::Undefined)
-}
-
-// ---------------------------------------------------------------------
-// Only relatedTarget still has a data mirror until the UI migration.
-fn write_event_data(vm: &mut VmInner, event: ObjectId, key: PropertyKey, value: JsValue) -> bool {
-    let Some((PropertyValue::Data(slot), PropertyAttrs::WEBIDL_RO)) = vm.objects[event.0 as usize]
-        .as_mut()
-        .and_then(|obj| obj.storage.get_mut(key, &vm.shapes))
-    else {
-        return false;
+    let id = require_event_subclass_receiver(
+        ctx,
+        this,
+        EventInterface::Custom,
+        "CustomEvent",
+        || "detail",
+        BrandCheckKind::Attribute("read"),
+    )?;
+    let EventDetail::Custom(value) = ctx.vm.event_state_mut(id).detail else {
+        unreachable!("validated CustomEvent")
     };
-    *slot = value;
-    true
+    Ok(value)
 }

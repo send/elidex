@@ -60,7 +60,8 @@ pub use error::ParseError;
 pub use event_types::{
     AnimationEventInit, ClipboardEventInit, CloseEventInit, CompositionEventInit, EventPayload,
     EventPhase, FocusEventInit, HashChangeEventInit, InputEventInit, KeyboardEventInit,
-    MouseEventInit, PageTransitionEventInit, TransitionEventInit, WheelEventInit,
+    MouseEventInit, PageTransitionEventInit, PointerEventData, TransitionEventInit, UiEventData,
+    WheelEventInit,
 };
 pub use ipc_channel::{IpcChannel, IpcRecvTimeoutError, IpcSendError, IpcTryRecvError};
 pub use js_value::JsValue;

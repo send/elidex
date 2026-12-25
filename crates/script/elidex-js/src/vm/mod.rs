@@ -1508,22 +1508,10 @@ pub(crate) struct VmInner {
     /// `register_custom_event_global` during `register_globals`.
     #[cfg(feature = "engine")]
     pub(crate) custom_event_prototype: Option<ObjectId>,
-    /// `UIEvent.prototype` (UI Events §3.1).  Chains to
-    /// [`Self::event_prototype`].  `view` / `detail` are own-data slots on
-    /// every UIEvent-family instance (constructed via `new UIEvent` or
-    /// any descendant ctor), kept in shape slot 9 / 10 so reads hit
-    /// the own-property fast path.  `UIEvent.prototype` itself carries
-    /// no instance state — it's the chain anchor for MouseEvent /
-    /// KeyboardEvent / FocusEvent / InputEvent.  `None` until
-    /// `register_ui_event_global()` runs during `register_globals()`.
+    /// `UIEvent.prototype`. Declares the view and detail getters.
     #[cfg(feature = "engine")]
     pub(crate) ui_event_prototype: Option<ObjectId>,
-    /// `MouseEvent.prototype` (UI Events §5.1).  Chains to
-    /// [`Self::ui_event_prototype`].  MouseEvent instances have `view` /
-    /// `detail` + 13 mouse-specific slots (clientX/Y, button, buttons,
-    /// altKey/ctrlKey/metaKey/shiftKey, screenX/Y, movementX/Y,
-    /// relatedTarget) as own-data, matching WebIDL `[Unforgeable]`
-    /// reflection.  `None` until `register_mouse_event_global()` runs.
+    /// `MouseEvent.prototype`. Declares coordinate, modifier, button and relatedTarget getters.
     #[cfg(feature = "engine")]
     pub(crate) mouse_event_prototype: Option<ObjectId>,
     /// `KeyboardEvent.prototype` (UI Events §7.1).  Chains to
@@ -1533,8 +1521,7 @@ pub(crate) struct VmInner {
     /// `register_keyboard_event_global()` runs.
     #[cfg(feature = "engine")]
     pub(crate) keyboard_event_prototype: Option<ObjectId>,
-    /// `FocusEvent.prototype` (UI Events §6.1).  Chains to
-    /// [`Self::ui_event_prototype`].  Adds `relatedTarget` own-data slot.
+    /// `FocusEvent.prototype`. Declares its own relatedTarget getter.
     #[cfg(feature = "engine")]
     pub(crate) focus_event_prototype: Option<ObjectId>,
     /// `InputEvent.prototype` (UI Events §8.1).  Chains to
@@ -1619,10 +1606,7 @@ pub(crate) struct VmInner {
     /// `message` shape).
     #[cfg(feature = "engine")]
     pub(crate) message_event_prototype: Option<ObjectId>,
-    /// `WheelEvent.prototype` (UI Events §5.5).  Chains to
-    /// [`Self::mouse_event_prototype`].  Adds `deltaX` / `deltaY` / `deltaZ` /
-    /// `deltaMode` own-data slots beyond the MouseEvent base, plus
-    /// DOM_DELTA_* constants installed as static fields on the prototype.
+    /// `WheelEvent.prototype`. Declares delta getters and DOM_DELTA_* constants.
     #[cfg(feature = "engine")]
     pub(crate) wheel_event_prototype: Option<ObjectId>,
     /// `PageTransitionEvent.prototype` (HTML §7.10.1.7.4).  Chains to
@@ -1631,16 +1615,10 @@ pub(crate) struct VmInner {
     #[cfg(feature = "engine")]
     pub(crate) page_transition_event_prototype: Option<ObjectId>,
     // -- D-9 events-modern-input (slot #11-events-modern-input) --
-    /// `PointerEvent.prototype` (UI Events Pointer §6).  Chains to
-    /// [`Self::mouse_event_prototype`].  Adds 12 own-data slots (pointerId
-    /// / width / height / pressure / tangentialPressure / tiltX /
-    /// tiltY / twist / altitudeAngle / azimuthAngle / pointerType /
-    /// isPrimary), plus `getCoalescedEvents()` / `getPredictedEvents()`
-    /// stub methods that return fresh empty Arrays per call.
+    /// `PointerEvent.prototype`. Declares pointer getters and the coalesced and predicted event methods.
     #[cfg(feature = "engine")]
     pub(crate) pointer_event_prototype: Option<ObjectId>,
-    /// `DragEvent.prototype` (HTML DnD §6.4).  Chains to
-    /// [`Self::mouse_event_prototype`].  Adds `dataTransfer` own-data slot.
+    /// `DragEvent.prototype`. Declares the dataTransfer getter.
     #[cfg(feature = "engine")]
     pub(crate) drag_event_prototype: Option<ObjectId>,
     /// `TouchEvent.prototype` (Touch Events §5).  Chains to

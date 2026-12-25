@@ -76,6 +76,7 @@ fn bench_mouse(c: &mut Criterion) {
             ctrl_key: true,
             meta_key: false,
             shift_key: false,
+            ..Default::default()
         }),
         el,
     );
