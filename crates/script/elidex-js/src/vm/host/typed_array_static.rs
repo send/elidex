@@ -113,9 +113,9 @@ fn require_subclass_ctor(
         )));
     }
     // TypedArrayCreateFromConstructor (§23.2.4.1 step 1) calls Construct. Bound
-    // `[[Construct]]` (§10.4.1.2) prepends bound arguments in step 4 and delegates
-    // in step 6. The VM unwraps only for kind discovery and reads the original wrapper
-    // prototype. Use Uint8Array.of.call(Bound, ...) for this VM.
+    // `[[Construct]]` (§10.4.1.2) replaces newTarget with the target in step 5, when
+    // newTarget is the bound function itself, as it is here. The VM unwraps a bound
+    // receiver for both the element kind and the `prototype` read.
     resolve_typed_array_constructor_in_chain(ctx, ctor_id)?.ok_or_else(|| {
         VmError::type_error(format!(
             "Failed to execute '{method}' on 'TypedArray': this is not a TypedArray constructor"
@@ -123,9 +123,10 @@ fn require_subclass_ctor(
     })
 }
 
-/// A constructor explicitly linked to Uint8Array resolves to Uint8. For a bound receiver, use
-/// Uint8Array.of.call(Bound, ...). Instance identity depends on the resolved prototype and its
-/// constructor property. The prototype walk has no depth cap; bound-target admission does.
+/// A constructor explicitly linked to Uint8Array resolves to Uint8. A bound receiver is
+/// unwrapped first, and `prototype` is read from the target (§10.4.1.2 step 5). Instance
+/// identity depends on the resolved prototype and its constructor property. The prototype
+/// walk has no depth cap; bound-target admission does.
 fn resolve_typed_array_constructor_in_chain(
     ctx: &mut NativeContext<'_>,
     ctor_id: ObjectId,
@@ -139,7 +140,7 @@ fn resolve_typed_array_constructor_in_chain(
         }
         visited.push(id);
         if let Some(ek) = ctor_to_element_kind(ctx.vm, id) {
-            let proto_override = receiver_prototype(ctx, ctor_id)?;
+            let proto_override = receiver_prototype(ctx, chain_start)?;
             return Ok(Some((ek, proto_override)));
         }
         current = ctx.vm.get_object(id).prototype;
@@ -150,7 +151,7 @@ fn resolve_typed_array_constructor_in_chain(
 /// SpeciesConstructor steps 2 and 5 select the default. The inherited species getter returns
 /// this and takes the explicit constructor branch. For a built-in, Construct reaches
 /// AllocateTypedArray and GetPrototypeFromConstructor. The VM approximates this using its
-/// family walk and original-constructor prototype read. Linked subclass identity does not
+/// family walk and a prototype read from the unbound constructor. Linked subclass identity does not
 /// establish execution of its constructor or species result validation.
 /// (TypedArraySpeciesCreate §23.2.4.3.) The missing constructor invocation is tracked by
 /// `#11-vm-typed-array-create-construct`.
