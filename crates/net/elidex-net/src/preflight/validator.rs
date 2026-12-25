@@ -56,7 +56,7 @@ pub fn validate_preflight_response(
     let allow_headers_raw =
         extract_single_header_or_fail_closed(&resp.headers, "access-control-allow-headers")?;
     let allowed_headers = parse_header_list(allow_headers_raw.as_deref(), credentialed)?;
-    headers_must_be_allowed(&orig.headers, allowed_headers.as_ref())?;
+    headers_must_be_allowed(&orig.headers, allowed_headers.as_deref())?;
 
     // Max-Age (single-valued integer, extracted per WHATWG Fetch
     // §4.8 step 7.8 "extracting header list values").  elidex fails
@@ -100,7 +100,7 @@ pub fn validate_actual_against_allowance(
         ));
     }
     method_must_be_allowed(&orig.method, allowance.allowed_methods.as_ref())?;
-    headers_must_be_allowed(&orig.headers, allowance.allowed_headers.as_ref())?;
+    headers_must_be_allowed(&orig.headers, allowance.allowed_headers.as_deref())?;
     Ok(())
 }
 
@@ -236,19 +236,14 @@ fn method_must_be_allowed(
     ))
 }
 
-/// Check that every author-specified non-safelisted header is in
-/// the parsed allow-headers list (or the list is `None`).
-/// Safelisted headers are always allowed regardless of ACAH (spec
-/// §4.8 step 7.7).
+/// Fetch §4.8 steps 8.6–8.7. A CORS non-wildcard request-header
+/// name requires an explicit match, including on cache reuse.
 fn headers_must_be_allowed(
     actual_headers: &[(String, String)],
-    allowed_headers: Option<&Vec<String>>,
+    allowed_headers: Option<&[String]>,
 ) -> Result<(), NetError> {
-    let Some(list) = allowed_headers else {
-        return Ok(());
-    };
     for (name, value) in actual_headers {
-        // Skip safelisted headers (always allowed, §4.8 step 7.7)
+        // Skip safelisted headers (always allowed, §4.8 step 8.7)
         // AND broker-injected ones (`Origin` / `Referer` etc. —
         // not author-specified, so they don't participate in the
         // ACAH allow-list check).  Otherwise compliant servers
@@ -257,8 +252,11 @@ fn headers_must_be_allowed(
         if !is_non_safelisted_author_header(name, value) {
             continue;
         }
-        let lower = name.to_ascii_lowercase();
-        if !list.iter().any(|h| h == &lower) {
+        let allowed = match allowed_headers {
+            Some(list) => list.iter().any(|h| h.eq_ignore_ascii_case(name)),
+            None => !name.eq_ignore_ascii_case("authorization"),
+        };
+        if !allowed {
             return Err(NetError::new(
                 NetErrorKind::CorsBlocked,
                 format!("preflight: header '{name}' not in Access-Control-Allow-Headers"),
@@ -888,5 +886,36 @@ mod tests {
             max_age: Duration::from_mins(1),
         };
         assert!(validate_actual_against_allowance(&r, &allowance).is_ok());
+    }
+
+    #[test]
+    fn fetch_filter_non_wildcard_name_requires_explicit_entry() {
+        let request = req_with(
+            "GET",
+            "https://api.other.com/",
+            "https://example.com/",
+            vec![("aUtHoRiZaTiOn".into(), "example".into())],
+        );
+        let reply = |allowed| {
+            resp(
+                204,
+                vec![
+                    ("Access-Control-Allow-Origin", "https://example.com"),
+                    ("Access-Control-Allow-Headers", allowed),
+                ],
+            )
+        };
+        for names in ["Authorization", "*, AUTHORIZATION"] {
+            let entry = validate_preflight_response(&request, &reply(names)).unwrap();
+            validate_actual_against_allowance(&request, &entry).unwrap();
+        }
+        let mut ordinary = request.clone();
+        ordinary.headers = vec![("X-Custom".into(), "ok".into())];
+        let wildcard = reply("*");
+        let entry = validate_preflight_response(&ordinary, &wildcard).unwrap();
+        validate_actual_against_allowance(&ordinary, &entry).unwrap();
+        let fresh = validate_preflight_response(&request, &wildcard);
+        let cached = validate_actual_against_allowance(&request, &entry);
+        assert_eq!((fresh.is_err(), cached.is_err()), (true, true));
     }
 }
