@@ -412,6 +412,28 @@ fn percentage_in_a_content_sized_column_item() {
     ]);
 }
 
+/// A maximum makes the height of a column no definite one (CSS Flexbox 1 §9.8 item 1), so the
+/// scroll container is as high as its content. Without a minimum of its own, the item is not
+/// smaller than that (§4.5); with `min-height: 0` it shrinks, and the box overflows it.
+#[test]
+fn percentage_below_a_maximum_of_the_column() {
+    const BOX: &str = "{*height:100%;overflow:auto{height:500px}}}";
+    let [automatic, zero] = ["", "min-height:0"]
+        .map(|item| format!("*COLUMN;width:100px;max-height:300px{{*{item}{BOX}"));
+    check_boxes(&[
+        (
+            "an automatic minimum",
+            automatic.as_str(),
+            &[[0., 100., 300.], [0., 100., 500.], [0., 100., 500.]],
+        ),
+        (
+            "no minimum",
+            zero.as_str(),
+            &[[0., 100., 300.], [0., 100., 300.], [0., 100., 500.]],
+        ),
+    ]);
+}
+
 /// The item is a container itself: its height is no reference for its own items either.
 #[test]
 fn percentage_in_a_nested_column() {
