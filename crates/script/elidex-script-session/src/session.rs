@@ -15,6 +15,9 @@ use crate::types::{ComponentKind, JsObjectRef, ReadyState};
 pub struct CssomSheetState {
     pub parsed: Stylesheet,
     pub snapshot_version: u64,
+    /// Keep the allocation alive for identity comparison, even when a
+    /// replacement link source starts at the same version.
+    pub link_source: Option<std::sync::Arc<str>>,
 }
 
 /// CSSOM §6.4. A deleted rule keeps the subtree below it, independently

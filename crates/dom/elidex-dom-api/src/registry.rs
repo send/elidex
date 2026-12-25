@@ -510,6 +510,10 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     reg("stylesheet.insertRule", Box::new(super::InsertRule));
     reg("stylesheet.deleteRule", Box::new(super::DeleteRule));
     reg("rule.cssText.get", Box::new(super::RuleCssText));
+    reg(
+        "rule.selectorText.set",
+        Box::new(super::cssom_sheet::SetRuleSelectorText),
+    );
     reg("rule.selectorText.get", Box::new(super::RuleSelectorText));
     reg(
         "rule.style.getPropertyValue",

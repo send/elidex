@@ -52,6 +52,27 @@ impl crate::CssRule {
         crate::selector::serialize_group(&self.selectors)
     }
 
+    /// CSSOM §6.4.3 selectorText setter, steps 1–3. Replace only the
+    /// prelude. An invalid group or an identical list leaves source intact.
+    pub fn set_selector_text(&mut self, text: &str) -> bool {
+        let Ok(selectors) = crate::parse_selector_from_str(text) else {
+            return false;
+        };
+        if self.selectors == selectors {
+            return false;
+        }
+        let selector_text = crate::selector::serialize_group(&selectors)
+            .expect("author selectors have no UA namespace guards");
+        let body = self
+            .source_text
+            .strip_prefix(&self.selector_text)
+            .expect("the captured prelude starts the rule source");
+        self.source_text = format!("{selector_text}{body}");
+        self.selector_text = selector_text;
+        self.selectors = selectors;
+        true
+    }
+
     /// CSSOM §6.4, serialize a CSS style rule, step 1. Preserve the
     /// standalone declaration body until declaration serialization is shared.
     #[must_use]
