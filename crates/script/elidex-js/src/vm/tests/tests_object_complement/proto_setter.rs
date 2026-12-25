@@ -35,11 +35,8 @@ fn primitive_defines_nothing_and_preserves_order() {
 
 #[test]
 fn proto_value_skips_named_evaluation() {
-    // The ordinary-function name slot owns creation of the name property.
-    // Compare with an anonymous value outside any naming context.
     let src = "const p=Object.getPrototypeOf({__proto__:function(){}});
-               typeof p==='function' && p.name===(function(){}).name &&
-               (p.name===undefined || p.name==='')";
+               typeof p==='function' && p.name===''";
     let script = compile_script(src).unwrap();
     let output = crate::bytecode::disasm::disassemble_script(&script);
     assert!(output.contains("SetLiteralPrototype"));

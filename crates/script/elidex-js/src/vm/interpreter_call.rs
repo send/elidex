@@ -371,7 +371,7 @@ impl VmInner {
         // construct paths.
         let compiled = self.get_compiled(func_id);
         if compiled.is_class_ctor {
-            let name = compiled.name.as_deref().unwrap_or("");
+            let name = self.strings.get_utf8(self.initial_function_name(func_id));
             let msg = if name.is_empty() {
                 "Class constructor cannot be invoked without 'new'".to_string()
             } else {
@@ -534,7 +534,9 @@ impl VmInner {
         // `construct_synchronous`) pass [`CallMode::Construct`] and so
         // bypass this guard.
         if compiled.is_class_ctor && !mode.is_construct() {
-            let name = compiled.name.as_deref().unwrap_or("");
+            let name = self
+                .strings
+                .get_utf8(self.initial_function_name(callee.func_id));
             let msg = if name.is_empty() {
                 "Class constructor cannot be invoked without 'new'".to_string()
             } else {

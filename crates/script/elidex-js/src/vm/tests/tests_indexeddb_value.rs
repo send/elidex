@@ -36,23 +36,6 @@ fn add_cyclic_value_throws_data_clone_error() {
 }
 
 #[test]
-fn date_is_not_a_valid_key() {
-    with_vm(|vm| {
-        // §7.4 admits Date keys, but index keys are read from the stored JSON
-        // and a result key has no Date form (see `host/indexeddb/value.rs`) —
-        // deferred to `#11-idb-binary-key`.  Until the backend lands, the VM now has a
-        // `Date` builtin, so a Date key is reachable and must be a DataError
-        // rather than an explicit-key-only half-support.  Exercised
-        // synchronously via `indexedDB.cmp` → `js_to_idb_key`.
-        assert!(eval_bool(
-            vm,
-            "(() => { try { indexedDB.cmp(new Date(1000), new Date(2000)); return false; } \
-             catch (e) { return e.name === 'DataError'; } })()"
-        ));
-    });
-}
-
-#[test]
 fn add_date_value_throws_data_clone_error() {
     with_vm(|vm| {
         // A Date is structured-cloneable but not JSON-representable: the
@@ -95,26 +78,6 @@ fn add_with_explicit_key_on_inline_store_throws_sync_data_error() {
         )
         .unwrap();
         assert_eq!(eval_string(vm, "globalThis.__err"), "DataError");
-    });
-}
-
-#[test]
-fn lone_surrogate_string_key_is_rejected() {
-    with_vm(|vm| {
-        // R9 #4: an unpaired-surrogate string key has no UTF-8 representation
-        // and would alias under the backend's UTF-8 key storage — reject with
-        // DataError rather than lossy-convert.
-        assert!(eval_bool(
-            vm,
-            "(() => { try { indexedDB.cmp('\\uD800', 'a'); return false; } \
-             catch (e) { return e.name === 'DataError'; } })()"
-        ));
-        // A well-formed surrogate pair (😀) is a valid key — no false reject.
-        assert!(eval_bool(
-            vm,
-            "(() => { try { indexedDB.cmp('\\uD83D\\uDE00', 'a'); return true; } \
-             catch (e) { return false; } })()"
-        ));
     });
 }
 

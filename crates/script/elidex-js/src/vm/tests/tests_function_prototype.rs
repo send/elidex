@@ -294,50 +294,20 @@ fn bind_length_reflects_remaining_params() {
 }
 
 #[test]
-fn bind_length_coerces_string_length_via_to_number() {
-    // This test covers the VM's coercion of nonnumeric length values.
-    // ECMA-262 §20.2.3.2 steps 4–6 specify zero for non-Number values.
-    assert_eq!(
-        super::eval_number(
-            "function f() {} \
-             Object.defineProperty(f, 'length', \
-                 {value: '5', configurable: true}); \
-             f.bind(null).length;"
-        ),
-        5.0
-    );
-    // Boolean → ToNumber → 1.
-    assert_eq!(
-        super::eval_number(
-            "function f() {} \
-             Object.defineProperty(f, 'length', \
-                 {value: true, configurable: true}); \
-             f.bind(null).length;"
-        ),
-        1.0
-    );
-    // Non-parseable string → NaN → 0 per ToIntegerOrInfinity.
-    assert_eq!(
-        super::eval_number(
-            "function f() {} \
-             Object.defineProperty(f, 'length', \
-                 {value: 'nope', configurable: true}); \
-             f.bind(null).length;"
-        ),
-        0.0
-    );
-}
-
-#[test]
-fn bind_length_symbol_propagates_type_error() {
-    // The VM coerces the Symbol length and throws TypeError. ECMA-262
-    // §20.2.3.2 steps 4–6 specify a bound length of zero for this value.
-    super::eval_throws(
-        "function f() {} \
-         Object.defineProperty(f, 'length', \
-             {value: Symbol(), configurable: true}); \
-         f.bind(null);",
-    );
+fn bind_length_is_zero_for_a_non_number_length() {
+    // §20.2.3.2 step 6.b: only a Number target length is counted.
+    for value in ["'5'", "true", "'nope'", "Symbol()"] {
+        assert_eq!(
+            super::eval_number(&format!(
+                "function f() {{}} \
+                 Object.defineProperty(f, 'length', \
+                     {{value: {value}, configurable: true}}); \
+                 f.bind(null).length;"
+            )),
+            0.0,
+            "{value}"
+        );
+    }
 }
 
 #[test]

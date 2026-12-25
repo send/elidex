@@ -14,6 +14,7 @@ pub mod cursor_checks;
 pub mod database;
 pub mod index;
 mod key;
+pub mod key_convert;
 pub mod key_path;
 mod key_range;
 pub mod ops;
