@@ -408,3 +408,33 @@ fn version_bumped_by_remove_attribute_even_when_absent() {
     dom.remove_attribute(body, "id");
     assert!(dom.inclusive_descendants_version(body) > v_body2);
 }
+
+/// The two world-wide counters share no edit: a generated node moves only
+/// `generated_revision`, an authored one only `authored_revision`.
+#[test]
+fn an_edit_of_a_generated_node_advances_only_the_generated_revision() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let parent = elem(&mut dom, "div");
+    assert!(dom.append_child(doc, parent));
+    let generated = dom.create_text_ownerless_fixture("a");
+    dom.world_mut()
+        .insert_one(generated, crate::PseudoElementMarker)
+        .unwrap();
+    let counters = |dom: &EcsDom| (dom.authored_revision(), dom.generated_revision());
+
+    let (authored, edits) = counters(&dom);
+    assert!(dom.append_child(parent, generated));
+    let inserted = counters(&dom);
+    assert_eq!(inserted.0, authored);
+    assert!(inserted.1 > edits);
+    assert!(dom.remove_child(parent, generated));
+    let removed = counters(&dom);
+    assert_eq!(removed.0, authored);
+    assert!(removed.1 > inserted.1);
+
+    let child = elem(&mut dom, "span");
+    assert!(dom.append_child(parent, child));
+    assert!(dom.authored_revision() > authored);
+    assert_eq!(dom.generated_revision(), removed.1);
+}

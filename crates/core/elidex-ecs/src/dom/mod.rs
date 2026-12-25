@@ -85,6 +85,7 @@ struct TreeVersions {
     /// Last inclusive-descendant version issued, including for detached trees.
     descendants: u64,
     authored: u64,
+    generated: u64,
     /// Once enabled, stays set even after the last tracked parent is removed.
     tracks_children: bool,
 }
@@ -747,6 +748,13 @@ impl EcsDom {
         self.versions.authored
     }
 
+    /// World-wide count of verified edits of generated pseudo elements, the edits
+    /// that [`authored_revision`](Self::authored_revision) leaves out.
+    #[must_use]
+    pub fn generated_revision(&self) -> u64 {
+        self.versions.generated
+    }
+
     /// Identity of the last complete screen pass. Geometry writers invalidate it.
     #[must_use]
     pub fn published_screen_generation(&self) -> Option<u64> {
@@ -754,7 +762,9 @@ impl EcsDom {
     }
 
     fn advance_descendants_version(&mut self, entity: Entity, change: ProjectionChange) {
-        if change != ProjectionChange::VerifiedPseudoEdit {
+        if change == ProjectionChange::VerifiedPseudoEdit {
+            self.versions.generated = self.versions.generated.wrapping_add(1);
+        } else {
             self.versions.authored = self.versions.authored.saturating_add(1);
         }
         if self.projection_recovery_pending && change != ProjectionChange::Unchanged {
