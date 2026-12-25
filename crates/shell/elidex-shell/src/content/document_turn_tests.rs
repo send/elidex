@@ -9,7 +9,7 @@ use elidex_ecs::Entity;
 use elidex_net::broker::NetworkHandle;
 use elidex_script_session::{DispatchEvent, HostDriver};
 
-use super::event_loop::pump_turn;
+use super::event_loop::{idle_wait_timeout, pump_turn};
 use super::iframe::{rescan_iframes_by_diff, IframeHandle};
 use super::test_support::{
     base, build_test_content_state_with_network, entity, eval, iframe_entity, probe_body_attr, url,
@@ -391,4 +391,217 @@ fn a_value_that_an_arrival_sets_at_top_level_is_painted() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The document that a row looks at.
+fn document(state: &mut ContentState, in_frame: bool) -> &mut PipelineResult {
+    if in_frame {
+        frame(state)
+    } else {
+        &mut state.pipeline
+    }
+}
+
+/// What the page has stored under `key`. The frames of these pages have its origin, and
+/// a write to the storage paints nothing.
+fn stored(state: &ContentState, key: &str) -> String {
+    let origin = base().origin().ascii_serialization();
+    state
+        .web_storage
+        .local_get(&origin, key)
+        .unwrap_or_default()
+}
+
+/// Defines `note`, which appends to the `log` in the storage.
+const NOTE: &str = "globalThis.note = (x) => localStorage.setItem('log',
+    (localStorage.getItem('log') || '') + x + ';');";
+
+/// Waits until something has arrived for the document. Runs no turn.
+fn wait_for_arrival(state: &mut ContentState, in_frame: bool) {
+    let deadline = Instant::now() + LIMIT;
+    while !document(state, in_frame).runtime.has_deliveries() {
+        assert!(Instant::now() < deadline, "something arrives");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn one_turn(state: &mut ContentState) {
+    assert!(pump_turn(state, &mut Instant::now()).is_continue());
+}
+
+/// A message that the frame sends to its parent arrives before the next generation of
+/// the messages that the frame posts to itself.
+#[test]
+fn a_message_to_the_parent_arrives_before_the_next_generation_of_the_frame() {
+    let (mut state, _browser) = idle_page();
+    eval(
+        &mut state.pipeline,
+        "onmessage = () => localStorage.setItem('seen', String(localStorage.getItem('second')));",
+    );
+    // The end of the script runs message 0. The turn of the frame runs message 1.
+    eval(
+        frame(&mut state),
+        "onmessage = (e) => {
+             if (e.data === 0) postMessage(1, '*');
+             if (e.data === 1) { parent.postMessage('first', '*'); postMessage(2, '*'); }
+             if (e.data === 2) localStorage.setItem('second', 'yes');
+         };
+         postMessage(0, '*');
+         fetch('/data').catch(() => {});",
+    );
+    assert!(frame(&mut state).runtime.has_deliveries());
+
+    pump_until(&mut state, "both messages arrive", |state| {
+        !stored(state, "seen").is_empty() && !stored(state, "second").is_empty()
+    });
+    assert_eq!(stored(&state, "seen"), "null");
+}
+
+#[test]
+fn a_turn_with_arrivals_runs_one_generation_of_posted_messages() {
+    for in_frame in [false, true] {
+        let (mut state, _browser) = idle_page();
+        eval(
+            document(&mut state, in_frame),
+            &format!(
+                "{NOTE}
+                 onmessage = (e) => {{
+                     note(e.data);
+                     if (e.data < 3) postMessage(e.data + 1, '*');
+                 }};
+                 globalThis.worker = new Worker('data:text/javascript,postMessage(1)');
+                 worker.onmessage = () => {{ note('W'); postMessage('worker', '*'); }};"
+            ),
+        );
+        wait_for_arrival(&mut state, in_frame);
+        // The end of the script runs message 0.
+        eval(
+            document(&mut state, in_frame),
+            "const answer = () => { note('A'); postMessage('answer', '*'); };
+             fetch('/data').then(answer, answer);
+             postMessage(0, '*');",
+        );
+        assert_eq!(stored(&state, "log"), "0;", "in a frame: {in_frame}");
+
+        one_turn(&mut state);
+        assert_eq!(stored(&state, "log"), "0;1;A;W;", "in a frame: {in_frame}");
+        one_turn(&mut state);
+        assert_eq!(
+            stored(&state, "log"),
+            "0;1;A;W;2;answer;worker;",
+            "in a frame: {in_frame}"
+        );
+        one_turn(&mut state);
+        assert_eq!(
+            stored(&state, "log"),
+            "0;1;A;W;2;answer;worker;3;",
+            "in a frame: {in_frame}"
+        );
+    }
+}
+
+/// The message changes the tree, and the callback that posts it changes nothing.
+#[test]
+fn a_message_that_a_delivered_callback_posts_runs_in_the_next_turn_and_is_painted() {
+    for in_frame in [false, true] {
+        for by in [ON_ANSWER, ON_MESSAGE] {
+            let case = format!("{by} / in a frame: {in_frame}");
+            let (mut state, _browser) = idle_page();
+            let run = by.replace("RUN", "note('callback'); postMessage(0, '*');");
+            eval(
+                document(&mut state, in_frame),
+                &format!("{NOTE} onmessage = () => {{ note('message'); {ADD_TEXT} }}; {run}"),
+            );
+            wait_for_arrival(&mut state, in_frame);
+            let painted =
+                |state: &mut ContentState| format!("{:?}", document(state, in_frame).display_list);
+            let wait = |state: &mut ContentState| {
+                let now = Instant::now();
+                idle_wait_timeout(state, now, now)
+            };
+            let before = painted(&mut state);
+
+            one_turn(&mut state);
+            assert_eq!(stored(&state, "log"), "callback;", "{case}");
+            assert_eq!(painted(&mut state), before, "{case}");
+            assert!(document(&mut state, in_frame).runtime.has_queued_tasks());
+            assert_eq!(wait(&mut state), Duration::ZERO, "{case}");
+
+            one_turn(&mut state);
+            assert_eq!(stored(&state, "log"), "callback;message;", "{case}");
+            assert_ne!(painted(&mut state), before, "{case}");
+            assert!(!document(&mut state, in_frame).runtime.has_queued_tasks());
+            assert_ne!(wait(&mut state), Duration::ZERO, "{case}");
+        }
+    }
+}
+
+/// What a delivered callback causes, other than a posted message, arrives in the same
+/// turn.
+#[test]
+fn what_a_delivered_callback_causes_arrives_in_the_same_turn() {
+    let mut wrong = Vec::new();
+    for (listen, run) in [
+        ("", "indexedDB.open('db').onsuccess = () => note('caused');"),
+        (
+            "document.addEventListener('selectionchange', () => note('caused'));",
+            "getSelection().collapse(document.body, 0);",
+        ),
+        (
+            "customElements.define('x-a', class extends HTMLElement {
+                 connectedCallback() { note('caused'); }
+             });",
+            "document.body.appendChild(document.createElement('x-a'));",
+        ),
+    ] {
+        for by in [ON_ANSWER, ON_MESSAGE] {
+            for in_frame in [false, true] {
+                let (mut state, _browser) = idle_page();
+                let run = by.replace("RUN", run);
+                eval(
+                    document(&mut state, in_frame),
+                    &format!("{NOTE}{listen}{run}"),
+                );
+                wait_for_arrival(&mut state, in_frame);
+                one_turn(&mut state);
+                let log = stored(&state, "log");
+                if log != "caused;" {
+                    wrong.push(format!("{run} / in a frame: {in_frame}: {log}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A report of a rejection by the answer does not hold back the one by the worker's
+/// message.
+#[test]
+fn the_rejections_of_both_deliveries_are_reported_in_the_same_turn() {
+    for in_frame in [false, true] {
+        let (mut state, _browser) = idle_page();
+        eval(
+            document(&mut state, in_frame),
+            &format!(
+                "{NOTE}
+                 window.addEventListener('unhandledrejection', (e) => {{
+                     e.preventDefault();
+                     note(e.reason);
+                 }});
+                 {}",
+                ON_MESSAGE.replace("RUN", "Promise.reject('worker');")
+            ),
+        );
+        wait_for_arrival(&mut state, in_frame);
+        eval(
+            document(&mut state, in_frame),
+            &ON_ANSWER.replace("RUN", "Promise.reject('answer');"),
+        );
+        one_turn(&mut state);
+        assert_eq!(
+            stored(&state, "log"),
+            "answer;worker;",
+            "in a frame: {in_frame}"
+        );
+    }
 }

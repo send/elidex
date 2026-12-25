@@ -558,8 +558,8 @@ impl HostDriver for ElidexJsEngine {
         self.vm.deliver_intersection_observations();
     }
 
-    fn tick_network(&mut self) {
-        self.vm.tick_network();
+    fn deliver_arrivals(&mut self) {
+        self.vm.inner.deliver_arrivals();
     }
 
     fn sync_dirty_canvases(&mut self) {
@@ -593,10 +593,6 @@ impl HostDriver for ElidexJsEngine {
     }
 
     // ── engine → host drain / read (per-turn) ─────────────────────────────
-
-    fn drain_worker_messages(&mut self) {
-        self.vm.drain_worker_messages();
-    }
 
     fn has_deliveries(&self) -> bool {
         self.vm.has_deliveries()

@@ -129,10 +129,14 @@ A `PipelineResult` that is dropped without either (a one-shot build, an unwindin
 `run_turn(&mut self, render: &mut TurnRender)` replaces `pump_into`:
 
 1. If a task is queued or a timer is due: what `pump_into` does today.
-2. If something has arrived (`has_deliveries`, §5), one bracket with four calls in this order: `tick_network`, `drain_reactions`, `drain_worker_messages`, `drain_reactions`. The first `drain_reactions` runs what a network callback queued before any worker message, as today.
+2. If something has arrived (`has_deliveries`, §5), one bracket with one call, `HostDriver::deliver_arrivals` (NEW): the network events, what they left queued, the workers' messages, what they left queued. Everything that a callback of the delivery queues runs in this bracket, except a posted message: it waits for the next turn, behind those that already wait. The VM is in `TaskTurn::Draining` for the whole delivery, so `TaskTurn::defers` puts such a message into `deferred_tasks`, and `deferred_tasks` is not taken in. The order between a posted message and the other tasks is free: they come from different task sources, and HTML §8.1.7.3 step 2.1 leaves the choice to the implementation. The order among posted messages is kept.
 3. If nothing is queued, due or arrived, `run_turn` opens no bracket: every bracket ends with a checkpoint, so none is owed, and opening one costs time that grows with the document (§6).
 
-A turn thus runs one generation of queued tasks: a message that a page posts to itself while tasks run waits for the next turn, in every document. (A paint that follows has checkpoints of its own, which can run one more generation.) A task that waits makes the next wait of the loop zero, so the next turn follows at once. The painted result is the same; a chain of n such messages takes n baselines instead of one.
+A turn thus runs one generation of posted messages, with or without an arrival: a message that a page posts to itself while a turn runs waits for the next turn, in every document. A generation is made of posted messages only; other tasks run to the end in the bracket that queued them. There are two exceptions. Each due timer that fires starts one more generation after its callback, as today. A paint that follows has checkpoints of its own, which can run one more.
+
+A message that waits makes the next wait of the loop zero, so the next turn follows at once. The painted result is the same; a chain of n such messages takes n baselines instead of one.
+
+The other tasks cannot wait for the next turn: the end of a bracket (`Vm::unbind`) clears the state that they need, such as the IndexedDB tables and a pending `selectionchange`. The receiver for that is `#11-vm-task-turn-remaining-sources`.
 
 `PipelineResult::tick_network` and `PipelineResult::drain_worker_messages` fold into this step and are no longer public functions of their own. The one test that calls one of them (`worker_secure_context`, `content/iframe_document_url_tests.rs`) runs a turn instead.
 
@@ -203,7 +207,7 @@ Comments that become false in commit 2, and change with it:
 
 The text of `TurnRender` ("No queued work means no form-value copies") changes in commit 3. The texts on the handle in `content/iframe/load.rs` change in commit 1.
 
-The last column names the commit that a test belongs to. A control is green before and after.
+The last column names the commit that a test belongs to.
 
 | # | Test | Commit |
 |---|---|---|
@@ -218,6 +222,10 @@ The last column names the commit that a test belongs to. A control is green befo
 | 13 | a worker whose thread ends without a last message: `has_deliveries` is true, and it is out of `worker_entities` after the next delivery (`elidex-js`); `WorkerHandle::has_delivery` alone (`elidex-api-workers`) | the "thread has ended" half of the peek |
 | 14a | an idle page takes no baseline (`SNAPSHOTS` stays 0); a page whose only work is a rejected promise, a mutation observer or a custom element reaction queued by an event still runs it | control |
 | 14b | an idle `run_turn` opens no bracket, at top level and in a frame. A counter for tests next to `SNAPSHOTS` counts the brackets that `run_turn` opens, not those of the animation step | 2 |
+| 20 | a frame on the content thread sends a message to its parent and one to itself in one generation, while an answer waits for it; the parent's handler runs before the frame's second generation | 2 |
+| 21 | at top level and in a frame, a turn with an answer and a worker's message runs one generation of a chain of messages to itself; a message that waits from the turn before comes ahead of one that a delivered callback posts | 2 |
+| 22 | a message that a delivered callback posts to itself runs in the next turn, and its change is painted. While it waits the wait of the loop is zero, and afterwards it is not. An IndexedDB request and a `selectionchange` that such a callback causes arrive in the same turn | 2 |
+| 23 | a custom element reaction that a delivered callback queues runs in the same turn | 2 |
 | 15 | the siblings of one mock answer from one map and write to one log | 1 |
 | 16 | every kind of document in a `credentialless` frame (URL, `srcdoc`, `about:blank`, error document) uses the frame's network: after the broker in `broker_keepalive` is shut down, a `send` on the document's handle returns false; and the document has the jar and the storage of the frame's network. A broker that cannot be started gives a disconnected handle. The row for a URL looks at the load, since that document has its own thread. A frame without the attribute is the control | 1 |
 | 17 | two fetches are pending when the document is destroyed: `drain_recorded_outgoing` shows a `CancelFetch` for each, next to the closes, and no reaction runs. A second destroy sends nothing (`elidex-js`) | 1 |

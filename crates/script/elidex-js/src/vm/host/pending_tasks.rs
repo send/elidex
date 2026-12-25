@@ -252,8 +252,39 @@ impl VmInner {
         }
     }
 
-    /// False when tasks cannot run now.
+    /// Deliver the network events and then the workers' messages, each with what it
+    /// leaves queued. A message that is posted meanwhile waits for the next turn,
+    /// behind those that wait already.
+    pub(crate) fn deliver_arrivals(&mut self) {
+        if !self.enter_task_turn() {
+            return;
+        }
+        self.tick_network();
+        self.drain_tasks();
+        if self.task_turn != TaskTurn::Cancelled {
+            // A rejection reported above does not hold back those of the messages.
+            self.task_turn = TaskTurn::Draining;
+            self.drain_worker_messages();
+            self.drain_tasks();
+        }
+        self.task_turn = TaskTurn::Idle;
+    }
+
+    /// Enter a turn and take in the tasks that waited for it. False when tasks
+    /// cannot run now.
     fn begin_task_turn(&mut self) -> bool {
+        if !self.enter_task_turn() {
+            return false;
+        }
+        if !self.deferred_tasks.is_empty() {
+            self.deferred_tasks.append(&mut self.pending_tasks);
+            std::mem::swap(&mut self.pending_tasks, &mut self.deferred_tasks);
+        }
+        true
+    }
+
+    /// False when tasks cannot run now.
+    fn enter_task_turn(&mut self) -> bool {
         if self.task_turn != TaskTurn::Idle {
             return false;
         }
@@ -267,10 +298,6 @@ impl VmInner {
             return false;
         }
         self.task_turn = TaskTurn::Draining;
-        if !self.deferred_tasks.is_empty() {
-            self.deferred_tasks.append(&mut self.pending_tasks);
-            std::mem::swap(&mut self.pending_tasks, &mut self.deferred_tasks);
-        }
         true
     }
 

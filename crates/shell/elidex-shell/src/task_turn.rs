@@ -4,7 +4,7 @@ use crate::PipelineResult;
 use elidex_ecs::Entity;
 use elidex_form::FormControlState;
 use elidex_plugin::{DomString, Size};
-use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine};
+use elidex_script_session::{HostDriver, ScriptContext};
 
 #[cfg(test)]
 thread_local! {
@@ -185,9 +185,10 @@ impl PipelineResult {
         Some(render.needs_render(self))
     }
 
-    /// Run one turn of this document (HTML §8.1.7.3 step 2): one generation of
-    /// queued tasks and the due timers, then the network events and the workers'
-    /// messages that have arrived. What arrives later waits for the next turn.
+    /// Run one turn of this document (HTML §8.1.7.3 step 2): the queued tasks and
+    /// the due timers, then the network events and the workers' messages that have
+    /// arrived. What arrives later waits for the next turn, and so does a message
+    /// that a task or a delivered callback posts to its own window.
     ///
     /// Every bracket ends with a checkpoint, so none is owed when there is no work,
     /// and none is opened: a bracket costs time that grows with the document.
@@ -219,8 +220,8 @@ impl PipelineResult {
     }
 
     /// Deliver the network events and then the workers' messages, in ONE batch
-    /// bracket (§4.1). The first `drain_reactions` runs what a network callback
-    /// queued before any worker message.
+    /// bracket (§4.1). What they queue runs in it too, except a posted message
+    /// ([`HostDriver::deliver_arrivals`]).
     #[allow(unsafe_code)]
     fn deliver_arrivals(&mut self) {
         #[cfg(test)]
@@ -229,12 +230,8 @@ impl PipelineResult {
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
         unsafe {
-            self.runtime.with_bound(&mut ctx, |engine, ctx| {
-                engine.tick_network();
-                engine.drain_reactions(ctx);
-                engine.drain_worker_messages();
-                engine.drain_reactions(ctx);
-            });
+            self.runtime
+                .with_bound(&mut ctx, |engine, _| engine.deliver_arrivals());
         }
     }
 }
