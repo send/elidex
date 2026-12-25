@@ -512,6 +512,41 @@ fn oop_sandboxed_iframe_initial_script_observes_opaque_origin() {
     );
 }
 
+/// `document.cookie` throws "SecurityError" in a document whose sandboxing gives it an
+/// opaque origin (HTML §3.1.4), for the getter and the setter.
+#[test]
+fn document_cookie_throws_in_a_sandboxed_frame_with_an_opaque_origin() {
+    let entry = make_out_of_process_entry(
+        synth_loaded(
+            r#"<script>
+                function attempt(f) {
+                    try { f(); parent.postMessage("no exception", "*"); }
+                    catch (e) { parent.postMessage(e.name, "*"); }
+                }
+                attempt(function () { return document.cookie; });
+                attempt(function () { document.cookie = "a=1"; });
+            </script>"#,
+            "https://other.example/",
+        ),
+        crate::PreEvalFrameState {
+            origin: elidex_plugin::SecurityOrigin::opaque(),
+            sandbox_flags: elidex_plugin::parse_sandboxing_directive("allow-scripts"),
+            iframe_depth: 1,
+            credentialless: false,
+            referrer: None,
+        },
+        crate::ipc::DeviceFacts::default(),
+        std::sync::Arc::default(),
+        crate::DocumentActivation::new(true),
+        elidex_plugin::SecurityOrigin::opaque(),
+    );
+    let posts: Vec<_> = run_oop_and_collect_posts(entry)
+        .into_iter()
+        .map(|(data, _)| data)
+        .collect();
+    assert_eq!(posts, ["SecurityError", "SecurityError"]);
+}
+
 /// Unsandboxed OOP control (regression pin + oracle discrimination): a
 /// cross-origin document without sandbox keeps its URL-derived tuple origin,
 /// and the origin oracle above really reports the eval-time origin (the
