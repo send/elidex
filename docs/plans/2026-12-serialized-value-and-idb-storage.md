@@ -2,7 +2,7 @@
 
 **Rev 6** (2026-12-25). Code facts were read at `bebc18dd8` (main); #1315 and #1317 have landed since (§1). Program
 plan with per-PR sections; each PR gets its own `/elidex-plan-review` pass on its section before it starts. Slots:
-`#11-vm-structured-clone-layering-seam` (umbrella, Owner VM P4; its children C0, S1, S2a-1 and S2a-2 are written by
+`#11-vm-structured-clone-layering-seam` (umbrella, Owner VM P4; its children C0, S1a, S1b, S2a-1 and S2a-2 are written by
 the CI/tools lane), `#11-idb-structured-clone-storage`, `#11-idb-binary-key`,
 `#11-structured-clone-ordinary-platform-objects`, `#11-vm-ordinary-object-construction-states-its-kind` (§7). Paths
 that start with `vm/` are relative to `crates/script/elidex-js/src/`. Nothing in this memo was built or run except the
@@ -39,16 +39,17 @@ is code that changes file and not content.
 
 | Name | Content | Adds | Deletes | Needs | Closes |
 |---|---|---|---|---|---|
-| S1 | crate `elidex-serialized-value` (NEW): record type, builder, validation, the two conversions, bytes codec | 1,150 | 0 | — | — |
+| S1a | crate `elidex-serialized-value` (NEW): record type, builder, validation, the two conversions | 700 | 0 | — | — |
+| S1b | its bytes: `encode`, `decode` | 450 | 0 | S1a | — |
 | KEY | `IdbKey` gains binary, string keys become UTF-16; the one §7.4 algorithm and its VM source; explicit Date / binary keys at every entry point | 360 | 200 | — | part of `#11-idb-binary-key` |
 | C0 | `classify` to its own file, unchanged | 285 moved | 285 moved | — | — |
-| S2a-1 | the VM's serializer and deserializer; every caller of `clone_value` moved to them; `clone_value` deleted | 1,105 | 590 | S1, C0 | `#11-structured-clone-error-record-fidelity` |
+| S2a-1 | the VM's serializer and deserializer; every caller of `clone_value` moved to them; `clone_value` deleted | 1,105 | 590 | S1a, S1b, C0 | `#11-structured-clone-error-record-fidelity` |
 | S2b | IndexedDB stores the bytes; key path, index keys and injection on the record; JSON path deleted | 690 | 610 | S2a-1, KEY | `#11-idb-structured-clone-storage`, `#11-idb-binary-key` |
 | S2a-2 | the platform-object kind, the census, and the steps of DOMException, DOMRect, DOMRectReadOnly, ImageData | 320 | 30 | S2b | `#11-structured-clone-ordinary-platform-objects`, `#11-domrect-serializable`, `#11-imagedata-serializable`, `#11-domexception-serializable` |
 | P0 | mechanical: every ordinary object under `vm/` is made by a constructor that states what it is | 280 | 1,000 | S2a-2 | `#11-vm-ordinary-object-construction-states-its-kind` |
 
-**Order: S1, KEY and C0 → S2a-1 → S2b → S2a-2 → P0.** S2a-1's branch is stacked on S1. S1 is reviewed on its own and
-its CI may finish early, but it merges only when two sets of numbers from S2a-1's branch are within their lines: its
+**Order: S1a → S1b, KEY and C0 → S2a-1 → S2b → S2a-2 → P0.** "S1" in this memo is the two together. S2a-1's branch is
+stacked on S1b's, and that on S1a's. Each is reviewed on its own and its CI may finish early, but both merge only when two sets of numbers from S2a-1's branch are within their lines: its
 table (§5.1), taken before the commit that deletes `clone_value`, and S2a-1's storage bench, taken after it (§5.3).
 S2a-1 merges directly after. KEY and C0 may land at any point before the PR that needs them. S2a-1 lands before E2 of
 the native-error program (§4.8). P0 lands last, in a slot agreed with the other lanes and in a form agreed with VM P4.
@@ -297,7 +298,9 @@ straight to the deserializer, a `debug_assert!` runs the same function in debug 
 nothing: the record comes from one walk over live objects, whose key snapshots cannot repeat a name.
 
 *The validation, each rule once.* A rule is a variant of `Invalid`; what is only about bytes is the decoder's (§4.4).
-So `into_table` accepts nothing that `decode` would refuse.
+So `into_table` accepts nothing that `decode` would refuse. It takes time linear in the record: reachability is a work
+list over node ids, and the set for `RepeatedName` is a fresh one for each run, sized to that run (clearing one shared
+set would cost its largest capacity each time).
 
 | Rule | A record is refused when | Forms |
 |---|---|---|
@@ -367,8 +370,11 @@ The fields of `Run`, `OpenRun`, `Reserved` and the ids are private, so a node wi
 builder closed. A frame of the serializer keeps the entries of a Map, a Set, an Error or a platform object in its own
 `Vec` and fills the node at the end. `finish` counts: reserved less filled must be zero, in a release build too, with
 no walk. *Derives*: the ids and `Num` are `Clone, Copy, PartialEq, Eq, Hash, Debug`, `Num` by its bits, so `-0`
-differs from `0`; the closed enums the same; `Value`, `Node`, `BigInt` and the record `PartialEq, Debug`; the errors
-`Clone, Copy, PartialEq, Eq, Debug`. `Field`'s `Debug` is written by hand and prints `Secret(..)` with no contents.
+differs from `0`; the closed enums the same; `Value` and `BigInt` `PartialEq, Debug`; `Node` and the record `Debug` only (an equality by
+fields would compare places in the shared `Vec`s and left-over slots, not content; tests compare through the reading
+functions, in S1b by the bytes); the errors
+`Clone, Copy, PartialEq, Eq, Debug`. `Field`'s `Debug` is written by hand and prints `Secret(..)` with no contents. `Field` is `PartialEq`; `Prop` and `Elem` are empty enums that derive what `Run` needs, and `Run` is
+`Debug` only: not `Copy` or `Clone`, so that one closed run fills one node.
 The record is not `Clone`: it can hold key material.
 
 *Its small types.* `Str` is `Box<[u16]>` (UTF-16 code units); it is not `elidex_plugin::DomString`, which would be a
@@ -701,7 +707,9 @@ missing mandatory field, a RegExp source that does not compile.
   In order: the version byte; the string table (count, then per string a count of code units and the units, UTF-16LE);
   the node count; the root `Value`; the nodes by id. *int* is an unsigned LEB128, *num* 8 little-endian bytes, *str* a
   `StrId` as *int*, *list* an *int* count and then the items. Runs are written inside their node; the shared `Vec`s
-  are a layout in memory only.
+  are a layout in memory only. A count is read as `u64`: more items than the bytes left can hold is `Truncated`; a node
+  count, a string count or the total of a shared `Vec` past `u32` is `TooLarge`. The builder and `into_table` have no other
+  limit on a count, and neither has the decoder.
 
   | Item | Tag, then the fields in order |
   |---|---|
@@ -939,7 +947,7 @@ None is a change this program makes unless the row says so.
 
 ## §5. The PRs
 
-### §5.1 S1 — the crate
+### §5.1 S1a and S1b — the crate
 
 - **Scope.** `crates/core/elidex-serialized-value/` (NEW): `lib.rs`, `value.rs` (the types, the closed enums, the two
   string traits, the reading functions), `build.rs` (`Builder`), `check.rs` (the one validation), `convert.rs`
@@ -952,9 +960,13 @@ None is a change this program makes unless the row says so.
   `elidex-serialized-value`; what reads and builds VM values is in `vm/host/serialized_value/`" with a pointer to this
   file. If another PR edits that file first, S1 merges it.
 - **Lines** (estimate, production): types, enums, traits, reading, derives 260; builder 130; validation 220;
-  conversions 90; bytes 450 — 1,150; tests 600. That is past 1,000, so the PR has a place to split: `bytes.rs` with
-  its tests and `DecodeError` (450) as a second PR after the rest (700). Both land before S2a-1, whose acceptance 6
-  goes through the bytes.
+  conversions 90; bytes 450 — 1,150; tests 600. That is past 1,000, so there are two PRs. S1b is `bytes.rs` with
+  `DecodeError`; S1a is everything else in the scope above, and nothing in it names bytes, `encode` or `decode`. Both
+  land before S2a-1, whose acceptance 6 goes through the bytes.
+- **Which PR meets which acceptance.** S1a: (1) without the bytes; (2) through `check` and `into_table`, the three
+  rules of the table form on a string-table record that a test inside the crate makes; (4); (5) without the pair that
+  calls `encode`, which would fail to compile for want of the method; (6); (8). S1b: the bytes half of (1) and of (2),
+  (3), the `encode` pair of (5), (7), and the line for the fuzz slot (§7.2).
 - **No consumer in S1**, which is why it waits for S2a-1's numbers and merges directly before it (§1).
 - **S1's table: what the record must carry without being slower than today.** S1 has no serializer, so the numbers are
   taken on S2a-1's branch at step (ii) of §5.3, against `clone_value` in the same build. S1 merges when every row is
@@ -995,7 +1007,8 @@ None is a change this program makes unless the row says so.
   handle-form record, pass one to a function that takes `SerializedValue`, and make a `Builder<StrId>`, each beside a
   doctest that differs only in the form and compiles. (6) A `Value` is at most 16 bytes, by a constant assertion. (7)
   The bound of §4.4: `tests/decode_allocations.rs` (NEW), a test binary of its own with a counting global allocator
-  (as `crates/dom/elidex-dom-api/tests/text_content_allocations.rs`), takes the peak of live bytes during `decode`
+  takes the peak of live bytes during `decode` (unlike `crates/dom/elidex-dom-api/tests/text_content_allocations.rs`, it
+  subtracts in `dealloc`, keeps the maximum and leaves `realloc` at the trait's default, so that old and new both count)
   over inputs of many one-byte nodes, empty strings, names, and the mutated inputs of (3), and compares it with the
   formula. (8) `python3 .claude/tools/plan-memo-umbrella-check.py
   docs/plans/2026-07-vm-p4-es-language-completeness.md` exits 0 and `docs/plans/test_vm_p4_family_layout.py` passes.
