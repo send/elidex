@@ -146,7 +146,7 @@ fn an_atomic_has_the_column_of_its_line() {
             "below a child",
             filled(2),
             div("C", "", paragraph("", two(""))),
-            [None; 2],
+            in_columns,
         ),
         ("in the container", filled(2), two(""), [None; 2]),
     ];
@@ -178,14 +178,15 @@ fn an_old_record_goes() {
     page.restyle("M", &filled(2));
     page.lay_out();
     assert_eq!(page.records(["A", "B"]), [Some(0), Some(1)]);
+    page.record("A", Some(9));
     page.restyle("A", "display:block;height:20px");
     page.lay_out();
     assert_eq!(page.fragments("P").len(), 3);
-    assert_eq!(page.records(["A", "B"]), [None, Some(1)], "A is a block");
+    assert_eq!(page.records(["A", "B"]), [Some(0), Some(1)], "A is a block");
 }
 
 /// Every box that a run takes as an atomic or an inline box, wherever it is in the run, and a
-/// block beside the run.
+/// block beside the run. Of a whole run only the child of `C` has a record.
 #[test]
 fn an_old_record_goes_from_each_kind_of_box() {
     let names = ["S", "E", "T", "U", "X", "K", "L", "A", "D", "Y"];
@@ -213,7 +214,9 @@ fn an_old_record_goes_from_each_kind_of_box() {
         page.record(name, Some(9));
     }
     page.lay_out();
-    assert_eq!(page.records(names), [None; 10]);
+    let mut want = [None; 10];
+    (want[0], want[9]) = (Some(0), Some(0));
+    assert_eq!(page.records(names), want);
 }
 
 #[test]
@@ -332,14 +335,17 @@ fn the_column_of_a_part_in_a_run() {
     let lines = flow.iter().map(|part| ColumnPart::Line(text, part.column));
     let lines: Vec<_> = lines.map(|line| page.place(line, "M")).collect();
     assert_eq!(lines, ["P 0", "P 1"]);
-    // The `span` has no record, nor has the text in it: the last fragment.
-    assert_eq!(page.places(["A", "B", "S"]), ["P 0", "P 1", "P 1"]);
-    assert_eq!(page.place(At(text), "M"), "P 1");
-    assert_eq!(page.places(["P", "M"]), ["none", "none"]);
-
-    page.record("S", Some(0));
+    // The box of the `span` begins in the first column.
+    assert_eq!(page.records(["A", "B", "S"]), [Some(0), Some(1), Some(0)]);
     assert_eq!(page.places(["A", "B", "S"]), ["P 0", "P 1", "P 0"]);
     assert_eq!(page.place(At(text), "M"), "P 0");
+    assert_eq!(page.places(["P", "M"]), ["none", "none"]);
+
+    // Without a record it is in the last fragment, and so is the text in it.
+    page.record("S", None);
+    assert_eq!(page.places(["A", "B", "S"]), ["P 0", "P 1", "P 1"]);
+    assert_eq!(page.place(At(text), "M"), "P 1");
+    page.record("S", Some(0));
     // What has no record of its own is in the column of the `span`, the child of `P`.
     page.record("B", None);
     assert_eq!(page.places(["B"]), ["P 0"]);
@@ -347,17 +353,13 @@ fn the_column_of_a_part_in_a_run() {
     // `P` has no such fragment.
     page.record("B", Some(9));
     assert_eq!(page.places(["B"]), ["P 1"]);
-    // The last column is recorded for `A`, and for `B` it is the one that is left. What is in
-    // `S` can be in other columns than `S`.
+    // What is in `S` can be in other columns than `S`.
     page.record("A", Some(1));
     let answers = ["A", "B", "S"].map(|name| {
         let place = column_of(&page.dom, At(page.named(name)), page.named("M")).unwrap();
-        (place.column, place.recorded, place.is_open)
+        (place.column, place.is_open)
     });
-    assert_eq!(
-        answers,
-        [(1, true, false), (1, false, false), (0, true, true)]
-    );
+    assert_eq!(answers, [(1, false), (1, false), (0, true)]);
 
     // What is in an atomic is in its column, also an absolute box that it contains.
     let mut atomic = inline_block("A", "position:relative");
@@ -365,6 +367,37 @@ fn the_column_of_a_part_in_a_run() {
     atomic[0].children = [div("Y", "height:5px", Tree::new()), absolute].concat();
     let page = laid_out(&filled(2), div("P", "", run(10, vec![(2, atomic)])));
     assert_eq!(page.places(["A", "Y", "X", "K"]), ["P 0"; 4]);
+}
+
+/// A text has no box, so the column of a whole run that begins with one is on its lines.
+#[test]
+fn a_whole_run_that_begins_with_a_text_has_its_column() {
+    let content = [
+        text("1"),
+        blocks(4),
+        span("D", "display:contents", text("1")),
+        blocks(4),
+        text("1"),
+        span("S", "", text("1")),
+    ];
+    let mut page = laid_out(&filled(2), div("C", "", content.concat()));
+    let of_runs = |page: &Page| -> Vec<Option<u32>> {
+        let world = page.dom.world();
+        let texts = page.entries.iter().filter_map(|entry| {
+            assert!(
+                !matches!(entry.part, Part::Text) || world.get::<&InColumn>(entry.entity).is_err()
+            );
+            world.get::<&InlineFlow>(entry.entity).ok()
+        });
+        texts.map(|flow| flow.fragments[0].column).collect()
+    };
+    assert_eq!(page.fragments("C").len(), 3);
+    assert_eq!(of_runs(&page), [Some(0), Some(1), Some(2)]);
+    // Not the first node of its run, so it has a record.
+    assert_eq!(page.records(["S", "D"]), [Some(2), None]);
+    page.restyle("M", "");
+    page.lay_out();
+    assert_eq!(of_runs(&page), [None; 3]);
 }
 
 /// The lines of a run that begins with an atomic are not all in the column of that one.
@@ -389,6 +422,10 @@ fn the_column_of_a_part_in_a_block() {
     let inner = div("I", inner, div("Q", "", atomic));
     let content = [contents, inner, blocks(7)].concat();
     let mut page = laid_out(&filled(2), div("C", "", content));
+    assert_eq!(page.places(["X", "Y", "I", "J"]), ["C 0"; 4]);
+    assert_eq!(page.records(["X", "Y", "I"]), [Some(0), None, Some(0)]);
+    page.record("X", None);
+    page.record("I", None);
     assert_eq!(page.places(["X", "Y", "I", "J"]), ["C 1"; 4]);
     // The child of `C` answers, whatever is further in; `D` is no box.
     page.record("X", Some(0));
@@ -429,4 +466,47 @@ fn the_column_of_an_absolute_or_fixed_box() {
     page.record("X", Some(0));
     page.record("F", Some(0));
     assert_eq!(page.places(["X", "Y", "F"]), ["C 1", "C 1", "none"]);
+}
+
+/// The children of a broken box, by the index at which each column begins.
+#[test]
+fn a_child_of_a_broken_block_has_its_column() {
+    let named = |name| div(name, "height:20px", Tree::new());
+    let inner = [named("A"), blocks(4), named("B")].concat();
+    let content = [named("X"), div("W", "", inner), named("Y")].concat();
+    let page = laid_out(&filled(2), div("C", "", content));
+    assert_eq!(
+        page.records(["X", "A", "B", "Y"]),
+        [Some(0), Some(0), Some(1), Some(1)]
+    );
+    assert_eq!(page.fragments("W"), [(0, "M"), (1, "M")]);
+    assert_eq!(page.fragments("C"), [(0, "M"), (1, "M")]);
+}
+
+/// More columns than there can be: the last ten blocks were laid out in columns 500 to 504 first.
+#[test]
+fn a_child_past_the_last_column_has_the_last_column() {
+    let columns = |height: u32| columns(2, &format!("column-fill:auto;height:{height}px"));
+    let content = [
+        blocks(1000),
+        div("X", "height:20px", Tree::new()),
+        blocks(9),
+    ]
+    .concat();
+    let mut page = laid_out(&columns(40), div("C", "", content));
+    assert_eq!(page.records(["X"]), [Some(500)]);
+    page.restyle("M", &columns(20));
+    page.lay_out();
+    assert_eq!(page.records(["X"]), [Some(999)]);
+}
+
+/// A box that is broken in one layout and whole in the next has no fragment of the first.
+#[test]
+fn old_fragments_below_the_first_level_go() {
+    let content = div("C", "", div("W", "", blocks(10)));
+    let mut page = laid_out(&filled(2), content);
+    assert_eq!(page.fragments("W"), [(0, "M"), (1, "M")]);
+    page.restyle("M", &columns(2, "column-fill:auto;height:400px"));
+    page.lay_out();
+    assert_eq!(page.fragments("W"), []);
 }

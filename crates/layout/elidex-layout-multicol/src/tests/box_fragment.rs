@@ -2,7 +2,7 @@
 //! fragment tree (§15.4.1). Dark data — render does not yet consume it (Z-1b),
 //! so these assert the layout-side population only, plus the F1 definitive-only
 //! invariant (probes leave no garbage) and the spanning-only scope (whole-in-
-//! column children keep using the shifted `LayoutBox`, not a box fragment).
+//! column children keep using the `LayoutBox`, not a box fragment).
 
 use super::*;
 use elidex_ecs::FragmentContent;
@@ -69,7 +69,7 @@ fn multicol_midbreak_block_populates_one_box_fragment_per_column() {
     layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     // Container 600 wide, 2 columns, gap 0 → column width 300. The div's col-0
-    // fragment sits at x≈0, its col-1 fragment shifted to x≈300 (i × (width+gap)).
+    // fragment sits at x≈0, its col-1 fragment at x≈300 (i × (width+gap)).
     let frags = box_fragments(&dom, span);
     assert_eq!(
         frags.len(),
@@ -85,7 +85,7 @@ fn multicol_midbreak_block_populates_one_box_fragment_per_column() {
     );
     assert!(
         (frags[1].1 - 300.0).abs() < 1.0,
-        "column-1 fragment shifted to the exact column offset x≈300, got {}",
+        "column-1 fragment at the exact column offset x≈300, got {}",
         frags[1].1
     );
 
@@ -151,7 +151,7 @@ fn multicol_spanning_child_after_whole_sibling_does_not_falsely_fragment() {
     // column space. This engine's fragmentation DEFERS B to a clean column boundary
     // (it never splits a child *starting* after a whole sibling) — so B is laid
     // WHOLE in column 1, not split. Assert B therefore gets NO box fragment (it uses
-    // the I-multicol shifted `LayoutBox`), pinning that the `BlockContinuation::InterruptedChild`
+    // the `LayoutBox`), pinning that the `BlockContinuation::InterruptedChild`
     // capture signal does not false-positive on a deferred-then-whole child. (This is
     // why the capture's "laid partially here" signal — `BlockContinuation::InterruptedChild`
     // — coincides with `next == prev` in practice: a spanning child's first fragment
@@ -176,14 +176,14 @@ fn multicol_spanning_child_after_whole_sibling_does_not_falsely_fragment() {
     assert_eq!(
         box_fragments(&dom, b).len(),
         0,
-        "B is deferred whole to column 1 (not split) → no box fragment, only its shifted LayoutBox"
+        "B is deferred whole to column 1 (not split) → no box fragment, only its LayoutBox"
     );
 }
 
 #[test]
 fn multicol_whole_in_column_block_has_no_box_fragment() {
     // A block that fits entirely in one column is NOT a mid-break child → it uses
-    // the shifted `LayoutBox` (I-multicol), NOT a standalone box fragment. Only
+    // the `LayoutBox` (I-multicol), NOT a standalone box fragment. Only
     // spanning children populate the fragment tree — the spanning-only scope.
     let mut dom = EcsDom::new();
     let container = elem(&mut dom, "div");

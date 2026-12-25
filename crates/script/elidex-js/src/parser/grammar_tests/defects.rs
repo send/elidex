@@ -9,7 +9,6 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     // `eval` and `arguments` are assigned through a pattern
     (Script, "[eval] = a", Accepted),
     (Script, "({a: arguments} = o)", Accepted),
-    (Script, "for (eval of a) ;", Accepted),
     (Script, "({eval} = a)", Accepted),
     (Script, "({arguments} = a)", Accepted),
     (Script, "({a: eval} = b)", Accepted),

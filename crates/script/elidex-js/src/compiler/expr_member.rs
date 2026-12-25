@@ -10,7 +10,7 @@ use crate::scope::ScopeAnalysis;
 use super::expr::compile_expr;
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
-use super::CompileError;
+use super::{CompileError, CompileErrorKind};
 
 /// The expression inside any number of parentheses.
 pub(super) fn peel_paren(prog: &Program, mut expr: NodeId<Expr>) -> NodeId<Expr> {
@@ -29,7 +29,62 @@ pub(super) enum MemberRef {
     Private { name: Atom },
 }
 
+/// A store to a private member is not lowered: `unsupported_member_target`
+/// answers before its operands are compiled.
+fn private_store_has_no_lowering() -> CompileError {
+    CompileError {
+        kind: CompileErrorKind::Syntax,
+        message: "member assignment target passed the admissibility gate but has no lowering"
+            .into(),
+    }
+}
+
 impl MemberRef {
+    /// The number of operands the Reference holds on the stack.
+    pub(super) fn ref_slots(self) -> u8 {
+        match self {
+            Self::Prop { .. } | Self::Private { .. } => 1,
+            Self::Elem => 2,
+        }
+    }
+
+    /// `[operand -- operand value]`, for a write to the same Reference.
+    pub(super) fn emit_get_keep(
+        self,
+        fc: &mut FunctionCompiler,
+        prog: &Program,
+    ) -> Result<(), CompileError> {
+        match self {
+            Self::Prop { .. } => {
+                fc.emit(Op::Dup);
+                self.emit_get(fc, prog)?;
+            }
+            // Converts the key once, for this read and the write (ECMA-262
+            // §6.2.5.5 step 3.c.i).
+            Self::Elem => fc.emit(Op::GetElemRef),
+            Self::Private { .. } => return Err(private_store_has_no_lowering()),
+        }
+        Ok(())
+    }
+
+    /// `[operand value -- value]`
+    pub(super) fn emit_set(
+        self,
+        fc: &mut FunctionCompiler,
+        prog: &Program,
+    ) -> Result<(), CompileError> {
+        match self {
+            Self::Prop { name } => {
+                let idx = fc.add_name_u16(prog.interner.get(name))?;
+                let ic = fc.alloc_ic_slot()?;
+                fc.emit_u32_u32(Op::SetProp, idx, ic);
+            }
+            Self::Elem => fc.emit(Op::SetElem),
+            Self::Private { .. } => return Err(private_store_has_no_lowering()),
+        }
+        Ok(())
+    }
+
     /// `[operand -- value]`
     pub(super) fn emit_get(
         self,

@@ -24,11 +24,9 @@ pub enum ColumnPart {
 pub struct ColumnPlace {
     /// The innermost broken block box that contains the part.
     pub block: Entity,
-    /// The column in which the part lies. `block` has a fragment there.
+    /// The column in which the part lies: the one that layout recorded, or the last one of
+    /// `block` if there is no record. `block` has a fragment there.
     pub column: u32,
-    /// Whether layout recorded that column. If not, it is the last one of `block`, and the
-    /// part was laid out against the `LayoutBox` of `block`, which can be beside the columns.
-    pub recorded: bool,
     /// Whether the part is a box whose content can be in other columns than the box: an
     /// inline box in a run, or an element with `display: contents`.
     pub is_open: bool,
@@ -104,19 +102,8 @@ fn is_absolute(dom: &EcsDom, node: Entity) -> bool {
 /// Whether the columns of `container` break this box, and it is a block container. A flex,
 /// grid or table container that breaks is painted as one box.
 fn is_broken_block(dom: &EcsDom, node: Entity, container: Entity) -> bool {
-    let tree = dom.fragment_tree();
-    tree.fragment_or_last(node, container, None).is_some()
-        && dom.world().get::<&ComputedStyle>(node).is_ok_and(|style| {
-            !matches!(
-                style.display,
-                Display::Flex
-                    | Display::InlineFlex
-                    | Display::Grid
-                    | Display::InlineGrid
-                    | Display::Table
-                    | Display::InlineTable
-            )
-        })
+    let last = dom.fragment_tree().fragment_or_last(node, container, None);
+    last.is_some_and(|fragment| fragment.consumable)
 }
 
 /// The place in `broken` in this column if it has a fragment there, else in its last one.
@@ -131,7 +118,6 @@ fn place_in(
     Some(ColumnPlace {
         block: broken,
         column: found.fragmentainer,
-        recorded: column == Some(found.fragmentainer),
         is_open: false,
     })
 }

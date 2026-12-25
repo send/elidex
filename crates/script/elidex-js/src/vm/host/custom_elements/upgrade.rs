@@ -264,9 +264,11 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
     };
     // Construct-mode invocation (\[C11\] [[Construct]]) — drives
     // construct_synchronous so the HTMLElement ctor's upgrade branch
-    // sees `new_target = constructor` (the originally-invoked CE
+    // sees new.target = `constructor` (the originally-invoked CE
     // class) baked into the frame's `CallMode::Construct` +
-    // `is_construct() == true` on the `NativeContext`. Routed via
+    // `is_construct() == true` on the `NativeContext`.  For a bound
+    // `constructor` it sees the target instead (ECMA-262 §10.4.1.2
+    // step 5), which this definition does not name. Routed via
     // the Stage 3 helper (single SoT for JS-side + native-side
     // construct dispatch), whose admission applies IsConstructor with
     // the `New` entry: "upgrade an element" (HTML §4.13.5) step 11.3

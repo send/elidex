@@ -349,6 +349,26 @@ impl super::super::VmInner {
         }
     }
 
+    /// The API base URL of this realm's settings object, against which a
+    /// relative URL is parsed.
+    ///
+    /// In a Window with a bound Document it is the engine-independent
+    /// [`elidex_dom_api::api_base_url`] of that Document (HTML §7.2.2.6);
+    /// in a worker, or with no Document bound, it is the current URL.
+    pub(crate) fn api_base_url(&self) -> Url {
+        let document_url = &self.navigation.current_url;
+        let bound = self.host_data.as_deref().and_then(|hd| {
+            hd.document_entity_opt()
+                .map(|document| (hd.dom_shared(), document))
+        });
+        match (&self.global_scope_kind, bound) {
+            (super::super::GlobalScopeKind::Window, Some((dom, document))) => {
+                elidex_dom_api::api_base_url(dom, document, document_url)
+            }
+            _ => document_url.clone(),
+        }
+    }
+
     /// The origin STRING that partitions origin-scoped storage (WHATWG
     /// "obtain a storage key"), derived from the canonical [`Self::document_origin`]
     /// resolver — **not** `current_url.origin()` (S1b §5): a sandboxed iframe has a

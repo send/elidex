@@ -15,9 +15,8 @@ use crate::scope::{BindingKind, ScopeAnalysis};
 
 use super::exit::Iteration;
 use super::expr::compile_expr;
-use super::expr_assign::{
-    compile_identifier_store, emit_unsupported, unsupported_member_target, Store,
-};
+use super::expr_assign::{compile_assign_ref, compile_identifier_store, emit_unsupported, Store};
+use super::expr_member::peel_paren;
 use super::function::{emit_scope_entry, FunctionCompiler};
 use super::resolve::FunctionScope;
 use super::stmt::{compile_declarators, compile_stmt};
@@ -303,7 +302,7 @@ fn emit_per_iteration_bindings(
     }
 }
 
-/// Compile the left-hand-side binding for `for-in` / `for-of`.
+/// Bind the left side of a `for` head of `in`, `of` or `await`.
 ///
 /// Expects the iteration value (key or element) on top of stack.
 /// After this function, the value is consumed (popped).
@@ -326,58 +325,42 @@ fn compile_forin_left_binding(
                 compile_destructure_pattern(fc, prog, analysis, func_scopes, *pattern, *kind)?;
             }
         }
+        // ECMA-262 §14.7.5.7 step 8.g: the target is evaluated in every
+        // iteration, after the value, so an empty iterable assigns nothing.
         ForInOfLeft::Pattern(expr_id) => {
-            // Assignment target (e.g. `for (x in obj)`).
-            let expr = prog.exprs.get(*expr_id);
-            if let ExprKind::Identifier(atom) = &expr.kind {
-                compile_identifier_store(fc, prog, analysis, func_scopes, *atom, Store::Assign)?;
-                fc.emit(Op::Pop);
-            } else {
-                // A for-in/of head is a third *lowering* of an assignment
-                // target, not a third set of targets. ECMA-262 §14.7.5.7
-                // ForIn/OfBodyEvaluation routes a **non-destructuring** head
-                // through step 8.g.ii.4.a
-                // `Completion(PutValue(lhsRef.[[Value]], nextValue))` and a
-                // **destructuring** one through step 8.g.i.1.a
-                // `DestructuringAssignmentEvaluation` — the analogues of
-                // §13.15.2's `LeftHandSideExpression = AssignmentExpression`
-                // step 1.e and its destructuring branch at step 5. There
-                // is no store lowering here for either, so every non-identifier
-                // head — `for (o.p in obj)`, `for (this.#x of a)`,
-                // `for (super.x of a)`, `for ([a,b] of a)` — is rejected the way
-                // the assignment forms reject theirs, rather than discarding the
-                // value through `Op::Pop`: that silent no-op is the shape
-                // umbrella I-1 bans wherever it appears, and it survived here
-                // because admissibility was decided inside each lowering.
-                //
-                // Slots: member heads → `#11-vm-assignment-target-completeness`
-                // (with `#11-vm-class-private-fields` / `#11-step9-class-extras`
-                // for the private and `super` cases, whose messages come from
-                // the shared gate so `for (this.#x of a)` reports the same cause
-                // as `this.#x = v`); destructuring heads →
-                // `#11-vm-assignment-target-completeness`, the same slot its
-                // `[a,b] = [b,a]` sibling carries.
-                //
-                // ⚠ The gate returning `None` does NOT mean this head is
-                // lowerable — only that the *assignment* lowering accepts the
-                // shape. See `unsupported_member_target`'s docstring.
-                //
-                // Emitted at the assignment site, not at loop entry: step 8.g
-                // runs per iteration, so an empty iterable performs no
-                // assignment and must not throw.  The value is consumed first,
-                // keeping this function's documented stack effect.
-                let message = match &expr.kind {
-                    ExprKind::Member {
-                        object,
-                        property,
-                        computed,
-                    } => unsupported_member_target(prog, *object, property, *computed).unwrap_or(
-                        "assignment to a member target in a for-in/of head is not yet supported",
-                    ),
-                    _ => "this for-in/of assignment target is not yet supported",
-                };
-                fc.emit(Op::Pop);
-                emit_unsupported(fc, message)?;
+            match &prog.exprs.get(peel_paren(prog, *expr_id)).kind {
+                // Resolved and written at once (step 8.g.ii).
+                ExprKind::Identifier(atom) => {
+                    compile_identifier_store(
+                        fc,
+                        prog,
+                        analysis,
+                        func_scopes,
+                        *atom,
+                        Store::Assign,
+                    )?;
+                    fc.emit(Op::Pop);
+                }
+                // The value waits in a local of the loop head while the
+                // reference is evaluated above the iterator.
+                ExprKind::Member { .. } => {
+                    let value = func_scopes[fc.func_scope_idx].reserve_slot()?;
+                    fc.emit_u16(Op::SetLocal, value);
+                    fc.emit(Op::Pop);
+                    if let Some(place) =
+                        compile_assign_ref(fc, prog, analysis, func_scopes, *expr_id)?
+                    {
+                        fc.emit_u16(Op::GetLocal, value);
+                        place.store(fc, prog, analysis, func_scopes)?;
+                        fc.emit(Op::Pop);
+                    }
+                }
+                // An array or object pattern. Slot:
+                // `#11-vm-assignment-target-completeness`.
+                _ => {
+                    fc.emit(Op::Pop);
+                    emit_unsupported(fc, "this for-in/of assignment target is not yet supported")?;
+                }
             }
         }
     }

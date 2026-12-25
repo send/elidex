@@ -19,6 +19,7 @@
 //! |---|---|---|
 //! | payload copy | `TagType`, `TextContent`, `CommentData`, `DocTypeData`, `Attributes` | per-`NodeKind` payload |
 //! | intrinsic copy | `Namespace` | "clone a single node" step 2.4 passes the source namespace to *create an element*; sparse-by-absence, so only foreign elements carry it |
+//! | copy (cloning steps) | `AboutBaseUrl` | HTML §3.1.1, the cloning steps for Document nodes: the copy's about base URL is the node's |
 //! | partial copy | `ScriptState` | HTML §4.12.1.1 *cloning steps* for script elements: only *already started* is taken over |
 //! | derived re-derive | `IframeData` | a pure function of `Attributes` (`IframeData::from_attributes`), so the clone re-derives it from the *cloned* attributes (presence preserved from src) — consistent by construction even if the source component were stale against its attributes (a verbatim copy would otherwise make the inserted clone load a stale URL). The attribute→component direction is now reconciled at the `EcsDom::set_attribute` / mutation-flush seam (`reconcile_attribute_derived_components`), which closed the `IframeData` half of `#11-derived-component-attr-maintenance`; the clone re-derive stays correct independently |
 //! | derived copy (src-parity) | `InlineStyle` | lazily materialized from `attrs("style")` via the canonical `elidex_css::parse_inline_style` on first CSSOM access (not at parse); every CSSOM mutator syncs component→attribute (`sync_to_attribute`), so in that direction copying preserves parity without re-running the CSS parser per cloned element. The attribute→component direction reconciles via the `EcsDom::set_attribute` / `remove_attribute` chokepoint, which drops the cached `InlineStyle` on a generic `setAttribute("style", …)` / `removeAttribute("style")` so the next CSSOM read rehydrates from `attrs("style")` (this closed the `InlineStyle` half of slot `#11-derived-component-attr-maintenance`; the `IframeData` row above covers the other half, now also closed at the same chokepoint seam). Copied *together with* `Attributes`; CSSOM read handlers treat an absent `InlineStyle` as an empty declaration block, so the copy is load-bearing for `.style.*` reads on clones |
@@ -40,8 +41,8 @@
 //! replication explicitly, step 6).
 
 use crate::components::{
-    AssociatedDocument, Attributes, CommentData, DocTypeData, IframeData, InlineStyle, Namespace,
-    NodeKind, TagType, TextContent, TreeRelation,
+    AboutBaseUrl, AssociatedDocument, Attributes, CommentData, DocTypeData, IframeData,
+    InlineStyle, Namespace, NodeKind, TagType, TextContent, TreeRelation,
 };
 use crate::ScriptState;
 use hecs::{Entity, EntityBuilder};
@@ -255,6 +256,15 @@ impl EcsDom {
                 .world
                 .get::<&ScriptState>(src)
                 .is_ok_and(|state| state.already_started);
+        // HTML §3.1.1, the cloning steps for Document nodes.
+        let about_base = (kind == NodeKind::Document)
+            .then(|| {
+                self.world
+                    .get::<&AboutBaseUrl>(src)
+                    .ok()
+                    .map(|u| (*u).clone())
+            })
+            .flatten();
         // The clone copies the facts the source has and invents none:
         // `kind` is the source's own `NodeKind`, read by the caller (a
         // source without one is not cloned; no kind is inferred from
@@ -293,6 +303,9 @@ impl EcsDom {
         }
         if script_started {
             builder.add(ScriptState::started());
+        }
+        if let Some(about_base) = about_base {
+            builder.add(about_base);
         }
         if let Some(doc) = self.validate_owner_document(stamp) {
             builder.add(AssociatedDocument(doc));

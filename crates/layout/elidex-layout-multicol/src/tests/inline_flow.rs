@@ -1,13 +1,11 @@
-//! Slice 4 / I-multicol: whole-IFC-in-column `InlineFlow` persistence + column shift.
+//! Slice 4 / I-multicol: whole-IFC-in-column `InlineFlow` persistence in its column.
 
 use super::*;
 
 #[test]
-fn multicol_column_run_shifted_to_column_offset() {
+fn multicol_column_run_is_at_its_column() {
     // Slice 4 / I-multicol crux: a whole-in-column IFC in column 1 has its persisted
-    // `InlineFlow` SHIFTED to the column's inline offset, not just its `LayoutBox`.
-    // Before the shifter convergence the column shift moved only `LayoutBox`, so the
-    // converged column's inline text repainted at column 0.
+    // `InlineFlow` at the place of the column, not just its `LayoutBox`.
     let font_db = make_font_db();
     if !fonts_available(&font_db) {
         return;
@@ -44,7 +42,7 @@ fn multicol_column_run_shifted_to_column_offset() {
     assert!(a_x.abs() < 1.0, "column-0 flow stays at x=0, got {a_x}");
     assert!(
         (b_x - 300.0).abs() < 1.0,
-        "column-1 flow shifted to the exact column offset (width 300, gap 0), got {b_x}"
+        "column-1 flow at the exact column offset (width 300, gap 0), got {b_x}"
     );
     assert!(
         (b_x - b_box_x).abs() < 1.0,
@@ -93,7 +91,7 @@ fn multicol_balanced_persists_one_fragment_per_run() {
 #[test]
 fn multicol_spanner_ifc_persists_nonfragmented() {
     // A `column-span: all` spanner's IFC is laid full-width with `fragmentainer: None`
-    // → persists as a NON-fragmented InlineFlow at its real position (no column shift).
+    // → persists as a NON-fragmented InlineFlow at its real position.
     let font_db = make_font_db();
     if !fonts_available(&font_db) {
         return;
@@ -141,13 +139,9 @@ fn multicol_spanner_ifc_persists_nonfragmented() {
     );
 }
 
-// NOTE (slice 4 / I-multicol): vertical-WM column shift is covered transitively, not by
-// a dedicated integration test here. The multicol→`shift_descendants` wiring is WM-agnostic
-// (proven by `multicol_column_run_shifted_to_column_offset`); the physical-delta→block/inline
-// projection by the run-start's parent WM is `shift_descendants`' own responsibility, tested in
-// `elidex-layout-block` (slice 3p-a/3p-b-2 vertical InlineFlow shift); and multicol's vertical
-// box shift (`Vector::y_only`) is exercised by `vertical_rl_columns`/`vertical_lr_columns`. The
-// vertical flow shift is the composition of these already-tested pieces.
+// NOTE (slice 4 / I-multicol): the place of a column in a vertical writing mode is exercised by
+// `vertical_rl_columns`/`vertical_lr_columns` (`column_position`), and the inline layout at a
+// given place in `elidex-layout-block`.
 
 #[test]
 fn multicol_balanced_overflow_shifts_flow_to_columns_no_column_zero_ghost() {
@@ -158,14 +152,11 @@ fn multicol_balanced_overflow_shifts_flow_to_columns_no_column_zero_ghost() {
     //
     // The balanced fill's definitive pass used to cap at `column-count`, dropping
     // the overflow children. With whole-in-column persistence (#291) the bug
-    // surfaces as a stale flow: the unconstrained height probe persists a gen-0
-    // `InlineFlow` at column-0 on every child's run-start; a child the capped
-    // definitive pass never re-laid-out kept that column-0 probe flow (never
-    // overwritten by its real per-column flow), which render paints as a ghost at
-    // column-0. This is the overflow complement of
+    // surfaced as a stale flow at column 0, which the height probe wrote then and
+    // render painted as a ghost. This is the overflow complement of
     // `multicol_balanced_persists_one_fragment_per_run` (the no-overflow
     // overwrite-safety case): the definitive pass must lay out the *full* child
-    // set so every overflow child's flow is overwritten and shifted to its column.
+    // set so every overflow child has its flow, in its column.
     let font_db = make_font_db();
     if !fonts_available(&font_db) {
         return;

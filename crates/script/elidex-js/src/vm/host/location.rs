@@ -48,15 +48,15 @@ use super::super::shape;
 use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, PropertyValue, VmError};
 use super::super::VmInner;
 
-/// Resolve `input` against the current document URL.  `Url::join`
-/// accepts both absolute and relative inputs per WHATWG URL §4.4 —
+/// Resolve `input` against the API base URL (HTML §7.2.4, the `href` setter
+/// step 2).  `Url::join` accepts both absolute and relative inputs per WHATWG
+/// URL §4.4 —
 /// an absolute input replaces the base, a relative input composes.
 /// Returns `None` on parse failure; the caller translates that to a
 /// `DOMException("SyntaxError")`.  Shared with the `window.open` native
-/// (`super::window`), whose §7.2.2.1 step 4.1 is the same
-/// encoding-parse-relative-to-the-document operation.
+/// (`super::window`), whose §7.2.2.1 step 4.1 parses against the same base.
 pub(super) fn resolve_url(ctx: &NativeContext<'_>, input: &str) -> Option<Url> {
-    ctx.vm.navigation.current_url.join(input).ok()
+    ctx.vm.api_base_url().join(input).ok()
 }
 
 /// [`resolve_url`] plus the shared parse-failure translation: a `None`
