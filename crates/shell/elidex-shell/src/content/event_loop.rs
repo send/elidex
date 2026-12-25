@@ -105,7 +105,7 @@ fn pump_turn_within(
         // === Step 0: entry invariant (DOCUMENTED, not a live guard) ===
         // Teardown safety is enforced at the SEAM BOUNDARY, not by the post-drain checks
         // below: every pipeline-mutating `DrainHost` seam fails closed on
-        // `shutdown_requested` at entry (see the `impl DrainHost for ContentState` doc
+        // a destroyed top document at entry (see the `impl DrainHost for ContentState` doc
         // comment for the enumerated seams + the `handle_navigation` cause-not-victim
         // exception). Because `DrainCoordinator` touches the pipeline ONLY through those
         // seams, a `Shutdown` handled mid-drain (`drain_host::dispatch_or_buffer_reentrant`,
@@ -114,21 +114,21 @@ fn pump_turn_within(
         // post-drain check cannot give (a check placed AFTER a compound drain always
         // leaves a "the next seam ran before the check" hole; Codex PR#469 R14).
         //
-        // The pump's own `shutdown_requested` checks (steps 3/4/6) are therefore NOT the
+        // The pump's own `is_destroyed` checks (steps 3/4/6) are therefore NOT the
         // teardown-safety mechanism. They (a) promptly EXIT the loop once a mid-drain
-        // teardown has set the flag, and (b) guard the DIRECT, non-coordinator pump work
+        // teardown has destroyed the document, and (b) guard the DIRECT, non-coordinator pump work
         // — the step-4 held `handle_message` and the step-5 frame tick — which does not
-        // pass through a seam. So a turn that returns `Continue` leaves the flag false,
-        // and `pump_turn` is only ever re-entered with it clear. This ENTRY invariant is
-        // ASSERTED, not live-checked: a runtime `if shutdown_requested { Break }` here
+        // pass through a seam. So a turn that returns `Continue` leaves the document alive,
+        // and `pump_turn` is only ever re-entered with a live one. This ENTRY invariant is
+        // ASSERTED, not live-checked: a runtime `if is_destroyed { Break }` here
         // would re-add the per-phase shutdown accretion the restructure removed, for a
         // by-construction-unreachable state. The `debug_assert` documents (and, in debug
         // builds, enforces) it without that cost.
         debug_assert!(
-            !state.shutdown_requested,
+            !state.pipeline.is_destroyed(),
             "pump_turn entry invariant: teardown safety is seam-guarded (every \
              pipeline-mutating DrainHost seam fails closed at entry) and every \
-             shutdown_requested set-site Breaks same-turn (steps 3/4/6), so Continue ⟹ flag false"
+             mid-drain teardown Breaks same-turn (steps 3/4/6), so Continue ⟹ document alive"
         );
 
         // === Step 1: intake ONE message, HELD (plan §4 message-held skeleton) ===
@@ -235,12 +235,12 @@ fn pump_turn_within(
         let _ = elidex_navigation::DrainCoordinator::run_deferred_traversals(state);
         let _ = elidex_navigation::DrainCoordinator::drain_synchronous_updates(state);
         // The step-3 drains can reach `handle_navigate`'s SW-wait (via a Phase-2 apply
-        // or the top drain), where a re-dispatched `Shutdown` runs teardown + sets
-        // `shutdown_requested`. Those drains' seams are now seam-guarded (fail closed at
+        // or the top drain), where a re-dispatched `Shutdown` runs teardown and destroys
+        // the document. Those drains' seams are now seam-guarded (fail closed at
         // entry — no post-teardown pipeline mutation), so this check is NOT the
         // teardown-safety mechanism: it is a prompt loop-exit, breaking before step 4's
         // DIRECT held-message dispatch touches the torn-down pipeline (Codex PR#469 R14).
-        if state.shutdown_requested {
+        if state.pipeline.is_destroyed() {
             return ControlFlow::Break(());
         }
 
@@ -261,11 +261,11 @@ fn pump_turn_within(
             // The step-4 held `handle_message` is DIRECT pump work (not a coordinator
             // seam), so it is guarded HERE, not at a seam: a fresh navigation's
             // (non-nested) SW-wait can see a re-dispatched `Shutdown` — `handle_navigate`
-            // ran teardown + set `shutdown_requested` and returned without applying, but
+            // ran teardown, which destroyed the document, and returned without applying, but
             // its caller `handle_message` returned `true`. Break so the thread exits
             // without a frame tick on the torn-down pipeline (prompt loop-exit +
             // direct-work guard; Codex PR#469 R14).
-            if state.shutdown_requested {
+            if state.pipeline.is_destroyed() {
                 return ControlFlow::Break(());
             }
             state.pipeline.prune_unused_keyframes();
@@ -433,7 +433,7 @@ fn pump_turn_within(
 
         // The step-6 bottom drain (`drain_synchronous_phase`) can reach
         // `handle_navigate`'s SW-wait via a callback-staged `location.*` nav, where a
-        // re-dispatched `Shutdown` runs teardown + sets `shutdown_requested`
+        // re-dispatched `Shutdown` runs teardown, which destroys the document
         // (`dispatch_or_buffer_reentrant`). Its seams are seam-guarded (fail closed at
         // entry), so this is NOT the "check after EVERY phase" catch-all it once was: it
         // is a prompt loop-exit — break after a bottom-drain teardown so the next turn
@@ -442,7 +442,7 @@ fn pump_turn_within(
         // frame-tick work already ran on the live pipeline (gated by the step-4 check —
         // step 5 stages navs for this drain but cannot itself reach the SW-wait teardown)
         // (Codex PR#469 R14).
-        if state.shutdown_requested {
+        if state.pipeline.is_destroyed() {
             return ControlFlow::Break(());
         }
     }

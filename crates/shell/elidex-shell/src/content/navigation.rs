@@ -287,10 +287,10 @@ pub(super) fn handle_navigate(
                         // fetch_id). See `drain_host::dispatch_or_buffer_reentrant`.
                         super::drain_host::dispatch_or_buffer_reentrant(state, other);
                         // A `Shutdown` re-dispatched here is handled IMMEDIATELY (it
-                        // ran teardown + set `shutdown_requested`); stop waiting NOW
+                        // ran teardown, which destroyed the document); stop waiting NOW
                         // rather than block to the ~30s deadline (Codex PR#469 R8).
                         // The same holds when the message ended this navigation.
-                        if state.shutdown_requested || !ongoing.still_applies(state) {
+                        if state.pipeline.is_destroyed() || !ongoing.still_applies(state) {
                             break;
                         }
                     }
@@ -303,8 +303,8 @@ pub(super) fn handle_navigate(
     // A `Shutdown` seen during the SW-wait already ran unload/teardown
     // (`dispatch_or_buffer_reentrant`). Do NOT load/rebuild/commit against the
     // torn-down pipeline — return WITHOUT applying (Codex PR#469 R8). `pump_turn`
-    // observes `shutdown_requested` right after the drain and breaks the loop.
-    if state.shutdown_requested {
+    // observes `is_destroyed` right after the drain and breaks the loop.
+    if state.pipeline.is_destroyed() {
         return false;
     }
     // Another navigation started during the wait, or the target entry is gone. What
