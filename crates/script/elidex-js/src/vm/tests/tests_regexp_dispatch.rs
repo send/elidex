@@ -114,6 +114,8 @@ fn protocol_guard_rechecks_slots_and_descriptors() {
         "Object.defineProperty(RegExp.prototype,'global',{get(){return true}})",
         "RegExp.prototype[Symbol.match]=()=>null",
         "RegExp.prototype[Symbol.search]=()=>42",
+        "RegExp.prototype[Symbol.split]=()=>42",
+        "RegExp.prototype[Symbol.matchAll]=()=>42",
         "RegExp.prototype[Symbol.replace]=()=>42",
         "Object.defineProperty(RegExp,Symbol.species,{get(){return RegExp}})",
         "RegExp.prototype.constructor = function Other(){}",
