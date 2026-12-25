@@ -38,7 +38,7 @@ fn dispatch_event_bracketed(
         runtime.with_bound(&mut ctx, |engine, ctx| {
             let active = engine.active_document();
             elidex_script_session::script_dispatch_event(engine, event, ctx, active);
-        })
+        });
     }
 }
 
