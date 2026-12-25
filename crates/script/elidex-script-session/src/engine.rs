@@ -166,9 +166,9 @@ pub trait ScriptEngine {
 /// The trait reflects the **engine-native** event-loop model, not any single
 /// engine's internal shape: `tick_network` is one fused step (fetch settlement,
 /// WebSocket/`EventSource` dispatch, and a microtask checkpoint), realtime/worker
-/// shutdown is folded into [`unbind`](Self::unbind) rather than exposed as
-/// separate methods, and same-window `postMessage` is internalized — so this
-/// surface is *smaller* than a per-effect-drain contract in those places.
+/// shutdown is folded into [`teardown_document`](Self::teardown_document) rather
+/// than exposed as separate methods, and same-window `postMessage` is
+/// internalized — so this surface is *smaller* than a per-effect-drain contract in those places.
 ///
 /// **Object-safety**: [`with_bound`](Self::with_bound) is generic, so the trait
 /// is intentionally not object-safe. There is exactly one engine type, so the
@@ -216,11 +216,12 @@ pub trait HostDriver {
     /// every live `WebSocket` / `EventSource` connection and terminate every
     /// dedicated worker — at a **document-destruction boundary** (shutdown /
     /// cross-document navigation / pipeline replacement), NOT a per-turn
-    /// [`unbind`](Self::unbind). Binds `ctx`, runs the teardown while bound (it
-    /// needs the live network handle + worker registry + wrappers), then unbinds
-    /// as its final step. Idempotent: a second call after the tables are drained
-    /// is a no-op, so an explicit call followed by the engine-`Drop` backstop is
-    /// safe.
+    /// [`unbind`](Self::unbind). Runs the teardown in a bracket of its own (it
+    /// needs the live network handle + worker registry + wrappers), which closes
+    /// **even if the teardown panics**, as in [`with_bound`](Self::with_bound).
+    /// Call it outside any bracket. Idempotent: a second call after the tables
+    /// are drained is a no-op, so an explicit call followed by the engine-`Drop`
+    /// backstop is safe.
     ///
     /// # Safety
     ///
