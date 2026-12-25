@@ -81,10 +81,9 @@ pub fn validate_preflight_response(
     Ok(allowance)
 }
 
-/// Re-validate the actual request against a cached
-/// [`PreflightAllowance`].  Used by the cache-hit path to skip
-/// the OPTIONS round-trip while still rejecting requests whose
-/// method or headers are not covered by the cached allowance.
+/// Check the request against a [`PreflightAllowance`]. A mismatch with
+/// a cached allowance triggers OPTIONS (Fetch §4.4 step 4.1). A mismatch
+/// with the fresh response fails the preflight (§4.8).
 pub fn validate_actual_against_allowance(
     orig: &Request,
     allowance: &PreflightAllowance,

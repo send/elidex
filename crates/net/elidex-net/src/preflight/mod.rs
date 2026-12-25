@@ -312,13 +312,9 @@ fn is_safelisted_range(value: &str) -> bool {
 }
 
 /// Run the CORS preflight stage for `request` against `transport`,
-/// using `cache` to short-circuit the OPTIONS round-trip on a hit.
-/// Either:
-///
-/// - hits the cache (no network round-trip; just re-validate the
-///   actual request against the cached allowance), or
-/// - dispatches an OPTIONS preflight, validates the response, and
-///   stores the parsed allowance for subsequent same-key requests.
+/// skipping OPTIONS only when the cached allowance covers the request
+/// (Fetch §4.4 step 4.1 and §4.9). On a miss, send one OPTIONS request,
+/// validate its response and cache the resulting allowance.
 ///
 /// On any spec-required failure (preflight non-2xx, ACAO mismatch,
 /// method / header not allowed, ACAC mismatch for credentialed)
@@ -360,13 +356,15 @@ pub(crate) async fn run_preflight_with_wire_mode(
             "preflight: cors-mode request reached preflight stage without origin context",
         ));
     };
-    // On a wire-mode hit, elidex rejects an incompatible original
-    // mode locally instead of issuing another OPTIONS (§4.4 step 4.1).
-    if let Some(allowance) = cache
+    // The key matches the method and unsafe header names. The original
+    // credentials mode can still differ from the wire mode after a redirect.
+    // A mismatch requires a fresh preflight (Fetch §4.4 step 4.1 and §4.9).
+    if cache
         .lookup(&key)
         .filter(|entry| entry.matches_credentials(wire_credentials))
+        .is_some_and(|entry| validate_actual_against_allowance(request, &entry).is_ok())
     {
-        return validate_actual_against_allowance(request, &allowance);
+        return Ok(());
     }
     let preflight_req = build_preflight_request(request);
     let preflight_resp = transport.send(&preflight_req, cancel).await?;
