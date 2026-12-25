@@ -261,6 +261,23 @@ fn register_sorts_the_thresholds() {
 }
 
 #[test]
+fn a_repeated_threshold_changes_no_notification() {
+    let notified = |threshold: Vec<f64>| {
+        let mut one = OneTarget::new(threshold);
+        [0.0, 1.0, 5.0, 6.0, 4.0, 0.0].map(|width: f32| {
+            one.update(Some(Rect::new(100.0 - width, 0.0, 10.0, 10.0)))
+                .len()
+        })
+    };
+    assert_eq!(notified(vec![0.0, 0.5]), [1, 0, 1, 0, 1, 0]);
+    assert_eq!(
+        notified(vec![0.5, 0.0, 0.5]),
+        notified(vec![0.0, 0.5]),
+        "a repeated threshold"
+    );
+}
+
+#[test]
 fn gather_initial_observation() {
     let mut dom = EcsDom::new();
     let el = elem(&mut dom, "div");
