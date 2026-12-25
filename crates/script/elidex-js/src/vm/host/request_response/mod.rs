@@ -577,10 +577,9 @@ pub(in crate::vm::host) fn validate_http_method(
     }
 }
 
-/// Parse `url` (relative or absolute) against the current
-/// `navigation.current_url` base.  Failure → `TypeError`
-/// (WHATWG Fetch §5.3 step 11 requires a URL parse that may yield
-/// `failure`; the ctor then throws `TypeError`).
+/// Parse `url` (relative or absolute) against the API base URL (WHATWG
+/// Fetch §5.4, `Request` constructor steps 3 and 5.1; §5.5, `redirect`
+/// step 1).  Failure → `TypeError`.
 ///
 /// `pub(super)` so the `fetch()` host (`vm/host/fetch.rs`) can
 /// reuse the same relative-resolution path.  `about:blank` as a
@@ -590,7 +589,7 @@ pub(super) fn parse_url(vm: &VmInner, input: &str) -> Result<Url, VmError> {
     if let Ok(abs) = Url::parse(input) {
         return Ok(abs);
     }
-    match vm.navigation.current_url.join(input) {
+    match vm.api_base_url().join(input) {
         Ok(u) => Ok(u),
         Err(_) => Err(VmError::type_error(format!(
             "Failed to construct 'Request': Invalid URL '{input}'"
