@@ -272,14 +272,15 @@ fn number_to_string_id(vm: &mut VmInner, n: f64) -> StringId {
 // ToInt32 / ToUint32 (ECMA-262 §§7.1.8–7.1.9)
 // ---------------------------------------------------------------------------
 
-/// ToInt32 (ECMA-262 §7.1.8). Used by bitwise operators.
+/// ToInt32 (ECMA-262 §7.1.8).
+#[cfg(feature = "engine")]
 #[inline]
 pub(crate) fn to_int32(vm: &mut VmInner, val: JsValue) -> Result<i32, VmError> {
     let n = to_number(vm, val)?;
     Ok(f64_to_int32(n))
 }
 
-/// ToUint32 (ECMA-262 §7.1.9). Used by `>>>`.
+/// ToUint32 (ECMA-262 §7.1.9).
 #[inline]
 pub(crate) fn to_uint32(vm: &mut VmInner, val: JsValue) -> Result<u32, VmError> {
     let n = to_number(vm, val)?;
