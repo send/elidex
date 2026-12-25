@@ -1,3 +1,4 @@
+use super::check::SCREEN_PASSES;
 use super::*;
 use crate::{build_pipeline_interactive, re_render};
 use elidex_ecs::Attributes;
@@ -12,28 +13,26 @@ fn published_screen_survives_reads_and_rebinding_but_not_geometry_writes() {
     let mut p = build_pipeline_interactive("<div id=x>ok</div>", "div::before{content:'a'}");
     let screen = Screen::from(&p);
     re_render(&mut p);
-    assert!(screen.current(&p.dom));
-    let generation = p.dom.published_screen_generation();
+    assert!(screen.current(&p.dom, FrameDuties::Done));
+    let passes = SCREEN_PASSES.get();
     read(&mut p);
     read(&mut p);
-    if std::env::var_os("ELIDEX_VERIFY_LAYOUT").is_none() {
-        assert_eq!(p.dom.published_screen_generation(), generation);
-    }
+    assert_eq!(SCREEN_PASSES.get(), passes);
     let x = p.dom.find_by_id(p.document, "x").unwrap();
     p.dom
         .take_output::<elidex_plugin::LayoutBox>(x, elidex_ecs::Placement::Definitive);
-    assert!(!screen.current(&p.dom));
+    assert!(!screen.current(&p.dom, FrameDuties::Open));
     read(&mut p);
-    assert!(screen.current(&p.dom));
+    assert!(screen.current(&p.dom, FrameDuties::Open));
     p.viewport.width += 10.;
-    assert!(!Screen::from(&p).current(&p.dom));
+    assert!(!Screen::from(&p).current(&p.dom, FrameDuties::Open));
     p.dom
         .world_mut()
         .insert_one(p.document, elidex_style::ua::ScriptingDisabled)
         .unwrap();
-    assert!(!screen.current(&p.dom));
+    assert!(!screen.current(&p.dom, FrameDuties::Open));
     p.dom.create_document_root();
-    assert!(!screen.current(&p.dom));
+    assert!(!screen.current(&p.dom, FrameDuties::Open));
 }
 
 #[test]
@@ -53,12 +52,12 @@ fn defined_and_element_state_can_change_without_a_tree_edit() {
     let x = p.dom.find_by_id(p.document, "x").unwrap();
     read(&mut p);
     let screen = Screen::from(&p);
-    assert!(screen.current(&p.dom));
+    assert!(screen.current(&p.dom, FrameDuties::Open));
     p.dom
         .world_mut()
         .insert_one(x, ElementState(ElementState::HOVER))
         .unwrap();
-    assert!(!screen.current(&p.dom));
+    assert!(!screen.current(&p.dom, FrameDuties::Open));
 }
 
 #[test]
@@ -157,9 +156,9 @@ fn intrinsic_inputs_are_compared_even_without_a_tree_edit() {
         .get::<&mut FormControlState>(x)
         .unwrap()
         .rows += 1;
-    assert!(!screen.current(&p.dom));
+    assert!(!screen.current(&p.dom, FrameDuties::Open));
     read(&mut p);
-    assert!(screen.current(&p.dom));
+    assert!(screen.current(&p.dom, FrameDuties::Open));
     p.dom
         .world_mut()
         .insert_one(
@@ -171,11 +170,11 @@ fn intrinsic_inputs_are_compared_even_without_a_tree_edit() {
             },
         )
         .unwrap();
-    assert!(!screen.current(&p.dom));
+    assert!(!screen.current(&p.dom, FrameDuties::Open));
     read(&mut p);
-    assert!(screen.current(&p.dom));
+    assert!(screen.current(&p.dom, FrameDuties::Open));
     p.dom.world_mut().remove_one::<ImageData>(image).unwrap();
-    assert!(!screen.current(&p.dom));
+    assert!(!screen.current(&p.dom, FrameDuties::Open));
     assert_eq!(revision, p.dom.authored_revision());
 }
 
@@ -185,12 +184,12 @@ fn iframe_dimensions_and_registry_identity_participate_in_reuse() {
     let x = p.dom.find_by_id(p.document, "x").unwrap();
     read(&mut p);
     let screen = Screen::from(&p);
-    assert!(screen.current(&p.dom));
+    assert!(screen.current(&p.dom, FrameDuties::Open));
     p.dom.world_mut().get::<&mut IframeData>(x).unwrap().width += 1;
-    assert!(!screen.current(&p.dom));
+    assert!(!screen.current(&p.dom, FrameDuties::Open));
     read(&mut p);
     p.registry = Arc::new(crate::create_css_property_registry());
-    assert!(!Screen::from(&p).current(&p.dom));
+    assert!(!Screen::from(&p).current(&p.dom, FrameDuties::Open));
 }
 
 #[test]
@@ -229,30 +228,26 @@ fn generated_style_text_never_enters_the_cascade_or_cssom() {
 fn same_viewport_does_not_hide_media_mode_or_font_changes() {
     let p = build_pipeline_interactive("<div>ok</div>", "");
     let screen = Screen::from(&p);
-    assert!(screen.current(&p.dom));
+    assert!(screen.current(&p.dom, FrameDuties::Open));
     let mut changed = screen.clone();
     changed.media.resolution_dppx += 1.;
-    assert!(!changed.current(&p.dom));
+    assert!(!changed.current(&p.dom, FrameDuties::Open));
     let mut changed = screen.clone();
     changed.mode = EngineMode::BrowserCore;
-    assert!(!changed.current(&p.dom));
+    assert!(!changed.current(&p.dom, FrameDuties::Open));
     let mut changed = screen;
     changed.fonts = Arc::new(FontDatabase::from_fixtures(&[], "fixture"));
-    assert!(!changed.current(&p.dom));
+    assert!(!changed.current(&p.dom, FrameDuties::Open));
 }
 
 #[test]
-fn indexing_button_contents_preserves_the_screen_generation() {
-    // Verification mode deliberately runs a new pass on every hit.
-    if std::env::var_os("ELIDEX_VERIFY_LAYOUT").is_some() {
-        return;
-    }
+fn indexing_button_contents_runs_no_new_pass() {
     let mut page = build_pipeline_interactive(
         &"<button><span>x</span></button>".repeat(6),
         "button { display: block }",
     );
     re_render(&mut page);
-    let generation = page.dom.published_screen_generation().unwrap();
+    let passes = SCREEN_PASSES.get();
     let result = page.eval_script(
         r"
         var spans = document.querySelectorAll('span');
@@ -263,5 +258,5 @@ fn indexing_button_contents_preserves_the_screen_generation() {
     ",
     );
     assert!(result.error.is_none(), "{:?}", result.error);
-    assert_eq!(page.dom.published_screen_generation(), Some(generation));
+    assert_eq!(SCREEN_PASSES.get(), passes);
 }

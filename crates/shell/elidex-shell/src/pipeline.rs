@@ -359,7 +359,11 @@ impl PipelineResult {
         flush_with_ce_reactions(runtime, session, dom, document);
 
         // Initial scripts can edit the live sheets before the first frame.
-        let pass = crate::Screen::from(&*self).begin(&mut self.dom, &mut self.animation_engine);
+        let pass = crate::Screen::from(&*self).begin(
+            &mut self.dom,
+            &mut self.animation_engine,
+            crate::FrameDuties::Done,
+        );
         self.viewport_overflow = pass.overflow;
         pass.finish(&mut self.dom);
         self.display_list = build_display_list(&self.dom, &self.font_db);
@@ -389,6 +393,7 @@ pub(super) fn build_paged_pipeline(
     elidex_plugin::PreparedPages,
 ) {
     let sheets: Vec<_> = stylesheets.iter().collect();
+    crate::screen::unpublish(dom);
     let pages = if engine_mode.style_compat_policy().presentational_compat() {
         elidex_style::page::prepare_print_style(
             dom,

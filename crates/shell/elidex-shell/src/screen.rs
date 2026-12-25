@@ -7,7 +7,7 @@ use super::{
 use elidex_css::media::MediaEnvironment;
 use elidex_css_anim::engine::ActiveAnimations;
 use elidex_custom_elements::{CEState, CustomElementState};
-use elidex_ecs::{Blob, ElementState, IframeData, ImageData, LinkStylesheet};
+use elidex_ecs::{ElementState, IframeData, ImageData, LinkStylesheet};
 use elidex_form::{FormControlKind, FormControlState};
 use elidex_plugin::CssPropertyRegistry;
 use std::sync::Arc;
@@ -87,7 +87,7 @@ struct Inputs {
     defined: Snapshot<CustomElementState, bool>,
     controls: Snapshot<FormControlState, (FormControlKind, Size)>,
     frames: Snapshot<IframeData, (u32, u32)>,
-    images: Snapshot<ImageData, (u32, u32, Blob<u8>)>,
+    images: Snapshot<ImageData, (u32, u32)>,
     links: Snapshot<LinkStylesheet, (u64, Identity<str>)>,
 }
 
@@ -116,7 +116,7 @@ impl Inputs {
             defined: Snapshot::read(dom, |s| matches!(s.state, CEState::Custom)),
             controls: Snapshot::read(dom, |c| (c.kind, elidex_form::form_intrinsic_size(c))),
             frames: Snapshot::read(dom, |f| (f.width, f.height)),
-            images: Snapshot::read(dom, |i| (i.width, i.height, i.pixels.clone())),
+            images: Snapshot::read(dom, |i| (i.width, i.height)),
             links: Snapshot::read(dom, |l| (l.version, Identity(Arc::clone(&l.source)))),
         })
     }
@@ -134,8 +134,19 @@ impl Inputs {
     }
 }
 
+/// Whether the work that only a frame does (transition detection, animation sync,
+/// `viewport_overflow`) is done for a pass; what a caller needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FrameDuties {
+    Open,
+    Done,
+}
+
 struct Published {
     generation: u64,
+    /// The generated revision at the end of the pass, which moves it itself.
+    generated: u64,
+    duties: FrameDuties,
     screen: Screen,
     inputs: Inputs,
     #[cfg(test)]
@@ -145,15 +156,18 @@ struct Published {
 pub(super) struct Pass {
     screen: Screen,
     before: Option<Inputs>,
+    duties: FrameDuties,
     pub overflow: ViewportOverflow,
 }
 
 impl Screen {
-    pub fn current(&self, dom: &EcsDom) -> bool {
+    pub fn current(&self, dom: &EcsDom, needs: FrameDuties) -> bool {
         let Ok(last) = dom.world().get::<&Published>(self.document) else {
             return false;
         };
         dom.published_screen_generation() == Some(last.generation)
+            && dom.generated_revision() == last.generated
+            && (needs == FrameDuties::Open || last.duties == FrameDuties::Done)
             && self.viewport == last.screen.viewport
             && self.mode == last.screen.mode
             && self.media == last.screen.media
@@ -162,7 +176,14 @@ impl Screen {
             && last.inputs.matches(dom, self.document)
     }
 
-    pub fn begin(&self, dom: &mut EcsDom, animations: &mut AnimationEngine) -> Pass {
+    pub fn begin(
+        &self,
+        dom: &mut EcsDom,
+        animations: &mut AnimationEngine,
+        duties: FrameDuties,
+    ) -> Pass {
+        #[cfg(test)]
+        check::SCREEN_PASSES.set(check::SCREEN_PASSES.get() + 1);
         let _ = dom.world_mut().remove_one::<Published>(self.document);
         let before = Inputs::read(dom, self.document);
         let sheets = screen_sheets(dom, self.document, &self.registry);
@@ -178,6 +199,7 @@ impl Screen {
         Pass {
             screen: self.clone(),
             before,
+            duties,
             overflow,
         }
     }
@@ -192,10 +214,13 @@ impl Pass {
             return;
         };
         if inputs.matches(dom, screen.document) {
+            let generated = dom.generated_revision();
             let _ = dom.world_mut().insert_one(
                 screen.document,
                 Published {
                     generation,
+                    generated,
+                    duties: self.duties,
                     screen,
                     inputs,
                     #[cfg(test)]
@@ -206,66 +231,16 @@ impl Pass {
     }
 }
 
-#[cfg(test)]
-#[derive(Debug, PartialEq)]
-struct ObservedNode {
-    owner: Entity,
-    generated_index: Option<usize>,
-    style: elidex_plugin::ComputedStyle,
-    fragments: Vec<elidex_ecs::FragmentView>,
-    text: Option<elidex_plugin::DomString>,
-}
-
-#[cfg(test)]
-#[derive(Debug, PartialEq)]
-pub(super) struct Observation {
-    overflow: ViewportOverflow,
-    nodes: Vec<ObservedNode>,
-    text: Option<Vec<elidex_plugin::RenderedTextItem>>,
-}
-
-#[cfg(test)]
-pub(super) fn observe(dom: &mut EcsDom, document: Entity, target: Entity) -> Observation {
-    let geometry = dom.screen_geometry().expect("completed screen");
-    let mut nodes = Vec::new();
-    for (e, style) in &mut dom
-        .world()
-        .query::<(Entity, &elidex_plugin::ComputedStyle)>()
-    {
-        // A new pass replaces generated entities. Compare them by the
-        // originating element and sibling position, including generated text.
-        let generated = dom
-            .world()
-            .get::<&elidex_ecs::PseudoElementMarker>(e)
-            .is_ok();
-        nodes.push(ObservedNode {
-            owner: if generated {
-                dom.get_parent(e).unwrap()
-            } else {
-                e
-            },
-            generated_index: generated.then(|| dom.index_in_parent(e).unwrap()),
-            style: style.clone(),
-            fragments: geometry.box_fragments(e).collect(),
-            text: dom
-                .world()
-                .get::<&elidex_ecs::TextContent>(e)
-                .ok()
-                .map(|t| t.0.clone()),
-        });
-    }
-    nodes.sort_unstable_by_key(|n| (n.owner, n.generated_index));
-    let overflow = dom
-        .world()
-        .get::<&Published>(document)
-        .expect("stable publication")
-        .overflow;
-    Observation {
-        overflow,
-        nodes,
-        text: elidex_layout::rendered_text_items(dom, target),
+/// Retract the published pass, for a writer of styles that are not the screen's.
+pub(super) fn unpublish(dom: &mut EcsDom) {
+    if let Some(document) = dom.document_root() {
+        let _ = dom.world_mut().remove_one::<Published>(document);
     }
 }
 
+#[cfg(test)]
+pub(crate) mod check;
+#[cfg(test)]
+mod reuse_tests;
 #[cfg(test)]
 mod tests;
