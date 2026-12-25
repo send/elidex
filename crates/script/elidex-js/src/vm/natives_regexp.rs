@@ -6,6 +6,7 @@
 //! `.index`, and capture ranges are correct UTF-16 code unit indices.
 
 mod accessors;
+mod constructor;
 pub(super) use accessors::ordinary_flags;
 
 use super::value::{JsValue, NativeContext, ObjectKind, PropertyKey, VmError};

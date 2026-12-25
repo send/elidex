@@ -55,6 +55,7 @@ impl VmInner {
         pattern: StringId,
         flags: StringId,
         compiled: regress::Regex,
+        prototype: Option<ObjectId>,
     ) -> JsValue {
         // The eight valid flag letters in §22.2.6.4 are in ASCII order.
         // Keep the canonical spelling for repeated reads of the intrinsic getter.
@@ -73,7 +74,7 @@ impl VmInner {
                 compiled: Box::new(compiled),
             },
             storage: PropertyStorage::shaped(ROOT_SHAPE),
-            prototype: self.regexp_prototype,
+            prototype,
             extensible: true,
         });
         self.define_shaped_property(
