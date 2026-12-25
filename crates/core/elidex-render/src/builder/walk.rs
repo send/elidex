@@ -13,13 +13,14 @@ use elidex_plugin::transform_math::{resolve_child_perspective, Perspective};
 use elidex_plugin::Vector;
 use elidex_plugin::{
     BorderCollapse, BoxDecorationBreak, BoxModel, ComputedStyle, Display, EmptyCells, LayoutBox,
-    ListStyleType, MulticolInfo, Size, Visibility,
+    ListStyleType, MulticolInfo, Position, Size, Visibility,
 };
 use elidex_style::counter::{apply_implicit_list_counters_from_dom, CounterState};
 use elidex_text::FontDatabase;
 
 use crate::display_list::{DisplayItem, DisplayList};
 
+use super::clips::Open;
 use super::columns::PaintColumns;
 use super::form::emit_form_control;
 use super::paint::emit_track_background;
@@ -74,6 +75,8 @@ pub(crate) struct PaintContext<'a> {
     pub(crate) continuation_entities: Option<std::collections::HashSet<elidex_ecs::Entity>>,
     /// The boxes around the current one that are broken over columns.
     pub(crate) columns: PaintColumns,
+    /// The clips and transforms around the current box, outermost first.
+    pub(crate) open: Vec<Open>,
 }
 
 /// Pre-order walk: emit paint commands for this entity, then recurse.
@@ -205,6 +208,7 @@ pub(crate) fn walk(
         || ctx.dom.get_parent(entity).is_none(); // root is always a SC
 
     let mut has_transform_push = false;
+    let outside = ctx.open.len();
     // The box paint runs only with BOTH a LayoutBox and a ComputedStyle (a LayoutBox
     // without style emitted no chrome/transform/clip pre-C-1 — preserved).
     if let (Some(lb), Some(style)) = (lb_owned.as_ref(), style_ref.as_deref()) {
@@ -229,7 +233,7 @@ pub(crate) fn walk(
                     return;
                 }
                 TransformResult::Affine(affine) => {
-                    ctx.dl.push(DisplayItem::PushTransform { affine });
+                    ctx.open_transform(affine);
                     has_transform_push = true;
                 }
                 TransformResult::None => {}
@@ -312,7 +316,7 @@ pub(crate) fn walk(
                 (Some(node), Some(effects)) => {
                     ctx.open_fragment(node.fragmentainer, effects.matrix(i))
                 }
-                _ => Some(false),
+                _ => Some(ctx.open.len()),
             };
             if is_visible && !skip_cell_paint && !is_track && shown.is_some() {
                 if single_box && style.display == Display::TableCell {
@@ -378,8 +382,8 @@ pub(crate) fn walk(
                 }
             }
 
-            if shown == Some(true) {
-                ctx.dl.push(DisplayItem::PopTransform);
+            if let Some(outside) = shown {
+                ctx.close_to(outside);
             }
 
             // `overflow` clips the content to the padding box (CSS Overflow 3 §3.1), that of a
@@ -402,8 +406,8 @@ pub(crate) fn walk(
         }
 
         // The transform of an open box is one of its effects, and opened again in the run.
-        if is_open && has_transform_push {
-            ctx.dl.push(DisplayItem::PopTransform);
+        if is_open {
+            ctx.close_to(outside);
         }
         if has_children {
             let content = |ctx: &mut PaintContext<'_>| {
@@ -421,19 +425,14 @@ pub(crate) fn walk(
                 ctx.paint_content(effects, content);
             } else {
                 if let Some(rect) = clip {
-                    ctx.dl.push(DisplayItem::PushClip {
-                        rect,
-                        radii: [0.0; 4],
-                    });
+                    ctx.open_clip(entity, rect);
                 }
                 content(ctx);
-                if clip.is_some() {
-                    ctx.dl.push(DisplayItem::PopClip);
-                }
             }
         }
-        if has_transform_push && !is_open {
-            ctx.dl.push(DisplayItem::PopTransform);
+        // The effects of a broken or open box are closed with those of the columns.
+        if single_box && !is_open {
+            ctx.close_to(outside);
         }
         ctx.counter_state.pop_scope();
         return;
@@ -686,11 +685,12 @@ pub(crate) fn is_block_child(dom: &EcsDom, entity: Entity) -> bool {
         .is_ok_and(|style| elidex_layout_block::block::is_block_level(style.display))
 }
 
-/// Walk a child entity, wrapping `position: fixed` (viewport-attached) elements
-/// with `PopScrollOffset`/`PushScrollOffset` so they remain visually unscrolled.
+/// Walk a child entity, an absolute or fixed one outside the clips that do not cut it.
+/// `position: fixed` (viewport-attached) elements are wrapped with
+/// `PopScrollOffset`/`PushScrollOffset` so they remain visually unscrolled.
 ///
 /// The `PopScrollOffset`/`PushScrollOffset` pair must always be balanced:
-/// both are emitted unconditionally when `is_viewport_fixed` is true,
+/// both are emitted unconditionally when `is_fixed_vp` is true,
 /// and `walk()` never early-returns after the Pop has been emitted.
 fn walk_child_with_fixed_check(
     ctx: &mut PaintContext,
@@ -699,8 +699,19 @@ fn walk_child_with_fixed_check(
     child_perspective: &Perspective,
     in_transform: bool,
 ) {
-    let is_fixed_vp = is_viewport_fixed(ctx.dom, child, in_transform);
+    let style = ctx.dom.world().get::<&ComputedStyle>(child);
+    let position = style.map_or(Position::Static, |style| style.position);
+    // CSS Transforms L1 §2: a transform ancestor establishes a containing block for fixed
+    // descendants, so they scroll with the transform ancestor.
+    let is_fixed_vp = position == Position::Fixed && !in_transform;
+    // In a viewport-fixed box the scroll offset is closed already, so a fixed box in it does
+    // not close it again.
+    let in_transform = in_transform || is_fixed_vp;
     ctx.paint_child(child, child_perspective, |ctx, perspective, columns| {
+        let left = match position {
+            Position::Absolute | Position::Fixed => ctx.leave_clips(child, position),
+            _ => Vec::new(),
+        };
         if is_fixed_vp {
             ctx.dl.push(DisplayItem::PopScrollOffset);
         }
@@ -710,21 +721,8 @@ fn walk_child_with_fixed_check(
                 scroll_offset: ctx.scroll_offset,
             });
         }
+        ctx.open_again(left);
     });
-}
-
-/// `position: fixed` with no transform ancestor → viewport-attached (scroll excluded).
-///
-/// CSS Transforms L1 §2: a transform ancestor establishes a containing block
-/// for fixed descendants, so they scroll with the transform ancestor.
-#[must_use]
-fn is_viewport_fixed(dom: &EcsDom, entity: Entity, in_transform: bool) -> bool {
-    if in_transform {
-        return false;
-    }
-    dom.world()
-        .get::<&ComputedStyle>(entity)
-        .is_ok_and(|s| s.position == elidex_plugin::Position::Fixed)
 }
 
 /// Emit a list marker for a block child if it is a `list-item` with a visible marker.

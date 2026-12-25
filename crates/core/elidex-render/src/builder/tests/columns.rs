@@ -15,6 +15,7 @@ use std::fmt::Write as _;
 
 mod blocks;
 mod changes;
+mod clips;
 mod paper;
 
 mod records;
