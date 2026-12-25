@@ -87,6 +87,33 @@ mod tests {
     }
 
     #[test]
+    fn auto_minimum_resolves_without_layout() {
+        let mut dom = EcsDom::new();
+        let root = connected_element(&mut dom, "html");
+        let child = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(dom.append_child(root, child));
+        let mut session = SessionCore::new();
+        for (display, expected) in [("block", "0px"), ("flex", "auto"), ("grid", "auto")] {
+            dom.set_attribute(root, "style", format!("display:{display}"));
+            elidex_style::resolve_styles(&mut dom, &[], elidex_plugin::Size::new(800., 600.));
+            for property in ["min-width", "min-height"] {
+                assert_eq!(
+                    GetComputedStyle
+                        .invoke(
+                            child,
+                            &[JsValue::String(property.into())],
+                            &mut session,
+                            &mut dom
+                        )
+                        .unwrap(),
+                    JsValue::String(expected.into()),
+                    "{display} {property}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn computed_background_shorthand_uses_computed_lists() {
         let mut dom = EcsDom::new();
         let elem = connected_element(&mut dom, "html");

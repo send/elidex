@@ -21,6 +21,13 @@ impl VmInner {
         let (graphics, graphics_ctor) =
             self.foreign_interface("SVGGraphicsElement", svg, Some(svg_ctor));
         self.svg_graphics_prototype = Some(graphics);
+
+        // SVG 2 §5.13.2 includes WindowEventHandlers. HTML §8.1.8.1
+        // keeps the target on the svg element itself.
+        let (root, _) = self.foreign_interface("SVGSVGElement", graphics, Some(graphics_ctor));
+        self.svg_svg_prototype = Some(root);
+        self.install_event_handler_attrs(root, &[elidex_script_session::HandlerScope::Window]);
+
         let (anchor, _) = self.foreign_interface("SVGAElement", graphics, Some(graphics_ctor));
         self.svg_a_prototype = Some(anchor);
         self.install_anchor_members(anchor);
