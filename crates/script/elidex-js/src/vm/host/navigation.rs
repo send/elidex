@@ -369,6 +369,21 @@ impl super::super::VmInner {
         }
     }
 
+    /// Whether the environment of this realm's Window is a secure context, as
+    /// [`elidex_dom_api::is_secure_context`] answers for the bound Document;
+    /// `false` with no Document bound.
+    pub(crate) fn window_is_secure_context(&self) -> bool {
+        self.host_data.as_deref().is_some_and(|hd| {
+            hd.document_entity_opt().is_some_and(|document| {
+                elidex_dom_api::is_secure_context(
+                    hd.dom_shared(),
+                    document,
+                    &self.navigation.current_url,
+                )
+            })
+        })
+    }
+
     /// The origin STRING that partitions origin-scoped storage (WHATWG
     /// "obtain a storage key"), derived from the canonical [`Self::document_origin`]
     /// resolver — **not** `current_url.origin()` (S1b §5): a sandboxed iframe has a

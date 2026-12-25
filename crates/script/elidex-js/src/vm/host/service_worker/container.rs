@@ -145,11 +145,14 @@ fn register_outcome(ctx: &mut NativeContext<'_>, args: &[JsValue]) -> Result<Obj
 
     // All scheme/origin/scope-path/secure validation lives in the crate; map
     // its typed error 1:1 to a DOMException (SW §3.1). The third argument is
-    // the client's URL, not the base (step 7).
+    // the client's URL, not the base (step 7). The secure-context flag is the
+    // client's (HTML §8.1.3.5), not one computed from its URL.
+    let secure_context = ctx.vm.window_is_secure_context();
     if let Err(e) = elidex_api_sw::validate_registration(
         &script_url,
         &scope_url,
         &ctx.vm.navigation.current_url,
+        secure_context,
     ) {
         return Err(map_sw_register_error(ctx.vm, &e));
     }

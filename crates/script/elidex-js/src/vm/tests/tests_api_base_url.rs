@@ -5,6 +5,7 @@
 #![cfg(feature = "engine")]
 
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_net::broker::NetworkHandle;
@@ -253,5 +254,64 @@ fn a_loaded_document_with_an_about_base_uses_its_url_until_the_href_changes() {
         vm.eval("document.querySelector('base').setAttribute('href', 'https://other.example/b/');")
             .unwrap();
         assert_eq!(fetched(vm, network, "x"), ["https://other.example/b/x"]);
+    });
+}
+
+/// `self.isSecureContext` of a worker that the Window makes.
+fn worker_secure_context(vm: &mut Vm) -> String {
+    vm.eval(
+        "globalThis.__flag = 'pending';
+         globalThis.__w = new Worker('data:text/javascript,postMessage(self.isSecureContext)');
+         __w.onmessage = e => { globalThis.__flag = String(e.data); };",
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        vm.drain_worker_messages();
+        let flag = eval_string(vm, "globalThis.__flag");
+        if flag != "pending" || Instant::now() >= deadline {
+            return flag;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A top-level document is a secure context by its own URL, and one with no URL
+/// is at `about:blank` (Secure Contexts §3.2 step 1).
+#[test]
+fn a_worker_takes_the_secure_context_of_a_top_level_document() {
+    for (url, secure) in [
+        ("https://a.example/", "true"),
+        ("http://a.example/", "false"),
+        ("http://localhost/", "true"),
+        ("about:blank", "true"),
+    ] {
+        let page = Page {
+            url,
+            about_base: None,
+            base_href: None,
+            origin: None,
+        };
+        page.run(|vm, _| assert_eq!(worker_secure_context(vm), secure, "{url}"));
+    }
+}
+
+#[test]
+fn register_takes_the_secure_context_from_the_top_level_creation_url() {
+    let page = Page {
+        url: "https://other.example/",
+        about_base: None,
+        base_href: None,
+        origin: None,
+    };
+    page.run(|vm, _| {
+        let host = vm.host_data().unwrap();
+        let document = host.document();
+        let top_level = Url::parse("http://parent.example/").unwrap();
+        elidex_dom_api::set_top_level_creation_url(host.dom(), document, top_level);
+        assert_eq!(
+            settled(vm, "navigator.serviceWorker.register('sw.js')"),
+            "SecurityError"
+        );
     });
 }

@@ -79,7 +79,10 @@ pub use dialog::close_the_dialog;
 pub use document::{
     query_selector_all, AdoptNode, CreateElement, CreateTextNode, GetElementById, QuerySelector,
 };
-pub use document_environment::{set_top_level_creation_url, top_level_creation_url};
+pub use document_environment::{
+    is_secure_context, set_top_level_creation_url, top_level_creation_url,
+    url_is_potentially_trustworthy,
+};
 pub use element::document_base::{
     api_base_url, compute_frozen_url, initialize_base_url_for_document, set_about_base_url,
     BaseUrlMaintainer,

@@ -2,6 +2,7 @@
 //! referrer source and its top-level creation URL.
 
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use elidex_ecs::{AboutBaseUrl, TopLevelCreationUrl};
 use elidex_net::broker::NetworkHandle;
@@ -9,8 +10,11 @@ use elidex_plugin::SecurityOrigin;
 use elidex_script_session::HostDriver;
 
 use super::iframe::{self, IframeHandle};
-use super::test_support::{build_test_content_state_with_url, capture_routes, eval, url};
-use super::ContentState;
+use super::test_support::{
+    build_test_content_state_with_url, capture_routes, eval, iframe_entity, probe_attr,
+    probe_body_attr, serve_page, url,
+};
+use super::{event_loop, ContentState};
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
 use crate::net_test_support::page_with_headers;
 
@@ -135,4 +139,68 @@ fn an_error_document_has_the_top_level_creation_url_only() {
         .world()
         .get::<&AboutBaseUrl>(frame.document)
         .is_err());
+}
+
+/// `self.isSecureContext` of a worker that `frame` makes.
+fn worker_secure_context(frame: &mut crate::PipelineResult) -> String {
+    eval(
+        frame,
+        "globalThis.w = new Worker('data:text/javascript,postMessage(self.isSecureContext)');
+         w.onmessage = e => document.body.setAttribute('data-r', String(e.data));",
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        frame.drain_worker_messages();
+        if let Some(flag) = probe_body_attr(frame, "data-r") {
+            return flag;
+        }
+        assert!(Instant::now() < deadline, "no answer from the worker");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_worker_of_a_frame_takes_the_secure_context_of_the_top_level() {
+    for (page, secure) in [
+        (PARENT, "true"),
+        ("http://parent.example/dir/page", "false"),
+    ] {
+        let mut parent = Parent::at(page, "<body></body>");
+        parent.append("a", "f.srcdoc = '<p></p>';");
+        assert_eq!(worker_secure_context(parent.frame("a")), secure, "{page}");
+    }
+}
+
+/// The frame runs in a thread, which delivers no worker message, so the flag is
+/// read from `register`, which rejects where it is false and waits where it is
+/// true.
+#[test]
+fn a_frame_in_a_thread_takes_the_secure_context_of_the_top_level() {
+    const CHILD: &str = "<script>navigator.serviceWorker.register('sw.js')\
+        .catch(e => parent.postMessage(e.name, '*'));</script>";
+    let (mut state, _browser) = build_test_content_state_with_url(
+        "<div id='log' data-seen=''></div><script>onmessage = e => \
+         document.getElementById('log').setAttribute('data-seen', e.data);</script>",
+        url("http://parent.example/"),
+    );
+    let child = url("https://other.example/");
+    serve_page(&mut state, &child, CHILD);
+    eval(
+        &mut state.pipeline,
+        "{ const f = document.createElement('iframe'); f.src = 'https://other.example/';
+           document.body.appendChild(f); }",
+    );
+    assert!(iframe::rescan_iframes_by_diff(&mut state));
+    let entry = state.iframes.get(iframe_entity(&state)).unwrap();
+    assert!(matches!(entry.handle, IframeHandle::OutOfProcess(_)));
+
+    let mut last_frame = Instant::now();
+    let deadline = last_frame + Duration::from_secs(5);
+    let mut seen = String::new();
+    while seen.is_empty() && Instant::now() < deadline {
+        assert!(event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+        seen = probe_attr(&state.pipeline, "log", "data-seen").unwrap();
+    }
+    state.iframes.shutdown_all();
+    assert_eq!(seen, "SecurityError");
 }

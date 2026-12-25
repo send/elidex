@@ -1,7 +1,9 @@
 //! The facts of a Document's environment that its browsing context gives it:
-//! the writers and readers of [`TopLevelCreationUrl`].
+//! the writers and readers of [`TopLevelCreationUrl`], and whether that
+//! environment is a secure context.
 
 use elidex_ecs::{EcsDom, Entity, TopLevelCreationUrl};
+use elidex_plugin::SecurityOrigin;
 use url::Url;
 
 /// Give `doc`, the Document of a frame, its top-level creation URL (HTML §7.5.1
@@ -20,6 +22,27 @@ pub fn top_level_creation_url(dom: &EcsDom, doc: Entity, document_url: &Url) -> 
     dom.world()
         .get::<&TopLevelCreationUrl>(doc)
         .map_or_else(|_| document_url.clone(), |c| c.0.clone())
+}
+
+/// Whether the environment of `doc`, whose URL is `document_url`, is a secure
+/// context: HTML §8.1.3.5 *Secure contexts* steps 2 and 3, over its top-level
+/// creation URL. Step 1, for a worker or worklet global, is the caller's.
+#[must_use]
+pub fn is_secure_context(dom: &EcsDom, doc: Entity, document_url: &Url) -> bool {
+    let top_level = top_level_creation_url(dom, doc, document_url);
+    top_level.scheme() != "data" && url_is_potentially_trustworthy(&top_level)
+}
+
+/// *Is url potentially trustworthy?* (Secure Contexts §3.2).
+#[must_use]
+pub fn url_is_potentially_trustworthy(url: &Url) -> bool {
+    // Steps 1 and 2.
+    if matches!(url.as_str(), "about:blank" | "about:srcdoc") || url.scheme() == "data" {
+        return true;
+    }
+    // Step 3, *Is origin potentially trustworthy?* (§3.1), whose step 6 is the
+    // `file` scheme: a `file:` URL has an opaque origin here.
+    url.scheme() == "file" || SecurityOrigin::from_url(url).is_potentially_trustworthy()
 }
 
 #[cfg(test)]
@@ -46,5 +69,17 @@ mod tests {
 
         assert!(dom.world().get::<&AboutBaseUrl>(copy).is_ok());
         assert!(dom.world().get::<&TopLevelCreationUrl>(copy).is_err());
+    }
+
+    #[test]
+    fn a_data_top_level_creation_url_is_no_secure_context() {
+        let secure = |top_level: &str| {
+            let mut dom = EcsDom::new();
+            let doc = dom.create_document_root();
+            set_top_level_creation_url(&mut dom, doc, url(top_level));
+            is_secure_context(&dom, doc, &url("https://frame.example/"))
+        };
+        assert!(!secure("data:text/html,x"));
+        assert!(secure("file:///x"));
     }
 }
