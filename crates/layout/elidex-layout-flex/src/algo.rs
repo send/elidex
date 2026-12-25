@@ -512,6 +512,7 @@ pub(crate) fn item_placements(
             }
         }
     }
+    debug_assert_eq!(placements.len(), items.len());
     placements
 }
 
