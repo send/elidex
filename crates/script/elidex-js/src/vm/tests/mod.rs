@@ -8,6 +8,7 @@ mod tests_abort_signal_option;
 mod tests_abort_statics;
 mod tests_add_event_listener;
 mod tests_api_base_url;
+mod tests_arguments_in_parameters;
 mod tests_array_binding;
 mod tests_array_buffer;
 mod tests_array_buffer_detach;
