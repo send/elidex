@@ -294,3 +294,25 @@ fn legend_prototype_distinct_from_optgroup() {
          (Object.getPrototypeOf(lg) !== Object.getPrototypeOf(og)) ? 'distinct' : 'same';");
     assert_eq!(out, "distinct");
 }
+
+#[test]
+fn label_control_uses_descendants_only_without_for() {
+    let out = run(r"
+        var l = document.createElement('label'), first = document.createElement('span');
+        var i = document.createElement('input');
+        l.append(first, i);
+        i.id = '';
+        l.htmlFor = '';
+        var empty = l.control === null;
+        l.htmlFor = 'missing';
+        var missing = l.control === null;
+        first.id = i.id = 'x';
+        l.htmlFor = 'x';
+        var blocked = l.control === null;
+        first.remove();
+        var resolved = l.control === i;
+        l.removeAttribute('for');
+        String(empty && missing && blocked && resolved && l.control === i);
+    ");
+    assert_eq!(out, "true");
+}
