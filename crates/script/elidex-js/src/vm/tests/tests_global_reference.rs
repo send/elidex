@@ -292,8 +292,8 @@ fn a_filled_cache_follows_the_shadowing() {
 /// The same place runs again, with the new binding, while the outer run holds
 /// its reference to the global environment. The inner runs write the `let`; the
 /// outer write comes after them and asks the declarative record too (§9.1.1.4.5
-/// steps 1 and 2), so the `let` ends with 3 and the property keeps 1. It leaves
-/// the place without a cache of the property: a later run writes the `let`.
+/// steps 1 and 2), so the `let` ends with 3 and the property keeps 1. A later
+/// run writes the `let` too.
 #[test]
 fn the_outer_write_after_an_inner_run_of_the_place_takes_the_new_binding() {
     for (later, expected) in [("", "1,3"), ("f(() => 9)", "1,9")] {
@@ -308,6 +308,22 @@ fn the_outer_write_after_an_inner_run_of_the_place_takes_the_new_binding() {
             expected,
         );
     }
+}
+
+/// Two runs of the place hold a reference that they resolved before the name was
+/// declared. The inner one writes after the declaration and must not cache the
+/// property for the place, or the outer write would hit that cache.
+#[test]
+fn a_write_after_the_declaration_leaves_no_cache_of_the_property() {
+    worker_reads(
+        &[("x.js", "let x = 5")],
+        &[
+            "globalThis.x = 0; function f(v) { x = v() } f(() => 1); f(() => 1);",
+            "f(() => { f(() => { importScripts('x.js'); return 7 }); return 3 })",
+        ],
+        "[globalThis.x, x].join()",
+        "1,3",
+    );
 }
 
 /// Places whose caches are filled, then another script declares the name:
