@@ -488,7 +488,7 @@ N Window realms, a prototype chain for each). Then there is one `InterfaceTable`
 takes the realm. A constructor's steps then need the pair of the realm that their function belongs to, and not the
 pair of the running realm: Web IDL §3.7.1 step 1 makes the object in the realm that the interface object was created
 in. The steps find their function by `InterfaceId`, which is unique only while a VM has one realm. The receiver is
-B1's multi-realm work (§8 of that plan, "Multi-realm `Vm` rollout").
+B1's multi-realm work: §8 of that plan, "Multi-realm `Vm` rollout", names this section.
 
 Until PR 3 the pairs are local to the installer's run, and the hooks set the fields as today. So there is never a
 second lasting home for the same value.
@@ -520,10 +520,8 @@ PR 3 adds rows for prototypes that are not published, and four of them do not ha
 | Row | Missing parent | Slot |
 |---|---|---|
 | `Attr` | `Node` | `#11-dom-api-attr-entity-model-unification` |
-| `CSSStyleSheet` | `StyleSheet` | none yet |
-| `DedicatedWorkerGlobalScope`, `ServiceWorkerGlobalScope` | `WorkerGlobalScope` | none yet |
-
-The two missing slots must be registered before PR 3 starts.
+| `CSSStyleSheet` | `StyleSheet` | `#11-cssom-stylesheet-interface-missing` (L3, Re-eval-date 2027-03-31) |
+| `DedicatedWorkerGlobalScope`, `ServiceWorkerGlobalScope` | `WorkerGlobalScope` | `#11-webidl-global-interface-members-own` (L3) |
 
 ### §5.5 Realms and secure contexts
 
@@ -564,7 +562,8 @@ holds the exposure from PR 2 on, so the `if` go before PR 6:
 
 The `match` that stays installs no interface. It links the global object to its prototype and makes the objects that
 exist once per global (`navigator`, `location`, `history`, `performance` and the like), with the data of each kind of
-global. That is not exposure. PR 6 checks that no other branch by scope is left in `vm/globals.rs`.
+global. No interface is declared exposed or not exposed there, so it is no second declaration of exposure, and it
+stays (PM 3672). PR 6 checks that no other branch by scope is left in `vm/globals.rs`.
 
 **Secure contexts.** `[SecureContext]` applies to seven interfaces here: `Cache`, `CacheStorage`, `CryptoKey`,
 `SubtleCrypto` and the three of D4. Their rows carry `SecureContextNotGated`, which names
@@ -649,6 +648,8 @@ each PR against the tree of that day.
 | `#11-vm-webidl-constants-configurable` | closed by PR 5 | Constants become data with one writer. Owner VM P4, Re-eval-date 2027-01-31. |
 | `#11-secure-context-window-interface-gating` | untouched | It adds the condition for every realm at once and removes the `SecureContextNotGated` entries (§5.5). |
 | `#11-dom-api-attr-entity-model-unification` | untouched | When an `Attr` is an entity, its row loses `ParentMissing` (§5.4). |
+| `#11-cssom-stylesheet-interface-missing` | untouched | `StyleSheet` becomes a row and the parent of `CSSStyleSheet` (§5.4). |
+| `#11-webidl-global-interface-members-own` | untouched | It receives `WorkerGlobalScope` as a row and as the parent of the two worker scopes (§5.4). |
 | `#11-webidl-operations-not-enumerable` | untouched | Operations are installed by the member helpers, which the hooks go on using. Owner stays DOM. |
 | `#11-range-interface-prototype-chain` | untouched, but smaller | It becomes two new rows (`AbstractRange`, `NodeRange`), a new parent for two rows, and moved members. Better after PR 2. If L3 goes first, PR 2 moves the result. |
 | `#11-html-unknown-element-interface` | untouched | A new row, and a choice of prototype when the wrapper is made. The second part is instance creation. |
