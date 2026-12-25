@@ -299,3 +299,61 @@ fn core_grammar_flat_names_scale() {
     let units = pattern.encode_utf16().collect::<Vec<_>>();
     assert!(crate::regexp::validate_non_unicode(&units).is_ok());
 }
+
+#[test]
+fn regexp_bounds_beyond_ast_width() {
+    let mut vm = core_vm();
+    for script in [
+        "/a{0,4294967296}/.test('')",
+        "''.search('a{0,4294967296}') === 0",
+        "''.match('a{0,4294967296}') !== null",
+        "!RegExp('a{4294967296}').test('a')",
+        "!RegExp('a{4294967296,}').test('a')",
+        "RegExp('a{0,4294967296}', 'u').test('')",
+        "RegExp('a{0004294967296,4294967296}?').source === 'a{0004294967296,4294967296}?'",
+        "RegExp('a{0,18446744073709551616}').test('')",
+    ] {
+        assert_eq!(vm.eval(script).unwrap(), JsValue::Boolean(true), "{script}");
+    }
+    for invalid in [
+        "a{4294967297,4294967296}",
+        "a{18446744073709551617,00018446744073709551616}",
+    ] {
+        check_core(&format!(
+            "try {{ RegExp('{invalid}'); false }} catch(e) {{ e.name === 'SyntaxError' }}"
+        ));
+    }
+}
+
+#[test]
+fn regexp_core_flag_combinations() {
+    let mut vm = core_vm();
+    // §22.2.3.3 steps 10–14. Every subset without u or v uses code units.
+    for mask in 0..64 {
+        let flags: String = "dgimsy"
+            .chars()
+            .enumerate()
+            .filter_map(|(i, c)| (mask & (1 << i) != 0).then_some(c))
+            .collect();
+        let script = format!(
+            r"
+            /a{{0,4294967296}}/{flags}.test('') &&
+            RegExp('\\x61{{0,4294967296}}', '{flags}').test('')
+        "
+        );
+        assert_eq!(vm.eval(&script).unwrap(), JsValue::Boolean(true), "{flags}");
+    }
+}
+
+#[test]
+fn regexp_long_flat_patterns() {
+    let text = "x".repeat(65_537);
+    check_core(&format!("/{text}/.source.length === 65537"));
+    check_core(&format!("RegExp('[{text}]').test('x')"));
+}
+
+#[test]
+fn regexp_long_capture_name() {
+    let name = "x".repeat(1025);
+    check_core(&format!(r"/(?<{name}>x)\k<{name}>/.test('xx')"));
+}
