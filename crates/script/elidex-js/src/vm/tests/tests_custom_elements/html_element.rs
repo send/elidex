@@ -270,7 +270,7 @@ fn upgrade_x_a(define: &str) -> (String, CEState) {
              constructor() {{ \
                  globalThis.seen = new.target === X; \
                  try {{ super(); }} \
-                 catch (e) {{ globalThis.thrown = e.constructor.name; throw e; }} \
+                 catch (e) {{ globalThis.thrown = e.name; throw e; }} \
              }} \
          }} \
          document.body.innerHTML = '<x-a></x-a>'; \
