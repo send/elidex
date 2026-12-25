@@ -120,7 +120,8 @@ pub fn layout_multicol(
     let mut block_cursor: f32 = 0.0;
     let mut multicol_segments: Vec<(u32, f32, f32)> = Vec::new();
 
-    let limit = definite_height.map_or(max_block_size, |height| height.min(max_block_size));
+    // The definite height is within its limits already. A minimum above the maximum wins.
+    let limit = definite_height.unwrap_or(max_block_size.max(min_block));
 
     for (index, segment) in segments.iter().enumerate() {
         match segment {
