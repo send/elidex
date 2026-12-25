@@ -269,7 +269,13 @@ fn an_error_document_is_no_visit_and_has_no_origin() {
     let mut app = app_at("<p>idle</p>", base());
     app.browser_db = Some(elidex_storage_core::BrowserDb::open(&profile).unwrap());
     let mut tabs = TabManager::new();
-    tabs.create_tab(browser, thread, ChromeState::new(None), String::new());
+    tabs.create_tab(
+        browser,
+        thread,
+        ChromeState::new(None),
+        String::new(),
+        NetworkHandle::disconnected().family(),
+    );
     app.tab_manager = Some(tabs);
 
     let origin = Some(base().origin().ascii_serialization());

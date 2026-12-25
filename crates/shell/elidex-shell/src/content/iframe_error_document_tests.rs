@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use elidex_net::broker::{spawn_network_process, NetworkHandle};
-use elidex_net::{NetClient, NetClientConfig, TransportConfig};
+use elidex_net::NetClient;
 use elidex_plugin::{SandboxingFlagSet, SecurityOrigin};
 use elidex_script_session::HostDriver;
 
@@ -14,7 +14,7 @@ use super::test_support::{
     in_process_entry, probe_body_attr, url,
 };
 use super::ContentState;
-use crate::net_test_support::{page_with_headers, sent_requests};
+use crate::net_test_support::{client, page_with_headers, sent_requests};
 use crate::pipeline::error_document::error_text;
 
 /// Adds an `<iframe src>` to the document of `state` and loads it. The body's
@@ -100,16 +100,6 @@ fn assert_load_fails(client: NetClient, src: &str, text: &str) {
 
 const UNSUPPORTED: &str = "The page could not be loaded: this kind of address is not supported.";
 const NO_ANSWER: &str = "The page of 127.0.0.1 could not be loaded: there was no answer.";
-
-pub(super) fn client(allow_private_ips: bool) -> NetClient {
-    NetClient::with_config(NetClientConfig {
-        transport: TransportConfig {
-            allow_private_ips,
-            ..Default::default()
-        },
-        ..Default::default()
-    })
-}
 
 #[test]
 fn data_url_frame_shows_an_error_document() {

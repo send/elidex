@@ -14,14 +14,13 @@ use elidex_plugin::{SandboxingFlagSet, SecurityOrigin};
 use elidex_script_session::{HostDriver, NavigableId, WindowRoutes};
 
 use super::*;
-use crate::content::iframe_error_document_tests::client;
 use crate::content::test_support::{
     base, build_test_content_state_with_network, build_test_content_state_with_url, capture_routes,
     entity, eval, in_process_entry, send, serve_page, synth_loaded, url,
 };
 use crate::content::ContentState;
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
-use crate::net_test_support::sent_requests;
+use crate::net_test_support::{client, sent_requests};
 
 type Browser = LocalChannel<BrowserToContent, ContentToBrowser>;
 type FrameEnd = LocalChannel<IframeToBrowser, BrowserToIframe>;

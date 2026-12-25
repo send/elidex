@@ -192,6 +192,7 @@ mod tests {
             std::thread::spawn(|| {}),
             crate::chrome::ChromeState::new(None),
             String::new(),
+            elidex_net::broker::NetworkHandle::disconnected().family(),
         );
         app.tab_manager = Some(tabs);
         let mut repaint = Repaint::default();

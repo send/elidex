@@ -21,6 +21,9 @@ mod render;
 mod repaint;
 pub(crate) mod sw_coordinator;
 pub(crate) mod tab;
+mod tab_close;
+#[cfg(test)]
+mod tab_close_tests;
 mod threaded;
 mod viewport;
 
@@ -732,6 +735,7 @@ impl App {
                 id: tab.id,
                 title: tab.window_title.clone(),
                 is_active: Some(tab.id) == active_id,
+                is_closing: tab.closing.is_some(),
             })
             .collect()
     }
@@ -752,6 +756,10 @@ impl Drop for App {
 
 impl ApplicationHandler<crate::WakeEvent> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.is_finished() {
+            event_loop.exit();
+            return;
+        }
         let runnable = self.pump_inline_tasks();
         let flow =
             self.render_state
@@ -874,8 +882,12 @@ impl ApplicationHandler<crate::WakeEvent> for App {
         // Handle events that always need processing regardless of egui.
         match &event {
             WindowEvent::CloseRequested => {
-                self.close_documents();
-                event_loop.exit();
+                if self.tab_manager.is_some() {
+                    self.close_window(std::time::Instant::now());
+                } else {
+                    self.close_documents();
+                    event_loop.exit();
+                }
                 return;
             }
             WindowEvent::Resized(new_size) => {
@@ -951,7 +963,7 @@ impl ApplicationHandler<crate::WakeEvent> for App {
 
         // ---- Threaded mode ----
         if self.tab_manager.is_some() {
-            self.handle_window_event_threaded(event_loop, event);
+            self.handle_window_event_threaded(event);
             return;
         }
 
