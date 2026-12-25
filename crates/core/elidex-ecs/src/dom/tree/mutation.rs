@@ -544,7 +544,9 @@ impl EcsDom {
         if let Some(next_entity) = next {
             self.update_rel(next_entity, |rel| rel.prev_sibling = Some(node));
         }
-        let exposed = !self.is_shadow_root(node);
+        // A shadow root is a DocumentFragment. Elements need only one kind check.
+        let element = self.is_element(node);
+        let exposed = element || !self.is_shadow_root(node);
         self.update_rel(parent, |rel| {
             if prev.is_none() {
                 rel.first_child = Some(node);
@@ -553,6 +555,7 @@ impl EcsDom {
                 rel.last_child = Some(node);
             }
             rel.exposed_child_count += usize::from(exposed);
+            rel.child_element_count += usize::from(element);
         });
         self.publish_link_version(
             parent,
@@ -581,10 +584,12 @@ impl EcsDom {
             self.update_rel(next_entity, |rel| rel.prev_sibling = prev);
         }
 
-        let shadow_root = self.is_shadow_root(entity);
+        let element = self.is_element(entity);
+        let shadow_root = !element && self.is_shadow_root(entity);
         self.update_rel(parent, |rel| {
             if !shadow_root {
                 rel.exposed_child_count -= 1;
+                rel.child_element_count -= usize::from(element);
             }
             if rel.first_child == Some(entity) {
                 rel.first_child = next;

@@ -531,6 +531,27 @@ fn fragment_children_returns_live_collection_excluding_text() {
 }
 
 #[test]
+fn child_element_count_reaches_beyond_the_traversal_limit() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    let html = dom.create_element_ownerless_fixture("html", elidex_ecs::Attributes::default());
+    assert!(dom.append_child(doc, html));
+    let children: Vec<_> = (0..elidex_ecs::MAX_ANCESTOR_DEPTH + 2)
+        .map(|_| dom.create_element_ownerless_fixture("i", elidex_ecs::Attributes::default()))
+        .collect();
+    assert!(dom.insert_children_before(html, &children, None));
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let expected = f64::from(u32::try_from(children.len()).unwrap());
+    assert_eq!(
+        eval_num(&mut vm, "document.documentElement.childElementCount"),
+        expected
+    );
+    vm.unbind();
+}
+
+#[test]
 fn fragment_child_element_count_matches_children_length() {
     let (mut vm, mut session, mut dom, doc) = setup();
     #[allow(unsafe_code)]

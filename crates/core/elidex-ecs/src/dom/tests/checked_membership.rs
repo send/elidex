@@ -97,6 +97,7 @@ fn relation_appearance_removal_and_clone_change_a_foreign_stop() {
             let mut links = w.get::<&mut TreeRelation>(p).unwrap();
             links.last_child = Some(x);
             links.exposed_child_count = 2;
+            links.child_element_count = 2;
         });
         let check = |dom: &mut EcsDom, stop| {
             assert_eq!(dom.checked_physical_children(p), (vec![a], Err(stop)));
@@ -304,6 +305,7 @@ fn foreign_link_edits_invalidate_positive_and_negative_answers_lazily() {
         let mut links = world.get::<&mut TreeRelation>(owner).unwrap();
         links.last_child = Some(foreign);
         links.exposed_child_count = 2;
+        links.child_element_count = 2;
         drop(links);
         world.get::<&mut TreeRelation>(first).unwrap().next_sibling = Some(foreign);
     });
