@@ -1,7 +1,8 @@
 //! Base URL maintenance for `<base>` elements.
 //!
 //! Owns 2-layer ECS state per WHATWG HTML §2.4.3 (Document base
-//! URLs) + §4.2.3 (The base element):
+//! URLs) + §4.2.3 (The base element), and the writer of a Document's
+//! [`AboutBaseUrl`] (HTML §3.1.1), which the fallback base URL reads:
 //!
 //! - **Layer 1**: per-element [`BaseFrozenUrl`] component on each
 //!   `<base>` (frozen URL invariant per HTML §4.2.3 "set the frozen
@@ -15,7 +16,8 @@
 use std::ops::ControlFlow;
 
 use elidex_ecs::{
-    about_blank_url, BaseFrozenUrl, DocumentBaseUrl, EcsDom, Entity, MutationEvent, NodeKind,
+    about_blank_url, AboutBaseUrl, BaseFrozenUrl, DocumentBaseUrl, EcsDom, Entity, MutationEvent,
+    NodeKind,
 };
 use url::Url;
 
@@ -33,7 +35,7 @@ use crate::subtree_walk::walk_inclusive_filtered_until;
 ///    - 3.2: urlRecord's scheme is `data` or `javascript`
 ///    - 3.3: `Is base allowed for Document?` (CSP `base-uri`
 ///      directive) returns "Blocked" — currently always-allow stub,
-///      CSP wiring deferred to `#11-csp-base-uri` defer slot
+///      CSP wiring deferred to `#11-document-base-url` defer slot
 /// 3. Otherwise set the frozen base URL to urlRecord and return.
 ///
 /// Disjuncts 3.1 and 3.2 are implemented inline; 3.3 is stubbed.
@@ -46,20 +48,59 @@ pub fn compute_frozen_url(href: &str, fallback: &Url) -> Url {
     }
 }
 
+/// The fallback base URL of `doc` (HTML §2.4.3): its [`AboutBaseUrl`], or
+/// [`about_blank_url`] for a Document without one.
+#[must_use]
+pub(crate) fn fallback_base_url(dom: &EcsDom, doc: Entity) -> Url {
+    dom.world()
+        .get::<&AboutBaseUrl>(doc)
+        .map_or_else(|_| about_blank_url(), |c| c.0.clone())
+}
+
+/// Give `doc` its about base URL (HTML §3.1.1) and derive its base URL state
+/// with it.
+///
+/// Call before any `<base>` element of `doc` has a frozen URL, so that each is
+/// computed against this fallback.
+pub fn set_about_base_url(dom: &mut EcsDom, doc: Entity, url: Url) {
+    debug_assert!(
+        !has_frozen_base(dom, doc),
+        "the about base URL is set before any <base> is frozen"
+    );
+    let _ = dom.world_mut().insert_one(doc, AboutBaseUrl(url));
+    let fallback = fallback_base_url(dom, doc);
+    initialize_base_url_for_document(dom, doc, &fallback);
+}
+
+/// Whether a `<base>` element in `doc`'s tree has a [`BaseFrozenUrl`].
+fn has_frozen_base(dom: &EcsDom, doc: Entity) -> bool {
+    walk_inclusive_filtered_until(
+        dom,
+        doc,
+        |node| !dom.is_template_element(node),
+        |node| {
+            if dom.is_base_element(node) && dom.world().get::<&BaseFrozenUrl>(node).is_ok() {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    )
+    .is_some()
+}
+
 /// Reader for `document.baseURI`, `<a>.href` resolution, and
 /// `node.baseURI`.  Returns the cached [`DocumentBaseUrl`] (O(1) hit)
 /// — populated eagerly at [`EcsDom::create_document_root`] and
 /// maintained by [`BaseUrlMaintainer`].
 ///
-/// Returns [`about_blank_url`] if `doc` carries no [`DocumentBaseUrl`]
-/// (caller misuse — `create_document_root` attaches the component
-/// eagerly).
+/// Returns the fallback base URL (`fallback_base_url`) of a `doc` that carries
+/// no [`DocumentBaseUrl`], such as a clone of a Document.
 #[must_use]
 pub fn document_base_url(dom: &EcsDom, doc: Entity) -> Url {
     dom.world()
         .get::<&DocumentBaseUrl>(doc)
-        .ok()
-        .map_or_else(about_blank_url, |c| c.0.clone())
+        .map_or_else(|_| fallback_base_url(dom, doc), |c| c.0.clone())
 }
 
 /// The document base URL of `node`'s node document (HTML §2.4.3);
@@ -109,10 +150,9 @@ fn attach_frozen_urls_in_subtree(dom: &mut EcsDom, root: Entity, fallback: &Url)
 /// frozen URL, or falls back to `fallback`.  Idempotent no-op
 /// when the resolved URL is unchanged.
 ///
-/// `fallback` is the document's URL used when no `<base href>` is
-/// present (HTML §2.4.3: "otherwise, the document base URL is the
-/// document's URL"). The live-page [`BaseUrlMaintainer`] arms pass
-/// [`about_blank_url`] (the page document's URL is tracked elsewhere);
+/// `fallback` is the fallback base URL, used when no `<base href>` is
+/// present (HTML §2.4.3 *document base URL* step 3). The live-page
+/// [`BaseUrlMaintainer`] arms pass [`fallback_base_url`];
 /// the inert-`DOMParser` path passes the CALLER document's URL (HTML
 /// §8.5.1 step 2 — the new Document's URL is the caller's), so a
 /// `<base>`-less parsed document resolves relative URLs against the
@@ -174,8 +214,8 @@ fn recompute_document_base(dom: &mut EcsDom, doc: Entity, fallback: &Url) {
 /// `doc` (resolving each relative `href` against `fallback`) and derives
 /// `doc`'s [`DocumentBaseUrl`] from the first such element in tree order
 /// (HTML §2.4.3), or from `fallback` itself when the document has no
-/// `<base href>`. `fallback` is the document's own URL: the bind path
-/// passes [`about_blank_url`]; the inert-`DOMParser` path passes the
+/// `<base href>`. The bind path passes `fallback_base_url`; the
+/// inert-`DOMParser` path passes the
 /// CALLER document's URL (HTML §8.5.1 step 2 — the new Document's URL is
 /// the caller's). Sharing one finalizer keeps the eager-init path and
 /// the live-mutation path in agreement (one-issue-one-way: a single
@@ -241,8 +281,8 @@ impl BaseUrlMaintainer {
     /// dispatcher was installed (e.g. parser-created `<base href>`
     /// prior to first `Vm::bind`): pre-bind nodes never went through
     /// [`MutationEvent::Insert`] dispatch, so [`BaseFrozenUrl`] was
-    /// never attached and [`DocumentBaseUrl`] remained at its
-    /// [`about_blank_url`] default.  Without this initialization
+    /// never attached and [`DocumentBaseUrl`] does not reflect them.  The
+    /// fallback is `fallback_base_url`.  Without this initialization
     /// `document.baseURI` / `Node.baseURI` / relative URL resolution
     /// stay stuck on the fallback until a subsequent mutation fires,
     /// and removing a pre-bind `<base>` would not trigger recompute
@@ -261,10 +301,9 @@ impl BaseUrlMaintainer {
         }
         // Delegate to the document-scoped primitive so the bind path and
         // the out-of-band population path (inert `DOMParser` document)
-        // share ONE base-url finalizer (one-issue-one-way). The bind path's
-        // fallback stays `about_blank_url()` — unchanged from before the
-        // fallback parameter was threaded for the §8.5.1 DOMParser path.
-        initialize_base_url_for_document(dom, document, &about_blank_url());
+        // share ONE base-url finalizer (one-issue-one-way).
+        let fallback = fallback_base_url(dom, document);
+        initialize_base_url_for_document(dom, document, &fallback);
     }
 
     /// Single-method dispatch entry invoked by
@@ -278,7 +317,11 @@ impl BaseUrlMaintainer {
                 if !in_document_light_tree(dom, node) {
                     return;
                 }
-                let fallback = about_blank_url();
+                // HTML §4.2.3 *set the frozen base URL* step 1: "Let document
+                // be element's node document" (`None` → no document to
+                // maintain).
+                let doc = dom.node_document(node);
+                let fallback = doc.map_or_else(about_blank_url, |doc| fallback_base_url(dom, doc));
                 let attached = attach_frozen_urls_in_subtree(dom, node, &fallback);
                 // Short-circuit: inserting a subtree with no
                 // qualifying `<base href>` cannot change which
@@ -292,10 +335,7 @@ impl BaseUrlMaintainer {
                 if !attached {
                     return;
                 }
-                // HTML §4.2.3 *set the frozen base URL* step 1: "Let document
-                // be element's node document" (`None` → no document to
-                // maintain).
-                if let Some(doc) = dom.node_document(node) {
+                if let Some(doc) = doc {
                     recompute_document_base(dom, doc, &fallback);
                 }
             }
@@ -340,7 +380,8 @@ impl BaseUrlMaintainer {
                 // own node document) is in the document the removed
                 // subtree belonged to.
                 if let Some(doc) = dom.node_document(parent) {
-                    recompute_document_base(dom, doc, &about_blank_url());
+                    let fallback = fallback_base_url(dom, doc);
+                    recompute_document_base(dom, doc, &fallback);
                 }
             }
             MutationEvent::AttributeChange { node, .. } => {
@@ -359,7 +400,11 @@ impl BaseUrlMaintainer {
                 if !dom.is_base_element(node) {
                     return;
                 }
-                let fallback = about_blank_url();
+                // HTML §4.2.3 *set the frozen base URL* step 1: "Let document
+                // be element's node document" (`None` → no document to
+                // maintain).
+                let doc = dom.node_document(node);
+                let fallback = doc.map_or_else(about_blank_url, |doc| fallback_base_url(dom, doc));
                 match dom.get_attribute(node, "href") {
                     Some(href) => {
                         let frozen = compute_frozen_url(&href.to_scalar(), &fallback);
@@ -369,10 +414,7 @@ impl BaseUrlMaintainer {
                         let _ = dom.world_mut().remove_one::<BaseFrozenUrl>(node);
                     }
                 }
-                // HTML §4.2.3 *set the frozen base URL* step 1: "Let document
-                // be element's node document" (`None` → no document to
-                // maintain).
-                if let Some(doc) = dom.node_document(node) {
+                if let Some(doc) = doc {
                     recompute_document_base(dom, doc, &fallback);
                 }
             }
@@ -408,6 +450,21 @@ mod tests {
         let base = Url::parse("https://example.com/page/").unwrap();
         let url = compute_frozen_url("sub/path", &base);
         assert_eq!(url.as_str(), "https://example.com/page/sub/path");
+    }
+
+    #[test]
+    fn a_cloned_document_keeps_its_about_base_url() {
+        use elidex_ecs::EcsDom;
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let base = Url::parse("https://creator.example/dir/page").unwrap();
+        set_about_base_url(&mut dom, doc, base.clone());
+        assert_eq!(document_base_url(&dom, doc), base);
+
+        let copy = dom
+            .clone_node_shallow(doc, dom.node_document_for_new_nodes(doc))
+            .expect("a Document clones");
+        assert_eq!(document_base_url(&dom, copy), base);
     }
 
     #[test]

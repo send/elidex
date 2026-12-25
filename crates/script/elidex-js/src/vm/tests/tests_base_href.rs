@@ -47,7 +47,7 @@ fn eval_string(vm: &mut Vm, src: &str) -> String {
 #[test]
 fn document_base_uri_returns_about_blank_when_no_base_element() {
     // HTML §2.4.3 fallback URL = document's URL (elidex stub:
-    // about:blank pending #11-document-url-real-navigation).
+    // about:blank pending #11-document-base-url).
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
