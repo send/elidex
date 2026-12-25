@@ -91,11 +91,11 @@ pub struct PointerEventData<S> {
 /// Initialization data for keyboard events.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)] // DOM UIEvent spec requires 4 modifier key booleans.
-pub struct KeyboardEventInit {
+pub struct KeyboardEventData<S> {
     /// The `key` attribute value (e.g. `"Enter"`, `"a"`).
-    pub key: String,
+    pub key: S,
     /// The `code` attribute value (e.g. `"Enter"`, `"KeyA"`).
-    pub code: String,
+    pub code: S,
     /// `true` if the Alt key was held.
     pub alt_key: bool,
     /// `true` if the Ctrl key was held.
@@ -106,7 +106,14 @@ pub struct KeyboardEventInit {
     pub shift_key: bool,
     /// `true` if the key is being held down (repeat event).
     pub repeat: bool,
+    /// Physical location of the key.
+    pub location: u32,
+    /// Whether the key event occurs during composition.
+    pub is_composing: bool,
 }
+
+/// Host payload with owned text.
+pub type KeyboardEventInit = KeyboardEventData<String>;
 
 /// Initialization data for CSS transition events (CSS Transitions Level 1 §6).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -132,14 +139,17 @@ pub struct AnimationEventInit {
 
 /// Input event initialization data (UI Events §3.4.1.2, `InputEventInit`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct InputEventInit {
+pub struct InputEventData<S> {
     /// The type of input (e.g. "insertText", "deleteContentBackward").
-    pub input_type: String,
+    pub input_type: S,
     /// The data being inserted (if any).
-    pub data: Option<String>,
+    pub data: Option<S>,
     /// Whether an IME composition is in progress.
     pub is_composing: bool,
 }
+
+/// Host payload with owned text.
+pub type InputEventInit = InputEventData<String>;
 
 /// Text payload for clipboard events. The Clipboard API’s `ClipboardEventInit`
 /// dictionary (`#dictdef-clipboardeventinit`) carries a nullable `DataTransfer`.
@@ -153,9 +163,26 @@ pub struct ClipboardEventInit {
 
 /// Composition event data (UI Events, `#dictdef-compositioneventinit`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CompositionEventInit {
+pub struct CompositionEventData<S> {
     /// The composition data (text being composed).
-    pub data: String,
+    pub data: S,
+}
+
+/// Host payload with owned text.
+pub type CompositionEventInit = CompositionEventData<String>;
+
+/// Touch Events §5 modifier state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // Four independent modifier keys.
+pub struct TouchModifiers {
+    /// Alt key state.
+    pub alt_key: bool,
+    /// Meta key state.
+    pub meta_key: bool,
+    /// Control key state.
+    pub ctrl_key: bool,
+    /// Shift key state.
+    pub shift_key: bool,
 }
 
 /// Initialization data for focus events (UI Events §5.2).

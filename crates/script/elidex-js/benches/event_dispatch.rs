@@ -107,6 +107,7 @@ fn bench_keyboard(c: &mut Criterion) {
             meta_key: false,
             shift_key: false,
             repeat: false,
+            ..Default::default()
         }),
         el,
     );

@@ -221,6 +221,7 @@ pub(in crate::content) fn dispatch_key_in_pipeline(
         ctrl_key: mods.ctrl,
         meta_key: mods.meta,
         shift_key: mods.shift,
+        ..Default::default()
     };
     pipeline.dispatch_key_event(event_type, init);
 }

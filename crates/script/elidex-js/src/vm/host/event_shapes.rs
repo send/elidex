@@ -25,7 +25,6 @@ pub(crate) struct PrecomputedEventShapes {
     pub(crate) core: EventLayout,
     pub(crate) transition: EventLayout,
     pub(crate) animation: EventLayout,
-    pub(crate) clipboard: EventLayout,
     pub(crate) message: EventLayout,
     pub(crate) close_event: EventLayout,
     pub(crate) media_query_list_event: EventLayout,
@@ -108,7 +107,7 @@ pub(super) fn dispatch_payload(
             EventPayload::Transition(_) => shapes.transition,
             EventPayload::Animation(_) => shapes.animation,
             EventPayload::Input(_) => shapes.input_event_constructed,
-            EventPayload::Clipboard(_) => shapes.clipboard,
+            EventPayload::Clipboard(_) => shapes.clipboard_event_constructed,
             EventPayload::Composition(_) => shapes.composition_event_constructed,
             EventPayload::Focus(_) => shapes.focus_event_constructed,
             EventPayload::Wheel(_) => shapes.wheel_event_constructed,
@@ -127,21 +126,6 @@ pub(super) fn dispatch_payload(
     let len_before = slots.len();
 
     match payload {
-        EventPayload::Keyboard(k) => {
-            // Follow `keyboard_event_constructed` order. UA events default
-            // location to zero and isComposing to false.
-            let key_sid = vm.strings.intern(&k.key);
-            let code_sid = vm.strings.intern(&k.code);
-            push_str(slots, key_sid);
-            push_str(slots, code_sid);
-            push_num(slots, 0.0); // location
-            push_bool(slots, k.ctrl_key);
-            push_bool(slots, k.shift_key);
-            push_bool(slots, k.alt_key);
-            push_bool(slots, k.meta_key);
-            push_bool(slots, k.repeat);
-            push_bool(slots, false); // isComposing
-        }
         EventPayload::Transition(t) => {
             // propertyName, elapsedTime, pseudoElement
             let name_sid = vm.strings.intern(&t.property_name);
@@ -157,32 +141,6 @@ pub(super) fn dispatch_payload(
             push_str(slots, name_sid);
             push_num(slots, a.elapsed_time);
             push_str(slots, pe_sid);
-        }
-        EventPayload::Input(i) => {
-            // Follow `input_event_constructed` order. UA events default
-            // dataTransfer to null.
-            let type_sid = vm.strings.intern(&i.input_type);
-            let data_val = match &i.data {
-                Some(str_) => JsValue::String(vm.strings.intern(str_)),
-                None => JsValue::Null,
-            };
-            push_val(slots, data_val);
-            push_bool(slots, i.is_composing);
-            push_str(slots, type_sid);
-            push_val(slots, JsValue::Null); // dataTransfer
-        }
-        EventPayload::Clipboard(c) => {
-            // dataType, data
-            let type_sid = vm.strings.intern(&c.data_type);
-            let data_sid = vm.strings.intern(&c.data);
-            push_str(slots, type_sid);
-            push_str(slots, data_sid);
-        }
-        EventPayload::Composition(c) => {
-            // Order matches `composition_event_constructed`
-            // (`data`).
-            let data_sid = vm.strings.intern(&c.data);
-            push_str(slots, data_sid);
         }
         EventPayload::Message {
             data,
@@ -252,7 +210,11 @@ pub(super) fn dispatch_payload(
             // `set_storage_payload` in the boa precedent.
             push_val(slots, JsValue::Null);
         }
-        EventPayload::Mouse(_)
+        EventPayload::Keyboard(_)
+        | EventPayload::Input(_)
+        | EventPayload::Composition(_)
+        | EventPayload::Clipboard(_)
+        | EventPayload::Mouse(_)
         | EventPayload::Focus(_)
         | EventPayload::Wheel(_)
         | EventPayload::Scroll
@@ -341,11 +303,6 @@ impl VmInner {
                 self.well_known.pseudo_element,
             ],
         );
-        let clipboard = extend(
-            self,
-            core,
-            &[self.well_known.data_type, self.well_known.data],
-        );
         let message = extend(
             self,
             core,
@@ -394,37 +351,6 @@ impl VmInner {
                 self.well_known.storage_area,
             ],
         );
-        // HTML/UI properties now live in typed event state. The remaining
-        // descendants add only their own unmigrated fields to isTrusted.
-        let keyboard_event_constructed = extend(
-            self,
-            core,
-            &[
-                self.well_known.key,
-                self.well_known.code,
-                self.well_known.location,
-                self.well_known.ctrl_key,
-                self.well_known.shift_key,
-                self.well_known.alt_key,
-                self.well_known.meta_key,
-                self.well_known.repeat,
-                self.well_known.is_composing,
-            ],
-        );
-        // `input_event_constructed`: data, isComposing, inputType,
-        // dataTransfer — also reused by the UA-dispatch Input arm
-        // since the shape-fold (`#11-event-modern-extras-shape-fold`).
-        let input_event_constructed = extend(
-            self,
-            core,
-            &[
-                self.well_known.data,
-                self.well_known.is_composing,
-                self.well_known.input_type,
-                self.well_known.data_transfer,
-            ],
-        );
-
         // Non-UIEvent specialized constructor shapes.  Chain to
         // `core` directly — these don't inherit `view` / `detail`
         // since their WebIDL interfaces extend Event, not UIEvent.
@@ -457,8 +383,6 @@ impl VmInner {
             core,
             &[self.well_known.new_state, self.well_known.old_state],
         );
-        let composition_event_constructed = extend(self, core, &[self.well_known.data]);
-        let clipboard_event_constructed = extend(self, core, &[self.well_known.clipboard_data]);
         let progress_event = extend(
             self,
             core,
@@ -472,22 +396,6 @@ impl VmInner {
         // mutable prototype accessor backed by an internal slot, not an
         // own-data shape slot.
         let before_unload_event = core;
-        // TouchEvent extends UIEvent with 3 TouchLists + 4 modifier
-        // flags.  Order matches `touch.rs::native_touch_event_constructor`.
-        let touch_event_constructed = extend(
-            self,
-            core,
-            &[
-                self.well_known.touches,
-                self.well_known.target_touches,
-                self.well_known.changed_touches,
-                self.well_known.ctrl_key,
-                self.well_known.shift_key,
-                self.well_known.alt_key,
-                self.well_known.meta_key,
-            ],
-        );
-        // Touch.constructed shape — empty (all state on side table).
         PrecomputedEventShapes {
             core: EventLayout {
                 shape: core,
@@ -500,10 +408,6 @@ impl VmInner {
             animation: EventLayout {
                 shape: animation,
                 interface: EventInterface::Animation,
-            },
-            clipboard: EventLayout {
-                shape: clipboard,
-                interface: EventInterface::Clipboard,
             },
             message: EventLayout {
                 shape: message,
@@ -542,7 +446,7 @@ impl VmInner {
                 interface: EventInterface::Mouse,
             },
             keyboard_event_constructed: EventLayout {
-                shape: keyboard_event_constructed,
+                shape: core,
                 interface: EventInterface::Keyboard,
             },
             focus_event_constructed: EventLayout {
@@ -550,7 +454,7 @@ impl VmInner {
                 interface: EventInterface::Focus,
             },
             input_event_constructed: EventLayout {
-                shape: input_event_constructed,
+                shape: core,
                 interface: EventInterface::Input,
             },
             promise_rejection_event: EventLayout {
@@ -578,11 +482,11 @@ impl VmInner {
                 interface: EventInterface::Toggle,
             },
             composition_event_constructed: EventLayout {
-                shape: composition_event_constructed,
+                shape: core,
                 interface: EventInterface::Composition,
             },
             clipboard_event_constructed: EventLayout {
-                shape: clipboard_event_constructed,
+                shape: core,
                 interface: EventInterface::Clipboard,
             },
             progress_event: EventLayout {
@@ -606,7 +510,7 @@ impl VmInner {
                 interface: EventInterface::Drag,
             },
             touch_event_constructed: EventLayout {
-                shape: touch_event_constructed,
+                shape: core,
                 interface: EventInterface::Touch,
             },
         }

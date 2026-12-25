@@ -92,7 +92,10 @@ impl VmInner {
             "CompositionEvent",
             native_composition_event_constructor,
             self.well_known.composition_event_global,
-            |vm, id| vm.composition_event_prototype = Some(id),
+            |vm, id| {
+                vm.composition_event_prototype = Some(id);
+                super::events_ui::attributes::install_composition(vm, id);
+            },
         );
     }
 
@@ -102,7 +105,10 @@ impl VmInner {
             "ClipboardEvent",
             native_clipboard_event_constructor,
             self.well_known.clipboard_event_global,
-            |vm, id| vm.clipboard_event_prototype = Some(id),
+            |vm, id| {
+                vm.clipboard_event_prototype = Some(id);
+                super::events_ui::attributes::install_clipboard(vm, id);
+            },
         );
     }
 
@@ -476,14 +482,13 @@ fn native_composition_event_constructor(
         .as_ref()
         .expect("precomputed_event_shapes missing")
         .composition_event_constructed;
-    let slots = vec![PropertyValue::Data(JsValue::String(data_sid))];
-    let proto = ctx
-        .vm
-        .composition_event_prototype
-        .expect("CompositionEvent.prototype must be registered before ctor");
     let id = ctx
         .vm
-        .build_ui_event_instance(this, type_sid, ui, shape_id, proto, slots, mode);
+        .build_ui_event_instance(this, type_sid, ui, shape_id, mode);
+    ctx.vm.event_state_mut(id).data =
+        crate::vm::event_state::EventData::Composition(elidex_plugin::CompositionEventData {
+            data: data_sid,
+        });
     Ok(JsValue::Object(id))
 }
 
@@ -523,13 +528,9 @@ fn native_clipboard_event_constructor(
         .as_ref()
         .expect("precomputed_event_shapes missing")
         .clipboard_event_constructed;
-    let slots = vec![PropertyValue::Data(clipboard_data)];
     let mut g = ctx.vm.push_temp_root(clipboard_data);
-    let _proto = g
-        .clipboard_event_prototype
-        .expect("ClipboardEvent.prototype must be registered before ctor");
-    let id = g.create_fresh_event_object(this, type_sid, base, shape_id, slots, false, mode);
-    drop(g);
+    let id = g.create_fresh_event_object(this, type_sid, base, shape_id, Vec::new(), false, mode);
+    g.event_state_mut(id).data = crate::vm::event_state::EventData::Clipboard(clipboard_data);
     Ok(JsValue::Object(id))
 }
 
@@ -770,10 +771,7 @@ fn native_wheel_event_constructor(
         .expect("precomputed_event_shapes missing")
         .wheel_event_constructed;
     let g = &mut *ctx.vm;
-    let wheel_proto = g
-        .wheel_event_prototype
-        .expect("WheelEvent.prototype must be registered before ctor");
-    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, wheel_proto, Vec::new(), mode);
+    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, mode);
     g.seed_mouse(
         id,
         base,
