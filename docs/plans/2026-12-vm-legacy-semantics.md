@@ -465,9 +465,11 @@ Also not a difference:
 
 ## §6. PR split and order
 
-Lane order: unbind C1 (landed) → C2 → **PR-1 → PR-2 → PR-3** → D2b → R-JS-2 → R-JS-3 → the rest. Two edges into
-PR-3: `#11-vm-global-store-rechecks-declarative-record` (after C2; §9.1.1.4.5 steps 1–2 for a name found in the object
-record) lands before PR-3, and so does PR-R. PR-D is docs and can land at any point.
+Lane order: unbind C1 (landed) → C2 → the PR for `#11-vm-global-store-rechecks-declarative-record` → **PR-1 → PR-2 →
+PR-3** → D2b → R-JS-2 → R-JS-3 → the rest. The mechanism of the interface object installer (the plan "One mechanism for
+Web IDL interface objects in the VM", its PRs 1 to 3) comes before R-JS-2. Two edges into PR-3: the global-store slot
+(§9.1.1.4.5 steps 1–2 for a name found in the object record) lands before PR-3, and so does PR-R.
+PR-D is docs and can land at any point.
 
 | PR | Content | Size | Depends on | Leaves on main |
 |---|---|---|---|---|
@@ -601,6 +603,9 @@ Files near or above 1000 lines:
     above 1.02, the measurement is too noisy to use and is repeated in a better setting.
 
 ## §8. The docs PR (PR-D)
+
+Items 1 to 9 were done, and the same corrections in chapter 13 and in the family's slice plan; the text below is the
+record of what was wrong and what replaced it.
 
 In `docs/design/ja/14-script-engines-webapi.md` §14.1 (and the parallel English file, same PR):
 

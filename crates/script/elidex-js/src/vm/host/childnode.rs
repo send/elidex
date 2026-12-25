@@ -25,10 +25,10 @@
 #![cfg(feature = "engine")]
 
 use super::super::shape;
-use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
+use super::super::value::{JsValue, NativeContext, ObjectId, VmError};
 use super::super::{NativeFn, VmInner};
 
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::NodeKind;
 
 impl VmInner {
     /// Install `before` / `after` / `replaceWith` / `remove` onto
@@ -53,7 +53,7 @@ impl VmInner {
 // Argument normalisation — WebIDL `(Node or DOMString)` union (VM marshalling)
 // ---------------------------------------------------------------------------
 
-/// Normalise one variadic mixin argument into a `JsValue` the dom-api handler's
+/// Web IDL §3.2.25: normalise one variadic mixin argument into a `JsValue` the dom-api handler's
 /// `collect_nodes` understands: a valid Node wrapper is kept as its `Object` (the
 /// bridge's `prepare_arg` resolves it to the entity), anything else is
 /// ToString-coerced to a `String` (the handler builds the Text node — one
@@ -67,30 +67,26 @@ impl VmInner {
 /// wrapper whose entity bits decode but no longer exist is a **detached** node
 /// (coercing it to text would mask the bug, matching `require_node_arg`).
 fn normalize_mixin_arg(ctx: &mut NativeContext<'_>, val: JsValue) -> Result<JsValue, VmError> {
-    if let JsValue::Object(id) = val {
-        if let ObjectKind::HostObject { entity_bits } = ctx.vm.get_object(id).kind {
-            if let Some(entity) = Entity::from_bits(entity_bits) {
-                if super::event_target::is_shadow_root_entity(ctx.vm, entity) {
-                    let hierarchy_request = ctx.vm.well_known.dom_exc_hierarchy_request_error;
-                    return Err(VmError::dom_exception(
-                        hierarchy_request,
-                        "Failed to execute mixin insertion: a ShadowRoot cannot be moved into the light DOM"
-                            .to_string(),
-                    ));
-                }
-                if !ctx.host().dom().contains(entity) {
-                    return Err(VmError::type_error(
-                        "Failed to execute argument conversion: \
-                         the node is detached (invalid entity).",
-                    ));
-                }
-                // Accept any DOM node. Window is an `EventTarget` but not a Node, so
-                // it falls through to text coercion.
-                let kind = ctx.host().dom().node_kind(entity);
-                if matches!(kind, Some(k) if k.is_node()) {
-                    return Ok(val);
-                }
-            }
+    if let Some(entity) = super::event_target::entity_from_this(ctx, val) {
+        if super::event_target::is_shadow_root_entity(ctx.vm, entity) {
+            let hierarchy_request = ctx.vm.well_known.dom_exc_hierarchy_request_error;
+            return Err(VmError::dom_exception(
+                hierarchy_request,
+                "Failed to execute mixin insertion: a ShadowRoot cannot be moved into the light DOM"
+                    .to_string(),
+            ));
+        }
+        if !ctx.host().dom().contains(entity) {
+            return Err(VmError::type_error(
+                "Failed to execute argument conversion: \
+                 the node is detached (invalid entity).",
+            ));
+        }
+        // Accept any DOM node. Window is an `EventTarget` but not a Node, so
+        // it falls through to text coercion.
+        let kind = ctx.host().dom().node_kind(entity);
+        if matches!(kind, Some(k) if k.is_node()) {
+            return Ok(val);
         }
     }
     // Non-Node → DOMString branch (`to_string` may throw on Symbol).

@@ -8,7 +8,7 @@
 | HTML | HTML5 Living Standard | 非推奨タグ → HTML5 | HTML5仕様 |
 | DOM API | DOM Living Standard | ライブコレクション、document.write、レガシーイベント | DOM Living Standard vs レガシーquirks |
 | CSSOM | CSSOM Living Standard | （現在なし。将来のcompat用にアーキテクチャ準備済み） | CSSOM仕様 |
-| ECMAScript | ES2020+（let/const、arrow、async/await、modules、class） | Annex Bセマンティクス、var quirks、with、arguments.callee | ES2020ベースライン + Annex B境界 |
+| ECMAScript | ES2020+（let/const、arrow、async/await、modules、class） | Annex Bセマンティクス、未宣言の名前への代入、thisの変換、mapped arguments、with、arguments.callee | ES2020ベースライン + Annex B境界 |
 
 標準Web APIはスクリプトにオブジェクト指向のビューを提示する（Node → Element → HTMLElement継承、CSSStyleDeclaration、CSSStyleSheet階層）が、elidexの内部はデータ指向（ECSエンティティID + 型付きコンポーネント配列）である。このインピーダンスミスマッチはすべてのObject Model APIに現れる：DOM、CSSOM、および将来のOM（Selection、Range、Performance等）。
 

@@ -48,7 +48,7 @@ pub(crate) enum DispatchTarget {
 /// is not a dispatchable EventTarget (silent no-op surface, unchanged from
 /// the pre-generalization `entity_from_this` policy).
 ///
-/// - A `HostObject { entity_bits }` wrapper → [`DispatchTarget::Node`], but
+/// - A primary `HostObject { entity_bits }` wrapper → [`DispatchTarget::Node`], but
 ///   ONLY while `HostData` is bound (a post-unbind retained wrapper must
 ///   not panic on the later `host.dom()` deref — the unbound-receiver
 ///   policy returns `None` here, same as `entity_from_this`).
@@ -67,11 +67,8 @@ pub(crate) fn target_from_this(ctx: &NativeContext<'_>, this: JsValue) -> Option
         return None;
     };
     match ctx.vm.get_object(id).kind {
-        ObjectKind::HostObject { entity_bits } => {
-            if !ctx.vm.is_bound() {
-                return None;
-            }
-            elidex_ecs::Entity::from_bits(entity_bits).map(DispatchTarget::Node)
+        ObjectKind::HostObject { .. } => {
+            super::event_target::entity_from_this(ctx, this).map(DispatchTarget::Node)
         }
         // Every non-Node EventTarget brand (AbortSignal / IDB family /
         // WebSocket / EventSource / FileReader / serviceWorker clients /
