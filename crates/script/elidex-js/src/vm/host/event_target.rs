@@ -28,8 +28,6 @@ use super::event_target_dispatch::dispatch_script_event;
 #[cfg(feature = "engine")]
 use super::event_target_dispatch_vm::dispatch_vm_event;
 #[cfg(feature = "engine")]
-use super::events::{set_event_slot_raw, EVENT_SLOT_IS_TRUSTED};
-#[cfg(feature = "engine")]
 use elidex_dom_api::abort::AbortSignalGraph;
 
 impl VmInner {
@@ -626,7 +624,11 @@ pub(super) fn native_event_target_dispatch_event(
     // paths stay observable regardless of receiver state.
     let event_id = match args.first().copied() {
         Some(JsValue::Object(id))
-            if matches!(ctx.vm.get_object(id).kind, ObjectKind::Event { .. }) =>
+            if ctx
+                .vm
+                .get_object(id)
+                .kind
+                .implements_event_interface(crate::vm::event_state::EventInterface::Event) =>
         {
             id
         }
@@ -669,12 +671,7 @@ pub(super) fn native_event_target_dispatch_event(
     // DOM §2.7 dispatchEvent step 2. Only public dispatch clears trust.
     // Browser delivery shares the walks below, and a rejected reentrant
     // dispatch must leave the outer listener's event unchanged.
-    set_event_slot_raw(
-        ctx.vm,
-        event_id,
-        EVENT_SLOT_IS_TRUSTED,
-        JsValue::Boolean(false),
-    );
+    ctx.vm.event_state_mut(event_id).trusted = false;
 
     // ---- 4. Perform the dispatch (step 3) ----
     // Bracketed with `dispatched_events` insert/remove so a throw
