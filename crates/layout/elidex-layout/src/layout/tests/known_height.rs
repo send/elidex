@@ -129,15 +129,15 @@ fn check_boxes(cases: &[(&str, &str, &[[f32; 3]])]) {
     });
 }
 
-/// `[y, height]` of each pile: boxes of one width that follow each other in one column.
+/// `[y, width, height]` of each pile: boxes of one width that follow each other in one column.
 #[track_caller]
-fn check_piles(cases: &[(&str, &str, &[[f32; 2]])]) {
+fn check_piles(cases: &[(&str, &str, &[[f32; 3]])]) {
     check(cases, |boxes| {
         boxes
             .chunk_by(|a, b| a.origin.x == b.origin.x && a.size.width == b.size.width)
             .map(|pile| {
                 let height = pile.iter().map(|rect| rect.size.height).sum();
-                [pile[0].origin.y, height]
+                [pile[0].origin.y, pile[0].size.width, height]
             })
             .collect()
     });
@@ -192,7 +192,7 @@ fn content_in_the_height_of_a_grown_item() {
     check_piles(&[(
         "columns filled one after the other",
         "GROWN;COLUMNSBLOCKS",
-        &[[0., 200.]],
+        &[[0., 50., 200.]],
     )]);
 }
 
@@ -321,16 +321,20 @@ fn space_of_a_horizontal_box_in_a_set_width() {
 #[test]
 fn columns_fill_a_set_height() {
     check_piles(&[
-        ("without a spanner", "RAISED;COLUMNSBLOCKS", &[[0., 200.]]),
+        (
+            "without a spanner",
+            "RAISED;COLUMNSBLOCKS",
+            &[[0., 50., 200.]],
+        ),
         (
             "with a spanner, before which the columns are balanced",
             "RAISED;COLUMNSBLOCKS{*column-span:all;height:20px}BLOCKS",
             &[
-                [0., 100.],
-                [0., 100.],
-                [100., 20.],
-                [120., 180.],
-                [120., 20.],
+                [0., 50., 100.],
+                [0., 50., 100.],
+                [100., 100., 20.],
+                [120., 50., 180.],
+                [120., 50., 20.],
             ],
         ),
     ]);
