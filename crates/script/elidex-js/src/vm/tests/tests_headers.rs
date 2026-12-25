@@ -625,3 +625,60 @@ fn record_includes_boxed_string_indices() {
          h.get('0') === 'a' && h.get('1') === 'b' && !h.has('length');"
     ));
 }
+
+#[test]
+fn header_normalization_trims_http_whitespace() {
+    // Fetch §2.2.2 #concept-header-value-normalize.
+    assert!(eval_bool(
+        &mut Vm::new(),
+        r"
+        const value = '\n \t\rvalue\r\n \t';
+        const record = new Headers({x:value});
+        const pairs = new Headers([['x', value]]);
+        const request = new Request('http://example.com/', {headers:{x:value}});
+        const response = new Response(null, {headers:{x:value}});
+        const h = new Headers();
+        h.append('x', value);
+        h.set('y', '\t\n \r');
+        h.set('z', '\fvalue\f');
+        [record,pairs,request.headers,response.headers,h].every(obj => obj.get('x') === 'value')
+            && h.get('y') === '' && h.get('z') === '\fvalue\f';
+    "
+    ));
+}
+
+#[test]
+fn header_normalization_rejects_internal_newlines_and_nul() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        r"
+        const h = new Headers({x:'original'});
+        ['a\rb','a\nb','a\r\nb','\x00a','a\x00'].every(value => {
+            try { h.set('x', value); } catch (e) {
+                return e instanceof TypeError && h.get('x') === 'original';
+            }
+            return false;
+        });
+    "
+    ));
+}
+
+#[test]
+fn header_record_includes_token_list_indices() {
+    // Web IDL §3.2.23 steps 3–4 and §3.9.6 step 2.
+    super::super::test_helpers::with_page(|vm| {
+        assert!(eval_bool(
+            vm,
+            r"
+            const element = document.createElement('div');
+            element.className = 'a b';
+            const tokens = element.classList;
+            const proto = Object.getPrototypeOf(tokens);
+            Object.defineProperty(proto, Symbol.iterator, {value:null});
+            proto[2] = 'inherited';
+            const headers = new Headers(tokens);
+            headers.get('0') === 'a' && headers.get('1') === 'b' && !headers.has('2');
+        "
+        ));
+    });
+}
