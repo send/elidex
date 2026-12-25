@@ -712,3 +712,41 @@ fn slot_names_and_ids_distinguish_isolated_units_from_replacement() {
     assert_eq!(dom.remove_attribute(member, "slot"), Some(high));
     assert_eq!(dom.current_assigned_slot(member, false), None);
 }
+
+/// A `slot.assign()` while a recovery is pending takes the world-wide sweep instead of
+/// its host's version, so the sweep itself must advance `authored_revision`.
+#[test]
+fn assignment_during_a_pending_recovery_advances_the_authored_revision() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let other = elem(&mut dom, "article");
+    let bad = elem(&mut dom, "b");
+    assert!(dom.append_child(other, bad));
+
+    let host = elem(&mut dom, "section");
+    assert!(dom.append_child(doc, host));
+    let root = dom
+        .attach_shadow_with_init(
+            host,
+            ShadowInit {
+                slot_assignment: SlotAssignmentMode::Manual,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let slot = elem(&mut dom, "slot");
+    let candidate = elem(&mut dom, "span");
+    assert!(dom.append_child(root, slot));
+    assert!(dom.append_child(host, candidate));
+
+    dom.set_slot_predecessor_fixture(bad, Some(bad));
+    let sweeps = dom.projection_recovery_sweeps_fixture();
+    assert!(!dom.remove_child(other, bad));
+    assert_eq!(dom.projection_recovery_sweeps_fixture(), sweeps + 1);
+
+    let authored = dom.authored_revision();
+    dom.slot_assign(slot, vec![candidate]).unwrap();
+    // A second sweep shows that the recovery was still pending.
+    assert_eq!(dom.projection_recovery_sweeps_fixture(), sweeps + 2);
+    assert!(dom.authored_revision() > authored);
+}
