@@ -336,8 +336,8 @@ pub(crate) fn walk(
                 emit_borders(paint_box, style, omit, radii, ctx.dl);
 
                 // Per-entity replaced content / form / column rules: single-box only
-                // (a consumable multicol IFC mid-break carries none of these
-                // components). Kept in the pre-C-1 paint order — background, border,
+                // (a box that broke as a block container is none of these; it can keep a
+                // `MulticolInfo` of an earlier layout). Kept in the pre-C-1 paint order — background, border,
                 // then column-rules / image / iframe / form.
                 if single_box {
                     if let Ok(info) = ctx.dom.world().get::<&MulticolInfo>(entity) {

@@ -405,8 +405,7 @@ fn find_tallest_monolithic(dom: &EcsDom, children: &[Entity], wm: WritingModeCon
     tallest
 }
 
-/// The physical start of a column. Its content is laid out there; nothing moves it by the place
-/// of the column afterwards.
+/// The physical start of a column, where its content is laid out.
 fn column_position(ctx: &ColumnLayoutCtx, geom: &ColumnGeometry, column: u32) -> Point {
     #[allow(clippy::cast_precision_loss)]
     let inline = column as f32 * (geom.width + geom.gap);

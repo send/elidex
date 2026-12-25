@@ -201,15 +201,9 @@ fn multicol_midbreak_ifc_with_atomic_repositions_box_to_its_column() {
 
 #[test]
 fn multicol_midbreak_relpos_atomic_repositions_to_its_column() {
-    // C-2 §2.2: a `position:relative` mid-break atomic is NOT a flow member, so its
-    // reposition record (placement + un-offset basis) is carried out via the unified
-    // `atomic_repositions` carrier (which holds both static and relpos atomics), built
-    // from the relpos placements rather than the `AtomicBox` flow runs. The seam
-    // repositions its box to the column AND preserves the baked relative offset (the
-    // delta basis is the *un-offset* origin, so `+= target − un-offset` lands it at
-    // `target + offset`). Pin (two layouts over the same flow): the relpos box sits
-    // exactly `left` to the right of where the SAME atomic sits as a static
-    // inline-block — offset preserved, applied on top of the per-column reposition.
+    // A `position:relative` atomic of a run that breaks is NOT a flow member, but it is put on its
+    // line as a static one is, and keeps its relative offset (the delta basis is the *un-offset*
+    // origin). Two layouts over the same flow.
     let font_db = make_font_db();
     if !fonts_available(&font_db) {
         return;
@@ -238,19 +232,11 @@ fn multicol_midbreak_relpos_atomic_repositions_to_its_column() {
         static_x >= 300.0,
         "static atomic repositioned to column ≥1, got {static_x}"
     );
-    // The relpos atomic is repositioned to its column via the unified
-    // `atomic_repositions` carrier — born-absolute to the SAME target as the static one
-    // (excluded from the
-    // generic per-column shift, so no double-shift accumulation; a col-shifted relpos
-    // atomic in multiple columns' `frag.children` would land at a multiple of the
-    // offset). Here `relpos_x == static_x` because this test's `BLOCK_ONLY`
+    // Here `relpos_x == static_x` because this test's `BLOCK_ONLY`
     // (`layout_block_inner`) does NOT bake `apply_relative_offset` (see
     // `inline/tests/relpos_subflow.rs`), so the box carries no relative offset to
-    // preserve. Offset-PRESERVATION (basis = un-offset origin) is covered by the
-    // `reposition_atomic_box` unit tests in the block crate, which use a baking
-    // layout function; here we pin the C-2-specific behavior: the relpos atomic is
-    // carried out and repositioned to its column (not stranded at column-0 base, not
-    // double-shifted).
+    // preserve. Offset-PRESERVATION is covered by the `reposition_atomic_box` unit tests in the
+    // block crate, which use a baking layout function.
     assert!(
         (relpos_x - static_x).abs() < 0.01,
         "relpos atomic repositioned to its column (born-absolute, no double-shift): \
@@ -261,8 +247,7 @@ fn multicol_midbreak_relpos_atomic_repositions_to_its_column() {
 #[test]
 fn multicol_midbreak_atomic_subtree_follows_box_to_its_column() {
     // C-2 §2.1: `reposition_atomic_box` moves the atomic's WHOLE subtree
-    // (`shift_descendants` of its composed children), and the generic per-column
-    // shift PRUNES that subtree (so the descendant is not double-shifted). Pin: an
+    // (`shift_descendants` of its composed children). Pin: an
     // inline-block with a block child — after reposition the child sits at the same
     // offset INSIDE the atomic it had at column-0 base (rigid subtree move), and both
     // are in the atomic's column (not stranded at column-0).
@@ -414,9 +399,8 @@ fn multicol_midbreak_atomic_in_column0_repositions_to_on_line_position() {
 
 #[test]
 fn multicol_midbreak_atomic_vertical_rl_projects_inline_axis() {
-    // C-2 §2.5: in a vertical writing mode the seam derives `is_vertical` from the
-    // multicol element's own `wm` and `reposition_atomic_box` projects inline↔physical
-    // accordingly — the inline axis is physical Y, the block axis is physical X. Pin:
+    // C-2 §2.5: in a vertical writing mode `reposition_atomic_box` projects inline↔physical by
+    // the writing mode of the paragraph — the inline axis is physical Y, the block axis is physical X. Pin:
     // the atomic's box origin matches its run with the axes SWAPPED (box.y ==
     // run.inline_start, box.x == line.block_start) — a horizontal-projection bug would
     // put box.x == run.inline_start instead.

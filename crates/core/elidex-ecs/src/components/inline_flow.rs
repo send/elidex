@@ -205,25 +205,18 @@ impl InlineFlowRun {
     }
 }
 
-/// Transient per-column IFC-line carrier for a multicol **mid-break** inline
-/// formatting context (Z-1b, Option D — `memory/terminal-z-z1b-consume-delta.md`).
+/// What one column has of the runs of a block container that break between columns.
 ///
-/// Written by `layout_inline_context_fragmented` on the **IFC container** entity
-/// (the multicol direct child that breaks mid-column) for the
-/// `frag_is_column && !column_is_whole` case, carrying — **per run-start group**
-/// (the same `group_key` the converged [`InlineFlow`] persist uses) — this
-/// column's folded [`InlineFlowLine`]s at column-0 base coords. Multicol fill
-/// **drains** it (get + remove) into the column's fragment snapshot, and
-/// `commit_columns` folds each column's lines (offset to the column's
-/// inline position) into the run-start's `InlineFlow`, a fragment per column — the sink the
-/// existing `emit_inline_flow` consumes.
+/// `layout_inline_context_fragmented` writes it on the block container, with the lines at their
+/// place in this column. It waits there until the column ends, and a parent that moves the box
+/// moves the lines too (`shift_descendants`). Then the multicol fill takes it (get + remove), and
+/// `commit_columns` writes one [`InlineFlow`] for each run after the last column, with an
+/// [`InlineFragment`] for each column: the next column lays the block container out again, which
+/// clears its flows, so the flow is complete only then.
 ///
-/// **Never read by render** — it lives only between the IFC layout (write) and the
-/// multicol fill (drain) within one layout pass (transport, not state), so it is a
-/// component (per-entity, `Send + Sync`, not a per-VM identity handle — the
-/// side-store→component rule), not a side-store. A stray write that is never
-/// drained is benign (render never reads it); the IFC reconciles it insert-or-
-/// remove each pass, mirroring `clear_inline_flows`.
+/// **Never read by render**: transport within one layout pass, not state. It is a component (per
+/// entity, `Send + Sync`, not a per-VM identity handle — the side-store→component rule). The
+/// inline layout reconciles it insert-or-remove each pass, mirroring `clear_inline_flows`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ColumnFlowSlice {
     /// The lines of this column, by the first node of the run that they are of.

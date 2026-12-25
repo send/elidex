@@ -18,7 +18,7 @@ test	crates/core/elidex-ecs/src/dom/geometry.rs	let lb = LayoutBox {
 seam	crates/core/elidex-ecs/src/dom/geometry.rs	pub fn layout_box_mut(&mut self, entity: Entity) -> Option<hecs::RefMut<'_, LayoutBox>> {
 seam	crates/core/elidex-ecs/src/dom/geometry.rs	pub fn set_layout_box(&mut self, entity: Entity, layout_box: LayoutBox) -> bool {
 import	crates/core/elidex-ecs/src/dom/geometry.rs	use elidex_plugin::{BoxModel, LayoutBox, Rect};
-test	crates/core/elidex-ecs/src/fragment_tree.rs	"box-fragment presence without a carrier ⇒ NOT consumable (rides LayoutBox arm)"
+test	crates/core/elidex-ecs/src/fragment_tree.rs	"box-fragment presence alone ⇒ NOT consumable (painted from the LayoutBox)"
 type-def	crates/core/elidex-ecs/src/fragment_tree.rs	fn from(lb: &elidex_plugin::LayoutBox) -> Self {
 type-def	crates/core/elidex-ecs/src/fragment_tree.rs	impl BoxModel for BoxFragment {
 type-def	crates/core/elidex-ecs/src/fragment_tree.rs	impl From<&elidex_plugin::LayoutBox> for BoxFragment {
@@ -112,9 +112,9 @@ pending-migration:C-3c	crates/layout/elidex-layout-grid/src/position.rs	.get::<&
 import	crates/layout/elidex-layout-grid/src/position.rs	AlignItems, CssSize, Direction, GridTrackList, JustifyItems, LayoutBox, Point, Size,
 producer	crates/layout/elidex-layout-grid/src/position.rs	fn item_baseline(lb: &LayoutBox, x_axis: bool) -> f32 {
 producer	crates/layout/elidex-layout-multicol/src/fill.rs	if let Ok(lb) = dom.world().get::<&LayoutBox>(child) {
-producer	crates/layout/elidex-layout-multicol/src/fill.rs	let lb = dom.world().get::<&LayoutBox>(entity).ok()?;
-import	crates/layout/elidex-layout-multicol/src/fill.rs	use elidex_plugin::{ComputedStyle, CssSize, LayoutBox, Overflow, Point, WritingModeContext};
-import	crates/layout/elidex-layout-multicol/src/lib.rs	ColumnFill, ColumnSpan, ComputedStyle, CssSize, Display, Float, InlineClientRects, LayoutBox,
+producer	crates/layout/elidex-layout-multicol/src/fill.rs	let box_fragment = BoxFragment::from(&*dom.world().get::<&LayoutBox>(entity).ok()?);
+import	crates/layout/elidex-layout-multicol/src/fill.rs	ComputedStyle, CssSize, LayoutBox, Overflow, Point, Vector, WritingModeContext,
+import	crates/layout/elidex-layout-multicol/src/lib.rs	ColumnFill, ColumnSpan, ComputedStyle, CssSize, Display, Float, LayoutBox, MulticolInfo, Point,
 producer	crates/layout/elidex-layout-multicol/src/lib.rs	let lb = LayoutBox {
 producer	crates/layout/elidex-layout-table/src/cell_box.rs	cell_box: &mut LayoutBox,
 producer	crates/layout/elidex-layout-table/src/cell_box.rs	pub(crate) fn block_extent(cell: &LayoutBox, horizontal: bool) -> f32 {

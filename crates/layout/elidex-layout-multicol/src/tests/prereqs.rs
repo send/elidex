@@ -317,56 +317,9 @@ fn probe_shift_does_not_move_persisted_box_fragments_but_moves_layout_box() {
 }
 
 #[test]
-fn p2_excluding_own_fragments_variant_does_not_move_own_box_fragments() {
-    // The multicol's OWN column-positioning shifter
-    // (`shift_descendants_excluding_own_fragments`) must NOT move the born-absolute
-    // box fragments of the entities in `own` (their column offset is baked at
-    // commit) — else the column shift would double-apply it. This is exactly why
-    // `commit_columns` excludes its own mid-break snapshots.
-    let mut dom = EcsDom::new();
-    let container = elem(&mut dom, "div");
-    let _ = dom.world_mut().insert_one(
-        container,
-        ComputedStyle {
-            display: Display::Block,
-            column_count: Some(2),
-            column_fill: ColumnFill::Auto,
-            height: Dimension::Length(50.0),
-            ..ComputedStyle::default()
-        },
-    );
-    let span = add_spanning_block(&mut dom, container, 2, 50.0);
-    let font_db = make_font_db();
-    let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
-
-    let before = box_fragment_cols(&dom, span);
-    let own: std::collections::HashSet<_> = std::iter::once(span).collect();
-    elidex_layout_block::block::shift_descendants_excluding_own_fragments(
-        &mut dom,
-        &[container],
-        Vector::new(40.0, 70.0),
-        &own,
-        &std::collections::HashSet::new(),
-        false,
-    );
-    let after = box_fragment_cols(&dom, span);
-    assert_eq!(
-        before, after,
-        "excluding-own shift leaves the owner's born-absolute box fragments put"
-    );
-}
-
-#[test]
 fn p2_whole_nested_multicol_fragments_shift_with_outer_column() {
-    // Codex #315 P2: an OUTER multicol places a WHOLE nested multicol in column 1.
-    // The nested multicol has already committed its spanning grandchild's box
-    // fragments at the OUTER column-0 base (the outer lays all columns at base).
-    // The outer's column-1 shift must move those NESTED fragments by the column
-    // delta — they are NOT the outer's own born-absolute snapshots, so the
-    // per-entity exclusion must let them through (else they paint in column 0 once
-    // consumed). Without the per-entity fix (blanket exclusion) the grandchild's
-    // fragments stay at x≈0; with it they land at the outer column-1 offset.
+    // Codex #315 P2: an OUTER multicol lays a WHOLE nested multicol out in column 1. The nested
+    // one commits the fragments of its spanning grandchild at their place in that column.
     let mut dom = EcsDom::new();
     let outer = elem(&mut dom, "div");
     let _ = dom.world_mut().insert_one(
@@ -398,7 +351,7 @@ fn p2_whole_nested_multicol_fragments_shift_with_outer_column() {
     // Outer 600 wide / 2 columns → outer column width 300; the nested multicol sits
     // in outer column 1, so its content (and its grandchild's box fragments) are
     // offset by ~300. The grandchild's first nested-column fragment must therefore
-    // be at x ≳ 300 (moved with the outer column), NOT at x≈0.
+    // be at x ≳ 300, NOT at x≈0.
     let frags = box_fragment_cols(&dom, gspan);
     assert_eq!(
         frags.len(),
@@ -407,7 +360,7 @@ fn p2_whole_nested_multicol_fragments_shift_with_outer_column() {
     );
     assert!(
         frags[0].1 >= 290.0,
-        "nested grandchild's outer-column-1 fragments shifted with the outer column (x≈300, not 0), got {}",
+        "nested grandchild's fragments are in outer column 1 (x≈300, not 0), got {}",
         frags[0].1
     );
 }

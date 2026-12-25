@@ -665,7 +665,7 @@ fn multicol_midbreak_clipping_block_carriers_and_is_consumable() {
 fn multicol_relay_collapsing_a_span_to_whole_drops_stale_store_fragments() {
     // Codex PR#321 R4-F4 + R6-F1: a definitive re-lay within one pass (no store clear
     // between) can COLLAPSE a child from spanning multiple columns to fitting whole in
-    // one column. It then drops out of `box_snapshots`/`own`, so an `own`-only cleanup
+    // one column. It then drops out of `box_snapshots`, so a cleanup of those only
     // would leave its prior per-column store fragments behind — and the render router
     // (which ORs over `fragments_for`) would paint phantom columns. The container removes
     // the nodes it made before it fills its columns, so the collapsed child is de-indexed:

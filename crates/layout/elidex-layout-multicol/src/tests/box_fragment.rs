@@ -2,7 +2,7 @@
 //! fragment tree (§15.4.1). Dark data — render does not yet consume it (Z-1b),
 //! so these assert the layout-side population only, plus the F1 definitive-only
 //! invariant (probes leave no garbage) and the spanning-only scope (whole-in-
-//! column children keep using the shifted `LayoutBox`, not a box fragment).
+//! column children keep using the `LayoutBox`, not a box fragment).
 
 use super::*;
 use elidex_ecs::FragmentContent;
@@ -151,7 +151,7 @@ fn multicol_spanning_child_after_whole_sibling_does_not_falsely_fragment() {
     // column space. This engine's fragmentation DEFERS B to a clean column boundary
     // (it never splits a child *starting* after a whole sibling) — so B is laid
     // WHOLE in column 1, not split. Assert B therefore gets NO box fragment (it uses
-    // the I-multicol shifted `LayoutBox`), pinning that the `BlockContinuation::InterruptedChild`
+    // the `LayoutBox`), pinning that the `BlockContinuation::InterruptedChild`
     // capture signal does not false-positive on a deferred-then-whole child. (This is
     // why the capture's "laid partially here" signal — `BlockContinuation::InterruptedChild`
     // — coincides with `next == prev` in practice: a spanning child's first fragment
@@ -176,14 +176,14 @@ fn multicol_spanning_child_after_whole_sibling_does_not_falsely_fragment() {
     assert_eq!(
         box_fragments(&dom, b).len(),
         0,
-        "B is deferred whole to column 1 (not split) → no box fragment, only its shifted LayoutBox"
+        "B is deferred whole to column 1 (not split) → no box fragment, only its LayoutBox"
     );
 }
 
 #[test]
 fn multicol_whole_in_column_block_has_no_box_fragment() {
     // A block that fits entirely in one column is NOT a mid-break child → it uses
-    // the shifted `LayoutBox` (I-multicol), NOT a standalone box fragment. Only
+    // the `LayoutBox` (I-multicol), NOT a standalone box fragment. Only
     // spanning children populate the fragment tree — the spanning-only scope.
     let mut dom = EcsDom::new();
     let container = elem(&mut dom, "div");

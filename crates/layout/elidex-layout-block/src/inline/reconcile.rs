@@ -21,7 +21,8 @@ use super::{
 /// relpos/sticky atomics, and clear stale flows on every candidate key that was
 /// not persisted.
 ///
-/// Every effect is a `dom` mutation; nothing is returned to the caller.
+/// Every effect is a `dom` mutation; nothing is returned to the caller. `laid_out` are the
+/// atomics and the inline boxes that got their box in this call.
 ///
 /// **The probe universal in the body below is scoped to THIS function.** The
 /// body states that "a probe neither PUSHes … SHIFTs … CLEARs … nor WRITEs
@@ -36,13 +37,11 @@ use super::{
 ///   at `layout_inline_context_fragmented`'s two early returns (no items / no
 ///   usable font).
 /// * **`ColumnFlowSlice`** — removed ungated at all three in-crate sites: those
-///   same two early returns, and the carrier reconcile's `else` arm below
+///   same two early returns, and the carrier reconcile below
 ///   (entity `despawn` drops it too, outside this concern, exactly as above).
 ///   `elidex-layout-multicol` removes it twice more, also ungated.
 ///
-/// The `else` arm **fires during a probe**: both `do_carrier` write arms are
-/// `!env.is_probe`-gated, so under a probe the carrier payloads stay empty and
-/// the `else` arm runs. **What separates the two components here is the
+/// The remove **fires during a probe**, which writes no carrier. **What separates the two components here is the
 /// remove, not the write** — both writes reached from this function are
 /// `!env.is_probe`-gated, and both components are removed ungated at the early
 /// returns. Here, `InlineFlow`'s remove is gated and `ColumnFlowSlice`'s is not.
@@ -52,22 +51,15 @@ use super::{
 /// **Behaviour is not at risk**, and that claim is scoped to the two early
 /// returns: they are reached on `items.is_empty()` / no-usable-font, inputs that
 /// do not depend on `is_probe`, so a probe and the definitive pass reach them
-/// identically. It says nothing about the `else` arm above.
+/// identically. It says nothing about the carrier reconcile.
 ///
 /// **A carrier left behind needs more than "render never reads it".** Render
 /// does not read [`elidex_ecs::ColumnFlowSlice`] *directly*, but
-/// `elidex-layout-multicol` drains it into a `FragmentSnapshot`
-/// (`elidex-layout-multicol/src/fill.rs:228`) and folds those lines into a
-/// render-visible `InlineFlow` (`elidex-layout-multicol/src/lib.rs:640`), so a
-/// *stale* one would not be inert. What bounds the hazard is **which entities
-/// the drain reaches**: `elidex-layout-multicol/src/fill.rs:220` iterates
-/// `carry_midbreak` chained with `break_out_child` — the mid-break and break-out
-/// entities selected out of `composed_children_flat(dom, entity)`
-/// (`elidex-layout-multicol/src/lib.rs:173`), which is **neither** the
-/// container's direct children **nor** that flattened set entire. The one entity
-/// in reach that can carry its own slice — the multicol's own self-carrier — is
-/// cleared at `elidex-layout-multicol/src/lib.rs:362-377` and pinned by
-/// `elidex-layout-multicol/src/tests/mid_break_flow.rs:894`
+/// `elidex-layout-multicol` takes it from every box on the break token of a column
+/// (`broken_boxes` in its `fill.rs`) and writes its lines to a render-visible
+/// `InlineFlow` (`commit_columns`), so a *stale* one would not be inert. Each box on
+/// the token was laid out in that column, so what is taken is of that column. The
+/// multicol container's own carrier is removed at the end of its layout, pinned by
 /// `multicol_with_direct_inline_midbreak_leaves_no_stale_carrier`.
 /// **What is not settled** is a carrier that outlives its pass and whose
 /// entity then changes role; that residual — and the enumeration of terminal
@@ -173,12 +165,10 @@ use super::{
 /// The *uncited* spec-governed prose inside the body is pre-existing;
 /// `#11-inline-fragmented-fn-seams-1-2` owns it.
 ///
-/// The disposition is a **dichotomy carried by one flag**: a run either persists
-/// (`persist_flow`, the `if` arms) or is the multicol mid-break carrier case (the
-/// `else` arms — the caller's `do_carrier` is definitionally `!persist_flow`, see
-/// its derivation in [`super::layout_inline_context_fragmented`]). One bit means
-/// no both-true or neither state can exist, so the exclusivity the arms rely on
-/// holds by construction rather than by a caller convention.
+/// The disposition is a **dichotomy carried by one flag**: the lines of a run either
+/// persist (`persist_flow`) or wait in the carrier (the caller's `do_carrier` is
+/// definitionally `!persist_flow`, see its derivation in
+/// [`super::layout_inline_context_fragmented`]). The atomics are placed in both cases.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reconcile_flows(
     dom: &mut EcsDom,
@@ -326,9 +316,7 @@ pub(super) fn reconcile_flows(
     // `is_probe`-guarded), dropping that sub-flow to the legacy path until the next
     // definitive layout. The definitive pass owns clear+rebuild; a probe leaves every
     // persisted flow untouched (symmetric with the `is_probe`-guarded box-store push
-    // and the shifter's `is_probe` skip, #318). This subsumes the per-group probe
-    // preservation in the `do_carrier` arm above (which protected only the current
-    // column's group — the multi-group gap this closes).
+    // and the shifter's `is_probe` skip, #318).
     if !env.is_probe {
         clear_inline_flows(dom, candidate_keys, &persisted_keys);
     }
