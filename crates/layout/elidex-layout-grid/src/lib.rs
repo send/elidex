@@ -161,7 +161,6 @@ pub fn layout_grid(
     };
     let block_available = assigned_block
         .reference_or_else(|| block_sizing.definite_content_size(block_reference, block_edges));
-    let known_block = assigned_block.known_or_else(|| block_available);
 
     let used_block = assigned_block.used.or(block_available);
     // The grid's own limits, for a size that comes from its rows.
