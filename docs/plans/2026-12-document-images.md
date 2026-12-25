@@ -44,7 +44,9 @@ elidex-ecs, with private storage. One operation on the document applies a batch
 of changes (bind, release, complete or retire). It validates generation and current
 uses before committing the table transition and publishing references together.
 Navigation and shell submit changes to this operation. Neither gets mutable entry
-access. An attempt id belongs to a request. A published reference generation
+access. From PR 2b only the document table answers whether a key is pending.
+Outside ECS keep only transport bookkeeping such as channel and attempt ids.
+An attempt id belongs to a request. A published reference generation
 changes when its binding or drawable result changes, even for equal dimensions.
 
 **Layout inputs.** In PR 2b, introduce one element-level accessor for the natural
@@ -68,7 +70,8 @@ to the explicit reference row and add the new components to the policy in
 
 In `dom/tree/adoption.rs`, release every old use on the moved subtree, including
 descendants, through the one writer before replacing document ownership. Do the
-same before despawn in `dom/tree/teardown.rs`. A root notification after the move
+same before despawn in `dom/tree/teardown.rs`. For a temporary pseudo entity
+use the logical lifetime in §6. A root notification after the move
 cannot identify all those old uses. Both the dimension accessor and the pixel
 reader reject a reference with the wrong owner. A clone or adopted img obtains
 a new selection only under `#11-img-dynamic-image-request`. This change does
@@ -182,7 +185,8 @@ decision to wait for publication differs.
 preserving the first occurrence. The proposed window is six fetches per document
 to limit how much one page can occupy. The broker's `MAX_CONCURRENT_FETCHES`
 bounds the whole transport. A full broker yields a typed admission result and
-a place in a fair queue, not a failed image. Register for capacity and recheck
+a place in a fair queue. This admission policy applies to all broker callers.
+Saturation alone never fails an image. Register for capacity and recheck
 under the broker's admission synchronization. On release, rotate waiting owners
 and retry their oldest requests first. Preserve the attempt and its capacity deadline across retries.
 Do not infer saturation from an error string. No cap applies to total image count.
@@ -194,7 +198,8 @@ CPU permit. Parse data URLs off the paint turn through the same bounded service,
 preserving the parser's size checks. Prepare the sibling registration outside
 the paint path. The UI never waits on broker registration to draw a first list.
 
-**One wait.** Use a dedicated sibling response channel for images. Script
+**One wait.** Use a dedicated sibling response channel for images.
+Its separate client id belongs to the same document record. Script
 `fetch_tick` drains all fetch replies on its own handle. A shared drain filtered
 afterwards would lose replies. Register an owner-scoped attempt before dispatch.
 After `fetch_async` returns, record its id and immediately drain buffered and
@@ -324,6 +329,16 @@ Each result separates three identities.
 | Reference | **(computed style source, original layer index)**. A source can be a generated or anonymous box. Keep one reference for the union of all sites that need it |
 | Document entry | The request key of §5. Different references can share this row |
 
+**Recreated sources in PR 3.** A style pass replaces the entities for
+`::before` and `::after`. Match their uses across passes by originating element,
+pseudo kind and original layer index. Keep the logical use in the document
+through the pass. Destruction of the temporary entity drops its physical
+reference only. In the writer batch, rebind the new entity to the same attempt
+and result, including failure, when computed URL and request conditions match.
+Release an absent use after reconciliation or on destruction of the origin.
+A changed key starts or joins the new request. Remove this translation when
+the boxes themselves persist across passes.
+
 Thus a row group, row and cell painting layer zero on the same cell have three
 references. Removing a single cell cannot remove a track's surviving use.
 Use the published box relation as it becomes available. Preserve source indices
@@ -378,8 +393,8 @@ does not dirty the list. Do not drain the queue during rendering.
 | Interactive inline HTML or app | Create the same owner in `pipeline.rs` even without a LoadedDocument. Route completions through its host turn and wake the app when idle |
 | One-shot `build_pipeline` in elidex-shell/src/lib.rs | `finish_static_tasks` drives the same turns, including image tasks. Preserve the script turn bound. Use the bounded capture rule below |
 
-Until the frame display-list program delivers child lists independently, a parent
-may rebuild to embed a new child list. PR F alone does not remove that need.
+Until `#11-parent-display-list-holds-child-lists` delivers child lists
+independently, a parent may rebuild to embed a new child list. PR F alone does not remove that need.
 After independent delivery, an unchanged parent retains its list.
 
 For one-shot capture start a 30-second absolute deadline on first screen demand.
@@ -425,10 +440,12 @@ if entity and attempt numbers repeat.
 ## §7. PRs and acceptance cells
 
 PR 1 can run alongside PR 2a → PR 2b. PR 3 requires PR 1 and PR 2b.
-PR 2a drives parsed requests in production. It shares pending work within the
-load and publishes the resulting bitmap handles through the existing element
-path. PR 2b moves that state to the document and changes consumers together.
-Keep work that needs the new references in 2b. Include data URL parser boundary
+Complete §5.3's baseline experiment before PR 2a. In PR 2a the driver's only
+publication target is the existing per-element ImageData. Preserve parsed img
+appearance on the baseline pages and the publication boundary. Use a temporary
+load-scoped map of request keys to attempts and results to share duplicate
+sources. PR 2b replaces that map with DocumentImages and migrates the readers
+together. No second map survives. Include data URL parser boundary
 checks at and above the existing size limit in 2a and rerun them in 2b.
 
 | PR | Change and boundary | Acceptance |
@@ -436,7 +453,7 @@ checks at and above the existing size limit in 2a and rerun them in 2b.
 | 1. Computed URLs | Carry provenance through `cssom_collect.rs`, `cssom_sheet.rs`, initial and subsequent cascade, CSSOM and CSS background resolution | U1–U4 |
 | 2a. Request driver | Switch `load_images` to asynchronous submission and settlement before publication. Integrate broker, decoder, service and accounting. Remove the old helpers and test call in §0 | R1–R3, R5–R6 through parsed publication |
 | 2b. Document and img | Migrate to the document table, reference writer, layout inputs, paint readers and fixtures | Add R4 and R7. Rerun R1–R3 and R5–R6 with the table |
-| 3. Background uses | Reconcile screen demand, deliver completions and handle departure in every owner. Add the public pipeline test in `pipeline/author_background.rs` | B1–B9 |
+| 3. Background uses | Reconcile screen demand, deliver completions and handle departure in every owner. Add the public pipeline test in `pipeline/author_background.rs` | B1–B10 |
 
 - Start PR 1 with sheet location. Effective base changes follow the document-base
   program. Its existing functions alone do not settle all changes of base. Keep
@@ -485,6 +502,7 @@ the sharing and failure coverage moved into the production driver tests in PR 2a
 | B7 | Hold parsed img reply, then apply two CSS layers sharing its key and another slow CSS URL | No publication before img settles. Both layers hit the ready entry. Window load fires before the other reply. One transfer and decode for the shared key |
 | B8 | Group, row and cell all paint index zero. Remove one of two cells, vary empty-cells, collapse and row opacity | Three distinct sources. A surviving site keeps its track reference. Final removal releases it |
 | B9 | Screen A → multiple printed pages with B at the same index and an unchanged layer → screen A | No new print fetch and no substitution of A for B. Matching pixels remain available. Screen bindings survive |
+| B10 | Paint a failing URL on `::before`, settle it, then force a second style pass that recreates the entity | One request across both passes. The replacement sees the failed result |
 
 **R3 and R6, controlled clock.** Hold 63 of 64 broker slots until second 20.
 Two small images enter the document window at second 0. Each takes 16 seconds
@@ -498,10 +516,10 @@ terminal result and one release per attempt in every run.
 
 ### §7.3 Follow-up scope
 
-- **Decoded images under pressure.** If measurements show visible failures from
+- `#11-decoded-image-memory-pressure`. If measurements show visible failures from
   retained invisible uses, design eviction and reacquisition with first-paint,
   dimensions and old-list accounting tests. Until then referenced entries stay.
-- **Print-only CSS images.** A paged-output change should aggregate demand from
+- `#11-print-only-background-images`. A paged-output change should aggregate demand from
   successive page generations without replacing screen subscriptions. Test
   different print and screen URLs at the same layer and delayed page resources.
 
