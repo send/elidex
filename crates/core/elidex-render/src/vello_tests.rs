@@ -560,27 +560,6 @@ fn review_1316_one_pixel_image_survives_a_distant_scroll_origin() {
 /// red before the half-opacity group is composited onto white.
 #[test]
 fn opacity_composites_overlap_once() {
-    let instance = wgpu::Instance::default();
-    let Ok(adapter) =
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-    else {
-        // Headless CI may not provide an adapter.
-        eprintln!("no adapter for the opacity readback");
-        return;
-    };
-    let info = adapter.get_info();
-    eprintln!(
-        "opacity readback adapter: name={:?} backend={:?} device_type={:?} driver={:?}",
-        info.name, info.backend, info.device_type, info.driver
-    );
-    // #11-vello-readback-crashes-on-windows-software-adapter
-    if cfg!(windows) && info.device_type == wgpu::DeviceType::Cpu {
-        eprintln!("skipping Windows CPU readback after access violation in CI run 51799778396");
-        return;
-    }
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
-    let mut renderer = VelloRenderer::new(&device).unwrap();
     let fill = |x, color| DisplayItem::SolidRect {
         rect: Rect::new(x, 0., 32., 16.),
         color,
@@ -600,8 +579,47 @@ fn opacity_composites_overlap_once() {
         DisplayItem::PopOpacity,
         DisplayItem::PopOpacity,
     ]);
+    let Some(pixels) = readback(&list) else {
+        return;
+    };
+    let pixel = |x: usize| {
+        let start = 8 * 256 + 4 * x;
+        &pixels[start..start + 4]
+    };
+    assert_eq!(pixel(56), [255; 4]);
+    assert!((222..=224).contains(&pixel(52)[0]));
+    assert_eq!(pixel(8)[0], 255);
+    assert!((127..=128).contains(&pixel(8)[2]));
+    assert_eq!(pixel(24), pixel(40));
+    assert_eq!(pixel(24)[2], 255);
+    assert!((127..=128).contains(&pixel(24)[0]));
+    assert_eq!(pixel(24)[0], pixel(24)[1]);
+}
+
+pub(crate) fn readback(list: &DisplayList) -> Option<Vec<u8>> {
+    let instance = wgpu::Instance::default();
+    let Ok(adapter) =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+    else {
+        // Headless CI may not provide an adapter.
+        eprintln!("no adapter for the opacity readback");
+        return None;
+    };
+    let info = adapter.get_info();
+    eprintln!(
+        "opacity readback adapter: name={:?} backend={:?} device_type={:?} driver={:?}",
+        info.name, info.backend, info.device_type, info.driver
+    );
+    // #11-vello-readback-crashes-on-windows-software-adapter
+    if cfg!(windows) && info.device_type == wgpu::DeviceType::Cpu {
+        eprintln!("skipping Windows CPU readback after access violation in CI run 51799778396");
+        return None;
+    }
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+    let mut renderer = VelloRenderer::new(&device).unwrap();
     let texture = renderer
-        .render(&device, &queue, &list, 64, 16, None)
+        .render(&device, &queue, list, 64, 16, None)
         .unwrap();
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
@@ -627,18 +645,7 @@ fn opacity_composites_overlap_once() {
     slice.map_async(wgpu::MapMode::Read, |result| result.unwrap());
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     let pixels = slice.get_mapped_range();
-    let pixel = |x: usize| {
-        let start = 8 * 256 + 4 * x;
-        &pixels[start..start + 4]
-    };
-    assert_eq!(pixel(56), [255; 4]);
-    assert!((222..=224).contains(&pixel(52)[0]));
-    assert_eq!(pixel(8)[0], 255);
-    assert!((127..=128).contains(&pixel(8)[2]));
-    assert_eq!(pixel(24), pixel(40));
-    assert_eq!(pixel(24)[2], 255);
-    assert!((127..=128).contains(&pixel(24)[0]));
-    assert_eq!(pixel(24)[0], pixel(24)[1]);
+    Some(pixels.to_vec())
 }
 
 #[test]

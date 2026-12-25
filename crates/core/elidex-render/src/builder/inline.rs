@@ -135,7 +135,7 @@ pub(crate) fn emit_inline_run(
             emit_inline_flow(
                 ctx,
                 parent,
-                first,
+                run,
                 writing_mode,
                 text_orientation,
                 direction,
@@ -843,7 +843,7 @@ fn emit_repeating_decoration(
 #[derive(Default)]
 pub(super) struct InlineGroups {
     open: Vec<Entity>,
-    path: Vec<(Entity, f32)>,
+    pub(super) path: Vec<(Entity, f32)>,
 }
 
 #[derive(Default)]

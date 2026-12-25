@@ -775,4 +775,4 @@ fn opacity_bounds(items: &[DisplayItem], transform: Affine, viewport: VelloRect)
 
 #[cfg(test)]
 #[path = "vello_tests.rs"]
-mod tests;
+pub(crate) mod tests;
