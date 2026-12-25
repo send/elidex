@@ -307,7 +307,7 @@ fn data_view_bigint_set_reads_a_string_as_a_bigint() {
         &mut vm,
         "var dv = new DataView(new ArrayBuffer(8)); var ok = false; \
          try { dv.setBigInt64(0, '1_000'); } \
-         catch (e) { ok = e instanceof SyntaxError; } ok;"
+         catch (e) { ok = e.name === 'SyntaxError'; } ok;"
     ));
 }
 

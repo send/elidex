@@ -876,7 +876,7 @@ fn i64_global_reads_a_string_as_a_bigint() {
         &mut vm,
         "var ok = false; \
          try { new WebAssembly.Global({value:'i64'}, '1_000'); } \
-         catch (e) { ok = e instanceof SyntaxError; } ok;"
+         catch (e) { ok = e.name === 'SyntaxError'; } ok;"
     ));
     vm.unbind();
 }

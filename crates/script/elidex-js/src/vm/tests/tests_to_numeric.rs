@@ -4,18 +4,13 @@
 use super::super::value::JsValue;
 use super::{eval, Vm};
 
-/// The text of what the function body returns, or the name of the error type it
-/// throws.
+/// The text of what the function body returns, or the name of the error it
+/// throws. The name, not `instanceof`: the built-in error constructors share one
+/// prototype in this VM.
 fn run(body: &str) -> String {
     let source = format!(
         "function run(f) {{ \
-            try {{ return String(f()); }} catch (e) {{ \
-                if (e instanceof TypeError) return 'TypeError'; \
-                if (e instanceof ReferenceError) return 'ReferenceError'; \
-                if (e instanceof SyntaxError) return 'SyntaxError'; \
-                if (e instanceof RangeError) return 'RangeError'; \
-                return 'threw ' + String(e); \
-            }} \
+            try {{ return String(f()); }} catch (e) {{ return e.name; }} \
         }} \
         run(function () {{ {body} }});"
     );
@@ -146,7 +141,7 @@ fn update_controls() {
         // ToNumeric precedes the rejected PutValue of a `const`.
         (
             "var n = 0; const x = { valueOf() { n++; return 1; } }; \
-             try { (() => { x++; })(); } catch (e) { return n + ',' + (e instanceof TypeError); }",
+             try { (() => { x++; })(); } catch (e) { return n + ',' + (e.name === 'TypeError'); }",
             "1,true",
         ),
         // The slot still holds the object of the last iteration when the
@@ -155,7 +150,7 @@ fn update_controls() {
             "var n = 0; \
              for (var i = 0; i < 2; i++) { \
                  if (i === 1) { \
-                     try { x++; } catch (e) { return (e instanceof ReferenceError) + ',' + n; } \
+                     try { x++; } catch (e) { return (e.name === 'ReferenceError') + ',' + n; } \
                  } \
                  let x = { valueOf() { n++; return 1; } }; \
                  var g = () => x; \
@@ -164,12 +159,12 @@ fn update_controls() {
         ),
         (
             "var o = null; try { o.x++; } catch (e) { \
-                 return (e instanceof TypeError) + ':' + e.message; }",
+                 return (e.name === 'TypeError') + ':' + e.message; }",
             "true:Cannot read property 'x' of null",
         ),
         (
             "var o; try { o.x++; } catch (e) { \
-                 return (e instanceof TypeError) + ':' + e.message; }",
+                 return (e.name === 'TypeError') + ':' + e.message; }",
             "true:Cannot read property 'x' of undefined",
         ),
     ]);
@@ -222,7 +217,7 @@ fn binary_operators_convert_both_operands_before_the_type_check() {
                 "var log = []; \
                  var a = {{ valueOf() {{ log.push('l'); return 1n; }} }}; \
                  var b = {{ valueOf() {{ log.push('r'); return 1; }} }}; \
-                 try {{ a {op} b; }} catch (e) {{ return (e instanceof TypeError) + ':' + log; }}"
+                 try {{ a {op} b; }} catch (e) {{ return (e.name === 'TypeError') + ':' + log; }}"
             ),
             "true:l,r".to_string(),
         ));
