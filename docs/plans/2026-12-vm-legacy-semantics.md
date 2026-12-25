@@ -192,7 +192,7 @@ without the feature; and its first slice **returns to the structure review**.
 | The state of the mapped-`arguments` kind | 11 | whether the map points to live parameter slots or to cells, who writes it, who traces it |
 
 **Which rule decides about this form.** Three standing texts, read alone, reject any instruction with a legacy motive:
-CLAUDE.md "Core vs compat split" ("core slot 化しない"), `.claude/skills/elidex-review/axes.md` lines 56 and 58, and
+CLAUDE.md "Core vs compat split" ("core slot 化しない"), `.claude/skills/elidex-review/axes.md` lines 56, 57 and 58, and
 `docs/plans/2026-07-vm-p4-design-invariants.md` lines 223–225. Ruling r2 is later and decides this case. After it each
 of them must say: code of LegacySemantics is allowed under `vm/legacy/`, behind the feature and chosen at compile time;
 a legacy branch in a core body, a `FrameKind` for legacy code and a run-time strictness test stay rejected. PR-R changes
@@ -260,7 +260,9 @@ every cache on the global object misses once and looks again. §7 reports what t
 - **The gate for handler attributes.** `VmInner::lazy_compile_handler` compiles with options that say LegacySemantics is
   not installed, whatever the realm's policy is. This covers the whole handler, functions inside it too, so an
   undeclared assignment there stays a ReferenceError as on main. The reason is A4×A7 in §2: without the element's
-  environments the write would go to the Window without a word. The gate is in this one function and nowhere else; every
+  environments the write would go to the Window without a word. A handler of the Window has none of
+  them (step 3.9.3); the gate covers it too, on purpose, so that one rule holds for every handler until facet 1. The gate
+  is in this one function and nowhere else; every
   way to make a handler from an attribute reaches it (one call site, in `vm/host/event_handler_attrs.rs`). The PR of
   facet 1 of `#11-event-handler-attribute-edge-cases` removes it and carries the condition and the tests:
   `onclick="value = 'x'"` changes the element and makes no `window.value`, and a name that no environment has makes a
@@ -345,7 +347,7 @@ goes on with a wrong result). The numbers are names: 19 is not used.
 | 5 | Plain `=` to a global name of the object record: property removed meanwhile is created again; a refused write is silent | §9.1.1.2.5 steps 3–4 | ReferenceError / TypeError (`set_global_binding`, object arm) | throws | LS | no | **slice A (PR-3)** |
 | 6 | The writes of rows 4–5 for every other store to a global name: compound, logical, update, `var` initializer, `for` head, destructuring target. A compound, logical or update form of a name that nothing binds is a ReferenceError in both modes, from the read (§6.2.5.5 step 2); for those forms only the removed property and the refused write differ | §6.2.5.6 steps 2, 6 | as rows 4–5: `Op::SetGlobalRef` (compound, logical, `var`), `Op::SetGlobal` (`for` head), `Op::IncGlobal` / `Op::DecGlobal` (update) | throws | LS | no | `#11-vm-legacy-global-name-other-stores` (new) |
 | 7 | A refused write through a property reference is silent. This includes a write to a primitive base (`"s".x = 1`), and the update forms (`"s".x++`, `o.x++` on a property that refuses the write) | §6.2.5.6 steps 3.d–3.e; for the primitive base §10.1.9.2 step 2.b | TypeError on every path (list below the table) | throws | LS | no | `#11-vm-legacy-sloppy-refused-write` |
-| 8 | `eval` / `arguments` as the target of an assignment or update | §8.6.4 (IdentifierReference, step 1), §13.15.1, §13.4.1, §14.7.5.1 (`for` heads), §13.15.5.1 (patterns) | parser error (`check_eval_arguments_target`) | throws | LS | yes | `#11-vm-legacy-identifier-forms` (new) |
+| 8 | `eval` / `arguments` as the target of an assignment or update | §8.6.4 (IdentifierReference, step 1), §13.15.1, §13.4.1, §14.7.5.1 (`for` heads), §13.15.5.1 (patterns) | parser error (`check_eval_arguments_target`); inside a pattern main accepts it, a defect for strict code (`parser/grammar_tests/defects.rs`) that `#11-vm-parser-early-error-completeness` owns | throws | LS | yes | `#11-vm-legacy-identifier-forms` (new) |
 | 9 | `eval` / `arguments` as a binding name, a function name or a catch parameter | §13.1.1 (a catch parameter too: it is a BindingIdentifier), §15.2.1, §15.5.1, §15.6.1, §15.8.1 | parser error (`check_reserved_binding`) and scope error (R1) | throws | LS | yes | `#11-vm-legacy-identifier-forms` (new) |
 | 10 | `arguments.callee`: a throwing accessor (strict) or the function (mapped) | §10.4.4.6 step 8, §10.4.4.7 step 21 | no `callee` property at all (`op_create_arguments`) | **silent** (`undefined`; a call of it throws) | LS for the mapped half | no | `#11-vm-legacy-mapped-arguments` (new); the missing strict accessor is a core defect, §9 |
 | 11 | `arguments` shares its indexed values with the parameters | §10.2.11 steps 22.a–22.b, §10.4.4.7 | always unmapped (`ObjectKind::Arguments`) | **silent** | LS, object level (D-1) | no | `#11-vm-legacy-mapped-arguments` (new) |
@@ -470,7 +472,7 @@ record) lands before PR-3, and so does PR-R. PR-D is docs and can land at any po
 | PR | Content | Size | Depends on | Leaves on main |
 |---|---|---|---|---|
 | PR-D | The corrections of the documents (§8) | small, docs | — | docs only |
-| PR-R | CLAUDE.md's sentence and `axes.md` lines 56 and 58 (D-1), apart from PR-D | small, docs and skill | — | docs and skill only |
+| PR-R | CLAUDE.md's sentence and `axes.md` lines 56, 57 (it rejects a slot with a legacy motive) and 58 (D-1), apart from PR-D | small, docs and skill | — | docs and skill only |
 | PR-1 | Two fixture dump tests, the table of instruction numbers, and the directive in the tests of strict behaviour (below): tests only | small | — | no behaviour change |
 | PR-2 | The determination (D-4): root, directive marked by the parser, arrow; R1/R2 unconditional; R5 deleted | medium | PR-1 | no behaviour change but the two of D-4; headers of dumps |
 | PR-3 | Slice A: `CompileOptions`, `Lowering`, `Op::LegacySetGlobalRef`, `vm/legacy/`; rows 4–5 switched on, handler attributes excepted | medium to large | PR-2, PR-R, the global-store slot | plain `=` to a global name follows non-strict PutValue under BrowserCompat with the feature |
@@ -537,11 +539,15 @@ Red-first tests:
   scope tests go into a new file (`scope/tests.rs` has 924 lines).
   - *Dump headers.* Eleven expected headers of a `<script>` read `, strict` and lose it: ten in
     `tests_member_reference.rs`, one in `tests_catch_pattern.rs`. They are renewed.
+  - *A known defect that ends.* The row `(...a) => { "use strict" }` of `parser/grammar_tests/defects.rs` is removed:
+    `grammar_table` fails once the form is refused.
   - *Comments that become false*, corrected in PR-2: `scope/mod.rs:256` ("all code is strict", citing §10.2.1 and
     §14.1.2; the places are §11.2.2 and §15.2.1); `scope/visitor.rs:481` ("all code here is strict") and `:496`
     (§14.1.2; it is §15.2.1); `vm/dispatch_objects.rs:510`, `vm/global_env.rs:330` and `:451` (each says that core code
     is always strict; what is true is that core runs all code with the strict instructions); `parser/mod.rs:158` (names
-    `has_use_strict`, which goes away). The comments of the lexer and the parser that say "always strict" stay true.
+    `has_use_strict`, which goes away); `scope/mod.rs:552` ("under all-strict code");
+    `vm/tests/tests_function_expression_name.rs:183` ("all code here is strict"). The comments of the lexer and the
+    parser that say "always strict" stay true.
 - **PR-3**, the pairs of slice A (each is one test in both directions: non-strict under compat, and the isolations of
   pair 9):
 
@@ -550,7 +556,7 @@ Red-first tests:
 | 1 | name bound nowhere | own data property on the global object (writable, enumerable, configurable); the expression's value is the right side's |
 | 2 | global property with a setter | setter runs once; what it throws propagates |
 | 3 | top-level `let` / `const` / uninitialized | written / TypeError / ReferenceError, as in strict code |
-| 4a | right side evaluated once, after the left side resolved; the name was found in the object record and the right side adds a `let` of that name | one evaluation; the `let` takes the write and the property keeps its value (§9.1.1.4.5 steps 1–2), as in strict code after the global-store slot |
+| 4a | right side evaluated once, after the left side resolved; the name was found in the object record and the right side adds a `let` of that name | one evaluation; the `let` takes the write and the property keeps its value (§9.1.1.4.5 steps 1–2), as in strict code after the global-store slot. Also with the write cache of the site filled by earlier runs: a new lexical name clears the layout number (`forget_cached_global_properties`), so the fast path misses, and the slow path asks the declarative record before it fills the cache again |
 | 4b | the name was unresolvable and the right side adds a `let` of that name | the `let` stays as it is and the global object gets a property (§6.2.5.6 steps 2.b–2.d); a second run of the site writes the `let` |
 | 5 | right side deletes the global property | the write creates it again |
 | 6 | the name was unresolvable and the right side makes an accessor / a read-only property of that name | the setter runs / silent |
@@ -646,7 +652,7 @@ Every one waits for PR-3, which brings `CompileOptions` and `Lowering`; "why not
 | `#11-vm-legacy-identifier-forms` | 1, 8, 9, 18 | the form for accepted syntax and, for row 18, for bindings | a parse error of these forms on a measured site | — |
 | `#11-vm-legacy-octal-literals` | 2, 3 | the form for accepted syntax | a parse error of these forms on a measured site | — |
 | `#11-vm-legacy-global-name-other-stores` | 6 | PR-3 proves the seam with one store first | PR-3 has landed | the cheapest next slice |
-| `#11-vm-legacy-mapped-arguments` | 10, 11, 12 | the state of the kind (D-1) | occurrences in the scripts of the measured sites (silent) | after `#11-vm-arguments-index-own-properties` (2027-01-15) |
+| `#11-vm-legacy-mapped-arguments` | 10, 11, 12 | the state of the kind (D-1); for row 12 also the form for accepted syntax | occurrences in the scripts of the measured sites (silent) | after `#11-vm-arguments-index-own-properties` (2027-01-15) |
 | `#11-vm-legacy-sloppy-eval-declarations` | 13, 22, 23 | no `eval` global; the form for environments | the core `eval` has landed | after `#11-vm-function-constructor-global`; row 22 also after `#11-vm-legacy-delete-identifier` |
 | `#11-vm-legacy-this-coercion` | 14 | the form for function entry | occurrences in the scripts of the measured sites (silent) | — |
 | `#11-vm-legacy-delete-identifier` | 15 | the form for accepted syntax | a parse error of this form on a measured site | — |
@@ -679,7 +685,11 @@ the variable environment that exists. `#11-eval-direct-vs-indirect-flag` was dro
 landings ledger and the VM-P4 family searched for "HTML-like", "B.1.1" and `<!--`: 0 hits; control: `__proto__` hits).
 `#11-vm-arguments-callee-thrower`: two core defects found on the way. The `arguments` object of strict code has no
 throwing `callee` accessor (§10.4.4.6 step 8), and `Function.prototype` has no throwing `caller` and `arguments`
-accessors (§9.3.2 CreateIntrinsics, §10.2.4). Both need the same %ThrowTypeError%.
+accessors (§9.3.2 CreateIntrinsics, §10.2.4). Both need the same %ThrowTypeError%. Why
+not now: this program changes nothing in strict code. Trigger: work on `#11-vm-arguments-index-own-properties`, which
+touches the same object. Re-eval-date 2027-01-31. For the comments slot: the lexer has no policy yet; trigger, a parse
+error at `<!--` or `-->` on a measured site, or the first slice that gives the lexer the options; Re-eval-date
+2027-03-31.
 
 ## §10. Facts to measure, and what was not verified
 
