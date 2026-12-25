@@ -182,9 +182,10 @@ pub struct IframeLoadContext<'a> {
     pub(super) transition_generation: &'a std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Security origin of the parent document.
     pub parent_origin: &'a SecurityOrigin,
-    /// URL of the parent document: the URL of a `srcdoc` document, and the
-    /// referrer.
-    pub parent_url: Option<url::Url>,
+    /// The referrer source of the parent document (Referrer Policy §8.3 step 3,
+    /// "client", steps 2.3 and 2.4), from which a frame's `document.referrer` is
+    /// computed. The URL of a `srcdoc` document.
+    pub parent_referrer_source: Option<url::Url>,
     /// The parent document's API base URL as the navigation started, for
     /// relative URL resolution. An `about:blank` document takes it as its
     /// about base URL.

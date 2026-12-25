@@ -117,6 +117,7 @@ pub(crate) fn error_document(
             referrer: navigable.referrer,
             about_base_url: None,
             top_level_creation_url: navigable.top_level_creation_url,
+            srcdoc_referrer_source: None,
         }),
     );
     // A text node, not HTML: the host is shown as it is.

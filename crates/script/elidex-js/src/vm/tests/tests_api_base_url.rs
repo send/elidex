@@ -16,6 +16,7 @@ use url::Url;
 use super::super::test_helpers::bind_vm;
 use super::super::value::JsValue;
 use super::super::Vm;
+use super::tests_worker::with_worker_vm;
 
 const PARENT: &str = "https://parent.example/dir/page";
 
@@ -313,5 +314,45 @@ fn register_takes_the_secure_context_from_the_top_level_creation_url() {
             settled(vm, "navigator.serviceWorker.register('sw.js')"),
             "SecurityError"
         );
+    });
+}
+
+/// The `Referer` header of the request that `fetch('x')` makes.
+fn referer_of_fetch(vm: &mut Vm, network: &NetworkHandle) -> Option<String> {
+    vm.eval("fetch('x').catch(() => {});").unwrap();
+    let requests = network.drain_recorded_requests();
+    let [request] = &requests[..] else {
+        panic!("{} requests", requests.len());
+    };
+    request
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("referer"))
+        .map(|(_, value)| value.clone())
+}
+
+/// Referrer Policy §8.3 step 3, "client", step 2.2, for a Window; step 3 for a
+/// worker.
+#[test]
+fn an_opaque_origin_gives_a_window_no_referrer() {
+    for (origin, referer) in [
+        (None, Some(PARENT.to_owned())),
+        (Some(SecurityOrigin::opaque()), None),
+    ] {
+        let page = Page {
+            url: PARENT,
+            about_base: None,
+            base_href: None,
+            origin,
+        };
+        page.run(|vm, network| assert_eq!(referer_of_fetch(vm, network), referer));
+    }
+
+    let script = "https://parent.example/dir/w.js";
+    with_worker_vm("", script, true, |vm| {
+        vm.host_data().unwrap().set_origin(SecurityOrigin::opaque());
+        let network = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
+        vm.install_network_handle(Rc::clone(&network));
+        assert_eq!(referer_of_fetch(vm, &network), Some(script.to_owned()));
     });
 }

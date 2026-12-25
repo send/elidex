@@ -1,8 +1,8 @@
 //! The facts of a Document's environment that its browsing context gives it:
-//! the writers and readers of [`TopLevelCreationUrl`], and whether that
-//! environment is a secure context.
+//! the writers and readers of [`TopLevelCreationUrl`] and
+//! [`SrcdocReferrerSource`], and whether that environment is a secure context.
 
-use elidex_ecs::{EcsDom, Entity, TopLevelCreationUrl};
+use elidex_ecs::{EcsDom, Entity, SrcdocReferrerSource, TopLevelCreationUrl};
 use elidex_plugin::SecurityOrigin;
 use url::Url;
 
@@ -21,6 +21,27 @@ pub fn set_top_level_creation_url(dom: &mut EcsDom, doc: Entity, url: Url) {
 pub fn top_level_creation_url(dom: &EcsDom, doc: Entity, document_url: &Url) -> Url {
     dom.world()
         .get::<&TopLevelCreationUrl>(doc)
+        .map_or_else(|_| document_url.clone(), |c| c.0.clone())
+}
+
+/// Make `url` the referrer source of `doc`, an iframe `srcdoc` document
+/// (Referrer Policy §8.3 step 3, "client", steps 2.3 and 2.4).
+///
+/// Call before the first script of the Document.
+pub fn set_srcdoc_referrer_source(dom: &mut EcsDom, doc: Entity, url: Url) {
+    let _ = dom.world_mut().insert_one(doc, SrcdocReferrerSource(url));
+}
+
+/// The referrer source of `doc`, whose URL is `document_url`, before stripping:
+/// its [`SrcdocReferrerSource`], or `document_url` for a document that is not an
+/// iframe `srcdoc` document.
+///
+/// An opaque origin gives no referrer (the same algorithm, step 2.2), which the
+/// caller tests first.
+#[must_use]
+pub fn referrer_source_url(dom: &EcsDom, doc: Entity, document_url: &Url) -> Url {
+    dom.world()
+        .get::<&SrcdocReferrerSource>(doc)
         .map_or_else(|_| document_url.clone(), |c| c.0.clone())
 }
 
@@ -47,7 +68,7 @@ pub fn url_is_potentially_trustworthy(url: &Url) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use elidex_ecs::{AboutBaseUrl, EcsDom, TopLevelCreationUrl};
+    use elidex_ecs::{AboutBaseUrl, EcsDom, SrcdocReferrerSource, TopLevelCreationUrl};
 
     use super::*;
     use crate::set_about_base_url;
@@ -62,6 +83,7 @@ mod tests {
         let doc = dom.create_document_root();
         set_about_base_url(&mut dom, doc, url("https://creator.example/dir/page"));
         set_top_level_creation_url(&mut dom, doc, url("https://top.example/"));
+        set_srcdoc_referrer_source(&mut dom, doc, url("https://creator.example/dir/page"));
 
         let copy = dom
             .clone_node_shallow(doc, dom.node_document_for_new_nodes(doc))
@@ -69,6 +91,7 @@ mod tests {
 
         assert!(dom.world().get::<&AboutBaseUrl>(copy).is_ok());
         assert!(dom.world().get::<&TopLevelCreationUrl>(copy).is_err());
+        assert!(dom.world().get::<&SrcdocReferrerSource>(copy).is_err());
     }
 
     #[test]

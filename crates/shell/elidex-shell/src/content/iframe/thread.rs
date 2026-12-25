@@ -256,8 +256,10 @@ pub(in crate::content) fn handle_navigate(
     //     across navigations (F-c) — hardcoding `false` here regained a tuple
     //     origin on navigation;
     //   - depth: a property of the frame's position;
-    //   - referrer: the parent document URL (§4.8.5), unchanged by a same-frame
-    //     navigation (the OOP path never set it pre-S5-4b — F-b);
+    //   - referrer: `document.referrer`, computed from the parent's referrer
+    //     source when the frame was loaded and unchanged by a same-frame
+    //     navigation. The referrer source of the new document's own requests is
+    //     its URL: it is not a `srcdoc` document;
     //   - top-level creation URL: that of the old Document.
     // The origin itself is NOT precomputed here: it must derive from the
     // POST-redirect `loaded.url`, which only `build_url_with_handle` knows

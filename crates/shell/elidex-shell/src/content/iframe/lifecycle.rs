@@ -367,6 +367,9 @@ fn build_load_context<'a>(
     let parent_document_url = parent_url
         .clone()
         .unwrap_or_else(elidex_ecs::about_blank_url);
+    let parent_referrer_source = parent_url.map(|url| {
+        elidex_dom_api::referrer_source_url(&state.pipeline.dom, state.pipeline.document, &url)
+    });
     let top_level_creation_url = elidex_dom_api::top_level_creation_url(
         &state.pipeline.dom,
         state.pipeline.document,
@@ -376,7 +379,7 @@ fn build_load_context<'a>(
         activation: crate::DocumentActivation::new(state.system_visible).after_publication(),
         transition_generation: &state.pipeline.transition_generation,
         parent_origin,
-        parent_url,
+        parent_referrer_source,
         creator_base_url,
         top_level_creation_url,
         font_db: &state.pipeline.font_db,

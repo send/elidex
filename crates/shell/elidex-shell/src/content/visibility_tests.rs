@@ -300,6 +300,7 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
         referrer: None,
         about_base_url: None,
         top_level_creation_url: None,
+        srcdoc_referrer_source: None,
     };
     let entry = iframe::make_out_of_process_entry(
         loaded,

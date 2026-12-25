@@ -34,8 +34,8 @@ pub use components::{
     DocumentBaseUrl, ElementState, IframeData, ImageData, InColumn, InlineFlow, InlineFlowLine,
     InlineFlowRun, InlineFragment, InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker,
     LoadingAttribute, Namespace, NodeKind, OutputDefaultValue, OutputValueOverride,
-    PseudoElementMarker, ScrollState, ShadowRoot, ShadowRootMode, SlotAssignmentMode, TagType,
-    TextContent, TopLevelCreationUrl,
+    PseudoElementMarker, ScrollState, ShadowRoot, ShadowRootMode, SlotAssignmentMode,
+    SrcdocReferrerSource, TagType, TextContent, TopLevelCreationUrl,
 };
 pub use dom::equality::{
     DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS, DOCUMENT_POSITION_DISCONNECTED,

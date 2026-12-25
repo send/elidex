@@ -102,7 +102,7 @@ pub(super) fn load_iframe(
         ),
         // The iframe document loader accepts scalar HTML. Keep the exact
         // srcdoc in the attribute and the navigation comparison cache.
-        IframeSource::Srcdoc(html) => (html.to_scalar(), ctx.parent_url.clone(), None),
+        IframeSource::Srcdoc(html) => (html.to_scalar(), ctx.parent_referrer_source.clone(), None),
     };
     let mut state = pre_eval_state(
         parent_inherited_origin(iframe_data, sandbox_flags, ctx),
@@ -179,7 +179,7 @@ fn load_iframe_from_url(
                 );
                 state.referrer = compute_referrer(
                     referrer_policy,
-                    ctx.parent_url.as_ref(),
+                    ctx.parent_referrer_source.as_ref(),
                     ctx.parent_origin,
                     &doc_origin,
                 )
@@ -502,6 +502,7 @@ fn pre_eval_state(
         referrer: same_origin_referrer(referrer_policy, ctx),
         about_base_url: None,
         top_level_creation_url: Some(ctx.top_level_creation_url.clone()),
+        srcdoc_referrer_source: None,
     }
 }
 
@@ -511,7 +512,7 @@ fn pre_eval_state(
 fn same_origin_referrer(referrer_policy: &str, ctx: &IframeLoadContext<'_>) -> Option<url::Url> {
     compute_referrer(
         referrer_policy,
-        ctx.parent_url.as_ref(),
+        ctx.parent_referrer_source.as_ref(),
         ctx.parent_origin,
         ctx.parent_origin,
     )
@@ -689,6 +690,7 @@ impl crate::PreEvalFrameInputs {
             referrer: self.referrer,
             about_base_url: None,
             top_level_creation_url: self.top_level_creation_url,
+            srcdoc_referrer_source: None,
         }
     }
 }

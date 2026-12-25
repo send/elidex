@@ -68,8 +68,10 @@ pub struct PreEvalFrameState {
     /// (`apply_sandbox_origin`, predates S5-4b); `PreEvalFrameState` only carries
     /// the flag so `Navigate` stays consistent with the initial load.
     pub credentialless: bool,
-    /// The document's referrer — the parent document URL for an iframe (WHATWG
-    /// HTML §4.8.5). Installed at the same pre-eval chokepoint as origin/flags
+    /// The document's `document.referrer`, computed for an iframe from its
+    /// parent's referrer source. It is not the referrer source of the
+    /// document's own requests (`srcdoc_referrer_source`, or the document's
+    /// URL). Installed at the same pre-eval chokepoint as origin/flags
     /// so the initial scripts read a populated `document.referrer` instead of
     /// `""`. `None` = no referrer (top-level, or parent has no URL). Already a
     /// parsed `url::Url` (the `compute_referrer` output is parsed once at the
@@ -84,6 +86,10 @@ pub struct PreEvalFrameState {
     /// and initialize a Document object* steps 11.7 and 11.9.2). `Some` for
     /// every frame.
     pub top_level_creation_url: Option<url::Url>,
+    /// The referrer source of an iframe `srcdoc` document's requests (Referrer
+    /// Policy §8.3 step 3, "client", steps 2.3 and 2.4). `Some` for a `srcdoc`
+    /// document only.
+    pub srcdoc_referrer_source: Option<url::Url>,
 }
 
 /// Flush pending DOM mutations, then deliver the resulting records to the
@@ -229,6 +235,9 @@ fn prepare_script_runtime(
         }
         if let Some(url) = state.top_level_creation_url {
             elidex_dom_api::set_top_level_creation_url(dom, document, url);
+        }
+        if let Some(url) = state.srcdoc_referrer_source {
+            elidex_dom_api::set_srcdoc_referrer_source(dom, document, url);
         }
         runtime.set_iframe_depth(state.iframe_depth);
         // TODO(S5-6b stage2 — B19/§4.5 credentialless is shell-owned): the VM has

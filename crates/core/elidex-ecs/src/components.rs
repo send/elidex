@@ -155,6 +155,18 @@ pub struct AboutBaseUrl(pub url::Url);
 #[derive(Debug, Clone)]
 pub struct TopLevelCreationUrl(pub url::Url);
 
+/// The referrer source of an iframe `srcdoc` document (Referrer Policy §8.3
+/// *Determine request's Referrer* step 3, "client", steps 2.3 and 2.4): the URL
+/// of its nearest container document that is not `srcdoc`, so never
+/// `about:srcdoc`.
+///
+/// Present on the Document of an iframe `srcdoc` document only. It is the value
+/// as the navigation of the frame started.
+///
+/// Written by `elidex_dom_api::set_srcdoc_referrer_source`. No clone copies it.
+#[derive(Debug, Clone)]
+pub struct SrcdocReferrerSource(pub url::Url);
+
 /// Tree structure relationships linking entities into a DOM tree.
 ///
 /// Fields are `pub(crate)` to ensure tree mutations go through [`EcsDom`]

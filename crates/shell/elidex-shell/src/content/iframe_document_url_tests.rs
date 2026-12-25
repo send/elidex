@@ -4,7 +4,7 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use elidex_ecs::{AboutBaseUrl, TopLevelCreationUrl};
+use elidex_ecs::{AboutBaseUrl, SrcdocReferrerSource, TopLevelCreationUrl};
 use elidex_net::broker::NetworkHandle;
 use elidex_plugin::SecurityOrigin;
 use elidex_script_session::HostDriver;
@@ -72,6 +72,31 @@ impl Parent {
             IframeHandle::OutOfProcess(_) => panic!("expected an in-process frame"),
         }
     }
+
+    /// The `Referer` header of each request that `script` in the frame `id`
+    /// makes.
+    fn referers_of(&mut self, id: &str, script: &str) -> Vec<Option<String>> {
+        let _ = self.network.drain_recorded_requests();
+        eval(self.frame(id), script);
+        referers(&self.network)
+    }
+}
+
+const FETCH_X: &str = "fetch('x').catch(() => {});";
+
+/// The `Referer` header of each request that `network` got since the last call.
+fn referers(network: &NetworkHandle) -> Vec<Option<String>> {
+    network
+        .drain_recorded_requests()
+        .iter()
+        .map(|request| {
+            request
+                .headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("referer"))
+                .map(|(_, value)| value.clone())
+        })
+        .collect()
 }
 
 fn top_level_creation_url_of(pipeline: &crate::PipelineResult) -> Option<url::Url> {
@@ -139,6 +164,11 @@ fn an_error_document_has_the_top_level_creation_url_only() {
         .world()
         .get::<&AboutBaseUrl>(frame.document)
         .is_err());
+    assert!(frame
+        .dom
+        .world()
+        .get::<&SrcdocReferrerSource>(frame.document)
+        .is_err());
 }
 
 /// `self.isSecureContext` of a worker that `frame` makes.
@@ -203,4 +233,24 @@ fn a_frame_in_a_thread_takes_the_secure_context_of_the_top_level() {
     }
     state.iframes.shutdown_all();
     assert_eq!(seen, "SecurityError");
+}
+
+/// A frame with an opaque origin and an `about:blank` frame send no `Referer`;
+/// a `srcdoc` frame with its parent's origin does.
+#[test]
+fn an_opaque_origin_and_an_about_blank_url_give_no_referrer() {
+    let mut parent = Parent::new("<body></body>");
+    parent.append("plain", "f.srcdoc = '<p></p>';");
+    parent.append(
+        "sandboxed",
+        "f.setAttribute('sandbox', 'allow-scripts'); f.srcdoc = '<p></p>';",
+    );
+    parent.append("blank", "");
+    assert_eq!(
+        parent.referers_of("plain", FETCH_X),
+        [Some("https://parent.example/dir/page?q".to_owned())]
+    );
+    for id in ["sandboxed", "blank"] {
+        assert_eq!(parent.referers_of(id, FETCH_X), [None], "{id}");
+    }
 }
