@@ -153,6 +153,8 @@ pub enum EventPayload {
     Focus(FocusEventInit),
     /// Wheel event data.
     Wheel(WheelEventInit),
+    /// HTML §7.4.2.4 fires a BeforeUnloadEvent at Window.
+    BeforeUnload,
     /// Scroll event (no additional data — target is the scroll container).
     Scroll,
     /// Cross-document message event data (WHATWG HTML §9.4.3, §9.2, §9.3).

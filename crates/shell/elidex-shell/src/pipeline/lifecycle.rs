@@ -144,6 +144,7 @@ pub(crate) fn dispatch_unload_events(
     let window_target = runtime.window_entity().unwrap_or(document);
     // beforeunload: cancelable (returnValue or preventDefault can block navigation).
     let mut beforeunload = DispatchEvent::new("beforeunload", window_target);
+    beforeunload.payload = elidex_plugin::EventPayload::BeforeUnload;
     beforeunload.cancelable = true;
     beforeunload.bubbles = false;
     let prevented = dispatch_event_bracketed(runtime, session, dom, document, &mut beforeunload);

@@ -96,6 +96,7 @@ impl VmInner {
                 self.element_prototype,
                 self.window_prototype,
                 self.event_prototype,
+                self.event_trust_getter,
                 #[cfg(feature = "engine")]
                 self.abort_signal_prototype,
                 #[cfg(not(feature = "engine"))]

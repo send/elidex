@@ -250,26 +250,12 @@ impl VmInner {
             PropertyValue::Data(JsValue::Number(colno)),
             PropertyValue::Data(JsValue::String(error_sid)),
         ];
-        let event_id = self.create_fresh_event_object(
-            JsValue::Undefined,
+        let event_id = self.ua_event(
             type_sid,
             super::events::EventInit::default(),
             shape_id,
             slots,
-            true,
-            // Worker error event is dispatched from VM-internal
-            // task plumbing, not a user `new ErrorEvent(...)` call —
-            // `mode = Call`. (Reparented to `ErrorEvent.prototype`
-            // below regardless.)
-            super::super::value::CallMode::Call,
         );
-        // Reparent onto `ErrorEvent.prototype` so `e instanceof ErrorEvent`
-        // holds (the call-mode `create_fresh_event_object` seeds
-        // `Event.prototype`); the `message` / `filename` payload reads off the
-        // shaped data slots regardless.
-        if let Some(proto) = self.error_event_prototype {
-            self.get_object_mut(event_id).prototype = Some(proto);
-        }
 
         let mut g = self.push_temp_root(JsValue::Object(event_id));
         g.dispatched_events.insert(event_id);

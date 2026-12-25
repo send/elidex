@@ -34,7 +34,7 @@ pub(super) struct GcRoots<'a> {
     /// moved the storage to this dedicated stack.
     pub(super) saved_completion_stack: &'a [JsValue],
     pub(super) current_exception: JsValue,
-    pub(super) proto_roots: [Option<ObjectId>; 245],
+    pub(super) proto_roots: [Option<ObjectId>; 246],
     pub(super) regexp_protocols: &'a [Option<ObjectId>],
     pub(super) regexp_flag_getters: &'a [Option<ObjectId>],
     /// Per-subclass TypedArray prototype slots, addressed by

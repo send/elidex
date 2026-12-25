@@ -106,15 +106,19 @@ fn only_another_document_changes_the_entrys_document() {
     }
 }
 
-/// A load that fails leaves the entry as it is.
+/// A load that fails replaces the entry too: the error document has an entry with the
+/// requested URL and no state, and the neighbors stay.
 #[test]
-fn a_failed_location_replace_keeps_the_entry() {
+fn a_failed_location_replace_replaces_the_entry() {
     let (mut state, _browser) = in_the_middle();
 
     run(&mut state, "location.replace('/missing')");
 
-    assert_eq!(state.pipeline.url, Some(base()));
-    assert_eq!(entries(&state), [FIRST, base().as_str(), LAST]);
+    assert!(state.pipeline.is_error_document());
+    assert_eq!(
+        entries(&state),
+        [FIRST, "https://example.com/missing", LAST]
+    );
     assert_eq!(state.nav_controller.current_index(), 1);
-    assert!(state_of_current(&state).is_some());
+    assert_eq!(state_of_current(&state), None);
 }

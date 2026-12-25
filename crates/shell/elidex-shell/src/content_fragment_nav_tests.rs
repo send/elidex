@@ -12,10 +12,10 @@
 //! rebuilds, and a same-page `#fragment` address-bar nav fires no unload.
 //!
 //! Oracle: the disconnected `NetworkHandle` makes every REBUILD load
-//! fail (`handle_navigate` → `false` + a `NavigationFailed` on the channel,
-//! `state.pipeline` unchanged), while a FRAGMENT nav takes the no-rebuild path
-//! (→ `true`, no `NavigationFailed`, `pipeline.url` updated in place). So
-//! "rebuilds vs no-rebuild" reads off `handle_navigate`'s bool + the channel.
+//! fail (an error document in `state.pipeline` + a `NavigationFailed` on the
+//! channel), while a FRAGMENT nav takes the no-rebuild path (no
+//! `NavigationFailed`, `pipeline.url` updated in place). So "rebuilds vs
+//! no-rebuild" reads off the document + the channel.
 
 use elidex_script_session::HostDriver;
 
@@ -293,7 +293,7 @@ fn fragment_nav_sandboxed_opaque_origin_unchanged() {
 
 /// A fragment **removal** (`/a#x → /a`, target fragment null) is cross-document
 /// per navigate step 16 and still REBUILDS (the corrected-classifier regression
-/// pin) — over the disconnected network the rebuild fails.
+/// pin) — over the disconnected network the new document is an error document.
 #[test]
 fn fragment_removal_rebuilds() {
     let (mut state, browser) =
@@ -305,18 +305,14 @@ fn fragment_removal_rebuilds() {
     let ok = handle_navigate(&mut state, &target, HistoryCursorOp::Push, None);
 
     assert!(
-        !ok,
+        ok && state.pipeline.is_error_document(),
         "fragment removal is cross-document → rebuild (fails on the disconnected network)"
     );
     assert!(
         saw_navigation_failed(&browser),
         "a cross-document rebuild attempts a fetch → NavigationFailed"
     );
-    assert_eq!(
-        state.pipeline.url.as_ref().map(url::Url::as_str),
-        Some("https://example.com/a#x"),
-        "the failed rebuild leaves pipeline.url unchanged (no no-rebuild skip)"
-    );
+    assert_eq!(state.nav_controller.current_url(), Some(&target));
 }
 
 /// `location.reload()` of a fragment-URL page (`/a#x`) REBUILDS (re-fetches) and
@@ -348,7 +344,8 @@ fn reload_of_fragment_url_rebuilds_without_history_growth() {
 
 /// A body-bearing navigation to a same-page `#fragment` (`request = Some(...)`)
 /// is cross-document (a full nav, the body is sent), NOT a fragment skip — the
-/// `request.is_none()` guard (§4.3 point 5 / §6.3).
+/// `request.is_none()` guard (§4.3 point 5 / §6.3). Over the disconnected network the
+/// new document is an error document.
 #[test]
 fn body_bearing_same_page_fragment_is_cross_document() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
@@ -363,7 +360,7 @@ fn body_bearing_same_page_fragment_is_cross_document() {
     let ok = handle_navigate(&mut state, &target, HistoryCursorOp::Push, Some(request));
 
     assert!(
-        !ok,
+        ok && state.pipeline.is_error_document(),
         "a body-bearing same-page #fragment nav is a full (cross-document) nav → rebuild fails"
     );
     assert!(
@@ -418,7 +415,17 @@ fn addressbar_cross_document_nav_fires_unload() {
     // Window, NOT the Document. `window.addEventListener` is the spec-correct
     // surface; it records against the VM's dedicated Window entity, which
     // `dispatch_unload_events` targets. A cancelling handler here blocks the nav.
-    let html = r"<div>doc</div><script>window.addEventListener('beforeunload', function(e) { e.preventDefault(); });</script>";
+    // HTML §7.4.2.4 step 4. Only cancel if the browser supplied the
+    // right interface and the mutable returnValue survived the write.
+    let html = r"<div>doc</div><script>
+        window.addEventListener('beforeunload', function(e) {
+            if (Object.getPrototypeOf(e) !== BeforeUnloadEvent.prototype ||
+                e.returnValue !== '' || !e.cancelable || !e.isTrusted ||
+                new Event('beforeunload') instanceof BeforeUnloadEvent) return;
+            e.returnValue = 'stay';
+            if (e.returnValue === 'stay') e.preventDefault();
+        });
+    </script>";
     let (mut state, browser) = build_test_content_state_with_url(html, base());
     drain_browser(&browser);
 

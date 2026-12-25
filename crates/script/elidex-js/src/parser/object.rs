@@ -6,6 +6,7 @@ use crate::arena::NodeId;
 use crate::ast::*;
 use crate::atom::Atom;
 use crate::error::JsParseErrorKind;
+use crate::span::Span;
 use crate::token::TokenKind;
 
 use super::{CoverErrors, Parser};
@@ -54,7 +55,8 @@ impl Parser<'_> {
 
             // Method shorthand: `key(params) { body }`
             if matches!(self.at(), TokenKind::LParen) {
-                let func = self.parse_method_function(is_async, is_generator, false, false);
+                let func =
+                    self.parse_method_function(prop_start, is_async, is_generator, false, false);
                 self.validate_accessor_params(method_kind, &func.params);
                 let property_kind = match method_kind {
                     MethodKind::Get => PropertyKind::Get,
@@ -281,7 +283,7 @@ impl Parser<'_> {
                                 tail: true,
                                 span: part_span,
                             });
-                            self.advance_after_template_part();
+                            self.advance_after_template_part(part_span.end);
                             break;
                         }
                         TokenKind::TemplateMiddle { cooked, raw } => {
@@ -291,7 +293,7 @@ impl Parser<'_> {
                                 tail: false,
                                 span: part_span,
                             });
-                            self.advance_after_template_part();
+                            self.advance_after_template_part(part_span.end);
                         }
                         _ => {
                             self.error(
@@ -326,25 +328,28 @@ impl Parser<'_> {
 
     /// Advance the parser's current token after `lex_template_part()` has been called.
     /// `lex_template_part()` consumes the template span from the lexer but leaves
-    /// `self.current` stale; this fetches the next real token.
-    fn advance_after_template_part(&mut self) {
+    /// `self.current` stale; this fetches the next real token. The consumed token
+    /// is the template part, which ends at `part_end`.
+    fn advance_after_template_part(&mut self, part_end: u32) {
+        self.prev_end = part_end;
         let (next, nl) = self.lexer.next_token();
         self.current = next;
         self.had_newline_before = nl;
     }
 
-    /// Parse method function body (for object/class methods).
+    /// Parse method function body (for object/class methods). `start` is the first
+    /// token of the MethodDefinition: `get`, `set`, `async`, `*` or the key.
     /// A7: when `is_constructor` is true, sets `in_constructor` for `super()` validation.
     /// V11: when `is_derived_constructor` is true, `super()` is allowed.
     #[allow(clippy::fn_params_excessive_bools)] // ECMAScript MethodDefinition has independent async/generator/constructor flags.
     pub(crate) fn parse_method_function(
         &mut self,
+        start: Span,
         is_async: bool,
         is_generator: bool,
         is_constructor: bool,
         is_derived_constructor: bool,
     ) -> Function {
-        let start = self.span();
         let params = self.parse_formal_params(is_async, is_generator);
         let body = self.with_function_context(is_async, is_generator, |this| {
             // S4: methods have [[HomeObject]] — super.prop is valid
@@ -357,14 +362,13 @@ impl Parser<'_> {
             this.parse_block_body()
         });
 
-        let end = self.span();
         Function {
             name: None,
             params,
             body,
             is_async,
             is_generator,
-            span: start.merge(end),
+            span: self.span_from(start),
         }
     }
 }

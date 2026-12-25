@@ -166,6 +166,7 @@ define_well_known_strings! {
         target => "target",
         current_target => "currentTarget",
         time_stamp => "timeStamp",
+        src_element => "srcElement",
         composed => "composed",
         is_trusted => "isTrusted",
         default_prevented => "defaultPrevented",

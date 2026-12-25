@@ -1,6 +1,8 @@
 //! Compilation unit structures for the elidex-js bytecode.
 
-use crate::span::SourceLocation;
+use std::sync::Arc;
+
+use crate::span::{SourceLocation, Span};
 use crate::vm::value::StringId;
 
 use super::source_map::SourceMap;
@@ -10,8 +12,9 @@ use super::source_map::SourceMap;
 pub struct CompiledScript {
     /// The top-level function (script body or module body).
     pub top_level: CompiledFunction,
-    /// Original source text (kept for error messages).
-    pub source: String,
+    /// Original source text. A VM that registers the code keeps it for
+    /// `Function.prototype.toString`, shared by all the script's functions.
+    pub source: Arc<str>,
     /// Byte offsets of line starts in `source`, for line:column computation.
     pub line_starts: Vec<u32>,
 }
@@ -79,6 +82,9 @@ pub struct CompiledFunction {
     pub source_map: SourceMap,
     /// The initial `name` of the function object.
     pub name: FunctionName,
+    /// Where the function's source text is in its script's source (ECMA-262
+    /// `[[SourceText]]`): empty for code that no script can get as a function.
+    pub span: Span,
     /// Exception handler table (sorted by start offset).
     pub exception_handlers: Vec<ExceptionHandler>,
     /// Flags.
@@ -141,6 +147,7 @@ impl CompiledFunction {
             upvalues: Vec::new(),
             source_map: SourceMap::new(),
             name: FunctionName::default(),
+            span: Span::empty(0),
             exception_handlers: Vec::new(),
             is_async: false,
             is_generator: false,

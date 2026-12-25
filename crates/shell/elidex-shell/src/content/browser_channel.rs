@@ -1,5 +1,5 @@
 //! Content's endpoint owns the wake for the lifetime of the connection.
-//! Neither initial-load failures nor later coordination sends need a frame.
+//! No send needs a frame.
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
 
 type Endpoint = LocalChannel<ContentToBrowser, BrowserToContent>;
