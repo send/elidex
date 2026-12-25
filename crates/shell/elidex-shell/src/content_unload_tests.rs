@@ -478,3 +478,90 @@ fn what_beforeunload_queued_is_handed_on_by_the_turn() {
     let got = answers.join().unwrap();
     assert_eq!(notices(got, "asked").0, 1);
 }
+
+/// A state at [`base`] whose `beforeunload` and `unload` listeners run `body`.
+fn listening(body: &str) -> (ContentState, Browser, Rc<NetworkHandle>) {
+    let network = silent();
+    let html = format!(
+        "<body><script>
+            for (const type of ['beforeunload', 'unload']) window.addEventListener(type, () => {{
+                {body}
+            }});
+        </script></body>"
+    );
+    let (state, browser) = page_on(&html, &network);
+    (state, browser, network)
+}
+
+type Fire = (&'static str, fn(&mut crate::PipelineResult));
+
+/// Each way to run one of the two events on a document.
+const FIRE: [Fire; 2] = [
+    ("beforeunload", crate::PipelineResult::fire_beforeunload),
+    ("unload", |p| {
+        let _ = p.unload();
+    }),
+];
+
+/// HTML §7.4.2.2 *navigate* step 10: a listener of either event starts no navigation,
+/// also none to a fragment.
+#[test]
+fn a_listener_of_either_event_starts_no_navigation() {
+    for body in ["location.href = '/x';", "location.hash = 'y';"] {
+        for (name, fire) in FIRE {
+            let (mut state, _browser, _network) = listening(body);
+
+            fire(&mut state.pipeline);
+
+            let queued = state.pipeline.runtime.take_pending_navigation();
+            assert!(queued.is_none(), "{name}: {body}");
+        }
+    }
+}
+
+/// HTML §7.2.2.1 *window open steps* step 1: `window.open` returns null there, before
+/// it reads its URL.
+#[test]
+fn a_listener_of_either_event_opens_no_window() {
+    let body = "try {
+            const opened = window.open('https://[');
+            window.open('/p');
+            document.body.setAttribute('data-opened', String(opened));
+        } catch (e) {
+            document.body.setAttribute('data-opened', 'threw');
+        }";
+    for (name, fire) in FIRE {
+        let (mut state, _browser, _network) = listening(body);
+
+        fire(&mut state.pipeline);
+
+        let body = state.pipeline.dom.query_by_tag("body")[0];
+        let opened = state.pipeline.dom.get_attribute(body, "data-opened");
+        assert_eq!(
+            opened
+                .as_ref()
+                .and_then(elidex_plugin::DomString::as_scalar),
+            Some("null"),
+            "{name}"
+        );
+        assert!(
+            state
+                .pipeline
+                .runtime
+                .take_pending_window_opens()
+                .is_empty(),
+            "{name}"
+        );
+    }
+}
+
+/// After the event, the document navigates as before.
+#[test]
+fn a_document_navigates_after_beforeunload() {
+    let (mut state, _browser, network) = listening("");
+    state.pipeline.fire_beforeunload();
+
+    run(&mut state, "location.href = '/z'");
+
+    assert_eq!(sent_requests(&network), ["GET https://example.com/z"]);
+}
