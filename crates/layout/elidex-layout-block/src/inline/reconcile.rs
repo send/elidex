@@ -253,7 +253,7 @@ pub(super) fn reconcile_flows(
             // I-paged writes one fragment per page (length-1 Vec): each page's full re-layout
             // replaces it (render walks the page interleaved before the next).
             let flow = InlineFlow::single(env.layout_generation, lines);
-            let _ = dom.world_mut().insert_one(group_key, flow);
+            dom.put_output(group_key, flow, env.placement());
             persisted_keys.insert(group_key);
         } else {
             // The flow is complete only after the last column: `commit_columns` of the multicol
@@ -297,9 +297,9 @@ pub(super) fn reconcile_flows(
             flow_groups: carrier_groups,
             laid_out,
         };
-        let _ = dom.world_mut().insert_one(parent_entity, slice);
+        dom.put_output(parent_entity, slice, env.placement());
     } else {
-        let _ = dom.world_mut().remove_one::<ColumnFlowSlice>(parent_entity);
+        dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
     }
     // Invariant: every persisted key must be a candidate (else it could never be
     // cleared on a later pass → stale-flow leak). Holds by construction — a
@@ -320,6 +320,6 @@ pub(super) fn reconcile_flows(
     // persisted flow untouched (symmetric with the `is_probe`-guarded box-store push
     // and the shifter's `is_probe` skip, #318).
     if !env.is_probe {
-        clear_inline_flows(dom, candidate_keys, &persisted_keys);
+        clear_inline_flows(dom, candidate_keys, &persisted_keys, env.placement());
     }
 }

@@ -21,7 +21,7 @@ pub mod table_parts;
 #[path = "source_progress/ordered_map.rs"]
 mod ordered_map;
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity, Placement};
 use elidex_plugin::{CssSize, EdgeSizes, LayoutBox, Point, Size, WritingModeContext};
 use elidex_text::FontDatabase;
 
@@ -566,6 +566,12 @@ pub struct LayoutInput<'a> {
 }
 
 impl<'a> LayoutInput<'a> {
+    /// What the layout output written for this input is.
+    #[must_use]
+    pub fn placement(&self) -> Placement {
+        Placement::from_probe(self.is_probe)
+    }
+
     /// Resolve the outer grid-item box before the inner formatter lays out its contents.
     #[must_use]
     pub fn resolve_item(self, style: &elidex_plugin::ComputedStyle) -> Self {
@@ -678,6 +684,12 @@ impl<'a> LayoutEnv<'a> {
         }
     }
 
+    /// What the layout output written in this environment is.
+    #[must_use]
+    pub fn placement(&self) -> Placement {
+        Placement::from_probe(self.is_probe)
+    }
+
     /// Return a copy with `depth` incremented by 1 and the "no probe" mark set
     /// ([`Self::no_probe`]).
     #[must_use]
@@ -731,6 +743,7 @@ pub fn empty_container_box(
     dom: &mut EcsDom,
     entity: Entity,
     params: &EmptyContainerParams,
+    placement: Placement,
 ) -> LayoutBox {
     let lb = LayoutBox {
         content: elidex_plugin::Rect::new(
@@ -745,7 +758,7 @@ pub fn empty_container_box(
         first_baseline: None,
         layout_generation: params.layout_generation,
     };
-    dom.set_layout_box(entity, lb.clone());
+    dom.put_output(entity, lb.clone(), placement);
     lb
 }
 

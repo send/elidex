@@ -883,3 +883,7 @@ mod change_on_blur_tests;
 #[cfg(test)]
 #[path = "../content_focus_fixup_tests.rs"]
 mod focus_fixup_tests;
+
+#[cfg(test)]
+#[path = "../pass_output_tests.rs"]
+mod pass_output_tests;

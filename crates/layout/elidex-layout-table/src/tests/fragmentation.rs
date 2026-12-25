@@ -2,7 +2,7 @@
 
 use super::*;
 use elidex_layout_block::{BreakTokenData, FragmentainerContext, FragmentationType, LayoutOutcome};
-use elidex_plugin::BreakValue;
+use elidex_plugin::{BreakValue, CaptionSide};
 
 /// Layout a table with fragmentation context and return the full outcome.
 #[allow(clippy::too_many_arguments, clippy::needless_pass_by_value)]
@@ -411,50 +411,58 @@ fn tfoot_repeated_in_continuation() {
 // 7. Caption only in first fragment
 // ---------------------------------------------------------------------------
 
+/// The top caption is in the first fragment, the bottom caption in the last one, below its rows.
 #[test]
-fn caption_only_in_first_fragment() {
-    // Verify that resuming with a break token (continuation) doesn't re-layout
-    // captions. We check that the content height is reasonable and the layout
-    // completes without error.
-    let (mut dom, table, _) = create_table_with_height(4, 1, 30.0);
+fn captions_are_in_the_first_and_the_last_fragment() {
+    let (mut dom, table, cells) = create_table_with_height(4, 1, 30.0);
+    let [top, bottom] = [CaptionSide::Top, CaptionSide::Bottom].map(|caption_side| {
+        let caption = dom.create_element_ownerless_fixture("caption", Attributes::default());
+        let style = ComputedStyle {
+            display: Display::TableCaption,
+            caption_side,
+            height: Dimension::Length(10.0),
+            ..Default::default()
+        };
+        dom.world_mut().insert_one(caption, style).unwrap();
+        dom.append_child(table, caption);
+        caption
+    });
     let fdb = FontDatabase::new();
-
-    // First pass with tight fragmentainer.
-    let outcome1 = do_layout_table_fragmented(
-        &mut dom,
-        table,
-        300.0,
-        None,
-        Point::ZERO,
-        &fdb,
-        0,
-        BLOCK_ONLY,
-        Some(FragmentainerContext {
-            available_block_size: 70.0,
+    let fragment = |dom: &mut EcsDom, y: f32, room: f32, token| {
+        let frag = FragmentainerContext {
+            available_block_size: room,
             fragmentation_type: FragmentationType::Column,
-        }),
-        None,
-    );
-    let bt1 = outcome1.break_token.expect("should break");
+        };
+        let offset = Point::new(0.0, y);
+        do_layout_table_fragmented(
+            dom,
+            table,
+            300.0,
+            None,
+            offset,
+            &fdb,
+            0,
+            BLOCK_ONLY,
+            Some(frag),
+            token,
+        )
+        .break_token
+    };
 
-    // Second pass: continuation fragment.
-    let outcome2 = do_layout_table_fragmented(
-        &mut dom,
-        table,
-        300.0,
-        None,
-        Point::ZERO,
-        &fdb,
-        0,
-        BLOCK_ONLY,
-        Some(FragmentainerContext {
-            available_block_size: 200.0,
-            fragmentation_type: FragmentationType::Column,
-        }),
-        Some(bt1),
+    let token = fragment(&mut dom, 0.0, 70.0, None);
+    assert!(token.is_some(), "the rows need two fragments");
+    let first = get_layout(&dom, top).border_box();
+    assert_eq!((first.origin.y, first.size.height), (0.0, 10.0));
+    assert!(dom.world().get::<&LayoutBox>(bottom).is_err());
+
+    assert!(fragment(&mut dom, 1000.0, 200.0, token).is_none());
+    assert_eq!(get_layout(&dom, top).border_box(), first);
+    let last_row = get_layout(&dom, *cells.last().unwrap()).border_box();
+    let caption = get_layout(&dom, bottom).border_box();
+    assert!(
+        last_row.origin.y > 1000.0 && caption.origin.y >= last_row.bottom(),
+        "{caption:?} below {last_row:?}"
     );
-    // Should complete or break again, but not panic.
-    let _ = outcome2;
 }
 
 // ---------------------------------------------------------------------------

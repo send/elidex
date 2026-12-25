@@ -65,6 +65,10 @@ impl InlineItem {
 pub struct StyledRun {
     /// Entity this text belongs to (element or pseudo-element).
     pub entity: Entity,
+    /// The element whose box is around the text: `entity`, or the nearest element around it
+    /// that has a box if `entity` has `display: contents` (CSS Display 3 §2.5). It is the
+    /// block container of the run if no inline box is around.
+    pub(super) box_element: Entity,
     /// Source identity may differ from the element that owns the paint run.
     pub(super) source_item: Entity,
     pub(super) source_len: usize,
@@ -111,6 +115,7 @@ impl StyledRun {
     /// Create a run from text content and a computed style.
     pub(super) fn from_style(
         entity: Entity,
+        box_element: Entity,
         source_item: Entity,
         text: String,
         style: &ComputedStyle,
@@ -118,6 +123,7 @@ impl StyledRun {
     ) -> Self {
         Self {
             entity,
+            box_element,
             source_item,
             source_len: text.len(),
             source_positions: None,

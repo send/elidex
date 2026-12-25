@@ -209,14 +209,9 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
         complete_spanned_bases(&mut tracks, &others);
     }
 
-    // §12.5 step 4, and step 5 for the flexible tracks. In a definite space their growth limit
-    // stays infinite, which `compute_grid_intrinsic` reads (#11-intrinsic-contribution-producer).
+    // §12.5 step 4. Step 5 is not done for the flexible tracks: nothing reads their growth limits
+    // after this.
     fit_flexible_tracks(&mut tracks, &crossing, gap, available.is_some());
-    if available.is_none() {
-        for track in tracks.iter_mut().filter(|track| track.is_flexible()) {
-            track.limit = track.base;
-        }
-    }
 
     // §12.6. In an indefinite space the free space is infinite.
     let shared_space = available.filter(|_| equal_shares);

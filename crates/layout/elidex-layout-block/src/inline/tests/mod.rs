@@ -3,6 +3,7 @@ use elidex_ecs::Attributes;
 use elidex_plugin::{Dimension, Point, WritingMode};
 
 mod baseline;
+mod contents_box;
 mod inline_flow;
 mod relpos_subflow;
 mod text_height;
