@@ -1153,7 +1153,9 @@ fn retained_bytes_counts_the_snapshot_and_the_filter_strings() {
         CollectionFilter::ByTagName("p".to_string()),
         CollectionKind::HtmlCollection,
     );
-    let unread = by_tag.retained_bytes();
+    let (unread, unread_snapshot) = (by_tag.retained_bytes(), by_tag.snapshot_bytes());
     assert_eq!(by_tag.length(&dom), 10);
-    assert!(by_tag.retained_bytes() >= unread + 10 * size_of::<Entity>());
+    let grown = by_tag.snapshot_bytes() - unread_snapshot;
+    assert!(grown >= 10 * size_of::<Entity>());
+    assert_eq!(by_tag.retained_bytes(), unread + grown);
 }

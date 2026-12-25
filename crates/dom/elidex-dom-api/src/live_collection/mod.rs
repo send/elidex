@@ -252,9 +252,16 @@ impl LiveCollection {
         &self.cached_snapshot
     }
 
-    /// Bytes of heap storage this collection owns: the capacity of its
-    /// snapshot and the heap storage of its filter. A host that collects
-    /// garbage charges this, and the growth of it after a read.
+    /// Bytes of heap storage the snapshot owns. This is the part of
+    /// [`Self::retained_bytes`] that a read can change.
+    #[must_use]
+    pub fn snapshot_bytes(&self) -> usize {
+        self.cached_snapshot.capacity() * size_of::<Entity>()
+    }
+
+    /// Bytes of heap storage this collection owns: [`Self::snapshot_bytes`]
+    /// and the heap storage of its filter. A host that collects garbage
+    /// charges this once, and then what a read adds to the snapshot.
     #[must_use]
     pub fn retained_bytes(&self) -> usize {
         let filter = match &self.filter {
@@ -280,7 +287,7 @@ impl LiveCollection {
             | CollectionFilter::SelectedOptions
             | CollectionFilter::TableRows => 0,
         };
-        self.cached_snapshot.capacity() * size_of::<Entity>() + filter
+        self.snapshot_bytes() + filter
     }
 
     /// The filter this collection was created with.

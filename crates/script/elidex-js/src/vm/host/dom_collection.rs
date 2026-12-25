@@ -440,10 +440,11 @@ pub(super) fn with_collection<R>(
     let Some(coll) = vm.live_collection_states.get_mut(&id) else {
         return Err(released_error());
     };
-    let before = coll.retained_bytes();
+    let before = coll.snapshot_bytes();
     let out = f(host.dom_shared(), &vm.strings, coll);
-    // A live list fills its snapshot at a read, not at allocation.
-    let grown = coll.retained_bytes().saturating_sub(before);
+    // A live list fills its snapshot at a read, not at allocation. The filter,
+    // the other part of the charge, never changes.
+    let grown = coll.snapshot_bytes().saturating_sub(before);
     vm.gc_bytes_since_last = vm.gc_bytes_since_last.saturating_add(grown);
     Ok(out)
 }
