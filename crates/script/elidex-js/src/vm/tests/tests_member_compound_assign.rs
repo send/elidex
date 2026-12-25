@@ -564,3 +564,17 @@ fn delete_elem_object_key_clears_dense_element() {
         "undefined"
     );
 }
+
+#[test]
+fn property_key_destructuring_preserves_converted_symbols() {
+    assert_eq!(
+        eval_number("let s=Symbol(), k={[Symbol.toPrimitive](){return s}}, o={}; [o[k]]=[1]; o[s]"),
+        1.0
+    );
+    assert_eq!(
+        eval_number(
+            "let s=Symbol(), k={[Symbol.toPrimitive](){return s}}, o={[s]:2}, x; ({[k]:x}=o); x"
+        ),
+        2.0
+    );
+}
