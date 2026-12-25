@@ -71,45 +71,9 @@ pub(super) fn locale_string(
 ) -> Result<super::value::StringId, VmError> {
     let to_locale_key = super::value::PropertyKey::String(ctx.vm.well_known.to_locale_string);
     let mut frame = ctx.vm.push_stack_scope();
-    let wrapper_slot = frame.saved_len();
-    frame.stack.push(JsValue::Undefined);
+    frame.stack.push(v);
     let mut sub_ctx = NativeContext::new_call(&mut frame);
-
-    let (obj_id, receiver) = match v {
-        JsValue::Object(obj_id) => (obj_id, v),
-        primitive => (super::coerce::to_object(sub_ctx.vm, primitive)?, primitive),
-    };
-    sub_ctx.vm.stack[wrapper_slot] = JsValue::Object(obj_id);
-    // GetV(V, P) (§7.3.3): an accessor getter must see the
-    // original primitive `receiver` as `this`, not the boxed
-    // wrapper (which is only the prototype-chain anchor for
-    // the lookup).  `try_get_property_value` resolves getters
-    // with `this = Object(obj_id)` — wrong for strict-mode
-    // user getters on `Number.prototype.toLocaleString`.
-    let method = if matches!(receiver, JsValue::Object(_)) {
-        let key = JsValue::String(sub_ctx.vm.well_known.to_locale_string);
-        Some(sub_ctx.vm.get_element(receiver, key)?)
-    } else {
-        super::coerce::get_property(sub_ctx.vm, obj_id, to_locale_key)
-            .map(|prop| sub_ctx.vm.resolve_property(prop, receiver))
-            .transpose()?
-    };
-    let str_sid = match method {
-        Some(JsValue::Object(fn_id)) if sub_ctx.get_object(fn_id).kind.is_callable() => {
-            let ret = sub_ctx.call_function(fn_id, receiver, invoke_args)?;
-            sub_ctx.to_string_val(ret)?
-        }
-        // Per `Invoke` semantics (§7.3.20) `?Call(?GetV(V, P), …)`
-        // throws TypeError when the resolved property is either
-        // present-but-non-callable OR absent (GetV returns
-        // undefined → Call rejects undefined as not-a-function).
-        // An own property can also shadow the inherited method.
-        Some(_) | None => {
-            return Err(VmError::type_error(
-                "Failed to execute 'toLocaleString' on 'Array': \
-                     element's toLocaleString is not callable",
-            ));
-        }
-    };
-    Ok(str_sid)
+    let method = sub_ctx.vm.get_v(v, to_locale_key)?;
+    let result = sub_ctx.vm.call_value(method, v, invoke_args)?;
+    sub_ctx.to_string_val(result)
 }
