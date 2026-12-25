@@ -441,8 +441,8 @@ echo "wire #5: no TYPE-NAMING raw access to layout output beside the functions o
 #     the pass too, and are not checked here.
 #
 # ⚠ WHAT THIS BOUNDS, EXACTLY. It matches one line, and only shapes that NAME THE TYPE there:
-# `get::<&mut T>` and a query with `&mut T`; `insert_one(e, T { … })`, `T(…)` and `T::new(…)`;
-# `remove_one::<T>`; for reads `get::<&T>`, `satisfies::<&T>` and a query with `&T`. It does
+# `get::<&mut T>` and a query or view with `&mut T`; `insert_one(e, T { … })`, `T(…)` and `T::new(…)`;
+# `remove_one::<T>`; for reads `get::<&T>`, `satisfies::<&T>` and a query or view with `&T`. It does
 # NOT see
 #   * a write through a binding (`let lb = LayoutBox { … }; … insert_one(e, lb)`), which has
 #     the type only at its declaration. For `LayoutBox` wire #1 lists that declaration; for
@@ -453,7 +453,7 @@ echo "wire #5: no TYPE-NAMING raw access to layout output beside the functions o
 # Test code is excluded on the same basis as wire #1 (tests own their fixtures).
 OUTPUT_TYPES='LayoutBox InlineClientRects InlineFlow ColumnFlowSlice InColumn MulticolInfo'
 W5_TYPE="([A-Za-z_]+::)*($(printf '%s' "$OUTPUT_TYPES" | tr ' ' '|'))"
-W5_CALL='(get|satisfies|query[a-z_]*)::<([^;]*[^A-Za-z0-9_;])?&'
+W5_CALL='(get|satisfies|query[a-z_]*|view[a-z_]*)::<([^;]*[^A-Za-z0-9_;])?&'
 W5_WRITE="$W5_CALL"'mut[[:space:]]+'"$W5_TYPE"'([^A-Za-z0-9_]|$)|insert_one\([^;]*,[[:space:]]*'"$W5_TYPE"'[[:space:]]*(\{|\(|::)|remove_one::<'"$W5_TYPE"'>'
 W5_READ="$W5_CALL$W5_TYPE"'([^A-Za-z0-9_]|$)'
 W5_READERS='crates/layout/elidex-layout/src/hit_test\.rs|crates/layout/elidex-layout-block/src/positioned/column\.rs'
@@ -466,13 +466,15 @@ for type in $OUTPUT_TYPES; do
                "let _ = dom.world_mut().insert_one(e, $type::default());" \
                "if let Ok(mut v) = dom.world_mut().get::<&mut elidex_plugin::$type>(e) {" \
                "for (e, v) in dom.world_mut().query::<(Entity, &mut $type)>().iter() {" \
+               "let mut v = dom.world_mut().view_mut::<&mut $type>();" \
                "let _ = dom.world_mut().remove_one::<elidex_ecs::$type>(e);"; do
     grep -qE "$W5_WRITE" <<<"$probe" \
       || { red "FAIL: wire #5 self-test — a known raw write was NOT matched: $probe"; w5_control_ok=1; }
   done
   for probe in "if let Ok(v) = dom.world().get::<&$type>(e) {" \
                ".get::<&elidex_plugin::$type>(e)" \
-               "for (e, v) in &mut world.query::<(Entity, &$type)>() {"; do
+               "for (e, v) in &mut world.query::<(Entity, &$type)>() {" \
+               "let v = dom.world().view::<&$type>();"; do
     grep -qE "$W5_READ" <<<"$probe" \
       || { red "FAIL: wire #5 self-test — a known raw read was NOT matched: $probe"; w5_control_ok=1; }
   done
