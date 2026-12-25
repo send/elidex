@@ -1,8 +1,8 @@
 # LegacySemantics — how code that is not strict gets its meaning (umbrella)
 
-**Status**: draft, pre-implementation, not ratified. Lane: VM P4. The architect's structure review passed the structure
-with four conditions, which this text meets. The plan-review's findings are worked in. Next: re-review of this text,
-then the PM. Edge-dense (§2: seven coupled axes), so the work is this umbrella plus one per-PR plan for each PR of §6
+**Status**: accepted, pre-implementation. Lane: VM P4. The architect's structure review passed the structure with four
+conditions, which this text meets. `/elidex-plan-review` passed on 2026-12-26 (five axes, then a re-check of the changed
+text), and its findings are worked in. Edge-dense (§2: seven coupled axes), so the work is this umbrella plus one per-PR plan for each PR of §6
 that changes the compiler or the VM, each reviewed before code (CLAUDE.md "Edge-dense work").
 
 **Binding input**: the architect's ruling `2026-12-25-legacy-semantics-boundary-and-start.md`, section r2 and its
@@ -681,7 +681,7 @@ the variable environment that exists. `#11-eval-direct-vs-indirect-flag` was dro
 - `#11-document-all-htmlallcollection`: §B.3.6 does not depend on strictness, so its hook is AnnexB and not
   LegacySemantics.
 
-**New slots that are not rows.** `#11-vm-annexb-html-like-comments`: §B.1.1; no slot was found for it (the ledger, the
+**New slots that are not rows.** `#11-vm-annexb-html-like-comments` (owner VM P4): §B.1.1; no slot was found for it (the ledger, the
 landings ledger and the VM-P4 family searched for "HTML-like", "B.1.1" and `<!--`: 0 hits; control: `__proto__` hits).
 `#11-vm-arguments-callee-thrower`: two core defects found on the way. The `arguments` object of strict code has no
 throwing `callee` accessor (§10.4.4.6 step 8), and `Function.prototype` has no throwing `caller` and `arguments`
