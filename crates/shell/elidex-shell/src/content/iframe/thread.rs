@@ -257,7 +257,8 @@ pub(in crate::content) fn handle_navigate(
     //     origin on navigation;
     //   - depth: a property of the frame's position;
     //   - referrer: the parent document URL (§4.8.5), unchanged by a same-frame
-    //     navigation (the OOP path never set it pre-S5-4b — F-b).
+    //     navigation (the OOP path never set it pre-S5-4b — F-b);
+    //   - top-level creation URL: that of the old Document.
     // The origin itself is NOT precomputed here: it must derive from the
     // POST-redirect `loaded.url`, which only `build_url_with_handle` knows
     // after resolving the fetch (F-a). Passing [`crate::PreEvalFrameInputs`]
@@ -266,11 +267,18 @@ pub(in crate::content) fn handle_navigate(
     // document's *initial* scripts already observe the final origin — where
     // previously this re-build precomputed the origin from the *requested* URL
     // (mis-attributing redirected loads) and installed after the scripts ran.
+    let document_url = pipeline
+        .runtime
+        .current_url()
+        .unwrap_or_else(elidex_ecs::about_blank_url);
+    let top_level_creation_url =
+        elidex_dom_api::top_level_creation_url(&pipeline.dom, pipeline.document, &document_url);
     let inputs = crate::PreEvalFrameInputs {
         sandbox_flags: pipeline.runtime.sandbox_flags(),
         credentialless: pipeline.credentialless,
         iframe_depth: pipeline.runtime.iframe_depth(),
         referrer: pipeline.referrer.clone(),
+        top_level_creation_url: Some(top_level_creation_url),
         parent_origin: parent_origin.clone(),
     };
     // KNOWN-INCOMPLETE (slot #11-oop-iframe-navigate-completeness — a new carve;
@@ -304,6 +312,7 @@ pub(in crate::content) fn handle_navigate(
                     credentialless: inputs.credentialless,
                     iframe_depth: inputs.iframe_depth,
                     referrer: inputs.referrer,
+                    top_level_creation_url: inputs.top_level_creation_url,
                 },
                 LoadFailure::from(&e),
                 url.host_str(),

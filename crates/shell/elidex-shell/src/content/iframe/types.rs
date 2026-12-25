@@ -189,6 +189,9 @@ pub struct IframeLoadContext<'a> {
     /// relative URL resolution. An `about:blank` document takes it as its
     /// about base URL.
     pub creator_base_url: url::Url,
+    /// The top-level creation URL of the parent document's environment, which
+    /// the frame's Document takes.
+    pub top_level_creation_url: url::Url,
     /// Shared font database.
     pub font_db: &'a std::sync::Arc<elidex_text::FontDatabase>,
     /// Network handle for communicating with the Network Process broker.

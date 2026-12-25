@@ -829,6 +829,9 @@ mod error_document_tests;
 mod iframe_about_base_url_tests;
 
 #[cfg(test)]
+mod iframe_document_url_tests;
+
+#[cfg(test)]
 mod iframe_error_document_tests;
 
 #[cfg(test)]

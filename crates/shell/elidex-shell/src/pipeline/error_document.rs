@@ -61,6 +61,7 @@ pub(crate) struct NavigableFacts {
     pub credentialless: bool,
     pub iframe_depth: usize,
     pub referrer: Option<url::Url>,
+    pub top_level_creation_url: Option<url::Url>,
 }
 
 impl NavigableFacts {
@@ -71,6 +72,7 @@ impl NavigableFacts {
             credentialless: false,
             iframe_depth: 0,
             referrer: None,
+            top_level_creation_url: None,
         }
     }
 }
@@ -114,6 +116,7 @@ pub(crate) fn error_document(
             credentialless: navigable.credentialless,
             referrer: navigable.referrer,
             about_base_url: None,
+            top_level_creation_url: navigable.top_level_creation_url,
         }),
     );
     // A text node, not HTML: the host is shown as it is.

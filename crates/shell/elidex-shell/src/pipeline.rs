@@ -80,6 +80,10 @@ pub struct PreEvalFrameState {
     /// as it was when the navigation started (HTML §7.4.2.2 *navigate* steps
     /// 6.4 and 25.5.2). `Some` for an `about:blank` document only.
     pub about_base_url: Option<url::Url>,
+    /// The top-level creation URL of the frame's Document (HTML §7.5.1 *create
+    /// and initialize a Document object* steps 11.7 and 11.9.2). `Some` for
+    /// every frame.
+    pub top_level_creation_url: Option<url::Url>,
 }
 
 /// Flush pending DOM mutations, then deliver the resulting records to the
@@ -222,6 +226,9 @@ fn prepare_script_runtime(
         // script and before any `<base>` of the document is frozen.
         if let Some(about_base_url) = state.about_base_url {
             elidex_dom_api::set_about_base_url(dom, document, about_base_url);
+        }
+        if let Some(url) = state.top_level_creation_url {
+            elidex_dom_api::set_top_level_creation_url(dom, document, url);
         }
         runtime.set_iframe_depth(state.iframe_depth);
         // TODO(S5-6b stage2 — B19/§4.5 credentialless is shell-owned): the VM has

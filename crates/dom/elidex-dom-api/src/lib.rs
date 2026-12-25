@@ -27,6 +27,7 @@ pub mod cssom_collect;
 pub mod cssom_sheet;
 pub mod dialog;
 pub mod document;
+pub mod document_environment;
 pub mod element;
 pub mod focus;
 pub mod live_collection;
@@ -78,6 +79,7 @@ pub use dialog::close_the_dialog;
 pub use document::{
     query_selector_all, AdoptNode, CreateElement, CreateTextNode, GetElementById, QuerySelector,
 };
+pub use document_environment::{set_top_level_creation_url, top_level_creation_url};
 pub use element::document_base::{
     api_base_url, compute_frozen_url, initialize_base_url_for_document, set_about_base_url,
     BaseUrlMaintainer,

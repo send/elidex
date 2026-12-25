@@ -445,6 +445,7 @@ fn error_entry(
             credentialless: iframe_data.credentialless,
             iframe_depth: ctx.depth,
             referrer: same_origin_referrer(referrer_policy, ctx),
+            top_level_creation_url: Some(ctx.top_level_creation_url.clone()),
         },
         failure,
         host,
@@ -500,6 +501,7 @@ fn pre_eval_state(
         credentialless,
         referrer: same_origin_referrer(referrer_policy, ctx),
         about_base_url: None,
+        top_level_creation_url: Some(ctx.top_level_creation_url.clone()),
     }
 }
 
@@ -686,6 +688,7 @@ impl crate::PreEvalFrameInputs {
             credentialless: self.credentialless,
             referrer: self.referrer,
             about_base_url: None,
+            top_level_creation_url: self.top_level_creation_url,
         }
     }
 }

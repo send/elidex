@@ -143,6 +143,18 @@ pub struct DocumentBaseUrl(pub url::Url);
 #[derive(Debug, Clone)]
 pub struct AboutBaseUrl(pub url::Url);
 
+/// The top-level creation URL of a frame's Document (HTML §8.1.3.1
+/// environments), which its settings object takes at creation (§7.5.1 *create and
+/// initialize a Document object* steps 11.7 and 11.9.2).
+///
+/// Present on the Document of every frame, its error document included, and on
+/// no top-level Document, whose own URL is used. A navigation of the frame
+/// carries it to the new Document.
+///
+/// Written by `elidex_dom_api::set_top_level_creation_url`. No clone copies it.
+#[derive(Debug, Clone)]
+pub struct TopLevelCreationUrl(pub url::Url);
+
 /// Tree structure relationships linking entities into a DOM tree.
 ///
 /// Fields are `pub(crate)` to ensure tree mutations go through [`EcsDom`]
