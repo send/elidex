@@ -121,6 +121,7 @@ mod tests_frame_receiver_gc;
 mod tests_function_code_sharing;
 mod tests_function_expression_name;
 mod tests_function_global;
+mod tests_function_own_properties;
 mod tests_function_prototype;
 mod tests_gc_audit;
 #[cfg(feature = "engine")]
