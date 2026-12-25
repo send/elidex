@@ -52,7 +52,7 @@ No row favours clearing at each turn.
 `release_document_state` gets, in its unconditional part, the three `clear()` calls. "Unconditional" matters: the engine's `Drop` can reach the release on an unbound VM **[read]**. The matching lines leave `Vm::unbind`, and its retain gains the two 2D kinds. Nothing is added at bind.
 
 **Rows and registrations of the same objects go together.** The last `wrapper_store.retain` of the release, which drops `StyleSheet` and `RootRuleList`, also drops the two 2D kinds and the eight collection kinds: `OptionsCollection`, `FormControlsCollection`, `MapAreas`, `TableRows`, `TableBodies`,
-`TableSectionRows`, `TableRowCells`, `DatalistOptions`. Without that, `select.options` read after the release, but before the bracket's `unbind`, would return the registered object whose row is gone. With it, a held object throws and a fresh read builds a new object with a row. This is U§1 "Released": the row lookup is the check, and a missing row throws.
+`TableSectionRows`, `TableRowCells`, `DatalistOptions`. Without that, `select.options` read after the release, but before the bracket's `unbind`, would return the registered object whose row is gone. With it, a held object throws, and a read through a wrapper made after the release builds a new object with a row. The release drops the registrations of the node wrappers too, so a held `select` or `document` itself fails its receiver check ("Illegal invocation") until a new wrapper is made. This is U§1 "Released": the row lookup is the check, and a missing row throws.
 
 ### 1.2 Question 1 — every `WrapperKind`
 
@@ -211,7 +211,7 @@ C1 answers one question: does this VM belong to this World? No page can cause an
 
 | # | Not covered | What the kept rows add | O |
 |---|---|---|---|
-| 1 | `HostData` moved between VMs (`install_host_data` + `host_data()`) | TreeWalker rows and 2D registrations are in `HostData`. Outside a bracket they were empty; now they travel, and `filter_object_id` and the registered `ObjectId`s name objects of the other heap. Collection rows stay behind (they are in `VmInner`) | closes the entry; re-check that no method hands out `&mut HostData` |
+| 1 | `HostData` moved between VMs (`install_host_data` + `host_data()`) | TreeWalker rows and 2D registrations are in `HostData`. Outside a bracket they were empty; now they travel, and `filter_object_id` and the registered `ObjectId`s name objects of the other heap. Collection rows stay behind (they are in `VmInner`) | closes the entry; re-check that no method hands out `&mut HostData`. Until O's second PR lands, no code may move a `HostData` from one `Vm` to another, because the World check is in `VmInner` while these rows are in `HostData` |
 | 2 | objects moved between VMs (two `get_object_mut`, `alloc_object` with chosen bits) | a collection object put into another VM finds that VM's row of the same id, or none (throws) | closes the entries |
 | 3 | two VMs on one World | each has its own rows; entity bits are right for both, the bitmap is shared as today | one owner makes the case impossible; nothing to change in C2 |
 | 4 | another session on the same World | no kept row refers to the session | nothing |
@@ -276,20 +276,20 @@ Axes: **H** rows survive a turn; **W** one World per VM (C1); **U** unbound outc
 
 ### Red first
 
-State today is from reading, not from a run **[predicted]**. "Shell" tests go through `build_test_content_state`, `eval_script` and `pump_turn_within` in the new file `held_objects.rs` (NEW) under the event loop's `tests` directory; each turn is then a real bracket.
+Run at `a522f87f1` with the tests of `c03810511`: every row is red as the last column says. "Shell" tests go through `build_test_content_state`, `eval_script` and `pump_turn_within` in the new file `held_objects.rs` (NEW) under the event loop's `tests` directory; each turn is then a real bracket.
 
 | # | Where | What | Today |
 |---|---|---|---|
 | T1 | shell | `ctx` taken in the first script; `fillStyle` set there; drawn on in a `setTimeout` callback run by the pump, and in a click listener. `getImageData` shows the first script's colour, `canvas.getContext('2d') === ctx`, and the drawing reaches the frame: the canvas's `ImageData` component, which `re_render` fills through `sync_dirty_canvases`, has the new pixels (the dirty mark itself is gone when the pump returns) | exception in the callback |
 | T2 | shell | `querySelectorAll` list held; next turn has the same length and nodes, also after one member was removed from the tree | length 0 |
 | T3 | shell | live `getElementsByClassName`, `childNodes`, `form.elements`, `select.options`, `table.rows`, `document.forms` held; the tree is changed **between** turns through the `EcsDom` (insert, class edit), then read | length 0 |
-| T4 | shell | `list.namedItem`, `for…of`, `Object.keys` (indices, then visible names, Web IDL §3.9.6) on a held `HTMLCollection` and a held `form.elements` | null / empty |
+| T4 | shell | `list.namedItem`, `for…of`, `Object.keys` (the indices only) and `Object.getOwnPropertyNames` (indices, then visible names, Web IDL §3.9.6; the names are not enumerable, §3.4.9) on a held `HTMLCollection` and a held `form.elements` | null / empty |
 | T5 | shell | `select.options` held; next turn `opts[0] = option`, `Object.defineProperty(opts, 1, {value: option})`, `opts.length = 1`, `opts.add(o)` change the select | throws or does nothing |
 | T6 | shell | TreeWalker with a filter function, moved in turn 1, goes on from its *current* in turn 2; `filter` is the same object; a step called from inside the filter in turn 2 throws `InvalidStateError` (*filter a node* step 1), and the next step outside works (step 7) | `TypeError` |
-| T7 | `tests_offscreen_canvas.rs`, `tests_canvas.rs` | T1's identity and drawing for `OffscreenCanvas`. And for `OffscreenCanvas` and `<canvas>` each: script sets `width` in turn 2; `getContext('2d')` is the same object, the bitmap is empty, `fillStyle` is the default, the held context still draws | `TypeError` |
+| T7 | `tests_offscreen_canvas.rs`, `tests_canvas.rs` | T1's identity and drawing for `OffscreenCanvas`. And for `OffscreenCanvas` and `<canvas>` each: script sets `width` in turn 2; `getContext('2d')` is the same object, the bitmap is empty, `fillStyle` is the default, the held context still draws. The pixels of an `OffscreenCanvas` are read from its bitmap component, since its context has no `getImageData` here | the identity is false; a member call is a `TypeError` |
 | T10 | `tests_canvas.rs` | with a 2D context registered, binding a second World panics "belongs to another World" (`should_panic`; form of C1's T7) | after C1: green for the wrong reason, the registration is gone. The test asserts the registration first, with another message, so it is red |
-| T9, second half | `tests_unbind_kept_rows.rs` | after unbound calls and a new bind, the walker steps on from where it was | `TypeError` |
-| T11 (a), (b) | same | held collections after a release (below) | (a) the list still works, since the release does not clear it; (b) length 0, no exception |
+| T9, second half | `tests_unbind_kept_rows.rs` | after unbound calls and a new bind, the walker steps on from where it was, and a live collection never read before the unbound `length` has the right length | walker `TypeError`; length 0 |
+| T11 (a), (b) | same | held collections after a release (below) | (a) the list, the walker, the 2D contexts and the option writes still work, since the release does not clear them; (b) length 0, no exception |
 | T13, second half | same | a held 2D context after a GC between turns, checked through `fillRect` and `getImageData` | `TypeError` |
 
 ### Guards — green before and after; red if a gate is forgotten
@@ -297,8 +297,8 @@ State today is from reading, not from a run **[predicted]**. "Shell" tests go th
 New files, so that no test file crosses 1,000 lines: T8, T9, T11, T13 and T14 in `tests/tests_unbind_kept_rows.rs` (NEW), T12 and T15 in `tests/tests_unbind_gc.rs` (NEW), both under `vm/`.
 
 - **T8** — while unbound, called from Rust: every collection member, `opts[0] = x`, `Object.defineProperty(opts, 0, …)`, `opts.add`, `opts.length = 0`, `opts.selectedIndex` in both directions. Same outcomes as before C2. The option writes must be in this list by name: without the gate they panic.
-- **T9** — while unbound, each TreeWalker member throws; the walker then steps on after a bind, so no active flag stayed set. A call to a 2D member throws and draws nothing. For a live collection never read before: the bound read after an unbound `length` is right; and (commit 3) the unbound read leaves its `retained_bytes` and `gc_bytes_since_last` as they were.
-- **T11** — three parts. (a) `release_document_state` inside a bracket: a held object of each kind throws, `Object.defineProperty(opts, 0, {value: o})` and `opts[0] = o` among them, with the `TypeError` of a released object and not "Cannot define"; a held `NodeList` still answers `list.foo` with `undefined`; a fresh `select.options` is a new object and works.
+- **T9** — while unbound, each TreeWalker member throws; the walker then steps on after a bind, so no active flag stayed set. A call to a 2D member throws and draws nothing. (Commit 3) For a live collection, the unbound read leaves its `retained_bytes` and `gc_bytes_since_last` as they were.
+- **T11** — three parts. (a) `release_document_state` inside a bracket: a held object of each kind throws, `Object.defineProperty(opts, 0, {value: o})` and `opts[0] = o` among them, with the `TypeError` of a released object and not "Cannot define"; a held `NodeList` still answers `list.foo` with `undefined`; `select.options` read through a new wrapper of the same `<select>`, which the host makes, is a new object and works. Script cannot do this inside the bracket (§1.1).
   (b) The same readers after `teardown_document` and a rebind to the same World; then a GC, which finds wrappers without rows and does not panic. (c) `release_document_state` on an unbound VM, the path of the engine's `Drop`: the three tables are empty and the ten kinds of §1.1 have no registration. It is called directly, since nothing can be read after a `Drop`.
 - **T12** — *between turns*. One function per arm, called once per bracket through `Vm::call`, whose only allocations are inside natives; as many turns as make ten times the limit **in rows**, so for the walker arm a fifth of the limit in turns. After every `unbind` the table has at most `gc_threshold / (E + charge) + 1` rows. Threshold and `E` (`object_alloc_estimate()`) are read from the VM, not written down. By row count, not by time.
   **Every arm is red without the check at the bracket end.** Besides:
