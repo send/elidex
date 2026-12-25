@@ -106,6 +106,16 @@ mod tests {
     use crate::Origin;
 
     #[test]
+    fn selector_serialization_keeps_escaped_tab_on_owner_writeback() {
+        let mut sheet = parse_stylesheet(".a\\\t{} b{}", Origin::Author);
+        let original = sheet.rules[0].selectors.clone();
+        sheet.insert_rule_at(None, 1, "p{}", &mut 100).unwrap();
+        let again = parse_stylesheet(&serialize_stylesheet(&sheet), Origin::Author);
+        assert_eq!(again.rules.len(), 3);
+        assert_eq!(again.rules[0].selectors, original);
+    }
+
+    #[test]
     fn roundtrip_single_rule() {
         let ss = parse_stylesheet("div { color: red; }", Origin::Author);
         let text = serialize_stylesheet(&ss);
