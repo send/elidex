@@ -518,7 +518,6 @@ pub(crate) fn position_items(
 ) -> Option<f32> {
     let is_rtl = placement.direction == Direction::Rtl;
     let is_horizontal_wm = placement.writing_mode.is_horizontal();
-    let content_y = placement.content_origin.y;
     let measure = |dom: &mut EcsDom, item: &GridItem, rect| {
         let style = elidex_layout_block::get_style(dom, item.entity);
         let subgrid = placement.child_subgrid(item, &style);
@@ -539,9 +538,10 @@ pub(crate) fn position_items(
     let mut row_baselines: HashMap<usize, BaselineGroup> = HashMap::new();
     let mut col_baselines: HashMap<usize, BaselineGroup> = HashMap::new();
 
+    // A spanning item shares the first track it occupies (CSS Align 3 §9.2).
     for item in items {
-        let align_bl = item.align == AlignItems::Baseline && item.row_span == 1;
-        let justify_bl = item.justify == AlignItems::Baseline && item.col_span == 1;
+        let align_bl = item.align == AlignItems::Baseline;
+        let justify_bl = item.justify == AlignItems::Baseline;
         if !align_bl && !justify_bl {
             continue;
         }
@@ -561,14 +561,43 @@ pub(crate) fn position_items(
         baseline_items.insert(item.entity, measured);
     }
 
+    // CSS Grid 2 §11.6, CSS Align 3 §9.1. LayoutBox exposes the first
+    // baseline from the physical top. The Y axis runs through rows in
+    // horizontal writing and columns in vertical writing. There are no
+    // last-baseline groups yet (#11-last-baseline-alignment-missing).
+    let mut first = None;
+    let mut place = |dom: &mut EcsDom, item: &GridItem, input: &LayoutInput<'_>, top: f32| {
+        let lb = env.dispatch.layout(dom, item.entity, input).layout_box;
+        let (track, cell, alignment) = if is_horizontal_wm {
+            (item.row_start, item.col_start, item.align)
+        } else {
+            (item.col_start, item.row_start, item.justify)
+        };
+        // In the first occupied track prefer a participant, then a natural
+        // baseline, then synthesis. Auto margins already cancel participation.
+        // Ties within a cell retain order-modified document order.
+        let source = match (alignment, lb.first_baseline) {
+            (AlignItems::Baseline, _) => BaselineSource::Participant,
+            (_, Some(_)) => BaselineSource::Natural,
+            (_, None) => BaselineSource::Synthesized,
+        };
+        let key = (track, source, cell);
+        if first.is_none_or(|(best, _)| key < best) {
+            first = Some((key, top + item_baseline(&lb, false)));
+        }
+    };
+
     for item in items {
         // Compute the grid area rectangle.
         // CSS Grid §7.1: column tracks = inline axis, row tracks = block axis.
         // In horizontal: column → X, row → Y.
         // In vertical: column → Y (inline axis), row → X (block axis).
         let rect = placement.area(item);
+        // Add the local alignment offset only after subtracting page
+        // origins, so a fractional baseline survives a page translation.
+        let area_top = rect.origin.y - placement.content_origin.y;
         if let Some(input) = start_input(dom, item, placement, env, rect) {
-            env.dispatch.layout(dom, item.entity, &input);
+            place(dom, item, &input, area_top);
             continue;
         }
         let (area_width, area_height) = (rect.size.width, rect.size.height);
@@ -631,11 +660,7 @@ pub(crate) fn position_items(
             item.block_safety,
             row_size - outer_block,
             outer_block,
-            if item.row_span == 1 {
-                row_baselines.get(&item.row_start)
-            } else {
-                None
-            },
+            row_baselines.get(&item.row_start),
         );
         let inline_offset = axis(
             is_horizontal_wm,
@@ -644,11 +669,7 @@ pub(crate) fn position_items(
             item.inline_safety,
             col_size - outer_inline,
             outer_inline,
-            if item.col_span == 1 {
-                col_baselines.get(&item.col_start)
-            } else {
-                None
-            },
+            col_baselines.get(&item.col_start),
         );
         let (x_offset, y_offset) = if is_horizontal_wm {
             (inline_offset, block_offset)
@@ -665,29 +686,16 @@ pub(crate) fn position_items(
             subgrid: subgrid.as_ref(),
             ..measured
         };
-        env.dispatch.layout(dom, item.entity, &final_input);
+        place(dom, item, &final_input, area_top + y_offset);
     }
+    first.map(|(_, baseline)| baseline)
+}
 
-    // Grid container baseline (CSS Grid 2 §11.6):
-    // Use the shared baseline of the first row if baseline alignment was used,
-    // otherwise fall back to the first item in row 0's baseline from final layout.
-    if let Some(first_row_bl) = row_baselines.get(&0) {
-        Some(first_row_bl.maximum)
-    } else {
-        // Find first item placed in row 0 (not source-order first).
-        items
-            .iter()
-            .find(|i| i.row_start == 0)
-            .and_then(|first_item| {
-                dom.world()
-                    .get::<&LayoutBox>(first_item.entity)
-                    .ok()
-                    .and_then(|lb| {
-                        lb.first_baseline
-                            .map(|bl| lb.content.origin.y - content_y + bl)
-                    })
-            })
-    }
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum BaselineSource {
+    Participant,
+    Natural,
+    Synthesized,
 }
 
 // ---------------------------------------------------------------------------

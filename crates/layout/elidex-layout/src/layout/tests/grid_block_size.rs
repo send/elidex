@@ -20,6 +20,7 @@ use super::*;
 use std::fmt::Write as _;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+mod baseline;
 mod content_alignment;
 mod flexible_tracks;
 mod free_space;

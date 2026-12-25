@@ -214,6 +214,12 @@ impl FlexItem {
             && !self.margin_cross_end_auto
     }
 
+    fn participates_in_baseline(&self) -> bool {
+        self.align == AlignItems::Baseline
+            && !self.margin_cross_start_auto
+            && !self.margin_cross_end_auto
+    }
+
     /// Returns the item's baseline for alignment, or a synthesized baseline
     /// at the border-box bottom (CSS Flexbox §9.4) when no intrinsic baseline exists.
     pub(crate) fn baseline_or_synthesized(&self) -> f32 {

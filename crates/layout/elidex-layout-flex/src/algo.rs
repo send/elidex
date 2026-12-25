@@ -106,10 +106,25 @@ pub(crate) fn layout_items_cross(
     env: &LayoutEnv<'_>,
 ) {
     for item in items.iter_mut() {
-        // Optimization: skip layout if the item has an explicit cross size.
-        // The cross size is known without layout, avoiding a redundant pass.
         if let Some(explicit_cross) = item.preferred_cross {
             item.final_cross = explicit_cross + item.pb_cross;
+            // CSS Flexbox 1 §9.4. A definite size does not determine the
+            // baseline. Probe at the resolved dimensions before the line
+            // reads its participants, just as for auto-sized items.
+            if ctx.horizontal && item.participates_in_baseline() {
+                let probe = LayoutEnv {
+                    is_probe: true,
+                    ..*env
+                };
+                relayout_item_at_position(
+                    dom,
+                    item,
+                    ctx,
+                    Point::ZERO,
+                    EdgeSizes::default(),
+                    &probe,
+                );
+            }
             continue;
         }
         let child_containing = if ctx.horizontal {
@@ -176,11 +191,7 @@ pub(crate) fn compute_line_cross_sizes(
             // the tallest baseline-above and tallest baseline-below portions.
             let baseline_below = items[s..e]
                 .iter()
-                .filter(|i| {
-                    i.align == AlignItems::Baseline
-                        && !i.margin_cross_start_auto
-                        && !i.margin_cross_end_auto
-                })
+                .filter(|i| i.participates_in_baseline())
                 .map(|i| (i.final_cross + i.margin_cross) - i.baseline_or_synthesized())
                 .fold(0.0_f32, f32::max);
             normal_max.max(line_bl + baseline_below)
@@ -228,7 +239,7 @@ fn cross_align_offset(
     let free = line_cross - (item.final_cross + item.margin_cross);
     let flow_start = ctx.reversed_cross();
     // CSS Flexbox §9.4: keep the shared first baseline on horizontal lines.
-    if item.align == AlignItems::Baseline && ctx.horizontal {
+    if item.participates_in_baseline() && ctx.horizontal {
         return (line_max_baseline - item.baseline_or_synthesized()).max(0.0);
     }
     // CSS Align 3 §4.4: safe overflow falls back to flow-start.

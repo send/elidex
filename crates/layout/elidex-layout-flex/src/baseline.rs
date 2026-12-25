@@ -1,7 +1,6 @@
 //! Baseline alignment helpers for flex layout (CSS Flexbox §9.4).
 
 use elidex_ecs::EcsDom;
-use elidex_plugin::AlignItems;
 
 use super::FlexContext;
 use super::FlexItem;
@@ -12,7 +11,7 @@ use super::FlexItem;
 /// so it can be compared directly across items in the same line.
 pub(crate) fn read_item_baselines(dom: &mut EcsDom, items: &mut [FlexItem], ctx: &FlexContext) {
     for item in items.iter_mut() {
-        if item.align != AlignItems::Baseline {
+        if !item.participates_in_baseline() {
             continue;
         }
         if let Ok(child_lb) = dom.world().get::<&elidex_plugin::LayoutBox>(item.entity) {
@@ -48,11 +47,7 @@ pub(crate) fn compute_line_baselines(
             }
             items[s..e]
                 .iter()
-                .filter(|i| {
-                    i.align == AlignItems::Baseline
-                        && !i.margin_cross_start_auto
-                        && !i.margin_cross_end_auto
-                })
+                .filter(|i| i.participates_in_baseline())
                 // CSS Flexbox §9.4: synthesized baseline = border-box bottom
                 // from margin-box cross-start = margin_cross_start + final_cross.
                 .map(FlexItem::baseline_or_synthesized)
