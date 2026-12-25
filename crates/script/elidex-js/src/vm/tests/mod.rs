@@ -53,6 +53,7 @@ mod tests_collections;
 mod tests_console;
 mod tests_const_store;
 mod tests_construct_isconstructor;
+mod tests_cookie_origin;
 mod tests_cookie_referrer;
 mod tests_core_eval;
 mod tests_coroutine_creation_gc;
