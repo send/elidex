@@ -22,7 +22,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for run in 51376092076 51640622732 51694963823; do
+          for run in 51694963823; do
             gh run download "$run" -R "$GITHUB_REPOSITORY" -D "builds/$run"
           done
           find builds -name hello -exec chmod 755 {} + -exec sha256sum {} +
