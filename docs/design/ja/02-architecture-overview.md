@@ -47,7 +47,7 @@ elidex/
 │   ├── elidex-script-session/ # ScriptSession: 統一的なScript ↔ ECS境界
 │   │                          #   同期操作、操作順の効果の引き渡し、エンティティの番号
 │   ├── elidex-js/            # 自前JSエンジン（ES2020+コア、Rust製）
-│   ├── elidex-js-compat/     # ESレガシーセマンティクス（Annex B、var quirks）
+│   │                          #   LegacySemanticsはこのクレートのモジュールとフィーチャー（第14章）
 │   ├── elidex-js/ # Boaブリッジ（Phase 1-3フォールバック）
 │   ├── elidex-wasm-runtime/  # wasmtime統合
 │   └── elidex-dom-host/      # 共有DOMホスト関数（JS + Wasm）

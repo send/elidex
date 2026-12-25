@@ -47,7 +47,7 @@ elidex/
 │   ├── elidex-script-session/ # ScriptSession: unified Script ↔ ECS boundary
 │   │                          #   Synchronous operations, ordered effects, entity handles
 │   ├── elidex-js/            # Self-built JS engine (ES2020+ core, Rust)
-│   ├── elidex-js-compat/     # ES legacy semantics (Annex B, var quirks)
+│   │                          #   LegacySemantics is a module and a feature of this crate (Chapter 14)
 │   ├── elidex-js/ # Boa bridge (Phase 1-3 fallback)
 │   ├── elidex-wasm-runtime/  # wasmtime integration
 │   └── elidex-dom-host/      # Shared DOM host functions (JS + Wasm)

@@ -112,7 +112,7 @@ Harden for daily use. Security audit, cross-platform support, WebWorkers, Servic
 | First deprecation cycle (data-driven) | 2 weeks | Crawler re-run |
 | elidex-js bytecode compiler + interpreter (Stage 2) | 8 weeks | elidex-js parser |
 | elidex-js inline caches + hidden classes (Stage 3) | 6 weeks | Bytecode interpreter |
-| ES legacy compat layer (elidex-js-compat: Annex B, var quirks) | 4 weeks | elidex-js core |
+| ES legacy compat layer (modules and a feature of elidex-js: LegacySemantics, AnnexB) | 4 weeks | elidex-js core |
 | LLM runtime fallback (elidex-llm-runtime) integration | **Paused (2026-03-05)** | Fine-tuned model, tolerant parser |
 | Offline rule generation pipeline (LLM → rule-based parser) | **Paused (2026-03-05)** | LLM runtime, crawler corpus |
 
