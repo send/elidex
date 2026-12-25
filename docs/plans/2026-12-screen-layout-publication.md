@@ -9,7 +9,7 @@ Changed against 80e547fc8: the rule now covers every component that layout write
 1. **The rule.** At the end of a screen pass a node holds only layout output that a definitive placement of this pass wrote. Inside a pass, layout reads and moves only output written in this pass. A pass over unchanged inputs gives the result of the pass before.
 2. **One mark, two facts.** `ScreenGeneration` alone is not enough. A reader in the middle of a pass needs "written in this pass, by a probe or not", because a probe reads its own scratch boxes. The sweep needs "the value that is there was written by a definitive placement", because a box that only a probe wrote must not be published. One component per node, `LayoutStamp` (NEW), carries the pass number and both facts as two bit sets with one bit per output type. It replaces `ScreenGeneration`. There is no mark per component type and no separate insert or removal of a mark.
 3. **One mechanism for all six output types** (§1.1). The pass number is the logical clear of all node output, as `clear` of `FragmentTree` is for fragments. The sweep makes that clear physical for the readers that run after the pass.
-4. **A probe that writes over, moves or removes a placed value takes the placed bit away** (§1.0). The value is scratch now. A later definitive placement sets the bit again. So scratch is never published; a layout that ends on a probe loses the box and a test sees it (cell K3), where main publishes the probe's position. `sweep_output` holds `debug_assert_eq!(demoted, 0)`, so every test that lays out a screen page (layout, render, shell) checks that no layout ends on a probe, not the pages of §4 alone. CI runs no WPT pages today.
+4. **A probe that writes over or removes a placed value takes the placed bit away, and a probe never moves a placed value** (§1.0). The value is scratch now. A later definitive placement sets the bit again. So scratch is never published; a layout that ends on a probe loses the box and a test sees it (cell K3), where main publishes the probe's position. `sweep_output` holds `debug_assert_eq!(demoted, 0)`, so every test that lays out a screen page (layout, render, shell) checks that no layout ends on a probe, not the pages of §4 alone. CI runs no WPT pages today.
 5. **Paged layout starts a pass of its own, and its output is never swept** (C4). `layout_pages_with_tokens` calls `begin_layout_pass` (NEW) where it clears the fragments today, after the early return for an empty page area, and then removes all output of earlier passes with `sweep_output`: nothing is placed in the new pass yet, so everything is old. So neither layout nor paint of a printed page reads screen output. The pages of one run share the pass number, as `layout_page_entry` lays them out again. The next screen pass sees print output as old: nothing has to clear marks at screen entry.
 6. **The filter in `collect` of `ScreenGeometry` goes.** After the sweep an old box does not exist, so the seam needs no second rule. `screen_geometry()` stays the seam for readers outside layout.
 7. **Removals inside a pass stay** (`clear_inline_flows`, the `InColumn` and `ColumnFlowSlice` removals, `drop_unplaced`, the one-line case in `assign_inline_layout_boxes`). They replace output between two measurements of one pass. The sweep is the one place that removes what a pass did not make.
@@ -45,14 +45,18 @@ A stamp of an earlier pass counts as three empty sets: the first write or remova
 
 | Operation | written | placed | demoted |
 |---|---|---|---|
-| `put_output`, probe | set | cleared | set if it was placed |
+| `put_output`, probe | set | cleared | set if it was placed, else unchanged |
 | `put_output`, definitive | set | set | cleared |
-| `output_mut`, probe (only on a written value) | — | cleared | set if it was placed |
-| `output_mut`, definitive | — | — | — |
-| `take_output`, probe | cleared | cleared | set if it was placed |
-| `take_output`, definitive | cleared | cleared | cleared |
+| `output_mut`, probe | gives a value that is written and not placed; nothing changes. A placed value is not given | | |
+| `output_mut`, definitive | gives a written value; nothing changes | | |
+| `take_output`, probe | cleared | cleared | set if it was placed, else unchanged |
+| `take_output`, definitive, also when there is no component | cleared | cleared | cleared |
+
+A probe moves only what probes wrote. `publish_relative_offset` moves all children of a box, also those that an earlier column placed and that no later layout places again: with `overflow: hidden; position: relative; top: 5px` on a box that breaks between two children, the second column's probe reaches the first child. If a probe's move took the placed bit, that child would lose its box (cell CONT). That the definitive layouts of the columns each move it is `#11-relative-offset-applied-once-per-column`.
 
 A definitive move does not place: a node that only a probe laid out is not published because its parent moved. Definitive, probe, definitive on one node is normal (a break taken earlier lays a child out again in the next column) and ends with demoted cleared. `sweep_output` counts demoted from the stamps, so a placed value that a probe removed is counted too.
+
+Who passes what: `clear_inline_flows` and `drop_unplaced` gain a parameter (`env.is_probe`, the table's `input.is_probe`); the `InColumn` removals are definitive, as they are gated today; the `ColumnFlowSlice` removals pass `is_probe` of the input or environment they run in, in `fill_columns_sequential` that of `col_input` and not its parameter `probe`, which is false below an ancestor's probe.
 
 ### §1.1 Every component that layout writes on a node
 
@@ -105,13 +109,13 @@ Counts: `git grep -n -w set_layout_box -- crates/layout ':!*/tests/*' ':!*tests.
 | C1 | `assign_inline_layout_boxes`, `inline/pack/boxes.rs` | boxes are written anew in every pass and one line removes the rectangles: done | what is left of the slot: an element that inline layout no longer reaches, or reaches without content, keeps box and rectangles. The sweep removes them (cells N1, N2); closes `#11-inline-relayout-box-staleness` |
 | C2 | the same function; its caller `layout_inline_context_fragmented`, `inline/mod.rs` | the skip key is `atomics`, the map that `atomic::layout_atomic_items` of that call returned: done | unchanged, never the stamp. The `begun` arm asks `output` and so skips in fewer cases than main, never in more. The function gains `Placement` |
 | C3 | the readers after the pass, §1.2 | read the raw box | cells R1 to R4, or the reason in §4 (`scrollIntoView`) |
-| F2 (PM 1915) | `assign_inline_layout_boxes` | an element with `display: contents` inside an inline gets a box in every pass, so no sweep takes it | it gets no box and no line rectangles; its text stays. `position` on it is `#11-inline-contents-element-treated-as-box` (cell A3) |
+| F2 (PM 1915) | `assign_inline_layout_boxes` | an element with `display: contents` inside an inline gets a box in every pass, so no sweep takes it | it gets no box and no line rectangles. CSS Display 3 §2.5 replaces the element by its contents, so its text is recorded for the nearest ancestor in the run that has a box, where a new page without the element records it; otherwise the text would count for no scroll extent. `position` on it is `#11-inline-contents-element-treated-as-box` (cell A3) |
 | C4 | `layout_pages_with_tokens`, `layout/mod.rs`; `screen_layout_pass` | print writes with the screen's number | §0.5; cell K4 |
 
 ### §1.4 Two readers that get their value first (Layout agrees, 12-25)
 
-- **Baseline of a flex item.** `layout_items_cross` skips an item with a definite cross size, and `collect_flex_items` measures no item with a definite main size and no automatic minimum. `read_item_baselines` then reads the box of the pass before: main is wrong in the first frame and right from the second. The item is no longer skipped if its baseline is used: horizontal container, `align` baseline, no auto cross margin. One predicate says this, here and in `compute_line_baselines`. `final_cross` stays the definite size. Pinned layout counts may change only on pages with such an item; anything else stops the work and goes to Layout. Cost: one more probe per nesting level; the count of a page with six nested baseline containers is recorded.
-- **Bottom caption of a table that breaks in a multicol.** `layout_table` lays it out only without a break token and not in a continuation, so never in a broken table; only the probe of the unbroken height does, and main paints that box. The condition "not a continuation" goes: the last fragment places it. A caption that does not fit in the rest of the column is `#11-resumed-flex-grid-table-one-row-per-fragment`'s.
+- **Baseline of a flex item.** `layout_items_cross` skips an item with a definite cross size, and `collect_flex_items` measures no item with a definite main size and no automatic minimum. `read_item_baselines` then reads the box of the pass before: main is wrong in the first frame and right from the second. The item is no longer skipped if its baseline is used: horizontal container, `align` baseline, no auto cross margin. One predicate says this, here, in `compute_line_baselines`, `compute_line_cross_sizes` and `cross_align_offset`. `final_cross` stays the definite size. Pinned layout counts may change only on pages with such an item; anything else stops the work and goes to Layout. Cost: one more probe per nesting level; the count of a page with six nested baseline containers is recorded.
+- **Bottom caption of a table that breaks in a multicol.** `layout_table` lays it out only without a break token and not in a continuation, so never in a broken table; only the probe of the unbroken height does, and main paints that box. The condition "not a continuation" goes: the last fragment places it, in a multicol and on a printed page. A caption that does not fit in the rest of the column is `#11-resumed-flex-grid-table-one-row-per-fragment`'s.
 
 ## §2. Coupled invariants
 
@@ -130,7 +134,7 @@ Counts: `git grep -n -w set_layout_box -- crates/layout ':!*/tests/*' ':!*tests.
 | I-read × I-probe | a probe reads what it wrote; C2's second definitive measurement | `written` is set by any write; the inline skip key is not the stamp | D1 control, N3 |
 | I-read × I-phase | print reads a box of the screen pass | print has its own pass number, and nothing old is there | K4 |
 | I-read × I-same | a continued inline fragment asks for the box of the fragment before | it is of this pass or absent (L-C) | N3 |
-| I-probe × I-phase | a probe inside print | the same bits as on screen; print is not swept, so they are not read | K5 |
+| I-probe × I-phase | a probe inside print | the same bits as on screen; print is not swept, so they are not read | K5; K4's page runs probes |
 | I-probe × I-same | the same probes run in both passes | equal stamps and values | S1 |
 | I-phase × I-same | screen, print, screen | the second screen pass equals a new page | K4 |
 
@@ -150,7 +154,7 @@ Counts: `git grep -n -w set_layout_box -- crates/layout ':!*/tests/*' ':!*tests.
 | Resize Observer 1 §3.4.8 Calculate box size, given target and observed box | step 3 (with §3.3.1) | target has a box; has none | none; input only | ✓ | yes |
 | Intersection Observer §3.2.10 Run the Update Intersection Observations Steps | steps 2.2.7, 2.2.11 | bounding box of a target with a box; without | none; input only | partial: what a target without a box counts as is the observer crate's rule, not pinned here | yes |
 | WHATWG HTML §2.5.7 Lazy loading attributes | resume when intersecting | pending frame with a box; without | none; input only | partial: the same | yes |
-| CSS Flexible Box Layout 1 §9.4 Cross Size Determination | step 1 | an item is laid out for its cross size; its baseline comes from that layout | the shared predicate (NEW) in `layout_items_cross` | ✓ | yes |
+| CSS Flexible Box Layout 1 §9.4 Cross Size Determination | step 1 | an item is laid out for its cross size; its baseline comes from that layout | the shared predicate (NEW) in `layout_items_cross` | partial: as on main, items whose inline axis is not parallel to the main axis are aligned too (step 2.1 leaves them out) | yes |
 | CSS Tables 3 §3.11 Positioning of cells, captions and other internal table boxes | position of a caption | bottom caption of a broken table | `layout_table` | partial: see §1.4 | yes |
 
 **Breadth**: K=8, M=11. **Split decision**: one PR (PM 3451). The rows are consequences of one lifetime rule; a split would land a sweep whose readers still read old output in the pass, or a reading function with nothing that removes.
@@ -161,7 +165,7 @@ Every row is reached by a script that changes `display`, `columns` or text, or r
 
 ## §4. Cells
 
-Tests first: each is written and run on main before the fix. One that is not red is dropped and reported, unless marked control. "New page" means: build a page from the final state as markup, run one frame, and compare the display list text, `ScreenContentExtent` and the boxes from `screen_geometry()`. "Again" means a further frame without a change gives equal output and, from commit 2 on, `stale == 0`. No cell states a value that a spec does not give or that main has wrong: it compares with a page that had the final state from the start.
+Tests first: each is written and run on main before the fix. One that is not red is dropped and reported, unless marked control. "New page" means: build a page from the final state as markup, run one frame, and compare the display list text, `ScreenContentExtent` and the boxes from `screen_geometry()`. "Again" means a further frame without a change gives equal output and, from commit 3 on, `stale == 0`. No cell states a value that a spec does not give or that main has wrong: it compares with a page that had the final state from the start.
 
 | Cell | Input | Expected | On main (by reading) | Mutants killed |
 |---|---|---|---|---|
@@ -169,25 +173,26 @@ Tests first: each is written and run on main before the fix. One that is not red
 | B2 | loaded `srcdoc` iframe; its parent `display: none` for two frames, then shown | none of the six components on the parent's subtree while hidden; `principal_fragment(iframe)` some, none, none, some; new page | red for the components; the seam part is a control (none since #1120) | no sweep; sweep of boxes only |
 | A1 (L-A) | `<div style="height:5000px">` becomes `display: contents` | new page | red: extent keeps 5000 | extent read before the sweep |
 | A2 (L-B, S3) | A1 inside `position: relative; top: 10px` | new page; again | red: extent grows 10px per frame | no sweep |
-| A3 (F2) | `display: contents` on a span: a direct child of a block, and nested in a span with text around | no `LayoutBox`, no line rectangles, in every frame; the text paints as on main | nested: red; direct: control | condition removed |
+| A3 (F2) | `display: contents` on a span: a direct child of a block, and nested in a span with text around | no `LayoutBox`, no line rectangles, in every frame, with the style there from the start; box of the outer span, scroll extent and painted text equal the page with the text directly in the outer span | nested: red; direct: control | condition removed; text recorded for no element |
+| CONT | `columns:2; column-fill:auto; height:100px` around a box with `overflow:hidden; position:relative; top:5px` and two children of 60px; the same with a span over lines instead of the first child | the first child (the span) has a box and its line rectangles after the sweep; demoted 0 | control: main keeps the box | a probe's move takes the placed bit |
 | SL | a child of a shadow host that loses its slot; a subtree that leaves the flat tree (`attachShadow` on its parent, no slot); children in normal flow | new page; none of the six components on them | red | sweep keyed on the flat tree or on connection |
-| D1 (L-D) | `<div style="columns:2"><span style="overflow:hidden">lines</span><p>…</p></div>`, span emptied | column height of a new page. Control: a block with `overflow: hidden` and a fixed height, taller than the balanced text, is the column height | red: old height is the lower bound | raw read in `find_tallest_monolithic`; `output` asks the placed bit |
+| D1 (L-D) | `<div style="columns:2"><span style="overflow:hidden">lines</span><p>…</p></div>`, span emptied | column height of a new page. Control: a block with `overflow: hidden` and a fixed height, taller than the balanced text, is the column height | red: old height is the lower bound | raw read in `find_tallest_monolithic` |
 | E1 (L-E, S4) | relative parent; `<div id=d>text</div>` becomes `display: flex` | new page; again | red: old text painted, 10px further per frame | sweep without `InlineFlow` |
 | F1 (L-F) | `columns: 2` with a column rule becomes `columns: auto` | new page: no rule | red | sweep without `MulticolInfo` |
 | N1 | a span over three lines becomes `display: none` (PM 2119) | no `InlineClientRects`, no box; shown again: new page | red | sweep without line rectangles |
 | N2 | the same span, emptied | box and line rectangles of a new page | red | sweep keyed on "has a stamp" |
 | N3 | control: an inline moved between frames; three lines to one; inline to atomic; two definitive fills of a balanced multicol with a broken inline | new coordinates and a box in an unchanged third frame; no old line list; new page | green | inline skip keyed on the stamp; sweep removes placed output |
 | K1 | unit: `put_output` as probe only | swept | new function | placed bit set by a probe |
-| K3 | unit: definitive, then probe by write, by move and by removal: demoted counted, read before the assertion. The assertion holds on every page above, on the census page, and on a float with an orthogonal child in a multicol | as said | new function | probe keeps the placed bit |
-| K5 | unit: §1.0's table, each operation with each `Placement` on: nothing, a probe's value, a placed value, a value of an earlier pass (`output`, `output_mut`, `take_output` give none) | the table | new function | any cell of the table changed; `output_mut` or `take_output` returns old values |
+| K3 | unit: definitive, then probe by write and by removal: demoted counted, read before the assertion; by move: value and bits unchanged. The assertion holds on every page above, on the census page, and on a float with an orthogonal child in a multicol | as said | new function | probe keeps the placed bit |
+| K5 | unit: §1.0's table, each operation with each `Placement` on: nothing, a probe's value, a placed value, a probe's value over a placed one, a placed value that a probe removed, a value of an earlier pass (`output`, `output_mut`, `take_output` give none) | the table | new function | any cell of the table changed; `output_mut` or `take_output` returns old values |
 | K6 | content past `MAX_OVERFLOW_COLUMNS` | no box; `scratch` equal in two frames, `stale == 0` | red: painted at the measured place | one count for both kinds |
-| BL | horizontal flex, `align-items: baseline`, two items, one `width:100px; min-width:0; height:50px` with text | first frame and second equal; the text baselines of both items are equal | red: the first frame differs | item skipped; `output` not used |
-| CAP | a table with a bottom caption that breaks between rows in a multicol, `column-fill: auto` and `balance` | caption below the last row in the last column; again | red | condition kept |
-| K4 (C4) | screen, print, screen in one World; one element in print only, one on screen only; `columns` with a rule on screen only; a block on screen that is `display: contents` in print | the printed pages equal those of a World that had no screen frame; `screen_geometry()` is none after print; then the screen frame equals a new page | red: the rule is printed, the subtree is lost | print without `begin_layout_pass` or without its removal; print's output swept |
+| BL | horizontal flex, `align-items: baseline`, two items, one `width:100px; min-width:0; height:50px` with text | first frame and second equal; the text baselines of both items are equal | red: the first frame differs | item skipped |
+| CAP | a table with a bottom caption that breaks between rows in a multicol, `column-fill: auto` and `balance`; a table over two printed pages | caption below the last row in the last column; again | red | condition kept |
+| K4 (C4) | screen, print, screen in one World; the page has a flex item with text, so probes run in print; one element in print only, one on screen only; `columns` with a rule on screen only; a block on screen that is `display: contents` in print | the printed pages equal those of a World that had no screen frame; `screen_geometry()` is none after print; then the screen frame equals a new page | red: the rule is printed, the subtree is lost | print without `begin_layout_pass` or without its removal |
 | R1 | `ResizeObserver` on a sized box; ancestor hidden two frames, shown | one record 0×0, then one with the size | red (predicted from the raw read only) | no sweep |
 | R2 | `IntersectionObserver`, threshold 0.5, same steps | the record after hiding equals the first record of a page whose target was hidden from the start; then as when shown there | red (predicted) | no sweep |
 | R3 | pending lazy iframe moved into the viewport while its parent is hidden | loads in the same frame as on a page whose parent was hidden from the start | red (predicted) | no sweep |
-| R4 | `getBoundingClientRect` of an element in a subtree that was hidden, by script | the answer of a page on which it was hidden from the start | red | no sweep |
+| R4 | `getBoundingClientRect` of an element in a subtree that was hidden | the answer of a page on which it was hidden from the start (the handler is called directly: page scripts cannot reach it yet) | red | no sweep |
 | S1 | census page and every page above | again | green for unchanged pages | stamp not renewed; counts not zero |
 | C1 | `layout_output_census` (§1.1) | no unlisted type | new test | a raw insert of an unlisted type |
 
@@ -197,7 +202,7 @@ If the assertion fails on any page, a definitive layout ends on a probe: stop an
 
 ## §5. Commits, files, checks
 
-1. **Tests**: the cells that need no new function (all but K1, K3, K5, C1 and the counts), in `crates/shell/elidex-shell/src/pass_output_tests.rs` (NEW), and in `crates/layout/elidex-layout/src/layout/tests/pass_output.rs` (NEW) where no page is needed; red ones recorded with their output on main.
+1. **Tests**: the cells that need no new function (all but K1, K3, K5, C1 and the counts), in `crates/shell/elidex-shell/src/pass_output_tests.rs` (NEW), as all of them build pages; red ones recorded with their output on main.
 2. **The two readers of §1.4, and F2.** Green: BL, CAP, A3.
 3. **The one place that removes**: `layout_output.rs` with the stamp, `put_output`, `output_mut`, `take_output`, `begin_layout_pass`, `sweep_output`; all writers, movers and removers moved; the three old functions and the seam's filter deleted; the paged entry; K1, K3, K5, C1 and the counts added. Green: B1, B2, A1, A2, SL, E1, F1, N1, N2, K1, K3 to K6, R1 to R4, C1.
 4. **The reading function**: the plain reads of §1.2 moved to `output`; wire #5 for the six types, complete from here. Green: D1. L-B, L-C and L-E have no page cell of their own: after commit 3 the old output is gone at the end of the same pass. K5 holds the functions.
