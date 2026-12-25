@@ -527,6 +527,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn fetch_redirect_step_order() {
+        let transport = HttpTransport::with_config(crate::transport::TransportConfig {
+            allow_private_ips: true,
+            ..Default::default()
+        });
+        for (response, expected) in [
+            (b"HTTP/1.1 302 Found\r\nLocation: ftp://example.test/\r\nContent-Length: 0\r\n\r\n".as_slice(), NetErrorKind::SsrfBlocked),
+            (b"HTTP/1.1 302 Found\r\nLocation: https://user@example.test/\r\nContent-Length: 0\r\n\r\n".as_slice(), NetErrorKind::TooManyRedirects),
+        ] {
+            let port = spawn_one_shot(response).await;
+            let mut request = get_request(&format!("http://127.0.0.1:{port}/"));
+            request.mode = RequestMode::Cors;
+            request.origin = Some(elidex_plugin::SecurityOrigin::from_url(&request.url));
+            let error = follow_redirects(&transport, request, 0, None, None).await.unwrap_err();
+            assert_eq!(error.kind, expected);
+        }
+    }
+
+    #[tokio::test]
     async fn redirect_mode_error_rejects_3xx() {
         use crate::transport::TransportConfig;
         let port = spawn_one_shot(
