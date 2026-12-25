@@ -183,8 +183,24 @@ impl VmInner {
             cancelable: event.cancelable,
             composed: event.composed,
         };
+        g.seed_dispatch_payload(&event.payload, &mut state);
+        state.data.visit_values(|value| g.stack.push(value));
+        if let Some(related) = state.related.object() {
+            g.stack.push(JsValue::Object(related));
+        }
+        let kind = event_kind(state, type_sid, init, event.flags, passive);
+        let id = g.publish_event(layout, prototype, kind, slots);
+        if !event.composed_path.is_empty() {
+            g.stack.push(JsValue::Object(id));
+            g.seed_composed_path(id, &event.composed_path);
+        }
+        id
+    }
+
+    /// Convert host fields once before the caller roots and publishes the event.
+    fn seed_dispatch_payload(&mut self, payload: &EventPayload, state: &mut EventState) {
         if matches!(
-            event.payload,
+            payload,
             EventPayload::Mouse(_)
                 | EventPayload::Wheel(_)
                 | EventPayload::Keyboard(_)
@@ -192,14 +208,34 @@ impl VmInner {
                 | EventPayload::Input(_)
                 | EventPayload::Composition(_)
         ) {
-            state.view = JsValue::Object(g.global_object);
+            state.view = JsValue::Object(self.global_object);
             state.detail = EventDetail::Ui(elidex_plugin::UiEventData::default());
         }
-        match &event.payload {
+        match payload {
+            EventPayload::Message(message) => {
+                let fields = elidex_plugin::MessageEventData {
+                    data: JsValue::String(self.strings.intern(&message.data)),
+                    origin: self.strings.intern(&message.origin),
+                    last_event_id: self.strings.intern(&message.last_event_id),
+                };
+                let ports = JsValue::Object(self.create_array_object(Vec::new()));
+                state.data = EventData::Message {
+                    fields,
+                    source: JsValue::Null,
+                    ports,
+                };
+            }
+            EventPayload::CloseEvent(close) => {
+                state.data = EventData::Close(elidex_plugin::CloseEventData {
+                    code: close.code,
+                    reason: self.strings.intern(&close.reason),
+                    was_clean: close.was_clean,
+                });
+            }
             EventPayload::Keyboard(k) => {
                 state.data = EventData::Keyboard(elidex_plugin::KeyboardEventData {
-                    key: g.strings.intern(&k.key),
-                    code: g.strings.intern(&k.code),
+                    key: self.strings.intern(&k.key),
+                    code: self.strings.intern(&k.code),
                     location: k.location,
                     ctrl_key: k.ctrl_key,
                     shift_key: k.shift_key,
@@ -212,8 +248,8 @@ impl VmInner {
             EventPayload::Input(i) => {
                 state.data = EventData::Input(
                     elidex_plugin::InputEventData {
-                        data: i.data.as_deref().map(|data| g.strings.intern(data)),
-                        input_type: g.strings.intern(&i.input_type),
+                        data: i.data.as_deref().map(|data| self.strings.intern(data)),
+                        input_type: self.strings.intern(&i.input_type),
                         is_composing: i.is_composing,
                     },
                     JsValue::Null,
@@ -221,7 +257,7 @@ impl VmInner {
             }
             EventPayload::Composition(c) => {
                 state.data = EventData::Composition(elidex_plugin::CompositionEventData {
-                    data: g.strings.intern(&c.data),
+                    data: self.strings.intern(&c.data),
                 });
             }
             EventPayload::Clipboard(_) => state.data = EventData::Clipboard(JsValue::Null),
@@ -239,20 +275,12 @@ impl VmInner {
             }
             EventPayload::Focus(data) => {
                 if let Some(node) = data.related_target.and_then(elidex_ecs::Entity::from_bits) {
-                    let wrapper = g.create_element_wrapper(node);
-                    g.stack.push(JsValue::Object(wrapper));
+                    let wrapper = self.create_element_wrapper(node);
                     state.related = RelatedTarget::Node(node, wrapper);
                 }
             }
             _ => {}
         }
-        let kind = event_kind(state, type_sid, init, event.flags, passive);
-        let id = g.publish_event(layout, prototype, kind, slots);
-        if !event.composed_path.is_empty() {
-            g.stack.push(JsValue::Object(id));
-            g.seed_composed_path(id, &event.composed_path);
-        }
-        id
     }
 
     /// Construct returns a new branded Event. A preallocated receiver can also
@@ -284,6 +312,26 @@ impl VmInner {
         slots.push(self.trust_accessor());
         slots.extend(payload);
         self.publish_event(layout, prototype, kind, slots)
+    }
+
+    /// Allocate a script event or a trusted UA event with a typed payload.
+    pub(super) fn typed_event(
+        &mut self,
+        construction: Option<(JsValue, super::super::value::CallMode)>,
+        type_sid: StringId,
+        init: EventInit,
+        layout: EventLayout,
+        data: EventData,
+    ) -> ObjectId {
+        let mut roots = self.push_stack_scope();
+        data.visit_values(|value| roots.stack.push(value));
+        let id = if let Some((this, mode)) = construction {
+            roots.create_fresh_event_object(this, type_sid, init, layout, Vec::new(), false, mode)
+        } else {
+            roots.ua_event(type_sid, init, layout, Vec::new())
+        };
+        roots.event_state_mut(id).data = data;
+        id
     }
 
     pub(super) fn ua_event(

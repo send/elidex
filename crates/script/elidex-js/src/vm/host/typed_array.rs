@@ -49,7 +49,9 @@
 #![cfg(feature = "engine")]
 
 use super::super::coerce;
-use super::super::value::{ElementKind, JsValue, NativeContext, ObjectId, ObjectKind, VmError};
+use super::super::value::{
+    ElementKind, ElementKindExt, JsValue, NativeContext, ObjectId, ObjectKind, VmError,
+};
 use super::super::VmInner;
 use super::array_buffer::is_detached_buffer;
 use super::typed_array_ctor::{init_from_array_buffer, init_from_iterable, init_from_typed_array};

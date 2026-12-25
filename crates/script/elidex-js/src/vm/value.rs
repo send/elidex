@@ -34,7 +34,7 @@ pub use super::object_kind::ObserverKind;
 // ---------------------------------------------------------------------------
 
 /// Index into `Vm::strings` (StringPool).
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct StringId(pub(crate) u32);
 
 impl fmt::Debug for StringId {
@@ -481,119 +481,57 @@ impl PropertyStorage {
 ///
 /// The VM stores these elements in little-endian byte order. See the byte-order
 /// convention in `vm/host/typed_array.rs`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ElementKind {
-    Int8,
-    Uint8,
-    Uint8Clamped,
-    Int16,
-    Uint16,
-    Int32,
-    Uint32,
-    Float32,
-    Float64,
-    BigInt64,
-    BigUint64,
-}
+pub use elidex_serialized_value::ElementKind;
 
-impl ElementKind {
+/// What the VM needs of an [`ElementKind`] beside what its crate gives.
+#[cfg(feature = "engine")]
+pub(crate) trait ElementKindExt: Copy {
     /// Number of concrete TypedArray kinds implemented by this VM (11). The current
     /// specification also lists Float16Array.
-    pub const COUNT: usize = 11;
+    const COUNT: usize;
 
-    /// Stable 0-based index in [`Self::COUNT`] range, used to
-    /// address per-subclass tables (per-subclass prototypes,
-    /// future per-subclass install flags) without relying on the
-    /// implicit enum discriminant.  Mapping is by convention only —
-    /// the explicit match is what guarantees stability across
-    /// reorderings; nothing here is layout-dependent.  When a new
-    /// variant is added, bump [`Self::COUNT`] and add the matching
-    /// arm; the static `SUBCLASS_TABLE` declared as
-    /// `[SubclassEntry; ElementKind::COUNT]` then refuses to
-    /// compile until its length matches.
-    #[inline]
-    #[must_use]
-    pub const fn index(self) -> usize {
-        match self {
-            Self::Int8 => 0,
-            Self::Uint8 => 1,
-            Self::Uint8Clamped => 2,
-            Self::Int16 => 3,
-            Self::Uint16 => 4,
-            Self::Int32 => 5,
-            Self::Uint32 => 6,
-            Self::Float32 => 7,
-            Self::Float64 => 8,
-            Self::BigInt64 => 9,
-            Self::BigUint64 => 10,
-        }
-    }
-
-    /// Stable inverse-mapping table — entry at position `i` is the
-    /// `ElementKind` whose [`Self::index`] returns `i`.  Defined
-    /// alongside `index()` so the `Some(_)` arms of [`Self::from_index`]
-    /// are derived from this single source rather than a parallel
-    /// hand-rolled match (Copilot R2 lesson: parallel matches drift
-    /// silently when a variant is added — bumping `Self::COUNT`
-    /// then rebuilding will fail to compile here until this array
-    /// is also extended).
-    const KINDS: [Self; Self::COUNT] = [
-        Self::Int8,
-        Self::Uint8,
-        Self::Uint8Clamped,
-        Self::Int16,
-        Self::Uint16,
-        Self::Int32,
-        Self::Uint32,
-        Self::Float32,
-        Self::Float64,
-        Self::BigInt64,
-        Self::BigUint64,
-    ];
-
-    /// Inverse of [`Self::index`].  Returns `None` for `idx >=
+    /// Inverse of [`element_kind_index`].  Returns `None` for `idx >=
     /// COUNT`, so the caller can fall through to a subclass-not-
     /// found error rather than panicking on a malformed lookup.
     /// Used by the static `%TypedArray%.of` / `.from` natives to
     /// decode `subclass_array_ctors`'s position back into a
     /// concrete `ElementKind`.
-    #[inline]
     #[must_use]
-    pub const fn from_index(idx: usize) -> Option<Self> {
+    fn from_index(idx: usize) -> Option<Self>;
+
+    /// `true` when elements are BigInt (i.e. `BigInt64Array` /
+    /// `BigUint64Array`).  Used at the indexed-write call site to route
+    /// coercion through `ToBigInt64` (§7.1.17) or `ToBigUint64` (§7.1.18).
+    #[must_use]
+    fn is_bigint(self) -> bool;
+
+    /// Spec-shaped subclass name (e.g. `"Uint8Array"`) used as the
+    /// `[[TypedArrayName]]` slot value returned by
+    /// `%TypedArray%.prototype[@@toStringTag]` (ECMA-262 §23.2.3.38).
+    #[must_use]
+    fn name(self) -> &'static str;
+}
+
+#[cfg(feature = "engine")]
+impl ElementKindExt for ElementKind {
+    const COUNT: usize = 11;
+
+    #[inline]
+    fn from_index(idx: usize) -> Option<Self> {
         if idx < Self::COUNT {
-            Some(Self::KINDS[idx])
+            Some(ELEMENT_KINDS[idx])
         } else {
             None
         }
     }
 
-    /// Byte width of this kind. TypedArrayElementSize uses Table 71 in §23.2.
     #[inline]
-    #[must_use]
-    pub const fn bytes_per_element(self) -> u8 {
-        match self {
-            Self::Int8 | Self::Uint8 | Self::Uint8Clamped => 1,
-            Self::Int16 | Self::Uint16 => 2,
-            Self::Int32 | Self::Uint32 | Self::Float32 => 4,
-            Self::Float64 | Self::BigInt64 | Self::BigUint64 => 8,
-        }
-    }
-
-    /// `true` when elements are BigInt (i.e. `BigInt64Array` /
-    /// `BigUint64Array`).  Used at the indexed-write call site to route
-    /// coercion through `ToBigInt64` (§7.1.17) or `ToBigUint64` (§7.1.18).
-    #[inline]
-    #[must_use]
-    pub const fn is_bigint(self) -> bool {
+    fn is_bigint(self) -> bool {
         matches!(self, Self::BigInt64 | Self::BigUint64)
     }
 
-    /// Spec-shaped subclass name (e.g. `"Uint8Array"`) used as the
-    /// `[[TypedArrayName]]` slot value returned by
-    /// `%TypedArray%.prototype[@@toStringTag]` (ECMA-262 §23.2.3.38).
     #[inline]
-    #[must_use]
-    pub const fn name(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
             Self::Int8 => "Int8Array",
             Self::Uint8 => "Uint8Array",
@@ -609,6 +547,58 @@ impl ElementKind {
         }
     }
 }
+
+/// Stable 0-based index in [`ElementKind::COUNT`] range, used to
+/// address per-subclass tables (per-subclass prototypes,
+/// future per-subclass install flags) without relying on the
+/// implicit enum discriminant.  Mapping is by convention only —
+/// the explicit match is what guarantees stability across
+/// reorderings; nothing here is layout-dependent.  When a new
+/// variant is added, bump [`ElementKindExt::COUNT`] and add the matching
+/// arm; the static `SUBCLASS_TABLE` declared as
+/// `[SubclassEntry; ElementKind::COUNT]` then refuses to
+/// compile until its length matches.
+#[cfg(feature = "engine")]
+#[inline]
+#[must_use]
+pub(crate) const fn element_kind_index(kind: ElementKind) -> usize {
+    match kind {
+        ElementKind::Int8 => 0,
+        ElementKind::Uint8 => 1,
+        ElementKind::Uint8Clamped => 2,
+        ElementKind::Int16 => 3,
+        ElementKind::Uint16 => 4,
+        ElementKind::Int32 => 5,
+        ElementKind::Uint32 => 6,
+        ElementKind::Float32 => 7,
+        ElementKind::Float64 => 8,
+        ElementKind::BigInt64 => 9,
+        ElementKind::BigUint64 => 10,
+    }
+}
+
+/// Stable inverse-mapping table — entry at position `i` is the
+/// `ElementKind` whose [`element_kind_index`] returns `i`.  Defined
+/// alongside `element_kind_index` so the `Some(_)` arms of [`ElementKindExt::from_index`]
+/// are derived from this single source rather than a parallel
+/// hand-rolled match (Copilot R2 lesson: parallel matches drift
+/// silently when a variant is added — bumping `ElementKindExt::COUNT`
+/// then rebuilding will fail to compile here until this array
+/// is also extended).
+#[cfg(feature = "engine")]
+const ELEMENT_KINDS: [ElementKind; <ElementKind as ElementKindExt>::COUNT] = [
+    ElementKind::Int8,
+    ElementKind::Uint8,
+    ElementKind::Uint8Clamped,
+    ElementKind::Int16,
+    ElementKind::Uint16,
+    ElementKind::Int32,
+    ElementKind::Uint32,
+    ElementKind::Float32,
+    ElementKind::Float64,
+    ElementKind::BigInt64,
+    ElementKind::BigUint64,
+];
 
 /// The value slot of a property: either a data value or an accessor pair.
 #[derive(Clone, Copy, Debug)]

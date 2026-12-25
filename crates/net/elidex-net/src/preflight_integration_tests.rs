@@ -378,15 +378,8 @@ async fn preflight_cache_hit_skips_options_round_trip() {
     assert!(recorded[2].starts_with("GET "));
 }
 
-/// Regression for Copilot R1 finding 6: a `mode = Cors` +
-/// `credentials = Include` request that gets redirected
-/// cross-origin must NOT persist Set-Cookie from the
-/// cross-origin response (per WHATWG Fetch §4.4 step 14
-/// credentials downgrade).  Pre-fix `NetClient::send`
-/// snapshotted credentials BEFORE `follow_redirects` so the
-/// downgrade had no effect on the storage gate; post-fix
-/// `follow_redirects` returns the post-redirect credentials
-/// so the gate honours the downgrade.
+/// Elidex limits the wire and cookie storage mode to SameOrigin
+/// after a cross-origin CORS redirect.
 #[tokio::test]
 async fn cors_redirect_with_include_downgrades_credentials_for_set_cookie_storage() {
     // Server A: returns 302 → server B (cross-origin via
@@ -396,7 +389,7 @@ async fn cors_redirect_with_include_downgrades_credentials_for_set_cookie_storag
     ]).await;
     let location = format!("http://127.0.0.1:{port_b}/landing");
     let response_a = format!(
-        "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 302 Found\r\nLocation: {location}\r\nAccess-Control-Allow-Origin: http://example.com\r\nAccess-Control-Allow-Credentials: true\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     );
     let (port_a, _rec_a) = spawn_scripted_server(vec![response_a.into_bytes()]).await;
 
@@ -415,11 +408,6 @@ async fn cors_redirect_with_include_downgrades_credentials_for_set_cookie_storag
     };
     let response = client.send(request).await.unwrap();
     assert_eq!(response.status, 200);
-    // Cookie jar must remain empty: the §4.4 step 14
-    // downgrade flipped credentials Include → SameOrigin
-    // mid-redirect, and the cross-origin response URL fails
-    // the SameOrigin storage gate (response.url.origin() !=
-    // request.origin).
     assert!(
         client.cookie_jar().is_empty(),
         "cross-origin Set-Cookie must not leak under credentials-downgrade"
@@ -526,7 +514,7 @@ async fn cors_redirect_re_preflights_and_succeeds() {
     // cross-origin landing server.
     let location_header = format!("http://127.0.0.1:{land_port}/dest");
     let redirect_response = format!(
-        "HTTP/1.1 302 Found\r\nLocation: {location_header}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 302 Found\r\nLocation: {location_header}\r\nAccess-Control-Allow-Origin: http://example.com\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     );
     let (origin_port, origin_rec) = spawn_scripted_server(vec![
         b"HTTP/1.1 204 No Content\r\n\
@@ -594,7 +582,7 @@ async fn cors_redirect_re_preflight_failure_blocks() {
     .await;
     let location_header = format!("http://127.0.0.1:{land_port}/dest");
     let response_2 = format!(
-        "HTTP/1.1 302 Found\r\nLocation: {location_header}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 302 Found\r\nLocation: {location_header}\r\nAccess-Control-Allow-Origin: http://example.com\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     );
     let (origin_port, _origin_rec) = spawn_scripted_server(vec![
         b"HTTP/1.1 204 No Content\r\n\
@@ -701,7 +689,7 @@ async fn cors_redirect_re_preflight_cache_hit() {
     .await;
     let location_header = format!("http://127.0.0.1:{land_port}/dest");
     let redirect_response = format!(
-        "HTTP/1.1 302 Found\r\nLocation: {location_header}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 302 Found\r\nLocation: {location_header}\r\nAccess-Control-Allow-Origin: http://example.com\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     );
     let preflight: Vec<u8> = b"HTTP/1.1 204 No Content\r\n\
           Access-Control-Allow-Origin: http://example.com\r\n\
@@ -835,7 +823,7 @@ async fn cors_redirect_same_origin_hop_to_different_url_re_preflights() {
     // need to be pre-known: it resolves against the current
     // request URL.
     let redirect_response: Vec<u8> = b"HTTP/1.1 302 Found\r\n\
-          Location: /dest\r\n\
+          Location: /dest\r\nAccess-Control-Allow-Origin: http://example.com\r\n\
           Content-Length: 0\r\nConnection: close\r\n\r\n"
         .to_vec();
     let final_response: Vec<u8> = b"HTTP/1.1 200 OK\r\n\

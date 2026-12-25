@@ -19,10 +19,10 @@ use super::super::super::value::{
 };
 use super::super::headers::HeadersGuard;
 use super::{
-    content_type_for_body, copy_headers_entries, ensure_content_type, extract_body_bytes,
-    fill_headers_like, parse_request_cache, parse_request_credentials, parse_request_mode,
-    parse_request_redirect, parse_url, validate_http_method, RedirectMode, RequestCache,
-    RequestCredentials, RequestMode, RequestState,
+    copy_headers_entries, ensure_content_type, extract_body_bytes, fill_headers_like,
+    parse_request_cache, parse_request_credentials, parse_request_mode, parse_request_redirect,
+    parse_url, validate_http_method, RedirectMode, RequestCache, RequestCredentials, RequestMode,
+    RequestState,
 };
 
 /// Returned by [`resolve_request_input`]: when the input is a
@@ -50,15 +50,7 @@ struct RequestInputParts {
 /// Fetch #dom-request steps 34–41. Only a non-null initializer
 /// supplies a replacement body. Empty bytes still count as a body.
 ///
-/// `body_ct_default` is the optional default `Content-Type`
-/// derived from the body type (WHATWG Fetch §5.3 step 38 /
-/// §5 "extract a body").  Carried separately from `body` so the
-/// FormData boundary-bearing `multipart/form-data; boundary=…`
-/// Content-Type (only known after serialisation) and the static
-/// [`content_type_for_body`] mapping for String /
-/// URLSearchParams / Blob bodies share one channel.  `None`
-/// when no default applies (e.g. ArrayBuffer body, or `body:
-/// null`).
+/// Fetch §5.2 returns `body_ct_default` alongside the extracted bytes.
 struct RequestInitParts {
     method: Option<StringId>,
     headers: Option<JsValue>,
@@ -309,21 +301,9 @@ fn parse_request_init(
                 parse_request_redirect(ctx, redirect_val, "Failed to construct 'Request'")?;
             let cache_override =
                 parse_request_cache(ctx, cache_val, "Failed to construct 'Request'")?;
-            // The default Content-Type (§5.3 step 38 "If r's
-            // header list does not contain `Content-Type`, set
-            // it") is computed alongside the body extraction so
-            // FormData's encoder-derived boundary string isn't
-            // re-derived on the caller side.
-            let (body_override, body_ct_default) = match body_val {
-                JsValue::Undefined | JsValue::Null => (None, None),
-                _ => match extract_body_bytes(ctx, body_val)? {
-                    None => (None, None),
-                    Some((bytes, Some(ct_override))) => (Some(bytes), Some(ct_override)),
-                    Some((bytes, None)) => {
-                        let ct_default = content_type_for_body(ctx, body_val);
-                        (Some(bytes), ct_default)
-                    }
-                },
+            let (body_override, body_ct_default) = match extract_body_bytes(ctx, body_val)? {
+                Some((bytes, ty)) => (Some(bytes), ty),
+                None => (None, None),
             };
             Ok(RequestInitParts {
                 method: method_override,

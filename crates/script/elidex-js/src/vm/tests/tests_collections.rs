@@ -216,7 +216,7 @@ fn collections_new_entries_drive_collection() {
 
 #[cfg(feature = "engine")]
 #[test]
-fn collections_clone_stack_limit() {
+fn collections_clone_deeper_than_the_native_stack() {
     std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)
         .spawn(|| {
@@ -228,12 +228,10 @@ fn collections_clone_stack_limit() {
                 "[x]",
             ] {
                 let mut vm = Vm::new();
-                let err = vm
-                    .eval(&format!(
-                        "var x=null; for(var i=0;i<16384;i++) x={node}; structuredClone(x);"
-                    ))
-                    .unwrap_err();
-                assert!(err.is_resource_limit(), "{node}: {err:?}");
+                let clone = vm.eval(&format!(
+                    "var x=null; for(var i=0;i<16384;i++) x={node}; structuredClone(x);"
+                ));
+                assert!(matches!(clone, Ok(JsValue::Object(_))), "{node}: {clone:?}");
                 assert_eq!(
                     vm.eval("var a={}; a.self=a; var b=structuredClone(a); b !== a && b.self===b;")
                         .unwrap(),

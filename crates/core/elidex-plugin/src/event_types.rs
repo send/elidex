@@ -234,14 +234,7 @@ pub enum EventPayload {
     /// Cross-document message event data (WHATWG HTML §9.4.3, §9.2, §9.3).
     ///
     /// Used for `postMessage`, WebSocket `onmessage`, and SSE events.
-    Message {
-        /// Message data (string for text, base64 for binary).
-        data: String,
-        /// Serialized origin of the sender.
-        origin: String,
-        /// Last event ID (empty for postMessage/WebSocket, sticky for SSE).
-        last_event_id: String,
-    },
+    Message(MessageEventData<String, String>),
     /// WebSocket/SSE close event data (WHATWG HTML `CloseEvent`).
     CloseEvent(CloseEventInit),
     /// `HashChange` event data (WHATWG HTML §7.7.4).
@@ -280,13 +273,51 @@ pub struct PageTransitionEventInit {
     pub persisted: bool,
 }
 
+/// HTML MessageEvent. Host text is converted to an IDL any value in the VM.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MessageEventData<S, D> {
+    /// Message content.
+    pub data: D,
+    /// Serialized sender origin.
+    pub origin: S,
+    /// Most recent server-sent event ID.
+    pub last_event_id: S,
+}
+
+/// HTML ErrorEvent metadata. The thrown value remains in the VM.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ErrorEventData<S> {
+    /// Error message.
+    pub message: S,
+    /// Source filename.
+    pub filename: S,
+    /// Source line.
+    pub lineno: f64,
+    /// Source column.
+    pub colno: f64,
+}
+
+/// XMLHttpRequest ProgressEvent counters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProgressEventData {
+    /// Whether the total size is known.
+    pub length_computable: bool,
+    /// Amount received.
+    pub loaded: f64,
+    /// Total size, when known.
+    pub total: f64,
+}
+
+/// Host close event with an owned reason string.
+pub type CloseEventInit = CloseEventData<String>;
+
 /// Close event initialization data (WHATWG HTML `CloseEvent`).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct CloseEventInit {
+pub struct CloseEventData<S> {
     /// The WebSocket connection close code (RFC 6455 §7.4).
     pub code: u16,
     /// The close reason string.
-    pub reason: String,
+    pub reason: S,
     /// Whether the connection was closed cleanly (close handshake completed).
     pub was_clean: bool,
 }
@@ -405,12 +436,12 @@ mod tests {
 
     #[test]
     fn message_payload_with_last_event_id() {
-        let payload = EventPayload::Message {
+        let payload = EventPayload::Message(MessageEventData {
             data: "hello".to_string(),
             origin: "https://example.com".to_string(),
             last_event_id: "42".to_string(),
-        };
-        if let EventPayload::Message { last_event_id, .. } = payload {
+        });
+        if let EventPayload::Message(MessageEventData { last_event_id, .. }) = payload {
             assert_eq!(last_event_id, "42");
         } else {
             panic!("expected Message");

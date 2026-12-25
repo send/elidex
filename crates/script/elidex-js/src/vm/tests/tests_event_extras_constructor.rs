@@ -782,3 +782,82 @@ fn transition_event_ctor_requires_new() {
 fn close_event_ctor_requires_new() {
     super::assert_ctor_requires_new("CloseEvent('close')", "CloseEvent");
 }
+
+#[test]
+fn message_and_error_family_prototype_order_and_brand_checks() {
+    for (name, keys) in [
+        ("MessageEvent", "data,origin,lastEventId,source,ports"),
+        ("CloseEvent", "wasClean,code,reason"),
+        ("ErrorEvent", "message,filename,lineno,colno,error"),
+        ("PromiseRejectionEvent", "promise,reason"),
+        ("ProgressEvent", "lengthComputable,loaded,total"),
+    ] {
+        assert!(
+            eval_bool(&format!(
+                r"
+            const e = new {name}('x', {{promise:Promise.resolve(1)}});
+            const proto = {name}.prototype;
+            const keys = [];
+            for (const k in e) keys.push(k);
+            Object.getOwnPropertyNames(e).join() === 'isTrusted' &&
+            Object.getOwnPropertyNames(proto).join() === '{keys},constructor' &&
+            keys.slice(1, 1 + '{keys}'.split(',').length).join() === '{keys}' &&
+            '{keys}'.split(',').every(key => {{
+                const d = Object.getOwnPropertyDescriptor(proto,key);
+                if (!d.enumerable || !d.configurable || d.set !== undefined ||
+                    d.get.call(e) !== e[key]) return false;
+                try {{ d.get.call(new Event('x')); }}
+                catch (err) {{ return err.name === 'TypeError'; }}
+                return false;
+            }})
+        "
+            )),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn message_and_error_family_preserves_values_across_collection() {
+    let mut vm = Vm::new();
+    super::tests_eval_result_root_gc::install_arm_gc(&mut vm);
+    assert_eq!(
+        vm.eval(
+            r"
+        const identities = new WeakSet();
+        function make() {
+            const obj = {};
+            identities.add(obj);
+            return obj;
+        }
+        const m = new MessageEvent('message', {
+            get data() {return make();},
+            get origin() {__armGc(); const junk = []; return 'sender';},
+            get source() {return make();},
+            get ports() {__armGc(); return [];}
+        });
+        const e = new ErrorEvent('error', {error:make()});
+        const r = new PromiseRejectionEvent('reject', {
+            get promise() {const p = Promise.resolve(1); identities.add(p); return p;},
+            get reason() {__armGc(); return make();}
+        });
+        globalThis.events = [m,e,r];
+        true
+    "
+        )
+        .unwrap(),
+        JsValue::Boolean(true)
+    );
+    vm.inner.collect_garbage();
+    assert_eq!(
+        vm.eval(
+            r"
+        const [msg, err, rejection] = globalThis.events;
+        [msg.data, msg.source, err.error, rejection.promise, rejection.reason]
+            .every(o => identities.has(o)) && Array.isArray(msg.ports)
+    "
+        )
+        .unwrap(),
+        JsValue::Boolean(true)
+    );
+}

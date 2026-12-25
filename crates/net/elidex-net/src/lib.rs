@@ -308,18 +308,6 @@ pub struct Response {
     /// loads but defaults to `false` so all callers that don't
     /// destructure this field behave as before.
     pub is_redirect_tainted: bool,
-    /// Whether the **final-hop** request was sent with credentials
-    /// per WHATWG Fetch §3.2.5 *credentialed network*.  Equals
-    /// `true` iff the final-hop credentials mode is
-    /// [`CredentialsMode::Include`], independent of
-    /// [`Request::mode`] — the broker stamps this from
-    /// `request.credentials` after any §4.4 step 14.5 cross-
-    /// origin redirect downgrade has been applied.  The JS-side
-    /// response classifier reads this so the strict credentialed
-    /// CORS rules (`ACAO: *` rejected, `ACAC: true` required)
-    /// only fire when the final hop actually carried credentials
-    /// (Copilot R2 PR-cors-redirect-preflight).
-    pub credentialed_network: bool,
 }
 
 /// Configuration for [`NetClient`].
@@ -489,7 +477,7 @@ impl NetClient {
 
         // Send with redirect following.  `follow_redirects`
         // returns the **post-redirect** credentials so any
-        // §4.4 step 14 cors-redirect downgrade (`Include` →
+        // elidex CORS redirect limit (`Include` →
         // `SameOrigin`) is honoured by the Set-Cookie storage
         // gate below — Copilot R1 PR #134.  The shared
         // [`PreflightCache`] is threaded so cross-origin
