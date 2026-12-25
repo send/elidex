@@ -66,6 +66,13 @@ fn faces_of_one_file_share_one_blob() {
         assert_eq!((first.index, second.index), (0, 1));
         assert_eq!(first.data.id(), second.data.id());
         assert_eq!(first.data.data(), data.as_slice());
+        assert_eq!(
+            db.with_face_data(ids[1], |bytes, index| (
+                std::ptr::eq(bytes, first.data.data()),
+                index
+            )),
+            Some((true, 1))
+        );
     }
 }
 
@@ -86,9 +93,27 @@ fn a_failed_read_is_remembered() {
     let db = file_database(&file.0);
     let id = ids(&db)[0];
     std::fs::remove_file(&file.0).unwrap();
+    assert_eq!(db.with_face_data(id, |_, _| ()), None);
+    assert!(db.font_metrics(id, 16.).is_none());
+    assert!(!db.has_glyph(id, 'A'));
     assert!(db.font_data(id).is_none());
     std::fs::write(&file.0, LATIN).unwrap();
+    assert_eq!(db.with_face_data(id, |_, _| ()), None);
     assert!(db.font_data(id).is_none());
+}
+
+#[test]
+fn shaping_keeps_the_file_for_glyphs_metrics_and_painting() {
+    let file = TempFont::new("shaping", LATIN);
+    let db = file_database(&file.0);
+    let id = ids(&db)[0];
+    let shape = || crate::shape_text(&db, id, 16., "A").unwrap();
+    let first = shape();
+    std::fs::remove_file(&file.0).unwrap();
+    assert!(db.has_glyph(id, 'A'));
+    assert!(db.font_metrics(id, 16.).is_some());
+    assert_eq!(db.font_file(id), Some((LATIN, 0)));
+    assert_eq!(shape().total_advance, first.total_advance);
 }
 
 #[test]
@@ -102,4 +127,32 @@ fn contents_are_freed_with_the_database_and_the_last_user() {
         drop(font);
         assert!(weak.upgrade().is_none());
     }
+}
+
+#[test]
+fn missing_character_retains_only_the_selected_file() {
+    use crate::{shape_runs, FontStyle, ShapeAxis, TextMeasureParams};
+    let latin = TempFont::new("missing-latin", LATIN);
+    let kana = TempFont::new("missing-kana", KANA);
+    let mut fonts = fontdb::Database::new();
+    fonts.load_font_file(&latin.0).unwrap();
+    fonts.load_font_file(&kana.0).unwrap();
+    let db = FontDatabase::from_db(fonts);
+    let params = TextMeasureParams {
+        families: &["Kana"],
+        font_size: 16.,
+        weight: 400,
+        style: FontStyle::Normal,
+        letter_spacing: 0.,
+        word_spacing: 0.,
+    };
+    let unused = db.query(&["Straße Å"], 400, FontStyle::Normal).unwrap();
+    assert!(db.has_glyph(unused, 'A'));
+    let shaped = shape_runs(&db, &params, "語", ShapeAxis::Horizontal).unwrap();
+    assert_eq!(shaped.runs[0].glyphs[0].glyph_id, 0);
+    assert_ne!(shaped.first_face, unused);
+    std::fs::remove_file(&latin.0).unwrap();
+    std::fs::remove_file(&kana.0).unwrap();
+    assert!(db.font_file(unused).is_none());
+    assert_eq!(db.font_file(shaped.first_face), Some((KANA, 0)));
 }

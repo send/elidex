@@ -157,7 +157,7 @@ impl super::FontDatabase {
         Some(slot.get_or_init(|| {
             let mut pages = Box::new([0_u64; 68]);
             let mut last_resort = None;
-            let _ = self.with_face_data(id, |bytes, index| {
+            let _ = self.probe_face_data(id, |bytes, index| {
                 let face = rustybuzz::Face::from_slice(bytes, index)?;
                 for table in face.tables().cmap?.subtables {
                     if table.is_unicode() {
