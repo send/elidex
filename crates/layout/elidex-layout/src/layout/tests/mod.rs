@@ -10,6 +10,7 @@ mod break_progress;
 mod column_flex_cross;
 mod column_flex_main;
 mod containing_flow;
+mod dialog;
 mod document_root;
 mod fixup_walk;
 mod fixup_walk_sets;
