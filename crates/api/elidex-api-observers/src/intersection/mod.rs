@@ -41,7 +41,7 @@ pub struct IntersectionObserverInit {
     pub root: Option<Entity>,
     /// Root margin (CSS margin syntax, e.g. "10px 20px").
     pub root_margin: String,
-    /// Thresholds at which to trigger (0.0 to 1.0).
+    /// Thresholds at which to trigger (0.0 to 1.0), in any order.
     pub threshold: Vec<f64>,
 }
 
@@ -87,8 +87,8 @@ struct Crossing {
 
 impl Crossing {
     /// Intersection Observer §3.2.10 step 13: the index of the first threshold
-    /// greater than the ratio, or the length of the list. The constructor has
-    /// sorted `thresholds` (§3.2.1).
+    /// greater than the ratio, or the length of the list.
+    /// [`IntersectionObserverRegistry::register`] has sorted `thresholds`.
     fn new(ratio: f64, is_intersecting: bool, thresholds: &[f64]) -> Self {
         Self {
             threshold_index: thresholds
@@ -147,7 +147,9 @@ impl IntersectionObserverRegistry {
         mut init: IntersectionObserverInit,
     ) -> Result<IntersectionObserverId, RootMarginParseError> {
         let parsed_root_margin = parse_root_margin(&init.root_margin)?;
-        // Intersection Observer §3.2.1 step 8 appends zero to an empty threshold list.
+        // Intersection Observer §3.2.1 steps 7 and 8: sort the thresholds, and
+        // append zero to an empty list.
+        init.threshold.sort_by(f64::total_cmp);
         if init.threshold.is_empty() {
             init.threshold = vec![0.0];
         }

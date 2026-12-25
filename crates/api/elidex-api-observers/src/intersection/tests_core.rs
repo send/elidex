@@ -251,6 +251,16 @@ fn change_of_ratio_between_the_same_thresholds_queues_nothing() {
 }
 
 #[test]
+fn register_sorts_the_thresholds() {
+    let shown = |width: f32| Some(Rect::new(100.0 - width, 0.0, 10.0, 10.0));
+    let mut one = OneTarget::new(vec![0.8, 0.2]);
+    assert_eq!(one.update(shown(1.0)).len(), 1);
+    assert_eq!(one.update(shown(3.0)).len(), 1, "0.2 is crossed");
+    assert!(one.update(shown(5.0)).is_empty());
+    assert_eq!(one.update(shown(9.0)).len(), 1, "0.8 is crossed");
+}
+
+#[test]
 fn gather_initial_observation() {
     let mut dom = EcsDom::new();
     let el = elem(&mut dom, "div");
