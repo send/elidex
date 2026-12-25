@@ -127,8 +127,7 @@ fn measure(function: &CompiledFunction) -> (usize, usize, usize) {
             | Op::JumpIfFalse
             | Op::JumpIfTrue
             | Op::JumpIfNullish
-            | Op::JumpIfNotNullish
-            | Op::DefaultIfUndefined => jumps += 1,
+            | Op::JumpIfNotNullish => jumps += 1,
             Op::PushExceptionHandler => handlers += 1,
             _ => {}
         }

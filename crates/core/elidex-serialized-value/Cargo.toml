@@ -1,0 +1,15 @@
+[package]
+name = "elidex-serialized-value"
+description = "The serialized record of a structured clone, independent of the JavaScript engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+static_assertions.workspace = true
+
+[lints]
+workspace = true
