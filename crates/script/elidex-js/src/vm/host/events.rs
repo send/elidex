@@ -7,7 +7,7 @@ use elidex_plugin::EventPayload;
 use elidex_script_session::event_dispatch::{DispatchEvent, DispatchFlags};
 
 use super::super::event_state::{
-    EventDetail, EventInterface, EventState, MouseData, MouseExtra, RelatedTarget,
+    EventData, EventDetail, EventInterface, EventState, MouseData, MouseExtra, RelatedTarget,
 };
 use super::super::natives_event::{
     native_event_attribute, native_event_composed_path, native_event_prevent_default,
@@ -196,14 +196,43 @@ impl VmInner {
             state.detail = EventDetail::Ui(elidex_plugin::UiEventData::default());
         }
         match &event.payload {
+            EventPayload::Keyboard(k) => {
+                state.data = EventData::Keyboard(elidex_plugin::KeyboardEventData {
+                    key: g.strings.intern(&k.key),
+                    code: g.strings.intern(&k.code),
+                    location: k.location,
+                    ctrl_key: k.ctrl_key,
+                    shift_key: k.shift_key,
+                    alt_key: k.alt_key,
+                    meta_key: k.meta_key,
+                    repeat: k.repeat,
+                    is_composing: k.is_composing,
+                });
+            }
+            EventPayload::Input(i) => {
+                state.data = EventData::Input(
+                    elidex_plugin::InputEventData {
+                        data: i.data.as_deref().map(|data| g.strings.intern(data)),
+                        input_type: g.strings.intern(&i.input_type),
+                        is_composing: i.is_composing,
+                    },
+                    JsValue::Null,
+                );
+            }
+            EventPayload::Composition(c) => {
+                state.data = EventData::Composition(elidex_plugin::CompositionEventData {
+                    data: g.strings.intern(&c.data),
+                });
+            }
+            EventPayload::Clipboard(_) => state.data = EventData::Clipboard(JsValue::Null),
             EventPayload::Mouse(base) => {
-                state.mouse = Some(Box::new(MouseData {
+                state.data = EventData::Mouse(Box::new(MouseData {
                     base: base.clone(),
                     extra: MouseExtra::None,
                 }));
             }
             EventPayload::Wheel(data) => {
-                state.mouse = Some(Box::new(MouseData {
+                state.data = EventData::Mouse(Box::new(MouseData {
                     base: elidex_plugin::MouseEventInit::default(),
                     extra: MouseExtra::Wheel(data.clone()),
                 }));

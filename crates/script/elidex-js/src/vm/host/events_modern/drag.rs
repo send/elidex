@@ -61,10 +61,7 @@ fn native_drag_event_constructor(
         .expect("precomputed_event_shapes missing")
         .drag_event_constructed;
     let mut g = ctx.vm.push_temp_root(dt_val);
-    let drag_proto = g
-        .drag_event_prototype
-        .expect("DragEvent.prototype must be registered before ctor");
-    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, drag_proto, Vec::new(), mode);
+    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, mode);
     g.seed_mouse(
         id,
         base,
