@@ -206,7 +206,8 @@ pub(super) fn emit_inline_flow(
             // The atomic box opens its own group in walk, but its inline
             // ancestors have no walk frame. The column effects must surround
             // the group, so finish it here if those effects may change.
-            groups.switch(ctx.dom, parent, ctx.dom.flat_tree_parent(atomic), |item| {
+            let owner = groups.parent_of(ctx.dom, atomic);
+            groups.switch(ctx.dom, parent, owner, |item| {
                 ctx.opacity_boundary(item);
             });
             walk(ctx, atomic, depth + 1, perspective, in_transform, columns);

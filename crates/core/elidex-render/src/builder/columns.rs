@@ -1,7 +1,9 @@
 //! Painting each part of a box that is broken over columns under the effects of its column.
 
 use elidex_ecs::{Entity, FragmentNode};
-use elidex_layout_block::column_effects::{BoxEffects, ColumnEffects, InColumns, PartEffects};
+use elidex_layout_block::column_effects::{
+    fragments_to_paint, BoxEffects, ColumnEffects, InColumns, PartEffects,
+};
 use elidex_layout_block::positioned::ColumnPart;
 use elidex_plugin::transform_math::Perspective;
 
@@ -33,8 +35,65 @@ struct OpenEffects {
     outside: usize,
 }
 
+/// How to close this box on every exit from walk, including hidden backs.
+pub(super) enum Opacity {
+    None,
+    Single,
+    Parts(f32, Option<Box<FragmentGroup>>),
+}
+
 impl PaintContext<'_> {
-    pub(super) fn begin_fragments(
+    pub(super) fn begin_opacity(
+        &mut self,
+        entity: Entity,
+        alpha: Option<f32>,
+        fragments: &[&FragmentNode],
+        is_open: bool,
+    ) -> Opacity {
+        let Some(alpha) = alpha else {
+            return Opacity::None;
+        };
+        if !fragments.is_empty() {
+            return Opacity::Parts(alpha, self.begin_fragments(entity, fragments));
+        }
+        if is_open {
+            if let Some(parts) = self.begin_open_parts(entity, alpha) {
+                return parts;
+            }
+        }
+        self.opacity_boundary(DisplayItem::PushOpacity { alpha });
+        Opacity::Single
+    }
+
+    /// An open inline has only one box, but its content can change
+    /// columns. Use the enclosing broken box's keys for its pieces and
+    /// replay its initial effects inside the first piece.
+    fn begin_open_parts(&mut self, entity: Entity, alpha: f32) -> Option<Opacity> {
+        let part = self
+            .columns
+            .effects
+            .of_part(self.dom, ColumnPart::Node(entity))?;
+        let owner = part
+            .boxes
+            .iter()
+            .rev()
+            .find_map(|&((owner, column), _)| column.map(|_| owner))?;
+        let nodes = fragments_to_paint(self.dom, owner);
+        nodes.first()?;
+        let outer = self.begin_fragments(owner, &nodes);
+        self.open_exactly(&part);
+        Some(Opacity::Parts(alpha, outer))
+    }
+
+    pub(super) fn end_opacity(&mut self, opacity: Opacity) {
+        match opacity {
+            Opacity::None => {}
+            Opacity::Single => self.opacity_boundary(DisplayItem::PopOpacity),
+            Opacity::Parts(alpha, outer) => self.finish_fragments(alpha, outer),
+        }
+    }
+
+    fn begin_fragments(
         &mut self,
         owner: Entity,
         nodes: &[&FragmentNode],
@@ -68,7 +127,7 @@ impl PaintContext<'_> {
         }
     }
 
-    pub(super) fn finish_fragments(&mut self, alpha: f32, outer: Option<Box<FragmentGroup>>) {
+    fn finish_fragments(&mut self, alpha: f32, outer: Option<Box<FragmentGroup>>) {
         self.close_effects(0);
         let Some(mut group) = std::mem::replace(&mut self.columns.group, outer) else {
             return;

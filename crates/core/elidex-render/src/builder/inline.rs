@@ -832,11 +832,26 @@ fn emit_repeating_decoration(
 /// inline ancestor even after visual reordering (CSS Color 4 §3.3).
 #[derive(Default)]
 pub(super) struct InlineGroups {
+    parents: std::collections::HashMap<Entity, Entity>,
     open: Vec<Entity>,
     path: Vec<(Entity, f32)>,
 }
 
 impl InlineGroups {
+    /// Cache the verified edges for the whole sibling list on the first
+    /// inverse lookup. Without a prepared prefix, flat_tree_parent alone
+    /// walks all siblings for every run. The DOM is immutable during paint.
+    pub(super) fn parent_of(&mut self, dom: &EcsDom, child: Entity) -> Option<Entity> {
+        if let Some(parent) = self.parents.get(&child) {
+            return Some(*parent);
+        }
+        let parent = dom.flat_tree_parent(child)?;
+        for sibling in dom.composed_children(parent) {
+            self.parents.insert(sibling, parent);
+        }
+        Some(parent)
+    }
+
     pub(super) fn switch(
         &mut self,
         dom: &EcsDom,
@@ -854,11 +869,11 @@ impl InlineGroups {
                 break;
             }
             if let Ok(style) = dom.world().get::<&ComputedStyle>(entity) {
-                if style.opacity < 1.0 {
-                    self.path.push((entity, style.opacity));
+                if let Some(alpha) = super::group_alpha(&style) {
+                    self.path.push((entity, alpha));
                 }
             }
-            owner = dom.flat_tree_parent(entity);
+            owner = self.parent_of(dom, entity);
         }
         let common = self
             .open

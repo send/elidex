@@ -208,17 +208,11 @@ pub(crate) fn walk(
         .is_some_and(|s| s.creates_stacking_context())
         || ctx.dom.get_parent(entity).is_none(); // root is always a SC
 
-    let alpha = style_ref.as_ref().map_or(1.0, |s| s.opacity);
-    let grouped = alpha < 1.0 && ctx.screen_root != Some(entity);
-    let broken = grouped && !fragments.is_empty();
-    let outer_group = if broken {
-        ctx.begin_fragments(entity, &fragments)
-    } else {
-        if grouped {
-            ctx.opacity_boundary(DisplayItem::PushOpacity { alpha });
-        }
-        None
-    };
+    let alpha = style_ref
+        .as_deref()
+        .and_then(super::group_alpha)
+        .filter(|_| ctx.screen_root != Some(entity));
+    let opacity = ctx.begin_opacity(entity, alpha, &fragments, is_open);
     let mut has_transform_push = false;
     let outside = ctx.open.len();
     // The box paint runs only with BOTH a LayoutBox and a ComputedStyle (a LayoutBox
@@ -240,9 +234,7 @@ pub(crate) fn walk(
             match element_transform(style, lb, parent_perspective) {
                 TransformResult::BackfaceHidden => {
                     // CSS Transforms L2 §5: back-facing → skip entire subtree.
-                    if grouped {
-                        ctx.opacity_boundary(DisplayItem::PopOpacity);
-                    }
+                    ctx.end_opacity(opacity);
                     ctx.counter_state.pop_scope();
                     return;
                 }
@@ -326,8 +318,10 @@ pub(crate) fn walk(
                 Vector::<f32>::ZERO
             };
 
-            if broken {
-                ctx.select_fragment(fragments[i].fragmentainer);
+            if alpha.is_some() {
+                if let Some(node) = fragments.get(i) {
+                    ctx.select_fragment(node.fragmentainer);
+                }
             }
             if i == 0 && style.display == Display::ListItem {
                 maybe_emit_list_marker(ctx, entity);
@@ -452,11 +446,7 @@ pub(crate) fn walk(
         if single_box && !is_open {
             ctx.close_to(outside);
         }
-        if broken {
-            ctx.finish_fragments(alpha, outer_group);
-        } else if grouped {
-            ctx.opacity_boundary(DisplayItem::PopOpacity);
-        }
+        ctx.end_opacity(opacity);
         ctx.counter_state.pop_scope();
         return;
     }
@@ -482,9 +472,7 @@ pub(crate) fn walk(
         content(ctx);
     }
 
-    if grouped {
-        ctx.opacity_boundary(DisplayItem::PopOpacity);
-    }
+    ctx.end_opacity(opacity);
     // CSS counter scope: pop scope on element exit.
     ctx.counter_state.pop_scope();
 }

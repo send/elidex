@@ -110,6 +110,27 @@ struct Painted {
     background: Option<Entity>,
 }
 
+/// Transform, clip and opacity boundaries must close in reverse order.
+/// Scroll offsets are independent, since fixed boxes can leave them.
+fn assert_nested(list: &DisplayList) {
+    let mut stack = Vec::new();
+    for (index, item) in list.iter().enumerate() {
+        match item {
+            DisplayItem::PushOpacity { alpha } => {
+                assert!((0.0..1.0).contains(alpha));
+                stack.push("opacity");
+            }
+            DisplayItem::PushTransform { .. } => stack.push("transform"),
+            DisplayItem::PushClip { .. } => stack.push("clip"),
+            DisplayItem::PopOpacity => assert_eq!(stack.pop(), Some("opacity"), "item {index}"),
+            DisplayItem::PopTransform => assert_eq!(stack.pop(), Some("transform"), "item {index}"),
+            DisplayItem::PopClip => assert_eq!(stack.pop(), Some("clip"), "item {index}"),
+            _ => {}
+        }
+    }
+    assert!(stack.is_empty(), "{stack:?}");
+}
+
 struct Page {
     dom: EcsDom,
     /// The elements and texts with their names. The background of an element has its index as
@@ -203,7 +224,7 @@ impl Page {
 
     fn painted(&self, list: &DisplayList) -> Vec<Painted> {
         let mut out = Vec::new();
-        let mut groups = Vec::new();
+        assert_nested(list);
         let mut matrices = vec![IDENTITY];
         let mut clips: Vec<Rect> = Vec::new();
         for item in &list.0 {
@@ -218,13 +239,7 @@ impl Page {
                 });
             };
             match item {
-                DisplayItem::PushOpacity { alpha } => {
-                    assert!((0.0..1.0).contains(alpha));
-                    groups.push((matrices.len(), clips.len()));
-                }
-                DisplayItem::PopOpacity => {
-                    assert_eq!(groups.pop(), Some((matrices.len(), clips.len())));
-                }
+                DisplayItem::PushOpacity { .. } | DisplayItem::PopOpacity => {}
                 DisplayItem::PushTransform { affine } => {
                     matrices.push(mul_affine(matrix, *affine));
                 }
@@ -289,7 +304,6 @@ impl Page {
                 | DisplayItem::SubDisplayList { .. } => panic!("{item:?}"),
             }
         }
-        assert!(groups.is_empty());
         assert_eq!((matrices.len(), clips.len()), (1, 0), "all is closed");
         out
     }
@@ -512,4 +526,58 @@ fn nested_opacity_groups_follow_each_fragment() {
         .collect();
     let column = [vec![vec![0.5]], vec![vec![0.5, 0.25]; 6]].concat();
     assert_eq!(fills, [column.clone(), column].concat());
+}
+
+#[test]
+fn open_inline_opacity_stays_inside_each_paragraph_fragment() {
+    for extra in ["", ";overflow:hidden;transform:translateX(5px)"] {
+        let content = span("S", "position:relative;opacity:0", lines(10));
+        let para = node(
+            "p",
+            "P",
+            &format!("margin:0;background:red;opacity:.5{extra}"),
+            content,
+        );
+        let page = Page::laid_out(&filled(2), para);
+        let list = build_display_list(&page.dom, &page.fonts);
+        assert_nested(&list);
+        let mut backgrounds = 0;
+        let mut texts = 0;
+        for (item, groups) in list.grouped_items() {
+            match item {
+                DisplayItem::SolidRect { color, .. } if *color == elidex_plugin::CssColor::RED => {
+                    assert_eq!(groups, [0.5], "paragraph background {backgrounds}");
+                    backgrounds += 1;
+                }
+                DisplayItem::Text { .. } => {
+                    assert_eq!(groups, [0.5, 0.0], "line {texts}");
+                    texts += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((backgrounds, texts), (2, 10));
+        assert_eq!(
+            list.iter()
+                .filter(|i| matches!(i, DisplayItem::PushOpacity { alpha: 0.0 }))
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn contents_opacity_has_no_box_to_group() {
+    let content = span(
+        "S",
+        "display:contents;opacity:0",
+        node("b", "B", "", text("1")),
+    );
+    let page = Page::laid_out("", content);
+    let list = build_display_list(&page.dom, &page.fonts);
+    let groups: Vec<_> = list
+        .grouped_items()
+        .filter_map(|(item, groups)| matches!(item, DisplayItem::Text { .. }).then_some(groups))
+        .collect();
+    assert_eq!(groups, [Vec::<f32>::new()]);
 }
