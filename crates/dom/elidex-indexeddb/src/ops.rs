@@ -263,7 +263,7 @@ pub(crate) mod test_support {
         })?;
         Ok(checked
             .into_record(value.to_owned())
-            .expect("JSON holds no Date or binary"))
+            .expect("the storage form can take the key"))
     }
 
     fn checked(
@@ -424,7 +424,7 @@ mod tests {
         let b = setup();
         b.create_object_store("db", "s", None, false).unwrap();
 
-        let key = IdbKey::String("k".into());
+        let key = IdbKey::string("k");
         add(&b, "db", "s", Some(key.clone()), r#""v1""#).unwrap();
         let err = add(&b, "db", "s", Some(key), r#""v2""#);
         assert!(matches!(err, Err(BackendError::ConstraintError(_))));
@@ -576,15 +576,11 @@ mod tests {
             crate::index::index_count(&b, "db", "users", "by_name", None).unwrap(),
             1
         );
-        assert!(crate::index::index_get(
-            &b,
-            "db",
-            "users",
-            "by_name",
-            &IdbKey::String("alice".into())
-        )
-        .unwrap()
-        .is_none());
+        assert!(
+            crate::index::index_get(&b, "db", "users", "by_name", &IdbKey::string("alice"))
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

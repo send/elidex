@@ -426,9 +426,11 @@ fn cloned(vm: &mut Vm, source: &str) -> JsValue {
 /// values JSON cannot hold.
 #[test]
 fn js_clone_value_extract_key_table() {
-    use KeyPathEval::{Failure, Invalid, Key, Unsupported};
+    use KeyPathEval::{Failure, Invalid, Key};
     let n = |n: f64| Key(IdbKey::Number(n));
-    let s = |s: &str| Key(IdbKey::String(s.into()));
+    let s = |s: &str| Key(IdbKey::string(s));
+    let units = |units: &[u16]| Key(IdbKey::String(units.to_vec()));
+    let bytes = |bytes: &[u8]| Key(IdbKey::Binary(bytes.to_vec()));
     let array = |keys: &[f64]| {
         Key(IdbKey::Array(
             keys.iter().map(|k| IdbKey::Number(*k)).collect(),
@@ -469,13 +471,20 @@ fn js_clone_value_extract_key_table() {
         ),
         // Strings
         ("'😀'", "", s("😀")),
-        ("'\\uD800'", "", Invalid),
-        ("'\\uDC00a'", "", Invalid),
+        ("'\\uD800'", "", units(&[0xD800])),
+        ("'\\uDC00a'", "", units(&[0xDC00, 0x61])),
         // Binary
-        ("new ArrayBuffer(1)", "", Unsupported),
-        ("new Uint8Array(1)", "", Unsupported),
-        ("new DataView(new ArrayBuffer(1))", "", Unsupported),
-        ("[1, new Uint8Array(1)]", "", Unsupported),
+        ("new ArrayBuffer(1)", "", bytes(&[0])),
+        ("new Uint8Array([7, 8, 9]).subarray(1)", "", bytes(&[8, 9])),
+        ("new DataView(new ArrayBuffer(4), 1, 2)", "", bytes(&[0, 0])),
+        (
+            "[1, new Uint8Array(1)]",
+            "",
+            Key(IdbKey::Array(vec![
+                IdbKey::Number(1.0),
+                IdbKey::Binary(vec![0]),
+            ])),
+        ),
         ("[new Uint8Array(1), {}]", "", Invalid),
         ("[{}, new Uint8Array(1)]", "", Invalid),
         // Wrappers
@@ -533,8 +542,8 @@ fn js_clone_value_reads_a_file() {
             .unwrap();
         for (path, expected) in [
             ("size", Key(IdbKey::Number(2.0))),
-            ("type", Key(IdbKey::String("text/x".into()))),
-            ("name", Key(IdbKey::String("f.txt".into()))),
+            ("type", Key(IdbKey::string("text/x"))),
+            ("name", Key(IdbKey::string("f.txt"))),
             ("lastModified", Key(IdbKey::Number(12.0))),
             ("", Invalid),
         ] {
@@ -559,6 +568,7 @@ fn js_clone_value_list_multi_entry_and_injection_tables() {
             ("({ a: 1, b: 2 })", array(&[1.0, 2.0])),
             ("({ a: 1, b: undefined })", Failure),
             ("({ a: 1, b: {} })", Invalid),
+            ("(() => { const a = [1]; return { a, b: a }; })()", Invalid),
         ] {
             let clone = cloned(vm, source);
             let got = extract_key(&mut JsCloneValue(&mut vm.inner), clone, &list, false);
@@ -567,7 +577,16 @@ fn js_clone_value_list_multi_entry_and_injection_tables() {
         let whole = KeyPath::String(String::new());
         for (source, expected) in [
             (
-                "[2, 1, , 1, {}, NaN, new Uint8Array(1), new Number(3), 2]",
+                "[2, 1, , 1, {}, NaN, new Uint8Array(1), new Number(3), 2, new Uint8Array(1)]",
+                Key(IdbKey::Array(vec![
+                    IdbKey::Number(1.0),
+                    IdbKey::Number(2.0),
+                    IdbKey::Binary(vec![0]),
+                ])),
+            ),
+            // A sparse Array costs its entries and not its length.
+            (
+                "(() => { const a = [1]; a[4294967294] = 2; return a; })()",
                 array(&[1.0, 2.0]),
             ),
             ("({})", Invalid),
