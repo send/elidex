@@ -3,7 +3,7 @@
 #![cfg(feature = "engine")]
 
 use super::super::shape::{PropertyAttrs, ShapeId, ROOT_SHAPE};
-use super::super::value::{JsValue, ObjectId, PropertyKey, PropertyValue, StringId};
+use super::super::value::{JsValue, PropertyKey, PropertyValue, StringId};
 use super::super::VmInner;
 use elidex_plugin::EventPayload;
 
@@ -67,46 +67,6 @@ fn push_val(slots: &mut Vec<PropertyValue>, v: JsValue) {
     slots.push(PropertyValue::Data(v));
 }
 
-/// Push the UIEvent-prefix slots (`view`, `detail`) for every UA-side
-/// payload writer whose terminal shape extends `ui_event_constructed`.
-///
-/// Structural mirror of [`VmInner::build_ui_event_instance`](crate::vm::VmInner::build_ui_event_instance)'s
-/// view and detail prefix. Both helpers must
-/// emit slots at identical positions — drift between them re-creates
-/// the D-10 R9 UA-shape gap (UA-fired `instanceof MouseEvent` returns
-/// true but `event.view` returns `undefined`).  Six call sites consume
-/// this helper today (`dispatch_payload` Mouse / Keyboard / Wheel /
-/// Focus / Input / Composition arms); the slot-order TDD locks in
-/// `tests_event_shape_fold.rs` are the mechanical safety net against
-/// reorderings that bypass this helper.
-///
-/// **Value asymmetry vs ctor (deliberate)**:
-/// the ctor path's `view` defaults to `JsValue::Null` per the
-/// WebIDL declaration `attribute Window? view = null` on
-/// `UIEventInit` (UI Events L3 attribute table).  The UA-fire path
-/// defaults to `JsValue::Object(global_object)`: the "fire an event" /
-/// "fire a trusted event" algorithms are silent on `view`, but the UI Events
-/// event-type tables give it (e.g. §3.3.4.3 focusin: `UIEvent.view : Window`).
-/// elidex populates it for UA-dispatched UI events from the target node's
-/// owner document's `defaultView`.  Symmetry tests in `tests_event_shape_fold.rs`
-/// assert NAME equality on `getOwnPropertyNames(uaEvent)` vs
-/// `getOwnPropertyNames(ctorEvent)`, not value equality — checking
-/// values would falsely flag this deliberate asymmetry.
-///
-/// `detail` is symmetric: both paths default to `0` per WebIDL §3.2
-/// `attribute long detail = 0`.
-///
-/// Iframe milestone note: today there is exactly one realm per VM, so
-/// `vm.global_object` and `event.target.ownerDocument.defaultView` are
-/// the same `ObjectId`.  Once iframes ship, `view` should resolve to
-/// the target's owner document's `defaultView` rather than the current
-/// realm's `globalThis` — at that point this helper grows a target
-/// argument and the value derivation moves into the caller.
-fn push_ui_prefix(slots: &mut Vec<PropertyValue>, vm_global: ObjectId) {
-    push_val(slots, JsValue::Object(vm_global));
-    push_num(slots, 0.0);
-}
-
 /// Single source of truth for `EventPayload` ↔
 /// `(ShapeId, payload-slot sequence)`.  Picks the terminal shape
 /// and appends the variant-specific slot values to `slots` in a
@@ -119,9 +79,7 @@ fn push_ui_prefix(slots: &mut Vec<PropertyValue>, vm_global: ObjectId) {
 /// `<terminal_shape>.property_count() - 1` entries.
 /// Debug builds verify that delta via [`payload_key_count`].
 ///
-/// `vm` is needed because some variants intern payload strings
-/// (`Keyboard.key`, `Message.origin`, etc.) or allocate element
-/// wrappers (`Focus.relatedTarget`).
+/// `vm` is needed because some variants intern payload strings such as `Keyboard.key`.
 #[allow(clippy::too_many_lines)]
 pub(super) fn dispatch_payload(
     vm: &mut VmInner,
@@ -169,45 +127,11 @@ pub(super) fn dispatch_payload(
     let len_before = slots.len();
 
     match payload {
-        EventPayload::Mouse(m) => {
-            // Order matches `mouse_event_constructed` (UI prefix +
-            // 13 mouse slots: screenX, screenY, clientX, clientY,
-            // ctrlKey, shiftKey, altKey, metaKey, button, buttons,
-            // relatedTarget, movementX, movementY).  Within the
-            // 13-slot block the modifier order swaps from the prior
-            // UA layout (alt/ctrl/meta/shift → ctrl/shift/alt/meta)
-            // and button/buttons move from the leading mouse slots
-            // to positions 8/9.  TDD slot-order locks in
-            // `tests_event_shape_fold.rs` are the safety net.
-            //
-            // UA payloads omit screenX/Y / movementX/Y / relatedTarget;
-            // they default to spec values (0 / 0 / null) — host shells
-            // can populate real values via this same writer once they
-            // start carrying them in `MouseEventInit`.
-            push_ui_prefix(slots, vm.global_object);
-            push_num(slots, 0.0); // screenX
-            push_num(slots, 0.0); // screenY
-            push_num(slots, m.client_x);
-            push_num(slots, m.client_y);
-            push_bool(slots, m.ctrl_key);
-            push_bool(slots, m.shift_key);
-            push_bool(slots, m.alt_key);
-            push_bool(slots, m.meta_key);
-            push_num(slots, f64::from(m.button));
-            push_num(slots, f64::from(m.buttons));
-            push_val(slots, JsValue::Null); // relatedTarget
-            push_num(slots, 0.0); // movementX
-            push_num(slots, 0.0); // movementY
-        }
         EventPayload::Keyboard(k) => {
-            // Order matches `keyboard_event_constructed` (UI prefix +
-            // 9 keyboard slots: key, code, location, ctrlKey,
-            // shiftKey, altKey, metaKey, repeat, isComposing).  UA
-            // payload omits location / isComposing — defaults to 0 /
-            // false per WebIDL §3.4.
+            // Follow `keyboard_event_constructed` order. UA events default
+            // location to zero and isComposing to false.
             let key_sid = vm.strings.intern(&k.key);
             let code_sid = vm.strings.intern(&k.code);
-            push_ui_prefix(slots, vm.global_object);
             push_str(slots, key_sid);
             push_str(slots, code_sid);
             push_num(slots, 0.0); // location
@@ -235,20 +159,13 @@ pub(super) fn dispatch_payload(
             push_str(slots, pe_sid);
         }
         EventPayload::Input(i) => {
-            // Order matches `input_event_constructed` (UI prefix +
-            // data, isComposing, inputType, dataTransfer).  Note this
-            // is NOT the historical UA order (inputType, data,
-            // isComposing) — the ctor shape lists data first per the
-            // WebIDL declaration in Input Events L2 §5.  UA payload
-            // omits `dataTransfer`; defaults to null until a future
-            // host-side input flow populates real clipboard /
-            // composition DataTransfer payloads.
+            // Follow `input_event_constructed` order. UA events default
+            // dataTransfer to null.
             let type_sid = vm.strings.intern(&i.input_type);
             let data_val = match &i.data {
                 Some(str_) => JsValue::String(vm.strings.intern(str_)),
                 None => JsValue::Null,
             };
-            push_ui_prefix(slots, vm.global_object);
             push_val(slots, data_val);
             push_bool(slots, i.is_composing);
             push_str(slots, type_sid);
@@ -263,50 +180,9 @@ pub(super) fn dispatch_payload(
         }
         EventPayload::Composition(c) => {
             // Order matches `composition_event_constructed`
-            // (UI prefix + `data`).
+            // (`data`).
             let data_sid = vm.strings.intern(&c.data);
-            push_ui_prefix(slots, vm.global_object);
             push_str(slots, data_sid);
-        }
-        EventPayload::Focus(f) => {
-            // Order matches `focus_event_constructed`
-            // (UI prefix + `relatedTarget`).
-            // `Entity::to_bits().get()` is NonZeroU64, so a `0` bits
-            // value is a payload construction bug.  Fall back to
-            // `null` rather than panic so a malformed payload still
-            // produces a sensible JS value.
-            let related_val = match f.related_target.and_then(elidex_ecs::Entity::from_bits) {
-                Some(entity) => JsValue::Object(vm.create_element_wrapper(entity)),
-                None => JsValue::Null,
-            };
-            push_ui_prefix(slots, vm.global_object);
-            push_val(slots, related_val);
-        }
-        EventPayload::Wheel(w) => {
-            // Order matches `wheel_event_constructed` (extends
-            // `mouse_event_constructed`): UI prefix + 13 mouse slots
-            // (all defaults — UA `WheelEventInit` carries none of the
-            // mouse keys) + 4 wheel slots (deltaX, deltaY, deltaZ,
-            // deltaMode).  UA payload omits deltaZ; defaults to 0.0
-            // per WebIDL §5.5.
-            push_ui_prefix(slots, vm.global_object);
-            push_num(slots, 0.0); // screenX
-            push_num(slots, 0.0); // screenY
-            push_num(slots, 0.0); // clientX
-            push_num(slots, 0.0); // clientY
-            push_bool(slots, false); // ctrlKey
-            push_bool(slots, false); // shiftKey
-            push_bool(slots, false); // altKey
-            push_bool(slots, false); // metaKey
-            push_num(slots, 0.0); // button
-            push_num(slots, 0.0); // buttons
-            push_val(slots, JsValue::Null); // relatedTarget
-            push_num(slots, 0.0); // movementX
-            push_num(slots, 0.0); // movementY
-            push_num(slots, w.delta_x);
-            push_num(slots, w.delta_y);
-            push_num(slots, 0.0); // deltaZ
-            push_num(slots, f64::from(w.delta_mode));
         }
         EventPayload::Message {
             data,
@@ -376,7 +252,12 @@ pub(super) fn dispatch_payload(
             // `set_storage_payload` in the boa precedent.
             push_val(slots, JsValue::Null);
         }
-        EventPayload::Scroll | EventPayload::None | EventPayload::BeforeUnload => {
+        EventPayload::Mouse(_)
+        | EventPayload::Focus(_)
+        | EventPayload::Wheel(_)
+        | EventPayload::Scroll
+        | EventPayload::None
+        | EventPayload::BeforeUnload => {
             // No extra slots.  Terminal shape = `core`.
         }
         // `EventPayload` is `#[non_exhaustive]`.  A new upstream
@@ -513,39 +394,11 @@ impl VmInner {
                 self.well_known.storage_area,
             ],
         );
-        // CustomEvent.prototype: core + `detail`.
-        let custom_event = extend(self, core, &[self.well_known.detail]);
-
-        // UIEvent family constructor shapes.  Every descendant
-        // chains through `ui_event_constructed` so its three
-        // leading slots — isTrusted + `view` + `detail` — are identical
-        // across the tree.  `shape_add_transition` deduplication means
-        // MouseEvent's transition chain reuses the UIEvent prefix
-        // without allocating duplicate intermediate shapes.
-        let ui_event_constructed =
-            extend(self, core, &[self.well_known.view, self.well_known.detail]);
-        let mouse_event_constructed = extend(
-            self,
-            ui_event_constructed,
-            &[
-                self.well_known.screen_x,
-                self.well_known.screen_y,
-                self.well_known.client_x,
-                self.well_known.client_y,
-                self.well_known.ctrl_key,
-                self.well_known.shift_key,
-                self.well_known.alt_key,
-                self.well_known.meta_key,
-                self.well_known.button,
-                self.well_known.buttons,
-                self.well_known.related_target,
-                self.well_known.movement_x,
-                self.well_known.movement_y,
-            ],
-        );
+        // HTML/UI properties now live in typed event state. The remaining
+        // descendants add only their own unmigrated fields to isTrusted.
         let keyboard_event_constructed = extend(
             self,
-            ui_event_constructed,
+            core,
             &[
                 self.well_known.key,
                 self.well_known.code,
@@ -558,17 +411,12 @@ impl VmInner {
                 self.well_known.is_composing,
             ],
         );
-        let focus_event_constructed = extend(
-            self,
-            ui_event_constructed,
-            &[self.well_known.related_target],
-        );
         // `input_event_constructed`: data, isComposing, inputType,
         // dataTransfer — also reused by the UA-dispatch Input arm
         // since the shape-fold (`#11-event-modern-extras-shape-fold`).
         let input_event_constructed = extend(
             self,
-            ui_event_constructed,
+            core,
             &[
                 self.well_known.data,
                 self.well_known.is_composing,
@@ -609,8 +457,7 @@ impl VmInner {
             core,
             &[self.well_known.new_state, self.well_known.old_state],
         );
-        let composition_event_constructed =
-            extend(self, ui_event_constructed, &[self.well_known.data]);
+        let composition_event_constructed = extend(self, core, &[self.well_known.data]);
         let clipboard_event_constructed = extend(self, core, &[self.well_known.clipboard_data]);
         let progress_event = extend(
             self,
@@ -625,52 +472,11 @@ impl VmInner {
         // mutable prototype accessor backed by an internal slot, not an
         // own-data shape slot.
         let before_unload_event = core;
-        // WheelEvent shape extends mouse_event_constructed with the 4
-        // wheel-specific slots.  Slot order: deltaX, deltaY, deltaZ,
-        // deltaMode (matches WebIDL declaration order in UI Events §5.5).
-        let wheel_event_constructed = extend(
-            self,
-            mouse_event_constructed,
-            &[
-                self.well_known.delta_x,
-                self.well_known.delta_y,
-                self.well_known.delta_z,
-                self.well_known.delta_mode,
-            ],
-        );
-
-        // D-9 events-modern-input constructor shapes.
-        // PointerEvent extends MouseEvent with 12 pointer-specific
-        // slots.  Order matches `pointer.rs::parse_pointer_event_members`.
-        let pointer_event_constructed = extend(
-            self,
-            mouse_event_constructed,
-            &[
-                self.well_known.pointer_id,
-                self.well_known.width,
-                self.well_known.height,
-                self.well_known.pressure,
-                self.well_known.tangential_pressure,
-                self.well_known.tilt_x,
-                self.well_known.tilt_y,
-                self.well_known.twist,
-                self.well_known.altitude_angle,
-                self.well_known.azimuth_angle,
-                self.well_known.pointer_type,
-                self.well_known.is_primary,
-            ],
-        );
-        // DragEvent extends MouseEvent with `dataTransfer`.
-        let drag_event_constructed = extend(
-            self,
-            mouse_event_constructed,
-            &[self.well_known.data_transfer],
-        );
         // TouchEvent extends UIEvent with 3 TouchLists + 4 modifier
         // flags.  Order matches `touch.rs::native_touch_event_constructor`.
         let touch_event_constructed = extend(
             self,
-            ui_event_constructed,
+            core,
             &[
                 self.well_known.touches,
                 self.well_known.target_touches,
@@ -724,15 +530,15 @@ impl VmInner {
                 interface: EventInterface::Storage,
             },
             custom_event: EventLayout {
-                shape: custom_event,
+                shape: core,
                 interface: EventInterface::Custom,
             },
             ui_event_constructed: EventLayout {
-                shape: ui_event_constructed,
+                shape: core,
                 interface: EventInterface::UI,
             },
             mouse_event_constructed: EventLayout {
-                shape: mouse_event_constructed,
+                shape: core,
                 interface: EventInterface::Mouse,
             },
             keyboard_event_constructed: EventLayout {
@@ -740,7 +546,7 @@ impl VmInner {
                 interface: EventInterface::Keyboard,
             },
             focus_event_constructed: EventLayout {
-                shape: focus_event_constructed,
+                shape: core,
                 interface: EventInterface::Focus,
             },
             input_event_constructed: EventLayout {
@@ -788,15 +594,15 @@ impl VmInner {
                 interface: EventInterface::BeforeUnload(self.well_known.empty),
             },
             wheel_event_constructed: EventLayout {
-                shape: wheel_event_constructed,
+                shape: core,
                 interface: EventInterface::Wheel,
             },
             pointer_event_constructed: EventLayout {
-                shape: pointer_event_constructed,
+                shape: core,
                 interface: EventInterface::Pointer,
             },
             drag_event_constructed: EventLayout {
-                shape: drag_event_constructed,
+                shape: core,
                 interface: EventInterface::Drag,
             },
             touch_event_constructed: EventLayout {
