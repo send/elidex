@@ -9,7 +9,7 @@ Changed against 80e547fc8: the rule now covers every component that layout write
 1. **The rule.** At the end of a screen pass a node holds only layout output that a definitive placement of this pass wrote. Inside a pass, layout reads and moves only output written in this pass. A pass over unchanged inputs gives the result of the pass before.
 2. **One mark, two facts.** `ScreenGeneration` alone is not enough. A reader in the middle of a pass needs "written in this pass, by a probe or not", because a probe reads its own scratch boxes. The sweep needs "the value that is there was written by a definitive placement", because a box that only a probe wrote must not be published. One component per node, `LayoutStamp` (NEW), carries the pass number and both facts as two bit sets with one bit per output type. It replaces `ScreenGeneration`. There is no mark per component type and no separate insert or removal of a mark.
 3. **One mechanism for all six output types** (§1.1). The pass number is the logical clear of all node output, as `clear` of `FragmentTree` is for fragments. The sweep makes that clear physical for the readers that run after the pass.
-4. **A probe that writes over a placed value takes the placed bit away.** The value is scratch now. A later definitive placement sets the bit again. So scratch is never published; a layout that ends on a probe loses the box and a test sees it (cell K3), where main publishes the probe's position.
+4. **A probe that writes over a placed value takes the placed bit away.** The value is scratch now. A later definitive placement sets the bit again. So scratch is never published; a layout that ends on a probe loses the box and a test sees it (cell K3), where main publishes the probe's position. `sweep_output` holds `debug_assert_eq!(demoted, 0)`, so every test that lays out a page (layout, render, shell, the WPT runs) checks that no layout ends on a probe, not the pages of §4 alone.
 5. **Paged layout starts a pass of its own and is never swept** (C4). `layout_pages_with_tokens` calls `begin_layout_pass` (NEW) where it clears the fragments today. So print does not read screen output in the middle of its pass, and the next screen pass sees print output as old: nothing has to clear marks at screen entry.
 6. **The filter in `collect` of `ScreenGeometry` goes.** After the sweep an old box does not exist, so the seam needs no second rule. `screen_geometry()` stays the seam for readers outside layout.
 7. **Removals inside a pass stay** (`clear_inline_flows`, the `InColumn` and `ColumnFlowSlice` removals, `drop_unplaced`, the one-line case in `assign_inline_layout_boxes`). They replace output between two measurements of one pass. The sweep is the one place that removes what a pass did not make.
@@ -156,7 +156,7 @@ Tests first: each is written and run on main before the fix. One that is not red
 
 No cell for: L-C (no path shown; it moves to `output`); the carrier (the same); accessibility bounds (a `display: none` subtree is not in the tree that holds bounds; if the implementer finds a node that keeps old bounds it becomes a cell); paint's root choice and hit testing (covered by the display lists of B1 and by `leaves_the_page`).
 
-If K3's page count is not 0, a definitive layout ends on a probe: stop and report to Layout and the PM. The stamp is not weakened to hide it.
+K3's unit cell reads the count before the assertion, through the function that counts. If the assertion fails on any page, a definitive layout ends on a probe: stop and report to Layout and the PM. The stamp is not weakened to hide it.
 
 ## §5. Commits, files, checks
 
@@ -169,7 +169,7 @@ If K3's page count is not 0, a definitive layout ends on a probe: stop and repor
 
 **Layout's PR B** changes `shift.rs` and `fill.rs` in parallel; who lands second merges main. This PR's edits there are four accesses in `shift_descendants_inner` (box, line rectangles, and the two of the flow) and three in `fill.rs` (`snapshot_box`, the carrier, `find_tallest_monolithic`); no signature in either file changes. A merge keeps: every access to one of the six types in both files goes through `output`, `output_mut` or `take_output`, PR B's new `ColumnFlowSlice` branch in the shifter included; `base_column_position` is PR B's alone.
 
-Checks: tests of elidex-ecs, the six layout crates, elidex-render, elidex-dom-api, elidex-a11y, elidex-js and elidex-shell with all features; both clippy tasks; `mise run trip-wires`; `mise run doc`.
+Checks (the assertion of §0.4 is active in all of them, and in the WPT subset that CI runs): tests of elidex-ecs, the six layout crates, elidex-render, elidex-dom-api, elidex-a11y, elidex-js and elidex-shell with all features; both clippy tasks; `mise run trip-wires`; `mise run doc`.
 
 ## §6. Speed
 
