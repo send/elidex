@@ -13,6 +13,8 @@ use elidex_plugin::EngineMode;
 
 use super::pools::{BigIntPool, StringPool};
 use super::shape;
+#[cfg(feature = "engine")]
+use super::value::ElementKindExt;
 use super::value::{JsValue, ObjectId};
 use super::well_known::{WellKnownStrings, WellKnownSymbols};
 use super::{Vm, VmInner};

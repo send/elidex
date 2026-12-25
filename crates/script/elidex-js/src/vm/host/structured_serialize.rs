@@ -3,7 +3,7 @@
 //! state steps" step 3 → §2.7.6 `StructuredSerializeForStorage`, and the
 //! *restore the history object state* step 2 `StructuredDeserialize`).
 //!
-//! Unlike [`super::structured_clone`] (a *fused* in-memory
+//! Unlike [`super::serialized_value`] (an in-memory
 //! StructuredSerialize+Deserialize producing a `JsValue`), `history.state` must
 //! survive a **cross-document traversal** — a pipeline rebuild = a fresh VM — so
 //! it is serialized to **storage bytes** on the engine-independent

@@ -181,11 +181,9 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
         ObjectKind::ReadableStreamDefaultController { .. } => {
             CloneKind::Unclonable("ReadableStreamDefaultController")
         }
-        // TypedArray / DataView clone via shared underlying
-        // buffer — see `clone_typed_array` / `clone_data_view`
-        // for the memo-threaded handling that preserves
-        // shared-buffer identity across two views of the same
-        // source.
+        // A view refers to the node of its buffer, which the
+        // serializer's memo keeps single: two views of one buffer
+        // share it in the clone.
         ObjectKind::TypedArray { .. } => CloneKind::TypedArray,
         ObjectKind::DataView { .. } => CloneKind::DataView,
         // HTML §6.11.3 and Touch Events §§3–4 declare these interfaces
@@ -223,7 +221,7 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
         // serialized form is exactly the side-store `CryptoKeyData`
         // ([[type]] / [[extractable]] / [[algorithm]] / [[usages]] /
         // [[handle]]), so the clone is a value-clone of that record into
-        // a fresh wrapper (see `clone_crypto_key`).
+        // a fresh wrapper (see `CRYPTO_KEY` in `interfaces.rs`).
         ObjectKind::CryptoKey => CloneKind::CryptoKey,
         // D-12 `#11-net-ws-sse` — WebSocket / EventSource are not
         // structured-cloneable per WHATWG WebSockets §9.3 / HTML

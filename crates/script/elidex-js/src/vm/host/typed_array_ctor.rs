@@ -34,7 +34,7 @@
 
 use super::super::coerce;
 use super::super::value::{
-    ElementKind, JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, VmError,
+    ElementKind, ElementKindExt, JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, VmError,
 };
 use super::typed_array::{allocate_fresh_buffer, read_element_raw, write_element_raw};
 

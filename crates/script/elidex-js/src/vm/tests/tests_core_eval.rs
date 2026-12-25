@@ -164,8 +164,67 @@ fn eval_set_global_strict_mode_reference_error() {
     // §8.1.1.2.5: assigning to an undeclared binding throws ReferenceError.
     assert_eq!(
         eval_string("var r = 'ok'; try { undeclared = 1; } catch(e) { r = e.message; } r;"),
-        "undeclared is not defined",
+        "Assignment to undeclared variable 'undeclared'",
     );
+}
+
+/// What `source` throws, as "name: message".
+fn thrown(source: &str) -> String {
+    eval_string(&format!(
+        "var r = 'nothing'; try {{ {source} }} catch (e) {{ r = e.name + ': ' + e.message; }} r;"
+    ))
+}
+
+/// The messages are VM-defined. An operator that reads first reports the read.
+#[test]
+fn a_name_that_nothing_binds_is_reported_as_read_or_written() {
+    let read = "ReferenceError: nope is not defined";
+    let written = "ReferenceError: Assignment to undeclared variable 'nope'";
+    for (source, expected) in [
+        ("nope;", read),
+        ("nope();", read),
+        ("nope += 1;", read),
+        ("nope++;", read),
+        ("nope = 1;", written),
+        ("for (nope of [1]) {}", written),
+        // The property goes away between the resolution and the write.
+        (
+            "globalThis.nope = 1; nope = (delete globalThis.nope, 2);",
+            written,
+        ),
+    ] {
+        assert_eq!(thrown(source), expected, "{source}");
+    }
+}
+
+/// The messages are VM-defined. A key that is an object is not converted
+/// (ECMA-262 §6.2.5.5 GetValue rejects the base first), so it has no name.
+#[test]
+fn a_read_from_undefined_or_null_names_the_property() {
+    for (source, expected) in [
+        ("undefined.a;", "Cannot read property 'a' of undefined"),
+        ("null.a;", "Cannot read property 'a' of null"),
+        ("({}).a.b;", "Cannot read property 'b' of undefined"),
+        ("({}).a.b();", "Cannot read property 'b' of undefined"),
+        ("({}).a.b += 1;", "Cannot read property 'b' of undefined"),
+        ("null['a' + 1];", "Cannot read property 'a1' of null"),
+        ("null[0];", "Cannot read property '0' of null"),
+        ("null[0] += 1;", "Cannot read property '0' of null"),
+        (
+            "null[Symbol('s')];",
+            "Cannot read property '[symbol]' of null",
+        ),
+        (
+            "null[{ toString() { throw 'ran'; } }];",
+            "Cannot read a property of null",
+        ),
+        (
+            "null[{ toString() { throw 'ran'; } }] += 1;",
+            "Cannot read a property of null",
+        ),
+    ] {
+        assert_eq!(thrown(source), format!("TypeError: {expected}"), "{source}");
+    }
 }
 
 #[test]

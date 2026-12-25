@@ -80,7 +80,7 @@ use elidex_render::{build_display_list_with_scroll, DisplayList};
 use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
 use elidex_style::resolve_styles_with_compat;
 use elidex_text::FontDatabase;
-use screen::Screen;
+use screen::{FrameDuties, Screen};
 use winit::event_loop::EventLoop;
 
 use animation::{
@@ -359,19 +359,23 @@ impl ScreenRead {
     fn update_layout(&mut self, dom: &mut EcsDom, target: Entity) {
         #[cfg(not(test))]
         let _ = target;
-        let screen = &self.screen;
-        capture_before_change(dom, screen.document);
-        let current = screen.current(dom);
-        #[cfg(test)]
-        let check = current && std::env::var_os("ELIDEX_VERIFY_LAYOUT").is_some();
-        #[cfg(not(test))]
-        let check = false;
-        if current && !check {
-            return;
+        capture_before_change(dom, self.screen.document);
+        let reused = self.screen.current(dom, FrameDuties::Open);
+        if !reused {
+            self.run_pass(dom, FrameDuties::Open);
         }
         #[cfg(test)]
-        let expected = check.then(|| screen::observe(dom, screen.document, target));
-        let pass = screen.begin(dom, &mut self.animations);
+        if reused && screen::check::enabled() {
+            let document = self.screen.document;
+            let rerun = screen::check::Rerun::start(dom, document, Some(target));
+            self.run_pass(dom, rerun.duties());
+            rerun.finish(dom, document, Some(target));
+        }
+    }
+
+    fn run_pass(&mut self, dom: &mut EcsDom, duties: FrameDuties) {
+        let screen = &self.screen;
+        let pass = screen.begin(dom, &mut self.animations, duties);
         animation::apply_samples(
             dom,
             screen.document,
@@ -380,12 +384,6 @@ impl ScreenRead {
             &self.animations,
         );
         pass.finish(dom);
-        #[cfg(test)]
-        if let Some(expected) = expected {
-            let actual = screen::observe(dom, screen.document, target);
-            eprintln!("screen reuse compared equal={}", expected == actual);
-            assert_eq!(expected, actual, "stale screen reuse for {target:?}");
-        }
     }
 }
 
@@ -738,9 +736,10 @@ impl PipelineResult {
     }
 }
 
-/// Re-render after DOM changes: re-resolve styles, re-layout, and rebuild display list.
+/// Re-render after DOM changes: re-resolve styles and re-layout, unless the published
+/// pass still holds ([`Screen::current`]), and rebuild the display list.
 ///
-/// Includes transition detection: saves old computed values for entities with
+/// A pass includes transition detection: saves old computed values for entities with
 /// `AnimStyle`, re-resolves styles, compares old vs new values to detect
 /// transitions, updates the target’s `ActiveAnimations`, and applies animated
 /// values to `ComputedStyle` before layout.
@@ -821,6 +820,30 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     // Listener JS running mid-render → `#11-fixup-author-js-render-phase`.
     crate::content::focus::focus_fixup(result);
 
+    let reused = Screen::from(&*result).current(&result.dom, FrameDuties::Done);
+    if !reused {
+        style_and_layout(result);
+    }
+    result.display_list = display_list(result);
+    #[cfg(test)]
+    if reused && screen::check::enabled() {
+        screen::check::rerun_frame(result);
+    }
+}
+
+/// The display list of the page as style and layout left it.
+fn display_list(page: &PipelineResult) -> DisplayList {
+    build_display_list_with_scroll(
+        &page.dom,
+        &page.font_db,
+        page.caret_visible,
+        page.scroll_offset,
+    )
+}
+
+/// The style and layout of one frame, from the transition baseline to the published
+/// pass.
+fn style_and_layout(result: &mut PipelineResult) {
     // Phase 1: Save old computed values for entities with AnimStyle (transition detection).
     // Also snapshot entities without AnimStyle but with ComputedStyle, so that
     // entities gaining AnimStyle in this render cycle have a baseline for transitions.
@@ -839,7 +862,11 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     // parser is dependency-injected (F3) so vendor-prefix normalisation +
     // `transition-*`/`animation-*` handler dispatch survive a script re-parse,
     // matching the build-time cascade's `parse_compat_stylesheet_with_registry`.
-    let pass = Screen::from(&*result).begin(&mut result.dom, &mut result.animation_engine);
+    let pass = Screen::from(&*result).begin(
+        &mut result.dom,
+        &mut result.animation_engine,
+        FrameDuties::Done,
+    );
     result.viewport_overflow = pass.overflow;
 
     // Phase 3: Detect transitions by comparing old vs new computed values.
@@ -847,7 +874,7 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     detect_and_start_transitions(result, &old_styles);
 
     // Phase 3b: Start/cancel CSS animations based on animation-name changes.
-    // CSS Animations L1 §4.2: when animation-name changes, old names are cancelled
+    // CSS Animations L1 §4.1: when animation-name changes, old names are cancelled
     // and new names are started.
     sync_css_animations(result, &old_styles);
 
@@ -855,13 +882,6 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     apply_active_animations(result);
 
     pass.finish(&mut result.dom);
-
-    result.display_list = build_display_list_with_scroll(
-        &result.dom,
-        &result.font_db,
-        result.caret_visible,
-        result.scroll_offset,
-    );
 }
 
 /// Run the browser from a URL string, opening a window.
