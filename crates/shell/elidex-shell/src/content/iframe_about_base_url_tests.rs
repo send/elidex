@@ -242,7 +242,7 @@ fn a_creator_with_a_relative_base_hands_down_its_url() {
 }
 
 #[test]
-fn only_an_about_blank_frame_has_an_about_base_url() {
+fn only_an_about_document_has_an_about_base_url() {
     let page = url("https://parent.example/dir/f.html");
     let mut parent = Parent::new("<body></body>");
     parent.state.pipeline.network_handle = page_with_headers(&page, &[], "<p></p>");
@@ -250,7 +250,13 @@ fn only_an_about_blank_frame_has_an_about_base_url() {
     parent.append("loaded", "f.src = 'f.html';");
     parent.append("failed", "f.src = 'missing.html';");
     assert!(parent.frame("failed").is_error_document());
-    for id in ["srcdoc", "loaded", "failed"] {
+    let frame = parent.frame("srcdoc");
+    assert!(frame
+        .dom
+        .world()
+        .get::<&elidex_ecs::AboutBaseUrl>(frame.document)
+        .is_ok());
+    for id in ["loaded", "failed"] {
         let frame = parent.frame(id);
         assert!(
             frame

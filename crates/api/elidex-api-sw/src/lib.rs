@@ -42,8 +42,7 @@ pub use registration::{SwRegistration, SwRegistrationStore, SwState, UpdateViaCa
 pub use router::{evaluate_routes, RouterCondition, RouterRule, RouterSource, UrlPattern};
 pub use scope::{default_scope, find_registration, matches_scope};
 pub use security::{
-    is_secure_context, prepare_client_url, validate_mime_type, validate_registration,
-    SwRegisterError,
+    prepare_client_url, validate_mime_type, validate_registration, SwRegisterError,
 };
 pub use sync::{SyncManager, SyncRegistration, SyncState};
 pub use types::{

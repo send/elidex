@@ -19,6 +19,7 @@
 mod admission;
 mod adoption;
 mod membership;
+pub(super) use membership::CheckedPrefix;
 mod mutation;
 pub use mutation::FragmentInsertion;
 mod navigation;

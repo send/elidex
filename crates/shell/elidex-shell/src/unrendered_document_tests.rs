@@ -64,18 +64,15 @@ fn leaves_the_page(script: &str) -> (PipelineResult, Entity) {
     assert_ne!(tree_root(&pipeline, moved), pipeline.document);
     assert_ne!(hit(&mut pipeline, 10.0, 10.0), Some(moved));
 
-    let before = layout_box(&pipeline, moved);
-    assert!(before.is_some());
+    assert!(layout_box(&pipeline, moved).is_some(), "control");
     re_render(&mut pipeline);
     assert_eq!(painted(&pipeline), painted(&page(WITHOUT)));
     assert_eq!(hit(&mut pipeline, 10.0, 10.0), Some(next));
     for y in (1_u8..100).step_by(4) {
         assert_ne!(hit(&mut pipeline, 10.0, f32::from(y)), Some(moved));
     }
-    // Nothing lays it out. Its old box stays: #11-layout-box-retained-after-display-none.
-    if let Some(after) = layout_box(&pipeline, moved) {
-        assert_eq!(Some(after), before);
-    }
+    // Nothing lays it out, so it has no box.
+    assert_eq!(layout_box(&pipeline, moved), None);
     (pipeline, moved)
 }
 

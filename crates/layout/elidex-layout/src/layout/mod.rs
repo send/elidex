@@ -64,8 +64,9 @@ pub fn principal_flow(dom: &EcsDom) -> WritingModeContext {
 /// source. Both are one root: the guard was not where the write is (Codex PR#488 R3+R4,
 /// raising the two directions independently).
 ///
-/// The guard now lives at [`EcsDom::set_layout_box`](elidex_ecs::EcsDom::set_layout_box)
-/// / [`layout_box_mut`](elidex_ecs::EcsDom::layout_box_mut) — the write chokepoint every
+/// The guard now lives at [`EcsDom::put_output`](elidex_ecs::EcsDom::put_output),
+/// [`output_mut`](elidex_ecs::EcsDom::output_mut) and
+/// [`take_output`](elidex_ecs::EcsDom::take_output) — the write chokepoint every
 /// producer goes through, enforced by the D4 trip-wire's wire #5. So the phase rule is
 /// once again ONE sentence at ONE granularity: *any write to either geometry source
 /// invalidates; only `layout_tree` publishes, at completion.*
@@ -262,7 +263,7 @@ fn dispatch_inner(
     // doesn't match the current page. Non-paged paths use generation=0.
     if input.layout_generation > 0 {
         outcome.layout_box.layout_generation = input.layout_generation;
-        if let Some(mut lb) = dom.layout_box_mut(entity) {
+        if let Some(mut lb) = dom.output_mut::<LayoutBox>(entity, input.placement()) {
             lb.layout_generation = input.layout_generation;
         }
     }
@@ -289,7 +290,7 @@ fn publish_relative_offset(
         input.basis.size.height,
     );
     let delta = offset_lb.content.origin - lb.content.origin;
-    dom.set_layout_box(entity, offset_lb);
+    dom.put_output(entity, offset_lb, input.placement());
     if delta.x.abs() > f32::EPSILON || delta.y.abs() > f32::EPSILON {
         let children: Vec<_> = dom.children_iter(entity).collect();
         elidex_layout_block::block::shift_descendants(dom, &children, delta, input.is_probe);
@@ -424,10 +425,13 @@ pub fn layout_pages_with_tokens(
     font_db: &FontDatabase,
     flow: WritingModeContext,
 ) -> FragmentChain {
-    // Once per paged pass, if the first page lays out anything: fixup, and the fragments of
-    // the pass before go. A container that is no multicol in print does not remove its own.
+    // Once per paged pass, if the first page lays out anything: the pages are one layout pass,
+    // which starts without the output of the pass before, and fixup. Nothing is placed yet, so
+    // the sweep removes all output. It does not run after the pages, which are laid out again
+    // to be painted.
     if !page_area_is_empty(page_ctx.select(1, false).geometry.area()) {
-        dom.fragment_tree_mut().clear();
+        dom.begin_layout_pass();
+        dom.sweep_output();
         fixup_walk::fixup_before_layout(dom, root, fixup_walk::Entry::Paged);
     }
     let _after_walk = elidex_layout_table::LayoutAfterWalk::begin();
@@ -512,7 +516,7 @@ fn fragment_chain(
 ) -> FragmentChain {
     // Provenance (terminal-Z C-3a §2): NO explicit mark here, and none needed. Whatever
     // this pass writes invalidates itself — `LayoutBox` through
-    // `EcsDom::set_layout_box`/`layout_box_mut`, store contents through a `FragmentTree`
+    // `EcsDom::put_output`/`output_mut`, store contents through a `FragmentTree`
     // mutator — and nothing on this path publishes. A paged attempt that writes NOTHING
     // (the early returns in `layout_paged`) correctly leaves a published screen pass
     // standing; an earlier revision marked this entry unconditionally and got that wrong,
@@ -541,8 +545,7 @@ fn fragment_chain(
 /// The far edges of the page's content: the greatest right and bottom edge of the border boxes
 /// in the flat tree of the document root (CSSOM View §2 "scrolling area" counts the boxes of
 /// the viewport's descendants). A `display: none` element has no box and no descendant with
-/// one, so the walk stops there, as paint does. A box that an element kept from an earlier
-/// layout, while it was in the page, is not reached.
+/// one, so the walk stops there, as paint does.
 fn content_extent(dom: &EcsDom) -> Size {
     let mut extent = Size::new(0.0, 0.0);
     let mut pending: Vec<Entity> = dom.document_root().into_iter().collect();
@@ -551,7 +554,7 @@ fn content_extent(dom: &EcsDom) -> Size {
             if style.display == Display::None {
                 continue;
             }
-            if let Ok(layout_box) = dom.world().get::<&LayoutBox>(entity) {
+            if let Some(layout_box) = dom.output::<LayoutBox>(entity) {
                 let border_box = layout_box.border_box();
                 extent.width = extent.width.max(border_box.right());
                 extent.height = extent.height.max(border_box.bottom());
@@ -599,7 +602,8 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
     // populator is multicol box fragments, and this screen pass is the only path
     // the Z-1b render fragment-walk consumer reads; screen render always runs
     // `layout_tree` first (shell pipeline), so it sees a freshly-rebuilt tree.
-    // `layout_pages_with_tokens` clears it for the pages.
+    // `layout_pages_with_tokens` clears it for the pages. The output on nodes becomes old
+    // with it, and what this pass does not place is removed at its end.
     // Provenance (terminal-Z C-3a §2): a stale `CompletedScreen` from a prior pass must
     // not be readable while this pass's store is empty/partial (the re-entrant-screen
     // soundness hole). `screen_layout_pass` owns the whole window — it clears (which
@@ -607,15 +611,16 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
     // pass), runs the closure, and publishes at completion. There is deliberately no
     // entry mark here or on the paged entry: the phase is driven by the WRITERS, under
     // one rule — any write to either geometry source invalidates (`clear()` + the
-    // `FragmentTree` mutators for the store, `EcsDom::set_layout_box`/`layout_box_mut`
-    // for the `LayoutBox` component). Probes run inside this window, so they read
+    // `FragmentTree` mutators for the store, `EcsDom::put_output`/`output_mut`/
+    // `take_output` for the output on nodes). Probes run inside this window, so they read
     // `Invalid`. The bracket is also the ONLY path that can publish, since
     // `FragmentTree::publish_completed_screen` is `pub(crate)` to `elidex-ecs`
     // (Codex PR#488 R6).
+    let Some(document) = dom.document_root() else {
+        dom.screen_layout_pass(|_| ());
+        return;
+    };
     dom.screen_layout_pass(|dom| {
-        let Some(document) = dom.document_root() else {
-            return;
-        };
         let _ = dom
             .world_mut()
             .insert_one(document, ScreenViewport(viewport));
@@ -626,11 +631,12 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
         let flow = principal_flow(dom);
         layout_document(dom, document, viewport, font_db, flow);
         positioned::prepare_parents_in_columns(dom);
-        let extent = content_extent(dom);
-        let _ = dom
-            .world_mut()
-            .insert_one(document, ScreenContentExtent(extent));
     });
+    // After the pass, when only the boxes it placed are left.
+    let extent = content_extent(dom);
+    let _ = dom
+        .world_mut()
+        .insert_one(document, ScreenContentExtent(extent));
 }
 
 /// Lay out the children of the Document as block-level boxes in the initial BFC.

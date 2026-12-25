@@ -40,7 +40,7 @@ fn direct_dispatch_after_publish_invalidates_the_phase() {
     // MIXED GENERATION — this pass's component geometry beside the previous pass's
     // fragments — while promising a completed screen pass. It now demotes because the
     // dispatch reaches a real `LayoutBox` write, which goes through
-    // `EcsDom::set_layout_box` (NOT because this fn brackets — see the two tests below).
+    // `EcsDom::put_output` (NOT because this fn brackets — see the two tests below).
     let (mut dom, _root, _html, body) = build_styled_dom();
     let font_db = FontDatabase::new();
     layout_tree(&mut dom, Size::new(800.0, 600.0), &font_db);
@@ -125,7 +125,7 @@ fn a_boxless_dispatch_after_publish_leaves_the_phase_alone() {
 #[test]
 fn a_boxless_layout_generation_stamp_leaves_the_phase_alone() {
     // Codex PR#488 R6, and the LIVE instance of it. `dispatch_layout_child`'s paged
-    // `layout_generation` stamp calls `EcsDom::layout_box_mut` on the dispatched entity,
+    // `layout_generation` stamp calls `EcsDom::output_mut` on the dispatched entity,
     // but the `display: contents` arm inserts no `LayoutBox` — so the handle is `None`
     // and nothing is written. An earlier revision of the chokepoint demoted BEFORE the
     // lookup, which closed `screen_geometry()` engine-wide for a paged pass over a
@@ -185,7 +185,7 @@ fn a_write_that_bypasses_the_dispatcher_still_invalidates() {
     // at the dispatcher was only as good as callers entering through it. Here a caller
     // reaches `layout_block_only` directly — never touching `dispatch_layout_child` —
     // and the phase must still demote, because the write itself goes through
-    // `EcsDom::set_layout_box`. This test could not exist under the bracket design; that
+    // `EcsDom::put_output`. This test could not exist under the bracket design; that
     // it passes IS the difference between a review convention and a structural guard.
     let (mut dom, _root, _html, body) = build_styled_dom();
     let font_db = FontDatabase::new();
@@ -224,7 +224,7 @@ fn layout_fragmented_invalidates_screen_geometry_provenance() {
     // prior screen pass's `CompletedScreen` demoted — else `screen_geometry()` would read
     // a page-relative store as screen geometry (soundness hole 1). It holds without any
     // entry mark: whatever the pass lays out writes `LayoutBox`es through
-    // `EcsDom::set_layout_box`, which invalidates. (A paged attempt that lays out NOTHING is the opposite case and must
+    // `EcsDom::put_output`, which invalidates. (A paged attempt that lays out NOTHING is the opposite case and must
     // NOT demote — `a_zero_write_paged_early_return_leaves_the_phase_alone` below.)
     let mut dom = EcsDom::new();
     let div = dom.create_element_ownerless_fixture("div", Attributes::default());
@@ -331,7 +331,7 @@ fn a_zero_write_paged_early_return_leaves_the_phase_alone() {
     // component write; an attempt that returns before both reaches neither. §2 is
     // corrected there. ENTERING a mode is not itself a demotion event; writing is. Both
     // geometry sources now invalidate at their own write (`FragmentTree`'s mutators;
-    // `EcsDom::set_layout_box`/`layout_box_mut`), so the rule is uniform and this case
+    // `EcsDom::put_output`/`output_mut`), so the rule is uniform and this case
     // falls out of it rather than being an exception to it. This test pins the decision
     // so a future reader of that section cannot "fix" the code back.
     let mut dom = EcsDom::new();

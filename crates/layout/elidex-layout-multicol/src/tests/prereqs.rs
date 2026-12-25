@@ -254,13 +254,11 @@ fn p2_ancestor_shift_moves_box_fragments() {
 }
 
 #[test]
-fn probe_shift_does_not_move_persisted_box_fragments_but_moves_layout_box() {
-    // Z-1b-0.5 (P1 completion): a THROWAWAY PROBE re-lays a subtree the prior
-    // definitive pass already persisted, so the shifter must NOT move the
-    // render-consumed standalone box store (it is not rebuilt by the probe) — but
-    // it MUST still move the `LayoutBox` (the throwaway measurement geometry the
-    // probe reads). This is the asymmetry the `is_probe` guard creates; the
-    // contrasting definitive case (`is_probe=false`) above DOES move the store.
+fn probe_shift_moves_neither_the_box_fragments_nor_the_box_of_a_placed_block() {
+    // A probe re-lays a part of what an earlier definitive layout of the pass placed, and
+    // makes neither the box fragments nor the placed boxes again. So its shift leaves both;
+    // it moves only boxes that a probe wrote (`probe_shift_moves_only_what_a_probe_wrote` in
+    // `elidex-layout-block`). The definitive shift above moves the fragments.
     let mut dom = EcsDom::new();
     let container = elem(&mut dom, "div");
     let _ = dom.world_mut().insert_one(
@@ -300,16 +298,15 @@ fn probe_shift_does_not_move_persisted_box_fragments_but_moves_layout_box() {
         before, after,
         "a probe leaves the persisted box-store fragments put (no PUSH-then-stale corruption)"
     );
-    // LayoutBox: moved (the probe needs the measurement geometry shifted).
+    // LayoutBox: the definitive layout placed it, so the probe leaves it too.
     let lb_after = dom
         .world()
         .get::<&LayoutBox>(span)
         .map(|lb| lb.content.origin)
         .expect("span still has a LayoutBox");
     assert!(
-        (lb_after.x - (lb_before.x + 40.0)).abs() < 0.01
-            && (lb_after.y - (lb_before.y + 70.0)).abs() < 0.01,
-        "a probe still moves the LayoutBox measurement geometry (asymmetry, not a blanket no-op)"
+        (lb_after.x - lb_before.x).abs() < 0.01 && (lb_after.y - lb_before.y).abs() < 0.01,
+        "a probe leaves the box of a placed block where it is: {lb_before:?}, {lb_after:?}"
     );
 }
 

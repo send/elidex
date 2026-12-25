@@ -18,14 +18,15 @@ fn shift_block_children_moves_inner_inline_flow() {
             ..Default::default()
         },
     );
-    dom.world_mut().insert_one(
+    dom.put_output(
         block,
         elidex_plugin::LayoutBox {
             content: elidex_plugin::Rect::new(0.0, 0.0, 100.0, 20.0),
             ..Default::default()
         },
+        elidex_ecs::Placement::Definitive,
     );
-    dom.world_mut().insert_one(
+    dom.put_output(
         text,
         elidex_ecs::InlineFlow::single(
             0,
@@ -40,6 +41,7 @@ fn shift_block_children_moves_inner_inline_flow() {
                 }],
             }],
         ),
+        elidex_ecs::Placement::Definitive,
     );
 
     // Shift the block subtree by +30 along the block axis (horizontal → physical y).
