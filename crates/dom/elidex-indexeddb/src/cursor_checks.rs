@@ -98,8 +98,7 @@ fn beyond(cursor: &IdbCursorState) -> Ordering {
 ///
 /// # Errors
 ///
-/// `DataError` when `key` is a failure, invalid, or not `effective_key`.  A
-/// binary key never equals one: [`IdbKey`] cannot hold it.
+/// `DataError` when `key` is a failure, invalid, or not `effective_key`.
 pub fn check_cursor_update_key(
     key: &KeyPathEval,
     effective_key: &IdbKey,
@@ -213,15 +212,21 @@ mod tests {
 
     #[test]
     fn check_cursor_update_key_table() {
-        use KeyPathEval::{Failure, Invalid, Key, Unsupported};
+        use KeyPathEval::{Failure, Invalid, Key};
         let effective = IdbKey::Number(1.0);
-        assert!(check_cursor_update_key(&Key(effective.clone()), &effective).is_ok());
+        for same in [
+            effective.clone(),
+            IdbKey::Date(1.0),
+            IdbKey::Binary(vec![1]),
+        ] {
+            assert!(check_cursor_update_key(&Key(same.clone()), &same).is_ok());
+        }
         for key in [
             Failure,
             Invalid,
-            Unsupported,
             Key(IdbKey::Number(2.0)),
             Key(IdbKey::Date(1.0)),
+            Key(IdbKey::Binary(vec![1])),
         ] {
             assert!(
                 matches!(

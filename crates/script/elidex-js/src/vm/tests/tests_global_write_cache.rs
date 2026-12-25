@@ -36,10 +36,11 @@ fn check(source: &str, expected: &str) {
     assert_eval_string(&mut filled_vm(), source, expected);
 }
 
-/// The own cached position of each place in `names`.
+/// The own cached position of each place in `names`. It is the last cache of
+/// the function: an assignment has one more before it, for its left side.
 fn cached(vm: &Vm, names: [&str; 3]) -> Vec<Option<(LayoutId, u16)>> {
     let place = |name| {
-        let cache = caches(vm, name)[0].clone()?;
+        let cache = caches(vm, name).last().expect(name).clone()?;
         assert!(matches!(cache.holder, ICHolder::Own), "{name}");
         Some((cache.receiver_layout, cache.slot))
     };

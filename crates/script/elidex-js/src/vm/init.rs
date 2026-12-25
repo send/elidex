@@ -220,6 +220,7 @@ impl Vm {
                 function_prototype: None,
                 function_has_instance: None,
                 regexp_prototype: None,
+                regexp_constructor: None,
                 regexp_exec: None,
                 regexp_flag_getters: [None; 9],
                 regexp_initial_shape: None,
@@ -920,6 +921,7 @@ impl Vm {
             },
         };
 
+        vm.inner.install_function_shapes();
         vm.inner.register_globals();
         vm.inner.shape_transition_limit = Some(shape::TRANSITION_LIMIT);
         vm.inner.gc_enabled = true;

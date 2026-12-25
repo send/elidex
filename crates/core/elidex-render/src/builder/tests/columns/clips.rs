@@ -1,0 +1,119 @@
+//! A clip does not cut a box whose containing block is further out (§4.6 of the plan). The pages
+//! are derived. `painted` checks in each that all is closed at the end.
+
+use super::*;
+
+const SMALL: &str = "width:20px;height:20px";
+/// A stacking context that clips but contains no absolute box.
+const INNER: &str = "width:40px;height:40px;overflow:hidden;opacity:0.5";
+/// The same for the container `M`.
+const OUTER: &str = "width:100px;height:100px;overflow:hidden;opacity:0.5";
+
+/// `X` with this position, 20px wide and high, then `N`, which stays under all clips.
+fn box_and_next(css: &str) -> Tree {
+    let next = div("N", "position:relative;height:10px", Tree::new());
+    [div("X", &format!("{SMALL};{css}"), Tree::new()), next].concat()
+}
+
+#[test]
+fn an_absolute_box_leaves_the_clips_inside_its_containing_block() {
+    let mut pages = Differences::default();
+    let absolute = || box_and_next("position:absolute;left:60px;top:5px");
+    let inner = || div("I", INNER, absolute());
+    let want = ["no clip: X 60,5 20x20;", "in 0,0 40x40: N 0,0 40x10;"];
+    pages.page("no containing box", INNER, absolute(), &want);
+
+    let content = div("R", "position:relative;height:80px", inner());
+    let want = [
+        "in 0,0 100x100: R 0,0 100x80; I 0,0 40x40; X 60,5 20x20;",
+        "in 0,0 40x40: N 0,0 40x10;",
+    ];
+    pages.page("between two clips", OUTER, content, &want);
+
+    let css = "width:80px;height:80px;overflow:hidden;transform:translateX(30px)";
+    let want = [
+        "in 0,0 100x100: T 30,0 80x80;",
+        "in 30,0 70x80: I 30,0 40x40; X 90,5 20x20;",
+        "in 30,0 40x40: N 30,0 40x10;",
+    ];
+    pages.page("in a transformed box", OUTER, div("T", css, inner()), &want);
+
+    let css = format!("{OUTER};position:relative");
+    let want = [
+        "in 0,0 100x100: I 0,0 40x40; X 60,5 20x20;",
+        "in 0,0 40x40: N 0,0 40x10;",
+    ];
+    pages.page("the outer clip contains it", &css, inner(), &want);
+    pages.done();
+}
+
+/// `X` is slotted into the box that clips. If that box is positioned, it contains `X`; if not,
+/// `H` does. Layout takes `H` in both (`#11-layout-physical-children-in-shadow-hosts`), so both
+/// clips stay, which is wrong only on the first page.
+#[test]
+fn a_slotted_box_stays_under_the_clip_of_the_shadow_tree() {
+    let mut pages = Differences::default();
+    for more in ["", ";position:relative"] {
+        let css = format!("{INNER}{more}");
+        let shadow = div("I", &css, node("slot", "slot", "", Tree::new()));
+        let content = [
+            node("#shadow", "", "", shadow),
+            box_and_next("position:absolute;left:60px;top:5px"),
+        ];
+        let css = "position:relative;z-index:0;height:80px";
+        let host = div("H", css, content.concat());
+        let want = [
+            "in 0,0 100x100: H 0,0 100x80; I 0,0 40x40;",
+            "in 0,0 40x40: X 60,5 20x20; N 0,0 40x10;",
+        ];
+        pages.page(&format!("slotted{more}"), OUTER, host, &want);
+    }
+    pages.done();
+}
+
+#[test]
+fn a_clip_cuts_the_boxes_that_it_contains() {
+    let mut pages = Differences::default();
+    let far = "position:absolute;left:200px;top:5px";
+    let css = format!("{OUTER};position:relative");
+    let want = "in 0,0 100x100: X 200,5 20x20; N 0,0 100x10;";
+    pages.page("positioned", &css, box_and_next(far), &[want]);
+    let css = "width:80px;height:80px;overflow:hidden;transform:translateX(10px)";
+    let want = [
+        "in 0,0 100x100: T 10,0 80x80;",
+        "in 10,0 80x80: X 210,5 20x20; N 10,0 80x10;",
+    ];
+    for position in ["absolute", "fixed"] {
+        let far = format!("position:{position};left:200px;top:5px");
+        let content = div("T", css, box_and_next(&far));
+        let page = format!("transformed, {position}");
+        pages.page(&page, OUTER, content, &want);
+    }
+    pages.done();
+}
+
+/// The page is scrolled by 3px. The clips move with it, a fixed box and what is in it do not.
+#[test]
+fn a_fixed_box_leaves_the_clips_of_a_scrolled_page() {
+    let mut pages = Differences::default();
+    let mut check = |page: &str, content: Tree, want: &[&str]| {
+        let laid_out = Page::laid_out(OUTER, content);
+        let scroll = elidex_plugin::Vector::new(0.0, 3.0);
+        let list = build_display_list_with_scroll(&laid_out.dom, &laid_out.fonts, true, scroll);
+        pages.check(page, &report(&laid_out.painted(&list)), want);
+    };
+    let fixed = || box_and_next("position:fixed;left:200px;top:5px");
+    let want = ["no clip: X 200,5 20x20;", "in 0,-3 100x100: N 0,-3 100x10;"];
+    check("scrolled", fixed(), &want);
+
+    let css = "position:fixed;left:0;top:50px;width:100px;height:40px;overflow:hidden";
+    let after = div("A", "position:relative;height:10px", Tree::new());
+    let content = [div("F", css, fixed()), after].concat();
+    let want = [
+        "no clip: F 0,50 100x40; X 200,5 20x20;",
+        "in 0,50 100x40: N 0,50 100x10;",
+        "in 0,-3 100x100: A 0,-3 100x10;",
+    ];
+    check("a fixed box in a fixed box", content, &want);
+    pages.done();
+}

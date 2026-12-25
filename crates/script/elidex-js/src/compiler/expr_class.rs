@@ -3,7 +3,7 @@
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 use crate::ast::*;
-use crate::bytecode::compiled::Constant;
+use crate::bytecode::compiled::{Constant, FunctionName};
 use crate::bytecode::opcode::Op;
 
 use super::function::{in_scope, FunctionCompiler};
@@ -74,7 +74,7 @@ fn classify_heritage(prog: &Program, super_class: Option<NodeId<Expr>>) -> Class
 /// reflects ECMA-262 §15.7 ClassBody strict-mode region.
 fn synthesize_default_class_ctor(
     bytecode: Vec<u8>,
-    name: Option<String>,
+    name: FunctionName,
     param_count: u16,
     local_count: u16,
     has_rest_param: bool,
@@ -160,6 +160,12 @@ fn compile_class_in_scope(
         )
     });
 
+    // §15.7.14 steps 14.b and 15.d: the constructor, written or default, has
+    // the class's name.
+    let class_name = class.name.map_or_else(FunctionName::default, |name| {
+        FunctionName::Source(prog.interner.get(name).to_vec())
+    });
+
     let heritage = classify_heritage(prog, class.super_class);
     // §10.2.2 [[Construct]] step 6.b, for a base constructor.  A derived one
     // (`extends null` included, §15.7.14 step 18) defines the fields after
@@ -185,6 +191,7 @@ fn compile_class_in_scope(
                 FunctionCreation::ClassConstructor { initializes_fields },
             )?;
             child.is_derived_ctor = class.super_class.is_some();
+            child.name = class_name;
             let idx = fc.add_constant(Constant::Function(Box::new(child)))?;
             fc.emit_u32(Op::Closure, idx);
         }
@@ -212,9 +219,7 @@ fn compile_class_in_scope(
             Op::ReturnUndefined as u8,
         ];
         let mut default_derived_ctor = synthesize_default_class_ctor(
-            bytecode,
-            class.name.map(|a| prog.interner.get_utf8(a)),
-            /* param_count */ 1, // (...args)
+            bytecode, class_name, /* param_count */ 1, // (...args)
             /* local_count */ 1, // slot 0 for args
             /* has_rest_param */ true,
         );
@@ -235,10 +240,7 @@ fn compile_class_in_scope(
         }
         bytecode.push(Op::ReturnUndefined as u8);
         let default_ctor = synthesize_default_class_ctor(
-            bytecode,
-            class.name.map(|a| prog.interner.get_utf8(a)),
-            /* param_count */ 0,
-            /* local_count */ 0,
+            bytecode, class_name, /* param_count */ 0, /* local_count */ 0,
             /* has_rest_param */ false,
         );
         let idx = fc.add_constant(Constant::Function(Box::new(default_ctor)))?;

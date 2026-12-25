@@ -595,7 +595,6 @@ fn dynamic_pseudo_class_matches_when_state_set() {
         ("div", ":hover", ElementState::HOVER),
         ("input", ":focus", ElementState::FOCUS),
         ("button", ":active", ElementState::ACTIVE),
-        ("a", ":link", ElementState::LINK),
     ];
 
     for &(tag, pseudo, flag) in cases {
@@ -622,16 +621,18 @@ fn dynamic_pseudo_class_matches_when_state_set() {
 }
 
 #[test]
-fn visited_does_not_match_link_state() {
-    // :visited should not match when only LINK flag is set.
-    let mut dom = EcsDom::new();
-    let a = elem(&mut dom, "a");
-    let mut state = ElementState::default();
-    state.insert(ElementState::LINK);
-    let _ = dom.world_mut().insert_one(a, state);
-
-    let visited_sel = parse_sel("a:visited").unwrap();
-    assert!(!visited_sel.matches(a, &dom));
+fn link_follows_the_href_attribute() {
+    for (tag, link) in [("a", true), ("area", true), ("link", false), ("div", false)] {
+        let mut dom = EcsDom::new();
+        let entity = elem(&mut dom, tag);
+        let matches = |dom: &EcsDom, pseudo| parse_sel(pseudo).unwrap().matches(entity, dom);
+        assert!(!matches(&dom, ":link"), "{tag} without href");
+        assert!(dom.set_attribute(entity, "href", "").did_set);
+        assert_eq!(matches(&dom, ":link"), link, "{tag} with href");
+        assert!(!matches(&dom, ":visited"), "{tag}");
+        dom.remove_attribute(entity, "href");
+        assert!(!matches(&dom, ":link"), "{tag} after removal");
+    }
 }
 
 #[test]
@@ -640,9 +641,7 @@ fn combined_tag_and_hover_selector() {
     let a = elem(&mut dom, "a");
     let sel = parse_sel("a:hover").unwrap();
 
-    // Set both LINK and HOVER.
     let mut state = ElementState::default();
-    state.insert(ElementState::LINK);
     state.insert(ElementState::HOVER);
     let _ = dom.world_mut().insert_one(a, state);
     assert!(sel.matches(a, &dom));

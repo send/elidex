@@ -396,7 +396,7 @@ fn extract_index_keys(value: &Value, key_path: &str, multi_entry: bool) -> Vec<I
     match extract_key(&mut JsonReader::default(), value, &key_path, multi_entry) {
         KeyPathEval::Key(IdbKey::Array(subkeys)) if multi_entry => subkeys,
         KeyPathEval::Key(key) => vec![key],
-        KeyPathEval::Failure | KeyPathEval::Invalid | KeyPathEval::Unsupported => Vec::new(),
+        KeyPathEval::Failure | KeyPathEval::Invalid => Vec::new(),
     }
 }
 
@@ -576,25 +576,11 @@ mod tests {
         insert_user(&b, 1.0, "alice", 30.0);
         insert_user(&b, 2.0, "bob", 25.0);
 
-        let val = index_get(
-            &b,
-            "db",
-            "users",
-            "by_name",
-            &IdbKey::String("alice".into()),
-        )
-        .unwrap();
+        let val = index_get(&b, "db", "users", "by_name", &IdbKey::string("alice")).unwrap();
         assert!(val.is_some());
         assert!(val.unwrap().contains("alice"));
 
-        let val = index_get(
-            &b,
-            "db",
-            "users",
-            "by_name",
-            &IdbKey::String("charlie".into()),
-        )
-        .unwrap();
+        let val = index_get(&b, "db", "users", "by_name", &IdbKey::string("charlie")).unwrap();
         assert!(val.is_none());
     }
 
@@ -604,8 +590,7 @@ mod tests {
         create_index(&b, "db", "users", "by_name", "name", false, false).unwrap();
         insert_user(&b, 42.0, "eve", 28.0);
 
-        let pk =
-            index_get_key(&b, "db", "users", "by_name", &IdbKey::String("eve".into())).unwrap();
+        let pk = index_get_key(&b, "db", "users", "by_name", &IdbKey::string("eve")).unwrap();
         assert_eq!(pk, Some(IdbKey::Number(42.0)));
     }
 
@@ -676,14 +661,7 @@ mod tests {
         );
 
         // Lookup by individual tag
-        let val = index_get(
-            &b,
-            "db",
-            "articles",
-            "by_tag",
-            &IdbKey::String("wasm".into()),
-        )
-        .unwrap();
+        let val = index_get(&b, "db", "articles", "by_tag", &IdbKey::string("wasm")).unwrap();
         assert!(val.is_some());
     }
 
@@ -714,7 +692,7 @@ mod tests {
         create_index(&b, "db", "users", "by_name", "name", false, false).unwrap();
 
         assert_eq!(index_count(&b, "db", "users", "by_name", None).unwrap(), 2);
-        let val = index_get(&b, "db", "users", "by_name", &IdbKey::String("bob".into())).unwrap();
+        let val = index_get(&b, "db", "users", "by_name", &IdbKey::string("bob")).unwrap();
         assert!(val.is_some());
     }
 

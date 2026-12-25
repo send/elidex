@@ -212,16 +212,11 @@ mod tests {
     #[test]
     fn cross_type_range() {
         // range spanning from number to string
-        let range = IdbKeyRange::bound(
-            IdbKey::Number(0.0),
-            IdbKey::String("z".into()),
-            false,
-            false,
-        )
-        .unwrap();
+        let range =
+            IdbKeyRange::bound(IdbKey::Number(0.0), IdbKey::string("z"), false, false).unwrap();
         assert!(range.includes(&IdbKey::Number(100.0)));
         assert!(range.includes(&IdbKey::Date(0.0))); // date is between number and string
-        assert!(range.includes(&IdbKey::String("a".into())));
+        assert!(range.includes(&IdbKey::string("a")));
         assert!(!range.includes(&IdbKey::Array(vec![]))); // array is above string
     }
 

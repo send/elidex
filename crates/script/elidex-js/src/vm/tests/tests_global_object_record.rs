@@ -166,7 +166,7 @@ const BUILTINS: &str =
     "Array ArrayBuffer BigInt BigInt64Array BigUint64Array Boolean DataView Date Error \
     AggregateError RangeError ReferenceError SyntaxError TypeError URIError Float32Array \
     Float64Array Int8Array Int16Array Int32Array Uint8Array Uint8ClampedArray Uint16Array \
-    Uint32Array Map Set WeakMap WeakSet Number Object Function Promise String Symbol JSON Math \
+    Uint32Array Map Set WeakMap WeakSet Number Object Function Promise RegExp String Symbol JSON Math \
     parseInt parseFloat isNaN isFinite encodeURI encodeURIComponent decodeURI \
     decodeURIComponent";
 

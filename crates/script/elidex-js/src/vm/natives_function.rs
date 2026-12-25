@@ -5,17 +5,11 @@
 //! - `bind(thisArg, ...args)` — §20.2.3.2
 //! - `toString()` — §20.2.3.5
 
+use super::array_index::OwnKey;
+use super::coerce::to_integer_or_infinity;
 use super::shape::{self, PropertyAttrs};
 use super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
-};
-
-/// `{¬W, ¬E, C}` — used for `length` and `name` on bound functions (§20.2.3.2).
-const NON_WRITABLE_CONFIGURABLE: PropertyAttrs = PropertyAttrs {
-    writable: false,
-    enumerable: false,
-    configurable: true,
-    is_accessor: false,
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, StringId, VmError,
 };
 
 /// Validate that `this` is a callable object, returning its `ObjectId`.
@@ -34,9 +28,10 @@ fn require_callable_this(ctx: &NativeContext<'_>, this: JsValue) -> Result<Objec
 /// surrogates that may appear in user-defined function names.
 fn function_display_name_u16(ctx: &NativeContext<'_>, kind: &ObjectKind) -> Vec<u16> {
     match kind {
-        ObjectKind::Function(fo) => fo
-            .name
-            .map_or_else(Vec::new, |n| ctx.vm.strings.get(n).to_vec()),
+        ObjectKind::Function(fo) => {
+            let name = ctx.vm.initial_function_name(fo.func_id);
+            ctx.vm.strings.get(name).to_vec()
+        }
         ObjectKind::NativeFunction(nf) => ctx.vm.strings.get(nf.name).to_vec(),
         _ => Vec::new(),
     }
@@ -86,21 +81,15 @@ pub(super) fn native_function_bind(
         Vec::new()
     };
 
-    // §20.2.3.2 steps 5–9: read target's `length` and `name` via property
-    // Get so that `defineProperty(fn, 'name', {value: ...})` is honored.  A
-    // BoundFunction's own `.name` is already "bound foo" from the prior bind,
-    // so this naturally yields "bound bound foo" without walking the chain.
-    // Abrupt completions from user-defined getters propagate (spec `?`).
-    let (target_length, target_name): (f64, Vec<u16>) =
-        target_function_length_name(ctx, target_id)?;
-    // §20.2.3.2 step 6.2: L = max(0, targetLen - argCount).  Keep as f64
-    // so that `+Infinity - argCount` stays `+Infinity` per spec.
+    let (target_length, target_name) = target_function_length_name(ctx, target_id)?;
+    // §20.2.3.2 step 6.b.  +∞ stays +∞ and -∞ ends at 0; the addition turns a
+    // -0 into +0.
     #[allow(clippy::cast_precision_loss)]
-    let bound_length = (target_length - bound_args.len() as f64).max(0.0);
-    // Prefix "bound " in WTF-16 so names with lone surrogates round-trip
-    // losslessly.
+    let bound_length = (target_length - bound_args.len() as f64).max(0.0) + 0.0;
+    // Step 10, SetFunctionName with the prefix "bound"; in WTF-16 so names with
+    // lone surrogates round-trip losslessly.
     let mut name_units: Vec<u16> = "bound ".encode_utf16().collect();
-    name_units.extend_from_slice(&target_name);
+    name_units.extend_from_slice(ctx.vm.strings.get(target_name));
     let name_id = ctx.vm.strings.intern_utf16(&name_units);
 
     let func_proto = ctx.vm.function_prototype;
@@ -115,94 +104,50 @@ pub(super) fn native_function_bind(
         extensible: true,
     });
 
-    // Set length (non-writable, non-enumerable, configurable).
     let length_key = super::value::PropertyKey::String(ctx.vm.well_known.length);
     ctx.vm.define_shaped_property(
         bound_id,
         length_key,
         super::value::PropertyValue::Data(JsValue::Number(bound_length)),
-        NON_WRITABLE_CONFIGURABLE,
+        PropertyAttrs::READONLY_CONFIGURABLE,
     );
-    // Set name (non-writable, non-enumerable, configurable).
     let name_key = super::value::PropertyKey::String(ctx.vm.well_known.name);
     ctx.vm.define_shaped_property(
         bound_id,
         name_key,
         super::value::PropertyValue::Data(JsValue::String(name_id)),
-        NON_WRITABLE_CONFIGURABLE,
+        PropertyAttrs::READONLY_CONFIGURABLE,
     );
 
     Ok(JsValue::Object(bound_id))
 }
 
-/// Read the target's effective `length` and `name` for bind (§20.2.3.2).
-/// Uses property `Get` so that `defineProperty(fn, 'length'|'name', ...)`
-/// overrides are honored.  Falls back to the function's internal slots
-/// (`FunctionObject.name`, `NativeFunction.name`, `CompiledFunction.param_count`)
-/// when the property is absent — these are
-/// authoritative for user-defined functions whose `.name`/`.length` is not
-/// yet exposed as a data property.  Abrupt completions (e.g. accessor
-/// getter throws) are propagated to the caller.
+/// What `bind` reads from its target (ECMA-262 §20.2.3.2 steps 4 to 9): the
+/// length before the bound arguments are subtracted, and the name without the
+/// prefix.  Exceptions from the getters propagate.
 fn target_function_length_name(
     ctx: &mut NativeContext<'_>,
     target_id: ObjectId,
-) -> Result<(f64, Vec<u16>), VmError> {
+) -> Result<(f64, StringId), VmError> {
     let length_key = super::value::PropertyKey::String(ctx.vm.well_known.length);
     let name_key = super::value::PropertyKey::String(ctx.vm.well_known.name);
 
-    // ECMA-262 §20.2.3.2 steps 4–6 leave length at zero unless the
-    // target has an own numeric length. The VM coerces a found value
-    // to Number and uses its internal length when lookup fails to find one.
-    let length: f64 = match ctx.try_get_property_value(target_id, length_key)? {
-        None => {
-            #[allow(clippy::cast_precision_loss)]
-            let fallback = internal_function_length(ctx, target_id) as f64;
-            fallback
+    // Steps 4 to 6: only an own `length` that is a Number counts.
+    let mut length = 0.0;
+    if OwnKey::Named(length_key)
+        .current(ctx.vm, target_id)?
+        .is_some()
+    {
+        if let JsValue::Number(n) = ctx.get_property_value(target_id, length_key)? {
+            length = to_integer_or_infinity(n);
         }
-        Some(raw) => {
-            let n = ctx.to_number(raw)?;
-            if n.is_nan() {
-                0.0
-            } else if n.is_infinite() {
-                n
-            } else if n > 0.0 {
-                n.trunc()
-            } else {
-                // The resulting bound length has a lower bound of zero.
-                0.0
-            }
-        }
-    };
-    // ECMA-262 §20.2.3.2 steps 8–9 use the empty string for a non-String
-    // name. This implementation stringifies values other than Symbols.
-    // Return WTF-16 units so lone surrogates in the name round-trip losslessly.
-    let name: Vec<u16> = match ctx.try_get_property_value(target_id, name_key)? {
-        Some(JsValue::String(sid)) => ctx.vm.strings.get(sid).to_vec(),
-        Some(JsValue::Symbol(_)) => Vec::new(),
-        Some(other) => {
-            let sid = ctx.to_string_val(other)?;
-            ctx.vm.strings.get(sid).to_vec()
-        }
-        None => internal_function_name_u16(ctx, target_id),
+    }
+    // Steps 8 and 9: `name` may be inherited.
+    let name = match ctx.get_property_value(target_id, name_key)? {
+        JsValue::String(name) => name,
+        _ => ctx.vm.well_known.empty,
     };
     Ok((length, name))
-}
-
-fn internal_function_length(ctx: &NativeContext<'_>, target_id: ObjectId) -> usize {
-    match &ctx.get_object(target_id).kind {
-        ObjectKind::Function(fo) => ctx.vm.get_compiled(fo.func_id).param_count as usize,
-        _ => 0,
-    }
-}
-
-fn internal_function_name_u16(ctx: &NativeContext<'_>, target_id: ObjectId) -> Vec<u16> {
-    match &ctx.get_object(target_id).kind {
-        ObjectKind::Function(fo) => fo
-            .name
-            .map_or_else(Vec::new, |n| ctx.vm.strings.get(n).to_vec()),
-        ObjectKind::NativeFunction(nf) => ctx.vm.strings.get(nf.name).to_vec(),
-        _ => Vec::new(),
-    }
 }
 
 /// `Function.prototype.toString()` — ECMA-262 §20.2.3.5
