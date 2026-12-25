@@ -1,4 +1,10 @@
-use super::{run, run_then_read, run_throws};
+use super::{build_doc, run, run_then_read, run_throws};
+use crate::vm::test_helpers::bind_vm;
+use crate::vm::value::JsValue;
+use crate::vm::Vm;
+use elidex_custom_elements::{CEState, CustomElementState};
+use elidex_ecs::EcsDom;
+use elidex_script_session::SessionCore;
 
 // ---------------------------------------------------------------------------
 // D-17b CE / HTMLElement integration tests (slot
@@ -238,4 +244,82 @@ fn html_element_call_mode_throws() {
             || err.contains("Illegal constructor"),
         "expected call-without-new TypeError, got: {err}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Upgrading a definition whose constructor is a bound function: `[[Construct]]`
+// of the bound function (ECMA-262 §10.4.1.2 step 5) gives the target itself as
+// NewTarget, and the target has no definition.
+// ---------------------------------------------------------------------------
+
+/// Upgrade one `<x-a>` through `define`, with `X` as the class to define from.
+/// Returns what `X`'s constructor saw, the element as script sees it, and its
+/// custom element state.
+fn upgrade_x_a(define: &str) -> (String, CEState) {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval(&format!(
+        "globalThis.seen = 'not run'; globalThis.thrown = 'nothing'; \
+         class X extends HTMLElement {{ \
+             constructor() {{ \
+                 globalThis.seen = new.target === X; \
+                 try {{ super(); }} \
+                 catch (e) {{ globalThis.thrown = e.constructor.name; throw e; }} \
+             }} \
+         }} \
+         document.body.innerHTML = '<x-a></x-a>'; \
+         {define}"
+    ))
+    .unwrap();
+    let out = vm
+        .eval(
+            "var el = document.querySelector('x-a'); \
+             [seen, thrown, el.matches(':defined'), el instanceof X].join(':')",
+        )
+        .unwrap();
+    let JsValue::String(sid) = out else {
+        panic!("expected string, got {out:?}")
+    };
+    let out = vm.inner.strings.get_utf8(sid);
+    vm.unbind();
+    let [element] = dom.query_by_tag("x-a")[..] else {
+        panic!("expected one x-a")
+    };
+    let state = dom
+        .world()
+        .get::<&CustomElementState>(element)
+        .expect("a custom element state")
+        .state;
+    (out, state)
+}
+
+#[test]
+fn a_bound_constructor_definition_fails_to_upgrade() {
+    let (out, state) = upgrade_x_a("customElements.define('x-a', X.bind(null));");
+    assert_eq!(out, "true:TypeError:false:false");
+    assert_eq!(state, CEState::Failed);
+}
+
+#[test]
+fn a_twice_bound_constructor_definition_fails_to_upgrade() {
+    let (out, state) = upgrade_x_a("customElements.define('x-a', X.bind(null).bind(null));");
+    assert_eq!(out, "true:TypeError:false:false");
+    assert_eq!(state, CEState::Failed);
+}
+
+#[test]
+fn super_through_an_intermediate_class_upgrades() {
+    // `new.target` in `X` is `Y`, the class that is defined.
+    let (out, state) = upgrade_x_a(
+        "class Y extends X { constructor() { super(); } } \
+         customElements.define('x-a', Y);",
+    );
+    assert_eq!(out, "false:nothing:true:true");
+    assert_eq!(state, CEState::Custom);
 }

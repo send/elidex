@@ -583,3 +583,33 @@ fn new_of_a_bound_derived_class_uses_the_target_prototype() {
          Object.getPrototypeOf(o) === B.prototype && o instanceof B;"
     ));
 }
+
+// A bound function as a class heritage: `protoParent` is
+// `Get(superclass, "prototype")` of the bound function itself.
+
+#[test]
+fn class_extends_a_bound_function_finds_the_inherited_prototype() {
+    // `B.bind(null)` inherits from `A`, so the `prototype` it has is `A`'s.
+    assert!(super::eval_bool(
+        "class A {}
+         class B extends A {}
+         var Bound = B.bind(null);
+         class C extends Bound {}
+         var c = new C();
+         Object.getPrototypeOf(C) === Bound
+             && Object.getPrototypeOf(C.prototype) === A.prototype
+             && c instanceof C && c instanceof A && !(c instanceof B);"
+    ));
+}
+
+#[test]
+fn class_extends_a_bound_function_with_its_own_prototype() {
+    assert!(super::eval_bool(
+        "class A {}
+         class B extends A {}
+         var Bound = B.bind(null);
+         Object.defineProperty(Bound, 'prototype', { value: B.prototype });
+         class C extends Bound {}
+         Object.getPrototypeOf(C.prototype) === B.prototype && new C() instanceof B;"
+    ));
+}

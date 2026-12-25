@@ -604,3 +604,21 @@ fn own_prototype_of_a_bound_typed_array_constructor_is_not_read() {
          Object.getPrototypeOf(Bound.of(1)) === Uint8Array.prototype;"
     ));
 }
+
+#[test]
+fn a_bound_chain_past_the_depth_limit_is_not_a_typed_array_constructor() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var Bound = Uint8Array; \
+         for (var i = 0; i < 10001; i++) { Bound = Bound.bind(null); } \
+         function thrown(f) { try { f(); } catch (e) { return e; } } \
+         var of = thrown(function () { Uint8Array.of.call(Bound, 1); }); \
+         var a = new Uint8Array([1]); \
+         var species = {}; \
+         species[Symbol.species] = Bound; \
+         a.constructor = species; \
+         var map = thrown(function () { a.map(function (x) { return x; }); }); \
+         of instanceof TypeError && map instanceof TypeError;"
+    ));
+}
