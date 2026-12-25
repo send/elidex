@@ -7,6 +7,7 @@ fn row(base: f32, reference: f32, stated: bool) -> RowSize {
         base,
         reference,
         stated,
+        collapsed: false,
     }
 }
 
@@ -87,4 +88,34 @@ fn spans_raise_both_sizes_by_equal_parts() {
             row(10., 30., false)
         ]
     );
+}
+
+#[test]
+fn collapsed_rows_keep_their_base_sizes() {
+    let collapsed = RowSize {
+        collapsed: true,
+        ..row(20., 150., false)
+    };
+    let rows = [collapsed, row(20., 220., true)];
+    assert_eq!(final_heights(&rows, Some(140.)), [20., 120.]);
+    assert_eq!(final_heights(&rows, Some(300.)), [20., 280.]);
+    assert_eq!(final_heights(&[collapsed; 2], Some(300.)), [20., 20.]);
+}
+
+#[test]
+fn sizes_beyond_f32_share_the_height() {
+    for huge in [3e38, f32::MAX, f32::INFINITY] {
+        let mut rows = [row(0., huge, true), row(0., huge, true)];
+        assert_eq!(final_heights(&rows, Some(300.)), [150., 150.]);
+        let span = Span {
+            rows: 0..2,
+            base: 0.,
+            reference: huge,
+        };
+        share_spans(&mut rows, &[span], 0.);
+        assert_eq!(final_heights(&rows, Some(300.)), [150., 150.]);
+    }
+    let mut rows = [row(20., f32::NAN, true), row(20., 20., false)];
+    share_spans(&mut rows, &[], 0.);
+    assert_eq!(final_heights(&rows, Some(300.)), [20., 280.]);
 }

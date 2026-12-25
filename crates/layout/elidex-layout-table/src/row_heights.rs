@@ -11,6 +11,9 @@ pub(crate) struct RowSize {
     pub reference: f32,
     /// Whether a stated length or percentage sizes the row, so that it is no "auto-height" row.
     pub stated: bool,
+    /// Whether the row has `visibility: collapse`. It gets no more than its base size, that of
+    /// its content (`#11-table-visibility-collapse-tracks`).
+    pub collapsed: bool,
 }
 
 impl RowSize {
@@ -34,14 +37,15 @@ pub(crate) fn share_spans(rows: &mut [RowSize], spans: &[Span], spacing: f32) {
         let rows = &mut rows[span.rows.clone()];
         let count = count(rows.len());
         let room = |size: fn(&RowSize) -> f32| {
-            rows.iter().map(size).sum::<f32>() + spacing * (count - 1.0)
+            rows.iter().map(|row| finite(size(row))).sum::<f64>()
+                + f64::from(spacing) * (count - 1.0)
         };
-        let base = (span.base - room(|row| row.base)).max(0.0) / count;
-        let need = span.reference.max(span.base);
+        let base = (finite(span.base) - room(|row| row.base)).max(0.0) / count;
+        let need = finite(span.reference.max(span.base));
         let reference = (need - room(|row| row.reference.max(row.base))).max(0.0) / count;
         for row in rows {
-            row.reference = row.reference.max(row.base) + reference;
-            row.base += base;
+            row.reference = narrow(finite(row.reference.max(row.base)) + reference);
+            row.base = narrow(finite(row.base) + base);
         }
     }
     for row in rows {
@@ -52,34 +56,52 @@ pub(crate) fn share_spans(rows: &mut [RowSize], spans: &[Span], spacing: f32) {
 /// The final height of each row, where the rows of the table share `available`
 /// (CSS Tables 3 §3.10.5). `None` is a table without a known height.
 pub(crate) fn final_heights(rows: &[RowSize], available: Option<f32>) -> Vec<f32> {
-    let base: f32 = rows.iter().map(|row| row.base).sum();
-    let reference: f32 = rows.iter().map(|row| row.reference).sum();
-    let Some(available) = available.filter(|&available| available > base) else {
+    let reference = |row: &RowSize| {
+        finite(if row.collapsed {
+            row.base
+        } else {
+            row.reference
+        })
+    };
+    let bases: f64 = rows.iter().map(|row| finite(row.base)).sum();
+    let references: f64 = rows.iter().map(reference).sum();
+    let shown = rows.iter().filter(|row| !row.collapsed).count();
+    let Some(available) = available
+        .map(f64::from)
+        .filter(|&available| available > bases && shown > 0)
+    else {
         return rows.iter().map(|row| row.base).collect();
     };
-    if available < reference {
-        let part = (available - base) / (reference - base);
-        return rows
-            .iter()
-            .map(|row| row.base + (row.reference - row.base) * part)
-            .collect();
+    if available < references {
+        let part = (available - bases) / (references - bases);
+        let mean = |row: &RowSize| finite(row.base) + (reference(row) - finite(row.base)) * part;
+        return rows.iter().map(|row| narrow(mean(row))).collect();
     }
-    let auto_rows = rows.iter().filter(|row| !row.stated).count();
-    let takers = if auto_rows == 0 {
-        rows.len()
-    } else {
-        auto_rows
-    };
-    let part = (available - reference) / count(takers);
+    let auto = |row: &RowSize| !row.collapsed && !row.stated;
+    let auto_rows = rows.iter().filter(|row| auto(row)).count();
+    let takers = if auto_rows == 0 { shown } else { auto_rows };
+    let part = (available - references) / count(takers);
     rows.iter()
         .map(|row| {
-            let grows = auto_rows == 0 || !row.stated;
-            row.reference + if grows { part } else { 0.0 }
+            let grows = auto(row) || (auto_rows == 0 && !row.collapsed);
+            narrow(reference(row) + if grows { part } else { 0.0 })
         })
         .collect()
 }
 
+/// A size as a term of a sum. The sum of the rows of a table can be beyond `f32`; an infinite
+/// size counts as the largest finite one, and one that is no number as 0.
+#[allow(clippy::manual_clamp)] // `clamp` keeps what is no number.
+fn finite(size: f32) -> f64 {
+    f64::from(size.max(0.0).min(f32::MAX))
+}
+
+#[allow(clippy::cast_possible_truncation)] // The one place that goes back to `f32`.
+fn narrow(size: f64) -> f32 {
+    size.min(f64::from(f32::MAX)) as f32
+}
+
 #[allow(clippy::cast_precision_loss)] // A table has at most 65,534 rows.
-fn count(rows: usize) -> f32 {
-    rows as f32
+fn count(rows: usize) -> f64 {
+    rows as f64
 }

@@ -347,6 +347,10 @@ cell: blocks, floats, atomic inlines, columns and spanners. A child that is a ta
 the columns of a measured cell are `auto` too. A `calc()` with a percentage and a length counts as `auto` on a cell, a
 row and a row group (CSS Values 4 §10.11). A percentage on a cell that spans several rows raises their reference sizes
 and leaves them "auto-height". The alignment of baselines counts in the base sizes only.
+The table's own `height` is that of the rows and the spacing, and the captions are beside it (CSS 2 §17.4); a height that
+the parent gives includes them, so there the rows share it without the caption above. The caption below is not left out of
+that one, as before. A row with `visibility: collapse` keeps its base size: its own `height` is not read and it has no part
+in the rest. The space of its content stays (`#11-table-visibility-collapse-tracks`).
 
 ### §4.3 The per-line function and the three functions
 

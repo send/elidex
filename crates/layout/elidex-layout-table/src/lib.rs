@@ -39,7 +39,7 @@ use elidex_layout_block::{
 };
 use elidex_plugin::{
     BorderCollapse, CaptionSide, ComputedStyle, CssSize, Direction, Display, EdgeSizes, LayoutBox,
-    Point, VerticalAlign, WritingModeContext,
+    Point, VerticalAlign, Visibility, WritingModeContext,
 };
 
 use algo::resolve_collapsed_borders;
@@ -380,10 +380,8 @@ pub fn layout_table(
     if num_cols == 0 || num_rows == 0 {
         // Empty table.
         let block = assigned_block.used.unwrap_or_else(|| {
-            let natural = explicit_block()
-                .unwrap_or(caption_top_height)
-                .max(caption_top_height);
-            block_axis.constrained(natural, block_reference, b_pb)
+            let grid = explicit_block().unwrap_or(0.0);
+            caption_top_height + block_axis.constrained(grid, block_reference, b_pb)
         });
         // An `auto` width fills the containing block; an `auto` height is that of the content,
         // of which there is none (`#11-auto-width-table-fills-container`).
@@ -506,7 +504,6 @@ pub fn layout_table(
     // The height that the rows share. That of the content was found without a height, so it is
     // none.
     let known_height = assigned_block.known_or_else(explicit_block);
-    let used_height = assigned_block.used.or(known_height);
     let block_sizing = |style| AxisSizing::new(style, !is_horizontal_wm);
     let percentage_of_known = |style| {
         let sizing = block_sizing(style);
@@ -623,9 +620,14 @@ pub fn layout_table(
     }
     // Padding does not apply to a row (CSS 2 §8.4), so `box-sizing` makes no difference.
     for (r, (row, style)) in rows.iter_mut().zip(&row_styles).enumerate() {
+        row.base = row.base.max(row_baselines[r] + below[r]);
+        row.collapsed = style.visibility == Visibility::Collapse;
+        if row.collapsed {
+            continue;
+        }
         let sizing = block_sizing(style);
         let length = sizing.specified(None, 0.0).unwrap_or(0.0);
-        row.base = row.base.max(row_baselines[r] + below[r]).max(length);
+        row.base = row.base.max(length);
         row.raise(sizing.specified(known_height, 0.0));
     }
     // The length of a row group is ignored (CSS Tables 3 §3.10.2). No section says how its
@@ -643,8 +645,10 @@ pub fn layout_table(
         }
     }
     share_spans(&mut rows, &spans, spacing_v);
-    // The caption and the spacing are no part of what the rows share.
-    let around_rows = caption_top_height + spacing_v * (num_rows as f32 + 1.0);
+    // The spacing is no part of what the rows share. The table's own height is without the
+    // caption (CSS 2 §17.4); a height from the parent includes it.
+    let caption = assigned_block.used.map_or(0.0, |_| caption_top_height);
+    let around_rows = caption + spacing_v * (num_rows as f32 + 1.0);
     let row_heights = final_heights(&rows, known_height.map(|height| height - around_rows));
 
     // --- Table fragmentation (CSS 2.1 §17.5.4) ---
@@ -885,8 +889,10 @@ pub fn layout_table(
     // Determine final table height.
     let total_caption_height = caption_top_height + caption_bottom_height;
     let min_content_height = total_caption_height + table_content_height_from_rows;
-    let preferred = used_height.unwrap_or(min_content_height);
     // CSS 2.1 §17.5.3: rows and captions set a minimum for the table's preferred height.
+    let preferred = assigned_block
+        .used
+        .unwrap_or_else(|| total_caption_height + known_height.unwrap_or(0.0));
     let established = if is_horizontal_wm {
         input.assigned.content.height
     } else {
