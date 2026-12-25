@@ -76,6 +76,9 @@ unicode-ident = "1.0"
 # host globals (PR5a C6).  Workspace dep; the elidex-net crate
 # already owns the same entry.
 url = { workspace = true }
+# `ElementKind` and `ErrorName`, which the value model names with or without
+# `engine`.
+elidex-serialized-value = { workspace = true }
 elidex-script-session = { workspace = true, optional = true }
 elidex-ecs = { workspace = true, optional = true }
 elidex-css = { workspace = true, optional = true }

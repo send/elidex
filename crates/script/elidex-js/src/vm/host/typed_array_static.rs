@@ -23,8 +23,8 @@
 
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
-    ElementKind, JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey,
-    PropertyStorage, VmError,
+    element_kind_index, ElementKind, ElementKindExt, JsValue, NativeContext, Object, ObjectId,
+    ObjectKind, PropertyKey, PropertyStorage, VmError,
 };
 use super::super::VmInner;
 use super::typed_array::{allocate_fresh_buffer, write_element_raw};
@@ -179,7 +179,7 @@ fn default_typed_array_pair(
     ctx: &mut NativeContext<'_>,
     default_ek: ElementKind,
 ) -> Result<(ElementKind, Option<ObjectId>), VmError> {
-    let proto_override = match ctx.vm.subclass_array_ctors[default_ek.index()] {
+    let proto_override = match ctx.vm.subclass_array_ctors[element_kind_index(default_ek)] {
         Some(default_ctor_id) => receiver_prototype(ctx, default_ctor_id)?,
         None => None,
     };

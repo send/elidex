@@ -45,8 +45,8 @@
 use super::super::coerce;
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
-    ElementKind, JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey,
-    PropertyStorage, PropertyValue, VmError,
+    element_kind_index, ElementKind, JsValue, NativeContext, Object, ObjectId, ObjectKind,
+    PropertyKey, PropertyStorage, PropertyValue, VmError,
 };
 use super::super::VmInner;
 
@@ -509,7 +509,7 @@ pub(crate) fn create_typed_array_from_bytes(
         .map_err(|_| VmError::range_error("typed array byte length exceeds 4 GiB"))?;
     let buffer_id = create_array_buffer_from_bytes(vm, bytes);
     let mut g = vm.push_temp_root(JsValue::Object(buffer_id));
-    let proto = g.subclass_array_prototypes[ek.index()];
+    let proto = g.subclass_array_prototypes[element_kind_index(ek)];
     let view_id = g.alloc_object(Object {
         kind: ObjectKind::TypedArray {
             buffer_id,

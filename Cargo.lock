@@ -2085,6 +2085,7 @@ dependencies = [
  "elidex-net",
  "elidex-plugin",
  "elidex-script-session",
+ "elidex-serialized-value",
  "elidex-storage-core",
  "elidex-wasm-runtime",
  "elidex-web-canvas",
