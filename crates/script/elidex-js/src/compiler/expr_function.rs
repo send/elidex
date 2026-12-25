@@ -407,6 +407,7 @@ pub(super) fn compile_arrow_function(
     }
 
     let mut compiled = child_fc.finish(&func_scopes[child_func_idx])?;
+    compiled.span = arrow.span;
     compiled.param_count = param_count;
     compiled.length = expected_argument_count(&arrow.params)?;
     compiled.has_rest_param = arrow.params.last().is_some_and(|p| p.rest);
