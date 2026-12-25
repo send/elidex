@@ -601,6 +601,8 @@ fn item_alignment_baseline_fallback_uses_self_edges_but_overflow_uses_flow_start
     use elidex_plugin::AlignSelf;
     use Direction::{Ltr, Rtl};
     for (align_self, parent_direction, child_direction, width, expected) in [
+        (AlignSelf::SelfStart, Ltr, Rtl, 20., 20.),
+        (AlignSelf::SelfEnd, Ltr, Rtl, 20., 0.),
         (AlignSelf::Baseline, Ltr, Rtl, 20., 20.),
         (AlignSelf::Baseline, Ltr, Rtl, 60., 0.),
         (AlignSelf::LastBaseline, Rtl, Ltr, 20., 20.),
@@ -633,4 +635,73 @@ fn item_alignment_baseline_fallback_uses_self_edges_but_overflow_uses_flow_start
         let x = get_lb(&dom, items[0]).content.origin.x;
         assert!((x - expected).abs() < 0.01, "{align_self:?} {width} at {x}");
     }
+}
+
+// CSS Flexbox 1 §§5.1–5.2, 8.3–8.4. In vertical-rl the block axis starts
+// at the right. Reversing wrap changes the order of the lines.
+#[test]
+fn item_alignment_vertical_rl_lines_and_items() {
+    let fonts = FontDatabase::new();
+    let positions = |flex_direction, direction, flex_wrap, align_items| {
+        let style = ComputedStyle {
+            display: Display::Flex,
+            writing_mode: WritingMode::VerticalRl,
+            width: Dimension::Length(100.),
+            height: Dimension::Length(100.),
+            flex_direction,
+            direction,
+            flex_wrap,
+            align_items,
+            ..Default::default()
+        };
+        let mut children = vec![flex_item(20., 60.)];
+        if flex_wrap != FlexWrap::Nowrap {
+            children.push(flex_item(20., 60.));
+        }
+        let (mut dom, container, items) = make_flex_dom(style, &children);
+        do_layout_flex(
+            &mut dom,
+            container,
+            100.,
+            Some(100.),
+            Point::ZERO,
+            &fonts,
+            0,
+            BLOCK_ONLY,
+        );
+        items
+            .iter()
+            .map(|&e| get_lb(&dom, e).content.origin)
+            .collect::<Vec<_>>()
+    };
+    let row = |wrap, align| {
+        positions(FlexDirection::Row, Direction::Ltr, wrap, align)
+            .into_iter()
+            .map(|p| p.x)
+            .collect::<Vec<_>>()
+    };
+    let single = [
+        AlignItems::default(),
+        AlignItems::Start,
+        AlignItems::FlexStart,
+        AlignItems::End,
+    ]
+    .map(|a| row(FlexWrap::Nowrap, a)[0]);
+    let wrap = row(FlexWrap::Wrap, AlignItems::FlexStart);
+    let reverse = row(FlexWrap::WrapReverse, AlignItems::FlexStart);
+    let column = positions(
+        FlexDirection::Column,
+        Direction::Rtl,
+        FlexWrap::Nowrap,
+        AlignItems::FlexStart,
+    );
+    assert_eq!(
+        (single, wrap, reverse, column),
+        (
+            [80., 80., 80., 0.],
+            vec![80., 30.],
+            vec![0., 50.],
+            vec![Point::new(80., 40.)]
+        )
+    );
 }

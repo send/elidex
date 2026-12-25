@@ -438,6 +438,8 @@ keyword_enum! {
     JustifyItems {
         Normal => "normal",
         Stretch => "stretch",
+        SelfStart => "self-start",
+        SelfEnd => "self-end",
         Start => "start",
         End => "end",
         Center => "center",
@@ -455,6 +457,8 @@ keyword_enum! {
     JustifySelf {
         Auto => "auto",
         Normal => "normal",
+        SelfStart => "self-start",
+        SelfEnd => "self-end",
         Start => "start",
         End => "end",
         Center => "center",

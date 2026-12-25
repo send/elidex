@@ -57,12 +57,7 @@ pub(crate) fn is_reversed(dir: FlexDirection) -> bool {
 
 /// Whether the cross-axis start of this box is at the right or bottom.
 fn cross_start_is_far(main_horizontal: bool, mode: WritingMode, direction: Direction) -> bool {
-    let flow = WritingModeContext::new(mode, direction);
-    if main_horizontal == flow.is_horizontal() {
-        flow.is_block_reversed()
-    } else {
-        flow.is_inline_reversed() ^ (mode == WritingMode::SidewaysLr)
-    }
+    WritingModeContext::new(mode, direction).start_is_far(!main_horizontal)
 }
 
 impl FlexContext {

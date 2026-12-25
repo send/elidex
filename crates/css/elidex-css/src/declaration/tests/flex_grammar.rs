@@ -162,6 +162,9 @@ fn item_alignment_keywords_and_baselines_round_trip() {
         for (css, expected) in [
             ("FLOW-start", "flow-start"),
             ("flow-end", "flow-end"),
+            ("self-start", "self-start"),
+            ("safe self-end", "safe self-end"),
+            ("unsafe self-start", "unsafe self-start"),
             ("safe flow-end", "safe flow-end"),
             ("unsafe flow-start", "unsafe flow-start"),
             ("safe flex-start", "safe flex-start"),

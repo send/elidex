@@ -709,7 +709,7 @@ pub fn parse_item_alignment(
             .expect_ident()
             .map_err(|_| ParseError::simple("expected self position"))?
             .to_ascii_lowercase();
-        if !content::is_position(&ident) {
+        if !content::is_position(&ident) && !matches!(ident.as_str(), "self-start" | "self-end") {
             return Err(ParseError::simple("invalid self position"));
         }
         ident

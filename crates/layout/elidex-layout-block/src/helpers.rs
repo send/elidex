@@ -254,6 +254,8 @@ pub fn effective_align(item_align: AlignSelf, container_align: AlignItems) -> Al
     match item_align {
         AlignSelf::Auto => container_align,
         AlignSelf::Normal => AlignItems::Normal,
+        AlignSelf::SelfStart => AlignItems::SelfStart,
+        AlignSelf::SelfEnd => AlignItems::SelfEnd,
         AlignSelf::Start => AlignItems::Start,
         AlignSelf::End => AlignItems::End,
         AlignSelf::Stretch => AlignItems::Stretch,

@@ -246,8 +246,8 @@ fn cross_align_offset(
             // CSS Align 3 §§4.2, 9.3: safe self-start/end. Last baseline
             // uses the fallback even for potential sharing groups until
             // #11-last-baseline-alignment-missing.
-            AlignItems::Baseline => item.self_start_is_far,
-            AlignItems::LastBaseline => !item.self_start_is_far,
+            AlignItems::Baseline | AlignItems::SelfStart => item.self_start_is_far,
+            AlignItems::LastBaseline | AlignItems::SelfEnd => !item.self_start_is_far,
             _ => flow_start,
         }
     };

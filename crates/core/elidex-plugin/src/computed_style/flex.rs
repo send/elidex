@@ -49,6 +49,8 @@ keyword_enum! {
     /// The CSS `align-items` property.
     AlignItems {
         Normal => "normal",
+        SelfStart => "self-start",
+        SelfEnd => "self-end",
         Start => "start",
         End => "end",
         Stretch => "stretch",
@@ -67,6 +69,8 @@ keyword_enum! {
     AlignSelf {
         Auto => "auto",
         Normal => "normal",
+        SelfStart => "self-start",
+        SelfEnd => "self-end",
         Start => "start",
         End => "end",
         Stretch => "stretch",
