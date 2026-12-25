@@ -43,8 +43,7 @@ pub(crate) fn generate_pseudo_entity(
     }
 
     // Build computed style for the pseudo-element (inherits from originating element).
-    let mut resolved = crate::resolve::resolve_candidates(&winners, parent_style);
-    let custom = std::mem::take(&mut resolved.custom);
+    let resolved = crate::resolve::resolve_candidates(&winners, parent_style);
     let winners = resolved.ordinary();
     let mut pe_style = build_style_for_subject(
         &winners,
@@ -54,7 +53,7 @@ pub(crate) fn generate_pseudo_entity(
         effective_parent,
     );
 
-    pe_style.custom_properties = custom;
+    pe_style.custom_properties = resolved.custom;
 
     // CSS Generated Content §2: on pseudo-elements, `content: normal` computes
     // to `none`.  Both `normal` and `none` suppress generation.

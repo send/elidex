@@ -1,6 +1,6 @@
 //! Paged display-list construction and margin-box painting.
 
-use super::{place_glyphs, walk, PaintContext};
+use super::{families_as_refs, walk, PaintContext};
 use crate::display_list::{DisplayItem, DisplayList};
 use elidex_ecs::EcsDom;
 use elidex_text::FontDatabase;
@@ -297,7 +297,7 @@ fn emit_margin_boxes(
 struct MarginBoxStyle {
     font_size: f32,
     color: elidex_plugin::CssColor,
-    family: String,
+    families: Vec<String>,
     weight: u16,
     font_style: fontdb::Style,
     text_align: elidex_plugin::TextAlign,
@@ -314,7 +314,7 @@ impl Default for MarginBoxStyle {
         Self {
             font_size: MARGIN_BOX_FONT_SIZE,
             color: elidex_plugin::CssColor::BLACK,
-            family: String::from("serif"),
+            families: vec![String::from("serif")],
             weight: 400,
             font_style: fontdb::Style::Normal,
             text_align: elidex_plugin::TextAlign::Center,
@@ -353,16 +353,19 @@ fn resolve_margin_box_style(margin_box: &elidex_plugin::MarginBoxContent) -> Mar
                 }
             }
             "font-family" => {
-                let resolved = match &decl.value {
-                    CssValue::String(v) | CssValue::Keyword(v) => Some(v),
-                    CssValue::List(items) => items.first().and_then(|f| match f {
-                        CssValue::String(v) | CssValue::Keyword(v) => Some(v),
-                        _ => None,
-                    }),
-                    _ => None,
+                let items = match &decl.value {
+                    CssValue::List(items) => items.as_slice(),
+                    value => std::slice::from_ref(value),
                 };
-                if let Some(v) = resolved {
-                    s.family.clone_from(v);
+                let names: Vec<_> = items
+                    .iter()
+                    .filter_map(|item| match item {
+                        CssValue::String(v) | CssValue::Keyword(v) => Some(v.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                if !names.is_empty() {
+                    s.families = names;
                 }
             }
             "font-weight" => match &decl.value {
@@ -552,22 +555,21 @@ fn emit_margin_box_text(
         return;
     }
 
-    // Shape text.
-    let families = [s.family.as_str()];
-    let Some(font_id) = font_db.query(&families, s.weight, s.font_style) else {
+    let families = families_as_refs(&s.families);
+    let params = elidex_text::TextMeasureParams {
+        families: &families,
+        font_size: s.font_size,
+        weight: s.weight,
+        style: s.font_style,
+        letter_spacing: 0.,
+        word_spacing: 0.,
+    };
+    let Some(shaped) =
+        elidex_text::shape_runs(font_db, &params, text, elidex_text::ShapeAxis::Horizontal)
+    else {
         return;
     };
-    let Some(shaped) = elidex_text::shape_text(font_db, font_id, s.font_size, text) else {
-        return;
-    };
-    let Some(font) = font_db.font_data(font_id) else {
-        return;
-    };
-
-    let text_width: f32 = shaped.glyphs.iter().map(|g| g.x_advance).sum();
-    if !text_width.is_finite() {
-        return;
-    }
+    let text_width = shaped.total_advance;
 
     // Horizontal alignment within content area.
     let text_offset_x = match s.text_align {
@@ -577,16 +579,17 @@ fn emit_margin_box_text(
         }
         elidex_plugin::TextAlign::Right | elidex_plugin::TextAlign::End => content_w - text_width,
     };
-    let mut text_x = content_x + text_offset_x.max(0.0);
+    let text_x = content_x + text_offset_x.max(0.0);
     let baseline_y = content_y + f32::midpoint(content_h, s.font_size);
 
-    let glyphs = place_glyphs(&shaped.glyphs, &mut text_x, baseline_y, 0.0, 0.0, text);
-    dl.push(DisplayItem::Text {
-        glyphs,
-        font,
-        font_size: s.font_size,
-        color: s.color,
-    });
+    super::glyph::emit_horizontal(
+        &shaped,
+        elidex_plugin::Point::new(text_x, baseline_y),
+        s.font_size,
+        s.color,
+        font_db,
+        dl,
+    );
 }
 
 /// Evaluate a `ContentValue` to a string using the counter state.

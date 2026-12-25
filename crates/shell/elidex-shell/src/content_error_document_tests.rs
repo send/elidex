@@ -619,3 +619,81 @@ fn the_host_in_an_error_document_is_text() {
         );
     }
 }
+
+fn check_text_subresources(status: u16) {
+    let (mut state, _browser) = in_the_middle(PAGE);
+    let target = url(MISSING);
+    let resource = |path: &str, code: u16, mime: &str, body: &'static str| {
+        let at = target.join(path).unwrap();
+        let response = elidex_net::Response {
+            status: code,
+            headers: vec![("content-type".into(), mime.into())],
+            body: body.into(),
+            url: at.clone(),
+            version: elidex_net::HttpVersion::H1,
+            url_list: vec![at.clone()],
+            is_redirect_tainted: false,
+        };
+        (at, Ok(response))
+    };
+    state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+        resource(
+            MISSING,
+            200,
+            "text/html",
+            r#"<!doctype html>
+            <link rel="stylesheet" href="/sheet.css"><style>#y { column-count: 4 }</style>
+            <div id="x"></div><div id="y"></div>
+            <script src="/code.js"></script>
+            <script>document.getElementById('x').setAttribute('local', 'ran')</script>"#,
+        ),
+        resource("/sheet.css", status, "text/css", "#x { column-count: 3 }"),
+        resource(
+            "/code.js",
+            status,
+            "text/javascript",
+            "document.getElementById('x').setAttribute('remote', 'ran')",
+        ),
+    ]));
+    send(&mut state, BrowserToContent::Navigate(target));
+    let columns = |id| {
+        state
+            .pipeline
+            .dom
+            .world()
+            .get::<&elidex_plugin::ComputedStyle>(entity(&state, id))
+            .unwrap()
+            .column_count
+    };
+    assert_eq!(
+        probe_attr(&state.pipeline, "x", "local").as_deref(),
+        Some("ran")
+    );
+    assert_eq!(columns("y"), Some(4));
+    assert_eq!(
+        (
+            probe_attr(&state.pipeline, "x", "remote").as_deref(),
+            columns("x")
+        ),
+        if status == 200 {
+            (Some("ran"), Some(3))
+        } else {
+            (None, None)
+        }
+    );
+}
+
+#[test]
+fn text_subresources_ok() {
+    check_text_subresources(200);
+}
+
+#[test]
+fn text_subresources_not_found() {
+    check_text_subresources(404);
+}
+
+#[test]
+fn text_subresources_redirect_without_location() {
+    check_text_subresources(302);
+}

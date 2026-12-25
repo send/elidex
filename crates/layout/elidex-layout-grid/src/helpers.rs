@@ -354,7 +354,7 @@ pub(super) fn row_contributions(
 
 /// Set the minimum contributions (CSS Grid 2 §12.5 step 2) to the measured rows: where they do
 /// not depend on whether `min-height` is 0 or `auto`, and for the other items in one flexible
-/// row with `from_rows`, as if it were `auto`. The rest stay `None`
+/// row with `from_rows`, using their computed minimum. The rest stay `None`
 /// (#11-grid-track-ignores-minimum-contribution).
 ///
 /// `from_rows`: the rows, or a parent, gave the grid its size, and no percentage resolves
@@ -383,7 +383,12 @@ pub(crate) fn set_row_minimums(
         // §6.6: the automatic minimum size is 0 for a scroll container, and for an item that
         // spans several tracks of which one is flexible.
         let no_automatic_minimum = if item.row_span == 1 {
-            scrolls
+            let minimum = if horizontal {
+                &style.min_height
+            } else {
+                &style.min_width
+            };
+            scrolls || (across_flexible && from_rows && !minimum.is_auto())
         } else {
             across_flexible
         };
@@ -426,7 +431,9 @@ fn minimum_contribution_without_automatic_minimum(
     if sizing.specified(None, edges).is_some() {
         extent
     } else {
-        extent - content + sizing.constrained(0.0, None, edges)
+        // CSS Sizing 3 §5.2.1 rule 4: resolve a cyclic percentage
+        // against zero, preserving the length term of a mixed minimum.
+        extent - content + sizing.limits(Some(0.0), edges).0
     }
 }
 

@@ -212,13 +212,18 @@ fn adjust_display(
     if positioned
         || style.float != Float::None
         || subject == StyleSubject::DocumentElement
-        || matches!(
-            effective_parent,
-            Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
-        )
+        || effective_parent.is_some_and(is_item_container)
     {
         style.display = blockify_display(style.display);
     }
+}
+
+/// CSS Flexbox §4 and Grid §6.1. In-flow child boxes become items.
+pub(super) fn is_item_container(display: Display) -> bool {
+    matches!(
+        display,
+        Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+    )
 }
 
 /// Resolve float, clear, visibility, and vertical-align properties.
@@ -496,7 +501,7 @@ mod tests {
                         elidex_plugin::component_values::ComponentValues::capture("red").unwrap(),
                     ),
                 );
-                m
+                m.into()
             },
             ..ComputedStyle::default()
         };

@@ -198,3 +198,36 @@ fn resolve_margin_box_style_defaults() {
     assert!((style.padding.top).abs() < f32::EPSILON);
     assert!((style.border_widths.top).abs() < f32::EPSILON);
 }
+
+#[test]
+fn fallback_margin_box() {
+    use super::{DisplayItem, DisplayList, FontDatabase};
+    use elidex_plugin::{ContentValue, CssValue, MarginBoxContent, PropertyDeclaration};
+    let latin = include_bytes!("../../../../../text/elidex-shaping/tests/fixtures/latin.ttf");
+    let kana = include_bytes!("../../../../../text/elidex-shaping/tests/fixtures/kana.ttf");
+    let db = FontDatabase::from_fixtures(&[latin, kana], "Straße Å");
+    let mb = MarginBoxContent {
+        content: ContentValue::Normal,
+        properties: vec![
+            PropertyDeclaration::new(
+                "font-family",
+                CssValue::List(vec![
+                    CssValue::Keyword("serif".into()),
+                    CssValue::String("Kana".into()),
+                ]),
+            ),
+            PropertyDeclaration::new("font-size", CssValue::Number(10.)),
+            PropertyDeclaration::new("text-align", CssValue::Keyword("center".into())),
+        ],
+    };
+    let mut dl = DisplayList::default();
+    let margins = EdgeSizes {
+        top: 30.,
+        ..Default::default()
+    };
+    super::emit_margin_box_text(&mut dl, &db, "top-center", "あ", &mb, 300., 200., &margins);
+    assert!(dl
+        .iter()
+        .any(|item| matches!(item, DisplayItem::Text{font,glyphs,..}
+        if font.data.data() == kana && glyphs[0].position.x == 146.)));
+}

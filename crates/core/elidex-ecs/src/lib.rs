@@ -13,6 +13,8 @@ mod dom;
 mod fragment_tree;
 mod script_state;
 
+pub use elidex_plugin::NavigableId;
+
 /// The placeholder `about:blank` base URL used while
 /// `#11-document-base-url` slot is pending (no real
 /// `DocumentUrl` ECS state yet).  Pre-parsed once on first call.

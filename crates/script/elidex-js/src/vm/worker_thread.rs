@@ -309,3 +309,22 @@ fn fetch_redirect_classic_worker_request_shape() {
     assert_eq!(requests[0].mode, elidex_net::RequestMode::SameOrigin);
     assert_eq!(requests[0].redirect, elidex_net::RedirectMode::Follow);
 }
+
+#[test]
+fn fetch_redirect_steps_worker_status() {
+    let url = url::Url::parse("https://example.test/worker.js").unwrap();
+    let response = elidex_net::Response {
+        url: url.clone(),
+        url_list: vec![url.clone()],
+        headers: vec![("Content-Type".into(), "application/javascript".into())],
+        version: elidex_net::HttpVersion::H1,
+        status: 302,
+        body: bytes::Bytes::from_static(b"postMessage(1)"),
+        is_redirect_tainted: false,
+    };
+    let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
+    assert!(
+        obtain_worker_source(&url, elidex_net::CredentialsMode::SameOrigin, Some(&handle)).is_err()
+    );
+    assert_eq!(handle.drain_recorded_requests().len(), 1);
+}

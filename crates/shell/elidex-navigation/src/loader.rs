@@ -257,7 +257,7 @@ pub fn receive_document(
     let response = network_handle
         .fetch_blocking(req)
         .map_err(|e| NetError::new(elidex_net::NetErrorKind::Other, e))?;
-    if !(200..300).contains(&response.status) {
+    if !is_ok_status(response.status) {
         tracing::warn!("HTTP {}: {}", response.status, elidex_net::display_url(url));
     }
     Ok(DocumentResponse {
@@ -432,6 +432,11 @@ fn extract_manifest_url(dom: &EcsDom, document: Entity, base_url: &url::Url) -> 
     None
 }
 
+/// Fetch §2.2.3, ok status.
+fn is_ok_status(status: u16) -> bool {
+    (200..=299).contains(&status)
+}
+
 /// Resolve a potentially relative URL against a base and fetch the response.
 ///
 /// Shared by [`resolve_and_fetch_binary`] and [`resolve_and_fetch_text`].
@@ -456,17 +461,9 @@ fn resolve_and_fetch(
             is_redirect_tainted: false,
         });
     }
-    let response = network_handle
+    network_handle
         .fetch_blocking(make_get_request(resolved))
-        .map_err(|e| NetError::new(elidex_net::NetErrorKind::Other, e))?;
-    if !(200..300).contains(&response.status) {
-        tracing::warn!(
-            "HTTP {}: {}",
-            response.status,
-            elidex_net::display_url(&response.url)
-        );
-    }
-    Ok(response)
+        .map_err(|e| NetError::new(elidex_net::NetErrorKind::Other, e).into())
 }
 
 /// Fetch and decode the images of the parsed document and attach each one to its
@@ -518,6 +515,13 @@ fn resolve_and_fetch_binary(
     network_handle: &NetworkHandle,
 ) -> Result<Vec<u8>, LoadError> {
     let response = resolve_and_fetch(base, href, network_handle)?;
+    if !is_ok_status(response.status) {
+        tracing::warn!(
+            "HTTP {}: {}",
+            response.status,
+            elidex_net::display_url(&response.url)
+        );
+    }
     Ok(response.body.to_vec())
 }
 
@@ -546,6 +550,15 @@ fn resolve_and_fetch_text(
     network_handle: &NetworkHandle,
 ) -> Result<(String, url::Url), LoadError> {
     let response = resolve_and_fetch(base, href, network_handle)?;
+    // HTML §8.1.4.2 fetch a classic script, step 5.2, and §4.2.4.3
+    // default fetch and process the linked resource, step 6.2.
+    if !is_ok_status(response.status) {
+        return Err(NetError::new(
+            elidex_net::NetErrorKind::Other,
+            format!("HTTP {}", response.status),
+        )
+        .into());
+    }
     // L-10: Log non-UTF-8 sub-resources before lossy conversion.
     if std::str::from_utf8(&response.body).is_err() {
         tracing::debug!(
@@ -645,6 +658,31 @@ pub fn fetch_background_images<S: std::hash::BuildHasher>(
 mod tests {
     use super::*;
     use elidex_ecs::{Attributes, ScriptState};
+
+    // HTML §7.4.5, attempt to populate the history entry's document.
+    #[test]
+    fn fetch_redirect_steps_document_status() {
+        let url = url::Url::parse("https://example.test/").unwrap();
+        let response = elidex_net::Response {
+            url: url.clone(),
+            url_list: vec![url.clone()],
+            headers: vec![("Content-Type".into(), "text/html".into())],
+            version: elidex_net::HttpVersion::H1,
+            status: 302,
+            body: bytes::Bytes::from_static(b"<!doctype html><script>42</script>"),
+            is_redirect_tainted: false,
+        };
+        let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
+        let accepted = receive_document(&url, None, &handle)
+            .unwrap()
+            .accept(Embedding::TopLevel)
+            .unwrap()
+            .unwrap();
+        let doc = publish_document(accepted, &handle, SandboxingFlagSet::unsandboxed());
+        assert!(!doc.redirected);
+        assert_eq!(doc.url, url);
+        assert_eq!(doc.scripts[0].source, "42");
+    }
 
     /// Parse `html` and resolve its scripts; `src` values stand for their text.
     fn resolved(html: &str, sandbox_flags: SandboxingFlagSet) -> Vec<DomString> {
