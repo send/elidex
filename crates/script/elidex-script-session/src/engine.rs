@@ -282,8 +282,9 @@ pub trait HostDriver {
     fn deliver_intersection_observations(&mut self);
 
     /// Advance the network/event-loop turn: settle resolved `fetch()` promises,
-    /// dispatch `WebSocket` / `EventSource` messages, and run a microtask
-    /// checkpoint — one fused step (the engine-native model).
+    /// dispatch `WebSocket` / `EventSource` messages. A microtask checkpoint runs
+    /// after each of these tasks, and once at the end — one fused step (the
+    /// engine-native model).
     fn tick_network(&mut self);
 
     /// Flush every dirty `<canvas>` into its display-list source (HTML §4.12.5),
@@ -327,6 +328,13 @@ pub trait HostDriver {
     /// Deliver any parent-side `postMessage` from dedicated/shared workers that
     /// arrived since the last turn.
     fn drain_worker_messages(&mut self);
+
+    /// Whether a network event or a worker's message or end has arrived, which
+    /// [`tick_network`](Self::tick_network) and
+    /// [`drain_worker_messages`](Self::drain_worker_messages) deliver. A peek: it
+    /// takes nothing and needs no bracket.
+    #[must_use]
+    fn has_deliveries(&self) -> bool;
 
     /// Take the outbound `navigator.serviceWorker` client requests
     /// (register / update / unregister / postMessage) the page staged this turn,

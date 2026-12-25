@@ -146,9 +146,10 @@ pub(super) fn iframe_thread_main(
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
         }
 
-        // Frame tick: run queued tasks, drain timers.
+        // Frame tick: one turn of the document. Whether it needs a render is not
+        // asked: the block below renders at every frame interval.
         let now = Instant::now();
-        pipeline.pump_tasks_and_due_timers();
+        let _ = super::turn::run_frame_turn(&mut pipeline);
 
         // Re-render and send updated display list.
         let dt = now.duration_since(last_frame);

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use elidex_net::broker::{NetworkHandle, NetworkToRenderer};
 use elidex_net::ws::WsEvent;
 
-use super::iframe::IframeHandle;
+use super::iframe::{run_frame_turn, IframeHandle};
 use super::test_support::{
     base, build_test_content_state_with_network, iframe_entity, probe_body_attr, send, settle, url,
 };
@@ -33,6 +33,15 @@ fn document(state: &mut ContentState, of: Of) -> &mut PipelineResult {
         IframeHandle::InProcess(frame) => &mut frame.pipeline,
         IframeHandle::OutOfProcess(_) => panic!("the frame has its own thread"),
     }
+}
+
+/// One turn of the document, as the loop runs it.
+fn run_turn(state: &mut ContentState, of: Of) {
+    let pipeline = document(state, of);
+    let _ = match of {
+        Of::Parent => pipeline.pump_host_turn().unwrap_or(false),
+        Of::Frame => run_frame_turn(pipeline),
+    };
 }
 
 fn log(state: &mut ContentState, of: Of) -> Option<String> {
@@ -103,7 +112,7 @@ fn the_parent_and_a_frame_each_get_the_answer_to_their_own_fetch() {
 
         let mut got = Vec::new();
         for of in order {
-            document(&mut state, of).tick_network();
+            run_turn(&mut state, of);
             got.push([Of::Parent, Of::Frame].map(|of| log(&mut state, of)));
         }
 
@@ -128,7 +137,7 @@ fn the_parent_and_a_frame_each_get_the_messages_of_their_own_socket() {
         arrive(&document(&mut state, Of::Frame).network_handle, "frame");
 
         for of in order {
-            document(&mut state, of).tick_network();
+            run_turn(&mut state, of);
         }
 
         assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("parent;"));
@@ -160,10 +169,10 @@ fn a_navigation_ends_the_requests_of_the_old_document() {
     assert_eq!(kinds, ["CancelFetch", "WebSocketClose", "WebSocketOpen"]);
 
     arrive(&old, "old");
-    state.pipeline.tick_network();
+    run_turn(&mut state, Of::Parent);
     assert_eq!(log(&mut state, Of::Parent), None);
 
     arrive(&state.pipeline.network_handle, "new");
-    state.pipeline.tick_network();
+    run_turn(&mut state, Of::Parent);
     assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("new;"));
 }

@@ -4,11 +4,13 @@ use crate::PipelineResult;
 use elidex_ecs::Entity;
 use elidex_form::FormControlState;
 use elidex_plugin::{DomString, Size};
-use elidex_script_session::HostDriver;
+use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine};
 
 #[cfg(test)]
 thread_local! {
     pub(crate) static SNAPSHOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The brackets that [`PipelineResult::run_turn`] opened.
+    pub(crate) static TURN_BRACKETS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// What a turn compares to see if there is anything new to paint. Whether style and
@@ -162,24 +164,36 @@ impl PipelineResult {
                 .is_some_and(|d| d <= std::time::Instant::now())
     }
 
-    pub(super) fn pump_tasks_and_due_timers(&mut self) {
-        if self.runnable() {
-            self.drain_timers();
-        }
-    }
-
-    /// Run one generation followed by its due timers. Never wait for a
-    /// future timer. None means there was no work.
+    /// Run one turn ([`Self::run_turn`]) and say whether it needs a paint. Never
+    /// wait for a future timer. None means there was no work: no queued task, no
+    /// due timer and no arrival.
     pub(super) fn pump_host_turn(&mut self) -> Option<bool> {
-        if !self.runnable() {
+        if !self.runnable() && !self.runtime.has_deliveries() {
             return None;
         }
         let mut render = TurnRender::default();
-        self.pump_into(&mut render);
+        self.run_turn(&mut render);
         Some(render.needs_render(self))
     }
 
-    pub(crate) fn pump_into(&mut self, render: &mut TurnRender) {
+    /// Run one turn of this document (HTML §8.1.7.3 step 2): one generation of
+    /// queued tasks and the due timers, then the network events and the workers'
+    /// messages that have arrived. What arrives later waits for the next turn.
+    ///
+    /// Every bracket ends with a checkpoint, so none is owed when there is no work,
+    /// and none is opened: a bracket costs time that grows with the document.
+    pub(crate) fn run_turn(&mut self, render: &mut TurnRender) {
+        if self.runnable() {
+            self.run_tasks_and_due_timers(render);
+        }
+        if self.runtime.has_deliveries() {
+            self.deliver_arrivals();
+        }
+    }
+
+    fn run_tasks_and_due_timers(&mut self, render: &mut TurnRender) {
+        #[cfg(test)]
+        TURN_BRACKETS.with(|count| count.set(count.get() + 1));
         // The comparison cannot see independent font, media or animation
         // state. CSSOM edits and class changes invalidate the document version.
         // Real timers always request paint, even if scheduled during a drain.
@@ -191,6 +205,26 @@ impl PipelineResult {
         let (timer, _) = self.drain_timers_with_activity();
         if timer {
             *render = TurnRender::Required;
+        }
+    }
+
+    /// Deliver the network events and then the workers' messages, in ONE batch
+    /// bracket (§4.1). The first `drain_reactions` runs what a network callback
+    /// queued before any worker message.
+    #[allow(unsafe_code)]
+    fn deliver_arrivals(&mut self) {
+        #[cfg(test)]
+        TURN_BRACKETS.with(|count| count.set(count.get() + 1));
+        self.bind_layout_reader();
+        let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
+        // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
+        unsafe {
+            self.runtime.with_bound(&mut ctx, |engine, ctx| {
+                engine.tick_network();
+                engine.drain_reactions(ctx);
+                engine.drain_worker_messages();
+                engine.drain_reactions(ctx);
+            });
         }
     }
 }

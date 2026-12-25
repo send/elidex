@@ -1,0 +1,312 @@
+//! Every document takes the same turn (`PipelineResult::run_turn`): tasks and timers,
+//! network events, workers' messages. The loops of the tab and of a frame's thread drive
+//! these tests.
+
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use elidex_ecs::Entity;
+use elidex_net::broker::NetworkHandle;
+use elidex_script_session::{DispatchEvent, HostDriver};
+
+use super::event_loop::pump_turn;
+use super::iframe::{rescan_iframes_by_diff, IframeHandle};
+use super::test_support::{
+    base, build_test_content_state_with_network, entity, eval, iframe_entity, probe_body_attr, url,
+};
+use super::ContentState;
+use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
+use crate::task_turn::{SNAPSHOTS, TURN_BRACKETS};
+use crate::PipelineResult;
+
+const LIMIT: Duration = Duration::from_secs(20);
+
+/// Defines `log`, which appends to the body's `data-log`.
+const LOG: &str = "globalThis.log = (x) => document.body.setAttribute('data-log',
+    (document.body.getAttribute('data-log') || '') + x + ';');";
+
+fn answer(at: &str, body: &str) -> (url::Url, Result<elidex_net::Response, String>) {
+    let at = url(at);
+    let response = elidex_net::Response {
+        status: 200,
+        headers: vec![("content-type".into(), "text/html".into())],
+        body: body.to_owned().into(),
+        url: at.clone(),
+        version: elidex_net::HttpVersion::H1,
+        url_list: vec![at.clone()],
+        is_redirect_tainted: false,
+    };
+    (at, Ok(response))
+}
+
+fn network(answers: Vec<(url::Url, Result<elidex_net::Response, String>)>) -> Rc<NetworkHandle> {
+    Rc::new(NetworkHandle::mock_with_responses(answers))
+}
+
+fn frame(state: &mut ContentState) -> &mut PipelineResult {
+    let element = iframe_entity(state);
+    match &mut state.iframes.get_mut(element).unwrap().handle {
+        IframeHandle::InProcess(frame) => &mut frame.pipeline,
+        IframeHandle::OutOfProcess(_) => panic!("the frame has its own thread"),
+    }
+}
+
+/// Runs turns of the loop until `done`.
+fn pump_until(state: &mut ContentState, what: &str, done: impl Fn(&ContentState) -> bool) {
+    let deadline = Instant::now() + LIMIT;
+    let mut last_frame = Instant::now();
+    while !done(state) {
+        assert!(Instant::now() < deadline, "{what}");
+        assert!(pump_turn(state, &mut last_frame).is_continue());
+    }
+}
+
+/// Runs the loops until the top document has logged one word of the timer of a document
+/// and what its `work` `says`. `at` is the URL of the document in a frame; without it the
+/// document is the top one. Both call `SAY` with their word.
+fn assert_delivered(work: &str, says: &str, at: Option<&str>, own_thread: bool) {
+    let script =
+        |say: &str| format!("setTimeout(() => SAY('timer'), 0);{work}").replace("SAY", say);
+    let mut answers = vec![answer("https://example.com/data", "x")];
+    if let Some(at) = at {
+        let script = script("(x => parent.postMessage(x, '*'))");
+        answers.push(answer(at, &format!("<script>{script}</script>")));
+    }
+    let (mut state, _browser) =
+        build_test_content_state_with_network("<body></body>", base(), network(answers));
+    eval(&mut state.pipeline, LOG);
+    if let Some(at) = at {
+        eval(
+            &mut state.pipeline,
+            &format!(
+                "window.addEventListener('message', (e) => log(e.data));
+                 const f = document.createElement('iframe');
+                 f.src = '{at}';
+                 document.body.appendChild(f);"
+            ),
+        );
+        assert!(rescan_iframes_by_diff(&mut state));
+        let entry = state.iframes.get(iframe_entity(&state)).unwrap();
+        assert_eq!(
+            matches!(entry.handle, IframeHandle::OutOfProcess(_)),
+            own_thread
+        );
+    } else {
+        eval(&mut state.pipeline, &script("log"));
+    }
+
+    let seen = |state: &ContentState| {
+        let log = probe_body_attr(&state.pipeline, "data-log").unwrap_or_default();
+        let mut words: Vec<_> = log.split_terminator(';').map(str::to_owned).collect();
+        words.sort();
+        words
+    };
+    pump_until(&mut state, "the timer runs", |state| {
+        seen(state).contains(&"timer".to_owned())
+    });
+    pump_until(&mut state, "the work arrives", |state| {
+        seen(state).len() >= 2
+    });
+    let mut expected = ["timer".to_owned(), says.to_owned()];
+    expected.sort();
+    assert_eq!(seen(&state), expected);
+    state.iframes.destroy_all();
+}
+
+const FETCH: &str =
+    "fetch('https://example.com/data').then(() => SAY('answer'), () => SAY('failure'));";
+const WORKER: &str = "globalThis.worker = new Worker('data:text/javascript,postMessage(1)');
+    worker.onmessage = () => SAY('message');
+    worker.onerror = () => SAY('error');";
+const SAME_THREAD: Option<&str> = Some("https://example.com/child");
+const OWN_THREAD: Option<&str> = Some("https://other.example/child");
+
+#[test]
+fn a_fetch_settles_at_top_level() {
+    assert_delivered(FETCH, "answer", None, false);
+}
+
+#[test]
+fn a_fetch_settles_in_a_frame_on_the_content_thread() {
+    assert_delivered(FETCH, "answer", SAME_THREAD, false);
+}
+
+/// The handle of such a frame is disconnected, so its fetch settles with a failure.
+#[test]
+fn a_fetch_settles_in_a_frame_on_its_own_thread() {
+    assert_delivered(FETCH, "failure", OWN_THREAD, true);
+}
+
+#[test]
+fn a_message_of_a_worker_arrives_at_top_level() {
+    assert_delivered(WORKER, "message", None, false);
+}
+
+#[test]
+fn a_message_of_a_worker_arrives_in_a_frame_on_the_content_thread() {
+    assert_delivered(WORKER, "message", SAME_THREAD, false);
+}
+
+#[test]
+fn a_message_of_a_worker_arrives_in_a_frame_on_its_own_thread() {
+    assert_delivered(WORKER, "message", OWN_THREAD, true);
+}
+
+/// Starts `RUN` in a callback of the network or of a worker.
+const ON_ANSWER: &str = "fetch('/data').then(() => { RUN }, () => { RUN });";
+const ON_MESSAGE: &str = "globalThis.worker = new Worker('data:text/javascript,postMessage(1)');
+    worker.onmessage = () => { RUN };";
+const ON_TIMER: &str = "setTimeout(() => { RUN }, 0);";
+
+/// The parent's turn comes first in a loop turn. If it removes the frame, the work that
+/// waits in the frame does not run.
+#[test]
+fn a_frame_that_the_turn_of_the_parent_removes_runs_no_script() {
+    let mut wrong = Vec::new();
+    for by in [ON_ANSWER, ON_MESSAGE] {
+        for waiting in [ON_ANSWER, ON_MESSAGE, ON_TIMER] {
+            for removes in [true, false] {
+                let (mut state, _browser) = build_test_content_state_with_network(
+                    "<body><iframe id=\"f\" srcdoc=\"<p></p>\"></iframe></body>",
+                    base(),
+                    network(Vec::new()),
+                );
+                let element = entity(&state, "f");
+                let run = if removes {
+                    "document.getElementById('f').remove();"
+                } else {
+                    ""
+                };
+                eval(&mut state.pipeline, &by.replace("RUN", run));
+                eval(
+                    frame(&mut state),
+                    &waiting.replace("RUN", "localStorage.setItem('ran', 'yes');"),
+                );
+                let deadline = Instant::now() + LIMIT;
+                loop {
+                    let parent_waits = state.pipeline.runtime.has_deliveries();
+                    let runtime = &frame(&mut state).runtime;
+                    let frame_waits =
+                        runtime.has_deliveries() || runtime.has_due_timer(Instant::now());
+                    if parent_waits && frame_waits {
+                        break;
+                    }
+                    assert!(Instant::now() < deadline, "both have work");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+
+                assert!(pump_turn(&mut state, &mut Instant::now()).is_continue());
+
+                let case = format!("{by} / {waiting} / {removes}");
+                assert_eq!(state.iframes.get(element).is_none(), removes, "{case}");
+                let origin = base().origin().ascii_serialization();
+                let ran = state.web_storage.local_get(&origin, "ran");
+                if ran.is_none() != removes {
+                    wrong.push(case);
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The two documents of a page with a frame that has nothing to do.
+const IDLE: &str = "<body><textarea></textarea>
+    <iframe srcdoc=\"<body><textarea></textarea></body>\"></iframe></body>";
+
+/// Resets both counters, runs one turn of the loop, and gives (baselines, brackets).
+fn count_one_turn(state: &mut ContentState) -> (usize, usize) {
+    SNAPSHOTS.with(|n| n.set(0));
+    TURN_BRACKETS.with(|n| n.set(0));
+    assert!(pump_turn(state, &mut Instant::now()).is_continue());
+    (
+        SNAPSHOTS.with(std::cell::Cell::get),
+        TURN_BRACKETS.with(std::cell::Cell::get),
+    )
+}
+
+/// The page after its first turns, and the browser's end of its channel, which the loop
+/// needs.
+fn idle_page() -> (
+    ContentState,
+    LocalChannel<BrowserToContent, ContentToBrowser>,
+) {
+    let (mut state, browser) =
+        build_test_content_state_with_network(IDLE, base(), network(Vec::new()));
+    for _ in 0..3 {
+        assert!(pump_turn(&mut state, &mut Instant::now()).is_continue());
+    }
+    (state, browser)
+}
+
+#[test]
+fn an_idle_turn_takes_no_baseline_and_opens_no_bracket() {
+    let (mut state, _browser) = idle_page();
+    assert_eq!(count_one_turn(&mut state), (0, 0));
+
+    // A document with an arrival opens one bracket, whichever document it is.
+    eval(&mut state.pipeline, "fetch('/a').catch(() => {});");
+    assert_eq!(count_one_turn(&mut state).1, 1);
+    eval(frame(&mut state), "fetch('/b').catch(() => {});");
+    assert_eq!(count_one_turn(&mut state).1, 1);
+
+    assert_eq!(count_one_turn(&mut state), (0, 0));
+}
+
+/// What an event leaves queued runs, though nothing else happens on the page.
+#[test]
+fn what_an_event_queues_runs_on_an_idle_page() {
+    let body = |pipeline: &PipelineResult| -> Entity { pipeline.dom.query_by_tag("body")[0] };
+    for (work, word) in [
+        (
+            "window.addEventListener('unhandledrejection', (e) => {
+                 e.preventDefault();
+                 log('rejection');
+             });
+             globalThis.work = () => { Promise.reject(1); };",
+            "rejection;",
+        ),
+        (
+            "new MutationObserver(() => log('observer')).observe(document.body, { childList: true });
+             globalThis.work = () => { document.body.appendChild(document.createElement('p')); };",
+            "observer;",
+        ),
+        (
+            "customElements.define('x-a', class extends HTMLElement {
+                 connectedCallback() { log('reaction'); }
+             });
+             globalThis.work = () => { document.body.appendChild(document.createElement('x-a')); };",
+            "reaction;",
+        ),
+    ] {
+        for in_frame in [false, true] {
+            let (mut state, _browser) = idle_page();
+            {
+                let pipeline = if in_frame {
+                    frame(&mut state)
+                } else {
+                    &mut state.pipeline
+                };
+                eval(
+                    pipeline,
+                    &format!("{LOG}{work}document.body.addEventListener('start', () => work());"),
+                );
+                let mut start = DispatchEvent::new("start", body(pipeline));
+                pipeline.dispatch_event(&mut start);
+            }
+            for _ in 0..2 {
+                assert!(pump_turn(&mut state, &mut Instant::now()).is_continue());
+            }
+            let pipeline = if in_frame {
+                frame(&mut state)
+            } else {
+                &mut state.pipeline
+            };
+            assert_eq!(
+                probe_body_attr(pipeline, "data-log").as_deref(),
+                Some(word),
+                "in a frame: {in_frame}"
+            );
+        }
+    }
+}

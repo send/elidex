@@ -337,7 +337,7 @@ fn in_process_iframe_load_time_disabled_runs_focus_fixup() {
 /// C16-in-process, timer-driven: the child disables its focused `#b` from a
 /// `setTimeout` while the parent stays idle (no parent DOM change); the delay is
 /// non-zero so the child build's own load-time timer drain leaves it pending,
-/// and only the event loop's `tick_iframe_timers` runs it. The child
+/// and only the event loop's `run_frame_turns` runs it. The child
 /// timer's `needs_render` must schedule the parent's rendering update (the
 /// child's runs only inside it), so the child's step-17 fixup fires
 /// `blur`/`focusout` once and clears its `activeElement` on that turn.

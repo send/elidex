@@ -598,6 +598,10 @@ impl HostDriver for ElidexJsEngine {
         self.vm.drain_worker_messages();
     }
 
+    fn has_deliveries(&self) -> bool {
+        self.vm.has_deliveries()
+    }
+
     fn drain_sw_client_requests(&mut self) -> Vec<elidex_api_sw::SwClientRequest> {
         self.vm.drain_sw_client_requests()
     }

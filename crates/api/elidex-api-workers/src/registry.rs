@@ -83,6 +83,12 @@ impl WorkerRegistry {
         self.workers.keys().copied().collect()
     }
 
+    /// Whether some worker has a delivery ([`WorkerHandle::has_delivery`]).
+    #[must_use]
+    pub fn has_deliveries(&self) -> bool {
+        self.workers.values().any(WorkerHandle::has_delivery)
+    }
+
     /// Number of registered workers.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -134,6 +140,55 @@ mod tests {
         reg.terminate(id_a);
         assert!(reg.get(id_a).is_none());
         assert_eq!(reg.len(), 1);
+    }
+
+    /// Waits until `handle` has a delivery.
+    fn wait_for_delivery(handle: &WorkerHandle) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !handle.has_delivery() {
+            assert!(std::time::Instant::now() < deadline, "no delivery");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_message_is_a_delivery_until_it_is_taken() {
+        let handle = spawn_worker("messages".into(), |ch| {
+            while let Ok(ParentToWorker::PostMessage { data }) =
+                ch.recv_timeout(std::time::Duration::from_secs(20))
+            {
+                let _ = ch.send(WorkerToParent::PostMessage { data });
+            }
+        });
+        let mut reg = WorkerRegistry::new();
+        let id = reg.register(handle);
+        assert!(!reg.has_deliveries());
+
+        let handle = reg.get(id).unwrap();
+        handle.post_message("ping".into());
+        wait_for_delivery(handle);
+        assert!(reg.has_deliveries());
+        assert!(handle.has_delivery(), "the peek takes nothing");
+        assert!(matches!(
+            handle.try_recv(),
+            Ok(WorkerToParent::PostMessage { data }) if data == "ping"
+        ));
+        assert!(!reg.has_deliveries());
+    }
+
+    #[test]
+    fn the_end_of_the_thread_is_a_delivery_without_a_message() {
+        let mut handle = spawn_worker("ends".into(), |_ch| {});
+        wait_for_delivery(&handle);
+        assert!(matches!(
+            handle.try_recv(),
+            Err(crossbeam_channel::TryRecvError::Disconnected)
+        ));
+        handle.terminate();
+        assert!(
+            !handle.has_delivery(),
+            "nobody waits for a terminated worker"
+        );
     }
 
     #[test]
