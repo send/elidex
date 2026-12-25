@@ -174,7 +174,8 @@ impl SwCoordinator {
         // Acquire the connection once, after validation and before publishing
         // the registration. Both failure paths settle the same request.
         // `page_url` is the URL of a top-level document, which is its own
-        // top-level creation URL.
+        // top-level creation URL: the content event loop, the one sender of
+        // `SwRegister`, takes requests from its own pipeline, not from a frame's.
         let secure_context = elidex_dom_api::url_is_potentially_trustworthy(page_url);
         let cache_conn =
             match elidex_api_sw::validate_registration(script_url, scope, page_url, secure_context)
