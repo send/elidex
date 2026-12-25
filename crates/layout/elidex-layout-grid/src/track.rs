@@ -618,9 +618,12 @@ pub(crate) fn compute_track_positions(tracks: &[ResolvedTrack], gap: f32) -> Vec
     positions
 }
 
-/// Get the total size of all tracks plus gaps.
+/// Get the total size of all tracks plus gaps. It is rounded once, not at each track, so that as
+/// many repeated tracks fit it as were added up.
+#[allow(clippy::cast_possible_truncation)]
 pub(crate) fn total_track_size(tracks: &[ResolvedTrack], gap: f32) -> f32 {
-    tracks.iter().map(|t| t.size).sum::<f32>() + total_gutters(tracks, gap)
+    let sizes: f64 = tracks.iter().map(|t| f64::from(t.size)).sum();
+    (sizes + f64::from(total_gutters(tracks, gap))) as f32
 }
 
 // ---------------------------------------------------------------------------

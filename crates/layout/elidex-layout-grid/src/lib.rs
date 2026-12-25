@@ -30,8 +30,8 @@ pub use helpers::compute_grid_intrinsic;
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
     block::{inline_geometry, AxisSizing, InlineGeometry},
-    block_pb, inline_pb, BreakTokenData, EmptyContainerParams, FormattingDispatch, LayoutInput,
-    SubgridContext, MAX_LAYOUT_DEPTH,
+    block_pb, inline_pb, BreakTokenData, EmptyContainerParams, FitTarget, FormattingDispatch,
+    LayoutInput, SubgridContext, MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
     AlignContent, AlignItems, EdgeSizes, GridAutoFlow, GridLine, GridTrackList, JustifyContent,
@@ -109,7 +109,7 @@ impl GridItem {
 // Helpers
 // ---------------------------------------------------------------------------
 
-use helpers::inherited_parent_tracks;
+use helpers::{auto_repeat_space, inherited_parent_tracks};
 
 // ---------------------------------------------------------------------------
 // Entry point
@@ -225,10 +225,19 @@ pub fn layout_grid(
         }
     }
 
-    // Column tracks expand against inline available, row tracks against block available.
-    let col_section = col_track_list.expand_with_names(container_inline_size, gap_col);
-    let row_section =
-        row_track_list.expand_with_names(block_available.unwrap_or(0.0), unsized_gap_row);
+    // A shrink-to-fit width, or a height that is no reference for percentages, comes from the
+    // content: the style decides there. A percentage limit was cyclic in that measure and has
+    // been applied to the width since, so with one the width decides.
+    let shrunk = matches!(input.assigned.fit, FitTarget::ShrinkToFit(_))
+        && !AxisSizing::new(&style, is_horizontal_wm).has_percentage_limit();
+    let inline = (!shrunk).then_some(container_inline_size);
+    let block = assigned_block.reference_or_else(|| None);
+    let repeat = |width, size, reference, pb| auto_repeat_space(&style, width, size, reference, pb);
+    let inline_edges = inline_pb(&wm, &padding, &border);
+    let col_repeat = repeat(is_horizontal_wm, inline, None, inline_edges);
+    let row_repeat = repeat(!is_horizontal_wm, block, block_reference, block_edges);
+    let col_section = col_track_list.expand_with_names(col_repeat, gap_col);
+    let row_section = row_track_list.expand_with_names(row_repeat, unsized_gap_row);
     let expanded_cols = &col_section.tracks;
     let expanded_rows = &row_section.tracks;
     // #11-intrinsic-contribution-producer: area-defined tracks are missing from the layout count.
@@ -317,7 +326,7 @@ pub fn layout_grid(
                     build_track_definitions(expanded_cols, &style.grid_auto_columns, actual_cols);
                 let collapsed = collapsed_auto_fit_tracks(
                     col_track_list,
-                    container_inline_size,
+                    col_repeat,
                     gap_col,
                     &items,
                     true,
@@ -374,7 +383,7 @@ pub fn layout_grid(
                 build_track_definitions(expanded_rows, &style.grid_auto_rows, actual_rows);
             let collapsed = collapsed_auto_fit_tracks(
                 row_track_list,
-                block_available.unwrap_or(0.0),
+                row_repeat,
                 unsized_gap_row,
                 &items,
                 false,
@@ -630,10 +639,10 @@ pub fn layout_grid(
 /// The tracks that `auto-fit` collapses, one flag for each of the `count` tracks of the axis:
 /// the repeated tracks that no item is placed into or spans across (CSS Grid 2 §7.2.3.2).
 ///
-/// `available` and `gap` are those that `track_list` was expanded with.
+/// `space` and `gap` are those that `track_list` was expanded with.
 fn collapsed_auto_fit_tracks(
     track_list: &GridTrackList,
-    available: f32,
+    space: elidex_plugin::TrackRepeat,
     gap: f32,
     items: &[GridItem],
     is_column: bool,
@@ -643,7 +652,7 @@ fn collapsed_auto_fit_tracks(
     if !track_list.is_auto_fit() {
         return collapsed;
     }
-    if let Some(range) = track_list.auto_repeat_range(available, gap) {
+    if let Some(range) = track_list.auto_repeat_range(space, gap) {
         collapsed[range].fill(true);
     }
     for item in items {

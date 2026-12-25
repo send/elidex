@@ -230,7 +230,7 @@ one.
 | **7** | multicol, the spanner's input | the space of the spanner | **height, reads %** | FB-2 |
 | **8** | block, `layout_block_inner` and children/helpers.rs → `layout_inline_context_fragmented` → inline/atomic.rs | the space of an atomic inline | **height, reads %**: one more argument beside `containing_block_size` | FB-2 |
 | **9** | table, `layout_table`: `table_explicit_height` | percentage heights of cells; the space of a vertical cell | **height, reads %** (below) | FB-2t |
-| 10 | grid, `expand_with_names`, `collapse_empty_auto_tracks` | the number of repetitions | %, both with the same value | AR |
+| 10 | grid, `expand_with_names`, `collapsed_auto_fit_tracks`, in `layout_grid` and in `compute_grid_intrinsic` | the number of repetitions | %, or else the grid's own limits; the two functions get the same value | AR |
 | 11 | block, `layout_block_inner`: `child_phys_height`, limits, relative offsets | percentages of children | % | — |
 | 12 | block, the input of `stack_block_children`; floats | the space of a child | height, `Content` too: the slot named above | — |
 | 13 | block, `available_height()`, `used_inline_size` | the space of the box itself | height | — |
@@ -706,10 +706,26 @@ gate exists.
 preferred size or maximum size in the relevant axis, then the number of repetitions is the largest possible positive
 integer that does not cause the grid to overflow the content box of its grid container taking gap into account"; "if the
 grid container has a definite minimum size in the relevant axis, the number of repetitions is the smallest possible
-positive integer that fulfills that minimum requirement"; else one. `compute_auto_repeat_count` gets the limit and
-whether it is to be kept or to be fulfilled, and `expand_with_names` and `auto_repeat_range` get the same value. The
-width that a block-level grid takes from its containing block is definite by Sizing §2, whose definition includes
-"stretch-fit"; it is a stated size here.
+positive integer that fulfills that minimum requirement"; else one. `compute_auto_repeat_count` gets a `TrackRepeat`:
+a size to fit, a size to fulfil, or none. `auto_repeat_space` makes it for each axis, and `expand_with_names` and
+`auto_repeat_range` get the same value. The width that a block-level grid takes from its containing block is definite by
+Sizing §2, whose definition includes "stretch-fit"; it is a stated size here. A width that was shrunk to fit is not: it
+came from the content, so the grid's own style decides.
+
+`compute_grid_intrinsic`, which measures the content for that width, counts by the same rule, without a size from the
+parent, so the measured width has the columns of the layout. A percentage limit on the inline axis is cyclic there and
+no limit; it applies to the measured width afterwards, so with one `layout_grid` counts what fits that width. A percentage
+gap is 0 in that measure and is resolved against the container in `layout_grid`, so there the two numbers can differ.
+
+**Left** (`#11-grid-auto-repeat-counts-a-fitted-width`): a grid item that is not stretched, an item of a flex container
+and an absolutely positioned grid get their content's width as an assigned one, so there the count fits that width.
+
+The number is between 1 and 10,000. The specification says that "the UA must floor the track size to a UA-specified
+value to avoid division by zero" and suggests 1px, which is the floor here: for the count only, and only for a repeated
+track with a definite size. With neither function definite there is one repetition. A percentage counts only against
+a definite size; where a maximum or a minimum decides, it is `auto` (§7.2.1). The layout adds the tracks up in `f64`, so
+the size of n repetitions gives n again. A size may miss a whole number only by the rounding of `f32`, 5 in 10 million
+of the size, so tracks of 100px fit 99 times in 9999.95px.
 
 docs/plans/2026-11-grid-track-lengths.md has the same rule among its fixtures (three repetitions of 35px for a minimum
 of 100px); AR builds it, and that plan keeps it.

@@ -5,8 +5,10 @@
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
     block::AxisSizing,
+    block_pb,
     content_alignment::{ContentAlignment, ContentDistribution},
-    effective_align, sanitize_border, FormattingDispatch, LayoutEnv, LayoutInput, UsedAssignment,
+    effective_align, inline_pb, resolve_gap, sanitize_border, sanitize_padding, FormattingDispatch,
+    LayoutEnv, LayoutInput, UsedAssignment,
 };
 use elidex_plugin::{
     AlignItems, AlignmentSafety, ComputedStyle, CssSize, Display, EdgeSizes, GridAutoFlow,
@@ -15,6 +17,7 @@ use elidex_plugin::{
 };
 
 use elidex_layout_block::block::resolve_margin;
+use elidex_plugin::TrackRepeat;
 
 /// Axis-specific grid track info for abs-pos containing block resolution.
 pub(crate) struct GridAxisInfo<'a> {
@@ -696,6 +699,30 @@ fn grid_alignment(
 // Grid intrinsic sizing (placement-based)
 // ---------------------------------------------------------------------------
 
+/// What decides the number of repetitions on one physical axis of a grid (CSS Grid 2 §7.2.3.2).
+/// `assigned` is a definite size from the parent, `reference` that of percentages on the axis, and
+/// `pb` its padding and border. The limits count also where the parent applies them
+/// (`limits_by_parent`): they do not size the box there, but the number of tracks is its own.
+pub(crate) fn auto_repeat_space(
+    style: &ComputedStyle,
+    width: bool,
+    assigned: Option<f32>,
+    reference: Option<f32>,
+    pb: f32,
+) -> TrackRepeat {
+    let sizing = AxisSizing::new(style, width);
+    let (min, max) = sizing.limits(reference, pb);
+    if let Some(size) = assigned.or_else(|| sizing.definite_content_size(reference, pb)) {
+        TrackRepeat::Fits(size)
+    } else if max.is_finite() {
+        TrackRepeat::FitsMaximum(max.max(min)) // CSS 2 §10.4, §10.7: the minimum wins.
+    } else if min > 0.0 {
+        TrackRepeat::Fulfils(min)
+    } else {
+        TrackRepeat::Once
+    }
+}
+
 /// Compute intrinsic sizes for a grid container using actual placement.
 ///
 /// Runs the full placement pipeline (item collection → expand tracks → place →
@@ -707,9 +734,22 @@ pub fn compute_grid_intrinsic(
 ) -> elidex_layout_block::IntrinsicSizes {
     let style = question.style();
 
-    // Expand track lists (use 0.0 as available space for intrinsic sizing).
-    let col_section = style.grid_template_columns.expand_with_names(0.0, 0.0);
-    let row_section = style.grid_template_rows.expand_with_names(0.0, 0.0);
+    // A percentage is cyclic on the inline axis, and zero in the padding (CSS Sizing 3 §5.2.1).
+    let wm = WritingModeContext::new(style.writing_mode, style.direction);
+    let (padding, border) = (sanitize_padding(style), sanitize_border(style));
+    let (horizontal, Size { width, height }) = (wm.is_horizontal(), question.reference());
+    let block_reference = if horizontal { height } else { width };
+    let repeat = |width, reference, pb| auto_repeat_space(style, width, None, reference, pb);
+    let col_repeat = repeat(horizontal, None, inline_pb(&wm, &padding, &border));
+    let block_edges = block_pb(&wm, &padding, &border);
+    let row_repeat = repeat(!horizontal, block_reference, block_edges);
+    let gap = resolve_gap(&style.column_gap, None);
+    let (cols, rows) = (&style.grid_template_columns, &style.grid_template_rows);
+    let col_section = cols.expand_with_names(col_repeat, gap);
+    // A percentage row gap resolves where the style makes the block size definite, as in the layout.
+    let block_size =
+        AxisSizing::new(style, !horizontal).definite_content_size(block_reference, block_edges);
+    let row_section = rows.expand_with_names(row_repeat, resolve_gap(&style.row_gap, block_size));
     // #11-intrinsic-contribution-producer: area-defined tracks are missing from the intrinsic count.
     let explicit_cols = col_section.tracks.len();
     let explicit_rows = row_section.tracks.len();
@@ -758,15 +798,12 @@ pub fn compute_grid_intrinsic(
         .map(|item| {
             // No percentage reference: a grid item's is its grid area, which the column
             // measure has not sized (PR 4 hands it, plan §7.1(b)).
-            let indefinite = elidex_plugin::Size {
-                width: None,
-                height: None,
-            };
+            let (width, height) = (None, None);
             let sizes = elidex_layout_block::intrinsic::intrinsic_contribution(
                 dom,
                 item.entity,
                 owner_flow,
-                indefinite,
+                Size { width, height },
                 &deeper,
             );
             track::TrackContribution {
@@ -793,15 +830,8 @@ pub fn compute_grid_intrinsic(
     let col_defs =
         build_track_definitions(&col_section.tracks, &style.grid_auto_columns, actual_cols);
     let col_defs = percentage_tracks_to_auto(col_defs);
-    let gap = elidex_layout_block::resolve_gap(&style.column_gap, None);
-    let collapsed = crate::collapsed_auto_fit_tracks(
-        &style.grid_template_columns,
-        0.0,
-        0.0,
-        &items,
-        true,
-        actual_cols,
-    );
+    let collapsed =
+        crate::collapsed_auto_fit_tracks(cols, col_repeat, gap, &items, true, actual_cols);
     let columns = |available| {
         track::resolve_tracks(&track::TrackInput {
             definitions: &col_defs,
