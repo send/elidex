@@ -5,6 +5,7 @@ members = [
     "crates/core/elidex-ecs",
     "crates/core/elidex-render",
     "crates/core/elidex-sandbox",
+    "crates/core/elidex-serialized-value",
     "crates/css/elidex-css",
     "crates/css/elidex-css-box",
     "crates/css/elidex-css-text",
@@ -189,6 +190,7 @@ elidex-plugin = { path = "crates/core/elidex-plugin" }
 elidex-ecs = { path = "crates/core/elidex-ecs" }
 elidex-render = { path = "crates/core/elidex-render" }
 elidex-sandbox = { path = "crates/core/elidex-sandbox" }
+elidex-serialized-value = { path = "crates/core/elidex-serialized-value" }
 elidex-html-parser = { path = "crates/dom/elidex-html-parser" }
 elidex-html-parser-strict = { path = "crates/dom/elidex-html-parser-strict" }
 elidex-css = { path = "crates/css/elidex-css" }
