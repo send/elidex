@@ -107,7 +107,7 @@ thread_local! {
 
 /// An item is measured only where its base size, its automatic minimum or its contribution
 /// depends on the content, and then once for all of them. In a vertical writing mode the
-/// automatic minimum has its own measurement: `[horizontal, vertical]`.
+/// automatic minimum is a min-content size, which needs no layout: `[horizontal, vertical]`.
 #[test]
 fn an_item_is_measured_once_for_the_main_size() {
     let dispatch = elidex_layout_block::FormattingDispatch::new(
@@ -135,11 +135,11 @@ fn an_item_is_measured_once_for_the_main_size() {
         // The container's height does not depend on the content.
         (&fixed, &zero, &auto, &none, 1., 1., [0, 0]),
         // The automatic minimum.
-        (&fixed, &zero, &auto, &auto, 1., 1., [1, 1]),
-        (&fixed, &FlexBasis::Auto, &auto, &auto, 1., 1., [1, 2]),
-        (&fixed, &FlexBasis::Auto, &fixed, &auto, 0., 1., [1, 1]),
-        (&auto, &zero, &auto, &auto, 1., 1., [1, 2]),
-        (&auto, &FlexBasis::Auto, &auto, &auto, 1., 1., [1, 2]),
+        (&fixed, &zero, &auto, &auto, 1., 1., [1, 0]),
+        (&fixed, &FlexBasis::Auto, &auto, &auto, 1., 1., [1, 1]),
+        (&fixed, &FlexBasis::Auto, &fixed, &auto, 0., 1., [1, 0]),
+        (&auto, &zero, &auto, &auto, 1., 1., [1, 1]),
+        (&auto, &FlexBasis::Auto, &auto, &auto, 1., 1., [1, 1]),
     ] {
         let got = [WritingMode::HorizontalTb, WritingMode::VerticalLr].map(|writing_mode| {
             let item = ComputedStyle {
