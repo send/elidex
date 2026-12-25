@@ -59,9 +59,9 @@ fn selector_serialization_group_and_leaf_use_the_same_prelude() {
     let out = run_with_css(
         "@media all{DIV>.x{color:red;bad:0}}",
         "const group = document.styleSheets[0].cssRules[0], leaf = group.cssRules[0];
-         String(leaf.selectorText === 'div > .x' &&
-             leaf.cssText === 'div > .x { color:red;bad:0 }' &&
-             group.cssText.includes('div > .x {') && !group.cssText.includes('bad:0'));",
+         String(leaf.selectorText === 'DIV > .x' &&
+             leaf.cssText === 'DIV > .x { color:red;bad:0 }' &&
+             group.cssText.includes('DIV > .x {') && !group.cssText.includes('bad:0'));",
     );
     assert_eq!(out, "true");
 }

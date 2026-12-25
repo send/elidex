@@ -29,14 +29,18 @@ fn selector_serialization_compounds() {
         ("*,*.a,*:host,*::before", "*, *.a, *:host, *::before"),
         (
             "DIV.x#Id>p ~ b+i   a:after",
-            "div.x#Id > p ~ b + i a::after",
+            "DIV.x#Id > p ~ b + i a::after",
         ),
         (":before,::after", "::before, ::after"),
-        (":not(DIV.X#y)", ":not(div.X#y)"),
+        (":not(DIV.X#y)", ":not(DIV.X#y)"),
         (":host(div.a:is(.b>.c,.d))", ":host(div.a:is(.b > .c, .d))"),
         ("::slotted(span.x)::after", "::slotted(span.x)::after"),
         (":is(:unknown(a,b))", ":is()"),
         (":where(.a,:unknown,.b)", ":where(.a, .b)"),
+        (
+            "linearGradient[viewBox='0 0 1 1']",
+            r#"linearGradient[viewBox="0 0 1 1"]"#,
+        ),
         (r"a\|b", r"a\|b"),
     ] {
         check(input, expected);
@@ -89,7 +93,7 @@ fn selector_serialization_attributes_and_escapes() {
     for (input, expected) in [
         (
             "[A][B=V][c~=v I][d|='v' S]",
-            r#"[a][b="V"][c~="v" i][d|="v" s]"#,
+            r#"[A][B="V"][c~="v" i][d|="v" s]"#,
         ),
         ("[x^=v][y$=v][z*=v]", r#"[x^="v"][y$="v"][z*="v"]"#),
         (r#"[data-x='{"\\\a \7f ']"#, r#"[data-x="{\"\\\a \7f "]"#),
@@ -140,4 +144,12 @@ fn selector_serialization_respects_parser_limits() {
     let branches = |n| format!(":nth-child(1 of {})", vec!["*"; n].join(", "));
     check(&branches(510), &branches(510));
     assert!(parse_list(&branches(511)).is_err());
+}
+
+#[test]
+fn selector_serialization_matching_keeps_html_name_folding() {
+    let mut dom = EcsDom::new();
+    let div = super::elem_with_attr(&mut dom, "div", "a", "x");
+    assert!(parse_list("DIV[A=x]").unwrap()[0].matches(div, &dom));
+    check("DIV[A]:HoVeR", "DIV[A]:hover");
 }
