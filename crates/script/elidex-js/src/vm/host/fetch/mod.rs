@@ -33,16 +33,8 @@
 //!
 //! ## Phase 2 scope (preserved)
 //!
-//! - Input as URL string or as a [`elidex_net::Request`] instance.
-//!   The VM's existing `Request` constructor handles the
-//!   canonicalisation work; `fetch()` calls the same helpers
-//!   (`parse_url`, `extract_body_bytes`) from `request_response.rs`
-//!   so the behaviour matches byte-for-byte.
-//! - `init.method` / `init.headers` / `init.body` / `init.signal`
-//!   parsed in the obvious way.  `signal` is brand-checked and
-//!   pre-flight-aborted.  `mode` / `credentials` / `cache` /
-//!   `redirect` are accepted silently — full enforcement lands
-//!   with subsequent stages of the PR5 series.
+//! - Request construction follows the same path as `new Request`.
+//!   The fetch binding also converts init.signal and checks for abort.
 //! - Errors map per WHATWG §5.2: network failures / missing
 //!   handle / bad URL / bad body all reject with **`TypeError`**
 //!   (not `DOMException`).  Spec-prescribed text is
@@ -61,9 +53,9 @@
 //! PR-file-split-b (slot #10.5b):
 //!
 //! - this `mod.rs` — registration + [`native_fetch`] entry +
-//!   `signal` extraction / pre-flight abort.
+//!   the pre-flight abort check after shared Request construction.
 //! - [`dispatch`] — [`elidex_net::Request`] construction
-//!   (`build_net_request` + the `init` parser + the auto-attached
+//!   (`build_net_request` + the auto-attached
 //!   header helpers).
 //! - [`response_install`] — broker reply → VM `Response` object
 //!   ([`create_response_from_net`]).
@@ -76,9 +68,10 @@ mod response_install;
 pub(super) use response_install::create_response_from_net;
 
 use super::super::shape::PropertyAttrs;
-use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, VmError};
+use super::super::value::{JsValue, NativeContext, VmError};
 use super::super::VmInner;
 use super::blob::reject_promise_sync;
+use super::request_response::{prepare_request, Operation};
 use dispatch::build_net_request;
 use elidex_dom_api::abort::AbortSignalGraph;
 
@@ -99,55 +92,13 @@ impl VmInner {
 // Entry point
 // ---------------------------------------------------------------------------
 
-/// `fetch(input, init?)` (WHATWG Fetch §5.1).
-///
-/// Post-binding failures (URL parse, header validation, network
-/// error, pre-flight abort, invalid `signal`) all reject the
-/// returned Promise rather than throwing synchronously, matching
-/// the WHATWG Fetch contract that `fetch()` returns a Promise for
-/// every well-formed call.  Deviation (WebIDL "create an operation
-/// function" rejects these too): the code holds that binding checks
-/// must therefore throw synchronously (verified on Chrome /
-/// Firefox / Safari):
-///
-/// - No arguments at all → "not enough arguments" (R19.1).
-/// - `init` is a non-object / non-undefined / non-null — WebIDL
-///   dictionary type conversion rejects the value (R20.1).
+/// Fetch #dom-global-fetch. Web IDL #dfn-create-operation-function,
+/// exception step 1, rejects the promise for argument errors too.
 fn native_fetch(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // Missing required `input` → synchronous TypeError, not a
-    // Promise rejection (the deviation above).  Must run *before*
-    // `create_promise` so callers that never handed any argument
-    // see the same shape (`try { fetch() } catch (e) { ... }`)
-    // as browsers.
-    if args.is_empty() {
-        return Err(VmError::type_error(
-            "Failed to execute 'fetch': 1 argument required, but only 0 present.",
-        ));
-    }
-
-    // WebIDL `RequestInit` is a dictionary argument.  Conversion
-    // of a non-object / non-undefined / non-null value to a
-    // dictionary fails; this code throws it as a
-    // synchronous TypeError (same shape as `new Request(..., 42)`
-    // and `new Response(..., 42)` — both already throw sync).
-    // Must run before `create_promise` so the observable shape
-    // matches browsers: `try { fetch(url, 42) } catch (e) { ... }`
-    // catches here rather than `.catch(e => ...)`-ing a rejected
-    // Promise (R20.1).
-    let init_raw = args.get(1).copied().unwrap_or(JsValue::Undefined);
-    if !matches!(
-        init_raw,
-        JsValue::Undefined | JsValue::Null | JsValue::Object(_)
-    ) {
-        return Err(VmError::type_error(
-            "Failed to execute 'fetch': init must be an object",
-        ));
-    }
-
     let promise = super::super::natives_promise::create_promise(ctx.vm);
 
     // Root `promise` across every subsequent allocation.
@@ -171,16 +122,9 @@ fn native_fetch(
     let mut temp_holder = super::super::value::NativeContext::new_call(&mut g);
     let ctx = &mut temp_holder;
 
-    // Parse `init.signal` before building the Request so a bogus
-    // `signal` value (non-AbortSignal primitive or DOM object)
-    // rejects without first running the more expensive URL /
-    // headers / body parse.  WHATWG Fetch §5.4 Request
-    // constructor step 29 requires the brand check.  `init_raw`
-    // above is already normalised to `Undefined`/`Null`/`Object(_)`
-    // by the R20.1 binding-level guard — `extract_signal_from_init`
-    // only needs to handle those three shapes.
-    let signal = match extract_signal_from_init(ctx, init_raw) {
-        Ok(sid) => sid,
+    // Fetch #dom-global-fetch steps 2–4. Construct before checking abort.
+    let prepared = match prepare_request(ctx, args, Operation::Fetch) {
+        Ok(request) => request,
         Err(err) => {
             let reason = ctx.vm.vm_error_to_thrown(&err);
             reject_promise_sync(ctx.vm, promise, reason);
@@ -188,9 +132,7 @@ fn native_fetch(
         }
     };
 
-    // Pre-flight abort: WHATWG Fetch §5.1 main-fetch step 3.
-    // Check *before* building the request so an already-aborted
-    // signal short-circuits the whole pipeline.
+    let signal = prepared.signal;
     if let Some(signal_id) = signal {
         if let Some(reason) = ctx.vm.abort_reason(signal_id) {
             reject_promise_sync(ctx.vm, promise, reason);
@@ -200,7 +142,7 @@ fn native_fetch(
 
     // Build the broker-level Request.  Any validation failure
     // settles the Promise directly — no synchronous throw.
-    let (request, cors_meta) = match build_net_request(ctx, args) {
+    let (request, cors_meta) = match build_net_request(ctx, prepared) {
         Ok(pair) => pair,
         Err(err) => {
             let reason = ctx.vm.vm_error_to_thrown(&err);
@@ -239,52 +181,4 @@ fn native_fetch(
     }
 
     Ok(JsValue::Object(promise))
-}
-
-// ---------------------------------------------------------------------------
-// Signal extraction + pre-flight abort (WHATWG Fetch §5.1 / §5.4)
-// ---------------------------------------------------------------------------
-
-/// Read `init.signal` and validate its brand.  Returns:
-/// - `Ok(None)` when `init` is `undefined` / `null`, when `init`
-///   is an object without a `signal` own/inherited property, or
-///   when the property value is `undefined` / `null` (WHATWG
-///   Fetch §5.4 step 29: `null` is the explicit "no signal"
-///   sentinel).
-/// - `Ok(Some(id))` for a genuine `AbortSignal` instance (brand
-///   checked via `ObjectKind::AbortSignal`).
-/// - `Err(TypeError)` for any other non-null value, matching
-///   WHATWG WebIDL §3.2.1 interface-type conversion.
-///
-/// Runs before `build_net_request` so a bad signal rejects early
-/// without paying for URL / headers parsing.
-fn extract_signal_from_init(
-    ctx: &mut NativeContext<'_>,
-    init: JsValue,
-) -> Result<Option<ObjectId>, VmError> {
-    let opts_id = match init {
-        JsValue::Undefined | JsValue::Null => return Ok(None),
-        JsValue::Object(id) => id,
-        _ => {
-            // Non-object init is already rejected by the
-            // binding-level guard in [`native_fetch`] before
-            // this helper runs; the branch is defensive in case
-            // a future caller forwards a raw value here.  Reject
-            // with the same spec wording either way.
-            return Err(VmError::type_error(
-                "Failed to execute 'fetch': init must be an object",
-            ));
-        }
-    };
-    let signal_key = PropertyKey::String(ctx.vm.well_known.signal);
-    let signal_val = ctx.get_property_value(opts_id, signal_key)?;
-    match signal_val {
-        JsValue::Undefined | JsValue::Null => Ok(None),
-        JsValue::Object(sid) if matches!(ctx.vm.get_object(sid).kind, ObjectKind::AbortSignal) => {
-            Ok(Some(sid))
-        }
-        _ => Err(VmError::type_error(
-            "Failed to execute 'fetch': member signal is not of type AbortSignal.",
-        )),
-    }
 }

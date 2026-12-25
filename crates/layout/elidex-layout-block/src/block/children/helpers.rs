@@ -295,7 +295,7 @@ pub(super) fn layout_float(
     }
 
     // Layout the float's contents at a temporary position.
-    let temp_input = LayoutInput {
+    let mut temp_input = LayoutInput {
         available_height_if_indefinite: if is_horizontal {
             input.available_height_if_indefinite
         } else {
@@ -328,6 +328,9 @@ pub(super) fn layout_float(
         layout_generation: input.layout_generation,
         is_probe: input.is_probe,
     };
+    if input.measures_cell() {
+        super::super::size_child_of_measured_cell(dom, child, &child_style, &mut temp_input);
+    }
     let child_box = dispatch.layout(dom, child, &temp_input).layout_box;
     let content_width = child_box.content.size.width;
     let content_height = child_box.content.size.height;

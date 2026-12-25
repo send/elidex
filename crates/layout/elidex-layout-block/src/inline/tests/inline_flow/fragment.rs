@@ -225,6 +225,7 @@ fn multicol_nested_in_paged_stamps_page_generation() {
         layout_generation: 2, // multicol on page 2
         is_probe: false,
         no_probe: false,
+        measures_cell: false,
     };
     let frag = InlineFragConstraint {
         available_block: 1000.0,

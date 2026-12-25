@@ -684,30 +684,35 @@ fn file_ctor_with_detached_buffer_part_is_empty() {
 }
 
 #[test]
-fn response_with_detached_buffer_body_throws_typeerror() {
+fn request_init_detached_buffer_sources() {
     let mut vm = Vm::new();
-    let buf_id = alloc_js_buffer_and_park(&mut vm, 4);
-    array_buffer_detach(&mut vm.inner, buf_id);
-    let probe = "
-        var caught = null;
-        try { new Response(buf); } catch (e) { caught = e.name; }
-        caught;
-    ";
-    assert_eq!(eval_string(&mut vm, probe), "TypeError");
-}
-
-#[test]
-fn response_with_detached_view_body_throws_typeerror() {
-    let mut vm = Vm::new();
-    let buf_id = alloc_js_buffer_and_park(&mut vm, 4);
-    let _ = vm.eval("globalThis.u8 = new Uint8Array(buf);").unwrap();
-    array_buffer_detach(&mut vm.inner, buf_id);
-    let probe = "
-        var caught = null;
-        try { new Response(u8); } catch (e) { caught = e.name; }
-        caught;
-    ";
-    assert_eq!(eval_string(&mut vm, probe), "TypeError");
+    vm.inner.navigation.current_url = url::Url::parse("http://example.com/page").unwrap();
+    let id = alloc_js_buffer_and_park(&mut vm, 4);
+    vm.eval("globalThis.parts = [buf, new Uint8Array(buf), new DataView(buf, 1, 2)];")
+        .unwrap();
+    array_buffer_detach(&mut vm.inner, id);
+    let handle = std::rc::Rc::new(elidex_net::broker::NetworkHandle::mock_with_responses(
+        vec![],
+    ));
+    vm.install_network_handle(handle.clone());
+    vm.eval(
+        r"
+        globalThis.empty = 0;
+        for (const body of parts) {
+            const init = {method:'POST', body};
+            for (const item of [new Response(body), new Request('http://example.com/', init)]) {
+                if (item.body === null) throw new Error('absent body');
+                item.text().then(s => { if (s === '') empty++; });
+            }
+            fetch('http://example.com/', init).catch(()=>{});
+        }
+    ",
+    )
+    .unwrap();
+    assert!(eval_bool(&mut vm, "empty === 6"));
+    let requests = handle.drain_recorded_requests();
+    assert_eq!(requests.len(), 3);
+    assert!(requests.iter().all(|r| r.body.is_empty()));
 }
 
 #[test]

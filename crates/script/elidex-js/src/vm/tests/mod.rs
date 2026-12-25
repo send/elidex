@@ -271,6 +271,7 @@ mod tests_text_encoding;
 mod tests_this_environment;
 mod tests_timer;
 mod tests_timer_checkpoint_gc;
+mod tests_to_numeric;
 mod tests_to_primitive_fallback;
 mod tests_traversal;
 mod tests_try_catch_finally;
