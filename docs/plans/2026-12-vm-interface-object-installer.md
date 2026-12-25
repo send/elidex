@@ -352,7 +352,7 @@ exceptions. `CustomElementRegistry` and `IDBVersionChangeEvent` have constructor
 | # | Difference | Which | Changed by |
 |---|---|---|---|
 | D1 | The function has no own `length`. | all 124 | B1, PR 4 |
-| D2 | The prototype has no class string. | all but the 8 CSSOM ones, `DOMException` and `IDBRecord` (113) | B2, PR 4 |
+| D2 | The prototype has no class string. | all but the 8 CSSOM ones, `DOMException` and `IDBRecord` (114) | B2, PR 4 |
 | D3 | The function's parent is %Function.prototype% though the parent interface is there. | 34: the `Event` descendants (31), `File`, `IDBOpenDBRequest`, `IDBCursorWithValue` | B3, PR 4 |
 | D4 | The prototype's parent is %Object.prototype% instead of `EventTarget.prototype`. | `ServiceWorker`, `ServiceWorkerRegistration`, `ServiceWorkerContainer` | B4, PR 4 |
 | D5 | Constants are configurable. | `Range`, `WheelEvent`, `NodeFilter` | B5, PR 5 |
@@ -380,7 +380,7 @@ The VM also has prototypes for interfaces it does not publish: `EventTarget`, `N
 `CDATASection`, `DocumentType`, `Element`, `Document`, `DocumentFragment`, `ShadowRoot`, `Attr`, `NamedNodeMap`,
 `HTMLCollection`, `NodeList`, `HTMLOptionsCollection`, `HTMLFormControlsCollection`, `DOMTokenList`, `DOMStringMap`,
 `ValidityState`, `CSSStyleSheet`, `StyleSheetList`, `CSSStyleDeclaration`, `Window`, the two worker scope prototypes,
-and 55 `HTML*Element` prototypes. `vm/mod.rs` has 228 fields named `*_prototype`, and 193 of them belong to Web IDL
+and 55 `HTML*Element` prototypes. `vm/mod.rs` has 229 fields named `*_prototype`, and 194 of them belong to Web IDL
 interfaces (verified 2026-12-26: `grep -cE '_prototype: ' vm/mod.rs`, less the 29 of ECMA-262, the three of the pair
 iterators and the three of the `WebAssembly` error classes). Of these prototypes only `Text` and `CDATASection` have
 a class string. That of `CSSStyleDeclaration` is made on first use and not when the VM is created (§5.3).
@@ -635,7 +635,7 @@ refuses a direct index. PR 3 rewrites the about 500 uses of the fields to these 
 whatever follows the read today (`.expect`, `.or`, a test for `None`) stays as it is, and no use gets a new abort. An
 entry is empty where the field is `None` today: a row that the gate or the realm leaves out, and a row under `cfg`.
 
-The 193 fields go away, and so do their rows in `vm/init.rs` and `vm/gc/collect.rs`.
+The 194 fields go away, and so do their rows in `vm/init.rs` and `vm/gc/collect.rs`.
 `VmInner::html_element_constructor` goes with them: it is the function of the `HTMLElement` row, and its readers
 take it from the table. One loop marks the table. Then publishing an interface needs no edit outside its declaration
 and the list.
@@ -840,7 +840,7 @@ entries in the list of test 4, and its question to the code (a worker and `ensur
 |---|---|---|---|
 | 1 | A test that records, for each realm, every interface object and prototype on the global object and `WebAssembly`, and the prototypes of §4.4: own keys with attributes, both parents, `length`, class string, constants. It records the order of the own keys too, and the order in which the globals are defined, apart from the rest ("The record" below). | none | none |
 | 2 | The mechanism, the enum of §5.1 (new, or extended if another plan was first), and all 124 interfaces moved to it. The rows of the five parents that are not among them: `EventTarget`, `Node`, `Element` (`Unpublished`), `NodeRange`, `AbstractRange` (`Absent`). If another plan has added variants by then, their rows too (§5.1). The pair table and its root; `fills` keeps the old fields as a copy. `install_ctor`, its wrappers, `css_interface` and `wire_rect_constructor` are deleted. `create_illegal_constructor_function` becomes private to the installer. Seven of the eight branches by scope in `vm/globals.rs` go (§5.5). | none but the order of keys ("Key order" below) | `elidex-plugin` (the enum); DOM (`events*.rs`, `events_modern/`), CS (`headers/`, `request_response/`, `cache/`, `readable_stream/`), CI/tools (`indexeddb/`), L3 (`range_proto.rs`, `static_range_proto.rs`, `custom_elements/`, `foreign_elements.rs`, `intersection_observer.rs`), L1 (`cssom_sheet/`) |
-| 3 | The unpublished prototypes of §4.4 that have no row yet get one (how many depends on what PR 2 had to take), that of `CSSStyleDeclaration` with `OnFirstUse`, those of the two worker scopes with `BeforeInstaller`. The 193 fields, `html_element_constructor` and their hand-written roots go, and every use goes through the table's reads (§5.3). `fills` goes. The last `if` by scope in `vm/globals.rs` goes (§5.5). | none | nearly every file under `vm/host/`, one expression at a time |
+| 3 | The unpublished prototypes of §4.4 that have no row yet get one (how many depends on what PR 2 had to take), that of `CSSStyleDeclaration` with `OnFirstUse`, those of the two worker scopes with `BeforeInstaller`. The 194 fields, `html_element_constructor` and their hand-written roots go, and every use goes through the table's reads (§5.3). `fills` goes. The last `if` by scope in `vm/globals.rs` goes (§5.5). | none | nearly every file under `vm/host/`, one expression at a time |
 | 4 | `length`, class strings, function parents, the service worker prototypes, `constructor` on `WebAssembly` (B1–B4, B7). `Open::Interim` and its entries go. The `constructor` of the prototypes of the three `WebAssembly` error classes, outside the installer, with a red test first (B11). | yes | none, the change is in the installer, in rows and in `vm/host/wasm/errors.rs` |
 | 5 | Constants, each from its owner (§4.5), and `NodeFilter` (B5, B6, B8) | yes | rows in DOM, CS and L3 files; `NodeKind::node_type` in `elidex-ecs` becomes `const` |
 | 6 | Window-only interface objects leave workers (B10): `Overexposed` becomes `PrototypeStays` (§5.5); `NodeFilter` has no prototype and just loses the entry. No branch by scope around an interface is left in `vm/globals.rs`. | yes | none. L3 has agreed (PM 3668) and removes the prototypes with the cause. |
@@ -880,7 +880,7 @@ when it starts. A lane that adds an interface before PR 2 uses the old helper, a
 ways after PR 2 is in §5.3.
 
 **Files over 1,000 lines.** `VmInner` has a slot of its own for this question, `#11-vm-inner-substruct-decomposition`
-(VM P4). The pair table is the cohesion seam for the prototype fields, so PR 3 takes that part of the slot: 193 fields
+(VM P4). The pair table is the cohesion seam for the prototype fields, so PR 3 takes that part of the slot: 194 fields
 leave `vm/mod.rs` (2,793 lines), with their rows in the flat lists of `vm/gc/collect.rs` (1,581) and `vm/init.rs`
 (936). What is left of `VmInner` stays with the slot. Nothing is split before PR 2: PR 2 leaves `vm/globals.rs` (984)
 smaller and adds one field, the table. `vm/well_known.rs` (1,608) is a flat name table and loses the names nobody
@@ -1055,7 +1055,7 @@ Source: the architect's structure review of 2026-12-26 (r1, at `5a8a1996e`), §2
 2. The move of all 124 interfaces is one PR (PR 2), with one commit per family.
 3. This plan corrects the realms of the interface objects, in PR 6. L3 keeps the cause, and the prototypes stay in
    workers until L3 has removed it.
-4. The pair table replaces the 193 fields, in PR 3.
+4. The pair table replaces the 194 fields, in PR 3.
 5. `[SecureContext]` stays with `#11-secure-context-window-interface-gating`. The shape for that slot is to decide the
    secure context of a Window before its VM is made, and to gate everywhere.
 6. This plan writes the rows of the unpublished prototypes, in PR 3.
