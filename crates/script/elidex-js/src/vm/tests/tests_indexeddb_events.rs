@@ -811,3 +811,34 @@ fn onsuccess_interleaves_with_addeventlistener_in_registration_order() {
         assert_eq!(eval_string(vm, "globalThis.__log.join(',')"), "o2,add");
     });
 }
+
+#[test]
+fn composed_path_is_target_first_and_survives_collection_between_callbacks() {
+    with_vm(|vm| {
+        super::tests_eval_result_root_gc::install_arm_gc(vm);
+        vm.eval(
+            r"
+            const open = indexedDB.open('db_event_path', 1);
+            open.onupgradeneeded = e => e.target.result.createObjectStore('s');
+            open.onsuccess = e => {
+                const db = e.target.result;
+                const tx = db.transaction(['s'], 'readwrite');
+                const req = tx.objectStore('s').add('v', 1);
+                req.addEventListener('success', ev => {
+                    globalThis.saved = ev;
+                    ev.composedPath().length = 0;
+                    __armGc();
+                    globalThis.probe = {};
+                });
+                req.addEventListener('success', ev => {
+                    const path = ev.composedPath();
+                    globalThis.intact = path.length === 3 && path[0] === req &&
+                        path[1] === tx && path[2] === db;
+                });
+            };
+        ",
+        )
+        .unwrap();
+        assert!(eval_bool(vm, "intact && saved.composedPath().length === 0"));
+    });
+}

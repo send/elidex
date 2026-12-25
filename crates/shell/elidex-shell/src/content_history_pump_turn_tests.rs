@@ -29,7 +29,7 @@
 //!
 //! Same-document entries (`push` + `push_same_document`, shared `document_sequence`)
 //! take the no-fetch `same_document_step` path, so their Phase-2 apply succeeds in the
-//! disconnected harness (a cross-document rebuild would fail — exercised elsewhere).
+//! disconnected harness (a cross-document rebuild would commit an error document — exercised elsewhere).
 
 use elidex_navigation::{DrainCoordinator, DrainHost};
 use elidex_script_session::HostDriver;
@@ -50,7 +50,7 @@ use crate::ipc::BrowserToContent;
 /// correct order (step 3 before step 4) it dispatches while `current` is already `/a`,
 /// so `classify(/a, /a#c)` is same-document and the push lands. Under the :416 bug
 /// (the direct nav overtaking the traversal) it would classify against `/b`
-/// (cross-document → fails in the disconnected harness) and never apply — a distinct,
+/// (cross-document → an error document in the disconnected harness) — a distinct,
 /// observable end state.
 #[test]
 fn queued_traversal_applies_before_a_held_direct_navigate() {
@@ -110,10 +110,9 @@ fn queued_traversal_applies_before_a_held_direct_navigate() {
 /// **correct-behavior** assertion — the popstate `pushState` is *applied to the entry
 /// list* this turn (not left stranded in `pending_history`) with a nav-mutating message
 /// in flight. It is **NOT a fail-before-fix regression of the VM-swap severance**: the
-/// disconnected harness classifies the cross-document held `Navigate` → its load
-/// fails → NO pipeline rebuild → so the severance cannot occur under EITHER the old or
-/// the new code, and this test would pass against both. The severance-regression is
-/// instead guarded **BY CONSTRUCTION** — step-4's held-message dispatch runs strictly
+/// load of the held cross-document `Navigate` fails in the disconnected harness, and its
+/// error document replaces the page only after the settle. The severance-regression is
+/// guarded **BY CONSTRUCTION** — step-4's held-message dispatch runs strictly
 /// after step-3's atomic Phase-2 apply + top drain, so no rebuild can interpose between
 /// the popstate staging and its settle — and the real swap is a connected-integration
 /// concern (no `#11-*` slot: by-construction ordering + this §6 assertion are adequate
@@ -228,7 +227,7 @@ fn queued_shutdown_preempts_the_phase2_apply() {
 /// `MouseClick`/`KeyDown` dispatched → the input would hit the wrong document.
 ///
 /// Pinned STRUCTURALLY (harness-independent): the disconnected harness cannot perform a
-/// real cross-document rebuild (its load fails), so this asserts the seam
+/// successful cross-document load, so this asserts the seam
 /// contract directly — the top updates-drain leaves `pending_navigation` staged, and the
 /// full drain (the step-6 role) is the one that consumes it via Phase 1c. The connected
 /// rebuild-then-input-hit is out of harness scope; the ordering is guaranteed BY

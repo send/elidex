@@ -216,7 +216,12 @@ fn refused_navigation_of_a_frame_replaces_its_document() {
         &[("X-Frame-Options", "SAMEORIGIN")],
         RESOURCE_PAGE,
     );
-    assert_failed_navigation(&network, SandboxingFlagSet::unsandboxed(), false);
+    assert_failed_navigation(
+        &network,
+        SandboxingFlagSet::unsandboxed(),
+        false,
+        "The page of child.example does not allow other pages to show it in a frame.",
+    );
 }
 
 /// The requests of all servers of one test, in order: `<server> <request line>`.

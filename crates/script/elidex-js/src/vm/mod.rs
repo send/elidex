@@ -28,6 +28,8 @@ mod dispatch_ic;
 mod dispatch_iter;
 mod dispatch_objects;
 mod error;
+#[cfg(feature = "engine")]
+mod event_state;
 mod exotic_define;
 pub mod frame;
 mod function_types;
@@ -1497,6 +1499,8 @@ pub(crate) struct VmInner {
     /// `ObjectKind::Event` (UA-initiated or script-constructed)
     /// chains through this prototype.
     pub(crate) event_prototype: Option<ObjectId>,
+    /// Shared getter for the unforgeable Event attribute.
+    pub(crate) event_trust_getter: Option<ObjectId>,
     /// `CustomEvent.prototype` (WebIDL §2.3).  Chains to
     /// [`Self::event_prototype`] and adds the `detail` accessor.  Set by
     /// `register_custom_event_global` during `register_globals`.
@@ -1607,14 +1611,6 @@ pub(crate) struct VmInner {
     /// instances pass `instanceof BeforeUnloadEvent`.
     #[cfg(feature = "engine")]
     pub(crate) before_unload_event_prototype: Option<ObjectId>,
-    /// Per-`BeforeUnloadEvent` instance `returnValue` slot, keyed by
-    /// the instance's `ObjectId`.  Lazy: only present after a setter
-    /// invocation; the getter returns the empty string for missing
-    /// entries.  GC contract: sweep tail prunes entries whose key
-    /// `ObjectId` was collected so a recycled slot can't observe a
-    /// stale string.
-    #[cfg(feature = "engine")]
-    pub(crate) before_unload_return_values: HashMap<ObjectId, StringId>,
     /// `MessageEvent.prototype` (HTML §9.4.4).  Chains to
     /// [`Self::event_prototype`].  Adds `data` / `origin` / `lastEventId` /
     /// `source` / `ports` own-data slots (reuses the UA-dispatch

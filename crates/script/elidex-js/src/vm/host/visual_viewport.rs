@@ -346,11 +346,11 @@ fn fire_vv_event(
     target: ObjectId,
     event_type: &str,
     init: EventInit,
-    shape: super::super::shape::ShapeId,
+    shape: super::event_shapes::EventLayout,
 ) {
     let type_sid = ctx.vm.strings.intern(event_type);
     let payload: Vec<PropertyValue> = Vec::new();
-    let _ = fire_vm_event(ctx, target, type_sid, init, shape, None, payload);
+    let _ = fire_vm_event(ctx, target, type_sid, init, shape, payload);
 }
 
 /// `VisualViewport`'s value-derived RO accessors (CSSOM-View §12.1). Each reads

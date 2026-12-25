@@ -3,7 +3,8 @@
 //! ## Shape
 //!
 //! ```text
-//! StorageEvent instance (ObjectKind::StorageEvent)
+//! StorageEvent instance (Event with the Storage discriminator)
+//!   isTrusted (own accessor)
 //!   key / oldValue / newValue / url / storageArea  (own data, WEBIDL_RO)
 //!   → StorageEvent.prototype
 //!     → Event.prototype
@@ -30,7 +31,7 @@
 #![cfg(feature = "engine")]
 
 use super::super::value::{
-    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
+    JsValue, NativeContext, ObjectId, PropertyKey, PropertyValue, StringId, VmError,
 };
 use super::super::VmInner;
 
@@ -164,7 +165,6 @@ fn native_storage_event_constructor(
     let mut g3 = g2.push_temp_root(url_val);
     let mut g = g3.push_temp_root(storage_area_val);
     let id = g.create_fresh_event_object(this, type_sid, base, shape_id, slots, false, mode);
-    g.get_object_mut(id).kind = ObjectKind::StorageEvent;
     drop(g);
     drop(g3);
     drop(g2);

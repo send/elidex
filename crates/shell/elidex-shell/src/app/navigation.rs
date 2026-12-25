@@ -4,6 +4,7 @@ use elidex_script_session::{HistoryStepEvents, HostDriver, NavigationType};
 
 use super::App;
 use super::InteractiveState;
+use crate::pipeline::error_document::{error_document, LoadFailure, NavigableFacts};
 
 /// Which same-document history-step application [`App::same_document_step`] is
 /// applying — the app-mode mirror of `content/navigation.rs::SameDocStep`. One
@@ -64,23 +65,17 @@ impl App {
             }
         }
 
-        if !self.load_url_into_pipeline(url) {
-            return;
-        }
-        let Some(interactive) = self.interactive.as_mut() else {
+        let Some(entry_url) = self.load_url_into_pipeline(url) else {
             return;
         };
-        // The installed pipeline carries the committed document's URL (post-redirect,
-        // `LoadedDocument::url`), not the requested `url`; a successful load always
-        // sets it.
-        let Some(committed_url) = interactive.pipeline.url.clone() else {
+        let Some(interactive) = self.interactive.as_mut() else {
             return;
         };
         match nav_type {
             // Cross-document (the fragment path early-returned above): a fresh
             // navigation and `location.replace()` are both NEW-document events.
-            NavigationType::Push => interactive.nav_controller.push(committed_url),
-            NavigationType::Replace => interactive.nav_controller.replace(committed_url),
+            NavigationType::Push => interactive.nav_controller.push(entry_url),
+            NavigationType::Replace => interactive.nav_controller.replace(entry_url),
             // A reload replaces the navigable's *document* without moving the cursor
             // — re-stamp the current entry's document identity (else a neighbor entry
             // sharing its pre-reload `document_sequence` mis-classifies same-document
@@ -89,7 +84,7 @@ impl App {
                 let index = interactive.nav_controller.current_index();
                 interactive.nav_controller.commit_rebuilt_document(
                     index,
-                    committed_url,
+                    entry_url,
                     interactive.pipeline.redirected,
                 );
                 // The pre-reload scroll offset was captured onto the current entry
@@ -97,8 +92,13 @@ impl App {
                 // `pipeline.scroll_offset` to 0; reapply it so `location.reload()` /
                 // chrome Reload lands where the user was (browsers preserve scroll on
                 // reload). Mirror of the content-thread `HistoryCursorOp::Keep` restore
-                // — the cursor did not move, so the CURRENT entry holds the offset.
-                if let Some((x, y)) = interactive.nav_controller.current_scroll_position() {
+                // — the cursor did not move, so the CURRENT entry holds the offset. An
+                // error document stays at the top, and the entry keeps the offset.
+                let restored_scroll = interactive
+                    .nav_controller
+                    .current_scroll_position()
+                    .filter(|_| !interactive.pipeline.is_error_document());
+                if let Some((x, y)) = restored_scroll {
                     interactive.pipeline.scroll_offset =
                         crate::content::scroll::scroll_offset_from_position((x, y));
                     crate::re_render(&mut interactive.pipeline);
@@ -120,10 +120,7 @@ impl App {
     /// CR-6). App-mode's mirror of `content/navigation.rs::capture_scroll_on_leave`.
     fn capture_scroll_on_leave(&mut self) {
         if let Some(interactive) = self.interactive.as_mut() {
-            let off = interactive.pipeline.scroll_offset;
-            interactive
-                .nav_controller
-                .set_current_scroll((f64::from(off.x), f64::from(off.y)));
+            save_current_scroll(interactive);
         }
     }
 
@@ -259,24 +256,17 @@ impl App {
         }
     }
 
-    /// Navigate to a URL from the history (back/forward). Returns `true` iff the
-    /// pipeline was **replaced (the load succeeded)** — the inline mirror of
-    /// `content/navigation.rs::handle_navigate`'s success signal (Codex R2).
+    /// Navigate to a URL from the history (back/forward). Returns the URL for the
+    /// history entry iff the pipeline was **replaced**, by a loaded document or by an
+    /// error document — the inline mirror of `content/navigation.rs::handle_navigate`'s
+    /// signal.
     ///
-    /// That `bool` flows out through [`Self::traverse_to`] as
+    /// It flows out through [`Self::traverse_to`] as
     /// [`DrainHost::apply_traversal`](elidex_navigation::DrainHost::apply_traversal)'s
-    /// `shipped`, which gates the coordinator's Resolution-D **cursor-moved
-    /// latch**: a FAILED load never moved the cursor, so it sets no latch, marks no
-    /// own-context action, and a trailing straddle `SyncUpdate` still applies
-    /// coherently against the (still-active) call-time entry instead of being
-    /// canceled.
-    pub(super) fn navigate_to_history_url(&mut self, url: &url::Url) -> bool {
-        if !self.load_url_into_pipeline(url) {
-            return false;
-        }
-        let Some(interactive) = self.interactive.as_mut() else {
-            return false;
-        };
+    /// `shipped`, which gates the coordinator's Resolution-D **cursor-moved latch**.
+    pub(super) fn navigate_to_history_url(&mut self, url: &url::Url) -> Option<url::Url> {
+        let entry_url = self.load_url_into_pipeline(url)?;
+        let interactive = self.interactive.as_mut()?;
         interactive.pipeline.runtime.set_session_history(
             interactive.nav_controller.current_index(),
             interactive.nav_controller.len(),
@@ -284,107 +274,127 @@ impl App {
         if let Some(state) = &self.render_state {
             state.window.set_title(&interactive.window_title);
         }
-        true
+        Some(entry_url)
     }
 
     /// Load a URL into the current pipeline, updating interactive state.
     ///
-    /// Shared by `navigate` and `navigate_to_history_url`.
-    /// Returns `true` on success, `false` on error (the old document stays active).
-    /// On success the caller reads the committed URL and `redirected` from
-    /// `interactive.pipeline` (`LoadedDocument::url` / `LoadedDocument::redirected`).
-    fn load_url_into_pipeline(&mut self, url: &url::Url) -> bool {
+    /// Shared by `navigate` and `navigate_to_history_url`. A load that fails gives an
+    /// error document (HTML §7.4.5 *attempt to populate the history entry's document*,
+    /// step 5.4); one tail installs both kinds. Returns the URL for the history entry:
+    /// the committed document's (`LoadedDocument::url`), or `url` for an error document,
+    /// which has none. The caller reads `redirected` from `interactive.pipeline`. `None`
+    /// when the scheme of `url` gives a top-level navigation no document: the old
+    /// document stays (HTML §7.4.2.3.1 *finalize a cross-document navigation*, step 3).
+    fn load_url_into_pipeline(&mut self, url: &url::Url) -> Option<url::Url> {
         // Clone the process-wide manager before the `&mut self.interactive` borrow
         // so the rebuilt (legacy inline) pipeline re-installs the SAME localStorage
         // backend (F14).
         let web_storage = std::sync::Arc::clone(&self.web_storage);
-        let Some(interactive) = &mut self.interactive else {
-            return false;
-        };
+        let interactive = self.interactive.as_mut()?;
+        if elidex_navigation::document_scheme(url) == elidex_navigation::DocumentScheme::NoDocument
+        {
+            return None;
+        }
         let network_handle = std::rc::Rc::clone(&interactive.pipeline.network_handle);
         let font_db = std::sync::Arc::clone(&interactive.pipeline.font_db);
-        let accepted = elidex_navigation::receive_document(url, None, &network_handle)
-            .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
-        match accepted {
-            Ok(accepted) => {
-                let loaded = elidex_navigation::publish_document(
+        let loaded = elidex_navigation::receive_document(url, None, &network_handle)
+            .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
+            .map(|accepted| {
+                elidex_navigation::publish_document(
                     accepted,
                     &network_handle,
                     elidex_plugin::SandboxingFlagSet::unsandboxed(),
-                );
-                let cookie_jar = interactive.pipeline.cookie_jar.clone();
-                // Rebuild at the current viewport + device facts, not `DEFAULT`
-                // (C1/C3 — same as the content-thread navigation path). The fresh
-                // document's bridge would default to 1×/Light, so carry the current
-                // facts forward like the cookie jar (legacy inline mode has no
-                // viewport-cell; the bridge is the SoT here).
-                let viewport = interactive.pipeline.viewport;
-                // Carry the current facts forward from the shell-owned SoT (B20 — the
-                // getterless VM can no longer answer; inline mode's facts are static
-                // after construction, so the SoT is the seed the pipeline was built with).
-                let device_facts = interactive.device_facts;
-                // Document-destruction boundary (WHATWG HTML §7.1 "destroy a
-                // document"): tear the OUTGOING document down BEFORE constructing +
-                // running the replacement — force-close its live WS/SSE connections
-                // + terminate its workers, then unbind. The per-turn `unbind` keeps
-                // realtime connections alive and the engine-`Drop` backstop skips
-                // the close (it runs unbound, `is_bound()`-gated), so a bare
-                // replacement would LEAK the broker connection. Tearing down BEFORE
-                // the build (not after) means the outgoing document's workers /
-                // sockets never run concurrently with the new document's initial
-                // scripts — mirroring the content-thread path, which unloads the old
-                // document before creating the replacement pipeline. All inputs the
-                // build needs (`network_handle` / `font_db` / `cookie_jar` /
-                // `viewport` / `device_facts`) were cloned out above, so teardown
-                // does not invalidate them.
-                interactive.pipeline.teardown_document();
-                let new_pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
-                    loaded,
-                    network_handle,
-                    font_db,
-                    cookie_jar,
-                    Some(web_storage),
-                    viewport,
-                    device_facts,
-                    crate::DocumentActivation::new(interactive.pipeline.is_visible())
-                        .after_publication(),
-                    // Top-level document: no frame security (URL-derived origin).
-                    None,
-                    // App-mode does not seed the rebuilt document's `history.state`,
-                    // so it reads `null` after a reload or a cross-document traversal
-                    // even when the entry carries a state
-                    // (`#11-app-mode-second-navigation-driver`). Same-document
-                    // traversals never reach here at all: they restore + fire in
-                    // place in `same_document_step` (via `traverse_to`, which routes
-                    // them there instead of rebuilding).
-                    None,
-                );
-                interactive.pipeline = new_pipeline;
-                interactive.pipeline.run_initial_scripts();
-                if let Some(committed_url) = &interactive.pipeline.url {
-                    interactive.window_title = crate::chrome::window_title(committed_url);
-                    interactive.chrome.set_url(committed_url);
-                }
-                // Focus lives in the new pipeline's `EcsDom` (fresh document,
-                // empty by construction) — no field to reset.
-                interactive.hover_chain.clear();
-                interactive.active_chain.clear();
-                true
-            }
-            Err(e) => {
-                eprintln!("Navigation error: {e}");
-                false
-            }
+                )
+            });
+        if let Err(e) = &loaded {
+            eprintln!("Navigation error: {e}");
         }
+        let entry_url = loaded
+            .as_ref()
+            .map_or_else(|_| url.clone(), |document| document.url.clone());
+        let cookie_jar = interactive.pipeline.cookie_jar.clone();
+        // Rebuild at the current viewport + device facts, not `DEFAULT`
+        // (C1/C3 — same as the content-thread navigation path). The fresh
+        // document's bridge would default to 1×/Light, so carry the current
+        // facts forward like the cookie jar (legacy inline mode has no
+        // viewport-cell; the bridge is the SoT here).
+        let viewport = interactive.pipeline.viewport;
+        // Carry the current facts forward from the shell-owned SoT (B20 — the
+        // getterless VM can no longer answer; inline mode's facts are static
+        // after construction, so the SoT is the seed the pipeline was built with).
+        let device_facts = interactive.device_facts;
+        // Document-destruction boundary (WHATWG HTML §7.1 "destroy a
+        // document"): tear the OUTGOING document down BEFORE constructing +
+        // running the replacement — force-close its live WS/SSE connections
+        // + terminate its workers, then unbind. The per-turn `unbind` keeps
+        // realtime connections alive and the engine-`Drop` backstop skips
+        // the close (it runs unbound, `is_bound()`-gated), so a bare
+        // replacement would LEAK the broker connection. Tearing down BEFORE
+        // the build (not after) means the outgoing document's workers /
+        // sockets never run concurrently with the new document's initial
+        // scripts — mirroring the content-thread path, which unloads the old
+        // document before creating the replacement pipeline. All inputs the
+        // build needs (`network_handle` / `font_db` / `cookie_jar` /
+        // `viewport` / `device_facts`) were cloned out above, so teardown
+        // does not invalidate them.
+        interactive.pipeline.teardown_document();
+        let activation =
+            crate::DocumentActivation::new(interactive.pipeline.is_visible()).after_publication();
+        let mut new_pipeline = match loaded {
+            Ok(loaded) => crate::pipeline::build_pipeline_from_loaded_for_activation(
+                loaded,
+                network_handle,
+                font_db,
+                cookie_jar,
+                Some(web_storage),
+                viewport,
+                device_facts,
+                activation,
+                // Top-level document: no frame security (URL-derived origin).
+                None,
+                // App-mode does not seed the rebuilt document's `history.state`,
+                // so it reads `null` after a reload or a cross-document traversal
+                // even when the entry carries a state
+                // (`#11-app-mode-second-navigation-driver`). Same-document
+                // traversals never reach here at all: they restore + fire in
+                // place in `same_document_step` (via `traverse_to`, which routes
+                // them there instead of rebuilding).
+                None,
+            ),
+            Err(e) => error_document(
+                NavigableFacts::top_level(),
+                LoadFailure::from(&e),
+                url.host_str(),
+                font_db,
+                network_handle,
+                std::sync::Arc::clone(&interactive.pipeline.registry),
+                cookie_jar,
+                viewport,
+                device_facts,
+                activation,
+            ),
+        };
+        // The network process behind the handle that both documents use.
+        new_pipeline.broker_keepalive = interactive.pipeline.broker_keepalive.take();
+        interactive.pipeline = new_pipeline;
+        interactive.pipeline.run_initial_scripts();
+        interactive.window_title = crate::chrome::window_title(&entry_url);
+        interactive.chrome.set_url(&entry_url);
+        // Focus lives in the new pipeline's `EcsDom` (fresh document,
+        // empty by construction) — no field to reset.
+        interactive.hover_chain.clear();
+        interactive.active_chain.clear();
+        Some(entry_url)
     }
 
     /// Apply a session-history traversal to an already-resolved `target_index`
     /// (WHATWG HTML §7.4.6.1 *Updating the traversable*), classified by document
     /// identity (`resolve_traversal`). Returns `true` iff it handled the turn — a
-    /// cross-document rebuild that loaded (cursor committed; a `go(0)` reload is
-    /// this arm), OR a same-document traversal applied in place. Returns `false`
-    /// only on a cross-document load FAILURE (old document still active, no
-    /// rollback — the cursor never moved). Mirrors
+    /// cross-document rebuild, whose document can be an error document (cursor
+    /// committed; a `go(0)` reload is this arm), OR a same-document traversal applied in
+    /// place. Returns `false` only when the entry's URL gives no document (old document
+    /// still active, the cursor never moved). Mirrors
     /// `content/navigation.rs::handle_navigate`'s Commit arm.
     ///
     /// **The single traversal-apply body, reached by three entry points** — it stays
@@ -452,9 +462,8 @@ impl App {
             elidex_navigation::TraversalKind::Rebuild => {}
         }
 
-        // Cross-document → rebuild + commit the cursor only on a successful load
-        // (atomic peek-then-commit — a failed load leaves the cursor on the still-
-        // active document, no rollback). The rebuilt target is a FRESH document, so
+        // Cross-document → rebuild + commit the cursor together with the document
+        // (atomic peek-then-commit, no rollback). The rebuilt target is a FRESH document, so
         // re-stamp its identity (mirror of the content-thread Commit-rebuild arm) —
         // else the rebuilt target keeps the `document_sequence` it shared with its
         // former pushState/fragment siblings and a later traversal to such a sibling
@@ -472,28 +481,28 @@ impl App {
             .as_ref()
             .and_then(|i| i.nav_controller.entry(target_index))
             .and_then(|e| e.scroll_position);
-        if self.navigate_to_history_url(target) {
-            if let Some(interactive) = self.interactive.as_mut() {
-                // The entry takes the installed document's URL (post-redirect,
-                // `LoadedDocument::url`) and drops its state on a redirect
-                // (`LoadedDocument::redirected`).
-                if let Some(committed_url) = interactive.pipeline.url.clone() {
-                    interactive.nav_controller.commit_rebuilt_document(
-                        target_index,
-                        committed_url,
-                        interactive.pipeline.redirected,
-                    );
-                }
-                if let Some((x, y)) = restored_scroll {
-                    interactive.pipeline.scroll_offset =
-                        crate::content::scroll::scroll_offset_from_position((x, y));
-                    crate::re_render(&mut interactive.pipeline);
-                }
+        let Some(entry_url) = self.navigate_to_history_url(target) else {
+            return false;
+        };
+        if let Some(interactive) = self.interactive.as_mut() {
+            // The entry takes the installed document's URL (post-redirect,
+            // `LoadedDocument::url`) and drops its state on a redirect
+            // (`LoadedDocument::redirected`).
+            interactive.nav_controller.commit_rebuilt_document(
+                target_index,
+                entry_url,
+                interactive.pipeline.redirected,
+            );
+            // An error document stays at the top, and the entry keeps the offset.
+            let restored_scroll =
+                restored_scroll.filter(|_| !interactive.pipeline.is_error_document());
+            if let Some((x, y)) = restored_scroll {
+                interactive.pipeline.scroll_offset =
+                    crate::content::scroll::scroll_offset_from_position((x, y));
+                crate::re_render(&mut interactive.pipeline);
             }
-            true
-        } else {
-            false
         }
+        true
     }
 
     /// Handle a chrome action (navigation, back, forward, reload).
@@ -504,8 +513,11 @@ impl App {
                 let parsed = url::Url::parse(&url_str)
                     .or_else(|_| url::Url::parse(&format!("https://{url_str}")));
                 match parsed {
-                    // navigate() calls chrome.set_url() on success internally.
-                    Ok(url) => self.navigate(&url, NavigationType::Push),
+                    // navigate() calls chrome.set_url() at the commit.
+                    Ok(url) if nav_scheme_allowed(&url) => {
+                        self.navigate(&url, NavigationType::Push);
+                    }
+                    Ok(_) => {}
                     Err(e) => eprintln!("Invalid URL: {e}"),
                 }
             }
@@ -530,10 +542,12 @@ impl App {
                 }
             }
             crate::chrome::ChromeAction::Reload => {
+                // The active entry's URL (HTML §7.4.3 *reload*): an error document has
+                // no URL of its own.
                 let url = self
                     .interactive
                     .as_ref()
-                    .and_then(|i| i.pipeline.url.clone());
+                    .and_then(|i| i.nav_controller.current_url().cloned());
                 if let Some(url) = url {
                     // Chrome reload is `Reload`, NOT `Replace` (the old `true`
                     // meant reload) — else a fragment-URL (`/a#x`) chrome-reload
@@ -648,6 +662,20 @@ fn resolve_state_url(base: Option<&url::Url>, url_str: Option<&str>) -> Option<u
     Some(resolved)
 }
 
+/// Save the viewport scroll offset on the current entry, before the entry is left. An
+/// error document saves nothing (HTML §7.4.5 *attempt to populate the history entry's
+/// document*, step 5.4.3): its entry keeps the offset of the document that was there
+/// before.
+fn save_current_scroll(interactive: &mut InteractiveState) {
+    if interactive.pipeline.is_error_document() {
+        return;
+    }
+    let offset = interactive.pipeline.scroll_offset;
+    interactive
+        .nav_controller
+        .set_current_scroll((f64::from(offset.x), f64::from(offset.y)));
+}
+
 /// Apply a `pushState`/`replaceState` URL change to interactive state.
 ///
 /// When `replace` is `true`, the current history entry is replaced;
@@ -670,10 +698,7 @@ fn apply_state_change(
         // A `pushState` (non-replace) pushes a NEW entry, leaving the current one —
         // capture its scroll first (§7.4.6.1 save-persisted-state; CR-6/F1) so a
         // later Back to it restores scroll. App-mode's mirror of the content path.
-        let off = interactive.pipeline.scroll_offset;
-        interactive
-            .nav_controller
-            .set_current_scroll((f64::from(off.x), f64::from(off.y)));
+        save_current_scroll(interactive);
         interactive.nav_controller.push_same_document(url.clone());
     }
     // Store the StructuredSerializeForStorage bytes on the just-committed entry

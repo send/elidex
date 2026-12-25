@@ -265,29 +265,18 @@ pub enum ObjectKind {
     /// An Event object — the JS-side view of a DispatchEvent during
     /// listener invocation.
     ///
-    /// All three `*_prevented` / `*_stopped` flags live in internal slots
-    /// (not observable as own properties) and are written by the native
-    /// methods `preventDefault` / `stopPropagation` /
-    /// `stopImmediatePropagation`.  The `cancelable` / `passive` fields
-    /// are immutable after construction — `preventDefault` silently
-    /// no-ops when either is `false` (DOM "set the canceled flag" for
-    /// passive listeners and non-cancelable events, WHATWG DOM §2.2).
+    /// DOM §2.2. Listener flags and dispatch state remain mutable on frozen objects.
     Event {
+        #[cfg(feature = "engine")]
+        state: Box<super::event_state::EventState>,
         default_prevented: bool,
         propagation_stopped: bool,
         immediate_propagation_stopped: bool,
         /// Immutable — set from `DispatchEvent::cancelable` at construction.
         cancelable: bool,
-        /// Immutable — `true` when this event object is threaded to a
-        /// listener registered with `{passive: true}`.  Gates
-        /// `preventDefault` into a silent no-op.
+        /// Set only while invoking a passive listener.
         passive: bool,
-        /// Immutable internal slot — set from the ctor's first argument.
-        /// `dispatchEvent` reads this for listener type matching so a
-        /// user-side `delete evt.type` / overridden prototype accessor
-        /// cannot hijack dispatch (matches browsers' IDL-attribute /
-        /// internal-slot semantics; the data property on the instance
-        /// is a mirror of this slot).
+        /// Immutable dispatch inputs, independent of page property lookup.
         type_sid: StringId,
         /// Immutable internal slot — `event.bubbles` as established by
         /// the ctor.  Read by `dispatchEvent` in place of the JS
@@ -1040,20 +1029,6 @@ pub enum ObjectKind {
     Storage {
         is_local: bool,
     },
-    /// `StorageEvent` instance (WHATWG HTML §12.2.4). Subclass of
-    /// `Event`; the `key` / `oldValue` / `newValue` / `url` /
-    /// `storageArea` attributes live as own-data props at terminal
-    /// shape `precomputed_event_shapes.storage`.  No side-table state
-    /// — payload is fully shape-resident.
-    ///
-    /// GC contract: this variant carries no inline `ObjectId`; the
-    /// shape-resident `storageArea` slot (potentially a Storage
-    /// reference) is traced via the ordinary shaped-storage walk.
-    ///
-    /// A2: gated by `compat-webapi` (with `engine`) — part of the `Legacy`
-    /// Web Storage surface, dropped from the `App`-profile binary.
-    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-    StorageEvent,
     /// `ValidityState` wrapper (HTML §4.10.21.3).  Carries the
     /// owning form-control entity so brand-checked accessor natives
     /// can re-read [`elidex_form::FormControlState`] each time —
@@ -1699,3 +1674,7 @@ impl ObjectKind {
         )
     }
 }
+
+// Baseline on 64-bit targets with and without the engine (252700897).
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<ObjectKind>() <= 72);

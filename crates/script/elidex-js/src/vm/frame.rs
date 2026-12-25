@@ -50,11 +50,12 @@ pub enum UpvalueState {
 /// (ECMA-262 Function Environment Records, Table 17). Derived constructors
 /// carry a pre-allocated receiver until super() initializes the binding.
 /// GetThisBinding (§9.1.1.3.3 step 2) throws before that transition.
-/// BindThisValue step 2 (rejecting a second super call) remains open under
-/// `#11-vm-derived-constructor-this-binding`. Arrows share the enclosing record.
+/// Arrows share the enclosing record, including while a parent is running.
 #[derive(Clone, Copy)]
 enum ThisBinding {
-    Uninitialized(JsValue),
+    /// The first SuperCall consumes the preallocation before entering the
+    /// parent. None also covers a parent that threw before binding this.
+    Uninitialized(Option<JsValue>),
     /// \[\[ThisBindingStatus\]\] is `initialized`; the value is \[\[ThisValue\]\].
     Initialized(JsValue),
 }
@@ -80,7 +81,8 @@ impl ThisEnvironment {
     /// The value the collector traces from a boxed record (read only).
     pub(in crate::vm) fn traced_value(&self) -> Option<JsValue> {
         match &self.binding {
-            ThisBinding::Initialized(v) | ThisBinding::Uninitialized(v) => Some(*v),
+            ThisBinding::Initialized(v) => Some(*v),
+            ThisBinding::Uninitialized(v) => *v,
         }
     }
 }
@@ -130,7 +132,7 @@ impl FrameThisEnv {
     pub(super) fn for_construct(receiver: JsValue, derived: bool) -> Self {
         if derived {
             Self(FrameThisRepr::Inline(ThisEnvironment {
-                binding: ThisBinding::Uninitialized(receiver),
+                binding: ThisBinding::Uninitialized(Some(receiver)),
             }))
         } else {
             Self::bound(receiver)
@@ -227,33 +229,29 @@ impl VmInner {
         }
     }
 
-    /// SuperCall (§13.3.7.1) needs the receiver even before GetThisBinding
-    /// succeeds. An arrow uses the constructor captured by the same cell.
-    pub(super) fn super_receiver(
+    /// Arrows get the constructor and new.target from their captured cell.
+    pub(super) fn constructor_context(
         &self,
         frame: &CallFrame,
-    ) -> Result<(ObjectId, ObjectId, JsValue), VmError> {
-        let (record, home, target) = match &frame.this_env.0 {
-            FrameThisRepr::Inline(record) => {
+    ) -> Result<(ObjectId, ObjectId), VmError> {
+        match &frame.this_env.0 {
+            FrameThisRepr::Inline(_) => {
                 let (Some(home), CallMode::Construct { new_target }) =
                     (frame.home_class, frame.mode)
                 else {
                     return Err(VmError::syntax_error("'super' keyword unexpected here"));
                 };
-                (record, home, new_target)
+                Ok((home, new_target))
             }
             FrameThisRepr::Cell(id) => {
-                let ObjectKind::ThisEnvironment(record, Some((home, target))) =
-                    &self.get_object(id.0).kind
+                let ObjectKind::ThisEnvironment(_, Some(context)) = &self.get_object(id.0).kind
                 else {
                     return Err(VmError::syntax_error("'super' keyword unexpected here"));
                 };
-                (record, *home, *target)
+                Ok(*context)
             }
-            FrameThisRepr::Unobserved => return Err(VmError::internal("unobserved super call")),
-        };
-        let (ThisBinding::Uninitialized(v) | ThisBinding::Initialized(v)) = record.binding;
-        Ok((home, target, v))
+            FrameThisRepr::Unobserved => Err(VmError::internal("unobserved super call")),
+        }
     }
 
     fn binding_record<'a>(&'a self, env: &'a FrameThisEnv) -> Result<&'a ThisEnvironment, VmError> {
@@ -270,47 +268,47 @@ impl VmInner {
         Ok(record)
     }
 
-    /// Today's swap of the pre-allocated receiver for the value `super()`
-    /// returned, written into the frame's record so the arrows that share
-    /// it see it.  Not BindThisValue (which refuses an initialized record);
-    /// transitional, deleted with the pre-allocation contract in R-JS-3
-    /// (`docs/plans/2026-11-vm-native-construct-r-js.md` §1.3.3, where
-    /// `bind_this` replaces it; slot `#11-vm-derived-constructor-this-binding`).
-    pub(super) fn overwrite_this_for_pre_allocation(
+    fn binding_record_mut(&mut self, frame_idx: usize) -> Result<&mut ThisEnvironment, VmError> {
+        if let FrameThisRepr::Cell(id) = self.frames[frame_idx].this_env.0 {
+            return match &mut self.get_object_mut(id.0).kind {
+                ObjectKind::ThisEnvironment(record, _) => Ok(record),
+                _ => Err(VmError::internal(
+                    "this-environment handle names no this-environment",
+                )),
+            };
+        }
+        let FrameThisRepr::Inline(record) = &mut self.frames[frame_idx].this_env.0 else {
+            return Err(VmError::internal("unobserved super call"));
+        };
+        Ok(record)
+    }
+
+    /// ECMA-262 §13.3.7.1 step 6. A nested call must never see the
+    /// receiver already handed to a running or previous constructor.
+    pub(super) fn take_super_receiver(
         &mut self,
         frame_idx: usize,
-        v: JsValue,
-    ) -> Result<(), VmError> {
-        let record = match &mut self.frames[frame_idx].this_env.0 {
-            FrameThisRepr::Inline(r) => r,
-            FrameThisRepr::Cell(id) => {
-                let id = *id;
-                self.this_environment_record_mut(id)?
-            }
-            FrameThisRepr::Unobserved => {
-                return Err(VmError::internal(
-                    "overwrite_this_for_pre_allocation: unobserved arrow frame",
-                ))
-            }
-        };
+    ) -> Result<Option<JsValue>, VmError> {
+        Ok(match &mut self.binding_record_mut(frame_idx)?.binding {
+            ThisBinding::Uninitialized(spare) => spare.take(),
+            ThisBinding::Initialized(_) => None,
+        })
+    }
+
+    /// ECMA-262 §9.1.1.3.1 BindThisValue, after the parent returned.
+    pub(super) fn bind_this(&mut self, frame_idx: usize, v: JsValue) -> Result<(), VmError> {
+        let record = self.binding_record_mut(frame_idx)?;
+        if matches!(record.binding, ThisBinding::Initialized(_)) {
+            return Err(VmError::reference_error(
+                "Super constructor may only be called once",
+            ));
+        }
         record.binding = ThisBinding::Initialized(v);
         Ok(())
     }
 
     fn this_environment_record(&self, id: ThisEnvId) -> Result<&ThisEnvironment, VmError> {
         match &self.get_object(id.0).kind {
-            ObjectKind::ThisEnvironment(r, _) => Ok(r),
-            _ => Err(VmError::internal(
-                "this-environment handle names no this-environment",
-            )),
-        }
-    }
-
-    fn this_environment_record_mut(
-        &mut self,
-        id: ThisEnvId,
-    ) -> Result<&mut ThisEnvironment, VmError> {
-        match &mut self.get_object_mut(id.0).kind {
             ObjectKind::ThisEnvironment(r, _) => Ok(r),
             _ => Err(VmError::internal(
                 "this-environment handle names no this-environment",

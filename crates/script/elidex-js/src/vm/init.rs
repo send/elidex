@@ -573,6 +573,7 @@ impl Vm {
                 dom_rect_states: HashMap::new(),
                 window_prototype: None,
                 event_prototype: None,
+                event_trust_getter: None,
                 #[cfg(feature = "engine")]
                 custom_event_prototype: None,
                 #[cfg(feature = "engine")]
@@ -615,8 +616,6 @@ impl Vm {
                 progress_event_prototype: None,
                 #[cfg(feature = "engine")]
                 before_unload_event_prototype: None,
-                #[cfg(feature = "engine")]
-                before_unload_return_values: HashMap::new(),
                 #[cfg(feature = "engine")]
                 message_event_prototype: None,
                 #[cfg(feature = "engine")]

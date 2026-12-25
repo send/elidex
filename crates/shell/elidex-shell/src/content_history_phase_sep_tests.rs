@@ -17,7 +17,7 @@
 //! Same-document entries (`push` + `push_same_document`, shared
 //! `document_sequence`) take the no-fetch `same_document_step` path, so their
 //! Phase-2 apply SUCCEEDS in the disconnected harness (a cross-document rebuild
-//! would fail — that leg is pinned by the substrate isolation test
+//! would commit an error document — that leg is pinned by the substrate isolation test
 //! `traversal_queue_tests::syncupdate_canceled_after_document_changing_traversal`
 //! plus VM/connected-integration coverage).
 
@@ -159,7 +159,8 @@ fn nav_vs_traversal_supersede_lands_on_back_target() {
 /// E (no-op peek-classify): `history.go(999)` at end-of-history classifies as a
 /// no-op (out-of-range peek → `None`), so it is NOT a partition barrier — the
 /// trailing `pushState('/x')` applies in-task and a same-turn `location.assign`
-/// is NOT suppressed (§7.4.3 sub-step 4.4 "does not exist ⇒ abort").
+/// is NOT suppressed (§7.4.3 sub-step 4.4 "does not exist ⇒ abort"). The load of `/y`
+/// fails, so `/y` is the entry of an error document, after `/x`.
 #[test]
 fn noop_traversal_peek_classify_does_not_defer_trailing_intents() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
@@ -180,18 +181,27 @@ fn noop_traversal_peek_classify_does_not_defer_trailing_intents() {
         state.traversal_queue().is_empty(),
         "nothing deferred by the no-op"
     );
+    let entries: Vec<_> = (0..state.nav_controller.len())
+        .map(|i| state.nav_controller.entry(i).unwrap().url.as_str())
+        .collect();
     assert_eq!(
-        state.nav_controller.current_url().map(url::Url::as_str),
-        Some("https://example.com/x"),
+        entries,
+        [
+            "https://example.com/",
+            "https://example.com/x",
+            "https://example.com/y"
+        ],
         "the trailing pushState /x applied IN-TASK (the no-op did not defer it)"
     );
+    assert_eq!(state.nav_controller.current_index(), 2);
     assert!(outcome.own_context_action);
     // The same-turn /y nav was NOT suppressed (a no-op leaves no Traversal
-    // pending) → it drained and shipped its pre-send display list.
+    // pending) → it drained and shipped its pre-send display list and that of the
+    // error document.
     assert_eq!(
         count_display_lists(&browser),
-        1,
-        "the /y nav was NOT suppressed by the no-op traversal (it drained + pre-sent)"
+        2,
+        "the /y nav was NOT suppressed by the no-op traversal (it drained + committed)"
     );
 }
 

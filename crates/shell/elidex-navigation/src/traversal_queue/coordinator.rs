@@ -418,11 +418,10 @@ impl DrainCoordinator {
         // fixed the URL but not the entry/index); this generalization SUPERSEDES it —
         // the straddle sync is dropped, preserving coherent state (correct cursor +
         // correct current entry), the ONLY divergence being the lost straddle update
-        // (bounded, pinned-not-silent). A **failed-load / no-op** barrier does NOT
+        // (bounded, pinned-not-silent). A **no-op** barrier does NOT
         // ship (peek-then-commit atomicity: the cursor never moved), so it does NOT
         // set the latch: the still-active document is the call-time entry, and a
-        // trailing straddle sync applies coherently there — no jump-the-queue needed
-        // (matching the R2 contract `failed_traversal_load_does_not_drop_trailing_history`).
+        // trailing straddle sync applies coherently there — no jump-the-queue needed.
         // The correct §7.4.1.3 "Centralized modifications of session history"
         // jump-the-queue application to the CALL-TIME entry (before a cursor-MOVING
         // traversal moves the cursor) is fenced to
@@ -510,18 +509,16 @@ impl DrainCoordinator {
                     // `SyncUpdate` in this snapshot into a straddle behind it, CANCELED
                     // below (Resolution D generalized, R6). Set only when the traversal
                     // moved the cursor (`shipped` — same-document apply / rebuild both
-                    // ship); a failed-load / no-op barrier leaves the cursor on the
+                    // ship); a no-op barrier leaves the cursor on the
                     // call-time entry, so a trailing straddle sync applies coherently
                     // there — no jump-the-queue needed (the §7.4.1.3 jump-the-queue for
                     // the cursor-MOVED straddle remains `#11-sync-navigation-steps-queue-tagging`).
-                    // Over-cancelling here (the pre-R6-re-check bug) wrongly dropped a
-                    // trailing `pushState`/`replaceState` after a failed cross-document
-                    // load — contradicting the R2 contract
-                    // `failed_traversal_load_does_not_drop_trailing_history`.
+                    // Canceling without this check would drop a trailing
+                    // `pushState`/`replaceState` whose entry is still the current one.
                     traversal_applied |= shipped;
                     // Gate own-context on the apply OUTCOME (mirrors
                     // `handle_navigation`): a no-op traversal (no-target `go(999)` /
-                    // failed cross-document load) reports `shipped = false` and marks
+                    // a step without a document) reports `shipped = false` and marks
                     // NOTHING, so the caller's fallback/default is not over-suppressed.
                     if shipped {
                         outcome.own_context_action = true;

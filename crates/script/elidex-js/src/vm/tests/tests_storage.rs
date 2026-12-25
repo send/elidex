@@ -434,8 +434,12 @@ fn storage_event_prototype_installed() {
 
 #[test]
 fn storage_event_basic_construction() {
-    let out = run("var e = new StorageEvent('storage'); e.type;");
-    assert_eq!(out, "storage");
+    let out = run(r"
+        var e = new StorageEvent('storage'), error = '';
+        try { structuredClone(e); } catch (ex) { error = ex.name; }
+        e.type + '|' + e.isTrusted + '|' + error;
+    ");
+    assert_eq!(out, "storage|false|DataCloneError");
 }
 
 #[test]
