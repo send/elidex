@@ -768,7 +768,7 @@ fn single_object_fields(vm: &super::super::VmInner) -> Vec<(&'static str, Option
         html_options_collection_prototype, validity_state_prototype, dom_exception_prototype,
         dom_rect_readonly_prototype, dom_rect_prototype, window_prototype,
         worker_scope_prototype, abort_signal_prototype,
-        media_query_list_prototype, media_query_list_event_prototype, event_prototype,
+        media_query_list_prototype, media_query_list_event_prototype, event_prototype, event_trust_getter,
         custom_event_prototype, ui_event_prototype, mouse_event_prototype,
         keyboard_event_prototype, focus_event_prototype, input_event_prototype,
         promise_rejection_event_prototype, error_event_prototype, hash_change_event_prototype,

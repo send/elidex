@@ -203,6 +203,7 @@ fn native_pointer_event_constructor(
         .pointer_event_prototype
         .expect("PointerEvent.prototype must be registered before ctor");
     let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, pointer_proto, slots, mode);
+    g.seed_related_target(id, related_target);
     drop(g);
     Ok(JsValue::Object(id))
 }
@@ -224,9 +225,9 @@ fn native_pointer_event_get_coalesced_events(
     super::super::events::require_event_subclass_receiver(
         ctx,
         this,
-        ctx.vm.pointer_event_prototype,
+        crate::vm::event_state::EventInterface::Pointer,
         "PointerEvent",
-        "getCoalescedEvents",
+        || "getCoalescedEvents",
         super::super::events::BrandCheckKind::Operation,
     )?;
     let id = ctx.vm.create_array_object(Vec::new());
@@ -243,9 +244,9 @@ fn native_pointer_event_get_predicted_events(
     super::super::events::require_event_subclass_receiver(
         ctx,
         this,
-        ctx.vm.pointer_event_prototype,
+        crate::vm::event_state::EventInterface::Pointer,
         "PointerEvent",
-        "getPredictedEvents",
+        || "getPredictedEvents",
         super::super::events::BrandCheckKind::Operation,
     )?;
     let id = ctx.vm.create_array_object(Vec::new());

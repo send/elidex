@@ -123,15 +123,8 @@ impl VmInner {
     /// BeforeUnloadEvent` (after the §C7 UA-brand fix).
     ///
     /// `returnValue` is a mutable accessor pair installed on
-    /// `BeforeUnloadEvent.prototype`; the slot value lives on a
-    /// per-instance side table (`VmInner::before_unload_return_values`)
-    /// keyed by the receiver `ObjectId`.  Lazy: instances start with no
-    /// entry, and the getter returns `""` for a missing entry to match
-    /// `String(returnValue) === ""` for a freshly-fired event.  Both
-    /// accessors brand-check the receiver to `ObjectKind::Event` and
-    /// throw `TypeError("Illegal invocation")` on wrong receiver, so
-    /// `Object.create(BeforeUnloadEvent.prototype).returnValue` does
-    /// not silently grow the side table.
+    /// `BeforeUnloadEvent.prototype`. The BeforeUnload variant stores
+    /// its value, initially the empty string.
     pub(in crate::vm) fn register_before_unload_event_global(&mut self) {
         // Unlike the other event subclasses, `BeforeUnloadEvent` declares
         // NO constructor operation (HTML §7.2.7.7) — `new BeforeUnloadEvent()`
@@ -151,14 +144,6 @@ impl VmInner {
             extensible: true,
         });
         self.before_unload_event_prototype = Some(proto_id);
-        super::events::install_ctor(
-            self,
-            proto_id,
-            "BeforeUnloadEvent",
-            super::super::value::native_illegal_constructor_unreachable,
-            self.well_known.before_unload_event_global,
-            super::super::value::CallShape::IllegalConstructor,
-        );
         // Install `returnValue` mutable accessor pair on the prototype.
         let proto_id = self.before_unload_event_prototype.expect(
             "register_before_unload_event_global just stored before_unload_event_prototype",
@@ -174,6 +159,14 @@ impl VmInner {
             // an accessor is determined by setter presence, so the
             // same constant is reused for the RW case.
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+        );
+        super::events::install_ctor(
+            self,
+            proto_id,
+            "BeforeUnloadEvent",
+            super::super::value::native_illegal_constructor_unreachable,
+            self.well_known.before_unload_event_global,
+            super::super::value::CallShape::IllegalConstructor,
         );
     }
 
@@ -249,51 +242,49 @@ impl VmInner {
         );
     }
 
-    /// Reverse map: `EventPayload` variant → subclass prototype that
-    /// UA-dispatched events of that payload should chain through.
-    ///
-    /// Pre-D-10 the engine hardcoded `prototype: self.event_prototype`
-    /// in `events::create_event_object`, which meant
-    /// `el.addEventListener('click', e => e instanceof MouseEvent)`
-    /// returned `false` for all UA-dispatched events.  D-10 §C-12
-    /// replaces that hardcode with a call to this method.
-    ///
-    /// Returns `event_prototype` as a fallback for any variant whose
-    /// subclass prototype isn't yet registered (registration ordering
-    /// safety — `register_globals` installs every subclass before any
-    /// UA dispatch could fire, but the `.or(event_prototype)` belt-and-
-    /// suspenders avoids a panic if the order changes).
     pub(crate) fn prototype_for_payload(
         &self,
-        payload: &elidex_plugin::EventPayload,
+        interface: crate::vm::event_state::EventInterface,
     ) -> Option<ObjectId> {
-        use elidex_plugin::EventPayload as P;
-        match payload {
-            P::Mouse(_) => self.mouse_event_prototype.or(self.event_prototype),
-            P::Keyboard(_) => self.keyboard_event_prototype.or(self.event_prototype),
-            P::Transition(_) => self.transition_event_prototype.or(self.event_prototype),
-            P::Animation(_) => self.animation_event_prototype.or(self.event_prototype),
-            P::Input(_) => self.input_event_prototype.or(self.event_prototype),
-            P::Clipboard(_) => self.clipboard_event_prototype.or(self.event_prototype),
-            P::Composition(_) => self.composition_event_prototype.or(self.event_prototype),
-            P::Focus(_) => self.focus_event_prototype.or(self.event_prototype),
-            P::Wheel(_) => self.wheel_event_prototype.or(self.event_prototype),
-            P::Message { .. } => self.message_event_prototype.or(self.event_prototype),
-            P::CloseEvent(_) => self.close_event_prototype.or(self.event_prototype),
-            P::HashChange(_) => self.hash_change_event_prototype.or(self.event_prototype),
-            P::PageTransition(_) => self
-                .page_transition_event_prototype
-                .or(self.event_prototype),
-            P::Storage { .. } => self.storage_event_prototype.or(self.event_prototype),
-            // `Scroll` has no dedicated subclass; `None` (default) is
-            // for generic Event-typed dispatches.  Wildcard arm covers
-            // the `#[non_exhaustive]` gap — defensive against a future
-            // variant added in elidex-plugin without a paired subclass
-            // here.  All three paths fall back to `Event.prototype`,
-            // collapsed via the wildcard so a new variant added
-            // upstream silently inherits the safe default.
-            _ => self.event_prototype,
+        use crate::vm::event_state::EventInterface as E;
+        match interface {
+            E::Event => self.event_prototype,
+            E::Transition => self.transition_event_prototype,
+            E::Animation => self.animation_event_prototype,
+            E::Clipboard => self.clipboard_event_prototype,
+            E::Message => self.message_event_prototype,
+            E::Close => self.close_event_prototype,
+            E::MediaQueryList => self.media_query_list_event_prototype,
+            E::HashChange => self.hash_change_event_prototype,
+            E::PageTransition => self.page_transition_event_prototype,
+            #[cfg(not(feature = "compat-webapi"))]
+            E::Storage => None,
+            #[cfg(feature = "compat-webapi")]
+            E::Storage => self.storage_event_prototype,
+            E::Custom => self.custom_event_prototype,
+            E::UI => self.ui_event_prototype,
+            E::Mouse => self.mouse_event_prototype,
+            E::Keyboard => self.keyboard_event_prototype,
+            E::Focus => self.focus_event_prototype,
+            E::Input => self.input_event_prototype,
+            E::PromiseRejection => self.promise_rejection_event_prototype,
+            E::Error => self.error_event_prototype,
+            E::PopState => self.pop_state_event_prototype,
+            E::Submit => self.submit_event_prototype,
+            E::FormData => self.formdata_event_prototype,
+            E::Toggle => self.toggle_event_prototype,
+            E::Composition => self.composition_event_prototype,
+            E::Progress => self.progress_event_prototype,
+            E::BeforeUnload(_) => self.before_unload_event_prototype,
+            E::Wheel => self.wheel_event_prototype,
+            E::Pointer => self.pointer_event_prototype,
+            E::Drag => self.drag_event_prototype,
+            E::Touch => self.touch_event_prototype,
+            E::Extendable => self.extendable_event_prototype,
+            E::Fetch => self.fetch_event_prototype,
+            E::VersionChange => self.idb_version_change_event_prototype,
         }
+        .or(self.event_prototype)
     }
 }
 
@@ -601,10 +592,6 @@ fn native_progress_event_constructor(
 // BeforeUnloadEvent (HTML §7.2.7.7)
 // ---------------------------------------------------------------------------
 
-/// `BeforeUnloadEvent.prototype.returnValue` getter — reads the
-/// per-instance `returnValue` slot from the side table, defaulting to
-/// the empty string when no entry exists (matches a freshly-fired UA
-/// event before any handler writes the slot).
 fn native_before_unload_get_return_value(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -613,23 +600,19 @@ fn native_before_unload_get_return_value(
     let id = super::events::require_event_subclass_receiver(
         ctx,
         this,
-        ctx.vm.before_unload_event_prototype,
+        crate::vm::event_state::EventInterface::BeforeUnload(ctx.vm.well_known.empty),
         "BeforeUnloadEvent",
-        "returnValue",
+        || "returnValue",
         super::events::BrandCheckKind::Attribute("read"),
     )?;
-    Ok(ctx
-        .vm
-        .before_unload_return_values
-        .get(&id)
-        .map_or(JsValue::String(ctx.vm.well_known.empty), |&sid| {
-            JsValue::String(sid)
-        }))
+    let crate::vm::event_state::EventInterface::BeforeUnload(value) =
+        ctx.vm.event_state_mut(id).interface
+    else {
+        unreachable!("validated BeforeUnloadEvent")
+    };
+    Ok(JsValue::String(value))
 }
 
-/// `BeforeUnloadEvent.prototype.returnValue` setter — coerces the
-/// new value via WebIDL `DOMString` (`ToString`, throws on Symbol) and
-/// stores it in the per-instance side table.
 fn native_before_unload_set_return_value(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -638,14 +621,15 @@ fn native_before_unload_set_return_value(
     let id = super::events::require_event_subclass_receiver(
         ctx,
         this,
-        ctx.vm.before_unload_event_prototype,
+        crate::vm::event_state::EventInterface::BeforeUnload(ctx.vm.well_known.empty),
         "BeforeUnloadEvent",
-        "returnValue",
+        || "returnValue",
         super::events::BrandCheckKind::Attribute("set"),
     )?;
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    ctx.vm.before_unload_return_values.insert(id, sid);
+    ctx.vm.event_state_mut(id).interface =
+        crate::vm::event_state::EventInterface::BeforeUnload(sid);
     Ok(JsValue::Undefined)
 }
 
@@ -786,6 +770,7 @@ fn native_wheel_event_constructor(
         .wheel_event_prototype
         .expect("WheelEvent.prototype must be registered before ctor");
     let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, wheel_proto, slots, mode);
+    g.seed_related_target(id, related_target);
     drop(g);
     Ok(JsValue::Object(id))
 }

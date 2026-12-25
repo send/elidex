@@ -392,7 +392,16 @@ pub(super) fn trace_work_list(
             ObjectKind::AsyncDriverStep { gen, .. } => {
                 mark_object(*gen, obj_marks, work);
             }
-            ObjectKind::Event { composed_path, .. } => {
+            ObjectKind::Event {
+                composed_path,
+                #[cfg(feature = "engine")]
+                state,
+                ..
+            } => {
+                #[cfg(feature = "engine")]
+                for id in [state.target, state.current].into_iter().flatten() {
+                    mark_object(id, obj_marks, work);
+                }
                 if let Some(id) = *composed_path {
                     mark_object(id, obj_marks, work);
                 }
@@ -670,12 +679,6 @@ pub(super) fn trace_work_list(
             // host-data GC root path), not inline on the wrapper.
             #[cfg(feature = "engine")]
             ObjectKind::CustomElementRegistry => {}
-            // `StorageEvent` has no inline `ObjectId` payload — the
-            // 5 IDL attributes (`key` / `oldValue` / `newValue` /
-            // `url` / `storageArea`) live as own-data props on the
-            // shape, traced through the ordinary shaped-storage walk.
-            #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-            ObjectKind::StorageEvent => {}
             // `ValidityState` carries only an `entity_bits: u64` —
             // no inline `ObjectId` payload to trace.  The
             // `validity_state_wrappers` cache is pruned in the

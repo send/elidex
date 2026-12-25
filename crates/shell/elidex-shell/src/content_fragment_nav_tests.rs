@@ -418,7 +418,17 @@ fn addressbar_cross_document_nav_fires_unload() {
     // Window, NOT the Document. `window.addEventListener` is the spec-correct
     // surface; it records against the VM's dedicated Window entity, which
     // `dispatch_unload_events` targets. A cancelling handler here blocks the nav.
-    let html = r"<div>doc</div><script>window.addEventListener('beforeunload', function(e) { e.preventDefault(); });</script>";
+    // HTML §7.4.2.4 step 4. Only cancel if the browser supplied the
+    // right interface and the mutable returnValue survived the write.
+    let html = r"<div>doc</div><script>
+        window.addEventListener('beforeunload', function(e) {
+            if (Object.getPrototypeOf(e) !== BeforeUnloadEvent.prototype ||
+                e.returnValue !== '' || !e.cancelable || !e.isTrusted ||
+                new Event('beforeunload') instanceof BeforeUnloadEvent) return;
+            e.returnValue = 'stay';
+            if (e.returnValue === 'stay') e.preventDefault();
+        });
+    </script>";
     let (mut state, browser) = build_test_content_state_with_url(html, base());
     drain_browser(&browser);
 

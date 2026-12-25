@@ -9,18 +9,14 @@
 //! - Default values (null target/currentTarget, eventPhase 0, isTrusted false)
 //! - Prototype chain: `instance → Event.prototype → Object.prototype`
 //! - `CustomEvent.prototype → Event.prototype`
-//! - Brand check: `Event.prototype.preventDefault.call(plainObj)` returns
-//!   `undefined` (silent no-op — elidex convention for detached method
-//!   handles, see `natives_event.rs` module doc rationale; WebIDL
-//!   TypeError path is deferred)
+//! - Event member receiver checks and property descriptors
 //! - `timeStamp` is non-zero (monotonic origin shared with
 //!   `performance.now()`)
 //! - Core-9 shape slot layout invariant (S2 lock-in test)
 
 #![cfg(feature = "engine")]
 
-use super::super::host::event_shapes::CORE_KEY_COUNT;
-use super::super::value::{JsValue, PropertyKey};
+use super::super::value::JsValue;
 use super::super::Vm;
 use super::{eval_bool, eval_number, eval_string};
 
@@ -201,16 +197,17 @@ fn event_instance_constructor_is_event() {
 
 #[test]
 fn event_prototype_preventdefault_brand_check() {
-    // Calling `Event.prototype.preventDefault` on a non-Event
-    // receiver is a WebIDL brand check failure.  The existing
-    // native_event_prevent_default returns Undefined for non-Event
-    // receivers (silent no-op pattern) — this test pins that
-    // behaviour so a future brand-check tightening surfaces visibly.
-    // (A stricter spec-compliant TypeError would be a behaviour
-    // change worth calling out separately.)
-    let mut vm = Vm::new();
-    let result = vm.eval("Event.prototype.preventDefault.call({})").unwrap();
-    assert!(matches!(result, JsValue::Undefined));
+    assert!(eval_bool(
+        r#"
+        const e = new Event("x", {cancelable:true});
+        ["preventDefault","stopPropagation","stopImmediatePropagation","composedPath"].every(k => {
+            const f = Event.prototype[k];
+            f.call(e);
+            try { f.call({}); } catch (err) { return err.name === "TypeError"; }
+            return false;
+        }) && e.defaultPrevented
+    "#
+    ));
 }
 
 // ---------------------------------------------------------------------------
@@ -233,7 +230,7 @@ fn new_custom_event_detail_default_null() {
 
 #[test]
 fn new_custom_event_detail_passthrough() {
-    // Object detail is preserved as an own-property (slot 9 of the
+    // Object detail is preserved as an own-property (first payload key of the
     // custom_event shape).  Deep property access confirms the slot
     // value is the original object, not a clone or toString'd form.
     assert_eq!(
@@ -284,50 +281,95 @@ fn custom_event_without_new_throws() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Shape slot layout invariant (S2 lock-in)
-// ---------------------------------------------------------------------------
-
 #[test]
-fn core_9_slot_order_is_locked() {
-    // Structural invariant: every Event shape extends from `core`
-    // with the 9 canonical keys at slots 0..8 (CORE_KEY_COUNT).
-    // `dispatchEvent`
-    // mutates slots 3 / 4 / 5 (eventPhase / target / currentTarget)
-    // by index without re-reading the shape — if this ever changes,
-    // dispatchEvent would silently write wrong keys.  The assertion
-    // ties the index → key mapping to the well-known StringIds.
-    let vm = Vm::new();
-    let shapes = vm
-        .inner
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed shapes must be built during register_globals");
-    let core = shapes.core;
-    let wk = &vm.inner.well_known;
-    let entries: Vec<_> = vm.inner.shapes[core as usize]
-        .ordered_entries
-        .iter()
-        .map(|(k, _)| *k)
-        .collect();
-    assert_eq!(entries.len(), CORE_KEY_COUNT);
-    assert_eq!(entries[0], PropertyKey::String(wk.event_type));
-    assert_eq!(entries[1], PropertyKey::String(wk.bubbles));
-    assert_eq!(entries[2], PropertyKey::String(wk.cancelable));
-    assert_eq!(entries[3], PropertyKey::String(wk.event_phase));
-    assert_eq!(entries[4], PropertyKey::String(wk.target));
-    assert_eq!(entries[5], PropertyKey::String(wk.current_target));
-    assert_eq!(entries[6], PropertyKey::String(wk.time_stamp));
-    assert_eq!(entries[7], PropertyKey::String(wk.composed));
-    assert_eq!(entries[8], PropertyKey::String(wk.is_trusted));
+fn event_attributes_are_prototype_getters_except_trust() {
+    assert!(eval_bool(
+        r#"
+        const e = new Event("x");
+        const d = Object.getOwnPropertyDescriptor(e, "isTrusted");
+        Object.getOwnPropertyNames(e).join() === "isTrusted" &&
+        d.enumerable && !d.configurable && d.set === undefined &&
+        d.get === Object.getOwnPropertyDescriptor(new CustomEvent("y"), "isTrusted").get &&
+        ["type","target","srcElement","currentTarget","eventPhase","bubbles","cancelable",
+         "defaultPrevented","composed","timeStamp","isTrusted"].every(k => {
+            const desc = k === "isTrusted" ? d : Object.getOwnPropertyDescriptor(Event.prototype,k);
+            if (!desc.enumerable || desc.configurable !== (k !== "isTrusted") ||
+                desc.set !== undefined || desc.get.call(e) !== e[k]) return false;
+            try { desc.get.call(Object.create(Event.prototype)); }
+            catch (err) { return err.name === "TypeError"; }
+            return false;
+        })
+    "#
+    ));
 }
 
 #[test]
-fn event_ctor_requires_new() {
-    super::assert_ctor_requires_new("Event('test')", "Event");
+fn event_member_and_instance_key_order() {
+    // Web IDL §3.7.3 and DOM §2.2, supported members in IDL order.
+    assert!(eval_bool(
+        r"
+        const attrs = 'type,target,srcElement,currentTarget,eventPhase,bubbles,cancelable,defaultPrevented,composed,timeStamp';
+        const e = new Event('x'), sym = Symbol();
+        e.a = 1; e[sym] = 2; e[2] = 3;
+        const keys = [];
+        for (const k in e) keys.push(k);
+        Object.getOwnPropertyNames(Event.prototype).join() === attrs +
+            ',composedPath,stopPropagation,stopImmediatePropagation,preventDefault,constructor' &&
+        Object.keys(e).join() === '2,isTrusted,a' && Object.getOwnPropertySymbols(e)[0] === sym &&
+        keys.slice(0,13).join() === '2,isTrusted,a,' + attrs
+    "
+    ));
 }
 
 #[test]
-fn custom_event_ctor_requires_new() {
-    super::assert_ctor_requires_new("CustomEvent('test')", "CustomEvent");
+fn event_constructor_never_promotes_a_previous_super_result() {
+    assert!(eval_bool(
+        r"
+        const kept = {k:7};
+        class B {constructor(){return kept}}
+        class X extends B {constructor(){super(); Object.setPrototypeOf(X,Event); super('x')}}
+        try { new X() } catch (_) {}
+        let rejected = false;
+        try { Event.prototype.preventDefault.call(kept); }
+        catch (e) { rejected = e.name === 'TypeError'; }
+        rejected && kept.k === 7 && Object.keys(kept).join() === 'k'
+    "
+    ));
+}
+
+#[test]
+fn event_accessors_reject_strict_assignment_and_trust_deletion() {
+    assert!(eval_bool(
+        r"
+        const e = new Event('x');
+        function write(k) { 'use strict'; e[k] = 7; }
+        const ok = ['target','type','defaultPrevented','isTrusted'].every(k => {
+            try { write(k); } catch (ex) { return ex.name === 'TypeError'; }
+            return false;
+        });
+        function remove() { 'use strict'; delete e.isTrusted; }
+        let blocked = false;
+        try { remove(); } catch (ex) { blocked = ex.name === 'TypeError'; }
+        ok && blocked && e.srcElement === null && e.target === null &&
+            e.type === 'x' && !e.isTrusted
+    "
+    ));
+}
+
+#[test]
+fn prototype_replacement_does_not_change_the_interface() {
+    assert!(eval_bool(
+        r"
+        class Derived extends InputEvent {}
+        const e = new Derived('input');
+        const get = InputEvent.prototype.getTargetRanges;
+        const derived = Object.getPrototypeOf(e) === Derived.prototype;
+        Object.setPrototypeOf(e, null);
+        const fake = new Event('input');
+        Object.setPrototypeOf(fake, InputEvent.prototype);
+        let blocked = false;
+        try { get.call(fake); } catch(ex) { blocked = ex.name === 'TypeError'; }
+        blocked && derived && get.call(e).length === 0
+    "
+    ));
 }

@@ -1,42 +1,5 @@
-//! Precomputed shape table for [`ObjectKind::Event`](crate::vm::value::ObjectKind::Event) objects.
-//!
-//! The first callable listener in a UA dispatch needs a JS event.
-//! Precomputing its shape avoids a transition lookup for every core
-//! and payload property.
-//!
-//! Since the final property layout of an event object is fixed by its
-//! payload variant (the set of payload keys never changes at runtime),
-//! we can build one terminal [`ShapeId`] per variant at VM init time
-//! and then allocate event objects directly at that terminal shape.
-//! `create_event_object` becomes a single `define_with_precomputed_shape`
-//! call with the slot values arranged in shape order.
-//!
-//! The transition chain is shared — all variants extend the common
-//! **core-9** shape (type, bubbles, cancelable, eventPhase, target,
-//! currentTarget, timeStamp, composed, isTrusted), so
-//! `shape_add_transition`'s built-in deduplication reuses the same
-//! prefix ShapeIds across every variant.
-//!
-//! Variants with no payload keys (`EventPayload::None`, `Scroll`)
-//! share the `core` terminal shape directly.  Any non-exhaustive
-//! variant the VM doesn't yet recognise also falls through to `core`
-//! — those payloads install no extra properties (see the wildcard
-//! arm in [`dispatch_payload`]).
-//!
-//! ## Shape + slot-writer coordination
-//!
-//! Shape selection and payload-slot assembly used to live in two
-//! separate 16-arm matches (`PrecomputedEventShapes::shape_for` and
-//! `events::append_payload_slots`) in two different modules that had
-//! to be kept in lockstep; reordering one without the other silently
-//! wrote payload values into the wrong JS-visible key slots.
-//! [`dispatch_payload`] co-locates both operations in a single
-//! function — in practice still a `match` for shape selection
-//! followed by per-variant slot pushes within the same function body,
-//! but adding a new variant now touches one arm in one file instead
-//! of two arms across two files, which is what the SSOT unification
-//! was after.
-
+//! Transitional layouts for unmigrated event payloads. Each starts
+//! with the realm's own non-configurable isTrusted accessor.
 #![cfg(feature = "engine")]
 
 use super::super::shape::{PropertyAttrs, ShapeId, ROOT_SHAPE};
@@ -44,183 +7,53 @@ use super::super::value::{JsValue, ObjectId, PropertyKey, PropertyValue, StringI
 use super::super::VmInner;
 use elidex_plugin::EventPayload;
 
-/// Number of core properties every Event shape extends from:
-/// `type`, `bubbles`, `cancelable`, `eventPhase`, `target`,
-/// `currentTarget`, `timeStamp`, `composed`, `isTrusted`.  All variant
-/// shapes are built by `extend(core, &[...payload_keys...])` so
-/// `shape.property_count() - CORE_KEY_COUNT` yields the payload key
-/// count.  Hardcoded invariant — verified by `core_9_slot_order_is_locked`
-/// in `tests_event_constructor.rs`.
-pub(crate) const CORE_KEY_COUNT: usize = 9;
+use super::super::event_state::EventInterface;
 
-/// Terminal `ShapeId`s for every `EventPayload` variant.
-///
-/// Built once during `register_globals` (after the payload-key
-/// `WellKnownStrings` are interned) and consulted by
-/// `create_event_object` on every dispatch via
-/// `PrecomputedEventShapes::shape_for`.
-pub(crate) struct PrecomputedEventShapes {
-    /// Terminal shape for core-9 properties only.  Used for payload
-    /// variants that install no extra properties (`None`, `Scroll`)
-    /// and as the parent of every other variant's terminal shape.
-    pub(crate) core: ShapeId,
-    // The six former UIEvent-family UA-dispatch shapes (`mouse` /
-    // `keyboard` / `wheel` / `focus` / `input` / `composition`) were
-    // dropped by `#11-event-modern-extras-shape-fold` (2026-05-13).
-    // UA-dispatched events for those families now land at the
-    // corresponding `*_event_constructed` shape further down so they
-    // share a single shape with the script-side ctor instances.
-    pub(crate) transition: ShapeId,
-    pub(crate) animation: ShapeId,
-    pub(crate) clipboard: ShapeId,
-    pub(crate) message: ShapeId,
-    pub(crate) close_event: ShapeId,
-    /// Terminal shape for `new MediaQueryListEvent(type, init)` (CSSOM-View
-    /// §4.2). Extends `core` with `media` + `matches` (both WEBIDL_RO). Also
-    /// the shape the Slice 2b-ii host-fire builds for the `change` event.
-    pub(crate) media_query_list_event: ShapeId,
-    pub(crate) hash_change: ShapeId,
-    pub(crate) page_transition: ShapeId,
-    pub(crate) storage: ShapeId,
-    /// Terminal shape for `new CustomEvent(type, {detail})` instances.
-    /// Extends `core` with a single `detail` slot (JS-visible own
-    /// property, WEBIDL_RO).  Not used by UA-initiated dispatch —
-    /// `shape_for` falls through to `core` for
-    /// `EventPayload::None` / non-CustomEvent variants.
-    pub(crate) custom_event: ShapeId,
-    // -- UIEvent family constructor shapes --
-    //
-    // Every UIEvent-family ctor allocates at a shape that extends
-    // `ui_event_constructed` (core-9 + `view` + `detail`), so the
-    // inherited UIEvent attributes live as own-data props at slot 9 /
-    // 10 — no prototype-accessor + HashMap side-channel needed.  The
-    // transition chain shares the `core + view + detail` prefix for
-    // every descendant.
-    /// Terminal shape for `new UIEvent(type, init)`.  Layout: core +
-    /// `view` + `detail` (11 slots total).  Also the parent shape of
-    /// every descendant's constructor shape below.
-    pub(crate) ui_event_constructed: ShapeId,
-    /// `new MouseEvent(type, init)` and UA-dispatched mouse events —
-    /// UIEvent base + 13 mouse keys (screenX/Y, clientX/Y,
-    /// ctrlKey/shiftKey/altKey/metaKey, button, buttons,
-    /// relatedTarget, movementX/Y).  Shape unified for ctor + UA
-    /// paths by `#11-event-modern-extras-shape-fold` so
-    /// `getOwnPropertyNames` matches on both.  UA payloads omit
-    /// screen / movement / relatedTarget — defaults of 0 / 0 / null
-    /// land in those slots.
-    pub(crate) mouse_event_constructed: ShapeId,
-    /// `new KeyboardEvent(type, init)` and UA-dispatched key events —
-    /// UIEvent base + 9 keys (key, code, location,
-    /// ctrlKey/shiftKey/altKey/metaKey, repeat, isComposing).
-    /// Shape unified across ctor + UA paths.  UA payloads omit
-    /// location / isComposing — defaults of 0 / false fill those
-    /// slots.
-    pub(crate) keyboard_event_constructed: ShapeId,
-    /// `new FocusEvent(type, init)` and UA-dispatched focus events —
-    /// UIEvent base + `relatedTarget`.  Shape unified across ctor +
-    /// UA paths.
-    pub(crate) focus_event_constructed: ShapeId,
-    /// `new InputEvent(type, init)` and UA-dispatched input events —
-    /// UIEvent base + `data` / `isComposing` / `inputType` /
-    /// `dataTransfer`.  Shape unified across ctor + UA paths.  UA
-    /// payload omits `dataTransfer`; it defaults to null until a
-    /// future host-side input flow populates real clipboard data.
-    pub(crate) input_event_constructed: ShapeId,
-    // -- Non-UIEvent specialized constructor shapes --
-    //
-    // These chain directly to `core` (no UIEvent prefix) since their
-    // WebIDL interfaces extend `Event`, not `UIEvent`.  Slot layout
-    // per init-dict key order; HashChangeEvent reuses the existing
-    // `hash_change` terminal shape (both have `oldURL` / `newURL` in
-    // identical order).
-    /// `new PromiseRejectionEvent(type, init)` — core + `promise` +
-    /// `reason`.  The UA dispatch path doesn't use a separate payload
-    /// variant for these (Promise rejections flow through
-    /// `VmInner::dispatch_unhandled_rejection` which constructs the
-    /// Event object directly), so this shape is only reached via the
-    /// script-side ctor.
-    pub(crate) promise_rejection_event: ShapeId,
-    /// `new ErrorEvent(type, init)` — core + `message` + `filename`
-    /// + `lineno` + `colno` + `error`.  Separate from any UA error
-    ///   reporting path.
-    pub(crate) error_event: ShapeId,
-    /// `new PopStateEvent(type, init)` — core + `state`.
-    pub(crate) pop_state_event: ShapeId,
-    // -- D-10 events-misc constructor shapes --
-    //
-    // All chain to `core` directly except `composition_event_constructed`
-    // (chains through `ui_event_constructed`) and `wheel_event_constructed`
-    // (chains through `mouse_event_constructed`).  MessageEvent +
-    // PageTransitionEvent reuse the existing `message` / `page_transition`
-    // UA-dispatch shapes (init-dict order matches UA payload).
-    /// `new SubmitEvent(type, init)` — core + `submitter`.
-    pub(crate) submit_event: ShapeId,
-    /// `new FormDataEvent(type, init)` — core + `formData`.
-    pub(crate) formdata_event: ShapeId,
-    /// `new ToggleEvent(type, init)` — core + `newState` + `oldState`.
-    /// Slot order matches `dispatch_toggle_event` (newState before
-    /// oldState — DevTools enumeration / spec attr-order).
-    pub(crate) toggle_event: ShapeId,
-    /// `new CompositionEvent(type, init)` and UA-dispatched
-    /// composition events — UIEvent base + `data`.  Shape unified
-    /// across ctor + UA paths.
-    pub(crate) composition_event_constructed: ShapeId,
-    /// `new ClipboardEvent(type, init)` — core + `clipboardData`.
-    pub(crate) clipboard_event_constructed: ShapeId,
-    /// `new ProgressEvent(type, init)` — core + `lengthComputable` +
-    /// `loaded` + `total`.
-    pub(crate) progress_event: ShapeId,
-    /// `new BeforeUnloadEvent(...)` — core only (no constructable
-    /// surface). `returnValue` is a mutable prototype accessor backed
-    /// by an internal slot rather than an own-data shape slot, so the
-    /// shape stays at the core-9 layout.  Reserved for future
-    /// UA-dispatch path; currently unread because `BeforeUnloadEvent`
-    /// always throws on construct + no UA-dispatch path fires
-    /// `beforeunload` yet (deferred to `#11-event-dispatch-extra`).
-    /// Kept on the struct so the precomputed-shape registry is
-    /// 1-1 with the prototype set.
-    #[allow(dead_code)]
-    pub(crate) before_unload_event: ShapeId,
-    /// `new WheelEvent(type, init)` and UA-dispatched wheel events —
-    /// MouseEvent base + `deltaX` / `deltaY` / `deltaZ` / `deltaMode`.
-    /// Shape unified across ctor + UA paths.  The engine-indep
-    /// `WheelEventInit` struct only carries `delta_x` / `delta_y` /
-    /// `delta_mode`; UA dispatch fills the 13 inherited mouse slots
-    /// (screenX/Y, clientX/Y, modifier flags, button/buttons,
-    /// relatedTarget, movementX/Y) and `deltaZ` with WebIDL default
-    /// values (0 / false / null).
-    pub(crate) wheel_event_constructed: ShapeId,
-    // -- D-9 events-modern-input constructor shapes --
-    /// `new PointerEvent(type, init)` — MouseEvent base + 12
-    /// pointer-specific keys (pointerId / width / height / pressure /
-    /// tangentialPressure / tiltX / tiltY / twist / altitudeAngle /
-    /// azimuthAngle / pointerType / isPrimary).  Chains through
-    /// `mouse_event_constructed`.
-    pub(crate) pointer_event_constructed: ShapeId,
-    /// `new DragEvent(type, init)` — MouseEvent base + `dataTransfer`.
-    /// Chains through `mouse_event_constructed`.
-    pub(crate) drag_event_constructed: ShapeId,
-    /// `new TouchEvent(type, init)` — UIEvent base + 3 TouchList
-    /// references (touches / targetTouches / changedTouches) + 4
-    /// modifier flags (ctrlKey / shiftKey / altKey / metaKey).
-    /// Chains through `ui_event_constructed`.
-    pub(crate) touch_event_constructed: ShapeId,
-    /// `new Touch(init)` — Touch is NOT an Event, so this shape
-    /// chains directly to ROOT (Touch.prototype → Object.prototype).
-    /// All 12 IDL members of Touch live on the side table
-    /// (VmInner::touch_states) — the shape stays empty, accessors
-    /// route through the prototype.  Kept here for symmetry with
-    /// the other ctor shapes; D-9 instances allocate with
-    /// `ROOT_SHAPE` directly.
-    #[allow(dead_code)]
-    pub(crate) touch_constructed: ShapeId,
+#[derive(Clone, Copy)]
+pub(crate) struct EventLayout {
+    pub(crate) shape: ShapeId,
+    pub(crate) interface: EventInterface,
 }
 
-// Local helpers for [`dispatch_payload`] — keep each variant arm
-// readable by wrapping the repetitive
-// `slots.push(PropertyValue::Data(JsValue::X(v)))` call.  Inlined
-// at `#[inline]` by the optimiser; measured neutral vs. direct
-// pushes at -O3.
+impl EventLayout {
+    pub(crate) fn with_interface(self, interface: EventInterface) -> Self {
+        Self { interface, ..self }
+    }
+}
+
+pub(crate) struct PrecomputedEventShapes {
+    pub(crate) core: EventLayout,
+    pub(crate) transition: EventLayout,
+    pub(crate) animation: EventLayout,
+    pub(crate) clipboard: EventLayout,
+    pub(crate) message: EventLayout,
+    pub(crate) close_event: EventLayout,
+    pub(crate) media_query_list_event: EventLayout,
+    pub(crate) hash_change: EventLayout,
+    pub(crate) page_transition: EventLayout,
+    pub(crate) storage: EventLayout,
+    pub(crate) custom_event: EventLayout,
+    pub(crate) ui_event_constructed: EventLayout,
+    pub(crate) mouse_event_constructed: EventLayout,
+    pub(crate) keyboard_event_constructed: EventLayout,
+    pub(crate) focus_event_constructed: EventLayout,
+    pub(crate) input_event_constructed: EventLayout,
+    pub(crate) promise_rejection_event: EventLayout,
+    pub(crate) error_event: EventLayout,
+    pub(crate) pop_state_event: EventLayout,
+    pub(crate) submit_event: EventLayout,
+    pub(crate) formdata_event: EventLayout,
+    pub(crate) toggle_event: EventLayout,
+    pub(crate) composition_event_constructed: EventLayout,
+    pub(crate) clipboard_event_constructed: EventLayout,
+    pub(crate) progress_event: EventLayout,
+    pub(crate) before_unload_event: EventLayout,
+    pub(crate) wheel_event_constructed: EventLayout,
+    pub(crate) pointer_event_constructed: EventLayout,
+    pub(crate) drag_event_constructed: EventLayout,
+    pub(crate) touch_event_constructed: EventLayout,
+}
+#[inline]
 fn push_num(slots: &mut Vec<PropertyValue>, v: f64) {
     slots.push(PropertyValue::Data(JsValue::Number(v)));
 }
@@ -238,8 +71,7 @@ fn push_val(slots: &mut Vec<PropertyValue>, v: JsValue) {
 /// payload writer whose terminal shape extends `ui_event_constructed`.
 ///
 /// Structural mirror of [`VmInner::build_ui_event_instance`](crate::vm::VmInner::build_ui_event_instance)'s
-/// `view` / `detail` prepend (slots 9 / 10 of the
-/// `ui_event_constructed` shape transition chain).  Both helpers MUST
+/// view and detail prefix. Both helpers must
 /// emit slots at identical positions — drift between them re-creates
 /// the D-10 R9 UA-shape gap (UA-fired `instanceof MouseEvent` returns
 /// true but `event.view` returns `undefined`).  Six call sites consume
@@ -282,9 +114,9 @@ fn push_ui_prefix(slots: &mut Vec<PropertyValue>, vm_global: ObjectId) {
 /// [`VmInner::build_precomputed_event_shapes`], and the
 /// [`PrecomputedEventShapes`] struct.
 ///
-/// `slots` must already contain the core-9 values in canonical
-/// order before this call; `dispatch_payload` appends exactly
-/// `<terminal_shape>.property_count() - CORE_KEY_COUNT` entries.
+/// `slots` must already contain the `isTrusted` accessor.
+/// Then `dispatch_payload` appends exactly
+/// `<terminal_shape>.property_count() - 1` entries.
 /// Debug builds verify that delta via [`payload_key_count`].
 ///
 /// `vm` is needed because some variants intern payload strings
@@ -295,11 +127,11 @@ pub(super) fn dispatch_payload(
     vm: &mut VmInner,
     slots: &mut Vec<PropertyValue>,
     payload: &EventPayload,
-) -> ShapeId {
+) -> EventLayout {
     // Pull the shape_id first as a `Copy` value so the rest of the
     // function can borrow `vm` mutably for interning / wrapper
     // allocation without conflicting with the shapes borrow.
-    let shape_id: ShapeId = {
+    let shape_id: EventLayout = {
         let shapes = vm
             .precomputed_event_shapes
             .as_ref()
@@ -328,7 +160,8 @@ pub(super) fn dispatch_payload(
             EventPayload::PageTransition(_) => shapes.page_transition,
             EventPayload::Storage { .. } => shapes.storage,
             // `Scroll` / `None` / unknown non-exhaustive variants
-            // install no payload properties → the core-9 shape.
+            // install no payload properties → the isTrusted shape.
+            EventPayload::BeforeUnload => shapes.before_unload_event,
             _ => shapes.core,
         }
     };
@@ -543,7 +376,7 @@ pub(super) fn dispatch_payload(
             // `set_storage_payload` in the boa precedent.
             push_val(slots, JsValue::Null);
         }
-        EventPayload::Scroll | EventPayload::None => {
+        EventPayload::Scroll | EventPayload::None | EventPayload::BeforeUnload => {
             // No extra slots.  Terminal shape = `core`.
         }
         // `EventPayload` is `#[non_exhaustive]`.  A new upstream
@@ -569,7 +402,7 @@ pub(super) fn dispatch_payload(
     // `define_with_precomputed_shape`'s own count assertion.
     debug_assert_eq!(
         slots.len() - len_before,
-        payload_key_count(vm, shape_id),
+        payload_key_count(vm, shape_id.shape),
         "dispatch_payload: writer and shape disagree on payload key count"
     );
 
@@ -577,7 +410,7 @@ pub(super) fn dispatch_payload(
 }
 
 /// Number of payload-specific keys in `shape_id` — that is, total
-/// properties minus the core-9.  Panics if `shape_id` is bogus
+/// properties minus the `isTrusted` accessor.  Panics if `shape_id` is bogus
 /// (out-of-bounds into `vm.shapes`); callers always pass a shape
 /// returned by `build_precomputed_event_shapes`, so this shouldn't
 /// fire outside test code.
@@ -585,11 +418,11 @@ pub(crate) fn payload_key_count(vm: &VmInner, shape_id: ShapeId) -> usize {
     vm.shapes[shape_id as usize]
         .ordered_entries
         .len()
-        .saturating_sub(CORE_KEY_COUNT)
+        .saturating_sub(1)
 }
 
 impl VmInner {
-    /// Walk shape-add transitions for the core 9 event properties
+    /// Walk shape-add transitions for the isTrusted accessor
     /// followed by each `EventPayload` variant's payload keys, caching
     /// the terminal `ShapeId` per variant.
     ///
@@ -601,36 +434,14 @@ impl VmInner {
     /// ~8 intern calls **per dispatched event** at runtime.
     #[allow(clippy::too_many_lines)]
     pub(in crate::vm) fn build_precomputed_event_shapes(&mut self) -> PrecomputedEventShapes {
-        // Core-9 properties installed on every event object.  Order
-        // matches `events::create_event_object` → the slot Vec handed
-        // to `define_with_precomputed_shape` at runtime must follow
-        // the same sequence.
-        let core_keys = [
-            self.well_known.event_type,
-            self.well_known.bubbles,
-            self.well_known.cancelable,
-            self.well_known.event_phase,
-            self.well_known.target,
-            self.well_known.current_target,
-            self.well_known.time_stamp,
-            self.well_known.composed,
-            self.well_known.is_trusted,
-        ];
-        let core = extend(self, ROOT_SHAPE, &core_keys);
-
-        // Payload-specific keys per variant.  Order matches the
-        // sibling `dispatch_payload` per-variant slot pushes — if
-        // the writer is reordered, this table must be updated in
-        // lockstep (or the slot values end up in the wrong
-        // positions).
-        //
-        // The six former UA-only Mouse / Keyboard / Wheel / Focus /
-        // Input / Composition shapes were removed by
-        // `#11-event-modern-extras-shape-fold`.  Their UA-dispatch
-        // arms in `dispatch_payload` now share the corresponding
-        // `*_event_constructed` shape declared further below, so
-        // `getOwnPropertyNames(uaEvent)` matches
-        // `getOwnPropertyNames(ctorEvent)` per family.
+        let core = self.shape_add_transition(
+            ROOT_SHAPE,
+            PropertyKey::String(self.well_known.is_trusted),
+            PropertyAttrs {
+                configurable: false,
+                ..PropertyAttrs::WEBIDL_RO_ACCESSOR
+            },
+        );
         let transition = extend(
             self,
             core,
@@ -706,8 +517,8 @@ impl VmInner {
         let custom_event = extend(self, core, &[self.well_known.detail]);
 
         // UIEvent family constructor shapes.  Every descendant
-        // chains through `ui_event_constructed` so its 11
-        // leading slots — core-9 + `view` + `detail` — are identical
+        // chains through `ui_event_constructed` so its three
+        // leading slots — isTrusted + `view` + `detail` — are identical
         // across the tree.  `shape_add_transition` deduplication means
         // MouseEvent's transition chain reuses the UIEvent prefix
         // without allocating duplicate intermediate shapes.
@@ -810,7 +621,7 @@ impl VmInner {
                 self.well_known.total,
             ],
         );
-        // BeforeUnloadEvent shape stays at core-9 — `returnValue` is a
+        // BeforeUnloadEvent shape stays at isTrusted — `returnValue` is a
         // mutable prototype accessor backed by an internal slot, not an
         // own-data shape slot.
         let before_unload_event = core;
@@ -871,40 +682,127 @@ impl VmInner {
             ],
         );
         // Touch.constructed shape — empty (all state on side table).
-        let touch_constructed = ROOT_SHAPE;
-
         PrecomputedEventShapes {
-            core,
-            transition,
-            animation,
-            clipboard,
-            message,
-            close_event,
-            media_query_list_event,
-            hash_change,
-            page_transition,
-            storage,
-            custom_event,
-            ui_event_constructed,
-            mouse_event_constructed,
-            keyboard_event_constructed,
-            focus_event_constructed,
-            input_event_constructed,
-            promise_rejection_event,
-            error_event,
-            pop_state_event,
-            submit_event,
-            formdata_event,
-            toggle_event,
-            composition_event_constructed,
-            clipboard_event_constructed,
-            progress_event,
-            before_unload_event,
-            wheel_event_constructed,
-            pointer_event_constructed,
-            drag_event_constructed,
-            touch_event_constructed,
-            touch_constructed,
+            core: EventLayout {
+                shape: core,
+                interface: EventInterface::Event,
+            },
+            transition: EventLayout {
+                shape: transition,
+                interface: EventInterface::Transition,
+            },
+            animation: EventLayout {
+                shape: animation,
+                interface: EventInterface::Animation,
+            },
+            clipboard: EventLayout {
+                shape: clipboard,
+                interface: EventInterface::Clipboard,
+            },
+            message: EventLayout {
+                shape: message,
+                interface: EventInterface::Message,
+            },
+            close_event: EventLayout {
+                shape: close_event,
+                interface: EventInterface::Close,
+            },
+            media_query_list_event: EventLayout {
+                shape: media_query_list_event,
+                interface: EventInterface::MediaQueryList,
+            },
+            hash_change: EventLayout {
+                shape: hash_change,
+                interface: EventInterface::HashChange,
+            },
+            page_transition: EventLayout {
+                shape: page_transition,
+                interface: EventInterface::PageTransition,
+            },
+            storage: EventLayout {
+                shape: storage,
+                interface: EventInterface::Storage,
+            },
+            custom_event: EventLayout {
+                shape: custom_event,
+                interface: EventInterface::Custom,
+            },
+            ui_event_constructed: EventLayout {
+                shape: ui_event_constructed,
+                interface: EventInterface::UI,
+            },
+            mouse_event_constructed: EventLayout {
+                shape: mouse_event_constructed,
+                interface: EventInterface::Mouse,
+            },
+            keyboard_event_constructed: EventLayout {
+                shape: keyboard_event_constructed,
+                interface: EventInterface::Keyboard,
+            },
+            focus_event_constructed: EventLayout {
+                shape: focus_event_constructed,
+                interface: EventInterface::Focus,
+            },
+            input_event_constructed: EventLayout {
+                shape: input_event_constructed,
+                interface: EventInterface::Input,
+            },
+            promise_rejection_event: EventLayout {
+                shape: promise_rejection_event,
+                interface: EventInterface::PromiseRejection,
+            },
+            error_event: EventLayout {
+                shape: error_event,
+                interface: EventInterface::Error,
+            },
+            pop_state_event: EventLayout {
+                shape: pop_state_event,
+                interface: EventInterface::PopState,
+            },
+            submit_event: EventLayout {
+                shape: submit_event,
+                interface: EventInterface::Submit,
+            },
+            formdata_event: EventLayout {
+                shape: formdata_event,
+                interface: EventInterface::FormData,
+            },
+            toggle_event: EventLayout {
+                shape: toggle_event,
+                interface: EventInterface::Toggle,
+            },
+            composition_event_constructed: EventLayout {
+                shape: composition_event_constructed,
+                interface: EventInterface::Composition,
+            },
+            clipboard_event_constructed: EventLayout {
+                shape: clipboard_event_constructed,
+                interface: EventInterface::Clipboard,
+            },
+            progress_event: EventLayout {
+                shape: progress_event,
+                interface: EventInterface::Progress,
+            },
+            before_unload_event: EventLayout {
+                shape: before_unload_event,
+                interface: EventInterface::BeforeUnload(self.well_known.empty),
+            },
+            wheel_event_constructed: EventLayout {
+                shape: wheel_event_constructed,
+                interface: EventInterface::Wheel,
+            },
+            pointer_event_constructed: EventLayout {
+                shape: pointer_event_constructed,
+                interface: EventInterface::Pointer,
+            },
+            drag_event_constructed: EventLayout {
+                shape: drag_event_constructed,
+                interface: EventInterface::Drag,
+            },
+            touch_event_constructed: EventLayout {
+                shape: touch_event_constructed,
+                interface: EventInterface::Touch,
+            },
         }
     }
 }
