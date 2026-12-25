@@ -300,6 +300,12 @@ fn append_section_names(
 ///
 /// A repeated track counts as at least 1px, the floor that the specification suggests against a
 /// division by zero. Its used size is not changed.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::float_cmp
+)]
 fn compute_auto_repeat_count(
     before: &[TrackSize],
     pattern: &[TrackSize],
@@ -335,7 +341,6 @@ fn compute_auto_repeat_count(
     // (B + A - 1) can be negative (when B=A=0), which is correct: N*P tracks
     // have (N*P - 1) gaps, and per_repetition includes P gaps per repetition,
     // so the -1*gap compensates for the overcounting.
-    #[allow(clippy::cast_precision_loss)]
     let base_gap = if b + a > 0 {
         (b + a - 1) as f32 * gap
     } else {
@@ -349,16 +354,10 @@ fn compute_auto_repeat_count(
         return 1;
     }
 
-    #[allow(clippy::cast_precision_loss)]
     let per_repetition = pattern_space + pattern.len() as f32 * gap;
     let repetitions = remaining / per_repetition;
     let nearest = repetitions.round().clamp(1.0, 10_000.0);
     // A size that was summed up from the tracks, which rounds at each of them, holds them exactly.
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss
-    )]
     let summed = || {
         let repeated = std::iter::repeat_n(pattern, nearest as usize).flatten();
         let tracks = before.iter().chain(repeated).chain(after);
@@ -367,7 +366,6 @@ fn compute_auto_repeat_count(
         sizes.sum::<f32>() + gaps
     };
     // The first comparison allows for the rounding of the lengths and of the division above.
-    #[allow(clippy::float_cmp)]
     let count = if (repetitions - nearest).abs() <= nearest * 5e-7 || summed() == available {
         nearest
     } else if matches!(space, TrackRepeat::Fulfils(_)) {
@@ -375,7 +373,6 @@ fn compute_auto_repeat_count(
     } else {
         repetitions.floor()
     };
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     (count as usize).clamp(1, 10_000)
 }
 
