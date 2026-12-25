@@ -31,7 +31,8 @@ pub(crate) enum LayoutId {
 }
 
 /// Inline cache for a property access site (GetProp / SetProp) or a place
-/// that names a global (GetGlobal / SetGlobal / IncGlobal / DecGlobal).
+/// that names a global (GetGlobal / SetGlobal / ResolveGlobal / SetGlobalRef /
+/// IncGlobal / DecGlobal).
 #[derive(Clone, Debug)]
 pub(crate) struct PropertyIC {
     /// Layout of the receiver at the time this IC was populated.

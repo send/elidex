@@ -199,21 +199,24 @@ fn other_boxes_in_a_broken_block() {
     let want = format!("no clip: C 200,0 200x100; {after}");
     pages.page("7", &filled(2), content, &[&want]);
     let content = c(IN_FRONT, seventh("position:relative"));
+    // No clip of `C` cuts `X`, here and in the page after it, and in the last page not that of `M`.
     let want = [
         "no clip: C 200,0 200x100;",
-        &format!("in 200,0 200x100: {after}"),
+        "in 200,0 200x100: b 200: 0 20 40 60 80 0 40 60 80; B 200,20 200x20;",
+        "no clip: X 205,5 20x20;",
     ];
     pages.page("30", &filled(2), content, &want);
-    // The clip of `C` cuts `X`, and in the page after it that of `M`: PR Clips.
     let want = [
         "no clip: C 200,0 200x100;",
-        "in 200,0 200x100: b 200: 0 20 40 60 80 0; B 200,20 200x20; X 5,5 20x20; b 200: 40 60 80;",
+        "in 200,0 200x100: b 200: 0 20 40 60 80 0; B 200,20 200x20;",
+        "no clip: X 5,5 20x20;",
+        "in 200,0 200x100: b 200: 40 60 80;",
     ];
     pages.page("56", &filled(2), c(CLIPS, seventh("opacity:0.5")), &want);
     let css = "position:fixed;left:200px;top:5px;width:20px;height:20px";
     let content = div("X", css, Tree::new());
     let css = "width:100px;height:100px;overflow:hidden;opacity:0.5";
-    pages.page("55", css, content, &["in 0,0 100x100: X 200,5 20x20;"]);
+    pages.page("55", css, content, &["no clip: X 200,5 20x20;"]);
 
     let inner = |content| {
         let css = "columns:2;column-gap:0;column-fill:auto;height:40px";

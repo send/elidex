@@ -3,10 +3,9 @@
 use elidex_ecs::{Entity, FragmentNode};
 use elidex_layout_block::column_effects::{BoxEffects, ColumnEffects, InColumns, PartEffects};
 use elidex_layout_block::positioned::ColumnPart;
-use elidex_plugin::transform_math::{is_affine_identity, Perspective};
+use elidex_plugin::transform_math::Perspective;
 
 use super::PaintContext;
-use crate::display_list::{DisplayItem, DisplayList};
 
 /// The broken boxes around the current box, and which of their effects are open in the
 /// display list.
@@ -18,65 +17,47 @@ pub(crate) struct PaintColumns {
 
 struct OpenEffects {
     key: (Entity, Option<u32>),
-    transform: bool,
-    clip: bool,
-}
-
-impl PaintColumns {
-    /// Close all but the outermost `keep` effects.
-    fn close(&mut self, keep: usize, dl: &mut DisplayList) {
-        while self.open.len() > keep {
-            let Some(open) = self.open.pop() else { return };
-            if open.clip {
-                dl.push(DisplayItem::PopClip);
-            }
-            if open.transform {
-                dl.push(DisplayItem::PopTransform);
-            }
-        }
-    }
-}
-
-/// Push this matrix, if it does anything.
-pub(super) fn push_matrix(matrix: [f64; 6], dl: &mut DisplayList) -> bool {
-    let push = !is_affine_identity(&matrix);
-    if push {
-        dl.push(DisplayItem::PushTransform { affine: matrix });
-    }
-    push
+    /// How much was open in [`PaintContext::open`] before them.
+    outside: usize,
 }
 
 impl PaintContext<'_> {
+    /// Close all but the outermost `keep` effects.
+    fn close_effects(&mut self, keep: usize) {
+        if let Some(outside) = self.columns.open.get(keep).map(|open| open.outside) {
+            self.columns.open.truncate(keep);
+            self.close_to(outside);
+        }
+    }
+
     /// Open exactly these effects. Those that are open from the part before stay open.
     pub(super) fn open_exactly(&mut self, part: &PartEffects) {
         let both = self.columns.open.iter().zip(&part.boxes);
         let same = both.take_while(|(open, (key, _))| open.key == *key).count();
-        self.columns.close(same, self.dl);
+        self.close_effects(same);
         for &(key, effects) in &part.boxes[same..] {
-            let transform = effects.matrix.is_some_and(|m| push_matrix(m, self.dl));
-            if let Some(rect) = effects.clip {
-                self.dl.push(DisplayItem::PushClip {
-                    rect,
-                    radii: [0.0; 4],
-                });
+            let outside = self.open.len();
+            self.columns.open.push(OpenEffects { key, outside });
+            if let Some(matrix) = effects.matrix {
+                self.open_transform(matrix);
             }
-            self.columns.open.push(OpenEffects {
-                key,
-                transform,
-                clip: effects.clip.is_some(),
-            });
+            if let Some(rect) = effects.clip {
+                self.open_clip(key.0, rect);
+            }
         }
     }
 
     /// Before the background of the fragment in this column: open the effects around it and
-    /// push its own matrix. `None` if nothing of it is seen, else whether there was a matrix.
-    pub(super) fn open_fragment(&mut self, column: u32, matrix: Option<[f64; 6]>) -> Option<bool> {
+    /// its own matrix. `None` if nothing of it is seen, else what to close that matrix to.
+    pub(super) fn open_fragment(&mut self, column: u32, matrix: Option<[f64; 6]>) -> Option<usize> {
         let matrix = matrix?;
         if !self.columns.effects.is_empty() {
             let part = self.columns.effects.in_column(column)?;
             self.open_exactly(&part);
         }
-        Some(push_matrix(matrix, self.dl))
+        let outside = self.open.len();
+        self.open_transform(matrix);
+        Some(outside)
     }
 
     /// Open the effects around the marker of a list item with these fragments: those around the
@@ -137,6 +118,6 @@ impl PaintContext<'_> {
         self.columns.effects.pop();
         let open = &self.columns.open;
         let keep = open.iter().position(|open| open.key.0 == entity);
-        self.columns.close(keep.unwrap_or(open.len()), self.dl);
+        self.close_effects(keep.unwrap_or(open.len()));
     }
 }

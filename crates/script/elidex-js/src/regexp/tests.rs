@@ -756,6 +756,19 @@ fn group_name_unicode_brace_escape_ok() {
 }
 
 #[test]
+fn group_name_requires_fixed_width_surrogate_pairs() {
+    for name in [
+        r"\uD835",
+        r"\uDC9C",
+        r"\uD835\u0041",
+        r"\u{D835}\uDC9C",
+        r"\uD835\u{DC9C}",
+    ] {
+        assert!(parse_pattern(&format!("(?<{name}>x)")).is_err(), "{name}");
+    }
+}
+
+#[test]
 fn group_name_unicode_non_id_start_error() {
     // U+0030 = '0', not a valid ID_Start character
     let result = parse_pattern(r"(?<\u0030>a)");
@@ -867,5 +880,29 @@ mod v_flag {
             result.is_ok(),
             "Old_Sogdian alias Sogo should be accepted: {result:?}"
         );
+    }
+}
+
+#[test]
+fn capture_count_early_error() {
+    let flags = RegExpFlags::default();
+    for (text, valid) in [("()", true), ("()()", false), ("(?<a>x)()", false)] {
+        let mut parser = parser::RegExpParser::new(text, &flags);
+        parser.group_count = u32::MAX - 2;
+        assert_eq!(parse(&mut parser).is_ok(), valid, "{text}");
+    }
+}
+
+#[test]
+fn runtime_validation_does_not_store_ast_collections() {
+    for pattern in [
+        "|".repeat(parser::MAX_REGEXP_PARTS),
+        "x".repeat(parser::MAX_REGEXP_PARTS + 1),
+        format!("[{}]", "x".repeat(parser::MAX_REGEXP_PARTS + 1)),
+        format!("(?<{}>x)", "a".repeat(1024)),
+        "x{4294967296}".to_owned(),
+    ] {
+        assert!(parse_pattern(&pattern).is_err());
+        assert!(validate_non_unicode(&pattern.encode_utf16().collect::<Vec<_>>()).is_ok());
     }
 }

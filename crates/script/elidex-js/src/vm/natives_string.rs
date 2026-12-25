@@ -537,7 +537,7 @@ fn first_match(
         let id = ctx.to_string_val(value)?;
         ctx.get_u16(id)
     };
-    let compiled = super::regexp_compile::compile_regexp(pattern, &[])?;
+    let compiled = ctx.vm.compile_regexp(pattern, &[])?;
     Ok(compiled.find_from_ucs2(subject, 0).next())
 }
 

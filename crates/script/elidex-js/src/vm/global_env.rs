@@ -6,6 +6,9 @@
 //!   `let`, `const` and `class` of every script;
 //! - the object record is the global object. Its own properties are the values
 //!   of all other global names, a script's `var` and functions among them.
+//!
+//! An assignment asks them once, when its left side is evaluated, and keeps the
+//! answer, a [`GlobalReference`], until the write.
 
 use hashbrown::HashMap;
 
@@ -60,6 +63,49 @@ impl DeclarativeBinding {
     fn initialize(&mut self, value: JsValue) {
         debug_assert!(self.value.is_none(), "a declaration runs once");
         self.value = Some(value);
+    }
+}
+
+/// What a global identifier resolved to (ECMA-262 §9.1.2.1
+/// GetIdentifierReference).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GlobalReference {
+    /// Neither record had the name.
+    Unresolvable,
+    /// The object record had it.
+    Object,
+    /// The declarative record had it, at this position.
+    Declarative(usize),
+}
+
+impl GlobalReference {
+    /// The reference as the value that the operand stack holds between the two
+    /// ends of an assignment. No script can read it.
+    #[inline]
+    #[allow(clippy::cast_precision_loss)] // a position is far below 2^53
+    pub(super) fn to_stack_value(self) -> JsValue {
+        JsValue::Number(match self {
+            Self::Unresolvable => 0.0,
+            Self::Object => 1.0,
+            Self::Declarative(position) => position as f64 + 2.0,
+        })
+    }
+
+    /// The reference that [`Self::to_stack_value`] made `value` from.
+    #[inline]
+    pub(super) fn from_stack_value(value: JsValue) -> Option<Self> {
+        let JsValue::Number(number) = value else {
+            return None;
+        };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let whole = number as usize;
+        #[allow(clippy::cast_precision_loss, clippy::float_cmp)]
+        let exact = whole as f64 == number;
+        exact.then(|| match whole {
+            0 => Self::Unresolvable,
+            1 => Self::Object,
+            _ => Self::Declarative(whole - 2),
+        })
     }
 }
 
@@ -183,30 +229,55 @@ impl VmInner {
         Ok(self.global_value(name)?.unwrap_or(JsValue::Undefined))
     }
 
-    /// PutValue (ECMA-262 §6.2.5.6) to a global identifier. Step 2.a throws a
-    /// ReferenceError when no binding was found (strict code); step 6 is
-    /// SetMutableBinding (§9.1.1.4.5). For the object record that is
-    /// §9.1.1.2.5, whose step 4 is Set with `throw` true.
+    /// ResolveBinding (ECMA-262 §9.4.2) of a global identifier: the
+    /// declarative record, then HasProperty of the global object. A name that
+    /// nothing binds is not an error here. Runs no script.
     ///
-    /// `cache` is the inline cache of the place in the code. It records a
-    /// declarative binding or an own data property, before a setter can run.
+    /// The second value is the property that the object record answered with,
+    /// for a caller that caches its place.
+    pub(super) fn resolve_global_binding(
+        &self,
+        name: StringId,
+    ) -> (GlobalReference, Option<FoundProperty>) {
+        if let Some(position) = self.global_declarative.position(name) {
+            return (GlobalReference::Declarative(position), None);
+        }
+        match coerce::locate_property(self, self.global_object, PropertyKey::String(name)) {
+            Some(found) => (GlobalReference::Object, Some(found)),
+            None => (GlobalReference::Unresolvable, None),
+        }
+    }
+
+    /// PutValue (ECMA-262 §6.2.5.6) through a reference to a global identifier.
+    /// Step 2.a throws a ReferenceError when no binding was found (strict
+    /// code); step 6 is SetMutableBinding. For the object record that is
+    /// §9.1.1.2.5, which asks for the property again (steps 2 and 3) and then
+    /// does Set with `throw` true.
+    ///
+    /// `cache` is the inline cache of the place in the code. It records an own
+    /// data property of the global object, before a setter can run.
     pub(super) fn set_global_binding(
         &mut self,
         name: StringId,
+        reference: GlobalReference,
         value: JsValue,
         cache: (FuncId, usize),
     ) -> Result<(), VmError> {
-        if let Some(position) = self.global_declarative.position(name) {
-            self.fill_declarative_ic(position, cache.0, cache.1);
-            let written = self.global_declarative.at_mut(position).set_mutable(value);
-            return written.map_err(|refusal| self.binding_refused(refusal, name));
+        match reference {
+            GlobalReference::Unresolvable => Err(self.global_not_defined(name)),
+            GlobalReference::Declarative(position) => {
+                let written = self.global_declarative.at_mut(position).set_mutable(value);
+                written.map_err(|refusal| self.binding_refused(refusal, name))
+            }
+            GlobalReference::Object => {
+                let global = self.global_object;
+                let found = self.locate_in_object_record(name)?;
+                if found.hops == 0 && matches!(found.result, PropertyResult::Data(_)) {
+                    self.fill_get_prop_ic(global, &found, cache.0, cache.1);
+                }
+                self.set_property_val(JsValue::Object(global), name, value)
+            }
         }
-        let global = self.global_object;
-        let found = self.locate_in_object_record(name)?;
-        if found.hops == 0 && matches!(found.result, PropertyResult::Data(_)) {
-            self.fill_get_prop_ic(global, &found, cache.0, cache.1);
-        }
-        self.set_property_val(JsValue::Object(global), name, value)
     }
 
     /// `++` and `--` of a global identifier (ECMA-262 §13.4.2.1 to §13.4.5.1):
@@ -219,11 +290,18 @@ impl VmInner {
         prefix: bool,
         cache: (FuncId, usize),
     ) -> Result<JsValue, VmError> {
-        let value = self
-            .global_value(name)?
-            .ok_or_else(|| self.global_not_defined(name))?;
+        let (reference, _) = self.resolve_global_binding(name);
+        let value = match reference {
+            GlobalReference::Declarative(position) => self.declarative_value(position, name)?,
+            _ => self
+                .global_value(name)?
+                .ok_or_else(|| self.global_not_defined(name))?,
+        };
         let (old, new) = self.update_numeric(value, increment)?;
-        self.set_global_binding(name, new, cache)?;
+        if let GlobalReference::Declarative(position) = reference {
+            self.fill_declarative_ic(position, cache.0, cache.1);
+        }
+        self.set_global_binding(name, reference, new, cache)?;
         Ok(if prefix { new } else { old })
     }
 
@@ -472,6 +550,29 @@ mod tests {
         }
         assert_eq!(record.position(StringId(3000)), None);
         assert_eq!(record.values().count(), 3000);
+    }
+
+    #[test]
+    fn a_reference_survives_the_stack() {
+        for reference in [
+            GlobalReference::Unresolvable,
+            GlobalReference::Object,
+            GlobalReference::Declarative(0),
+            GlobalReference::Declarative(1),
+            GlobalReference::Declarative(usize::from(u16::MAX) + 1),
+            GlobalReference::Declarative(u32::MAX as usize + 1),
+        ] {
+            let value = reference.to_stack_value();
+            assert_eq!(GlobalReference::from_stack_value(value), Some(reference));
+        }
+        for value in [
+            JsValue::Undefined,
+            JsValue::Number(-1.0),
+            JsValue::Number(0.5),
+            JsValue::Number(f64::NAN),
+        ] {
+            assert_eq!(GlobalReference::from_stack_value(value), None, "{value:?}");
+        }
     }
 
     /// The uninitialized check of SetMutableBinding comes before the other.
