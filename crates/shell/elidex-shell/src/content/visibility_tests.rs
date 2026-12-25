@@ -313,7 +313,7 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
     let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
     let entity = iframe_entity(&state);
     let mut entry = entry;
-    entry.incarnation = state.pipeline.dom.iframe_incarnation(entity);
+    entry.navigable = state.pipeline.dom.iframe_navigable(entity);
     visibility(&mut state, false);
     state
         .iframes
@@ -406,14 +406,14 @@ fn reconnecting_same_container_revokes_registration_before_rescan() {
         base(),
     );
     let frame = iframe_entity(&state);
-    let old_connection = state.pipeline.dom.iframe_incarnation(frame).unwrap();
+    let old_connection = state.pipeline.dom.iframe_navigable(frame).unwrap();
     let old_document = in_process_entry(&state).pipeline.generation;
     let parent = state.pipeline.dom.query_by_tag("div")[0];
     let body = state.pipeline.dom.get_parent(parent).unwrap();
     assert!(state.pipeline.dom.remove_child(body, parent));
-    assert_eq!(state.pipeline.dom.iframe_incarnation(frame), None);
+    assert_eq!(state.pipeline.dom.iframe_navigable(frame), None);
     assert!(state.pipeline.dom.append_child(body, parent));
-    let new_connection = state.pipeline.dom.iframe_incarnation(frame).unwrap();
+    let new_connection = state.pipeline.dom.iframe_navigable(frame).unwrap();
     assert_ne!(old_connection, new_connection);
     state.system_visible = false;
     assert!(iframe::rescan_iframes_by_diff(&mut state));

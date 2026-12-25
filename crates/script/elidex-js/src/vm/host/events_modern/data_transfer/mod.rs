@@ -86,7 +86,7 @@ fn install_data_transfer_accessors(vm: &mut VmInner, proto_id: ObjectId) {
     let k_items = vm.well_known.items;
     let k_files = vm.well_known.files;
     let k_types = vm.well_known.types;
-    // `dropEffect` get + set (mutable enum, ASCII-CI input).
+    // `dropEffect` get + set (exact keywords).
     vm.install_accessor_pair(
         proto_id,
         k_drop_effect,
@@ -292,9 +292,8 @@ fn native_dt_set_drop_effect(
     )?;
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::super::coerce::to_string(ctx.vm, val)?;
-    // Read the string back as Rust &str for ASCII-CI parse.
     let raw = ctx.vm.strings.get_utf8(sid);
-    if let Some(new_val) = DropEffect::from_str_ascii_ci(&raw) {
+    if let Some(new_val) = DropEffect::from_keyword(&raw) {
         dt_state_mut(ctx.vm, id).drop_effect = new_val;
     }
     // Silent retain on invalid value per HTML §6.11.3.
@@ -335,7 +334,8 @@ fn native_dt_set_effect_allowed(
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::super::coerce::to_string(ctx.vm, val)?;
     let raw = ctx.vm.strings.get_utf8(sid);
-    if let Some(new_val) = EffectAllowed::from_str_ascii_ci(&raw) {
+    // All stores are read/write today. Add the mode check in #11-ua-drag-and-drop-processing-model.
+    if let Some(new_val) = EffectAllowed::from_keyword(&raw) {
         dt_state_mut(ctx.vm, id).effect_allowed = new_val;
     }
     Ok(JsValue::Undefined)

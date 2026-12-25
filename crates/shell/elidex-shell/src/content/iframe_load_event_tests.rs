@@ -94,7 +94,7 @@ fn threaded_frame(state: &mut ContentState) -> (FrameEnd, crate::DocumentGenerat
             display_list: elidex_render::DisplayList::default(),
             thread: None,
         }),
-        incarnation: state.pipeline.dom.iframe_incarnation(element),
+        navigable: state.pipeline.dom.iframe_navigable(element),
         loaded_src: None,
         loaded_srcdoc: None,
     };
