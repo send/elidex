@@ -7,6 +7,7 @@ use crate::atom::Atom;
 use crate::bytecode::compiled::Constant;
 use crate::bytecode::opcode::Op;
 use crate::scope::{BindingKind, ScopeAnalysis};
+use crate::span::Span;
 
 use super::expr::compile_expr;
 use super::expr_member::compile_member_key;
@@ -125,6 +126,8 @@ pub(super) fn compile_identifier_store(
             if let Store::Initialize(VarKind::Let | VarKind::Const) = store {
                 fc.emit_u32(Op::InitializeGlobalBinding, idx);
             } else {
+                // A `for` head, which resolves the name and writes at once. An
+                // assignment holds a reference ([`emit_reference_for_store`]).
                 let ic = fc.alloc_ic_slot()?;
                 fc.emit_u32_u32(Op::SetGlobal, idx, ic);
             }
@@ -138,6 +141,54 @@ pub(super) fn compile_identifier_store(
             },
         )?,
     }
+    Ok(())
+}
+
+/// What the store of a name uses, decided before its value is compiled.
+#[derive(Clone, Copy)]
+pub(super) enum StoreVia {
+    /// [`compile_identifier_store`].
+    Name,
+    /// The reference that `Op::ResolveGlobal` pushed.
+    Reference { name: u32, span: Span },
+}
+
+/// Evaluate the left side of a store to `atom`, at `span`, before the code of
+/// its value. Only a global name can come to mean something else in between: an
+/// assignment or a `var` initialization of one pushes its reference here.
+pub(super) fn emit_reference_for_store(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    atom: Atom,
+    store: Store,
+    span: Span,
+) -> Result<StoreVia, CompileError> {
+    if matches!(store, Store::Initialize(VarKind::Let | VarKind::Const)) {
+        return Ok(StoreVia::Name);
+    }
+    let owner = fc.func_scope_idx;
+    let loc = resolve_identifier(atom, owner, fc.current_scope_idx, func_scopes, analysis)?;
+    if !matches!(loc, VarLocation::Global) {
+        return Ok(StoreVia::Name);
+    }
+    let name = fc.add_name_u16(prog.interner.get(atom))?;
+    let ic = fc.alloc_ic_slot()?;
+    fc.source_map.add(fc.pc(), span);
+    fc.emit_u32_u32(Op::ResolveGlobal, name, ic);
+    Ok(StoreVia::Reference { name, span })
+}
+
+/// `[reference value -- value]`, on the line of the left side.
+pub(super) fn emit_set_global_ref(
+    fc: &mut FunctionCompiler,
+    name: u32,
+    span: Span,
+) -> Result<(), CompileError> {
+    let ic = fc.alloc_ic_slot()?;
+    fc.source_map.add(fc.pc(), span);
+    fc.emit_u32_u32(Op::SetGlobalRef, name, ic);
     Ok(())
 }
 
@@ -166,6 +217,8 @@ enum LogicalStore {
     Elem,
     /// Named member: `[object value -- value]`, 1 reference slot.
     Prop { name_idx: u32, ic: u32 },
+    /// Global name: `[reference value -- value]`, 1 reference slot.
+    GlobalRef { name: u32, span: Span },
 }
 
 impl LogicalStore {
@@ -175,7 +228,7 @@ impl LogicalStore {
         match self {
             Self::Ident(_) => 0,
             Self::Elem => 2,
-            Self::Prop { .. } => 1,
+            Self::Prop { .. } | Self::GlobalRef { .. } => 1,
         }
     }
 }
@@ -216,6 +269,7 @@ fn emit_logical_assign_tail(
         }
         LogicalStore::Elem => fc.emit(Op::SetElem),
         LogicalStore::Prop { name_idx, ic } => fc.emit_u32_u32(Op::SetProp, name_idx, ic),
+        LogicalStore::GlobalRef { name, span } => emit_set_global_ref(fc, name, span)?,
     }
     // Short-circuit path: drop the reference slots under the retained value in
     // one instruction rather than an `n`-fold `Swap; Pop` dance.  An identifier
@@ -248,10 +302,25 @@ pub(super) fn compile_assignment(
             let target = prog.exprs.get(*target_id);
             match &target.kind {
                 ExprKind::Identifier(atom) => {
+                    let via = emit_reference_for_store(
+                        fc,
+                        prog,
+                        analysis,
+                        func_scopes,
+                        *atom,
+                        Store::Assign,
+                        target.span,
+                    )?;
                     // Logical assignment short-circuits (ECMA-262 §13.15.2) —
                     // one lowering for every target shape.
                     if let Some(jump_op) = logical_assign_jump(op) {
                         compile_identifier_load(fc, prog, analysis, func_scopes, *atom)?;
+                        let store = match via {
+                            StoreVia::Name => LogicalStore::Ident(*atom),
+                            StoreVia::Reference { name, span } => {
+                                LogicalStore::GlobalRef { name, span }
+                            }
+                        };
                         return emit_logical_assign_tail(
                             fc,
                             prog,
@@ -259,7 +328,7 @@ pub(super) fn compile_assignment(
                             func_scopes,
                             right,
                             jump_op,
-                            LogicalStore::Ident(*atom),
+                            store,
                         );
                     }
 
@@ -271,14 +340,17 @@ pub(super) fn compile_assignment(
                     if op != AssignOp::Assign {
                         fc.emit(compound_op_to_opcode(op));
                     }
-                    compile_identifier_store(
-                        fc,
-                        prog,
-                        analysis,
-                        func_scopes,
-                        *atom,
-                        Store::Assign,
-                    )?;
+                    match via {
+                        StoreVia::Name => compile_identifier_store(
+                            fc,
+                            prog,
+                            analysis,
+                            func_scopes,
+                            *atom,
+                            Store::Assign,
+                        )?,
+                        StoreVia::Reference { name, span } => emit_set_global_ref(fc, name, span)?,
+                    }
                 }
                 ExprKind::Member {
                     object,

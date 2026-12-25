@@ -5,7 +5,7 @@
 
 use super::coerce::FoundProperty;
 use super::frame::{FrameThisEnv, ThisEnvId};
-use super::global_env::DeclarativeBinding;
+use super::global_env::{DeclarativeBinding, GlobalReference};
 use super::ic::{ICHolder, LayoutId, PropertyIC};
 use super::value::{
     FuncId, JsCalleeInfo, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
@@ -96,12 +96,73 @@ impl VmInner {
             return Ok(());
         }
         let name_id = self.constant_to_string_id(func_id, name_idx)?;
-        self.set_global_binding(name_id, value, (func_id, ic_idx))
+        let (reference, _) = self.resolve_global_binding(name_id);
+        if let GlobalReference::Declarative(position) = reference {
+            self.fill_declarative_ic(position, func_id, ic_idx);
+        }
+        self.set_global_binding(name_id, reference, value, (func_id, ic_idx))
+    }
+
+    /// ResolveGlobal with IC: the hit is a binding of the declarative record,
+    /// or a property of the global object, own or inherited, that is where it
+    /// was.
+    pub(super) fn ic_resolve_global(
+        &mut self,
+        func_id: FuncId,
+        name_idx: u32,
+        ic_idx: usize,
+    ) -> Result<GlobalReference, VmError> {
+        if let Some(position) = self.ic_declarative_position(func_id, ic_idx) {
+            return Ok(GlobalReference::Declarative(position));
+        }
+        let global = self.global_object;
+        if self.ic_guard(func_id, ic_idx, global).is_some() {
+            return Ok(GlobalReference::Object);
+        }
+        let name_id = self.constant_to_string_id(func_id, name_idx)?;
+        let (reference, found) = self.resolve_global_binding(name_id);
+        if let GlobalReference::Declarative(position) = reference {
+            self.fill_declarative_ic(position, func_id, ic_idx);
+        } else if let Some(found) = found {
+            self.fill_get_prop_ic(global, &found, func_id, ic_idx);
+        }
+        Ok(reference)
+    }
+
+    /// SetGlobalRef with IC. A reference to the declarative record names its
+    /// binding and needs no cache. For the object record the hit is a write of
+    /// an own writable data property: the property is there, so the second
+    /// HasProperty of §9.1.1.2.5 would answer true.
+    pub(super) fn ic_set_global_ref(
+        &mut self,
+        func_id: FuncId,
+        name_idx: u32,
+        ic_idx: usize,
+        reference: GlobalReference,
+        value: JsValue,
+    ) -> Result<(), VmError> {
+        match reference {
+            GlobalReference::Declarative(position) => {
+                let binding = self.global_declarative.at_mut(position);
+                if binding.set_mutable(value).is_ok() {
+                    return Ok(());
+                }
+            }
+            GlobalReference::Object => {
+                if let Some(stored) = self.ic_global_data(func_id, ic_idx) {
+                    *stored = value;
+                    return Ok(());
+                }
+            }
+            GlobalReference::Unresolvable => {}
+        }
+        let name_id = self.constant_to_string_id(func_id, name_idx)?;
+        self.set_global_binding(name_id, reference, value, (func_id, ic_idx))
     }
 
     /// IncGlobal and DecGlobal with IC. ToNumeric of a Number runs no script, so
     /// one check of the guard serves the read and the write. For any other old
-    /// value it can, and the write looks for the name again.
+    /// value it can, and the slow path holds the reference across it.
     pub(super) fn ic_update_global(
         &mut self,
         func_id: FuncId,
@@ -139,14 +200,19 @@ impl VmInner {
         func_id: FuncId,
         ic_idx: usize,
     ) -> Option<&mut DeclarativeBinding> {
+        let position = self.ic_declarative_position(func_id, ic_idx)?;
+        Some(self.global_declarative.at_mut(position))
+    }
+
+    /// The position that the cache holds, if it is one of the declarative
+    /// record.
+    #[inline]
+    fn ic_declarative_position(&self, func_id: FuncId, ic_idx: usize) -> Option<usize> {
         let ic = self.compiled_functions[func_id.0 as usize]
             .ic_slots
             .get(ic_idx)?
             .as_ref()?;
-        if ic.receiver_layout != LayoutId::Declarative {
-            return None;
-        }
-        Some(self.global_declarative.at_mut(usize::from(ic.slot)))
+        (ic.receiver_layout == LayoutId::Declarative).then(|| usize::from(ic.slot))
     }
 
     /// Record in the inline cache that the name is in the declarative record. A

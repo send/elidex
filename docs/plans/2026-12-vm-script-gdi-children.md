@@ -27,8 +27,9 @@ D-8 the global object's storage, D-9 the left side resolved first, D-10 the Wind
 the re-bind contract (§4); the order GDI-1a → GDI-1b → GDI-2 → GDI-3 (§5); landing obligations (§6); residue R-1 … R-6 (§8).
 
 **Settled order (2026-12-24)**: **GDI-1a → read cache → GDI-1b-W → GDI-2 → GDI-3 → GDI-1b-R**; umbrella §5 defines the pieces. For this memo: W1-W7 of
-§4.1b are 1b-W; W8-W10 are 1b-R; W11, W12 and `Op::IncGlobal` / `Op::DecGlobal` go with GDI-2; until 1b-R, GDI-2 and GDI-3 write a
-global name with `Op::SetGlobal` where §4.2 and §4.3 name `Op::ResolveGlobal` / `Op::SetGlobalRef`, and L22 and that part of S24 are 1b-R's.
+§4.1b are 1b-W; W8-W10 are 1b-R; W11, W12 and `Op::IncGlobal` / `Op::DecGlobal` go with GDI-2. GDI-2 and GDI-3 wrote a global name with `Op::SetGlobal`
+where §4.2 and §4.3 name `Op::ResolveGlobal` / `Op::SetGlobalRef`; 1b-R emits that pair, with L22 and that part of S24, and leaves
+`Op::SetGlobal` to the `for (x of o)` heads.
 
 **Children.**
 
@@ -213,8 +214,8 @@ conditions and definition of done.
 - `vm/host/worker_scope.rs:51` and the service worker scope's `on*` install (`vm/host/service_worker/mod.rs`): the target
   is `global_object` for the attributes of the [Global] interface only; WorkerGlobalScope's stay on the scope prototype
   (umbrella D-10).
-- `bytecode/opcode.rs`, `bytecode/disasm.rs`, `vm/dispatch.rs`: `Op::ResolveGlobal` (u16 name), `Op::SetGlobalRef` (u16
-  name), `Op::IncGlobal` / `Op::DecGlobal` (u16 name, u8 prefix) (all NEW), one arm each, with rows in every exhaustive
+- `bytecode/opcode.rs`, `bytecode/disasm.rs`, `vm/dispatch.rs`: `Op::ResolveGlobal`, `Op::SetGlobalRef` (each a u32
+  name and a u32 inline cache slot), `Op::IncGlobal` / `Op::DecGlobal` (the same, then a u8 prefix) (all NEW), one arm each, with rows in every exhaustive
   classification.
 - `compiler/expr_assign.rs` `compile_assignment` (`:201-246`): when `resolve_identifier` answers `Global`, umbrella D-9's
   lowerings for `=`, `op=` and the logical forms. `LogicalStore::GlobalRef` (NEW): `ref_slots()` 1. The `Global` arm of
@@ -415,7 +416,7 @@ GDI-1a, so GDI-3 waits for GDI-2 only. It relies on B(a) entering every scope: o
   binding state. It names no global-record concept, so both can use it as it is. `get_global_binding`,
   `set_global_binding`, `update_global_binding` and `typeof_global_binding` ask the record first (§9.1.1.4.1 / .5 / .6
   step 2); a write goes through `set_mutable`, which checks TDZ and `const` at the write. (1b-R adds
-  `resolve_global_binding` and `GlobalReference::Declarative` (NEW).) `initialize_global_binding` (NEW) is §9.1.1.4.4
+  `resolve_global_binding` and `GlobalReference` (NEW); `set_global_binding` then takes the reference.) `initialize_global_binding` (NEW) is §9.1.1.4.4
   step 2. `global_declaration_instantiation` gains steps 3 (3.a HasLexicalDeclaration, 3.b HasRestrictedGlobalProperty —
   an own `[[GetOwnProperty]]` read of `global_object`, absent or configurable → false — 3.d SyntaxError), 4 (4.a over
   var and function names) and 15, in the spec's order: 3, 4, then GDI-2's 8 and 10, then 15, 16, 17.

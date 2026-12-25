@@ -32,6 +32,7 @@ mod error;
 mod event_state;
 mod exotic_define;
 pub mod frame;
+mod function_types;
 pub(crate) mod gc;
 mod global_env;
 mod globals;
