@@ -73,8 +73,8 @@ pub(crate) fn final_heights(rows: &[RowSize], available: Option<f32>) -> Vec<f32
     let part = (available - reference) / count(takers);
     rows.iter()
         .map(|row| {
-            let takes = auto_rows == 0 || !row.stated;
-            row.reference + if takes { part } else { 0.0 }
+            let grows = auto_rows == 0 || !row.stated;
+            row.reference + if grows { part } else { 0.0 }
         })
         .collect()
 }
