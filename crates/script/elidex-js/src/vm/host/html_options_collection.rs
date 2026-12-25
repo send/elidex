@@ -58,8 +58,8 @@ use super::html_select_proto::{
 const OPTIONS_INTERFACE: &str = "HTMLOptionsCollection";
 
 /// What an object is as a list of options. The three option readers (the
-/// receiver check below, and the indexed setter's *[[Set]]* and
-/// *[[DefineOwnProperty]]* in [`super::legacy_own`]) all ask [`options_list`],
+/// receiver check below, and the indexed setter's `[[Set]]` and
+/// `[[DefineOwnProperty]]` in [`super::legacy_own`]) all ask [`options_list`],
 /// so a kept row is never read on an unbound VM. All but the last answer are
 /// VM-defined.
 pub(super) enum OptionsList {
