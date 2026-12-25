@@ -3,13 +3,16 @@
 //! the document has none of its state.
 
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use elidex_net::broker::NetworkHandle;
 use elidex_script_session::HostDriver;
 
 use super::error_document_tests::click;
-use super::test_support::{base, build_test_content_state_with_network, eval, send, settle, url};
+use super::test_support::{
+    base, build_test_content_state_with_network, build_test_content_state_with_storage, eval, send,
+    settle, url,
+};
 use super::{message_dispatch, ContentState};
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
 use crate::net_test_support::{pages_handle, sent_requests};
@@ -339,14 +342,14 @@ fn a_destroyed_document_gets_no_event() {
     };
 
     let mut unloaded = crate::build_pipeline_interactive(html, "");
-    unloaded.unload();
-    unloaded.unload();
+    let _ = unloaded.unload();
+    let _ = unloaded.unload();
     unloaded.fire_beforeunload();
     assert_eq!(log(&unloaded).as_deref(), Some("unload,"));
 
     let mut destroyed = crate::build_pipeline_interactive(html, "");
     destroyed.destroy();
-    destroyed.unload();
+    let _ = destroyed.unload();
     assert_eq!(log(&destroyed), None);
 }
 
@@ -369,4 +372,109 @@ fn a_closed_channel_destroys_the_document_without_events() {
         "{outgoing:?}"
     );
     assert!(state.pipeline.is_destroyed());
+}
+
+/// A page whose `unload` listener stores a key and posts to its service worker, and a
+/// link out of the worker's scope.
+const LEAVING: &str = r#"<a id="link" style="display: block" href="/x">next</a><script>
+    window.addEventListener('unload', () => {
+        localStorage.setItem('left', 'yes');
+        navigator.serviceWorker.controller.postMessage('left');
+    });
+</script>"#;
+
+/// `LEAVING` under the control of a service worker, with its storage on `profile`.
+fn controlled_leaving(profile: std::path::PathBuf) -> (ContentState, Browser) {
+    let (mut state, browser) = build_test_content_state_with_storage(
+        LEAVING,
+        base(),
+        silent(),
+        std::sync::Arc::new(elidex_storage_core::WebStorageManager::new(profile)),
+    );
+    state.nav_controller.push(base());
+    let scope = url("https://example.com/app/");
+    state.pipeline.runtime.seed_sw_client(
+        Some(scope.clone()),
+        &[(
+            scope,
+            elidex_api_sw::SwWorkerSnapshot {
+                script_url: "https://example.com/app/sw.js".to_owned(),
+                state: elidex_api_sw::SwState::Activated,
+            },
+        )],
+    );
+    (state, browser)
+}
+
+/// The number of storage notices for `key`, and of service worker messages, that the
+/// browser got.
+fn notices(messages: impl IntoIterator<Item = ContentToBrowser>, key: &str) -> (usize, usize) {
+    let (mut storage, mut posts) = (0, 0);
+    for message in messages {
+        match message {
+            ContentToBrowser::StorageChanged { key: Some(k), .. } if k == key => storage += 1,
+            ContentToBrowser::SwPostMessage { .. } => posts += 1,
+            _ => {}
+        }
+    }
+    (storage, posts)
+}
+
+/// What an `unload` listener queued is handed on once, at a commit and at a close; the
+/// close also writes the storage to disk.
+#[test]
+fn what_unload_queued_is_handed_on_once() {
+    for close in [false, true] {
+        let profile = std::env::temp_dir().join(format!("elidex-left-{}", uuid::Uuid::new_v4()));
+        let (mut state, browser) = controlled_leaving(profile.clone());
+
+        if close {
+            assert!(!message_dispatch::handle_message(
+                BrowserToContent::Shutdown,
+                &mut state
+            ));
+        } else {
+            click(&mut state, "link");
+            settle(&mut state);
+        }
+
+        let got = notices(std::iter::from_fn(|| browser.try_recv().ok()), "left");
+        assert_eq!(got, (1, 1), "close: {close}");
+        if close {
+            let on_disk = elidex_storage_core::WebStorageManager::new(profile);
+            let origin = base().origin().ascii_serialization();
+            assert_eq!(on_disk.local_get(&origin, "left").as_deref(), Some("yes"));
+        }
+    }
+}
+
+/// What a `beforeunload` listener queued is handed on by the turn, when the navigation
+/// is superseded and the document stays.
+#[test]
+fn what_beforeunload_queued_is_handed_on_by_the_turn() {
+    let (mut state, browser, _network) = in_the_middle("");
+    eval(
+        &mut state.pipeline,
+        "window.addEventListener('beforeunload', () => localStorage.setItem('asked', 'yes'));",
+    );
+    run(&mut state, "history.pushState(null, '', '#x')");
+    state.pipeline.runtime.seed_sw_client(Some(base()), &[]);
+    // The browser answers the request of the wait with a Back within the document.
+    let answers = std::thread::spawn(move || {
+        let mut got = Vec::new();
+        while let Ok(message) = browser.recv_timeout(Duration::from_secs(20)) {
+            if matches!(message, ContentToBrowser::SwFetchRequest { .. }) {
+                browser.send(BrowserToContent::GoBack).unwrap();
+            }
+            got.push(message);
+        }
+        got
+    });
+
+    send(&mut state, BrowserToContent::Reload);
+    assert!(super::event_loop::pump_turn(&mut state, &mut Instant::now()).is_continue());
+
+    drop(state);
+    let got = answers.join().unwrap();
+    assert_eq!(notices(got, "asked").0, 1);
 }

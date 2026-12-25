@@ -356,11 +356,11 @@ fn replace_document(
     // `handle_navigate` chokepoint). Building it fetches its sub-resources and runs
     // its scripts, which in HTML are tasks of the active document (§7.4.6.1 *apply
     // the history step*, step 14.12 is before 14.13).
-    super::event_loop::send_queued_for_others(state);
-    state
+    let queued = state
         .pipeline
         .unload_with_frames(|_| state.iframes.shutdown_all());
     state.focused_iframe = None;
+    super::event_loop::send_queued_for_others(state, queued);
     let loaded = accepted.map(|accepted| {
         elidex_navigation::publish_document(
             accepted,

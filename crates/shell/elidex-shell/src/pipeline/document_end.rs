@@ -2,13 +2,43 @@
 //! (no event, HTML §7.5.10); and the order of `beforeunload` and `unload` over a
 //! document and its frames.
 
-use elidex_script_session::{DispatchEvent, HostDriver, ScriptContext};
+use elidex_script_session::{
+    DispatchEvent, HostDriver, IdbVersionChangeRequest, ScriptContext, StorageChange,
+};
 
 use super::flush_with_ce_reactions;
 use super::lifecycle::dispatch_event_bracketed;
 use crate::PipelineResult;
 
+/// What a document's scripts queued for the shell to hand on. The queues end with the
+/// document.
+#[must_use]
+#[derive(Default)]
+pub(crate) struct QueuedForOthers {
+    pub(crate) storage_changes: Vec<StorageChange>,
+    pub(crate) idb_versionchange_requests: Vec<IdbVersionChangeRequest>,
+    pub(crate) sw_client_requests: Vec<elidex_api_sw::SwClientRequest>,
+    /// The URL of the document that queued `sw_client_requests`.
+    pub(crate) url: Option<url::Url>,
+}
+
 impl PipelineResult {
+    /// Take what this document queued for others.
+    pub(crate) fn take_queued_for_others(&mut self) -> QueuedForOthers {
+        let url = self.runtime.current_url();
+        QueuedForOthers {
+            storage_changes: self.runtime.take_pending_storage_changes(),
+            idb_versionchange_requests: self.runtime.take_pending_idb_versionchange_requests(),
+            // A document without a URL cannot own service worker requests.
+            sw_client_requests: if url.is_some() {
+                self.runtime.drain_sw_client_requests()
+            } else {
+                Vec::new()
+            },
+            url,
+        }
+    }
+
     /// Ask whether this document can be unloaded (HTML §7.4.2.4 *checking if
     /// unloading is canceled*): its `beforeunload`, then `frames`, which is given the
     /// document as the listeners left it.
@@ -18,10 +48,11 @@ impl PipelineResult {
     }
 
     /// Unload this document and its frames (HTML §7.5.9 *unload a document and its
-    /// descendants*): `frames`, then this document.
-    pub(crate) fn unload_with_frames(&mut self, frames: impl FnOnce(&mut Self)) {
+    /// descendants*): `frames`, then this document. Returns what [`Self::unload`]
+    /// returns.
+    pub(crate) fn unload_with_frames(&mut self, frames: impl FnOnce(&mut Self)) -> QueuedForOthers {
         frames(self);
-        self.unload();
+        self.unload()
     }
 
     /// *Steps to fire beforeunload* (HTML §7.4.2.4) on this document. Nothing for a
@@ -41,13 +72,16 @@ impl PipelineResult {
     }
 
     /// *Unload* a Document (HTML §7.5.9): the `unload` event, then destroy. Nothing for
-    /// a destroyed document.
-    pub(crate) fn unload(&mut self) {
+    /// a destroyed document. Returns what the document's scripts had queued for others,
+    /// for the caller to hand on.
+    pub(crate) fn unload(&mut self) -> QueuedForOthers {
         if self.is_destroyed() {
-            return;
+            return QueuedForOthers::default();
         }
         self.fire_unload();
+        let queued = self.take_queued_for_others();
         self.destroy();
+        queued
     }
 
     fn fire_unload(&mut self) {

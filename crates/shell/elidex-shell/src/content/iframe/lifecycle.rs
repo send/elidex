@@ -134,7 +134,8 @@ pub(super) fn unload_iframe_entry(
 pub(super) fn unload_iframe_handle(mut handle: IframeHandle) {
     if let IframeHandle::InProcess(ip) = &mut handle {
         ip.pipeline.fire_beforeunload();
-        ip.pipeline.unload();
+        // What a frame's document queues for others has no reader.
+        let _ = ip.pipeline.unload();
     }
     destroy_iframe_handle(handle);
 }

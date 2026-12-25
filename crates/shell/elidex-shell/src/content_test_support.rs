@@ -166,8 +166,21 @@ pub(super) fn build_test_content_state_with_network(
     ContentState,
     LocalChannel<BrowserToContent, ContentToBrowser>,
 ) {
+    build_test_content_state_with_storage(html, url, nh, test_web_storage())
+}
+
+/// Like [`build_test_content_state_with_network`], with `web_storage` as the storage
+/// manager.
+pub(super) fn build_test_content_state_with_storage(
+    html: &str,
+    url: url::Url,
+    nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+    web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
+) -> (
+    ContentState,
+    LocalChannel<BrowserToContent, ContentToBrowser>,
+) {
     let (browser, content, _, viewport) = test_content_scaffold();
-    let web_storage = test_web_storage();
     let pipeline = crate::build_pipeline_interactive_shared(
         html,
         Some(url),

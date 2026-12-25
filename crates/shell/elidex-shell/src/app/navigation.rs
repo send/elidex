@@ -322,7 +322,8 @@ impl App {
         // the new document's initial scripts, as in the content thread. All inputs
         // the build needs (`network_handle` / `font_db` / `cookie_jar` / `viewport`
         // / `device_facts`) were cloned out above.
-        interactive.pipeline.unload_with_frames(|_| {});
+        // App mode hands on nothing that a document queues.
+        let _ = interactive.pipeline.unload_with_frames(|_| {});
         let loaded = accepted.map(|accepted| {
             elidex_navigation::publish_document(
                 accepted,
@@ -510,7 +511,8 @@ impl App {
             return;
         };
         interactive.pipeline.ask_to_unload(|_| {});
-        interactive.pipeline.unload_with_frames(|_| {});
+        // App mode hands on nothing that a document queues.
+        let _ = interactive.pipeline.unload_with_frames(|_| {});
         self.web_storage.flush_dirty();
     }
 

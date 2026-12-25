@@ -28,6 +28,7 @@ use crate::{
 };
 
 mod document_end;
+pub(crate) use document_end::QueuedForOthers;
 pub(crate) mod error_document;
 mod lifecycle;
 use lifecycle::dispatch_lifecycle_events;

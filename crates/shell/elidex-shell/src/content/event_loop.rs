@@ -11,6 +11,7 @@ use crossbeam_channel::{RecvTimeoutError, TryRecvError};
 use elidex_script_session::HostDriver;
 
 use crate::ipc::{BrowserToContent, ContentToBrowser};
+use crate::pipeline::QueuedForOthers;
 
 use super::message_dispatch::handle_message;
 use super::{iframe, ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL};
@@ -302,7 +303,8 @@ fn pump_turn_within(
         // before its element's `load`.
         iframe::fire_finished_frame_loads(state, &mut render);
 
-        send_queued_for_others(state);
+        let queued = state.pipeline.take_queued_for_others();
+        send_queued_for_others(state, queued);
 
         // Persist any `localStorage` origins this turn's scripts dirtied to disk.
         // The VM-native Storage natives write through the shell-owned
@@ -451,10 +453,11 @@ fn pump_turn_within(
 }
 
 /// Send the browser what the document queued for others: storage changes, `IndexedDB`
-/// version changes and service-worker messages. Each turn does this, and so does the
-/// commit of the next document, because the queues end with this one.
-pub(super) fn send_queued_for_others(state: &mut ContentState) {
-    for change in state.pipeline.runtime.take_pending_storage_changes() {
+/// version changes and service-worker messages. Each turn does this, and so do the commit
+/// of the next document and the close, with what [`crate::PipelineResult::unload`]
+/// returned.
+pub(super) fn send_queued_for_others(state: &ContentState, queued: QueuedForOthers) {
+    for change in queued.storage_changes {
         let _ = state.channel.send(ContentToBrowser::StorageChanged {
             origin: change.origin,
             key: change.key,
@@ -464,11 +467,7 @@ pub(super) fn send_queued_for_others(state: &mut ContentState) {
         });
     }
 
-    for req in state
-        .pipeline
-        .runtime
-        .take_pending_idb_versionchange_requests()
-    {
+    for req in queued.idb_versionchange_requests {
         let _ = state
             .channel
             .send(ContentToBrowser::IdbVersionChangeRequest {
@@ -485,8 +484,8 @@ pub(super) fn send_queued_for_others(state: &mut ContentState) {
     // The VM queues all four arms and settles their promises via
     // `deliver_sw_client_update`, so dropping any arm would HANG its
     // promise (§8). A page with no current_url cannot own SW requests.
-    if let Some(current_url) = state.pipeline.runtime.current_url() {
-        for req in state.pipeline.runtime.drain_sw_client_requests() {
+    if let Some(current_url) = queued.url {
+        for req in queued.sw_client_requests {
             match req {
                 elidex_api_sw::SwClientRequest::Register {
                     script_url,

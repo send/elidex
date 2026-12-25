@@ -198,7 +198,7 @@ fn unload_targets_the_document_and_beforeunload_the_window() {
         </script></body>",
     );
     p.fire_beforeunload();
-    p.unload();
+    let _ = p.unload();
     assert_eq!(
         probe_body_attr(&p, "data-unload").as_deref(),
         Some("beforeunload window true,unload document true")
