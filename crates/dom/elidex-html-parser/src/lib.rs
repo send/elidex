@@ -205,9 +205,10 @@ pub fn parse_html_fragment_checked<'a>(
 
     // Build the converted subtree under a synthetic throwaway document +
     // `<html>` root (the shared prologue both backends use; mutation dispatch is
-    // suppressed for the throwaway build, restored after teardown), then return
-    // root's children detached via the shared teardown.
-    let (document, root, saved) = dom.begin_detached_fragment(context);
+    // suppressed while `window` is open), then return root's children detached via
+    // the shared teardown.
+    let (mut window, document, root) = dom.begin_detached_fragment(context);
+    let dom = window.dom();
     // The template start tag (§13.2.6.4.4) takes declarativeShadowHostElement to
     // be the current node, not the adjusted current node, and hostIsRoot (the
     // fragment root also has a redirection-map entry) makes a top-level
@@ -223,9 +224,8 @@ pub fn parse_html_fragment_checked<'a>(
     let mut scripts = ParsedScripts::of_fragment(dom, context, opts);
     converted.report(&tree, dom, &mut scripts);
     let detached = dom.finish_detached_fragment(root, document);
-    if let Some(dispatcher) = saved {
-        dom.set_mutation_dispatcher(dispatcher);
-    }
+    // Closed before the caller places `detached`, so the placement fires events.
+    window.close();
     detached
 }
 

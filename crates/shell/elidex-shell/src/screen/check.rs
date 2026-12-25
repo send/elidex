@@ -2,7 +2,7 @@
 //! run the pass all the same and compare what the two leave. It repairs nothing: a
 //! difference ends the process.
 use super::{EcsDom, Entity, FrameDuties, PipelineResult, Published, ViewportOverflow};
-use elidex_ecs::MutationDispatcher;
+use elidex_ecs::{MutationDispatcher, MutationEvent};
 use elidex_plugin::{ComputedStyle, DomString, RenderedTextItem, Size};
 use std::cell::Cell;
 use std::io::Write as _;
@@ -147,12 +147,34 @@ pub(super) fn compare(expected: &Seen, actual: &Seen) -> Option<String> {
         .or_else(|| part("display list", &expected.list, &actual.list))
 }
 
+/// A dispatcher that discards every event.
+pub(crate) struct Discard;
+
+impl MutationDispatcher for Discard {
+    fn dispatch(&mut self, _event: &MutationEvent<'_>, _dom: &mut EcsDom) {}
+}
+
+/// Undo a [`EcsDom::set_mutation_dispatcher`] that returned `previous`. Where nothing
+/// was installed, nothing may stay: binding the script engine asserts on it.
+pub(crate) fn put_back(
+    dom: &mut EcsDom,
+    previous: Option<Box<dyn MutationDispatcher + Send + Sync>>,
+) {
+    match previous {
+        Some(dispatcher) => {
+            dom.set_mutation_dispatcher(dispatcher);
+        }
+        None => dom.clear_mutation_dispatcher(),
+    }
+}
+
 /// One checked reuse: [`start`](Self::start), run the pass, [`finish`](Self::finish).
 pub(crate) struct Rerun {
     expected: Seen,
     duties: FrameDuties,
     passes: u32,
-    // Set aside, so the pass is not counted as a mutation and moves no range.
+    // Set aside for a `Discard`, so the pass is not counted as a mutation and moves
+    // no range.
     dispatcher: Option<Box<dyn MutationDispatcher + Send + Sync>>,
 }
 
@@ -171,7 +193,7 @@ impl Rerun {
             },
             duties,
             passes: SCREEN_PASSES.get(),
-            dispatcher: dom.take_mutation_dispatcher(),
+            dispatcher: dom.set_mutation_dispatcher(Box::new(Discard)),
         }
     }
 
@@ -191,9 +213,7 @@ impl Rerun {
         target: Option<Entity>,
         list: Option<String>,
     ) -> Option<String> {
-        if let Some(dispatcher) = self.dispatcher {
-            dom.set_mutation_dispatcher(dispatcher);
-        }
+        put_back(dom, self.dispatcher);
         SCREEN_PASSES.set(self.passes);
         match observe(dom, document, target) {
             Some(observation) => compare(&self.expected, &Seen { observation, list }),

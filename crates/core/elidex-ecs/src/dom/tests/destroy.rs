@@ -338,13 +338,15 @@ fn begin_detached_fragment_root_is_child_of_document() {
     // it under `cargo test --release`, not in the dev profile CI runs.
     let mut dom = EcsDom::new();
     let context = elem(&mut dom, "div");
-    let (document, root, _) = dom.begin_detached_fragment(context);
-    assert_eq!(dom.get_parent(root), Some(document));
+    let (mut window, document, root) = dom.begin_detached_fragment(context);
+    let build = window.dom();
+    assert_eq!(build.get_parent(root), Some(document));
     // The property the link exists for: the strict rollback reclaims root and
     // everything built under it.
-    let child = elem(&mut dom, "p");
-    assert!(dom.append_child(root, child));
-    dom.despawn_subtree(document);
+    let child = elem(build, "p");
+    assert!(build.append_child(root, child));
+    build.despawn_subtree(document);
+    window.close();
     assert!(!dom.contains(document));
     assert!(!dom.contains(root));
     assert!(!dom.contains(child));
@@ -395,7 +397,7 @@ fn despawn_subtree_is_event_free_even_on_a_connected_shadow_host() {
         "raw structural teardown fires no mutation events"
     );
     assert!(
-        dom.take_mutation_dispatcher().is_some(),
+        matches!(dom.dispatcher, DispatcherSlot::Installed(_)),
         "the dispatcher is restored after the teardown, not dropped"
     );
 }

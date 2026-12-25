@@ -187,11 +187,10 @@ impl<'d> TreeBuilder<'d> {
     /// an uncontaminated dom. Wired through [`crate::parse_fragment_strict`].
     ///
     /// The builder borrows `dom`; it never leaves the caller's place, so a panic
-    /// during the build leaves the caller's tree in `dom`. What an unwind leaves
-    /// of the build itself is not torn down: the throwaway Document and the
-    /// nodes built under it stay (`#11-unwind-leaves-detached-build-subtree`),
-    /// and the taken dispatcher is not put back
-    /// (`#11-dispatcher-take-window-unwind-guard`).
+    /// during the build leaves the caller's tree in `dom`, and the window's guard
+    /// puts the taken dispatcher back. What an unwind leaves of the build itself
+    /// is not torn down: the throwaway Document and the nodes built under it stay
+    /// (`#11-unwind-leaves-detached-build-subtree`).
     pub(crate) fn build_fragment(
         html: crate::Markup<'_>,
         dom: &mut EcsDom,
@@ -206,8 +205,9 @@ impl<'d> TreeBuilder<'d> {
         // be linked under it); the
         // tolerant backend uses the same one. Teardown is run below (Ok =
         // `take_fragment_children` → `finish_detached_fragment`; Err = the
-        // partial-subtree despawn), then the dispatcher is restored.
-        let (document, root, saved_dispatcher) = dom.begin_detached_fragment(context);
+        // partial-subtree despawn), then the window is closed.
+        let (mut window, document, root) = dom.begin_detached_fragment(context);
+        let dom = window.dom();
         let mut state = ParseState::new();
         // §13.2.4.5 scripting flag: `ParseState::new()` defaults it enabled
         // (the strict baseline models a scripting-enabled document). An inert
@@ -271,11 +271,9 @@ impl<'d> TreeBuilder<'d> {
                 })
             }
         };
-        // Restore the suppressed dispatcher before returning, so the caller's
-        // placement of the returned detached nodes fires events.
-        if let Some(dispatcher) = saved_dispatcher {
-            tb.dom.set_mutation_dispatcher(dispatcher);
-        }
+        // Closed before returning, so the caller's placement of the returned
+        // detached nodes fires events.
+        window.close();
         result
     }
 

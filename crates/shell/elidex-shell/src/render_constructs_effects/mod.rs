@@ -1,4 +1,5 @@
 //! BX-0 §4.3. Measure render writes independently of the contract cells.
+use crate::screen::check::put_back;
 use crate::{
     build_pipeline_interactive, parse_compat_stylesheet_with_registry, re_render,
     resolve_with_mode, HostDriver, PipelineResult, ScriptContext, ScriptEngine,
@@ -44,8 +45,12 @@ impl Entries {
     }
 }
 
+/// The dispatcher that a counter wraps. Empty only before `count_entries` fills it
+/// and after `pass` takes it out, and no event fires then.
+type Inner = Arc<Mutex<Option<Box<dyn MutationDispatcher + Send + Sync>>>>;
+
 struct EntryCounter {
-    inner: Arc<Mutex<Box<dyn MutationDispatcher + Send + Sync>>>,
+    inner: Inner,
     counts: Entries,
 }
 
@@ -63,18 +68,34 @@ impl MutationDispatcher for EntryCounter {
             MutationEvent::Adopt { .. } => 8,
         };
         self.counts.0[i].fetch_add(1, Ordering::Relaxed);
-        self.inner.lock().unwrap().dispatch(event, dom);
+        self.inner
+            .lock()
+            .unwrap()
+            .as_mut()
+            .expect("the counter wraps a dispatcher")
+            .dispatch(event, dom);
     }
 }
 
-fn install(dom: &mut EcsDom) -> Option<Entries> {
-    let inner = dom.take_mutation_dispatcher()?;
+/// Wrap the installed dispatcher in a counter. `None` when none is installed, and
+/// none is then left behind.
+fn count_entries(dom: &mut EcsDom) -> Option<(Entries, Inner)> {
     let counts = Entries::default();
-    dom.set_mutation_dispatcher(Box::new(EntryCounter {
-        inner: Arc::new(Mutex::new(inner)),
+    let inner = Inner::default();
+    let previous = dom.set_mutation_dispatcher(Box::new(EntryCounter {
+        inner: inner.clone(),
         counts: counts.clone(),
     }));
-    Some(counts)
+    if previous.is_none() {
+        put_back(dom, None);
+        return None;
+    }
+    *inner.lock().unwrap() = previous;
+    Some((counts, inner))
+}
+
+fn install(dom: &mut EcsDom) -> Option<Entries> {
+    count_entries(dom).map(|(counts, _)| counts)
 }
 
 pub(super) fn eval(p: &mut PipelineResult, js: &str) {
@@ -188,27 +209,19 @@ pub(super) fn control(p: &mut PipelineResult, js: &str) -> Entries {
 
 pub(super) fn pass(p: &mut PipelineResult, r: Regime) -> Entries {
     if r == Frame {
-        let Some(inner) = p.dom.take_mutation_dispatcher() else {
+        let Some((counts, inner)) = count_entries(&mut p.dom) else {
             re_render(p);
             return Entries::default();
         };
-        // An unbind may legitimately clear the dispatcher. Restore the original
-        // only if it stayed installed through this frame.
-        let counts = Entries::default();
-        let inner = Arc::new(Mutex::new(inner));
-        p.dom.set_mutation_dispatcher(Box::new(EntryCounter {
-            inner: inner.clone(),
-            counts: counts.clone(),
-        }));
         re_render(p);
-        if let Some(current) = p.dom.take_mutation_dispatcher() {
-            if Arc::strong_count(&inner) == 2 {
-                drop(current);
-                p.dom
-                    .set_mutation_dispatcher(Arc::into_inner(inner).unwrap().into_inner().unwrap());
-            } else {
-                p.dom.set_mutation_dispatcher(current);
-            }
+        // An unbind may legitimately clear the dispatcher, and a bind replace it.
+        // The original stays only if the counter stayed installed through this
+        // frame, that is, if the box that comes back is the counter's.
+        let original = inner.lock().unwrap().take().expect("filled above");
+        let current = p.dom.set_mutation_dispatcher(original);
+        let counter_stayed = current.is_some() && Arc::strong_count(&inner) == 2;
+        if !counter_stayed {
+            put_back(&mut p.dom, current);
         }
         return counts;
     }
