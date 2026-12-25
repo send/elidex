@@ -5,7 +5,7 @@
 //! OS thread spawned by [`super::handle::spawn_network_process`]
 //! and owns the [`NetworkProcessState`] for the broker's lifetime.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,7 +17,8 @@ use crate::NetClient;
 
 use super::cancel::{CancelMap, CancelMapEntryGuard, FetchInflightGuard};
 use super::{
-    BrokerRequest, FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork, Request,
+    BrokerRequest, FetchId, NetworkFamily, NetworkProcessControl, NetworkToRenderer,
+    RendererToNetwork, Request,
 };
 
 #[cfg(test)]
@@ -101,10 +102,19 @@ pub(super) fn network_process_main(
 /// Maximum concurrent fetch threads across all renderers.
 pub(super) const MAX_CONCURRENT_FETCHES: usize = 64;
 
+/// A registered renderer.
+struct Client {
+    family: NetworkFamily,
+    response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
+}
+
 /// Internal state of the Network Process.
 struct NetworkProcessState {
-    /// Registered renderer clients: `client_id` → response sender.
-    clients: HashMap<u64, crossbeam_channel::Sender<NetworkToRenderer>>,
+    /// Registered renderer clients, by `client_id`.
+    clients: HashMap<u64, Client>,
+    /// The families that were ended. An owner that is left behind can make a
+    /// sibling at any later time, so an entry stays until the broker exits.
+    ended_families: HashSet<NetworkFamily>,
     /// Active WebSocket connections: `(client_id, conn_id)` → `WsHandle`.
     ws_handles: HashMap<(u64, u64), WsHandle>,
     /// Active SSE connections: `(client_id, conn_id)` → `SseHandle`.
@@ -148,6 +158,7 @@ impl NetworkProcessState {
             waiting: VecDeque::new(),
             max_concurrent_fetches,
             clients: HashMap::new(),
+            ended_families: HashSet::new(),
             ws_handles: HashMap::new(),
             sse_handles: HashMap::new(),
             active_workers: 0,
@@ -220,8 +231,8 @@ impl NetworkProcessState {
                 };
                 if !scheme_ok || elidex_plugin::url_security::validate_url(&check_url).is_err() {
                     // Send error + close so JS transitions to CLOSED state.
-                    if let Some(tx) = self.clients.get(&cid) {
-                        let _ = tx.send(NetworkToRenderer::WebSocketEvent(
+                    if let Some(client) = self.clients.get(&cid) {
+                        let _ = client.response_tx.send(NetworkToRenderer::WebSocketEvent(
                             conn_id,
                             WsEvent::failure(),
                         ));
@@ -249,8 +260,8 @@ impl NetworkProcessState {
             } => {
                 // SSRF validation at the broker boundary.
                 if elidex_plugin::url_security::validate_url(&url).is_err() {
-                    if let Some(tx) = self.clients.get(&cid) {
-                        let _ = tx.send(NetworkToRenderer::EventSourceEvent(
+                    if let Some(client) = self.clients.get(&cid) {
+                        let _ = client.response_tx.send(NetworkToRenderer::EventSourceEvent(
                             conn_id,
                             SseEvent::FatalError("SSRF: URL blocked by security policy".into()),
                         ));
@@ -331,8 +342,8 @@ impl NetworkProcessState {
             self.waiting
                 .retain(|(owner, id, _, _)| (*owner, *id) != (cid, fetch_id));
         }
-        if let Some(tx) = self.clients.get(&cid) {
-            let _ = tx.send(NetworkToRenderer::FetchResponse(
+        if let Some(client) = self.clients.get(&cid) {
+            let _ = client.response_tx.send(NetworkToRenderer::FetchResponse(
                 fetch_id,
                 Err("aborted".into()),
             ));
@@ -362,8 +373,8 @@ impl NetworkProcessState {
             return;
         }
         if entries.len() >= self.max_concurrent_fetches {
-            if let Some(tx) = self.clients.get(&cid) {
-                let _ = tx.send(NetworkToRenderer::FetchResponse(
+            if let Some(client) = self.clients.get(&cid) {
+                let _ = client.response_tx.send(NetworkToRenderer::FetchResponse(
                     fetch_id,
                     Err("too many concurrent fetches".into()),
                 ));
@@ -398,7 +409,10 @@ impl NetworkProcessState {
         cancel: crate::CancelHandle,
         client: Arc<NetClient>,
     ) {
-        let tx = self.clients.get(&cid).cloned();
+        let tx = self
+            .clients
+            .get(&cid)
+            .map(|client| client.response_tx.clone());
         let worker_done = self.worker_done_tx.clone();
         let cancel_map = Arc::clone(&self.cancel_tokens);
         std::thread::spawn(move || {
@@ -436,10 +450,22 @@ impl NetworkProcessState {
         match ctrl {
             NetworkProcessControl::RegisterRenderer {
                 client_id,
+                family,
                 response_tx,
                 ack_tx,
             } => {
-                self.clients.insert(client_id, response_tx);
+                // Without the ack, the caller gets a handle that is
+                // unregistered from the start.
+                if self.ended_families.contains(&family) {
+                    return true;
+                }
+                self.clients.insert(
+                    client_id,
+                    Client {
+                        family,
+                        response_tx,
+                    },
+                );
                 // Slot #10.6c: ack AFTER insert so a renderer
                 // waking from `recv_timeout` observes the cid as
                 // registered.  Send is best-effort: a dropped
@@ -456,23 +482,20 @@ impl NetworkProcessState {
                 true
             }
             NetworkProcessControl::UnregisterRenderer { client_id } => {
-                // Renderer is gone — tear down realtime channels
-                // AND cancel in-flight fetches.  The fetch cancel
-                // is intentional here (unlike the
-                // `RendererToNetwork::Shutdown` path which is used
-                // for realtime-only teardown, see Copilot R8).
-                //
-                // Synthesise `aborted` replies first so a still-live
-                // `NetworkHandle` clone (whose owner is being
-                // unregistered, but whose Promise queue may still
-                // be observed) sees a terminal event for each
-                // in-flight fetch — Copilot R11 HJTc, pairs with
-                // R9 HEld for the broker `Shutdown` path.
-                self.synthesise_aborted_replies_for_client(client_id);
-                self.close_all_for_client(client_id);
-                self.cancel_inflight_fetches_for(client_id);
-                self.emit_renderer_unregistered(client_id);
-                self.clients.remove(&client_id);
+                self.unregister_client(client_id);
+                true
+            }
+            NetworkProcessControl::EndFamily(family) => {
+                self.ended_families.insert(family);
+                let members: Vec<u64> = self
+                    .clients
+                    .iter()
+                    .filter(|(_, client)| client.family == family)
+                    .map(|(&client_id, _)| client_id)
+                    .collect();
+                for client_id in members {
+                    self.unregister_client(client_id);
+                }
                 true
             }
             NetworkProcessControl::Shutdown => {
@@ -527,8 +550,10 @@ impl NetworkProcessState {
             loop {
                 match handle.event_rx.try_recv() {
                     Ok(event) => {
-                        if let Some(tx) = self.clients.get(&cid) {
-                            let _ = tx.send(NetworkToRenderer::WebSocketEvent(conn_id, event));
+                        if let Some(client) = self.clients.get(&cid) {
+                            let _ = client
+                                .response_tx
+                                .send(NetworkToRenderer::WebSocketEvent(conn_id, event));
                         }
                     }
                     Err(TryRecvError::Empty) => break,
@@ -550,8 +575,10 @@ impl NetworkProcessState {
             loop {
                 match handle.event_rx.try_recv() {
                     Ok(event) => {
-                        if let Some(tx) = self.clients.get(&cid) {
-                            let _ = tx.send(NetworkToRenderer::EventSourceEvent(conn_id, event));
+                        if let Some(client) = self.clients.get(&cid) {
+                            let _ = client
+                                .response_tx
+                                .send(NetworkToRenderer::EventSourceEvent(conn_id, event));
                         }
                     }
                     Err(TryRecvError::Empty) => break,
@@ -587,7 +614,13 @@ mod tests {
         let a = FetchId::next();
         let b = FetchId::next();
         let (tx, _rx) = crossbeam_channel::unbounded();
-        state.clients.insert(cid, tx);
+        state.clients.insert(
+            cid,
+            Client {
+                family: NetworkFamily(cid),
+                response_tx: tx,
+            },
+        );
 
         // The test drives the broker synchronously, so a worker's completion
         // cannot release its charge until the test consumes that notification.
@@ -621,7 +654,13 @@ mod tests {
         let (tx, rx) = crossbeam_channel::unbounded();
         let cid = 1;
         let id = FetchId::next();
-        state.clients.insert(cid, tx);
+        state.clients.insert(
+            cid,
+            Client {
+                family: NetworkFamily(cid),
+                response_tx: tx,
+            },
+        );
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let original = Request {
             method: "GET".into(),
@@ -765,7 +804,13 @@ mod tests {
         let (resp_tx, _resp_rx) = crossbeam_channel::unbounded::<NetworkToRenderer>();
         let cid = 7_u64;
         let conn_id = 99_u64;
-        state.clients.insert(cid, resp_tx);
+        state.clients.insert(
+            cid,
+            Client {
+                family: NetworkFamily(cid),
+                response_tx: resp_tx,
+            },
+        );
         state.sse_handles.insert((cid, conn_id), handle);
 
         let client = std::sync::Arc::new(crate::NetClient::default());

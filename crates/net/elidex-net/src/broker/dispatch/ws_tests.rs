@@ -12,7 +12,13 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
     let cid = renderer.client_id();
     let mut broker = NetworkProcessState::new(1);
     let (feedback, rx) = crossbeam_channel::unbounded();
-    broker.clients.insert(cid, feedback);
+    broker.clients.insert(
+        cid,
+        Client {
+            family: NetworkFamily(cid),
+            response_tx: feedback,
+        },
+    );
     // Install the loopback worker directly. The production broker disallows private URLs.
     let (commands, port) = crate::ws::ws_command_channel();
     let worker = crate::ws::spawn_with_dial(
