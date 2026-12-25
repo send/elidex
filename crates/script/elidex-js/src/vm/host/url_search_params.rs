@@ -43,13 +43,9 @@
 //!
 //! `toString()` returns the canonical
 //! `application/x-www-form-urlencoded` serialisation that the Fetch
-//! body extraction path consumes.  Both the Content-Type
-//! (`application/x-www-form-urlencoded;charset=UTF-8`) and the body
-//! bytes are agreed on by [`super::request_response::extract_body_bytes`]
-//! and [`super::request_response::content_type_for_body`] via the
-//! `serialize` helper here, so the `Request` / `Response` /
-//! `fetch()` paths cannot drift from the JS-visible `toString()`
-//! output.
+//! body extraction path consumes. Request, Response and fetch use
+//! `serialize_for_body` for the bytes and supply the media type
+//! `application/x-www-form-urlencoded;charset=UTF-8`.
 
 #![cfg(feature = "engine")]
 

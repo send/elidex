@@ -111,7 +111,7 @@ pub(super) fn dispatch_payload(
             EventPayload::Composition(_) => shapes.composition_event_constructed,
             EventPayload::Focus(_) => shapes.focus_event_constructed,
             EventPayload::Wheel(_) => shapes.wheel_event_constructed,
-            EventPayload::Message { .. } => shapes.message,
+            EventPayload::Message(_) => shapes.message,
             EventPayload::CloseEvent(_) => shapes.close_event,
             EventPayload::HashChange(_) => shapes.hash_change,
             EventPayload::PageTransition(_) => shapes.page_transition,
@@ -141,37 +141,6 @@ pub(super) fn dispatch_payload(
             push_str(slots, name_sid);
             push_num(slots, a.elapsed_time);
             push_str(slots, pe_sid);
-        }
-        EventPayload::Message {
-            data,
-            origin,
-            last_event_id,
-        } => {
-            // data, origin, lastEventId, source, ports — full
-            // payload-slot extension matching the `message` shape
-            // declared by `build_precomputed_event_shapes`.  The
-            // shell-side payload struct doesn't carry `source` or
-            // `ports` yet (MessagePort lands with
-            // `#11-messageport-transfer`), so they
-            // surface as `null` / fresh empty Array — the JS-visible
-            // `MessageEvent` shape stays in lockstep with the
-            // `dispatch_post_message` path that does carry them.
-            let data_sid = vm.strings.intern(data);
-            let origin_sid = vm.strings.intern(origin);
-            let last_id_sid = vm.strings.intern(last_event_id);
-            push_str(slots, data_sid);
-            push_str(slots, origin_sid);
-            push_str(slots, last_id_sid);
-            push_val(slots, JsValue::Null);
-            let ports_arr = vm.create_array_object(Vec::new());
-            push_val(slots, JsValue::Object(ports_arr));
-        }
-        EventPayload::CloseEvent(c) => {
-            // code, reason, wasClean
-            let reason_sid = vm.strings.intern(&c.reason);
-            push_num(slots, f64::from(c.code));
-            push_str(slots, reason_sid);
-            push_bool(slots, c.was_clean);
         }
         EventPayload::HashChange(h) => {
             // oldURL, newURL
@@ -210,7 +179,9 @@ pub(super) fn dispatch_payload(
             // `set_storage_payload` in the boa precedent.
             push_val(slots, JsValue::Null);
         }
-        EventPayload::Keyboard(_)
+        EventPayload::Message(_)
+        | EventPayload::CloseEvent(_)
+        | EventPayload::Keyboard(_)
         | EventPayload::Input(_)
         | EventPayload::Composition(_)
         | EventPayload::Clipboard(_)
@@ -303,29 +274,6 @@ impl VmInner {
                 self.well_known.pseudo_element,
             ],
         );
-        let message = extend(
-            self,
-            core,
-            &[
-                self.well_known.data,
-                self.well_known.origin,
-                self.well_known.last_event_id,
-                self.well_known.source,
-                self.well_known.ports,
-            ],
-        );
-        // CloseEvent's numeric `code` shares the JS-visible name with
-        // Keyboard's `code` → same StringId (StringPool canonicalises);
-        // the shared `well_known.code` field is used for both.
-        let close_event = extend(
-            self,
-            core,
-            &[
-                self.well_known.code,
-                self.well_known.reason,
-                self.well_known.was_clean,
-            ],
-        );
         // MediaQueryListEvent (CSSOM-View §4.2): `media` + `matches`, in
         // IDL dictionary order (the ctor + 2b-ii host-fire write slots in
         // this order).
@@ -354,22 +302,6 @@ impl VmInner {
         // Non-UIEvent specialized constructor shapes.  Chain to
         // `core` directly — these don't inherit `view` / `detail`
         // since their WebIDL interfaces extend Event, not UIEvent.
-        let promise_rejection_event = extend(
-            self,
-            core,
-            &[self.well_known.promise, self.well_known.reason],
-        );
-        let error_event = extend(
-            self,
-            core,
-            &[
-                self.well_known.message,
-                self.well_known.filename,
-                self.well_known.lineno,
-                self.well_known.colno,
-                self.well_known.error,
-            ],
-        );
         let pop_state_event = extend(self, core, &[self.well_known.state]);
 
         // D-10 events-misc constructor shapes.
@@ -382,15 +314,6 @@ impl VmInner {
             self,
             core,
             &[self.well_known.new_state, self.well_known.old_state],
-        );
-        let progress_event = extend(
-            self,
-            core,
-            &[
-                self.well_known.length_computable,
-                self.well_known.loaded,
-                self.well_known.total,
-            ],
         );
         // BeforeUnloadEvent shape stays at isTrusted — `returnValue` is a
         // mutable prototype accessor backed by an internal slot, not an
@@ -410,11 +333,11 @@ impl VmInner {
                 interface: EventInterface::Animation,
             },
             message: EventLayout {
-                shape: message,
+                shape: core,
                 interface: EventInterface::Message,
             },
             close_event: EventLayout {
-                shape: close_event,
+                shape: core,
                 interface: EventInterface::Close,
             },
             media_query_list_event: EventLayout {
@@ -458,11 +381,11 @@ impl VmInner {
                 interface: EventInterface::Input,
             },
             promise_rejection_event: EventLayout {
-                shape: promise_rejection_event,
+                shape: core,
                 interface: EventInterface::PromiseRejection,
             },
             error_event: EventLayout {
-                shape: error_event,
+                shape: core,
                 interface: EventInterface::ErrorEvent,
             },
             pop_state_event: EventLayout {
@@ -490,7 +413,7 @@ impl VmInner {
                 interface: EventInterface::Clipboard,
             },
             progress_event: EventLayout {
-                shape: progress_event,
+                shape: core,
                 interface: EventInterface::Progress,
             },
             before_unload_event: EventLayout {

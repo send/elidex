@@ -14,7 +14,6 @@ fn response(url: &Url, content_type: &str, body: &'static str) -> (Url, Result<R
             version: HttpVersion::H1,
             url_list: vec![url.clone()],
             is_redirect_tainted: false,
-            credentialed_network: false,
         }),
     )
 }

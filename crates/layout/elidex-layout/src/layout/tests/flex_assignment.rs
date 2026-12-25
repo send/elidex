@@ -371,10 +371,6 @@ fn empty_and_depth_limited_boxes_keep_assigned_zero_and_signed_edges() {
                         width: Some(0.0),
                         height: Some(20.0),
                     },
-                    definite_for_percentages: Size {
-                        width: true,
-                        height: true,
-                    },
                     margin: EdgeSizes {
                         left: Some(5.0),
                         right: Some(0.0),

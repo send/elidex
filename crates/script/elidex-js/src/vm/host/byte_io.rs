@@ -10,7 +10,7 @@
 //!   writes are O(N) total bytes touched, not O(N²).
 //!
 //! Cross-subsystem callers (`fetch` HTTP handoff,
-//! `body_mixin::take_body_bytes`, `structured_clone`,
+//! `body_mixin::take_body_bytes`, `serialized_value`,
 //! `array_buffer::array_buffer_view_bytes`) take an owned snapshot
 //! *at the boundary* from the backing `Vec<u8>` — by `clone`,
 //! `remove`, or sub-range `to_vec`, depending on whether the

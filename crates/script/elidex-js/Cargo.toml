@@ -76,6 +76,9 @@ unicode-ident = "1.0"
 # host globals (PR5a C6).  Workspace dep; the elidex-net crate
 # already owns the same entry.
 url = { workspace = true }
+# `ElementKind` and `ErrorName`, which the value model names with or without
+# `engine`.
+elidex-serialized-value = { workspace = true }
 elidex-script-session = { workspace = true, optional = true }
 elidex-ecs = { workspace = true, optional = true }
 elidex-css = { workspace = true, optional = true }
@@ -215,6 +218,7 @@ elidex-net = { workspace = true, features = ["test-hooks"] }
 # Page fixtures parsed by both parser tiers (C0b T3: an initial-HTML
 # parse leaves nodes the fragment path does not).
 elidex-html-parser = { workspace = true }
+static_assertions.workspace = true
 
 # Event-object construction throughput (PR3.6) — measures the per-
 # dispatch cost of `create_event_object` for each EventPayload variant.
@@ -231,6 +235,14 @@ required-features = ["engine"]
 # bench's own module docstring for the cost-thresholds the gate uses.
 [[bench]]
 name = "dom_collection"
+harness = false
+required-features = ["engine"]
+
+# What storing and reading a value costs through IndexedDB, to compare two
+# builds run in turn (docs/plans/2026-12-serialized-value-and-idb-storage.md
+# §4.7).
+[[bench]]
+name = "idb_put_get"
 harness = false
 required-features = ["engine"]
 

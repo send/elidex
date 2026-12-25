@@ -105,7 +105,6 @@ fn an_initial_iframe_resolves_against_the_url_an_initial_script_pushed() {
             version: elidex_net::HttpVersion::H1,
             url_list: vec![at.clone()],
             is_redirect_tainted: false,
-            credentialed_network: false,
         };
         (at.clone(), Ok(response))
     };

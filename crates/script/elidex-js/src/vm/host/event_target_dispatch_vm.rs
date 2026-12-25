@@ -18,6 +18,7 @@
 
 #![cfg(feature = "engine")]
 
+use crate::vm::event_state::EventData;
 use elidex_plugin::EventPhase;
 use elidex_script_session::event_dispatch::phases::{run_phases, Checkpoint, PhaseDriver};
 use elidex_script_session::event_dispatch::ListenerPlanEntry;
@@ -281,25 +282,16 @@ pub(super) fn fire_vm_event(
         });
     }
 
-    fire_vm_event_unchecked(ctx, target_id, type_sid, init, shape, payload_slots)
+    let event_id = ctx.vm.ua_event(type_sid, init, shape, payload_slots);
+    dispatch_observed_event(ctx, target_id, event_id)
 }
 
-/// The build-and-dispatch half of [`fire_vm_event`], WITHOUT the
-/// `vm_path_has_listener` gate.  The caller MUST already have confirmed an
-/// observer on `target_id` for `type_sid` — the lazy-alloc invariant is then
-/// honored at that earlier point, letting a gated caller build an expensive
-/// payload (a `MessageEvent`'s Blob / ArrayBuffer `data`) only once it knows
-/// the event will fire.  [`fire_vm_message_event`] is that gated entry; every
-/// other UA-fire caller goes through [`fire_vm_event`], which gates.
-fn fire_vm_event_unchecked(
+/// The caller has already checked for a listener before building the event.
+fn dispatch_observed_event(
     ctx: &mut NativeContext<'_>,
     target_id: ObjectId,
-    type_sid: StringId,
-    init: EventInit,
-    shape: EventLayout,
-    payload_slots: Vec<PropertyValue>,
+    event_id: ObjectId,
 ) -> Result<VmDispatchOutcome, VmError> {
-    let event_id = ctx.vm.ua_event(type_sid, init, shape, payload_slots);
     ctx.vm.dispatched_events.insert(event_id);
     let result = dispatch_vm_event(ctx, event_id, target_id);
     ctx.vm.dispatched_events.remove(&event_id);
@@ -328,7 +320,7 @@ pub(super) fn fire_vm_message_event(
     // Lazy gate on the raw `event_type` (`&str`) up-front — MessageEvents are
     // non-bubbling, and no StringPool intern is needed to decide whether to
     // fire.  An unobserved target returns here having interned / allocated
-    // nothing; `fire_vm_event_unchecked` then avoids a redundant second walk.
+    // nothing; `dispatch_observed_event` then avoids a redundant second walk.
     if !vm_path_has_listener(ctx.vm, target_id, event_type, false) {
         return Ok(false);
     }
@@ -349,7 +341,7 @@ pub(super) fn fire_vm_message_event(
     // Build `data` now that an observer is confirmed: a cheap interned string
     // for text / SSE, or a fresh Blob / ArrayBuffer for binary.  It may have
     // no other live root, so pin it across the `ports` Array allocation;
-    // `fire_vm_event_unchecked` then re-roots both Object payload slots across
+    // `typed_event` then roots both the data and the ports array across
     // its own event alloc (no GC-triggering work runs in between).
     let data = build_data(ctx);
     let ports_arr = {
@@ -359,20 +351,22 @@ pub(super) fn fire_vm_message_event(
         }
         frame.create_array_object(Vec::new())
     };
-    let payload = vec![
-        PropertyValue::Data(data),
-        PropertyValue::Data(JsValue::String(origin_sid)),
-        PropertyValue::Data(JsValue::String(last_event_id_sid)),
-        PropertyValue::Data(JsValue::Null), // source
-        PropertyValue::Data(JsValue::Object(ports_arr)),
-    ];
+    let payload = EventData::Message {
+        fields: elidex_plugin::MessageEventData {
+            data,
+            origin: origin_sid,
+            last_event_id: last_event_id_sid,
+        },
+        source: JsValue::Null,
+        ports: JsValue::Object(ports_arr),
+    };
     let init = EventInit {
         bubbles: false,
         cancelable: false,
         composed: false,
     };
-    fire_vm_event_unchecked(ctx, target_id, type_sid, init, shape, payload)
-        .map(|o| !o.not_prevented)
+    let event_id = ctx.vm.typed_event(None, type_sid, init, shape, payload);
+    dispatch_observed_event(ctx, target_id, event_id).map(|o| !o.not_prevented)
 }
 
 /// UA-fire a `CloseEvent("close", {code, reason, wasClean})` at a `VmObject`
@@ -401,18 +395,18 @@ pub(super) fn fire_vm_close_event(
         .as_ref()
         .expect("precomputed_event_shapes built during VM init")
         .close_event;
-    let payload = vec![
-        PropertyValue::Data(JsValue::Number(f64::from(code))),
-        PropertyValue::Data(JsValue::String(reason_sid)),
-        PropertyValue::Data(JsValue::Boolean(was_clean)),
-    ];
+    let payload = EventData::Close(elidex_plugin::CloseEventData {
+        code,
+        reason: reason_sid,
+        was_clean,
+    });
     let init = EventInit {
         bubbles: false,
         cancelable: false,
         composed: false,
     };
-    fire_vm_event_unchecked(ctx, target_id, type_sid, init, shape, payload)
-        .map(|o| !o.not_prevented)
+    let event_id = ctx.vm.typed_event(None, type_sid, init, shape, payload);
+    dispatch_observed_event(ctx, target_id, event_id).map(|o| !o.not_prevented)
 }
 
 /// UA-fire a `ProgressEvent(type, {lengthComputable, loaded, total})` at a
@@ -441,9 +435,9 @@ pub(super) fn fire_vm_progress_event(
     total: f64,
 ) -> Result<bool, VmError> {
     // Lazy gate up-front (ProgressEvents are non-bubbling) so an unobserved
-    // `FileReader` skips the `payload` Vec allocation below; the gate's
+    // `FileReader` skips building the event; the gate's
     // `get_utf8` type `String` is the only remaining transient.
-    // `fire_vm_event_unchecked` then runs the single observer walk for
+    // `dispatch_observed_event` then runs the single observer walk for
     // confirmed-observed targets.
     let type_str = ctx.vm.strings.get_utf8(type_sid);
     if !vm_path_has_listener(ctx.vm, target_id, &type_str, false) {
@@ -455,18 +449,18 @@ pub(super) fn fire_vm_progress_event(
         .as_ref()
         .expect("precomputed_event_shapes built during VM init")
         .progress_event;
-    let payload = vec![
-        PropertyValue::Data(JsValue::Boolean(length_computable)),
-        PropertyValue::Data(JsValue::Number(loaded)),
-        PropertyValue::Data(JsValue::Number(total)),
-    ];
+    let payload = EventData::Progress(elidex_plugin::ProgressEventData {
+        length_computable,
+        loaded,
+        total,
+    });
     let init = EventInit {
         bubbles: false,
         cancelable: false,
         composed: false,
     };
-    fire_vm_event_unchecked(ctx, target_id, type_sid, init, shape, payload)
-        .map(|o| !o.not_prevented)
+    let event_id = ctx.vm.typed_event(None, type_sid, init, shape, payload);
+    dispatch_observed_event(ctx, target_id, event_id).map(|o| !o.not_prevented)
 }
 
 /// UA-fire a plain `Event` of `type_sid` at a `VmObject` target — the

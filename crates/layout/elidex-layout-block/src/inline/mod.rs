@@ -133,6 +133,7 @@ pub fn layout_inline_context(
         Some(containing_inline_size),
         parent_entity,
         None,
+        None,
         content_origin,
         env,
         None,
@@ -143,7 +144,8 @@ pub fn layout_inline_context(
 ///
 /// `inline_reference` is the inline size of the container if it is definite, for percentages
 /// of the margins and padding of inline boxes. `containing_block_size` is its block size if
-/// that is definite, for percentages of the atomic inline-level boxes.
+/// that is definite, for percentages of the atomic inline-level boxes. `known_block_size` is
+/// that size also where it is not definite, for the space of those boxes.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn layout_inline_context_fragmented(
     dom: &mut EcsDom,
@@ -152,6 +154,7 @@ pub fn layout_inline_context_fragmented(
     inline_reference: Option<f32>,
     parent_entity: Entity,
     containing_block_size: Option<f32>,
+    known_block_size: Option<f32>,
     content_origin: Point,
     env: &crate::LayoutEnv<'_>,
     frag_constraint: Option<&InlineFragConstraint>,
@@ -210,6 +213,7 @@ pub fn layout_inline_context_fragmented(
         &mut items,
         containing_inline_size,
         containing_block_size,
+        known_block_size,
         content_origin,
         env,
         flow,

@@ -109,6 +109,21 @@ pub(crate) enum EventData {
     Input(elidex_plugin::InputEventData<StringId>, JsValue),
     Composition(elidex_plugin::CompositionEventData<StringId>),
     Clipboard(JsValue),
+    Message {
+        fields: elidex_plugin::MessageEventData<StringId, JsValue>,
+        source: JsValue,
+        ports: JsValue,
+    },
+    Error {
+        fields: elidex_plugin::ErrorEventData<StringId>,
+        error: JsValue,
+    },
+    Close(elidex_plugin::CloseEventData<StringId>),
+    Progress(elidex_plugin::ProgressEventData),
+    Rejection {
+        promise: JsValue,
+        reason: JsValue,
+    },
     Touch {
         lists: [ObjectId; 3],
         modifiers: elidex_plugin::TouchModifiers,
@@ -150,6 +165,45 @@ impl EventState {
             target: None,
             current: None,
             phase: elidex_plugin::EventPhase::None,
+        }
+    }
+}
+
+impl EventData {
+    /// Visit the same edges during publication and collection.
+    pub(crate) fn visit_values(&self, mut visit: impl FnMut(JsValue)) {
+        match self {
+            Self::Mouse(mouse) => {
+                if let MouseExtra::Drag(value) = mouse.extra {
+                    visit(value);
+                }
+            }
+            Self::Touch { lists, .. } => {
+                for &list in lists {
+                    visit(JsValue::Object(list));
+                }
+            }
+            Self::Input(_, value) | Self::Clipboard(value) | Self::Error { error: value, .. } => {
+                visit(*value);
+            }
+            Self::Message {
+                fields,
+                source,
+                ports,
+            } => {
+                visit(fields.data);
+                visit(*source);
+                visit(*ports);
+            }
+            Self::Rejection { promise, reason } => {
+                visit(*promise);
+                visit(*reason);
+            }
+            Self::None
+            | Self::Keyboard(_)
+            | Self::Composition(_)
+            | Self::Close(_)
+            | Self::Progress(_) => {}
         }
     }
 }

@@ -249,7 +249,6 @@ fn an_error_document_is_no_visit_and_has_no_origin() {
                 version: elidex_net::HttpVersion::H1,
                 url_list: vec![at.clone()],
                 is_redirect_tainted: false,
-                credentialed_network: false,
             }),
         )
     });

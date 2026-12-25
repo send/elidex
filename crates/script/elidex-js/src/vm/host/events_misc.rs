@@ -27,9 +27,9 @@
 //!
 //! ## Layering
 //!
-//! Engine-bound only — VM-side init-dict coercion + shape-resident
-//! own-data slot installation.  No DOM mutation / selector walking
-//! happens here; the only DOM-side concern is ToggleEvent dispatch
+//! Engine-bound only — VM-side init-dict coercion and event construction.
+//! No DOM mutation or selector walking happens here. The DOM handles
+//! ToggleEvent dispatch,
 //! which lives in `event_target_dispatch.rs::dispatch_toggle_event`
 //! and consumes the engine-indep `collect_open_details_by_name`
 //! walker for `<details>.name` multi-disclosure exclusion.
@@ -49,6 +49,7 @@ use super::events_extras::{
 use super::events_ui::{
     parse_mouse_event_members, parse_ui_event_init, register_descendant, MouseEventMembers,
 };
+use crate::vm::event_state::EventData;
 
 // ---------------------------------------------------------------------------
 // VmInner: registration glue
@@ -94,7 +95,7 @@ impl VmInner {
             self.well_known.composition_event_global,
             |vm, id| {
                 vm.composition_event_prototype = Some(id);
-                super::events_ui::attributes::install_composition(vm, id);
+                super::event_attributes::install_composition(vm, id);
             },
         );
     }
@@ -107,7 +108,7 @@ impl VmInner {
             self.well_known.clipboard_event_global,
             |vm, id| {
                 vm.clipboard_event_prototype = Some(id);
-                super::events_ui::attributes::install_clipboard(vm, id);
+                super::event_attributes::install_clipboard(vm, id);
             },
         );
     }
@@ -118,7 +119,10 @@ impl VmInner {
             "ProgressEvent",
             native_progress_event_constructor,
             self.well_known.progress_event_global,
-            |vm, id| vm.progress_event_prototype = Some(id),
+            |vm, id| {
+                vm.progress_event_prototype = Some(id);
+                super::event_attributes::install_progress(vm, id);
+            },
         );
     }
 
@@ -182,7 +186,10 @@ impl VmInner {
             "MessageEvent",
             native_message_event_constructor,
             self.well_known.message_event_global,
-            |vm, id| vm.message_event_prototype = Some(id),
+            |vm, id| {
+                vm.message_event_prototype = Some(id);
+                super::event_attributes::install_message(vm, id);
+            },
         );
     }
 
@@ -216,7 +223,7 @@ impl VmInner {
             self.well_known.wheel_event_global,
             |vm, id| {
                 vm.wheel_event_prototype = Some(id);
-                super::events_ui::attributes::install_wheel(vm, id);
+                super::event_attributes::install_wheel(vm, id);
                 for (sid, value) in constants {
                     vm.define_shaped_property(
                         id,
@@ -575,18 +582,14 @@ fn native_progress_event_constructor(
         .as_ref()
         .expect("precomputed_event_shapes missing")
         .progress_event;
-    let slots = vec![
-        PropertyValue::Data(JsValue::Boolean(length_computable)),
-        PropertyValue::Data(JsValue::Number(loaded)),
-        PropertyValue::Data(JsValue::Number(total)),
-    ];
-    let _proto = ctx
-        .vm
-        .progress_event_prototype
-        .expect("ProgressEvent.prototype must be registered before ctor");
+    let data = EventData::Progress(elidex_plugin::ProgressEventData {
+        length_computable,
+        loaded,
+        total,
+    });
     let id = ctx
         .vm
-        .create_fresh_event_object(this, type_sid, base, shape_id, slots, false, mode);
+        .typed_event(Some((this, mode)), type_sid, base, shape_id, data);
     Ok(JsValue::Object(id))
 }
 
@@ -657,6 +660,8 @@ fn native_message_event_constructor(
             let k_source = ctx.vm.well_known.source;
             let k_ports = ctx.vm.well_known.ports;
             let data_val = read_any(ctx, opts_id, k_data, JsValue::Null)?;
+            let mut data_root = ctx.vm.push_temp_root(data_val);
+            let ctx = &mut NativeContext::new_call(&mut data_root);
             let origin_sid = read_string(ctx, opts_id, k_origin)?;
             let last_sid = read_string(ctx, opts_id, k_last)?;
             // `source: MessageEventSource? = null` — `any` pass-through
@@ -665,6 +670,8 @@ fn native_message_event_constructor(
             // `ports: sequence<MessagePort> = []` — `any` pass-through;
             // missing key materialises a fresh empty Array via
             // `create_array_object` so `e.ports` is always Array-shaped.
+            let mut source_root = ctx.vm.push_temp_root(source_val);
+            let ctx = &mut NativeContext::new_call(&mut source_root);
             let ports_raw = ctx
                 .vm
                 .get_property_value(opts_id, PropertyKey::String(k_ports))?;
@@ -686,35 +693,24 @@ fn native_message_event_constructor(
                 JsValue::Object(arr),
             )
         };
-    // Reuses the UA-dispatch `message` shape — slot order
-    // (data, origin, lastEventId, source, ports) matches both the
-    // init dict order and the existing UA dispatch path.
     let shape_id = ctx
         .vm
         .precomputed_event_shapes
         .as_ref()
         .expect("precomputed_event_shapes missing")
         .message;
-    let slots = vec![
-        PropertyValue::Data(data_val),
-        PropertyValue::Data(JsValue::String(origin_sid)),
-        PropertyValue::Data(JsValue::String(last_event_id_sid)),
-        PropertyValue::Data(source_val),
-        PropertyValue::Data(ports_val),
-    ];
-    // Root the Object-flavoured slot values across allocation so a GC
-    // mid-`create_fresh_event_object` doesn't sweep them before they
-    // land in their slots.
-    let mut g0 = ctx.vm.push_temp_root(data_val);
-    let mut g1 = g0.push_temp_root(source_val);
-    let mut g = g1.push_temp_root(ports_val);
-    let _proto = g
-        .message_event_prototype
-        .expect("MessageEvent.prototype must be registered before ctor");
-    let id = g.create_fresh_event_object(this, type_sid, base, shape_id, slots, false, mode);
-    drop(g);
-    drop(g1);
-    drop(g0);
+    let data = EventData::Message {
+        fields: elidex_plugin::MessageEventData {
+            data: data_val,
+            origin: origin_sid,
+            last_event_id: last_event_id_sid,
+        },
+        source: source_val,
+        ports: ports_val,
+    };
+    let id = ctx
+        .vm
+        .typed_event(Some((this, mode)), type_sid, base, shape_id, data);
     Ok(JsValue::Object(id))
 }
 

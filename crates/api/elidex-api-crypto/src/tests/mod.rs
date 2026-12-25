@@ -13,6 +13,7 @@ mod hmac;
 mod hmac_ops;
 mod normalize;
 pub(crate) mod rsa;
+mod serialized;
 
 /// Deterministic key material for the AES / AES-KW ops tests, matching the
 /// `fill_random` closure contract of [`crate::ops::generate_key`].  The `Result`

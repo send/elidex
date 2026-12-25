@@ -27,6 +27,7 @@ pub(super) fn layout_atomic_items(
     items: &mut [InlineItem],
     containing_inline_size: f32,
     containing_block_size: Option<f32>,
+    known_block_size: Option<f32>,
     content_origin: Point,
     env: &crate::LayoutEnv<'_>,
     flow: elidex_plugin::WritingModeContext,
@@ -36,7 +37,9 @@ pub(super) fn layout_atomic_items(
     let (containing, containing_width_definite) = if is_vertical {
         (
             CssSize::definite(
-                containing_block_size.unwrap_or(containing_inline_size),
+                containing_block_size
+                    .or(known_block_size)
+                    .unwrap_or(containing_inline_size),
                 containing_inline_size,
             ),
             containing_block_size.is_some(),
@@ -59,7 +62,7 @@ pub(super) fn layout_atomic_items(
         } = item
         {
             let input = crate::LayoutInput {
-                available_height_if_indefinite: None,
+                available_height_if_indefinite: known_block_size.filter(|_| !is_vertical),
                 basis: crate::PercentageBasis::new(
                     containing_width_definite.then_some(containing.width),
                     containing.height,

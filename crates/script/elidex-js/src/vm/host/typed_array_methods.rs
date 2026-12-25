@@ -32,8 +32,8 @@
 use super::super::coerce;
 use super::super::shape;
 use super::super::value::{
-    ArrayIterState, ElementKind, JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey,
-    PropertyStorage, VmError,
+    element_kind_index, ArrayIterState, ElementKind, ElementKindExt, JsValue, NativeContext,
+    Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, VmError,
 };
 use super::super::VmInner;
 use super::typed_array::{read_element_raw, write_element_raw};
@@ -83,7 +83,7 @@ fn alloc_typed_array_view(
 /// finishes); the `or` chain keeps that startup window sound without
 /// a callsite-level guard.
 pub(super) fn subclass_prototype_for(vm: &VmInner, ek: ElementKind) -> Option<ObjectId> {
-    vm.subclass_array_prototypes[ek.index()].or(vm.typed_array_prototype)
+    vm.subclass_array_prototypes[element_kind_index(ek)].or(vm.typed_array_prototype)
 }
 
 // ---------------------------------------------------------------------------

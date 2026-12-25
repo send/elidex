@@ -182,6 +182,7 @@ pub fn fill_columns_sequential(
             dom,
             children,
             &col_input,
+            None,
             env.env.dispatch,
             true, // Each column establishes a BFC
             env.parent_entity,
@@ -371,6 +372,7 @@ fn probe_total_height(dom: &mut EcsDom, children: &[Entity], env: &ColumnFillEnv
         dom,
         children,
         &col_input,
+        None,
         env.env.dispatch,
         true,
         env.parent_entity,
