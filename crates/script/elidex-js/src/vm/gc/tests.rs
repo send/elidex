@@ -149,7 +149,6 @@ fn gc_traces_function_upvalues() {
             func_id: super::super::value::FuncId(0),
             upvalue_ids: vec![uv_id].into(),
             this_mode: super::super::value::ThisMode::Strict,
-            name: None,
             this_env: None,
             instance_elements: None,
         }),

@@ -34,9 +34,10 @@ fn require_callable_this(ctx: &NativeContext<'_>, this: JsValue) -> Result<Objec
 /// surrogates that may appear in user-defined function names.
 fn function_display_name_u16(ctx: &NativeContext<'_>, kind: &ObjectKind) -> Vec<u16> {
     match kind {
-        ObjectKind::Function(fo) => fo
-            .name
-            .map_or_else(Vec::new, |n| ctx.vm.strings.get(n).to_vec()),
+        ObjectKind::Function(fo) => {
+            let name = ctx.vm.initial_function_name(fo.func_id);
+            ctx.vm.strings.get(name).to_vec()
+        }
         ObjectKind::NativeFunction(nf) => ctx.vm.strings.get(nf.name).to_vec(),
         _ => Vec::new(),
     }
@@ -197,9 +198,10 @@ fn internal_function_length(ctx: &NativeContext<'_>, target_id: ObjectId) -> usi
 
 fn internal_function_name_u16(ctx: &NativeContext<'_>, target_id: ObjectId) -> Vec<u16> {
     match &ctx.get_object(target_id).kind {
-        ObjectKind::Function(fo) => fo
-            .name
-            .map_or_else(Vec::new, |n| ctx.vm.strings.get(n).to_vec()),
+        ObjectKind::Function(fo) => {
+            let name = ctx.vm.initial_function_name(fo.func_id);
+            ctx.vm.strings.get(name).to_vec()
+        }
         ObjectKind::NativeFunction(nf) => ctx.vm.strings.get(nf.name).to_vec(),
         _ => Vec::new(),
     }

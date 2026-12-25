@@ -798,7 +798,8 @@ impl VmInner {
         let generator = compiled.is_generator && !compiled.is_async;
         let is_class_ctor = compiled.is_class_ctor;
         let observes_this_environment = compiled.observes_this_environment;
-        let name = compiled.name.clone();
+        let length = compiled.length;
+        let name = self.initial_function_name(func_id);
 
         // The captured upvalues, collected straight into the shared slice; an
         // empty one needs no allocation.
@@ -855,11 +856,15 @@ impl VmInner {
             super::value::ThisMode::Strict
         };
 
+        // What the allocations below may collect around: the upvalue cells and
+        // the this-environment record are held by the current frame, the name
+        // is an interned string, and the prototype object is on the VM stack
+        // until the function object, which takes its place there, refers to it.
+        //
         // An arrow that observes the this-environment (the compiler's flag,
         // `false` for every non-arrow function) shares the enclosing
         // record (a function's, or the script / eval entry frame's): box it
-        // now (or reuse the cell).  The cell is
-        // held by the frame before the function object's allocation below.
+        // now (or reuse the cell).
         let this_env = if observes_this_environment {
             debug_assert!(
                 is_arrow,
@@ -870,14 +875,28 @@ impl VmInner {
             None
         };
 
-        let name_id = name.map(|n| self.strings.intern(&n));
+        // ECMA-262 §10.2.5 MakeConstructor.  A generator's prototype object
+        // inherits %GeneratorPrototype% and has no `constructor` (§15.5.4).
+        let prototype = (!is_arrow).then(|| {
+            let prototype = self.alloc_object(super::value::Object {
+                kind: ObjectKind::Ordinary,
+                storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
+                prototype: if generator {
+                    self.generator_prototype
+                } else {
+                    self.object_prototype
+                },
+                extensible: true,
+            });
+            self.stack.push(JsValue::Object(prototype));
+            prototype
+        });
 
         let func_obj = self.alloc_object(super::value::Object {
             kind: ObjectKind::Function(super::value::FunctionObject {
                 func_id,
                 upvalue_ids,
                 this_mode,
-                name: name_id,
                 this_env,
                 instance_elements: None,
             }),
@@ -886,56 +905,42 @@ impl VmInner {
             extensible: true,
         });
 
-        // Root the closure before allocating its prototype.
-        self.stack.push(JsValue::Object(func_obj));
-        if !is_arrow {
-            self.install_closure_prototype(func_obj, generator, is_class_ctor);
-        }
-        Ok(())
-    }
-
-    // ECMA-262 §15.5.4. The per-function generator prototype inherits
-    // %GeneratorPrototype% without an ordinary constructor backlink.
-    fn install_closure_prototype(
-        &mut self,
-        func_obj: super::value::ObjectId,
-        generator: bool,
-        is_class_ctor: bool,
-    ) {
-        let obj_proto = if generator {
-            self.generator_prototype
-        } else {
-            self.object_prototype
+        // The slots in shape order (§10.2.10, §10.2.9, §10.2.5).
+        let length = PropertyValue::Data(JsValue::Number(f64::from(length)));
+        let name = PropertyValue::Data(JsValue::String(name));
+        let Some(prototype) = prototype else {
+            self.define_with_precomputed_shape(
+                func_obj,
+                super::shape::CLOSURE_SHAPE,
+                vec![length, name],
+            );
+            self.stack.push(JsValue::Object(func_obj));
+            return Ok(());
         };
-        let proto_obj = self.alloc_object(super::value::Object {
-            kind: ObjectKind::Ordinary,
-            storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
-            prototype: obj_proto,
-            extensible: true,
-        });
+        self.define_with_precomputed_shape(
+            func_obj,
+            if is_class_ctor {
+                super::shape::CLASS_SHAPE
+            } else {
+                super::shape::CLOSURE_WITH_PROTOTYPE_SHAPE
+            },
+            vec![
+                length,
+                name,
+                PropertyValue::Data(JsValue::Object(prototype)),
+            ],
+        );
         if !generator {
-            let ctor_key = PropertyKey::String(self.well_known.constructor);
-            self.define_shaped_property(
-                proto_obj,
-                ctor_key,
-                PropertyValue::Data(JsValue::Object(func_obj)),
-                super::shape::PropertyAttrs::METHOD,
+            self.define_with_precomputed_shape(
+                prototype,
+                super::shape::PROTOTYPE_OBJECT_SHAPE,
+                vec![PropertyValue::Data(JsValue::Object(func_obj))],
             );
         }
-        // Set .prototype on the function object: non-enumerable,
-        // non-configurable, and writable except for a class (ECMA-262
-        // §10.2.5 MakeConstructor; §15.7.14 passes `writablePrototype`
-        // false).
-        let proto_key = PropertyKey::String(self.well_known.prototype);
-        self.define_shaped_property(
-            func_obj,
-            proto_key,
-            PropertyValue::Data(JsValue::Object(proto_obj)),
-            if is_class_ctor {
-                super::shape::PropertyAttrs::BUILTIN
-            } else {
-                super::shape::PropertyAttrs::WRITABLE_HIDDEN
-            },
-        );
+        *self
+            .stack
+            .last_mut()
+            .expect("the prototype object was pushed above") = JsValue::Object(func_obj);
+        Ok(())
     }
 }

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use super::value::{self, JsValue, NativeContext, Object, ObjectId, ObjectKind, StringId, VmError};
 use super::{coerce, frame, shape, VmInner};
-use crate::bytecode::compiled::{CompiledFunction, Constant};
+use crate::bytecode::compiled::{CompiledFunction, Constant, FunctionName};
 use value::{FuncId, NativeFunction, UpvalueId};
 
 impl VmInner {
@@ -149,7 +149,8 @@ impl VmInner {
     /// transition walk.
     ///
     /// Used by hot paths where the final property layout is fixed at
-    /// VM creation time (e.g. event objects via `PrecomputedEventShapes`):
+    /// VM creation time (function objects, and event objects via
+    /// `PrecomputedEventShapes`):
     /// allocate the object at `ROOT_SHAPE` with an empty slot vec,
     /// then call this API once with the precomputed terminal shape and
     /// the pre-assembled slot values.  Replaces ~N `define_shaped_property`
@@ -176,13 +177,6 @@ impl VmInner {
     /// caller should only route objects that have never left
     /// `Shaped` (freshly-allocated event objects never transition to
     /// Dictionary).
-    //
-    // Engine-feature gated — the sole consumer is
-    // `host::events::create_event_object`, which is itself engine-only
-    // (no DOM events to dispatch in non-engine builds).  A future
-    // non-engine caller can relax this, but for now it keeps the
-    // non-engine build free of dead-code warnings.
-    #[cfg(feature = "engine")]
     pub(crate) fn define_with_precomputed_shape(
         &mut self,
         obj_id: ObjectId,
@@ -426,6 +420,10 @@ impl VmInner {
         self.compiled_functions.push(func);
         let mut parent = first;
         while parent < self.compiled_functions.len() {
+            let name = &mut self.compiled_functions[parent].name;
+            if let FunctionName::Source(units) = name {
+                *name = FunctionName::Interned(self.strings.intern_utf16(units));
+            }
             for index in 0..self.compiled_functions[parent].constants.len() {
                 let id = FuncId(self.compiled_functions.len() as u32);
                 let constant = &mut self.compiled_functions[parent].constants[index];
@@ -441,6 +439,16 @@ impl VmInner {
             parent += 1;
         }
         FuncId(first as u32)
+    }
+
+    /// The `name` the function objects of `id` are created with: what
+    /// `Function.prototype.toString` and the class call error show.
+    #[inline]
+    pub(crate) fn initial_function_name(&self, id: FuncId) -> StringId {
+        match self.get_compiled(id).name {
+            FunctionName::Interned(name) => name,
+            FunctionName::Source(_) => unreachable!("register_function interns every name"),
+        }
     }
 
     /// Get a reference to a compiled function.
