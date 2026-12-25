@@ -70,7 +70,6 @@ pub(crate) fn eval_bool(source: &str) -> bool {
 /// suites under `tests_websocket` / `tests_event_source` /
 /// `tests_realtime` bind once per `with_*_vm` and then evaluate many
 /// scripts against the same VM).
-#[cfg(feature = "engine")]
 pub(crate) fn assert_eval_number(vm: &mut Vm, src: &str, expected: f64) {
     match vm.eval(src).unwrap() {
         JsValue::Number(n) => assert!(
@@ -83,7 +82,6 @@ pub(crate) fn assert_eval_number(vm: &mut Vm, src: &str, expected: f64) {
 
 /// `vm.eval(src)` and assert the result is `String(expected)`.
 /// Companion to [`assert_eval_number`].
-#[cfg(feature = "engine")]
 pub(crate) fn assert_eval_string(vm: &mut Vm, src: &str, expected: &str) {
     match vm.eval(src).unwrap() {
         JsValue::String(id) => assert_eq!(vm.get_string(id), expected, "src: {src}"),
@@ -283,13 +281,18 @@ pub(crate) const POOL: &str =
 
 /// Arm one collection at the `k`-th `alloc_object` of the next evaluation.
 pub(crate) fn arm_gc_at_alloc(vm: &mut Vm, k: usize) {
+    arm_gc_at_alloc_in(&mut vm.inner, k);
+}
+
+/// [`arm_gc_at_alloc`] for a native, which has the `VmInner` only.
+pub(crate) fn arm_gc_at_alloc_in(vm: &mut super::super::VmInner, k: usize) {
     assert!(k >= 1);
     if k == 1 {
-        vm.inner.force_gc_before_next_alloc = true;
+        vm.force_gc_before_next_alloc = true;
     } else {
         // alloc i (1-based) collects iff (i-1)·E + E >= k·E, i.e. i >= k.
-        vm.inner.gc_bytes_since_last = 0;
-        vm.inner.gc_threshold = k * super::super::VmInner::object_alloc_estimate();
+        vm.gc_bytes_since_last = 0;
+        vm.gc_threshold = k * super::super::VmInner::object_alloc_estimate();
     }
 }
 

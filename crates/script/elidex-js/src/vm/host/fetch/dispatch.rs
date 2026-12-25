@@ -7,8 +7,6 @@
 //! headers; injects the `init.cache` mode's spec
 //! `Cache-Control` / `Pragma` defaults.
 
-use std::sync::Arc;
-
 use bytes::Bytes;
 use elidex_plugin::SecurityOrigin;
 use url::Url;
@@ -62,23 +60,22 @@ pub(super) fn build_net_request(
     // Case 1: input is a Request instance — start with its state.
     if let JsValue::Object(obj_id) = input {
         if matches!(ctx.vm.get_object(obj_id).kind, ObjectKind::Request) {
-            let (mut method, url, mut headers, base_body, base_state) =
-                request_base_from_vm(ctx, obj_id)?;
+            let (mut method, url, mut headers, base_state) = request_base_from_vm(ctx, obj_id)?;
             if let Some(m) = overrides.method {
                 method = m;
             }
             if let Some(h) = overrides.headers {
                 headers = h;
             }
-            // Tri-state body resolution (R25.3): `None` preserves
-            // the source Request's body; `Some(None)` clears it;
-            // `Some(Some(b))` replaces.
-            let final_body: Option<Bytes> = match overrides.body {
-                None => base_body,
-                Some(None) => None,
-                Some(Some(b)) => Some(b),
+            // Fetch #dom-global-fetch step 2 invokes #dom-request steps 34–41.
+            let has_input = super::super::body_mixin::has_body(ctx.vm, obj_id);
+            reject_get_head_with_body(&method, overrides.body.is_some() || has_input)?;
+            let final_body = match overrides.body {
+                None if has_input => Some(Bytes::from(super::super::body_mixin::take_bytes(
+                    ctx.vm, obj_id,
+                )?)),
+                other => other,
             };
-            reject_get_head_with_body(&method, final_body.is_some())?;
             apply_default_content_type(&mut headers, overrides.body_ct_default.as_deref());
             let mode = overrides.mode.unwrap_or(base_state.mode);
             let credentials = overrides.credentials.unwrap_or(base_state.credentials);
@@ -91,6 +88,7 @@ pub(super) fn build_net_request(
                 request_url: url.clone(),
                 request_origin: Some(doc_origin.clone()),
                 request_mode: mode,
+                credentials,
                 redirect_mode: redirect,
             };
             let mut request = elidex_net::Request {
@@ -104,7 +102,7 @@ pub(super) fn build_net_request(
                 mode,
             };
             attach_default_origin(&mut request);
-            attach_default_referer(&ctx.vm.navigation.current_url, &mut request);
+            attach_default_referer(ctx.vm.referrer_source().as_ref(), &mut request);
             return Ok((request, cors_meta));
         }
     }
@@ -118,12 +116,7 @@ pub(super) fn build_net_request(
         ))
     })?;
     let method = overrides.method.unwrap_or_else(|| "GET".to_string());
-    // URL-input path has no base body; the tri-state's outer
-    // `Some(None)` / `None` both yield "no body".
-    let final_body: Option<Bytes> = match overrides.body {
-        None | Some(None) => None,
-        Some(Some(b)) => Some(b),
-    };
+    let final_body = overrides.body;
     reject_get_head_with_body(&method, final_body.is_some())?;
     let mut headers = overrides.headers.unwrap_or_default();
     apply_default_content_type(&mut headers, overrides.body_ct_default.as_deref());
@@ -142,6 +135,7 @@ pub(super) fn build_net_request(
         request_url: url.clone(),
         request_origin: Some(doc_origin.clone()),
         request_mode: mode,
+        credentials,
         redirect_mode: redirect,
     };
     let mut request = elidex_net::Request {
@@ -155,7 +149,7 @@ pub(super) fn build_net_request(
         mode,
     };
     attach_default_origin(&mut request);
-    attach_default_referer(&ctx.vm.navigation.current_url, &mut request);
+    attach_default_referer(ctx.vm.referrer_source().as_ref(), &mut request);
     Ok((request, cors_meta))
 }
 
@@ -375,14 +369,13 @@ fn attach_default_origin(request: &mut elidex_net::Request) {
 /// - HTTPS → HTTP (TLS downgrade) → no header.
 /// - Non-HTTP/HTTPS source or target → no header.
 ///
-/// **Opaque-origin note** (deferred → `#11-referrer-policy`): this path
-/// derives the Referer from the tuple `source` URL, so a sandboxed
-/// (opaque-origin) document that now sends `Origin: null` (S5-4d) still
-/// emits a tuple `Referer`.  NOT an S5-4d regression — the Referer
-/// leaked identically pre-S5-4d and the Origin isolation is a strict
-/// improvement; suppressing an opaque origin's Referer is the
-/// referrer-policy surface's concern, tracked by that slot.
-fn attach_default_referer(source: &Url, request: &mut elidex_net::Request) {
+/// `source` is the request's referrer source (Referrer Policy §8.3 *Determine
+/// request's Referrer* step 3, "client"; `VmInner::referrer_source`): in a
+/// Window whose Document has an opaque origin there is none (step 2.2), and an
+/// iframe `srcdoc` document gives the URL of its nearest container document
+/// that is not `srcdoc` (steps 2.3 and 2.4). Of step 8, one policy is applied
+/// here; the others are `#11-referrer-policy`'s.
+fn attach_default_referer(source: Option<&Url>, request: &mut elidex_net::Request) {
     const REFERER: &str = "Referer";
     let already_set = request
         .headers
@@ -391,7 +384,7 @@ fn attach_default_referer(source: &Url, request: &mut elidex_net::Request) {
     if already_set {
         return;
     }
-    if let Some(value) = compute_default_referer(source, &request.url) {
+    if let Some(value) = source.and_then(|source| compute_default_referer(source, &request.url)) {
         request.headers.push((REFERER.to_string(), value));
     }
 }
@@ -443,25 +436,12 @@ fn reject_get_head_with_body(method: &str, has_body: bool) -> Result<(), VmError
     Ok(())
 }
 
-/// Extract the `(method, url, headers, body, base_state)`
-/// tuple from a VM `Request` instance.  Used as the base for the
-/// Request-input path of `fetch()` before `init` overrides are
-/// layered on.  Returns `body: Option<Bytes>` where `None` means
-/// "the source Request has no body at all" (key absent in
-/// `body_data`) and `Some(bytes)` means "has body with these
-/// bytes" (possibly empty).  The presence distinction matters
-/// for the WHATWG Fetch §5.3 step 40 GET/HEAD-without-body check
-/// (R25.1): a cloned Request whose source has no body may switch
-/// to `GET`/`HEAD` freely, but one whose source carries a body
-/// cannot.  `base_state` carries the source's `mode` /
-/// `credentials` / `redirect` enums so `init.*` overrides on
-/// `fetch(req, init)` can replace them per WHATWG Fetch §5.1
-/// step 12.
+/// Snapshot Request metadata. Its body is transferred only after validation.
 #[allow(clippy::type_complexity)] // tuple is private return shape; refactoring would not improve clarity
 fn request_base_from_vm(
     ctx: &NativeContext<'_>,
     obj_id: ObjectId,
-) -> Result<(String, Url, Vec<(String, String)>, Option<Bytes>, BaseState), VmError> {
+) -> Result<(String, Url, Vec<(String, String)>, BaseState), VmError> {
     let state = ctx
         .vm
         .request_states
@@ -495,28 +475,13 @@ fn request_base_from_vm(
         })
         .unwrap_or_default();
 
-    // Snapshot the body bytes into an `Arc<[u8]>` so they can be
-    // handed to `Bytes::from_owner` (whose owner bound is
-    // `Send + Sync + 'static`).  The snapshot semantics match the
-    // spec — once `fetch()` extracts the request body, subsequent
-    // VM-side mutations through the same `body_data` entry must
-    // not propagate to the in-flight HTTP request.  The previous
-    // `Arc::clone(arc)` zero-copy handoff happened to deliver the
-    // same observable behaviour because the engine cloned-and-
-    // reinstalled an `Arc` on every TypedArray write; with owned
-    // `Vec<u8>` storage the snapshot must be explicit.
-    let body = ctx.vm.body_data.get(&obj_id).map(|bytes| {
-        let arc: Arc<[u8]> = Arc::from(bytes.as_slice());
-        Bytes::from_owner(arc)
-    });
-
-    Ok((method, url, headers, body, base_state))
+    Ok((method, url, headers, base_state))
 }
 
 /// `mode` / `credentials` / `redirect` / `cache` carried over
 /// from a source `Request` into [`build_net_request`]'s
 /// Request-input path.  Returned alongside the URL/method/
-/// headers/body tuple from [`request_base_from_vm`] so the
+/// headers tuple from [`request_base_from_vm`] so the
 /// caller can layer `init.*` overrides on top.
 struct BaseState {
     mode: RequestMode,
@@ -530,16 +495,7 @@ struct BaseState {
 /// Method and headers are plain `Option<_>` — `None` means absent,
 /// `Some(_)` means explicit.
 ///
-/// The body slot is **tri-state** (R25.3):
-/// - outer `None` — `init.body` was absent; preserve the base
-///   Request's body (for the Request-input path) or use `None`
-///   (URL-input path).
-/// - `Some(None)` — `init.body` was explicitly `null`; clear any
-///   base body.  The final Request has no body.
-/// - `Some(Some(b))` — `init.body` was an explicit value; replace
-///   with `b`.  Any non-`null`, non-`undefined` input lands here,
-///   including the empty string which still counts as "has a
-///   body" for the GET/HEAD check in `build_net_request`.
+/// Only non-null body initializers override the input (Fetch #dom-request step 38).
 ///
 /// `body_ct_default` is the optional default `Content-Type`
 /// derived from the body type (WHATWG Fetch §5 "extract a body"
@@ -569,11 +525,10 @@ struct BaseState {
 ///   spec `Cache-Control` / `Pragma` headers (Stage 5).
 /// - `mode` also drives `response_type` classification at
 ///   settlement time (Stage 4 — `host/cors.rs`).
-#[allow(dead_code, clippy::option_option)] // `Option<Option<Bytes>>` distinguishes "absent override" / "explicit null body" / "explicit body"
 struct InitOverrides {
     method: Option<String>,
     headers: Option<Vec<(String, String)>>,
-    body: Option<Option<Bytes>>,
+    body: Option<Bytes>,
     body_ct_default: Option<String>,
     mode: Option<RequestMode>,
     credentials: Option<RequestCredentials>,
@@ -584,13 +539,6 @@ struct InitOverrides {
 /// Parse the `init` dict.  Every field is `Option<_>`; a present
 /// value means `init` explicitly set it.  `undefined` (including
 /// the field being absent entirely) always maps to `None`.
-/// `null` handling is **field-specific** — see the per-field
-/// "Null vs undefined" block below for the source-of-truth
-/// semantics.  In short: both `headers: null` and `body: null`
-/// explicitly override to the empty form — empty header list /
-/// empty body bytes — matching `new Request(req, init)` and
-/// browser Fetch (WebIDL nullable members).  `undefined` or an
-/// absent field preserves the base.
 fn parse_init_overrides(
     ctx: &mut NativeContext<'_>,
     init: JsValue,
@@ -681,32 +629,19 @@ fn parse_init_overrides(
                 Some(snapshot)
             };
 
-            // Body — zero-copy handoff via `Bytes::from_owner`.
-            // **Null vs undefined** (WHATWG Fetch §5.4 / WebIDL
-            // nullable body): `undefined` means "field absent →
-            // preserve base body"; `null` means "explicit override
-            // to empty body" (matches `new Request(req, {body: null})`).
-            // Tri-state (R25.3) — see [`InitOverrides`] doc.
-            // - `undefined`: preserve base / default.
-            // - `null`: explicit clear.  Must be distinguishable
-            //   from an empty-but-present body so the GET/HEAD
-            //   check in `build_net_request` can fire only when a
-            //   body is actually present.
-            // - anything else: explicit replace.
             let (body_override, body_ct_default) = match body_val {
-                JsValue::Undefined => (None, None),
-                JsValue::Null => (Some(None), None),
+                JsValue::Undefined | JsValue::Null => (None, None),
                 _ => match extract_body_bytes(ctx, body_val)? {
-                    None => (Some(None), None),
+                    None => (None, None),
                     Some((bytes, Some(ct_override))) => {
                         let ct = ctx.vm.strings.get_utf8(ct_override);
-                        (Some(Some(Bytes::from_owner(bytes))), Some(ct))
+                        (Some(Bytes::from_owner(bytes)), Some(ct))
                     }
                     Some((bytes, None)) => {
                         let ct_default =
                             super::super::request_response::content_type_for_body(ctx, body_val)
                                 .map(|sid| ctx.vm.strings.get_utf8(sid));
-                        (Some(Some(Bytes::from_owner(bytes))), ct_default)
+                        (Some(Bytes::from_owner(bytes)), ct_default)
                     }
                 },
             };

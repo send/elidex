@@ -80,7 +80,6 @@ impl VmInner {
         // event-handler backend, backed by the `EventListeners` component on
         // the `Worker` entity (WHATWG HTML §10.2.6.1 / §8.1.8.1).
         self.install_worker_object_handler_attrs(proto_id);
-        self.worker_prototype = Some(proto_id);
 
         let global_sid = self.strings.intern("Worker");
         super::events::install_ctor(
@@ -251,26 +250,12 @@ impl VmInner {
             PropertyValue::Data(JsValue::Number(colno)),
             PropertyValue::Data(JsValue::String(error_sid)),
         ];
-        let event_id = self.create_fresh_event_object(
-            JsValue::Undefined,
+        let event_id = self.ua_event(
             type_sid,
             super::events::EventInit::default(),
             shape_id,
             slots,
-            true,
-            // Worker error event is dispatched from VM-internal
-            // task plumbing, not a user `new ErrorEvent(...)` call —
-            // `mode = Call`. (Reparented to `ErrorEvent.prototype`
-            // below regardless.)
-            super::super::value::CallMode::Call,
         );
-        // Reparent onto `ErrorEvent.prototype` so `e instanceof ErrorEvent`
-        // holds (the call-mode `create_fresh_event_object` seeds
-        // `Event.prototype`); the `message` / `filename` payload reads off the
-        // shaped data slots regardless.
-        if let Some(proto) = self.error_event_prototype {
-            self.get_object_mut(event_id).prototype = Some(proto);
-        }
 
         let mut g = self.push_temp_root(JsValue::Object(event_id));
         g.dispatched_events.insert(event_id);
@@ -313,11 +298,12 @@ fn require_worker(
     Ok((entity, worker_id))
 }
 
-/// `new Worker(scriptURL, options)` (WHATWG HTML §10.2.6.3). Resolves the
-/// script URL same-origin against the document base URL, validates the `type` /
-/// `credentials` options, mints a `Send` sibling `NetworkHandle` on this (main)
-/// thread, spawns the worker thread, registers its transport handle, and
-/// returns a `Worker` `HostObject` backed by a fresh `NodeKind::Worker` entity.
+/// `new Worker(scriptURL, options)` (WHATWG HTML §10.2.6.3). Parses the
+/// script URL against the API base URL, refuses one that is not same origin
+/// with the document's origin, validates the `type` / `credentials` options,
+/// mints a `Send` sibling `NetworkHandle` on this (main) thread, spawns the
+/// worker thread, registers its transport handle, and returns a `Worker`
+/// `HostObject` backed by a fresh `NodeKind::Worker` entity.
 #[allow(clippy::needless_pass_by_value)]
 fn native_worker_constructor(
     ctx: &mut NativeContext<'_>,
@@ -334,8 +320,11 @@ fn native_worker_constructor(
 
     let options = parse_worker_options(ctx, args.get(1).copied())?;
 
-    let base = ctx.vm.navigation.current_url.clone();
-    let resolved = resolve_worker_script_url(&base, &url_str)
+    // HTML §10.2.6.3, `Worker` constructor steps 3 and 4: parse against the
+    // API base URL. The same-origin check takes the document's origin.
+    let base = ctx.vm.api_base_url();
+    let origin = ctx.vm.document_origin();
+    let resolved = resolve_worker_script_url(&base, &origin, &url_str)
         .map_err(|e| marshal_worker_script_error(ctx.vm, &e))?;
     validate_worker_type(options.type_opt.as_deref())
         .map_err(|e| marshal_worker_script_error(ctx.vm, &e))?;
@@ -353,11 +342,10 @@ fn native_worker_constructor(
         .as_ref()
         .map(|h| h.create_sibling_handle());
 
-    // Secure-context is inherited from the creator (this document), not derived
-    // from the worker script URL (WHATWG HTML §8.1.3.5) — so a `data:` / `blob:`
-    // worker spawned by a secure page is itself secure.
-    let is_secure_context =
-        super::worker_scope::url_is_secure_context(&ctx.vm.navigation.current_url);
+    // HTML §8.1.3.5 *Secure contexts*: a worker is a secure context if its
+    // owner is one (step 1.2.1), and the owner, this Window, is one by the
+    // top-level creation URL (steps 2 and 3). The worker script URL is not read.
+    let is_secure_context = ctx.vm.window_is_secure_context();
 
     let name = options.name;
     let worker_name = name.clone();

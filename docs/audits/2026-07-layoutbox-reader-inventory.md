@@ -137,15 +137,15 @@ offsetT/L via `offset_from_parent` :384, clientW/H :122/:129, scrollW/H :161/:16
 (`getClientRects` also reads `InlineClientRects` at :219 — the *line* source — making it two-source,
 seed 3. `offsetParent` :108 and `scrollTop/Left` :175/:185 read no `LayoutBox`; not listed.)
 
-### `elidex-a11y` + `elidex-layout` (hit-test) + flex·grid·inline baseline → **C-3c** (6 readers)
+### `elidex-a11y` + `elidex-layout` (hit-test) + flex·grid·inline baseline → **C-3c** (5 store readers, 1 migrated)
 
 | file:line | reader-kind | reads | phase | CLASS | slice |
 |---|---|---|---|---|---|
 | `elidex-a11y/src/tree.rs:122` | get<&LayoutBox> → `.border_box()` | a11y node bounds | screen-post-layout | pending-migration | C-3c |
-| `elidex-layout/src/hit_test.rs:130` | get<&LayoutBox> → `.border_box()` (+ self-composed transform) | point-in-box hit test | screen-post-layout | pending-migration | C-3c |
+| `elidex-layout/src/hit_test.rs:130` | get<&LayoutBox> → `.border_box()` (+ self-composed transform) | point-in-box hit test; for a broken box (N>1), which is hit in its fragments, the border box for the parts without a recorded column | screen-post-layout | pending-migration | C-3c |
 | `elidex-layout-flex/src/lib.rs:474` | get<&LayoutBox> → `.first_baseline`,`.content.origin.y` | container baseline fallback | **in-layout** | pending-migration | C-3c |
 | `elidex-layout-flex/src/baseline.rs:18` `read_item_baselines` | get<&LayoutBox> → `.padding`,`.border`,`.first_baseline` of the CHILD | per-item baseline offset for `align-items: baseline` | **in-layout** | pending-migration | C-3c |
-| `elidex-layout-grid/src/position.rs:444` | get<&LayoutBox> → `.first_baseline`,`.content.origin.y` | grid baseline fallback | **in-layout** | pending-migration | C-3c |
+| `elidex-layout-grid/src/position.rs` | final `LayoutOutcome.layout_box` → `item_baseline` | grid container baseline after placement | **in-layout** | migrated to producer result | C-3c |
 | `elidex-layout-block/src/inline/pack/mod.rs:613` | get<&LayoutBox> → atomic `.first_baseline`+edges | inline-run baseline from atomic | **in-layout** | pending-migration | C-3c |
 
 ⚠ **`flex/baseline.rs:18` was first classified `producer`** (Codex PR#488 R1) because it lives in a
@@ -156,7 +156,7 @@ would have gone green over a live read that then silently loses item baselines. 
 of this same mislabel (after `render/builder/inline.rs:73` and `builder/mod.rs:482`/`:998`): being in a
 producer crate is not the test — reading someone else's committed geometry is. A sweep of the 31 rows
 classified `producer` *before* this reclassification found no fourth, so the live allowlist holds **30**:
-the remainder are writes (`set_layout_box` / `layout_box_mut` / literals), local result-holders, or reads of geometry
+the remainder are writes (`put_output` / `output_mut` / `take_output` / literals), local result-holders, or reads of geometry
 the same algorithm just produced (recorded in section (d)).
 
 ⚠ The four baseline readers are in **producer crates** and run **in-layout** — `box_fragments` is
@@ -179,13 +179,13 @@ are in the **`elidex-js` host closures** — this is the current live observer-g
 |---|---|---|---|---|---|
 | `elidex-js/.../host/intersection_observer.rs:489` (`rect_fn`) | get<&LayoutBox> → `.border_box()` | IO target rect (doc-space) | screen-post-layout | pending-migration | C-3d |
 | `elidex-js/.../host/resize_observer.rs:405` (`size_fn`) | get<&LayoutBox> → `.content_rect_local()`, `.border_box().size` | RO contentRect + borderBoxSize | screen-post-layout | pending-migration | C-3d |
-| `elidex-shell/.../content/scroll.rs` `content_extent` | **walk of the document root's flat tree**, `get::<&LayoutBox>` → `.border_box()` | scroll-extent (max far edge, skip display:none) | screen-post-layout | pending-migration | C-3d |
+| `elidex-layout/src/layout/mod.rs` `content_extent` | **walk of the document root's flat tree**, `get::<&LayoutBox>` → `.border_box()` | scroll-extent (max far edge, skip display:none) | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/scroll.rs:236` `scroll_offset_for_fragment` | get<&LayoutBox> → `.border_box()` | URL-fragment nav scroll target | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/event_handlers.rs:374` `update_scroll_offset` | get<&LayoutBox> → `.content.size.width` | single-line text caret tracking | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/event_handlers.rs:807` `try_route_click_to_iframe` | get<&LayoutBox> → `.content.origin` | iframe click-routing offset (parent→child point translation) | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/iframe/lifecycle.rs:267` `check_lazy_iframes` | get<&LayoutBox> → `.content.origin`/`.size` | lazy-iframe viewport-proximity (200px margin) | screen-post-layout | pending-migration | C-3d |
 
-### `elidex-render` — render residual → **C-3e** (26 reader sites, 18 rows)
+### `elidex-render` — render residual → **C-3e** (29 reader sites, 21 rows)
 
 Render is a **consumer** (paints from geometry), not a producer. It **already** consumes the
 fragment store for consumable multicol on the **screen** path (C-1, `walk.rs:207–218`); the
@@ -199,21 +199,24 @@ the per-page `LayoutBox` path "until paged×multicol store unification" — so C
 
 | file:line | reader-kind | reads / role | note | CLASS | slice |
 |---|---|---|---|---|---|
-| `builder/walk.rs:183-188` `lb_owned` | get<&LayoutBox> → `Option<LayoutBox>` clone | N=1 fragment source for the unified walk | axis 7: cloned owned (no store handle held across child recursion) | pending-migration | C-3e |
-| `builder/walk.rs:330` `frag` | &dyn BoxModel | dispatch `single_box ? lb : &store_frags[i]` | geometry-source-agnostic loop body | pending-migration | C-3e |
+| `builder/walk.rs:183-188` `lb_owned` | get<&LayoutBox> → `Option<LayoutBox>` clone | fragment source of a box without fragments to paint; for a broken box (N>1) its border box, for the parts without a recorded column | axis 7: cloned owned (no store handle held across child recursion) | pending-migration | C-3e |
+| `builder/walk.rs:330` `frag` | &dyn BoxModel | the fragment, or `lb` for a box without fragments to paint | geometry-source-agnostic loop body | pending-migration | C-3e |
 | `builder/walk.rs:343` `paint_box` | &dyn BoxModel | dispatch `sliced ? SlicedBox : frag` | | pending-migration | C-3e |
 | `builder/walk.rs:108` paged-gen gate | get<&LayoutBox> → `.layout_generation` | **NOT geometry** — page-membership gate (seed 6) | needs re-home; `BoxFragment` drops `layout_generation` (hand-off row 4) | pending-migration | C-3e→C-4 |
 | `builder/walk.rs:701` `is_block_child` | get<&LayoutBox>`.is_err()` | **NOT geometry** — presence predicate (block vs inline) | axis 5 presence | pending-migration | C-3e |
 | `builder/mod.rs:367-372` paged blank-page test + `PageFragment` move | **field-read** `outcome.layout_box.content.size.{h,w}` (TOKEN-LESS — reached through `LayoutOutcome.layout_box`, `elidex-layout-block/src/lib.rs:57`) | is-blank-page predicate; the box then moves into `PageFragment` | screen-post-layout (paged Phase 2) | pending-migration | C-3e |
 | `builder/inline.rs:73` `InlineRunContext.lb` | **binding-read** `pub(crate) lb: &'a LayoutBox` — the declaration carries the token, its SIX reads do not (`:268`, `:278`, `:294`, `:438`, `:455`, `:456`, via the `let InlineRunContext { .. lb .. } = *ctx;` destructure at `:251`/`:427`) | inline-run origin/extent + centring (`content.origin.{x,y}`, `content.size.{width,height}`, `content.center().x`) | screen-post-layout | pending-migration | C-3e |
 | `builder/mod.rs:482` + `:998` `find_roots{,_mut}` | get<&LayoutBox>`.is_ok()` | **NOT geometry** — a presence predicate (axis 5), the render-walk root filter. Deduped to one allowlist row by identical content | screen-post-layout | pending-migration | C-3e |
-| `builder/walk.rs:767` list marker | get<&LayoutBox> → `&child_lb` | passes to `emit_list_marker_with_counter` | | pending-migration | C-3e |
+| `builder/walk.rs` list marker | get<&LayoutBox> → `.content` | the item without fragments to paint; a broken item has its marker beside its first fragment | N=1 only | pending-migration | C-3e |
 | `builder/paint/mod.rs:789-792` `find_nearest_layout_box` | fn→`Option<LayoutBox>`, get<&LayoutBox> | inline-text anchor (seed 5) | **selection problem, no store signal** — `box_fragments(ancestor)` yields N; nothing maps an inline run to its column (I-lines) | pending-migration | C-3e |
 | `builder/transform.rs:19` `element_transform` | helper-param `&LayoutBox` → `.border_box()` | computes the PushTransform basis | render is the transform *producer*; reads pre-transform (correct) | pending-migration | C-3e |
-| `builder/paint/mod.rs:56` `emit_background` | helper-param `&dyn BoxModel` | `.border_box()`,`.padding_box()` | | pending-migration | C-3e |
+| `builder/paint/mod.rs` `emit_background` | helper-param `&dyn BoxModel` | forwards to color clip and layers | | pending-migration | C-3e |
+| `builder/paint/mod.rs` `clip_box` | helper-param `&dyn BoxModel` | border, padding and content boxes and insets | | pending-migration | C-3e |
+| `builder/paint/mod.rs` `emit_bg_layer` | helper-param `&dyn BoxModel` | forwards to layer geometry | | pending-migration | C-3e |
+| `builder/paint/geometry.rs` `resolve` | helper-param `&dyn BoxModel` | positioning box and clip for each layer | | pending-migration | C-3e |
 | `builder/paint/mod.rs:376` `emit_borders` | helper-param `&dyn BoxModel` | `.border_box()`,`.border()`,`.padding_box()` | | pending-migration | C-3e |
 | `builder/walk.rs` `emit_backgrounds_of_tracks` | get<&LayoutBox> of the row and the row group, helper-param `&LayoutBox` of the cell | a cell draws the backgrounds of its tracks (CSS Tables 3 §5.3.2) | N=1 only | pending-migration | C-3e |
-| `builder/paint/track.rs` `emit_track_background` | helper-params `&dyn BoxModel` (track, cell) | `.padding_box()` of the track, `.border_box()` of the cell | | pending-migration | C-3e |
+| `builder/paint/track.rs` `emit_track_background` | helper-params `&dyn BoxModel` (track, cell) | forwards track to layer geometry, `.border_box()` of the cell | | pending-migration | C-3e |
 | `builder/slice.rs:79` `sliced_box` | helper-param `&dyn BoxModel` | slices a fragment's edges | | pending-migration | C-3e |
 | `builder/paint/mod.rs:599` `emit_list_marker_with_counter` | helper-param `&LayoutBox` → `.content.origin` | | | pending-migration | C-3e |
 | `builder/paint/mod.rs:672` `emit_text_marker` | helper-param `&LayoutBox` → `.content.origin` | | | pending-migration | C-3e |
@@ -250,7 +253,7 @@ Writes (`&mut`, construction, the write chokepoint, struct fields) + in-layout p
 **survive C-4** (LayoutBox stays the producer's working representation). Representative sites; the trip-wire
 treats the full set as crate-level producer entries.
 
-⚠ **Every component write now routes through `EcsDom::set_layout_box` / `EcsDom::layout_box_mut`** (the
+⚠ **Every component write now routes through `EcsDom::put_output` / `EcsDom::output_mut` / `EcsDom::take_output`** (the
 terminal-Z C-3a write chokepoint, plan §2) so it invalidates the screen-geometry phase. That is **19** sites —
 16 whole-value writes + 3 read-modify-write — across 6 crates; an earlier count of "14 `insert_one` sites" was
 low, having missed `grid/position.rs:428` and three of the five `table/lib.rs` writes. That the writer
@@ -260,14 +263,14 @@ writes; see plan §2 for what it does and does not bound.
 
 | kind | representative sites | CLASS |
 |---|---|---|
-| `&mut LayoutBox` read-modify-write (**via `EcsDom::layout_box_mut`**) | `block/children/shift.rs:164` (probe-lag shift, I-phase fact 1), `inline/mod.rs:705` (atomic reposition), `layout/mod.rs:157` (layout_generation stamp), `positioned/mod.rs:101` (`apply_relative_offset` param) | producer |
+| `&mut LayoutBox` read-modify-write (**via `EcsDom::output_mut`**) | `block/children/shift.rs:164` (probe-lag shift, I-phase fact 1), `inline/mod.rs:705` (atomic reposition), `layout/mod.rs:157` (layout_generation stamp), `positioned/mod.rs:101` (`apply_relative_offset` param) | producer |
 | multicol committer read (feeds store) | `multicol/fill.rs:76` (`snapshot_box` get<&LayoutBox>) + `:77` `BoxFragment::from`, `multicol/fill.rs:421` (monolithic block extent) | producer |
 | in-layout presence check | `inline/pack/boxes.rs:62` (`get<&LayoutBox>.is_ok()` — "skip if already laid"; since the table track boxes PR only for an element with content in an earlier fragment) | producer |
-| table tracks and cells | `elidex-layout-table/src/tracks.rs` (construction + `EcsDom::set_layout_box` / `remove_layout_box`), `src/cell_box.rs` (extends the box a cell was given) | producer |
-| in-layout derived-value helper (LOCAL box) | `table/helpers.rs:23` `box_total_height`, `table/lib.rs` `cell_baseline` and `cell_edges` (local cell returned by child layout, before row fill) | producer |
-| construction + **`EcsDom::set_layout_box`** (one per algorithm) | `block/mod.rs:624`, `block/lib.rs:363`, `block/children/helpers.rs:355` (display:contents/anon — axis 3), `inline/pack/boxes.rs:88`, `positioned/layout.rs:515,523`, `flex/lib.rs:491,504`, `grid/lib.rs:619`, `multicol/lib.rs:329`, `table/lib.rs:331,394,714,741,785`, `layout/mod.rs::publish_relative_offset` (normal-flow box parameter and relative publication) | producer |
+| table tracks and cells | `elidex-layout-table/src/tracks.rs` (construction + `EcsDom::put_output` / `take_output`), `src/cell_box.rs` (extends the box a cell was given) | producer |
+| in-layout derived-value helper (LOCAL box) | `table/helpers.rs` `layout_caption` (the margin box of the caption), `table/lib.rs` `cell_baseline` and `cell_edges` (local cell returned by child layout, before row fill) | producer |
+| construction + **`EcsDom::put_output`** (one per algorithm) | `block/mod.rs:624`, `block/lib.rs:363`, `block/children/helpers.rs:355` (display:contents/anon — axis 3), `inline/pack/boxes.rs:88`, `positioned/layout.rs:515,523`, `flex/lib.rs:491,504`, `grid/lib.rs:619`, `multicol/lib.rs:329`, `table/lib.rs:331,394,714,741,785`, `layout/mod.rs::publish_relative_offset` (normal-flow box parameter and relative publication) | producer |
 | struct field / result holder | `block/lib.rs:57` `pub layout_box: LayoutBox`, `layout/mod.rs:189` `PageFragment.layout_box`, `table/lib.rs:493` `Vec<LayoutBox>` | producer |
-| table finalization (local box published via `EcsDom::set_layout_box`, padding box used for positioned children) | `table/lib.rs:406` `finish_table` | producer |
+| table finalization (local box published via `EcsDom::put_output`, padding box used for positioned children) | `table/lib.rs:406` `finish_table` | producer |
 | producer field-read | `multicol/lib.rs:269` `outcome.layout_box.margin_box()` | producer |
 
 ---
@@ -333,9 +336,11 @@ hit entity and C-3d's iframe click-routing consumes the hit **fragment**, so it 
 `clear()`-invalidated, so only the key survives). 8 **transform-basis** reads pre-transform `border_box`
 and composes the transform itself → `box_fragments` (pre-transform) is **correct**.
 
-Grid item placement consumes the margin box and baseline returned by its current area probe (`position.rs::measure_in_area`, `item_baseline`). Both signatures are producer-side, pass-local metrics. The item formatter publishes the definitive geometry.
+Grid item placement consumes the margin box and baseline returned by its current area probe (`position.rs::measure_in_area`, `item_baseline`). Both signatures are producer-side, pass-local metrics. The item formatter publishes the definitive geometry. Row sizing reads the box that its measurement of the item returned in the same way (`helpers.rs::scroll_container_minimum`).
 
 ### C-3c — flex/grid/inline baseline (`flex/lib.rs:474`, `flex/baseline.rs:18`, `grid/position.rs:444`, `inline/pack/mod.rs:613`)
+
+**Grid update (#1324).** The grid site below now reads the final formatter result directly, including during probes. It adds the placed margin-box offset within the grid to the item baseline and chooses by occupied track, source and grid order. It no longer reads a child from the ECS store. The original audit follows.
 
 1 **frame** **LOCAL**, and **not one formula** — the three container-baseline sites take a
 container-content-relative *difference* (`lb.content.origin.y − container_origin.y + first_baseline`),
@@ -387,16 +392,16 @@ the contentRect padding-offset composition needs **no dom-api**, so it belongs e
 none. 8 **transform-basis** **pre-transform** — RO §3.3.1 *"observations will not be triggered by CSS
 transforms"* → `box_fragments` correct.
 
-### C-3d — shell scroll-extent (`scroll.rs`, `content_extent`)
+### C-3d — shell and canvas scroll extent (`elidex-layout/src/layout/mod.rs`, `content_extent`)
 
 1 **frame** doc-space (far edges of border boxes → content extent). 2 **phase** screen-post-layout
-(after `re_render`; the production `ScrollState` makes `accumulated_scroll_offset` non-zero). 3
+(after positioning and before the screen pass publishes its geometry. The production `ScrollState` makes `accumulated_scroll_offset` non-zero). 3
 **boxless** skips `display:none` via the co-read `ComputedStyle` — box-absent contributes nothing.
 4 **source-vs-routing** source-change at N>1. 5 **reduction** — a **CROSS-ENTITY AGGREGATE** (max over
 the far edges of the entities in the document root's flat tree), **not a per-entity projection**: `box_fragments(entity)` cannot express it
-(seed 7). 6 **home+shape** `elidex-shell`; **cross-entity aggregate with a `display!=None` co-read** —
-needs a walk from the document root, not `box_fragments(entity)` (the axis-6 poster child). 7 **identity/lifetime** none
-(accumulates a max scalar). 8 **transform-basis** scroll extent is layout-based → pre-transform
+(seed 7). 6 **home+shape** `elidex-layout` (shared by shell scroll limits and canvas image clipping); **cross-entity aggregate with a `display!=None` co-read** —
+needs a walk from the document root, not `box_fragments(entity)` (the axis-6 poster child). 7 **identity/lifetime** screen pass
+(the document stores the two maximum edges until the next screen layout). 8 **transform-basis** scroll extent is layout-based → pre-transform
 (uncited; do not assert painted).
 
 ### C-3d — shell URL-fragment nav (`scroll.rs:236`, `scroll_offset_for_fragment`)
@@ -510,7 +515,7 @@ half. The *removal* half is empty: `git grep -nE 'remove(_one)?::<[^>]*LayoutBox
 finds exactly **one** site, in a genuinely test-only path
 (`.../vm/tests/tests_resize_observer.rs:293`). ⚠ It was two until PR #488: the
 `remove_one::<LayoutBox>` in the production-compiled `vm/test_helpers.rs` was dropped when that
-writer moved onto `EcsDom::set_layout_box` (the removal was a no-op — `insert_one` already upserts).
+writer moved onto `EcsDom::put_output` (the removal was a no-op — `insert_one` already upserts).
 So "the removal half is empty" now holds **without** a `#[cfg(feature)]` caveat. Layout **skips**
 `display:none` subtrees (`elidex-layout/src/layout/mod.rs:441`,
 `elidex-layout-block/src/block/children/helpers.rs:133`, `.../stack.rs:137`) without clearing the
@@ -574,7 +579,7 @@ citation (so it is *not* "the anon-box / flattened-`contents` insert" either).
 | 4 | gBCR source-change | `layout_query.rs:26→:338` — never consults getClientRects today | source-change (axis 4) | C-3b |
 | 5 | render inline-text anchor | `paint/mod.rs:789-792` `find_nearest_layout_box` | selection problem, no store signal (axis 5, I-lines) | C-3e |
 | 6 | render paged-gen gate | `walk.rs:108-109` — `lb.layout_generation` | NOT a geometry read (axis 5); re-home (hand-off row 4) | C-3e→C-4 |
-| 7 | shell scroll-extent | `scroll.rs` `content_extent` (walk of the document root's flat tree) | cross-entity aggregate (axis 6) | C-3d |
+| 7 | shell and canvas scroll extent | `elidex-layout/src/layout/mod.rs` `content_extent` (walk of the document root's flat tree) | cross-entity aggregate (axis 6) | C-3d |
 | 8 | flex/grid baseline in-layout | `flex/lib.rs:474`, `flex/baseline.rs:18`, `grid/position.rs:444` (+ sweep sibling `inline/pack/mod.rs:613`) — **four** sites | in-layout (axis 2) + local frames (axis 1) → stay on `LayoutBox` | C-3c |
 | 9 | ScrollIntoView == URL-fragment nav | `layout_query.rs:257-276` `ScrollIntoView` + `scroll.rs:210-246` `scroll_offset_for_fragment` | same algorithm (cssom-view "scroll a target into view") — one shared helper | C-3b + C-3d |
 
@@ -616,12 +621,12 @@ only token-carrying `test_*.rs` in the tree), and its **two** non-import token l
 delete does.
 
 ⚠ **It was four lines until this slice, and the two that went away are the point.** PR #488 routed
-this writer through `EcsDom::set_layout_box` but preserved its panic-on-despawned-entity contract with
+this writer through `EcsDom::put_output` but preserved its panic-on-despawned-entity contract with
 `assert!(dom.world().get::<&LayoutBox>(entity).is_ok(), …)` — which introduced a **fresh raw
 `LayoutBox` read in production-compiled code**, and it was classified `test` (this file's basename
 still looks test-shaped), so **C-4's "zero reads outside producers" gate would not have seen it**. That
 is the exact failure this ⚠ exists to prevent, reintroduced by the change that strengthened the gate.
-The fix is not a re-label: `set_layout_box` now **returns whether it wrote**, so the caller asserts on
+The fix is not a re-label: `put_output` **returns whether it wrote**, so the caller asserts on
 the chokepoint's own signal and reads nothing back. A write-signal return is strictly better than a
 read-back here — it reports the write rather than inferring it, and it adds no reader for C-4 to
 account for. They are deliberately NOT counted in the consumer tally below, which counts

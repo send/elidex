@@ -36,8 +36,7 @@ fn bind_with_div(vm: &mut Vm, session: &mut SessionCore, dom: &mut EcsDom) -> el
         bind_vm(vm, session, dom, doc);
     }
     let wrapper = vm.inner.create_element_wrapper(el);
-    let key = vm.inner.strings.intern("target");
-    vm.inner.globals.insert(key, JsValue::Object(wrapper));
+    vm.set_global("target", JsValue::Object(wrapper));
     el
 }
 

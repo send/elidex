@@ -15,9 +15,10 @@ use super::super::super::value::{
 use super::super::super::VmInner;
 use super::super::pending_tasks::PendingTask;
 use super::{
-    fire_idb_event, object_store, value, DeferredOutcome, IdbReadyState, IdbTransactionState,
-    IdbTxnState,
+    fire_idb_event, object_store, request, value, DeferredOutcome, IdbReadyState,
+    IdbTransactionState, IdbTxnState,
 };
+use elidex_indexeddb::scheduling::StartStage;
 
 /// W3C IDB §5.4 "commit a transaction".  Sets `state = committing` eagerly
 /// (the de-dup predicate the auto-commit sweep reads, and the gate that blocks
@@ -25,7 +26,7 @@ use super::{
 /// request list is processed" — only does the durable write when the request
 /// list is already empty.  When explicit `commit()` is called with requests
 /// still queued, the write is DEFERRED to [`finalize_commit`], driven from
-/// [`request::run_post_dispatch`](super::request::run_post_dispatch) when the last delivery empties the list; an
+/// [`request::run_post_dispatch`] when the last delivery empties the list; an
 /// uncanceled error in that window still aborts + rolls back (the writes are
 /// not yet committed).  No-op if already committing / finished (idempotent
 /// under the two commit triggers — §5.9 step 8.3 and the sweep).
@@ -47,30 +48,85 @@ pub(crate) fn commit_transaction(vm: &mut VmInner, txn_id: ObjectId) {
     // from `run_post_dispatch` once the list drains.
 }
 
+/// Start a transaction (§2.7.1 step 2, the task that
+/// [`PendingTask::IdbStartTransaction`] is): begin it in the backend, then run
+/// the operations recorded on it in the order they were placed.  An upgrade
+/// transaction has none yet: script first reaches it in `upgradeneeded`, whose
+/// task is queued here (§5.7 steps 6 to 10).
+///
+/// If the backend cannot begin it, the transaction aborts with that error; the
+/// open request of an upgrade fails without an `upgradeneeded`.
+pub(crate) fn dispatch_start_transaction(vm: &mut VmInner, txn_id: ObjectId) {
+    let Some(backend) = vm.idb_backend.clone() else {
+        return;
+    };
+    let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
+        return;
+    };
+    // Ended before it started.  A commit with no requests did not wait for this
+    // (§5.4 step 2.1); its `IdbCommitDone` is queued.
+    if st.state == IdbTxnState::Finished
+        || (st.state == IdbTxnState::Committing && st.request_list.is_empty())
+    {
+        return;
+    }
+    let begun = match &st.upgrade_handle {
+        Some(handle) => elidex_indexeddb::database::begin_upgrade(&backend, handle)
+            .map_err(elidex_indexeddb::BackendError::from),
+        None => elidex_indexeddb::IdbTransaction::begin(
+            backend.conn(),
+            &st.db_name,
+            st.scope.clone(),
+            st.mode,
+        ),
+    };
+    match begun {
+        Ok(backend_txn) => {
+            st.backend_txn = Some(backend_txn);
+            st.start = StartStage::Started;
+        }
+        Err(e) => {
+            let exc = value::backend_error_to_dom_exception(vm, &e);
+            abort_transaction(vm, txn_id, Some(exc));
+            return;
+        }
+    }
+    if st.upgrade_handle.is_some() {
+        vm.queue_task(PendingTask::IdbUpgrade { txn_id });
+        return;
+    }
+    // The transaction is a root until it finishes, and keeps its requests.
+    for request_id in st.request_list.clone() {
+        request::run_pending(vm, &backend, request_id);
+    }
+}
+
 /// W3C IDB §5.4 steps 2.3-2.5: the durable backend write + the deferred
 /// [`PendingTask::IdbCommitDone`] (`complete` event).  Runs once the
 /// transaction is `Committing` AND its request list is empty.  A write failure
 /// aborts (§5.4 step 2.4).  Idempotent: a no-op unless the txn is still
 /// `Committing` (an abort in the wait window flips it to `Finished` first) and
-/// not written yet, so one commit queues one `complete`.
+/// not written yet, so one commit queues one `complete`.  A transaction that
+/// never started has nothing to write and does not wait to start.
 pub(super) fn finalize_commit(vm: &mut VmInner, txn_id: ObjectId) {
-    let mut backend_txn = {
+    let backend_txn = {
         let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
             return;
         };
         if st.state != IdbTxnState::Committing {
             return;
         }
-        // Written already: `commit()` from a listener of the last request's
-        // event found the list empty, and the dispatch has now ended.
-        let Some(backend_txn) = st.backend_txn.take() else {
-            return;
-        };
-        backend_txn
+        match st.backend_txn.take() {
+            Some(backend_txn) => Some(backend_txn),
+            None if !st.start.has_begun() => None,
+            // Written already: `commit()` from a listener of the last request's
+            // event found the list empty, and the dispatch has now ended.
+            None => return,
+        }
     };
     // Backend is synchronous, so the "in parallel" wait collapses to an
     // immediate commit here.
-    if let Some(backend) = vm.idb_backend.clone() {
+    if let (Some(mut backend_txn), Some(backend)) = (backend_txn, vm.idb_backend.clone()) {
         if let Err(e) = backend_txn.commit(backend.conn()) {
             // §5.4 step 2.4: write failed → roll back the still-open handle
             // FIRST (it was taken out of the state map above, so
@@ -89,11 +145,14 @@ pub(super) fn finalize_commit(vm: &mut VmInner, txn_id: ObjectId) {
 }
 
 /// W3C IDB §5.5 "abort a transaction" synchronous phase: roll back the
-/// backend transaction, set `state = finished`, mark every still-pending
-/// request done with the abort `error`, then queue the deferred
+/// backend transaction, set `state = finished`, record `error` as the
+/// transaction's error (step 5), give every still-pending request an
+/// `AbortError` of its own (step 6), then queue the deferred
 /// [`PendingTask::IdbAbortDone`] for the `abort` event.
 pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Option<ObjectId>) {
-    let (backend_txn, requests, upgrade_handle, upgrade_old_version, upgrade_request, db) = {
+    let mut scope = vm.push_stack_scope();
+    let vm = &mut *scope;
+    let (backend_txn, requests, upgrade_handle, old_version, db) = {
         let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
             return;
         };
@@ -101,37 +160,41 @@ pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Optio
             return;
         }
         st.state = IdbTxnState::Finished;
-        // §4.10 `error`: record the abort cause so `transaction.error` reports
-        // it (overrides any earlier value; the last abort cause wins).
-        if error.is_some() {
-            st.error = error;
-        }
+        st.error = error;
         (
             st.backend_txn.take(),
             std::mem::take(&mut st.request_list),
             st.upgrade_handle.take(),
             st.upgrade_old_version,
-            st.upgrade_request,
             st.db,
         )
     };
+    // A finished transaction is no longer a root, nor is its request list once
+    // taken, and each `AbortError` below is an allocation.  Nothing above
+    // allocates on the VM heap.
+    vm.stack.extend(
+        std::iter::once(txn_id)
+            .chain(error)
+            .chain(requests.iter().copied())
+            .map(JsValue::Object),
+    );
     if let Some(mut bt) = backend_txn {
         if let Some(backend) = vm.idb_backend.clone() {
             let _ = bt.abort(backend.conn());
         }
     }
-    // §5.8 abort an upgrade transaction: reset the version + clear the db
-    // back-ref so a re-open re-runs the upgrade.
-    if let Some(handle) = upgrade_handle {
-        if let Some(backend) = vm.idb_backend.clone() {
-            let _ =
-                elidex_indexeddb::database::abort_upgrade(&backend, &handle, upgrade_old_version);
-        }
+    // §5.8 abort an upgrade transaction: the rollback has restored the database;
+    // what is left is the connection.  Its object store set (step 4) is read
+    // from the backend, so the rollback has restored that too.
+    if upgrade_handle.is_some() {
         if let Some(dbid) = db {
             if let Some(dbs) = vm.idb_database_states.get_mut(&dbid) {
                 if dbs.upgrade_txn == Some(txn_id) {
                     dbs.upgrade_txn = None;
                 }
+                // §5.8 step 3: the version before the upgrade, 0 for a newly
+                // created database.
+                dbs.version = old_version;
                 // §5.1 step 10 / §5.8: a failed upgrade closes the connection —
                 // the version bump was rolled back, so the half-upgraded
                 // `IDBDatabase` (a script may have stashed `event.target.result`)
@@ -142,43 +205,34 @@ pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Optio
             }
         }
     }
-    // §5.5: abort each still-pending request — set error + done AND re-stage the
-    // abort `error` as its delivery outcome so the request's already-queued
-    // `IdbDeliver` task fires an `error` event (every `request_list` entry has
-    // one — `stage_outcome` pushes + queues together).  Code waiting on
-    // `req.onerror` for an explicitly aborted transaction is then notified
-    // (the request error bubbles to `tx`/`db`; `run_post_dispatch` no-ops as
-    // the txn is already `Finished`).  The per-request `error` events drain
-    // before the `IdbAbortDone` `abort` event queued below (§5.5 order).
+    // §5.5 step 6: abort each still-pending request — done, with a newly created
+    // `AbortError` (step 6.3; not the transaction's error), which is also staged
+    // as its delivery outcome so the request's `IdbDeliver` task fires the
+    // `error` event.  That task is queued already, unless the operation was
+    // still waiting for the transaction to start.  The event bubbles to
+    // `tx`/`db`; `run_post_dispatch` no-ops as the txn is already `Finished`.
+    // The per-request `error` events drain before the `IdbAbortDone` `abort`
+    // event queued below (step 7).
     for req in requests {
+        let exc = request::build_abort_error(vm, "the request's transaction was aborted");
         if let Some(rs) = vm.idb_request_states.get_mut(&req) {
             rs.ready_state = IdbReadyState::Done;
             rs.result = JsValue::Undefined;
-            rs.error = error;
-            rs.deferred = error.map(DeferredOutcome::Error);
-        }
-    }
-    // An aborted upgrade transaction's open request fails with the error
-    // (its `error` event fires via the IdbDeliver path is N/A here — set
-    // directly + leave the open request's own error fire to the abort
-    // event the caller observes; the open request error is surfaced by the
-    // request `error` accessor).
-    if let Some(req) = upgrade_request {
-        if let Some(rs) = vm.idb_request_states.get_mut(&req) {
-            rs.ready_state = IdbReadyState::Done;
-            rs.error = error;
-            rs.transaction = None;
+            rs.error = Some(exc);
+            rs.deferred = Some(DeferredOutcome::Error(exc));
+            if rs.pending_op.take().is_some() {
+                vm.queue_task(PendingTask::IdbDeliver { request_id: req });
+            }
         }
     }
     vm.queue_task(PendingTask::IdbAbortDone { txn_id });
 }
 
 /// Finishes the transaction and fires `complete` (IndexedDB §5.4 step 2.5).
-/// #11-vm-idb-upgrade-open-success-same-task
-/// VM defect: upgrades deliver the open request's `success` in this task.
-/// The factory's `open` algorithm (§4.3 step 5.3) queues a separate task.
+/// The open request of an upgrade then gets its outcome
+/// ([`settle_open_request`]).
 pub(crate) fn dispatch_commit_done(vm: &mut VmInner, txn_id: ObjectId) {
-    let (upgrade_request, upgrade_handle, db) = {
+    let (upgrade_handle, db) = {
         let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
             return;
         };
@@ -186,12 +240,9 @@ pub(crate) fn dispatch_commit_done(vm: &mut VmInner, txn_id: ObjectId) {
             return;
         }
         st.state = IdbTxnState::Finished;
-        (st.upgrade_request, st.upgrade_handle.take(), st.db)
+        (st.upgrade_handle.take(), st.db)
     };
-    if let Some(handle) = upgrade_handle {
-        if let Some(backend) = vm.idb_backend.clone() {
-            let _ = elidex_indexeddb::database::finish_upgrade(&backend, &handle);
-        }
+    if upgrade_handle.is_some() {
         // The version-change transaction is over — clear the db back-ref.
         if let Some(dbid) = db {
             if let Some(dbs) = vm.idb_database_states.get_mut(&dbid) {
@@ -202,51 +253,77 @@ pub(crate) fn dispatch_commit_done(vm: &mut VmInner, txn_id: ObjectId) {
         }
     }
     let complete_sid = vm.well_known.complete;
-    // The open request is used after the `complete` listeners, which may drop
-    // every other reference to it.  The finished transaction is no longer a root
-    // of its own, and is the target while its event is allocated.
+    // The finished transaction is no longer a root of its own.  It keeps its
+    // open request.
     let mut scope = vm.push_stack_scope();
     scope.stack.push(JsValue::Object(txn_id));
-    scope.stack.extend(upgrade_request.map(JsValue::Object));
-    let mut ctx = NativeContext::new_call(&mut scope);
     // step 2.5.3: fire `complete` (non-bubbling, non-cancelable).
+    let mut ctx = NativeContext::new_call(&mut scope);
     fire_idb_event(&mut ctx, txn_id, complete_sid, false, false);
-    // Commit step 2.5.4 clears the open request's transaction before delivery.
-    if let Some(req) = upgrade_request {
-        if let Some(rs) = ctx.vm.idb_request_states.get_mut(&req) {
-            rs.transaction = None;
-            rs.ready_state = IdbReadyState::Done;
-        }
-        let success_sid = ctx.vm.well_known.success;
-        fire_idb_event(&mut ctx, req, success_sid, false, false);
-    }
+    settle_open_request(&mut scope, txn_id, false);
 }
 
-/// Deferred phase of §5.5 (`PendingTask::IdbAbortDone`): fire `abort` at
-/// the transaction (bubbling, non-cancelable).  When the aborted transaction
-/// is an upgrade transaction, the open request also fails — fire `error` at it
-/// (§5.1 step 10.8: a failed upgrade returns an `"AbortError"` and the open
-/// request's `error` event fires) so an `openReq.onerror` handler runs, not
-/// just the transaction's `onabort`.
+/// Deferred phase of §5.5 (`PendingTask::IdbAbortDone`): fire `abort` at the
+/// transaction (step 7.2; bubbling, non-cancelable).  The open request of an
+/// upgrade then gets its outcome ([`settle_open_request`]).
 pub(crate) fn dispatch_abort_done(vm: &mut VmInner, txn_id: ObjectId) {
-    let upgrade_request = vm
-        .idb_transaction_states
-        .get(&txn_id)
-        .and_then(|s| s.upgrade_request);
     let abort_sid = vm.well_known.abort;
-    let error_sid = vm.well_known.error;
     // As in `dispatch_commit_done`.
     let mut scope = vm.push_stack_scope();
     scope.stack.push(JsValue::Object(txn_id));
-    scope.stack.extend(upgrade_request.map(JsValue::Object));
     let mut ctx = NativeContext::new_call(&mut scope);
     fire_idb_event(&mut ctx, txn_id, abort_sid, false, true);
-    if let Some(req) = upgrade_request {
-        // `abort_transaction` already set the open request's `error` +
-        // `readyState = "done"` and cleared its `transaction`; just deliver
-        // the event (error bubbles + is cancelable, like any request error).
-        fire_idb_event(&mut ctx, req, error_sid, true, true);
+    settle_open_request(&mut scope, txn_id, true);
+}
+
+/// The end of an upgrade for its open request: clear the request's transaction
+/// (§5.4 step 2.5.4, §5.5 step 7.3) and queue the task that delivers what the
+/// open comes to (§4.3 `open()` step 5.3).
+///
+/// That is the connection (§5.1 step 11), or a newly created `AbortError` if the
+/// connection was closed during the upgrade (step 10.7) or the upgrade was
+/// aborted (step 10.8).  [`abort_transaction`] closes the connection, so one
+/// question covers both.  VM-defined: a `close()` in a listener of `complete` is
+/// still in time, since the specification runs steps 10.7 to 11 in parallel with
+/// that event; and an upgrade that could not begin gives the backend's error.
+///
+/// Until this has run, the request is not processed: the next one in its
+/// connection queue waits, so what that one does to the connection comes after
+/// this delivery.  Does nothing for a transaction that is not an upgrade.
+fn settle_open_request(vm: &mut VmInner, txn_id: ObjectId, aborted: bool) {
+    let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
+        return;
+    };
+    let (Some(request_id), Some(db)) = (st.upgrade_request.take(), st.db) else {
+        return;
+    };
+    let begin_error = st.error.filter(|_| !st.start.has_begun());
+    // The transaction no longer keeps the request.
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(request_id));
+    let vm = &mut *scope;
+    let outcome = if let Some(error) = begin_error {
+        DeferredOutcome::Error(error)
+    } else if vm.idb_close_pending(db) {
+        DeferredOutcome::Error(request::build_abort_error(
+            vm,
+            "the upgrade was aborted, or the connection was closed during it",
+        ))
+    } else {
+        DeferredOutcome::Success(JsValue::Object(db))
+    };
+    let Some(rs) = vm.idb_request_states.get_mut(&request_id) else {
+        return;
+    };
+    rs.transaction = None;
+    // Only an abort takes back the result and the done flag (§5.5 steps 7.3.3
+    // and 7.3.5); after a commit the connection stays readable.
+    if aborted {
+        rs.result = JsValue::Undefined;
+        rs.ready_state = IdbReadyState::Pending;
     }
+    rs.deferred = Some(outcome);
+    vm.queue_task(PendingTask::IdbDeliver { request_id });
 }
 
 // ---------------------------------------------------------------------------
@@ -256,14 +333,15 @@ pub(crate) fn dispatch_abort_done(vm: &mut VmInner, txn_id: ObjectId) {
 /// Allocate a normal (non-upgrade) `IDBTransaction` wrapper (created by
 /// `IDBDatabase.transaction`, §4.4).  Created `Active`, with its cleanup event
 /// loop set (§4.4 `transaction()`), so the next microtask checkpoint sets it
-/// inactive (`VmInner::idb_cleanup_transactions`).
+/// inactive (`VmInner::idb_cleanup_transactions`).  It waits to start: `seq` is
+/// its place in that order.
 pub(crate) fn create_transaction(
     vm: &mut VmInner,
     db: ObjectId,
     db_name: &str,
     scope: Vec<String>,
     mode: elidex_indexeddb::IdbTransactionMode,
-    backend_txn: elidex_indexeddb::IdbTransaction,
+    seq: u64,
 ) -> ObjectId {
     let id = vm.alloc_object(Object {
         kind: ObjectKind::IdbTransaction,
@@ -275,7 +353,7 @@ pub(crate) fn create_transaction(
         id,
         IdbTransactionState {
             cleanup_pending: true,
-            ..IdbTransactionState::new_active(mode, db, db_name, scope, backend_txn)
+            ..IdbTransactionState::new_active(mode, db, db_name, scope, seq)
         },
     );
     id
@@ -330,9 +408,7 @@ pub(crate) fn native_txn_object_store(
             format!("IDBTransaction.objectStore: '{name}' is not in the transaction's scope"),
         ));
     }
-    Ok(JsValue::Object(object_store::create_object_store_wrapper(
-        ctx.vm, &db_name, &name, txn_id,
-    )))
+    object_store::get_or_create_store_handle(ctx, &db_name, &name, txn_id).map(JsValue::Object)
 }
 
 /// `transaction.commit()` (§4.10) — request an explicit commit.
@@ -403,7 +479,8 @@ pub(crate) fn native_txn_get_db(
     Ok(db.map_or(JsValue::Null, JsValue::Object))
 }
 
-/// `transaction.error` → the abort `DOMException`, else `null` (§4.10).
+/// `transaction.error` → the `DOMException` it was aborted with, else `null`: not
+/// aborted, or by `abort()` (§4.10).
 pub(crate) fn native_txn_get_error(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -462,17 +539,7 @@ pub(crate) fn native_txn_abort(
             "IDBTransaction.abort: the transaction has already committed or aborted",
         ));
     }
-    // §5.5 abort a transaction: a user-initiated abort with no supplied error
-    // aborts with a freshly created "AbortError" `DOMException`, which
-    // `transaction.error` then exposes (§4.10).
-    let abort_name = ctx.vm.strings.intern("AbortError");
-    let abort_err = match ctx
-        .vm
-        .build_dom_exception(abort_name, "the transaction was aborted")
-    {
-        JsValue::Object(id) => Some(id),
-        _ => None,
-    };
-    abort_transaction(ctx.vm, txn_id, abort_err);
+    // Step 2: with null, which `transaction.error` then is.
+    abort_transaction(ctx.vm, txn_id, None);
     Ok(JsValue::Undefined)
 }

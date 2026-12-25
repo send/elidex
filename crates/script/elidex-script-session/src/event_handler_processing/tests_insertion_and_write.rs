@@ -365,7 +365,7 @@ fn attribute_handler_prebind_and_dynamic_sources_preserve_units() {
     assert_eq!(entry(&dom, button, "click"), Entry::Raw(source.clone()));
     assert_eq!(dom.get_attribute(button, "onclick"), Some(source));
     dom.remove_attribute(button, "onclick");
-    assert_eq!(entry(&dom, button, "click"), Entry::NoSource);
+    assert_eq!(entry(&dom, button, "click"), Entry::Absent);
     assert_eq!(dom.get_attribute(button, "onclick"), None);
 }
 

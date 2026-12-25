@@ -90,7 +90,6 @@ pub fn compile(
     let is_strict = analysis.scopes.first().is_some_and(|s| s.is_strict);
 
     let mut fc = FunctionCompiler::new(0, 0, is_strict);
-    fc.name = Some("<script>".to_string());
 
     initialize_var_slots(&mut fc, &func_scopes, 0);
     compile_body(&mut fc, program, analysis, &mut func_scopes, &program.body)?;
@@ -99,7 +98,7 @@ pub fn compile(
 
     Ok(CompiledScript {
         top_level,
-        source: source.to_string(),
+        source: source.into(),
         line_starts: CompiledScript::compute_line_starts(source),
     })
 }
@@ -110,25 +109,31 @@ pub fn compile_script(source: &str) -> Result<CompiledScript, CompileError> {
 }
 
 /// [`compile_script`] for a source built by putting a function body between
-/// `(function (…) {` and `})`: a body that closes the function itself
-/// (`}), f(), (function () {`) is not a FunctionBody, so it is a syntax error
-/// here although the whole text is a valid script.
+/// `(function name(…) {` and `})`, the name being that of an event handler: a
+/// body that closes the function itself (`}), f(), (function () {`) is not a
+/// FunctionBody, so it is a syntax error here although the whole text is a valid
+/// script.
+///
+/// The name is taken off the function before scope analysis. It is in the
+/// function's source text, but HTML §8.1.8.1 *get the current value of the event
+/// handler* step 3.9 creates the function with OrdinaryFunctionCreate, which
+/// binds no name of its own for the body to read.
 #[cfg(feature = "engine")]
 pub(crate) fn compile_function_expression(source: &str) -> Result<CompiledScript, CompileError> {
     compile_script_if(source, |program| {
-        let mut expr = match program.body.as_slice() {
+        let expr = match program.body.as_slice() {
             [only] => match program.stmts.get(*only).kind {
                 StmtKind::Expression(expr) => Some(expr),
                 _ => None,
             },
             _ => None,
         };
-        while let Some(id) = expr {
-            expr = match program.exprs.get(id).kind {
-                ExprKind::Paren(inner) => Some(inner),
-                ExprKind::Function(_) => return Ok(()),
-                _ => None,
-            };
+        if let Some(id) = expr {
+            let function = expr_member::peel_paren(program, id);
+            if let ExprKind::Function(f) = &mut program.exprs.get_mut(function).kind {
+                f.name = None;
+                return Ok(());
+            }
         }
         Err(CompileError {
             kind: CompileErrorKind::Syntax,
@@ -139,18 +144,18 @@ pub(crate) fn compile_function_expression(source: &str) -> Result<CompiledScript
 
 fn compile_script_if(
     source: &str,
-    accept: impl FnOnce(&Program) -> Result<(), CompileError>,
+    accept: impl FnOnce(&mut Program) -> Result<(), CompileError>,
 ) -> Result<CompiledScript, CompileError> {
     #[cfg(test)]
     crate::vm::resource_limit::compile_hook()?;
-    let output = crate::parse_script(source);
+    let mut output = crate::parse_script(source);
     if !output.errors.is_empty() {
         return Err(CompileError {
             kind: CompileErrorKind::Syntax,
             message: format!("parse errors: {:?}", output.errors),
         });
     }
-    accept(&output.program)?;
+    accept(&mut output.program)?;
     let analysis = crate::analyze_scopes(&output.program);
     if !analysis.errors.is_empty() {
         return Err(CompileError {
@@ -219,14 +224,26 @@ mod tests {
     #[test]
     fn compile_var_decl() {
         let output = compile_and_disasm("var x = 10;");
+        assert!(output.contains("SetGlobal"));
+        assert!(!output.contains("SetLocal"));
+        let output = compile_and_disasm("function f() { var x = 10; }");
         assert!(output.contains("SetLocal"));
+        assert!(!output.contains("SetGlobal"));
     }
 
     #[test]
     fn compile_let_decl() {
-        let output = compile_and_disasm("let x = 10;");
+        let output = compile_and_disasm("function f() { let x = 10; }");
         assert!(output.contains("InitLocal"));
         assert!(output.contains("SetLocal"));
+        let output = compile_and_disasm("let x = 10; const c = 1;");
+        assert!(output.contains("lexical: [x, const c]"), "{output}");
+        assert_eq!(output.matches("InitializeGlobalBinding").count(), 2);
+        assert!(!output.contains("Local"), "{output}");
+        // The class has a second binding of its name, for its own body.
+        let output = compile_and_disasm("class K {}");
+        assert!(output.contains("lexical: [K]"), "{output}");
+        assert_eq!(output.matches("InitializeGlobalBinding").count(), 1);
     }
 
     #[test]
@@ -246,7 +263,7 @@ mod tests {
 
     #[test]
     fn compile_for_loop() {
-        let output = compile_and_disasm("for (var i = 0; i < 10; i++) { x; }");
+        let output = compile_and_disasm("for (let i = 0; i < 10; i++) { x; }");
         assert!(output.contains("SetLocal"));
         assert!(output.contains("Lt"));
         assert!(output.contains("JumpIfFalse"));
@@ -334,13 +351,13 @@ mod tests {
 
     #[test]
     fn compile_assignment() {
-        let output = compile_and_disasm("var x; x = 10;");
+        let output = compile_and_disasm("(() => { var x; x = 10; });");
         assert!(output.contains("SetLocal"));
     }
 
     #[test]
     fn compile_compound_assignment() {
-        let output = compile_and_disasm("var x = 1; x += 2;");
+        let output = compile_and_disasm("(() => { var x = 1; x += 2; });");
         assert!(output.contains("GetLocal"));
         assert!(output.contains("Add"));
         assert!(output.contains("SetLocal"));

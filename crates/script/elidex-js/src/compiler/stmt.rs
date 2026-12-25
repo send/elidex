@@ -8,6 +8,7 @@ use crate::scope::{ScopeAnalysis, ScopePart};
 
 use super::exit::Region;
 use super::expr::{compile_class, compile_expr};
+use super::expr_assign::{compile_store_via, emit_reference_for_store, Store, StoreVia};
 use super::function::{with_scope, FunctionCompiler};
 use super::resolve::FunctionScope;
 use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store};
@@ -50,32 +51,9 @@ pub fn compile_stmt(
 
         StmtKind::ClassDeclaration(class) => {
             compile_class(fc, prog, analysis, func_scopes, class, false)?;
-            // Store the class (constructor) in its binding.
-            if let Some(name) = &class.name {
-                let loc = super::resolve::resolve_identifier(
-                    *name,
-                    fc.func_scope_idx,
-                    fc.current_scope_idx,
-                    func_scopes,
-                    analysis,
-                )?;
-                match loc {
-                    super::resolve::VarLocation::Local(slot) => {
-                        // Clear TDZ for the outer class declaration binding.
-                        fc.emit_u16(Op::InitLocal, slot);
-                        fc.emit_u16(Op::SetLocal, slot);
-                        fc.emit(Op::Pop);
-                    }
-                    super::resolve::VarLocation::Global => {
-                        let name_u16 = prog.interner.get(*name);
-                        let name_idx = fc.add_name_u16(name_u16)?;
-                        fc.emit_u32(Op::SetGlobal, name_idx);
-                        fc.emit(Op::Pop);
-                    }
-                    _ => {
-                        fc.emit(Op::Pop);
-                    }
-                }
+            // §15.7.15 BindingClassDeclarationEvaluation: InitializeBoundName.
+            if let Some(name) = class.name {
+                compile_pattern_store(fc, prog, analysis, func_scopes, name, VarKind::Let)?;
             } else {
                 fc.emit(Op::Pop);
             }
@@ -88,7 +66,7 @@ pub fn compile_stmt(
                 analysis,
                 func_scopes,
                 (stmt_id, ScopePart::Body),
-                |_, _| {},
+                |_, _| Ok(()),
                 &[],
                 |fc, func_scopes| {
                     stmt_loop::compile_for_in(fc, prog, analysis, func_scopes, left, *right, *body)
@@ -111,7 +89,7 @@ pub fn compile_stmt(
                 analysis,
                 func_scopes,
                 (stmt_id, ScopePart::Body),
-                |_, _| {},
+                |_, _| Ok(()),
                 &[],
                 |fc, func_scopes| {
                     let compile = if *is_await {
@@ -141,34 +119,7 @@ pub fn compile_stmt(
         }
 
         StmtKind::VariableDeclaration { kind, declarators } => {
-            for decl in declarators {
-                if let Some(init) = decl.init {
-                    compile_expr(fc, prog, analysis, func_scopes, init)?;
-                } else if *kind == VarKind::Var {
-                    // var without init: already initialized to undefined at function entry.
-                    continue;
-                } else {
-                    // let/const without init: push undefined (will be assigned).
-                    fc.emit(Op::PushUndefined);
-                }
-
-                let pattern = prog.patterns.get(decl.pattern);
-                match &pattern.kind {
-                    PatternKind::Identifier(atom) => {
-                        compile_pattern_store(fc, prog, analysis, func_scopes, *atom, *kind)?;
-                    }
-                    _ => {
-                        compile_destructure_pattern(
-                            fc,
-                            prog,
-                            analysis,
-                            func_scopes,
-                            decl.pattern,
-                            *kind,
-                        )?;
-                    }
-                }
-            }
+            compile_declarators(fc, prog, analysis, func_scopes, *kind, declarators)?;
         }
 
         StmtKind::Block(body) => {
@@ -178,7 +129,7 @@ pub fn compile_stmt(
                 analysis,
                 func_scopes,
                 (stmt_id, ScopePart::Body),
-                |_, _| {},
+                |_, _| Ok(()),
                 body,
                 |fc, func_scopes| compile_statements(fc, prog, analysis, func_scopes, body),
             )?;
@@ -224,7 +175,7 @@ pub fn compile_stmt(
                 analysis,
                 func_scopes,
                 (stmt_id, ScopePart::Body),
-                |_, _| {},
+                |_, _| Ok(()),
                 &[],
                 |fc, func_scopes| {
                     stmt_loop::compile_for(
@@ -292,7 +243,7 @@ pub fn compile_stmt(
                 analysis,
                 func_scopes,
                 (stmt_id, ScopePart::TryBlock),
-                |_, _| {},
+                |_, _| Ok(()),
                 block,
                 |fc, func_scopes| compile_statements(fc, prog, analysis, func_scopes, block),
             )?;
@@ -366,7 +317,7 @@ pub fn compile_stmt(
                 analysis,
                 func_scopes,
                 (stmt_id, ScopePart::Body),
-                |_, _| {},
+                |_, _| Ok(()),
                 &functions,
                 |fc, func_scopes| compile_case_block(fc, prog, analysis, func_scopes, cases),
             )?;
@@ -390,14 +341,73 @@ fn compile_statements(
     Ok(())
 }
 
-/// Store the caught exception in the catch parameter, if that is an identifier.
+/// The declarators of a `var`, `let` or `const`, in a statement or in a `for`
+/// initializer (ECMA-262 §14.3.1.2, §14.3.2.1).
+pub(super) fn compile_declarators(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    kind: VarKind,
+    declarators: &[Declarator],
+) -> Result<(), CompileError> {
+    for decl in declarators {
+        if decl.init.is_none() && kind == VarKind::Var {
+            // `var` without an initializer does nothing here: the binding was
+            // made on entry to the function or script.
+            continue;
+        }
+        let pattern = prog.patterns.get(decl.pattern);
+        let name = match pattern.kind {
+            PatternKind::Identifier(atom) => Some(atom),
+            _ => None,
+        };
+        // §14.3.2.1 step 2: the name is resolved before the initializer runs.
+        // The initializer of a pattern runs before any of its names.
+        let via = match name {
+            Some(atom) => {
+                let store = Store::Initialize(kind);
+                emit_reference_for_store(
+                    fc,
+                    prog,
+                    analysis,
+                    func_scopes,
+                    atom,
+                    store,
+                    pattern.span,
+                )?
+            }
+            None => StoreVia::Name,
+        };
+        if let Some(init) = decl.init {
+            compile_expr(fc, prog, analysis, func_scopes, init)?;
+        } else {
+            // `let` / `const` without an initializer: undefined ends the TDZ.
+            fc.emit(Op::PushUndefined);
+        }
+        match name {
+            Some(atom) => {
+                let store = Store::Initialize(kind);
+                compile_store_via(fc, prog, analysis, func_scopes, atom, via, store)?;
+                fc.emit(Op::Pop);
+            }
+            None => {
+                compile_destructure_pattern(fc, prog, analysis, func_scopes, decl.pattern, kind)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Bind the names of the catch parameter to the caught exception
+/// (ECMA-262 §14.15.2 CatchClauseEvaluation).
 fn bind_catch_parameter(
     fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
-    func_scopes: &[FunctionScope],
+    func_scopes: &mut [FunctionScope],
     catch: &CatchClause,
-) {
+) -> Result<(), CompileError> {
     fc.emit(Op::PushException);
     if let Some(param_id) = catch.param {
         let pattern = prog.patterns.get(param_id);
@@ -410,9 +420,20 @@ fn bind_catch_parameter(
             ) {
                 fc.emit_u16(Op::SetLocal, local.slot);
             }
+        } else {
+            // Consumes the value.
+            return compile_destructure_pattern(
+                fc,
+                prog,
+                analysis,
+                func_scopes,
+                param_id,
+                VarKind::Let,
+            );
         }
     }
     fc.emit(Op::Pop);
+    Ok(())
 }
 
 /// Compile one copy of the finalizer of `try_stmt`, in the finalizer's own scope
@@ -437,7 +458,7 @@ pub(super) fn compile_finalizer(
         analysis,
         func_scopes,
         (try_stmt, ScopePart::Finalizer),
-        |_, _| {},
+        |_, _| Ok(()),
         finalizer,
         |fc, func_scopes| compile_statements(fc, prog, analysis, func_scopes, finalizer),
     )

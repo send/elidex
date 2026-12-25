@@ -48,9 +48,10 @@
 
 use elidex_ecs::NodeKind;
 use elidex_script_session::{
-    event_handler_attr_event_type, event_handler_attr_spec_level, HandlerCompiled,
-    HandlerReconcile, HandlerScope, ListenerId, ScriptFailure, EVENT_HANDLER_ATTRS,
-    WORKER_EVENT_HANDLER_ATTRS, WORKER_OBJECT_EVENT_HANDLER_ATTRS,
+    event_handler_attr_event_type, event_handler_attr_spec_level, EventListeners, HandlerCompiled,
+    HandlerReconcile, HandlerScope, ListenerId, ScriptFailure,
+    DEDICATED_WORKER_EVENT_HANDLER_ATTRS, EVENT_HANDLER_ATTRS, WORKER_EVENT_HANDLER_ATTRS,
+    WORKER_OBJECT_EVENT_HANDLER_ATTRS,
 };
 
 use super::super::shape::PropertyAttrs;
@@ -66,8 +67,8 @@ use crate::compiler::compile_function_expression;
 
 impl VmInner {
     /// Install the event-handler IDL attribute accessors whose
-    /// [`HandlerScope`] is in `scopes` onto `target` (a prototype or a
-    /// per-entity wrapper). Each attribute installs one real accessor
+    /// [`HandlerScope`] is in `scopes` onto `target` (a prototype, a
+    /// per-entity wrapper, or the Window's global object). Each attribute installs one real accessor
     /// over the shared [`native_event_handler_get`] /
     /// [`native_event_handler_set`] backend pair, keyed by its event
     /// type SID (the bound key). WHATWG HTML §8.1.8.2 / §8.1.8.2.1
@@ -86,15 +87,21 @@ impl VmInner {
         );
     }
 
-    /// Install the `WorkerGlobalScope` event-handler IDL attributes
-    /// ([`WORKER_EVENT_HANDLER_ATTRS`]) onto the worker scope prototype, over
+    /// Install a dedicated worker's event-handler IDL attributes:
+    /// `WorkerGlobalScope`'s ([`WORKER_EVENT_HANDLER_ATTRS`]) onto the scope
+    /// prototype and `DedicatedWorkerGlobalScope`'s own
+    /// ([`DEDICATED_WORKER_EVENT_HANDLER_ATTRS`]) onto the global object, over
     /// the same shared backend pair as the Window/Element handlers. The
     /// receiver brand check ([`require_handler_receiver`]) accepts
     /// [`NodeKind::Worker`], so `self.onmessage = fn` records the handler in
     /// the `EventListeners` component on the worker-scope entity (WHATWG HTML
     /// §10.2.1.1 / §8.1.8.1).
-    pub(in crate::vm) fn install_worker_handler_attrs(&mut self, target: ObjectId) {
-        self.install_handler_attrs_from_list(target, WORKER_EVENT_HANDLER_ATTRS);
+    pub(in crate::vm) fn install_worker_handler_attrs(&mut self, scope_prototype: ObjectId) {
+        self.install_handler_attrs_from_list(scope_prototype, WORKER_EVENT_HANDLER_ATTRS);
+        self.install_handler_attrs_from_list(
+            self.global_object,
+            DEDICATED_WORKER_EVENT_HANDLER_ATTRS,
+        );
     }
 
     /// Install the main-side `Worker` object's event-handler IDL attributes
@@ -111,7 +118,8 @@ impl VmInner {
 
     /// Install the `ServiceWorkerGlobalScope` event-handler IDL attributes
     /// (`oninstall` / `onactivate` / `onfetch` / `onmessage`, WHATWG SW
-    /// §4.1.5) onto the SW scope prototype, over the same Node-backed
+    /// §4.1.5) onto the global object (`ServiceWorkerGlobalScope` is
+    /// `[Global]`), over the same Node-backed
     /// [`native_event_handler_get`] / [`native_event_handler_set`] pair as
     /// the worker handlers (the SW scope entity is a [`NodeKind::Worker`], so
     /// `self.onfetch = fn` records into its `EventListeners` component and
@@ -337,7 +345,7 @@ fn native_event_handler_get(
 
 /// Shared setter for every event-handler IDL attribute (WHATWG HTML
 /// §8.1.8.1 — setter / "activate an event handler"; WebIDL §3.7.6). A
-/// callable value activates the handler; any non-callable value
+/// JS object activates the handler; any non-object value
 /// (including `null`/`undefined`) clears it to `null` silently (the
 /// WebIDL `EventHandler?` conversion does not throw).
 fn native_event_handler_set(
@@ -351,8 +359,8 @@ fn native_event_handler_set(
         return Ok(JsValue::Undefined);
     };
     marshal_before_handler_write(ctx, entity, &name);
-    let callable = callable_arg(ctx, args);
-    activate_event_handler(ctx, DispatchTarget::Node(entity), &event_type, callable);
+    let value = handler_value(args);
+    activate_event_handler(ctx, DispatchTarget::Node(entity), &event_type, value);
     Ok(JsValue::Undefined)
 }
 
@@ -388,7 +396,7 @@ pub(super) fn native_vm_event_handler_get(
 }
 
 /// Shared setter for a non-entity EventTarget's event-handler IDL
-/// attribute.  A callable activates the handler; any non-callable
+/// attribute.  An object activates the handler; any non-object
 /// (incl. `null`/`undefined`) clears it (WebIDL `EventHandler?`).
 pub(super) fn native_vm_event_handler_set(
     ctx: &mut NativeContext<'_>,
@@ -399,8 +407,8 @@ pub(super) fn native_vm_event_handler_set(
     let Some(target) = vm_handler_target(ctx, this) else {
         return Ok(JsValue::Undefined);
     };
-    let callable = callable_arg(ctx, args);
-    activate_event_handler(ctx, target, &event_type, callable);
+    let value = handler_value(args);
+    activate_event_handler(ctx, target, &event_type, value);
     Ok(JsValue::Undefined)
 }
 
@@ -472,13 +480,8 @@ fn native_body_weh_set(
         return Ok(JsValue::Undefined);
     };
     marshal_before_handler_write(ctx, body, &name);
-    let callable = callable_arg(ctx, args);
-    activate_event_handler(
-        ctx,
-        DispatchTarget::Node(window_entity),
-        &event_type,
-        callable,
-    );
+    let value = handler_value(args);
+    activate_event_handler(ctx, DispatchTarget::Node(window_entity), &event_type, value);
     Ok(JsValue::Undefined)
 }
 
@@ -498,17 +501,17 @@ fn bound_event_type(ctx: &NativeContext<'_>) -> String {
 }
 
 impl VmInner {
-    /// Store `callable` as the compiled callable for handler listener `id`,
+    /// Store `value` as the current object for handler listener `id`,
     /// replacing any previous one. Event-handler reassignment intentionally
     /// overwrites the slot (unlike `addEventListener`, whose `store_listener`
     /// asserts uniqueness): remove the old entry first so the insert does
     /// not trip that guard. The `listener_store` map is itself the GC root
     /// set, so the dropped callable is correctly unrooted and the new one
     /// rooted.
-    pub(in crate::vm) fn set_handler_callable(&mut self, id: ListenerId, callable: ObjectId) {
+    pub(in crate::vm) fn set_handler_value(&mut self, id: ListenerId, value: ObjectId) {
         if let Some(host) = self.host_data.as_deref_mut() {
             let _ = host.remove_listener(id);
-            host.store_listener(id, callable);
+            host.store_listener(id, value);
         }
     }
 
@@ -553,13 +556,21 @@ impl VmInner {
             });
         match action {
             HandlerReconcile::Compile(source) => {
-                let compiled = self.lazy_compile_handler(&event_handler_source_for_vm(&source));
+                let name = self.host_data.as_deref_mut().and_then(|host| {
+                    let listeners = host.dom().world().get::<&EventListeners>(entity).ok()?;
+                    Some(format!("on{}", listeners.find_entry(id)?.event_type))
+                });
+                let Some(name) = name else {
+                    return Err(VmError::internal("a raw handler has no listener entry"));
+                };
+                let compiled =
+                    self.lazy_compile_handler(&name, &event_handler_source_for_vm(&source));
                 // A callable stored for an earlier value is stale whatever the
                 // outcome is: the value is raw.
                 self.remove_listener_and_prune_back_ref(id);
                 let (outcome, result) = match compiled {
                     Ok(Some(callable)) => {
-                        self.set_handler_callable(id, callable);
+                        self.set_handler_value(id, callable);
                         (Ok(HandlerCompiled::Compiled), Ok(()))
                     }
                     Ok(None) => (Ok(HandlerCompiled::NotParsable), Ok(())),
@@ -586,11 +597,11 @@ impl VmInner {
     }
 }
 
-/// `args[0]` if it is a callable object, else `None` (the WebIDL
-/// `EventHandler?` setter treats any non-callable as `null`).
-fn callable_arg(ctx: &NativeContext<'_>, args: &[JsValue]) -> Option<ObjectId> {
-    match args.first().copied().unwrap_or(JsValue::Undefined) {
-        JsValue::Object(obj) if ctx.vm.get_object(obj).kind.is_callable() => Some(obj),
+/// Web IDL §3.4.8 `[LegacyTreatNonObjectAsNull]`. Keep even a
+/// non-callable object so the IDL getter returns that same object.
+fn handler_value(args: &[JsValue]) -> Option<ObjectId> {
+    match args.first() {
+        Some(JsValue::Object(obj)) => Some(*obj),
         _ => None,
     }
 }
@@ -600,7 +611,7 @@ fn callable_arg(ctx: &NativeContext<'_>, args: &[JsValue]) -> Option<ObjectId> {
 /// the target's listener home (via the [`DispatchTarget`] adapter). Brings
 /// the handler up to date via the adapter's [`DispatchTarget::reconcile_handler`]
 /// (Node-only lazy compile / drop on clear; a no-op for VmObject), then
-/// returns the stored callable or `null`.
+/// returns the stored object or `null`.
 fn read_event_handler(
     ctx: &mut NativeContext<'_>,
     target: DispatchTarget,
@@ -640,35 +651,30 @@ fn marshal_before_handler_write(
 /// handler (WHATWG HTML §8.1.8.1 "activate an event handler" / setter) in
 /// the target's listener home (via the [`DispatchTarget`] adapter). The
 /// listener entry is added at most once per `(target, event type)` and
-/// reused on subsequent writes — the stored callable is what changes.
-/// Clearing keeps the entry (registration-order stability) but drops the
-/// callable so dispatch skips it.
+/// reused for non-null replacements. Deactivation removes it so that
+/// reactivation appends a fresh listener (HTML §8.1.8.1).
 fn activate_event_handler(
     ctx: &mut NativeContext<'_>,
     target: DispatchTarget,
     event_type: &str,
-    callable: Option<ObjectId>,
+    value: Option<ObjectId>,
 ) {
-    if let Some(obj) = callable {
+    if let Some(obj) = value {
         let id = target.with_listeners_mut_or_insert(ctx, |listeners| {
             let id = listeners
                 .find_event_handler(event_type)
                 .unwrap_or_else(|| listeners.add_event_handler(event_type.to_string()));
             // IDL write is the last write: any stale inline source is
-            // superseded by this fresh compiled callable.
+            // superseded by the new callback object.
             listeners.clear_uncompiled(id);
             id
         });
         if let Some(id) = id {
-            ctx.vm.set_handler_callable(id, obj);
+            ctx.vm.set_handler_value(id, obj);
         }
     } else {
         let id = target
-            .with_listeners_mut(ctx, |listeners| {
-                let id = listeners.find_event_handler(event_type)?;
-                listeners.clear_uncompiled(id);
-                Some(id)
-            })
+            .with_listeners_mut(ctx, |listeners| listeners.deactivate_handler(event_type))
             .flatten();
         if let Some(id) = id {
             ctx.vm.remove_listener_and_prune_back_ref(id);
@@ -677,10 +683,11 @@ fn activate_event_handler(
 }
 
 impl VmInner {
-    /// Compile an inline handler body as `function (event) { <body> }` and
-    /// return the callable's `ObjectId` (WHATWG HTML §8.1.8.1 "getting the
-    /// current value of the event handler" — compile step). Returns `Ok(None)`
-    /// if the body is not parsable, after reporting the SyntaxError (steps
+    /// Compile an inline handler body as `function name(event) { <body> }`
+    /// ([`handler_script`]) and return the callable's `ObjectId` (WHATWG HTML
+    /// §8.1.8.1 "getting the current value of the event handler" — compile
+    /// step). Returns `Ok(None)` if the body is not parsable, after reporting
+    /// the SyntaxError (steps
     /// 3.7.2-3.7.3), and `Err` if the compile stopped for another reason.
     /// Shared by [`Self::ensure_event_handler_current`] across all
     /// dispatch paths and the getter.
@@ -698,13 +705,15 @@ impl VmInner {
     /// with(form-owner) with(element)`) is deferred
     /// (`#11-event-handler-attribute-edge-cases`, facet 1); `event` + `this` = currentTarget
     /// cover the common case. The 5-argument `onerror` signature is deferred
-    /// (`#11-event-handler-attribute-edge-cases`, facet 2).
+    /// (`#11-event-handler-attribute-edge-cases`, facet 2). It cannot arise from
+    /// a content attribute today: `<body onerror>` stays on the body element
+    /// (`#11-event-handler-target-determination`, facet 4).
     pub(in crate::vm) fn lazy_compile_handler(
         &mut self,
-        source: &str,
+        name: &str,
+        body: &str,
     ) -> Result<Option<ObjectId>, VmError> {
-        let wrapped = format!("(function (event) {{\n{source}\n}})");
-        let script = match compile_function_expression(&wrapped) {
+        let script = match compile_function_expression(&handler_script(name, body)) {
             Ok(script) => script,
             Err(e) if e.is_resource_limit() => return Err(e.into()),
             Err(e) => {
@@ -720,6 +729,23 @@ impl VmInner {
             ))),
         }
     }
+}
+
+/// The script whose value is an inline handler's function: in parentheses, the
+/// `sourceText` of HTML §8.1.8.1 *get the current value of the event handler*
+/// step 3.9, which is then the function's own text.
+fn handler_script(name: &str, body: &str) -> String {
+    format!("(function {name}(event) {{\n{body}\n}})")
+}
+
+#[test]
+fn handler_script_keeps_the_body_on_its_lines() {
+    let script = handler_script("onclick", "1;\n)");
+    let errors = crate::parse_script(&script).errors;
+    let starts = crate::bytecode::compiled::CompiledScript::compute_line_starts(&script);
+    // The body's second line, after the line of the function's head.
+    let location = crate::span::SourceLocation::from_offset(errors[0].span.start, &starts);
+    assert_eq!(location.line, 3);
 }
 
 /// The VM compiler currently accepts scalar source. The final X37 PR

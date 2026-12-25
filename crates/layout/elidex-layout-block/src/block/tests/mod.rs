@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use super::*;
 use elidex_ecs::{Attributes, ImageData};
 use elidex_plugin::{
@@ -8,11 +6,14 @@ use elidex_plugin::{
 };
 use elidex_text::FontDatabase;
 
+mod empty_inline_box;
 mod float_layout;
 mod fragmentation_advanced;
 mod fragmentation_breaks;
 mod height_replaced;
+mod inline_geometry;
 mod intrinsic_pr1;
+mod line_end_space;
 mod margin_collapse;
 mod mixed_writing_modes;
 mod position_independence;
@@ -110,6 +111,18 @@ fn base_input(font_db: &FontDatabase) -> crate::LayoutInput<'_> {
     }
 }
 
+/// Lay out `entity` in an 800px wide containing block whose direction is `rtl`.
+fn layout_in_rtl_block(dom: &mut EcsDom, entity: Entity) -> LayoutBox {
+    let fonts = FontDatabase::new();
+    let mut input = base_input(&fonts);
+    input.containing = CssSize::width_only(800.0);
+    input.basis = crate::PercentageBasis::from_size(
+        input.containing,
+        WritingModeContext::new(elidex_plugin::WritingMode::HorizontalTb, Direction::Rtl),
+    );
+    crate::layout_block_only(dom, entity, &input).layout_box
+}
+
 fn make_dom_with_image(style: ComputedStyle, img_w: u32, img_h: u32) -> (EcsDom, Entity) {
     let mut dom = EcsDom::new();
     let img = dom.create_element_ownerless_fixture("img", Attributes::default());
@@ -117,7 +130,7 @@ fn make_dom_with_image(style: ComputedStyle, img_w: u32, img_h: u32) -> (EcsDom,
     dom.world_mut().insert_one(
         img,
         ImageData {
-            pixels: Arc::new(vec![0u8; (img_w * img_h * 4) as usize]),
+            pixels: vec![0u8; (img_w * img_h * 4) as usize].into(),
             width: img_w,
             height: img_h,
         },

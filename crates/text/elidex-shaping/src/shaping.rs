@@ -30,7 +30,7 @@ pub struct ShapedText {
 
 /// Shapes `text` using the specified font and returns glyph positions.
 ///
-/// Uses `fontdb::Database::with_face_data` to access the font binary, then
+/// Uses [`FontDatabase::with_face_data`] to access the font binary, then
 /// creates a `rustybuzz::Face` and runs OpenType shaping.
 ///
 /// Returns `None` if the font data cannot be accessed or the face cannot be

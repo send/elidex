@@ -4,10 +4,13 @@
 //! Each index has its own `SQLite` table mapping index-key → primary-key.
 
 use rusqlite::{params, OptionalExtension};
+use serde_json::Value;
 
 use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
+use crate::key_path::{extract_key, JsonReader, KeyPath, KeyPathEval};
 use crate::key_range::IdbKeyRange;
+use crate::ops::with_savepoint;
 use crate::util;
 
 /// Metadata for an index.
@@ -59,14 +62,9 @@ pub fn create_index(
         )));
     }
 
-    backend
-        .conn()
-        .execute_batch("SAVEPOINT create_idx")
-        .map_err(BackendError::from)?;
-
-    let result = (|| -> Result<(), BackendError> {
+    with_savepoint(backend, || {
         backend.conn().execute(
-            "INSERT INTO _idb_indexes (db_name, store_name, index_name, key_path, is_unique, multi_entry) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO _idb_indexes (db_name, store_name, index_name, key_path, is_unique, multi_entry, id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, random())",
             params![db_name, store_name, index_name, key_path, i32::from(unique), i32::from(multi_entry)],
         )?;
 
@@ -88,25 +86,8 @@ pub fn create_index(
             index_name,
             key_path,
             multi_entry,
-        )?;
-
-        Ok(())
-    })();
-
-    match result {
-        Ok(()) => {
-            backend
-                .conn()
-                .execute_batch("RELEASE create_idx")
-                .map_err(BackendError::from)?;
-            Ok(())
-        }
-        Err(e) => {
-            let _ = backend.conn().execute_batch("ROLLBACK TO create_idx");
-            let _ = backend.conn().execute_batch("RELEASE create_idx");
-            Err(e)
-        }
-    }
+        )
+    })
 }
 
 /// Delete an index.
@@ -197,84 +178,7 @@ pub fn index_get_key(
             |row| row.get(0),
         )
         .optional()?;
-    Ok(result.and_then(|b| IdbKey::deserialize(&b)))
-}
-
-/// Get all records matching an index key range.
-pub fn index_get_all(
-    backend: &IdbBackend,
-    db_name: &str,
-    store_name: &str,
-    index_name: &str,
-    range: Option<&IdbKeyRange>,
-    count: Option<u32>,
-) -> Result<Vec<(IdbKey, String)>, BackendError> {
-    let idx_table = util::index_table_name(db_name, store_name, index_name);
-    let data_table = backend.data_table(db_name, store_name);
-    let (where_clause, where_params) = range_to_index_where(range);
-    let limit_clause = count.map_or_else(String::new, |c| format!(" LIMIT {c}"));
-
-    let sql = format!(
-        "SELECT i.primary_key, d.value FROM [{idx_table}] i JOIN [{data_table}] d ON i.primary_key = d.key_data WHERE {where_clause} ORDER BY i.index_key ASC, i.primary_key ASC{limit_clause}"
-    );
-
-    let mut stmt = backend.conn().prepare(&sql)?;
-    let param_refs: Vec<&dyn rusqlite::types::ToSql> = where_params
-        .iter()
-        .map(|p| p as &dyn rusqlite::types::ToSql)
-        .collect();
-
-    let rows = stmt
-        .query_map(param_refs.as_slice(), |row| {
-            let pk_bytes: Vec<u8> = row.get(0)?;
-            let value: String = row.get(1)?;
-            Ok((pk_bytes, value))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let mut results = Vec::with_capacity(rows.len());
-    for (pk, val) in rows {
-        if let Some(key) = IdbKey::deserialize(&pk) {
-            results.push((key, val));
-        }
-    }
-    Ok(results)
-}
-
-/// Get all primary keys matching an index key range.
-pub fn index_get_all_keys(
-    backend: &IdbBackend,
-    db_name: &str,
-    store_name: &str,
-    index_name: &str,
-    range: Option<&IdbKeyRange>,
-    count: Option<u32>,
-) -> Result<Vec<IdbKey>, BackendError> {
-    let idx_table = util::index_table_name(db_name, store_name, index_name);
-    let (where_clause, where_params) = range_to_plain_where(range);
-    let limit_clause = count.map_or_else(String::new, |c| format!(" LIMIT {c}"));
-
-    let sql = format!(
-        "SELECT primary_key FROM [{idx_table}] WHERE {where_clause} ORDER BY index_key ASC{limit_clause}"
-    );
-
-    let mut stmt = backend.conn().prepare(&sql)?;
-    let param_refs: Vec<&dyn rusqlite::types::ToSql> = where_params
-        .iter()
-        .map(|p| p as &dyn rusqlite::types::ToSql)
-        .collect();
-
-    let rows = stmt
-        .query_map(param_refs.as_slice(), |row| {
-            let pk_bytes: Vec<u8> = row.get(0)?;
-            Ok(pk_bytes)
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    Ok(rows
-        .into_iter()
-        .filter_map(|b| IdbKey::deserialize(&b))
-        .collect())
+    result.map(|b| util::stored_key(&b)).transpose()
 }
 
 /// Count index entries matching a key range.
@@ -318,6 +222,7 @@ pub fn update_indexes_for_put(
         return Ok(());
     }
     let pk_bytes = primary_key.serialize();
+    let value = util::parse_stored_value(value, "the index")?;
 
     for idx in &indexes {
         let idx_table = util::index_table_name(db_name, store_name, &idx.name);
@@ -328,7 +233,7 @@ pub fn update_indexes_for_put(
         )?;
 
         // Extract index key(s) from value
-        let index_keys = extract_index_keys(value, &idx.key_path, idx.multi_entry);
+        let index_keys = extract_index_keys(&value, &idx.key_path, idx.multi_entry);
         for ik in &index_keys {
             let ik_bytes = ik.serialize();
             backend
@@ -483,28 +388,16 @@ pub fn get_index_meta(
         })
 }
 
-/// Extract index keys from a JSON value.
-///
-/// For `multi_entry`: if the value at `key_path` is an array, each element
-/// becomes a separate index entry.
-fn extract_index_keys(value: &str, key_path: &str, multi_entry: bool) -> Vec<IdbKey> {
-    let Some(parsed) = serde_json::from_str::<serde_json::Value>(value).ok() else {
-        return Vec::new();
-    };
-    let Some(resolved) = util::resolve_path(&parsed, key_path) else {
-        return Vec::new();
-    };
-
-    if multi_entry {
-        if let serde_json::Value::Array(arr) = resolved {
-            let mut keys: Vec<IdbKey> = arr.iter().filter_map(util::json_to_idb_key).collect();
-            keys.sort();
-            keys.dedup();
-            return keys;
-        }
+/// The index keys of a stored value (§6.1 "store a record" step 5): none when
+/// the key path yields no valid key; with `multi_entry`, one per subkey of an
+/// array key.
+fn extract_index_keys(value: &Value, key_path: &str, multi_entry: bool) -> Vec<IdbKey> {
+    let key_path = KeyPath::String(key_path.to_owned());
+    match extract_key(&mut JsonReader::default(), value, &key_path, multi_entry) {
+        KeyPathEval::Key(IdbKey::Array(subkeys)) if multi_entry => subkeys,
+        KeyPathEval::Key(key) => vec![key],
+        KeyPathEval::Failure | KeyPathEval::Invalid => Vec::new(),
     }
-
-    util::json_to_idb_key(resolved).into_iter().collect()
 }
 
 /// Populate an index from all existing records in the store.
@@ -535,7 +428,11 @@ fn populate_index(
         get_index_meta(backend, db_name, store_name, index_name).is_ok_and(|m| m.unique);
 
     for (pk_bytes, value) in &rows {
-        let index_keys = extract_index_keys(value, key_path, multi_entry);
+        let index_keys = extract_index_keys(
+            &util::parse_stored_value(value, "the index")?,
+            key_path,
+            multi_entry,
+        );
         for ik in &index_keys {
             let ik_bytes = ik.serialize();
             backend
@@ -559,42 +456,63 @@ fn populate_index(
     Ok(())
 }
 
-/// Public accessor for the index table name (used by cursor module).
-pub fn index_table_name_for(db_name: &str, store_name: &str, index_name: &str) -> String {
-    util::index_table_name(db_name, store_name, index_name)
+/// W3C `IndexedDB` 3.0 §2.5 Key path, "valid key path" (string form): the empty
+/// string (the whole value is the key) or one or more `.`-separated ECMAScript
+/// `IdentifierName`s.  The grammar is here, beside [`crate::key_path`]; the
+/// caller supplies the two character classes of ECMA-262 §12.7,
+/// `IdentifierStartChar` and `IdentifierPartChar`.  An array (sequence) key
+/// path is validated by the caller.
+pub fn is_valid_key_path(
+    path: &str,
+    is_id_start: fn(char) -> bool,
+    is_id_continue: fn(char) -> bool,
+) -> bool {
+    path.is_empty()
+        || path
+            .split('.')
+            .all(|part| is_identifier(part, is_id_start, is_id_continue))
 }
 
-/// W3C `IndexedDB` 3.0 §3.1.1 "valid key path" (string form): the empty string
-/// (the whole value is the key) OR one or more `.`-separated ECMAScript
-/// `IdentifierName`s.  Lives in the backend (key-path *grammar*, beside the
-/// `resolve_path` resolver) rather than in the VM host marshalling layer
-/// (Layering mandate).  An array (sequence) key path is validated by the
-/// caller; this checks the string form only.
-///
-/// `IdentifierName` is approximated as `[A-Za-z_$][A-Za-z0-9_$]*` (ASCII
-/// identifiers); full Unicode `ID_Start` / `ID_Continue` support is orthogonal
-/// and unused by the JSON-path resolver, which keys on UTF-8 segment equality.
-pub fn is_valid_key_path(path: &str) -> bool {
-    if path.is_empty() {
-        return true;
-    }
-    path.split('.').all(is_identifier)
-}
-
-fn is_identifier(segment: &str) -> bool {
+/// ECMA-262 §12.7.1 `IdentifierName`, with the §12.7.1.1 early errors on
+/// `\` `UnicodeEscapeSequence`.  An escape is only checked, never decoded into
+/// the name that §7.1 looks up.
+fn is_identifier(
+    segment: &str,
+    is_id_start: fn(char) -> bool,
+    is_id_continue: fn(char) -> bool,
+) -> bool {
     let mut chars = segment.chars();
-    match chars.next() {
-        Some(c) if c == '_' || c == '$' || c.is_ascii_alphabetic() => {}
-        _ => return false,
+    let mut allowed = is_id_start;
+    while let Some(mut c) = chars.next() {
+        if c == '\\' {
+            let Some((escaped, rest)) = unicode_escape(chars.as_str()) else {
+                return false;
+            };
+            c = escaped;
+            chars = rest.chars();
+        }
+        if !allowed(c) {
+            return false;
+        }
+        allowed = is_id_continue;
     }
-    chars.all(|c| c == '_' || c == '$' || c.is_ascii_alphanumeric())
+    !segment.is_empty()
 }
 
-fn range_to_index_where(range: Option<&IdbKeyRange>) -> (String, Vec<Vec<u8>>) {
-    range.map_or_else(
-        || ("1=1".to_owned(), Vec::new()),
-        |r| r.to_sql_clause("i.index_key"),
-    )
+/// The code point of a `UnicodeEscapeSequence` (after its backslash) and the
+/// text that follows it.  `None` for a malformed escape or a surrogate.
+fn unicode_escape(text: &str) -> Option<(char, &str)> {
+    let text = text.strip_prefix('u')?;
+    let (hex, rest) = match text.strip_prefix('{') {
+        Some(braced) => braced.split_once('}')?,
+        None => (text.get(..4)?, &text[4..]),
+    };
+    // `from_str_radix` alone would accept a leading `+`.
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let code_point = u32::from_str_radix(hex, 16).ok()?;
+    Some((char::from_u32(code_point)?, rest))
 }
 
 /// For queries on the index table without a table alias.
@@ -658,25 +576,11 @@ mod tests {
         insert_user(&b, 1.0, "alice", 30.0);
         insert_user(&b, 2.0, "bob", 25.0);
 
-        let val = index_get(
-            &b,
-            "db",
-            "users",
-            "by_name",
-            &IdbKey::String("alice".into()),
-        )
-        .unwrap();
+        let val = index_get(&b, "db", "users", "by_name", &IdbKey::string("alice")).unwrap();
         assert!(val.is_some());
         assert!(val.unwrap().contains("alice"));
 
-        let val = index_get(
-            &b,
-            "db",
-            "users",
-            "by_name",
-            &IdbKey::String("charlie".into()),
-        )
-        .unwrap();
+        let val = index_get(&b, "db", "users", "by_name", &IdbKey::string("charlie")).unwrap();
         assert!(val.is_none());
     }
 
@@ -686,37 +590,8 @@ mod tests {
         create_index(&b, "db", "users", "by_name", "name", false, false).unwrap();
         insert_user(&b, 42.0, "eve", 28.0);
 
-        let pk =
-            index_get_key(&b, "db", "users", "by_name", &IdbKey::String("eve".into())).unwrap();
+        let pk = index_get_key(&b, "db", "users", "by_name", &IdbKey::string("eve")).unwrap();
         assert_eq!(pk, Some(IdbKey::Number(42.0)));
-    }
-
-    #[test]
-    fn index_get_all_with_range() {
-        let b = setup();
-        create_index(&b, "db", "users", "by_age", "age", false, false).unwrap();
-
-        insert_user(&b, 1.0, "alice", 30.0);
-        insert_user(&b, 2.0, "bob", 25.0);
-        insert_user(&b, 3.0, "charlie", 35.0);
-
-        let range =
-            IdbKeyRange::bound(IdbKey::Number(25.0), IdbKey::Number(30.0), false, false).unwrap();
-        let results = index_get_all(&b, "db", "users", "by_age", Some(&range), None).unwrap();
-        assert_eq!(results.len(), 2);
-    }
-
-    #[test]
-    fn index_get_all_keys_ordered() {
-        let b = setup();
-        create_index(&b, "db", "users", "by_age", "age", false, false).unwrap();
-
-        insert_user(&b, 1.0, "alice", 30.0);
-        insert_user(&b, 2.0, "bob", 25.0);
-
-        let keys = index_get_all_keys(&b, "db", "users", "by_age", None, None).unwrap();
-        // Ordered by index key (age): 25 (id=2) then 30 (id=1)
-        assert_eq!(keys, vec![IdbKey::Number(2.0), IdbKey::Number(1.0)]);
     }
 
     #[test]
@@ -786,14 +661,7 @@ mod tests {
         );
 
         // Lookup by individual tag
-        let val = index_get(
-            &b,
-            "db",
-            "articles",
-            "by_tag",
-            &IdbKey::String("wasm".into()),
-        )
-        .unwrap();
+        let val = index_get(&b, "db", "articles", "by_tag", &IdbKey::string("wasm")).unwrap();
         assert!(val.is_some());
     }
 
@@ -824,7 +692,7 @@ mod tests {
         create_index(&b, "db", "users", "by_name", "name", false, false).unwrap();
 
         assert_eq!(index_count(&b, "db", "users", "by_name", None).unwrap(), 2);
-        let val = index_get(&b, "db", "users", "by_name", &IdbKey::String("bob".into())).unwrap();
+        let val = index_get(&b, "db", "users", "by_name", &IdbKey::string("bob")).unwrap();
         assert!(val.is_some());
     }
 
@@ -872,5 +740,95 @@ mod tests {
         clear_indexes(&b, "db", "users").unwrap();
         assert_eq!(index_count(&b, "db", "users", "by_name", None).unwrap(), 0);
         assert_eq!(index_count(&b, "db", "users", "by_age", None).unwrap(), 0);
+    }
+
+    fn ascii_start(c: char) -> bool {
+        c.is_ascii_alphabetic() || c == '_' || c == '$'
+    }
+
+    fn ascii_continue(c: char) -> bool {
+        c.is_ascii_alphanumeric() || c == '_' || c == '$'
+    }
+
+    #[test]
+    fn valid_key_path_grammar() {
+        let cases = [
+            ("", true),
+            ("a.$b", true),
+            ("a0", true),
+            (r"\u0061", true),
+            (r"a\u0030", true),
+            (r"\u{61}", true),
+            (r"\u{0000000061}b", true),
+            ("a.0", false),
+            ("0a", false),
+            ("a..b", false),
+            ("a.", false),
+            (r"\u0030", false),
+            (r"\x41", false),
+            (r"\u{110000}", false),
+            (r"a\uD800", false),
+            (r"\u{}", false),
+            (r"\u+061", false),
+            (r"\u61", false),
+            (" a", false),
+            ("a b", false),
+        ];
+        for (path, valid) in cases {
+            let got = is_valid_key_path(path, ascii_start, ascii_continue);
+            assert_eq!(got, valid, "{path:?}");
+        }
+    }
+
+    /// Both character classes decide, for escapes as for plain characters.
+    #[test]
+    fn valid_key_path_uses_the_given_classes() {
+        let start = |c| c == '#' || ascii_start(c);
+        let part = |c| c == '#' || ascii_continue(c);
+        assert!(is_valid_key_path("#a", start, ascii_continue));
+        assert!(is_valid_key_path("a#", ascii_start, part));
+        assert!(is_valid_key_path(r"\u0023", start, ascii_continue));
+        assert!(!is_valid_key_path("#a", ascii_start, part));
+        assert!(!is_valid_key_path("a#", start, ascii_continue));
+    }
+
+    /// JSON that `serde_json` refuses: an unpaired surrogate, and nesting past
+    /// its recursion limit.
+    fn unreadable() -> [String; 2] {
+        [
+            r#"{"id":1,"name":"a","s":"\ud800"}"#.to_owned(),
+            format!(
+                r#"{{"id":1,"name":"a","s":{}0{}}}"#,
+                "[".repeat(200),
+                "]".repeat(200)
+            ),
+        ]
+    }
+
+    #[test]
+    fn put_of_an_unreadable_value_fails_only_with_an_index() {
+        for value in unreadable() {
+            let b = setup();
+            let key = IdbKey::Number(1.0);
+            update_indexes_for_put(&b, "db", "users", &key, &value).unwrap();
+            create_index(&b, "db", "users", "by_name", "name", false, false).unwrap();
+            let err = update_indexes_for_put(&b, "db", "users", &key, &value).unwrap_err();
+            assert!(matches!(err, BackendError::Internal(_)), "{err}");
+        }
+    }
+
+    #[test]
+    fn create_index_over_an_unreadable_record_fails() {
+        for value in unreadable() {
+            let b = setup();
+            ops::test_support::put(&b, "db", "users", None, r#"{"id":1}"#).unwrap();
+            let table = b.data_table("db", "users");
+            b.conn()
+                .execute(&format!("UPDATE [{table}] SET value = ?1"), params![value])
+                .unwrap();
+            let err = create_index(&b, "db", "users", "by_name", "name", false, false).unwrap_err();
+            assert!(matches!(err, BackendError::Internal(_)), "{err}");
+            assert!(b.list_index_names("db", "users").unwrap().is_empty());
+        }
     }
 }

@@ -39,6 +39,19 @@ pub(crate) enum InlineItem {
 }
 
 impl InlineItem {
+    /// Whether the item makes the line box it is on exist (CSS 2 §9.4.2): an atomic box, text
+    /// that does not collapse away (a forced break included), or an empty inline box that
+    /// `collect_inline_items` found an edge on.
+    pub(super) fn makes_line(&self) -> bool {
+        match self {
+            Self::Text(run) => {
+                run.empty_box.is_some() || !super::collapses_away(&run.text, run.white_space)
+            }
+            Self::Atomic { .. } => true,
+            Self::Placeholder(_) => false,
+        }
+    }
+
     pub(super) fn source(&self) -> (Entity, usize) {
         match self {
             Self::Text(run) => (run.source_item, run.source_len),
@@ -52,6 +65,10 @@ impl InlineItem {
 pub struct StyledRun {
     /// Entity this text belongs to (element or pseudo-element).
     pub entity: Entity,
+    /// The element whose box is around the text: `entity`, or the nearest element around it
+    /// that has a box if `entity` has `display: contents` (CSS Display 3 §2.5). It is the
+    /// block container of the run if no inline box is around.
+    pub(super) box_element: Entity,
     /// Source identity may differ from the element that owns the paint run.
     pub(super) source_item: Entity,
     pub(super) source_len: usize,
@@ -88,12 +105,17 @@ pub struct StyledRun {
     /// positioned subtree with a direct block child → anonymous-block-in-inline,
     /// left to render's legacy path; CSS 2 §9.2.1.1).
     pub group_key: Option<Entity>,
+    /// Set for an inline box with a non-zero margin, border or padding and nothing in it that
+    /// makes a line: the block size its line has at least. The run then has no text; the text
+    /// in the box, which collapses away, is in other runs.
+    pub(super) empty_box: Option<f32>,
 }
 
 impl StyledRun {
     /// Create a run from text content and a computed style.
     pub(super) fn from_style(
         entity: Entity,
+        box_element: Entity,
         source_item: Entity,
         text: String,
         style: &ComputedStyle,
@@ -101,6 +123,7 @@ impl StyledRun {
     ) -> Self {
         Self {
             entity,
+            box_element,
             source_item,
             source_len: text.len(),
             source_positions: None,
@@ -115,6 +138,7 @@ impl StyledRun {
             white_space: style.white_space,
             text_transform: style.text_transform,
             group_key,
+            empty_box: None,
         }
     }
 

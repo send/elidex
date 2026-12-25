@@ -8,11 +8,12 @@
 //! `mark_roots`), so they live together rather than across two
 //! files.
 
+#[cfg(feature = "engine")]
 use std::collections::HashMap;
 
 use super::super::frame::{CallFrame, Upvalue};
+use super::super::global_env::GlobalDeclarativeRecord;
 use super::super::natives_promise::Microtask;
-use super::super::value::StringId;
 use super::super::value::{JsValue, Object, ObjectId};
 #[cfg(feature = "engine")]
 use super::super::wrapper_intern::{MarkAgent, WrapperOwner, WrapperSubkey};
@@ -22,7 +23,6 @@ use super::{mark_frame, mark_object, mark_reaction_target, mark_value};
 pub(super) struct GcRoots<'a> {
     pub(super) stack: &'a [JsValue],
     pub(super) frames: &'a [CallFrame],
-    pub(super) globals: &'a HashMap<StringId, JsValue>,
     pub(super) completion_value: JsValue,
     /// Stack of `completion_value`s saved by
     /// [`super::super::VmInner::with_call_mode`] for the duration of
@@ -34,7 +34,9 @@ pub(super) struct GcRoots<'a> {
     /// moved the storage to this dedicated stack.
     pub(super) saved_completion_stack: &'a [JsValue],
     pub(super) current_exception: JsValue,
-    pub(super) proto_roots: [Option<ObjectId>; 215],
+    pub(super) proto_roots: [Option<ObjectId>; 247],
+    pub(super) regexp_protocols: &'a [Option<ObjectId>],
+    pub(super) regexp_flag_getters: &'a [Option<ObjectId>],
     /// Per-subclass TypedArray prototype slots, addressed by
     /// [`super::super::value::ElementKind::index`].  Held as a borrowed
     /// slice rather than inlined into `proto_roots` so all eleven
@@ -53,6 +55,8 @@ pub(super) struct GcRoots<'a> {
     /// builds.
     pub(super) subclass_array_ctor_roots: &'a [Option<ObjectId>],
     pub(super) global_object: ObjectId,
+    /// The top-level `let`, `const` and `class` of every script so far.
+    pub(super) global_declarative: &'a GlobalDeclarativeRecord,
     /// `globalThis.HTMLElement` constructable function (D-17b §3.4 /
     /// §4.1). Held as a strong root so the user-observable identity
     /// check (`native_html_element_ctor` step 1 `new_target ==
@@ -196,7 +200,7 @@ pub(super) struct GcRoots<'a> {
     /// dispatch step will read — tracing them here keeps the payload
     /// alive if GC triggers between `postMessage` and `drain_tasks`.
     #[cfg(feature = "engine")]
-    pub(super) deferred_notifications:
+    pub(super) deferred_tasks:
         &'a std::collections::VecDeque<super::super::host::pending_tasks::PendingTask>,
     #[cfg(feature = "engine")]
     pub(super) pending_tasks:
@@ -229,6 +233,11 @@ pub(super) struct GcRoots<'a> {
     #[cfg(feature = "engine")]
     pub(super) idb_transaction_states:
         &'a HashMap<ObjectId, super::super::host::indexeddb::IdbTransactionState>,
+    /// IndexedDB requests, of which one that is still in its connection queue is
+    /// a root: while it waits, no task and no transaction refers to it.
+    #[cfg(feature = "engine")]
+    pub(super) idb_request_states:
+        &'a HashMap<ObjectId, super::super::host::indexeddb::IdbRequestState>,
     /// `dispatched_events` — Event `ObjectId`s whose dispatch is
     /// currently in flight.  Rooting these keeps freshly-allocated
     /// synthetic events (e.g. `dispatch_simple_event` for `reset` /
@@ -280,25 +289,22 @@ pub(super) fn mark_roots(
         mark_frame(frame, roots.upvalues, uv_marks, obj_marks, work);
     }
 
-    // (c) Global variables
-    for &val in roots.globals.values() {
-        mark_value(val, obj_marks, work);
-    }
-
-    // (d) Completion and exception
+    // (c) Completion and exception
     mark_value(roots.completion_value, obj_marks, work);
     for &val in roots.saved_completion_stack {
         mark_value(val, obj_marks, work);
     }
     mark_value(roots.current_exception, obj_marks, work);
 
-    // (e) Prototype ObjectIds + global object.  Subclass TypedArray
-    // prototypes share the same mark step via the chained slice so
-    // adding a 12th subclass is a single VmInner array bump rather
-    // than a per-entry edit here.
+    // (d) Prototype ObjectIds + global object and declarative record (the
+    // values of the global names).  Subclass TypedArray prototypes share the
+    // same mark step via the chained slice so adding a 12th subclass is a
+    // single VmInner array bump rather than a per-entry edit here.
     for &id in roots
         .proto_roots
         .iter()
+        .chain(roots.regexp_flag_getters.iter())
+        .chain(roots.regexp_protocols.iter())
         .chain(roots.subclass_array_proto_roots.iter())
         .chain(roots.subclass_array_ctor_roots.iter())
         .flatten()
@@ -306,6 +312,9 @@ pub(super) fn mark_roots(
         mark_object(id, obj_marks, work);
     }
     mark_object(roots.global_object, obj_marks, work);
+    for value in roots.global_declarative.values() {
+        mark_value(value, obj_marks, work);
+    }
     if let Some(id) = roots.html_element_constructor {
         mark_object(id, obj_marks, work);
     }
@@ -364,10 +373,11 @@ pub(super) fn mark_roots(
                         (key.owner, key.subkey)
                     {
                         if hd.get_cached_wrapper(entity).is_some()
-                            && roots
-                                .active_cssom_rule_ids
-                                .get(&entity)
-                                .is_some_and(|ids| ids.contains(&rule_id))
+                            && (!hd.is_bound()
+                                || roots
+                                    .active_cssom_rule_ids
+                                    .get(&entity)
+                                    .is_some_and(|ids| ids.contains(&rule_id)))
                         {
                             mark_object(id, obj_marks, work);
                         }
@@ -464,11 +474,7 @@ pub(super) fn mark_roots(
     // burst, say) would otherwise collect a message payload whose
     // only reference lives inside a `PendingTask::PostMessage`.
     #[cfg(feature = "engine")]
-    for task in roots
-        .pending_tasks
-        .iter()
-        .chain(roots.deferred_notifications)
-    {
+    for task in roots.pending_tasks.iter().chain(roots.deferred_tasks) {
         match task {
             super::super::host::pending_tasks::PendingTask::PostMessage {
                 target_window_id,
@@ -497,10 +503,20 @@ pub(super) fn mark_roots(
             // must keep its request / transaction wrapper alive between
             // enqueue and drain so the side-store fan-out (staged result,
             // handlers, listeners) survives an intermediate GC cycle.
-            super::super::host::pending_tasks::PendingTask::IdbDeliver { request_id } => {
+            super::super::host::pending_tasks::PendingTask::IdbDeliver { request_id }
+            | super::super::host::pending_tasks::PendingTask::IdbBlocked { request_id }
+            | super::super::host::pending_tasks::PendingTask::IdbDeleteStep { request_id } => {
                 mark_object(*request_id, obj_marks, work);
             }
+            super::super::host::pending_tasks::PendingTask::IdbVersionChange {
+                request_id,
+                db_id,
+            } => {
+                mark_object(*request_id, obj_marks, work);
+                mark_object(*db_id, obj_marks, work);
+            }
             super::super::host::pending_tasks::PendingTask::IdbUpgrade { txn_id, .. }
+            | super::super::host::pending_tasks::PendingTask::IdbStartTransaction { txn_id }
             | super::super::host::pending_tasks::PendingTask::IdbCommitDone { txn_id }
             | super::super::host::pending_tasks::PendingTask::IdbAbortDone { txn_id } => {
                 mark_object(*txn_id, obj_marks, work);
@@ -548,6 +564,15 @@ pub(super) fn mark_roots(
     #[cfg(feature = "engine")]
     for (id, st) in roots.idb_transaction_states {
         if st.state != super::super::host::indexeddb::IdbTxnState::Finished {
+            mark_object(*id, obj_marks, work);
+        }
+    }
+
+    // (j.2c) IndexedDB open requests in a connection queue — see the `idb_request_states`
+    // field doc.
+    #[cfg(feature = "engine")]
+    for (id, st) in roots.idb_request_states {
+        if st.conn_queue.is_some() {
             mark_object(*id, obj_marks, work);
         }
     }

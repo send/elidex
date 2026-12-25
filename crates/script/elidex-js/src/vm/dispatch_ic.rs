@@ -3,8 +3,14 @@
 //! Extracted from `dispatch.rs` to keep the main dispatch loop concise.
 //! Each method encapsulates the IC hit/miss logic for a single opcode.
 
+use super::coerce::FoundProperty;
 use super::frame::{FrameThisEnv, ThisEnvId};
-use super::value::{FuncId, JsCalleeInfo, JsValue, ObjectKind, VmError};
+use super::global_env::{DeclarativeBinding, GlobalReference};
+use super::ic::{ICHolder, LayoutId, PropertyIC};
+use super::value::{
+    FuncId, JsCalleeInfo, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
+    PropertyValue, VmError,
+};
 use super::VmInner;
 
 impl VmInner {
@@ -20,104 +26,279 @@ impl VmInner {
     ) -> Result<JsValue, VmError> {
         if let JsValue::Object(obj_id) = obj_val {
             // A data-* attribute can shadow a prototype slot without
-            // changing the shape of either the dataset or its prototype.
+            // changing the layout of either the dataset or its prototype.
             if self.get_object(obj_id).kind.has_virtual_names() {
                 let name = self.constant_to_string_id(func_id, name_idx)?;
                 return self.get_property_val(obj_val, name);
             }
-            // A plain object with the same shape and prototype can have
-            // populated a prototype IC for this array's own length.
+            // The layout does not cover an array's own length and elements, and
+            // a plain object with the same layout can have filled the cache.
             if matches!(self.get_object(obj_id).kind, ObjectKind::Array { .. }) {
                 let name = self.constant_to_string_id(func_id, name_idx)?;
-                if name == self.well_known.length
-                    || super::coerce_format::parse_array_index_u32(self.strings.get(name)).is_some()
-                {
-                    return self.get_property_val(obj_val, name);
+                if let Some(own) = self.array_property(obj_id, PropertyKey::String(name)) {
+                    return self.resolve_slot(own.slot, obj_val);
                 }
             }
-            // IC fast path: object receiver + Shaped storage + shape guard
-            let ic_hit = {
-                let obj = self.objects[obj_id.0 as usize].as_ref().unwrap();
-                if let super::value::PropertyStorage::Shaped { shape, .. } = &obj.storage {
-                    self.compiled_functions[func_id.0 as usize]
-                        .ic_slots
-                        .get(ic_idx)
-                        .and_then(|s| s.as_ref())
-                        .filter(|ic| ic.receiver_shape == *shape)
-                        .map(|ic| (ic.slot, ic.holder))
-                } else {
-                    None
-                }
-            };
-
-            if let Some((slot, holder)) = ic_hit {
-                let val = match &holder {
-                    super::ic::ICHolder::Own => {
-                        let obj = self.objects[obj_id.0 as usize].as_ref().unwrap();
-                        if let super::value::PropertyStorage::Shaped { slots, .. } = &obj.storage {
-                            match slots[slot as usize] {
-                                super::value::PropertyValue::Data(v) => v,
-                                super::value::PropertyValue::Accessor {
-                                    getter: Some(g), ..
-                                } => self.call(g, obj_val, &[])?,
-                                super::value::PropertyValue::Accessor { .. } => JsValue::Undefined,
-                            }
-                        } else {
-                            unreachable!()
-                        }
-                    }
-                    super::ic::ICHolder::Proto {
-                        proto_shape,
-                        proto_slot,
-                        proto_id,
-                    } => {
-                        // Prototype pointer + shape double guard
-                        let obj = self.objects[obj_id.0 as usize].as_ref().unwrap();
-                        let proto_ok = obj.prototype == Some(*proto_id);
-                        if proto_ok {
-                            let proto_obj = self.objects[proto_id.0 as usize].as_ref().unwrap();
-                            if let super::value::PropertyStorage::Shaped {
-                                shape: ps, slots, ..
-                            } = &proto_obj.storage
-                            {
-                                if *ps == *proto_shape {
-                                    match slots[*proto_slot as usize] {
-                                        super::value::PropertyValue::Data(v) => v,
-                                        super::value::PropertyValue::Accessor {
-                                            getter: Some(g),
-                                            ..
-                                        } => self.call(g, obj_val, &[])?,
-                                        super::value::PropertyValue::Accessor { .. } => {
-                                            JsValue::Undefined
-                                        }
-                                    }
-                                } else {
-                                    // Proto shape mismatch -> slow path
-                                    let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                                    self.get_prop_slow(obj_val, obj_id, name_id, func_id, ic_idx)?
-                                }
-                            } else {
-                                let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                                self.get_prop_slow(obj_val, obj_id, name_id, func_id, ic_idx)?
-                            }
-                        } else {
-                            let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                            self.get_prop_slow(obj_val, obj_id, name_id, func_id, ic_idx)?
-                        }
-                    }
-                };
-                return Ok(val);
+            if let Some(slot) = self.ic_hit(func_id, ic_idx, obj_id) {
+                return self.resolve_slot(slot, obj_val);
             }
-
-            // IC miss -> slow path + IC update
+            // The kinds that `get_property_val` reads in their own way have
+            // virtual names, so the ordinary walk is all that is left.
             let name_id = self.constant_to_string_id(func_id, name_idx)?;
-            let val = self.get_prop_slow(obj_val, obj_id, name_id, func_id, ic_idx)?;
-            return Ok(val);
+            return match self.locate_property(obj_id, PropertyKey::String(name_id))? {
+                Some(found) => self.ic_get_found(func_id, ic_idx, obj_id, &found),
+                None => Ok(JsValue::Undefined),
+            };
         }
 
-        // Non-object receiver -> existing slow path
+        // Non-object receiver
         let name_id = self.constant_to_string_id(func_id, name_idx)?;
         self.get_property_val(obj_val, name_id)
+    }
+
+    /// GetGlobal with IC: a read of the declarative record, or of the global
+    /// object, which has no virtual names and is not an array.
+    pub(super) fn ic_get_global(
+        &mut self,
+        func_id: FuncId,
+        name_idx: u32,
+        ic_idx: usize,
+    ) -> Result<JsValue, VmError> {
+        let global = self.global_object;
+        if let Some(binding) = self.ic_declarative(func_id, ic_idx) {
+            if let Ok(value) = binding.get_value() {
+                return Ok(value);
+            }
+        } else if let Some(slot) = self.ic_hit(func_id, ic_idx, global) {
+            return self.resolve_slot(slot, JsValue::Object(global));
+        }
+        let name_id = self.constant_to_string_id(func_id, name_idx)?;
+        self.get_global_binding(name_id, (func_id, ic_idx))
+    }
+
+    /// SetGlobal with IC: the hit is a write of an initialized mutable binding
+    /// of the declarative record, or Set (ECMA-262 §7.3.4) of an own writable
+    /// data property of the global object, an ordinary object for this. The
+    /// slow path throws for a binding that takes no value.
+    pub(super) fn ic_set_global(
+        &mut self,
+        func_id: FuncId,
+        name_idx: u32,
+        ic_idx: usize,
+        value: JsValue,
+    ) -> Result<(), VmError> {
+        if let Some(binding) = self.ic_declarative(func_id, ic_idx) {
+            if binding.set_mutable(value).is_ok() {
+                return Ok(());
+            }
+        } else if let Some(stored) = self.ic_global_data(func_id, ic_idx) {
+            *stored = value;
+            return Ok(());
+        }
+        let name_id = self.constant_to_string_id(func_id, name_idx)?;
+        let (reference, _) = self.resolve_global_binding(name_id);
+        if let GlobalReference::Declarative(position) = reference {
+            self.fill_declarative_ic(position, func_id, ic_idx);
+        }
+        self.set_global_binding(name_id, reference, value, (func_id, ic_idx))
+    }
+
+    /// ResolveGlobal with IC: the hit is a binding of the declarative record,
+    /// or a property of the global object, own or inherited, that is where it
+    /// was.
+    pub(super) fn ic_resolve_global(
+        &mut self,
+        func_id: FuncId,
+        name_idx: u32,
+        ic_idx: usize,
+    ) -> Result<GlobalReference, VmError> {
+        if let Some(position) = self.ic_declarative_position(func_id, ic_idx) {
+            return Ok(GlobalReference::Declarative(position));
+        }
+        let global = self.global_object;
+        if self.ic_guard(func_id, ic_idx, global).is_some() {
+            return Ok(GlobalReference::Object);
+        }
+        let name_id = self.constant_to_string_id(func_id, name_idx)?;
+        let (reference, found) = self.resolve_global_binding(name_id);
+        if let GlobalReference::Declarative(position) = reference {
+            self.fill_declarative_ic(position, func_id, ic_idx);
+        } else if let Some(found) = found {
+            self.fill_get_prop_ic(global, &found, func_id, ic_idx);
+        }
+        Ok(reference)
+    }
+
+    /// SetGlobalRef with IC. A reference to the declarative record names its
+    /// binding and needs no cache. For the object record the hit is a write of
+    /// an own writable data property: the property is there, so the second
+    /// HasProperty of §9.1.1.2.5 would answer true.
+    pub(super) fn ic_set_global_ref(
+        &mut self,
+        func_id: FuncId,
+        name_idx: u32,
+        ic_idx: usize,
+        reference: GlobalReference,
+        value: JsValue,
+    ) -> Result<(), VmError> {
+        match reference {
+            GlobalReference::Declarative(position) => {
+                let binding = self.global_declarative.at_mut(position);
+                if binding.set_mutable(value).is_ok() {
+                    return Ok(());
+                }
+            }
+            GlobalReference::Object => {
+                if let Some(stored) = self.ic_global_data(func_id, ic_idx) {
+                    *stored = value;
+                    return Ok(());
+                }
+            }
+            GlobalReference::Unresolvable => {}
+        }
+        let name_id = self.constant_to_string_id(func_id, name_idx)?;
+        self.set_global_binding(name_id, reference, value, (func_id, ic_idx))
+    }
+
+    /// IncGlobal and DecGlobal with IC. ToNumeric of a Number runs no script, so
+    /// one check of the guard serves the read and the write. For any other old
+    /// value it can, and the slow path holds the reference across it.
+    pub(super) fn ic_update_global(
+        &mut self,
+        func_id: FuncId,
+        name_idx: u32,
+        ic_idx: usize,
+        increment: bool,
+        prefix: bool,
+    ) -> Result<JsValue, VmError> {
+        let step = |old: f64| if increment { old + 1.0 } else { old - 1.0 };
+        let result = |old, new| Ok(JsValue::Number(if prefix { new } else { old }));
+        if let Some(binding) = self.ic_declarative(func_id, ic_idx) {
+            if let Ok(JsValue::Number(old)) = binding.get_value() {
+                let new = step(old);
+                if binding.set_mutable(JsValue::Number(new)).is_ok() {
+                    return result(old, new);
+                }
+            }
+        } else if let Some(stored) = self.ic_global_data(func_id, ic_idx) {
+            if let JsValue::Number(old) = *stored {
+                let new = step(old);
+                *stored = JsValue::Number(new);
+                return result(old, new);
+            }
+        }
+        let name_id = self.constant_to_string_id(func_id, name_idx)?;
+        self.update_global_binding(name_id, increment, prefix, (func_id, ic_idx))
+    }
+
+    /// The cached binding of the declarative record. The position needs no other
+    /// guard: a script that gives the name to the declarative record cannot take
+    /// it back. Whether the binding is initialized and mutable is for the caller.
+    #[inline]
+    fn ic_declarative(
+        &mut self,
+        func_id: FuncId,
+        ic_idx: usize,
+    ) -> Option<&mut DeclarativeBinding> {
+        let position = self.ic_declarative_position(func_id, ic_idx)?;
+        Some(self.global_declarative.at_mut(position))
+    }
+
+    /// The position that the cache holds, if it is one of the declarative
+    /// record.
+    #[inline]
+    fn ic_declarative_position(&self, func_id: FuncId, ic_idx: usize) -> Option<usize> {
+        let ic = self.compiled_functions[func_id.0 as usize]
+            .ic_slots
+            .get(ic_idx)?
+            .as_ref()?;
+        (ic.receiver_layout == LayoutId::Declarative).then(|| usize::from(ic.slot))
+    }
+
+    /// Record in the inline cache that the name is in the declarative record. A
+    /// position that does not fit leaves the cache as it is.
+    pub(super) fn fill_declarative_ic(&mut self, position: usize, func_id: FuncId, ic_idx: usize) {
+        let Ok(slot) = u16::try_from(position) else {
+            return;
+        };
+        let caches = &mut self.compiled_functions[func_id.0 as usize].ic_slots;
+        if let Some(cache) = caches.get_mut(ic_idx) {
+            *cache = Some(PropertyIC {
+                receiver_layout: LayoutId::Declarative,
+                slot,
+                holder: ICHolder::Own,
+            });
+        }
+    }
+
+    /// The value of the cached property, if every guard holds and it is an own
+    /// writable data property of the global object.
+    #[inline]
+    fn ic_global_data(&mut self, func_id: FuncId, ic_idx: usize) -> Option<&mut JsValue> {
+        let global = self.global_object;
+        let (ic, _) = self.ic_guard(func_id, ic_idx, global)?;
+        let ICHolder::Own = ic.holder else {
+            return None;
+        };
+        let position = ic.slot;
+        let object = self.objects[global.0 as usize].as_mut()?;
+        object.storage.writable_data_at(position, &self.shapes)
+    }
+
+    /// Finish a read that missed: fill the cache with the place the walk found,
+    /// then answer with what the walk copied out. A getter runs last.
+    pub(super) fn ic_get_found(
+        &mut self,
+        func_id: FuncId,
+        ic_idx: usize,
+        obj_id: ObjectId,
+        found: &FoundProperty,
+    ) -> Result<JsValue, VmError> {
+        self.fill_get_prop_ic(obj_id, found, func_id, ic_idx);
+        self.resolve_property(found.result, JsValue::Object(obj_id))
+    }
+
+    /// What the holder stores at the cached position, if every guard holds.
+    #[inline]
+    fn ic_hit(&self, func_id: FuncId, ic_idx: usize, obj_id: ObjectId) -> Option<PropertyValue> {
+        let (ic, holder) = self.ic_guard(func_id, ic_idx, obj_id)?;
+        Some(holder.value_at(ic.slot))
+    }
+
+    /// The cache and the storage its position is in, if every guard holds. The
+    /// guards say where the property is, not what it is now.
+    #[inline]
+    fn ic_guard(
+        &self,
+        func_id: FuncId,
+        ic_idx: usize,
+        obj_id: ObjectId,
+    ) -> Option<(&PropertyIC, &PropertyStorage)> {
+        let ic = self.compiled_functions[func_id.0 as usize]
+            .ic_slots
+            .get(ic_idx)?
+            .as_ref()?;
+        let obj = self.objects[obj_id.0 as usize].as_ref()?;
+        if !obj.storage.has_layout(ic.receiver_layout) {
+            return None;
+        }
+        let holder = match ic.holder {
+            ICHolder::Own => &obj.storage,
+            ICHolder::Proto {
+                proto_layout,
+                proto_id,
+            } => {
+                if obj.prototype != Some(proto_id) {
+                    return None;
+                }
+                let proto = &self.objects[proto_id.0 as usize].as_ref()?.storage;
+                if !proto.has_layout(proto_layout) {
+                    return None;
+                }
+                proto
+            }
+        };
+        Some((ic, holder))
     }
 
     /// SetProp with IC. Returns the value that was set (to push on stack).
@@ -139,8 +320,8 @@ impl VmInner {
                         .get(ic_idx)
                         .and_then(|s| s.as_ref())
                         .filter(|ic| {
-                            ic.receiver_shape == *shape
-                                && matches!(ic.holder, super::ic::ICHolder::Own)
+                            ic.receiver_layout == LayoutId::Shape(*shape)
+                                && matches!(ic.holder, ICHolder::Own)
                         })
                         .map(|ic| ic.slot)
                 } else {
@@ -157,11 +338,6 @@ impl VmInner {
                     let entry = &shapes[*shape as usize].ordered_entries[slot as usize];
                     if entry.1.writable && !entry.1.is_accessor {
                         slots[slot as usize] = super::value::PropertyValue::Data(val);
-                        // Sync global object
-                        if obj_id == self.global_object {
-                            let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                            self.globals.insert(name_id, val);
-                        }
                         return Ok(val);
                     }
                 }

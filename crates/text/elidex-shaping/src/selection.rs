@@ -76,6 +76,11 @@ impl Cluster<'_> {
     }
 }
 
+/// Whether installed fonts can add nothing: they never match private-use text.
+fn resolved(clusters: &[Cluster<'_>]) -> bool {
+    clusters.iter().all(|c| c.named_only || c.complete())
+}
+
 /// Axis used by both the line packer and the paint pen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShapeAxis {
@@ -232,7 +237,7 @@ impl Segment<'_> {
             if first.is_some() && !clusters.iter().any(|c| c.may_match(self.db, id, named)) {
                 return;
             }
-            let _ = self.db.with_face_data(id, |data, index| {
+            let _ = self.db.probe_face_data(id, |data, index| {
                 let Some(face) = Face::from_slice(data, index) else {
                     return;
                 };
@@ -266,12 +271,13 @@ impl Segment<'_> {
         }
         // Only search installed fonts for unresolved public text or to obtain
         // first-available metrics and the missing glyph.
-        let mut unresolved = clusters.iter().any(|c| !c.named_only && !c.complete());
-        if unresolved || first.is_none() {
-            for &id in self.db.installed(p.weight, p.style).iter() {
+        if first.is_none() || !resolved(&clusters) {
+            for (id, last_resort) in self.db.fallback_order(p.weight, p.style) {
+                if last_resort && first.is_some() {
+                    break;
+                }
                 visit(id, false, &mut first, &mut clusters);
-                unresolved = clusters.iter().any(|c| !c.named_only && !c.complete());
-                if !unresolved && first.is_some() {
+                if first.is_some() && resolved(&clusters) {
                     break;
                 }
             }
@@ -299,6 +305,20 @@ impl Segment<'_> {
             });
             count += 1;
         }
+        Some((first, metrics, self.shape_selected(first, by_face, count)?))
+    }
+
+    fn shape_selected(
+        &self,
+        first: FontId,
+        by_face: HashMap<FontId, Vec<Span>>,
+        count: usize,
+    ) -> Option<Vec<ShapedRun>> {
+        // The first available face supplies metrics even if no span uses
+        // it (e.g. empty text). Only retain files that were selected.
+        if !by_face.contains_key(&first) {
+            self.db.font_file(first)?;
+        }
         // Borrow file data once per selected face for all its final spans.
         let mut runs: Vec<_> = (0..count).map(|_| None).collect();
         for (id, spans) in by_face {
@@ -313,7 +333,7 @@ impl Segment<'_> {
         if self.direction == Direction::RightToLeft {
             runs.reverse();
         }
-        Some((first, metrics, runs.into_iter().collect::<Option<_>>()?))
+        runs.into_iter().collect()
     }
 }
 

@@ -7,6 +7,7 @@
 pub(crate) mod children;
 pub mod float;
 pub mod fragmentation;
+mod inline_geometry;
 mod margin;
 mod replaced;
 mod sizing;
@@ -26,14 +27,12 @@ use elidex_text::FontDatabase;
 
 use crate::{sanitize_border, LayoutInput, MAX_LAYOUT_DEPTH};
 
-pub use children::{
-    flow_child, shift_descendants, shift_descendants_excluding_own_fragments, stack_block_children,
-    FlowChild, StackResult,
-};
+pub use children::{flow_child, shift_descendants, stack_block_children, FlowChild, StackResult};
+pub use inline_geometry::{inline_geometry, InlineGeometry};
 pub use margin::resolve_margin;
 
 use children::shift_block_children;
-use margin::{apply_margin_auto_centering, collapse_margins};
+use margin::collapse_margins;
 pub(crate) use replaced::{used_replaced_size, ContentAxis};
 
 /// Returns `true` if the display value establishes a block-level box.
@@ -180,16 +179,6 @@ pub fn layout_block_inner(
     } else {
         width_reference
     };
-    // Available inline space for auto inline-size resolution.
-    // This is the containing block's dimension along **this element's** inline axis.
-    // Differs from containing_inline in orthogonal flow (CSS WM L3 §7.3.1).
-    let available_inline = if is_horizontal {
-        containing_width
-    } else {
-        // Vertical element: inline axis = Y. Available = containing height.
-        // If indefinite, fall back to containing width (approximate).
-        input.available_height().unwrap_or(containing_width)
-    };
 
     // --- Resolve padding and border (protect against NaN/infinity/negative) ---
     // CSS Box Model Level 3 §5.3: padding/margin percentages refer to the
@@ -199,52 +188,6 @@ pub fn layout_block_inner(
     let i_pb = crate::inline_pb(&wm, &padding, &border);
     let l_padding = LogicalEdges::from_physical(padding, wm);
     let l_border = LogicalEdges::from_physical(border, wm);
-
-    // --- Resolve margins (all four sides, then map to inline/block) ---
-    let margin = input.assigned.resolved_margins(&style, containing_inline);
-    let EdgeSizes {
-        top: margin_top,
-        right: margin_right_raw,
-        bottom: margin_bottom,
-        left: margin_left_raw,
-    } = margin;
-
-    // Block-axis margins (for collapse). Physical: top/bottom in horizontal,
-    // left/right (depending on block direction) in vertical.
-    let (margin_block_start, margin_block_end) = if is_horizontal {
-        (margin_top, margin_bottom)
-    } else if wm.is_block_reversed() {
-        (margin_right_raw, margin_left_raw)
-    } else {
-        (margin_left_raw, margin_right_raw)
-    };
-
-    // Inline-axis margin dimensions (for auto centering).
-    let (start_dim, end_dim, assigned_start, assigned_end) = if is_horizontal {
-        (
-            &style.margin_left,
-            &style.margin_right,
-            input.assigned.margin.left,
-            input.assigned.margin.right,
-        )
-    } else {
-        (
-            &style.margin_top,
-            &style.margin_bottom,
-            input.assigned.margin.top,
-            input.assigned.margin.bottom,
-        )
-    };
-    let margin_inline_start_raw = if is_horizontal {
-        margin_left_raw
-    } else {
-        margin_top
-    };
-    let margin_inline_end_raw = if is_horizontal {
-        margin_right_raw
-    } else {
-        margin_bottom
-    };
 
     // --- Check for replaced element (e.g. <img> with decoded ImageData) ---
     let established = input
@@ -262,7 +205,6 @@ pub fn layout_block_inner(
     }
     let inline_assignment = sizing.axis(is_horizontal);
     let block_assignment = sizing.axis(!is_horizontal);
-    let assigned_inline = inline_assignment.used;
     let assigned_block = block_assignment.used;
     let replaced = intrinsic.map(|natural| {
         established.unwrap_or_else(|| {
@@ -274,7 +216,7 @@ pub fn layout_block_inner(
         })
     });
 
-    // --- Resolve inline-size ---
+    // --- Resolve the inline size and the margins ---
     // CSS: `width` and `height` are physical properties. In vertical modes,
     // physical height = inline-size, physical width = block-size.
     let inline_size_dim = if is_horizontal {
@@ -287,67 +229,32 @@ pub fn layout_block_inner(
     } else {
         containing_height
     };
-    let inline_auto = inline_size_dim.used_value(inline_reference).is_none();
-    let inline_extra = margin_inline_start_raw + margin_inline_end_raw + i_pb;
-    let mut content_inline = if let Some(size) = assigned_inline {
-        size
-    } else if let Some(size) = replaced {
+    let solved = replaced.map(|size| {
         if is_horizontal {
             size.width
         } else {
             size.height
         }
+    });
+    let InlineGeometry {
+        size: content_inline,
+        margin,
+        ..
+    } = inline_geometry(&style, input, i_pb, solved);
+
+    // Block-axis margins (for collapse). Physical: top/bottom in horizontal,
+    // left/right (depending on block direction) in vertical.
+    let (margin_block_start, margin_block_end) = if is_horizontal {
+        (margin.top, margin.bottom)
+    } else if wm.is_block_reversed() {
+        (margin.right, margin.left)
     } else {
-        AxisSizing::new(&style, is_horizontal).preferred(
-            inline_reference,
-            (available_inline - inline_extra).max(0.0),
-            i_pb,
-        )
+        (margin.left, margin.right)
     };
-    if assigned_inline.is_none() && replaced.is_none() {
-        content_inline = AxisSizing::new(&style, is_horizontal).constrained(
-            content_inline,
-            inline_reference,
-            i_pb,
-        );
-    }
-
-    // --- Inline-axis margins ---
-    // Only the margins of a block-level box fill its containing block (CSS 2 §10.3.3,
-    // §10.3.4). Those of an inline-level box are as given, `auto` as zero (§10.3.2,
-    // §10.3.9, §10.3.10), or the box would take the whole line.
-    let used_inline = content_inline + i_pb;
-    let (margin_inline_start, margin_inline_end) =
-        if !is_block_level(style.display) || (inline_auto && intrinsic.is_none()) {
-            (margin_inline_start_raw, margin_inline_end_raw)
-        } else {
-            apply_margin_auto_centering(
-                assigned_start.or((!start_dim.is_auto()).then_some(margin_inline_start_raw)),
-                assigned_end.or((!end_dim.is_auto()).then_some(margin_inline_end_raw)),
-                available_inline,
-                used_inline,
-                style.direction,
-            )
-        };
-
-    let margin_inline_start = assigned_start.unwrap_or(margin_inline_start);
-    let margin_inline_end = assigned_end.unwrap_or(margin_inline_end);
 
     // --- Compute physical content position ---
-    // Inline position: offset along inline axis + inline-start margin/border/padding.
-    // Block position: offset along block axis + block-start margin/border/padding.
-    let left = if is_horizontal {
-        margin_inline_start
-    } else {
-        margin_left_raw
-    };
-    let top = if is_horizontal {
-        margin_top
-    } else {
-        margin_inline_start
-    };
-    let content_x = offset_x + left + border.left + padding.left;
-    let content_y = offset_y + top + border.top + padding.top;
+    let content_x = offset_x + margin.left + border.left + padding.left;
+    let content_y = offset_y + margin.top + border.top + padding.top;
 
     // --- Layout children (stop recursion at depth limit) ---
     let children = crate::composed_children_flat(dom, entity);
@@ -356,7 +263,7 @@ pub fn layout_block_inner(
 
     // Compute definite block-size for children's percentage resolution.
     // In horizontal: explicit height. In vertical: explicit width.
-    let axis = AxisSizing::new(&style, !is_horizontal);
+    let axis = AxisSizing::for_box(&style, input.assigned, !is_horizontal);
     let pb = crate::block_pb(&wm, &padding, &border);
     let child_containing_block =
         block_assignment.reference_or_else(|| axis.definite_content_size(containing_block, pb));
@@ -384,6 +291,8 @@ pub fn layout_block_inner(
     let mut block_first_baseline: Option<f32> = None;
     let mut child_break_token: Option<crate::BreakToken> = None;
     let mut overflows = false;
+    // Where the content laid out here ends, from the content start.
+    let mut content_end: Option<f32> = None;
     let mut propagated_break_before: Option<elidex_plugin::BreakValue> = None;
     let mut propagated_break_after: Option<elidex_plugin::BreakValue> = None;
     // Direct inline layout can interrupt inside its single local run.
@@ -451,9 +360,9 @@ pub fn layout_block_inner(
                 // From the physical start, the side `content_x` and `content_y` are
                 // measured from, also in vertical-rl.
                 floats.moved_by(if is_horizontal {
-                    top + border.top + padding.top
+                    margin.top + border.top + padding.top
                 } else {
-                    left + border.left + padding.left
+                    margin.left + border.left + padding.left
                 })
             }),
             scroll_limits: input.scroll_limits,
@@ -474,6 +383,7 @@ pub fn layout_block_inner(
         // Capture fragmentation results from stack_block_children.
         child_break_token = result.break_token.take();
         overflows = result.overflows;
+        content_end = result.extent;
         propagated_break_before = result.propagated_break_before;
         propagated_break_after = result.propagated_break_after;
 
@@ -502,6 +412,8 @@ pub fn layout_block_inner(
                 let delta = (new_mbs - collapsed_margin_block_start) - first_mbs;
                 shift_block_children(dom, &children, delta, wm, input.is_probe);
                 collapsed_margin_block_start = new_mbs;
+                // That margin is now outside the content.
+                content_end = content_end.map(|end| end - first_mbs);
             }
         }
         // Last child's block-end margin collapses with parent's block-end margin.
@@ -577,6 +489,7 @@ pub fn layout_block_inner(
             dom,
             &children,
             inline_size,
+            inline_definite.then_some(content_inline),
             entity,
             child_containing_block,
             Point::new(content_x, content_y),
@@ -591,6 +504,7 @@ pub fn layout_block_inner(
             .continuation
             .map(|progress| (children[0], progress));
         inline_content_block = inline_result.height;
+        content_end = Some(inline_content_block);
         overflows = child_fragmentainer
             .is_some_and(|frag| inline_content_block > frag.available_block_size);
         // inline_result.height is always the block-axis extent:
@@ -606,8 +520,16 @@ pub fn layout_block_inner(
         if replaced.is_some() {
             return content_block;
         }
-        child_containing_block
-            .unwrap_or_else(|| axis.constrained(content_block, containing_block, pb))
+        let size = child_containing_block
+            .unwrap_or_else(|| axis.constrained(content_block, containing_block, pb));
+        // CSS Fragmentation 3 §5.3: a box that breaks extends to the end of the
+        // fragmentainer, and the rest of a stated or minimum size is for the next ones.
+        match child_fragmentainer {
+            Some(frag) if child_break_token.is_some() || inline_progress.is_some() => {
+                size.min(content_block.max(frag.available_block_size))
+            }
+            _ => size,
+        }
     });
 
     // --- Build physical LayoutBox ---
@@ -622,9 +544,9 @@ pub fn layout_block_inner(
     let margin = if is_horizontal {
         EdgeSizes::new(
             collapsed_margin_block_start,
-            margin_inline_end,
+            margin.right,
             collapsed_margin_block_end,
-            margin_inline_start,
+            margin.left,
         )
     } else {
         // Vertical: block-axis = left/right, inline-axis = top/bottom.
@@ -635,12 +557,7 @@ pub fn layout_block_inner(
             // vertical-lr: block-start = left, block-end = right
             (collapsed_margin_block_start, collapsed_margin_block_end)
         };
-        EdgeSizes::new(
-            margin_inline_start,
-            phys_right,
-            margin_inline_end,
-            phys_left,
-        )
+        EdgeSizes::new(margin.top, phys_right, margin.bottom, phys_left)
     };
 
     let final_x = offset_x + margin.left + border.left + padding.left;
@@ -654,7 +571,7 @@ pub fn layout_block_inner(
         layout_generation: 0,
     };
 
-    dom.set_layout_box(entity, lb.clone());
+    dom.put_output(entity, lb.clone(), input.placement());
 
     if intrinsic.is_some() {
         return lb.into();
@@ -694,6 +611,17 @@ pub fn layout_block_inner(
         static_positions_stash = std::collections::HashMap::new();
     }
 
+    // If there is a break: where this box ends before it. A cloned edge is repeated there.
+    // A continued box counts its start edges again, because layout places them again. For
+    // `slice` that is a defect, `#11-continued-box-repeats-its-start-edge`: "no border and no
+    // padding are inserted at a break" (css-break-3 §5.4).
+    let block_end_at_break = match style.box_decoration_break {
+        elidex_plugin::BoxDecorationBreak::Slice => 0.0,
+        elidex_plugin::BoxDecorationBreak::Cloned => block_end_pb,
+    };
+    let extent = content_end
+        .map(|end| collapsed_margin_block_start + block_start_pb + end + block_end_at_break);
+
     // Inline-only fragmentation break: return directly without wrapping
     // (no child_break_token nesting — mode_data goes on the top-level token).
     if let Some((first, progress)) = inline_progress {
@@ -710,6 +638,7 @@ pub fn layout_block_inner(
                 }),
             }),
             overflows,
+            extent,
             propagated_break_before,
             propagated_break_after,
         };
@@ -724,6 +653,7 @@ pub fn layout_block_inner(
             static_positions: static_positions_stash,
             break_token: Some(child_bt),
             overflows,
+            extent,
             propagated_break_before,
             propagated_break_after,
         };
@@ -735,6 +665,7 @@ pub fn layout_block_inner(
         static_positions: static_positions_stash,
         break_token: None,
         overflows,
+        extent: None,
         propagated_break_before,
         propagated_break_after,
     }

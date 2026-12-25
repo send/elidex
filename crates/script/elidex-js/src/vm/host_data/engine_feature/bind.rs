@@ -9,6 +9,7 @@
 
 use super::HostData;
 use elidex_ecs::Entity;
+use elidex_script_session::ActiveDocument;
 
 /// Returns `true` when two raw pointers share their base
 /// address (`session as *const u8 == dom as *const u8`) — a
@@ -113,6 +114,18 @@ impl HostData {
         self.session_ptr = session;
         self.dom_ptr = dom;
         self.document_entity = Some(document);
+        let identity = self.session().cssom_identity();
+        // Different documents can reuse entity IDs but must never share sheet wrappers.
+        if !self.cssom_identity.ptr_eq(&identity) {
+            use crate::vm::wrapper_intern::WrapperKind;
+            self.wrapper_store.retain(|key, _| {
+                !matches!(
+                    key.kind,
+                    WrapperKind::StyleSheet | WrapperKind::RootRuleList
+                )
+            });
+            self.cssom_identity = identity;
+        }
     }
 
     pub fn unbind(&mut self) {
@@ -477,6 +490,15 @@ impl HostData {
         } else {
             None
         }
+    }
+
+    /// Return the bound document and its Window together. The cached
+    /// Window outlives a binding, but an unbound document has no parent
+    /// for event dispatch (DOM §4.5).
+    pub fn active_document(&self) -> Option<ActiveDocument> {
+        self.document_entity_opt()
+            .zip(self.window_entity())
+            .map(|(document, window)| ActiveDocument { document, window })
     }
 
     /// Return the cached Window entity, or `None` if

@@ -26,8 +26,8 @@ use elidex_ecs::Entity;
 use elidex_script_session::{HostDriver, WindowRoutes};
 
 pub(super) use lifecycle::{
-    check_lazy_iframes, find_iframe_by_name, navigate_iframe, rescan_iframes_by_diff,
-    scan_initial_iframes,
+    check_lazy_iframes, find_iframe_by_name, fire_finished_frame_loads, navigate_iframe,
+    rescan_iframes_by_diff, scan_initial_iframes,
 };
 // Exposed within `content` for the OOP-path ordering tests
 // (`content_iframe_security_tests`), which drive the OOP entry directly with a
@@ -36,12 +36,14 @@ pub(super) use lifecycle::{
 pub(super) use load::make_out_of_process_entry;
 pub(super) use render::{
     advance_document_animation_frames, any_iframe_needs_animation_frame, any_iframe_needs_render,
-    next_iframe_timer_deadline, re_render_all_iframes, run_iframe_tasks, tick_iframe_timers,
+    next_iframe_timer_deadline, re_render_all_iframes, tick_iframe_timers,
 };
 pub(super) use thread::{click_event_types, mouse_event_init_from_click};
+#[cfg(test)]
+pub(super) use thread::{dispatch_click_in_pipeline, dispatch_key_in_pipeline};
 pub use types::*;
 
-use lifecycle::unload_iframe_handle;
+use lifecycle::{destroy_iframe_handle, unload_iframe_handle};
 
 // ---------------------------------------------------------------------------
 // IframeRegistry
@@ -57,6 +59,10 @@ pub struct IframeRegistry {
     pub(in crate::content) inbox: messages::WindowInbox,
     /// Entities awaiting lazy load (`loading="lazy"` iframes not yet in viewport).
     lazy_pending: Vec<(Entity, u64)>,
+    /// Frame documents that finished loading, oldest first.
+    /// `fire_finished_frame_loads` takes them, and skips one that its element no
+    /// longer shows.
+    finished_documents: Vec<(Entity, crate::DocumentGeneration)>,
 }
 
 impl IframeRegistry {
@@ -71,7 +77,7 @@ impl IframeRegistry {
         entity: Entity,
         entry: IframeEntry,
         visible: bool,
-        parent: &crate::PipelineResult,
+        parent: &mut crate::PipelineResult,
     ) {
         let routes = self.inbox.register(entity, parent);
         self.activate(entity, entry, visible, routes);
@@ -165,6 +171,9 @@ impl IframeRegistry {
                                 oop.display_list = display_list;
                                 oop.needs_animation_frame = needs_animation_frame;
                             }
+                            IframeToBrowser::DocumentLoaded(generation) => {
+                                self.finished_documents.push((entity, generation));
+                            }
                         }
                     }
                 }
@@ -178,9 +187,27 @@ impl IframeRegistry {
     pub fn shutdown_all(&mut self) {
         self.inbox.disconnect_all();
         self.lazy_pending.clear();
+        self.finished_documents.clear();
         for (_, entry) in self.entries.drain() {
             unload_iframe_handle(entry.handle);
         }
+    }
+
+    /// Destroy all iframes without any event.
+    pub(in crate::content) fn destroy_all(&mut self) {
+        self.inbox.disconnect_all();
+        self.lazy_pending.clear();
+        self.finished_documents.clear();
+        for (_, entry) in self.entries.drain() {
+            destroy_iframe_handle(entry.handle);
+        }
+    }
+
+    // --- Finished documents ---
+
+    /// Whether a `load` event is still to fire at a frame element.
+    pub(in crate::content) fn has_finished_documents(&self) -> bool {
+        !self.finished_documents.is_empty()
     }
 
     // --- Lazy loading management ---

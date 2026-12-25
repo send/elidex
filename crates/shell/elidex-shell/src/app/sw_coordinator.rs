@@ -173,29 +173,34 @@ impl SwCoordinator {
     ) {
         // Acquire the connection once, after validation and before publishing
         // the registration. Both failure paths settle the same request.
-        let cache_conn = match elidex_api_sw::validate_registration(script_url, scope, page_url)
-            .and_then(|()| {
-                open_cache(scope).ok_or_else(|| {
-                    elidex_api_sw::SwRegisterError::TypeError(
-                        "service worker cache storage unavailable".to_owned(),
-                    )
-                })
-            }) {
-            Ok(conn) => conn,
-            Err(err) => {
-                tracing::warn!(error = %err, "SW registration rejected");
-                let _ = reply_channel.send(crate::ipc::BrowserToContent::SwRegistered(Box::new(
-                    crate::ipc::SwRegisteredData {
-                        scope: scope.clone(),
-                        success: false,
-                        error: Some(err),
-                        worker: None,
-                        update_via_cache,
-                    },
-                )));
-                return;
-            }
-        };
+        // `page_url` is the URL of a top-level document, which is its own
+        // top-level creation URL: the content event loop, the one sender of
+        // `SwRegister`, takes requests from its own pipeline, not from a frame's.
+        let secure_context = elidex_dom_api::url_is_potentially_trustworthy(page_url);
+        let cache_conn =
+            match elidex_api_sw::validate_registration(script_url, scope, page_url, secure_context)
+                .and_then(|()| {
+                    open_cache(scope).ok_or_else(|| {
+                        elidex_api_sw::SwRegisterError::TypeError(
+                            "service worker cache storage unavailable".to_owned(),
+                        )
+                    })
+                }) {
+                Ok(conn) => conn,
+                Err(err) => {
+                    tracing::warn!(error = %err, "SW registration rejected");
+                    let _ = reply_channel.send(crate::ipc::BrowserToContent::SwRegistered(
+                        Box::new(crate::ipc::SwRegisteredData {
+                            scope: scope.clone(),
+                            success: false,
+                            error: Some(err),
+                            worker: None,
+                            update_via_cache,
+                        }),
+                    ));
+                    return;
+                }
+            };
 
         let reg = SwRegistration {
             scope: scope.clone(),

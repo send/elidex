@@ -202,53 +202,13 @@ pub(super) fn native_string_code_point_at(
     Ok(JsValue::Number(f64::from(first)))
 }
 
-/// ES2021 String.prototype.replaceAll(searchValue, replaceValue)
+/// ECMA-262 §22.1.3.20 String.prototype.replaceAll(searchValue, replaceValue)
 pub(super) fn native_string_replace_all(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let sid = coerce_this_string(ctx, this)?;
-    let search_arg = args.first().copied().unwrap_or(JsValue::Undefined);
-    let replace_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
-    let search_id = ctx.to_string_val(search_arg)?;
-    let replace_id = ctx.to_string_val(replace_arg)?;
-    let s = ctx.get_u16(sid);
-    let search = ctx.get_u16(search_id);
-    let replace = ctx.get_u16(replace_id);
-    if search.is_empty() {
-        // Empty search: insert replacement between every character and at boundaries
-        let mut result = Vec::with_capacity(s.len() + replace.len() * (s.len() + 1));
-        for (i, &unit) in s.iter().enumerate() {
-            if i == 0 {
-                result.extend_from_slice(replace);
-            }
-            result.push(unit);
-            result.extend_from_slice(replace);
-        }
-        if s.is_empty() {
-            result.extend_from_slice(replace);
-        }
-        let id = ctx.vm.strings.intern_utf16(&result);
-        return Ok(JsValue::String(id));
-    }
-    let mut result = Vec::with_capacity(s.len());
-    let mut pos = 0;
-    while pos <= s.len().saturating_sub(search.len()) {
-        if s[pos..].starts_with(search) {
-            result.extend_from_slice(replace);
-            pos += search.len();
-        } else {
-            result.push(s[pos]);
-            pos += 1;
-        }
-    }
-    // Append remaining characters
-    if pos < s.len() {
-        result.extend_from_slice(&s[pos..]);
-    }
-    let id = ctx.vm.strings.intern_utf16(&result);
-    Ok(JsValue::String(id))
+    super::string_replace::dispatch(ctx, this, args, true)
 }
 
 /// §21.1.3.4 String.prototype.concat(...args)
@@ -312,4 +272,26 @@ pub(super) fn native_string_from_code_point(
     }
     let id = ctx.vm.strings.intern_utf16(&result);
     Ok(JsValue::String(id))
+}
+
+/// ECMA-262 §22.1.3.25 (Legacy). Convert length even when start is at the end.
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+pub(super) fn native_string_substr(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let sid = coerce_this_string(ctx, this)?;
+    // The VM string limit fits exactly in a Number.
+    #[allow(clippy::cast_precision_loss)]
+    let size = ctx.get_u16(sid).len() as f64;
+    let start = coerce::relative_index_f64(ctx.to_number(super::array_like::arg(args, 0))?, size);
+    let length = match super::array_like::arg(args, 1) {
+        JsValue::Undefined => size,
+        value => coerce::to_integer_or_infinity(ctx.to_number(value)?).clamp(0.0, size),
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let range = start as usize..(start + length).min(size) as usize;
+    let units = ctx.get_u16(sid)[range].to_vec();
+    Ok(JsValue::String(ctx.intern_utf16(&units)))
 }

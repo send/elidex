@@ -5,24 +5,35 @@
 //! synchronous steps (brand check, active / writable, key conversion, value
 //! clone) and hands it to the request machinery, which runs
 //! [`RequestOperation::execute`] (§5.6 step 5.2) and converts the owned
-//! [`RequestResult`] into the request's outcome.  The `DataError` checks of
-//! `add()` / `put()` have already run at the call site (they are what builds a
-//! [`PutRecord`]); for `update()` and the iteration methods they run inside
-//! `execute`, and [`RequestOperation::throws_synchronously`] says which
-//! failures the method throws instead of delivering.  Keeping the operation as
-//! data (rather than a backend call at the call site) is what lets a later
-//! slice record it and run it when its transaction starts.
+//! [`RequestResult`], or the error, into the request's outcome (§5.6 steps 5.3
+//! to 5.6).  Everything a method throws for has been checked at the call site
+//! (`ops`, [`cursor_checks`](crate::cursor_checks)), so an error of `execute` is
+//! never thrown.  Keeping the operation as data (rather than a backend call at
+//! the call site) lets the host record it and run it when its transaction
+//! starts.
 //!
 //! `execute` is a thin dispatch onto the existing `ops::*` / `index::*` /
-//! `cursor::*` algorithms; it adds no behaviour of its own.
+//! `cursor::*` / `retrieve` algorithms; it adds no behaviour of its own.
 
 use crate::backend::{BackendError, IdbBackend};
-use crate::cursor::IdbCursorState;
+use crate::cursor::{CursorDirection, IdbCursorState};
 use crate::key::IdbKey;
 use crate::key_range::IdbKeyRange;
 use crate::ops::{self, PutRecord};
+use crate::retrieve::{retrieve_multiple_items, Record};
 use crate::source::{KeyQuery, RecordSource};
 use crate::{cursor, index};
+
+/// What a "retrieve multiple items" request yields for each record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetrievalKind {
+    /// `getAllKeys()`: the record's key in the object store.
+    Key,
+    /// `getAll()`: the record's value.
+    Value,
+    /// `getAllRecords()`: key, primary key and value.
+    Record,
+}
 
 /// The backend-touching part of one request, as owned data.
 ///
@@ -59,20 +70,13 @@ pub enum RequestOperation {
         source: RecordSource,
         query: KeyQuery,
     },
-    /// `IDBObjectStore.getAll()` (§4.5) / `IDBIndex.getAll()` (§4.6): §6.2
-    /// retrieve multiple values from an object store / §6.3 retrieve multiple
-    /// referenced values from an index.
+    /// `getAll()` / `getAllKeys()` / `getAllRecords()` on an object store or
+    /// an index: "retrieve multiple items".
     GetAll {
         source: RecordSource,
+        kind: RetrievalKind,
         range: Option<IdbKeyRange>,
-        count: Option<u32>,
-    },
-    /// `IDBObjectStore.getAllKeys()` (§4.5) / `IDBIndex.getAllKeys()` (§4.6):
-    /// §6.2 retrieve multiple keys from an object store / §6.3 retrieve
-    /// multiple keys from an index.
-    GetAllKeys {
-        source: RecordSource,
-        range: Option<IdbKeyRange>,
+        direction: CursorDirection,
         count: Option<u32>,
     },
     /// `IDBObjectStore.delete()` (§4.5): §6.4 delete records from an object
@@ -118,10 +122,12 @@ pub enum RequestResult {
     Value(Option<String>),
     /// `getKey` / `index.getKey`: the first matching record's key, if any.
     Key(Option<IdbKey>),
-    /// `getAll` / `index.getAll`: the matching values (JSON).
+    /// [`RetrievalKind::Value`]: the values (JSON).
     Values(Vec<String>),
-    /// `getAllKeys` / `index.getAllKeys`: the matching keys.
+    /// [`RetrievalKind::Key`]: the primary keys.
     Keys(Vec<IdbKey>),
+    /// [`RetrievalKind::Record`]: the records, each with its value.
+    Records(Vec<Record>),
     /// `count` / `index.count`.
     Count(u64),
     /// `delete` / `clear` / `cursor.delete`: no result.
@@ -163,14 +169,11 @@ impl RequestOperation {
             Self::GetKey { source, query } => read_key(backend, source, query),
             Self::GetAll {
                 source,
+                kind,
                 range,
+                direction,
                 count,
-            } => read_all_values(backend, source, range.as_ref(), *count),
-            Self::GetAllKeys {
-                source,
-                range,
-                count,
-            } => read_all_keys(backend, source, range.as_ref(), *count),
+            } => read_multiple(backend, source, *kind, range.as_ref(), *direction, *count),
             Self::Delete {
                 db_name,
                 store_name,
@@ -210,46 +213,6 @@ impl RequestOperation {
             }
         }
     }
-
-    /// Whether `err`, returned by [`Self::execute`] for this operation, is
-    /// thrown by the method that issued it (no request is created) instead of
-    /// being delivered as the request's `error` event.
-    ///
-    /// Per IndexedDB 3.0 §4.9 the method throws: the key / direction
-    /// `DataError` and the source / direction `InvalidAccessError` checks of
-    /// `continue()` / `advance()` / `continuePrimaryKey()`, and `update()`'s
-    /// step 9 key mismatch (`DataError`).  Everything else is delivered
-    /// through the request (§5.6 step 5.6.3).
-    ///
-    /// Two parts are NOT the spec; both are VM-defined departures kept
-    /// unchanged by this slice and received by plan C-2 §5.3:
-    ///
-    /// 1. `InvalidStateError` for `update()` / `delete()` on a record already
-    ///    deleted through the cursor is thrown.  The spec's `update()` creates a
-    ///    new record there, and a second `delete()` is not an error.
-    /// 2. A backend failure during `continue()` / `advance()` /
-    ///    `continuePrimaryKey()` is thrown.  The spec delivers an operation's
-    ///    failure as an `error` event, and a multi-step `advance()` may already
-    ///    have moved the cursor when a later read fails.
-    ///
-    /// `add()` / `put()` never throw here: their `DataError` checks ran when
-    /// the [`PutRecord`] was built.
-    #[must_use]
-    pub fn throws_synchronously(&self, err: &BackendError) -> bool {
-        match self {
-            Self::CursorUpdate { .. } => {
-                matches!(
-                    err,
-                    BackendError::DataError(_) | BackendError::InvalidStateError(_)
-                )
-            }
-            Self::CursorDelete => matches!(err, BackendError::InvalidStateError(_)),
-            Self::CursorContinue { .. }
-            | Self::CursorAdvance { .. }
-            | Self::CursorContinuePrimaryKey { .. } => true,
-            _ => false,
-        }
-    }
 }
 
 fn require_cursor(
@@ -283,8 +246,8 @@ fn read_value(
         ) => {
             index::index_get(backend, db_name, store_name, index_name, k).map(RequestResult::Value)
         }
-        (_, KeyQuery::Range(r)) => values(backend, source, Some(r), Some(1))
-            .map(|v| RequestResult::Value(v.into_iter().next())),
+        (_, KeyQuery::Range(r)) => first_in_range(backend, source, r, true)
+            .map(|record| RequestResult::Value(record.and_then(|r| r.value))),
     }
 }
 
@@ -311,70 +274,49 @@ fn read_key(
             KeyQuery::Key(k),
         ) => index::index_get_key(backend, db_name, store_name, index_name, k)
             .map(RequestResult::Key),
-        (_, KeyQuery::Range(r)) => keys(backend, source, Some(r), Some(1))
-            .map(|k| RequestResult::Key(k.into_iter().next())),
+        (_, KeyQuery::Range(r)) => first_in_range(backend, source, r, false)
+            .map(|record| RequestResult::Key(record.map(|r| r.primary_key))),
     }
 }
 
-/// `getAll` / `index.getAll`.
-fn read_all_values(
+/// The first record of `source` in `range`, for `get` / `getKey` with a range.
+fn first_in_range(
     backend: &IdbBackend,
     source: &RecordSource,
+    range: &IdbKeyRange,
+    with_value: bool,
+) -> Result<Option<Record>, BackendError> {
+    let records = retrieve_multiple_items(
+        backend,
+        source,
+        Some(range),
+        CursorDirection::Next,
+        Some(1),
+        with_value,
+    )?;
+    Ok(records.into_iter().next())
+}
+
+fn read_multiple(
+    backend: &IdbBackend,
+    source: &RecordSource,
+    kind: RetrievalKind,
     range: Option<&IdbKeyRange>,
+    direction: CursorDirection,
     count: Option<u32>,
 ) -> Result<RequestResult, BackendError> {
-    values(backend, source, range, count).map(RequestResult::Values)
-}
-
-/// `getAllKeys` / `index.getAllKeys`.
-fn read_all_keys(
-    backend: &IdbBackend,
-    source: &RecordSource,
-    range: Option<&IdbKeyRange>,
-    count: Option<u32>,
-) -> Result<RequestResult, BackendError> {
-    keys(backend, source, range, count).map(RequestResult::Keys)
-}
-
-/// The values (JSON) of the records of `source` in `range`, in key order.
-fn values(
-    backend: &IdbBackend,
-    source: &RecordSource,
-    range: Option<&IdbKeyRange>,
-    count: Option<u32>,
-) -> Result<Vec<String>, BackendError> {
-    let rows = match source {
-        RecordSource::ObjectStore {
-            db_name,
-            store_name,
-        } => ops::get_all(backend, db_name, store_name, range, count)?,
-        RecordSource::Index {
-            db_name,
-            store_name,
-            index_name,
-        } => index::index_get_all(backend, db_name, store_name, index_name, range, count)?,
-    };
-    Ok(rows.into_iter().map(|(_, json)| json).collect())
-}
-
-/// The (primary) keys of the records of `source` in `range`, in key order.
-fn keys(
-    backend: &IdbBackend,
-    source: &RecordSource,
-    range: Option<&IdbKeyRange>,
-    count: Option<u32>,
-) -> Result<Vec<IdbKey>, BackendError> {
-    match source {
-        RecordSource::ObjectStore {
-            db_name,
-            store_name,
-        } => ops::get_all_keys(backend, db_name, store_name, range, count),
-        RecordSource::Index {
-            db_name,
-            store_name,
-            index_name,
-        } => index::index_get_all_keys(backend, db_name, store_name, index_name, range, count),
-    }
+    let with_value = kind != RetrievalKind::Key;
+    let records = retrieve_multiple_items(backend, source, range, direction, count, with_value)?;
+    Ok(match kind {
+        // For an index this is the index record's value.
+        RetrievalKind::Key => {
+            RequestResult::Keys(records.into_iter().map(|r| r.primary_key).collect())
+        }
+        RetrievalKind::Value => {
+            RequestResult::Values(records.into_iter().filter_map(|r| r.value).collect())
+        }
+        RetrievalKind::Record => RequestResult::Records(records),
+    })
 }
 
 /// `count` / `index.count`.
@@ -400,8 +342,7 @@ fn count_records(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cursor::CursorDirection;
-    use crate::ops::{check_put_key_post, test_support};
+    use crate::ops::test_support;
 
     fn setup() -> IdbBackend {
         let b = IdbBackend::open_in_memory().unwrap();
@@ -444,13 +385,28 @@ mod tests {
         }
     }
 
+    fn get_all(
+        source: RecordSource,
+        kind: RetrievalKind,
+        range: Option<IdbKeyRange>,
+        count: Option<u32>,
+    ) -> RequestOperation {
+        RequestOperation::GetAll {
+            source,
+            kind,
+            range,
+            direction: CursorDirection::Next,
+            count,
+        }
+    }
+
     fn k(n: i32) -> IdbKey {
         IdbKey::Number(f64::from(n))
     }
 
     /// A record for the out-of-line, no-generator store `s`.
     fn s_record(key: i32, value: &str) -> PutRecord {
-        check_put_key_post(None, false, Some(k(key)), value.to_owned()).unwrap()
+        test_support::record(None, false, Some(k(key)), value).unwrap()
     }
 
     #[test]
@@ -531,26 +487,14 @@ mod tests {
         );
         let got = run(
             &b,
-            &RequestOperation::GetAll {
-                source: store(),
-                range: Some(range()),
-                count: None,
-            },
+            &get_all(store(), RetrievalKind::Value, Some(range()), None),
         )
         .unwrap();
         assert_eq!(
             got,
             RequestResult::Values(vec![r#"{"v":1}"#.into(), r#"{"v":2}"#.into()])
         );
-        let got = run(
-            &b,
-            &RequestOperation::GetAllKeys {
-                source: store(),
-                range: None,
-                count: Some(2),
-            },
-        )
-        .unwrap();
+        let got = run(&b, &get_all(store(), RetrievalKind::Key, None, Some(2))).unwrap();
         assert_eq!(got, RequestResult::Keys(vec![k(1), k(2)]));
         let got = run(
             &b,
@@ -575,20 +519,14 @@ mod tests {
             run(&b, &del(KeyQuery::Key(k(3)))).unwrap(),
             RequestResult::Done
         );
-        assert_eq!(
-            ops::get_all_keys(&b, "db", "s", None, None).unwrap(),
-            [k(1), k(2)]
-        );
+        assert_eq!(test_support::keys(&b, "db", "s"), [k(1), k(2)]);
         let b = setup();
         let range = IdbKeyRange::bound(k(1), k(2), false, false).unwrap();
         assert_eq!(
             run(&b, &del(KeyQuery::Range(range))).unwrap(),
             RequestResult::Done
         );
-        assert_eq!(
-            ops::get_all_keys(&b, "db", "s", None, None).unwrap(),
-            [k(3)]
-        );
+        assert_eq!(test_support::keys(&b, "db", "s"), [k(3)]);
         let clear = RequestOperation::Clear {
             db_name: "db".into(),
             store_name: "s".into(),
@@ -627,15 +565,7 @@ mod tests {
             run(&b, &get_key(KeyQuery::Range(range))).unwrap(),
             RequestResult::Key(Some(k(2)))
         );
-        let keys = run(
-            &b,
-            &RequestOperation::GetAllKeys {
-                source: by_age(),
-                range: None,
-                count: None,
-            },
-        )
-        .unwrap();
+        let keys = run(&b, &get_all(by_age(), RetrievalKind::Key, None, None)).unwrap();
         assert_eq!(keys, RequestResult::Keys(vec![k(1), k(2), k(3)]));
         let n = run(
             &b,
@@ -649,11 +579,7 @@ mod tests {
         let range = IdbKeyRange::lower_bound(k(20), false);
         let vals = run(
             &b,
-            &RequestOperation::GetAll {
-                source: by_age(),
-                range: Some(range),
-                count: None,
-            },
+            &get_all(by_age(), RetrievalKind::Value, Some(range), None),
         )
         .unwrap();
         assert_eq!(
@@ -663,15 +589,7 @@ mod tests {
                 r#"{"id":3,"age":30}"#.into()
             ])
         );
-        let limited = run(
-            &b,
-            &RequestOperation::GetAll {
-                source: by_age(),
-                range: None,
-                count: Some(1),
-            },
-        )
-        .unwrap();
+        let limited = run(&b, &get_all(by_age(), RetrievalKind::Value, None, Some(1))).unwrap();
         assert_eq!(
             limited,
             RequestResult::Values(vec![r#"{"id":1,"age":10}"#.into()])
@@ -710,11 +628,12 @@ mod tests {
         adv.execute(&b, Some(&mut cur)).unwrap();
         assert!(cur.current().is_none(), "exhausted");
         // A failing iteration surfaces the cursor fn's error.
-        let zero = RequestOperation::CursorAdvance { count: 0 };
-        assert!(matches!(
-            zero.execute(&b, Some(&mut cur)),
-            Err(BackendError::DataError(_))
-        ));
+        let mut cur = store_cursor();
+        RequestOperation::CursorOpen
+            .execute(&b, Some(&mut cur))
+            .unwrap();
+        b.delete_object_store("db", "s").unwrap();
+        assert!(cont.execute(&b, Some(&mut cur)).is_err());
     }
 
     #[test]
@@ -782,15 +701,22 @@ mod tests {
             RequestResult::Done
         );
         assert!(ops::get(&b, "db", "s", &k(1)).unwrap().is_none());
-        // double delete / update after delete: InvalidStateError
-        assert!(matches!(
-            RequestOperation::CursorDelete.execute(&b, Some(&mut cur)),
-            Err(BackendError::InvalidStateError(_))
-        ));
-        assert!(matches!(
-            upd.execute(&b, Some(&mut cur)),
-            Err(BackendError::InvalidStateError(_))
-        ));
+        // The record is gone: a second delete() succeeds (§6.4), and update()
+        // creates a record (§4.9 update's NOTE).
+        assert_eq!(
+            RequestOperation::CursorDelete
+                .execute(&b, Some(&mut cur))
+                .unwrap(),
+            RequestResult::Done
+        );
+        assert_eq!(
+            upd.execute(&b, Some(&mut cur)).unwrap(),
+            RequestResult::Updated
+        );
+        assert_eq!(
+            ops::get(&b, "db", "s", &k(1)).unwrap().as_deref(),
+            Some(r#"{"v":100}"#)
+        );
     }
 
     /// Several records share one index key; `continuePrimaryKey` jumps past a
@@ -848,61 +774,5 @@ mod tests {
             .execute(&b, Some(&mut plain))
             .unwrap();
         assert_eq!(plain.current().unwrap().primary_key, k(2));
-    }
-
-    #[test]
-    fn throws_synchronously_table() {
-        use BackendError as E;
-        let data = || E::DataError("d".into());
-        let state = || E::InvalidStateError("s".into());
-        let access = || E::InvalidAccessError("a".into());
-        let internal = || E::Internal("i".into());
-        let record = || s_record(1, "1");
-        let put = RequestOperation::Put {
-            db_name: "db".into(),
-            store_name: "s".into(),
-            record: record(),
-        };
-        let add = RequestOperation::Add {
-            db_name: "db".into(),
-            store_name: "s".into(),
-            record: record(),
-        };
-        let get = RequestOperation::Get {
-            source: store(),
-            query: KeyQuery::Key(k(1)),
-        };
-        let update = RequestOperation::CursorUpdate { value: "1".into() };
-        let cont = RequestOperation::CursorContinue { key: None };
-        let adv = RequestOperation::CursorAdvance { count: 1 };
-        let cpk = RequestOperation::CursorContinuePrimaryKey {
-            key: k(1),
-            primary_key: k(1),
-        };
-        // (operation, error, thrown)
-        let rows: Vec<(&RequestOperation, BackendError, bool)> = vec![
-            (&put, data(), false),
-            (&add, data(), false),
-            (&get, internal(), false),
-            (&get, data(), false),
-            (&RequestOperation::CursorOpen, data(), false),
-            (&RequestOperation::CursorOpen, internal(), false),
-            (&update, data(), true),
-            (&update, state(), true),
-            (&update, internal(), false),
-            (&RequestOperation::CursorDelete, state(), true),
-            (&RequestOperation::CursorDelete, data(), false),
-            (&RequestOperation::CursorDelete, internal(), false),
-            (&cont, data(), true),
-            (&cont, access(), true),
-            (&cont, internal(), true),
-            (&adv, data(), true),
-            (&adv, internal(), true),
-            (&cpk, access(), true),
-            (&cpk, internal(), true),
-        ];
-        for (op, err, thrown) in rows {
-            assert_eq!(op.throws_synchronously(&err), thrown, "{op:?} / {err:?}");
-        }
     }
 }

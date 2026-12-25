@@ -28,8 +28,13 @@ mod dispatch_ic;
 mod dispatch_iter;
 mod dispatch_objects;
 mod error;
+#[cfg(feature = "engine")]
+mod event_state;
+mod exotic_define;
 pub mod frame;
+mod function_types;
 pub(crate) mod gc;
+mod global_env;
 mod globals;
 mod globals_async;
 mod globals_errors;
@@ -77,9 +82,11 @@ mod ops;
 mod ops_element;
 mod ops_property;
 pub mod pools;
+mod regexp_compile;
 pub(crate) mod resource_limit;
 pub(crate) mod shape;
 mod shape_ops;
+mod string_replace;
 #[cfg(feature = "engine")]
 pub mod sw_thread;
 mod temp_root;
@@ -214,9 +221,11 @@ pub(crate) struct VmInner {
     pub(crate) objects: Vec<Option<Object>>,
     pub(crate) free_objects: Vec<u32>,
     pub(crate) compiled_functions: Vec<CompiledFunction>,
+    /// The source text of each registered script that has functions, with the
+    /// id of its first function; in id order, as a script's ids are one run.
+    pub(crate) script_sources: Vec<(value::FuncId, std::sync::Arc<str>)>,
     pub(crate) upvalues: Vec<frame::Upvalue>,
     pub(crate) free_upvalues: Vec<u32>,
-    pub(crate) globals: HashMap<StringId, JsValue>,
     /// Symbol table: indexed by `SymbolId`.
     pub(crate) symbols: Vec<SymbolRecord>,
     /// Global Symbol registry for `Symbol.for()` / `Symbol.keyFor()`.
@@ -250,6 +259,15 @@ pub(crate) struct VmInner {
     pub(crate) function_has_instance: Option<ObjectId>,
     /// RegExp.prototype (prototype for RegExp instances).
     pub(crate) regexp_prototype: Option<ObjectId>,
+    /// %RegExp% for call identity even after the global binding changes.
+    pub(crate) regexp_constructor: Option<ObjectId>,
+    /// Identity of the original exec even after RegExp.prototype.exec changes.
+    pub(crate) regexp_exec: Option<ObjectId>,
+    // Keep the original flags accessor identities live even after replacement.
+    pub(crate) regexp_flag_getters: [Option<ObjectId>; 9],
+    // Original match, search, replace, matchAll, split and species getter, even after a slot rewrite.
+    pub(crate) regexp_protocols: [Option<ObjectId>; 6],
+    pub(crate) regexp_initial_shape: Option<shape::ShapeId>,
     pub(crate) map_iterator_prototype: Option<ObjectId>,
     pub(crate) set_iterator_prototype: Option<ObjectId>,
     pub(crate) map_prototype: Option<ObjectId>,
@@ -263,9 +281,14 @@ pub(crate) struct VmInner {
     pub(crate) array_iterator_prototype: Option<ObjectId>,
     /// Shared prototype for string iterator objects (next + @@iterator).
     pub(crate) string_iterator_prototype: Option<ObjectId>,
+    pub(crate) regexp_iterator_prototype: Option<ObjectId>,
     /// The global object (`globalThis`). Used for `this` coercion in
     /// non-strict functions (§10.2.1.2).
     pub(crate) global_object: ObjectId,
+    /// The `[[DeclarativeRecord]]` of the global environment (ECMA-262
+    /// §9.1.1.4); the global object is its `[[ObjectRecord]]`. It lives as long
+    /// as the realm, which is this VM.
+    global_declarative: global_env::GlobalDeclarativeRecord,
     /// Completion value for eval: the last value popped by a PopCompletion
     /// opcode at the script (entry) frame level.
     pub(crate) completion_value: JsValue,
@@ -286,6 +309,8 @@ pub(crate) struct VmInner {
     pub(crate) rng_state: u64,
     /// Hidden class (Shape) table.  `shapes[0]` is always the root (empty) shape.
     pub(crate) shapes: Vec<shape::Shape>,
+    /// The next layout number of a [`value::PropertyDictionary`], from 1.
+    next_dictionary_layout: u64,
     /// Fixed intrinsic layouts are installed before charging transitions.
     shape_transition_limit: Option<u16>,
     // -- GC state --
@@ -470,6 +495,20 @@ pub(crate) struct VmInner {
     /// before `register_html_iframe_prototype`).
     #[cfg(feature = "engine")]
     pub(crate) html_element_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_element_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_animated_string_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_graphics_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_a_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_style_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) svg_script_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) mathml_element_prototype: Option<ObjectId>,
     /// `HTMLCollection.prototype` — shared prototype for every
     /// `ObjectKind::HtmlCollection` wrapper (WHATWG DOM §4.2.10).
     /// Chains to `Object.prototype`; carries `length` (getter),
@@ -569,6 +608,11 @@ pub(crate) struct VmInner {
     /// `PrototypeKind::Document`.
     #[cfg(feature = "engine")]
     pub(crate) document_prototype: Option<ObjectId>,
+    /// Document's `[[Unforgeables]]` (Web IDL §3.7.1), never seen by script:
+    /// `create_element_wrapper` defines its properties on each Document
+    /// wrapper, so all of them have the same getter and setter functions.
+    #[cfg(feature = "engine")]
+    pub(crate) document_unforgeables: Option<ObjectId>,
     /// `HTMLSlotElement.prototype` — shared prototype for every
     /// `<slot>` element wrapper (WHATWG HTML §4.12.4).  Carries the
     /// `name` reflected attribute + `assign` / `assignedNodes` /
@@ -625,6 +669,16 @@ pub(crate) struct VmInner {
     /// `selectorText` accessors and `style` accessor.
     #[cfg(feature = "engine")]
     pub(crate) css_style_rule_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) css_media_rule_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) css_supports_rule_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) css_media_list_prototype: Option<ObjectId>,
+    /// First rule ID available to the next bound session. Retained JS
+    /// wrappers can outlive their original DOM and its entity numbers.
+    #[cfg(feature = "engine")]
+    pub(crate) next_cssom_id: u64,
     /// `StyleSheetList.prototype` (CSSOM §6.2.2) — `length` accessor +
     /// `item` method.
     #[cfg(feature = "engine")]
@@ -775,6 +829,15 @@ pub(crate) struct VmInner {
     /// form unchanged until B1.
     #[cfg(feature = "engine")]
     pub(crate) screen_instance: Option<ObjectId>,
+    /// The `Location` object the Window's `location` getter returns. A realm
+    /// fact holding a per-VM `ObjectId` (CLAUDE.md side-store exception (a)).
+    #[cfg(feature = "engine")]
+    pub(crate) location_instance: Option<ObjectId>,
+    /// The wrapper of the last bound Document, what the Window's `document`
+    /// getter returns. A realm fact holding a per-VM `ObjectId` (CLAUDE.md
+    /// side-store exception (a)).
+    #[cfg(feature = "engine")]
+    pub(crate) associated_document: Option<ObjectId>,
     /// `VisualViewport.prototype` (CSSOM-View §12.1). Chains to
     /// `EventTarget.prototype`. `None` until `register_visual_viewport_global()`
     /// runs. S5-2.
@@ -1264,9 +1327,8 @@ pub(crate) struct VmInner {
     /// `Window.prototype` — prototype for the `globalThis` / `window`
     /// `HostObject` (WHATWG HTML §7.2).  Inherits from
     /// `EventTarget.prototype` so `window.addEventListener` resolves
-    /// without a per-entity method install; own-property slots for
-    /// window-specific APIs (`innerWidth`, `scrollTo`, `navigator`,
-    /// `location`, …) land on this prototype in later PR4b commits.
+    /// without a per-entity method install.  Which members are here and
+    /// which are own properties of the global object: `host/window.rs`.
     ///
     /// `None` until `register_window_prototype()` runs during
     /// `register_globals()` (right after `register_event_target_prototype`
@@ -1279,12 +1341,6 @@ pub(crate) struct VmInner {
     /// `register_globals()`.
     #[cfg(feature = "engine")]
     pub(crate) worker_scope_prototype: Option<ObjectId>,
-    /// `Worker.prototype` — the main-side `Worker` object's prototype
-    /// (WHATWG HTML §10.2.6.3), chained to `EventTarget.prototype`. `None` in a
-    /// worker VM; set by `register_worker_global()` during the Window fork of
-    /// `register_globals()`.
-    #[cfg(feature = "engine")]
-    pub(crate) worker_prototype: Option<ObjectId>,
     /// `AbortSignal.prototype` — chained directly to
     /// `EventTarget.prototype` (Node.prototype is **skipped**: WHATWG
     /// DOM §3.2 (`interface AbortSignal : EventTarget`) — AbortSignal is an
@@ -1446,6 +1502,8 @@ pub(crate) struct VmInner {
     /// `ObjectKind::Event` (UA-initiated or script-constructed)
     /// chains through this prototype.
     pub(crate) event_prototype: Option<ObjectId>,
+    /// Shared getter for the unforgeable Event attribute.
+    pub(crate) event_trust_getter: Option<ObjectId>,
     /// `CustomEvent.prototype` (WebIDL §2.3).  Chains to
     /// [`Self::event_prototype`] and adds the `detail` accessor.  Set by
     /// `register_custom_event_global` during `register_globals`.
@@ -1556,14 +1614,6 @@ pub(crate) struct VmInner {
     /// instances pass `instanceof BeforeUnloadEvent`.
     #[cfg(feature = "engine")]
     pub(crate) before_unload_event_prototype: Option<ObjectId>,
-    /// Per-`BeforeUnloadEvent` instance `returnValue` slot, keyed by
-    /// the instance's `ObjectId`.  Lazy: only present after a setter
-    /// invocation; the getter returns the empty string for missing
-    /// entries.  GC contract: sweep tail prunes entries whose key
-    /// `ObjectId` was collected so a recycled slot can't observe a
-    /// stale string.
-    #[cfg(feature = "engine")]
-    pub(crate) before_unload_return_values: HashMap<ObjectId, StringId>,
     /// `MessageEvent.prototype` (HTML §9.4.4).  Chains to
     /// [`Self::event_prototype`].  Adds `data` / `origin` / `lastEventId` /
     /// `source` / `ports` own-data slots (reuses the UA-dispatch
@@ -1775,25 +1825,9 @@ pub(crate) struct VmInner {
     /// recycled slot does not inherit stale bytes.
     #[cfg(feature = "engine")]
     pub(crate) body_data: HashMap<ObjectId, Vec<u8>>,
-    /// "Body stream is disturbed" flag (WHATWG Fetch §5 + Streams §4.2
-    /// — spec slot is named `[[disturbed]]`; the JS-visible `bodyUsed`
-    /// IDL getter reads membership of this set).  Inserted by the
-    /// Body mixin read methods (`text()` / `.json()` /
-    /// `.arrayBuffer()` / `.blob()`) the first time any one of them
-    /// runs on a given Request / Response, AND by the
-    /// `Response.body` / `Request.body` getter the first time it
-    /// materialises the lazy stream (Phase-2 simplification —
-    /// spec defers this until an actual chunk is read;
-    /// #11-vm-fetch-body-disturbed-on-body-getter moves the flag to the reader-read path).  A
-    /// second consumer then rejects with `TypeError`.
-    ///
-    /// `locked` is **not** a separate slot — it is derived from
-    /// "the body's stream has a reader attached", which the
-    /// `Response.body` / `Request.body` accessor exposes via
-    /// `readable_stream_states[stream_id].reader_id.is_some()`.
-    /// Keeping `disturbed` and `locked` distinct here matches
-    /// WHATWG Fetch §5 (clone() throws on `disturbed || locked`).
-    ///
+    /// Streams `[[disturbed]]` is keyed by stream, or by the receiver
+    /// until publication for a body read directly from stored bytes.
+    /// Publishing the stream migrates the flag. Reader locks are separate.
     /// GC contract: sweep tail prunes entries whose key was
     /// collected, same as the other side tables.
     #[cfg(feature = "engine")]
@@ -2058,20 +2092,10 @@ pub(crate) struct VmInner {
     /// pattern as `body_data` / `headers_states`.
     #[cfg(feature = "engine")]
     pub(crate) blob_data: HashMap<ObjectId, host::blob::BlobData>,
-    /// `File.prototype` (File API §4).  Chains through
-    /// `Blob.prototype → Object.prototype`.  `None` until
-    /// `register_file_global()` runs during `register_globals()`.
-    #[cfg(feature = "engine")]
-    pub(crate) file_prototype: Option<ObjectId>,
     /// `FileList.prototype` (File API §5).  Chains directly to
     /// `Object.prototype`.
     #[cfg(feature = "engine")]
     pub(crate) file_list_prototype: Option<ObjectId>,
-    /// `FileReader.prototype` (File API §6).  Chains directly to
-    /// `EventTarget.prototype` (FileReader is an EventTarget per
-    /// FileAPI §6.2 IDL).
-    #[cfg(feature = "engine")]
-    pub(crate) file_reader_prototype: Option<ObjectId>,
     /// Per-`File` out-of-band state, keyed by the File instance's
     /// `ObjectId`.  Holds the link to the backing Blob wrapper
     /// (`blob_id`), the file `name`, and `lastModified` epoch ms.
@@ -2307,6 +2331,12 @@ pub(crate) struct VmInner {
     /// [`Vm::unbind`] (handler `ObjectId`s are cross-DOM-aliasing).
     #[cfg(feature = "engine")]
     pub(crate) idb_request_states: HashMap<ObjectId, host::indexeddb::IdbRequestState>,
+    /// At least the number of entries of `idb_request_states` that have a
+    /// `conn_queue`, so that a checkpoint need not look through all requests.
+    /// Goes up with every new `conn_queue`; corrected by
+    /// [`VmInner::conn_queue_requests`].
+    #[cfg(feature = "engine")]
+    pub(crate) idb_conn_queue_bound: usize,
     /// IDBDatabase per-`ObjectId` state (§4.4).  Side-store as above.
     #[cfg(feature = "engine")]
     pub(crate) idb_database_states: HashMap<ObjectId, host::indexeddb::IdbDatabaseState>,
@@ -2322,6 +2352,9 @@ pub(crate) struct VmInner {
     pub(crate) idb_transaction_states: HashMap<ObjectId, host::indexeddb::IdbTransactionState>,
     /// IDBKeyRange per-`ObjectId` state (§4.7) — the backend range value
     /// stored directly (no JS-side wrapper state needed).
+    ///
+    /// GC contract: nothing to trace; sweep prunes dead keys.  Not cleared on
+    /// [`Vm::unbind`]: the value refers to no entity or connection.
     #[cfg(feature = "engine")]
     pub(crate) idb_key_range_states: HashMap<ObjectId, elidex_indexeddb::IdbKeyRange>,
     /// IDBIndex per-`ObjectId` handle state (§4.6).  Identity tuple +
@@ -2339,6 +2372,13 @@ pub(crate) struct VmInner {
     /// snapshots; sweep prunes dead keys; cleared on [`Vm::unbind`].
     #[cfg(feature = "engine")]
     pub(crate) idb_cursor_states: HashMap<ObjectId, host::indexeddb::IdbCursorState>,
+    /// IDBRecord per-`ObjectId` attribute values.
+    ///
+    /// GC contract: trace marks all three; sweep prunes dead keys.  Not cleared
+    /// on [`Vm::unbind`]: the values are copies that refer to no entity or
+    /// connection.
+    #[cfg(feature = "engine")]
+    pub(crate) idb_record_states: HashMap<ObjectId, host::indexeddb::IdbRecordState>,
     /// IDB interface prototypes (installed once at global registration).
     #[cfg(feature = "engine")]
     pub(crate) idb_factory_prototype: Option<ObjectId>,
@@ -2354,6 +2394,8 @@ pub(crate) struct VmInner {
     pub(crate) idb_transaction_prototype: Option<ObjectId>,
     #[cfg(feature = "engine")]
     pub(crate) idb_key_range_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) idb_record_prototype: Option<ObjectId>,
     #[cfg(feature = "engine")]
     pub(crate) idb_index_prototype: Option<ObjectId>,
     #[cfg(feature = "engine")]
@@ -2776,24 +2818,13 @@ pub(crate) struct VmInner {
     /// unbind.
     #[cfg(feature = "engine")]
     pub(crate) worker_entities: HashMap<elidex_api_workers::WorkerId, elidex_ecs::Entity>,
-    /// HTML §8.1.7.1 same-window task queue.  Currently populated only
-    /// by `window.postMessage`; drained at the end of every
-    /// `VmInner::eval` after the microtask flush.  See
-    /// [`host::pending_tasks`] for the full task shape and GC
-    /// contract.
+    /// HTML §8.1.7.1. Both queues are traced and survive an ordinary unbind.
     #[cfg(feature = "engine")]
     pub(crate) pending_tasks: VecDeque<host::pending_tasks::PendingTask>,
-    /// Reentrancy guard for [`Self::drain_tasks`] — nested drain
-    /// calls (triggered by a listener body that enqueued and
-    /// drained inline) are no-ops, matching the microtask queue's
-    /// drain-depth invariant.
     #[cfg(feature = "engine")]
-    pub(crate) task_drain_depth: u32,
-    /// Set by the first notification until the next VM-defined outer turn.
+    pub(crate) task_turn: host::pending_tasks::TaskTurn,
     #[cfg(feature = "engine")]
-    pub(crate) notification_started_this_turn: bool,
-    #[cfg(feature = "engine")]
-    pub(crate) deferred_notifications: VecDeque<host::pending_tasks::PendingTask>,
+    pub(crate) deferred_tasks: VecDeque<host::pending_tasks::PendingTask>,
 }
 
 /// The elidex-js bytecode VM.

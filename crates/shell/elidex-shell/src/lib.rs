@@ -17,13 +17,17 @@ mod app;
 pub(crate) mod chrome;
 mod content;
 mod document_activation;
+pub(crate) use document_activation::PreEvalFrameInputs;
 pub use document_activation::{build_pipeline_from_loaded, build_pipeline_from_url};
 use document_activation::{DocumentActivation, DocumentGeneration};
 mod gpu;
 pub mod ipc;
+mod key_dispatch;
 pub(crate) mod key_map;
 mod pipeline;
-pub use pipeline::{build_pipeline_interactive, PreEvalFrameInputs, PreEvalFrameState};
+mod shortcuts;
+mod task_turn;
+pub use pipeline::{build_pipeline_interactive, PreEvalFrameState};
 // `pub(crate)` builders keep their crate-only visibility across the move — the
 // re-export mirrors the original in-`lib.rs` `pub(crate) fn` reach so every
 // `crate::build_pipeline_*` call site stays identical.
@@ -47,6 +51,8 @@ mod render_constructs_cells;
 #[cfg(test)]
 mod render_constructs_effects;
 #[cfg(test)]
+mod selector_input_tests;
+#[cfg(test)]
 mod slot_projection_tests;
 #[cfg(test)]
 mod table_fixup_tests;
@@ -68,12 +74,13 @@ use elidex_dom_compat::{
 use elidex_ecs::EcsDom;
 use elidex_ecs::Entity;
 use elidex_js::ElidexJsEngine;
-use elidex_layout::layout_tree;
+mod screen;
 use elidex_plugin::{EngineMode, Size, Vector, ViewportOverflow};
 use elidex_render::{build_display_list_with_scroll, DisplayList};
 use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
 use elidex_style::resolve_styles_with_compat;
 use elidex_text::FontDatabase;
+use screen::Screen;
 use winit::event_loop::EventLoop;
 
 use animation::{
@@ -197,7 +204,34 @@ pub fn run(html: &str, css: &str) -> Result<(), Box<dyn std::error::Error>> {
 /// Delegates to [`build_pipeline_interactive`] and returns only the display list.
 #[must_use]
 pub fn build_pipeline(html: &str, css: &str) -> elidex_render::DisplayList {
-    build_pipeline_interactive(html, css).display_list
+    let mut result = build_pipeline_interactive(html, css);
+    finish_static_tasks(&mut result);
+    result.display_list
+}
+
+// A one-shot caller has no next frame. Bound self-post chains even if
+// every message creates a successor.
+const MAX_STATIC_MESSAGE_TURNS: usize = 32;
+
+fn finish_static_tasks(result: &mut PipelineResult) {
+    let mut changed = false;
+    for _ in 0..MAX_STATIC_MESSAGE_TURNS {
+        let Some(dirty) = result.pump_host_turn() else {
+            break;
+        };
+        changed |= dirty;
+        if !result.runtime.has_queued_tasks() {
+            break;
+        }
+    }
+    if changed {
+        result.render_after_tasks();
+    }
+    if result.runtime.has_queued_tasks() {
+        eprintln!(
+            "[build_pipeline] tasks remain after {MAX_STATIC_MESSAGE_TURNS} additional turns"
+        );
+    }
 }
 
 /// Result of the interactive rendering pipeline.
@@ -216,8 +250,6 @@ pub struct PipelineResult {
     pub session: SessionCore,
     /// The JavaScript runtime (S5-6b flip: boa `JsRuntime` → VM `ElidexJsEngine`).
     pub runtime: ElidexJsEngine,
-    /// All parsed CSS stylesheets.
-    pub stylesheets: Vec<Stylesheet>,
     /// The font database (shared across navigations to avoid re-scanning).
     pub font_db: Arc<FontDatabase>,
     /// The URL of the current page, if loaded from a URL.
@@ -285,19 +317,14 @@ pub struct PipelineResult {
 }
 
 struct ScreenRead {
-    document: Entity,
-    registry: Arc<elidex_plugin::CssPropertyRegistry>,
-    viewport: Size,
-    media: elidex_css::media::MediaEnvironment,
-    mode: EngineMode,
-    fonts: Arc<FontDatabase>,
+    screen: Screen,
     animations: AnimationEngine,
 }
 
 impl std::fmt::Debug for ScreenRead {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ScreenRead")
-            .field("document", &self.document)
+            .field("document", &self.screen.document)
             .finish_non_exhaustive()
     }
 }
@@ -305,9 +332,9 @@ impl std::fmt::Debug for ScreenRead {
 fn screen_sheets(
     dom: &mut EcsDom,
     document: Entity,
-    registry: &elidex_plugin::CssPropertyRegistry,
+    registry: &Arc<elidex_plugin::CssPropertyRegistry>,
 ) -> Vec<Arc<Stylesheet>> {
-    elidex_dom_api::collect_document_stylesheets(document, dom, |css| {
+    elidex_dom_api::collect_with_registry(document, dom, Some(registry), |css| {
         Arc::new(parse_compat_stylesheet_with_registry(
             css,
             elidex_css::Origin::Author,
@@ -328,41 +355,60 @@ fn screen_cascade(
     resolve_with_mode(dom, &refs, registry, viewport, media, mode)
 }
 
-impl elidex_script_session::LayoutReader for ScreenRead {
-    fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool {
-        capture_before_change(dom, self.document);
-        let sheets = screen_sheets(dom, self.document, &self.registry);
-        // Use this read's rule definitions with the already sampled time.
-        self.animations.sync_stylesheets(&sheets, &self.media);
-        screen_cascade(
-            dom,
-            &sheets,
-            &self.registry,
-            self.viewport,
-            self.media,
-            self.mode,
-        );
+impl ScreenRead {
+    fn update_layout(&mut self, dom: &mut EcsDom, target: Entity) {
+        #[cfg(not(test))]
+        let _ = target;
+        let screen = &self.screen;
+        capture_before_change(dom, screen.document);
+        let current = screen.current(dom);
+        #[cfg(test)]
+        let check = current && std::env::var_os("ELIDEX_VERIFY_LAYOUT").is_some();
+        #[cfg(not(test))]
+        let check = false;
+        if current && !check {
+            return;
+        }
+        #[cfg(test)]
+        let expected = check.then(|| screen::observe(dom, screen.document, target));
+        let pass = screen.begin(dom, &mut self.animations);
         animation::apply_samples(
             dom,
-            self.document,
-            &self.registry,
-            self.viewport,
+            screen.document,
+            &screen.registry,
+            screen.viewport,
             &self.animations,
         );
-        layout_tree(dom, self.viewport, &self.fonts);
+        pass.finish(dom);
+        #[cfg(test)]
+        if let Some(expected) = expected {
+            let actual = screen::observe(dom, screen.document, target);
+            eprintln!("screen reuse compared equal={}", expected == actual);
+            assert_eq!(expected, actual, "stale screen reuse for {target:?}");
+        }
+    }
+}
+
+impl elidex_script_session::LayoutReader for ScreenRead {
+    fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool {
+        self.update_layout(dom, target);
         elidex_layout::geometry_applies(dom, target, property)
+    }
+
+    fn rendered_text(
+        &mut self,
+        dom: &mut EcsDom,
+        target: Entity,
+    ) -> Option<Vec<elidex_plugin::RenderedTextItem>> {
+        self.update_layout(dom, target);
+        elidex_layout::rendered_text_items(dom, target)
     }
 }
 
 impl PipelineResult {
     fn bind_layout_reader(&mut self) {
         self.session.set_layout_reader(ScreenRead {
-            document: self.document,
-            registry: Arc::clone(&self.registry),
-            viewport: self.viewport,
-            media: self.device_facts.media_environment(self.viewport),
-            mode: self.engine_mode,
-            fonts: Arc::clone(&self.font_db),
+            screen: Screen::from(&*self),
             animations: self.animation_engine.clone(),
         });
     }
@@ -406,7 +452,8 @@ impl PipelineResult {
         // bound (they use the bound pointers) — the `with_bound` contract.
         unsafe {
             self.runtime.with_bound(&mut ctx, |engine, ctx| {
-                elidex_script_session::script_dispatch_event(engine, event, ctx)
+                let active = engine.active_document();
+                elidex_script_session::script_dispatch_event(engine, event, ctx, active)
             })
         }
     }
@@ -439,14 +486,19 @@ impl PipelineResult {
     }
 
     /// Drain and execute all ready timers (bracketed, §4.1).
-    #[allow(unsafe_code)]
     pub fn drain_timers(&mut self) -> Vec<elidex_script_session::EvalResult> {
+        self.drain_timers_with_activity().1
+    }
+
+    #[allow(unsafe_code)]
+    fn drain_timers_with_activity(&mut self) -> (bool, Vec<elidex_script_session::EvalResult>) {
         self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
         unsafe {
-            self.runtime
-                .with_bound(&mut ctx, elidex_script_session::ScriptEngine::drain_timers)
+            self.runtime.with_bound(&mut ctx, |engine, ctx| {
+                engine.drain_timers_with_activity(ctx)
+            })
         }
     }
 
@@ -480,7 +532,10 @@ impl PipelineResult {
     /// turn: it has no network tick, and a rendering update only queues
     /// (HTML §8.1.7.3: the update is one task, and the tasks it queues are
     /// later ones).
-    pub(crate) fn run_queued_tasks(&mut self) -> bool {
+    ///
+    /// After [`Self::eval_script`] or [`Self::drain_timers`], call once per
+    /// host turn until this returns false. A listener can keep posting forever.
+    pub fn run_queued_tasks(&mut self) -> bool {
         if !self.runtime.has_queued_tasks() {
             return false;
         }
@@ -604,25 +659,6 @@ impl PipelineResult {
         }
     }
 
-    /// Release this document's browsing-context-scoped resources (force-close
-    /// WS/SSE connections + terminate dedicated workers) at a document-
-    /// destruction boundary — shutdown / cross-document navigation / pipeline
-    /// replacement. Bracketless: `HostDriver::teardown_document` manages its own
-    /// bind/unbind (it is terminal, not a per-turn deliver helper). Idempotent.
-    #[allow(unsafe_code)]
-    pub fn teardown_document(&mut self) {
-        self.clear_document_animations();
-        self.bind_layout_reader();
-        let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
-        // SAFETY: `ctx` borrows `self.session` / `self.dom` exclusively for this
-        // call and nothing else accesses them meanwhile — the `with_bound`
-        // unaliased contract, upheld here because the call is synchronous and
-        // terminal.
-        unsafe {
-            self.runtime.teardown_document(&mut ctx);
-        }
-    }
-
     /// Advance the network/event-loop turn for THIS document, in ONE batch
     /// bracket (§4.1): settle resolved `fetch()` promises, dispatch
     /// `WebSocket` / `EventSource` messages, and run a microtask checkpoint —
@@ -718,6 +754,8 @@ impl PipelineResult {
 /// is usually EMPTY — VM-native mutations write the `EcsDom` directly and never
 /// enter `SessionCore::pending`, so a record stream would starve those consumers.
 pub(crate) fn re_render(result: &mut PipelineResult) {
+    #[cfg(test)]
+    RENDER_PASSES.with(|n| n.set(n.get() + 1));
     // Flush applies buffered mutations to the DOM. `flush` runs OUTSIDE any
     // batch bracket — it takes `&mut dom`, which the bound `*mut dom` aliasing
     // contract forbids overlapping (§4.1). It returns a flat record stream (a
@@ -801,17 +839,8 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     // parser is dependency-injected (F3) so vendor-prefix normalisation +
     // `transition-*`/`animation-*` handler dispatch survive a script re-parse,
     // matching the build-time cascade's `parse_compat_stylesheet_with_registry`.
-    let collected = screen_sheets(&mut result.dom, result.document, &result.registry);
-    let media = result.device_facts.media_environment(result.viewport);
-    result.animation_engine.sync_stylesheets(&collected, &media);
-    result.viewport_overflow = screen_cascade(
-        &mut result.dom,
-        &collected,
-        &result.registry,
-        result.viewport,
-        media,
-        result.engine_mode,
-    );
+    let pass = Screen::from(&*result).begin(&mut result.dom, &mut result.animation_engine);
+    result.viewport_overflow = pass.overflow;
 
     // Phase 3: Detect transitions by comparing old vs new computed values.
     // Includes entities that newly gained AnimStyle (transition-* properties).
@@ -825,7 +854,7 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     // Phase 4: Apply animated values from active transitions/animations to ComputedStyle.
     apply_active_animations(result);
 
-    layout_tree(&mut result.dom, result.viewport, &result.font_db);
+    pass.finish(&mut result.dom);
 
     result.display_list = build_display_list_with_scroll(
         &result.dom,
@@ -854,3 +883,11 @@ pub fn run_url(url_str: &str) -> Result<(), Box<dyn std::error::Error>> {
 
     Ok(())
 }
+
+#[cfg(test)]
+thread_local! {
+    static RENDER_PASSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+const TURN_TIMER_PAGE: &str = "<body>WAIT<script>onmessage=e=>{if(e.data<2)postMessage(e.data+1,'*');else setTimeout(()=>document.body.textContent='OK',0)};postMessage(0,'*')</script>";

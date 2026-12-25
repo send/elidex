@@ -848,3 +848,42 @@ fn builtin_tag_getter_cannot_influence_type_or_clone() {
          typeof p === 'object' && rejected && structuredClone(fake).n === 1 && reads === 0;"
     ));
 }
+
+#[test]
+fn symbol_builtin_description() {
+    assert!(eval_bool(
+        r"
+        Symbol().description === undefined && Symbol(undefined).description === undefined &&
+        Symbol('').description === '' && Symbol(null).description === 'null' &&
+        Symbol.for('key').description === 'key' &&
+        Object(Symbol('\ud800')).description === '\ud800'
+    "
+    ));
+    assert!(eval_bool(
+        r"
+        const d = Object.getOwnPropertyDescriptor(Symbol.prototype, 'description');
+        d.set === undefined && d.configurable && !d.enumerable &&
+        d.get.name === 'get description' && d.get.length === 0 &&
+        d.get.call(Symbol('x')) === 'x'
+    "
+    ));
+    assert!(eval_bool(
+        r"
+        const get = Object.getOwnPropertyDescriptor(Symbol.prototype, 'description').get;
+        try { get.call(Object.create(Symbol.prototype)); false } catch (e) { e instanceof TypeError }
+    "
+    ));
+}
+
+#[test]
+fn symbol_builtin_unscopables() {
+    assert!(eval_bool(
+        r"
+        const d = Object.getOwnPropertyDescriptor(Symbol, 'unscopables');
+        typeof d.value === 'symbol' && d.value === Symbol.unscopables &&
+        d.value.description === 'Symbol.unscopables' &&
+        d.value !== Symbol.for('Symbol.unscopables') &&
+        !d.writable && !d.enumerable && !d.configurable
+    "
+    ));
+}

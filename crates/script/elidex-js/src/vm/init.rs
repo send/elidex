@@ -202,9 +202,9 @@ impl Vm {
                 objects: Vec::new(),
                 free_objects: Vec::new(),
                 compiled_functions: Vec::new(),
+                script_sources: Vec::new(),
                 upvalues: Vec::new(),
                 free_upvalues: Vec::new(),
-                globals: HashMap::new(),
                 symbols,
                 symbol_registry: HashMap::new(),
                 symbol_reverse_registry: HashMap::new(),
@@ -221,6 +221,11 @@ impl Vm {
                 function_prototype: None,
                 function_has_instance: None,
                 regexp_prototype: None,
+                regexp_constructor: None,
+                regexp_exec: None,
+                regexp_flag_getters: [None; 9],
+                regexp_protocols: [None; 6],
+                regexp_initial_shape: None,
                 map_iterator_prototype: None,
                 set_iterator_prototype: None,
                 map_prototype: None,
@@ -232,8 +237,10 @@ impl Vm {
                 async_from_sync_prototype: None,
                 array_iterator_prototype: None,
                 string_iterator_prototype: None,
+                regexp_iterator_prototype: None,
                 // Placeholder — immediately replaced by register_globals().
                 global_object: ObjectId(0),
+                global_declarative: super::global_env::GlobalDeclarativeRecord::default(),
                 completion_value: JsValue::Undefined,
                 saved_completion_stack: Vec::new(),
                 current_exception: JsValue::Undefined,
@@ -253,6 +260,7 @@ impl Vm {
                     }
                 },
                 shapes: vec![shape::Shape::root()],
+                next_dictionary_layout: 1,
                 shape_transition_limit: None,
                 gc_object_marks: Vec::new(),
                 gc_upvalue_marks: Vec::new(),
@@ -284,11 +292,9 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 pending_tasks: VecDeque::new(),
                 #[cfg(feature = "engine")]
-                task_drain_depth: 0,
+                task_turn: super::host::pending_tasks::TaskTurn::Idle,
                 #[cfg(feature = "engine")]
-                notification_started_this_turn: false,
-                #[cfg(feature = "engine")]
-                deferred_notifications: VecDeque::new(),
+                deferred_tasks: VecDeque::new(),
                 outstanding_rejections: HashSet::new(),
                 pending_rejections: Vec::new(),
                 error_prototype: None,
@@ -300,8 +306,6 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 worker_scope_prototype: None,
                 #[cfg(feature = "engine")]
-                worker_prototype: None,
-                #[cfg(feature = "engine")]
                 character_data_prototype: None,
                 #[cfg(feature = "engine")]
                 text_prototype: None,
@@ -311,6 +315,20 @@ impl Vm {
                 document_type_prototype: None,
                 #[cfg(feature = "engine")]
                 html_element_prototype: None,
+                #[cfg(feature = "engine")]
+                svg_element_prototype: None,
+                #[cfg(feature = "engine")]
+                svg_animated_string_prototype: None,
+                #[cfg(feature = "engine")]
+                svg_graphics_prototype: None,
+                #[cfg(feature = "engine")]
+                svg_a_prototype: None,
+                #[cfg(feature = "engine")]
+                svg_style_prototype: None,
+                #[cfg(feature = "engine")]
+                svg_script_prototype: None,
+                #[cfg(feature = "engine")]
+                mathml_element_prototype: None,
                 #[cfg(feature = "engine")]
                 html_collection_prototype: None,
                 #[cfg(feature = "engine")]
@@ -336,6 +354,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 document_prototype: None,
                 #[cfg(feature = "engine")]
+                document_unforgeables: None,
+                #[cfg(feature = "engine")]
                 html_slot_prototype: None,
                 #[cfg(feature = "engine")]
                 pending_slot_change_signals: std::collections::VecDeque::new(),
@@ -349,6 +369,14 @@ impl Vm {
                 css_rule_list_prototype: None,
                 #[cfg(feature = "engine")]
                 css_style_rule_prototype: None,
+                #[cfg(feature = "engine")]
+                css_media_rule_prototype: None,
+                #[cfg(feature = "engine")]
+                css_supports_rule_prototype: None,
+                #[cfg(feature = "engine")]
+                css_media_list_prototype: None,
+                #[cfg(feature = "engine")]
+                next_cssom_id: 0,
                 #[cfg(feature = "engine")]
                 style_sheet_list_prototype: None,
                 #[cfg(feature = "engine")]
@@ -389,6 +417,10 @@ impl Vm {
                 screen_prototype: None,
                 #[cfg(feature = "engine")]
                 screen_instance: None,
+                #[cfg(feature = "engine")]
+                location_instance: None,
+                #[cfg(feature = "engine")]
+                associated_document: None,
                 #[cfg(feature = "engine")]
                 visual_viewport_prototype: None,
                 #[cfg(feature = "engine")]
@@ -543,6 +575,7 @@ impl Vm {
                 dom_rect_states: HashMap::new(),
                 window_prototype: None,
                 event_prototype: None,
+                event_trust_getter: None,
                 #[cfg(feature = "engine")]
                 custom_event_prototype: None,
                 #[cfg(feature = "engine")]
@@ -585,8 +618,6 @@ impl Vm {
                 progress_event_prototype: None,
                 #[cfg(feature = "engine")]
                 before_unload_event_prototype: None,
-                #[cfg(feature = "engine")]
-                before_unload_return_values: HashMap::new(),
                 #[cfg(feature = "engine")]
                 message_event_prototype: None,
                 #[cfg(feature = "engine")]
@@ -680,11 +711,7 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 blob_data: HashMap::new(),
                 #[cfg(feature = "engine")]
-                file_prototype: None,
-                #[cfg(feature = "engine")]
                 file_list_prototype: None,
-                #[cfg(feature = "engine")]
-                file_reader_prototype: None,
                 #[cfg(feature = "engine")]
                 file_data: HashMap::new(),
                 #[cfg(feature = "engine")]
@@ -742,6 +769,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 idb_request_states: HashMap::new(),
                 #[cfg(feature = "engine")]
+                idb_conn_queue_bound: 0,
+                #[cfg(feature = "engine")]
                 idb_database_states: HashMap::new(),
                 #[cfg(feature = "engine")]
                 idb_object_store_states: HashMap::new(),
@@ -753,6 +782,8 @@ impl Vm {
                 idb_index_states: HashMap::new(),
                 #[cfg(feature = "engine")]
                 idb_cursor_states: HashMap::new(),
+                #[cfg(feature = "engine")]
+                idb_record_states: HashMap::new(),
                 #[cfg(feature = "engine")]
                 idb_factory_prototype: None,
                 #[cfg(feature = "engine")]
@@ -767,6 +798,8 @@ impl Vm {
                 idb_transaction_prototype: None,
                 #[cfg(feature = "engine")]
                 idb_key_range_prototype: None,
+                #[cfg(feature = "engine")]
+                idb_record_prototype: None,
                 #[cfg(feature = "engine")]
                 idb_index_prototype: None,
                 #[cfg(feature = "engine")]
@@ -890,6 +923,7 @@ impl Vm {
             },
         };
 
+        vm.inner.install_function_shapes();
         vm.inner.register_globals();
         vm.inner.shape_transition_limit = Some(shape::TRANSITION_LIMIT);
         vm.inner.gc_enabled = true;

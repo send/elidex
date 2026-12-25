@@ -4,7 +4,7 @@
 //! All four natives (`alert` / `confirm` / `prompt` / `open`) are
 //! **marshal-only**: they WebIDL-convert their JsValue arguments, run the
 //! engine-independent gate (the `elidex_plugin::sandbox` predicates via
-//! `HostData`, and the `elidex_script_session::window_open_disposition`
+//! `HostData`, and `elidex_script_session::resolve_window_open` for the
 //! target dispatch), and either enqueue on the `NavigationState`
 //! back-channels or return the spec's step-1 constant.  No algorithm bodies
 //! live here (Layering mandate) — the decision logic is in the two
@@ -17,9 +17,11 @@
 
 #![cfg(feature = "engine")]
 
+use std::time::Instant;
+
 use elidex_script_session::{
-    window_open_disposition, NamedFrameNavigation, NavigationRequest, NavigationType,
-    OpenTabRequest, WindowOpenDisposition, WindowOpenIntent,
+    resolve_window_open, NamedFrameNavigation, NavigationRequest, NavigationType, OpenTabRequest,
+    WindowOpenDisposition, WindowOpenIntent,
 };
 
 use super::super::coerce;
@@ -53,8 +55,8 @@ fn cannot_show_simple_dialogs(ctx: &mut NativeContext<'_>) -> bool {
         return true;
     }
     // Step 4: the permanent UA opt-in (see above; step 2 is unobservable
-    // behind it, step 3's termination nesting level is never nonzero here —
-    // the VM has no `close()`-driven termination nesting).
+    // behind it, as is step 3's termination nesting level, which is nonzero
+    // while `beforeunload` or `unload` runs).
     true
 }
 
@@ -156,7 +158,7 @@ pub(super) fn native_window_prompt(
 /// optional arguments, resolve `url` at the JsValue boundary (parse failure
 /// → `"SyntaxError"` DOMException, step 4.2 — boundary marshalling, thrown
 /// BEFORE dispatch), route the target through the engine-independent
-/// [`elidex_script_session::window_open_disposition`], and enqueue on the
+/// [`elidex_script_session::resolve_window_open`], and enqueue on the
 /// matching `NavigationState` back-channel.
 ///
 /// Returns `null` on every non-throw path: the WindowProxy return (steps
@@ -186,6 +188,13 @@ pub(super) fn native_window_open(
         }
     }
 
+    // HTML §7.2.2.1 *window open steps* step 1: while the event loop's termination
+    // nesting level is not 0, return null. Only the document whose `beforeunload`
+    // or `unload` runs can run script then.
+    if super::location::is_unloading(ctx) {
+        return Ok(JsValue::Null);
+    }
+
     // Steps 3-4: the urlRecord starts null and is set ONLY when `url` is not
     // the empty string (the *JS* empty string, before URL parsing — a
     // whitespace-only url is NOT empty here and is encoding-parsed, per which
@@ -204,13 +213,10 @@ pub(super) fn native_window_open(
         )?)
     };
 
-    // The target dispatch + sandbox gates are the engine-independent
-    // disposition function (HTML §7.3.1.7 / §7.4.2.4).  Script-initiated
-    // `window.open` has NO transient activation — the conservative constant
-    // `false` (elidex has no user-activation tracking yet; carve
-    // `#11-transient-activation-tracking`, memo §4.3.3).  The flags read
-    // happens inside the batch-bind bracket by construction (the native
-    // runs under `eval`).
+    // The target dispatch + sandbox gates (HTML §7.3.1.7 / §7.4.2.4) and the
+    // user activation of this Window belong to `resolve_window_open`.  The
+    // flags read happens inside the batch-bind bracket by construction (the
+    // native runs under `eval`).
     // Unbound default keeps the allow-form type's permissive read
     // (`docs/plans/2026-09-ibp-sandbox.md` J2 makes it fail closed at N4).
     let flags = ctx
@@ -218,7 +224,12 @@ pub(super) fn native_window_open(
         .map_or(elidex_plugin::SandboxingFlagSet::unsandboxed(), |hd| {
             hd.sandbox_flags()
         });
-    match window_open_disposition(&target, flags, false) {
+    let now = Instant::now();
+    let source = ctx.host_if_bound().and_then(|host| {
+        let window = host.window_entity()?;
+        Some((host.dom(), window))
+    });
+    match resolve_window_open(source, &target, flags, now) {
         // §7.3.1.7 step 8 sandboxed-auxiliary-navigation case / §7.4.2.4
         // top-navigation denial: enqueue nothing — a blocked request never
         // enters a queue (enqueue-time gating), and the return is a silent

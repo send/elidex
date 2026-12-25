@@ -8,6 +8,7 @@
 //! [`super::inline::emit_inline_run`] routes between the two on `InlineFlow` presence.
 
 use elidex_ecs::{EcsDom, Entity, InlineFlow, InlineFlowRun, InlineFragment};
+use elidex_layout_block::positioned::ColumnPart;
 use elidex_plugin::transform_math::Perspective;
 use elidex_plugin::{
     ComputedStyle, Direction, TextOrientation, TextTransform, Visibility, WritingMode,
@@ -15,7 +16,6 @@ use elidex_plugin::{
 use elidex_text::FontDatabase;
 
 use crate::display_list::DisplayList;
-use crate::font_cache::FontCache;
 
 use super::inline::{
     emit_text_segment, emit_vertical_text_segment, vertical_text_orientation, StyledTextSegment,
@@ -99,17 +99,30 @@ pub(super) fn emit_inline_flow(
     let mut atomics: Vec<Entity> = Vec::new();
     {
         // Copy the shared `&EcsDom` out so reads borrow the DOM (not `ctx`), leaving
-        // `ctx.font_db`/`font_cache`/`dl` free for the text emit (disjoint fields).
+        // `ctx.font_db`/`dl` free for the text emit (disjoint fields).
         let dom = ctx.dom;
         let Ok(flow) = dom.world().get::<&InlineFlow>(first) else {
             return;
         };
-        for line in flow
+        let in_columns = !ctx.columns.effects.is_empty();
+        // The column whose effects are open, and whether anything of it is seen.
+        let mut opened = None;
+        for (column, line) in flow
             .fragments
             .iter()
             .filter(|frag| fragment_matches_page(frag, expected))
-            .flat_map(|frag| frag.lines.iter())
+            .flat_map(|frag| frag.lines.iter().map(|line| (frag.column, line)))
         {
+            if in_columns {
+                let is_seen = match opened {
+                    Some((of, is_seen)) if of == column => is_seen,
+                    _ => ctx.open_effects(ColumnPart::Line(first, column)).is_some(),
+                };
+                opened = Some((column, is_seen));
+                if !is_seen {
+                    continue;
+                }
+            }
             // Split the line's runs: `Text` runs (bidi-reordered for paint) vs atomics
             // (collected here, `walk()`-ed after the flow borrow drops — Option (c):
             // atomics are NOT in the reorder adapter, they paint at their baked box).
@@ -184,7 +197,6 @@ pub(super) fn emit_inline_flow(
                         line.block_size,
                         line.justify_word_spacing,
                         ctx.font_db,
-                        ctx.font_cache,
                         ctx.dl,
                     );
                 }
@@ -205,7 +217,6 @@ pub(super) fn emit_inline_flow(
                         line.block_size,
                         line.justify_word_spacing,
                         ctx.font_db,
-                        ctx.font_cache,
                         ctx.dl,
                     );
                 }
@@ -216,7 +227,9 @@ pub(super) fn emit_inline_flow(
     // `LayoutBox` — the same depth/perspective/in_transform a block child gets
     // (`paint_non_sc` walks block children at `depth + 1`).
     for atomic in atomics {
-        walk(ctx, atomic, depth + 1, child_perspective, in_transform);
+        ctx.paint_child(atomic, child_perspective, |ctx, perspective, columns| {
+            walk(ctx, atomic, depth + 1, perspective, in_transform, columns);
+        });
     }
 }
 
@@ -240,7 +253,6 @@ fn emit_flow_text_run(
     block_size: f32,
     justify_word_spacing: f32,
     font_db: &FontDatabase,
-    font_cache: &mut FontCache,
     dl: &mut DisplayList,
 ) {
     let Ok(style) = dom.world().get::<&ComputedStyle>(entity) else {
@@ -259,9 +271,7 @@ fn emit_flow_text_run(
         // axis, CSS Text 3 §6.4) — layout always persists `justify_word_spacing = 0`
         // for vertical, so there is no value to thread into the vertical emit.
         let center_x = block_start + block_size / 2.0;
-        emit_vertical_text_segment(
-            text, &seg, orient, center_x, cursor, visible, font_db, font_cache, dl,
-        );
+        emit_vertical_text_segment(text, &seg, orient, center_x, cursor, visible, font_db, dl);
     } else {
         // `text-align: justify` extra advance (CSS Text 3 §6.4), applied by
         // `place_glyphs` at each within-run word-separator cluster. In the identity
@@ -277,7 +287,6 @@ fn emit_flow_text_run(
             justify_word_spacing,
             visible,
             font_db,
-            font_cache,
             dl,
         );
     }

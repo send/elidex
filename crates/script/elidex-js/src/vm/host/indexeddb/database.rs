@@ -10,6 +10,7 @@ use super::super::super::value::{
 };
 use super::super::super::VmInner;
 use super::{object_store, txn, value, IdbDatabaseState, IdbTxnState};
+use crate::lexer::{is_id_continue, is_id_start};
 
 /// Allocate an `IDBDatabase` connection wrapper + its side-store state.
 pub(crate) fn create_database_wrapper(vm: &mut VmInner, db_name: &str, version: u64) -> ObjectId {
@@ -121,14 +122,15 @@ fn parse_create_store_options(
     let ai_key = PropertyKey::String(ctx.vm.strings.intern("autoIncrement"));
     let ai_val = ctx.get_property_value(opts, ai_key)?;
     let auto_increment = ctx.to_boolean(ai_val);
-    // §4.4 createObjectStore: an empty in-line key path with a key generator
-    // is contradictory (nowhere to inject the generated key) → InvalidAccessError.
-    if auto_increment && key_path.as_deref() == Some("") {
-        return Err(value::dom_exc(
-            ctx,
-            "InvalidAccessError",
-            "IDBDatabase.createObjectStore: autoIncrement with an empty key path",
-        ));
+    // §4.4 createObjectStore step 5.  Steps 6 and 8 are the backend's.
+    if let Some(path) = &key_path {
+        if !elidex_indexeddb::index::is_valid_key_path(path, is_id_start, is_id_continue) {
+            return Err(value::dom_exc(
+                ctx,
+                "SyntaxError",
+                format!("IDBDatabase.createObjectStore: '{path}' is not a valid key path"),
+            ));
+        }
     }
     Ok((key_path, auto_increment))
 }
@@ -148,9 +150,9 @@ pub(crate) fn native_db_create_object_store(
     let (key_path, auto_increment) = parse_create_store_options(ctx, args.get(1).copied())?;
     let backend = ctx.vm.require_idb_backend()?;
     match backend.create_object_store(&db_name, &name, key_path.as_deref(), auto_increment) {
-        Ok(()) => Ok(JsValue::Object(object_store::create_object_store_wrapper(
-            ctx.vm, &db_name, &name, txn,
-        ))),
+        Ok(()) => {
+            object_store::get_or_create_store_handle(ctx, &db_name, &name, txn).map(JsValue::Object)
+        }
         Err(e) => Err(value::backend_error_as_throw(ctx, &e)),
     }
 }
@@ -264,19 +266,12 @@ pub(crate) fn native_db_transaction(
             "IDBDatabase.transaction: invalid mode 'versionchange'",
         ));
     }
-    // §3.1.1: transaction creation eagerly opens the backend `BEGIN`.  On the
-    // single shared SQLite connection this means a second overlapping
-    // transaction created in the same task surfaces the backend's
-    // nested-BEGIN rejection instead of being queued/serialized behind the
-    // first (§5.4 "transaction scheduling": overlapping-scope write
-    // transactions run in creation order, others may run concurrently).
-    // Proper scheduling needs a connection pool / transaction queue and is
-    // deferred to `#11-idb-connection-queue` (backend-gated); single-VM
-    // single-task code paths — the common case — are unaffected.
-    let backend_txn =
-        elidex_indexeddb::IdbTransaction::begin(backend.conn(), &db_name, names.clone(), mode)
-            .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
-    let txn_id = txn::create_transaction(ctx.vm, db_id, &db_name, names, mode, backend_txn);
+    // The transaction starts in a task of its own (§2.7.1 step 2), after every
+    // one created before it has finished.  That order is stricter than §2.7.2
+    // asks for: the backend is one connection, with one transaction at a time.
+    let seq = backend.next_occupant_seq();
+    let txn_id = txn::create_transaction(ctx.vm, db_id, &db_name, names, mode, seq);
+    ctx.vm.idb_schedule();
     Ok(JsValue::Object(txn_id))
 }
 

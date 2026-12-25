@@ -1,7 +1,8 @@
 //! Custom Elements v1 (WHATWG HTML §4.13).
 //!
 //! Provides the `CustomElementRegistry` for defining custom elements,
-//! the `CustomElementReaction` queue for lifecycle callback batching,
+//! the `CustomElementReaction`s queued on each element, the
+//! `ElementQueues` of the elements that have some,
 //! and `CustomElementState` for tracking per-element upgrade status.
 
 mod construction_stack;
@@ -21,13 +22,16 @@ pub use consumer::{
 };
 pub use created_element::{derive_created_element_components, CreatedElementComponents};
 pub use entity_spawn::spawn_custom_element_entity;
-pub use reaction::{scrub_entity_reactions, CustomElementReaction};
+pub use reaction::{
+    discard_reactions, enqueue_reaction, take_next_reaction, CustomElementReaction, ElementQueues,
+};
 pub use registry::{
     collect_upgrade_candidates, CustomElementDefinition, CustomElementRegistry, DefineError,
+    LifecycleCallback,
 };
 pub use state::{CEState, CustomElementState, RegistryAssociation};
 pub use upgrade::{
-    enter_constructor, finalize_failure, finalize_success, prepare_upgrade,
+    begin_upgrade, finalize_failure, finalize_success, prepare_upgrade,
     sync_autonomous_definition_matches, UpgradeResolution,
 };
 pub use validation::is_valid_custom_element_name;

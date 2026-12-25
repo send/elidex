@@ -16,6 +16,8 @@
 #![cfg(feature = "engine")]
 
 mod child_positions;
+mod generations;
+mod grouping;
 mod style_delete;
 
 use elidex_ecs::{Attributes, EcsDom, LinkStylesheet};
@@ -111,10 +113,10 @@ fn supports_groups_survive_top_level_edits_without_exposing_children() {
         "a{} @supports (unknown:x){@media print{p{} @page{size:A4}}} @supports (display:grid){} b{}",
         "var s=document.getElementsByTagName('style')[0], sheet=s.sheet;
          sheet.insertRule('div{}',1); sheet.deleteRule(0);
-         [sheet.cssRules.length,sheet.cssRules[0].selectorText,sheet.cssRules[1].selectorText,
+         [sheet.cssRules.length,sheet.cssRules[0].selectorText,sheet.cssRules[1].type,sheet.cssRules[2].type,sheet.cssRules[3].selectorText,
           s.textContent.includes('@supports (unknown:x)'),s.textContent.includes('@page'),
           s.textContent.includes('@supports (display:grid)')].join(',');");
-    assert_eq!(out, "2,div,b,true,true,true");
+    assert_eq!(out, "4,div,12,12,b,true,true,true");
 }
 
 #[test]
@@ -180,7 +182,7 @@ fn supports_inserted_rule_stays_removed_across_empty_generations() {
          s.textContent='b{} c{color:blue}';
          [n,r.cssText,style.getPropertyValue('color'),sheet.cssRules[1].selectorText].join(',');",
     );
-    assert_eq!(out, "0,,,c");
+    assert_eq!(out, "0,p { color:red },#ff0000,c");
 }
 
 #[test]
@@ -337,12 +339,12 @@ fn rule_style_get_property_priority_shorthand() {
 /// CSSOM §6.6.1 getPropertyValue step 1.2.3/1.2.4 on rule declarations
 /// (Codex R5 F17): a shorthand whose longhands carry mixed important
 /// flags serializes to "" even though `getPropertyPriority` already
-/// reports the (absent) shared priority. `margin: 10px !important` then a
-/// normal `margin-top: 5px` longhand makes the block non-uniform.
+/// reports the (absent) shared priority. `margin: 10px` then an
+/// important `margin-top: 5px !important` longhand makes the block non-uniform.
 #[test]
 fn rule_style_get_property_value_shorthand_mixed_importance_is_empty() {
     let out = run_with_css(
-        "div { margin: 10px !important; margin-top: 5px; }",
+        "div { margin: 10px; margin-top: 5px !important; }",
         "var s = document.getElementsByTagName('style')[0]; \
          '|' + s.sheet.cssRules[0].style.getPropertyValue('margin') + '|' + \
          s.sheet.cssRules[0].style.getPropertyPriority('margin') + '|';",
@@ -460,7 +462,8 @@ fn deleted_rule_wrapper_caches_drop_after_gc() {
 
     // Delete one rule + drop all JS-side references to the rule
     // wrappers; the cache entries should now be unreachable.
-    vm.eval("s.sheet.deleteRule(0);").unwrap();
+    vm.eval("s.sheet.deleteRule(0); _0 = _1 = _2 = undefined;")
+        .unwrap();
     vm.inner.collect_garbage();
 
     // After GC: the wrapper for the deleted rule_id (now stale) plus
@@ -763,14 +766,11 @@ fn insert_rule_rejects_multi_rule_input() {
 }
 
 #[test]
-fn insert_rule_rejects_at_rule_input() {
-    // R8 IMP regression: pure at-rule input (e.g. `@media`) should
-    // fail because the strict parser treats unrecognised at-rules as
-    // skipped content per `parse_stylesheet`'s drop policy.
+fn insert_rule_rejects_unknown_at_rule_input() {
     let out = run_with_css(
         "div {}",
-        "var s = document.getElementsByTagName('style')[0]; \
-         try { s.sheet.insertRule('@media screen { p {} }', 0); 'no-throw'; } \
+        "var s = document.getElementsByTagName('style')[0];
+         try { s.sheet.insertRule('@unknown screen { p {} }', 0); 'no-throw'; }
          catch (e) { e.name; }",
     );
     assert_eq!(out, "SyntaxError");
@@ -885,7 +885,7 @@ fn build_doc_with_link(
         .insert_one(
             link,
             LinkStylesheet {
-                source: css.to_string(),
+                source: css.into(),
                 href: href.to_string(),
                 version: 1,
             },
@@ -1058,7 +1058,7 @@ fn document_style_sheets_link_and_style_in_document_order() {
         .insert_one(
             link,
             LinkStylesheet {
-                source: "div {}".to_string(),
+                source: "div {}".into(),
                 href: "https://example.com/a.css".to_string(),
                 version: 1,
             },

@@ -5,6 +5,8 @@
 //! all layout algorithm crates.
 
 pub mod block;
+pub mod column_effects;
+pub mod content_alignment;
 mod dispatch;
 pub mod helpers;
 pub mod inline;
@@ -19,7 +21,7 @@ pub mod table_parts;
 #[path = "source_progress/ordered_map.rs"]
 mod ordered_map;
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity, Placement};
 use elidex_plugin::{CssSize, EdgeSizes, LayoutBox, Point, Size, WritingModeContext};
 use elidex_text::FontDatabase;
 
@@ -30,9 +32,9 @@ pub use dispatch::{layout_block_only, FormattingDispatch, LayoutFn, BLOCK_ONLY};
 pub use helpers::{
     adjust_min_max_for_border_box, block_pb, clamp_min_max, composed_children_flat,
     effective_align, flatten_contents, get_intrinsic_size, get_style, horizontal_pb, inline_pb,
-    resolve_box_model, resolve_content_width, resolve_dimension_value, resolve_explicit_height,
-    resolve_gap, resolve_margins, resolve_min_max, resolve_padding, restore_descendant_styles,
-    sanitize, sanitize_border, sanitize_edge_values, sanitize_non_negative, sanitize_padding,
+    resolve_box_model, resolve_dimension_value, resolve_explicit_height, resolve_gap,
+    resolve_margins, resolve_min_max, resolve_padding, restore_descendant_styles, sanitize,
+    sanitize_border, sanitize_edge_values, sanitize_non_negative, sanitize_padding,
     save_descendant_styles, total_gap, try_get_style, vertical_pb,
 };
 
@@ -73,6 +75,9 @@ pub struct LayoutOutcome {
     /// Whether the content before `break_token` is larger than the space it had. Without a
     /// token the caller compares the size of `layout_box`. Only block layout reports it.
     pub overflows: bool,
+    /// With a `break_token`: where the content before the break ends, from the block start of
+    /// the margin box. `None` without a token, and where the formatter does not know it.
+    pub extent: Option<f32>,
     /// CSS Fragmentation L3 §3.1.1: propagated forced break-before from first child.
     pub propagated_break_before: Option<elidex_plugin::BreakValue>,
     /// CSS Fragmentation L3 §3.1.1: propagated forced break-after from last child.
@@ -87,6 +92,7 @@ impl From<LayoutBox> for LayoutOutcome {
             static_positions: std::collections::HashMap::new(),
             break_token: None,
             overflows: false,
+            extent: None,
             propagated_break_before: None,
             propagated_break_after: None,
         }
@@ -102,6 +108,20 @@ pub struct BreakToken {
     pub consumed_block_size: f32,
     /// Layout-mode-specific data for resumption.
     pub mode_data: Option<BreakTokenData>,
+}
+
+impl BreakToken {
+    /// This token, then that of the child in which the break is, and so on inwards. The token of
+    /// a flex, grid or table container is the last.
+    pub fn chain(&self) -> impl Iterator<Item = &Self> {
+        std::iter::successors(Some(self), |token| match &token.mode_data {
+            Some(BreakTokenData::Block {
+                continuation: BlockContinuation::InterruptedChild(child),
+                ..
+            }) => Some(&**child),
+            _ => None,
+        })
+    }
 }
 
 /// How block layout resumes at its recorded child index.
@@ -219,6 +239,13 @@ pub struct UsedAssignment {
     pub definite_for_percentages: Size<bool>,
     /// Used physical margins, measured from the margin-box origin.
     pub margin: EdgeSizes<Option<f32>>,
+    /// The physical axes on which the parent applies the box's minimum and maximum itself, so
+    /// that the box is sized without them: the main axis of a flex item while its base size is
+    /// measured (CSS Flexbox 1 §9.2 step 3).
+    pub limits_by_parent: Size<bool>,
+    /// The physical axes on which the box is a subgrid of its parent grid: its preferred size
+    /// and its limits are ignored there (CSS Grid 2 §9).
+    pub subgridded: Size<bool>,
 }
 
 impl Default for UsedAssignment {
@@ -234,6 +261,14 @@ impl Default for UsedAssignment {
                 height: true,
             },
             margin: EdgeSizes::default(),
+            limits_by_parent: Size {
+                width: false,
+                height: false,
+            },
+            subgridded: Size {
+                width: false,
+                height: false,
+            },
         }
     }
 }
@@ -524,13 +559,19 @@ pub struct LayoutInput<'a> {
     /// multicol balanced-fill search probe. Inherited by every child input
     /// (threaded like `layout_generation`), so a multicol nested inside an
     /// ancestor's probe sees `is_probe == true` and **suppresses its standalone
-    /// fragment-tree store write** (`position_column_fragments` is the only store
+    /// fragment-tree store write** (`commit_columns` is the only store
     /// writer; the F1 own-probe invariant covers a multicol's OWN search probe,
     /// this flag covers an ANCESTOR's). `false` on the real (definitive) layout.
     pub is_probe: bool,
 }
 
 impl<'a> LayoutInput<'a> {
+    /// What the layout output written for this input is.
+    #[must_use]
+    pub fn placement(&self) -> Placement {
+        Placement::from_probe(self.is_probe)
+    }
+
     /// Resolve the outer grid-item box before the inner formatter lays out its contents.
     #[must_use]
     pub fn resolve_item(self, style: &elidex_plugin::ComputedStyle) -> Self {
@@ -643,6 +684,12 @@ impl<'a> LayoutEnv<'a> {
         }
     }
 
+    /// What the layout output written in this environment is.
+    #[must_use]
+    pub fn placement(&self) -> Placement {
+        Placement::from_probe(self.is_probe)
+    }
+
     /// Return a copy with `depth` incremented by 1 and the "no probe" mark set
     /// ([`Self::no_probe`]).
     #[must_use]
@@ -696,6 +743,7 @@ pub fn empty_container_box(
     dom: &mut EcsDom,
     entity: Entity,
     params: &EmptyContainerParams,
+    placement: Placement,
 ) -> LayoutBox {
     let lb = LayoutBox {
         content: elidex_plugin::Rect::new(
@@ -710,7 +758,7 @@ pub fn empty_container_box(
         first_baseline: None,
         layout_generation: params.layout_generation,
     };
-    dom.set_layout_box(entity, lb.clone());
+    dom.put_output(entity, lb.clone(), placement);
     lb
 }
 

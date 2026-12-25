@@ -5,17 +5,23 @@
 //! - [`TraversalQueue`] / [`DrainCoordinator`] — the session-history
 //!   task-boundary phase-separation substrate (deferred traversal queue + shared
 //!   drain-coordinator; `docs/plans/2026-07-session-history-task-queue-model.md`).
-//! - [`load_document`] — fetch a URL, parse HTML, extract and fetch sub-resources.
+//! - [`receive_document`], [`DocumentResponse::accept`] and [`publish_document`] — the
+//!   steps of a load: fetch a URL, check its embedding, then parse the HTML and fetch
+//!   its sub-resources.
+//! - [`document_scheme()`] — whether a URL's scheme gives a navigation a document.
 //! - Resource extraction helpers for `<style>`, `<link>`, and `<img>` elements.
 //! - [`prepare_inline_scripts`] — the scripts of a document built without a network.
 
+pub mod document_scheme;
 pub mod loader;
 pub mod navigation;
 pub mod resource;
 pub mod traversal_queue;
 
+pub use document_scheme::{document_scheme, DocumentScheme};
 pub use loader::{
-    load_document, prepare_inline_scripts, LoadError, LoadedDocument, ResolvedScript,
+    prepare_inline_scripts, publish_document, receive_document, AcceptedResponse, DocumentResponse,
+    Embedding, FramingCheck, LoadError, LoadedDocument, ResolvedScript,
 };
 pub use navigation::{
     classify_navigation, HistoryEntry, NavClass, NavigationController, TraversalKind,

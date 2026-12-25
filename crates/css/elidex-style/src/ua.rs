@@ -191,6 +191,23 @@ embed[hidden] { display: inline; width: 0; height: 0; }
 input[type=hidden i] { display: none !important; }
 ";
 
+/// WHATWG HTML §15.3.3 Flow content. Pair the inline insets with fit-content
+/// once both are supported (#11-ua-dialog-rules). Insets alone stretch an
+/// auto-width dialog. White and black are the light Canvas and CanvasText
+/// defaults pending #11-css-system-colors.
+const DIALOG: &str = r"
+dialog:not([open]) { display: none; }
+dialog {
+    display: block;
+    position: absolute;
+    margin: auto;
+    border: solid;
+    padding: 1em;
+    background-color: white;
+    color: black;
+}
+";
+
 /// HTML §15.3.8. Keep `[hidden]` out of the table until track collapse
 /// (#11-table-visibility-collapse-tracks). The text-indent reset belongs
 /// with #11-text-indent-not-implemented.
@@ -244,13 +261,15 @@ fn stylesheet(disabled: bool) -> &'static Stylesheet {
             "noscript { display: none !important; }"
         };
         // Keep a single UA sheet so shadow and slotted rules share one author index.
-        let mut sheet = parse_stylesheet_with_registry(
+        let mut next_rule_id = 0;
+        let mut sheet = Stylesheet::parse_with_ids(
             UA_CSS,
             Origin::UserAgent,
             crate::default_css_property_registry(),
+            &mut next_rule_id,
         );
         let html = parse_stylesheet_with_registry(
-            &format!("{HIDDEN_ELEMENTS}{noscript}{TABLES}"),
+            &format!("{HIDDEN_ELEMENTS}{noscript}{DIALOG}{TABLES}"),
             Origin::UserAgent,
             crate::default_css_property_registry(),
         );
@@ -267,7 +286,7 @@ fn stylesheet(disabled: bool) -> &'static Stylesheet {
                 }
                 parts.push(HtmlNamespace);
             }
-            sheet.insert_style(sheet.rules.len(), rule);
+            sheet.insert_style(sheet.rules.len(), rule, &mut next_rule_id);
         }
         sheet
     })

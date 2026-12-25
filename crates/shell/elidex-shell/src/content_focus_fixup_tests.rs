@@ -452,6 +452,7 @@ fn in_process_iframe_timer_deadline_wakes_idle_wait() {
         r#"<iframe id=f srcdoc="<p id=p>x</p><script>setTimeout(() => {}, 10000);</script>"></iframe>"#,
         "",
     );
+    super::test_support::fire_frame_loads(&mut state);
     let deadline = super::iframe::next_iframe_timer_deadline(&state)
         .expect("precondition: child timer pending");
     assert!(
@@ -480,6 +481,7 @@ fn in_process_iframe_far_timer_does_not_extend_idle_wait() {
         r#"<iframe id=f srcdoc="<p id=p>x</p><script>setTimeout(() => {}, 60000);</script>"></iframe>"#,
         "",
     );
+    super::test_support::fire_frame_loads(&mut state);
     let deadline = super::iframe::next_iframe_timer_deadline(&state)
         .expect("precondition: child timer pending");
     let now = deadline
@@ -535,10 +537,14 @@ fn oop_iframe_vm_native_hidden_runs_focus_fixup() {
             iframe_depth: 1,
             credentialless: false,
             referrer: None,
+            about_base_url: None,
+            top_level_creation_url: None,
+            srcdoc_referrer_source: None,
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
         crate::DocumentActivation::new(true),
+        elidex_plugin::SecurityOrigin::opaque(),
     );
     let posts: Vec<String> = super::test_support::run_oop_and_collect_posts(entry)
         .into_iter()

@@ -2,7 +2,6 @@
 
 use super::{place_glyphs, walk, PaintContext};
 use crate::display_list::{DisplayItem, DisplayList};
-use crate::font_cache::FontCache;
 use elidex_ecs::EcsDom;
 use elidex_text::FontDatabase;
 
@@ -41,7 +40,6 @@ pub fn build_paged_display_lists(
         let margins = page.geometry.margins;
 
         let mut dl = DisplayList::default();
-        let mut font_cache = FontCache::new();
 
         // Counter state is populated during the walk and then used by margin
         // box rendering, so it must outlive the PaintContext borrow.
@@ -58,7 +56,6 @@ pub fn build_paged_display_lists(
             let mut ctx = PaintContext {
                 dom,
                 font_db,
-                font_cache: &mut font_cache,
                 dl: &mut dl,
                 caret_visible: false,
                 scroll_offset: elidex_plugin::Vector::<f32>::ZERO,
@@ -67,6 +64,8 @@ pub fn build_paged_display_lists(
                 canvas_source: None,
                 expected_generation: None,
                 continuation_entities: None,
+                columns: super::columns::PaintColumns::default(),
+                open: Vec::new(),
             };
 
             if let Some(document) = document {
@@ -76,6 +75,7 @@ pub fn build_paged_display_lists(
                     0,
                     &elidex_plugin::transform_math::Perspective::default(),
                     false,
+                    None,
                 );
             }
             // Reclaim counter state after the walk completes.
@@ -88,7 +88,6 @@ pub fn build_paged_display_lists(
         emit_margin_boxes(
             &mut dl,
             font_db,
-            &mut font_cache,
             &page.boxes,
             page_width,
             page_height,
@@ -179,7 +178,6 @@ pub fn build_paged_display_lists_interleaved(
         counter_state.set_counter("pages", total_i32);
 
         let mut dl = DisplayList::default();
-        let mut font_cache = FontCache::new();
 
         if !is_blank {
             // Build continuation entity set from the previous break token.
@@ -188,7 +186,6 @@ pub fn build_paged_display_lists_interleaved(
             let mut ctx = PaintContext {
                 dom: &*dom,
                 font_db,
-                font_cache: &mut font_cache,
                 dl: &mut dl,
                 caret_visible: false,
                 scroll_offset: elidex_plugin::Vector::<f32>::ZERO,
@@ -201,6 +198,8 @@ pub fn build_paged_display_lists_interleaved(
                 } else {
                     Some(continuations)
                 },
+                columns: super::columns::PaintColumns::default(),
+                open: Vec::new(),
             };
 
             walk(
@@ -209,6 +208,7 @@ pub fn build_paged_display_lists_interleaved(
                 0,
                 &elidex_plugin::transform_math::Perspective::default(),
                 false,
+                None,
             );
             counter_state = ctx.counter_state;
         }
@@ -217,7 +217,6 @@ pub fn build_paged_display_lists_interleaved(
         emit_margin_boxes(
             &mut dl,
             font_db,
-            &mut font_cache,
             &page.boxes,
             page_width,
             page_height,
@@ -245,22 +244,10 @@ pub fn build_paged_display_lists_interleaved(
 fn collect_continuation_entities(
     break_token: Option<&elidex_layout_block::BreakToken>,
 ) -> std::collections::HashSet<elidex_ecs::Entity> {
-    let mut set = std::collections::HashSet::new();
-    let mut stack = Vec::new();
-    if let Some(bt) = break_token {
-        stack.push(bt);
-    }
-    while let Some(bt) = stack.pop() {
-        set.insert(bt.entity);
-        if let Some(elidex_layout_block::BreakTokenData::Block {
-            continuation: elidex_layout_block::BlockContinuation::InterruptedChild(child_bt),
-            ..
-        }) = &bt.mode_data
-        {
-            stack.push(child_bt);
-        }
-    }
-    set
+    let tokens = break_token
+        .into_iter()
+        .flat_map(elidex_layout_block::BreakToken::chain);
+    tokens.map(|token| token.entity).collect()
 }
 
 /// Local renderer default font size for margin-box text.
@@ -275,7 +262,6 @@ const MARGIN_BOX_FONT_SIZE: f32 = 12.0;
 fn emit_margin_boxes(
     dl: &mut crate::display_list::DisplayList,
     font_db: &FontDatabase,
-    font_cache: &mut FontCache,
     boxes: &[(String, elidex_plugin::MarginBoxContent)],
     page_width: f32,
     page_height: f32,
@@ -291,7 +277,6 @@ fn emit_margin_boxes(
         emit_margin_box_text(
             dl,
             font_db,
-            font_cache,
             position,
             &text,
             margin_box,
@@ -490,7 +475,6 @@ fn resolve_margin_box_style(margin_box: &elidex_plugin::MarginBoxContent) -> Mar
 fn emit_margin_box_text(
     dl: &mut DisplayList,
     font_db: &FontDatabase,
-    font_cache: &mut FontCache,
     position: &str,
     text: &str,
     margin_box: &elidex_plugin::MarginBoxContent,
@@ -570,7 +554,7 @@ fn emit_margin_box_text(
     let Some(shaped) = elidex_text::shape_text(font_db, font_id, s.font_size, text) else {
         return;
     };
-    let Some((font_blob, font_index)) = font_cache.get(font_db, font_id) else {
+    let Some(font) = font_db.font_data(font_id) else {
         return;
     };
 
@@ -593,8 +577,7 @@ fn emit_margin_box_text(
     let glyphs = place_glyphs(&shaped.glyphs, &mut text_x, baseline_y, 0.0, 0.0, text);
     dl.push(DisplayItem::Text {
         glyphs,
-        font_blob,
-        font_index,
+        font,
         font_size: s.font_size,
         color: s.color,
     });

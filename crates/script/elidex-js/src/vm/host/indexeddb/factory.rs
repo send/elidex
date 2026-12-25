@@ -1,9 +1,11 @@
 //! IDBFactory — the `indexedDB` global (W3C IndexedDB §4.3) + the
 //! database open / upgrade orchestration (§5.1 / §5.7).
 //!
-//! `open` / `deleteDatabase` return an `IDBOpenDBRequest` immediately and
-//! queue result delivery in their respective §4.3 algorithms (open step 5.3
-//! and deleteDatabase step 4.3). `databases` returns a Promise and `cmp` compares keys.
+//! `open` / `deleteDatabase` return an `IDBOpenDBRequest` immediately and join
+//! the connection queue of their database ([`super::conn_queue`]), which queues
+//! the delivery of the result in the end (§4.3 `open()` step 5.3 and
+//! `deleteDatabase()` step 4.3).
+//! `databases` returns a Promise and `cmp` compares keys.
 //! All record/key algorithm lives in the `elidex-indexeddb` backend; this
 //! module marshals arguments + drives the request / upgrade lifecycle.
 
@@ -16,11 +18,11 @@ use super::super::super::value::{
     PropertyValue, VmError,
 };
 use super::super::super::VmInner;
-use super::super::pending_tasks::PendingTask;
+use super::conn_queue::{IdbConnQueueEntry, OpenRequestKind};
 use super::{
-    database, fire_version_change_event, request, value, DeferredOutcome, IdbTransactionState,
-    IdbTxnState,
+    fire_version_change_event, request, value, DeferredOutcome, IdbTransactionState, IdbTxnState,
 };
+use elidex_indexeddb::scheduling::{ConnQueueStage, ConnQueueTask};
 
 /// Brand-check that `this` is the `IDBFactory` singleton.
 fn require_idb_factory_this(
@@ -61,25 +63,29 @@ fn arg_name(
 /// VM cannot reach other contexts' open connections, so the shell drains
 /// the queue (`HostDriver::take_pending_idb_versionchange_requests`),
 /// broadcasts, and each receiving engine fires via
-/// `deliver_idb_versionchange` (the receive half of the wire).  The two
-/// callers are the spec's two fire sites: an open needing an upgrade
-/// (`new_version = Some`) and `deleteDatabase` (`new_version = None`).
-fn enqueue_versionchange(
+/// `deliver_idb_versionchange` (the receive half of the wire).  The callers are
+/// the connection queue (§5.1 step 10.2 with `new_version = Some`, §5.3 step 6
+/// with `None`), and a deletion that did not get that far before an unbind or a
+/// backend swap.
+///
+/// `#11-idb-cross-tab-versionchange-vm`
+/// VM defect: the request waits only for the connections of this VM to close.
+/// §5.1 steps 10.3 to 10.5 and §5.3 steps 7 to 9 apply to those of other
+/// contexts too, which also count for `blocked`.
+pub(super) fn enqueue_versionchange(
     vm: &mut VmInner,
     request_id: ObjectId,
     db_name: &str,
     old_version: u64,
     new_version: Option<u64>,
 ) {
-    // The owning storage-key origin, captured HERE at enqueue (IndexedDB is
-    // origin-partitioned; the shell routes `versionchange` to same-origin
-    // contexts only). Uses the shared `storage_origin_key` derivation (the same
-    // key localStorage broadcasts under) — an opaque document keeps its
-    // identity-preserving per-VM sentinel, NOT a lossy `"null"` that would
-    // collapse distinct opaque origins and cross-broadcast between unrelated
-    // sandboxed/`data:` contexts. Inferring the origin at drain would also
-    // mislocate it across a navigation or a sandbox/opaque override.
-    let origin = vm.storage_origin_key();
+    let Some(origin) = vm
+        .idb_request_states
+        .get(&request_id)
+        .and_then(|st| st.open_origin.clone())
+    else {
+        return;
+    };
     if let Some(host) = vm.host_data.as_deref_mut() {
         host.enqueue_idb_versionchange_request(elidex_script_session::IdbVersionChangeRequest {
             origin,
@@ -95,8 +101,7 @@ fn enqueue_versionchange(
 }
 
 /// `indexedDB.open(name, version?)` → `IDBOpenDBRequest` (W3C IDB §4.3 /
-/// §5.1).  Synchronous backend probe; result (or upgrade) delivered async.
-#[allow(clippy::too_many_lines)] // the §5.1 Success/UpgradeNeeded/Error branch set is one coherent algorithm
+/// §5.1).
 pub(crate) fn native_idb_open(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -133,84 +138,60 @@ pub(crate) fn native_idb_open(
             Some(v)
         }
     };
+    queue_open_request(ctx, OpenRequestKind::Open { name, version })
+}
+
+/// A new open request (§2.8.1), last in the connection queue for its name (§5.1
+/// and §5.3 steps 1 and 2).
+fn queue_open_request(
+    ctx: &mut NativeContext<'_>,
+    kind: OpenRequestKind,
+) -> Result<JsValue, VmError> {
     let backend = ctx.vm.require_idb_backend()?;
-    let req = request::create_request(ctx.vm, None, None, true);
-    match elidex_indexeddb::database::open_database(&backend, &name, version) {
-        Ok(elidex_indexeddb::IdbOpenResult::Success(handle)) => {
-            let db = database::create_database_wrapper(ctx.vm, handle.name(), handle.version());
-            request::stage_outcome(
-                ctx.vm,
-                None,
-                None,
-                DeferredOutcome::Success(JsValue::Object(db)),
-                Some(req),
-            );
-        }
-        Ok(elidex_indexeddb::IdbOpenResult::UpgradeNeeded {
-            handle,
-            old_version,
-            new_version,
-        }) => {
-            let db = database::create_database_wrapper(ctx.vm, handle.name(), handle.version());
-            match elidex_indexeddb::IdbTransaction::begin(
-                backend.conn(),
-                &name,
-                Vec::new(),
-                elidex_indexeddb::IdbTransactionMode::VersionChange,
-            ) {
-                Ok(vtxn) => {
-                    // First fire site: an open that needs an upgrade must
-                    // fire `versionchange` at OTHER contexts' open
-                    // connections (see [`enqueue_versionchange`]).  Enqueued
-                    // only AFTER the upgrade transaction actually began — a
-                    // failed begin rolls the upgrade back (`abort_upgrade`,
-                    // the Err arm), and a broadcast for an upgrade that
-                    // never happened must not stay queued.
-                    enqueue_versionchange(ctx.vm, req, &name, old_version, Some(new_version));
-                    // The request shows neither the connection nor the
-                    // transaction until the queued task (§5.7 step 10).
-                    let txn_id = create_upgrade_transaction(
-                        ctx.vm,
-                        db,
-                        &name,
-                        vtxn,
-                        req,
-                        handle,
-                        old_version,
-                    );
-                    ctx.vm.queue_task(PendingTask::IdbUpgrade {
-                        txn_id,
-                        old_version,
-                        new_version,
-                    });
-                }
-                Err(e) => {
-                    // `open_database` already wrote the bumped version (or
-                    // created the database); if starting the versionchange
-                    // transaction fails (e.g. another transaction is open on
-                    // the single connection), roll that metadata back to
-                    // `old_version` so the failed open does not leave the
-                    // database at the requested version (§5.8 abort-upgrade
-                    // version reset).
-                    let _ =
-                        elidex_indexeddb::database::abort_upgrade(&backend, &handle, old_version);
-                    let exc = value::backend_error_to_dom_exception(ctx.vm, &e);
-                    request::stage_outcome(
-                        ctx.vm,
-                        None,
-                        None,
-                        DeferredOutcome::Error(exc),
-                        Some(req),
-                    );
-                }
-            }
-        }
-        Err(e) => {
-            let exc = value::backend_error_to_dom_exception(ctx.vm, &e);
-            request::stage_outcome(ctx.vm, None, None, DeferredOutcome::Error(exc), Some(req));
-        }
+    let request_id = request::create_request(ctx.vm, None, None, true);
+    // IndexedDB is partitioned by origin, and so is the broadcast of a
+    // `versionchange`.  This is the key localStorage broadcasts under: an opaque
+    // document keeps its per-VM sentinel, not a `"null"` that unrelated opaque
+    // documents would share.
+    let origin = ctx.vm.storage_origin_key();
+    if let Some(st) = ctx.vm.idb_request_states.get_mut(&request_id) {
+        st.open_origin = Some(origin);
+        st.conn_queue = Some(IdbConnQueueEntry {
+            queue_seq: backend.next_occupant_seq(),
+            kind,
+            decision: None,
+            stage: ConnQueueStage::default(),
+        });
+        ctx.vm.idb_conn_queue_bound += 1;
     }
-    Ok(JsValue::Object(req))
+    ctx.vm.idb_schedule();
+    Ok(JsValue::Object(request_id))
+}
+
+/// Run the deletion that `request_id` reserved the backend for
+/// (`PendingTask::IdbDeleteStep`, §5.3 steps 10 to 12).  Does nothing if the
+/// request is gone or no longer waits (unbind, backend swap).
+pub(crate) fn dispatch_idb_delete_step(vm: &mut VmInner, request_id: ObjectId) {
+    let Some(backend) = vm.idb_backend.clone() else {
+        return;
+    };
+    let Some(entry) = vm.conn_queue_entry_for(request_id, ConnQueueTask::DeleteStep) else {
+        return;
+    };
+    let deleted = elidex_indexeddb::database::delete_step(&backend, entry.kind.name());
+    // Out of its queue, nothing keeps the request until its delivery is queued.
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(request_id));
+    if let Some(st) = scope.idb_request_states.get_mut(&request_id) {
+        st.conn_queue = None;
+    }
+    let outcome = match deleted {
+        Ok(version) => DeferredOutcome::Deleted {
+            old_version: version.unwrap_or(0),
+        },
+        Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(&mut scope, &e)),
+    };
+    request::stage_outcome(&mut scope, request_id, outcome);
 }
 
 /// `indexedDB.cmp(first, second)` → `-1` / `0` / `1` (§4.3).  Compares two
@@ -235,8 +216,6 @@ pub(crate) fn native_idb_cmp(
 }
 
 /// `indexedDB.deleteDatabase(name)` → `IDBOpenDBRequest` (§4.3 / §5.3).
-/// Cross-connection `versionchange` / `blocked` fan-out is deferred to
-/// `#11-idb-connection-queue` (single-VM scope = no other connections).
 pub(crate) fn native_idb_delete_database(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -244,33 +223,7 @@ pub(crate) fn native_idb_delete_database(
 ) -> Result<JsValue, VmError> {
     require_idb_factory_this(ctx, this, "deleteDatabase")?;
     let name = arg_name(ctx, args, "deleteDatabase")?;
-    let backend = ctx.vm.require_idb_backend()?;
-    let req = request::create_request(ctx.vm, None, None, true);
-    match elidex_indexeddb::database::delete_database(&backend, &name) {
-        Ok(old_version) => {
-            // Second fire site (the open-upgrade branch's twin): a deletion
-            // fires `versionchange` with newVersion = null (IndexedDB-3 §5.3
-            // *delete a database* step 6).  Existence-gated: step 4 returns
-            // 0 for a nonexistent database BEFORE the step-6 fire, so
-            // deleting nothing broadcasts nothing (`old_version == 0` ⇔
-            // absent — spec-correct where boa enqueued unconditionally).
-            if old_version > 0 {
-                enqueue_versionchange(ctx.vm, req, &name, old_version, None);
-            }
-            request::stage_outcome(
-                ctx.vm,
-                None,
-                None,
-                DeferredOutcome::Success(JsValue::Undefined),
-                Some(req),
-            );
-        }
-        Err(e) => {
-            let exc = value::backend_error_to_dom_exception(ctx.vm, &e);
-            request::stage_outcome(ctx.vm, None, None, DeferredOutcome::Error(exc), Some(req));
-        }
-    }
-    Ok(JsValue::Object(req))
+    queue_open_request(ctx, OpenRequestKind::Delete { name })
 }
 
 /// `indexedDB.databases()` → `Promise<sequence<IDBDatabaseInfo>>` (§4.3).
@@ -334,22 +287,29 @@ fn build_db_info(vm: &mut VmInner, name: &str, version: u64) -> JsValue {
 
 /// Allocate the upgrade `IDBTransaction` (mode `versionchange`, §5.7).
 /// Inactive from creation (§5.7 step 5); [`dispatch_idb_upgrade`] makes it
-/// active for the `upgradeneeded` dispatch.
-fn create_upgrade_transaction(
+/// active for the `upgradeneeded` dispatch.  It waits its turn for the backend
+/// like any other.
+pub(super) fn create_upgrade_transaction(
     vm: &mut VmInner,
     db: ObjectId,
-    db_name: &str,
-    vtxn: elidex_indexeddb::IdbTransaction,
     open_req: ObjectId,
     handle: elidex_indexeddb::IdbDatabaseHandle,
     old_version: u64,
-) -> ObjectId {
+    seq: u64,
+) {
     let id = vm.alloc_object(Object {
         kind: ObjectKind::IdbTransaction,
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
         prototype: vm.idb_transaction_prototype,
         extensible: true,
     });
+    let waiting = IdbTransactionState::new_active(
+        elidex_indexeddb::IdbTransactionMode::VersionChange,
+        db,
+        handle.name(),
+        Vec::new(),
+        seq,
+    );
     vm.idb_transaction_states.insert(
         id,
         IdbTransactionState {
@@ -357,13 +317,7 @@ fn create_upgrade_transaction(
             upgrade_request: Some(open_req),
             upgrade_handle: Some(handle),
             upgrade_old_version: old_version,
-            ..IdbTransactionState::new_active(
-                elidex_indexeddb::IdbTransactionMode::VersionChange,
-                db,
-                db_name,
-                Vec::new(),
-                vtxn,
-            )
+            ..waiting
         },
     );
     // Back-ref so `createObjectStore` / `deleteObjectStore` on the
@@ -371,32 +325,30 @@ fn create_upgrade_transaction(
     if let Some(dbs) = vm.idb_database_states.get_mut(&db) {
         dbs.upgrade_txn = Some(id);
     }
-    id
 }
 
-/// Drain step for [`PendingTask::IdbUpgrade`] (§5.7 step 10): give the open
+/// Drain step for
+/// [`PendingTask::IdbUpgrade`](super::super::pending_tasks::PendingTask::IdbUpgrade) (§5.7 step 10): give the open
 /// request its connection and upgrade transaction, fire `upgradeneeded` at
 /// it, then run the transaction's post-dispatch lifecycle (set inactive →
-/// commit if its request list is empty).  The commit's deferred task
-/// finalizes the version bump + fires the open request's `success`.
+/// commit if its request list is empty).  The COMMIT makes the new version
+/// durable; its deferred task fires the open request's `success`.
 ///
 /// Does nothing if the transaction is gone (unbind, backend swap) or
 /// finished.
-pub(crate) fn dispatch_idb_upgrade(
-    vm: &mut VmInner,
-    txn_id: ObjectId,
-    old_version: u64,
-    new_version: u64,
-) {
+pub(crate) fn dispatch_idb_upgrade(vm: &mut VmInner, txn_id: ObjectId) {
     let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
         return;
     };
     if st.state == IdbTxnState::Finished {
         return;
     }
-    let (Some(request_id), Some(db)) = (st.upgrade_request, st.db) else {
+    let (Some(request_id), Some(db), Some(handle)) =
+        (st.upgrade_request, st.db, &st.upgrade_handle)
+    else {
         return;
     };
+    let (old_version, new_version) = (st.upgrade_old_version, handle.version());
     // §5.7 step 10.4: set the transaction active.
     st.state = IdbTxnState::Active;
     // §5.7 steps 10.1 to 10.3: the request's result, transaction and done

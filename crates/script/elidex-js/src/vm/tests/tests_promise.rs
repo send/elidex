@@ -8,10 +8,8 @@
 //! Reactions fire asynchronously, so assertions on values set from handlers
 //! use [`super::eval_global_number`] / [`super::eval_global_string`] which
 //! read the relevant `globalThis.<name>` **after** `eval`'s microtask drain
-//! completes.  Assignments to `globalThis.<name>` inside handlers route
-//! through the VM's globals HashMap (see `eval_global_object_set_property_syncs_to_globals`);
-//! top-level `var` declarations in the script body stay as script-frame
-//! locals and are not observable via `get_global`.
+//! completes: an assignment to `globalThis.<name>` or to a top-level `var`
+//! writes a property of the global object, which `get_global` reads.
 
 use super::{eval_bool, eval_global_number, eval_global_string, eval_string};
 
@@ -734,7 +732,7 @@ fn error_constructors_callable_without_new() {
     // it).  Strict mode is the top-level default (PR1.5).
     assert!(eval_bool(
         "Error('leak-check'); \
-         !globalThis.hasOwnProperty('name') && !globalThis.hasOwnProperty('message');"
+         (globalThis.name ?? '') === '' && !globalThis.hasOwnProperty('message');"
     ));
 }
 

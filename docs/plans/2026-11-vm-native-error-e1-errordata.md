@@ -1,843 +1,886 @@
 # PR-E1 — `[[ErrorData]]` on every error object, one way to recognise an error (per-PR plan-memo)
 
-**Slot**: `#11-vm-native-error-prototypes` (registered 2026-11-05, PM 363; re-scoped PM 364), axis C. E1 also
-closes `#11-error-object-builtintag-dual-representation` (registered at #474, the candidate slot that
-`vm/tests/tests_object_constructor.rs:105-112` names): that slot is axis C as seen from
-Object.prototype.toString alone. **Owner**: VM P4. **Umbrella**: `docs/plans/2026-11-vm-native-error-program.md`
-(this commit); program order umbrella §1, E2 gets its own plan and its own `/elidex-plan-review`. **Baseline**:
-origin/main `f9cf8c40` (Rev 1-2: `145927c9`; Rev 3 re-ran every §6 command at `f9cf8c40`: every hit count
-is unchanged, and the only moved cites are `vm/natives.rs`, +1 line from `:4` on, and one comment moved from
-`vm/globals.rs` to `vm/globals_fundamentals.rs` by #592). Every `file:line` is at `f9cf8c40`; §6 re-derives
-each one. The structured-clone sites are cited by function, "(after Slice F)", never by a post-split path or
-line (why: umbrella §1.2, the one statement of Slice F; the pre-split lines at `f9cf8c40` appear only as
-locators in §1.8). Paths are relative to
-`crates/script/elidex-js/src/` unless they start with `crates/` or `docs/`. Spec numbers come from
-`.claude/tools/webref` output only (§3 states the command per row).
+**Slot**: `#11-vm-native-error-prototypes` (axis C). E1 also closes
+`#11-error-object-builtintag-dual-representation` (axis C as seen from Object.prototype.toString alone).
+**Owner**: VM P4. **Umbrella**: `docs/plans/2026-11-vm-native-error-program.md`; E2 gets its own plan and its
+own `/elidex-plan-review`. **Baseline**: origin/main `b79835d35` (Rev 7). Code is cited **by symbol**, not by
+line; §6 holds the command that finds each one. Paths are relative to `crates/script/elidex-js/src/` unless
+they start with `crates/` or `docs/`. Spec numbers come from `.claude/tools/webref` output only (§3, §6).
 
-**Rev 2** (2026-11-05) — PM 365 folded in: E0 and E1-pre are standalone prereqs; Rev 1's OD-1 is closed into
-E1 (§1.6); Rev 1's OD-2 is E0; the proposed slots are registered. Nothing else in the design changes.
-**Rev 3** (2026-11-05) — plan-review R1, PM 370 rulings: E1-pre is VM P4 Slice F; `promote_to_error` is
-fail-safe (promotes only an `Ordinary` receiver; §1.2), with cells for the two non-`Ordinary` paths and the
-receiver-admission class left to its registered slot; the step-18.1/18.2 name read is stated as B-clone's
-(§2); the mid-walk staleness is the record-fidelity slot's, pinned by a cell (§1.6, §4.1); clerical fixes;
-rebased onto `f9cf8c40`.
-**Rev 4** (2026-11-05) — plan-review R2, PM 374 rulings: T-PROMO-SUPER2 is dropped (the double-`super()`
-path is a debug panic at base, a known deviation owned by two registered slots, §1.2), and E1's
-implementation starts by probing the two unprobed variants (§4.0); `serialized_error_name` returns to core
-beside `ErrorName` (§1.6), with a unit cell that kills M17 in E1 (§4.1); T-PROMO-UPGRADE is labelled a known
-deviation with its spec answer; the ECS paragraph, the stale comments E1 rewrites (§1.8) and the R2 clerical
-fixes.
-**Rev 5** (2026-11-05) — E0 re-slice, PM 385 rulings: E0 leaves the program's order and becomes an external
-unit (umbrella §1.1); the program order is umbrella §1's and E1's edge to E0 is umbrella §2's, unchanged.
-Only E0's place changes (the Prereqs paragraph, P-5, §0.4 OD-2, §1.4, §4.1, §4.2). Nothing in E1's design
-changes.
+**Rev 1-5** (2026-11-05). Rulings still in force: PM 365 (the clone's prototype by serialized name is E1's; the
+JSON reviver walk is a separate unit, E0), PM 370 (the receiver promotion is fail-safe; the receiver-admission
+class stays with its slot; the step-18.1 / 18.2 name read belongs to the by-name axis), PM 374 (no cell on the
+double-`super()` path; `serialized_error_name` lives in core), PM 385 (E0 is an external unit).
 
-**Prereqs (program order: umbrella §1; E1's edge to E0: umbrella §2; PM 370 / PM 374 / PM 385)**: **E0**
-(`#11-vm-json-internalize-non-array-objects`, registered) — JSON.parse's reviver walk keyed on
-`ObjectKind::Ordinary` (§0.3 P-5). Since PM 385 an **external prereq unit**, not a program PR (umbrella
-§1.1).
-**Slice F** (VM P4, `#11-vm-structured-clone-file-split`) — the split of `vm/host/structured_clone.rs` (1077
-lines at `f9cf8c40`, touched here; CLAUDE.md "1000-line debt"); its seam, its process and E1's order after it
-(after the layering-seam derivation's ordering output (PM 1765 Q3)) are umbrella §1.2's. Every
-structured-clone site E1 touches (`clone_recursive`, `classify`, `clone_ordinary`, `clone_error`,
-`is_error_like_proto`) is in F's clone-algorithm half. E1 rebases onto both.
+**Rev 6** (2026-12-24; PM 3203 / 3204) — design-affecting. Both prereqs landed (#1018, #1281); the exception
+text needs no error predicate (§1.9); errors join `Ordinary` in five fast paths (§1.4); two PRs, E1a and E1b.
 
-**The defect, stated as a defect.** An error object made by a constructor (`new TypeError('x')`,
-`TypeError('x')`, `new AggregateError([])`, `class E extends TypeError`, `new WebAssembly.CompileError()`),
-by `Promise.any`, or by the Wasm bridge is an `ObjectKind::Ordinary`. Only the engine throw path
-(`vm/ops.rs:202`) makes an `ObjectKind::Error`. So the VM has two representations of one thing, and
-everything that asks "is this an error" answers by one or the other. `Object.prototype.toString` answers by
-the kind and is wrong for every constructed error (`"[object Object]"`). Structured clone and IndexedDB
-answer by **prototype identity**, so `structuredClone(Object.create(Error.prototype))` clones as an error
-although that object has no `[[ErrorData]]`, and `structuredClone(new (class extends TypeError {})('m'))`
-clones as `{}` (message lost) although it has one.
+**Rev 7** (2026-12-24; review of Rev 6, the driver's D1 and D2, PM 3273) — design-affecting. The clone's
+own-property rule is replaced (§1.6: four names, then the plain object's walk), with the summary table, cells
+and mutants that follow from it; E1 lands before R-NAT; R-JS is named as what ends the receiver paths (§1.2);
+§1.7 lists what E1b corrects in the native construct umbrella and R-JS's memo. The re-check of `0399fa7c9`
+(CRIT 0 / IMP 2 / MIN 8) changed statements, cells and mutants, not the design.
+
+**Rev 7.1** (2026-12-25, PM 3315): message converted, only a string own name copied.
+
+## Summary for the PM (Rev 7)
+
+### (i) Every observable change against main
+
+"Probed" = release binary of main `ab4b09851`, whose clone, error-constructor, exception-text and IndexedDB
+code is the baseline's (`git diff --stat ab4b09851 b79835d35` over those files is empty); scripts
+`scratchpad/e1r6/p1b.js` and `scratchpad/e1r7/{a,b,c,d,e,f,g}.js`, every row as expected. "Read" = derived
+from the code, not run. A **plain** error below is one whose immediate prototype is `Error.prototype` or
+`AggregateError.prototype`, or any engine-thrown one: what main's `clone_error` takes today.
+
+| # | Observable | Before (main) | After | Why |
+|---|---|---|---|---|
+| 1 | `Object.prototype.toString.call(new TypeError('x'))`, and of every constructed error, subclass instance, `Promise.any` rejection, Wasm error, and the re-prototyped DOMException subclass instance of §1.2 (c) (rows 2 and 10 cover it too) | `"[object Object]"` (probed) | `"[object Error]"` | ECMA-262 §20.1.3.6 step 8. Thrown errors already answer this |
+| 2 | clone of a subclass instance, a `WebAssembly.*Error`, or a constructed error whose prototype was replaced | a plain object with the enumerable string-keyed properties; hidden `name`, `message`, `cause`, `errors` lost; own keys in source order (probed) | an error on the intrinsic its name selects, with those four first, where they are data properties (attributes kept; `message` converted with ToString, `name` only where it is a String), then the other enumerable properties by the same walk; so a getter that deletes `cause` midway no longer loses it. Getters inside a hidden `cause` / `errors` now run (N1). A hidden or Symbol-keyed function under another name is ignored, as today (probed) | HTML §2.7.4 step 18, §2.7.7 step 22 |
+| 2a | an enumerable accessor named `name`, `message`, `cause` or `errors` on a row-2 error | its value is copied, and a throwing one throws (probed) | not copied, no throw; only `name` is called (row 6) | for `message`, §2.7.4 steps 18.3-18.4 (an accessor gives undefined); the other three follow the same rule (VM-defined) |
+| 3 | clone of a thrown error whose prototype was replaced | keeps the replaced prototype (probed) | an error on the intrinsic its name selects | §2.7.7 step 22 |
+| 4 | clone of an object that is not an error and whose immediate prototype is `Error.prototype` or `AggregateError.prototype`: `Object.create(Error.prototype)`; `E.prototype` of `class E extends TypeError`; `AggregateError.prototype`; `{a: 1}` or a DOMException re-prototyped | an object on that prototype, `instanceof Error` true; hidden data copied, enumerable accessors ignored; a hidden function throws `DataCloneError`, so `E.prototype` and `AggregateError.prototype` do (their `constructor`) (all probed) | a plain object on `Object.prototype`; its enumerable string keys are read by Get, hidden properties are not copied, so a hidden function no longer throws | no `[[ErrorData]]`: §2.7.4 steps 25 and 28.4 |
+| 5 | `structuredClone(new AggregateError([], 'm')) instanceof AggregateError` | `true` (probed) | `false`; still `instanceof Error`, `message` and `errors` kept | §2.7.4 step 18.2 keeps seven names; "AggregateError" is not one (accepted, PM 3273) |
+| 6 | a `name` getter, own or inherited, on any cloned error, that main does not call (main calls only an own enumerable one of a row-2 error) | not called (probed) | called once; its value is not copied | §2.7.4 step 18.1 `? Get(value, "name")` |
+| 7 | a plain error's own property that is hidden under another name, or Symbol-keyed | data copied; a function there throws `DataCloneError` (both probed) | not copied, no throw. **Data that main kept is lost** | what the clone of a plain object does; the spec requires none of it (step 18.7). Accepted by the driver |
+| 8 | a plain error's own enumerable properties of other names | an accessor and `stack` are ignored; attributes are kept; own keys in source order (probed) | an accessor's value is copied (its getter runs); a script-set `stack` is copied; default attributes; the four names come first, with their attributes kept | as row 7 |
+| 9 | a getter that runs during the clone and writes a later enumerable property of a plain error | the clone has the old value (probed: `1`) | the new value (`2`) | no snapshot of values |
+| 9a | the clone's `message` and own `name` where the source's is not a String, on any error, a plain one included | cloned as the value it is; a function or a Symbol throws `DataCloneError` | `message` is the string ToString gives (a function, a hidden one too, no longer throws; a Symbol message or a throwing `toString` throws that TypeError or value); a non-String `name` is not copied and does not throw | §2.7.4 steps 18.3-18.4; `name` is VM-defined |
+| 10 | IndexedDB `add` / `put` / `IDBCursor.update` of a value holding a subclass instance, a Wasm error or a re-prototyped constructed error | stored as a plain object without an error | `DataCloneError` | what a plain `new Error` gets today; the page's data was corrupted silently (accepted, PM 3273). Storing errors is `#11-idb-structured-clone-storage`'s |
+| 11 | the same three methods, of a value holding a row-4 object | `DataCloneError` | stored as the plain object it is | follows row 4. No new storable type |
+| 12 | exception text for a thrown non-error object with a readable `name` or `message` (`throw {message: 'x'}`) | the `Debug` form of the `VmError` (read) | `Uncaught Error: x` | the line names what was thrown; no script runs in either case (§1.9) |
+| 13 | exception text for an error whose `name` and `message` are both `""` | `Uncaught ` and nothing after it (read) | the `Debug` form | an empty line says nothing |
+| 14 | exception text for any other error, a DOMException, a primitive, the two pre-class patterns of §1.9 | as today | unchanged | — |
+
+**Every call that newly throws** (main's side probed; N1-N4 reach `structuredClone`, `postMessage` and
+IndexedDB):
+
+- **N1** a value whose clone throws, in a hidden own `cause` or `errors` of a row-2 error: it
+  is uncloneable (a function, a Symbol), or a getter inside it throws. `new A([f])` and
+  `new A([{ get g() { throw 1; } }])` for `class A extends AggregateError`, or a `cause` defined hidden (the
+  clone is a plain object today; an assigned one throws today already, and the constructors make none until
+  SD-1). A plain error throws today for both. A `message` that is a Symbol, or whose `toString` throws,
+  throws on any error, as step 18.4 requires (row 9a).
+- **N2** a `name` getter of row 6 that throws.
+- **N3** an enumerable accessor that throws or gives a value whose clone throws: of any name but the four on a
+  plain error, of any name on a row-4 object.
+- **N4** on the same objects, an own `stack` set to such a value.
+- **N5** row 10.
+
+N3, N4 and rows 7-8 are accepted by the driver: they are what the clone of a plain object does, and the spec
+requires none of it.
+
+Unchanged and held by cells: for-in, `Object.keys` / `values` / `entries`, spread, `Object.assign`,
+`Object.getOwnPropertyNames`, `JSON.stringify`, `Object.defineProperty` and class fields on an error
+(T-ENUM, T-DEFINE; probed today: a thrown error, already `ObjectKind::Error`, and a constructed one give
+identical results on all of them); `instanceof`, `name`, `message` of every error; JSON.parse revivers (E0's
+walk does not test the kind; `parse_reviver_visits_each_non_array_kind`).
+
+**Speed.** Measured on the same binary, 200 000 iterations, 3 runs, on an error with eight added properties
+(`scratchpad/e1r6/b_*.js`). Today a thrown error takes the general path that a constructed error would move
+to if E1 only changed the kind:
+
+| Operation | constructed (`Ordinary` path) | thrown (general path) |
+|---|---|---|
+| `{...e}` | 117-126 ms | 195-242 ms |
+| `Object.assign({}, e)` | 196-251 ms | 267-280 ms |
+| `Object.keys(e)` | 52-54 ms | 56-57 ms |
+| `for (k in e)` | 118-133 ms | 117-118 ms |
+| `Object.defineProperty(e, …)` | 133-160 ms | 131-137 ms |
+| `new TypeError('m')` | 57-64 ms | — |
+| `try { null.x } catch` | — | 68-78 ms |
+
+So spread would be about 1.7 times slower without §1.4. With §1.4 a constructed error stays on the path it is
+on today and a thrown error moves onto it. Error construction gains one kind write; a clone of an error gains
+one `Get` and four own-property lookups. **What E1b measures** is in §4.3.
+
+### (ii) The split: two PRs
+
+| PR | Content | Rough size | Files over 1000 lines |
+|---|---|---|---|
+| **E1a** | the uncaught-exception text without an error predicate (§1.9): `vm/error.rs`, `vm/tests/tests_exception_text.rs` | source −30 / +15, tests +50 | none |
+| **E1b** | C1, C2, the clone's prototype by name and its own-property rule, the payload-free kind, the plain-store group (§1.1-§1.8), the native construct umbrella's corrections (§1.7) | source about +190 / −160 lines across the source files §1.7 lists, tests +600 (one new file) | `vm/object_kind.rs` (1702): one variant respelled, the file shrinks by two lines, no arm grows (§1.7) |
+
+Why two: E1a has its own observable surface (the diagnostic text), shares no function with E1b, and reverts
+alone; by §2's criterion it is its own axis. Why not three: inside E1b the axes depend on each other (§2), and
+the payload and the group are not axes. Either order is safe in code. E1's closing statement, "no site
+recognises an error by its prototype", needs both, so the order is E1a → E1b and E1b's DoD runs the greps
+(§4.3). Gates: the PM reads E1a's diff; E1b gets one code gate (PM 3273).
+
+**Order against R-NAT (PM 3273, replacing PM 675's "E1 after R-NAT" for E1b only).** E1 lands first. The
+conditions, and where each is met: the receiver step is one function, `error_receiver`, which R-NAT replaces
+(§1.2); E1b's PR adds it to that umbrella's list of what is replaced and corrects the umbrella's other E1 lines
+(§1.7); only an `Ordinary` receiver is promoted (§1.2).
 
 ## §0. Scope, premises, decisions
 
+**The defect.** An error object made by a constructor (`new TypeError('x')`, `TypeError('x')`,
+`new AggregateError([])`, `class E extends TypeError`, `new WebAssembly.CompileError()`), by `Promise.any`, or
+by the Wasm bridge is an `ObjectKind::Ordinary`. Only the engine throw path (`vm_error_to_thrown`) makes an
+`ObjectKind::Error`. So the VM has two representations of one thing, and each site that asks "is this an
+error" answers by one or the other: Object.prototype.toString by the kind, structured clone and IndexedDB by
+prototype identity (two different predicates), the uncaught-exception text by the kind or the prototype chain.
+
 ### §0.1 Scope
 
-**In scope — one invariant, stated from both sides:**
+**In scope — one invariant, stated from both sides, and what keeps it free of side effects:**
 
 - **Creation (C1)**: every object that the spec creates with an `[[ErrorData]]` slot is an
   `ObjectKind::Error`, and nothing else is. Error instances have the slot (ECMA-262 §20.5.4 Properties of
   Error Instances: "have an [[ErrorData]] internal slot whose value is undefined"); `Error.prototype` does not
   (§20.5.3: "is not an Error instance and does not have an [[ErrorData]] internal slot"), and neither do the
-  NativeError, AggregateError and Wasm prototypes. The creation census is §1.1.
-- **Recognition (C2)**: every site that decides "is this an error" keys on that kind. The classifier census is
-  §1.3. HTML's structured-serialize Error branch keys on the slot by name (§2.7.4 StructuredSerializeInternal
-  step 18: "if value has an [[ErrorData]] internal slot and value is not a platform object"), as does
-  Object.prototype.toString (§20.1.3.6 step 8).
-- **The kind's payload**: `ObjectKind::Error { name: StringId }` becomes a payload-free `ObjectKind::Error`
-  (§1.2).
-- **The clone's prototype (PM 365)**: `clone_error` picks the clone's prototype from the serialized name (HTML
-  §2.7.4 StructuredSerializeInternal steps 18.1-18.2, §2.7.7 StructuredDeserialize steps 22.1-22.7), through
-  `error_intrinsic_prototype(name)` (NEW), never from the source (§1.6).
+  NativeError, AggregateError and Wasm prototypes. Census: §1.1.
+- **Recognition (C2)**: every site that decides "is this an error" keys on that kind. HTML's
+  structured-serialize Error branch keys on the slot by name (§2.7.4 StructuredSerializeInternal step 18), as
+  does Object.prototype.toString (§20.1.3.6 step 8). Census: §1.3. After E1 no site compares a prototype to
+  decide it.
+- **The kind's payload**: `ObjectKind::Error { name: StringId }` becomes payload-free (§1.2).
+- **The clone's prototype (PM 365) and own properties (D1)**: `clone_error` picks the prototype from the
+  serialized name (HTML §2.7.4 steps 18.1-18.2, §2.7.7 StructuredDeserialize steps 22.1-22.7), never from the
+  source, and copies four named properties plus what a plain object's clone copies (§1.6).
+- **The plain-store group (Rev 6)**: the five sites that take a fast path for `ObjectKind::Ordinary` take it
+  for an error too, through one predicate (§1.4).
+- **The uncaught-exception text (Rev 6, PR-E1a)**: formatted without asking whether the value is an error
+  (§1.9).
 
-**Not in scope** (each stated as a defect with an owner in §5):
+**Not in scope** (each with an owner in §5): own NativeError prototypes, `EvalError`, the constructors'
+`[[Prototype]]`, every other site that chooses a prototype, the per-name values of
+`error_intrinsic_prototype`'s table, and the own `.name` that every elidex error constructor and the throw
+path define on the instance (the spec defines `name` on the prototypes only, §20.5.3.3 / §20.5.6.3.3): all
+**E2**. `InstallErrorCause`, `Error.isError`, AggregateError's step order, DOMException's `[[ErrorData]]` and
+its serialization, the rest of HTML step 18 / step 22, and where the clone algorithm lives
+(`#11-vm-structured-clone-layering-seam` stays open and is VM P4's, PM 3203).
 
-- Own NativeError prototypes, `EvalError`, constructor `[[Prototype]]` = %Error%, every other construction
-  site that chooses a prototype (`vm_error_to_thrown`'s `error_prototype`, call-mode `error_entry`), and the
-  per-name entries of `error_intrinsic_prototype`'s table: **E2**. The only prototype E1 changes is a clone's
-  (§1.6), and through a table that returns `error_prototype` for every name until E2.
-- The own `.name` property that every elidex error constructor and the throw path define on the
-  **instance** (`vm/natives.rs:456-462` in `error_ctor_impl`, `vm/ops.rs:209-214`). The spec defines `name`
-  on the prototypes only (§20.5.3.3, §20.5.6.3.3). It is a workaround for the shared prototype; whether and how
-  it is removed is E2's decision, stated once in umbrella §4. E1 keeps it.
-- `InstallErrorCause`, `Error.isError`, AggregateError's step order, DOMException's `[[ErrorData]]` and its
-  serialization, and the rest of HTML step 18 / step 22 fidelity (§5).
+### §0.2 Premises re-measured at `b79835d35`
 
-### §0.2 Premises re-measured
-
-| Premise (brief) | At `f9cf8c40` (Rev 1-2: `145927c9`; same result) | Evidence |
+| Premise | State | Evidence |
 |---|---|---|
-| `register_error_constructors` gives the six constructors one `.prototype` | holds (`vm/globals_errors.rs:66-89`; docstring `:24-32` admits it) | read; probe `m10-probe3.log` "proto identity matrix: 11111 ×5" |
-| User errors are `ObjectKind::Ordinary`; toString → `"[object Object]"` for `new Error`, `new TypeError`, `TypeError('x')`, `new RangeError`, `new AggregateError`, `class E extends TypeError` | holds | probe `e1-probe.log` rows "toString user errors", "toString subclass" |
-| Engine-thrown errors are `ObjectKind::Error { name }`, toString → `"[object Error]"` | holds (`vm/ops.rs:171`, alloc `:201-206`) | probe "toString thrown" |
-| `natives_symbol.rs` ~`:284` keys on the kind | holds (`native_object_prototype_to_string`, `vm/natives_symbol.rs:240`, arm `:284`) | read |
-| `do_new` / `construct_synchronous` pre-allocate an `Ordinary` from newTarget.prototype, and `ensure_instance_or_alloc` returns `this` in construct mode | holds (`vm/ops.rs:722-729`; `vm/inner.rs:152`, `:158-161`); the super path passes the derived frame's `this_value`, which is `do_new`'s instance (`dispatch_super_inner` in `vm/dispatch_class.rs`) | read |
-| Classifiers by prototype identity at `structured_clone.rs` ~`:124` and ~`:699` (`is_error_proto`) and `indexeddb/value.rs` ~`:365` | holds, with the names corrected (§0.3 P-1): the guard arm in `clone_recursive`, predicate `is_error_like_proto` (both after Slice F); `is_error_like` `vm/host/indexeddb/value.rs:363-371` | `git grep -n 'error_prototype' f9cf8c40 -- crates/script/elidex-js/src` |
-| `structuredClone(Object.create(Error.prototype))` clones as an Error | holds: `instanceof Error` true; the clone's kind is `Ordinary` (toString `"[object Object]"`), because `clone_error` copies the source kind (its `match` on the source's `kind`) | probe "structuredClone fake error" → `cloned:[object Object]:true` |
+| The six plain error constructors share one `.prototype` | holds (`register_error_constructors`) | read |
+| Constructed errors are `Ordinary`; toString is `"[object Object]"` for `new Error`, `new TypeError`, `TypeError('x')`, `new RangeError`, `new AggregateError`, a subclass instance | holds | probed (`p1b.js` row `tags`) |
+| Thrown errors are `ObjectKind::Error { name }`; toString `"[object Error]"` | holds | probed |
+| `do_new` pre-allocates an `Ordinary` (`new_receiver`), and `ensure_instance_or_alloc` returns `this` in construct mode; `super()` passes the derived frame's receiver (`dispatch_super_inner` → `construct_synchronous`) | holds | read |
+| Recognisers by prototype: `is_error_like_proto` (structured clone, immediate prototype), `is_error_like` in `vm/host/indexeddb/value.rs` (chain walk), `is_error_like` in `vm/error.rs` (kind or chain walk) | holds; the third is new since Rev 5 | §1.3's command |
+| `structuredClone(Object.create(Error.prototype))` is `instanceof Error`; a subclass instance clones as a plain object | holds | probed (`fake`, `sub`) |
+| Both prereqs landed | Slice F: `vm/host/structured_clone.rs` (911 lines) + `vm/host/structured_clone_binding.rs` (#1018). E0: #1281, `internalize` branches on `array_len()` only | `git log`, read |
 
-### §0.3 Premise errors
+### §0.3 Premise notes
 
-- **P-1 — names.** The structured-clone predicate is `is_error_like_proto` (after Slice F),
-  not `is_error_proto`. The IndexedDB predicate is `is_error_like` (`vm/host/indexeddb/value.rs:363`). The
-  two are **different predicates**: the first compares the immediate prototype for equality, the second
-  walks the chain. That is already two ways (§1.3).
-- **P-2 — the creation list is incomplete.** The brief names the Error / NativeError / AggregateError
-  constructors. The census by concept (§1.1) finds three more creators of objects the spec gives
-  `[[ErrorData]]`: the three `WebAssembly.*Error` constructors, which share `error_ctor_impl`
-  (`vm/natives.rs:554`, `:569`, `:584`); the Wasm bridge's thrown errors (`wasm_error_to_js_value`,
-  `vm/host/wasm/errors.rs:179`, alloc `:201-206`); and `Promise.any`'s rejection (`build_aggregate_error`,
-  `vm/natives_promise_combinator.rs:258`, alloc `:259-264`). Wasm JS API §5.10 Error Objects creates each
-  Wasm error class as "a new object, implementing the NativeError Object Structure"
-  (`.claude/tools/webref body wasm-js-api-2 error-objects`), so their instances have the slot.
-  PerformPromiseAny (ECMA-262 §27.5.4.3.1) steps 5.b.ii.1 and 5.e.vii.1 reject with "a newly created
-  AggregateError object". Leaving any of them `Ordinary` keeps two representations, so E1 includes all
-  three (§1.1). **This is a census correction, not a further axis**: same invariant, same mechanism. Flagged
-  for the driver because it reaches the Wasm surface the brief asked about (§0.4).
-- **P-3 — "Map / Set / … use OrdinaryCreateFromConstructor with a slot list".** Map, Set and WeakMap do not
-  exist in the VM (`git grep -n 'map_constructor' f9cf8c40 -- crates/script/elidex-js/src` → no output). The
-  built-ins that do exist are §1.2's census.
-- **P-4 — "AggregateError is correct".** True of `AggregateError.prototype` (own object, chained to
-  `Error.prototype`, `vm/globals_errors.rs:93-112`). False of the constructor: `create_constructable_function`
-  (`vm/shape_ops.rs:281-288`) allocates every native with `prototype: self.function_prototype`
-  (`vm/shape_ops.rs:511`), so `Object.getPrototypeOf(AggregateError)` is `Function.prototype`, not %Error%
-  (§20.5.7.2 Properties of the AggregateError Constructor: "has a [[Prototype]] internal slot whose value is
-  %Error%"). Read, not probed. Same for the three Wasm constructors (NativeError Object Structure,
-  §20.5.6.2). Axis B, so **E2** (umbrella §4). Also missing: `Error.prototype.constructor`
-  (§20.5.3.1) — `register_error_constructors` defines `toString`, `name` and `message` on `error_proto` and no
-  `constructor` (`vm/globals_errors.rs:34-63`). Axis A, **E2**.
-- **P-5 — "correct alone, regresses nothing" does not hold for the narrow E1 without E0.** One consumer
-  branches on `ObjectKind::Ordinary` and so sees constructed errors move out of its arm: JSON.parse's
-  reviver walk `internalize` (`vm/natives_json/parse.rs:403`) walks the keys of an `Ordinary` or `Arguments`
-  object (`:444`) and skips every other kind (`:469`, `_ => {}`). InternalizeJSONProperty (ECMA-262
-  §25.5.2.4) step 5.c walks EnumerableOwnProperties of **every** non-array object. Today a constructed error
-  is walked and an engine-thrown one is not; after the narrow E1 neither is. The defect is pre-existing (it
-  also skips Date, RegExp, wrappers, thrown errors) and independent of errors. Measured by §2's criterion it
-  is a separate axis (its mutant fails one cell while every other passes), so it is **not** folded in: it is
-  the prereq **E0** (`#11-vm-json-internalize-non-array-objects`, registered; PM 365 decision 1; umbrella
-  §1.1). **Re-sliced by PM 385**: E0 is an external prereq unit, not a PR of the program; E1 still depends
-  on it (umbrella §2). E0's own walk is not single-axis either (A2-A4, umbrella §1.1), which is why it left the
-  program. The census that found it is §1.4.
-- **P-6 — the narrow E1 changes two spec-correct observables in structured clone.** Because E1 routes every
-  `[[ErrorData]]` object to `clone_error`, and `clone_error` keeps the **source** prototype
-  (`clone_error` allocates on `src_proto.or(vm.error_prototype)`), two rows that clone as `{}` today
-  would clone as errors with the source's prototype: `structuredClone(new (class E extends TypeError {})())
-  instanceof E` and `structuredClone(new WebAssembly.CompileError()) instanceof WebAssembly.CompileError`
-  go from `false` (spec-correct, by accident of the `{}`) to `true` (spec: `false`). HTML StructuredDeserialize
-  (§2.7.7) step 22 chooses the prototype **by the serialized name**, from the seven names step 18.2 keeps,
-  never from the source. The rows are read, not probed. **Decided by PM 365 (decision 3)**: E1 takes the
-  by-name rule (§1.6), so both rows stay `false`.
+- **P-1 — three predicates, not one.** Structured clone compares the immediate prototype, IndexedDB walks the
+  chain, the exception text accepts the kind or walks the chain. Three answers to one question.
+- **P-2 — the creation census is wider than the constructors.** The three `WebAssembly.*Error` constructors
+  share `error_ctor_impl`; the Wasm bridge (`wasm_error_to_js_value`) and `Promise.any`
+  (`build_aggregate_error`) allocate errors themselves. Wasm JS API §5.10 Error Objects step 2.1 creates each
+  class as "a new object, implementing the NativeError Object Structure"; PerformPromiseAny (ECMA-262
+  §27.5.4.3.1) steps 5.b.ii.1 and 5.e.vii.1 reject with "a newly created AggregateError object". All three
+  are in E1 (§1.1; OD-3).
+- **P-3 — the precedent for a slot-bearing built-in.** Map / Set allocate their own object
+  (`alloc_keyed_collection`); other ES-core built-ins reuse the `do_new` receiver (§1.2). Which shape is
+  canonical is the native construct umbrella's decision, not E1's.
+- **P-4 — AggregateError is correct only as a prototype object.** Its constructor's `[[Prototype]]` is
+  `Function.prototype`, not %Error% (§20.5.7.2), as for the three Wasm constructors; `Error.prototype` has no
+  `constructor` (§20.5.3.1). Axes A / B, so E2.
+- **P-5 — the JSON reviver walk** visits every non-array object since E0 (#1281), so E1's kind change does not
+  reach it. Kept green by E0's own cell.
+- **P-6 — routing every `[[ErrorData]]` object to `clone_error` needs the by-name rule.** `clone_error` keeps
+  the source prototype, so without §1.6 a subclass instance's clone would be `instanceof` the subclass, where
+  §2.7.7 step 22 chooses by name. Decided by PM 365: the by-name rule is E1's.
+- **P-7 — `ObjectKind::Ordinary` is a fast-path test in five places** (§1.4). An error that stops being
+  `Ordinary` would leave all five.
+- **P-8 — the clone's plain-object walk does not snapshot values.** `clone_properties` snapshots keys, then
+  re-checks ownership and reads each key at its turn (#1142), as §2.7.4 step 28.4.1 does (§1.6).
 
 ### §0.4 Decisions
 
-Rev 1's open decisions, closed by PM 365 (one line each, where it went):
-
-- **OD-1 (the clone's prototype rule, P-6)** → closed: E1 picks the clone's prototype by serialized name
-  through `error_intrinsic_prototype(name)` (§1.6). This is the content Rev 1 listed as option (b).
-- **OD-2 (E0, P-5)** → closed: a standalone prereq, slot `#11-vm-json-internalize-non-array-objects`
-  (registered). Not folded into E1. Its placement was program row E0 until PM 385, which made it an external
-  prereq unit (umbrella §1.1); the edge that remains is umbrella §2's.
-
-Still standing (a designer decision, not a PM one):
-
-- **OD-3 — Wasm in E1 (P-2).** The census puts the Wasm constructors and the Wasm bridge in E1. The
-  alternative — leaving both Wasm paths `Ordinary` — keeps a second representation for objects that have the
-  slot. **Designer decision: include**; listed so the driver can overrule it.
+- **OD-1 / OD-2** — closed: the clone's prototype by serialized name (PM 365, §1.6); E0 landed as #1281.
+- **OD-3 (Wasm in E1)** — include. Leaving the Wasm paths `Ordinary` keeps a second representation for
+  objects that have the slot.
+- **D-1 / D-2 / D-3 (Rev 6)** — no display predicate for the exception text, one formatting rule (§1.9); one
+  predicate for the plain-store group, `has_plain_own_properties`, at all five sites (§1.4); E1a and E1b.
+- **D-4 (Rev 7, the driver's D1)** — the clone's own properties: four names, then one walk shared with plain
+  objects (§1.6). Rung: HTML §2.7.4 step 18.7 leaves it open, then "one issue, one way".
 
 ## §1. Design
 
 **Layering.** Structured clone, the IndexedDB value check and the Wasm error bridge are algorithms over the VM
-object graph (`&mut VmInner`, `ObjectKind`, prototypes) with no engine-independent counterpart to route
-through (the layering question of the clone algorithm itself is `#11-vm-structured-clone-layering-seam`'s);
-E1 changes only how they classify and allocate, and adds no algorithm under `vm/host/`: the one new
-comparison E1 needs on the clone path, step 18.2's `serialized_error_name`, lives in core beside `ErrorName`
-(`vm/globals_errors.rs`, §1.6), and `clone_error`'s change is a `Get(name)`, a call into core and a
-`create_error_object`.
+object graph with no engine-independent counterpart to route through; whether the clone algorithm belongs
+under `vm/host/` is `#11-vm-structured-clone-layering-seam`'s, open. E1 changes how they classify and
+allocate, adds no algorithm under `vm/host/` (step 18.2's comparison lives in core; the error's own-property
+copy shrinks onto the walk already there, §1.6), and adds no API between layers (the condition of PM 3203's
+order).
 
-**ECS.** E1 reads and writes no ECS component: `ObjectKind`, prototypes and properties are VM heap state.
-One cell depends on ECS-backed state without touching it: T-PROMO-UPGRADE (§4.1) reaches `error_entry` with an
-element wrapper, an `ObjectKind::HostObject { entity_bits }` whose identity is `HostData::wrapper_store`, a
-`HashMap<WrapperKey, ObjectId>` (`vm/host_data/mod.rs:138`) that the element's wrapper occupies under
-`WrapperKey::entity(entity, WrapperKind::Node)` (`get_cached_wrapper` / `cache_wrapper`,
-`vm/host_data/engine_feature/object_roots.rs:37` / `:51`, at `f9cf8c40`), and whose upgrade is driven by the element's
-`CustomElementState` component (`elidex-custom-elements`). The fail-safe guard (§1.2) leaves that wrapper's
-kind `HostObject`, so the identity map keeps a branded wrapper and the element's brand-checked accessors keep
-working; overwriting the kind is exactly what would break that (M18).
+**ECS.** E1 reads and writes no ECS component: `ObjectKind`, prototypes and properties are VM heap state. One
+cell depends on ECS-backed state without touching it: T-PROMO-UPGRADE reaches `error_entry` with an element
+wrapper, an `ObjectKind::HostObject` whose identity is the per-VM `wrapper_store` and whose upgrade is driven
+by the element's `CustomElementState` component. The fail-safe guard (§1.2) leaves that wrapper's kind alone.
 
 ### §1.1 Creation census
 
-Found by concept (who allocates an error instance), not by the brief's list:
-`git grep -n 'error_prototype' f9cf8c40 -- crates/script/elidex-js/src ':!crates/script/elidex-js/src/vm/tests'`,
-`git grep -n 'ObjectKind::Error' f9cf8c40 -- crates/`,
-`git grep -n 'error_ctor_impl\|wasm_error_to_js_value\|build_aggregate_error' f9cf8c40 -- crates/script/elidex-js/src`.
+Found by concept (who allocates an error instance): every use of an error prototype outside tests and every
+`ObjectKind::Error` write (§6). Eight creators (verified 2026-12-24 by §6's `error_prototype` command; the
+remaining hits are registration, GC roots, comments and the three recognisers of §1.3).
 
-| Creator | Site | Kind today | E1 |
+| Creator | Site | Kind today | E1b |
 |---|---|---|---|
-| `Error`, `TypeError`, `ReferenceError`, `RangeError`, `SyntaxError`, `URIError` — construct and call mode | `error_entry` `vm/natives.rs:488` → `ensure_instance_or_alloc` `:494-496` | `Ordinary` | `error_receiver` (NEW) |
-| subclass `class E extends TypeError` — `super(...)` reaches the native with the derived frame's `this` | `dispatch_super_inner` in `vm/dispatch_class.rs` → `construct_synchronous` → `error_entry` | `Ordinary` (E.prototype preserved) | same path, promoted in place, prototype untouched |
-| `AggregateError` — construct and call mode | `vm/natives.rs:602`, receiver `:638-640` | `Ordinary` | `error_receiver` (NEW) |
-| `WebAssembly.CompileError` / `LinkError` / `RuntimeError` | `vm/natives.rs:554`, `:569`, `:584` (engine-gated) | `Ordinary` | `error_receiver` (NEW) |
-| engine throw — `VmError` → JS value | `vm_error_to_thrown` `vm/ops.rs:171`, alloc `:201-206` | `Error { name }` | `create_error_object` (NEW); payload dropped |
-| `Promise.any` rejection | `build_aggregate_error` `vm/natives_promise_combinator.rs:258`, alloc `:259-264` | `Ordinary` | `create_error_object` (NEW) |
-| Wasm bridge — engine-thrown Wasm errors | `wasm_error_to_js_value` `vm/host/wasm/errors.rs:179`, alloc `:201-206` | `Ordinary` | `create_error_object` (NEW) |
-| structured clone of an error | `clone_error` (after Slice F), its `match` on the source kind | copies the source kind, on the source prototype | always `create_error_object` (NEW) on `error_intrinsic_prototype(name)` (§1.6); the `Ordinary` arm goes (unreachable after §1.3) |
+| `Error`, `TypeError`, `ReferenceError`, `RangeError`, `SyntaxError`, `URIError` — construct and call mode | `error_entry` → `ensure_instance_or_alloc` | `Ordinary` | `error_receiver` (NEW) |
+| `class E extends TypeError` — `super(...)` reaches the native with the derived frame's receiver | `dispatch_super_inner` → `construct_synchronous` → `error_entry` | `Ordinary`, `E.prototype` kept | same path, promoted in place, prototype untouched |
+| `AggregateError` — construct and call mode | `native_aggregate_error_constructor` | `Ordinary` | `error_receiver` (NEW) |
+| `WebAssembly.CompileError` / `LinkError` / `RuntimeError` | the three `native_wasm_*_error_constructor` | `Ordinary` | `error_receiver` (NEW) |
+| engine throw — `VmError` → JS value | `vm_error_to_thrown` | `Error { name }` | `create_error_object` (NEW); payload dropped |
+| `Promise.any` rejection | `build_aggregate_error` | `Ordinary` | `create_error_object` (NEW) |
+| Wasm bridge | `wasm_error_to_js_value` | `Ordinary` | `create_error_object` (NEW) |
+| structured clone of an error | `clone_error` | copies the source kind, on the source prototype | always `create_error_object` (NEW) on `error_intrinsic_prototype(name)` (§1.6) |
 
-**Not creators of error instances** (checked, no change): `Error.prototype`, `AggregateError.prototype` and
-the Wasm prototypes are ordinary per spec (`vm/globals_errors.rs:34`, `:93`; `vm/host/wasm/errors.rs:103`);
-DOMException (`vm/host/dom_exception.rs:215`, `:309`) is a platform object, §1.5.
+**Not creators** (checked): `Error.prototype`, `AggregateError.prototype` and the Wasm prototypes are ordinary
+per spec; DOMException is a platform object (§1.5).
 
 ### §1.2 Mechanism — how `[[ErrorData]]` reaches a pre-allocated receiver
 
-**What the existing built-ins with internal slots do.** `do_new` allocates the receiver `Ordinary` from
-`ctor.prototype` before the native body runs (`vm/ops.rs:722-729`), and every native constructor with a slot
-**promotes that receiver's kind in place**, leaving its prototype alone (so a subclass keeps
-newTarget.prototype). Census: `git grep -n '\.kind = ObjectKind::' f9cf8c40 -- crates/script/elidex-js/src ':!crates/script/elidex-js/src/vm/tests'`
-→ 41 hits, five of them inside `vm/inner.rs`'s helpers. One mechanism, two spellings:
+`do_new` allocates the receiver `Ordinary` from `ctor.prototype` before the native body runs, and a native
+constructor with a slot promotes that receiver's kind in place, leaving its prototype alone (so a subclass
+keeps newTarget.prototype). `git grep -n '\.kind = ObjectKind::'` outside tests has 42 hits (verified
+2026-12-24): four named helpers in `vm/inner.rs` (`promote_to_string_wrapper`, `promote_to_number_wrapper`,
+`promote_to_date`, `promote_to_boolean_wrapper`), `promote_to_array` in `vm/array_length.rs`, and inline
+writes in the WebIDL constructors and the Promise constructor. E1 uses the named-helper spelling, beside
+`create_date` / `promote_to_date`.
 
-- **Named `VmInner` helpers**, the ES-core built-ins: `promote_to_string_wrapper` (`vm/inner.rs:213`),
-  `promote_to_number_wrapper` (`:234`), `promote_to_date` (`:252`), `promote_to_boolean_wrapper` (`:267`),
-  `promote_to_array` (`:274`), each beside a fresh-allocation sibling (`create_date` `:240`,
-  `create_number_wrapper`, …) for the paths that have no receiver. Callers: `natives_number.rs:47`,
-  `natives_boolean.rs:38`, `natives_string.rs:759`, `natives_date/mod.rs:140`, `natives.rs:715`.
-- **Inline `get_object_mut(id).kind = …`**, in the WebIDL constructors under `vm/host/` (ArrayBuffer
-  `vm/host/array_buffer.rs:507`, Blob, DataView, the observers, the Wasm objects, …) and the Promise
-  constructor (`vm/natives_promise.rs:731`).
-
-Not two mechanisms: both promote the same `do_new` receiver in place. **Canonical form for E1 = the named
-helper**, because the Error family is ES core and its nearest relative is `Date` (`create_date` +
-`promote_to_date`). The inline spelling is a spelling, not a second mechanism; E1 does not touch it (§5,
-hygiene note).
-
-**The design:**
-
-- `VmInner::promote_to_error(obj_id)` (NEW, `vm/inner.rs`, beside `promote_to_date`): sets
-  `ObjectKind::Error` **only if the receiver's kind is `Ordinary`**; any other kind is left as it is (no
-  overwrite, no assert). Fail-safe direction (PM 370): an unknown receiver falls to "not promoted", which is
-  today's behaviour, never to "kind overwritten". Rev 2 asserted `Ordinary` on the premise that no other
-  receiver reaches an error constructor; that premise is false, by two paths:
-  - **(a) custom-element upgrade** (read, not probed). The class chain is validated only at `define`, so
-    after `Object.setPrototypeOf(X, TypeError)` the `construct_synchronous` call in `invoke_upgrade`
-    (`vm/host/custom_elements/upgrade.rs`, `this` = the element wrapper) reaches `error_entry` through
-    `super()` with the element's `HostObject` wrapper as the receiver. Overwriting that kind would orphan the
-    element's HostData identity. E1 keeps base behaviour: the wrapper gets `name` / `message` as today and is
-    not promoted. That base behaviour is **a known deviation**: in HTML §4.13.5 upgrade an element, step 10.3
-    constructs C, whose `super()` reaches %TypeError%, so OrdinaryCreateFromConstructor allocates a fresh
-    object; constructResult is not the element, so step 10.4 throws a TypeError, which the upgrade reaction
-    reports rather than throws (§4.13.6 invoke custom element reactions), and the element is not upgraded.
-    So in the spec `el.name` is `undefined`. Cell T-PROMO-UPGRADE pins the base value; the deviation is
-    `#11-vm-native-ctor-receiver-promotion-admission`'s.
-  - **(b) a second `super()`** in `class E extends TypeError` (probed at `f9cf8c40`, VM P4 scratchpad
-    `isctor/impl/super2-probe.log`): the second `super()` reaches `error_ctor_impl` with the already-initialised
-    receiver, which has own `name` and `message`, where the spec constructs a fresh object (SuperCall step 6
-    Construct, before step 9 BindThisValue; slot-ledger `:293`), and `error_ctor_impl`
-    defines them with the define-new `define_shaped_property`. Base behaviour is a **debug panic** at
-    `vm/shape_ops.rs:30` ("shape_add_transition called for existing key; use shape_reconfigure_transition
-    instead") and, in release, a duplicate own `name` slot (read, not probed). The spec answer is a
-    ReferenceError at BindThisValue. This is a known deviation that **E1 does not change**: the panic is in
-    `error_ctor_impl`'s property definition, which the `Ordinary`-only guard does not touch (on the second call
-    the receiver is already `Error`, so the guard leaves it alone, as base leaves an `Ordinary` alone). E1
-    pins no cell here (a cell would panic in debug builds). Owners (PM 374): `#11-vm-derived-constructor-this-binding`
-    (the double-`super()` repro, a script-reachable debug panic plus a release duplicate own property, carried
-    by that slot's live-ledger pointer row and, on this branch from `7fc0dbac`, by its canonical slot-ledger
-    row; umbrella §5) and `#11-vm-native-ctor-receiver-promotion-admission` (the upgrade-path variant with an own
-    `name` / `message` expando, on its charter). Two variants are unprobed and are E1's first implementation
-    step (§4.0).
-
-  The class — every in-place promotion site (`promote_to_date` / `_number_wrapper` / `_string_wrapper` /
-  `_boolean_wrapper` / `_array`, the inline host promotions, and `promote_to_error`) reached with a receiver
-  that is not a `do_new`-pre-allocated `Ordinary` — is pre-existing and is
-  `#11-vm-native-ctor-receiver-promotion-admission` (registered, PM 370). E1 does not take it (§2).
-- `VmInner::create_error_object(prototype)` (NEW, `vm/inner.rs`, beside `create_date`): allocates an
-  `ObjectKind::Error` — the four engine creators of §1.1 (`vm_error_to_thrown`, `build_aggregate_error`,
-  `wasm_error_to_js_value`, `clone_error`).
-- `error_receiver(ctx, this, prototype) -> ObjectId` (NEW, `vm/natives.rs`): `ensure_instance_or_alloc`
-  then `promote_to_error`. The one receiver step for all ten constructors (`error_entry` ×6, AggregateError,
-  the three Wasm constructors). `error_ctor_impl` stays the init step its docstring says it is
-  (`vm/natives.rs:439-444`). In call mode `ensure_instance_or_alloc` allocates a fresh object with the
-  prototype the caller passed, which is ECMA-262's "If NewTarget is undefined, let newTarget be the active
-  function object" (§20.5.1.1 step 1, §20.5.6.1.1 step 1, §20.5.7.1.1 step 1) as far as E1 can follow it;
-  which prototype that is per constructor is E2's.
+- `promote_to_error` (NEW, `vm/inner.rs`): sets `ObjectKind::Error` **only if the receiver's kind is
+  `Ordinary`**; any other kind is left as it is. Fail-safe (PM 370): an unknown receiver falls to "not
+  promoted", today's behaviour, never to "kind overwritten". Three receivers that are not a fresh object of
+  `do_new`'s reach an error constructor, each until R-JS (its child R-JS-3, native construct umbrella §4.2),
+  after which a native only ever receives a fresh `Ordinary`:
+  - **(a) custom-element upgrade.** After `Object.setPrototypeOf(X, TypeError)`, `invoke_upgrade`'s
+    `construct_synchronous` call reaches `error_entry` through `super()` with the element's `HostObject`
+    wrapper as the receiver. Overwriting that kind would orphan the element's identity. E1 keeps base
+    behaviour (probed, `q2.js`: the upgrade does not throw, `el.tagName` works, `el.name === 'TypeError'`),
+    which is a known deviation: in HTML §4.13.5 *upgrade an element*, step 11.3 constructs C, whose `super()`
+    reaches %TypeError% and creates a fresh object, so step 11.4's SameValue test fails with a TypeError and
+    the element is not upgraded; `el.name` is `undefined`. T-PROMO-UPGRADE pins the base value. R-JS is the PR
+    that turns the cell to the spec outcome and retires M18; the class is
+    `#11-vm-native-ctor-receiver-promotion-admission`'s, which R-NAT closes.
+  - **(b) a second `super()`** in `class E extends TypeError`. The receiver is already initialised, and
+    `error_ctor_impl` defines `name` / `message` with the define-new `define_shaped_property`: a
+    `debug_assert` in `shape_add_transition` in debug builds (read), duplicate own keys in release (probed,
+    `q1.js`: `Object.getOwnPropertyNames` has four entries). The spec answer is a ReferenceError at SuperCall
+    step 9 BindThisValue (§13.3.7.1). E1 does not change it (on the second call the receiver is already
+    `Error`, so the guard leaves it alone) and pins no cell (it would panic in debug builds). Owner:
+    `#11-vm-derived-constructor-this-binding`, closed by R-JS.
+  - **(c) a DOMException, then an error constructor**: `class D extends DOMException` calls `super()`, then
+    `Object.setPrototypeOf(D, TypeError)`, then `super()` again. The receiver is an `Ordinary` with a
+    `dom_exception_states` row (probed, `c.js`), so the guard does promote it: it tags `"[object Error]"` and
+    clones as an error, where main tags `"[object Object]"` and clones a plain object (probed; summary row 1).
+    The spec answer is (b)'s ReferenceError. No cell; R-JS ends it.
+- `create_error_object` (NEW, `vm/inner.rs`, beside `create_date`): allocates an `ObjectKind::Error` on a
+  given prototype — the four engine creators of §1.1.
+- `error_receiver(ctx, this, prototype) -> ObjectId` (NEW, `vm/natives.rs`): `ensure_instance_or_alloc`, then
+  `promote_to_error`. The one receiver step of all ten constructors, and so the one body R-NAT's helper
+  replaces. `error_ctor_impl` stays the init step its docstring says it is. In call mode the fresh object
+  gets the prototype the caller passed, which is "If NewTarget is undefined, let newTarget be the
+  active function object" (§20.5.1.1 step 1, §20.5.6.1.1 step 1, §20.5.7.1.1 step 1) as far as E1 can follow
+  it; which prototype that is per constructor is E2's.
 
 **Order against the spec.** OrdinaryCreateFromConstructor (§10.1.13) with « [[ErrorData]] » is step 2 of each
-constructor, before step 3's `? ToString(message)`. `error_receiver` runs before `error_ctor_impl`, so the
-promotion precedes the ToString. Not observable either way (the receiver is unreachable from the message's
-`toString`), but the code follows the step order. AggregateError's receiver comes after its iterator walk
-today (`vm/natives.rs:614-622`, receiver `:638-640`); that order is SD-3 (§5), unchanged here.
+constructor, before step 3's `? ToString(message)`; `error_receiver` runs before `error_ctor_impl`.
+AggregateError's receiver comes after its iterator walk today; that order is SD-3 (§5), unchanged.
 
-**Subclass.** `class E extends TypeError {}`: `new E('m')` → `do_new` allocates an `Ordinary` with
-`E.prototype` → the derived constructor's `super(...)` passes that object as `receiver`
-(`dispatch_super_inner` in `vm/dispatch_class.rs`) → `error_entry` → `error_receiver` returns it and promotes it. The kind
-changes; `E.prototype` stays. T-SUB-PROTO pins both halves.
+**The payload.** No site reads `name` for behaviour: the throw path writes it, `clone_error` copies it, and
+every other site matches `{ .. }` (§1.3's table). The spec slot carries no value (§20.5.4). A payload on
+constructed errors would be a second source of truth beside the `name` property, which is what
+`Error.prototype.toString` (§20.5.3.4) and HTML step 18.1 read. **The variant becomes payload-free
+`ObjectKind::Error`**, its sites respelled.
 
-**The payload (question 2).** `ObjectKind::Error { name: StringId }` (`vm/object_kind.rs:135`). Every site
-that names the variant, by `git grep -n 'ObjectKind::Error' f9cf8c40 -- crates/`:
+### §1.3 Recognition census
 
-| Site | Reads `name`? |
-|---|---|
-| `vm/ops.rs:202` (write, the throw path) | writes it |
-| `clone_error` (after Slice F) | reads it, only to copy it into the clone's kind |
-| `classify` (after Slice F) | no (`{ .. }`) |
-| `vm/host/indexeddb/value.rs:298` | no (`{ .. }`) |
-| `vm/natives_symbol.rs:284` | no (`{ .. }`) |
-| `vm/gc/trace.rs:556` | no (`{ .. }`; a `StringId`, no GC edge) |
+Every site that names `ObjectKind::Error`, and every site that compares against an error prototype to decide
+"is this an error" (`git grep -n -P 'ObjectKind::Error\b' b79835d35 -- crates/` → 14 lines in 8 files, verified
+2026-12-24, control: the same expression with `Date` finds 8 files; `git grep -n -i -P
+'error_like|is_error\b|isError' b79835d35 -- crates/` outside tests). No crate outside `elidex-js` matches a
+kind.
 
-No site reads the value for behaviour: the only reader copies it. The spec slot carries no value (§20.5.4:
-"whose value is undefined"). Giving constructed errors the payload would mean choosing a value (the
-constructor's name? the subclass's? what `.name` says after a script writes it?), and any choice is a second
-source of truth beside the `name` property, which is what `Error.prototype.toString` (§20.5.3.4) and HTML
-step 18.1 actually read. **Decision: the variant becomes payload-free `ObjectKind::Error`**, its six sites
-respelled. It is E1's (the kind is the recognition token). The own `.name` **property** on instances is
-the E2 half of the same duplication (§0.1; E2 decides, umbrella §4), stated, not fixed here.
+| Site | Today | E1 | Same behaviour for an error after E1? |
+|---|---|---|---|
+| Object.prototype.toString — `native_object_prototype_to_string`'s arm (§20.1.3.6 step 8) | the kind | respelled | now true for every constructed error (summary row 1) |
+| structured clone — `classify`'s `Error` arm | the kind → `CloneKind::Error` | respelled | yes; now reached by constructed errors too |
+| structured clone — the `CloneKind::Ordinary if is_error_like_proto` guard in `clone_recursive`, and `is_error_like_proto` | an `Ordinary` whose immediate prototype is `error_prototype` / `aggregate_error_prototype` | **deleted** | a real error arrives by the kind arm; a forged one becomes a plain object (rows 2-4) |
+| structured clone — `clone_error`'s `match` on the source kind | copies `Error { name }` or `Ordinary` | always `create_error_object`; the `Ordinary` arm goes | §1.6 |
+| IndexedDB — `reject_non_json_storable`'s `Error` arm | the kind → reject | respelled, kept | yes |
+| IndexedDB — the `Kind::Ordinary` branch's `is_error_like` chain walk, and `is_error_like` | an `Ordinary` whose chain reaches either prototype | **deleted** (dead after E1: M12) | rows 10-11 |
+| uncaught-exception text — `is_error_like` in `vm/error.rs`, called by `error_like_text` | the kind, or a chain that reaches `Error.prototype` | **deleted by E1a**; no predicate replaces it, and the caller is renamed `name_message_text` | §1.9 |
+| GC — `trace`'s no-edge arm | shared with `Ordinary` | respelled | yes |
+| `vm_error_to_thrown` | writes the kind | `create_error_object` | — |
 
-### §1.3 Recognition census (question 3)
+The remaining `error_prototype` uses are allocations (§1.1), registration (`register_error_constructors`,
+`install_wasm_error_classes`, DOMException's prototype) and GC roots. `Error.prototype.toString`
+(`native_error_to_string`) checks only "is an Object", as §20.5.3.4 step 2 does. The `is_error` local in
+`vm/host/indexeddb/request.rs` is unrelated. `Error.isError` does not exist (SD-2).
 
-By concept — anything that decides "is this an error" by prototype identity, by an `error_prototype` /
-`aggregate_error_prototype` comparison, or by the kind. Commands: the two in §1.1, plus
-`git grep -n -i 'error_like\|is_error' f9cf8c40 -- crates/script/elidex-js/src ':!crates/script/elidex-js/src/vm/tests'`.
+**HTML structured serialize.** §2.7.4 step 18 is the Error branch, keyed on "has an [[ErrorData]] internal
+slot and value is not a platform object". A value without the slot that is not a platform object, not an
+Array, not callable, not exotic and has no internal slot beyond [[Prototype]], [[Extensible]] and
+[[PrivateElements]] falls to step 25 (the ordinary object): steps 19 and 22-24 are tested first and none
+applies. So `Object.create(Error.prototype)` is an ordinary object, and a subclass instance, a re-prototyped
+error and the Wasm errors are errors.
 
-| Site | Today | E1 |
-|---|---|---|
-| Object.prototype.toString — `native_object_prototype_to_string` `vm/natives_symbol.rs:240`, arm `:284` (§20.1.3.6 step 8) | the kind | unchanged (respelled); now true for every constructed error |
-| structured clone — the `CloneKind::Ordinary if is_error_like_proto` guard arm in `clone_recursive` + `is_error_like_proto` (after Slice F) | the kind (`classify`'s `ObjectKind::Error` arm) **or** an `Ordinary` whose immediate prototype `==` `error_prototype` / `aggregate_error_prototype` | the kind only (§2.7.4 step 18); guard and predicate deleted |
-| structured clone — `clone_error`'s kind copy | copies `Error { name }` or `Ordinary` | always the kind (§1.1) |
-| IndexedDB — `reject_non_json_storable` `vm/host/indexeddb/value.rs:242`: arm `:298` + `Ordinary` branch `:318-323` → `is_error_like` `:363-371` | the kind **or** an `Ordinary` whose chain reaches either prototype | the kind only; the `Ordinary` error branch and `is_error_like` deleted (question 4) |
+### §1.4 Every site that treats `ObjectKind::Ordinary` specially
 
-No other site compares against either prototype: the remaining `error_prototype` hits are allocations
-(§1.1), registration (`vm/globals_errors.rs`, `vm/host/wasm/errors.rs:55-86`, `vm/host/dom_exception.rs:252`)
-and GC roots (`vm/gc/collect.rs:74-75`). The remaining `is_error` hit is an unrelated local
-(`vm/host/indexeddb/request.rs:131`). `Error.prototype.toString` (`vm/natives.rs:402`) checks only "is an
-Object", as §20.5.3.4 step 2 does.
+`git grep -n 'ObjectKind::Ordinary' b79835d35 -- crates/ ':!crates/script/elidex-js/src/vm/tests' |
+/usr/bin/grep -v 'kind: ObjectKind::Ordinary'` → 16 lines (verified 2026-12-24); the excluded form is
+allocation, 169 lines. No file imports the variants by glob or alias (`git grep -n -P
+'\buse\b.*ObjectKind::|ObjectKind as '` → no output; control: the first half with `PropertyValue::` finds the
+import in `vm/shape_ops.rs`), so a site can tell `Ordinary` from
+`Error` only by naming one of them, and this table with §1.3's is the whole population.
 
-**HTML structured serialize.** WHATWG HTML §2.7.4 StructuredSerializeInternal step 18 is the Error branch,
-keyed on "has an [[ErrorData]] internal slot and value is not a platform object"
-(`.claude/tools/webref body html structuredserializeinternal`). A value without the slot that is not a
-platform object, not an Array, not callable, not exotic and has no internal slot beyond [[Prototype]],
-[[Extensible]] and [[PrivateElements]] falls to step 25 (ordinary object): steps 19 and 22-24 are tested
-first and none applies (20-21 are the platform-object steps). So the fake `Object.create(Error.prototype)` is an ordinary object (its
-clone is `{}` on `Object.prototype`), and the subclass instance and the Wasm errors are errors.
+| Site | What `Ordinary` selects | An `Error` today (thrown) | Decision |
+|---|---|---|---|
+| `get` of `OwnKey` (`vm/array_index.rs`) | read the checked slot directly (`resolve_slot`, which calls a getter through `call_getter` since #1283) | general `get_element` by key: same value, second lookup | **group** |
+| `ordered` of `OwnSnapshot` (`vm/array_index.rs`) | `KeySource::Ordinary`: `next_value` reads the slot directly | `KeySource::Exotic`: goes through `OwnKey`'s `get` | **group** |
+| `enumerable_strings` of `OwnSnapshot` (`vm/array_index.rs`) | attributes read from the shape, no descriptor copy | per-key descriptor | **group** |
+| `define_exotic` (`vm/exotic_define.rs`, #1275) | early `Definition::Ordinary` | falls through the window, typed-array, legacy and String-index tests, none of which matches an error, to the same `Definition::Ordinary` | **group** |
+| `define_own_property_or_throw` (`vm/shape_ops.rs`, #1275) | skips `define_exotic` and the descriptor conversion | calls `define_exotic`, same result | **group** |
+| `classify`, `clone_error` (`vm/host/structured_clone.rs`) | plain-object clone / the kind copy | own arm | §1.3 |
+| `reject_non_json_storable` (`vm/host/indexeddb/value.rs`) | walk as a JSON container | own arm (reject) | §1.3; no change |
+| `trace` (`vm/gc/trace.rs`) | no GC edge | same arm | no change |
+| `plain_array_chain` (`vm/ops_element.rs`) | tests the kind of `Object.prototype` itself | not a receiver test | not affected: `Object.prototype` is never an error |
+| six comments (`vm/globals_fundamentals.rs`, `vm/host/dom_exception.rs`, `vm/host/dom_rect.rs`, `vm/host/wasm/namespace.rs`, two in `vm/host/structured_clone.rs`) | — | — | the guard comment goes with the guard (§1.8); the rest describe other objects |
 
-### §1.4 Consumers of the kind change (the sweep that found P-5)
+In tests, one assertion names the kind (`object_alloc_and_access` in `vm/tests/tests_core_eval.rs`, on an
+object it allocates itself): not affected.
 
-E1 moves constructed errors out of `ObjectKind::Ordinary`. Every site whose behaviour depends on a value
-being `Ordinary` sees them move:
-`git grep -n 'ObjectKind::Ordinary' f9cf8c40 -- crates/script/elidex-js/src ':!crates/script/elidex-js/src/vm/tests' | /usr/bin/grep -v 'kind: ObjectKind::Ordinary'`
-→ 10 hits. Five are comments (`vm/globals_fundamentals.rs:262`, moved from `vm/globals.rs:1371` by #592; `vm/host/dom_exception.rs:7`, `vm/host/dom_rect.rs:8`, the guard comment in `clone_recursive`, `vm/host/wasm/namespace.rs:41`). `vm/gc/trace.rs:553` shares `Error`'s arm (no change). `classify`'s
-`Ordinary` arm, `clone_error`'s `Ordinary` arm and `vm/host/indexeddb/value.rs:295` are §1.3's. **`vm/natives_json/parse.rs:444` is P-5** (E0, an external prereq unit; edge: umbrella §2).
-Kind-agnostic paths (property storage, `JSON.stringify`, which branches only on Array / Date / wrappers at
-`vm/natives_json/stringify.rs:63`, `:131`, `:470`, `:547-550`; the JSON shortcut behind worker `postMessage` and
-`history.state`, `vm/host/structured_serialize.rs`) do not branch on `Ordinary`, so an `Error` object takes
-the same path there as today's constructed error.
+**The group.** The five "group" sites ask one question: are this object's own properties exactly its
+`storage`, with the ordinary internal methods (ECMA-262 §10.1)? §20.5.4 says error instances "are ordinary
+objects", and the VM stores nothing of an error outside `storage`. So:
 
-**Consumers of `clone_value`** (`git grep -n 'clone_value(' f9cf8c40 -- crates/script/elidex-js/src ':!crates/script/elidex-js/src/vm/tests'`
-→ the definition and three callers): `structuredClone` (`native_structured_clone`), IndexedDB
-(`value_to_json`, `vm/host/indexeddb/value.rs:382`) and **`window.postMessage`**
-(`native_window_post_message`, `vm/host/pending_tasks.rs:592`). All three see §1.3's classifier change, §1.6's
-prototype rule and §1.6's `name` getter run identically, since they share the one function.
+- `has_plain_own_properties` (NEW), a method of `ObjectKind` (in `vm/ops_property.rs` beside
+  `has_virtual_names`, the existing kind predicate about own properties; not in `vm/object_kind.rs`, which is
+  over 1000 lines): `matches!(self, Self::Ordinary | Self::Error)`. Its docstring states the question above
+  and that the membership is VM-defined: it lists the kinds whose fast path has been checked, not every kind
+  the question is true of.
+- The five sites call it in place of `matches!(…, ObjectKind::Ordinary)`. `Array` keeps its own arm where it
+  has one. One definition, five callers: a later kind joins by one edit.
+- Results do not change, by reading (each fast path is the general path minus tests that cannot match an
+  error) and by the probe (a thrown and a constructed error agree today on for-in, `Object.keys` / `values`
+  / `entries`, spread, `Object.assign`, `getOwnPropertyNames`, `JSON.stringify`, `Object.defineProperty`).
+  T-ENUM and T-DEFINE hold the results; T-GROUP-UNIT holds the membership; §4.3 measures the speed.
+- Other slot-only kinds (Date, RegExp, the Number and Boolean wrappers, Promise, the collections) also answer
+  the question with yes and stay on the general path. Adding them is a speed-only change outside E1; a
+  candidate for the PM, no slot is minted here.
 
-### §1.5 DOMException and the Wasm errors (question 3)
+**Kind-agnostic consumers** (no change): property storage and inline caches (keyed on shapes), `JSON.stringify`
+(branches on Array, Date and the wrappers), the JSON shortcut behind worker `postMessage` and `history.state`
+(`vm/host/structured_serialize.rs`), JSON.parse's `internalize` (P-5).
 
-- **Wasm errors have `[[ErrorData]]`** (Wasm JS API §5.10, quoted in §0.3 P-2). E1 changes their recognition:
-  both Wasm creators are in §1.1 (OD-3). After E1, `Object.prototype.toString.call(new
-  WebAssembly.CompileError())` is `"[object Error]"`; structured clone routes them to `clone_error`, whose
-  prototype is `error_intrinsic_prototype("Error")` (their names are not among step 18.2's seven, §1.6); IndexedDB rejects them like every other error (`DataCloneError`, the v1 JSON-storage
-  stance of `#11-idb-structured-clone-storage`) instead of silently storing `{}`.
-- **DOMException has `[[ErrorData]]`** — a *reading* of Web IDL §3.14.1 DOMException custom bindings
-  (`.claude/tools/webref body webidl js-DOMException-specialness`), whose sentence "It also has [[ErrorData]]
-  and [[Stack]] slots, like all built-in exceptions" has as its literal subject **the interface prototype
-  object** for DOMException (the preceding sentence's subject), not DOMException instances. That instances
-  carry the slot is the reading; E1 changes nothing that depends on it, and the predicate's owner
-  (`#11-vm-error-iserror`) decides it. HTML step 18's "and value is not a
-  platform object" exists for exactly that case: a DOMException serializes by its own [Serializable] steps
-  (Web IDL §4.4 DOMException), never by step 18. **E1 does not change DOMException's recognition**: it stays
-  `Ordinary` with its state in `dom_exception_states` (`vm/host/dom_exception.rs:224`, `:318`), so no E1
-  classifier sees it as an error, which is what step 18 requires. Its slot has no consumer in elidex today
-  (the only spec consumers are toString step 8, which its `@@toStringTag` overrides, and `Error.isError`, which
-  elidex lacks). Modelling it — a "has `[[ErrorData]]`" predicate that admits a platform object, kept apart
-  from step 18's "and not a platform object" — **is a further axis, not taken**. Rev 1 reported it (SR-2);
-  it is chartered in `#11-vm-error-iserror` (PM 370), its consumer (SD-2, §5);
-  `#11-domexception-serializable` owns DOMException's clone (SD-4), not SR-2.
+**Consumers of `clone_value`**: `native_structured_clone`, IndexedDB's `clone_for_storage` and
+`native_window_post_message`. `check_pending_transfer` (a non-empty transfer list) calls `clone_recursive`
+directly for its getters and errors, and discards the graph. All four see §1.3 and §1.6 identically, through
+`clone_recursive` (§6's command).
 
-### §1.6 The clone's prototype, by serialized name (PM 365, Rev 1's OD-1)
+### §1.5 DOMException and the Wasm errors
 
-**Why it is E1's.** §1.3 routes every `[[ErrorData]]` object to `clone_error`, and `clone_error` keeps the
-**source** prototype (`src_proto.or(vm.error_prototype)`). So without this section E1 turns two spec-`false`
-rows true (§0.3 P-6). HTML decides the clone's prototype from the serialized name and from nothing else:
+- **Wasm errors have `[[ErrorData]]`** (P-2). After E1 their toString is `"[object Error]"`, structured clone
+  routes them to `clone_error` (prototype %Error.prototype%: their names are not among step 18.2's seven),
+  and IndexedDB rejects them like every other error.
+- **DOMException**: that its *instances* have `[[ErrorData]]` is a reading of Web IDL §3.14.1 DOMException
+  custom bindings, whose sentence "It also has [[ErrorData]] and [[Stack]] slots, like all built-in
+  exceptions" has the interface prototype object as its literal subject. HTML step 18's "and value is not a
+  platform object" exists for this case: a DOMException serializes by its own [Serializable] steps (Web IDL
+  §4.4), never by step 18. **E1 does not change DOMException's recognition** (§1.2 (c) aside): it stays
+  `Ordinary` with its state in `dom_exception_states`, so no E1 classifier sees it as an error, which is what
+  step 18 requires. A predicate that admits a platform object is `#11-vm-error-iserror`'s (its only consumer,
+  SD-2); DOMException's clone is `#11-domexception-serializable`'s (SD-4).
+
+### §1.6 The clone: prototype by serialized name (PM 365), own properties by D1
+
+HTML decides the clone's prototype from the serialized name and from nothing else:
 
 - StructuredSerializeInternal (§2.7.4) step 18.1 `Let name be ? Get(value, "name")`; step 18.2 "If name is
   not one of "Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", or "URIError",
-  then set name to "Error"" (`.claude/tools/webref body html structuredserializeinternal`).
-- StructuredDeserialize (§2.7.7) step 22 (`serialized.[[Type]]` is "Error"): 22.1 prototype = %Error.prototype%;
-  22.2-22.7 one step per remaining name; 22.9 `OrdinaryObjectCreate(prototype, « [[ErrorData]], [[Stack]] »)`
-  (`.claude/tools/webref body html structureddeserialize`).
+  then set name to "Error"".
+- StructuredDeserialize (§2.7.7) step 22: 22.1 prototype = %Error.prototype%; 22.2-22.7 one step per
+  remaining name; 22.9 `OrdinaryObjectCreate(prototype, « [[ErrorData]], [[Stack]] »)`.
 
 **The design.**
 
-- `ErrorName` (NEW, `vm/globals_errors.rs`): a closed enum of the seven names, which are exactly the seven
-  intrinsics step 22.1-22.7 can name (%Error% and the six NativeErrors), so the enum sits with the intrinsics'
-  owner. No existing type has this set: `VmErrorKind` (`vm/error.rs`) has no `Error` / `EvalError` and carries
-  non-error variants.
-- `serialized_error_name(vm, name: JsValue) -> ErrorName` (NEW, `vm/globals_errors.rs`, beside `ErrorName`)
-  implements step 18.2: a `JsValue::String` whose content is one of the seven gives that name; any other
-  string and any non-String value give `ErrorName::Error` (step 18.2 compares the value, it does not
-  `ToString` it). **Placement (Rev 4, back to core; Rev 3 had put it in `clone_error`'s half)**: E1 must not
-  grow the host clone half, whose placement `#11-vm-structured-clone-layering-seam`'s derivation decides
-  (umbrella §1.2).
-- `VmInner::error_intrinsic_prototype(name: ErrorName) -> Option<ObjectId>` (NEW, `vm/globals_errors.rs`,
-  beside `register_error_constructors`, which owns the intrinsics): an exhaustive `match`, one arm per name
-  (steps 22.1-22.7). **In E1 every arm returns `self.error_prototype`**, which is what %TypeError.prototype%
-  and its siblings *are* in elidex until E2 (and `EvalError` has no intrinsic yet). E2 changes the arms'
-  values and nothing else; the exhaustive `match` makes a forgotten name a compile error. **Realm**: the
-  spec's %Error.prototype% here is read as targetRealm's (the AO creates the value "in targetRealm"; step 22.1
-  does not qualify the intrinsic); reading it from a `VmInner` field is the existing form for every intrinsic (one realm per
-  `VmInner` today), and this method is one more site of the B1 multi-realm rewrite, not a new shape.
-- `clone_error` (after Slice F): (1) `name = vm.get_property_value(src, "name")?`
-  (`get_property_value`, `VmInner`'s method in `vm/shape_ops.rs`, is `Get` §7.3.2, `.claude/tools/webref aoid
-  ecma262 Get`: an accessor's getter runs, an abrupt completion propagates out of `structuredClone`); (2)
-  the core call `serialized_error_name(vm, name)`; (3)
-  `create_error_object(vm.error_intrinsic_prototype(name))` (step 22.9, §1.2); then the memo insertion and
-  the own-property copy as today. The `src_proto` parameter goes, and so does its argument at the
-  `clone_recursive` call site. The name read precedes the allocation, as step 18 precedes step 22.
-- **Not here**: steps 18.3-18.4 (the message by `[[GetOwnProperty]]` + `ToString`), the record's other
-  fields, and the own-property copy that carries `name`, `cause`, `errors` and script-added properties onto
-  the clone — `#11-structured-clone-error-record-fidelity` (registered, PM 365; its decision surface is
-  `#11-vm-structured-clone-layering-seam`'s forum, PM 370; §5). So the clone of a
-  `new AggregateError([], 'm')` keeps its own `name` data property `"AggregateError"` while its prototype is
-  %Error.prototype%; that mismatch is the record-fidelity slot's, not E1's.
-- **The snapshot premise, and the staleness it leaves (record-fidelity's, PM 370).** `clone_ordinary`
-  snapshots an object's `(key, value)` entries before recursing into any of them (its own comment: the
-  recursion takes `&mut vm`), where StructuredSerializeInternal step 28.4 re-checks `! HasOwnProperty(value,
-  key)` and reads `? value.[[Get]](key, value)` per key, after the previous key's serialization. Until E1 no
-  script runs during a clone of an error, so the difference is unobservable through errors; E1's step-18.1
-  `Get(name)` makes it observable: a `name` getter on an error that mutates (or deletes) a later key of an
-  ancestor already snapshotted is not seen by the clone. E1 does not change the snapshot; T-CLONE-NAME-STALE
-  pins today's behaviour as a known deviation owned by `#11-structured-clone-error-record-fidelity`.
+- `ErrorName` (NEW, `vm/globals_errors.rs`): a closed enum of the seven names, the seven intrinsics steps
+  22.1-22.7 can name. No existing type has this set (`VmErrorKind` has no `Error` / `EvalError` and carries
+  non-error variants).
+- `serialized_error_name(vm, name: JsValue) -> ErrorName` (NEW, `vm/globals_errors.rs`): step 18.2. A
+  `JsValue::String` whose content is one of the seven gives that name; any other string and any non-String
+  give the `Error` variant (step 18.2 compares the value, it does not `ToString` it). In core, so E1 adds no
+  algorithm to the host clone file.
+- `error_intrinsic_prototype(name: ErrorName) -> Option<ObjectId>` (NEW, a `VmInner` method in
+  `vm/globals_errors.rs`): an exhaustive `match`, one arm per name. **In E1 every arm returns
+  `self.error_prototype`**, which is what %TypeError.prototype% and its siblings are in elidex until E2. E2
+  changes the arms' values and nothing else. **Realm**: %Error.prototype% is read as targetRealm's; a
+  `VmInner` field is the existing form for every intrinsic (one realm per `VmInner`), and this is one more
+  site of the B1 multi-realm rewrite, not a new shape.
+- `clone_error(vm, src, memo)`, in this order:
+  1. push `src` on the VM stack: the file's rule for a value held across a call. Nothing can collect there
+     today (`gc_enabled` is off inside a native, the script it re-enters included, and `call_dispatch` roots
+     `this`), so removing the push is an equivalent mutant (M26);
+  2. `name = vm.get_property_value(src, "name")?` — `Get` (§7.3.2): a getter runs, its abrupt completion
+     propagates out of the clone;
+  3. `serialized_error_name(vm, name)`;
+  4. if `src` has an own data property `message`, push its value and apply `ToString` to it (steps 18.3-18.4),
+     keeping the attributes read before; an accessor or no `message` gives none. This precedes `dest`, and the
+     push keeps the value alive while `toString` runs page code;
+  5. `create_error_object(vm.error_intrinsic_prototype(name))` (step 22.9);
+  6. `remember(vm, memo, src, new_id)` — **before any child is visited** (CS acceptance condition; today's
+     order);
+  7. **(a)** for each of `name`, `message`, `cause`, `errors`, in that order: `message` is step 4's string with
+     the source's attributes; the other three are taken if `src` has them now as an own data property, enumerable
+     or not, and defined with the source's attributes. `name` is copied only where its value is a String (any
+     other value is left out and does not throw); `cause` and `errors` are cloned recursively. An accessor under
+     one of the four is not copied;
+  8. **(b)** `clone_enumerable_properties(vm, src, new_id, memo, skip)` (NEW, private): what `clone_properties`
+     does after its own `remember` (snapshot the enumerable string keys, then for each re-check ownership, Get,
+     clone, CreateDataProperty), moved into a function that both call. `skip` is the list of names left out of
+     the snapshot: the four here, none for a plain object or an Array. One implementation.
 
-**Observables E1 changes here** (all toward the spec): a subclass instance's clone is not `instanceof` the
-subclass; a `WebAssembly.*Error`'s clone is not `instanceof` its class; an `AggregateError`'s clone is not
-`instanceof AggregateError`; a `name` getter on the source runs once during the clone (and its throw
-propagates). IndexedDB and `window.postMessage` clone through the same function (§1.4), so the getter also
-runs on `store.add` / `put` of an error, before the v1 rejection — as StructuredSerializeForStorage requires —
-and on `postMessage` of an error, whose received clone has the same kind and by-name prototype.
+  The `src_proto` parameter and its two arguments in `clone_recursive` go, and so does today's snapshot of
+  `(key, value, attributes)`. The name read precedes the memo entry, as step 18.1 precedes step 27
+  (`Set memory[value]`): the getter's result is compared, never cloned, so no cycle can pass through it; step 4's result is a string, so none passes
+  through `message` either. Because
+  (b) skips the four, each is defined at most once, whatever a getter does to the source in between.
+- **What of this is VM-defined.** Step 18 requires the name and the message. Step 18.7 says user agents
+  "should attach" any interesting accompanying data and does not say which. So `cause`, `errors`, their
+  attributes, the String-only rule for `name`, all of (b), and the dropping of hidden properties of other names and of Symbol keys are
+  VM-defined, and `clone_error`'s docstring says so. (a) is the set the error constructors define; (b) is what
+  the page would get if the error were a plain object, so a subclass, Wasm or re-prototyped error loses no
+  enumerable property by moving to `clone_error`, accessors under the four names aside (row 2a). `stack` is
+  not filtered: the VM defines none (probed), and one that a script sets is an ordinary property.
+- **The gap to the spec that stays** → `#11-structured-clone-error-record-fidelity`: an accompanying value
+  whose clone throws makes the whole clone throw (N1, N3, N4); the clone's `message` keeps the source's
+  attributes where steps 22.10-22.11 make it writable, non-enumerable and configurable; [[Stack]] (step 18.5);
+  and the clone's own string `name` (a cloned AggregateError has an own `name` `"AggregateError"` on %Error.prototype%).
+- **Nothing is stale.** The walk reads per key (P-8), so an error's `name` getter that writes a later property
+  of the containing object gives `2` (probed with an ordinary getter in its place), §2.7.4 step 28.4.1's answer;
+  with (b), a getter that writes a later property of the error itself gives `2` too (`1` on main).
 
-### §1.7 Touch-time line counts and the in-flight overlap
+**IndexedDB.** `clone_for_storage` clones through `clone_value`, then `reject_non_json_storable` walks the
+clone. After E1 every `[[ErrorData]]` object's clone is `ObjectKind::Error` and is rejected by the kind arm;
+the chain walk is dead (M12) and deleted. No storable type is added: the only value that newly stores is the
+plain-object clone of a row-4 object (summary row 11). The storage format does not change. The message stays
+`reject_unstorable`'s, which already says that storing the type is deferred; its docstring gains "VM-defined",
+and no second message is added (D2). An error whose copied property is uncloneable fails earlier, in
+`clone_value`, with that function's message ("Function could not be cloned.").
 
-Sizes at `f9cf8c40` (`git show f9cf8c40:<path> | wc -l`, paths under `crates/script/elidex-js/src/`):
-`vm/natives.rs` 879, `vm/ops.rs` 893, `vm/inner.rs` 315, `vm/globals_errors.rs` 132,
-`vm/natives_promise_combinator.rs` 570, `vm/host/wasm/errors.rs` 223, `vm/host/indexeddb/value.rs` 464,
-`vm/natives_symbol.rs` 434, `vm/shape_ops.rs` 619 (one docstring line, §1.8), `vm/tests/mod.rs` 203,
-`vm/tests/tests_indexeddb_value.rs` 120, `vm/tests/tests_object_constructor.rs` 154; `vm/tests/tests_error_data.rs`
-(NEW). `vm/host/structured_clone.rs` is 1077, and E1 edits it only after Slice F (§0 prereqs), in F's
-clone-algorithm half (~914 lines per F's row), where E1's net change shrinks the half (the guard arm,
-`is_error_like_proto` and `clone_error`'s `Ordinary` arm go; only the name read and the call into core come,
-`serialized_error_name` itself being in `vm/globals_errors.rs`, §1.6).
-Over 1000 and touched, with their verdicts (per `docs/plans/2026-07-vm-p4-touch-time-split-record.md`,
-`git grep -n 'Not on any watch list and >1000' -- docs/plans/2026-07-vm-p4-touch-time-split-record.md` →
-`:82`, the assignments at `:83-84`):
+### §1.7 Touch-time line counts and in-flight overlap
 
-- **`vm/object_kind.rs` (1645)**: the record assigns its split to **umbrellas 6, 7 and 10**, through the
-  children each mints. E1's edit is the `Error { name: StringId }` → `Error` respelling of one variant
-  (`vm/object_kind.rs:135`), which shrinks the file and grows no arm, so it complies and does not pre-empt that verdict.
-- **`vm/gc/trace.rs` (1255)**: the record assigns it to **umbrellas 7a and 7b**. E1's edit is the
-  `ObjectKind::Error { .. }` → `ObjectKind::Error` respelling in the arm it already shares with `Ordinary`
-  (§1.2's table), net delta 0, no arm grown; it does not pre-empt that verdict.
-- **`vm/tests/tests_custom_elements.rs` (1321)**: not touched; T-PROMO-UPGRADE's harness is written in the
-  new file instead (§4.1).
+Sizes at `b79835d35` (`wc -l`), the files over 850 lines: `vm/natives.rs` 872, `vm/ops.rs` 936,
+`vm/shape_ops.rs` 946, `vm/gc/trace.rs` 924, `vm/host/structured_clone.rs` 911 (E1b shrinks it). The others
+E1 touches are below 700: `vm/inner.rs`, `vm/globals_errors.rs`, `vm/natives_promise_combinator.rs`,
+`vm/host/wasm/errors.rs`, `vm/host/indexeddb/value.rs`, `vm/natives_symbol.rs`, `vm/array_index.rs`,
+`vm/exotic_define.rs`, `vm/ops_property.rs`, `vm/error.rs` (E1a), and the test files of §4.1. None passes 1000
+with E1's change (the largest growth is `vm/natives.rs`, about +15).
 
-**Overlap with in-flight 1aa** (`docs/plans/2026-11-vm-p4-slice-1a-1aa.md` on branch `vm-p4-slice-1a-plan`,
-`git show vm-p4-slice-1a-plan:docs/plans/2026-11-vm-p4-slice-1a-1aa.md`): its change list (§1.7 there) edits
-`op_super_call` / `op_super_call_spread` in `vm/dispatch_class.rs` and registers modules in
-`vm/tests/mod.rs`, and leaves `[[Construct]]` (`construct_synchronous`, marked "unchanged" in its §3 rows) and
-`vm/inner.rs` (read for premises only) untouched; E1 edits neither `dispatch_class.rs` nor
-`construct_synchronous` (it only cites `dispatch_super_inner`), so the overlap is textual (`vm/tests/mod.rs`
-and moved cites), not semantic; whichever lands second re-derives the cites.
+- **`vm/object_kind.rs` (1702)** is the one file over 1000 that E1 touches. Its split is assigned to
+  umbrellas 6, 7 and 10 (`docs/plans/2026-07-vm-p4-touch-time-split-record.md`, the `object_kind.rs` entry).
+  E1b's edit respells one variant, shrinks the file by two lines and grows no arm, so it does not pre-empt
+  that verdict; the new predicate goes to `vm/ops_property.rs` for the same reason.
+- **`vm/tests/tests_custom_elements.rs` (1034)** is not touched: T-PROMO-UPGRADE's harness is in the new file.
 
-**Overlap with in-flight RC-2a** (branch `rc2a-clone-created`, `git diff --stat f9cf8c40...rc2a-clone-created`):
-it edits `vm/host/custom_elements/upgrade.rs` (`invoke_upgrade` among the hunks, which shifts the lines of its
-`construct_synchronous` call — why §1.2 cites that call by function) and registers a module in
-`vm/tests/mod.rs`. E1 edits neither upgrade file; the overlap is textual (`vm/tests/mod.rs` and moved cites),
-not semantic; whichever lands second re-derives the cites.
+**In flight** (re-derive cites on whichever lands second; none shares a decision with E1 except the first):
+
+- **R-JS, then R-NAT** (native construct umbrella). R-JS (children 2 and 3 not landed) ends §1.2's three
+  receiver paths; R-NAT replaces `error_receiver`'s body.
+- **CS's errors-constructor PR** (PM 3203): expected in `vm/natives.rs` / `vm/globals_errors.rs`. Its content
+  is not known to this memo (§7).
+- **The `super` umbrella** (`docs/plans/2026-12-vm-super-properties.md` on its plan branch): E1 edits neither
+  `vm/dispatch_class.rs` nor `construct_synchronous`.
+
+**What E1b's PR corrects in `docs/plans/2026-11-vm-native-construct-contract.md`** (not edited before then):
+§1.2, the `ensure_instance_or_alloc` / `promote_to_*` row ("14 calls", "6 calls": E1b leaves 10 and 7); §4.2's
+DoD, R-JS flips T-PROMO-UPGRADE and retires M18; §4.3 "Deleted", add `error_receiver` and correct the count of
+`.kind =` lines (43 after E1b by §6's command); §4.6, add `error_receiver` to wire #5's zero list; §4.7 (no
+receiver-admission gate, "landed or planned to be deleted"), §5.1's admission row ("a guard that is no longer
+written") and §5.4 ("no guard is written"), the exception PM 3273 gave: one kind test, in one function
+(`promote_to_error`), until R-JS / R-NAT; §5.2, the rows of the two E1 slots; §5.4, the Re-eval note that has
+E1 follow R-NAT and Slice F; §6, E1 lands before R-NAT, M18 is retired by R-JS with T-PROMO-UPGRADE's flip
+instead of withdrawn, the kind is `ObjectKind::Error` without `{ name }`, and "Today's text" becomes the
+landed code; §9.1 steps 11 and 15 and §9.2, E1 does not wait for R-NAT. In
+`docs/plans/2026-11-vm-native-construct-r-js.md`: R-JS-3's cells (§4.3) name T-PROMO-UPGRADE's flip and M18's
+retirement.
 
 ### §1.8 Comments E1 rewrites (stale invariants)
 
-E1's change set includes every comment whose stated invariant E1 makes false (locators at `f9cf8c40`; the
-structured-clone ones are named by function, the pre-split lines only locating them):
+- `vm/host/indexeddb/value.rs`: the comments of the `ObjectKind::Ordinary` arm ("UNLESS it is error-like") and
+  of the `Kind::Ordinary` branch (constructed errors "allocate `Ordinary`") go with the chain walk;
+  `reject_unstorable`'s docstring gains "VM-defined" (§1.6).
+- `build_aggregate_error`'s docstring ("The shape kind remains `Ordinary` …"): rewritten.
+- `vm/host/structured_clone.rs`: the guard comment in `clone_recursive` (deleted with the arm);
+  `clone_error`'s docstring (the payload and source-prototype sentence, the "a defect, slot
+  `#11-vm-native-error-prototypes`" sentence, which E1 fixes, and "`stack` … is deliberately dropped"), its
+  kind-copy comment and its "§20.5.1.1 replicates" comment; the module header's "error snapshots".
+  `error_subclass_proto_preserved`'s "verify the drop of non-standard `stack`" (it verifies no such thing).
+- Three docstrings cite `Get` as §7.3.1; it is §7.3.2: `get_property_value` in `vm/shape_ops.rs` and in
+  `vm/native_context.rs`, and the "`HasProperty` + `Get`" one in `vm/native_context.rs`.
+- `tests_object_constructor.rs`'s "NB: `new Error('e')` tags "[object Object]"" comment, with its assertion
+  (§4.1).
+- E1a: `exception_text`'s and `error_like_text`'s docstrings ("A thrown Error-like object"), and the module
+  comment of `tests_exception_text.rs`.
 
-- `vm/host/indexeddb/value.rs:292-294` ("An ordinary object is JSON-representable UNLESS it is error-like … decided
-  below via `proto`") and `:319-321` (constructed errors "allocate `Ordinary` with an error prototype … detect
-  them by walking the prototype chain"): both go with the `Ordinary` error branch (§1.3).
-- `vm/natives_promise_combinator.rs:251-257`, `build_aggregate_error`'s docstring ("The shape kind remains
-  `Ordinary` … the 'is an error' identity is carried by the prototype chain, not by `ObjectKind::Error`"):
-  rewritten for `create_error_object` (§1.1).
-- Structured clone (after Slice F): the guard-arm comment in `clone_recursive` (`vm/host/structured_clone.rs:124-132`,
-  deleted with the arm), `clone_error`'s docstring ("preserve both the `ObjectKind::Error { name }` payload
-  and the source `.prototype`", `:626-629`) and its kind-copy comment (`:644-647`): rewritten for the
-  payload-free kind and the by-name prototype (§1.2, §1.6).
-- `get_property_value`'s docstring (`vm/shape_ops.rs:606`) cites `Get` as §7.3.1, which is MakeBasicObject;
-  a one-line fix to §7.3.2 (`.claude/tools/webref aoid ecma262 Get`), since §1.6 relies on that function
-  being `Get`.
+### §1.9 The uncaught-exception text needs no error predicate (PR-E1a)
+
+`exception_text` builds the text of an uncaught exception, running no script: the line `report_exception`
+prints, the error `ElidexJsEngine::eval` returns, and the timer drain's line and result. Today a thrown object
+gets the `Error.prototype.toString` form only if `is_error_like` accepts it (the kind, or a chain that reaches
+`Error.prototype`); any other object prints as the `Debug` form of the `VmError`.
+
+**Spec.** HTML §8.1.4.6 *extract error information* step 3 sets the message to "implementation-defined values
+derived from exception": the text is VM-defined, and no clause ties it to `[[ErrorData]]`. The algorithm the
+text imitates, `Error.prototype.toString` (ECMA-262 §20.5.3.4), is generic: step 2 requires only an Object.
+
+**The two candidate programs** (texts read from `error_like_text` / `data_property_text`, not run: the probe
+binary prints its own panic text, not this line):
+
+| Program | Main | Kind only | Rule below |
+|---|---|---|---|
+| `throw Object.create(TypeError.prototype)` | `Uncaught Error` (`name` is the shared prototype's data property; `message` is `""`) | `VmError { kind: ThrowValue(Object(ObjectId(…))), … }` | `Uncaught Error` |
+| `function MyErr(m){ this.message = m; } MyErr.prototype = Object.create(Error.prototype); MyErr.prototype.name = 'MyErr'; throw new MyErr('x')` | `Uncaught MyErr: x` | the `Debug` form | `Uncaught MyErr: x` |
+
+Kind only makes both worse, and the second is worth protecting: it is how code written before class syntax
+defines its own exceptions, the thrown object has no `[[ErrorData]]` by the spec, and this text is all the
+engine reports when a page script dies. A separate display predicate would be a second recogniser.
+
+**Decision (D-1): neither. Format every thrown object by one rule and ask no "is this an error".**
+
+1. A DOMException's text comes from `dom_exception_states`, as today (a state lookup, not a prototype test).
+2. Otherwise read `name` and `message` with `data_property_text` (data properties holding a primitive, own or
+   inherited; no getter, no `ToString` of an object).
+3. Neither is readable → the `Debug` form, as today.
+4. Otherwise `Error.prototype.toString` steps 4 and 6-9: an unreadable `name` is `"Error"`, an unreadable
+   `message` is empty, an empty part is dropped. If nothing is left (`throw {name: ''}`), the `Debug` form.
+
+Reasons, in rank order: the spec leaves the text open and the algorithm imitated has no error test; "one
+issue, one way": `[[ErrorData]]` keeps exactly one recognition, because this site stops being a recogniser; and
+the rule is smaller than what it replaces (`is_error_like` and its chain walk are deleted; `error_like_text`,
+which no longer asks "error-like", is renamed `name_message_text`). What changes: a thrown non-error with a
+readable `name` or `message` prints it instead of the `Debug` form (`throw {message: 'x'}` → `Uncaught Error:
+x`, `throw Math.max` → `Uncaught max`). `throw function f(){}` stays the `Debug` form: an ordinary function has
+no `name` in this VM (probed; `#11-vm-ordinary-function-name-length`).
 
 ## §2. Edge density, derived from the cell bodies
 
-Criterion (the IsConstructor memo's §2, `docs/plans/2026-11-vm-isconstructor-check.md`): an axis is
-evidenced only by a failure that occurs while the others pass. The base-tree evidence is from the probes
-(*probe* rows of §4.1); the "fails alone" column is **derived from the §4.1 cell bodies**, not run — the
-post-implementation mutant run records the measured result.
+Criterion: an axis is evidenced only by a failure that occurs while the others pass. Base evidence is from
+the probes; the "fails alone" column is derived from the §4.1 cell bodies, and the post-implementation mutant
+run records the measured result.
 
-- **C1, creation** — every `[[ErrorData]]` creator makes the kind. Base evidence: the thrown-error toString
-  cell passes while every constructed-error cell fails (probe `e1-probe.log`), with the classifier (toString's
-  kind arm) correct. Mutants M1-M7, M9, M19.
-- **C2, recognition** — every classifier keys on the kind. Evidence: with C1 fixed and the structured-clone
-  guard kept (M8), T-CLONE-FAKE and T-IDB-FAKE fail while every T-TAG cell passes. Mutants M8, M10, M11.
-- **B-clone, the clone's prototype by serialized name** (§1.6; axis B's clone site, moved from E2 by PM 365).
-  Evidence: with C1 and C2 fixed and `clone_error` keeping `src_proto` (M13), the prototype rows of
-  T-CLONE-SUB, T-CLONE-AGG and T-CLONE-WASM fail while every T-TAG, T-CLONE-KIND and T-CLONE-FAKE cell
-  passes. Mutants M13, M15, M16, M17. **B-clone includes the step-18.1 / 18.2 name read** (M15 `Get` vs own data
-  property, M16 no `ToString`), PM 370: the name is the input of the by-name rule, so it is not a fourth axis.
-- **Receiver admission — a fourth axis, not absorbed** (PM 370). M18 (promote unconditionally) fails
-  T-PROMO-UPGRADE while every other cell passes, so it is an axis of its own. E1 does not take it: E1's stance
-  is fail-safe (`Ordinary` only, base behaviour on both non-`Ordinary` paths, §1.2), and T-PROMO-UPGRADE pins
-  that stance on path (a) (path (b) carries no cell, §1.2); the class is
-  `#11-vm-native-ctor-receiver-promotion-admission`'s.
+**Coupled invariants** (each one the design satisfies, then each pair's meeting point):
 
-**The pairs.** Every pair of the four, with the site they share (if any) and the mutant pair that separates
-them:
+- **C1, creation** — every `[[ErrorData]]` creator makes the kind. Mutants M1-M7, M9, M19.
+- **C2, recognition** — every classifier keys on the kind. Mutants M8, M10, M11.
+- **B-clone, the clone's prototype by serialized name** — including the step-18.1 / 18.2 name read (PM 370).
+  Mutants M13, M15, M16, M17.
+- **Own properties of the clone (D1)** — four names, then the plain object's walk without them. Mutants
+  M22-M24, M27-M31.
+- **Memo order** — the clone's memo entry exists before any child of the error is visited, and after the
+  name read. Mutants M20, M25.
+- **Receiver admission** — an axis that E1 pins and does not take (PM 370). Mutant M18.
+- **Text (E1a)** — the uncaught-exception line depends on no error test. Mutants MT1-MT4. Shares no site with
+  the others; that is why it is its own PR.
+- **Not axes**: the payload removal (no site reads the value) and the plain-store group (result-equivalent
+  by construction; M21 is killed at unit level only).
 
-- **C1 × C2** — share no site (C1 is at the creators, C2 at the classifiers); they meet only through the kind
-  value. M1 (no promotion → T-TAG fails, T-CLONE-FAKE passes, the guard being gone) vs M8 (guard kept →
-  T-CLONE-FAKE fails, T-TAG passes).
-- **C1 × B-clone** — meet at one call inside `clone_error`: `create_error_object` (C1: the clone has the kind)
-  on `error_intrinsic_prototype(name)` (B-clone: the prototype by name). M9 (allocates `Ordinary`, prototype
-  rule kept → T-CLONE-KIND fails, the prototype rows pass) vs M13 (keeps `src_proto`, kind kept → the
-  prototype rows fail, T-CLONE-KIND passes).
-- **C1 × receiver admission** — meet at `promote_to_error` (C1: it makes the kind; admission: its `Ordinary`
-  test). M1 (no promotion → T-TAG fails, T-PROMO-UPGRADE passes, the wrapper being left alone either way) vs
-  M18 (promotes every kind → T-PROMO-UPGRADE fails, T-TAG passes).
-- **C2 × B-clone** — share no site (C2 is the `clone_recursive` guard and IndexedDB's branch, B-clone is inside
-  `clone_error`). M8 (→ T-CLONE-FAKE fails, the prototype rows pass: the subclass instance reaches
-  `clone_error` by `classify`'s kind arm) vs M13 (→ the prototype rows fail, T-CLONE-FAKE passes).
-- **C2 × receiver admission** and **B-clone × receiver admission** — share no site; M8 / M13 vs M18 separate
-  them as above.
+| Pair | Where they meet | Separated by |
+|---|---|---|
+| C1 × C2 | no shared site; only through the kind value | M1 (T-TAG fails, T-CLONE-FAKE passes) vs M8 (the reverse) |
+| C1 × B-clone | one call in `clone_error`: `create_error_object` on `error_intrinsic_prototype(name)` | M9 (T-CLONE-KIND fails, prototype rows pass) vs M13 (the reverse) |
+| C1 × receiver admission | `promote_to_error`: it makes the kind, and tests `Ordinary` | M1 (T-TAG fails, T-PROMO-UPGRADE passes) vs M18 (the reverse) |
+| C2 × B-clone | no shared site (`clone_recursive`'s guard and IndexedDB's branch vs inside `clone_error`) | M8 vs M13 |
+| B-clone × memo order | `clone_error`'s steps 2 and 6: the `Get` runs script before the memo entry exists | M15 (T-CLONE-NAME-GET fails, T-CLONE-MEMO passes) vs M20 (the reverse) |
+| C1 × own properties | a subclass, Wasm or re-prototyped error moves from the plain walk to `clone_error`, so what it keeps and what throws is now (a) + (b)'s | M1 (T-TAG fails; T-CLONE-OWN's subclass rows but 8 pass) vs M22 (the reverse) |
+| own properties × B-clone, × memo order | `clone_error`'s steps 2, 4, 7, 8: `name` is read by Get for the prototype and as a data property for the copy; (a) and (b) recurse after the memo entry | M13 / M20 vs M23 / M24 |
+| C1 × memo order | a constructed error now reaches `clone_error`, so its cycles depend on `remember` there instead of in `clone_properties` | M1 (T-TAG fails; T-CLONE-MEMO's identity rows pass through the plain walk) vs M20, M25 |
+| C1 × the group | `promote_to_error` moves an object out of `Ordinary`; the predicate keeps it on the fast paths | T-ENUM / T-DEFINE (results), T-GROUP-UNIT (membership) |
+| C2 × IndexedDB's storable set | the kind arm is the only rejection left | M10 (the `err:` row) vs M8 (T-IDB-FAKE) |
+| receiver admission × C2, × B-clone, × own properties, × memo order; C2 × own properties | no shared site | M18 vs M8 / M13 / M22 / M20 |
+| text × every other | no shared site (E1a) | MT1-MT4 fail only `tests_exception_text.rs` cells |
 
-| Mutant | Cells it fails (derived from the cell bodies) | Fails alone? (derived; the run records it) | Axis |
-|---|---|---|---|
-| M3 promotion keyed on the receiver's prototype being `error_prototype` / `aggregate_error_prototype` | T-TAG subclass rows, T-WASM constructor rows, T-CLONE-SUB, T-IDB-SUB | yes | C1 |
-| M19 `vm_error_to_thrown` allocates `Ordinary` | T-TAG-CTL thrown row, T-CLONE-THROWN | yes | C1 (the throw path is a creator) |
-| M8 structured clone keeps `CloneKind::Ordinary if is_error_like_proto` | T-CLONE-FAKE, T-IDB-FAKE | yes | C2 |
-| M9 `clone_error` allocates `Ordinary` | T-CLONE-KIND; the existing `err:` row of `add_value_with_cloneable_non_json_type_throws_data_clone_error` (`vm/tests/tests_indexeddb_events.rs:560`), once IDB's prototype branch is gone | yes | C1 (`clone_error` is a creator) |
-| M13 `clone_error` keeps `src_proto` | the prototype rows of T-CLONE-SUB, T-CLONE-AGG, T-CLONE-WASM | yes | B-clone |
-| M18 `promote_to_error` promotes every receiver kind | T-PROMO-UPGRADE | yes | receiver admission (not E1's; pinned) |
-
-The payload removal adds no axis: no site reads the value (§1.2), so no cell can fail on it. The IDB
-prototype branch adds none either: it becomes unreachable (§4.2 M12).
-
-**Three axes E1 takes (C1, C2, B-clone), and one it pins but does not take (receiver admission).** Rev 1's third candidate, the JSON consumer (P-5), is E0's, not
-E1's (PM 365). The third axis here is the one PM 365 placed in E1; it is not a further axis beyond that
-decision. **E1 is a terminal unit**, on three grounds: PM 365 placed the three axes in one PR (decision 3
-put B-clone beside C); the base case of CLAUDE.md "Edge-dense work" (c), a plan-reviewed, narrowly scoped
-slice under an approved umbrella (`docs/plans/2026-11-vm-native-error-program.md`); and two real
-dependencies between the axes:
-
-- **C1 needs B-clone** (P-6): once the kind is made, `classify`'s existing `ObjectKind::Error` arm already
-  routes subclass and Wasm instances to `clone_error`, which without B-clone keeps the source prototype and
-  turns the two P-6 rows spec-wrong.
-- **C2 needs C1**: C2 alone makes every constructed error unclonable as an error (the kind it keys on does
-  not exist yet), a regression of `error_subclass_proto_preserved` (`vm/tests/tests_structured_clone.rs:171`).
-
-**Re-slice trigger**: the post-implementation run finds a mutant that fails alone and breaks an invariant
-neither C1, C2 nor B-clone owns, other than receiver admission (M18, pinned and slotted above).
+**E1b is a terminal unit** of four taken axes plus the memo order: PM 365 placed B-clone beside C, D1 the own
+properties; it is a plan-reviewed slice under an approved umbrella; and the axes depend on each other. **C1
+needs both clone rules**: once the kind is made, `classify`'s arm routes subclass and Wasm instances to
+`clone_error`, which today keeps the source prototype (P-6) and copies hidden and Symbol-keyed values, so a
+function there would newly throw. **C2 needs C1** (alone it makes every constructed error unclonable as an
+error, a regression of `error_subclass_proto_preserved`). **Re-slice trigger**: the mutant run finds a mutant
+that fails alone and breaks an invariant none of these owns, other than receiver admission.
 
 ## §3. Spec coverage map
 
-Section numbers from `.claude/tools/webref aoid ecma262 <AO>` / `.claude/tools/webref heading ecma262 20.5`
-/ `.claude/tools/webref heading ecma262 5.2.4` (Throw) / `.claude/tools/webref dfn html <AO>`; step text from `.claude/tools/webref body <spec> <anchor-or-AO>`.
-Skeleton and breadth verdict: `.claude/tools/webref coverage-map ecma262 20.5.1.1 ecma262 20.5.6.1.1 ecma262 20.5.7.1.1 ecma262 20.1.3.6 ecma262 10.1.13 ecma262 PerformPromiseAny ecma262 5.2.4.2 html 2.7.4 html 2.7.7`
-→ (verdict 1, the requested skeleton) "**Breadth (requested)**: spec=2 (ecma262, html), step=9 entries" and
-"**Split decision**: ok → single PR scope" (verified 2026-11-05, re-run at `f9cf8c40`, with §5.2.4.2 Throw, the table's
-row for the engine throw, now among the requested clauses). The Wasm JS API and
-IndexedDB rows are labels the preflight does not resolve (it warns and skips them); their numbers come from
-`.claude/tools/webref heading wasm-js-api-2 5.10` and `.claude/tools/webref dfn IndexedDB-3 clone`.
-**Breadth.** Verdict 2, the plan-review preflight over this table:
-`python3 .claude/skills/elidex-plan-review/preflight.py docs/plans/2026-11-vm-native-error-e1-errordata.md`
-→ "unique specs (K): 5 (ecma262, html, webidl, <IndexedDB>, <Wasm JS API>)", "split decision:
-SPLIT-RECOMMENDED (K>=4 or M>=20)". The two verdicts differ because verdict 1 counts only the requested
-clauses and verdict 2 counts every row's spec. The three extra specs are not
-extra subsystems: the IndexedDB row is the consumer of HTML's algorithm (it touches only the classifier the
-HTML row already owns), the Wasm JS API row says which objects the ECMA-262 creation rows cover, and the Web
-IDL row touches nothing (it records why DOMException is left alone). The split verdict is §2's, by measured
-axes, not by spec count.
+Numbers from `.claude/tools/webref` `aoid` / `heading` / `dfn`, step text from `body` (§6 lists the commands,
+re-run on 2026-12-24). The preflight counts K = 5 specs and recommends a split; the three extra specs are not
+extra subsystems (IndexedDB consumes HTML's algorithm, the Wasm JS API row says which objects the ECMA-262
+creation rows cover, the Web IDL row touches nothing), and the split actually taken is §2's, by measured axes.
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| ECMA-262 §20.5.1.1 Error ( message [ , options ] ) | 1-2 | NewTarget undefined → active function; OrdinaryCreateFromConstructor with « [[ErrorData]] » | `error_entry` `vm/natives.rs:488` → `error_receiver` (NEW) | ✓ both modes | yes — any newTarget, any message |
-| ECMA-262 §20.5.6.1.1 NativeError ( message [ , options ] ) | 1-2 | same, ×5 (EvalError absent: E2) | `vm/natives.rs:508-546` → `error_entry` | ✓ the five that exist | yes |
-| ECMA-262 §20.5.7.1.1 AggregateError ( errors, message [ , options ] ) | 1-2 | same | `vm/natives.rs:602`, receiver `:638-640` → `error_receiver` (NEW) | ✓ | yes |
-| ECMA-262 §10.1.13 OrdinaryCreateFromConstructor ( ctor, intrinsicDefaultProto [ , internalSlotsList ] ) | 2 (prototype, do_new's pre-allocation), 3-5 (slots, promote_to_error) | the slot list « [[ErrorData]] » on the object whose prototype came from newTarget (subclass included) | `do_new` pre-allocation `vm/ops.rs:722-729` (step 2) + `promote_to_error` (NEW; steps 3-5) | ✓ construct, call, super | yes — `class E extends TypeError` |
-| ECMA-262 §5.2.4.2 Throw | — | "throw a TypeError exception" ≡ ThrowCompletion(a newly created TypeError object): the engine-thrown error is an [[ErrorData]] object | `vm_error_to_thrown` `vm/ops.rs:171`, alloc `:201-206` → `create_error_object` (NEW) | ✓ every `VmErrorKind` | yes — any operation that throws |
-| ECMA-262 §20.5.4 Properties of Error Instances | — | instances have [[ErrorData]] (value undefined); the prototypes do not (§20.5.3) | `ObjectKind::Error` payload dropped, `vm/object_kind.rs:135` | ✓ | no |
-| ECMA-262 §27.5.4.3.1 PerformPromiseAny ( iteratorRecord, ctor, resultCapability, promiseResolve ) | 5.b.ii.1, 5.e.vii.1 | "a newly created AggregateError object" | `build_aggregate_error` `vm/natives_promise_combinator.rs:258` → `create_error_object` (NEW) | ✓ both rejection points share the builder | yes — every input rejects |
-| ECMA-262 §20.1.3.6 Object.prototype.toString ( ) | 8 | [[ErrorData]] → "Error" (step 15-16 tag override unchanged) | `vm/natives_symbol.rs:284` | ✓ | yes |
-| WHATWG HTML §2.7.4 StructuredSerializeInternal ( value, forStorage [ , memory ] ) | 18, 18.1-18.2 | [[ErrorData]] and not a platform object → Error record; otherwise (no other step applying: 19, 22-24) step 25, the ordinary object. 18.1 `? Get(value, "name")`; 18.2 any value outside the seven names → "Error" (18.3-18.7: `#11-structured-clone-error-record-fidelity`) | `clone_recursive` guard arm deleted, `classify`; the name read in `clone_error` (all after Slice F), calling `serialized_error_name` (NEW, `vm/globals_errors.rs`) | ✓ fake error, subclass, Wasm, AggregateError, thrown; the seven names, any other string, a non-String, a getter, a throwing getter | yes — `structuredClone(x)`, the source's `name` |
-| WHATWG HTML §2.7.7 StructuredDeserialize ( serialized, targetRealm [ , memory ] ) | 22.1-22.7, 22.9 | prototype by serialized name (one step per name, %Error.prototype% otherwise); OrdinaryObjectCreate(prototype, « [[ErrorData]], [[Stack]] ») — the clone has the slot | `clone_error` → `error_intrinsic_prototype` (NEW, `vm/globals_errors.rs`; every arm `error_prototype` until E2) → `create_error_object` (NEW) | ✓ seven arms, exhaustive `match` | yes |
-| WHATWG HTML §2.7.6 StructuredSerializeForStorage ( value ) | — | IndexedDB's clone serializes through the same algorithm; v1 then rejects every Error record (JSON storage) | `vm/host/indexeddb/value.rs:298` (kept), `:318-323` + `:363-371` (deleted) | ✓ | yes — `store.add(x)` |
-| IndexedDB §5.11 Clone a value | 3-4 | StructuredSerializeForStorage then StructuredDeserialize — one classifier, structured clone's | `value_to_json` → `clone_value` `vm/host/indexeddb/value.rs:382` | ✓ | yes |
-| Wasm JS API §5.10 Error Objects | 2.1 | each class implements the NativeError Object Structure → instances have [[ErrorData]] | `vm/natives.rs:554`, `:569`, `:584`; `vm/host/wasm/errors.rs:201-206` | ✓ three classes, both paths | yes |
-| Web IDL §3.14.1 DOMException custom bindings | — | that DOMException *instances* have [[ErrorData]] is a **reading** (§1.5: the sentence's literal subject is the interface prototype object); either way a platform object, never step 18 — **unchanged by E1** (§1.5, §5) | none | ✓ (no touch) | yes |
+| ECMA-262 §20.5.1.1 Error ( message [ , options ] ) | 1-2 | NewTarget undefined → active function; OrdinaryCreateFromConstructor with « [[ErrorData]] » | `error_entry` → `error_receiver` (NEW) | ✓ both modes | yes — any newTarget, any message |
+| ECMA-262 §20.5.6.1.1 NativeError ( message [ , options ] ) | 1-2 | same, ×5 (EvalError absent: E2) | the five native constructors → `error_entry` | ✓ the five that exist | yes |
+| ECMA-262 §20.5.7.1.1 AggregateError ( errors, message [ , options ] ) | 1-2 | same | `native_aggregate_error_constructor` → `error_receiver` (NEW) | ✓ | yes |
+| ECMA-262 §10.1.13 OrdinaryCreateFromConstructor ( ctor, intrinsicDefaultProto [ , internalSlotsList ] ) | 2, 3-5 | the slot list « [[ErrorData]] » on the object whose prototype came from newTarget (subclass included) | `new_receiver` (step 2) + `promote_to_error` (NEW; steps 3-5) | ✓ construct, call, super | yes — `class E extends TypeError` |
+| ECMA-262 §5.2.4.2 Throw | — | "throw a TypeError exception" creates an [[ErrorData]] object | `vm_error_to_thrown` → `create_error_object` (NEW) | ✓ every `VmErrorKind` | yes — any operation that throws |
+| ECMA-262 §20.5.4 Properties of Error Instances | — | instances are ordinary objects with [[ErrorData]] (value undefined); the prototypes have none (§20.5.3) | the payload-free variant; `has_plain_own_properties` (NEW) | ✓ | no |
+| ECMA-262 §27.5.4.3.1 PerformPromiseAny ( iteratorRecord, ctor, resultCapability, promiseResolve ) | 5.b.ii.1, 5.e.vii.1 | "a newly created AggregateError object" | `build_aggregate_error` → `create_error_object` (NEW) | ✓ both rejection points share the builder | yes — every input rejects |
+| ECMA-262 §20.1.3.6 Object.prototype.toString ( ) | 8 | [[ErrorData]] → "Error" (steps 15-16's tag override unchanged) | `native_object_prototype_to_string` | ✓ | yes |
+| ECMA-262 §20.5.3.4 Error.prototype.toString ( ) | 2, 4, 6-9 | generic over any Object; the default name; empty parts dropped — imitated without script by the report text (E1a) | `exception_text`, `name_message_text` (`error_like_text`, renamed by E1a) | ✓ readable / unreadable × name / message | yes — any thrown value |
+| ECMA-262 §7.3.25 CopyDataProperties ( target, source, excludedItems ) | — | spread of an error: own enumerable keys, each by Get | `OwnSnapshot`'s `ordered` / `next_value_excluding`, through the predicate | ✓ constructed, subclass, thrown, clone | yes |
+| ECMA-262 §7.3.23 EnumerableOwnProperties ( obj, kind ) | — | `Object.keys` / `values` / `entries` of an error | `OwnSnapshot`'s `enumerable_strings`, through the predicate | ✓ | yes |
+| ECMA-262 §10.1.6.1 OrdinaryDefineOwnProperty ( obj, propertyKey, propertyDesc ) | — | an error is an ordinary object: no exotic definition step applies | `define_exotic`, `define_own_property_or_throw`, through the predicate | ✓ data, accessor, refusal, class field | yes |
+| WHATWG HTML §2.7.4 StructuredSerializeInternal ( value, forStorage [ , memory ] ) | 18, 18.1-18.4, 18.7, 25, 27, 28.4.1 | [[ErrorData]] and not a platform object → Error record; otherwise step 25. 18.1 `? Get(value, "name")`; 18.2 any value outside the seven names → "Error". 27: the memory entry, after the name read. 28.4.1: a plain object's values are read per key. 18.7: which accompanying data is attached is VM-defined (18.3-18.4: an accessor `message` gives none, a data one its `ToString`; 18.5-18.6: `#11-structured-clone-error-record-fidelity`) | `clone_recursive` guard deleted, `classify`, `clone_error`, calling `serialized_error_name` (NEW) and `clone_enumerable_properties` (NEW, shared with `clone_properties`) | ✓ forged, subclass, re-prototyped, Wasm, AggregateError, thrown; own property hidden / Symbol-keyed / accessor / enumerable data; the seven names, another string, a non-String, a getter, a throwing getter; cycle, duplicate | yes — `structuredClone(x)`, the source's `name` |
+| WHATWG HTML §2.7.7 StructuredDeserialize ( serialized, targetRealm [ , memory ] ) | 22.1-22.7, 22.9 | prototype by serialized name; OrdinaryObjectCreate(prototype, « [[ErrorData]], [[Stack]] ») | `clone_error` → `error_intrinsic_prototype` (NEW; every arm `error_prototype` until E2) → `create_error_object` (NEW) | ✓ seven arms, exhaustive `match` | yes |
+| WHATWG HTML §2.7.6 StructuredSerializeForStorage ( value ) | — | IndexedDB serializes through the same algorithm; v1 then rejects every Error record | `reject_non_json_storable`: the kind arm kept, the chain walk deleted | ✓ | yes — `store.add(x)`, `cursor.update(x)` |
+| WHATWG HTML §8.1.4.6 Runtime script errors | extract error information 3 | the message is implementation-defined: the text format is VM-defined | `exception_text` (E1a) | ✓ | yes |
+| IndexedDB §5.11 Clone a value | 3-4 | StructuredSerializeForStorage then StructuredDeserialize — one classifier, structured clone's | `clone_for_storage` → `clone_value` | ✓ | yes |
+| Wasm JS API §5.10 Error Objects | 2.1 | each class implements the NativeError Object Structure → instances have [[ErrorData]] | the three Wasm constructors; `wasm_error_to_js_value` | ✓ three classes, both paths | yes |
+| Web IDL §3.14.1 DOMException custom bindings | — | that DOMException instances have [[ErrorData]] is a reading (§1.5); a platform object, never step 18 — unchanged by E1 | none | ✓ (no touch) | yes |
 
 ### §3.1 User-input audit
 
-Every input is script-controlled: the constructor's newTarget (any subclass), the message, the value handed
-to `structuredClone` and to `IDBObjectStore.add` / `put` (any object, any prototype, including one forged
-from `Object.create(Error.prototype)`), and the inputs whose rejection `Promise.any` aggregates. After E1 the
-error/not-error decision depends only on how the object was created, never on a prototype the script can
-choose, so a forged prototype can no longer make a plain object clone or store as an error, and a subclass
-can no longer make an error clone as `{}`.
+Every input is script-controlled: the constructor's newTarget, the message, the value handed to
+`structuredClone`, `postMessage`, `IDBObjectStore.add` / `put` and `IDBCursor.update` (any object, any
+prototype), the inputs `Promise.any` aggregates, and any thrown value. After E1 the error / not-error decision
+depends only on how the object was created, never on a prototype the script can choose. Script that E1 newly
+runs: in `clone_error`, a `name` getter, a `message`'s `toString`, enumerable accessors of other names and getters inside a hidden
+`cause` / `errors` (§1.6 steps 2, 4, 8 and 7), which may throw, change the graph being cloned or drop the last
+reference to the error; steps 1 and 6 are what holds then. The report text keeps running none.
 
 ## §4. Tests
 
-### §4.0 First implementation step: probe the two unprobed variants (PM 374)
+### §4.0 The two variants PM 374 asked to probe first — done on the release binary
 
-Before any E1 code is written, at E1's implementation start (on E1's base), probe:
-
-- **(i)** `this.message = …` before `super()` in `class E extends TypeError` (no TDZ check on `this` before
-  `super()`, `#11-vm-derived-constructor-this-binding`), then `new E()`;
-- **(ii)** an upgrade-path element with an own `name` / `message` expando set before
-  `customElements.upgrade(el)`, with `X` re-prototyped to `TypeError` (T-PROMO-UPGRADE's setup plus the
-  expando).
-
-Either may reach the same `define_shaped_property` debug panic as path (b) (§1.2). If either panics, the repro
-goes to the PM before E1 proceeds; neither variant is E1's to fix (owners: §1.2).
+- **(i)** `this.message = …` before `super()` in `class E extends TypeError`: ReferenceError (`q1.js`). Closed.
+- **(ii)** `customElements.upgrade(el)` with `X` re-prototyped to `TypeError` and own `name` / `message`
+  expandos on `el` (`q3.js`): in release `name` is duplicated, as on path (b); in debug `shape_add_transition`'s
+  `debug_assert` should panic (not run). Reported with Rev 6; §1.2's owners fix it; no cell sets an expando.
 
 ### §4.1 Cells
 
-New file `crates/script/elidex-js/src/vm/tests/tests_error_data.rs` (NEW), `#![cfg(feature = "engine")]`
-like `tests_object_constructor.rs` (Object.prototype.toString needs the `engine` globals), registered in
-`vm/tests/mod.rs` (203 lines). Helpers: `super::helpers::{eval_bool, eval_string}` and
-`super::eval_global_string` (the microtask-drained global read `tests_promise.rs` uses). The IDB cells go in
-`vm/tests/tests_indexeddb_value.rs` (120 lines; its charter is "which JS values may cross into the
-backend"), on its `with_vm` harness. Base values marked *probe* are from `e1-probe.log` at `145927c9`; the
-rest are read, not probed. T-PROMO-UPGRADE needs a bound document: it uses a local harness of the
-shape `vm/tests/tests_custom_elements.rs`'s `build_doc` / `run` (`test_helpers::bind_vm`), written in
-`tests_error_data.rs`, not added to that file (1321 lines at `f9cf8c40`; §1.7).
+E1b: new file `vm/tests/tests_error_data.rs` (NEW), `#![cfg(feature = "engine")]`, registered in
+`vm/tests/mod.rs`; helpers `eval_bool`, `eval_string`, `eval_global_string` from `vm/tests/helpers.rs`. The
+IDB cells go in `vm/tests/tests_indexeddb_value.rs` on its `with_vm` harness. T-PROMO-UPGRADE needs a bound
+document: a local harness of the shape of `tests_custom_elements.rs`'s `build_doc` / `run`, written in the new
+file. E1a: `vm/tests/tests_exception_text.rs`. Base values marked *probed* are from §0.2's binary; the rest
+are read.
 
-| Cell | Asserts | Base (`f9cf8c40`; *probe* values from `145927c9`) | Mutants it kills |
+| Cell | Asserts | Base | Mutants it kills |
 |---|---|---|---|
-| T-TAG | `Object.prototype.toString.call(x)` is `"[object Error]"` for `new Error('x')`, `new TypeError('x')`, `new ReferenceError('x')`, `new RangeError('x')`, `new SyntaxError('x')`, `new URIError('x')`, `Error('x')`, `TypeError('x')`, `new AggregateError([], 'x')`, `AggregateError([])`, `new (class E extends TypeError {})('x')`, `new (class F extends Error {})()` | red for all (*probe* for five constructed, call-mode `TypeError`, the subclass) | M1, M2 (call rows), M3 (subclass rows), M4 (AggregateError rows), M11 |
-| T-TAG-CTL | `Object.create(Error.prototype)` → `"[object Object]"`; `Error.prototype`, `TypeError.prototype`, `AggregateError.prototype` → `"[object Object]"`; a caught `null.x` → `"[object Error]"`; `e[Symbol.toStringTag] = 'X'` on a `new Error()` → `"[object X]"` | green (fake and thrown: *probe*); stays green | a promotion that over-reaches (prototypes); M19 (thrown row) |
-| T-SUB-PROTO | `class E extends TypeError {}; const e = new E('m');` → `Object.getPrototypeOf(e) === E.prototype && e instanceof TypeError && e.message === 'm'` | green; stays green | a promotion that re-allocates or resets the prototype |
-| T-ANY | `Promise.any([Promise.reject(1)]).catch(e => { globalThis.out = Object.prototype.toString.call(e); })` → `"[object Error]"` | red | M6 |
-| T-WASM | toString of `new WebAssembly.CompileError('m')`, `new WebAssembly.LinkError('m')`, `new WebAssembly.RuntimeError('m')`, and of the error caught from `new WebAssembly.Module(new Uint8Array([0xff]).buffer)` (the bridge path, `tests_wasm_compile.rs:121-127`'s body) → `"[object Error]"` | red | M5 (constructor rows), M7 (bridge row), M3 |
-| T-CLONE-KIND | `c = structuredClone(new TypeError('m'))` → `Object.prototype.toString.call(c) === '[object Error]'`, `c instanceof TypeError`, `c.name === 'TypeError'`, `c.message === 'm'` | red on the toString half (*probe* `true,true,TypeError,m,[object Object]`) | M9, M1 |
-| T-CLONE-FAKE | `c = structuredClone(Object.create(Error.prototype))` → `c instanceof Error === false`, `Object.getPrototypeOf(c) === Object.prototype`, toString `"[object Object]"` | red (*probe* `cloned:[object Object]:true`) | M8 |
-| T-CLONE-THROWN | a caught `null.x` cloned → `instanceof TypeError`, `name === 'TypeError'`, `"[object Error]"` | green (*probe*); stays green | M19 |
-| T-CLONE-SUB | `class E extends TypeError {}; c = structuredClone(new E('m'))` → `"[object Error]"`, `c instanceof TypeError`, `c.message === 'm'`, `Object.getPrototypeOf(c) === TypeError.prototype`, and `c instanceof E === false` (§1.6) | red (base clones `{}`: `clone_ordinary` drops the non-enumerable `name` / `message`) | M1, M3, M13 |
-| T-CLONE-WASM | `c = structuredClone(new WebAssembly.CompileError('m'))` → `c instanceof WebAssembly.CompileError === false`, `Object.getPrototypeOf(c) === Error.prototype`, `"[object Error]"`; the same for `LinkError` / `RuntimeError` | red on the prototype and toString halves (base: `{}` on `Object.prototype`); the `instanceof` half green by accident of the `{}` | M5, M13 |
-| T-CLONE-AGG | `c = structuredClone(new AggregateError([], 'm'))` → `c instanceof AggregateError === false`, `Object.getPrototypeOf(c) === Error.prototype`, `c.message === 'm'`, `"[object Error]"` | red (base: `is_error_like_proto` admits `aggregate_error_prototype`, `clone_error` keeps it) | M4, M13 |
-| T-CLONE-NAME-GET | `e = new TypeError('m'); let n = 0; Object.defineProperty(e, 'name', { get() { n++; return 'TypeError'; } }); structuredClone(e); n === 1`; and a getter that throws a sentinel makes `structuredClone(e)` throw that sentinel | red (base: `clone_error` skips accessors, no `Get`; `n === 0`, no throw) | M15 |
-| T-CLONE-NAME-NONSTRING | `e = new Error('m'); e.name = Object.create({ toString() { throw 1; } }); c = structuredClone(e)` does not throw and `Object.getPrototypeOf(c) === Error.prototype` (the `toString` sits on the name object's prototype, so the own-property copy clones the name object as `{}` without meeting a function) | green (base copies data properties, no `ToString`); stays green | M16 |
-| T-IDB-FAKE | `store.add({ wrapped: Object.create(Error.prototype) }, 1)` does not throw | red (base: `clone_error` keeps `error_prototype` and the `Ordinary` kind, then `is_error_like` rejects with `DataCloneError`) | M8 |
-| T-IDB-SUB | `store.add({ wrapped: new (class extends TypeError {})('x') }, 1)` → `DataCloneError` | red (base: the clone is `{}`, stored) | M1, M3 |
-| T-CLONE-NAME-STALE | `const e = new Error('m'); const o = { e, k: 1 }; Object.defineProperty(e, 'name', { get() { o.k = 2; return 'Error'; } }); c = structuredClone(o)` → `c.k === 1` — **pins a known deviation** (spec: `2`, step 28.4's per-key `[[Get]]`), owned by `#11-structured-clone-error-record-fidelity` (§1.6); the cell's comment names the slot and the spec answer | green (base: the getter does not run, `c.k === 1`); stays green after E1 (the getter runs, the snapshot keeps `1`) | — (pin) |
-| T-PROMO-UPGRADE | path (a) of §1.2: `const el = document.createElement('x-e'); class X extends HTMLElement {} ; customElements.define('x-e', X); Object.setPrototypeOf(X, TypeError); customElements.upgrade(el);` then, in the same script, `el.tagName === 'X-E'` (a brand-checked `HostObject` accessor: the row M18's kill rests on) and `el.name === 'TypeError'` (base behaviour: `error_ctor_impl` defines it on the wrapper). **Pins a known deviation**: spec `el.name` is `undefined` (§1.2 (a): HTML §4.13.5 steps 10.3-10.4, the TypeError reported, the element not upgraded). Whether `customElements.upgrade` throws is not an observable here (`native_ce_upgrade` isolates each candidate's error, `vm/host/custom_elements/lookup.rs`), and no "upgrade completed" observable is pinned. The `el.name` row depends on E2's own-`.name` decision (umbrella §4). The cell's comment names `#11-vm-native-ctor-receiver-promotion-admission` and the spec answer | green (read, not probed); stays green | M18 |
-| T-NAME-UNIT | unit level, on `serialized_error_name`'s `ErrorName` return: each of the seven strings `"Error"`, `"EvalError"`, `"RangeError"`, `"ReferenceError"`, `"SyntaxError"`, `"TypeError"`, `"URIError"` → its own variant; another string (`"AggregateError"`, `"CompileError"`) → `ErrorName::Error`; a non-String (`undefined`, a Number) → `ErrorName::Error` | new (the function is NEW) | M17 |
+| T-TAG | `Object.prototype.toString.call(x)` is `"[object Error]"` for `new Error('x')`, the five NativeErrors with `new`, `Error('x')`, `TypeError('x')`, `new AggregateError([], 'x')`, `AggregateError([])`, `new (class E extends TypeError {})('x')`, `new (class F extends Error {})()` | red (*probed* for six) | M1, M2 (call rows), M3 (subclass rows), M4, M11 |
+| T-TAG-CTL | `Object.create(Error.prototype)`, `Error.prototype`, `TypeError.prototype`, `AggregateError.prototype` → `"[object Object]"`; a caught `null.x` → `"[object Error]"`; `e[Symbol.toStringTag] = 'X'` → `"[object X]"` | green (*probed*: forged, thrown) | an over-reaching promotion; M19 |
+| T-SUB-PROTO | `class E extends TypeError {}; e = new E('m')` → `Object.getPrototypeOf(e) === E.prototype && e instanceof TypeError && e.message === 'm'` | green | a promotion that re-allocates or resets the prototype |
+| T-ANY | the rejection of `Promise.any([Promise.reject(1)])` tags `"[object Error]"` | red | M6 |
+| T-WASM | the three `new WebAssembly.*Error('m')` and the error caught from compiling an invalid module tag `"[object Error]"` | red | M5, M7, M3 |
+| T-ENUM | for each of: a constructed `ReferenceError`, a subclass instance, a caught engine error, a clone of an error — after `e.a = 1; e[2] = 'two'; e.b = 2`, a non-enumerable `hid` and an enumerable accessor `acc`: for-in, `Object.keys`, `Object.values`, `Object.entries`, `{...e}`, `Object.assign({}, e)` see `2, a, b, acc` in that order with the accessor read once; `Object.getOwnPropertyNames` adds `name`, `message`, `hid`; `JSON.stringify(e)`; and the four objects agree pairwise | green (*probed*: constructed = thrown); stays green | a fast path that is wrong for an error; a promotion that disturbs `storage` |
+| T-DEFINE | on a constructed and on a caught error: `Object.defineProperty` of a data property, of an accessor, a redefinition of a non-configurable one (TypeError), an index key; `class E extends Error { f = 1 }` → `new E().f === 1`, enumerable | green; stays green | the two definition sites of §1.4 |
+| T-GROUP-UNIT | unit level: `has_plain_own_properties()` is true for `ObjectKind::Ordinary` and `ObjectKind::Error`, false for an Array, a String wrapper and an Arguments object | new | M21 |
+| T-CLONE-KIND | `c = structuredClone(new TypeError('m'))` → `"[object Error]"`, `c instanceof TypeError`, `c.name === 'TypeError'`, `c.message === 'm'` | red on the toString half | M9, M1 |
+| T-CLONE-FAKE | `c = structuredClone(Object.create(Error.prototype))` → not `instanceof Error`, prototype `Object.prototype`, `"[object Object]"`; with an enumerable own `k`, `c.k` is copied; the same for `E.prototype` (`class E extends TypeError {}`), whose hidden `constructor` does not throw | red (*probed*; `E.prototype`: `DataCloneError`) | M8 |
+| T-CLONE-THROWN | a caught `null.x` cloned → `instanceof TypeError`, `name === 'TypeError'`, `"[object Error]"` | green (*probed*) | M19 |
+| T-CLONE-SUB | `class E extends TypeError {}; c = structuredClone(new E('m'))` → `"[object Error]"`, `instanceof TypeError`, `message === 'm'`, prototype `TypeError.prototype`, not `instanceof E` | red (*probed*: `{}`) | M1, M3, M13, M23 |
+| T-CLONE-REPROTO | a real error with a replaced prototype: `e = new TypeError('m'); Object.setPrototypeOf(e, { marker: 1 })` → the clone is `"[object Error]"`, prototype `Error.prototype`, `message === 'm'`, `marker === undefined`; the same with `null`; the same for a caught engine error | red (*probed* for the constructed row: `{}`) | M1, M13 |
+| T-CLONE-WASM | `c = structuredClone(new WebAssembly.CompileError('m'))` → not `instanceof WebAssembly.CompileError`, prototype `Error.prototype`, `"[object Error]"`; likewise `LinkError`, `RuntimeError` | red on prototype and toString | M5, M13 |
+| T-CLONE-AGG | `c = structuredClone(new AggregateError([], 'm'))` → not `instanceof AggregateError`, prototype `Error.prototype`, `message === 'm'`, `"[object Error]"` | red (*probed*: `instanceof` true) | M4, M13 |
+| T-CLONE-OWN | on a plain error and on a subclass instance, each: (1) a hidden function `h` and a Symbol-keyed function → the clone succeeds and has neither; (2) hidden data `h` and Symbol-keyed data → not on the clone (VM-defined); (3) an enumerable accessor `k` → `c.k` is its value, as a data property, getter called once; (4) `e.code = 42; e[2] = 'two'` → copied, and `Object.keys(c)` is exactly `2, code` (`name`, `message` stay hidden); (5) an enumerable accessor that throws a sentinel → that sentinel; (6) `e.p = { get g() { e.z = 2; return 1; } }; e.z = 1` → `c.z === 2`; (7) `e.stack = 'x'` → `c.stack === 'x'`, and `e.stack = f` → `DataCloneError`; (8) `e.k = 1; e.cause = 2` → `Object.keys(c)` is `cause, k` | plain: red for all but 4; subclass: green for all but 8 (all *probed*) | M22, M24, M27, M29, M30 |
+| T-CLONE-ACC | on a plain error and on a subclass instance: an enumerable accessor `message` that counts its calls → the clone has no own `message` and the count is 0; the same for `cause` and `errors`; for `name`, no own `name` and the count is 1 | plain: green (`message` *probed*) but for the `name` count; subclass: red (*probed*: the value is copied) | M28 |
+| T-CLONE-CAUSE | on a subclass instance: `cause` assigned `{ n: 1 }`, and defined hidden → `c.cause.n === 1`, `c.cause !== e.cause`, enumerability kept; `class A extends AggregateError {}`, `c = structuredClone(new A([{ n: 1 }], 'm'))` → `c.errors[0].n === 1`, `c.message === 'm'`; a hidden function `cause` and `new A([f])` → `DataCloneError`, a getter that throws a sentinel inside a hidden `cause` or inside `new A([…])`'s element → that sentinel (N1), the same on a plain error; `e.cause = { get g() { e.errors = 2; return 1; } }; e.errors = 1` → `c.errors === 2` on both | subclass: red for the hidden and `errors` rows (*probed*: lost, no throw), green for the assigned and the last; plain: green but for the last (*probed*: `1`) | M1, M3, M23, M31 |
+| T-CLONE-MEMO | for a constructed error, a subclass instance and a caught error: `e.cause = e`, and the same defined hidden → `c.cause === c`; `o = { e }; e.o = o` → `c.e.o === c`; `structuredClone([e, e])` → `c[0] === c[1]`; `structuredClone({ a: e, b: { e } })` → `c.a === c.b.e` | green (*probed*: cycle, duplicate) but for the subclass instance's hidden `cause` (red, *probed*: lost) | M1 (the hidden-`cause` rows), M20 (the `cause` rows only), M25 |
+| T-CLONE-MSG | on a plain error and on a subclass instance, `message` hidden and own: a function → its source text; an object with `toString` → that string; `undefined` → `"undefined"`; attributes kept; a Symbol → TypeError, not a DOMException; a throwing `toString` → its value; the order is the `name` getter, `toString` once, the `cause` getter; a function `name` → no throw, no own `name`, prototype `Error.prototype`; a Number `name` → no own `name`; no `message` → none | red | M32, M33, M34, M35 |
+| T-CLONE-MSG-GC | a `message` whose `toString` deletes the only script reference to the error and collects → the clone has the string, `cause` and another property | red | M32 |
+| T-CLONE-NAME-GET | a `name` getter on a `TypeError`, enumerable or not, or inherited from a subclass's prototype, runs exactly once during `structuredClone`; a getter that throws a sentinel makes the clone throw that sentinel | red (*probed*: 0 calls) | M15 |
+| T-CLONE-NAME-NONSTRING | `e.name = Object.create({ toString() { throw 1; } })` → the clone does not throw and its prototype is `Error.prototype` | green | M16 |
+| T-CLONE-NAME-STALE | `e = new Error('m'); o = { e, k: 1 }; Object.defineProperty(e, 'name', { get() { o.k = 2; return 'Error'; } })` → `structuredClone(o).k === 2` (§2.7.4 step 28.4.1) | red (base: the getter does not run, `1`) | M15; a value-snapshotting plain walk |
+| T-IDB-FAKE | `store.add({ wrapped: Object.create(Error.prototype) }, 1)` does not throw, and the value read back has a plain `wrapped` object | red (base: `DataCloneError`) | M8 |
+| T-IDB-SUB | `store.add` of a value holding a subclass instance, a re-prototyped constructed error, a `WebAssembly.CompileError`, an `AggregateError`, a caught engine error → `DataCloneError` each | red for the first three (base: stored as `{}`) | M1, M3, M5, M10 |
+| T-IDB-MSG | `store.add` of an error with a hidden function `message` → the `DataCloneError` of the storable check ("an Error is not yet storable") | red (the clone step throws) | M32 |
+| T-PROMO-UPGRADE | path (a) of §1.2: `el = document.createElement('x-e'); class X extends HTMLElement {}; customElements.define('x-e', X); Object.setPrototypeOf(X, TypeError); customElements.upgrade(el)`; then `el.tagName === 'X-E'` (a brand-checked accessor: the row M18's kill rests on) and `el.name === 'TypeError'`. **Pins a known deviation**: the spec answer is `undefined` (§4.13.5 steps 11.3-11.4). The cell's comment names R-JS as the PR that flips it, and the spec answer; E2's own-`.name` decision also changes the `el.name` row | green (*probed*, `q2.js`) | M18 |
+| T-NAME-UNIT | unit level, `serialized_error_name`: each of the seven strings → its own variant; `"AggregateError"`, `"CompileError"` → the `Error` variant; `undefined`, a Number → the `Error` variant | new | M17 |
+| T-TEXT-PRECLASS (E1a) | §1.9's second program → `Uncaught MyErr: x`; the same with `MyErr.prototype = new Error()` and an own `name` | green (read) | MT2 |
+| T-TEXT-CREATE (E1a) | `throw Object.create(TypeError.prototype)` → `Uncaught Error` | green (read) | MT2 |
+| T-TEXT-PLAIN (E1a) | `throw { name: 'n', message: 'm' }` → `Uncaught n: m`; `throw { message: 'plain', toString() { hit++; } }` → `Uncaught Error: plain` with `hit === 0`; `throw Math.max` → `Uncaught max`; `throw class { static name = 'N' }` → `Uncaught N`; `throw {}`, `throw [1]`, `throw { name: '' }` and an `Error` with both parts `''` → the `Debug` form | red for the first four and the last (base: the `Debug` form; `Uncaught ` for the last) | MT1, MT3, MT4 |
 
 **Existing tests that change or must stay green:**
 
-- E0's constructed-error row (umbrella §1.1; E0 is an external prereq unit; edge: umbrella §2): the
-  reviver walks a constructed error's own enumerable properties. Green at E1's base (E0's walk does not test
-  the kind of a non-array object); E1's DoD keeps it green. E0's other cells are its own unit's.
-- `clone_error_breaks_cycles_via_memo` and `clone_error_recurses_into_cause_value`
-  (`vm/tests/tests_structured_clone.rs`): green, stay green (name `"TypeError"` / `"Error"` → `error_prototype`;
-  the own-property copy is unchanged).
-
-- `generic_object_prototype_tostring_builtin_tags` (`vm/tests/tests_object_constructor.rs:67`): its
-  `new Error('e')` assertion at `:111-114` **pins the defect** (`"[object Object]"`) with a comment
-  (`:105-112`) naming the candidate slot. E1 flips it to `"[object Error]"` and replaces the comment with
-  the §20.1.3.6 step 8 cite. A red-at-base cell that already exists, inverted.
-- `error_subclass_proto_preserved` (`vm/tests/tests_structured_clone.rs:171`): green, stays green.
-- `add_value_with_cloneable_non_json_type_throws_data_clone_error` (`vm/tests/tests_indexeddb_events.rs:560`),
-  its `err: new Error('x')` row (`:579`): green, stays green — after E1 it is rejected by the kind arm
-  (`value.rs:298`) instead of by `is_error_like`.
-- `promise_any_aggregate_error_has_own_name_matching_ctor_path` (`vm/tests/tests_promise.rs:514`) and the
-  Wasm `instanceof` cells (`tests_wasm.rs:557`, `:588`; `tests_wasm_compile.rs:125`): green, stay green.
+- `generic_object_prototype_tostring_builtin_tags` (`tests_object_constructor.rs`): its `new Error('e')`
+  assertion pins the defect; E1b flips it to `"[object Error]"` and replaces the comment with the §20.1.3.6
+  step 8 cite.
+- `accessors_and_to_string_are_never_called` (`tests_exception_text.rs`): its last assertion ("A non-Error
+  object takes the Debug form") becomes T-TEXT-PLAIN's second row; its both-accessors row and its zero-call
+  count stay. `error_instance_reads_name_and_message`, `dom_exception_reads_engine_state` and the primitive
+  cells stay green unchanged.
+- `add_value_with_cloneable_non_json_type_throws_data_clone_error` (`tests_indexeddb_events.rs`): every row
+  stays (no storable type is added); its `err: new Error('x')` row is rejected by the kind arm afterwards.
+- Green, stay green: `error_subclass_proto_preserved`, `clone_error_breaks_cycles_via_memo`,
+  `clone_error_recurses_into_cause_value` (`tests_structured_clone.rs`);
+  `parse_reviver_visits_each_non_array_kind` (`tests_json.rs`);
+  `promise_any_aggregate_error_has_own_name_matching_ctor_path` (`tests_promise.rs`); the Wasm `instanceof`
+  cells (`tests_wasm.rs`, `tests_wasm_compile.rs`).
 
 ### §4.2 Mutants
 
-Run on the final head only, sequentially (≤ 2 parallel builds), each recorded as killed-by-cell. A mutant no
-cell kills is a missing cell, added before the PR leaves review.
+Run on the final head of each PR only, one build at a time, each recorded as killed-by-cell. A mutant no cell
+kills is a missing cell, added before the PR leaves review.
 
-- **M1** `error_receiver` without `promote_to_error`. **M2** promotion only when `ctx.mode.is_construct()`
-  (call-mode allocations stay `Ordinary`). **M3** promotion keyed on prototype identity (only when the
-  receiver's `[[Prototype]]` is `error_prototype` / `aggregate_error_prototype`).
-- **M4** the AggregateError constructor bypasses `error_receiver`. **M5** the three Wasm constructors bypass
-  it.
-- **M6** `build_aggregate_error` allocates `Ordinary`. **M7** `wasm_error_to_js_value` allocates `Ordinary`.
-- **M8** `clone_recursive` keeps the `CloneKind::Ordinary if is_error_like_proto` arm.
-- **M9** `clone_error` allocates `Ordinary`.
-- **M10** IndexedDB's `ObjectKind::Error` arm (`value.rs:298`) removed → the existing `err:` row.
-- **M11** toString's `ObjectKind::Error` arm removed → T-TAG, and T-TAG-CTL's thrown row.
-- **M12 — equivalent, no cell.** Keeping IndexedDB's `is_error_like` branch. After E1 it cannot fire: the walk
-  runs on the clone (`value.rs:382`), a clone of an `[[ErrorData]]` object is always `ObjectKind::Error`
-  (caught by the arm before it), and every other clone with an object-ish kind is allocated on
-  `Object.prototype` (`clone_ordinary`, after Slice F) or on its own type's prototype. So
-  the branch is dead code and is deleted (CLAUDE.md "dead code は接続するか削除"); the PR body states this
-  argument instead of a kill.
-- **M13** `clone_error` keeps `src_proto` (allocates on the source's prototype) → T-CLONE-SUB, T-CLONE-WASM,
-  T-CLONE-AGG prototype rows.
-- **M15** `clone_error` reads `name` as an own data property (no `Get`, a getter does not run) →
-  T-CLONE-NAME-GET.
-- **M16** `serialized_error_name` applies `ToString` to a non-String before the comparison →
-  T-CLONE-NAME-NONSTRING.
-- **M17** `serialized_error_name` returns `ErrorName::Error` (NEW) for every value (the name is ignored) →
-  T-NAME-UNIT's six non-`Error` rows. No script-level E1 cell can see it (every arm of
-  `error_intrinsic_prototype` returns `error_prototype` in E1), so the kill is at unit level, in E1; the
-  table's per-name values are E2's to observe (umbrella §4).
-- **M18** `promote_to_error` promotes every receiver kind (the `Ordinary` test removed) → T-PROMO-UPGRADE
-  (the wrapper's kind becomes `Error`, so its brand-checked `tagName` accessor throws). The upgrade cell is the
-  only one that can kill it: on the double-`super()` path the receiver is already `Error` (overwriting it is a
-  no-op) and that path carries no cell (§1.2 (b)).
-- **M19** `vm_error_to_thrown` allocates `Ordinary` (Rev 2 listed the throw path as a creator but gave it no
-  mutant) → T-TAG-CTL's thrown row, T-CLONE-THROWN (the clone guard is gone, so an `Ordinary` thrown error
-  clones as `{}`).
-- Rev 1's M14 (`internalize` keeps the `Ordinary | Arguments` arm) is E0's mutant now, in E0's own unit (umbrella §1.1).
+- **M1** `error_receiver` without `promote_to_error`. **M2** promotion only in construct mode. **M3**
+  promotion keyed on the receiver's prototype being `error_prototype` / `aggregate_error_prototype` →
+  the subclass rows, T-WASM, T-IDB-SUB (a prototype replaced after construction does not matter to it).
+- **M4** the AggregateError constructor bypasses `error_receiver`. **M5** the three Wasm constructors do.
+- **M6** `build_aggregate_error` allocates `Ordinary`. **M7** `wasm_error_to_js_value` does.
+- **M8** `clone_recursive` keeps the `is_error_like_proto` guard → T-CLONE-FAKE, T-IDB-FAKE.
+- **M9** `clone_error` allocates `Ordinary` → T-CLONE-KIND.
+- **M10** IndexedDB's `ObjectKind::Error` arm removed → T-IDB-SUB and the existing `err:` row.
+- **M11** toString's `ObjectKind::Error` arm removed → T-TAG, T-TAG-CTL's thrown row.
+- **M12 — equivalent, no cell.** Keeping IndexedDB's chain walk. After E1 it cannot fire: the walk runs on
+  the clone, a clone of an `[[ErrorData]]` object is always `ObjectKind::Error` (caught by the arm before
+  it), and every `Ordinary` clone is allocated on `Object.prototype` by `clone_properties`. Dead code, so it
+  is deleted; the PR body states this argument instead of a kill.
+- **M13** `clone_error` allocates on the source's prototype → the prototype rows of T-CLONE-SUB,
+  T-CLONE-REPROTO, T-CLONE-WASM, T-CLONE-AGG.
+- **M15** `clone_error` reads `name` as an own data property (no `Get`) → T-CLONE-NAME-GET,
+  T-CLONE-NAME-STALE.
+- **M16** `serialized_error_name` applies `ToString` to a non-String → T-CLONE-NAME-NONSTRING.
+- **M17** `serialized_error_name` returns the `Error` variant for every value → T-NAME-UNIT. No script-level
+  E1 cell can see it (every table arm returns `error_prototype` until E2); E2 observes the table's values.
+- **M18** `promote_to_error` promotes every receiver kind → T-PROMO-UPGRADE (the wrapper's brand-checked
+  `tagName` throws). R-JS retires it with that cell's flip.
+- **M19** `vm_error_to_thrown` allocates `Ordinary` → T-TAG-CTL's thrown row, T-CLONE-THROWN.
+- **M20** `clone_error` calls `remember` after the own-property copy → T-CLONE-MEMO's `cause` rows (the
+  self-cycle recurses to the stack guard; the other rows pass). **M25** `clone_error` never calls `remember`
+  → its duplicate rows.
+- **M21** `has_plain_own_properties` omits `Error` → T-GROUP-UNIT. Result-equivalent at script level by
+  design, so the unit cell and §4.3's measurement are what hold it. A single site that keeps
+  `matches!(…, ObjectKind::Ordinary)` is equivalent in the same way and is held by §4.3's grep.
+- **M22** (a) and (b) replaced by main's copy of every own data property → T-CLONE-OWN 1, 2, 3, 6, 7, 8.
+  **M23** (a) dropped → T-CLONE-SUB, T-CLONE-CAUSE. **M24** (b) dropped → T-CLONE-OWN 3, 4. **M27** (a)
+  defines with default attributes → T-CLONE-OWN 4. **M28** (b) does not skip the four names → T-CLONE-ACC.
+  **M29** (b) runs before (a) → T-CLONE-OWN 8. **M30** (b) skips `stack` → T-CLONE-OWN 7. **M31** (a) reads
+  the four values before it clones the first → T-CLONE-CAUSE's last row.
+- **M26 — equivalent, no cell.** `clone_error` without the push of `src` (§1.6 step 1).
+- **MT1** (E1a) the text keeps a kind-or-chain gate → T-TEXT-PLAIN. **MT2** a kind-only gate →
+  T-TEXT-PRECLASS, T-TEXT-CREATE. **MT3** the both-unreadable fallback removed → T-TEXT-PLAIN's `{}` row and
+  the existing both-accessors row. **MT4** an empty joined text is printed → its `{ name: '' }` row.
+- **M32** `message` cloned as the value it is (no ToString) → T-CLONE-MSG, T-CLONE-MSG-GC, T-IDB-MSG. **M33** a
+  non-String own `name` is copied → T-CLONE-MSG's `name` rows. **M34** ToString applied to an accessor
+  `message`'s getter result → T-CLONE-ACC. **M35** ToString runs after `cause` is cloned → T-CLONE-MSG's order
+  rows.
 
-The payload removal has no mutant: the compiler checks every pattern site, and no site reads the value
-(§1.2's table is the evidence, re-derived by §6's command).
+The payload removal has no mutant: the compiler checks every pattern site, and no site reads the value.
+
+### §4.3 Measurements and greps in the DoD
+
+- **Speed (E1b)**: release builds of E1b's base and head on one machine, 11 rounds with the order swapped every
+  round, over the paths E1b touches (PM 3318, PM 3319): `new TypeError('m')`, throw and catch,
+  `structuredClone` and `{...o}` of a plain object with eight properties; the table in the PR body. Pass: each
+  median at most 1.05 times base. One build at a time, under the PM's cargo slot.
+- **No recogniser by prototype remains (E1b, after E1a)**, two commands under `crates/script/elidex-js/src`
+  outside tests. `git grep -n -i 'error_like'` → no output (control: at `b79835d35` it prints the three
+  predicates, their callers and the text function). `git grep -l -P
+  '\b(error_prototype|aggregate_error_prototype)\b'` → the 15 files of `b79835d35` minus `vm/error.rs`,
+  `vm/host/indexeddb/value.rs` and `vm/host/structured_clone.rs`; the twelve that stay hold fields,
+  registration, GC roots, comments and prototypes passed to an allocation, and none compares.
+- **The group is one predicate (E1b)**: `git grep -n 'ObjectKind::Ordinary'` on `vm/array_index.rs`,
+  `vm/exotic_define.rs` and `vm/shape_ops.rs`, minus allocations → no output (control: five lines at
+  `b79835d35`).
+- Each PR: `cargo test -p elidex-js --all-features`, both clippy runs, `mise run trip-wires`, `mise run doc`;
+  every red-at-base cell's red run recorded in the PR body. Coverage is engine-independent VM tests; no WPT
+  subset is claimed.
 
 ## §5. Non-goals, hand-offs, sibling defects
 
-- **E2** (umbrella §4): own NativeError prototypes and EvalError (axis A), the prototype each remaining
-  construction site chooses, the per-name values of `error_intrinsic_prototype` (§1.6), the constructors' `[[Prototype]]` = %Error% (AggregateError and the Wasm classes included,
-  P-4), `Error.prototype.constructor`, and the instance-level own `.name` (E2 decides, umbrella §4).
-- **Clone fidelity beyond the prototype** (Rev 1's SR-1; HTML §2.7.4 steps 18.3-18.7 and §2.7.7 steps 22.8,
-  22.10-22.13): `clone_error` copies every own data property (`name`, `cause`, `errors`, script-added ones;
-  its own-property loop), where the spec carries `message` only (and an implementation-defined stack). The
-  prototype half is E1's (§1.6); the rest → `#11-structured-clone-error-record-fidelity` (registered, PM 365),
-  decided under `#11-vm-structured-clone-layering-seam`'s umbrella forum rather than a second one, and also
-  owning the mid-walk `Get(name)` snapshot staleness (§1.6, T-CLONE-NAME-STALE; PM 370).
-- **IndexedDB storage of errors**: after E1, IndexedDB rejects every `[[ErrorData]]` object, subclass and
-  Wasm errors included, with `DataCloneError` (§1.5); storing them faithfully needs the storage-format
-  redesign, which `#11-idb-structured-clone-storage` covers (extended to errors, PM 370).
-- **DOMException's `[[ErrorData]]`** (Rev 1's SR-2; §1.5) → chartered in `#11-vm-error-iserror` (PM 370), its
-  only consumer `Error.isError` (SD-2). Not taken by E1. (`#11-domexception-serializable` is SD-4's.)
-- **Receiver admission of the in-place promotions** (§1.2, §2) → `#11-vm-native-ctor-receiver-promotion-admission`
-  (registered, PM 370; pre-existing class, all promote sites; the upgrade-expando variant on its charter, PM
-  374); path (b), the double-`super()` debug panic and release duplicate own property →
-  `#11-vm-derived-constructor-this-binding` (VM P4 ledger; carried by its live-ledger pointer row, PM 374, and,
-  on this branch from `7fc0dbac`, by its canonical slot-ledger row; umbrella §5). E1 pins its fail-safe
-  stance on path (a) (T-PROMO-UPGRADE), leaves path (b) as base behaviour without a cell, and takes neither.
-  **The receiver-admission slot's trigger fires on E1** ("a PR touching any promote site or the upgrade
-  construct path"; E1 adds `promote_to_error`): at E1's landing the slot is re-evaluated, and its trigger is
-  restated with `promote_to_error` among the promote sites it names (umbrella §5, landing obligations).
-- **Sibling defect, pre-existing, not E1's — the upgrade's SameValue failure.** `invoke_upgrade`
-  (`vm/host/custom_elements/upgrade.rs`) cites the check as "upgrade an element" step 9.4 and throws a
-  "NotSupportedError" DOMException, where HTML §4.13.5 makes it step 10.4 and a TypeError
-  (`.claude/tools/webref body html concept-upgrade-an-element`). Silent-wrong for the reported exception's
-  type; the comment is stale with it. Pointed at `#11-vm-native-ctor-receiver-promotion-admission`, whose
-  trigger names the upgrade construct path; E1 does not fix it.
-- **SD-1 — `InstallErrorCause` missing** (ECMA-262 §20.5.9.1, step 4 of every constructor in §3):
-  `error_ctor_impl` ignores `options` (`vm/natives.rs:445-481`), so `new Error('m', { cause: 1 }).cause`
-  is `undefined`. Silent-wrong. Slot `#11-vm-error-install-error-cause` (registered, PM 365).
-- **SD-2 — `Error.isError` missing** (ECMA-262 §20.5.2.1; `git grep -n 'isError' f9cf8c40 -- crates/script/elidex-js/src`
-  → no output). Loud. After E1 its body is the kind check plus the DOMException answer above. Slot
-  `#11-vm-error-iserror` (registered, PM 365).
-- **SD-3 — AggregateError's step order**: elidex walks the `errors` iterable (`vm/natives.rs:614-622`)
-  before ToString(message), where §20.5.7.1.1 does step 3 (message) before step 5 (IteratorToList);
-  observable through side effects. Silent-wrong. Slot `#11-vm-aggregate-error-step-order` (registered, PM 365);
-  this bullet is the slot's detail (PM 370).
-- **SD-4 — DOMException structured clone**: DOMException is `[Serializable]` (Web IDL §4.4), but elidex's
-  `classify` sends its `Ordinary` to `clone_ordinary`, which copies enumerable own properties (none; the
-  state is in `dom_exception_states`) onto `Object.prototype` — read, not probed. Silent-wrong; unchanged by
-  E1. Slot `#11-domexception-serializable` (registered, PM 365; owner DOM).
-- **SD-5 — `do_new`'s GetPrototypeFromConstructor fallback** (ECMA-262 §10.1.14): when `ctor.prototype` is
-  not an Object, or is an accessor, `do_new` uses `None` (`vm/ops.rs:714-717` keeps only a
-  `PropertyResult::Data(JsValue::Object)`), where the spec reads with `? Get` (getters run) and falls back to
-  the realm's intrinsicDefaultProto. Engine-wide, not error-specific; E2 meets it when it gives each error
-  constructor its own intrinsic default. Slot `#11-vm-get-prototype-from-constructor-fallback` (registered,
-  PM 365).
-- **SuppressedError** (§20.5.8) is not implemented; when it lands it is a §1.1 creator. The obligation to create
-  it through `error_receiver` / `ObjectKind::Error`, with the NativeError structure, is on
-  `#11-vm-explicit-resource-management`'s ledger charter (PM 374; VM P4 Slice R, which owns the surface
-  SuppressedError belongs to).
-- **Hygiene note**: the promotion mechanism has two spellings (§1.2). E1 uses the named one. The inline
-  spelling's sites are enumerated by `#11-vm-native-ctor-receiver-promotion-admission`'s charter (every promote
-  site, the inline host promotions included), which is where they are next touched.
+- **E2** (umbrella §4): own NativeError prototypes and EvalError, the prototype each remaining construction
+  site chooses, the per-name values of `error_intrinsic_prototype`, the constructors' `[[Prototype]]` (P-4),
+  `Error.prototype.constructor`, and the instance-level own `.name`.
+- **Clone fidelity**, the gap §1.6 lists (HTML §2.7.4 steps 18.5-18.7, §2.7.7 steps 22.8, 22.10-22.13) →
+  `#11-structured-clone-error-record-fidelity`.
+- **Where the clone algorithm lives** → `#11-vm-structured-clone-layering-seam`, open, VM P4's (PM 3203). A
+  later move takes over E1's landed code together with the acceptance cells T-CLONE-SUB, T-CLONE-REPROTO,
+  T-CLONE-FAKE, T-CLONE-OWN, T-CLONE-ACC, T-CLONE-CAUSE, T-CLONE-MEMO, T-CLONE-MSG, T-CLONE-MSG-GC, T-IDB-FAKE,
+  T-IDB-SUB and T-IDB-MSG (PM 3203).
+- **IndexedDB storage of errors** → `#11-idb-structured-clone-storage`. **DOMException's `[[ErrorData]]`** →
+  `#11-vm-error-iserror` (§1.5).
+- **Receiver admission of the in-place promotions** → `#11-vm-native-ctor-receiver-promotion-admission`; the
+  double-`super()` path → `#11-vm-derived-constructor-this-binding`. R-JS ends all three paths and closes the
+  second slot; R-NAT closes the first. The admission slot's trigger names "a PR touching any promote site":
+  E1b adds one, so it is re-evaluated at E1b's landing (umbrella §5).
+- **The upgrade's SameValue failure** throws a "NotSupportedError" DOMException where HTML §4.13.5 step 11.4
+  says TypeError: R-JS's (PM 805; native construct umbrella §4.2), not
+  `#11-ce-upgrade-returned-object-typeerror`'s, which keeps the state after a failed upgrade.
+- **The remaining direct reporters and the `ErrorEvent`** of *report an exception* →
+  `#11-html-report-an-exception`. E1a changes only the text.
+- **SD-1 — `InstallErrorCause` missing** (ECMA-262 §20.5.9.1): `error_ctor_impl` ignores `options`.
+  Silent-wrong. `#11-vm-error-install-error-cause`.
+- **SD-2 — `Error.isError` missing** (§20.5.2.1). Loud. After E1 its body is the kind check plus the
+  DOMException answer. `#11-vm-error-iserror`.
+- **SD-3 — AggregateError's step order**: elidex walks the `errors` iterable before ToString(message), where
+  §20.5.7.1.1 does step 3 (message) before step 5 (IteratorToList). Silent-wrong.
+  `#11-vm-aggregate-error-step-order`; this bullet is the slot's detail.
+- **SD-4 — DOMException structured clone**: `[Serializable]` (Web IDL §4.4), but `classify` sends its
+  `Ordinary` to `clone_properties`. Silent-wrong; unchanged by E1. `#11-domexception-serializable` (DOM).
+- **SD-5 — `do_new`'s GetPrototypeFromConstructor fallback** (§10.1.14): `new_receiver` falls back to
+  `Object.prototype`, not to the constructor's intrinsic default. Engine-wide; E2 meets it.
+  `#11-vm-get-prototype-from-constructor-fallback`.
+- **SuppressedError** (§20.5.8) is not implemented; when it lands it is a §1.1 creator, through
+  `error_receiver`. The obligation is on `#11-vm-explicit-resource-management`'s charter.
+- **Ledger edits for the PM**: `#11-vm-structured-clone-layering-seam` ("E1 waits on that ordering" is
+  replaced by PM 3203); `#11-structured-clone-error-record-fidelity` (its text becomes §1.6's gap; the
+  "snapshot staleness" and "copies every own property" go at E1b's landing);
+  `#11-vm-json-internalize-non-array-objects` (landed as #1281).
 
 ## §6. Re-derivation
 
-Run at `f9cf8c40` (each command is the one that produced the cite; line numbers move, the commands do not).
-The structured-clone functions are cited by name; at `f9cf8c40` they are all in `vm/host/structured_clone.rs`
-(the first structured-clone command); after Slice F they are wherever F's clone-algorithm half lands — which
-the layering-seam derivation may move out of `vm/host/` (umbrella §1.2) — so the second command, run on E1's
-base, searches the functions by name under the pathspec `crates/`: every crate in the workspace, not only
-`elidex-js`, and no directory inside one.
+Run at `b79835d35`. Each command is the one that produced the cite; this memo carries no line numbers.
 
 ```sh
-B=f9cf8c40; S=crates/script/elidex-js/src
-git grep -n 'fn register_error_constructors\|let ctors: &\|for &(name, func) in ctors\|let agg_proto = ' $B -- $S/vm/globals_errors.rs
-git grep -n 'fn error_ctor_impl\|fn error_entry\|fn native_aggregate_error_constructor\|fn native_wasm_\|fn native_error_to_string' $B -- $S/vm/natives.rs
-git grep -n 'fn ensure_instance_or_alloc\|fn promote_to\|pub(crate) fn create_date' $B -- $S/vm/inner.rs
-git grep -n 'fn vm_error_to_thrown\|kind: ObjectKind::Error' $B -- $S/vm/ops.rs
-git grep -n 'ObjectKind::Error' $B -- crates/
-git grep -n 'error_prototype' $B -- $S ':!crates/script/elidex-js/src/vm/tests'
-git grep -n 'fn clone_recursive\|fn classify\|fn clone_error\|fn clone_ordinary\|fn is_error_like_proto\|CloneKind::Ordinary if' $B -- $S/vm/host/structured_clone.rs
-git grep -n 'fn clone_recursive(\|fn classify(\|fn clone_error(\|fn clone_ordinary(\|fn is_error_like_proto(\|CloneKind::Ordinary if' HEAD -- crates/   # on E1's base, after Slice F; every crate under crates/
-git grep -n 'fn get_property_value' $B -- $S/vm/shape_ops.rs
-git grep -n 'fn dispatch_super_inner\|let receiver = self.frames' $B -- $S/vm/dispatch_class.rs
-git grep -n 'fn reject_non_json_storable\|fn is_error_like\|if is_error_like\|clone_value' $B -- $S/vm/host/indexeddb/value.rs
-git grep -n 'fn build_aggregate_error' $B -- $S/vm/natives_promise_combinator.rs
-git grep -n 'fn wasm_error_to_js_value\|let instance = ctx.vm.alloc_object' $B -- $S/vm/host/wasm/errors.rs
-git grep -n 'ObjectKind::Ordinary' $B -- $S ':!crates/script/elidex-js/src/vm/tests' | /usr/bin/grep -v 'kind: ObjectKind::Ordinary'
-git grep -n '\.kind = ObjectKind::' $B -- $S ':!crates/script/elidex-js/src/vm/tests'
-git grep -n 'fn internalize\|_ => {}' $B -- $S/vm/natives_json/parse.rs
+B=b79835d35; S=crates/script/elidex-js/src; T=':!crates/script/elidex-js/src/vm/tests'
+git grep -n -P 'ObjectKind::Error\b' $B -- crates/
+git grep -c -P 'ObjectKind::Date\b' $B -- crates/                                  # control for the line above
+git grep -n 'ObjectKind::Ordinary' $B -- crates/ "$T" | /usr/bin/grep -v 'kind: ObjectKind::Ordinary'
+git grep -n -P '\buse\b.*ObjectKind::|ObjectKind as ' $B -- $S                      # no output; control: the next line
+git grep -n -P '\buse\b.*PropertyValue::' $B -- $S
+git grep -n -P '\b(error_prototype|aggregate_error_prototype|wasm_\w*error\w*_prototype\w*)\b' $B -- crates/ "$T"
+git grep -n -i -P 'error_like|is_error\b|isError' $B -- crates/ "$T"
+git grep -n '\.kind = ObjectKind::' $B -- $S "$T"
+git grep -n -P '\b(clone_value|clone_recursive|check_pending_transfer|exception_text)\(' $B -- $S "$T"
+git grep -n -P 'gc_enabled = (false|saved_gc)' $B -- $S/vm/interpreter_call.rs
+git grep -l -P '\b(error_prototype|aggregate_error_prototype)\b' $B -- $S "$T"
+git grep -n -P '(ensure_instance_or_alloc|promote_to_\w+)\(' $B -- $S "$T"
+git grep -n -P 'fn (error_ctor_impl|error_entry|native_aggregate_error_constructor|native_wasm_\w+|native_error_to_string)\(' $B -- $S/vm/natives.rs
+git grep -n -P 'fn (ensure_instance_or_alloc|promote_to\w*|create_date)\(' $B -- $S
+git grep -n -P 'fn (vm_error_to_thrown|new_receiver|do_new)\(' $B -- $S/vm/ops.rs
+git grep -n -P 'fn (dispatch_super_inner|construct_synchronous)\(' $B -- $S/vm/dispatch_class.rs
+git grep -n -P 'fn (clone_value|remember|clone_recursive|classify|clone_properties|clone_error|is_error_like_proto)\(|CloneKind::Ordinary if' $B -- $S/vm/host/structured_clone.rs
+git grep -n -P 'fn (reject_non_json_storable|is_error_like|clone_for_storage)\(' $B -- $S/vm/host/indexeddb/value.rs
+git grep -n -P 'fn (report_exception|exception_text|error_like_text|is_error_like|data_property_text|dom_exception_text)\(' $B -- $S/vm/error.rs
+git grep -n -P 'fn (get|ordered|enumerable_strings|capture|next_value_excluding)\(' $B -- $S/vm/array_index.rs
+git grep -n -P 'fn (define_exotic|define_own_property_or_throw|get_property_value|define_shaped_property)\(' $B -- $S/vm
+git grep -n -P 'fn (has_virtual_names|plain_array_chain)\(' $B -- $S/vm
+git grep -n -P 'fn (build_aggregate_error|wasm_error_to_js_value|alloc_keyed_collection|internalize)\(' $B -- $S
+git grep -n -P 'fn (invoke_upgrade|native_ce_upgrade)\(|step 11\.4|ce-upgrade-returned-object-typeerror' $B -- $S/vm/host/custom_elements
+git grep -n 'shape_add_transition called for existing key' $B -- $S/vm/shape_ops.rs
 git grep -n 'NB: `new Error' $B -- $S/vm/tests/tests_object_constructor.rs
-git grep -n 'isError\|map_constructor' $B -- $S
-git grep -n 'clone_value(' $B -- $S ':!crates/script/elidex-js/src/vm/tests'
-git grep -n 'fn invoke_upgrade\|construct_synchronous(\|step 9.4\|dom_exc_not_supported_error' $B -- $S/vm/host/custom_elements/upgrade.rs
-git grep -n 'fn native_ce_upgrade' $B -- $S/vm/host/custom_elements/lookup.rs
-git grep -n 'wrapper_store: HashMap' $B -- $S/vm/host_data/mod.rs
-git grep -n 'pub fn get_cached_wrapper\|pub fn cache_wrapper\|WrapperKind::Node' $B -- $S/vm/host_data/engine_feature/object_roots.rs
-git grep -n 'error-like\|allocate `Ordinary` with' $B -- $S/vm/host/indexeddb/value.rs
-git grep -n 'The shape kind remains' $B -- $S/vm/natives_promise_combinator.rs
-git grep -n 'Get` (§7.3' $B -- $S/vm/shape_ops.rs
-for f in vm/natives.rs vm/ops.rs vm/inner.rs vm/object_kind.rs vm/gc/trace.rs vm/host/structured_clone.rs; do git show $B:$S/$f | wc -l; done
-.claude/tools/webref heading ecma262 20.5
-.claude/tools/webref aoid ecma262 OrdinaryCreateFromConstructor
-.claude/tools/webref aoid ecma262 Get
-.claude/tools/webref aoid ecma262 PerformPromiseAny
-.claude/tools/webref aoid ecma262 InternalizeJSONProperty
-.claude/tools/webref heading ecma262 5.2.4
-.claude/tools/webref body html concept-upgrade-an-element
-.claude/tools/webref body html invoke-custom-element-reactions
-.claude/tools/webref body ecma262 sec-object.prototype.tostring
-.claude/tools/webref body html structuredserializeinternal
-.claude/tools/webref body html structureddeserialize
-.claude/tools/webref body webidl js-DOMException-specialness
-.claude/tools/webref body wasm-js-api-2 error-objects
-.claude/tools/webref body IndexedDB-3 clone
+git grep -n 'A non-Error object takes the Debug form' $B -- $S/vm/tests/tests_exception_text.rs
+git grep -n 'Get` (§7.3.1)' $B -- $S/vm/shape_ops.rs $S/vm/native_context.rs
+git grep -n 'object_kind.rs' $B -- docs/plans/2026-07-vm-p4-touch-time-split-record.md
+for f in vm/natives.rs vm/ops.rs vm/inner.rs vm/object_kind.rs vm/gc/trace.rs vm/host/structured_clone.rs vm/array_index.rs vm/shape_ops.rs vm/ops_property.rs vm/error.rs; do git show $B:$S/$f | wc -l; done
+W=.claude/tools/webref
+$W heading ecma262 20.5;  $W heading ecma262 5.2.4.2;  $W heading ecma262 20.1.3.6
+for a in Get OrdinaryCreateFromConstructor PerformPromiseAny CopyDataProperties EnumerableOwnProperties OrdinaryDefineOwnProperty GetPrototypeFromConstructor InstallErrorCause; do $W aoid ecma262 $a; done
+$W body ecma262 sec-error-message;  $W body ecma262 sec-nativeerror;  $W body ecma262 sec-aggregate-error
+$W body ecma262 sec-error.prototype.tostring;  $W body ecma262 sec-object.prototype.tostring
+$W body ecma262 PerformPromiseAny;  $W body ecma262 sec-super-keyword-runtime-semantics-evaluation
+$W heading html 2.7.4;  $W heading html 2.7.6;  $W heading html 2.7.7;  $W heading html 4.13.5;  $W heading html 8.1.4.6
+$W body html structuredserializeinternal;  $W body html structureddeserialize
+$W body html concept-upgrade-an-element;  $W body html extract-error
+$W body webidl js-DOMException-specialness;  $W heading webidl 4.4
+$W body wasm-js-api-2 error-objects;  $W body IndexedDB-3 clone
 ```
 
-Probes (scratchpad, VM P4 session `0fe71d24`): `isctor/impl/e1-probe-test.rs` + `e1-probe.log`,
-`isctor/impl/m10-probe-test.rs` + `m10-probe3.log`, both at `145927c9`. Every row not marked *probe* in §4.1
-is read from the code, not run.
+Probes (session scratchpad, directory `e1r6/`, run on the release binary of main `ab4b09851`): `p1b.js`
+(thirteen behaviour rows, all as §0.2 states), `q1.js` / `q2.js` / `q3.js` (§4.0, T-PROMO-UPGRADE's base),
+`b_*.js` (the speed table). Directory `e1r7/`: `a.js`-`e.js` (21, 29, 15, 8 and 8 checks of main's side of D1,
+prefixed by `pre.js`, run by `run.py`; all true). Every value not marked *probed* is read from the code, not
+run.
+
+## §7. Not verified in this revision
+
+- The uncaught-exception texts of §1.9 and the T-TEXT rows are read from the code; the probe binary does not
+  print that line.
+- Debug-build behaviour (the `debug_assert` on path (b) and on §4.0 (ii)): no build was made.
+- The content of CS's errors-constructor PR (§1.7) and whether it touches `error_ctor_impl`.
+- The "after" column of every row: nothing of E1 is implemented.

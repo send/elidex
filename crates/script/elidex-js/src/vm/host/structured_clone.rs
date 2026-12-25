@@ -25,8 +25,9 @@
 //! ## GC contract
 //!
 //! Native entry disables automatic GC, but getters can re-enter JS.
-//! One stack scope protects both sides of every memo entry and pending
-//! collection and error snapshots until the entire clone returns.
+//! One stack scope protects both sides of every memo entry, pending
+//! collection snapshots and an error whose name is being read until the
+//! entire clone returns.
 //!
 //! ## Deferred types
 //!
@@ -53,12 +54,16 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::super::shape::{self, PropertyAttrs};
+use super::super::array_index::{own_property, OwnKey, OwnSnapshot};
+use super::super::coerce;
+use super::super::globals_errors::serialized_error_name;
+use super::super::shape;
 use super::super::value::{
     JsValue, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, PropertyValue, VmError,
 };
 use super::super::VmInner;
 use super::blob::BlobData;
+use super::serialized_value::classify::{classify, data_clone_error, CloneKind};
 
 // ---------------------------------------------------------------------------
 // Public entry point
@@ -156,36 +161,17 @@ fn clone_recursive(
         return Ok(JsValue::Object(cloned));
     }
 
-    // Snapshot the fields we need from the source object up-front so
-    // the subsequent `alloc_object` (which takes `&mut vm`) does not
-    // run while we still hold a `&Object` borrow.
-    let src_obj = vm.get_object(src_id);
-    let src_proto = src_obj.prototype;
-    let kind_kind = classify(&src_obj.kind);
-
-    match kind_kind {
-        // An `Ordinary` object whose prototype is `error_prototype`
-        // (or any Error-subclass prototype that chains to it) is a
-        // user-constructed `new Error(...) / new TypeError(...)` —
-        // the elidex ctors allocate Ordinary with `ObjectKind::Ordinary`
-        // rather than `ObjectKind::Error`, so we detect them by
-        // prototype identity.  Routing through `clone_error`
-        // preserves the proto chain so `instanceof TypeError` holds
-        // on the clone; a plain `{}` still falls through to
-        // `clone_properties`.
-        CloneKind::Ordinary if is_error_like_proto(vm, src_proto) => {
-            clone_error(vm, src_id, src_proto, memo)
-        }
+    match classify(&vm.get_object(src_id).kind) {
         CloneKind::Ordinary | CloneKind::Array => clone_properties(vm, src_id, memo),
         CloneKind::Collection => clone_collection(vm, src_id, memo),
         CloneKind::RegExp => {
-            let new_id = clone_regexp(vm, src_id)?;
+            let new_id = clone_regexp(vm, src_id);
             if let JsValue::Object(id) = new_id {
                 remember(vm, memo, src_id, id);
             }
             Ok(new_id)
         }
-        CloneKind::Error => clone_error(vm, src_id, src_proto, memo),
+        CloneKind::Error => clone_error(vm, src_id, memo),
         CloneKind::NumberWrapper(n) => Ok(JsValue::Object(alloc_memoized_wrapper(
             vm,
             src_id,
@@ -247,288 +233,16 @@ fn alloc_memoized_wrapper(
 }
 
 // ---------------------------------------------------------------------------
-// Classification
-// ---------------------------------------------------------------------------
-
-/// Compact intermediate discriminator — lets the dispatch read a
-/// single owned value instead of continuing to hold `&Object` borrows
-/// while allocating.  Variants that carry data copy the primitive
-/// payload out of the source kind so the clone path never needs to
-/// re-borrow the source.
-enum CloneKind {
-    Ordinary,
-    Collection,
-    Array,
-    RegExp,
-    Error,
-    NumberWrapper(f64),
-    /// A `Date` — cloned as a new Date carrying the same `[[DateValue]]`.
-    Date(f64),
-    StringWrapper(super::super::value::StringId),
-    BooleanWrapper(bool),
-    BigIntWrapper(super::super::value::BigIntId),
-    ArrayBuffer,
-    Blob,
-    TypedArray,
-    DataView,
-    CryptoKey,
-    Unclonable(&'static str),
-}
-
-#[allow(clippy::too_many_lines)] // a flat exhaustive match over every ObjectKind variant
-fn classify(kind: &ObjectKind) -> CloneKind {
-    match kind {
-        ObjectKind::RestrictedWindow { .. } => CloneKind::Unclonable("WindowProxy"),
-        ObjectKind::Ordinary => CloneKind::Ordinary,
-        ObjectKind::Collection(_) => CloneKind::Collection,
-        ObjectKind::WeakCollection(_) => CloneKind::Unclonable("Weak collection"),
-        ObjectKind::Array { .. } => CloneKind::Array,
-        ObjectKind::RegExp { .. } => CloneKind::RegExp,
-        ObjectKind::Error { .. } => CloneKind::Error,
-        ObjectKind::NumberWrapper(n) => CloneKind::NumberWrapper(*n),
-        ObjectKind::Date(t) => CloneKind::Date(*t),
-        ObjectKind::StringWrapper(s) => CloneKind::StringWrapper(*s),
-        ObjectKind::BooleanWrapper(b) => CloneKind::BooleanWrapper(*b),
-        ObjectKind::BigIntWrapper(id) => CloneKind::BigIntWrapper(*id),
-        ObjectKind::ArrayBuffer => CloneKind::ArrayBuffer,
-        ObjectKind::Blob => CloneKind::Blob,
-        // Explicit unclonables — labels feed the DOMException message
-        // so authors see which type tripped the error.
-        ObjectKind::Function(_)
-        | ObjectKind::NativeFunction(_)
-        | ObjectKind::BoundFunction { .. }
-        | ObjectKind::ThisEnvironment(..)
-        | ObjectKind::ReadableStreamStartStep { .. }
-        | ObjectKind::ReadableStreamPullStep { .. }
-        | ObjectKind::ReadableStreamCancelStep { .. } => CloneKind::Unclonable("Function"),
-        ObjectKind::SymbolWrapper(_) => CloneKind::Unclonable("Symbol"),
-        ObjectKind::Promise(_)
-        | ObjectKind::PromiseCapability { .. }
-        | ObjectKind::PromiseExecutor(_)
-        | ObjectKind::PromiseResolver { .. }
-        | ObjectKind::PromiseCombinatorState(_)
-        | ObjectKind::PromiseCombinatorStep(_)
-        | ObjectKind::PromiseFinallyStep { .. }
-        | ObjectKind::AsyncDriverStep { .. } => CloneKind::Unclonable("Promise"),
-        ObjectKind::Generator(_) => CloneKind::Unclonable("Generator"),
-        ObjectKind::HostObject { .. } => CloneKind::Unclonable("HostObject"),
-        ObjectKind::Event { .. } => CloneKind::Unclonable("Event"),
-        ObjectKind::AsyncFromSync { .. }
-        | ObjectKind::AsyncUnwrap { .. }
-        | ObjectKind::AsyncRejectClose { .. }
-        | ObjectKind::IteratorRecord { .. }
-        | ObjectKind::ForInIterator(_)
-        | ObjectKind::CollectionIterator(_)
-        | ObjectKind::ArrayIterator(_)
-        | ObjectKind::PairIterator(_)
-        | ObjectKind::StringIterator(_) => CloneKind::Unclonable("Iterator"),
-        ObjectKind::Arguments { .. } => CloneKind::Unclonable("Arguments"),
-        ObjectKind::AbortSignal | ObjectKind::AbortController { .. } => {
-            CloneKind::Unclonable("AbortSignal")
-        }
-        // `MediaQueryList` is not [Serializable] — it is a live per-VM
-        // object whose state (parsed AST + match snapshot) lives in the
-        // `media_query_list_registry` side table.
-        #[cfg(feature = "engine")]
-        ObjectKind::MediaQueryList => CloneKind::Unclonable("MediaQueryList"),
-        ObjectKind::Headers => CloneKind::Unclonable("Headers"),
-        // IndexedDB interfaces are not [Serializable]; identity is per-VM
-        // (state lives on the `idb_*_states` side stores).  D-20.
-        #[cfg(feature = "engine")]
-        ObjectKind::IdbFactory => CloneKind::Unclonable("IDBFactory"),
-        #[cfg(feature = "engine")]
-        ObjectKind::IdbRequest => CloneKind::Unclonable("IDBRequest"),
-        #[cfg(feature = "engine")]
-        ObjectKind::IdbDatabase => CloneKind::Unclonable("IDBDatabase"),
-        #[cfg(feature = "engine")]
-        ObjectKind::IdbObjectStore => CloneKind::Unclonable("IDBObjectStore"),
-        #[cfg(feature = "engine")]
-        ObjectKind::IdbTransaction => CloneKind::Unclonable("IDBTransaction"),
-        #[cfg(feature = "engine")]
-        ObjectKind::IdbKeyRange => CloneKind::Unclonable("IDBKeyRange"),
-        #[cfg(feature = "engine")]
-        ObjectKind::IdbIndex => CloneKind::Unclonable("IDBIndex"),
-        #[cfg(feature = "engine")]
-        ObjectKind::IdbCursor => CloneKind::Unclonable("IDBCursor"),
-        // Cache API interfaces are not [Serializable]; identity is per-VM
-        // (the `caches` singleton + per-name `Cache` handles route through
-        // `HostData::cache_backend`).  D-19 PR-1.
-        #[cfg(feature = "engine")]
-        ObjectKind::CacheStorage => CloneKind::Unclonable("CacheStorage"),
-        #[cfg(feature = "engine")]
-        ObjectKind::Cache => CloneKind::Unclonable("Cache"),
-        // SW `Client` (§4.2) is not [Serializable] — identity is per-SW-realm.
-        #[cfg(feature = "engine")]
-        ObjectKind::Client => CloneKind::Unclonable("Client"),
-        // SW client objects (§3.1/§3.2/§3.4) are not [Serializable] — identity
-        // is per-realm (the container singleton; one reg/worker per scope, D-19 PR-3).
-        #[cfg(feature = "engine")]
-        ObjectKind::ServiceWorkerContainer => CloneKind::Unclonable("ServiceWorkerContainer"),
-        #[cfg(feature = "engine")]
-        ObjectKind::ServiceWorkerRegistration => CloneKind::Unclonable("ServiceWorkerRegistration"),
-        #[cfg(feature = "engine")]
-        ObjectKind::ServiceWorker => CloneKind::Unclonable("ServiceWorker"),
-        ObjectKind::Request => CloneKind::Unclonable("Request"),
-        ObjectKind::Response => CloneKind::Unclonable("Response"),
-        ObjectKind::TextEncoder => CloneKind::Unclonable("TextEncoder"),
-        ObjectKind::TextDecoder => CloneKind::Unclonable("TextDecoder"),
-        // HTML §8.5.1 / §8.5.8 — `DOMParser` / `XMLSerializer` are not
-        // [Serializable] (no IDL extended
-        // attribute); both throw DataCloneError (StructuredSerializeInternal step 21).
-        ObjectKind::DomParser => CloneKind::Unclonable("DOMParser"),
-        ObjectKind::XmlSerializer => CloneKind::Unclonable("XMLSerializer"),
-        // CSSOM-View §4.3 — `Screen` is a live per-window singleton, not
-        // [Serializable]; StructuredSerializeInternal step 21 throws DataCloneError. Without
-        // this arm the accessor-only Ordinary object would clone to `{}`
-        // (DataCloneError-missing regression, T4). S5-2.
-        ObjectKind::Screen => CloneKind::Unclonable("Screen"),
-        // CSSOM-View §12.1 — `VisualViewport` is a live per-window
-        // `EventTarget` singleton, not [Serializable]; throws DataCloneError in
-        // StructuredSerializeInternal step 21. S5-2.
-        ObjectKind::VisualViewport => CloneKind::Unclonable("VisualViewport"),
-        ObjectKind::HtmlCollection => CloneKind::Unclonable("HTMLCollection"),
-        ObjectKind::NodeList => CloneKind::Unclonable("NodeList"),
-        ObjectKind::NamedNodeMap => CloneKind::Unclonable("NamedNodeMap"),
-        ObjectKind::Attr => CloneKind::Unclonable("Attr"),
-        ObjectKind::DOMTokenList { .. } => CloneKind::Unclonable("DOMTokenList"),
-        ObjectKind::DOMStringMap { .. } => CloneKind::Unclonable("DOMStringMap"),
-        ObjectKind::CSSStyleDeclaration { .. } => CloneKind::Unclonable("CSSStyleDeclaration"),
-        ObjectKind::CSSStyleSheet { .. } => CloneKind::Unclonable("CSSStyleSheet"),
-        ObjectKind::CSSRuleList { .. } => CloneKind::Unclonable("CSSRuleList"),
-        ObjectKind::CSSStyleRule { .. } => CloneKind::Unclonable("CSSStyleRule"),
-        ObjectKind::CSSRuleStyleDeclaration { .. } => {
-            CloneKind::Unclonable("CSSRuleStyleDeclaration")
-        }
-        ObjectKind::StyleSheetList { .. } => CloneKind::Unclonable("StyleSheetList"),
-        // Observer instances are not structured-cloneable: none of
-        // MutationObserver / ResizeObserver / IntersectionObserver
-        // carry [Serializable] / [Transferable] in their specs, and
-        // identity is per-VM (the callback / instance ObjectIds live
-        // on HostData side tables).  Surface the spec-correct
-        // interface name from the inline `ObserverKind` discriminator.
-        ObjectKind::Observer { kind, .. } => CloneKind::Unclonable(kind.interface_name()),
-        #[cfg(feature = "compat-webapi")]
-        ObjectKind::Storage { .. } => CloneKind::Unclonable("Storage"),
-        #[cfg(feature = "compat-webapi")]
-        ObjectKind::StorageEvent => CloneKind::Unclonable("StorageEvent"),
-        #[cfg(feature = "engine")]
-        ObjectKind::ValidityState { .. } => CloneKind::Unclonable("ValidityState"),
-        ObjectKind::URLSearchParams => CloneKind::Unclonable("URLSearchParams"),
-        ObjectKind::URL => CloneKind::Unclonable("URL"),
-        ObjectKind::FormData => CloneKind::Unclonable("FormData"),
-        ObjectKind::ReadableStream => CloneKind::Unclonable("ReadableStream"),
-        ObjectKind::ReadableStreamDefaultReader => {
-            CloneKind::Unclonable("ReadableStreamDefaultReader")
-        }
-        ObjectKind::ReadableStreamDefaultController { .. } => {
-            CloneKind::Unclonable("ReadableStreamDefaultController")
-        }
-        // TypedArray / DataView clone via shared underlying
-        // buffer — see `clone_typed_array` / `clone_data_view`
-        // for the memo-threaded handling that preserves
-        // shared-buffer identity across two views of the same
-        // source.
-        ObjectKind::TypedArray { .. } => CloneKind::TypedArray,
-        ObjectKind::DataView { .. } => CloneKind::DataView,
-        // HTML §6.11.3 and Touch Events §§3–4 declare these interfaces
-        // without [Serializable]. StructuredSerializeInternal (HTML §2.7.4)
-        // throws DataCloneError for these platform objects.
-        ObjectKind::DataTransfer => CloneKind::Unclonable("DataTransfer"),
-        ObjectKind::DataTransferItem { .. } => CloneKind::Unclonable("DataTransferItem"),
-        ObjectKind::DataTransferItemList { .. } => CloneKind::Unclonable("DataTransferItemList"),
-        ObjectKind::Touch => CloneKind::Unclonable("Touch"),
-        ObjectKind::TouchList => CloneKind::Unclonable("TouchList"),
-        // D-8 PR-A2 — Range / StaticRange / TreeWalker /
-        // NodeIterator are not structured-cloneable per WHATWG
-        // DOM §5.6 Interface Range / §5.5 Interface StaticRange / §6.2
-        // Interface TreeWalker / §6.1 Interface NodeIterator (no [Serializable] /
-        // [Transferable] IDL extended attributes).
-        ObjectKind::Range { .. } => CloneKind::Unclonable("Range"),
-        ObjectKind::StaticRange { .. } => CloneKind::Unclonable("StaticRange"),
-        ObjectKind::TreeWalker { .. } => CloneKind::Unclonable("TreeWalker"),
-        ObjectKind::NodeIterator { .. } => CloneKind::Unclonable("NodeIterator"),
-        ObjectKind::Selection => CloneKind::Unclonable("Selection"),
-        // D-14 `#11-file-api` — File / FileList are `[Serializable]`
-        // (File API §4 / §5), so classifying them `Unclonable` is a defect
-        // against the spec; slot `#11-file-filelist-serializable`.
-        // FileReader is an EventTarget and is not serializable.
-        ObjectKind::File => CloneKind::Unclonable("File"),
-        ObjectKind::FileList => CloneKind::Unclonable("FileList"),
-        ObjectKind::FileReader => CloneKind::Unclonable("FileReader"),
-        // WebCrypto §10 / §14 — Crypto / SubtleCrypto are not
-        // structured-cloneable (no [Serializable] / [Transferable]
-        // IDL extended attributes; cross-realm CSPRNG handle sharing
-        // is non-spec).  Slot `#11-crypto-subtle-min`.
-        ObjectKind::Crypto => CloneKind::Unclonable("Crypto"),
-        ObjectKind::SubtleCrypto => CloneKind::Unclonable("SubtleCrypto"),
-        // `CryptoKey` is `[Serializable]` (WebCrypto §13.5).  Its
-        // serialized form is exactly the side-store `CryptoKeyData`
-        // ([[type]] / [[extractable]] / [[algorithm]] / [[usages]] /
-        // [[handle]]), so the clone is a value-clone of that record into
-        // a fresh wrapper (see `clone_crypto_key`).
-        ObjectKind::CryptoKey => CloneKind::CryptoKey,
-        // D-12 `#11-net-ws-sse` — WebSocket / EventSource are not
-        // structured-cloneable per WHATWG WebSockets §9.3 / HTML
-        // §9.2.  Each wrapper holds a broker `conn_id` whose I/O
-        // thread is per-VM owned; clone semantics would require
-        // either duplicating the underlying connection (spec-
-        // disallowed: a single open `conn_id` per JS instance) or
-        // transferring it (no [Transferable] IDL extended attribute
-        // on either interface).  Throws DataCloneError consistent
-        // with StructuredSerializeInternal step 21.
-        ObjectKind::WebSocket => CloneKind::Unclonable("WebSocket"),
-        ObjectKind::EventSource => CloneKind::Unclonable("EventSource"),
-        // D-17 `#11-custom-elements-vm` — `CustomElementRegistry` is a
-        // per-realm singleton (HTML §4.13.4); cloning would require
-        // duplicating registered constructor `ObjectId`s + the
-        // reaction queue across realms, which the spec doesn't model.
-        ObjectKind::CustomElementRegistry => CloneKind::Unclonable("CustomElementRegistry"),
-        // D-16 `#11-wasm-vm` — WebAssembly `Module` / `Instance` /
-        // `Memory` / `Table` / `Global` / exported function are
-        // unclonable here.  Each wrapper carries an
-        // engine-bridge `Wasm{Module,Instance,Memory,Table,Global,Func}`
-        // handle whose `WasmStoreHandle` clone (F1 D-ii) belongs to the
-        // owning agent's store (WebAssembly JS API §4.1).  None of the six is
-        // `[Transferable]`.  Instance / Memory / Table / Global are not
-        // `[Serializable]` either, so HTML StructuredSerializeInternal
-        // step 21 rejects them as platform objects; the exported function
-        // is not a platform object but is callable, so step 22 rejects
-        // it.  Both throw `DataCloneError` (the helper turns `Unclonable`
-        // into it upstream).
-        //
-        // Defect against the spec: WebAssembly Web API §3 Serialization
-        // makes `Module` `[Serializable]` in web user agents ("Web user
-        // agents must augment the Module interface with the [Serializable]
-        // extended attribute"), so StructuredSerializeInternal step 20
-        // applies and its serialization steps succeed when forStorage is
-        // false (they throw only for storage).  Rejecting it here is
-        // VM-defined and wrong; slot `#11-wasm-module-serializable`.
-        ObjectKind::WasmModule => CloneKind::Unclonable("WebAssembly.Module"),
-        ObjectKind::WasmInstance => CloneKind::Unclonable("WebAssembly.Instance"),
-        ObjectKind::WasmMemory => CloneKind::Unclonable("WebAssembly.Memory"),
-        ObjectKind::WasmTable => CloneKind::Unclonable("WebAssembly.Table"),
-        ObjectKind::WasmGlobal => CloneKind::Unclonable("WebAssembly.Global"),
-        // No `WebAssembly.Function` IDL type exists (wasm exported
-        // functions are plain `Function` objects with `[[Call]]`);
-        // match the sibling function-like arms above for the
-        // DataCloneError message.
-        ObjectKind::WasmExportedFunction => CloneKind::Unclonable("Function"),
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Per-kind clone helpers
 // ---------------------------------------------------------------------------
 
-/// HTML §§2.7.4 and 2.7.7. Snapshot enumerable string keys and the
-/// original length. Re-check ownership before Get, without testing
-/// enumerability again after an earlier getter has run.
+/// Clone a plain object or an Array (HTML §2.7.4 steps 19 and 25, §2.7.7).
+/// An Array keeps the length it has here.
 fn clone_properties(
     vm: &mut VmInner,
     src: ObjectId,
     memo: &mut HashMap<ObjectId, ObjectId>,
 ) -> Result<JsValue, VmError> {
-    use crate::vm::array_index::{OwnKey, OwnSnapshot};
     let dest = if let Some(len) = vm.get_object(src).kind.array_len() {
         let id = vm.create_array_object(Vec::new());
         vm.array_set_length(id, crate::vm::array_length::LengthWrite::Resize(len))?;
@@ -542,9 +256,28 @@ fn clone_properties(
         })
     };
     remember(vm, memo, src, dest);
+    clone_enumerable_properties(vm, src, dest, memo, &[])?;
+    Ok(JsValue::Object(dest))
+}
+
+/// Copy `src`'s own enumerable string-keyed properties to `dest`, a fresh
+/// object, leaving out the names in `skip` (HTML §2.7.4 step 28.4, §2.7.7).
+/// Snapshot the keys, not the values. Re-check ownership before Get, without
+/// testing enumerability again after an earlier getter has run.
+fn clone_enumerable_properties(
+    vm: &mut VmInner,
+    src: ObjectId,
+    dest: ObjectId,
+    memo: &mut HashMap<ObjectId, ObjectId>,
+    skip: &[PropertyKey],
+) -> Result<(), VmError> {
     let keys: Vec<_> = OwnSnapshot::new(vm, src)?
         .into_keys()
-        .filter(|key| !matches!(key, OwnKey::Named(PropertyKey::Symbol(_))))
+        .filter(|key| match key {
+            OwnKey::Named(PropertyKey::Symbol(_)) => false,
+            OwnKey::Named(name) => !skip.contains(name),
+            OwnKey::Dense(_) => true,
+        })
         .filter(|key| key.ordinary(vm, src).is_some_and(|p| p.enumerable))
         .collect();
     for key in keys {
@@ -562,7 +295,7 @@ fn clone_properties(
             }
         }
     }
-    Ok(JsValue::Object(dest))
+    Ok(())
 }
 
 /// HTML §§2.7.4, 2.7.7. A nested getter can clear the source collection
@@ -591,132 +324,93 @@ fn clone_collection(
     Ok(JsValue::Object(dest))
 }
 
-/// HTML §2.7.4 step 13 records the RegExp source and flags; §2.7.7 step 12
-/// constructs a fresh RegExp whose `lastIndex` starts at zero.
-fn clone_regexp(vm: &mut VmInner, src: ObjectId) -> Result<JsValue, VmError> {
-    let (pattern, flags) = match &vm.get_object(src).kind {
-        ObjectKind::RegExp { pattern, flags, .. } => (*pattern, *flags),
-        _ => unreachable!("classify dispatched non-RegExp to clone_regexp"),
+/// HTML §2.7.4 step 13 and §2.7.7 step 12 copy the matcher along with
+/// source and flags. The fresh instance starts with lastIndex zero.
+fn clone_regexp(vm: &mut VmInner, src: ObjectId) -> JsValue {
+    let ObjectKind::RegExp {
+        pattern,
+        flags,
+        compiled,
+    } = &vm.get_object(src).kind
+    else {
+        unreachable!("classify dispatched non-RegExp to clone_regexp");
     };
-    let pattern_str = vm.strings.get_utf8(pattern);
-    let flags_str = vm.strings.get_utf8(flags);
-    let regex_flags = super::super::dispatch_helpers::regress_flags_from_str(&flags_str);
-    // A valid source RegExp's pattern + flags re-compile unchanged;
-    // the error branch is defensive and never observed in practice.
-    let compiled = regress::Regex::with_flags(&pattern_str, regex_flags).map_err(|e| {
-        VmError::type_error(format!("structuredClone: failed to re-compile RegExp: {e}"))
-    })?;
-    let proto = vm.regexp_prototype;
-    let new_id = vm.alloc_object(Object {
-        kind: ObjectKind::RegExp {
-            pattern,
-            flags,
-            compiled: Box::new(compiled),
-        },
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: proto,
-        extensible: true,
-    });
-    // Match the `Constant::RegExp` literal layout in `dispatch_helpers`.
-    vm.define_shaped_property(
-        new_id,
-        PropertyKey::String(vm.well_known.source),
-        PropertyValue::Data(JsValue::String(pattern)),
-        PropertyAttrs::BUILTIN,
-    );
-    vm.define_shaped_property(
-        new_id,
-        PropertyKey::String(vm.well_known.flags),
-        PropertyValue::Data(JsValue::String(flags)),
-        PropertyAttrs::BUILTIN,
-    );
-    vm.define_shaped_property(
-        new_id,
-        PropertyKey::String(vm.well_known.last_index),
-        PropertyValue::Data(JsValue::Number(0.0)),
-        PropertyAttrs::WRITABLE_HIDDEN,
-    );
-    Ok(JsValue::Object(new_id))
+    vm.new_regexp(*pattern, *flags, (**compiled).clone(), vm.regexp_prototype)
 }
 
-/// Clone an Error — preserve both the `ObjectKind::Error { name }`
-/// payload and the source `.prototype` (so `new TypeError(...)`
-/// round-trips as a TypeError), or use `error_prototype` when that is
-/// `None`.  HTML §2.7.7 step 22 picks the intrinsic by the serialized name
-/// instead: a defect, slot `#11-vm-native-error-prototypes`.  `stack` is
-/// non-standard and is deliberately dropped.
+/// The own properties of an error that its clone gets first, whether or not
+/// they are enumerable: those the error constructors define, and `cause`.
+const ERROR_PROPERTIES: [&str; 4] = ["name", "message", "cause", "errors"];
+
+/// Clone an object with an `[[ErrorData]]` slot (HTML §2.7.4
+/// StructuredSerializeInternal step 18, §2.7.7 StructuredDeserialize step 22).
+/// The clone's prototype is the intrinsic that the serialized name selects,
+/// whatever the source's prototype is.
 ///
-/// As in `clone_properties`, install the memo entry **before**
-/// recursive value walks, so an Error participating in a cycle
-/// (`err.cause === err`, or `obj.err = err; err.obj = obj`) resolves
-/// to the just-allocated placeholder rather than re-cloning.  Own
-/// data property values (notably `cause`) are recursively cloned so
-/// the clone graph shares no object references with the source.
+/// Of the source's own properties, the clone gets [`ERROR_PROPERTIES`] where
+/// they are data properties, with their attributes, and then what the clone of
+/// a plain object would get of the others ([`clone_enumerable_properties`]).
+/// An accessor under one of the four names is not copied, and `message` is
+/// converted with ToString (steps 18.3-18.4). `name` is copied only where its
+/// value is a String. The rest is VM-defined, as step 18.7 leaves the
+/// accompanying data to the user agent: the choice of `cause`, `errors` and the
+/// enumerable properties, the attributes `cause` and `errors` keep, and that a
+/// hidden property of another name or a Symbol-keyed one is dropped.
+///
+/// Defects, slot `#11-structured-clone-error-record-fidelity`: the clone has a
+/// string own `name`, its `message` keeps the source's attributes where steps
+/// 22.10-22.11 make it writable, non-enumerable and configurable, and an
+/// accompanying value (`cause`, `errors` or another copied property) that
+/// cannot be cloned makes the whole clone throw.
 fn clone_error(
     vm: &mut VmInner,
     src: ObjectId,
-    src_proto: Option<ObjectId>,
     memo: &mut HashMap<ObjectId, ObjectId>,
 ) -> Result<JsValue, VmError> {
-    // `new TypeError(...)` allocates an Ordinary with
-    // `error_prototype`; the VM-internal thrown path allocates
-    // `ObjectKind::Error { name }`.  The clone carries the kind
-    // through so JSON / toString / typeof agree with the source.
-    let kind = match &vm.get_object(src).kind {
-        ObjectKind::Error { name } => ObjectKind::Error { name: *name },
-        ObjectKind::Ordinary => ObjectKind::Ordinary,
-        _ => unreachable!("classify dispatched non-Error to clone_error"),
-    };
-    let new_id = vm.alloc_object(Object {
-        kind,
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: src_proto.or(vm.error_prototype),
-        extensible: true,
-    });
-    // Install memo BEFORE recursive walks so self-referencing Errors
-    // (`err.cause = err`) resolve to `new_id` instead of re-cloning.
-    remember(vm, memo, src, new_id);
-    // §20.5.1.1 replicates: copy own `.name` and `.message` data
-    // properties with METHOD attrs, matching the ctor.  Any other
-    // own data properties (incl. `cause`) also copy through —
-    // recursively cloned so object values do not leak references
-    // back to the source graph.
-    let entries: Vec<(PropertyKey, JsValue, PropertyAttrs)> = vm
-        .get_object(src)
-        .storage
-        .iter_properties(&vm.shapes)
-        .filter_map(|(key, val, attrs)| {
-            if attrs.is_accessor {
-                return None;
+    // The name getter can drop the last reference to the error.
+    vm.stack.push(JsValue::Object(src));
+    // Steps 18.1-18.2.
+    let name = vm.get_property_value(src, PropertyKey::String(vm.well_known.name))?;
+    let name = serialized_error_name(vm, name);
+    // Steps 18.3-18.4, before `dest` exists. ToString runs page code, which can
+    // drop the last reference to the value. The attributes are read before it.
+    let name_key = PropertyKey::String(vm.well_known.name);
+    let message_key = PropertyKey::String(vm.well_known.message);
+    let mut message = None;
+    if let Some(prop) = own_property(vm, src, message_key) {
+        let attrs = prop.attrs();
+        if let PropertyValue::Data(value) = prop.slot {
+            vm.stack.push(value);
+            message = Some((coerce::to_string(vm, value)?, attrs));
+        }
+    }
+    let dest = vm.create_error_object(vm.error_intrinsic_prototype(name));
+    // Before any property is visited, so that a cycle through the error
+    // resolves to `dest`; after the name, as step 27 follows step 18.1.
+    remember(vm, memo, src, dest);
+    let four = ERROR_PROPERTIES.map(|key| PropertyKey::String(vm.strings.intern(key)));
+    for key in four {
+        if key == message_key {
+            if let Some((text, attrs)) = message {
+                let text = PropertyValue::Data(JsValue::String(text));
+                vm.define_shaped_property(dest, key, text, attrs);
             }
-            match val {
-                PropertyValue::Data(v) => Some((key, *v, attrs)),
-                PropertyValue::Accessor { .. } => None,
-            }
-        })
-        .collect();
-    vm.stack.extend(entries.iter().map(|(_, v, _)| *v));
-    let stack_sid = vm.strings.intern("stack");
-    for (key, v, attrs) in entries {
-        if matches!(key, PropertyKey::String(sid) if sid == stack_sid) {
             continue;
         }
-        let cloned = clone_recursive(vm, v, memo)?;
-        vm.define_shaped_property(new_id, key, PropertyValue::Data(cloned), attrs);
+        let Some(prop) = own_property(vm, src, key) else {
+            continue;
+        };
+        let PropertyValue::Data(value) = prop.slot else {
+            continue;
+        };
+        if key == name_key && !matches!(value, JsValue::String(_)) {
+            continue;
+        }
+        let cloned = clone_recursive(vm, value, memo)?;
+        vm.define_shaped_property(dest, key, PropertyValue::Data(cloned), prop.attrs());
     }
-    Ok(JsValue::Object(new_id))
-}
-
-/// Returns `true` if `proto` is the Error-family prototype chain
-/// (Error.prototype or AggregateError.prototype).  In elidex every
-/// subclass ctor (TypeError / RangeError / …) shares
-/// `error_prototype`, so a user `new TypeError(...)` instance's
-/// prototype is exactly that value.
-fn is_error_like_proto(vm: &VmInner, proto: Option<ObjectId>) -> bool {
-    match proto {
-        Some(p) => vm.error_prototype == Some(p) || vm.aggregate_error_prototype == Some(p),
-        None => false,
-    }
+    clone_enumerable_properties(vm, src, dest, memo, &four)?;
+    Ok(JsValue::Object(dest))
 }
 
 fn alloc_wrapper(vm: &mut VmInner, kind: ObjectKind, proto: Option<ObjectId>) -> ObjectId {
@@ -894,15 +588,4 @@ fn clone_data_view(
     });
     remember(vm, memo, src, new_id);
     Ok(new_id)
-}
-
-// ---------------------------------------------------------------------------
-// Error helper
-// ---------------------------------------------------------------------------
-
-fn data_clone_error(vm: &VmInner, label: &str) -> VmError {
-    VmError::dom_exception(
-        vm.well_known.dom_exc_data_clone_error,
-        format!("{label} could not be cloned."),
-    )
 }

@@ -1,5 +1,16 @@
 //! Tests for Function.prototype methods (ES2020 \u00a719.2.3).
 
+/// Assert that `expr` throws the TypeError of the method's own receiver check.
+fn assert_not_a_function(expr: &str) {
+    assert_eq!(
+        super::eval_string(&format!(
+            "try {{ {expr}; 'no error' }} catch (e) {{ e.name + ': ' + e.message }}"
+        )),
+        "TypeError: not a function",
+        "{expr}"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Function.prototype.call (\u00a719.2.3.3)
 // ---------------------------------------------------------------------------
@@ -44,7 +55,7 @@ fn call_on_non_function_throws() {
     // §20.2.3.1 step 1: IsCallable(this) must be true, else TypeError.
     // Use `Function.prototype.call.call(42)` to bypass property lookup
     // on the primitive and exercise the IsCallable branch directly.
-    super::eval_throws("Function.prototype.call.call(42);");
+    assert_not_a_function("Function.prototype.call.call(42)");
 }
 
 // ---------------------------------------------------------------------------
@@ -97,7 +108,7 @@ fn apply_empty_array() {
 #[test]
 fn apply_on_non_function_throws() {
     // §20.2.3.3 step 1: IsCallable(this) must be true.
-    super::eval_throws("Function.prototype.apply.call({}, null, []);");
+    assert_not_a_function("Function.prototype.apply.call({}, null, [])");
 }
 
 // ---------------------------------------------------------------------------
@@ -145,7 +156,7 @@ fn bind_nested() {
 #[test]
 fn bind_on_non_function_throws() {
     // §20.2.3.2 step 2: IsCallable(Target) must be true.
-    super::eval_throws("Function.prototype.bind.call(42, null);");
+    assert_not_a_function("Function.prototype.bind.call(42, null)");
 }
 
 #[test]
@@ -283,50 +294,20 @@ fn bind_length_reflects_remaining_params() {
 }
 
 #[test]
-fn bind_length_coerces_string_length_via_to_number() {
-    // This test covers the VM's coercion of nonnumeric length values.
-    // ECMA-262 §20.2.3.2 steps 4–6 specify zero for non-Number values.
-    assert_eq!(
-        super::eval_number(
-            "function f() {} \
-             Object.defineProperty(f, 'length', \
-                 {value: '5', configurable: true}); \
-             f.bind(null).length;"
-        ),
-        5.0
-    );
-    // Boolean → ToNumber → 1.
-    assert_eq!(
-        super::eval_number(
-            "function f() {} \
-             Object.defineProperty(f, 'length', \
-                 {value: true, configurable: true}); \
-             f.bind(null).length;"
-        ),
-        1.0
-    );
-    // Non-parseable string → NaN → 0 per ToIntegerOrInfinity.
-    assert_eq!(
-        super::eval_number(
-            "function f() {} \
-             Object.defineProperty(f, 'length', \
-                 {value: 'nope', configurable: true}); \
-             f.bind(null).length;"
-        ),
-        0.0
-    );
-}
-
-#[test]
-fn bind_length_symbol_propagates_type_error() {
-    // The VM coerces the Symbol length and throws TypeError. ECMA-262
-    // §20.2.3.2 steps 4–6 specify a bound length of zero for this value.
-    super::eval_throws(
-        "function f() {} \
-         Object.defineProperty(f, 'length', \
-             {value: Symbol(), configurable: true}); \
-         f.bind(null);",
-    );
+fn bind_length_is_zero_for_a_non_number_length() {
+    // §20.2.3.2 step 6.b: only a Number target length is counted.
+    for value in ["'5'", "true", "'nope'", "Symbol()"] {
+        assert_eq!(
+            super::eval_number(&format!(
+                "function f() {{}} \
+                 Object.defineProperty(f, 'length', \
+                     {{value: {value}, configurable: true}}); \
+                 f.bind(null).length;"
+            )),
+            0.0,
+            "{value}"
+        );
+    }
 }
 
 #[test]
@@ -351,7 +332,7 @@ fn bind_nested_name_has_double_bound() {
 fn tostring_double_bound() {
     assert_eq!(
         super::eval_string("function baz() {} baz.bind(null).bind(null).toString();"),
-        "function bound bound baz() { [native code] }"
+        "function () { [native code] }"
     );
 }
 
@@ -454,5 +435,192 @@ fn apply_rejects_primitives_and_oversized_lists_before_index_access() {
         catch(e){ok=ok && e instanceof RangeError}
         ok && reads===0;
     "
+    ));
+}
+
+// ---------------------------------------------------------------------------
+// The bound function's [[Prototype]] (§10.4.1.3 BoundFunctionCreate)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn bind_of_a_plain_function_has_function_prototype() {
+    assert!(super::eval_bool(
+        "function f() {} Object.getPrototypeOf(f.bind()) === Function.prototype;"
+    ));
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn bind_of_a_typed_array_constructor_inherits_its_statics() {
+    assert!(super::eval_bool(
+        "var B = Uint8Array.bind(null);
+         Object.getPrototypeOf(B) === Object.getPrototypeOf(Uint8Array)
+             && B.from === Uint8Array.from;"
+    ));
+}
+
+#[test]
+fn bind_of_a_derived_class_has_the_parent_class() {
+    assert!(super::eval_bool(
+        "class A { static who() { return 'A'; } }
+         class B extends A {}
+         var C = B.bind(null);
+         Object.getPrototypeOf(C) === A && C.who() === 'A';"
+    ));
+}
+
+#[test]
+fn bind_of_a_null_prototype_function_has_a_null_prototype() {
+    assert!(super::eval_bool(
+        "function f() {}
+         Object.setPrototypeOf(f, null);
+         var g = Function.prototype.bind.call(f, null);
+         Object.getPrototypeOf(g) === null;"
+    ));
+}
+
+#[test]
+fn bind_twice_keeps_the_prototype() {
+    assert!(super::eval_bool(
+        "class A {}
+         class B extends A {}
+         Object.getPrototypeOf(B.bind(null).bind(null)) === A;"
+    ));
+}
+
+#[test]
+fn bind_reads_the_prototype_before_the_length_getter() {
+    assert!(super::eval_bool(
+        "var before = {}, after = {};
+         function f() {}
+         Object.setPrototypeOf(f, before);
+         Object.defineProperty(f, 'length', {
+             get() { Object.setPrototypeOf(f, after); return 1; }
+         });
+         var g = Function.prototype.bind.call(f, null);
+         Object.getPrototypeOf(g) === before && Object.getPrototypeOf(f) === after;"
+    ));
+}
+
+#[test]
+fn bound_constructor_still_constructs() {
+    assert!(super::eval_bool(
+        "function F(x) { this.x = x; }
+         var Bound = F.bind(null, 5);
+         var o = new Bound();
+         o.x === 5 && o instanceof F;"
+    ));
+}
+
+#[test]
+fn bind_keeps_the_prototype_alive_across_a_collection_in_the_length_getter() {
+    use super::super::value::{JsValue, NativeContext, VmError};
+
+    fn collect(
+        ctx: &mut NativeContext<'_>,
+        _this: JsValue,
+        _args: &[JsValue],
+    ) -> Result<JsValue, VmError> {
+        ctx.vm.collect_garbage();
+        Ok(JsValue::Undefined)
+    }
+
+    let mut vm = super::super::Vm::new();
+    let gc = vm.inner.create_native_function("gc", collect);
+    vm.set_global("gc", JsValue::Object(gc));
+    // The old prototype is referenced by the bound function alone once the
+    // getter has replaced it; the filler takes over any slot that was freed.
+    let result = vm
+        .eval(
+            "var f = function () { return 7; };
+             Object.setPrototypeOf(f, { marker: 'old' });
+             var filler = [];
+             Object.defineProperty(f, 'length', {
+                 get() {
+                     Object.setPrototypeOf(f, null);
+                     gc();
+                     for (var i = 0; i < 64; i++) filler.push({ marker: 'new' });
+                     return 0;
+                 }
+             });
+             var g = Function.prototype.bind.call(f, null);
+             gc();
+             for (var i = 0; i < 64; i++) filler.push({ marker: 'new' });
+             Object.getPrototypeOf(g).marker === 'old' && g() === 7;",
+        )
+        .unwrap();
+    assert_eq!(result, JsValue::Boolean(true));
+}
+
+#[test]
+fn bind_propagates_a_throwing_length_getter() {
+    use super::super::value::JsValue;
+
+    let mut vm = super::super::Vm::new();
+    let stack = vm.inner.stack.len();
+    let thrown = vm
+        .eval(
+            "var sentinel = {};
+             function f() {}
+             Object.defineProperty(f, 'length', { get() { throw sentinel; } });
+             var caught = false;
+             try { f.bind(null); } catch (e) { caught = e === sentinel; }
+             caught;",
+        )
+        .unwrap();
+    assert_eq!(thrown, JsValue::Boolean(true));
+    assert_eq!(vm.inner.stack.len(), stack);
+    let later = vm.eval("(function (a) { return a; }).bind(null)(3) === 3;");
+    assert_eq!(later.unwrap(), JsValue::Boolean(true));
+}
+
+#[test]
+fn new_of_a_bound_derived_class_uses_the_target_prototype() {
+    assert!(super::eval_bool(
+        "class A {}
+         class B extends A {}
+         var o = new (B.bind(null))();
+         Object.getPrototypeOf(o) === B.prototype && o instanceof B;"
+    ));
+}
+
+// A bound function as a class heritage: `protoParent` is
+// `Get(superclass, "prototype")` of the bound function itself.
+
+#[test]
+fn class_extends_a_bound_function_finds_the_inherited_prototype() {
+    // `B.bind(null)` inherits from `A`, so the `prototype` it has is `A`'s.
+    assert!(super::eval_bool(
+        "class A {}
+         class B extends A {}
+         var Bound = B.bind(null);
+         class C extends Bound {}
+         var c = new C();
+         Object.getPrototypeOf(C) === Bound
+             && Object.getPrototypeOf(C.prototype) === A.prototype
+             && c instanceof C && c instanceof A && !(c instanceof B);"
+    ));
+}
+
+#[test]
+fn class_extends_a_bound_function_with_its_own_prototype() {
+    assert!(super::eval_bool(
+        "class A {}
+         class B extends A {}
+         var Bound = B.bind(null);
+         Object.defineProperty(Bound, 'prototype', { value: B.prototype });
+         class C extends Bound {}
+         Object.getPrototypeOf(C.prototype) === B.prototype && new C() instanceof B;"
+    ));
+}
+
+#[test]
+fn a_promise_made_by_a_bound_subclass_has_the_subclass_prototype() {
+    // NewPromiseCapability constructs the bound function with itself as
+    // newTarget, which `[[Construct]]` replaces with the target.
+    assert!(super::eval_bool(
+        "class P extends Promise {}
+         var made = Promise.resolve.call(P.bind(null), 1);
+         Object.getPrototypeOf(made) === P.prototype;"
     ));
 }

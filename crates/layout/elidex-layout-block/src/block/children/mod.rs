@@ -14,7 +14,7 @@ use crate::{BreakToken, BreakTokenData};
 pub(crate) use helpers::max_content_width;
 
 pub(in crate::block) use shift::shift_block_children;
-pub use shift::{shift_descendants, shift_descendants_excluding_own_fragments};
+pub use shift::shift_descendants;
 pub use stack::{flow_child, stack_block_children, FlowChild};
 
 /// Result of stacking block children, including margin info for parent-child collapse.
@@ -39,6 +39,9 @@ pub struct StackResult {
     /// Whether the content laid out here, up to `break_token` if there is one, is larger
     /// than the space the fragmentainer has. No token says only that no content is left.
     pub overflows: bool,
+    /// Where the content laid out here ends, from the content start. `None` if a broken
+    /// child does not say where its part ends.
+    pub extent: Option<f32>,
     /// Propagated forced break-before from first child (CSS Frag L3 §3.1.1).
     pub propagated_break_before: Option<BreakValue>,
     /// Propagated forced break-after from last child (CSS Frag L3 §3.1.1).

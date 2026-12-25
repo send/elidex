@@ -7,18 +7,19 @@
 pub mod algo;
 mod fill;
 
-use elidex_ecs::{EcsDom, Entity, InlineFlow};
-use elidex_layout_block::inline::reposition_atomic_box;
+use elidex_ecs::{EcsDom, Entity, InColumn, InlineFlow, InlineFragment, Placement};
+use elidex_layout_block::block::{inline_geometry, AxisSizing, InlineGeometry};
 use elidex_layout_block::{
-    clamp_min_max, composed_children_flat, resolve_dimension_value, resolve_padding,
-    sanitize_border, FormattingDispatch, LayoutInput, LayoutOutcome,
+    clamp_min_max, composed_children_flat, helpers::is_text_node, resolve_dimension_value,
+    resolve_padding, sanitize_border, FormattingDispatch, LayoutInput, LayoutOutcome,
 };
 use elidex_plugin::{
-    ColumnFill, ColumnSpan, ComputedStyle, CssSize, Display, EdgeSizes, Float, InlineClientRects,
-    LayoutBox, MulticolInfo, Point, Position, Rect, Size, Vector, WritingModeContext,
+    ColumnFill, ColumnSpan, ComputedStyle, CssSize, Display, Float, LayoutBox, MulticolInfo, Point,
+    Position, Rect, Size, WritingModeContext,
 };
+use std::collections::HashMap;
 
-use algo::{compute_column_geometry, ColumnGeometry};
+use algo::compute_column_geometry;
 use fill::{fill_columns_balanced, fill_columns_sequential, ColumnFillEnv};
 
 /// Segment of children between `column-span: all` elements.
@@ -58,7 +59,6 @@ pub fn layout_multicol(
     let is_horizontal = wm.is_horizontal();
     let child_flow = input.flow_for_children(dom, entity, &style);
 
-    let assigned_inline = input.assigned.axis(is_horizontal).used;
     let assigned_block = input.assigned.axis(!is_horizontal);
 
     // --- Resolve box model ---
@@ -67,35 +67,11 @@ pub fn layout_multicol(
     let border = sanitize_border(&style);
     let i_pb = elidex_layout_block::inline_pb(&wm, &padding, &border);
 
-    let margin = input.assigned.resolved_margins(&style, containing_inline);
-    let EdgeSizes {
-        top: margin_top,
-        right: margin_right,
-        bottom: margin_bottom,
-        left: margin_left,
-    } = margin;
-
-    let (margin_inline_start, margin_inline_end) = if is_horizontal {
-        (margin_left, margin_right)
-    } else {
-        (margin_top, margin_bottom)
-    };
-    let content_inline = assigned_inline.unwrap_or_else(|| {
-        let available_inline = if is_horizontal {
-            input.containing.width
-        } else {
-            input.containing.height_or_width()
-        };
-
-        let axis = elidex_layout_block::block::AxisSizing::new(&style, is_horizontal);
-        let reference = if is_horizontal {
-            input.basis.size.width
-        } else {
-            input.basis.size.height
-        };
-        let auto = (available_inline - margin_inline_start - margin_inline_end - i_pb).max(0.);
-        axis.constrained(axis.preferred(reference, auto, i_pb), reference, i_pb)
-    });
+    let InlineGeometry {
+        size: content_inline,
+        margin,
+        ..
+    } = inline_geometry(&style, input, i_pb, None);
 
     let content_origin = Point::new(
         input.offset.x + margin.left + border.left + padding.left,
@@ -117,7 +93,7 @@ pub fn layout_multicol(
     } else {
         input.basis.size.width
     };
-    let axis = elidex_layout_block::block::AxisSizing::new(&style, !is_horizontal);
+    let axis = AxisSizing::for_box(&style, input.assigned, !is_horizontal);
     let pb = elidex_layout_block::block_pb(&wm, &padding, &border);
     let (min_block, max_block_size) = axis.limits(containing_block, pb);
     let definite_height =
@@ -134,11 +110,20 @@ pub fn layout_multicol(
         content_origin,
     );
 
+    // Before the first segment, not in each: every segment counts its columns from 0, and the
+    // nodes of the ones before it must stay.
+    if !input.is_probe {
+        dom.fragment_tree_mut().remove_made_by(entity);
+    }
+
     // --- Lay out segments ---
     let mut block_cursor: f32 = 0.0;
     let mut multicol_segments: Vec<(u32, f32, f32)> = Vec::new();
 
-    for segment in &segments {
+    // The definite height is within its limits already. A minimum above the maximum wins.
+    let limit = definite_height.unwrap_or(max_block_size.max(min_block));
+
+    for (index, segment) in segments.iter().enumerate() {
         match segment {
             Segment::Normal(seg_children) => {
                 if seg_children.is_empty() {
@@ -150,10 +135,18 @@ pub fn layout_multicol(
                     wm,
                     child_flow,
                 };
-                let balance_max = if max_block_size.is_finite() {
-                    Some(max_block_size)
-                } else {
-                    None
+                // What the segments and spanners before this one left. The specification does not
+                // say what columns without room do: elidex balances them without a limit, so that
+                // no content is in columns of no height.
+                let left = limit - block_cursor;
+                let height = SegmentHeight {
+                    limit: (left.is_finite() && (left > 0.0 || block_cursor <= 0.0))
+                        .then_some(left),
+                    // CSS Multicol 1 §7.1: `column-fill` is for the content "that does not
+                    // immediately precede a spanner".
+                    fill: definite_height.is_some()
+                        && style.column_fill == ColumnFill::Auto
+                        && index + 1 == segments.len(),
                 };
                 let layout_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
                 let env = ColumnFillEnv {
@@ -163,16 +156,8 @@ pub fn layout_multicol(
                     parent_entity: entity,
                     col_ctx: &col_ctx,
                 };
-                let (frags, col_height) = layout_normal_segment(
-                    dom,
-                    seg_children,
-                    &env,
-                    definite_height,
-                    balance_max,
-                    &style,
-                );
+                let (frags, col_height) = layout_normal_segment(dom, seg_children, &env, height);
 
-                // Position column fragments.
                 #[allow(clippy::cast_possible_truncation)]
                 let actual_count = frags.len().min(u32::MAX as usize) as u32;
                 if actual_count > 0 {
@@ -258,7 +243,7 @@ pub fn layout_multicol(
         layout_generation: 0,
     };
 
-    dom.set_layout_box(entity, lb.clone());
+    dom.put_output(entity, lb.clone(), input.placement());
 
     // Attach MulticolInfo for column rule rendering.
     let info = MulticolInfo {
@@ -267,7 +252,7 @@ pub fn layout_multicol(
         writing_mode: style.writing_mode,
         segments: multicol_segments,
     };
-    let _ = dom.world_mut().insert_one(entity, info);
+    dom.put_output(entity, info, input.placement());
 
     // --- Layout positioned descendants ---
     let is_root = dom.get_parent(entity).is_none();
@@ -290,22 +275,10 @@ pub fn layout_multicol(
         );
     }
 
-    // Clear any `ColumnFlowSlice` carrier left on the multicol container itself
-    // (Codex PR#316 R1, nested-multicol carrier hygiene). The carrier is keyed on
-    // the IFC `parent_entity`; `fill` drains it only when that entity is one of THIS
-    // multicol's snapshotted direct mid-break children. When the IFC container IS
-    // this multicol (direct inline content in a multicol — `parent_entity == entity`,
-    // no block direct child to snapshot), `fill` never drains it, so it would
-    // otherwise persist on `entity`. If `entity` is then an OUTER multicol's
-    // mid-break direct child, the outer `fill` would drain this stale carrier and
-    // fold THIS multicol's inner-column lines into an `InlineFlow` at the OUTER
-    // column offset — breaking the "render never reads the carrier" invariant in
-    // nested multicol. A multicol's own self-carrier is never consumable (the
-    // direct-inline mid-break case is committed-next), so clear it here, after this
-    // multicol's fill and before returning to any ancestor's `fill` drain.
-    let _ = dom
-        .world_mut()
-        .remove_one::<elidex_ecs::ColumnFlowSlice>(entity);
+    // The lines of a run directly in this container that breaks. `fill` takes the lines of the
+    // broken boxes below the container only (`#11-multicol-direct-inline-flow`), and what is left
+    // here would be moved and read as that of a block container.
+    dom.take_output::<elidex_ecs::ColumnFlowSlice>(entity, input.placement());
 
     let mut outcome = LayoutOutcome::from(lb);
     if cell {
@@ -315,6 +288,14 @@ pub fn layout_multicol(
     outcome
 }
 
+/// The height that the columns of a segment can take.
+#[derive(Clone, Copy)]
+struct SegmentHeight {
+    limit: Option<f32>,
+    /// Whether the columns are filled to the limit one after the other, not balanced.
+    fill: bool,
+}
+
 /// Lay out a normal (non-spanner) segment across columns.
 ///
 /// Returns the column fragments and the resolved column height.
@@ -322,309 +303,84 @@ fn layout_normal_segment(
     dom: &mut EcsDom,
     children: &[Entity],
     env: &ColumnFillEnv<'_>,
-    definite_height: Option<f32>,
-    balance_max_height: Option<f32>,
-    style: &ComputedStyle,
+    height: SegmentHeight,
 ) -> (Vec<fill::ColumnFragment>, f32) {
-    let fill_and_position =
-        |dom: &mut EcsDom, frags: Vec<fill::ColumnFragment>| -> Vec<fill::ColumnFragment> {
-            // `env.input.is_probe` is true iff an ANCESTOR multicol/intrinsic pass
-            // is probing (this multicol's OWN balanced search probes never reach
-            // `fill_and_position` — they call `fill_columns_sequential` directly,
-            // the F1 own-probe invariant). When true, suppress the store write so
-            // an ancestor probe leaves no garbage fragments (P1).
-            position_column_fragments(
-                dom,
-                &frags,
-                env.geom,
-                env.col_ctx.wm,
-                env.input.is_probe,
-                env.input.layout_generation,
-            );
-            frags
-        };
-
-    match (definite_height, style.column_fill) {
-        // Definite height + auto fill → sequential
-        (Some(h), ColumnFill::Auto) => {
-            let frags = fill_columns_sequential(dom, children, env, h, u32::MAX, false);
-            let frags = fill_and_position(dom, frags);
-            (frags, h)
+    let (frags, height) = match height.limit.filter(|_| height.fill) {
+        Some(limit) => {
+            let frags = fill_columns_sequential(dom, children, env, limit, u32::MAX, false);
+            (frags, limit)
         }
-        // Definite height + balance → balanced with max_height
-        (Some(h), ColumnFill::Balance) => {
-            // Use min(definite_height, max-block-size) as balance upper bound.
-            let max_h = balance_max_height.map_or(h, |m| h.min(m));
-            let (frags, col_height) = fill_columns_balanced(dom, children, env, Some(max_h));
-            let frags = fill_and_position(dom, frags);
-            (frags, col_height.min(h))
-        }
-        // Auto height → always balance (CSS Multi-column L1 §7)
-        (None, _) => {
-            let (frags, col_height) = fill_columns_balanced(dom, children, env, balance_max_height);
-            let frags = fill_and_position(dom, frags);
-            (frags, col_height)
-        }
+        None => fill_columns_balanced(dom, children, env, height.limit),
+    };
+    // Not in a probe of a box around this container: the next layout that is not a probe has
+    // the last word. The probes of the balanced fill do not come here.
+    if !env.input.is_probe {
+        commit_columns(dom, env.parent_entity, &frags, env.input.layout_generation);
     }
+    (frags, height)
 }
 
-/// Position column fragment children by shifting them to their column's
-/// physical position (writing-mode aware).
-fn position_column_fragments(
+/// Write what the columns have of the boxes and runs that break between them: a fragment for
+/// each column of a box, the column of each child of a broken block container and of each box in
+/// a broken run ([`InColumn`]), and the lines of the runs. Everything is at its place already.
+fn commit_columns(
     dom: &mut EcsDom,
+    container: Entity,
     frags: &[fill::ColumnFragment],
-    geom: &ColumnGeometry,
-    wm: WritingModeContext,
-    is_probe: bool,
     layout_generation: u32,
 ) {
-    // THIS multicol's own mid-break children — their box fragments are committed
-    // born-absolute below (`bf.content.origin += delta`), so the per-column shift
-    // must NOT re-move them. Everything else in a column subtree (incl. a NESTED
-    // multicol's own fragments, committed at this multicol's column-0 base) DOES
-    // shift with the column delta.
-    let own: std::collections::HashSet<Entity> = frags
-        .iter()
-        .flat_map(|f| f.box_snapshots.iter().map(|s| s.entity))
+    let snapshots: Vec<_> = (0_u32..)
+        .zip(frags)
+        .flat_map(|(column, frag)| frag.box_snapshots.iter().map(move |snap| (column, snap)))
         .collect();
-    // The inline content of the multicol itself can be split too. It has no box fragments;
-    // the shift must not move its line rectangles either, which are in several columns.
-    let split: std::collections::HashSet<Entity> = frags
-        .iter()
-        .filter(|f| f.splits_run)
-        .flat_map(|f| f.children.iter().copied())
-        .filter(|&child| {
-            !elidex_layout_block::try_get_style(dom, child)
-                .is_some_and(|style| elidex_layout_block::block::is_block_level(style.display))
-        })
-        .chain(own)
-        .collect();
-    // Axis the atomic reposition projects inline↔physical onto (C-2), from the
-    // multicol element's own `wm` (`style.writing_mode`). This is the SAME axis the
-    // existing per-column `InlineFlow` line-fold below uses (`inline_offset` added on
-    // the inline axis), so the atomic path stays consistent with the text path. Both
-    // assume the mid-break IFC's writing mode equals the multicol's — a pre-existing
-    // shared assumption (the carried `inline_abs`/`block_abs` were folded with the
-    // IFC's own `is_vertical` in-line); an orthogonal IFC writing mode is a
-    // pre-existing limitation of this seam, not introduced or widened by C-2.
-    let is_vertical = !wm.is_horizontal();
-    // Every mid-break atomic (static + relpos) across ALL columns: its `LayoutBox`
-    // is repositioned wholesale to a born-absolute target below (the folded
-    // `inline_start` already carries the column inline offset), so its WHOLE subtree
-    // must be PRUNED from the per-column generic shift — otherwise the column offset
-    // is double-applied (root) and the content double-shifted (descendants). Global
-    // (not per-column) because the per-column continuation re-lay can leave one
-    // atomic in several columns' `frag.children`, so it must be pruned from every
-    // column's shift, not just its own (C-2 §2.3).
-    let atomic_exclude: std::collections::HashSet<Entity> = frags
-        .iter()
-        .flat_map(|f| f.box_snapshots.iter())
-        .flat_map(|s| s.atomic_repositions.iter().map(|(e, _, _, _)| *e))
-        .collect();
-    // Drop any prior-lay store fragments for this multicol's direct children before
-    // re-committing (Codex PR#321 R4-F4 + R6-F1): a same-pass definitive re-lay can
-    // SHRINK an entity's span (3 columns → 2 — orphaned higher-column nodes), or
-    // COLLAPSE it from spanning to whole-in-one-column (it then drops out of
-    // `box_snapshots`/`own` entirely). `push_box`'s upsert can't clear either, and the
-    // render router ORs over `fragments_for`, so a stale node paints a phantom column.
-    // Removing every direct child (the superset of `own` + collapsed children;
-    // `remove_entity` is a cheap no-op for the non-store ones) rebuilds each spanning
-    // entity from scratch and de-indexes any that collapsed. Deeper (nested-multicol)
-    // fragments are keyed on THEIR own children, not these direct children, so they are
-    // untouched. (`!is_probe` only — a probe never commits, so it must not disturb the
-    // live store.)
-    if !is_probe {
-        for frag in frags {
-            for &child in &frag.children {
-                dom.fragment_tree_mut().remove_entity(child);
-            }
-        }
-    }
-    // Per-run-start accumulator for the mid-break IFC lines (Z-1b, Option D): each
-    // column's drained `flow_groups` are folded here, offset to the column's inline
-    // position, then written as ONE `InlineFlow::single` per run-start AFTER the
-    // column loop — so the per-column `shift_descendants_excluding_own_fragments`
-    // below (which moves a persisted `InlineFlow`) runs while the run-start has NO
-    // flow yet (cleared each column by the IFC's `clear_inline_flows`), making these
-    // born-absolute lines excluded from the column shift by construction (timing).
-    let mut flows: std::collections::HashMap<Entity, Vec<elidex_ecs::InlineFlowLine>> =
-        std::collections::HashMap::new();
-    for (i, frag) in frags.iter().enumerate() {
-        #[allow(clippy::cast_precision_loss)]
-        let inline_offset = i as f32 * (geom.width + geom.gap);
-        let delta = if wm.is_horizontal() {
-            Vector::x_only(inline_offset)
-        } else {
-            Vector::y_only(inline_offset)
+    // From the last column back: a child is in the column that begins at or before it, and the
+    // last column has all that are left, also what is past the cap on the number of columns.
+    let mut left: HashMap<Entity, Vec<Entity>> = HashMap::new();
+    for &(column, snap) in snapshots.iter().rev() {
+        let Some(first) = snap.first_child else {
+            continue;
         };
-
-        // Commit this column's spanning-child box fragments to the standalone
-        // fragment tree (§15.4.1), offset to the column's inline position. This
-        // is the ONLY store-write site, and `position_column_fragments` runs
-        // ONLY via `fill_and_position` on the definitive pass (this multicol's
-        // OWN balanced-fill probes call `fill_columns_sequential` directly, never
-        // positioning), so it never accumulates THIS multicol's own probe garbage.
-        //
-        // P1 (Z-1b-0): the definitive-pass-only structure protects against a
-        // multicol's OWN probes but NOT against an ANCESTOR's. A nested multicol
-        // laid inside a balanced outer multicol's probe (or any intrinsic-sizing
-        // probe) re-enters this child's full `layout_multicol` → `fill_and_position`,
-        // which would write here even though the outer pass is throwaway. The
-        // `is_probe` flag — set by `LayoutInput::probe` / the balanced search probe
-        // and inherited by every child input — is true exactly then, so we skip the
-        // commit and leave no ancestor-probe garbage. Column 0 commits at delta 0.
-        if !is_probe {
-            for snap in &frag.box_snapshots {
-                // Box store (Z-1a box geometry; render fragment-walk consumes it,
-                // C-1). `consumable` = this column drained an IFC line carrier
-                // (`flow_groups` non-empty) ⟺ a direct-child IFC mid-break — the one
-                // category render paints per-fragment (per-column chrome + clip +
-                // content). A nested-block / deeper-IFC mid-break pushes box geometry
-                // but no carrier (`flow_groups` empty) ⇒ `consumable = false` ⇒ render's
-                // single `LayoutBox` arm (today's behavior). The store OR-latches the
-                // flag across this entity's per-column pushes.
-                let mut bf = snap.box_fragment.clone();
-                bf.content.origin += delta;
-                #[allow(clippy::cast_possible_truncation)]
-                dom.fragment_tree_mut().push_box(
-                    snap.entity,
-                    i as u32,
-                    bf,
-                    !snap.flow_groups.is_empty(),
-                );
-                // IFC lines (Z-1b live): fold this column's per-run-start lines into
-                // the accumulator, offset to the column's inline position. The line's
-                // `inline_start` is the inline-axis-projected physical coord, so the
-                // column offset (purely inline-axis) adds to it directly (block_start
-                // — the cross-axis — is unchanged); this matches the box `delta`
-                // (`x_only`/`y_only(inline_offset)`).
-                for (run_start, lines) in &snap.flow_groups {
-                    let entry = flows.entry(*run_start).or_default();
-                    for line in lines {
-                        let mut l = line.clone();
-                        for run in &mut l.runs {
-                            *run.inline_start_mut() += inline_offset;
-                        }
-                        entry.push(l);
-                    }
-                }
-                // Reposition this column's mid-break atomics' `LayoutBox`es to their
-                // per-column on-line positions (C-2). `!is_probe`-gated by this commit
-                // block (definitive pass only) ⇒ probe-mutation-free; the atomics are
-                // pruned from the per-column shift (`atomic_exclude`), so each is moved
-                // exactly once, here, to its born-absolute target.
-                reposition_midbreak_atomics(dom, snap, inline_offset, is_vertical);
-                for &element in &snap.line_rects {
-                    if let Ok(mut rects) = dom.world_mut().get::<&mut InlineClientRects>(element) {
-                        for rect in &mut rects.0 {
-                            rect.origin += delta;
-                        }
-                    }
+        let children = left
+            .entry(snap.entity)
+            .or_insert_with(|| composed_children_flat(dom, snap.entity));
+        for child in children.drain(first.min(children.len())..) {
+            if !is_text_node(dom, child) {
+                dom.put_output(child, InColumn(column), Placement::Definitive);
+            } else if let Some(mut flow) =
+                dom.output_mut::<InlineFlow>(child, Placement::Definitive)
+            {
+                // A whole run that begins here. That of a run that breaks is written below.
+                for lines in &mut flow.fragments {
+                    lines.column = Some(column);
                 }
             }
         }
-
-        if i == 0 {
-            continue; // Column 0's LayoutBoxes need no inline shift.
+    }
+    let mut flows: HashMap<Entity, Vec<InlineFragment>> = HashMap::new();
+    for (column, snap) in snapshots {
+        // A box that broke as a block container is painted in each of its fragments.
+        dom.fragment_tree_mut().push_box(
+            snap.entity,
+            container,
+            column,
+            snap.box_fragment.clone(),
+            snap.first_child.is_some(),
+        );
+        // After the children: the first child of a run that breaks begins no later than the run,
+        // and the run knows in which column each of its boxes is.
+        for &entity in &snap.flow.laid_out {
+            dom.put_output(entity, InColumn(column), Placement::Definitive);
         }
-
-        // Shift this column fragment's children (and descendants) to the column's inline
-        // offset via block layout's canonical subtree shifter — which moves `LayoutBox`
-        // AND a persisted `InlineFlow` (see its docstring). Slice 4 / I-multicol: before
-        // this, multicol's own LayoutBox-only shifter left a converged whole-in-column
-        // run's inline text painted at column 0. One-issue-one-way — reuse the single
-        // project-wide shifter instead of a second InlineFlow-aware copy.
-        //
-        // EXCLUDING this multicol's OWN fragments: they are born-absolute (the
-        // column offset was baked above at `bf.content.origin += delta`), so
-        // re-shifting them here would double-apply it. But a NESTED multicol that
-        // is whole-in-this-column has already committed ITS spanning-child
-        // fragments at this multicol's column-0 base — those are NOT in `own`, so
-        // they DO shift with the column delta (else they would paint back in
-        // column 0 once consumed). Ancestor shifts of this whole subtree (relpos /
-        // margin-collapse) move every fragment via `shift_descendants` (P2).
-        //
-        // `is_probe` (Z-1b-0.5): when an ANCESTOR pass is a throwaway probe this
-        // re-runs over a subtree the prior definitive pass already persisted, so the
-        // shifter must NOT move the persisted `InlineFlow` / box store (it is not
-        // rebuilt by the probe). This mirrors the `push_box` suppression above
-        // (`if !is_probe`) — the col-shift now honors the same flag the col-commit
-        // already does, so a probe neither pushes nor shifts persisted render state.
-        elidex_layout_block::block::shift_descendants_excluding_own_fragments(
-            dom,
-            &frag.children,
-            delta,
-            &split,
-            &atomic_exclude,
-            is_probe,
-        );
+        for (run_start, lines) in &snap.flow.flow_groups {
+            flows.entry(*run_start).or_default().push(InlineFragment {
+                generation: layout_generation,
+                column: Some(column),
+                lines: lines.clone(),
+            });
+        }
     }
-
-    // Build the mid-break run-starts' `InlineFlow` AFTER the column loop (the
-    // double-shift guard, Z-1b Option D): each run-start now carries all columns'
-    // lines at their baked per-column inline offsets, as ONE `InlineFlow::single`
-    // (multicol columns coexist on one surface, discriminated by the baked offsets,
-    // NOT by per-column generations — `InlineFragment` doc). `generation` =
-    // `layout_generation` exactly like the whole-in-column `InlineFlow::single`
-    // persist (`inline/mod.rs`): `0` on the screen path (so `emit_inline_flow`'s
-    // `expected == None` paints the fragment's full line set = every column), or the
-    // page number under paged media (so the flow gates to its page). The existing
-    // `emit_inline_flow` consumes it unchanged.
-    //
-    // Built here (after the loop), NOT per column, is load-bearing for the
-    // double-shift guard: the per-column `shift_descendants_excluding_own_fragments`
-    // above shifts any `InlineFlow` it finds on a run-start in the subtree
-    // (`shift.rs` InlineFlow arm — it does NOT honor the `own` box-fragment
-    // exclusion, which is keyed on the container, not the run-start text node). The
-    // run-start carries no flow during that loop because each column's IFC re-run
-    // cleared it (`clear_inline_flows`; mid-break ⇒ not persisted ⇒ removed), and
-    // this `insert_one` (replace) writes the freshly-baked lines last — so the
-    // baked column offset is applied exactly once. (Moving this build INTO the loop
-    // would let a column's flow be re-shifted by a later column's shift = double
-    // offset; the assert below pins the cleared precondition.) `!is_probe`: `flows`
-    // is empty under a probe (the commit block is guarded), so this is a no-op there.
-    for (run_start, lines) in flows {
-        debug_assert!(
-            dom.world().get::<&InlineFlow>(run_start).is_err(),
-            "mid-break run-start must carry no InlineFlow at build time (cleared each \
-             column by clear_inline_flows) — else the per-column shift double-applied \
-             the column offset before this build"
-        );
-        let _ = dom
-            .world_mut()
-            .insert_one(run_start, InlineFlow::single(layout_generation, lines));
-    }
-}
-
-/// Reposition one column's mid-break atomics' `LayoutBox`es to their per-column
-/// on-line positions (terminal-Z C-2), reusing the canonical
-/// [`reposition_atomic_box`]. `inline_offset` is this column's inline position
-/// (added to each atomic's carried column-0-base inline coord ⇒ born-absolute
-/// target); `is_vertical` is the multicol element's own writing-mode axis. Called
-/// only from the definitive-pass commit block (so it is probe-mutation-free), and
-/// each atomic is pruned from the generic per-column shift (`atomic_exclude`), so
-/// this is the SOLE mover of the atomic + its subtree.
-///
-/// One uniform loop over the carried records covers both **static** (also flow
-/// members) and **relpos/sticky** (non-member) atomics — the seam moves every atomic
-/// the same way. The block coord needs no column offset (columns share a block
-/// range); the basis preserves any baked relative offset.
-fn reposition_midbreak_atomics(
-    dom: &mut EcsDom,
-    snap: &fill::FragmentSnapshot,
-    inline_offset: f32,
-    is_vertical: bool,
-) {
-    for &(atomic, inline_abs, block_abs, basis) in &snap.atomic_repositions {
-        reposition_atomic_box(
-            dom,
-            atomic,
-            inline_abs + inline_offset,
-            block_abs,
-            is_vertical,
-            Some(basis),
-            false,
-        );
+    for (run_start, fragments) in flows {
+        dom.put_output(run_start, InlineFlow { fragments }, Placement::Definitive);
     }
 }
 

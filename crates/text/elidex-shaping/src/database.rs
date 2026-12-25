@@ -1,17 +1,22 @@
 //! Font database wrapping [`fontdb`] for font discovery and metric queries.
 
+mod font_data;
 mod matcher;
 
 #[cfg(test)]
 thread_local! {
     pub(crate) static READS:std::cell::RefCell<Vec<fontdb::ID>>=const{std::cell::RefCell::new(Vec::new())};
 }
+use font_data::FontFiles;
+use linebender_resource_handle::FontData;
 use matcher::Index;
+use std::sync::{Arc, OnceLock};
 
 /// Wraps [`fontdb::Database`] for font lookup and metric extraction.
 pub struct FontDatabase {
     db: fontdb::Database,
     index: Index,
+    files: FontFiles,
 }
 
 impl std::fmt::Debug for FontDatabase {
@@ -52,12 +57,36 @@ impl FontMetrics {
 }
 
 impl FontDatabase {
-    /// Creates a new font database loaded with system fonts.
+    /// The system fonts, read once per process.
+    ///
+    /// The database is a shared resource of the process, not a fact of one
+    /// document. Every document and frame thread gets this one, so the font list,
+    /// the matching caches and the font files exist once.
+    /// A font installed later is found after a restart.
+    #[must_use]
+    pub fn system() -> &'static Arc<Self> {
+        static SYSTEM: OnceLock<Arc<FontDatabase>> = OnceLock::new();
+        SYSTEM.get_or_init(|| Arc::new(Self::load_system()))
+    }
+
+    /// A separate copy of the system fonts, for tests only: other code would read
+    /// the fonts again, so it takes [`FontDatabase::system`].
+    #[cfg(any(test, feature = "fixtures"))]
+    #[must_use]
     pub fn new() -> Self {
+        Self::load_system()
+    }
+
+    fn load_system() -> Self {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        Self::from_db(db)
+    }
+
+    fn from_db(db: fontdb::Database) -> Self {
         Self {
             index: Index::new(&db),
+            files: FontFiles::new(&db),
             db,
         }
     }
@@ -78,10 +107,7 @@ impl FontDatabase {
             db.load_font_data(bytes.to_vec());
         }
         db.set_serif_family(serif);
-        Self {
-            index: Index::new(&db),
-            db,
-        }
+        Self::from_db(db)
     }
 
     /// Returns `true` if the database contains at least one font face.
@@ -116,12 +142,11 @@ impl FontDatabase {
     /// Check whether the font with the given ID contains a glyph for `ch`.
     #[must_use]
     pub fn has_glyph(&self, id: fontdb::ID, ch: char) -> bool {
-        self.db
-            .with_face_data(id, |data, face_index| {
-                rustybuzz::Face::from_slice(data, face_index)
-                    .is_some_and(|face| face.glyph_index(ch).is_some())
-            })
-            .unwrap_or(false)
+        self.probe_face_data(id, |data, face_index| {
+            rustybuzz::Face::from_slice(data, face_index)
+                .is_some_and(|face| face.glyph_index(ch).is_some())
+        })
+        .unwrap_or(false)
     }
 
     /// Returns pixel-scaled font metrics for the given font and size.
@@ -129,23 +154,52 @@ impl FontDatabase {
     /// Pixel conversion: `pixel = design_units * font_size / units_per_em`
     #[must_use]
     pub fn font_metrics(&self, id: fontdb::ID, font_size: f32) -> Option<FontMetrics> {
-        self.db.with_face_data(id, |data, face_index| {
+        self.with_face_data(id, |data, face_index| {
             let face = rustybuzz::Face::from_slice(data, face_index)?;
             FontMetrics::from_face(&face, font_size)
         })?
     }
 
-    /// Provides raw font data access for a given font ID.
+    /// The face's font file and its index in it, for painting.
+    ///
+    /// The file is read at most once per database. Faces of one file share one
+    /// [`Blob`](linebender_resource_handle::Blob), so its id identifies the contents.
+    /// Returns `None` if the ID is invalid or the file could not be read.
+    #[must_use]
+    pub fn font_data(&self, id: fontdb::ID) -> Option<FontData> {
+        let (file, index) = self.files.get(&self.db, id)?;
+        Some(FontData::new(file.clone(), index))
+    }
+
+    /// The same file as [`font_data`](Self::font_data), borrowed: from the
+    /// [`system`](Self::system) database it lives as long as the process.
+    #[must_use]
+    pub fn font_file(&self, id: fontdb::ID) -> Option<(&[u8], u32)> {
+        let (file, index) = self.files.get(&self.db, id)?;
+        Some((file.data(), index))
+    }
+
+    /// Borrow the same file as painting for a selected face.
     ///
     /// The callback receives the font binary data and the face index within the
-    /// font collection. Returns `None` if the font ID is invalid.
-    ///
-    /// Used by `elidex-render` to create Vello `FontData` instances.
+    /// font collection. Returns `None` for an invalid ID or unreadable file.
     #[must_use]
     pub fn with_face_data<R>(&self, id: fontdb::ID, f: impl FnOnce(&[u8], u32) -> R) -> Option<R> {
         #[cfg(test)]
         READS.with_borrow_mut(|ids| ids.push(id));
-        self.db.with_face_data(id, f)
+        let (data, index) = self.font_file(id)?;
+        Some(f(data, index))
+    }
+
+    /// Inspect a candidate without retaining the files of every fallback.
+    pub(crate) fn probe_face_data<R>(
+        &self,
+        id: fontdb::ID,
+        f: impl FnOnce(&[u8], u32) -> R,
+    ) -> Option<R> {
+        #[cfg(test)]
+        READS.with_borrow_mut(|ids| ids.push(id));
+        self.files.probe(&self.db, id, f)
     }
 }
 
@@ -161,6 +215,7 @@ pub fn to_fontdb_style(fs: elidex_plugin::FontStyle) -> fontdb::Style {
     }
 }
 
+#[cfg(any(test, feature = "fixtures"))]
 impl Default for FontDatabase {
     fn default() -> Self {
         Self::new()
@@ -170,6 +225,13 @@ impl Default for FontDatabase {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_thread_gets_the_same_system_database() {
+        let here = FontDatabase::system();
+        let there = std::thread::spawn(FontDatabase::system).join().unwrap();
+        assert!(Arc::ptr_eq(here, there));
+    }
 
     #[test]
     fn new_does_not_panic() {

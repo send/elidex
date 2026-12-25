@@ -44,6 +44,44 @@ fn frames(p: &PipelineResult) -> Vec<(u64, AnimationEvent)> {
         .clone()
 }
 
+// CSS Color 4 §15.5 and CSSOM §9: inheritance preserves the keyword.
+// The owner of the image supplies the color, even between animation frames.
+#[test]
+fn inherited_gradient_currentcolor_follows_the_child_animation() {
+    use elidex_plugin::CssColor;
+    use elidex_render::DisplayItem;
+
+    let mut p = build_pipeline_interactive(
+        "<div><p id='child'></p></div>",
+        "div {color:red; background:linear-gradient(currentcolor, transparent)}
+         p {background:inherit; width:50px; height:30px; color:blue;
+            animation:tint 1s linear forwards}
+         @keyframes tint {from {color:blue} to {color:white}}",
+    );
+    let origin = clock(&mut p);
+    let child = p.dom.query_by_tag("p")[0];
+    for millis in [0, 500, 1000] {
+        p.advance_animation_frame(origin + Duration::from_millis(millis));
+        apply_active_animations(&mut p);
+        let color = p.dom.world().get::<&ComputedStyle>(child).unwrap().color;
+        match millis {
+            0 => assert_eq!(color, CssColor::BLUE),
+            1000 => assert_eq!(color, CssColor::WHITE),
+            _ => assert!(color != CssColor::BLUE && color != CssColor::WHITE),
+        }
+        let list = elidex_render::build_display_list(&p.dom, &p.font_db);
+        let colors: Vec<_> = list
+            .iter()
+            .filter_map(|item| match item {
+                DisplayItem::LinearGradient { stops, .. } => Some(stops[0].1),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(colors, [CssColor::RED, color]);
+        eval(&mut p, "if (!getComputedStyle(document.getElementById('child')).backgroundImage.includes('currentcolor')) throw Error('stop')");
+    }
+}
+
 #[test]
 fn backwards_fill_uses_the_starting_keyframe_until_active_start() {
     for (direction, fill, from, timing, before, active) in [
@@ -269,6 +307,7 @@ fn layout_reads_leave_transition_start_and_baseline_to_the_frame() {
             &format!(
                 r"
             var t=document.getElementById('t');
+            if ({reads} === 2 && getComputedStyle(t).width !== '100px') throw Error('initial width');
             t.setAttribute('class','mid');
             if ({reads} === 2 && getComputedStyle(t).width !== '125px') throw Error('mid width');
             t.setAttribute('class','show');

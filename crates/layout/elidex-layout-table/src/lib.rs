@@ -32,7 +32,8 @@ mod tests;
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
-    horizontal_pb, sanitize_border, vertical_pb, BreakTokenData, FormattingDispatch, LayoutInput,
+    block::{inline_geometry, AxisSizing, InlineGeometry},
+    block_pb, inline_pb, sanitize_border, BreakTokenData, FormattingDispatch, LayoutInput,
     MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
@@ -51,10 +52,10 @@ pub(crate) use grid::{
     RowInfo,
 };
 use helpers::{
-    box_total_height, build_table_layout_box, collect_col_info, compute_column_widths,
+    build_table_layout_box, collect_col_info, compute_column_widths, layout_caption,
     TableColumnInput,
 };
-pub use structure::{fixup_table, in_left_out_table, TableDispatch};
+pub use structure::{fixup_table, in_left_out_table, visit_table_text_boxes, TableDispatch};
 // Re-exported for tests (col_span.rs uses `crate::col_span_count`).
 #[cfg(test)]
 pub(crate) use helpers::col_span_count;
@@ -185,7 +186,6 @@ pub fn layout_table(
     input: &LayoutInput<'_>,
     dispatch: FormattingDispatch,
 ) -> elidex_layout_block::LayoutOutcome {
-    let containing_height = input.basis.size.height;
     let offset_x = input.offset.x;
     let offset_y = input.offset.y;
     let font_db = input.font_db;
@@ -236,45 +236,59 @@ pub fn layout_table(
     } else {
         raw_border
     };
-    let h_pb = horizontal_pb(&padding, &border);
-    let v_pb = vertical_pb(&padding, &border);
+    let i_pb = inline_pb(&wm, &padding, &border);
+    let b_pb = block_pb(&wm, &padding, &border);
 
-    // Resolve margins (before width, since auto width depends on margins).
-    let margin = input
-        .assigned
-        .resolved_margins(&style, input.basis.inline().unwrap_or(0.0));
-    let h_margin = margin.left + margin.right;
-
+    let InlineGeometry {
+        size: content_inline,
+        margin,
+        ..
+    } = inline_geometry(&style, input, i_pb, None);
     let assigned_inline = input.assigned.axis(is_horizontal_wm).used;
     let assigned_block = input.assigned.axis(!is_horizontal_wm);
-    // Resolve table width.
-    let content_width = assigned_inline.unwrap_or_else(|| {
-        elidex_layout_block::resolve_content_width(&style, input, h_pb, h_margin)
-    });
+    let content_origin = Point::new(
+        offset_x + margin.left + border.left + padding.left,
+        offset_y + margin.top + border.top + padding.top,
+    );
+    // The point at `inline` and `block`, along the table's own axes.
+    let point = |inline, block| {
+        if is_horizontal_wm {
+            Point::new(inline, block)
+        } else {
+            Point::new(block, inline)
+        }
+    };
 
     if depth >= MAX_LAYOUT_DEPTH {
         let lb = build_table_layout_box(
             &padding,
             &border,
             &margin,
-            Point::new(
-                offset_x + margin.left + border.left + padding.left,
-                offset_y + margin.top + border.top + padding.top,
-            ),
+            content_origin,
             input.assigned.axis(true).used.unwrap_or(0.0),
             input.assigned.axis(false).used.unwrap_or(0.0),
             None,
         );
-        dom.set_layout_box(entity, lb.clone());
+        dom.put_output(entity, lb.clone(), input.placement());
         return lb.into();
     }
 
-    let explicit_height = || {
-        elidex_layout_block::resolve_explicit_height(&style, containing_height, &padding, &border)
+    let block_reference = if is_horizontal_wm {
+        input.basis.size.height
+    } else {
+        input.basis.size.width
     };
+    let block_axis = AxisSizing::for_box(&style, input.assigned, !is_horizontal_wm);
+    let explicit_block = || block_axis.specified(block_reference, b_pb);
 
-    let content_x = offset_x + margin.left + border.left + padding.left;
-    let mut cursor_y = offset_y + margin.top + border.top + padding.top;
+    // The start of the content along the inline axis, and that of the wrapper box, whose
+    // inline extent is the border box of the grid (CSS 2 §17.4). `cursor` runs along the
+    // block axis.
+    let (inline_start, wrapper_start, mut cursor) = if is_horizontal_wm {
+        (content_origin.x, offset_x + margin.left, content_origin.y)
+    } else {
+        (content_origin.y, offset_y + margin.top, content_origin.x)
+    };
 
     // Fixup, rows and the grid come first: nothing is measured on loose table parts.
     let structure::TableStructure {
@@ -305,36 +319,21 @@ pub fn layout_table(
 
     // Layout top captions (only in the first fragment).
     // CSS 2.1 §17.4.1: captions are rendered before/after the table grid.
-    // In continuation fragments, captions are omitted.
     let mut caption_top_height = 0.0;
     if !is_continuation {
         for &cap in &captions_top {
-            let cap_input = LayoutInput {
-                available_height_if_indefinite: None,
-                basis: elidex_layout_block::PercentageBasis::from_size(
-                    CssSize::width_only(content_width),
-                    child_flow,
-                ),
-                item_context: elidex_layout_block::ItemContext::NormalFlow,
-                assigned: elidex_layout_block::UsedAssignment::default(),
-                containing: CssSize::width_only(content_width),
-                offset: Point::new(content_x, cursor_y),
-                font_db,
-                depth: depth + 1,
-                float_ctx: None,
-                scroll_limits: input.scroll_limits,
-                viewport: None,
-                fragmentainer: None,
-                break_token: None,
-                subgrid: None,
-                layout_generation: input.layout_generation,
-                is_probe: input.is_probe,
-            };
-            let cap_lb = dispatch.layout(dom, cap, &cap_input).layout_box;
-            caption_top_height += box_total_height(&cap_lb);
-            dom.set_layout_box(cap, cap_lb);
+            let extent = layout_caption(
+                dom,
+                cap,
+                input,
+                child_flow,
+                content_inline + i_pb,
+                point(wrapper_start, cursor),
+                dispatch,
+            );
+            caption_top_height += extent;
+            cursor += extent;
         }
-        cursor_y += caption_top_height;
     }
 
     // Identify thead/tfoot row groups for repetition in continuation fragments
@@ -360,7 +359,7 @@ pub fn layout_table(
 
     // The grid can be cut to fewer rows; nothing after it may name a row past the cut.
     let placed = structure::placed_rows(num_cols, num_rows);
-    tracks::drop_unplaced(dom, &row_groups, &mut all_rows, placed);
+    tracks::drop_unplaced(dom, &row_groups, &mut all_rows, placed, input.placement());
 
     // Invariant: build_cell_grid guarantees cell indices are within bounds.
     debug_assert!(cells
@@ -374,12 +373,12 @@ pub fn layout_table(
          lb: LayoutBox,
          y: f32,
          mut positions: std::collections::HashMap<Entity, Point>| {
-            dom.set_layout_box(entity, lb.clone());
+            dom.put_output(entity, lb.clone(), input.placement());
             positions.extend(
                 elidex_layout_block::positioned::collect_abspos_static_positions(
                     dom,
                     &children,
-                    Point::new(content_x, y),
+                    point(inline_start, y),
                 ),
             );
             let mut outcome = elidex_layout_block::LayoutOutcome::from(lb);
@@ -403,46 +402,35 @@ pub fn layout_table(
 
     if num_cols == 0 || num_rows == 0 {
         // Empty table.
-        let width = input.assigned.axis(true).used.unwrap_or_else(|| {
-            let natural = if is_horizontal_wm {
-                content_width
-            } else if !style.width.is_auto() {
-                elidex_layout_block::resolve_content_width(&style, input, h_pb, h_margin)
-            } else {
-                0.0
-            };
-            helpers::constrain_empty_extent(
-                natural,
-                &style.min_width,
-                &style.max_width,
-                input.basis.size.width,
-                h_pb,
-                style.box_sizing,
-            )
-        });
-        let height = input.assigned.axis(false).used.unwrap_or_else(|| {
-            let natural = explicit_height()
+        let block = assigned_block.used.unwrap_or_else(|| {
+            let natural = explicit_block()
                 .unwrap_or(caption_top_height)
                 .max(caption_top_height);
-            helpers::constrain_empty_extent(
-                natural,
-                &style.min_height,
-                &style.max_height,
-                containing_height,
-                v_pb,
-                style.box_sizing,
-            )
+            block_axis.constrained(natural, block_reference, b_pb)
         });
+        // An `auto` width fills the containing block; an `auto` height is that of the content,
+        // of which there is none (`#11-auto-width-table-fills-container`).
+        let height_axis = AxisSizing::for_box(&style, input.assigned, false);
+        let height_reference = input.basis.size.height;
+        let (width, height) = if is_horizontal_wm {
+            (content_inline, block)
+        } else if assigned_inline.is_some()
+            || height_axis.specified(height_reference, i_pb).is_some()
+        {
+            (block, content_inline)
+        } else {
+            (block, height_axis.constrained(0.0, height_reference, i_pb))
+        };
         let lb = build_table_layout_box(
             &padding,
             &border,
             &margin,
-            Point::new(content_x, offset_y + margin.top + border.top + padding.top),
+            content_origin,
             width,
             height,
             None,
         );
-        return finish_table(dom, lb, cursor_y, std::collections::HashMap::new());
+        return finish_table(dom, lb, cursor, std::collections::HashMap::new());
     }
 
     let spacing_h = if is_collapse {
@@ -458,7 +446,7 @@ pub fn layout_table(
 
     // Calculate spacing overhead.
     let spacing_overhead_h = spacing_h * (num_cols + 1) as f32;
-    let available_for_cols = (content_width - spacing_overhead_h).max(0.0);
+    let available_for_cols = (content_inline - spacing_overhead_h).max(0.0);
 
     // Collect cell styles for collapse resolution.
     let cell_styles: Vec<ComputedStyle> = cells
@@ -512,20 +500,20 @@ pub fn layout_table(
 
     let total_table_width = col_widths.iter().sum::<f32>() + spacing_overhead_h;
     // A fitted table must enclose its used columns and both outer spacing edges.
-    let content_width = if assigned_inline.is_some()
+    let content_inline = if assigned_inline.is_some()
         && matches!(
             input.assigned.fit,
             elidex_layout_block::FitTarget::GridArea(_)
                 | elidex_layout_block::FitTarget::ShrinkToFit(_)
         ) {
-        content_width.max(total_table_width)
+        content_inline.max(total_table_width)
     } else {
-        content_width
+        content_inline
     };
 
     // CSS 2 §§8.4, 10.1, 17.4: the table wrapper contains static cells.
     // Column slots supply available space, while the wrapper encloses the grid.
-    let wrapper_inline = content_width + if is_horizontal_wm { h_pb } else { v_pb };
+    let wrapper_inline = content_inline + i_pb;
     let cell_basis = |block| {
         if is_horizontal_wm {
             elidex_layout_block::PercentageBasis::new(Some(wrapper_inline), block, child_flow)
@@ -537,7 +525,7 @@ pub fn layout_table(
     // Pre-compute the table's explicit content height for cell percentage-height
     // resolution (CSS 2.1 §17.5.3). If the table has an explicit height, cell
     // percentage heights resolve against the content-box height; otherwise auto.
-    let table_explicit_height = assigned_block.reference_or_else(explicit_height);
+    let table_explicit_height = assigned_block.reference_or_else(explicit_block);
     let used_height = assigned_block.used.or(table_explicit_height);
 
     // Compute row heights by laying out each cell with its resolved column width.
@@ -735,10 +723,10 @@ pub fn layout_table(
 
         // Map logical table coordinates to physical coordinates.
         let (cell_x, cell_y) = if is_horizontal_wm {
-            (content_x + col_offset, cursor_y + row_offset)
+            (inline_start + col_offset, cursor + row_offset)
         } else {
             // Vertical: columns → Y (inline), rows → X (block).
-            (cursor_y + row_offset, content_x + col_offset)
+            (cursor + row_offset, inline_start + col_offset)
         };
 
         // In vertical modes, the cell's physical width/height are swapped.
@@ -808,7 +796,7 @@ pub fn layout_table(
             input.is_probe,
         );
         let padding_box = cell_lb.padding_box();
-        dom.set_layout_box(cell.entity, cell_lb);
+        dom.put_output(cell.entity, cell_lb, input.placement());
         if !input.is_probe {
             // CSS Position 3 §2.1. The padding box is final now. Only the
             // hypothetical in-flow positions move with vertical alignment.
@@ -835,12 +823,13 @@ pub fn layout_table(
     // The rows span the columns and the spacing between them, without the outer spacing.
     let inline_extent = (total_table_width - 2. * spacing_h).max(0.);
     tracks::RowTracks {
-        inline: (content_x + spacing_h, inline_extent),
-        block_origin: cursor_y,
+        inline: (inline_start + spacing_h, inline_extent),
+        block_origin: cursor,
         offsets: &row_y_offsets,
         heights: &row_heights,
         horizontal: is_horizontal_wm,
         layout_generation: input.layout_generation,
+        placement: input.placement(),
     }
     .set_boxes(dom, &all_rows);
 
@@ -858,15 +847,15 @@ pub fn layout_table(
             let extent = row_y_offsets[rows.end - 1] + row_heights[rows.end - 1] - offset;
             let area = if is_horizontal_wm {
                 elidex_plugin::Rect::new(
-                    content_x + spacing_h,
-                    cursor_y + offset,
+                    inline_start + spacing_h,
+                    cursor + offset,
                     inline_extent,
                     extent,
                 )
             } else {
                 elidex_plugin::Rect::new(
-                    cursor_y + offset,
-                    content_x + spacing_h,
+                    cursor + offset,
+                    inline_start + spacing_h,
                     extent,
                     inline_extent,
                 )
@@ -878,37 +867,24 @@ pub fn layout_table(
     }
 
     // Advance cursor past the table rows.
-    cursor_y += table_content_height_from_rows;
+    cursor += table_content_height_from_rows;
 
-    // Layout bottom captions after table rows (only in the last fragment or unfragmented).
+    // Layout bottom captions after table rows, in the last fragment. One that does not fit
+    // below the rows there stays in it (`#11-resumed-flex-grid-table-one-row-per-fragment`).
     let mut caption_bottom_height = 0.0;
-    if result_break_token.is_none() && !is_continuation {
+    if result_break_token.is_none() {
         for &cap in &captions_bottom {
-            let cap_input = LayoutInput {
-                available_height_if_indefinite: None,
-                basis: elidex_layout_block::PercentageBasis::from_size(
-                    CssSize::width_only(content_width),
-                    child_flow,
-                ),
-                item_context: elidex_layout_block::ItemContext::NormalFlow,
-                assigned: elidex_layout_block::UsedAssignment::default(),
-                containing: CssSize::width_only(content_width),
-                offset: Point::new(content_x, cursor_y),
-                font_db,
-                depth: depth + 1,
-                float_ctx: None,
-                scroll_limits: input.scroll_limits,
-                viewport: None,
-                fragmentainer: None,
-                break_token: None,
-                subgrid: None,
-                layout_generation: input.layout_generation,
-                is_probe: input.is_probe,
-            };
-            let cap_lb = dispatch.layout(dom, cap, &cap_input).layout_box;
-            caption_bottom_height += box_total_height(&cap_lb);
-            cursor_y += box_total_height(&cap_lb);
-            dom.set_layout_box(cap, cap_lb);
+            let extent = layout_caption(
+                dom,
+                cap,
+                input,
+                child_flow,
+                content_inline + i_pb,
+                point(wrapper_start, cursor),
+                dispatch,
+            );
+            caption_bottom_height += extent;
+            cursor += extent;
         }
     }
 
@@ -939,23 +915,23 @@ pub fn layout_table(
     });
 
     // In vertical modes, the table's physical dimensions are swapped:
-    // content_width (column widths, inline axis) becomes the physical height,
+    // content_inline (column widths, inline axis) becomes the physical height,
     // content_height (row heights, block axis) becomes the physical width.
     let (final_content_w, final_content_h) = if is_horizontal_wm {
-        (content_width, content_height)
+        (content_inline, content_height)
     } else {
-        (content_height, content_width)
+        (content_height, content_inline)
     };
     let lb = build_table_layout_box(
         &padding,
         &border,
         &margin,
-        Point::new(content_x, offset_y + margin.top + border.top + padding.top),
+        content_origin,
         final_content_w,
         final_content_h,
         table_baseline,
     );
-    let mut outcome = finish_table(dom, lb, cursor_y, pending);
+    let mut outcome = finish_table(dom, lb, cursor, pending);
     outcome.break_token = result_break_token;
     outcome.propagated_break_before = propagated_break_before;
     outcome.propagated_break_after = propagated_break_after;

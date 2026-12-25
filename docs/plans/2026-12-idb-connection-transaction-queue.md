@@ -320,8 +320,8 @@ C-2-upgrade の DoD (1) の赤の範囲、§5.4 の書き直す test、§8 の�
   `complete` の listener の checkpoint (次の行) の時点で保持は解けている。仕様の「are not finished」(§2.7.2) と同じ点で解ける。
 - **K1×K4**: 「占有者」と「待ち」は表ではなく、`idb_transaction_states` を `start` と `seq` (NEW) で、`idb_request_states` を delete の段 (`AwaitingBackend { seq }` /
   `StepQueued` — C-2-queue は `open_step`、C-3 は `conn_queue`) で引く問い合わせ。entry が消えれば待ちからも消える (observer registry → component query の対応。§4 D2)。
-- **K1×K5**: upgrade の transaction は、判定が UpgradeNeeded になった時に作られ (§5.1 step 10.6 → §5.7 step 2)、その時に `seq` を取って同じ問い合わせに乗る。upgrade の後始末の `finish_upgrade` は `IdbCommitDone`
-  の task の中 (`dispatch_commit_done` が event を出す前) なので、K1×K3 により次の占有者の `BEGIN` (別の task) より必ず前に走る。
+- **K1×K5**: upgrade の transaction は、判定が UpgradeNeeded になった時に作られ (§5.1 step 10.6 → §5.7 step 2)、その時に `seq` を取って同じ問い合わせに乗る。新しい version は `finalize_commit` の COMMIT で決まり、
+  `finish_upgrade` は無い (C-2-queue の review で除いた) ので、次の占有者の `BEGIN` より後に残る upgrade の後始末は無い。
 - **K1×K6**: 進める関数 `VmInner::idb_schedule` (NEW) は §2.0 の 2 種類の場所からだけ呼ぶ。finished になる経路 (`dispatch_commit_done`、
   `abort_transaction`、GC の prune、`Vm::unbind`、backend の差し替え) はどれも task か eval の中で起き、その後に checkpoint が来るので、
   finished の後に start が queue されない経路は無い。**checkpoint は dispatch の途中でも走る** (#1070 — `VmInner::invoke_callback`、
@@ -390,8 +390,8 @@ C-2-upgrade の DoD (1) の赤の範囲、§5.4 の書き直す test、§8 の�
   entry を消すが、request の entry は残して `abort_pending_idb_requests` (`host/indexeddb/mod.rs`) でその場で Done + AbortError にする。C-2-queue は unbind と同じ理由で、
   **古い** backend を渡した `idb_run_waiting_deletions` の呼び出しを rollback の後・`abort_pending_idb_requests` の前に 1 つ足す (今の `deleteDatabase` は呼び出しの場で
   古い backend から消えるので、差し替えでも失われない)。新しい backend には触れない。request の結果は今と同じ AbortError。C は既存の `abort_pending_idb_requests` の中で、
-  Pending の request の `pending_op`・`open_step` (C-2-queue) と `conn_queue` (C-3) も `None` にする (新しい後始末の場所ではなく、既存の 1 か所の reset)。不変条件:
-  `conn_queue` / `open_step` / `pending_op` が `Some` の request は Pending。差し替えの外でこの不変条件を保つ点: `pending_op` は start の task が実行の前に取り出し、
+  Pending の request の `pending_op`・`open_step` (C-2-queue) と、Pending に限らず全 request の `conn_queue` (C-3) も `None` にする (新しい後始末の場所ではなく、既存の 1 か所の reset)。不変条件:
+  `conn_queue` / `open_step` / `pending_op` が `Some` の request は Pending。ただし `conn_queue` の段 `Upgrading` を除く (`upgradeneeded` で done になる — §5.4「実装の形」(2))。差し替えの外でこの不変条件を保つ点: `pending_op` は start の task が実行の前に取り出し、
   始まる前の abort が AbortError を staged にする前に取り出す (D3 (5)・(7))。`open_step` は、open では判定が、delete では
   `IdbDeleteStep` の task が、どの結果でも `None` にする (D5 の表)。`conn_queue` は processed の時に `None` (D8)。これで差し替えの後、古い待ちは root にも占有の問い合わせにも残らず (K4×K8 の root の arm は
   `open_step` / `conn_queue` を見る)、queue 済みの task (start・delete step・versionchange・blocked) は entry が無いか `open_step` / `conn_queue` が
@@ -514,7 +514,7 @@ PR の列は「Touch」の先頭に書いた。
 | Indexed Database API 3.0 §5.1 Opening a database connection | step 1–3 | queue に足す / 前の request の processed を待つ | C-2-queue: `native_idb_open` は `open_step` を置いて `idb_schedule` を呼ぶだけになり、step 3 の「前の request を待つ」を名前ごとの先頭で持つ (D5)。C-3: `open_step` を `conn_queue` に替える | ✓ | yes |
 | Indexed Database API 3.0 §5.1 Opening a database connection | step 4–9 | database の有無 / version の既定 / 作成 / VersionError / connection の作成 | C-2-queue: 判定 `database::decide_open` (step 4・5・7 と step 10 の条件) と書く列 `database::begin_upgrade` (step 6 の作成を含む) の分割、判定は同じ名前の先頭になった時に `idb_schedule` の中で行い、**占有を取らない** (D5)。書く列は upgrade の transaction の start の task。C-3: 先頭の選択を connection queue に移す | ✓ | yes |
 | Indexed Database API 3.0 §5.1 Opening a database connection | step 10.1–10.5 | openConnections (close pending を含む) / そのうち close pending でないものへの versionchange / 送られるまで待つ / closed でないものが残れば blocked / すべて closed まで待つ | C-3: crate の `scheduling::OpenConnections` (NEW) と段 `Notifying` / `Notified` / `AwaitingClose` (NEW、crate の `ConnQueueStage`)。同じ VM の接続だけ (§2.0)。step 10.2 の NOTE (先の handler が閉じた接続には送らない) は `IdbVersionChange` の dispatch が close pending を見て飛ばす | ✓ | yes |
-| Indexed Database API 3.0 §5.1 Opening a database connection | step 10.6–10.8 / 11 | upgrade / connection が閉じたら AbortError / request の error で close / connection を返す | C-2-queue: upgrade の transaction の作成と結果 (今の `dispatch_idb_upgrade` の流れ)。C-3: 段 `Upgrading` の終わりで次の request へ | ✓ | yes |
+| Indexed Database API 3.0 §5.1 Opening a database connection | step 10.6–10.8 / 11 | upgrade / connection が閉じたら AbortError / request の error で close / connection を返す | C-2-queue: upgrade の transaction の作成と結果 (今の `dispatch_idb_upgrade` の流れ)。C-3: 段 `Upgrading` の終わりで次の request へ。step 10.7 (接続が閉じた時の AbortError) と 10.8 (新しい AbortError) は C-3 の直後の PR が満たす (`txn::settle_open_request`、slot `#11-idb-upgrade-open-request-result` を閉じる) | ✓ | yes |
 | Indexed Database API 3.0 §5.2 Closing a database connection | step 1 / 3 | close pending を立てる / 接続の transaction がすべて終わって closed | C-3: closed の判定の問い合わせ (`closed` の flag と transaction の `Finished`)。step 2 / 4 (forced) は触らない (slot、§8 (3)) | ✓ | yes |
 | Indexed Database API 3.0 §5.3 Deleting a database | step 1–9 | queue / 前を待つ / 無ければ 0 / 他の接続への versionchange / blocked / 閉じるまで待つ | C-2-queue: `native_idb_delete_database` は `open_step` を置くだけになり、step 3 の待ちを名前ごとの先頭で、step 4 の「無ければ 0」を先頭の判定 (`database::database_version` (NEW: C-2-queue)) で持つ (D5)。C-3: 残り (step 5〜9) を足し、open と同じ段を通る | ✓ | yes |
 | Indexed Database API 3.0 §5.3 Deleting a database | step 10–12 | version を取る / 削除 (失敗なら error を返す) / version を返す | C-2-queue: 削除は `PendingTask::IdbDeleteStep` (NEW: C-2-queue) として占有の順 (K1 (b)) を通り、crate の `database::delete_step` (NEW: C-2-queue) を呼ぶ (D5)。C-3: 待ちを層 1 に移す (task は同じ)。失敗は backend の error の DOMException を request の error に (D9) | ✓ | yes |
@@ -616,7 +616,11 @@ verified 2026-12-23 via `python3 .claude/skills/elidex-plan-review/preflight.py`
   関係の不変条件: `backend_txn.is_some()` ⇒ `start == Started`。`state == Finished` ⇒ `backend_txn.is_none()`。逆は成り立たない — `Started` で
   `backend_txn` が `None` は「COMMIT を書いた後、`IdbCommitDone` の前」。`finalize_commit` はこれと「始まっていない」を `start` で見分ける (K2×K3)。
 - `seq` は backend が出す: `IdbBackend::next_occupant_seq` (NEW) (`Cell<u64>`)。`open_step` / `conn_queue` の `queue_seq` も同じ counter から取る (比べるのは同じ種類どうしだけ)。作成順は直列化の単位 (backend) のもので、backend の
-  差し替えで新しい列が始まる (K4×K7)。`VmInner` に field を足さない (`vm/mod.rs` は触らない)。
+  差し替えで新しい列が始まる (K4×K7)。`VmInner` に待ちの表は足さない。足すのは目印 1 つだけ: `idb_conn_queue_bound: usize`
+  (`conn_queue` を持つ entry の数の上限。0 なら無い。正は entry のまま。C-2-queue では真偽値 `idb_may_have_open_steps` — §5.4「実装の形」(6))。無いと checkpoint ごとに request の表を全部見るので、n 件の配送が n² になる
+  (測定、release: put 1 万件の配送が 14 ms → 125 ms)。
+  残る限界 (未測定): 待っている open / delete がある間は表を全部見る。また checkpoint ごとに、終わって GC を待つ transaction の entry も歩く
+  (`idb_cleanup_transactions` と `reserve_backend`。前者は main にもある)。
 - connection queue の状態は `IdbRequestState` (`mod.rs:113-131`。`IDBOpenDBRequest` もこの entry) の `conn_queue: Option<IdbConnQueueEntry>`
   (NEW、C-3) に置く (§4 D8)。C-2-queue は同じ場所に、その一部 (名前ごとの順と delete の占有) だけを持つ `open_step: Option<OpenStepEntry>` (NEW、D5) を置く。
   delete の占有の順 `seq` は別の field にせず、段 `AwaitingBackend { seq }` の中身にする (その段の間だけ意味を持つ)。
@@ -745,6 +749,10 @@ ECS-native check: OO の「scheduler object が待ち行列を持ち、終わっ
   「data graph」の mode (NEW: own の data property・配列の own の要素・wrapper の内部 slot だけを読む。今の `reject_date: bool` を mode の
   enum に広げる) を足し、`clone_to_json` がそれを使う。保存される値から継承した hook の影響が消えるのは仕様への適合。
   **[仕様: Indexed Database API 3.0 §5.11 Clone a value step 3 → HTML §2.7.6 StructuredSerializeForStorage → HTML §2.7.4 StructuredSerializeInternal — どの step にも `toJSON` は無い]**
+  3 の検査には、仕様の step に無い保存形式の 1 つを足す: generator の key を書く先が JSON の形で Object にならない値 (key path の終わりや
+  途中の Array、primitive wrapper の中やその下) は、`key_path::storage_can_inject` が偽になり、`CheckedPutKey::into_record` が `None` を返して
+  呼び出しの場の DataCloneError になる。§7.2 の検査 (step 11.4.2) は仕様のまま。値に無い segment は素の Object を作るので保存できる。順は仕様の
+  step の例外と clone の例外が先。**[VM-defined: 保存形式 (JSON) の制限で、仕様に対する欠陥 — `#11-idb-structured-clone-storage`]**
   4 と 5 は同じ clone を 2 回辿る。合わせない理由: 4 の guard は JSON の保存形式だけの制限で、`#11-idb-structured-clone-storage` が形式を替える時に丸ごと消える。serializer に
   入れると IndexedDB の制限が `natives_json` に残る。どちらも script を走らせないので、2 回辿ることは観測されない。
   結果は crate の型 `key_path::KeyPathEval` (NEW: `Failure` / `Invalid` / `Unsupported` / `Key(IdbKey)` — `Unsupported` は D10) と注入の
@@ -775,13 +783,14 @@ ECS-native check: OO の「scheduler object が待ち行列を持ち、終わっ
     (仕様は generator の key を注入して成功)。`{id: new Date(0)}` は §7.4 で valid な Date の key (`IdbKey::Date`) で step 11 を通り、guard が
     Date (reject の arm) を DataCloneError にする (仕様は成功)。`{id: new Uint8Array([1])}` は §7.4 で binary の key だが crate の `IdbKey` に
     binary が無いので `Unsupported` (D10) — step 11 は DataError を出さず (仕様では valid)、guard が typed array を DataCloneError にする
-    (key path が binary を指す値は binary を含むので guard は必ず投げる。host は `debug_assert!` で固定)。DataCloneError が残る 3 つは
+    (key path が binary を指す値は binary を含むので guard は必ず投げる。guard を通っても `CheckedPutKey::into_record` が `None` を返すので、
+    保存できない key は書かれない)。DataCloneError が残る 3 つは
     仕様に対する既存の欠陥で、受け手は `#11-idb-structured-clone-storage` (保存形式 — `value.rs:17` ほか) と、Date と binary を key に使う
     ことについて `#11-idb-binary-key` (`value.rs:9-17` の doc が引く既存の slot)。C は guard の中身を変えず、位置だけを動かす。
-  - clone の上の検査と JSON の上の注入が食い違う残り: 注入 (§6.1 step 1.1.3) は今のまま backend が JSON の上で行う (`ops.rs:97`)。
-    guard を通る値で、clone では Object だが JSON では primitive になるもの (primitive wrapper) を key path の途中に持つ値
-    (`{a: new Number(1)}` に key path `a.b`) は、§7.2 の検査は真で、backend の注入が失敗して request の `Internal` error になる。原因は
-    wrapper を primitive として保存する保存形式で、受け手は同じ `#11-idb-structured-clone-storage`。
+  - clone の上の検査と JSON の上の注入の食い違い: 注入 (§6.1 step 1.1.3) は backend が JSON の上で行う。guard を通る値で、clone では
+    Object だが JSON では Object でないもの (primitive wrapper) を key path の途中に持つ値 (`{a: new Number(1)}` に key path `a.b`) と、
+    注入先が Array の値 (`[1, 2]` に `id`) は、§7.2 の検査は真になるので、上の保存形式の検査が呼び出しの場で DataCloneError にする。原因は
+    保存形式で、受け手は `#11-idb-structured-clone-storage`。
   - **同じ algorithm を使う兄弟** (draft 7、PM 1756 — draft 6 の「JSON の形の評価が残る兄弟」と §7 Q4 は解消): `IDBCursor.update` の
     in-line key の照合 (§4.9 update step 9) は add or put と同じ並びで clone の上で行う — 1. clone (step 8) → 2. 検査し直し → 3.
     `key_path::extract_key` と crate の `cursor_checks::check_cursor_update_key` (NEW: `KeyPathEval` と cursor の effective key を取り、failure・invalid・
@@ -1010,7 +1019,7 @@ ECS-native check: OO の「scheduler object が待ち行列を持ち、終わっ
 - versionchange の送出 (`enqueue_versionchange`) は C-2-queue では upgrade の start の task の `begin_upgrade` の成功の後 (今の不変条件「始まった
   upgrade についてだけ送る」を保つ、`factory.rs:157-163`)。C-3 で connection queue の step (§5.1 step 10.2) に移る (§2.0)。
 - 壊さないもの (K5): `upgrading` の InvalidStateError、checkpoint の cleanup が upgrade の transaction に触れないこと (`cleanup_pending` を
-  立てない — filter ではない)、`IdbUpgrade` → `dispatch_idb_upgrade` の流れ (書く時点は上のとおり変わる)、`dispatch_commit_done` の `finish_upgrade`、`abort_transaction` の abort の経路 (backend の書き戻しを除く)。既存の VM の upgrade の
+  立てない — filter ではない)、`IdbUpgrade` → `dispatch_idb_upgrade` の流れ (書く時点は上のとおり変わる)、`abort_transaction` の abort の経路 (backend の書き戻しを除く)。既存の VM の upgrade の
   test はすべて緑 (aborted な upgrade の VM の test 3 本 — `tests_indexeddb.rs:238`・`:399`、`tests_indexeddb_events.rs:387` — は後の有無を
   観測しない)。期待値が変わるのは「aborted な最初の upgrade の後の database の有無」だけで、§6 X13 が仕様の行で固定し、crate の
   `abort_upgrade` の test 2 本は §5.3.2 の DoD (3) のとおり置き換える。
@@ -1024,7 +1033,7 @@ ECS-native check: OO の「scheduler object が待ち行列を持ち、終わっ
   PM 1741 で受領済み)。
 - **待っている削除は消えない** (draft 14、D-iii、PM 2774)。base の `deleteDatabase` は呼び出しの場で durable になる。C-2-queue は削除を後の task に移すので、task の流れない
   bracket (microtask の checkpoint だけの bracket — §1.1 の U9 の経路) でも削除が行われることを、表を消す側で保つ:
-  - `VmInner::idb_run_waiting_deletions(&IdbBackend)` (NEW: C-2-queue、`schedule.rs`): `open_step` の kind が `Delete` の entry を (段に依らず) 集めて `queue_seq` の順に並べ、
+  - `VmInner::idb_run_waiting_deletions(&IdbBackend)` (NEW: C-2-queue、`schedule.rs`): (実装: unbind と backend の差し替えは、rollback とこの呼び出しを順にする 1 つの関数 `VmInner::idb_roll_back_and_delete` を呼ぶ。本文と DoD がこの関数の呼び手と書く所はそう読む。) `open_step` の kind が `Delete` の entry を (段に依らず) 集めて `queue_seq` の順に並べ、
     それぞれに crate の `database::delete_step` を呼ぶ — 削除の task と同じ関数。old version が 0 より大きければ、他の context への `enqueue_versionchange` も同じ判定で行う (base で
     `deleteDatabase` がしていること)。origin は呼び出しの時に取ったもの (`open_origin`、D5) で、差し替えや unbind の時の origin ではない。`HostData` の FIFO は unbind をまたいで残る。
     `delete_step` の結果と送出をまとめる関数は、削除の task と共有する。
@@ -1062,7 +1071,7 @@ event の送出 (dispatch) だけ** (draft 4)。host の関数 → crate の API
 | `VmInner::idb_schedule` の名前ごとの先頭 (`schedule.rs`、C-2-queue だけ) | `scheduling::open_step_heads` (NEW: 先頭の選択 — D5) | marshalling: entry から `OpenStepDesc { name, queue_seq, kind, stage }` (NEW) の列と、upgrade の途中の名前の集合を作る。dispatch: 返った先頭ごとに `decide_open_head` を呼ぶ |
 | `factory::decide_open_head` (`factory.rs`、C-2-queue。C-3 では層 1 の判定がこの役目を持つ) | open: `database::decide_open` (NEW)、delete: `database::database_version` (NEW: C-2-queue、§5.3 step 4) | marshalling: connection / upgrade の transaction の wrapper と entry、その間の root (D5)。dispatch: staged の結果と `IdbDeliver`、ある database の delete は `seq` を取って段を書く |
 | `VmInner::idb_run_waiting_deletions` (`schedule.rs`、C-2-queue。C-3 で `conn_queue` を読む) | `database::delete_step` (NEW) | marshalling: 待っている delete の名前を `queue_seq` の順に集める。dispatch: `enqueue_versionchange` (D6) |
-| `VmInner::idb_schedule` の層 1 (`host/indexeddb/conn_queue.rs` (NEW)、C-3) | `scheduling::conn_queue_heads(&[ConnQueueDesc]) -> Vec<usize>` (NEW: 入力は `conn_queue` が `Some` の entry (= processed でない request — processed になった request は `conn_queue` が `None` で入力に載らない、D8) ごとの事実 `ConnQueueDesc { name, queue_seq, stage }` (NEW) の列、出力は名前ごとの先頭 — 同じ名前の中で `queue_seq` が最小のもの、§2.8.2・§5.1 step 3・§5.3 step 3。`next_occupant` と同じ形)、`scheduling::ConnQueueStage::advance(self, &ConnQueueFacts) -> ConnQueueStep { next, action }` と `ConnQueueStep::progressed` (NEW: 進んだかを返す)、`scheduling::OpenConnections::from_facts(&[ConnFact])` (NEW) と その 3 つの問い (§2.0) | marshalling: entry から `ConnQueueDesc` の列を作り、返った先頭ごとに判定 (`decide_open` / `database_version` の結果)・`ConnFact` の列・upgrade の transaction の finished を集めて `advance` に渡す。dispatch: 返った `next` を entry に書き、`action` (versionchange / blocked の task の queue、connection と upgrade の transaction の wrapper の作成、`seq` の取得、結果の配送) を行う。loop: `progressed()` が真の間、事実を集め直して `conn_queue_heads` → `advance` を呼び直す (止まる条件も crate が返す)。先頭の選択・`queue_seq` の比較・段の比較を host に書かない (§5.4 の DoD (4) の grep) |
+| `VmInner::idb_schedule` の層 1 (`host/indexeddb/conn_queue.rs` (NEW)、C-3) | `scheduling::conn_queue_heads(&[ConnQueueDesc]) -> Vec<usize>` (NEW: 入力は `conn_queue` が `Some` の entry (= processed でない request — processed になった request は `conn_queue` が `None` で入力に載らない、D8) ごとの事実 `ConnQueueDesc { name, queue_seq }` (NEW) の列、出力は名前ごとの先頭 — 同じ名前の中で `queue_seq` が最小のもの、§2.8.2・§5.1 step 3・§5.3 step 3。`next_occupant` と同じ形)、`ConnQueueStage::facts_needed(self, HeadCourse) -> FactsNeeded` (NEW: 段と判定ごとに要る事実)、`scheduling::ConnQueueStage::advance(self, &ConnQueueFacts, next_seq) -> ConnQueueStep { next, action }` と `ConnQueueStep::progressed` (NEW: 進んだかを返す)、`scheduling::OpenConnections::from_facts(&[ConnFact])` (NEW) と その 3 つの問い (§2.0) | marshalling: entry から `ConnQueueDesc` の列を作り、返った先頭ごとに判定 (`HeadDecision`) を取り、`facts_needed` が答えた事実 (`ConnFact` の列か、upgrade の transaction が残っているか) だけを集めて `advance` に渡す。dispatch: 返った `next` を entry に書き、`action` (versionchange / blocked の task の queue、connection と upgrade の transaction の wrapper の作成、`seq` の取得、結果の配送) を行う。loop: `progressed()` が真の間、事実を集め直して `conn_queue_heads` → `advance` を呼び直す (止まる条件も crate が返す)。先頭の選択・`queue_seq` の比較・段の比較を host に書かない (§5.4 の DoD (4) の grep) |
 | `dispatch_idb_version_change` (`host/indexeddb/dispatch.rs`、C-3) | `scheduling::should_fire_versionchange(close_pending) -> bool` (NEW)、`ConnQueueStage::accepts(ConnQueueTask) -> bool` (NEW: task が期待した段か — D8)、`scheduling::ConnQueueStage::after_versionchange_task(self, remaining: bool) -> ConnQueueStage` (NEW) | marshalling: 相手の close pending と、同じ request の `IdbVersionChange` が `pending_tasks` に残るかを渡す。dispatch: `fire_version_change_event` で送り、返った段を書く |
 | `txn::dispatch_start_transaction` (`txn.rs`、C-2-queue) | `IdbTransaction::begin` (既存)、`database::begin_upgrade` (NEW、upgrade の transaction)、`RequestOperation::execute` (NEW: C-1) | marshalling: 結果を `DeferredOutcome` に、cursor 状態を `cursor_id` で引いて渡す (どれも `request::run_recorded` の中)、backend の error を DOMException に写す (`backend_error_to_dom_exception`)。dispatch: `IdbDeliver` / `IdbUpgrade` の queue、失敗の時の `abort_transaction`、`request_list` を順に回して `pending_op` を取り出し `execute` を呼ぶ loop。entry の state を読む前提の判定 (D3 (1) の no-op — entry が無い・`Finished`・`Committing` で list が空) も host に残す: 読むのは host の lifecycle の state (`IdbTxnState`、仕様の §2.7.1 の state で script から見えるもの) と entry の有無で、backend の占有の規則 (K1) ではない — 占有の規則は `next_occupant` だけ (r2 の R2-MIN-2) |
 | `dispatch_idb_delete_step` (`factory.rs`、C-2-queue。C-3 は読む field だけを替える) | `database::delete_step(backend, name) -> Result<u64, BackendError>` (NEW: C-2-queue。今の `delete_database` の名前を変えたもの: version を読む → 削除 → version を返す、§5.3 step 10〜12) | marshalling: 結果を staged に。dispatch: `IdbDeliver`、`enqueue_versionchange` (C-3 で §5.3 step 6 に動く) |
@@ -1071,7 +1080,7 @@ event の送出 (dispatch) だけ** (draft 4)。host の関数 → crate の API
 | `dispatch_idb_deliver` の committing の枝 (`request.rs`、C-2-ops) | なし | 読むのは host の lifecycle の state (`IdbTxnState::Committing`、§5.6 step 5.3) で、`abort_transaction` を呼ぶだけ。`dispatch_start_transaction` の no-op と同じ種類の判定 |
 | `dispatch_idb_upgrade` (`factory.rs`、C-2-upgrade) | なし | §5.7 step 10.1〜10.6: request と transaction の entry に書き、event を出す (host の state と dispatch だけ) |
 | `value::clone_to_json` と serializer の data graph の mode (`value.rs`・`natives_json/stringify.rs`、C-2-ops) | なし | VM の object を辿って JSON の文字列にする marshalling。仕様の algorithm の step ではない (保存形式 — D4) |
-| 層 1 の先頭の判定 (`conn_queue.rs`、C-3) | `database::decide_open` (open)、`database::database_version` (C-2-queue が足した、delete の step 4) | 返った判定を `ConnQueueFacts` に入れる |
+| 層 1 の先頭の判定 (`conn_queue.rs`、C-3) | `HeadDecision::for_open` (open)、`HeadDecision::for_deletion` (delete の step 4)、`HeadDecision::course` / `versions` (NEW) | 判定ごとの wrapper の作成 (§5.4「実装の形」(7)) |
 | cursor の反復の native (`cursor.rs`、C-2-ops) | `cursor_checks::advance_count_is_valid` (NEW) (advance step 1)、`check_continue_key` (continue step 5.4・5.5)、`check_continue_primary_key_source` (continuePrimaryKey step 4・5)、`check_continue_primary_key` (step 13〜16) (どれも NEW) | brand check・active・source の削除 (`cursor_source_live`)・got value flag の検査と key の変換を、仕様の順に間に挟む (D4 R-3)。返った error を投げる (count 0 は TypeError を作る)。同じ検査を host に書かない |
 | `cursor.update` / `cursor.delete` の native (`cursor.rs`、C-2-ops) | `cursor_checks::check_cursor_update_key` (NEW、update step 9.2)、savepoint つきの store a record / delete records (R-1・R-2) | brand check・active・writable・source の削除・got value flag・key only flag の検査、clone |
 | request の native (`object_store.rs`・`index.rs`・`cursor.rs`、C-1。`value.rs`、C-2-ops) | `ops::check_put_key_pre` (NEW、add or put step 6・7、clone の前) と `ops::check_put_key_post` (NEW、step 11、clone と `require_active` の検査し直しの後。C-2-ops で入力が `key_path::KeyPathEval` (NEW) と注入の可否に) (同期の DataError — D4)、C-2-ops: `key_path::extract_key` / `key_path::could_inject` (NEW、§7.1・§7.2・§7.4 — D10)、`RequestOperation` の作成、`IdbCursorState::new` (NEW) | brand check・active・型変換・clone (marshalling)。C-2-ops: step 10 / step 8 の clone (値) と、読み手 `value::JsCloneValue` (NEW、trait `KeyPathValue` の host の実装 — 型の分類と own の data property の読みだけ) を crate の algorithm に渡す。評価・変換・判定は crate (D10)。保存形式の guard は step 11 / step 9.2 の判定の後 (D4)。`async_execute` に渡す |
@@ -1088,21 +1097,21 @@ backend も VM も使わずに表で試せる。**[設計原則: Layering mandat
   (`Open { requested: Option<u64> }` / `Delete`)、queue の中の順 (`queue_seq: u64` (NEW) — backend の counter から取る。同じ名前の中の
   順だけに使う)、判定の結果 (先頭で一度だけ書く)、段 (`elidex_indexeddb::scheduling::ConnQueueStage` (NEW)
   — crate の型、D2。初期値は `ConnQueueStage::default()` (= `Queued`) で、host は段の variant を名指さない — §5.4 の DoD (4))。processed になった request は `conn_queue` を `None` にする (entry は request として残り、結果は `IdbDeliver` で届く)。
-  不変条件: `conn_queue` が `Some` ⇒ request は Pending (K4×K7)。C-2-queue の `open_step` はこの entry に、`open_step_heads` は `conn_queue_heads` に、`OpenStepStage` は `ConnQueueStage` に置き換わる
+  不変条件: `conn_queue` が `Some` ⇒ request は Pending、ただし `Upgrading` を除く (`upgradeneeded` で done になる — §5.4「実装の形」(2)) (K4×K7)。C-2-queue の `open_step` はこの entry に、`open_step_heads` は `conn_queue_heads` に、`OpenStepStage` は `ConnQueueStage` に置き換わる
   (名前ごとの先頭・delete の `AwaitingBackend` / `StepQueued`・upgrade の transaction の作り方は同じ形なので、C-3 が足すのは段の間のもの)。
 - **段** (§5.1 / §5.3 の step に 1 対 1。遷移はすべて crate の `ConnQueueStage::advance` (NEW) と `after_versionchange_task` — D7):
   - `Queued` — 同じ名前の、`queue_seq` がより小さい entry があれば待つ (§5.1 step 3、§5.3 step 3)。先頭かどうかは crate の
     `conn_queue_heads` が決める (host は比べない)。
-  - 先頭になったら判定 (open: §5.1 step 4・5・7 と step 10 の条件を `database::decide_open` で (step 6 の作成は upgrade の start の task の `begin_upgrade`)。VersionError ならここで processed。delete: §5.3 step 4 を
-    `database::database_version` で、無ければ 0 で processed — C-2-queue の先頭の判定と同じ)。open で version が上がらない時 (Success) は `Notifying` から `AwaitingClose`
+  - 先頭になったら判定 (open: §5.1 step 4・5・7 と step 10 の条件を `HeadDecision::for_open` で (step 6 の作成は upgrade の start の task の `begin_upgrade`)。VersionError ならここで processed。delete: §5.3 step 4 を
+    `HeadDecision::for_deletion` で、無ければ 0 で processed — C-2-queue の先頭の判定と同じ)。open で version が上がらない時 (Success) は `Notifying` から `AwaitingClose`
     までを飛ばして connection を作り processed。
   - `Notifying` — openConnections (§2.0 の定義) の「versionchange の相手」(close pending でないもの) ごとに versionchange の task
     (`PendingTask::IdbVersionChange` (NEW)) を queue し、S5-6a の `enqueue_versionchange` も呼ぶ (§5.1 step 10.1〜10.2、§5.3 step 5〜6)。
-    相手が 0 なら、そのまま `Notified` へ。
+    相手が 0 なら `Notifying` を通らず `Notified` へ (§5.4「実装の形」(1))。
     `IdbVersionChange` の task の dispatch は、相手の接続が close pending になっていれば送らない (`should_fire_versionchange`。§5.1 step
     10.2 の NOTE「the versionchange event is not fired at those objects」— 先の handler が閉じた場合)。送った (または飛ばした) 後、同じ
     request の `IdbVersionChange` の task が `pending_tasks` に残るかを `after_versionchange_task` に渡し、残っていなければ段は `Notified`。
-    **`advance` は `Notifying` から自分で `Notified` に進まない** (相手が 0 の時を除く) — `Notified` を書けるのは送った task だけ (U-C11 の
+    **`advance` は `Notifying` から自分で `Notified` に進まない** — `Notified` を書けるのは送った task だけ (U-C11 の
     判定。crate の unit test が固定する — §6)。
   - `Notified` (NEW、§10 U-C11 の決定) — 「すべての event が送られた」(§5.1 step 10.3、§5.3 step 7) が成り立った段。openConnections の
     「blocked の条件」(closed でないものが 1 つでもある — close pending で transaction が残る接続を含む) が成り立てば blocked の task
@@ -1120,8 +1129,9 @@ backend も VM も使わずに表で試せる。**[設計原則: Layering mandat
   - `AwaitingClose` — openConnections の「待ちの終わり」(すべて closed) が成り立ったら (§5.1 step 10.5、§5.3 step 9): open は connection と
     upgrade の transaction を `Waiting` で作り (層 2 に入る。その start の task が `begin_upgrade` — D3・D5) `Upgrading` へ。delete は `seq` を
     取って `AwaitingBackend { seq }` へ (D9)。
-  - `Upgrading` — upgrade の transaction が finished になったら processed (§5.1 step 10.6〜10.8 と step 11 は今の `dispatch_commit_done`
-    / `abort_transaction` の結果の配送のまま)。**upgrade の transaction の見つけ方**: request の `transaction` (commit-done の後に消える) では
+  - `Upgrading` — upgrade の transaction が finished になったら processed (§5.1 step 10.6 と step 11 は今の `dispatch_commit_done`
+    / `abort_transaction` の結果の配送のまま。step 10.7・10.8 は base から仕様と違い、C-3 は変えない: 途中で閉じた接続でも `success` になり、
+    abort では新しい `AbortError` でなく transaction の error が渡る — slot `#11-idb-upgrade-open-request-result`。C-3 の直後の PR が直した: `txn::settle_open_request` が `complete` / `abort` の後に結果を決めて別の task で届け、`upgrade_request` を外す。段 `Upgrading` はその時に終わる)。**upgrade の transaction の見つけ方**: request の `transaction` (commit-done の後に消える) では
     なく、`idb_transaction_states` を `upgrade_request == Some(この request)` で引く問い合わせ (`mod.rs:168` の field、commit / abort の
     経路は読むだけで消さない — `txn.rs:110`・`:194`)。entry が無い、または `Finished` = finished。entry が消えるのは finished の後の prune
     (finished でない transaction は (j.2b) の root)・`Vm::unbind`・差し替えだけで、後の 2 つは `conn_queue` も消す (K4×K7・K4×K6) ので、
@@ -1235,6 +1245,10 @@ draft 6 は step 11 の評価 (§7.1・§7.2) を host の `value.rs` に置い�
     `length` の枝ではなく Otherwise の枝 (`HasOwnProperty` が真 → `Get`) を通り、`{t: new String('ab')}` に key path `t.length` は Number 2
     (verified 2026-12-12 via `body IndexedDB-3 evaluate-a-key-path-on-a-value`)。index の property は valid な key path から引けない (§2.5 の
     identifier は数字で始まらない) ので観測されない。JSON の実装では wrapper は `'ab'` に開いて String の `length` の枝で同じ 2。
+  - Array の要素 `element(&mut self, v, index) -> Option<Self::Value>` (hole は `None`) と、§7.4 の `seen` に入れる同一性の印
+    `identity(&mut self, v) -> Option<Self::Identity>` (`Identity: Eq + Hash`。host は `ObjectId`。JSON の読み手は印なし — 保存された JSON は
+    共有や循環する配列を持てない)。
+  - 保存形式の側の問い `stored_as_object(&mut self, v) -> bool` (JSON の形が Object か。`key_path::storage_can_inject` だけが使う — D4)。
   - String の長さ `string_utf16_len()` (§7.1「the number of elements in value」— String の element は UTF-16 の code unit)、Array の長さ
     `array_length()` (`ToLength(Get(value, "length"))`)。
   - String の key の値 `string_key() -> Option<String>`。`None` は UTF-8 に写せない (unpaired surrogate を含む) String で、`convert_to_key`
@@ -1274,7 +1288,8 @@ draft 6 は step 11 の評価 (§7.1・§7.2) を host の `value.rs` に置い�
 - **残る差は保存形式だけ**: index の 2 つの経路は JSON (保存形式) を読む。`createIndex` の既存の行には clone が無く、put の時の index の
   key は生成した key の注入 (操作の中) の後の値から取るので、読む相手は保存形式しかない。algorithm は 1 つなので、結果が clone と違う
   値は保存形式が値を変えるものだけ — primitive wrapper (保存形式で primitive に開く。`{t: new String('ab')}` に key path `t` の index は
-  clone なら invalid で record なし、JSON では key `'ab'`)。受け手は既存の `#11-idb-structured-clone-storage` (保存形式を clone に忠実に
+  clone なら invalid で record なし、JSON では key `'ab'`) と、同じ配列を 2 か所に持つ値 (`const t=[1]; {k:[t,t]}` の `k` は clone なら
+  `seen` で invalid、JSON では同一性が失われて key が作られる)。受け手は既存の `#11-idb-structured-clone-storage` (保存形式を clone に忠実に
   する slot — 着地すれば同じ algorithm が忠実な値を読む)。新しい slot は要らない (draft 6 の §8 の提案は撤回)。
 - **base の JSON の評価と結果が違う** (C-1 に乗せられない理由、verified 2026-12-12 — §10): base の `resolve_path` (`util.rs:6-15`) は
   `serde_json::Value` の `get(segment)` だけで、(1) String と Array の `length` を引けない、(3) 空の key path `""` を「値そのもの」に
@@ -1590,8 +1605,9 @@ C-2-ops の X19〜X25・X29・X36 は同時に生きる 2 つの transaction を
   | R-3 のうち transaction が committing の時 | 元の error で `error`、その後 abort | 取り消しても **その error で abort**。`request.error` は AbortError、`tx.error` が元の error、`complete` は無い。**[VM-defined: committing を配送の時点で見ること — 仕様はほかの結果も許す、X25]** | §5.6 step 5.3、§5.5 step 5・6・7 | X25 |
 
   **直しを書く前に赤い test で再現を確かめる** (X22〜X25・X29 のすべて。X30 は 2 つの root を両方外した形で赤を見る (片方では緑のまま — D4)。X36 は検査し直しを外した形で赤を見る。R-2 と key generator は再現していない)。
-  - C-1 の実装で D4 と形が違う所: `check_put_key_post` は検査済みの入力 `ops::PutRecord` (値・key の決定・検査した metadata) を返し、
-    `RequestOperation::Put` / `Add` はそれを持つ (値の JSON を 2 度解析しない。検査していない入力は公開の書き込みの入口に渡せない)。D4 の
+  - C-1 の実装で D4 と形が違う所: `check_put_key_post` (`put_key.rs`) は検査済みの key の決定 `CheckedPutKey` (key の決定・検査した metadata) を
+    返し、`into_record` が保存する JSON と合わせて `ops::PutRecord` にする (保存できない key は `None`)。
+    `RequestOperation::Put` / `Add` は `PutRecord` を持つ (値の JSON を 2 度解析しない。検査していない入力は公開の書き込みの入口に渡せない)。D4 の
     「取り出した key を所有データとして操作に渡す」はこの型の中で行う。index の読みの variant は store の variant と 1 つで、出所を
     `RecordSource` で持つ。clone の後の metadata の読み直しは C-2-queue で消える (D4)。
   - base では structured clone が own の getter を走らせ (#1142)、key の変換が配列の getter を走らせる (#1123) ので、X15 (ii) と X15 (iv) は
@@ -1660,6 +1676,7 @@ C-2-ops の X19〜X25・X29・X36 は同時に生きる 2 つの transaction を
   | `crates/dom/elidex-indexeddb/src/backend.rs` | `next_occupant_seq` と unit test | 594 |
   | `crates/dom/elidex-indexeddb/src/lib.rs` | `scheduling` の公開 | 31 |
   | `crates/script/elidex-js/src/vm/host/indexeddb/schedule.rs` (NEW) | `idb_schedule` (名前ごとの先頭 → 層 2: 事実の収集 → crate の関数 → 段の書き込みと task の queue)、`idb_run_waiting_deletions` (D6) | — |
+  | `crates/script/elidex-js/src/vm/mod.rs`・`vm/init.rs` | 目印の field `idb_may_have_open_steps` (NEW) とその初期値 | 2787・— |
   | `crates/script/elidex-js/src/vm/lifecycle.rs` | `Vm::unbind` の rollback の loop の後・7 つの表の clear の前に `idb_run_waiting_deletions` の呼び出し 1 つ (K4×K6) | 640 |
   | `crates/script/elidex-js/src/vm/vm_api.rs` | `install_idb_backend` の rollback の loop の後・`abort_pending_idb_requests` の前に、古い backend で同じ呼び出し 1 つ (K4×K7) | 776 |
   | `crates/script/elidex-js/src/vm/host/indexeddb/mod.rs` | 2 field・`pending_op`・`open_step`・`open_origin`、cleanup の末尾の呼び出し、`abort_pending_idb_requests` の reset | 390 |
@@ -1711,7 +1728,7 @@ C-2-ops の X19〜X25・X29・X36 は同時に生きる 2 つの transaction を
 - **大きさ**: 約 1050〜1200 行 (crate 約 270、host 約 350〜400、test 約 430〜530)。draft 14 の見積もり (1250〜1450) から C-2-upgrade (約 200〜250) が出て、判定の task と段が減った (E-i)。
   これ以上の線 (transaction だけ先・open だけ後・削除だけ後) は K7 か D-iii を途中で破るので切れない。
 - **後に残るもの** ((i)〜(iii) の受け手は C-3): (i) open は同じ名前の順に 1 つずつ判定されるが、他の接続を待たず、同じ VM の他の接続に versionchange
-  も blocked も送らない (§5.1 step 10.1〜10.5 が無い)。open の version の判定そのものは古くならない (D5、X16)。(ii) delete は占有の順で
+  も blocked も送らない (§5.1 step 10.1〜10.5 が無い)。open の version の判定そのものは古くならない (D5、X16)。`transaction()` の名前の検査は、別の接続の commit 前の upgrade が書いた store も見る: その upgrade が abort すると、呼び出しの NotFoundError の代わりに後の request が失敗する。逆に、その upgrade が消した store は、abort で戻る場合でも呼び出しが NotFoundError になる (どちらも C-3 で消える)。(ii) delete は占有の順で
   削除するが、他の接続が閉じるのを待たず blocked も送らない (§5.3 step 5〜9 が無い)。そのため `deleteDatabase(n)` の後に同じ task で開いた接続から作った transaction は、削除の後に走る:
   base の同期の NotFoundError が、作成の成功と後の request の失敗に変わる (D5)。どちらも仕様に対する欠陥 (仕様では transaction が先に終わる) で、X35 が固定し C-3 が反転する。(iii)
   version 0 の database の delete は送出をしない (D5)。(iv) **ある database の削除と upgrade は別の名前の transaction の終わりも待つ** (E-iii、main との差。無い database の delete は待たない): transaction をその `success` まで保つ page は進まない (§3.1)。C-3 の後も
@@ -1751,19 +1768,20 @@ C-2-ops の X19〜X25・X29・X36 は同時に生きる 2 つの transaction を
   | `crates/script/elidex-js/src/vm/tests/mod.rs` | 1 行 | 221 |
 
 - **DoD**: (1) open と delete の native は backend を読み書きしない (判定・作成・削除は `idb_schedule` の段と task の中だけ。確かめ方:
-  `git grep -n -P 'open_database|decide_open|delete_database|delete_step|database_version' -- crates/script/elidex-js/src/vm/host/indexeddb/factory.rs`
+  `git grep -n -P 'open_database|HeadDecision|delete_database|delete_step|database_version' -- crates/script/elidex-js/src/vm/host/indexeddb/factory.rs`
   の hit が native の関数の外だけ。対照: base で native の中に hit)。(2) 占有の順を通らない backend の書き込みが無い (K1×K7 — crate の
   `begin_upgrade` / `delete_step` / `IdbTransaction::begin` / `RequestOperation::execute` の host の呼び出し元を列挙して、start の task と
   削除の step の task と `idb_run_waiting_deletions` と started の transaction への request だけであること)。(3) `open_step` の一式が残らない
   (`git grep -n -w -e open_step -e open_step_heads -e OpenStepEntry -e OpenStepDesc -e OpenStepStage -e decide_open_head -- crates` が 0 件。対照: C-2-queue の head で hit)。(4) 層 1 の判定 (名前ごとの先頭の選択・段の遷移・openConnections の
   3 つの問い・close pending の skip) が host に無い。確かめ方 (draft 6 で広げた、r3 の MIN-d): `git grep -n -P 'ConnQueueStage::[A-Z]|queue_seq\s*(<|>|==|!=)|queue_seq\b[^;\n]*\.(cmp|partial_cmp)\(|\b(sort|sort_unstable|min|max)_by(_key)?\b|\.(min|max)\(|queue_seq\b[^;\n]*Ordering::|Ordering::[^;\n]*queue_seq\b|close_pending\s*(&&|\|\|)|(&&|\|\||!)\s*[\w.]*close_pending' -- crates/script/elidex-js/src/vm/host/indexeddb/conn_queue.rs crates/script/elidex-js/src/vm/host/indexeddb/schedule.rs crates/script/elidex-js/src/vm/host/indexeddb/dispatch.rs crates/script/elidex-js/src/vm/host/indexeddb/factory.rs crates/script/elidex-js/src/vm/host/indexeddb/mod.rs`
-  が 0 件。1 つ目の alternative は段の variant を host が名指すことをすべて拾う (`match` の arm・`matches!`・`==`・`if let`・variant の
+  の hit が次の 2 件だけ: `mod.rs` の `created.sort_unstable_by_key` (cleanup の transaction の作成順、層 1 ではない) と、`conn_queue.rs` の
+  `ids.sort_unstable_by_key` (event の順、`ObjectId` で並べる。VM-defined)。1 つ目の alternative は段の variant を host が名指すことをすべて拾う (`match` の arm・`matches!`・`==`・`if let`・variant の
   作成) — そのため host は段の variant を名指さない: 初期の段は crate の `ConnQueueStage::default()` (`Queued`)、以後は crate が返した段を
   書くだけ (D8)。残りは `queue_seq` の比較 (`<`・`<=`・`>`・`>=`・`==`・`!=`・`.cmp` / `.partial_cmp`)、並べ替えと最小・最大の選択
   (`sort_by_key` / `sort_by` / `min_by_key` / `.min()` 等)、`queue_seq` と同じ行の `Ordering::` (draft 7、R4-MIN-1 — 行を問わない `Ordering::` は
   base の `factory.rs:231-233` の `indexedDB.cmp` の `std::cmp::Ordering::Less` 等 3 行に当たり、層 1 と関係の無い §4.3 cmp() の写しを
   拾っていた)、close pending の条件式。対照: 同じ式は crate の
-  `elidex-indexeddb/src/scheduling.rs` で hit する (`conn_queue_heads` の最小の選択と `advance` の段の `match`) — 0 件の判定はこの hit を
+  `elidex-indexeddb/src/scheduling.rs` で hit する (`conn_queue_heads` の最小の選択と `advance` の段の `match`) — ほかに無いという判定はこの hit を
   確かめてから読む。式の形は draft 6 で Python の `re` に fixture の行を当てて確かめた (`matches!(e.stage, ConnQueueStage::Notified)`・`a.queue_seq.cmp(&b.queue_seq)`・
   `v.sort_by_key(..)`・`if !c.close_pending` 等 14 行が hit、`entry.stage = step.next`・`ConnQueueStage::default()`・
   `ConnFact { close_pending: st.closed, .. }` 等 5 行が hit しない — `git grep -P` での実行は C-3 の実装の時)。draft 7 で `git grep -P` で
@@ -1775,6 +1793,21 @@ C-2-ops の X19〜X25・X29・X36 は同時に生きる 2 つの transaction を
   比較等) の backstop は review で D7 の表と突き合わせること。crate の
   unit test が `conn_queue_heads` の表 (名前が混ざる・同じ名前の中の最小の `queue_seq`・名前ごとに 1 つ。入力は processed でない entry だけ — D7) と段の遷移の全部を持つ。
   (5) Y1〜Y15 が緑、既存の test と X が緑。期待値を変える test は §5.3.2 の DoD (3) と同じく仕様の step を引く。
+- **実装の形** (C-3 の実装で、上の記述と変わった所):
+  (1) 相手が 0 の時は `Queued` から直接 `Notified` へ進み、`Notifying` は `advance` では決して終わらない。最後の event の listener が
+  `close()` すると、次の listener の前の checkpoint で相手が 0 になるため (§5.1 step 10.3)。
+  (2) `upgradeneeded` の後の request は done だが `Upgrading` で queue に残る。`abort_pending_idb_requests` は Pending に限らず全 request の
+  `conn_queue` を消す。
+  (3) `ConnQueueDesc` は名前と `queue_seq` だけ (processed の entry は無いので段は選択に要らない)。削除の順は crate の `request_order`。
+  (4) delete の `success` は `DeferredOutcome::Deleted { old_version }` で配送する。
+  (5) unbind・差し替えで走る削除は、まだ `versionchange` を送っていない時だけ他の context に送る (`ConnQueueStage::has_notified`)。
+  (6) C-2-queue の `idb_may_have_open_steps` は `idb_conn_queue_bound` (`conn_queue` を持つ request の数の上限) になった。upgrade の間は
+  その request が queue に残るので、真偽値では checkpoint のたびに全 request を探す。transaction から引けた数が上限に届けば探さない。
+  blocked の request がある間は、checkpoint のたびに全 request を見る。
+  (7) 判定は crate の平らな型 `HeadDecision` (`Opened` / `NoDatabase` / `Upgrade` / `Delete` / `Failed`) で、C-2-queue の `decide_open` と
+  `IdbOpenResult` を置き換えた。open と delete は作る関数 (`for_open` / `for_deletion`) だけが違い、`course` と `versions` も crate が答える。
+  (8) 段と判定ごとに要る事実は crate の `ConnQueueStage::facts_needed` が答え、host はそれだけを集める。要らない事実は空か偽で渡す。
+  (9) 名前で接続を引く問い合わせは `connections_named` の 1 つで、`deliver_idb_versionchange` も使う。
 - **`vm/lifecycle.rs` / prune**: 触らない (C-2-queue の呼び出しはそのまま — §2.3)。`gc/collect.rs` も触らない (keepalive の seam は `&VmInner` を読む)。
 - **大きさ**: 約 950〜1050 行 (crate 約 250、host 約 350〜400、test 約 350〜400)。
 - **後に残るもの** (受け手は §8): VM・agent をまたぐ接続 (§1.3 (1a)(1b))、並行 (§8 (2))、forced close (§8 (3))、bracket の終わりの blocked の
@@ -1794,7 +1827,7 @@ base `8e4a8d1ab`、verified 2026-12-23 via `wc -l`: **C-2-upgrade・C-2-ops・C-
 - **新しい test は file を分ける**: key path は `tests_indexeddb_key_path.rs`、失敗した操作は `tests_indexeddb_failed_operations.rs` (どちらも NEW:
   C-2-ops)、占有は `tests_indexeddb_scheduling.rs` (498、C-2-queue の後 約 850 の見込み)、
   open の判定と unbind は `tests_indexeddb_open_step.rs` (NEW: C-2-queue)、upgrade の見え方は `tests_indexeddb_upgrade.rs` (NEW: C-2-upgrade)。
-- 触らない 1000 行超の file: `vm/mod.rs` (2787、field は entry と backend に置く — D2)。`gc/trace.rs` (890) も触らない (`request_list` と
+- 1000 行超の file: `vm/mod.rs` (2787) に入るのは目印の field 1 つだけ (`idb_may_have_open_steps`。待ちの状態は entry と backend に置く — D2)。`gc/trace.rs` (890) も触らない (`request_list` と
   `CursorIteration` は `gc/trace/host.rs` で既に trace される — K4・K2×K4)。
 - host の IDB の module: C-2-ops は `request.rs` 532・`txn.rs` 475 をほぼ変えず、`value.rs` 480 → 約 580、`object_store.rs` 833 と `cursor.rs` 644 は
   ±約 40。C-2-upgrade は `factory.rs`・`pending_tasks.rs` を ±約 40。C-2-queue は `mod.rs` 390 → 約 480、`factory.rs` 411 → 約 520、`txn.rs` → 約 610、`request.rs` → 約 610、`schedule.rs` (NEW) 約 200、`lifecycle.rs` と `vm_api.rs` は数行。C-3 は `conn_queue.rs` (NEW) に置く。
@@ -2122,7 +2155,7 @@ transaction は、その listener が返った時に inactive になる。test �
   開いていれば versionchange (old 0、new null)。success の oldVersion は 0。
 - **Y11 (event は handler が返るまで「送られた」にならない、§10 U-C11)**: `c1 = open('n', 1)` の後 `open('n', 2)`。`c1` の versionchange
   の handler が、先に `indexedDB.open('other', 1)` (作成の直後の `idb_schedule`) を呼び、その後に `c1.close()` → blocked は出ず、
-  upgradeneeded → success (§5.1 step 10.3・10.4)。white-box: handler の中で request の段が `Notifying` のまま。**listener が 2 つの版**
+  upgradeneeded → success (§5.1 step 10.3・10.4)。**listener が 2 つの版**
   (draft 12): 1 つ目は何もせず、2 つ目が `c1.close()` → blocked は出ない (1 つ目の後の checkpoint が `idb_schedule` を呼ぶ — D8)。
 - **Y12 (先の handler が閉じた接続には送らない)**: `c1`・`c2` を `open('n', 1)` で開き、`open('n', 2)`。`c1` の versionchange の handler
   が `c2.close()` → `c2` に versionchange は出ない (§5.1 step 10.2 の NOTE)。
@@ -2143,11 +2176,11 @@ transaction は、その listener が返った時に inactive になる。test �
 - **Y15 (blocked の削除と unbind、C-3)**: 開いた接続のある `n` への `deleteDatabase('n')` が blocked の時に unbind → `n` は無い (接続は表の clear で closed。D6)。X33 を
   `conn_queue` に書き直した版もここに並べる。
 - **crate (C-3)**: `conn_queue_heads` の表 (名前が混ざる列・同じ名前の中の最小の `queue_seq`・名前ごとに 1 つ、r2 の
-  R2-IMP-1)、`ConnQueueStage::accepts` の表、`ConnQueueStage::advance` の全遷移の表 (段 × 判定 × openConnections の事実 × upgrade の finished)、`OpenConnections`
+  R2-IMP-1)、`ConnQueueStage::accepts` の表、`ConnQueueStage::advance` の全遷移の表 (段 × 判定 × openConnections の事実 × upgrade の transaction が残るか)、`facts_needed` の表 (段 × 判定。要らない事実は `advance` の答えを変えず、要る事実は変える)、`OpenConnections`
   の 3 つの問い (close pending の接続を含む集合で、versionchange の相手・blocked の条件・待ちの終わり — Y3 と同じ事実で blocked が真)、
-  `should_fire_versionchange`。**U-C11 の判定**: `advance` は `Notifying` から (相手が 1 つ以上なら) 自分で `Notified` に進まない、
-  `after_versionchange_task(remaining = true)` は `Notifying` のまま、`remaining = false` で `Notified`、相手 0 の `Notifying` は `advance`
-  が `Notified` へ。`decide_open` / `database_version` / `delete_step` (version 0 の database を含む、削除の失敗が error を返す)。
+  `should_fire_versionchange`。**U-C11 の判定**: `advance` は `Notifying` から自分で `Notified` に進まない (相手が 0 になっていても)、
+  `after_versionchange_task(remaining = true)` は `Notifying` のまま、`remaining = false` で `Notified`、`Queued` は相手が 0 なら `advance`
+  が `Notified` へ。`HeadDecision` / `database_version` / `delete_step` (version 0 の database を含む、削除の失敗が error を返す)。
 
 **共通**
 
@@ -2259,7 +2292,11 @@ PM が pmo に渡す文言。`#11-idb-connection-queue` の範囲は C-3 の着�
   binary は `KeyPathEval::Unsupported` (NEW: C-2-ops) になる (`IdbKey` に variant が無い)。この slot に残るもの: 明示の key の変換で Date と binary を受けること、`IdbKey` の binary の variant、保存 (`idb_key_to_json` と注入) と
   読み戻し、UTF-8 に写せない String (対の無い surrogate) の key。Trigger と Re-eval は変えない。」
 - **`#11-idb-structured-clone-storage` (C-2-ops の着地で本文に足す)**: 「prereq C-2-ops (<PR>、<sha>) の後に、保存形式だけが原因で仕様と違うもの: (a) primitive wrapper は primitive に開いて保存される (読み戻した値と、
-  その値の上の index の key)、(b) key path の途中に primitive wrapper を持つ値への key の注入は、検査を通った後に操作の中で失敗する、(c) `undefined`・Date・binary を含む値は step 11 を通った後に DataCloneError。
+  その値の上の index の key)。同じ配列を 2 か所に持つ値 (`const t=[1]; {k:[t,t]}`) は、JSON が同一性を失うので、仕様は key を与えないのに
+  index の key が作られる。有限でない値を持つ Number の wrapper は DataCloneError で断る、(b) key path が primitive wrapper を通るか、
+  注入先が Array で終わる値への key の注入は、呼び出しの場で DataCloneError で断る (保存形式 (JSON) の制限で、仕様に対する欠陥)、(c) `undefined`・Date・binary を含む値は step 11 を通った後に DataCloneError。
+  (d) Array の自分の enumerable な文字列 key のうち添字でない物を持つ値は DataCloneError で断る (仕様は保存して残す。例: `str.match()` の結果。保存形式 (JSON) の制限で、仕様に対する欠陥)。
+  (e) crate の JSON の読み手が読めない値 (対の無い surrogate を含む文字列、128 段以上の入れ子) は、index のある store または自動の番号の注入では操作が UnknownError で失敗する (仕様は index に載せ、key を注入する)。
   形式を替える時に `reject_non_json_storable` と `clone_to_json` が一緒に消える。」
 - `#11-idb-connection-queue` → **範囲を狭める (閉じない)**: 「同じ backend の上の transaction の直列化 (§2.7.2、作成順の 1 つずつ、start は
   database task、始まる前の request の記録、upgrade の transaction も同じ順) と、同じ VM の中の connection queue (§2.8.2、§5.1 step 1〜3・

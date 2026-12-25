@@ -54,6 +54,17 @@ impl WritingModeContext {
         )
     }
 
+    /// Whether this box’s start on the given physical axis is right or bottom
+    /// (CSS Align 3 §4.1, CSS Writing Modes 4 §6.2).
+    #[must_use]
+    pub fn start_is_far(self, horizontal: bool) -> bool {
+        if horizontal == self.is_horizontal() {
+            self.is_inline_reversed() ^ (self.writing_mode == WritingMode::SidewaysLr)
+        } else {
+            self.is_block_reversed()
+        }
+    }
+
     /// A physical displacement of `block` along the block axis: down in `horizontal-tb`,
     /// right in the vertical modes. The physical direction is the same whether or not the
     /// block direction is reversed.

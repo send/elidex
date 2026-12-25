@@ -1,15 +1,15 @@
 //! Document loader — fetches a URL and produces a `LoadedDocument`.
 //!
-//! Coordinates HTTP fetch, charset detection, HTML parsing, and
-//! sub-resource extraction (CSS, JS, images) into a single pipeline.
+//! A load has three steps, and each takes what the one before returns:
+//! [`receive_document`] fetches the document, [`DocumentResponse::accept`] decides
+//! whether it may be shown where it is embedded, and [`publish_document`] parses it
+//! and fetches its style sheets, scripts and images. HTML §7.4.5 has the same order:
+//! a response that refuses framing never reaches *loading a document*.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use std::collections::HashMap;
-
-use elidex_css::{Origin, Stylesheet};
-use elidex_dom_compat::parse_compat_stylesheet_with_registry;
 use elidex_ecs::{BackgroundImages, EcsDom, Entity, ImageData, LinkStylesheet};
 use elidex_net::broker::NetworkHandle;
 use elidex_net::NetError;
@@ -17,6 +17,7 @@ use elidex_plugin::background::BackgroundImage;
 use elidex_plugin::{ComputedStyle, DomString, SandboxingFlagSet};
 use elidex_script_element::{ScriptSchedule, ScriptSource};
 
+use crate::document_scheme::{document_scheme, DocumentScheme};
 use crate::resource::{extract_image_sources, extract_style_sources, StyleSource};
 
 /// A fully loaded document with parsed DOM and resolved sub-resources.
@@ -25,8 +26,6 @@ pub struct LoadedDocument {
     pub dom: EcsDom,
     /// The document root entity.
     pub document: Entity,
-    /// Parsed stylesheets (`<style>` inline + external CSS).
-    pub stylesheets: Vec<Stylesheet>,
     /// Resolved scripts (inline source + fetched external source), in the order they run.
     pub scripts: Vec<ResolvedScript>,
     /// The final URL after redirects. The document and its history entry take it
@@ -36,9 +35,6 @@ pub struct LoadedDocument {
     /// history API state is then cleared (same algorithm, step 21.17). The URL
     /// alone cannot say this: a redirect chain can return to the URL it started from.
     pub redirected: bool,
-    /// HTTP response headers (for CSP frame-ancestors, X-Frame-Options, Permissions-Policy).
-    /// Multiple values for the same header name are preserved as separate entries.
-    pub response_headers: HashMap<String, Vec<String>>,
     /// URL of the Web App Manifest (`<link rel="manifest">`), if discovered.
     pub manifest_url: Option<url::Url>,
 }
@@ -111,13 +107,18 @@ pub fn prepare_inline_scripts(
     resolve_scripts(dom, document, scripts, sandbox_flags, |_| None)
 }
 
-/// Error returned by [`load_document`].
+/// Why a load has no document: an error of [`receive_document`] or of
+/// [`DocumentResponse::accept`].
 #[derive(Debug)]
 pub enum LoadError {
     /// A network error occurred while fetching the document or a sub-resource.
     Network(NetError),
     /// The URL is invalid or unsupported.
     InvalidUrl(String),
+    /// elidex loads no documents with this scheme ([`document_scheme()`]).
+    UnsupportedScheme(String),
+    /// The response, whose final URL this is, may not be shown in its frame.
+    FramingRefused(url::Url),
 }
 
 impl fmt::Display for LoadError {
@@ -125,6 +126,12 @@ impl fmt::Display for LoadError {
         match self {
             Self::Network(e) => write!(f, "network error: {e}"),
             Self::InvalidUrl(msg) => write!(f, "invalid URL: {msg}"),
+            Self::UnsupportedScheme(scheme) => write!(f, "unsupported scheme: {scheme}"),
+            Self::FramingRefused(url) => write!(
+                f,
+                "framing refused by frame-ancestors or X-Frame-Options: {}",
+                elidex_net::display_url(url)
+            ),
         }
     }
 }
@@ -133,7 +140,7 @@ impl std::error::Error for LoadError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Network(e) => Some(e),
-            Self::InvalidUrl(_) => None,
+            Self::InvalidUrl(_) | Self::UnsupportedScheme(_) | Self::FramingRefused(_) => None,
         }
     }
 }
@@ -203,28 +210,49 @@ fn parse_body(
     parse_result
 }
 
-/// Load a document from a URL.
-///
-/// 1. Fetches the HTML via `FetchHandle::send_blocking()`.
-/// 2. Detects charset from the `Content-Type` header.
-/// 3. Parses the HTML with `parse_progressive()` (design doc §11.3
-///    strict-first dispatch: the strict parser for conforming HTML5, falling
-///    back to the tolerant html5ever backend on a parse error).
-/// 4. Extracts and fetches external stylesheets.
-/// 5. Extracts and fetches external scripts.
-/// 6. Extracts, fetches, and decodes images (`<img src="...">`).
-///
-/// Sub-resource fetch errors are logged and skipped (the page still loads).
+/// The response to a request for a document, after its redirects.
+pub struct DocumentResponse {
+    status: u16,
+    /// The final URL, after redirects.
+    url: url::Url,
+    redirected: bool,
+    /// The header list, in order.
+    headers: Vec<(String, String)>,
+    body: bytes::Bytes,
+}
+
+/// Whether a response may be shown in a frame, from its header list and its final URL.
+pub type FramingCheck<'a> = Box<dyn FnOnce(&[(String, String)], &url::Url) -> bool + 'a>;
+
+/// Where a document is shown.
+pub enum Embedding<'a> {
+    /// In a top-level traversable, where no framing check applies.
+    TopLevel,
+    /// In a frame, if the check allows it.
+    Framed(FramingCheck<'a>),
+}
+
+/// A response that may be shown where it is embedded. Only
+/// [`DocumentResponse::accept`] makes one.
+pub struct AcceptedResponse(DocumentResponse);
+
+/// Fetch the document at `url`, following redirects. No other resource is requested.
 ///
 /// When `request` is `Some`, that request is sent instead of a default GET.
 /// This enables POST form submissions.
-pub fn load_document(
+///
+/// # Errors
+///
+/// [`LoadError::UnsupportedScheme`], without a request, if [`document_scheme()`] says that
+/// the document is not fetched, and [`LoadError::Network`] if there is no response.
+pub fn receive_document(
     url: &url::Url,
-    network_handle: &NetworkHandle,
     request: Option<elidex_net::Request>,
-    sandbox_flags: SandboxingFlagSet,
-) -> Result<LoadedDocument, LoadError> {
-    // 1. Fetch the HTML document.
+    network_handle: &NetworkHandle,
+) -> Result<DocumentResponse, LoadError> {
+    if document_scheme(url) != DocumentScheme::Fetched {
+        return Err(LoadError::UnsupportedScheme(url.scheme().to_owned()));
+    }
     let req = request.unwrap_or_else(|| make_get_request(url.clone()));
     let response = network_handle
         .fetch_blocking(req)
@@ -232,78 +260,109 @@ pub fn load_document(
     if !(200..300).contains(&response.status) {
         tracing::warn!("HTTP {}: {}", response.status, elidex_net::display_url(url));
     }
+    Ok(DocumentResponse {
+        status: response.status,
+        redirected: response.url_list.len() > 1,
+        url: response.url,
+        headers: response.headers,
+        body: response.body,
+    })
+}
 
-    // 2. Extract charset from Content-Type header.
+impl DocumentResponse {
+    /// Decide whether the response may be shown in `embedding`. Its body is not read.
+    ///
+    /// `None` if it may, but makes no document: its status is 204 or 205 (HTML §7.4.5
+    /// *attempt to populate the history entry's document* step 5.6). The navigable then
+    /// keeps the document it has (§7.4.2.3.1 *finalize a cross-document navigation*
+    /// step 3).
+    ///
+    /// # Errors
+    ///
+    /// [`LoadError::FramingRefused`] if the check of [`Embedding::Framed`] says no.
+    pub fn accept(self, embedding: Embedding<'_>) -> Result<Option<AcceptedResponse>, LoadError> {
+        let allowed = match embedding {
+            Embedding::TopLevel => true,
+            Embedding::Framed(check) => check(&self.headers, &self.url),
+        };
+        if !allowed {
+            return Err(LoadError::FramingRefused(self.url));
+        }
+        Ok((!matches!(self.status, 204 | 205)).then(|| AcceptedResponse(self)))
+    }
+}
+
+/// Make the document of an accepted response.
+///
+/// 1. Detects charset from the `Content-Type` header.
+/// 2. Parses the HTML with `parse_progressive()` (design doc §11.3
+///    strict-first dispatch: the strict parser for conforming HTML5, falling
+///    back to the tolerant html5ever backend on a parse error).
+/// 3. Extracts and fetches external stylesheets.
+/// 4. Extracts and fetches external scripts.
+/// 5. Extracts, fetches, and decodes images (`<img src="...">`).
+/// 6. Extracts the manifest URL.
+///
+/// Sub-resource fetch errors are logged and skipped (the page still loads).
+#[must_use]
+pub fn publish_document(
+    accepted: AcceptedResponse,
+    network_handle: &NetworkHandle,
+    sandbox_flags: SandboxingFlagSet,
+) -> LoadedDocument {
+    let AcceptedResponse(response) = accepted;
+
+    // 1. Extract charset from Content-Type header.
     let charset_hint = response
         .headers
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
         .and_then(|(_, v)| extract_charset(v));
 
-    // Collect response headers for security policy enforcement (CSP, X-Frame-Options).
-    // Preserve multiple values per header name for correct per-value evaluation.
-    let mut response_headers: HashMap<String, Vec<String>> = HashMap::new();
-    for (k, v) in &response.headers {
-        let key = k.to_ascii_lowercase();
-        response_headers.entry(key).or_default().push(v.clone());
-    }
-
-    // 3. Parse the HTML with design doc §11.3 progressive degradation
+    // 2. Parse the HTML with design doc §11.3 progressive degradation
     //    (strict-first, tolerant fallback) and log which tier produced it.
     let parse_result = parse_body(&response.body, charset_hint.as_deref(), &response.url);
     let mut dom = parse_result.dom;
     let document = parse_result.document;
 
-    // 4. Extract and fetch stylesheets.
-    let registry = elidex_style::default_css_property_registry();
-    let parse_author =
-        |css: &str| parse_compat_stylesheet_with_registry(css, Origin::Author, registry);
-    let style_sources = extract_style_sources(&dom, document);
-    let mut stylesheets = Vec::new();
-    for source in &style_sources {
-        match source {
-            StyleSource::Inline(css) => {
-                stylesheets.push(parse_author(css));
-            }
-            StyleSource::External { href, entity } => {
-                match resolve_and_fetch_text(&response.url, href, network_handle) {
-                    Ok((css_text, sheet_url)) => {
-                        stylesheets.push(parse_author(&css_text));
-                        // HTML §4.6.8.23: a successfully fetched stylesheet
-                        // resource becomes the link's associated CSS style
-                        // sheet — store it on the `<link>` entity so the VM
-                        // CSSOM surface (`document.styleSheets` / `link.sheet`)
-                        // can reach it. Failed fetches attach nothing, so
-                        // component presence == associated sheet exists.
-                        // Warn (rather than `let _`) if the attach fails so a
-                        // dropped component — which would make `link.sheet`
-                        // wrongly read null — is not lost silently.
-                        if let Err(e) = dom.world_mut().insert_one(
-                            *entity,
-                            LinkStylesheet {
-                                source: css_text,
-                                href: sheet_url.to_string(),
-                                version: 1,
-                            },
-                        ) {
-                            tracing::warn!(
-                                "Failed to attach loaded stylesheet for {}: {e}",
-                                display_reference(&response.url, href)
-                            );
-                        }
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            "Failed to fetch stylesheet {}: {e}",
-                            display_reference(&response.url, href)
-                        );
-                    }
+    // 3. Extract and fetch stylesheets.
+    // The cascade parses the attached sources with its own property registry.
+    for StyleSource { href, entity } in &extract_style_sources(&dom, document) {
+        match resolve_and_fetch_text(&response.url, href, network_handle) {
+            Ok((css_text, sheet_url)) => {
+                // HTML §4.6.8.23: a successfully fetched stylesheet
+                // resource becomes the link's associated CSS style
+                // sheet — store it on the `<link>` entity so the VM
+                // CSSOM surface (`document.styleSheets` / `link.sheet`)
+                // can reach it. Failed fetches attach nothing, so
+                // component presence == associated sheet exists.
+                // Warn (rather than `let _`) if the attach fails so a
+                // dropped component — which would make `link.sheet`
+                // wrongly read null — is not lost silently.
+                if let Err(e) = dom.world_mut().insert_one(
+                    *entity,
+                    LinkStylesheet {
+                        source: css_text.into(),
+                        href: sheet_url.to_string(),
+                        version: 1,
+                    },
+                ) {
+                    tracing::warn!(
+                        "Failed to attach loaded stylesheet for {}: {e}",
+                        display_reference(&response.url, href)
+                    );
                 }
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "Failed to fetch stylesheet {}: {e}",
+                    display_reference(&response.url, href)
+                );
             }
         }
     }
 
-    // 5. Prepare the scripts and fetch the external ones.
+    // 4. Prepare the scripts and fetch the external ones.
     let scripts = resolve_scripts(
         &mut dom,
         document,
@@ -321,23 +380,20 @@ pub fn load_document(
         },
     );
 
-    // 6. Extract and fetch images.
+    // 5. Extract and fetch images.
     load_images(&mut dom, document, &response.url, network_handle);
 
-    // 7. Extract manifest URL (<link rel="manifest">).
+    // 6. Extract manifest URL (<link rel="manifest">).
     let manifest_url = extract_manifest_url(&dom, document, &response.url);
 
-    let redirected = response.url_list.len() > 1;
-    Ok(LoadedDocument {
+    LoadedDocument {
         dom,
         document,
-        stylesheets,
         scripts,
         url: response.url,
-        redirected,
-        response_headers,
+        redirected: response.redirected,
         manifest_url,
-    })
+    }
 }
 
 /// Extract `<link rel="manifest" href="...">` URL from the DOM.
@@ -472,7 +528,7 @@ fn decode_image(bytes: &[u8]) -> Result<ImageData, image::ImageError> {
     let rgba = img.to_rgba8();
     let (width, height) = rgba.dimensions();
     Ok(ImageData {
-        pixels: Arc::new(rgba.into_raw()),
+        pixels: rgba.into_raw().into(),
         width,
         height,
     })

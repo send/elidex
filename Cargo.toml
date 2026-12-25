@@ -5,6 +5,7 @@ members = [
     "crates/core/elidex-ecs",
     "crates/core/elidex-render",
     "crates/core/elidex-sandbox",
+    "crates/core/elidex-serialized-value",
     "crates/css/elidex-css",
     "crates/css/elidex-css-box",
     "crates/css/elidex-css-text",
@@ -99,7 +100,9 @@ markup5ever_rcdom = "0.40"
 # under reqwest's unused `http3` feature; `cargo tree -i quinn` is empty).
 reqwest = { version = "0.13", default-features = false, features = ["gzip", "brotli", "rustls", "http2", "charset"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# float_roundtrip: IndexedDB reads index keys and injected values back from the stored JSON, so numbers must be exact.
+# preserve_order: a stored value read and written back keeps the script's property order.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util", "fs"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -109,6 +112,7 @@ caseless = "0.2"
 icu_properties = "2"
 unicode-normalization = "0.1"
 fontdb = "0.24"
+linebender_resource_handle = "0.1.1"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 rustybuzz = "0.20"
 bytes = "1"
@@ -186,6 +190,7 @@ elidex-plugin = { path = "crates/core/elidex-plugin" }
 elidex-ecs = { path = "crates/core/elidex-ecs" }
 elidex-render = { path = "crates/core/elidex-render" }
 elidex-sandbox = { path = "crates/core/elidex-sandbox" }
+elidex-serialized-value = { path = "crates/core/elidex-serialized-value" }
 elidex-html-parser = { path = "crates/dom/elidex-html-parser" }
 elidex-html-parser-strict = { path = "crates/dom/elidex-html-parser-strict" }
 elidex-css = { path = "crates/css/elidex-css" }
@@ -234,15 +239,16 @@ elidex-custom-elements = { path = "crates/dom/elidex-custom-elements" }
 elidex-indexeddb = { path = "crates/dom/elidex-indexeddb" }
 # rusqlite 0.41 needs rustc 1.89 (`rust-toolchain.toml`).
 #
-# Default features are off: the defaults are `cache` (no consumer calls
-# `prepare_cached`) and `ffi-sqlite-wasm-rs`; no consumer targets wasm, and
+# Default features are off: the defaults are `cache`, which elidex-indexeddb uses
+# (`prepare_cached`), and `ffi-sqlite-wasm-rs`; no consumer targets wasm, and
 # that default would build a second, separately versioned SQLite
 # (sqlite-wasm-rs). Add a feature here when a consumer uses it.
-rusqlite = { version = "0.41", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.41", default-features = false, features = ["bundled", "cache"] }
 egui = "0.34"
 egui-wgpu = "0.34"
 egui-winit = "0.34"
 vello = "0.9"
+vello_cpu = { version = "0.0.6", default-features = false, features = ["std", "u8_pipeline", "f32_pipeline"] }
 wgpu = "29"
 winit = "0.30"
 pollster = "0.4"
@@ -289,6 +295,12 @@ elidex-wpt = { path = "crates/tools/elidex-wpt" }
 
 [profile.dev]
 debug = 0
+
+# The RSA tests spend nearly all their time in its arithmetic: without this
+# those of elidex-api-crypto take ten times as long. Overflow checks and debug
+# assertions stay on.
+[profile.dev.package.crypto-bigint]
+opt-level = 3
 
 [profile.release]
 lto = true

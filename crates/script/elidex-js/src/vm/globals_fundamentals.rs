@@ -48,6 +48,20 @@ fn native_function_prototype_noop(
     Ok(JsValue::Undefined)
 }
 
+/// §20.2.1.1 Function ( ...paramArgs, bodyArg ): creating a function from
+/// source text is not supported. Always throwing is a defect against that
+/// section, owned by `#11-vm-function-constructor-global`. The arguments are
+/// never converted, so no user code runs.
+fn native_function_constructor(
+    _ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    Err(VmError::type_error(
+        "Function: creating a function from source text is not supported yet",
+    ))
+}
+
 impl VmInner {
     #[allow(clippy::too_many_lines)]
     pub(super) fn register_prototypes(&mut self) {
@@ -72,6 +86,8 @@ impl VmInner {
                 func: native_function_prototype_noop,
                 shape: super::value::CallShape::CallableOnly,
                 bound_key: None,
+                #[cfg(feature = "engine")]
+                realm_object: None,
             }),
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: Some(obj_proto),
@@ -244,6 +260,9 @@ impl VmInner {
         };
         let array = concrete(native_array_iterator_next);
         let string = concrete(native_string_iterator_next);
+        let regexp = concrete(super::natives_regexp::iteration::next);
+        self.install_builtin_tag(regexp, "RegExp String Iterator");
+        self.regexp_iterator_prototype = Some(regexp);
         self.install_builtin_tag(array, "Array Iterator"); // ECMA-262 §23.1.5.2.2
         self.array_iterator_prototype = Some(array);
         self.install_builtin_tag(string, "String Iterator"); // ECMA-262 §22.1.5.1.2
@@ -318,6 +337,30 @@ impl VmInner {
         // so adding it only to `Object` would be a strangler.
     }
 
+    /// §20.2.1, §20.2.2: the `Function` constructor, linked with
+    /// %Function.prototype%.
+    pub(super) fn register_function_global(&mut self) {
+        let ctor_id = self.create_constructable_function("Function", native_function_constructor);
+        // §20.2.2: `length` is 1.
+        self.define_shaped_property(
+            ctor_id,
+            PropertyKey::String(self.well_known.length),
+            PropertyValue::Data(JsValue::Number(1.0)),
+            PropertyAttrs {
+                writable: false,
+                enumerable: false,
+                configurable: true,
+                is_accessor: false,
+            },
+        );
+        let function_proto = self.function_prototype.expect(
+            "function_prototype is populated by register_prototypes before register_function_global",
+        );
+        // §20.2.2.1 `Function.prototype`, §20.2.3.4
+        // `Function.prototype.constructor` and the global binding.
+        self.wire_constructor_global("Function", ctor_id, function_proto);
+    }
+
     pub(super) fn register_array_global(&mut self) {
         // Array is a callable constructor with static methods (isArray).
         let ctor_id = self.create_constructable_function("Array", native_array_constructor);
@@ -357,7 +400,11 @@ impl VmInner {
             );
         }
         let name = self.strings.intern("Array");
-        self.globals.insert(name, JsValue::Object(ctor_id));
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(ctor_id)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     pub(in crate::vm) fn install_builtin_tag(
@@ -407,6 +454,16 @@ impl VmInner {
             ("imul", native_math_imul),
             ("fround", native_math_fround),
         ]);
+        for &(name, func) in super::natives_math::UNARY_MATH_METHODS {
+            let id = self.create_native_with_arity(name, func, 1);
+            let key = PropertyKey::String(self.strings.intern(name));
+            self.define_shaped_property(
+                obj_id,
+                key,
+                PropertyValue::Data(JsValue::Object(id)),
+                PropertyAttrs::METHOD,
+            );
+        }
         // Math constants
         let consts: &[(&str, f64)] = &[
             ("PI", std::f64::consts::PI),
@@ -429,7 +486,11 @@ impl VmInner {
         }
         self.install_builtin_tag(obj_id, "Math"); // ECMA-262 §21.3.1.9
         let name = self.strings.intern("Math");
-        self.globals.insert(name, JsValue::Object(obj_id));
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(obj_id)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     pub(super) fn register_json_global(&mut self) {
@@ -439,6 +500,10 @@ impl VmInner {
         ]);
         self.install_builtin_tag(obj_id, "JSON"); // ECMA-262 §25.5.5
         let name = self.strings.intern("JSON");
-        self.globals.insert(name, JsValue::Object(obj_id));
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(obj_id)),
+            PropertyAttrs::METHOD,
+        );
     }
 }

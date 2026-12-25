@@ -66,8 +66,18 @@ pub(crate) fn register_fetch_event_interface(vm: &mut VmInner) {
 /// The returned event is dispatched via [`dispatch_event_at_sw_scope`].
 pub(crate) fn create_extendable_event(vm: &mut VmInner, event_type: &str) -> ObjectId {
     let type_sid = vm.strings.intern(event_type);
-    let proto = vm.extendable_event_prototype;
-    let id = alloc_sw_event(vm, type_sid, proto);
+    let layout = vm
+        .precomputed_event_shapes
+        .as_ref()
+        .expect("registered Event")
+        .core
+        .with_interface(crate::vm::event_state::EventInterface::Extendable);
+    let id = vm.ua_event(
+        type_sid,
+        super::super::events::EventInit::default(),
+        layout,
+        Vec::new(),
+    );
     vm.extendable_event_states.insert(
         id,
         ExtendableEventState {
@@ -92,8 +102,18 @@ pub(crate) fn create_fetch_event(
     resulting_client_id: &str,
 ) -> ObjectId {
     let type_sid = vm.strings.intern("fetch");
-    let proto = vm.fetch_event_prototype;
-    let id = alloc_sw_event(vm, type_sid, proto);
+    let layout = vm
+        .precomputed_event_shapes
+        .as_ref()
+        .expect("registered Event")
+        .core
+        .with_interface(crate::vm::event_state::EventInterface::Fetch);
+    let id = vm.ua_event(
+        type_sid,
+        super::super::events::EventInit::default(),
+        layout,
+        Vec::new(),
+    );
 
     let cid = vm.strings.intern(client_id);
     let rcid = vm.strings.intern(resulting_client_id);
@@ -114,59 +134,6 @@ pub(crate) fn create_fetch_event(
             lifetime_promises: Vec::new(),
         },
     );
-    id
-}
-
-/// Allocate a UA-fired `ObjectKind::Event` with the given type + prototype +
-/// the **core-9 event slots** (type / bubbles / cancelable / eventPhase /
-/// target / currentTarget / timeStamp / composed / isTrusted) installed via
-/// the `core` precomputed shape — exactly the `dispatch_message_event_at`
-/// pattern.  Without the core slots, `dispatch_script_event`'s slot writes
-/// (e.g. `target` at index 4) panic on the empty shape.  SW events are
-/// non-bubbling / non-cancelable / non-composed (preventDefault is not their
-/// response mechanism — `respondWith` / `waitUntil` are) and trusted.
-fn alloc_sw_event(
-    vm: &mut VmInner,
-    type_sid: super::super::super::value::StringId,
-    proto: Option<ObjectId>,
-) -> ObjectId {
-    let id = vm.alloc_object(Object {
-        kind: ObjectKind::Event {
-            default_prevented: false,
-            propagation_stopped: false,
-            immediate_propagation_stopped: false,
-            cancelable: false,
-            passive: false,
-            type_sid,
-            bubbles: false,
-            composed: false,
-            composed_path: None,
-        },
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: proto,
-        extensible: true,
-    });
-    let core_shape = vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes built during VM init")
-        .core;
-    let timestamp_ms = vm.start_instant.elapsed().as_secs_f64() * 1000.0;
-    // Slot order MUST match the core-9 layout (see
-    // `events::create_fresh_event_object`): target / currentTarget are seeded
-    // `Null` and filled by `dispatch_script_event`.
-    let slots = vec![
-        PropertyValue::Data(JsValue::String(type_sid)),
-        PropertyValue::Data(JsValue::Boolean(false)),
-        PropertyValue::Data(JsValue::Boolean(false)),
-        PropertyValue::Data(JsValue::Number(0.0)),
-        PropertyValue::Data(JsValue::Null),
-        PropertyValue::Data(JsValue::Null),
-        PropertyValue::Data(JsValue::Number(timestamp_ms)),
-        PropertyValue::Data(JsValue::Boolean(false)),
-        PropertyValue::Data(JsValue::Boolean(true)),
-    ];
-    vm.define_with_precomputed_shape(id, core_shape, slots);
     id
 }
 

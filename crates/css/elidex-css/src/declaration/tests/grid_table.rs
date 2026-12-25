@@ -9,7 +9,7 @@ fn parse_grid_template_columns_px_fr() {
     assert_eq!(decls[0].property, "grid-template-columns");
     assert_eq!(
         decls[0].value,
-        CssValue::List(vec![
+        CssValue::SpaceList(vec![
             CssValue::Length(100.0, LengthUnit::Px),
             CssValue::Length(200.0, LengthUnit::Px),
             CssValue::Length(1.0, LengthUnit::Fr),
@@ -23,12 +23,11 @@ fn parse_grid_template_rows_minmax_auto() {
     assert_eq!(decls.len(), 1);
     assert_eq!(
         decls[0].value,
-        CssValue::List(vec![
-            CssValue::List(vec![
-                CssValue::Keyword("minmax".into()),
+        CssValue::SpaceList(vec![
+            CssValue::GridMinMax(Box::new([
                 CssValue::Length(100.0, LengthUnit::Px),
-                CssValue::Length(1.0, LengthUnit::Fr),
-            ]),
+                CssValue::Length(1.0, LengthUnit::Fr)
+            ])),
             CssValue::Auto,
         ])
     );
@@ -40,7 +39,7 @@ fn parse_grid_template_columns_repeat() {
     assert_eq!(decls.len(), 1);
     assert_eq!(
         decls[0].value,
-        CssValue::List(vec![
+        CssValue::SpaceList(vec![
             CssValue::Length(1.0, LengthUnit::Fr),
             CssValue::Length(1.0, LengthUnit::Fr),
             CssValue::Length(1.0, LengthUnit::Fr),
@@ -54,7 +53,7 @@ fn parse_grid_template_columns_fr_units() {
     assert_eq!(decls.len(), 1);
     assert_eq!(
         decls[0].value,
-        CssValue::List(vec![
+        CssValue::SpaceList(vec![
             CssValue::Length(1.0, LengthUnit::Fr),
             CssValue::Length(2.0, LengthUnit::Fr),
         ])
@@ -164,4 +163,49 @@ fn parse_border_spacing_inherit() {
     assert_eq!(decls[0].value, CssValue::Inherit);
     assert_eq!(decls[1].property, "border-spacing-v");
     assert_eq!(decls[1].value, CssValue::Inherit);
+}
+
+#[test]
+fn implicit_track_patterns_round_trip_in_both_grid_axes() {
+    let sizes = "minmax(100px, auto) fit-content(25%) 2fr";
+    for (axis, grid) in [
+        ("grid-auto-rows", format!("auto-flow {sizes} / 1fr")),
+        ("grid-auto-columns", format!("1fr / auto-flow {sizes}")),
+    ] {
+        let parsed = parse_value_for_property(axis, sizes, None).unwrap();
+        let stored = serialize_declaration_value_for_storage(axis, &parsed[0].value, None);
+        assert_eq!(stored, sizes);
+        let expanded = parse_value_for_property("grid", &grid, None).unwrap();
+        assert_eq!(
+            expanded.iter().find(|d| d.property == axis).unwrap().value,
+            parsed[0].value
+        );
+        for invalid in [
+            "minmax(1fr, auto)",
+            "fit-content(-1px)",
+            "fit-content(2fr)",
+            "10px, 20px",
+            "10px bogus",
+            "repeat(2, 1fr)",
+        ] {
+            assert!(
+                parse_value_for_property(axis, invalid, None).is_none(),
+                "{invalid}"
+            );
+        }
+    }
+}
+
+#[test]
+fn grid_names_in_area_strings_can_be_keywords() {
+    for name in ["revert", "revert-layer", "auto", "span", "initial"] {
+        let row = format!(r#""{name}""#);
+        let areas = parse_single("grid-template-areas", &row);
+        assert_eq!(areas.len(), 1, "{name}");
+        for property in ["grid-template", "grid"] {
+            let expanded = parse_single(property, &format!("{row} 20px / 100px"));
+            assert!(expanded.contains(&areas[0]), "{property}: {row}");
+        }
+        assert!(parse_single("grid-template-columns", &format!("[{name}] 100px")).is_empty());
+    }
 }

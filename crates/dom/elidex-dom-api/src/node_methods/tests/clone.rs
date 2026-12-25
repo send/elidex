@@ -529,6 +529,33 @@ fn clone_node_propagates_customized_builtin_identity() {
 }
 
 #[test]
+fn clone_node_does_not_copy_pending_custom_element_reactions() {
+    use elidex_custom_elements::{
+        enqueue_reaction, take_next_reaction, CustomElementReaction, CustomElementRegistry,
+        ElementQueues,
+    };
+    let (mut dom, mut session) = setup();
+    let el = dom.create_element_ownerless_fixture("my-x", Attributes::default());
+    dom.world_mut()
+        .insert_one(el, CustomElementState::custom("my-x"))
+        .unwrap();
+    enqueue_reaction(
+        &dom,
+        &ElementQueues::default(),
+        &CustomElementRegistry::new(),
+        CustomElementReaction::Upgrade(el),
+    );
+    wrap(el, &mut session);
+
+    let r = CloneNode
+        .invoke(el, &[JsValue::Bool(false)], &mut session, &mut dom)
+        .unwrap();
+    let cloned = cloned_entity(&r, &session);
+    assert!(take_next_reaction(&dom, cloned).is_none());
+    assert!(take_next_reaction(&dom, el).is_some());
+}
+
+#[test]
 fn clone_node_resets_failed_state_to_undefined() {
     // DOM §4.4 "clone a node": the clone re-enters the upgrade
     // pipeline fresh — a Failed source still yields an Undefined
@@ -543,6 +570,7 @@ fn clone_node_resets_failed_state_to_undefined() {
                 definition_name: "my-x".into(),
                 is_value: None,
                 registry: elidex_custom_elements::RegistryAssociation::Document,
+                reactions: std::collections::VecDeque::new(),
             },
         )
         .unwrap();
@@ -645,6 +673,7 @@ fn clone_propagates_null_registry_association() {
                 definition_name: "x-nullclone".into(),
                 is_value: None,
                 registry: elidex_custom_elements::RegistryAssociation::Null,
+                reactions: std::collections::VecDeque::new(),
             },
         )
         .unwrap();

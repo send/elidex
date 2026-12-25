@@ -41,7 +41,9 @@ pub use persistence::SwPersistence;
 pub use registration::{SwRegistration, SwRegistrationStore, SwState, UpdateViaCache};
 pub use router::{evaluate_routes, RouterCondition, RouterRule, RouterSource, UrlPattern};
 pub use scope::{default_scope, find_registration, matches_scope};
-pub use security::{is_secure_context, validate_mime_type, validate_registration, SwRegisterError};
+pub use security::{
+    prepare_client_url, validate_mime_type, validate_registration, SwRegisterError,
+};
 pub use sync::{SyncManager, SyncRegistration, SyncState};
 pub use types::{
     ClientSnapshot, ClientType, ContentToSw, FrameType, LifecycleEvent, SwClientRequest,

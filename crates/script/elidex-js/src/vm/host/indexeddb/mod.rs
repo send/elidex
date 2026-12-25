@@ -9,6 +9,7 @@
 //! IDBTransaction (ObjectKind::IdbTransaction) → ... → EventTarget.prototype
 //! IDBObjectStore (ObjectKind::IdbObjectStore)
 //! IDBKeyRange  (ObjectKind::IdbKeyRange)
+//! IDBRecord    (ObjectKind::IdbRecord)
 //! ```
 //!
 //! ## Layering (CLAUDE.md Layering mandate)
@@ -23,8 +24,10 @@
 //!
 //! ## Async model (W3C IDB §5.6 / §5.9 / §2.7.1)
 //!
-//! `IDBRequest` is a non-Node `EventTarget`. For a store, index or cursor request, the
-//! operation runs synchronously against the SQLite backend, but its result
+//! `IDBRequest` is a non-Node `EventTarget`. A store, index or cursor request
+//! records its operation until its transaction has started, which is a task of
+//! its own ([`super::pending_tasks::PendingTask::IdbStartTransaction`]); the
+//! operation then runs synchronously against the SQLite backend, but its result
 //! is delivered via a **database task** (§5.6 step 5.6 "queue a database
 //! task") — [`super::pending_tasks::PendingTask::IdbDeliver`] drained at the
 //! `drain_tasks` tail — so the success/error event fires after control
@@ -33,20 +36,28 @@
 //! empties after event dispatch (§5.9 step 8.3) or, for a zero-request txn,
 //! via the microtask-checkpoint cleanup
 //! ([`super::super::VmInner::idb_cleanup_transactions`]).
+//!
+//! [`schedule`] decides which transaction, upgrade or deletion takes the
+//! backend next (§2.7.2); [`conn_queue`] takes the open requests of each
+//! database one at a time (§2.8.2).
 
 #![cfg(feature = "engine")]
 
 use super::super::value::{JsValue, ObjectId, VmError};
 use super::super::VmInner;
 
+pub(crate) mod conn_queue;
 pub(crate) mod cursor;
 pub(crate) mod database;
 pub(crate) mod factory;
 pub(crate) mod index;
 pub(crate) mod key_range;
 pub(crate) mod object_store;
+mod record;
 mod register;
 pub(crate) mod request;
+mod retrieve;
+mod schedule;
 pub(crate) mod txn;
 pub(crate) mod value;
 
@@ -87,12 +98,13 @@ pub(crate) enum IdbTxnState {
 }
 
 /// Outcome of a request's backend operation, staged in
-/// [`IdbRequestState::deferred`] between issue (synchronous backend call)
-/// and delivery (the `IdbDeliver` database task that fires the event).
+/// [`IdbRequestState::deferred`] between the operation (run at issue, or at the
+/// start of its transaction) and delivery (the `IdbDeliver` database task that
+/// fires the event).
 #[derive(Debug)]
 pub(crate) enum DeferredOutcome {
     /// Result value to assign to `request.result` (already marshalled to a
-    /// `JsValue` at issue time; a heap `ObjectId` inside is GC-rooted by the
+    /// `JsValue` when the operation ran; a heap `ObjectId` inside is GC-rooted by the
     /// owning [`IdbRequestState`]'s trace step).
     Success(JsValue),
     /// `DOMException` wrapper `ObjectId` to assign to `request.error`.
@@ -108,6 +120,10 @@ pub(crate) enum DeferredOutcome {
     /// request by `continue` / `advance` / `continuePrimaryKey` (the
     /// iteration re-fire — plan §3).
     CursorIteration { cursor_id: ObjectId },
+    /// A `deleteDatabase()` request succeeded: `success` is an
+    /// `IDBVersionChangeEvent` with the version that the database had, 0 if
+    /// there was none (§4.3 `deleteDatabase()` step 4.3.2).
+    Deleted { old_version: u64 },
 }
 
 /// Per-`IDBRequest` / `IDBOpenDBRequest` state, keyed in
@@ -125,10 +141,22 @@ pub(crate) struct IdbRequestState {
     pub(crate) source: Option<ObjectId>,
     /// Owning `IDBTransaction` `ObjectId`.  `None` for a factory open request,
     /// except from the task that fires `upgradeneeded` (§5.7 step 10.2) until
-    /// the upgrade transaction finishes.
+    /// the upgrade transaction has fired `complete` or `abort`.
     pub(crate) transaction: Option<ObjectId>,
-    /// Staged backend outcome awaiting its `IdbDeliver` database task.
+    /// Staged backend outcome awaiting its `IdbDeliver` database task.  A
+    /// recorded cursor open has its `CursorIteration` here already, which names
+    /// (and keeps) the cursor the operation will run against.
     pub(crate) deferred: Option<DeferredOutcome>,
+    /// The operation of a request whose transaction has not started (§2.7.1).
+    /// While it is here the request is pending and has no `IdbDeliver` queued.
+    pub(crate) pending_op: Option<elidex_indexeddb::RequestOperation>,
+    /// The place of an open request in the connection queue of its database;
+    /// `None` once it is processed, and for other requests.
+    pub(crate) conn_queue: Option<conn_queue::IdbConnQueueEntry>,
+    /// The storage origin at the `open()` / `deleteDatabase()` call, for the
+    /// `versionchange` sent to other contexts.  Not read at that later time: a
+    /// navigation or an origin override in between would misplace it.
+    pub(crate) open_origin: Option<String>,
 }
 
 impl Default for IdbRequestState {
@@ -140,6 +168,9 @@ impl Default for IdbRequestState {
             source: None,
             transaction: None,
             deferred: None,
+            pending_op: None,
+            conn_queue: None,
+            open_origin: None,
         }
     }
 }
@@ -154,8 +185,14 @@ pub(crate) struct IdbTransactionState {
     pub(crate) scope: Vec<String>,
     /// Owning `IDBDatabase` `ObjectId`.
     pub(crate) db: Option<ObjectId>,
-    /// Open backend SQLite transaction handle.  `None` once committed /
-    /// aborted.  Has no `Drop` rollback (backend `IdbTransaction` exposes
+    /// Creation order among everything that waits for the backend.
+    pub(crate) seq: u64,
+    /// How far the backend has got with this transaction.  Independent of
+    /// `state`: a transaction that has not started can be active, inactive,
+    /// committing or finished.
+    pub(crate) start: elidex_indexeddb::scheduling::StartStage,
+    /// Open backend SQLite transaction handle, which only a `Started`
+    /// transaction can have.  `None` once committed / aborted.  Has no `Drop` rollback (backend `IdbTransaction` exposes
     /// only an explicit `abort`), so [`Vm::unbind`](crate::vm::Vm::unbind) must
     /// explicitly abort any still-open handle (plan §4.5).
     pub(crate) backend_txn: Option<elidex_indexeddb::IdbTransaction>,
@@ -163,14 +200,21 @@ pub(crate) struct IdbTransactionState {
     /// order.  Drives auto-commit: emptied list after event dispatch →
     /// commit (§5.9 step 8.3).
     pub(crate) request_list: Vec<ObjectId>,
-    /// The `DOMException` that caused an abort (§4.10 `error`), else `None`.
+    /// The object store handles of this transaction (§2.2.1) by store name.  In an
+    /// upgrade the store of a name can be replaced, and its entry is then too.
+    pub(crate) store_handles: std::collections::HashMap<String, ObjectId>,
+    /// What the transaction was aborted with (§5.5 step 5).  `None` does not mean
+    /// that it was not aborted: `abort()` gives no error.
     pub(crate) error: Option<ObjectId>,
-    /// The open request associated with an upgrade transaction, if any.
+    /// The open request associated with an upgrade transaction, until the end of
+    /// the upgrade has given it its outcome.
     pub(crate) upgrade_request: Option<ObjectId>,
-    /// Backend database handle for an upgrade transaction (needed by
-    /// `finish_upgrade` / `abort_upgrade`).  `None` for a normal txn.
+    /// Backend database handle of an upgrade transaction: what `begin_upgrade`
+    /// writes to, and the version it writes.  `None` for a normal txn.
     pub(crate) upgrade_handle: Option<elidex_indexeddb::IdbDatabaseHandle>,
-    /// Old version for `abort_upgrade` rollback (§5.8).
+    /// The version before the upgrade, 0 for a new database: for the
+    /// `upgradeneeded` event, and what an abort gives back to the connection
+    /// (§5.8 step 3).
     pub(crate) upgrade_old_version: u64,
     /// Whether the transaction's "cleanup event loop" (§2.7.1) is set: a
     /// transaction that script created in the current task and that no
@@ -181,7 +225,7 @@ pub(crate) struct IdbTransactionState {
 }
 
 impl IdbTransactionState {
-    /// A freshly-`Active` transaction over `backend_txn` with the upgrade
+    /// A freshly-`Active` transaction that waits to start, with the upgrade
     /// fields cleared (a normal `db.transaction(...)`).  The upgrade flow
     /// builds on this with `..IdbTransactionState::new_active(...)` + its
     /// `upgrade_*` overrides, so the full literal lives in one place.
@@ -190,7 +234,7 @@ impl IdbTransactionState {
         db: ObjectId,
         db_name: &str,
         scope: Vec<String>,
-        backend_txn: elidex_indexeddb::IdbTransaction,
+        seq: u64,
     ) -> Self {
         IdbTransactionState {
             state: IdbTxnState::Active,
@@ -198,8 +242,11 @@ impl IdbTransactionState {
             db_name: db_name.to_string(),
             scope,
             db: Some(db),
-            backend_txn: Some(backend_txn),
+            seq,
+            start: elidex_indexeddb::scheduling::StartStage::Waiting,
+            backend_txn: None,
             request_list: Vec::new(),
+            store_handles: std::collections::HashMap::new(),
             error: None,
             upgrade_request: None,
             upgrade_handle: None,
@@ -215,12 +262,14 @@ impl IdbTransactionState {
 pub(crate) struct IdbDatabaseState {
     pub(crate) db_name: String,
     pub(crate) version: u64,
-    /// `true` after `close()` (or a `versionchange` that closed it).
+    /// The close pending flag (§5.2 step 1).  The connection is closed once its
+    /// transactions have finished too (step 3).
     pub(crate) closed: bool,
     /// The active upgrade (`versionchange`) transaction `ObjectId` while an
     /// `upgradeneeded` handler runs, else `None` — `createObjectStore` /
     /// `deleteObjectStore` operate against it (§5.7).  Set by the factory
-    /// open flow; cleared when the upgrade transaction finishes.
+    /// open flow; cleared when the upgrade transaction finishes.  Not traced:
+    /// until then that transaction is a GC root itself.
     pub(crate) upgrade_txn: Option<ObjectId>,
 }
 
@@ -232,6 +281,8 @@ pub(crate) struct IdbDatabaseState {
 pub(crate) struct IdbObjectStoreState {
     pub(crate) db_name: String,
     pub(crate) store_name: String,
+    /// The store the handle was made for.
+    pub(crate) id: Option<elidex_indexeddb::SourceId>,
     /// Owning `IDBTransaction` `ObjectId`.
     pub(crate) transaction: Option<ObjectId>,
     /// Per-store-instance `IDBIndex` handle cache (§4.5 `index()` NOTE:
@@ -251,9 +302,20 @@ pub(crate) struct IdbIndexState {
     pub(crate) db_name: String,
     pub(crate) store_name: String,
     pub(crate) index_name: String,
+    /// The index the handle was made for; `None` if its creation failed.
+    pub(crate) id: Option<elidex_indexeddb::SourceId>,
     /// The `IDBObjectStore` handle that vended this index (`index.objectStore`
     /// + the source store for cursors opened on the index).
     pub(crate) object_store: ObjectId,
+}
+
+/// The attribute values of an `IDBRecord`, keyed in
+/// [`super::super::VmInner::idb_record_states`].  A copy that refers to no
+/// connection or document, so neither an unbind nor a new backend clears it.
+pub(crate) struct IdbRecordState {
+    pub(crate) key: JsValue,
+    pub(crate) primary_key: JsValue,
+    pub(crate) value: JsValue,
 }
 
 /// Per-`IDBCursor` / `IDBCursorWithValue` state, keyed in
@@ -271,7 +333,7 @@ pub(crate) struct IdbCursorState {
     /// record, false initially / after `continue`-before-delivery / on
     /// exhaustion.  The §4.9 InvalidStateError gate for
     /// `continue`/`advance`/`update`/`delete` (and the double-`continue`
-    /// guard — plan §3 DR-2).  NOT the backend's `got_deleted`.
+    /// guard — plan §3 DR-2).
     pub(crate) got_value: bool,
     /// `cursor.key` — §4.9 attribute snapshot committed at delivery (DR-2).
     pub(crate) key: JsValue,
@@ -313,34 +375,40 @@ impl VmInner {
             .ok_or_else(|| VmError::type_error("IndexedDB backend unavailable"))
     }
 
-    /// Abort every still-pending `IDBRequest` IN PLACE with an `AbortError`:
+    /// Abort every `IDBRequest` that is pending or whose outcome has not been
+    /// delivered (the open request of a committed upgrade is done before that)
+    /// IN PLACE with an `AbortError`:
     /// set `readyState = "done"`, `error = AbortError`, and clear any staged
     /// outcome (so its queued `IdbDeliver` task no-ops) and transaction link.
     /// The request states are RETAINED — a held wrapper then resolves to
     /// `done` + `request.error` instead of hanging at `pending` forever, and
     /// GC reaps the entries with their wrappers.  Used when the backend is
     /// replaced out from under in-flight requests ([`Vm::install_idb_backend`](crate::vm::Vm::install_idb_backend)).
+    ///
+    /// The connection queues end with the backend.  That takes every request out
+    /// of them, not only the pending: one whose upgrade is running is done since
+    /// `upgradeneeded`.
     pub(crate) fn abort_pending_idb_requests(&mut self, message: &str) {
+        for st in self.idb_request_states.values_mut() {
+            st.conn_queue = None;
+        }
         let pending: Vec<ObjectId> = self
             .idb_request_states
             .iter()
-            .filter(|(_, s)| s.ready_state == IdbReadyState::Pending)
+            .filter(|(_, s)| s.ready_state == IdbReadyState::Pending || s.deferred.is_some())
             .map(|(id, _)| *id)
             .collect();
         if pending.is_empty() {
             return;
         }
-        let abort_sid = self.strings.intern("AbortError");
-        let exc = match self.build_dom_exception(abort_sid, message) {
-            JsValue::Object(id) => Some(id),
-            _ => None,
-        };
+        let exc = Some(request::build_abort_error(self, message));
         for rid in pending {
             if let Some(s) = self.idb_request_states.get_mut(&rid) {
                 s.ready_state = IdbReadyState::Done;
                 s.result = JsValue::Undefined;
                 s.error = exc;
                 s.deferred = None;
+                s.pending_op = None;
                 s.transaction = None;
             }
         }
@@ -360,15 +428,22 @@ impl VmInner {
     /// One that has no request commits here: no event will ever come to do it.
     /// One that script has already committed or aborted keeps its state, or a
     /// `commit()` that waits for outstanding requests would be lost.
+    ///
+    /// Then lets the next one take the backend, whatever was cleaned up: every
+    /// way a transaction finishes is followed by a checkpoint.
     pub(crate) fn idb_cleanup_transactions(&mut self) {
         // Ids first: `commit_transaction` borrows the whole `VmInner`.  It
         // never inserts or removes entries.
-        let created: Vec<ObjectId> = self
+        let mut created: Vec<(u64, ObjectId)> = self
             .idb_transaction_states
             .iter_mut()
-            .filter_map(|(id, st)| std::mem::take(&mut st.cleanup_pending).then_some(*id))
+            .filter_map(|(id, st)| std::mem::take(&mut st.cleanup_pending).then_some((st.seq, *id)))
             .collect();
-        for id in created {
+        // VM-defined: §2.7.1 states no order for the cleanup.  It is the
+        // creation order here, which the `complete` events of the transactions
+        // that commit now follow.
+        created.sort_unstable_by_key(|(seq, _)| *seq);
+        for (_, id) in created {
             let Some(st) = self.idb_transaction_states.get_mut(&id) else {
                 continue;
             };
@@ -380,6 +455,7 @@ impl VmInner {
                 txn::commit_transaction(self, id);
             }
         }
+        self.idb_schedule();
     }
 }
 

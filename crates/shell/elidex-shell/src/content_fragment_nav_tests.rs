@@ -4,18 +4,18 @@
 //! Boa is the live shell engine until the S5-6 flip, so the popstate/hashchange
 //! FIRING is VM-tested (flip-inert — boa stubs `deliver_history_step_events`).
 //! These tests pin the **engine-agnostic-now** observable behavior: a fragment
-//! nav does NOT rebuild the pipeline (no `load_document`, so it *succeeds* over
+//! nav does NOT rebuild the pipeline (no document load, so it *succeeds* over
 //! the disconnected test network where a rebuild `Err`s), commits exactly one
 //! history entry, scrolls to the indicated element, preserves focus, keeps the
 //! document origin stable by construction, and — the reload / removal / unload
 //! pins — a `location.reload()` / fragment removal / body-bearing nav still
 //! rebuilds, and a same-page `#fragment` address-bar nav fires no unload.
 //!
-//! Oracle: the disconnected `NetworkHandle` makes every REBUILD `load_document`
-//! fail (`handle_navigate` → `false` + a `NavigationFailed` on the channel,
-//! `state.pipeline` unchanged), while a FRAGMENT nav takes the no-rebuild path
-//! (→ `true`, no `NavigationFailed`, `pipeline.url` updated in place). So
-//! "rebuilds vs no-rebuild" reads off `handle_navigate`'s bool + the channel.
+//! Oracle: the disconnected `NetworkHandle` makes every REBUILD load
+//! fail (an error document in `state.pipeline` + a `NavigationFailed` on the
+//! channel), while a FRAGMENT nav takes the no-rebuild path (no
+//! `NavigationFailed`, `pipeline.url` updated in place). So "rebuilds vs
+//! no-rebuild" reads off the document + the channel.
 
 use elidex_script_session::HostDriver;
 
@@ -293,7 +293,7 @@ fn fragment_nav_sandboxed_opaque_origin_unchanged() {
 
 /// A fragment **removal** (`/a#x → /a`, target fragment null) is cross-document
 /// per navigate step 16 and still REBUILDS (the corrected-classifier regression
-/// pin) — over the disconnected network the rebuild fails.
+/// pin) — over the disconnected network the new document is an error document.
 #[test]
 fn fragment_removal_rebuilds() {
     let (mut state, browser) =
@@ -305,18 +305,14 @@ fn fragment_removal_rebuilds() {
     let ok = handle_navigate(&mut state, &target, HistoryCursorOp::Push, None);
 
     assert!(
-        !ok,
+        ok && state.pipeline.is_error_document(),
         "fragment removal is cross-document → rebuild (fails on the disconnected network)"
     );
     assert!(
         saw_navigation_failed(&browser),
         "a cross-document rebuild attempts a fetch → NavigationFailed"
     );
-    assert_eq!(
-        state.pipeline.url.as_ref().map(url::Url::as_str),
-        Some("https://example.com/a#x"),
-        "the failed rebuild leaves pipeline.url unchanged (no no-rebuild skip)"
-    );
+    assert_eq!(state.nav_controller.current_url(), Some(&target));
 }
 
 /// `location.reload()` of a fragment-URL page (`/a#x`) REBUILDS (re-fetches) and
@@ -348,7 +344,8 @@ fn reload_of_fragment_url_rebuilds_without_history_growth() {
 
 /// A body-bearing navigation to a same-page `#fragment` (`request = Some(...)`)
 /// is cross-document (a full nav, the body is sent), NOT a fragment skip — the
-/// `request.is_none()` guard (§4.3 point 5 / §6.3).
+/// `request.is_none()` guard (§4.3 point 5 / §6.3). Over the disconnected network the
+/// new document is an error document.
 #[test]
 fn body_bearing_same_page_fragment_is_cross_document() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
@@ -363,7 +360,7 @@ fn body_bearing_same_page_fragment_is_cross_document() {
     let ok = handle_navigate(&mut state, &target, HistoryCursorOp::Push, Some(request));
 
     assert!(
-        !ok,
+        ok && state.pipeline.is_error_document(),
         "a body-bearing same-page #fragment nav is a full (cross-document) nav → rebuild fails"
     );
     assert!(
@@ -372,16 +369,14 @@ fn body_bearing_same_page_fragment_is_cross_document() {
     );
 }
 
-/// A same-page `#fragment` **address-bar** nav (`BrowserToContent::Navigate`)
-/// fires NO unload/beforeunload and does not rebuild: unload is gated on
-/// CrossDocument, so a cancelling `beforeunload` handler is never consulted and
-/// the fragment nav PROCEEDS (the unload-gating IMP, §6.3 caller-audit).
+/// A same-document fragment navigation skips both unload events.
 #[test]
 fn addressbar_fragment_nav_skips_unload_and_does_not_rebuild() {
-    // `beforeunload` registers on the Window (spec `for=Window`) via
-    // `window.addEventListener`; the fragment nav never fires it regardless, so
-    // this cancelling handler is never consulted (the point of the test).
-    let html = r"<div>doc</div><script>window.addEventListener('beforeunload', function(e) { e.preventDefault(); });</script>";
+    let html = r"<div>doc</div><script>
+        for (const name of ['beforeunload', 'unload']) {
+            window.addEventListener(name, () => localStorage.setItem('unexpected', name));
+        }
+    </script>";
     let (mut state, browser) = build_test_content_state_with_url(html, base());
     drain_browser(&browser);
 
@@ -393,9 +388,9 @@ fn addressbar_fragment_nav_skips_unload_and_does_not_rebuild() {
     assert_eq!(
         state.pipeline.url.as_ref().map(url::Url::as_str),
         Some("https://example.com/#sec"),
-        "the same-page #fragment nav PROCEEDS — unload was gated off, so the cancelling \
-         beforeunload handler never ran to block it"
     );
+    let origin = base().origin().ascii_serialization();
+    assert_eq!(state.web_storage.local_get(&origin, "unexpected"), None);
     assert!(
         !saw_navigation_failed(&browser),
         "the fragment nav does not rebuild → no re-fetch"
@@ -407,18 +402,23 @@ fn addressbar_fragment_nav_skips_unload_and_does_not_rebuild() {
     );
 }
 
-/// A cross-document **address-bar** nav DOES fire beforeunload: the cancelling
-/// handler blocks the navigation (`dispatch_unload_events` returns false), so
-/// `pipeline.url` is unchanged and no fetch is even attempted — the contrast that
-/// proves the fragment path above genuinely skipped unload.
+/// HTML §7.4.2.4 steps 4 and 6. The canceled event remains observable
+/// during unload. Without a prompt the navigation still reaches the network.
 #[test]
 fn addressbar_cross_document_nav_fires_unload() {
-    // `beforeunload` is a Window event (HTML: `for=Window`; `WindowEventHandlers`
-    // `onbeforeunload`), dispatched on — and its listeners registered on — the
-    // Window, NOT the Document. `window.addEventListener` is the spec-correct
-    // surface; it records against the VM's dedicated Window entity, which
-    // `dispatch_unload_events` targets. A cancelling handler here blocks the nav.
-    let html = r"<div>doc</div><script>window.addEventListener('beforeunload', function(e) { e.preventDefault(); });</script>";
+    let html = r"<div>doc</div><script>
+        window.addEventListener('beforeunload', function(e) {
+            if (Object.getPrototypeOf(e) !== BeforeUnloadEvent.prototype ||
+                e.returnValue !== '' || !e.cancelable || !e.isTrusted ||
+                new Event('beforeunload') instanceof BeforeUnloadEvent) return;
+            e.returnValue = 'stay';
+            if (e.returnValue === 'stay') e.preventDefault();
+            if (e.defaultPrevented) localStorage.setItem('order', 'before;');
+        });
+        window.addEventListener('unload', () => {
+            localStorage.setItem('order', localStorage.getItem('order') + 'unload');
+        });
+    </script>";
     let (mut state, browser) = build_test_content_state_with_url(html, base());
     drain_browser(&browser);
 
@@ -427,15 +427,13 @@ fn addressbar_cross_document_nav_fires_unload() {
         &mut state,
     );
 
+    let origin = base().origin().ascii_serialization();
     assert_eq!(
-        state.pipeline.url.as_ref().map(url::Url::as_str),
-        Some("https://example.com/"),
-        "a cross-document address-bar nav fires beforeunload, which cancels here → nav blocked"
+        state.web_storage.local_get(&origin, "order").as_deref(),
+        Some("before;unload")
     );
-    assert!(
-        !saw_navigation_failed(&browser),
-        "beforeunload blocked the nav BEFORE any fetch (no NavigationFailed)"
-    );
+    assert!(state.pipeline.is_error_document());
+    assert!(saw_navigation_failed(&browser));
 }
 
 #[test]

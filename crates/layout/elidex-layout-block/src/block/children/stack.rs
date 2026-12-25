@@ -3,9 +3,10 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use elidex_ecs::{EcsDom, Entity, NodeKind, TextContent};
-use elidex_plugin::{BreakValue, Clear, Display, Float, Point, WritingModeContext};
+use elidex_ecs::{EcsDom, Entity};
+use elidex_plugin::{BreakValue, Clear, Display, Float, LogicalEdges, Point, WritingModeContext};
 
+use crate::inline::makes_line_box;
 use crate::{BreakToken, BreakTokenData, LayoutInput};
 
 use super::super::float::{FloatContext, FloatFrame};
@@ -31,6 +32,15 @@ pub enum FlowChild {
     InFlow,
 }
 
+impl FlowChild {
+    /// Whether this child terminates the preceding anonymous block's inline run.
+    /// Hidden and out-of-flow children do not create a boundary.
+    #[must_use]
+    pub fn ends_inline_run(self) -> bool {
+        matches!(self, Self::Float | Self::InFlow)
+    }
+}
+
 /// How [`stack_block_children`] treats a child with this style (`None` for a text node).
 #[must_use]
 pub fn flow_child(style: Option<&elidex_plugin::ComputedStyle>) -> FlowChild {
@@ -45,21 +55,23 @@ pub fn flow_child(style: Option<&elidex_plugin::ComputedStyle>) -> FlowChild {
 }
 
 /// Whether any of these siblings puts content in the flow, so that a break before them
-/// has something after it. Text that collapses away puts none there, nor does a comment.
-fn has_flow_content(dom: &EcsDom, parent: Entity, siblings: &[Entity]) -> bool {
-    let white_space = crate::get_style(dom, parent).white_space;
-    siblings.iter().any(|&sibling| {
-        let style = crate::try_get_style(dom, sibling);
-        match flow_child(style.as_ref()) {
+/// has something after it. An inline-level one does if it makes a line box; `reference` is as
+/// in [`makes_line_box`].
+fn has_flow_content(
+    dom: &EcsDom,
+    parent: Entity,
+    siblings: &[Entity],
+    reference: Option<f32>,
+) -> bool {
+    siblings.iter().any(
+        |sibling| match flow_child(crate::try_get_style(dom, *sibling).as_ref()) {
             FlowChild::Hidden | FlowChild::OutOfFlow => false,
             FlowChild::Float | FlowChild::InFlow => true,
-            FlowChild::Inline if style.is_some() => true,
-            FlowChild::Inline => match dom.world().get::<&TextContent>(sibling) {
-                Ok(text) => !crate::inline::collapses_away(&text.0.to_scalar(), white_space),
-                Err(_) => dom.node_kind(sibling) == Some(NodeKind::Element),
-            },
-        }
-    })
+            FlowChild::Inline => {
+                makes_line_box(dom, parent, std::slice::from_ref(sibling), reference)
+            }
+        },
+    )
 }
 
 /// Stack block-level children along the block axis with margin collapse.
@@ -165,13 +177,17 @@ pub fn stack_block_children(
 
     // Break candidates for overflow-based break selection.
     let mut break_candidates: Vec<fragmentation::BreakCandidate> = Vec::new();
-    // The floats placed before each candidate.
-    let mut floats_before: Vec<(usize, usize)> = Vec::new();
+    // The floats placed before each candidate, and `content_end` there.
+    let mut before_candidates: Vec<((usize, usize), Option<f32>)> = Vec::new();
     let mut propagated_break_before: Option<BreakValue> = None;
     let mut propagated_break_after: Option<BreakValue> = None;
     let mut result_break_token: Option<BreakToken> = None;
     // Whether the child that the break is in is larger than its space, up to the break.
     let mut child_overflows = false;
+    // Where the content of that child ends.
+    let mut broken_child_end = 0.0_f32;
+    // The largest `cursor_block` after content that stays before the break.
+    let mut content_end = Some(0.0_f32);
 
     // Track previous block child's break-after for avoid penalty (CSS Frag §4.5).
     let mut prev_break_after: Option<BreakValue> = None;
@@ -198,7 +214,7 @@ pub fn stack_block_children(
             continue;
         }
 
-        if kind == FlowChild::Inline {
+        if !kind.ends_inline_run() {
             // Text node or inline element — collect for anonymous block box.
             if inline_run.is_empty() {
                 inline_run_start_idx = Some(idx);
@@ -228,6 +244,7 @@ pub fn stack_block_children(
                 first_baseline = run_result.first_baseline.map(|bl| cursor_block + bl);
             }
             cursor_block += run_result.block_extent;
+            content_end = content_end.map(|end| end.max(cursor_block));
             resumes_at_break &= !run_result.has_lines;
             // Anonymous block box has zero margins.
             if first_child_margin_block_start.is_none() {
@@ -350,7 +367,7 @@ pub fn stack_block_children(
                     violates_avoid,
                     orphan_widow_penalty: false,
                 });
-                floats_before.push(floats.counts());
+                before_candidates.push((floats.counts(), content_end));
             }
         }
 
@@ -427,6 +444,22 @@ pub fn stack_block_children(
                 }
             }
             child_overflows = child_outcome.overflows;
+            content_end = content_end
+                .zip(child_outcome.extent)
+                .map(|(end, child)| end.max(cursor_block + child));
+            broken_child_end = cursor_block
+                + child_outcome.extent.unwrap_or_else(|| {
+                    let start = |edges| LogicalEdges::from_physical(edges, wm).block_start;
+                    let size = child_box.content.size;
+                    start(child_box.margin)
+                        + start(child_box.border)
+                        + start(child_box.padding)
+                        + if is_horizontal {
+                            size.height
+                        } else {
+                            size.width
+                        }
+                });
             // Note: propagated_break_after from a fragmented child is NOT propagated
             // here — the child hasn't finished, so its last-child break info is premature.
             result_break_token = Some(make_block_break_token(
@@ -467,6 +500,7 @@ pub fn stack_block_children(
             child_box.margin_box().size.width
         };
         cursor_block += child_block_extent;
+        content_end = content_end.map(|end| end.max(cursor_block));
 
         // --- Fragmentation: overflow detection ---
         if let Some(frag) = frag_ctx {
@@ -477,7 +511,9 @@ pub fn stack_block_children(
                     fragmentation::find_best_break(&break_candidates, frag.available_block_size)
                 {
                     let best = &break_candidates[best_idx];
-                    floats.forget_after(floats_before[best_idx]);
+                    let (float_counts, end) = before_candidates[best_idx];
+                    floats.forget_after(float_counts);
+                    content_end = end;
                     result_break_token = Some(make_block_break_token(
                         parent_entity,
                         best.cursor_block,
@@ -489,7 +525,12 @@ pub fn stack_block_children(
                 // No candidates: break after current child (overflow accepted). Without
                 // content after it there is no break point (CSS Fragmentation L3 §4.1):
                 // the children are finished, and the parent checks its own overflow.
-                if has_flow_content(dom, parent_entity, &children[idx + 1..]) {
+                if has_flow_content(
+                    dom,
+                    parent_entity,
+                    &children[idx + 1..],
+                    input.basis.inline(),
+                ) {
                     result_break_token = Some(make_block_break_token(
                         parent_entity,
                         consumed,
@@ -516,7 +557,12 @@ pub fn stack_block_children(
         if let Some(frag) = frag_ctx {
             if fragmentation::is_forced_break(child_style.break_after, frag.fragmentation_type) {
                 // §3.1.1: Only propagate break-after if this is the last content child.
-                if !has_flow_content(dom, parent_entity, &children[idx + 1..]) {
+                if !has_flow_content(
+                    dom,
+                    parent_entity,
+                    &children[idx + 1..],
+                    input.basis.inline(),
+                ) {
                     propagated_break_after = Some(child_style.break_after);
                 }
                 result_break_token = Some(make_block_break_token(
@@ -554,6 +600,7 @@ pub fn stack_block_children(
             first_baseline = run_result.first_baseline.map(|bl| cursor_block + bl);
         }
         cursor_block += run_result.block_extent;
+        content_end = content_end.map(|end| end.max(cursor_block));
         if first_child_margin_block_start.is_none() {
             first_child_margin_block_start = Some(0.0);
         }
@@ -577,32 +624,30 @@ pub fn stack_block_children(
         last_child_margin_block_end = Some(0.0);
     }
 
-    // CSS 2.1 §10.6.7: Only elements that establish a BFC have their
-    // block extent increased to contain floats.
-    // H3: When fragmented, clamp height to the break point's consumed size
-    // (the cursor may have advanced past the break point for overflow detection).
-    let height = if let Some(ref bt) = result_break_token {
-        bt.consumed_block_size.min(cursor_block)
-    } else if is_bfc {
-        cursor_block.max(floats.bottom())
-    } else {
-        cursor_block
+    // Where the children end that stay before the break. The cursor may have gone past the
+    // break to find an overflow.
+    let mut height = match &result_break_token {
+        Some(token) => token.consumed_block_size.min(cursor_block),
+        None => cursor_block,
     };
+    // CSS 2 §10.6.7: only a box that establishes a BFC is made higher to contain floats.
+    if is_bfc {
+        height = height.max(floats.bottom());
+    }
 
-    // `height` stops before the child that a break is in: that child reports its own part.
-    // It is not added here, because the child was given all the space of the fragmentainer
-    // and not what is left after the children before it.
-    let overflows = frag_ctx.is_some_and(|frag| {
-        let extent = if is_bfc {
-            height.max(floats.bottom())
-        } else {
-            height
-        };
-        child_overflows || extent > frag.available_block_size
-    });
+    // The part of the child that the break is in counts for `height`, but not here: that
+    // child was given all the space of the fragmentainer and not what is left after the
+    // children before it, and it reports its own overflow.
+    let overflows =
+        frag_ctx.is_some_and(|frag| child_overflows || height > frag.available_block_size);
+    height = height.max(broken_child_end);
 
-    if !column_runs.flow_groups.is_empty() || !column_runs.atomic_repositions.is_empty() {
-        let _ = dom.world_mut().insert_one(parent_entity, column_runs);
+    if is_bfc {
+        content_end = content_end.map(|end| end.max(floats.bottom()));
+    }
+
+    if !column_runs.flow_groups.is_empty() || !column_runs.laid_out.is_empty() {
+        dom.put_output(parent_entity, column_runs, input.placement());
     }
 
     StackResult {
@@ -613,6 +658,7 @@ pub fn stack_block_children(
         first_baseline,
         break_token: result_break_token,
         overflows,
+        extent: content_end,
         propagated_break_before,
         propagated_break_after,
     }

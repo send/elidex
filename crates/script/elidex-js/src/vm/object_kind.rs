@@ -155,10 +155,8 @@ pub enum ObjectKind {
         flags: StringId,
         compiled: Box<regress::Regex>,
     },
-    /// An Error instance.
-    Error {
-        name: StringId,
-    },
+    /// An object with an `[[ErrorData]]` slot (ECMA-262 §20.5.4).
+    Error,
     /// ECMA-262 §7.4 Iterator Record kept across bytecode steps and suspension.
     /// Internal only. Never expose this object to script.
     IteratorRecord {
@@ -188,6 +186,7 @@ pub enum ObjectKind {
     PairIterator(super::host::pair_iterator::Cursor),
     /// String iterator state (for `String.prototype[Symbol.iterator]()`).
     StringIterator(StringIterState),
+    RegExpStringIterator(Option<std::rc::Rc<super::natives_regexp::iteration::State>>),
     /// The `arguments` array-like object for non-arrow functions.
     Arguments {
         values: Vec<JsValue>,
@@ -267,31 +266,18 @@ pub enum ObjectKind {
     /// An Event object — the JS-side view of a DispatchEvent during
     /// listener invocation.
     ///
-    /// All three `*_prevented` / `*_stopped` flags live in internal slots
-    /// (not observable as own properties) and are written by the native
-    /// methods `preventDefault` / `stopPropagation` /
-    /// `stopImmediatePropagation`.  The `cancelable` / `passive` fields
-    /// are immutable after construction — `preventDefault` silently
-    /// no-ops when either is `false` (DOM "set the canceled flag" for
-    /// passive listeners and non-cancelable events, WHATWG DOM §2.2).
-    ///
-    /// Cached JS array used by composedPath() (#11-event-composed-path-fresh-array).
+    /// DOM §2.2. Listener flags and dispatch state remain mutable on frozen objects.
     Event {
+        #[cfg(feature = "engine")]
+        state: Box<super::event_state::EventState>,
         default_prevented: bool,
         propagation_stopped: bool,
         immediate_propagation_stopped: bool,
         /// Immutable — set from `DispatchEvent::cancelable` at construction.
         cancelable: bool,
-        /// Immutable — `true` when this event object is threaded to a
-        /// listener registered with `{passive: true}`.  Gates
-        /// `preventDefault` into a silent no-op.
+        /// Set only while invoking a passive listener.
         passive: bool,
-        /// Immutable internal slot — set from the ctor's first argument.
-        /// `dispatchEvent` reads this for listener type matching so a
-        /// user-side `delete evt.type` / overridden prototype accessor
-        /// cannot hijack dispatch (matches browsers' IDL-attribute /
-        /// internal-slot semantics; the data property on the instance
-        /// is a mirror of this slot).
+        /// Immutable dispatch inputs, independent of page property lookup.
         type_sid: StringId,
         /// Immutable internal slot — `event.bubbles` as established by
         /// the ctor.  Read by `dispatchEvent` in place of the JS
@@ -303,9 +289,12 @@ pub enum ObjectKind {
         /// property so `delete evt.composed` cannot change shadow
         /// boundary crossing behaviour mid-dispatch.
         composed: bool,
-        /// Lazily-allocated `[target, ...ancestors]` Array returned by
-        /// `composedPath()`.  `None` until the first call.
+        /// Private packed path of wrappers, copied by `composedPath()`.
+        /// `None` represents an empty path.
         composed_path: Option<ObjectId>,
+        /// ECS bits for the current endpoint and last relatedTarget mirror
+        /// written by the VM. Script can replace the mirror independently.
+        related_target_bits: Option<(u64, u64)>,
     },
     /// Host (DOM) object — the VM-side wrapper for an ECS `Entity`.
     ///
@@ -603,6 +592,12 @@ pub enum ObjectKind {
     DOMStringMap {
         entity_bits: u64,
     },
+    /// SVG 2 §4.6.7. Entity and attribute only, no JS edges.
+    #[cfg(feature = "engine")]
+    SvgAnimatedString {
+        owner: elidex_ecs::Entity,
+        source: elidex_dom_api::element::svg_string::SvgString,
+    },
     /// `CSSStyleDeclaration` instance (CSSOM §6.6.1) — backs both
     /// `Element.style` (mutable inline-style) and the read-only
     /// declaration returned by `window.getComputedStyle(el)`.
@@ -639,24 +634,29 @@ pub enum ObjectKind {
         entity_bits: u64,
     },
     /// `CSSRuleList` instance (CSSOM §6.4.1) — `[[Indexed]]` legacy
-    /// platform object backing `CSSStyleSheet.cssRules`.  Fresh-alloc
-    /// on every `cssRules` read. CSSOM §6.1.2 requires repeated reads
-    /// to return the same list object.
+    /// platform object for a sheet or grouping rule.
     ///
     /// GC contract: same as [`Self::CSSStyleSheet`] — payload-free.
     #[cfg(feature = "engine")]
     CSSRuleList {
         sheet_entity_bits: u64,
+        parent: Option<u64>,
     },
-    /// `CSSStyleRule` instance (CSSOM §6.4.3) — opaque rule wrapper
+    /// `CSSRule` instance (CSSOM §6.4.2) — opaque rule wrapper
     /// keyed by `(sheet entity, rule_id)` where `rule_id` is the stable
-    /// id issued by [`elidex_css::Stylesheet::next_rule_id`] at parse /
+    /// id issued by the session’s CSSOM counter at parse /
     /// `insertRule` time. The shared wrapper interner uses both parts of the key.
     ///
     /// GC contract: the rule key carries no object reference. Sweep removes
     /// collected wrappers as described for [`Self::CSSStyleSheet`].
     #[cfg(feature = "engine")]
-    CSSStyleRule {
+    CSSRule {
+        kind: elidex_css::RuleKind,
+        sheet_entity_bits: u64,
+        rule_id: u64,
+    },
+    #[cfg(feature = "engine")]
+    MediaList {
         sheet_entity_bits: u64,
         rule_id: u64,
     },
@@ -819,7 +819,7 @@ pub enum ObjectKind {
     /// `resize` listener across batch rebinds, Codex R4-B), so it is never
     /// listener-only-rooted (S5-2).  The `window.visualViewport` accessor is
     /// a no-setter RO accessor returning this cached singleton — not a
-    /// writable `globals` entry.
+    /// writable property of the global object.
     ///
     /// GC contract: payload-free — nothing to trace or prune (the
     /// `MediaQueryList`-prototype / `TextEncoder` precedent; per-MQL
@@ -1030,20 +1030,6 @@ pub enum ObjectKind {
     Storage {
         is_local: bool,
     },
-    /// `StorageEvent` instance (WHATWG HTML §12.2.4). Subclass of
-    /// `Event`; the `key` / `oldValue` / `newValue` / `url` /
-    /// `storageArea` attributes live as own-data props at terminal
-    /// shape `precomputed_event_shapes.storage`.  No side-table state
-    /// — payload is fully shape-resident.
-    ///
-    /// GC contract: this variant carries no inline `ObjectId`; the
-    /// shape-resident `storageArea` slot (potentially a Storage
-    /// reference) is traced via the ordinary shaped-storage walk.
-    ///
-    /// A2: gated by `compat-webapi` (with `engine`) — part of the `Legacy`
-    /// Web Storage surface, dropped from the `App`-profile binary.
-    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-    StorageEvent,
     /// `ValidityState` wrapper (HTML §4.10.21.3).  Carries the
     /// owning form-control entity so brand-checked accessor natives
     /// can re-read [`elidex_form::FormControlState`] each time —
@@ -1315,6 +1301,9 @@ pub enum ObjectKind {
     /// `VmInner::idb_key_range_states`.
     #[cfg(feature = "engine")]
     IdbKeyRange,
+    /// `IDBRecord`; its attribute values are in `VmInner::idb_record_states`.
+    #[cfg(feature = "engine")]
+    IdbRecord,
     /// `IDBIndex` handle (§4.6).  Payload-free brand; the identity tuple
     /// (db / store / index name + owning store handle) lives in
     /// `VmInner::idb_index_states`.  Per-store-instance handle identity is
@@ -1510,8 +1499,8 @@ pub enum ObjectKind {
     /// `CustomElementRegistry` instance (WHATWG HTML §4.13.4) — the
     /// singleton exposed as `window.customElements`. Payload-free brand;
     /// the actual registry (definitions) plus
-    /// the reaction queue plus `whenDefined` pending resolvers live on
-    /// `HostData` (`ce_registry` / `ce_reaction_queue` /
+    /// the element queues plus `whenDefined` pending resolvers live on
+    /// `HostData` (`ce_registry` / `ce_element_queues` /
     /// `ce_when_defined`). Identity preserved via
     /// `VmInner::custom_element_registry_instance`.
     ///
@@ -1686,3 +1675,7 @@ impl ObjectKind {
         )
     }
 }
+
+// Baseline on 64-bit targets with and without the engine (252700897).
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<ObjectKind>() <= 72);

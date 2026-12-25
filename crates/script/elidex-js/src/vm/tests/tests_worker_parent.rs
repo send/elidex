@@ -451,9 +451,9 @@ fn main_worker_post_message_circular_throws_data_clone() {
         assert_eq!(name, "DataCloneError");
         assert!(eval_bool_on(
             vm,
-            r#"const w = new Worker("data:text/javascript,self.onmessage=function(){}");
-               const o = {}; o.self = o;
-               try { w.postMessage(o); false } catch (e) { e instanceof DOMException }"#,
+            r#"const w2 = new Worker("data:text/javascript,self.onmessage=function(){}");
+               const o2 = {}; o2.self = o2;
+               try { w2.postMessage(o2); false } catch (e) { e instanceof DOMException }"#,
         ));
     });
 }

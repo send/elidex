@@ -26,7 +26,7 @@ fn page(html: &str, css: &str, pictures: &[(&str, u32, u32)]) -> PipelineResult 
         let image = node(&p, name);
         let pixels = vec![255; usize::try_from(width * height * 4).unwrap()];
         let picture = ImageData {
-            pixels: Arc::new(pixels),
+            pixels: pixels.into(),
             width,
             height,
         };
@@ -227,13 +227,8 @@ fn a_printed_inline_image_is_painted_in_its_place() {
         sheet: Size::new(400., 300.),
         margins: EdgeSizes::uniform(0.),
     };
-    let (printed, _) = build_paged_pipeline(
-        &mut p.dom,
-        &p.stylesheets,
-        &p.font_db,
-        device,
-        p.engine_mode,
-    );
+    let sheets = p.print_sheets();
+    let (printed, _) = build_paged_pipeline(&mut p.dom, &sheets, &p.font_db, device, p.engine_mode);
     assert_eq!(printed.pages.len(), 1);
     assert_eq!(pictures(&printed.pages[0]), vec![on_screen]);
 }

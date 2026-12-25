@@ -136,6 +136,16 @@ define_well_known_strings! {
         /// per dispatched event.
         ports => "ports",
         flags => "flags",
+        has_indices => "hasIndices",
+        global => "global",
+        ignore_case => "ignoreCase",
+        multiline => "multiline",
+        dot_all => "dotAll",
+        unicode => "unicode",
+        unicode_sets => "unicodeSets",
+        sticky => "sticky",
+        exec => "exec",
+        groups => "groups",
         status => "status",
         fulfilled => "fulfilled",
         rejected => "rejected",
@@ -156,6 +166,7 @@ define_well_known_strings! {
         target => "target",
         current_target => "currentTarget",
         time_stamp => "timeStamp",
+        src_element => "srcElement",
         composed => "composed",
         is_trusted => "isTrusted",
         default_prevented => "defaultPrevented",
@@ -166,8 +177,6 @@ define_well_known_strings! {
         capture => "capture",
         once => "once",
         passive => "passive",
-        document => "document",
-        window => "window",
         navigator => "navigator",
         performance => "performance",
         location => "location",
@@ -435,6 +444,8 @@ define_well_known_strings! {
         // Element / ShadowRoot innerHTML mixin (D-15 PR-B).
         inner_html => "innerHTML",
         outer_html => "outerHTML",
+        inner_text => "innerText",
+        outer_text => "outerText",
         set_html_unsafe => "setHTMLUnsafe",
         get_html => "getHTML",
         // HTMLIFrameElement.prototype property names (PR4f C8).
@@ -1557,10 +1568,16 @@ pub(crate) struct WellKnownSymbols {
     pub(crate) to_string_tag: SymbolId,
     pub(crate) species: SymbolId,
     pub(crate) is_concat_spreadable: SymbolId,
+    pub(crate) replace: SymbolId,
+    pub(crate) r#match: SymbolId,
+    pub(crate) search: SymbolId,
+    pub(crate) match_all: SymbolId,
+    pub(crate) split: SymbolId,
+    pub(crate) unscopables: SymbolId,
 }
 
 impl WellKnownSymbols {
-    /// Allocate the 7 well-known Symbol records at fixed SymbolIds 0-6
+    /// Allocate the well-known Symbol records in a fixed order
     /// and return the populated table alongside the symbol Vec (which
     /// the caller stores on `VmInner.symbols`).  Returning the Vec
     /// avoids a second `SymbolId` round-trip during VM construction —
@@ -1582,6 +1599,12 @@ impl WellKnownSymbols {
             to_string_tag: alloc("Symbol.toStringTag"),
             species: alloc("Symbol.species"),
             is_concat_spreadable: alloc("Symbol.isConcatSpreadable"),
+            replace: alloc("Symbol.replace"),
+            r#match: alloc("Symbol.match"),
+            search: alloc("Symbol.search"),
+            match_all: alloc("Symbol.matchAll"),
+            split: alloc("Symbol.split"),
+            unscopables: alloc("Symbol.unscopables"),
         };
         (well_known, symbols)
     }

@@ -7,6 +7,8 @@
 // Current simplifications:
 // - `inline-grid` treated as block-level
 
+mod expand;
+mod fragment;
 mod helpers;
 mod occupancy;
 mod placement;
@@ -16,7 +18,8 @@ mod track;
 /// Threshold for correcting layout sizes after final child layout.
 ///
 /// If the difference between the grid-resolved height and the layout-computed
-/// height exceeds this value, the `LayoutBox` is overwritten with the grid size.
+/// height exceeds this value, the `LayoutBox` is overwritten with the grid size. Sizes that
+/// differ by less also count as equal between passes.
 const LAYOUT_SIZE_EPSILON: f32 = 0.5;
 
 #[cfg(test)]
@@ -26,23 +29,19 @@ pub use helpers::compute_grid_intrinsic;
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
-    block::fragmentation::{
-        find_best_break, is_avoid_break_value, is_forced_break, BreakCandidate, BreakClass,
-    },
-    resolve_explicit_height, BreakToken, BreakTokenData, EmptyContainerParams, FormattingDispatch,
-    LayoutInput, SubgridContext, MAX_LAYOUT_DEPTH,
+    block::{inline_geometry, AxisSizing, InlineGeometry},
+    block_pb, inline_pb, BreakTokenData, EmptyContainerParams, FormattingDispatch, LayoutInput,
+    SubgridContext, MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
-    AlignItems, EdgeSizes, GridAutoFlow, GridLine, GridTrackList, JustifyItems, LayoutBox, Point,
-    Rect, Size,
+    AlignContent, AlignItems, EdgeSizes, GridAutoFlow, GridLine, GridTrackList, JustifyContent,
+    LayoutBox, Point, Rect, Size, TrackSize, WritingModeContext,
 };
-
-use elidex_layout_block::horizontal_pb;
 
 use helpers::{
     blockify_item_styles, build_track_definitions, collect_grid_items, column_contributions,
     distribute_tracks, measure_item_content, percentage_tracks_to_auto, resolve_grid_abspos_cb,
-    row_contributions,
+    row_contributions, set_row_minimums,
 };
 
 // ---------------------------------------------------------------------------
@@ -79,7 +78,10 @@ struct GridItem {
     inline_safety: Option<elidex_plugin::AlignmentSafety>,
     block_safety: Option<elidex_plugin::AlignmentSafety>,
     /// Justify-self for this item.
-    justify: JustifyItems,
+    justify: AlignItems,
+    /// Resolves self-start/end on either physical axis, including orthogonal items.
+    self_flow: WritingModeContext,
+    has_auto_margin: bool,
     /// Max-content size from initial layout (at container width).
     content_size: Size,
     /// Min-content size from narrow-probe layout.
@@ -90,11 +92,24 @@ struct GridItem {
     is_subgrid_rows: bool,
 }
 
+impl GridItem {
+    /// The physical axes on which the item is a subgrid, in a grid whose inline axis is
+    /// `horizontal` or not.
+    fn subgridded(&self, horizontal: bool) -> Size<bool> {
+        let (width, height) = if horizontal {
+            (self.is_subgrid_cols, self.is_subgrid_rows)
+        } else {
+            (self.is_subgrid_rows, self.is_subgrid_cols)
+        };
+        Size { width, height }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-use helpers::{add_subgrid_axis_mbp, inherited_parent_tracks};
+use helpers::inherited_parent_tracks;
 
 // ---------------------------------------------------------------------------
 // Entry point
@@ -121,73 +136,70 @@ pub fn layout_grid(
     let containing_inline = input.basis.inline().unwrap_or(0.0);
     let padding = elidex_layout_block::resolve_padding(&style, containing_inline);
     let border = elidex_layout_block::sanitize_border(&style);
-    let margin = input.assigned.resolved_margins(&style, containing_inline);
-    let margin_top = margin.top;
-    let margin_bottom = margin.bottom;
-    let margin_left = margin.left;
-    let margin_right = margin.right;
-
-    let h_pb = horizontal_pb(&padding, &border);
-    let content_width = input.assigned.axis(true).used.unwrap_or_else(|| {
-        elidex_layout_block::resolve_content_width(&style, input, h_pb, margin_left + margin_right)
-    });
-    let content_x = offset_x + margin_left + border.left + padding.left;
-    let content_y = offset_y + margin_top + border.top + padding.top;
-    let content_origin = Point::new(content_x, content_y);
 
     // CSS Grid §7.1: column tracks = inline axis, row tracks = block axis.
     // In vertical writing modes, the inline axis is physical Y (height) and
     // block axis is physical X (width).
-    let is_horizontal_wm = style.writing_mode.is_horizontal();
+    let wm = WritingModeContext::new(style.writing_mode, style.direction);
+    let is_horizontal_wm = wm.is_horizontal();
+    let InlineGeometry {
+        size: container_inline_size,
+        margin,
+        ..
+    } = inline_geometry(&style, input, inline_pb(&wm, &padding, &border), None);
+    let content_x = offset_x + margin.left + border.left + padding.left;
+    let content_y = offset_y + margin.top + border.top + padding.top;
+    let content_origin = Point::new(content_x, content_y);
+
     let assigned_block = input.assigned.axis(!is_horizontal_wm);
-    let (container_inline_size, block_available) = if is_horizontal_wm {
-        // Horizontal: inline = width, block = height
-        let avail_h = assigned_block.reference_or_else(|| {
-            resolve_explicit_height(&style, input.basis.size.height, &padding, &border)
-        });
-        (content_width, avail_h)
+    let block_sizing = AxisSizing::for_box(&style, input.assigned, !is_horizontal_wm);
+    let block_edges = block_pb(&wm, &padding, &border);
+    let block_reference = if is_horizontal_wm {
+        input.basis.size.height
     } else {
-        // Vertical: inline = height (physical Y), block = width (physical X)
-        let v_pb = elidex_layout_block::vertical_pb(&padding, &border);
-        let v_margin = margin_top + margin_bottom;
-        let inline_h = input.assigned.axis(false).used.unwrap_or_else(|| {
-            let available = input.available_height().unwrap_or(containing_inline);
-            let auto = (available - v_pb - v_margin).max(0.);
-            elidex_layout_block::block::AxisSizing::new(&style, false).preferred(
-                input.basis.size.height,
-                auto,
-                v_pb,
-            )
-        });
-        // Block available = content_width (physical width = block direction).
-        (
-            inline_h,
-            assigned_block.reference_or_else(|| (!style.width.is_auto()).then_some(content_width)),
-        )
+        input.basis.size.width
     };
+    let block_available = assigned_block
+        .reference_or_else(|| block_sizing.definite_content_size(block_reference, block_edges));
 
     let used_block = assigned_block.used.or(block_available);
+    // The grid's own limits, for a size that comes from its rows.
+    let limited = |size| block_sizing.constrained(size, block_reference, block_edges);
     let mut gap_col =
         elidex_layout_block::resolve_gap(&style.column_gap, Some(container_inline_size));
-    let mut gap_row = elidex_layout_block::resolve_gap(&style.row_gap, block_available);
+    // CSS Grid L2 §2.4: a subgridded axis inherits the parent's gap.
+    let parent_row_gap = input
+        .subgrid
+        .filter(|_| style.grid_template_rows.is_subgrid())
+        .and_then(|sg| sg.row_gap);
+    // CSS Gaps 1 §2.3: a percentage is zero while the size is indefinite.
+    let row_gap_in = |size: Option<f32>| {
+        parent_row_gap.unwrap_or_else(|| elidex_layout_block::resolve_gap(&style.row_gap, size))
+    };
+    let unsized_gap_row = row_gap_in(block_available);
 
     // Explicit tracks can size a grid even when it has no children.
     let children = elidex_layout_block::composed_children_flat(dom, entity);
     if depth >= MAX_LAYOUT_DEPTH {
+        let block_size = used_block.unwrap_or_else(|| limited(0.0));
+        let (content_width, content_height) = if is_horizontal_wm {
+            (container_inline_size, block_size)
+        } else {
+            (block_size, container_inline_size)
+        };
         return elidex_layout_block::empty_container_box(
             dom,
             entity,
             &EmptyContainerParams {
                 content_origin,
                 content_width,
-                resolved_height: input.assigned.axis(false).used.or_else(|| {
-                    resolve_explicit_height(&style, input.basis.size.height, &padding, &border)
-                }),
+                resolved_height: Some(content_height),
                 padding,
                 border,
                 margin,
                 layout_generation: input.layout_generation,
             },
+            input.placement(),
         )
         .into();
     }
@@ -207,21 +219,16 @@ pub fn layout_grid(
     let col_track_list = &style.grid_template_columns;
     let row_track_list = &style.grid_template_rows;
 
-    // CSS Grid L2 §2.4: subgridded axes inherit parent gap.
     if col_track_list.is_subgrid() {
         if let Some(pg) = input.subgrid.and_then(|sg| sg.col_gap) {
             gap_col = pg;
         }
     }
-    if row_track_list.is_subgrid() {
-        if let Some(pg) = input.subgrid.and_then(|sg| sg.row_gap) {
-            gap_row = pg;
-        }
-    }
 
     // Column tracks expand against inline available, row tracks against block available.
     let col_section = col_track_list.expand_with_names(container_inline_size, gap_col);
-    let row_section = row_track_list.expand_with_names(block_available.unwrap_or(0.0), gap_row);
+    let row_section =
+        row_track_list.expand_with_names(block_available.unwrap_or(0.0), unsized_gap_row);
     let expanded_cols = &col_section.tracks;
     let expanded_rows = &row_section.tracks;
     // #11-intrinsic-contribution-producer: area-defined tracks are missing from the layout count.
@@ -280,6 +287,8 @@ pub fn layout_grid(
     let mut row_tracks: Vec<track::ResolvedTrack> = Vec::new();
     let mut col_positions: Vec<f32> = Vec::new();
     let mut row_positions: Vec<f32> = Vec::new();
+    let mut gap_row = unsized_gap_row;
+    let mut content_block = 0.0;
 
     let grid_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
     let item_flow = input.flow_for_children(dom, entity, &style);
@@ -296,35 +305,7 @@ pub fn layout_grid(
         );
 
         // --- Build per-item intrinsic size contributions ---
-        let mut col_contribs = column_contributions(&items, is_horizontal_wm);
-
-        // CSS Grid L2 §2.5: subgrid m/b/p contributes to parent track sizing.
-        // A subgrid's margin, border, and padding on the subgridded axis are
-        // added to the first and last tracks it spans. The edges must be
-        // mapped through writing mode: columns = inline axis, rows = block axis.
-        for item in &items {
-            if item.is_subgrid_cols {
-                // Inline-axis (column) m/b/p: horizontal→left/right, vertical→top/bottom.
-                let (mbp_start, mbp_end) = if is_horizontal_wm {
-                    (
-                        item.margin.left + item.pb.left,
-                        item.margin.right + item.pb.right,
-                    )
-                } else {
-                    (
-                        item.margin.top + item.pb.top,
-                        item.margin.bottom + item.pb.bottom,
-                    )
-                };
-                add_subgrid_axis_mbp(
-                    &mut col_contribs,
-                    item.col_start,
-                    item.col_span,
-                    mbp_start,
-                    mbp_end,
-                );
-            }
-        }
+        let col_contribs = column_contributions(&items, is_horizontal_wm);
 
         // --- 9. Resolve column tracks ---
         // If this grid is itself a subgrid on columns, use parent track sizes.
@@ -334,24 +315,26 @@ pub fn layout_grid(
             } else {
                 let col_defs =
                     build_track_definitions(expanded_cols, &style.grid_auto_columns, actual_cols);
-                let mut ct = track::resolve_tracks(
-                    &col_defs,
+                let collapsed = collapsed_auto_fit_tracks(
+                    col_track_list,
                     container_inline_size,
                     gap_col,
-                    &col_contribs,
-                    false,
+                    &items,
+                    true,
+                    actual_cols,
                 );
-                if col_track_list.is_auto_fit() {
-                    collapse_empty_auto_tracks(
-                        &mut ct,
-                        col_track_list,
-                        container_inline_size,
-                        gap_col,
-                        &items,
-                        true,
-                    );
-                }
-                ct
+                track::resolve_tracks(&track::TrackInput {
+                    definitions: &col_defs,
+                    contributions: &col_contribs,
+                    collapsed: &collapsed,
+                    available: Some(container_inline_size),
+                    gap: gap_col,
+                    equal_shares: false,
+                    stretch: matches!(
+                        style.justify_content,
+                        JustifyContent::Normal | JustifyContent::Stretch
+                    ),
+                })
             };
 
         col_positions = track::compute_track_positions(&col_tracks, gap_col);
@@ -363,8 +346,11 @@ pub fn layout_grid(
                 &col_tracks,
                 gap_col,
                 container_inline_size,
-                style.justify_content,
-                style.justify_content_safety,
+                elidex_layout_block::content_alignment::ContentAlignment::Justify(
+                    style.justify_content,
+                    Some(style.direction),
+                ),
+                style.justify_content_safety.unwrap_or_default(),
             );
         }
         let mut row_contribs = row_contributions(
@@ -376,66 +362,72 @@ pub fn layout_grid(
             &col_tracks,
             &col_positions,
         );
-        for item in items.iter().filter(|item| item.is_subgrid_rows) {
-            let inline = position::cell_span_size(
-                &col_tracks,
-                &col_positions,
-                item.col_start,
-                item.col_span,
-            );
-            let (start, end) = helpers::subgrid_edges(
-                &elidex_layout_block::get_style(dom, item.entity),
-                inline,
-                !is_horizontal_wm,
-            );
-            add_subgrid_axis_mbp(&mut row_contribs, item.row_start, item.row_span, start, end);
-        }
         // --- 10. Resolve row tracks ---
-        row_tracks =
-            if let Some(parent) = inherited_parent_tracks(row_track_list, input.subgrid, false) {
-                parent
-            } else {
-                let row_defs =
-                    build_track_definitions(expanded_rows, &style.grid_auto_rows, actual_rows);
-                let row_defs = if block_available.is_none() {
-                    percentage_tracks_to_auto(row_defs)
-                } else {
-                    row_defs
-                };
-                let mut rt = track::resolve_tracks(
-                    &row_defs,
-                    block_available.unwrap_or(0.0),
-                    gap_row,
-                    &row_contribs,
-                    false,
-                );
-                if row_track_list.is_auto_fit() {
-                    collapse_empty_auto_tracks(
-                        &mut rt,
-                        row_track_list,
-                        block_available.unwrap_or(0.0),
-                        gap_row,
-                        &items,
-                        false,
-                    );
-                }
-                rt
+        if let Some(parent) = inherited_parent_tracks(row_track_list, input.subgrid, false) {
+            row_tracks = parent;
+            content_block = used_block
+                .unwrap_or_else(|| limited(track::total_track_size(&row_tracks, unsized_gap_row)));
+            gap_row = row_gap_in(Some(content_block));
+            row_positions = track::compute_track_positions(&row_tracks, gap_row);
+        } else {
+            let row_defs =
+                build_track_definitions(expanded_rows, &style.grid_auto_rows, actual_rows);
+            let auto_row_defs = percentage_tracks_to_auto(row_defs.clone());
+            let collapsed = collapsed_auto_fit_tracks(
+                row_track_list,
+                block_available.unwrap_or(0.0),
+                unsized_gap_row,
+                &items,
+                false,
+                actual_rows,
+            );
+            set_row_minimums(
+                dom,
+                &items,
+                &mut row_contribs,
+                &row_defs,
+                block_available.is_none(),
+                is_horizontal_wm,
+            );
+            let resolve_rows = |definitions: &[TrackSize], available, gap| {
+                track::resolve_tracks(&track::TrackInput {
+                    definitions,
+                    contributions: &row_contribs,
+                    collapsed: &collapsed,
+                    available,
+                    gap,
+                    equal_shares: true,
+                    stretch: matches!(
+                        style.align_content,
+                        AlignContent::Normal | AlignContent::Stretch
+                    ),
+                })
             };
-
-        row_positions = track::compute_track_positions(&row_tracks, gap_row);
-        if !row_track_list.is_subgrid()
-            || input.subgrid.and_then(|sg| sg.row_sizes.as_ref()).is_none()
-        {
-            if let Some(h) = block_available {
-                distribute_tracks(
-                    &mut row_positions,
-                    &row_tracks,
-                    gap_row,
-                    h,
+            // CSS Grid 2 §12 steps 2 and 3: find the size of the grid, then size the rows in it.
+            let unsized_gap = row_gap_in(None);
+            let natural = track::total_track_size(
+                &resolve_rows(&auto_row_defs, None, unsized_gap),
+                unsized_gap,
+            );
+            content_block = used_block.unwrap_or_else(|| limited(natural));
+            gap_row = row_gap_in(Some(content_block));
+            let final_defs = if block_available.is_none() {
+                &auto_row_defs
+            } else {
+                &row_defs
+            };
+            row_tracks = resolve_rows(final_defs, Some(content_block), gap_row);
+            row_positions = track::compute_track_positions(&row_tracks, gap_row);
+            distribute_tracks(
+                &mut row_positions,
+                &row_tracks,
+                gap_row,
+                content_block,
+                elidex_layout_block::content_alignment::ContentAlignment::Align(
                     style.align_content,
-                    style.align_content_safety,
-                );
-            }
+                ),
+                style.align_content_safety.unwrap_or_default(),
+            );
         }
 
         // Convergence check for subgrid multi-pass.
@@ -464,16 +456,6 @@ pub fn layout_grid(
         }
     }
 
-    // CSS Gaps 1 §2.3: cyclic gutters contribute zero to intrinsic
-    // sizing, then resolve against the resulting content box for layout.
-    let total_row_size = track::total_track_size(&row_tracks, gap_row);
-    if block_available.is_none()
-        && style.row_gap.depends_on_percentage()
-        && !(row_track_list.is_subgrid() && input.subgrid.and_then(|sg| sg.row_gap).is_some())
-    {
-        gap_row = elidex_layout_block::resolve_gap(&style.row_gap, Some(total_row_size));
-        row_positions = track::compute_track_positions(&row_tracks, gap_row);
-    }
     // --- Parse break token for resumption ---
     let (resume_row, resume_child_bts) = match input.break_token {
         Some(bt) => match &bt.mode_data {
@@ -512,7 +494,7 @@ pub fn layout_grid(
         row_positions: &row_positions,
         content_origin,
         container_inline_size,
-        block_extent: used_block.unwrap_or(total_row_size),
+        block_extent: content_block,
         direction: style.direction,
         subgrid_ctx: subgrid_ctx.as_ref(),
         writing_mode: style.writing_mode,
@@ -523,7 +505,15 @@ pub fn layout_grid(
     // --- 12b. Fragmentation (CSS Grid L1 §10) ---
     let (result_break_token, propagated_break_before, propagated_break_after) =
         if let Some(&frag) = input.fragmentainer {
-            compute_grid_fragmentation(dom, entity, &items, &row_tracks, gap_row, frag, resume_row)
+            fragment::compute_grid_fragmentation(
+                dom,
+                entity,
+                &items,
+                &row_tracks,
+                gap_row,
+                frag,
+                resume_row,
+            )
         } else {
             (None, None, None)
         };
@@ -533,12 +523,9 @@ pub fn layout_grid(
     // In horizontal: width = inline, height = block.
     // In vertical: width = block, height = inline.
     let (final_content_width, mut final_content_height) = if is_horizontal_wm {
-        (content_width, used_block.unwrap_or(total_row_size))
+        (container_inline_size, content_block)
     } else {
-        // Vertical: width = block-size (row tracks), height = inline-size
-        // #11-intrinsic-contribution-producer: vertical used widths can escape min/max limits.
-        let block_size = used_block.unwrap_or(total_row_size);
-        (block_size, container_inline_size)
+        (content_block, container_inline_size)
     };
 
     // If fragmentation produced a break, clamp content height to consumed size.
@@ -561,7 +548,7 @@ pub fn layout_grid(
         first_baseline,
         layout_generation: 0,
     };
-    dom.set_layout_box(entity, lb.clone());
+    dom.put_output(entity, lb.clone(), input.placement());
 
     // --- 15. Layout positioned descendants ---
     // CSS Grid 2 §10.1: Grid containers establish containing blocks for abs-pos
@@ -633,304 +620,42 @@ pub fn layout_grid(
         static_positions,
         break_token: result_break_token,
         overflows: false,
+        extent: None,
         propagated_break_before,
         propagated_break_after,
     }
 }
 
 // ---------------------------------------------------------------------------
-// Grid fragmentation (CSS Grid L1 §10)
-// ---------------------------------------------------------------------------
-
-/// CSS Grid Level 1 §10: Fragmenting Grid Layout.
-///
-/// When the grid container is inside a fragmentainer, the block-axis extent
-/// of row tracks is checked against the available block size. Between rows,
-/// break opportunities are evaluated (forced breaks, avoid constraints).
-///
-/// Returns `(break_token, propagated_break_before, propagated_break_after)`.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn compute_grid_fragmentation(
-    dom: &EcsDom,
-    entity: Entity,
-    items: &[GridItem],
-    row_tracks: &[track::ResolvedTrack],
-    gap_row: f32,
-    frag: elidex_layout_block::FragmentainerContext,
-    resume_row: usize,
-) -> (
-    Option<BreakToken>,
-    Option<elidex_plugin::BreakValue>,
-    Option<elidex_plugin::BreakValue>,
-) {
-    let frag_type = frag.fragmentation_type;
-    let available = frag.available_block_size;
-    let num_rows = row_tracks.len();
-
-    // Propagated breaks: break-before from items in the first row,
-    // break-after from items in the last row.
-    let propagated_before = items
-        .iter()
-        .filter(|item| item.row_start == 0)
-        .find_map(|item| {
-            let st = elidex_layout_block::try_get_style(dom, item.entity)?;
-            if is_forced_break(st.break_before, frag_type) {
-                Some(st.break_before)
-            } else {
-                None
-            }
-        });
-
-    let last_row = if num_rows > 0 { num_rows - 1 } else { 0 };
-    let propagated_after = items
-        .iter()
-        .filter(|item| item.row_start + item.row_span > last_row)
-        .find_map(|item| {
-            let st = elidex_layout_block::try_get_style(dom, item.entity)?;
-            if is_forced_break(st.break_after, frag_type) {
-                Some(st.break_after)
-            } else {
-                None
-            }
-        });
-
-    if num_rows == 0 {
-        return (None, propagated_before, propagated_after);
-    }
-
-    // Accumulate consumed block size from row tracks.
-    let mut consumed: f32 = 0.0;
-
-    // Account for rows before resume_row (already consumed in prior fragment).
-    for (row_idx, track) in row_tracks.iter().enumerate().take(resume_row.min(num_rows)) {
-        consumed += track.size;
-        if row_idx + 1 < resume_row.min(num_rows) {
-            consumed += gap_row;
-        }
-    }
-
-    let mut candidates: Vec<BreakCandidate> = Vec::new();
-
-    for (row_idx, track) in row_tracks
-        .iter()
-        .enumerate()
-        .skip(resume_row)
-        .take(num_rows - resume_row)
-    {
-        let row_size = track.size;
-
-        // Check forced break-before on items starting at this row (not first row).
-        if row_idx > resume_row {
-            let has_forced_before =
-                items
-                    .iter()
-                    .filter(|item| item.row_start == row_idx)
-                    .any(|item| {
-                        elidex_layout_block::try_get_style(dom, item.entity)
-                            .is_some_and(|st| is_forced_break(st.break_before, frag_type))
-                    });
-            if has_forced_before {
-                let child_break_tokens =
-                    collect_spanning_item_breaks(items, row_tracks, gap_row, row_idx);
-                let bt = BreakToken {
-                    entity,
-                    consumed_block_size: consumed,
-                    mode_data: Some(BreakTokenData::Grid {
-                        row_index: row_idx,
-                        child_break_tokens,
-                    }),
-                };
-                return (Some(bt), propagated_before, propagated_after);
-            }
-        }
-
-        // Check forced break-after on items ending at the previous row.
-        if row_idx > resume_row && row_idx > 0 {
-            let prev_row_end = row_idx; // items ending at row_idx-1 have row_start + row_span == row_idx
-            let has_forced_after = items
-                .iter()
-                .filter(|item| item.row_start + item.row_span == prev_row_end)
-                .any(|item| {
-                    elidex_layout_block::try_get_style(dom, item.entity)
-                        .is_some_and(|st| is_forced_break(st.break_after, frag_type))
-                });
-            if has_forced_after {
-                let child_break_tokens =
-                    collect_spanning_item_breaks(items, row_tracks, gap_row, row_idx);
-                let bt = BreakToken {
-                    entity,
-                    consumed_block_size: consumed,
-                    mode_data: Some(BreakTokenData::Grid {
-                        row_index: row_idx,
-                        child_break_tokens,
-                    }),
-                };
-                return (Some(bt), propagated_before, propagated_after);
-            }
-        }
-
-        // Record a break candidate between rows (Class A break opportunity).
-        if row_idx > resume_row {
-            let violates_avoid = check_avoid_between_rows(dom, items, row_idx, frag_type);
-            candidates.push(BreakCandidate {
-                child_index: row_idx,
-                class: BreakClass::A,
-                cursor_block: consumed,
-                violates_avoid,
-                orphan_widow_penalty: false,
-            });
-        }
-
-        // CSS Grid 2 §11.1: discard the gutter at a fragment boundary.
-        // Charge it only when both adjacent rows are in this fragment.
-        if row_idx > resume_row {
-            consumed += gap_row;
-        }
-        // Add this row's size to consumed.
-        consumed += row_size;
-
-        // Check if consumed exceeds available space.
-        if consumed > available && !candidates.is_empty() {
-            if let Some(best_idx) = find_best_break(&candidates, available) {
-                let break_row = candidates[best_idx].child_index;
-                let consumed_at_break = candidates[best_idx].cursor_block;
-                let child_break_tokens =
-                    collect_spanning_item_breaks(items, row_tracks, gap_row, break_row);
-                let bt = BreakToken {
-                    entity,
-                    consumed_block_size: consumed_at_break,
-                    mode_data: Some(BreakTokenData::Grid {
-                        row_index: break_row,
-                        child_break_tokens,
-                    }),
-                };
-                return (Some(bt), propagated_before, propagated_after);
-            }
-        }
-    }
-
-    // All rows fit — no break needed.
-    (None, propagated_before, propagated_after)
-}
-
-/// Collect break tokens for grid items that span across a row break boundary.
-///
-/// An item spans across `break_row` if `item.row_start < break_row` and
-/// `item.row_start + item.row_span > break_row`. For each such item, the
-/// consumed block size is the sum of row track sizes and gaps from the item's
-/// start row up to (but not including) `break_row`.
-#[must_use]
-fn collect_spanning_item_breaks(
-    items: &[GridItem],
-    row_tracks: &[track::ResolvedTrack],
-    gap_row: f32,
-    break_row: usize,
-) -> Vec<(Entity, Box<BreakToken>)> {
-    let mut result = Vec::new();
-    let num_rows = row_tracks.len();
-
-    for item in items {
-        let item_end = item.row_start + item.row_span;
-        // Item must start before break_row and end after break_row to span the boundary.
-        if item.row_start >= break_row || item_end <= break_row {
-            continue;
-        }
-
-        // Compute consumed block size: sum of tracks from item.row_start to break_row - 1,
-        // plus inter-row gaps between those tracks.
-        let mut consumed: f32 = 0.0;
-        for (row_idx, track) in row_tracks
-            .iter()
-            .enumerate()
-            .skip(item.row_start)
-            .take(break_row.min(num_rows).saturating_sub(item.row_start))
-        {
-            consumed += track.size;
-            if row_idx + 1 < break_row && row_idx + 1 < num_rows {
-                consumed += gap_row;
-            }
-        }
-
-        let item_bt = BreakToken {
-            entity: item.entity,
-            consumed_block_size: consumed,
-            mode_data: None,
-        };
-        result.push((item.entity, Box::new(item_bt)));
-    }
-
-    result
-}
-
-/// Check whether breaking between rows at `row_idx` violates an avoid constraint.
-fn check_avoid_between_rows(
-    dom: &EcsDom,
-    items: &[GridItem],
-    row_idx: usize,
-    frag_type: elidex_layout_block::FragmentationType,
-) -> bool {
-    // break-after on items ending at row_idx - 1.
-    if row_idx > 0 {
-        for item in items.iter().filter(|i| i.row_start + i.row_span == row_idx) {
-            if let Some(st) = elidex_layout_block::try_get_style(dom, item.entity) {
-                if is_avoid_break_value(st.break_after, frag_type) {
-                    return true;
-                }
-            }
-        }
-    }
-
-    // break-before on items starting at row_idx.
-    for item in items.iter().filter(|i| i.row_start == row_idx) {
-        if let Some(st) = elidex_layout_block::try_get_style(dom, item.entity) {
-            if is_avoid_break_value(st.break_before, frag_type) {
-                return true;
-            }
-        }
-    }
-
-    false
-}
-
-// ---------------------------------------------------------------------------
 // Auto-fit collapse
 // ---------------------------------------------------------------------------
 
-/// Collapse empty auto-repeated tracks to zero size (CSS Grid Level 1 §7.2.3.2).
+/// The tracks that `auto-fit` collapses, one flag for each of the `count` tracks of the axis:
+/// the repeated tracks that no item is placed into or spans across (CSS Grid 2 §7.2.3.2).
 ///
-/// For `auto-fit`, tracks in the auto-repeat range that contain no items
-/// are collapsed: their size is set to 0 and they don't contribute to the
-/// grid container's intrinsic size.
-fn collapse_empty_auto_tracks(
-    tracks: &mut [track::ResolvedTrack],
+/// `available` and `gap` are those that `track_list` was expanded with.
+fn collapsed_auto_fit_tracks(
     track_list: &GridTrackList,
     available: f32,
     gap: f32,
     items: &[GridItem],
     is_column: bool,
-) {
-    let Some(range) = track_list.auto_repeat_range(available, gap) else {
-        return;
-    };
-
-    for idx in range {
-        if idx >= tracks.len() {
-            break;
-        }
-        // Check if any item occupies this track.
-        let occupied = items.iter().any(|item| {
-            let (start, span) = if is_column {
-                (item.col_start, item.col_span)
-            } else {
-                (item.row_start, item.row_span)
-            };
-            idx >= start && idx < start + span
-        });
-        if !occupied {
-            tracks[idx].size = 0.0;
-            tracks[idx].base = 0.0;
-            tracks[idx].limit = 0.0;
-            tracks[idx].collapsed = true;
-        }
+    count: usize,
+) -> Vec<bool> {
+    let mut collapsed = vec![false; count];
+    if !track_list.is_auto_fit() {
+        return collapsed;
     }
+    if let Some(range) = track_list.auto_repeat_range(available, gap) {
+        collapsed[range].fill(true);
+    }
+    for item in items {
+        let (start, span) = if is_column {
+            (item.col_start, item.col_span)
+        } else {
+            (item.row_start, item.row_span)
+        };
+        collapsed[start..start + span].fill(false);
+    }
+    collapsed
 }

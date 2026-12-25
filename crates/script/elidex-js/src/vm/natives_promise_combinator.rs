@@ -148,21 +148,14 @@ fn make_settled_entry(vm: &mut VmInner, fulfilled: bool, value: JsValue) -> JsVa
 /// Build an `AggregateError` for `Promise.any` when every input rejects.
 /// Uses the spec-correct prototype chain (AggregateError.prototype →
 /// Error.prototype → Object.prototype) so `instanceof Error` and
-/// `instanceof AggregateError` both hold.  The shape kind remains
-/// `Ordinary` (mirroring what `new AggregateError(…)` produces via the
-/// constructor path) — the "is an error" identity is carried by the
-/// prototype chain, not by `ObjectKind::Error`.
+/// `instanceof AggregateError` both hold, and has the `[[ErrorData]]` slot
+/// that a constructed one has (§20.5.4).
 fn build_aggregate_error(vm: &mut VmInner, errors: Vec<JsValue>) -> JsValue {
     // The final step moved the vector out of the traced state.
     let mut roots = vm.push_stack_scope();
     roots.stack.extend_from_slice(&errors);
     let vm = &mut *roots;
-    let obj = vm.alloc_object(Object {
-        kind: ObjectKind::Ordinary,
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: vm.aggregate_error_prototype.or(vm.error_prototype),
-        extensible: true,
-    });
+    let obj = vm.create_error_object(vm.aggregate_error_prototype.or(vm.error_prototype));
     // Root `obj` on the VM stack while subsequent allocations run —
     // `create_array_object` below can trip GC if the threshold has
     // been bumping over recent allocations (e.g. after Promise.any over

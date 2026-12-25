@@ -8,7 +8,7 @@
 //! module `content_history_phase_sep_tests` — carved out at the file's authored
 //! section boundary (touch-time 1000-line split, Codex PR#469 R3). This module
 //! keeps the **core same-turn drain**: navigation ordering, FIFO commit,
-//! failed-load robustness, the `apply_traversal_delta` outcome contract, and the
+//! error documents, the `apply_traversal_delta` outcome contract, and the
 //! same-turn traversal supersede-and-discard.
 //!
 //! The single synchronous `process_pending_actions` drain is retired: these tests
@@ -38,7 +38,8 @@ use super::navigation::{handle_history_action, handle_navigate, HistoryCursorOp}
 use super::test_support::{
     base, build_test_content_state_with_url, count_display_lists, drain_browser,
 };
-use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
+use super::ContentState;
+use crate::ipc::ContentToBrowser;
 
 fn push_state(path: &str) -> HistoryAction {
     HistoryAction::PushState {
@@ -48,23 +49,16 @@ fn push_state(path: &str) -> HistoryAction {
     }
 }
 
-/// Count the `NavigationState` (chrome `can_go_back`/`can_go_forward`) messages
-/// currently queued on the browser channel — shipped only from `notify_navigation`
-/// in `handle_navigate`'s `Ok` branch (post-cursor-commit).
-fn count_navigation_states(browser: &LocalChannel<BrowserToContent, ContentToBrowser>) -> usize {
-    let mut n = 0;
-    while let Ok(msg) = browser.try_recv() {
-        if matches!(msg, ContentToBrowser::NavigationState { .. }) {
-            n += 1;
-        }
-    }
-    n
+fn entry_urls(state: &ContentState) -> Vec<&str> {
+    (0..state.nav_controller.len())
+        .map(|i| state.nav_controller.entry(i).unwrap().url.as_str())
+        .collect()
 }
 
 /// The core fix: a same-turn `pushState('/a'); location.href='/b'` commits the
 /// pushState `/a` entry (drained FIRST) rather than dropping it. The old
-/// navigation-first order early-returned and never drained the history, leaving
-/// the controller empty.
+/// navigation-first order early-returned and never drained the history. The load of
+/// `/b` fails, so `/b` is the entry of an error document, after `/a`.
 #[test]
 fn history_drains_before_navigation() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
@@ -81,26 +75,18 @@ fn history_drains_before_navigation() {
         outcome.own_context_action,
         "a same-turn navigation is an own-context action"
     );
-    // The `/b` navigation fails to load over the disconnected test network, so
-    // it never enters the controller — but the pushState `/a` entry, drained
-    // FIRST now, is committed. Under the old (navigation-first) order the
-    // navigation early-returned and the pushState was NEVER drained (len 0).
     assert_eq!(
-        state.nav_controller.len(),
-        1,
-        "the pushState /a entry is committed (old order dropped it → len 0)"
+        entry_urls(&state),
+        ["https://example.com/a", "https://example.com/b"],
+        "the pushState /a entry is committed BEFORE the /b navigation drained"
     );
-    assert_eq!(
-        state.nav_controller.current_url().map(url::Url::as_str),
-        Some("https://example.com/a"),
-        "the committed entry is the pushState /a URL, applied BEFORE the /b navigation drained"
-    );
+    assert_eq!(state.nav_controller.current_index(), 1);
     // No redundant double-send: the pushState (which renders nothing) adds no
-    // display list; only the navigation's pre-send ships one.
+    // display list; the navigation ships its pre-send and that of the new document.
     assert_eq!(
         count_display_lists(&browser),
-        1,
-        "history + navigation ships exactly the navigation's display list (no redundant history send)"
+        2,
+        "history + navigation ships exactly the navigation's display lists (no redundant history send)"
     );
 }
 
@@ -133,7 +119,8 @@ fn multiple_pushstates_commit_in_fifo_order() {
 }
 
 /// A same-turn `replaceState(…, '/a'); location.href='/b'` applies the
-/// replaceState (in place) before the navigation drains.
+/// replaceState (in place) before the navigation drains. The load of `/b` fails, so
+/// `/b` is the entry of an error document, after `/a`.
 #[test]
 fn replacestate_then_navigation_ordering() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
@@ -152,26 +139,18 @@ fn replacestate_then_navigation_ordering() {
     let outcome = DrainCoordinator::drain_synchronous_phase(&mut state);
 
     assert!(outcome.own_context_action);
-    // replaceState replaced the initial entry in place (len stays 1, no new
-    // entry), applied BEFORE the /b navigation (which fails to load). The old
-    // order early-returned on the navigation and dropped replaceState, leaving
-    // the un-replaced initial `/` entry.
     assert_eq!(
-        state.nav_controller.len(),
-        1,
-        "replaceState replaces in place — one entry, not two"
-    );
-    assert_eq!(
-        state.nav_controller.current_url().map(url::Url::as_str),
-        Some("https://example.com/a"),
-        "replaceState /a applied BEFORE the /b navigation (old order left the un-replaced initial /)"
+        entry_urls(&state),
+        ["https://example.com/a", "https://example.com/b"],
+        "replaceState /a replaced the initial entry in place BEFORE the /b navigation"
     );
 }
 
-/// Regression pin: a pure-navigation turn (no history) is untouched — it
-/// pre-sends the current display list and reports the own-context action.
+/// A pure-navigation turn (no history) pre-sends the current display list, reports
+/// the own-context action, and commits. The load fails, so the second display list is
+/// that of the error document.
 #[test]
-fn pure_navigation_turn_unchanged() {
+fn pure_navigation_turn_ships_both_documents() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
     let _ = state
         .pipeline
@@ -186,14 +165,11 @@ fn pure_navigation_turn_unchanged() {
         outcome.own_context_action,
         "a pure-navigation turn reports the own-context action"
     );
-    // The navigation fails to load over the disconnected test network, leaving
-    // the controller empty — the observable contract (report + one pre-send
-    // display list) is unchanged from before the reorder.
-    assert_eq!(state.nav_controller.len(), 0);
+    assert_eq!(entry_urls(&state), ["https://example.com/next"]);
     assert_eq!(
         count_display_lists(&browser),
-        1,
-        "a pure-navigation turn ships exactly the navigation's pre-send display list (unchanged)"
+        2,
+        "the pre-send of the old document, and the error document"
     );
 }
 
@@ -227,175 +203,149 @@ fn pure_pushstate_turn_unchanged() {
     );
 }
 
-/// `handle_navigate` reports whether it **replaced the pipeline**. In the
-/// disconnected test harness `load_document` always fails (Err branch →
-/// `NavigationFailed`, `state.pipeline` unchanged), so it returns `false` — the
-/// signal `handle_history_action` propagates so a failed traversal load does NOT
-/// supersede the current document (Codex R2). The `true`-on-success case needs a
-/// real load (VM / connected-integration-covered).
-///
-/// Also pins that the [`HistoryCursorOp`] is applied ONLY in the `Ok` branch: a
-/// fresh-nav `Push` on a failed load pushes NOTHING (the cursor op is
-/// success-gated, so a failed load never mutates the controller — the reachable
-/// half of the R5 commit-before-notify move).
+/// `handle_navigate` reports whether the step was **handled**. A load that fails commits
+/// an error document, so it reports `true` and a `Push` pushes the requested URL. A URL
+/// whose scheme gives no document commits nothing: it reports `false`, and the document
+/// and the history stay.
 #[test]
-fn handle_navigate_reports_false_on_failed_load() {
+fn handle_navigate_reports_whether_a_document_was_committed() {
     let (mut state, _browser) = build_test_content_state_with_url("<p>doc</p>", base());
+    let old = state.pipeline.document;
+    let no_document = url::Url::parse("about:blank").unwrap();
+    assert!(!handle_navigate(
+        &mut state,
+        &no_document,
+        HistoryCursorOp::Push,
+        None
+    ));
+    assert_eq!(state.nav_controller.len(), 0, "no document, no entry");
+    assert_eq!(state.pipeline.url, Some(base()));
+    assert!(state.pipeline.dom.contains(old));
+
     let target = url::Url::parse("https://example.com/a").unwrap();
     assert!(
-        !handle_navigate(&mut state, &target, HistoryCursorOp::Push, None),
-        "a failed load leaves the pipeline unchanged → handle_navigate reports false"
+        handle_navigate(&mut state, &target, HistoryCursorOp::Push, None),
+        "a failed load commits an error document"
     );
-    assert_eq!(
-        state.nav_controller.len(),
-        0,
-        "Push runs only in the Ok branch → a failed load pushes no entry (cursor op is success-gated)"
-    );
+    assert!(state.pipeline.is_error_document());
+    assert_eq!(entry_urls(&state), ["https://example.com/a"]);
 }
 
-/// The `HistoryCursorOp::Commit` half of the R5 fix, at the `handle_navigate`
-/// seam: a JS traversal threads `Commit(target)` INTO `handle_navigate` (its `Ok`
-/// branch, before `notify_navigation`) rather than committing in the caller after
-/// return. On a failed load (the disconnected harness) the `Ok` branch is
-/// unreached, so the commit never fires and the cursor stays put — pinning that
-/// the commit is success-gated at the seam (the atomic-traversal invariant now
-/// living inside `handle_navigate`). The success path (commit THEN notify, so the
-/// shipped `NavigationState` reads the moved cursor) needs a real load and is
-/// VM / connected-integration coverage.
+/// `HistoryCursorOp::Commit` moves the cursor together with the document: an error
+/// document moves it, and a target URL that gives no document leaves it.
 #[test]
-fn handle_navigate_commit_op_is_success_gated() {
+fn handle_navigate_commit_op_is_gated_on_a_document() {
     let (mut state, _browser) = build_test_content_state_with_url("<p>doc</p>", base());
+    let no_document = url::Url::parse("about:blank").unwrap();
     state.nav_controller.push(base()); // index 0
+    state.nav_controller.push(no_document.clone()); // index 1
     state
         .nav_controller
-        .push(url::Url::parse("https://example.com/a").unwrap()); // index 1 (current)
+        .push(url::Url::parse("https://example.com/a").unwrap()); // index 2 (current)
 
-    // Ask handle_navigate to commit back to index 0, but the load FAILS → the Ok
-    // branch (where Commit runs) is never reached → the cursor stays on index 1.
-    assert!(
-        !handle_navigate(&mut state, &base(), HistoryCursorOp::Commit(0), None),
-        "a failed load reports false"
-    );
-    assert_eq!(
-        state.nav_controller.current_url().map(url::Url::as_str),
-        Some("https://example.com/a"),
-        "Commit runs only in the Ok branch → a failed load never moves the cursor (still on /a)"
-    );
+    assert!(!handle_navigate(
+        &mut state,
+        &no_document,
+        HistoryCursorOp::Commit(1),
+        None
+    ));
+    assert_eq!(state.nav_controller.current_index(), 2, "still on /a");
+
+    assert!(handle_navigate(
+        &mut state,
+        &base(),
+        HistoryCursorOp::Commit(0),
+        None
+    ));
+    assert_eq!(state.nav_controller.current_index(), 0);
+    assert_eq!(state.nav_controller.len(), 3, "a traversal adds no entry");
 }
 
-/// The traversal-apply outcome contract — post phase-separation `apply_traversal_delta`
-/// is the SOLE traversal body (the free `handle_history_action` carries only §7.4.4
-/// sync updates now). `shipped = true` ONLY for a traversal that genuinely
-/// superseded the document (a target existed AND `handle_navigate` replaced the
-/// pipeline / applied same-document). In the disconnected harness every
-/// cross-document `load_document` fails, so a `Back` with a target still reports
-/// `shipped = false` (no replacement), and a no-op out-of-range `Go(999)` reports
-/// the default (no target → no `handle_navigate`) — so neither over-suppresses the
-/// caller's fallback. The `shipped`-on-successful-rebuild case is VM /
-/// connected-integration-covered.
+/// The traversal-apply outcome contract: `shipped = true` for a traversal that
+/// committed a document, also an error document, and `false` for one that applied
+/// nothing — an out-of-range `Go(999)` (no target, no `handle_navigate`), or a target
+/// whose URL gives no document. A `false` does not over-suppress the caller's fallback.
 #[test]
-fn apply_traversal_delta_reports_no_supersede_on_failed_or_noop() {
+fn apply_traversal_delta_reports_a_supersede_only_with_a_document() {
     let (mut state, _browser) = build_test_content_state_with_url("<p>doc</p>", base());
-    // Populate the controller so a Back has a prior entry to traverse to.
     state.nav_controller.push(base());
+    state
+        .nav_controller
+        .push(url::Url::parse("about:blank").unwrap());
     state
         .nav_controller
         .push(url::Url::parse("https://example.com/a").unwrap());
 
-    // A Back with a prior entry drives handle_navigate, but the load fails in the
-    // harness → the pipeline is NOT replaced → reports NO supersede (shipped false).
-    assert!(
-        !apply_traversal_delta(&mut state, TraversalDelta::Back),
-        "a traversal whose load fails does not replace the pipeline → reports no supersede"
-    );
-    // A no-op traversal (out-of-range go) drives no handle_navigate at all → no
-    // supersede (returns false), so a continuing trailing intent is not suppressed.
     assert!(
         !apply_traversal_delta(&mut state, TraversalDelta::Go(999)),
         "an out-of-range go is a no-op (no handle_navigate) → reports no supersede"
     );
+    assert!(
+        !apply_traversal_delta(&mut state, TraversalDelta::Back),
+        "about:blank gives no document → reports no supersede"
+    );
+    assert!(
+        apply_traversal_delta(&mut state, TraversalDelta::Go(-2)),
+        "a traversal whose load fails commits an error document"
+    );
 }
 
-/// Load-failure correctness (Codex R2): when a traversal's load FAILS the document
-/// is NOT superseded, so a trailing same-turn `pushState` IS still applied to the
-/// (still-active) document. Under phase-separation this is the two-step sequence
-/// the coordinator drives — the traversal apply (`apply_traversal_delta`, the
-/// Phase-2 body) reports `shipped = false` on the failed load, and the trailing
-/// `SyncUpdate` (`handle_history_action`) still commits — the phase-separated form
-/// of the retired "the drain continues past a no-supersede traversal." In the
-/// disconnected harness cross-document `load_document` always fails, so this is the
-/// path exercised here; the successful-load complement (a document-changing
-/// traversal CANCELS the trailing `SyncUpdate`, Resolution D) is VM /
-/// connected-integration-covered.
+/// A traversal that applied nothing (its target's URL gives no document) leaves the
+/// document that a trailing same-turn `pushState` came from, so the `pushState` is
+/// applied to it.
 #[test]
-fn failed_traversal_load_does_not_drop_trailing_history() {
+fn a_traversal_without_a_document_does_not_drop_trailing_history() {
     let (mut state, _browser) = build_test_content_state_with_url("<p>doc</p>", base());
-    state.nav_controller.push(base());
+    state
+        .nav_controller
+        .push(url::Url::parse("about:blank").unwrap());
     state
         .nav_controller
         .push(url::Url::parse("https://example.com/a").unwrap());
-    // index=1, len=2; a Back traverses to `base` but its load FAILS (harness).
 
-    // The failed traversal does not supersede (shipped false)…
-    assert!(
-        !apply_traversal_delta(&mut state, TraversalDelta::Back),
-        "the Back's load failed → no supersede"
-    );
-    // …so the trailing same-turn sync update still applies to the still-active doc.
+    assert!(!apply_traversal_delta(&mut state, TraversalDelta::Back));
     handle_history_action(&mut state, &push_state("/kept"));
 
     assert_eq!(
         state.nav_controller.current_url().map(url::Url::as_str),
         Some("https://example.com/kept"),
-        "the trailing pushState IS applied (a failed-load traversal must not drop same-turn history)"
+        "the trailing pushState IS applied"
     );
 }
 
-/// Traversal atomicity (Codex R3, peek-then-commit): a traversal peeks its
-/// target WITHOUT moving the cursor and commits the move (`commit_index`) ONLY on
-/// a successful load. When the load fails (the disconnected harness) the cursor
-/// never moved, so the still-active document — and a trailing same-turn
-/// `pushState` committing after it — is unaffected. This replaces the retired
-/// eager-move + `restore_index` rollback with never-moving-until-success (the
-/// `current_index`/`restore_index` cursor pair the R3 fix added is gone).
+/// Traversal atomicity (peek-then-commit): a traversal peeks its target WITHOUT moving
+/// the cursor and commits the move together with the document. One whose target gives no
+/// document leaves the cursor, so a trailing `pushState` is added after the current
+/// entry. One whose load fails moves it, because it commits an error document.
 #[test]
-fn failed_traversal_load_leaves_cursor_unmoved() {
+fn a_traversal_moves_the_cursor_only_with_a_document() {
     let (mut state, _browser) = build_test_content_state_with_url("<p>doc</p>", base());
-    state.nav_controller.push(base()); // index 0 = base
     state
         .nav_controller
-        .push(url::Url::parse("https://example.com/a").unwrap()); // index 1 = /a
-    assert_eq!(
-        state.nav_controller.current_url().map(url::Url::as_str),
-        Some("https://example.com/a"),
-        "start on /a (the last-pushed entry)"
-    );
+        .push(url::Url::parse("about:blank").unwrap()); // index 0
+    state
+        .nav_controller
+        .push(url::Url::parse("https://example.com/a").unwrap()); // index 1
 
-    // A Back whose load FAILS must NOT move the cursor (peek-then-commit only
-    // commits on a successful load). `apply_traversal_delta` is the sole traversal
-    // body post phase-separation.
-    let shipped = apply_traversal_delta(&mut state, TraversalDelta::Back);
-    assert!(!shipped, "a failed-load traversal does not supersede");
-    assert_eq!(
-        state.nav_controller.current_url().map(url::Url::as_str),
-        Some("https://example.com/a"),
-        "the cursor never moved — the still-active document is /a, not the unreached base"
-    );
+    assert!(!apply_traversal_delta(&mut state, TraversalDelta::Back));
+    assert_eq!(state.nav_controller.current_index(), 1);
 
-    // A trailing same-turn pushState commits from the unmoved index: it appends
-    // after /a (len 3), preserving /a. Had the cursor speculatively moved to base,
-    // this pushState would TRUNCATE /a (len 2).
+    // Had the cursor moved, this pushState would TRUNCATE /a (len 2).
     handle_history_action(&mut state, &push_state("/kept"));
     assert_eq!(
-        state.nav_controller.len(),
-        3,
-        "pushState appended after /a → [base, /a, /kept]; the cursor never left /a"
+        entry_urls(&state),
+        [
+            "about:blank",
+            "https://example.com/a",
+            "https://example.com/kept"
+        ]
     );
-    assert_eq!(
-        state.nav_controller.go_back().map(url::Url::as_str),
-        Some("https://example.com/a"),
-        "back from /kept lands on /a — preserved because the failed Back never moved the cursor"
-    );
+
+    let a = url::Url::parse("https://example.com/b").unwrap();
+    assert!(handle_navigate(&mut state, &a, HistoryCursorOp::Push, None));
+    assert!(apply_traversal_delta(&mut state, TraversalDelta::Back));
+    assert_eq!(state.nav_controller.current_index(), 2);
+    assert_eq!(state.nav_controller.len(), 4);
 }
 
 /// FLIP (#283 re-anchor — plan §5): under phase-separation the same-turn
@@ -416,11 +366,9 @@ fn failed_traversal_load_leaves_cursor_unmoved() {
 /// (unchanged), not a step-20 derivation of it.
 ///
 /// The Phase-2 back() here is CROSS-document ([base, /a] via `push`, distinct
-/// `document_sequence`s), so its `load_document` fails over the disconnected
-/// harness → `shipped = false`, cursor left unmoved on /a (the successful-rebuild
-/// landing is VM / connected-integration coverage). The land-on-the-back-target
-/// success complement is pinned by `nav_vs_traversal_supersede_lands_on_back_target`
-/// using a same-document back() (the no-fetch path the harness can apply).
+/// `document_sequence`s), so its load fails over the disconnected harness: it lands on
+/// the back target with an error document, and /b is never navigated to. The
+/// same-document complement is `nav_vs_traversal_supersede_lands_on_back_target`.
 #[test]
 fn same_turn_traversal_supersedes_and_discards_navigation() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
@@ -474,65 +422,52 @@ fn same_turn_traversal_supersedes_and_discards_navigation() {
         "cursor still on /a — Phase 1 only enqueued the traversal (Phase 2 not yet run)"
     );
 
-    // Phase 2: the cross-document back() applies but its load fails (harness) →
-    // cursor unmoved, queue drained. (Successful rebuild = VM/connected coverage.)
+    // Phase 2: the cross-document back() applies, and its load fails (harness): the
+    // cursor is on the entry of the error document, and the queue is drained.
     let _ = DrainCoordinator::run_deferred_traversals(&mut state);
     assert!(
         state.traversal_queue().is_empty(),
         "Phase 2 drained the queue (no re-enqueue — loop-inert)"
     );
     assert_eq!(
-        state.nav_controller.current_url().map(url::Url::as_str),
-        Some("https://example.com/a"),
-        "the cross-document back() load failed → cursor unmoved (still /a), /b never navigated"
+        entry_urls(&state),
+        ["https://example.com/", "https://example.com/a"],
+        "/b never navigated"
     );
+    assert_eq!(state.nav_controller.current_index(), 0);
+    assert!(state.pipeline.is_error_document());
 }
 
-/// Codex R5: a successful JS traversal moves the session-history cursor
-/// (`HistoryCursorOp::Commit`) INSIDE `handle_navigate`, BEFORE `notify_navigation`
-/// ships the chrome `NavigationState`. So `history.back()` from the last entry
-/// reports `can_go_forward = true` (post-move) rather than the stale pre-move
-/// `false` the caller-side commit produced. The old order committed the cursor in
-/// the *caller* AFTER `handle_navigate` returned, so `notify_navigation` had
-/// already shipped the pre-move state.
-///
-/// Reachability boundary (same as `#283` above): the DISCRIMINATING success-path
-/// assertion — the shipped `NavigationState` carries the *committed*
-/// `can_go_back`/`can_go_forward` — needs a real `load_document`, but the
-/// disconnected test network `Err`s every load, so `handle_navigate`'s `Ok`
-/// branch (where the commit + `notify_navigation` run) is unreachable here. That
-/// assertion is registered as VM / connected-integration coverage (an S5-6-flip
-/// live-shell deliverable, alongside the other `true`-on-success cases in this
-/// file).
-///
-/// What IS reachable and pinned here is the COMPLEMENT: a FAILED traversal ships
-/// NO `NavigationState` at all (the `Err` branch sends only `NavigationFailed`),
-/// so the stale-chrome-state bug cannot manifest on the failed path — the
-/// `NavigationState` is coupled to the `Ok` branch that now commits before it. A
-/// regression that shipped `NavigationState` from the failed path (e.g. a caller
-/// that notified unconditionally) would break this.
+/// The cursor moves (`HistoryCursorOp::Commit`) before `notify_navigation` ships the
+/// chrome's `NavigationState`, also when the load failed and the document is an error
+/// document: a `Back` from the last entry reports `can_go_forward = true`, once.
 #[test]
-fn failed_traversal_ships_no_navigation_state() {
+fn failed_traversal_ships_the_moved_navigation_state() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
     state.nav_controller.push(base());
     state
         .nav_controller
         .push(url::Url::parse("https://example.com/a").unwrap());
-    // index=1 on /a; a Back peeks index 0 but its load FAILS in the harness.
+    // index=1 on /a; a Back peeks index 0, and the harness gives no answer.
     drain_browser(&browser);
 
     let shipped = apply_traversal_delta(&mut state, TraversalDelta::Back);
 
-    assert!(!shipped, "a failed-load traversal does not supersede");
-    assert_eq!(
-        count_navigation_states(&browser),
-        0,
-        "a failed traversal ships no NavigationState — it is sent only from the Ok branch, \
-         after the cursor commit (Codex R5)"
-    );
+    assert!(shipped, "the traversal committed an error document");
+    let mut states = Vec::new();
+    while let Ok(message) = browser.try_recv() {
+        if let ContentToBrowser::NavigationState {
+            can_go_back,
+            can_go_forward,
+        } = message
+        {
+            states.push((can_go_back, can_go_forward));
+        }
+    }
+    assert_eq!(states, [(false, true)], "the state after the cursor moved");
     assert_eq!(
         state.nav_controller.current_url().map(url::Url::as_str),
-        Some("https://example.com/a"),
-        "the cursor never moved (commit is success-gated inside handle_navigate)"
+        Some("https://example.com/"),
+        "the cursor is on the entry of the error document"
     );
 }

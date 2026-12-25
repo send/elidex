@@ -21,6 +21,7 @@
 #![cfg(feature = "engine")]
 
 use elidex_api_sw::{SwClientRequest, UpdateViaCache};
+use elidex_api_workers::{validate_worker_type, WorkerScriptError};
 use url::Url;
 
 use super::super::super::coerce::to_string;
@@ -96,7 +97,7 @@ fn require_container(ctx: &NativeContext<'_>, this: JsValue) -> Result<(), VmErr
 
 /// `navigator.serviceWorker.register(scriptURL, options?)` →
 /// `Promise<ServiceWorkerRegistration>` (SW §3.4.3).  The promise is left
-/// pending and settled by a later `Registered` deliver (DR-B'); the four
+/// pending and settled by a later `Registered` deliver (DR-B'); the
 /// client-side validation failures reject it synchronously.
 fn native_container_register(
     ctx: &mut NativeContext<'_>,
@@ -124,10 +125,10 @@ fn register_outcome(ctx: &mut NativeContext<'_>, args: &[JsValue]) -> Result<Obj
     let (raw_scope, update_via_cache) =
         read_register_options(ctx, args.get(1).copied().unwrap_or(JsValue::Undefined))?;
 
-    // Resolve the URLs against the document base URL (the same join the
-    // content thread / coordinator use, so the canonical scope key matches the
-    // coordinator's `SwRegistered.scope` — R2-1).
-    let base = ctx.vm.navigation.current_url.clone();
+    // Parse the URLs against the API base URL (SW §3.4.3 register steps 4
+    // and 6). The canonical scope key is the parsed URL, which is what the
+    // content thread / coordinator receive in the request (R2-1).
+    let base = ctx.vm.api_base_url();
     let Ok(script_url) = base.join(&raw_script) else {
         return Err(VmError::type_error(
             "Failed to register a ServiceWorker: the script URL could not be parsed",
@@ -143,8 +144,16 @@ fn register_outcome(ctx: &mut NativeContext<'_>, args: &[JsValue]) -> Result<Obj
     };
 
     // All scheme/origin/scope-path/secure validation lives in the crate; map
-    // its typed error 1:1 to a DOMException (SW §3.1).
-    if let Err(e) = elidex_api_sw::validate_registration(&script_url, &scope_url, &base) {
+    // its typed error 1:1 to a DOMException (SW §3.1). The third argument is
+    // the client's URL, not the base (step 7). The secure-context flag is the
+    // client's (HTML §8.1.3.5), not one computed from its URL.
+    let secure_context = ctx.vm.window_is_secure_context();
+    if let Err(e) = elidex_api_sw::validate_registration(
+        &script_url,
+        &scope_url,
+        &ctx.vm.navigation.current_url,
+        secure_context,
+    ) {
         return Err(map_sw_register_error(ctx.vm, &e));
     }
 
@@ -163,16 +172,26 @@ fn register_outcome(ctx: &mut NativeContext<'_>, args: &[JsValue]) -> Result<Obj
     Ok(promise)
 }
 
-/// Read the `RegistrationOptions` dictionary (SW §3.4.3): `scope` (a
-/// `USVString`, default `None`) + `updateViaCache` (default `"imports"`).
+/// Service Workers §3.4.3 step 7. Web IDL §3.2.17 steps 3–4 convert
+/// inherited dictionaries first, then members in lexicographical order.
 fn read_register_options(
     ctx: &mut NativeContext<'_>,
     options: JsValue,
 ) -> Result<(Option<String>, UpdateViaCache), VmError> {
-    let JsValue::Object(opts_id) = options else {
-        return Ok((None, UpdateViaCache::default()));
+    let opts_id = match options {
+        JsValue::Object(id) => id,
+        JsValue::Undefined | JsValue::Null => return Ok((None, UpdateViaCache::default())),
+        _ => return Err(VmError::type_error("Expected RegistrationOptions")),
     };
     let scope = read_string_member(ctx, opts_id, "scope")?;
+    let worker_type = read_string_member(ctx, opts_id, "type")?;
+    // Web IDL §3.2.18 rejects invalid enum values immediately. A module
+    // is valid, so finish converting the dictionary before refusing it.
+    let unsupported = match validate_worker_type(worker_type.as_deref()) {
+        Ok(()) => None,
+        Err(e @ WorkerScriptError::UnsupportedType) => Some(e),
+        Err(e) => return Err(VmError::type_error(e.to_string())),
+    };
     let update_via_cache = match read_string_member(ctx, opts_id, "updateViaCache")? {
         Some(s) => UpdateViaCache::parse(&s).ok_or_else(|| {
             VmError::type_error(
@@ -182,10 +201,13 @@ fn read_register_options(
         })?,
         None => UpdateViaCache::default(),
     };
+    if let Some(e) = unsupported {
+        return Err(VmError::type_error(e.to_string()));
+    }
     Ok((scope, update_via_cache))
 }
 
-/// Read a `USVString` dictionary member, `None` when absent/nullish.
+/// Only undefined selects the default. A null member converts to "null".
 fn read_string_member(
     ctx: &mut NativeContext<'_>,
     opts_id: ObjectId,
@@ -193,7 +215,7 @@ fn read_string_member(
 ) -> Result<Option<String>, VmError> {
     let key = PropertyKey::String(ctx.vm.strings.intern(name));
     let val = ctx.get_property_value(opts_id, key)?;
-    if matches!(val, JsValue::Undefined | JsValue::Null) {
+    if matches!(val, JsValue::Undefined) {
         return Ok(None);
     }
     let sid = to_string(ctx.vm, val)?;
@@ -225,7 +247,8 @@ fn get_registration_outcome(
     ctx: &mut NativeContext<'_>,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let base = ctx.vm.navigation.current_url.clone();
+    // SW §3.4.4 step 3: parse against the API base URL.
+    let base = ctx.vm.api_base_url();
     let client_url = match args.first().copied() {
         Some(arg) if !matches!(arg, JsValue::Undefined) => {
             let sid = to_string(ctx.vm, arg)?;
@@ -234,8 +257,11 @@ fn get_registration_outcome(
                 VmError::type_error("Failed to get a ServiceWorker registration: invalid clientURL")
             })?
         }
-        _ => base.clone(),
+        _ => base,
     };
+    // Steps 5 and 6.
+    let client_url = elidex_api_sw::prepare_client_url(client_url, &ctx.vm.document_origin())
+        .map_err(|e| map_sw_register_error(ctx.vm, &e))?;
 
     // Longest matching in-scope registration (SW "Match Service Worker
     // Registration" `#match-service-worker-registration` / matches_scope).

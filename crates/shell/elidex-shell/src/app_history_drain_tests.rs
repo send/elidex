@@ -8,7 +8,7 @@
 //! keeps the **core same-turn drain**: the Resolution-A nav-vs-traversal
 //! supersede-and-discard (with the removal of the retired hand-rolled
 //! `process_pending_navigation` supersede `return`), and cursor atomicity —
-//! peek-then-commit, the failed-load paths, and the `apply_traversal_delta` outcome
+//! peek-then-commit, the paths without a document, and the `apply_traversal_delta` outcome
 //! contract. The sibling `app_history_phase_sep_tests` owns the rest of how a turn
 //! partitions — I1 ordering, the Resolution-E peek-classify, Resolution-B
 //! default-suppression, the I3 bounded snapshot.
@@ -37,8 +37,8 @@ use elidex_navigation::{DrainHost, TraversalDelta};
 
 use super::drain_host::apply_traversal_delta;
 use super::test_support::{
-    app_at, base, current_url, entry_url, eval, history_len, pipeline_url,
-    seed_cross_document_pair, seed_same_document_pair,
+    app_at, base, current_url, entry_url, eval, history_len, is_error_document, pipeline_url,
+    seed_back_target_without_document, seed_cross_document_pair, seed_same_document_pair,
 };
 
 // ---------------------------------------------------------------------------
@@ -196,10 +196,10 @@ fn app_full_fifo_survives_an_applied_traversal_mid_stream() {
     assert!(app.traversal_queue().is_empty(), "the queue drained");
 }
 
-/// The **failed-load complement** of
+/// The **no-document complement** of
 /// [`app_nav_vs_traversal_supersede_discards_and_does_not_strand`], and the §7.4.2
-/// twin of [`app_failed_traversal_does_not_cancel_trailing_sync_update`]: a barrier
-/// traversal whose cross-document load FAILED never moved the cursor, so the
+/// twin of [`app_a_traversal_without_a_document_does_not_cancel_trailing_sync_update`]: a barrier
+/// traversal whose target gives no document never moved the cursor, so the
 /// navigable never traversed and the same-turn `location.*` it superseded still
 /// applies — in the turn that issued it.
 ///
@@ -215,16 +215,10 @@ fn app_full_fifo_survives_an_applied_traversal_mid_stream() {
 /// count. App-mode's Phase 2 runs in the same turn, so
 /// `App::process_pending_navigation` reinstates a suppression the turn refuted,
 /// narrowing the superset back to "a traversal that really moved the cursor".
-///
-/// **Regression pin.** The retired hand-rolled drain kept this by falling through:
-/// "a no-target / failed-load traversal returns `false` … so the loop CONTINUES and
-/// trailing same-turn intents still apply (Codex R1 P2 / R2)". Slice B's first cut
-/// kept that contract only for the deferred `SyncUpdate` leg — the §7.4.2 leg
-/// drain-and-DISCARDED, stranding the user on the old document with the request gone.
 #[test]
-fn app_failed_traversal_reinstates_the_superseded_navigation() {
+fn app_a_traversal_without_a_document_reinstates_the_superseded_navigation() {
     let mut app = app_at("<p>doc</p>", base());
-    seed_cross_document_pair(&mut app); // [base, /a] as two documents → back() rebuilds + fails
+    seed_back_target_without_document(&mut app);
 
     eval(&mut app, "history.back(); location.assign('#b');");
     let outcome = app.process_pending_navigation();
@@ -232,7 +226,7 @@ fn app_failed_traversal_reinstates_the_superseded_navigation() {
     assert_eq!(
         pipeline_url(&app).as_deref(),
         Some("https://example.com/a#b"),
-        "the back()'s cross-document load FAILED, so the navigable never traversed and the \
+        "the back() had no document, so the navigable never traversed and the \
          superseded location.assign('#b') applied (a DISCARD leaves the document on /a)"
     );
     assert_eq!(
@@ -241,11 +235,11 @@ fn app_failed_traversal_reinstates_the_superseded_navigation() {
         "the reinstated fragment navigation moved the cursor onto its own entry"
     );
     assert_eq!(
-        entry_url(&app, 1).as_deref(),
+        entry_url(&app, 2).as_deref(),
         Some("https://example.com/a"),
-        "the failed back() left the entry list intact; #b was pushed after /a"
+        "the back() left the entry list intact; #b was pushed after /a"
     );
-    assert_eq!(history_len(&app), 3, "[base, /a, /a#b]");
+    assert_eq!(history_len(&app), 4, "[base, about:blank, /a, /a#b]");
     assert!(
         outcome.own_context_action,
         "the reinstated navigation is an own-context effect"
@@ -260,7 +254,7 @@ fn app_failed_traversal_reinstates_the_superseded_navigation() {
     );
     assert_eq!(
         history_len(&app),
-        3,
+        4,
         "no second #b entry on the following turn"
     );
 }
@@ -270,23 +264,24 @@ fn app_failed_traversal_reinstates_the_superseded_navigation() {
 // ---------------------------------------------------------------------------
 
 /// Traversal atomicity: `apply_traversal_delta` peeks its target WITHOUT moving the
-/// cursor, and `traverse_to` commits (`commit_index`) only after a successful load.
-/// The cross-document load fails in the disconnected harness, so the cursor never
-/// moves and the apply reports `false` (no supersede) — no speculative move, no
-/// rollback path.
+/// cursor, and `traverse_to` commits it together with the document. A target whose URL
+/// gives no document leaves the cursor, and the apply reports `false` (no supersede). A
+/// load that fails commits an error document, so the cursor moves.
 #[test]
-fn app_failed_traversal_load_leaves_cursor_unmoved() {
+fn app_a_traversal_moves_the_cursor_only_with_a_document() {
     let mut app = app_at("<p>doc</p>", base());
-    seed_cross_document_pair(&mut app); // [base, /a] as two documents, cursor on /a
+    seed_back_target_without_document(&mut app); // [base, about:blank, /a], cursor on /a
 
-    let shipped = apply_traversal_delta(&mut app, TraversalDelta::Back);
-
-    assert!(!shipped, "a failed-load traversal does not supersede");
+    assert!(!apply_traversal_delta(&mut app, TraversalDelta::Back));
     assert_eq!(
         current_url(&app).as_deref(),
         Some("https://example.com/a"),
-        "the cursor never moved — the still-active document is /a, not the unreached base"
+        "the cursor never moved — the still-active document is /a"
     );
+
+    assert!(apply_traversal_delta(&mut app, TraversalDelta::Go(-2)));
+    assert_eq!(current_url(&app).as_deref(), Some("https://example.com/"));
+    assert!(is_error_document(&app));
 }
 
 /// A no-op traversal (out of range) drives no apply at all and reports `false`, so
@@ -308,14 +303,13 @@ fn app_noop_traversal_reports_no_supersede() {
 
 /// The Resolution-D re-check gate (the complement of
 /// `app_history_phase_sep_tests::app_trailing_syncupdate_canceled_behind_cursor_moving_traversal`):
-/// a barrier
-/// traversal whose load FAILED never moved the cursor, so the still-active document
-/// IS the call-time entry and a trailing straddle `SyncUpdate` applies there
+/// a barrier traversal that applied nothing never moved the cursor, so the still-active
+/// document IS the call-time entry and a trailing straddle `SyncUpdate` applies there
 /// coherently rather than being canceled.
 #[test]
-fn app_failed_traversal_does_not_cancel_trailing_sync_update() {
+fn app_a_traversal_without_a_document_does_not_cancel_trailing_sync_update() {
     let mut app = app_at("<p>doc</p>", base());
-    seed_cross_document_pair(&mut app); // [base, /a] as two documents → back() rebuilds + fails
+    seed_back_target_without_document(&mut app);
 
     eval(
         &mut app,
@@ -326,12 +320,36 @@ fn app_failed_traversal_does_not_cancel_trailing_sync_update() {
     assert_eq!(
         current_url(&app).as_deref(),
         Some("https://example.com/kept"),
-        "the failed-load traversal left the cursor on /a, so the trailing pushState committed \
-         from there (a cursor-MOVING traversal would have canceled it)"
+        "the traversal left the cursor on /a, so the trailing pushState committed from there"
     );
     assert_eq!(
         history_len(&app),
-        3,
-        "the pushState appended after /a → [base, /a, /kept]"
+        4,
+        "the pushState appended after /a → [base, about:blank, /a, /kept]"
     );
+}
+
+/// A barrier traversal whose load FAILED moved the cursor to an error document, so it
+/// cancels what the old document staged behind it: a sync update and a navigation.
+#[test]
+fn app_a_failed_traversal_cancels_what_is_staged_behind_it() {
+    for staged in [
+        "history.pushState(null, '', '/kept')",
+        "location.assign('#b')",
+    ] {
+        let mut app = app_at("<p>doc</p>", base());
+        seed_cross_document_pair(&mut app); // [base, /a] as two documents → back() rebuilds + fails
+
+        eval(&mut app, &format!("history.back(); {staged};"));
+        let _ = app.process_pending_navigation();
+
+        assert!(is_error_document(&app), "{staged}");
+        assert_eq!(
+            current_url(&app).as_deref(),
+            Some("https://example.com/"),
+            "{staged}"
+        );
+        assert_eq!(history_len(&app), 2, "{staged}: [base, /a]");
+        assert_eq!(entry_url(&app, 1).as_deref(), Some("https://example.com/a"));
+    }
 }

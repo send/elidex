@@ -302,8 +302,8 @@ fn dom_parser_inert_document_no_custom_element_upgrade() {
     // so `dom.is_connected(node)` is TRUE. With the page dispatcher live,
     // the `CustomElementReactionConsumer`'s Insert handler would
     // `try-to-upgrade` the element (its name matches the registered
-    // definition) → the constructor runs → `finalize_success` enqueues a
-    // Connected reaction → `connectedCallback` fires at the eval-tail CE
+    // definition) → the constructor runs, with a Connected
+    // reaction queued → `connectedCallback` fires at the eval-tail CE
     // drain. The dispatcher suppression scoped to the throwaway build is the
     // ONLY thing preventing that.
     //
@@ -748,7 +748,7 @@ fn dom_parser_base_maintenance_active_for_parsed_document() {
     // mutating the parsed `<base>`'s href post-parse updates `doc.baseURI`
     // (exercises the AttributeChange arm; the shared predicate covers
     // Insert/Remove identically). Absolute hrefs keep this independent of the
-    // deferred caller-URL fallback (`#11-document-url-real-navigation`).
+    // deferred caller-URL fallback (`#11-document-base-url`).
     assert_true(
         &mut vm,
         r#"

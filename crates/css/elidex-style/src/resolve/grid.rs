@@ -1,13 +1,13 @@
 //! CSS Grid property resolution.
 
 use elidex_plugin::{
-    AutoRepeatMode, ComputedStyle, CssValue, GridAutoFlow, GridLine, GridTemplateAreas,
-    GridTrackList, JustifyItems, JustifySelf, LengthUnit, TrackBreadth, TrackSection, TrackSize,
+    ComputedStyle, CssValue, GridAutoFlow, GridLine, GridTemplateAreas, JustifyItems, JustifySelf,
 };
 
 use super::helpers::resolve_keyword_enum_prop;
-use super::helpers::{resolve_length, resolve_prop, PropertyMap};
+use super::helpers::{resolve_prop, PropertyMap};
 use super::ResolveContext;
+use elidex_plugin::css_resolve::grid::{resolve_auto_track_list, resolve_track_list};
 
 /// Resolve grid container and item properties.
 pub(super) fn resolve_grid_properties(
@@ -117,102 +117,6 @@ pub(super) fn resolve_grid_properties(
     }
 }
 
-/// Resolve a `CssValue` track list to `GridTrackList`.
-fn resolve_track_list(value: &CssValue, ctx: &ResolveContext) -> GridTrackList {
-    match value {
-        CssValue::List(items)
-            if items.first() == Some(&CssValue::Keyword("auto-repeat".to_string())) =>
-        {
-            // Auto-repeat marker: [Keyword("auto-repeat"), Keyword(mode), List(before), List(pattern), List(after)]
-            let mode = match items.get(1).and_then(|v| v.as_keyword()) {
-                Some("auto-fill") => AutoRepeatMode::AutoFill,
-                Some("auto-fit") => AutoRepeatMode::AutoFit,
-                _ => return GridTrackList::default(),
-            };
-            let resolve_section = |v: &CssValue| -> TrackSection {
-                match v {
-                    CssValue::List(l) => TrackSection::from_tracks(
-                        l.iter().map(|i| resolve_track_size(i, ctx)).collect(),
-                    ),
-                    _ => TrackSection::default(),
-                }
-            };
-            let before = items
-                .get(2)
-                .map_or_else(TrackSection::default, resolve_section);
-            let pattern = items
-                .get(3)
-                .map_or_else(TrackSection::default, resolve_section);
-            let after = items
-                .get(4)
-                .map_or_else(TrackSection::default, resolve_section);
-            GridTrackList::AutoRepeat(Box::new(elidex_plugin::AutoRepeatTracks {
-                before,
-                pattern,
-                mode,
-                after,
-            }))
-        }
-        CssValue::List(items) => GridTrackList::Explicit(TrackSection::from_tracks(
-            items
-                .iter()
-                .map(|item| resolve_track_size(item, ctx))
-                .collect(),
-        )),
-        CssValue::Keyword(k) if k == "none" => GridTrackList::default(),
-        _ => GridTrackList::default(),
-    }
-}
-
-/// Resolve a `CssValue` to a `Vec<TrackSize>` for grid-auto-columns/rows.
-fn resolve_auto_track_list(value: &CssValue, ctx: &ResolveContext) -> Vec<TrackSize> {
-    match value {
-        CssValue::List(items) => items.iter().map(|v| resolve_track_size(v, ctx)).collect(),
-        _ => vec![resolve_track_size(value, ctx)],
-    }
-}
-
-/// Resolve a single `CssValue` to a `TrackSize`.
-fn resolve_track_size(value: &CssValue, ctx: &ResolveContext) -> TrackSize {
-    match value {
-        CssValue::Length(v, LengthUnit::Fr) => TrackSize::Fr(*v),
-        CssValue::Calc(expr) => elidex_plugin::css_resolve::absolute_calc(expr, ctx)
-            .map_or(TrackSize::Auto, |px| TrackSize::Length(px.max(0.))),
-        CssValue::Length(v, unit) => TrackSize::Length(resolve_length(*v, *unit, ctx)),
-        CssValue::Percentage(v) => TrackSize::Percentage(*v),
-        CssValue::Keyword(k) if k == "min-content" => TrackSize::MinMax(
-            Box::new(TrackBreadth::MinContent),
-            Box::new(TrackBreadth::MinContent),
-        ),
-        CssValue::Keyword(k) if k == "max-content" => TrackSize::MinMax(
-            Box::new(TrackBreadth::MaxContent),
-            Box::new(TrackBreadth::MaxContent),
-        ),
-        CssValue::List(items) if items.len() == 3 && items[0].as_keyword() == Some("minmax") => {
-            TrackSize::MinMax(
-                Box::new(resolve_track_breadth(&items[1], ctx)),
-                Box::new(resolve_track_breadth(&items[2], ctx)),
-            )
-        }
-        _ => TrackSize::Auto,
-    }
-}
-
-/// Resolve a single `CssValue` to a `TrackBreadth`.
-fn resolve_track_breadth(value: &CssValue, ctx: &ResolveContext) -> TrackBreadth {
-    match value {
-        CssValue::Length(v, LengthUnit::Fr) => TrackBreadth::Fr(*v),
-        CssValue::Calc(expr) => elidex_plugin::css_resolve::absolute_calc(expr, ctx)
-            .map_or(TrackBreadth::Auto, |px| TrackBreadth::Length(px.max(0.))),
-        CssValue::Length(v, unit) => TrackBreadth::Length(resolve_length(*v, *unit, ctx)),
-        CssValue::Percentage(v) => TrackBreadth::Percentage(*v),
-        CssValue::Keyword(k) if k == "min-content" => TrackBreadth::MinContent,
-        CssValue::Keyword(k) if k == "max-content" => TrackBreadth::MaxContent,
-        _ => TrackBreadth::Auto,
-    }
-}
-
-/// Resolve a `CssValue` to `GridTemplateAreas`.
 fn resolve_template_areas(value: &CssValue) -> GridTemplateAreas {
     match value {
         CssValue::Keyword(k) if k == "none" => GridTemplateAreas::default(),
@@ -372,11 +276,10 @@ mod tests {
     #[test]
     fn grid_template_minmax_resolved() {
         let parent = ComputedStyle::default();
-        let tracks = CssValue::List(vec![CssValue::List(vec![
-            CssValue::Keyword("minmax".to_string()),
+        let tracks = CssValue::List(vec![CssValue::GridMinMax(Box::new([
             CssValue::Length(100.0, LengthUnit::Px),
             CssValue::Length(1.0, LengthUnit::Fr),
-        ])]);
+        ]))]);
         let mut winners: PropertyMap = HashMap::new();
         winners.insert("grid-template-rows", &tracks);
         let ctx = default_ctx();
@@ -485,11 +388,12 @@ mod tests {
         let cols = crate::get_computed("grid-template-columns", &style);
         assert_eq!(
             cols,
-            CssValue::List(vec![
+            CssValue::SpaceList(vec![
                 CssValue::Length(100.0, LengthUnit::Px),
                 CssValue::Length(2.0, LengthUnit::Fr),
             ])
         );
+        assert_eq!(cols.to_css_string(), "100px 2fr");
         let rs = crate::get_computed("grid-row-start", &style);
         assert_eq!(rs, CssValue::Number(3.0));
         let re = crate::get_computed("grid-row-end", &style);

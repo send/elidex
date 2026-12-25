@@ -1,71 +1,37 @@
 //! Align-content and justify-content offset computation (CSS Flexbox §9.4, §9.5).
 
+use elidex_layout_block::content_alignment::{ContentAlignment, ContentDistribution as Dist};
 use elidex_layout_block::total_gap;
-use elidex_plugin::{AlignContent, AlignmentSafety, FlexWrap, JustifyContent};
-
-/// Apply safety fallback for justify-content.
-///
-/// CSS Box Alignment L3 §5.4: when `safe` is specified and free space is negative,
-/// the alignment falls back to `flex-start`.
-pub(crate) fn apply_justify_safety(
-    justify: JustifyContent,
-    free_space: f32,
-    safety: AlignmentSafety,
-) -> JustifyContent {
-    if safety == AlignmentSafety::Safe && free_space < 0.0 {
-        JustifyContent::FlexStart
-    } else {
-        justify
-    }
-}
-
-/// Apply safety fallback for align-content.
-pub(crate) fn apply_align_content_safety(
-    align_content: AlignContent,
-    container_cross: f32,
-    line_cross_sizes: &[f32],
-    gap_cross: f32,
-    safety: AlignmentSafety,
-) -> AlignContent {
-    if safety == AlignmentSafety::Safe {
-        let total: f32 = line_cross_sizes.iter().sum();
-        let total_gap = total_gap(line_cross_sizes.len(), gap_cross);
-        let free = container_cross - total - total_gap;
-        if free < 0.0 {
-            return AlignContent::FlexStart;
-        }
-    }
-    align_content
-}
+use elidex_plugin::{AlignContent, AlignmentSafety, FlexWrap};
 
 /// Compute justify-content start offset and gap.
+///
+/// `free_space` can be negative (§8.2): `Center` and `FlexEnd` then overflow the start edge, and
+/// the distributing values fall back to the start.
 #[allow(clippy::cast_precision_loss)] // item counts are small
-pub(crate) fn compute_justify_offsets(
-    justify: JustifyContent,
-    free_space: f32,
-    count: usize,
-) -> (f32, f32) {
+pub(crate) fn compute_justify_offsets(justify: Dist, free_space: f32, count: usize) -> (f32, f32) {
     if count == 0 {
         return (0.0, 0.0);
     }
     let n = count as f32;
+    let to_distribute = free_space.max(0.0);
     match justify {
-        JustifyContent::FlexStart | JustifyContent::Stretch | JustifyContent::Normal => (0.0, 0.0),
-        JustifyContent::FlexEnd => (free_space, 0.0),
-        JustifyContent::Center => (free_space / 2.0, 0.0),
-        JustifyContent::SpaceBetween => {
+        Dist::Start | Dist::Stretch => (0.0, 0.0),
+        Dist::End => (free_space, 0.0),
+        Dist::Center => (free_space / 2.0, 0.0),
+        Dist::SpaceBetween => {
             if count <= 1 {
                 (0.0, 0.0)
             } else {
-                (0.0, free_space / (n - 1.0))
+                (0.0, to_distribute / (n - 1.0))
             }
         }
-        JustifyContent::SpaceAround => {
-            let gap = free_space / n;
+        Dist::SpaceAround => {
+            let gap = to_distribute / n;
             (gap / 2.0, gap)
         }
-        JustifyContent::SpaceEvenly => {
-            let gap = free_space / (n + 1.0);
+        Dist::SpaceEvenly => {
+            let gap = to_distribute / (n + 1.0);
             (gap, gap)
         }
     }
@@ -84,6 +50,7 @@ pub(crate) fn compute_align_content_offsets(
     line_cross_sizes: &[f32],
     container_cross: f32,
     align_content: AlignContent,
+    safety: AlignmentSafety,
     wrap: FlexWrap,
     gap_cross: f32,
 ) -> AlignContentResult {
@@ -103,35 +70,37 @@ pub(crate) fn compute_align_content_offsets(
 
     let total: f32 = line_cross_sizes.iter().sum();
     let total_cross_gap = total_gap(n, gap_cross);
-    let free = (container_cross - total - total_cross_gap).max(0.0);
+    // Negative free space (§8.4): `Center` and `FlexEnd` overflow the start edge, and the values
+    // that distribute it fall back to the start.
+    let free = container_cross - total - total_cross_gap;
+    let to_distribute = free.max(0.0);
     let nf = n as f32;
+    let align_content =
+        ContentAlignment::Align(align_content).resolve(wrap == FlexWrap::WrapReverse, safety, free);
 
     let mut cursor = match align_content {
-        AlignContent::FlexEnd => free,
-        AlignContent::Center => free / 2.0,
-        AlignContent::SpaceAround => free / (2.0 * nf),
-        AlignContent::SpaceEvenly => free / (nf + 1.0),
-        AlignContent::FlexStart
-        | AlignContent::SpaceBetween
-        | AlignContent::Stretch
-        | AlignContent::Normal => 0.0,
+        Dist::End => free,
+        Dist::Center => free / 2.0,
+        Dist::SpaceAround => to_distribute / (2.0 * nf),
+        Dist::SpaceEvenly => to_distribute / (nf + 1.0),
+        Dist::Start | Dist::SpaceBetween | Dist::Stretch => 0.0,
     };
 
     let gap = match align_content {
-        AlignContent::SpaceBetween => {
+        Dist::SpaceBetween => {
             if n <= 1 {
                 0.0
             } else {
-                free / (nf - 1.0)
+                to_distribute / (nf - 1.0)
             }
         }
-        AlignContent::SpaceAround => free / nf,
-        AlignContent::SpaceEvenly => free / (nf + 1.0),
-        _ => 0.0,
+        Dist::SpaceAround => to_distribute / nf,
+        Dist::SpaceEvenly => to_distribute / (nf + 1.0),
+        Dist::Start | Dist::End | Dist::Center | Dist::Stretch => 0.0,
     };
 
-    let stretch_extra = if matches!(align_content, AlignContent::Stretch | AlignContent::Normal) {
-        free / nf
+    let stretch_extra = if matches!(align_content, Dist::Stretch) {
+        to_distribute / nf
     } else {
         0.0
     };

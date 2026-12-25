@@ -44,14 +44,24 @@ impl Parser<'_> {
         }
 
         // Parse as expression — may reinterpret as arrow params
-        let expr = self.parse_expression();
+        let (expr, trailing_comma) = self.parse_sequence(true);
         let end = self.span();
         let _ = self.expect(&TokenKind::RParen);
 
         // Check for arrow: `(expr) =>`
         if matches!(self.at(), TokenKind::Arrow) && !self.had_newline_before {
+            self.reject_comma_after_rest(expr, trailing_comma);
             let params = self.reinterpret_as_arrow_params(expr);
             return self.parse_arrow_body(params, false, start);
+        }
+
+        // §13.2: only the parameter list reading allows the trailing comma.
+        if let Some(span) = trailing_comma {
+            self.error_at(
+                JsParseErrorKind::UnexpectedToken,
+                "Unexpected trailing comma in parenthesized expression".into(),
+                span,
+            );
         }
 
         // Regular parenthesized expression
@@ -124,20 +134,51 @@ impl Parser<'_> {
             }
         });
 
-        let end = match &body {
-            ArrowBody::Expression(e) => self.exprs.get(*e).span,
-            ArrowBody::Block(stmts) => stmts.last().map_or(start, |s| self.stmts.get(*s).span),
-        };
-
+        // To the end of the body: its `}`, or its closing parenthesis.
+        let span = self.span_from(start);
         self.exprs.alloc(Expr {
             kind: ExprKind::Arrow(Box::new(ArrowFunction {
                 params,
                 body,
                 is_async,
-                span: start.merge(end),
+                span,
             })),
-            span: start.merge(end),
+            span,
         })
+    }
+
+    /// Whether `expr` is an arrow function that is not in parentheses.
+    pub(super) fn is_arrow_function(&self, expr: NodeId<Expr>) -> bool {
+        matches!(self.exprs.get(expr).kind, ExprKind::Arrow(_))
+    }
+
+    /// Report an arrow function where the grammar takes only a
+    /// LeftHandSideExpression or the operand of an operator.
+    pub(super) fn reject_arrow_operand(&mut self, arrow: NodeId<Expr>) {
+        let span = self.exprs.get(arrow).span;
+        self.error_at(
+            JsParseErrorKind::UnexpectedToken,
+            "An arrow function here must be in parentheses".into(),
+            span,
+        );
+    }
+
+    /// A rest parameter is the last thing in a parameter list: no comma follows.
+    fn reject_comma_after_rest(&mut self, expr: NodeId<Expr>, trailing_comma: Option<Span>) {
+        let Some(span) = trailing_comma else {
+            return;
+        };
+        let last = match &self.exprs.get(expr).kind {
+            ExprKind::Sequence(items) => items.last().copied().unwrap_or(expr),
+            _ => expr,
+        };
+        if matches!(self.exprs.get(last).kind, ExprKind::Spread(_)) {
+            self.error_at(
+                JsParseErrorKind::UnexpectedToken,
+                "Unexpected trailing comma after rest parameter".into(),
+                span,
+            );
+        }
     }
 
     /// Reinterpret a parsed expression as arrow function parameters.
@@ -208,16 +249,12 @@ impl Parser<'_> {
                 }
             }
             ExprKind::Paren(inner) => {
-                // V10: parenthesized destructuring patterns are not valid in arrow params
-                if matches!(
-                    self.exprs.get(inner).kind,
-                    ExprKind::Object(_) | ExprKind::Array(_)
-                ) {
-                    self.error(
-                        JsParseErrorKind::InvalidDestructuring,
-                        "Parenthesized destructuring pattern is not allowed".into(),
-                    );
-                }
+                // §14.3.3: a BindingElement is never parenthesized. The parameter
+                // list's own parentheses are consumed before this point.
+                self.error(
+                    JsParseErrorKind::InvalidDestructuring,
+                    "Parenthesized destructuring pattern is not allowed".into(),
+                );
                 self.expr_to_param(inner)
             }
             _ => {
@@ -245,10 +282,16 @@ impl Parser<'_> {
                 return self.parse_async_arrow_or_call(start);
             }
 
+            // `async => x`: `async` is the parameter.
+            if matches!(self.at(), TokenKind::Arrow) {
+                return self.parse_arrow_from_single_param(self.atoms.r#async, start);
+            }
+
+            // `async x =>`. Otherwise `async` is an identifier.
             if let TokenKind::Identifier(name) = *self.at() {
-                let param_start = self.span();
-                self.advance();
-                if matches!(self.at(), TokenKind::Arrow) && !self.had_newline_before {
+                if matches!(self.peek_kind(), TokenKind::Arrow) && !self.peek_had_newline() {
+                    let param_start = self.span();
+                    self.advance();
                     // E4: §15.3 — arrow parameter cannot be eval/arguments/await
                     self.check_reserved_binding(name, "a parameter name");
                     let pat = self.patterns.alloc(Pattern {
@@ -258,14 +301,6 @@ impl Parser<'_> {
                     let params = vec![Param::simple(pat, param_start)];
                     return self.parse_arrow_body(params, true, start);
                 }
-                // H4: Not an arrow — `async` is an identifier, `name` consumed
-                // but no operator between them. Continue `name` as expression for
-                // error recovery (the caller will likely hit a syntax error).
-                let name_expr = self.exprs.alloc(Expr {
-                    kind: ExprKind::Identifier(name),
-                    span: param_start,
-                });
-                return self.continue_expression_from(name_expr);
             }
         }
 
@@ -322,10 +357,11 @@ impl Parser<'_> {
         }
 
         // `async(expr, ...)` — parse as expression, may reinterpret as arrow params
-        let expr = self.parse_expression();
+        let (expr, trailing_comma) = self.parse_sequence(true);
         let _ = self.expect(&TokenKind::RParen);
 
         if matches!(self.at(), TokenKind::Arrow) && !self.had_newline_before {
+            self.reject_comma_after_rest(expr, trailing_comma);
             let params = self.reinterpret_as_arrow_params(expr);
             return self.parse_arrow_body(params, true, start);
         }

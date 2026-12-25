@@ -1,13 +1,22 @@
 //! Insertion order and keyed access after leaving shared shapes.
 use super::{Property, PropertyKey};
-use std::collections::HashMap;
+use hashbrown::HashMap;
 
-/// Positions never escape this storage. Removal leaves a hole so the next
-/// insertion of the same key appears at the end (OrdinaryOwnPropertyKeys).
+/// Positions leave this storage only together with its layout number. Removal
+/// leaves a hole so the next insertion of the same key appears at the end
+/// (OrdinaryOwnPropertyKeys).
 #[derive(Default)]
 pub struct PropertyDictionary {
+    /// Hashes the number of an interned name or a symbol, never the text. A page
+    /// can choose which of those numbers become keys. The hasher is seeded but
+    /// claims no resistance to chosen collisions, so do not use it for strings.
     positions: HashMap<PropertyKey, usize>,
     entries: Vec<Option<(PropertyKey, Property)>>,
+    /// Names this dictionary with the positions its keys have now, for the
+    /// inline caches. 0 until a cache asks, and again after a key gains, loses
+    /// or changes its position, and after [`Self::forget_layout`]. Replacing a
+    /// property leaves it.
+    layout: u64,
 }
 
 impl PropertyDictionary {
@@ -25,6 +34,7 @@ impl PropertyDictionary {
         Self {
             positions: HashMap::with_capacity(len),
             entries: Vec::with_capacity(len),
+            layout: 0,
         }
     }
 
@@ -33,8 +43,46 @@ impl PropertyDictionary {
     }
 
     pub(super) fn get(&self, key: PropertyKey) -> Option<&Property> {
+        self.find(key).map(|(_, p)| p)
+    }
+
+    /// A property and its position.
+    pub(super) fn find(&self, key: PropertyKey) -> Option<(usize, &Property)> {
         let pos = *self.positions.get(&key)?;
-        self.entries[pos].as_ref().map(|(_, p)| p)
+        self.entries[pos].as_ref().map(|(_, p)| (pos, p))
+    }
+
+    /// The property at a position found while [`Self::layout`] was the same.
+    #[inline]
+    pub(super) fn at(&self, position: usize) -> &Property {
+        let entry = self.entries[position].as_ref();
+        &entry.expect("removal clears the layout number").1
+    }
+
+    /// [`Self::at`], to change the property. It keeps its position.
+    #[inline]
+    pub(super) fn at_mut(&mut self, position: usize) -> &mut Property {
+        let entry = self.entries[position].as_mut();
+        &mut entry.expect("removal clears the layout number").1
+    }
+
+    #[inline]
+    pub(super) fn layout(&self) -> u64 {
+        self.layout
+    }
+
+    /// The layout number, taken from `next` if there is none.
+    pub(super) fn assign_layout(&mut self, next: &mut u64) -> u64 {
+        if self.layout == 0 {
+            self.layout = *next;
+            *next += 1;
+        }
+        self.layout
+    }
+
+    /// Make every inline cache filled so far miss, although no key has moved.
+    pub(crate) fn forget_layout(&mut self) {
+        self.layout = 0;
     }
 
     pub(crate) fn get_mut(&mut self, key: PropertyKey) -> Option<&mut Property> {
@@ -43,12 +91,13 @@ impl PropertyDictionary {
     }
 
     pub(crate) fn insert(&mut self, key: PropertyKey, prop: Property) {
-        use std::collections::hash_map::Entry;
+        use hashbrown::hash_map::Entry;
         match self.positions.entry(key) {
             Entry::Occupied(e) => self.entries[*e.get()] = Some((key, prop)),
             Entry::Vacant(e) => {
                 e.insert(self.entries.len());
                 self.entries.push(Some((key, prop)));
+                self.layout = 0;
             }
         }
     }
@@ -58,6 +107,7 @@ impl PropertyDictionary {
             return;
         };
         self.entries[pos] = None;
+        self.layout = 0;
         // Charge compaction to the deletions since the previous rebuild.
         if self.positions.len() <= self.entries.len() / 2 {
             let mut compact = Self::with_capacity(self.positions.len());
@@ -124,6 +174,32 @@ mod tests {
         dict.remove(key(5));
         dict.insert(key(5), data(5));
         check_order(&dict, [3, 6, 7, 4, 5].into_iter());
+    }
+
+    #[test]
+    fn the_layout_number_lasts_until_a_key_moves() {
+        let mut dict: PropertyDictionary = (0..8).map(|i| (key(i), data(i))).collect();
+        let mut next = 1;
+        assert_eq!((dict.layout(), dict.assign_layout(&mut next)), (0, 1));
+        dict.insert(key(3), data(30));
+        *dict.get_mut(key(4)).unwrap() = data(40);
+        dict.remove(key(100));
+        assert_eq!((dict.assign_layout(&mut next), next), (1, 2));
+
+        dict.insert(key(8), data(8));
+        assert_eq!((dict.layout(), dict.assign_layout(&mut next)), (0, 2));
+        for (removed, number) in [(0, 3), (1, 4), (2, 5), (3, 6), (4, 7)] {
+            let before = dict.entries.len();
+            dict.remove(key(removed));
+            assert_eq!(dict.entries.len() < before, removed == 4, "compaction");
+            assert_eq!((dict.layout(), dict.assign_layout(&mut next)), (0, number));
+        }
+        for i in 5..9 {
+            let (position, _) = dict.find(key(i)).unwrap();
+            assert!(
+                matches!(dict.at(position).data_value(), JsValue::Number(x) if x.to_bits() == f64::from(i).to_bits())
+            );
+        }
     }
 
     #[test]

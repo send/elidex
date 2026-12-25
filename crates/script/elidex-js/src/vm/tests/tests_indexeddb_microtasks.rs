@@ -284,14 +284,14 @@ fn a_request_added_by_the_last_microtask_belongs_to_the_transaction() {
         assert_eq!(eval_string(vm, "log.join(',')"), "key1,key2,end,complete");
         vm.eval(
             "globalThis.log = [];
-             const o = indexedDB.open('micro-up', 1);
-             o.onupgradeneeded = (e) => {
+             const up = indexedDB.open('micro-up', 1);
+             up.onupgradeneeded = (e) => {
                  const store = e.target.result.createObjectStore('s');
                  Promise.resolve().then(() => {
                      store.put('v', 1).onsuccess = () => log.push('put');
                  });
              };
-             o.onsuccess = () => log.push('open');",
+             up.onsuccess = () => log.push('open');",
         )
         .unwrap();
         assert_eq!(eval_string(vm, "log.join(',')"), "put,open");
@@ -325,11 +325,12 @@ fn an_unhandled_rejection_and_its_microtasks_stay_outside_a_request_event() {
              r.addEventListener('success', () => { log.push('b'); });",
             format!("a,b,{refused}"),
         ),
-        // In the script that made the request: the event comes after it.
+        // In the script that made the request, which runs in a later task: the
+        // transaction starts in one of its own first (IndexedDB §2.7.1 step 2).
         (
             "s.get(1).onsuccess = () => log.push('a');
              Promise.reject(1);",
-            format!("a,{refused}"),
+            format!("{refused},a"),
         ),
         // Between two requests of one transaction, so that it has not ended.
         (
@@ -355,7 +356,8 @@ fn an_unhandled_rejection_and_its_microtasks_stay_outside_a_request_event() {
 }
 
 /// `commit()` was called before the failed request's event, so the failure aborts the transaction (IndexedDB §5.6 step 5.3). A
-/// listener cannot keep it, not at once and not in a microtask.
+/// listener cannot keep it, not at once and not in a microtask. The transaction's error is the failure's; the request's is a new
+/// `AbortError` (§5.5 step 6.3).
 #[test]
 fn a_failure_while_committing_aborts_though_the_event_is_cancelled() {
     for cancel in [
@@ -366,14 +368,18 @@ fn a_failure_while_committing_aborts_though_the_event_is_cancelled() {
             open_seeded(vm);
             vm.eval(&format!(
                 "const t = db.transaction('s', 'readwrite'), s = t.objectStore('s');
-                 t.onabort = () => log.push('abort');
+                 t.onabort = () => log.push('abort ' + t.error.name);
                  t.oncomplete = () => log.push('complete');
                  s.put(11, 1);
-                 s.add(22, 1).onerror = (e) => {{ {cancel} }};
+                 s.add(22, 1).onerror = (e) => {{ log.push(e.target.error.name); {cancel} }};
                  t.commit();"
             ))
             .unwrap();
-            assert_eq!(eval_string(vm, "log.join(',')"), "cancel,abort", "{cancel}");
+            assert_eq!(
+                eval_string(vm, "log.join(',')"),
+                "AbortError,cancel,abort ConstraintError",
+                "{cancel}"
+            );
             assert_eq!(stored(vm), "10", "{cancel}");
         });
     }
@@ -456,5 +462,58 @@ fn the_result_of_a_callback_survives_a_collection_in_its_microtasks() {
             vm.set_global("result", value);
             assert!(eval_bool(vm, "result.tag === 7"));
         }
+    });
+}
+
+#[test]
+fn deferred_post_does_not_split_request_and_complete() {
+    with_vm(|vm| {
+        open_seeded(vm);
+        vm.eval(
+            "globalThis.phase=0;
+            onmessage=()=>{ phase=3; };
+            const tx=db.transaction('s');
+            tx.objectStore('s').get(1).onsuccess=()=>{
+                phase=1;
+                postMessage(0,'*');
+            };
+            tx.oncomplete=()=>{ if (phase===1) phase=2; };",
+        )
+        .unwrap();
+        assert_eq!(vm.get_global("phase"), Some(JsValue::Number(2.0)));
+        vm.inner.settle_tasks_and_reactions();
+        assert_eq!(vm.get_global("phase"), Some(JsValue::Number(3.0)));
+    });
+}
+
+#[test]
+fn commit_on_inactive_transaction_throws_invalid_state() {
+    with_vm(|vm| {
+        // §4.10 commit() step 1: the transaction must be active.  The second
+        // open's `success` task is queued before `tx` exists, so it runs while
+        // the put is outstanding and after the checkpoint that set `tx`
+        // inactive.  `complete` is logged to tell inactive from finished,
+        // which throws the same exception.
+        vm.eval(
+            "globalThis.__log = [];
+             const open = indexedDB.open('db_commit_inactive', 1);
+             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
+             open.onsuccess = (e) => {
+                 const db = e.target.result;
+                 let tx;
+                 indexedDB.open('db_commit_inactive', 1).onsuccess = () => {
+                     try { tx.commit(); __log.push('no throw'); }
+                     catch (err) { __log.push(err.name); }
+                 };
+                 tx = db.transaction(['s'], 'readwrite');
+                 tx.oncomplete = () => { __log.push('complete'); };
+                 tx.objectStore('s').put('a', 1);
+             };",
+        )
+        .unwrap();
+        assert_eq!(
+            eval_string(vm, "__log.join(',')"),
+            "InvalidStateError,complete"
+        );
     });
 }

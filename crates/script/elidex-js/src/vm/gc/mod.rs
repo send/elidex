@@ -41,6 +41,8 @@
 
 mod collect;
 #[cfg(feature = "engine")]
+mod cssom;
+#[cfg(feature = "engine")]
 mod keepalive;
 #[cfg(feature = "engine")]
 mod prune;
@@ -51,6 +53,8 @@ mod weak;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_root_coverage;
 
 use super::coroutine_types::{FrameCompletion, ReactionOwner, ReactionTarget};
 use super::frame::{CallFrame, FrameKind, HandlerEntry, ThisEnvEdge, Upvalue, UpvalueState};

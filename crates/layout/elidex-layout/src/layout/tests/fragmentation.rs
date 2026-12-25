@@ -104,6 +104,53 @@ fn layout_fragmented_two_fragments_on_overflow() {
     );
 }
 
+/// A page takes no content that is larger than it, by however little. Columns do.
+#[test]
+fn page_has_no_slack_for_content_that_is_too_large() {
+    for (excess, pages) in [(0.0, 1), (1.0 / 128.0, 2)] {
+        let mut dom = EcsDom::new();
+        let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let block = |height| ComputedStyle {
+            display: Display::Block,
+            height,
+            ..Default::default()
+        };
+        dom.world_mut().insert_one(parent, block(Dimension::Auto));
+        for height in [50.0, 50.0 + excess] {
+            let child = dom.create_element_ownerless_fixture("div", Attributes::default());
+            dom.append_child(parent, child);
+            dom.world_mut()
+                .insert_one(child, block(Dimension::Length(height)));
+        }
+        let font_db = FontDatabase::new();
+        let frag = elidex_layout_block::FragmentainerContext {
+            available_block_size: 100.0,
+            fragmentation_type: elidex_layout_block::FragmentationType::Page,
+        };
+        let containing = CssSize::definite(400.0, 100.0);
+        let input = LayoutInput {
+            available_height_if_indefinite: None,
+            basis: elidex_layout_block::PercentageBasis::horizontal(containing),
+            item_context: elidex_layout_block::ItemContext::NormalFlow,
+            assigned: elidex_layout_block::UsedAssignment::default(),
+            containing,
+            offset: Point::ZERO,
+            font_db: &font_db,
+            depth: 0,
+            float_ctx: None,
+            scroll_limits: elidex_layout_block::ScrollLimits::default(),
+            viewport: None,
+            fragmentainer: None,
+            break_token: None,
+            subgrid: None,
+            layout_generation: 0,
+            is_probe: false,
+        };
+        let fragments = layout_fragmented(&mut dom, parent, &input, frag);
+        assert_eq!(fragments.len(), pages, "{excess} too large");
+    }
+}
+
 #[test]
 fn layout_fragmented_forced_break_produces_two_fragments() {
     use elidex_plugin::BreakValue;

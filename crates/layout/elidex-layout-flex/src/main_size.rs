@@ -2,26 +2,28 @@
 //! contributions of the items that it is made of (§9.9.1.1, §9.9.3).
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_layout_block::{block::AxisSizing, clamp_min_max, ItemContext, LayoutInput};
+use elidex_layout_block::{
+    block::AxisSizing, clamp_min_max, ItemContext, LayoutInput, UsedAssignment,
+};
 use elidex_plugin::ComputedStyle;
 
-use super::{algo::LayoutEnv, FlexContext, FlexItem};
+use super::{algo::LayoutEnv, helpers::limit_base_size, FlexContext, FlexItem};
 
-/// How the container gets its inner main size.
+/// How the container gets its inner size on one axis.
 #[derive(Clone, Copy)]
-pub(crate) enum MainSizing {
+pub(crate) enum ContainerSizing {
     /// The size does not depend on the items.
     Known(f32),
-    /// The max-content size, within the container's own minimum and maximum.
-    MaxContent { min: f32, max: f32 },
+    /// The size of the content, within the container's own minimum and maximum.
+    Content { min: f32, max: f32 },
 }
 
-impl MainSizing {
-    /// The used inner main size, for flexing (§9.7) and main-axis alignment (§9.5).
-    pub(crate) fn used(self, max_content: impl FnOnce() -> f32) -> f32 {
+impl ContainerSizing {
+    /// The used inner size. Alignment on the axis uses it, and flexing on the main axis.
+    pub(crate) fn used(self, content: impl FnOnce() -> f32) -> f32 {
         match self {
             Self::Known(size) => size,
-            Self::MaxContent { min, max } => clamp_min_max(max_content(), min, max),
+            Self::Content { min, max } => clamp_min_max(content(), min, max),
         }
     }
 }
@@ -29,7 +31,8 @@ impl MainSizing {
 /// The max-content main size by the numbered steps of §9.9.1.1 (decision D8 of
 /// docs/plans/2026-12-intrinsic-contribution-producer.md: not §9.9.1.2). The inline axis,
 /// `compute_flex_intrinsic`, follows with PR 5 of that plan.
-/// Collapsed items count here, because they also flex.
+/// Collapsed items count in the first round only (§4.4).
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 pub(crate) fn max_content_size(items: &[FlexItem], gap_main: f32) -> f32 {
     let shrink_factor = |item: &FlexItem| f64::from(item.shrink) * f64::from(item.flex_base_size);
     // 1 and 2. The largest desired flex fraction; all the items are in one line.
@@ -69,7 +72,9 @@ pub(crate) fn max_content_size(items: &[FlexItem], gap_main: f32) -> f32 {
             } else {
                 shrink_factor(item)
             };
-            // A zero factor does not flex, also when the fraction is infinite.
+            // A zero factor does not flex, also when the fraction is infinite. A negative
+            // shrink factor (a negative base size) comes only with a fraction of zero, because
+            // a contribution is not negative.
             let flexed = if factor > 0.0 { factor * fraction } else { 0.0 };
             (f64::from(item.flex_base_size) + flexed)
                 .min(f64::from(item.max_main))
@@ -78,32 +83,8 @@ pub(crate) fn max_content_size(items: &[FlexItem], gap_main: f32) -> f32 {
                 + f64::from(item.margin_main)
         })
         .sum();
-    with_gaps(outer, items.len(), gap_main)
-}
-
-/// The size of a line, in the finite range.
-#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-fn with_gaps(outer: f64, items: usize, gap_main: f32) -> f32 {
-    let gaps = f64::from(gap_main) * items.saturating_sub(1) as f64;
+    let gaps = f64::from(gap_main) * items.len().saturating_sub(1) as f64;
     (outer + gaps).min(f64::from(f32::MAX)) as f32
-}
-
-/// The outer final main sizes and the gaps of the longest line.
-pub(crate) fn longest_line(items: &[FlexItem], lines: &[(usize, usize)], gap_main: f32) -> f32 {
-    lines
-        .iter()
-        .map(|&(start, end)| {
-            let outer: f64 = items[start..end]
-                .iter()
-                .map(|item| {
-                    f64::from(item.final_main)
-                        + f64::from(item.pb_main)
-                        + f64::from(item.margin_main)
-                })
-                .sum();
-            with_gaps(outer, end - start, gap_main)
-        })
-        .fold(0.0, f32::max)
 }
 
 /// What one layout at the width of the container tells about the height of an item.
@@ -133,6 +114,15 @@ pub(crate) fn measured(
         }
         let input = LayoutInput {
             item_context: ItemContext::Independent,
+            // The base size and the size of the content ignore the item's limits (§9.2 step 3,
+            // §4.5); `collect_flex_items` and `main_contribution` apply them.
+            assigned: UsedAssignment {
+                limits_by_parent: elidex_plugin::Size {
+                    width: false,
+                    height: true,
+                },
+                ..Default::default()
+            },
             ..LayoutInput::probe(env, basis, ctx.content_width)
         };
         let outcome = env.dispatch.layout(dom, child, &input);
@@ -174,7 +164,7 @@ pub(crate) fn main_contribution(
     let content = measured(cell, dom, item.entity, style, ctx, env)
         .content
         .unwrap_or(item.flex_base_size);
-    let mut size = content.max(preferred.unwrap_or(0.0));
+    let mut size = limit_base_size(content.max(preferred.unwrap_or(0.0)));
     if !grows {
         size = size.min(item.flex_base_size);
     }

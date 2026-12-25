@@ -214,7 +214,11 @@ impl VmInner {
             shape::PropertyAttrs::METHOD,
         );
         let name_sid = self.well_known.selection_global;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            shape::PropertyAttrs::METHOD,
+        );
     }
 
     /// Return the wrapper of the document's one `Selection`
@@ -683,48 +687,19 @@ pub(in crate::vm) fn dispatch_selectionchange_if_pending(vm: &mut VmInner) -> bo
     let type_sid = vm.well_known.selectionchange_event;
 
     // Build a minimal Event (selectionchange is non-bubbling,
-    // non-cancelable, no payload per spec).  Reuse the `event_prototype`
-    // chain directly — no UA-shape fold beyond core9.
-    let event_proto = vm.event_prototype;
-    let event_id = vm.alloc_object(Object {
-        kind: ObjectKind::Event {
-            default_prevented: false,
-            propagation_stopped: false,
-            immediate_propagation_stopped: false,
-            cancelable: false,
-            passive: false,
-            type_sid,
-            bubbles: false,
-            composed: false,
-            composed_path: None,
-        },
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: event_proto,
-        extensible: true,
-    });
-    // Pin the event across dispatch — without rooting, an
-    // alloc-heavy listener could collect it mid-walk.
-    let mut g = vm.push_temp_root(JsValue::Object(event_id));
-    // Install the precomputed core-9 shape so `dispatch_script_event`
-    // can write the target slot at the canonical offset.
-    let core_shape = g
+    // non-cancelable, no payload per spec).
+    let layout = vm
         .precomputed_event_shapes
         .as_ref()
-        .expect("precomputed_event_shapes built during VM init")
+        .expect("registered Event")
         .core;
-    let timestamp_ms = g.start_instant.elapsed().as_secs_f64() * 1000.0;
-    let slots: Vec<PropertyValue> = vec![
-        PropertyValue::Data(JsValue::String(type_sid)),
-        PropertyValue::Data(JsValue::Boolean(false)),
-        PropertyValue::Data(JsValue::Boolean(false)),
-        PropertyValue::Data(JsValue::Number(0.0)),
-        PropertyValue::Data(JsValue::Null), // target — filled by dispatch
-        PropertyValue::Data(JsValue::Null), // currentTarget — filled by dispatch
-        PropertyValue::Data(JsValue::Number(timestamp_ms)),
-        PropertyValue::Data(JsValue::Boolean(false)),
-        PropertyValue::Data(JsValue::Boolean(true)),
-    ];
-    g.define_with_precomputed_shape(event_id, core_shape, slots);
+    let event_id = vm.ua_event(
+        type_sid,
+        super::events::EventInit::default(),
+        layout,
+        Vec::new(),
+    );
+    let mut g = vm.push_temp_root(JsValue::Object(event_id));
     g.dispatched_events.insert(event_id);
     {
         let mut ctx = NativeContext::new_call(&mut g);

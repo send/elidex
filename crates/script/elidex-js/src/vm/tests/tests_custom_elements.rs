@@ -55,11 +55,8 @@ fn run_throws(script: &str) -> String {
     format!("{err:?}")
 }
 
-/// Run `setup` then read back a JS expression. The microtask + CE
-/// reaction drains at the END of `eval`, so callbacks that write to
-/// globals are not visible inside the SAME eval call's return value.
-/// A two-step run lets the `read_expr` evaluate AFTER setup's tail
-/// drain has completed.
+/// Run `setup` then read back a JS expression in a second `eval`, after the
+/// microtask, task and backup-element-queue drains at the end of the first.
 fn run_then_read(setup: &str, read_expr: &str) -> String {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
@@ -409,20 +406,46 @@ fn attribute_changed_callback_skipped_for_unobserved() {
 }
 
 #[test]
-fn observed_attributes_string_primitive_rejected() {
-    // This class has no `attributeChangedCallback`, so HTML §4.13.4
-    // `define` step 14.5 would skip the getter. The VM reads it anyway
-    // (`#11-ce-lifecycle-callbacks-read-once-at-define`). Once conversion
-    // runs, Web IDL §3.2.21 step 1 rejects the primitive string with a
-    // TypeError because it is not an Object.
-    let err = run_throws(
-        "customElements.define('my-el', class extends HTMLElement { \
-             static get observedAttributes() { return 'abc'; } });",
-    );
-    assert!(
-        err.contains("TypeError") && err.contains("observedAttributes"),
-        "string observedAttributes must reject with a TypeError (WebIDL §3.2.21 step 1); got: {err}"
-    );
+fn observed_attributes_that_are_no_sequence_are_rejected() {
+    // Web IDL §3.2.21 step 1: only an Object converts to a sequence.
+    for value in ["'abc'", "null"] {
+        let err = run_throws(&format!(
+            "customElements.define('my-el', class extends HTMLElement {{ \
+                 static get observedAttributes() {{ return {value}; }} \
+                 attributeChangedCallback() {{}} }});"
+        ));
+        assert!(
+            err.contains("TypeError") && err.contains("observedAttributes"),
+            "{value}: {err}"
+        );
+    }
+}
+
+/// HTML §4.13.4 `define` steps 14.1–14.5: the prototype, then each callback
+/// once, then `observedAttributes` if there is an `attributeChangedCallback`.
+#[test]
+fn define_reads_each_callback_once_and_observed_attributes_only_for_its_callback() {
+    let reads = |attribute_changed: &str| {
+        run_then_read(
+            &format!(
+                "globalThis.reads = []; \
+                 class C extends HTMLElement {{ \
+                     static get observedAttributes() {{ reads.push('observed'); return ['a']; }} }} \
+                 [['connectedCallback', () => {{}}], \
+                         ['disconnectedCallback', undefined], ['adoptedCallback', undefined], \
+                         ['attributeChangedCallback', {attribute_changed}]].forEach(([n, f]) => \
+                     Object.defineProperty(C.prototype, n, \
+                         {{ get() {{ reads.push(n.replace('Callback', '')); return f; }} }})); \
+                 customElements.define('my-el', C); \
+                 const e = document.createElement('my-el'); \
+                 document.body.append(e); e.setAttribute('a', 1); e.remove();"
+            ),
+            "reads.join()",
+        )
+    };
+    let callbacks = "connected,disconnected,adopted,attributeChanged";
+    assert_eq!(reads("undefined"), callbacks);
+    assert_eq!(reads("() => {}"), format!("{callbacks},observed"));
 }
 
 // --- upgrade() ----------------------------------------------------
@@ -611,34 +634,115 @@ fn createelement_mixed_case_tag_still_attaches_ce_state() {
 //  that the regular test fixture doesn't provide; gating verified by
 //  inspection of register_globals.)
 
-// --- VM dispatch of non-callable lifecycle properties
+// --- Lifecycle callbacks
 
+/// HTML §4.13.4 `define` step 14.4.2, Web IDL §3.2.19 step 1. The name stays
+/// free.
 #[test]
-fn non_callable_lifecycle_property_does_not_silently_drop_subsequent_callbacks() {
-    // HTML §4.13.4 `define` step 14.4.2 and Web IDL §3.2.19 step 1
-    // would reject the number at definition time. The VM checks at
-    // dispatch instead (`#11-ce-lifecycle-callbacks-read-once-at-define`).
-    // This test verifies that the sibling callback still runs.
+fn define_rejects_a_lifecycle_callback_that_is_no_function() {
+    for value in ["42", "null", "{}"] {
+        let out = run_then_read(
+            &format!(
+                "class Broken extends HTMLElement {{}} \
+                 Broken.prototype.disconnectedCallback = {value}; \
+                 try {{ customElements.define('my-el', Broken); }} \
+                 catch (e) {{ globalThis.name1 = e.name; }} \
+                 globalThis.free = customElements.get('my-el') === undefined;"
+            ),
+            "name1 + ' ' + free",
+        );
+        assert_eq!(out, "TypeError true", "{value}");
+    }
+}
+
+/// HTML §4.13.4 `define` steps 2–4 and 7 come before the reads of step 14.
+#[test]
+fn a_refused_define_reads_nothing_from_the_constructor() {
+    for (name, constructor, options, expected) in [
+        ("nohyphen", "C", "{}", "SyntaxError"),
+        ("us-ed", "C", "{}", "NotSupportedError"),
+        ("my-el", "Used", "{}", "NotSupportedError"),
+        ("my-el", "C", "{ extends: 'p' }", "NotSupportedError"),
+    ] {
+        let out = run_then_read(
+            &format!(
+                "globalThis.log = []; \
+                 class Used extends HTMLElement {{}} customElements.define('us-ed', Used); \
+                 const spy = (o, n) => Object.defineProperty(o, n, \
+                     {{ get() {{ log.push(n); return () => {{}}; }} }}); \
+                 class C extends HTMLElement {{}} \
+                 [C, Used].forEach((c) => {{ spy(c, 'observedAttributes'); \
+                     ['connected', 'disconnected', 'adopted', 'attributeChanged'].forEach((n) => \
+                         spy(c.prototype, n + 'Callback')); }}); \
+                 try {{ customElements.define('{name}', {constructor}, {options}); }} \
+                 catch (e) {{ log.push(e.name); }}"
+            ),
+            "log.join()",
+        );
+        assert_eq!(out, expected, "{name} {constructor} {options}");
+    }
+}
+
+/// HTML §4.13.4 `define` steps 8, 9 and 14: an exception of a getter leaves no
+/// definition and clears *element definition is running*; a `define()` inside a
+/// getter is refused, and the outer one goes on.
+#[test]
+fn a_getter_that_throws_or_defines_leaves_define_usable() {
+    for (class, expected) in [
+        (
+            "class C extends HTMLElement { static get observedAttributes() { throw Error('g'); } \
+             attributeChangedCallback() {} }",
+            "Error,free,ok",
+        ),
+        (
+            "class C extends HTMLElement {} \
+             Object.defineProperty(C.prototype, 'adoptedCallback', { get() { throw Error('g'); } });",
+            "Error,free,ok",
+        ),
+        (
+            "class C extends HTMLElement {} \
+             Object.defineProperty(C.prototype, 'adoptedCallback', { get() { \
+                 try { customElements.define('in-ner', class extends HTMLElement {}); } \
+                 catch (e) { log.push(e.name); } } });",
+            "NotSupportedError,defined,ok",
+        ),
+    ] {
+        let out = run_then_read(
+            &format!(
+                "globalThis.log = []; {class} \
+                 try {{ customElements.define('my-el', C); }} catch (e) {{ log.push(e.name); }} \
+                 log.push(customElements.get('my-el') === C ? 'defined' : 'free'); \
+                 const D = class extends HTMLElement {{}}; customElements.define('in-ner', D); \
+                 log.push(customElements.get('in-ner') === D ? 'ok' : 'lost');"
+            ),
+            "log.join()",
+        );
+        assert_eq!(out, expected, "{class}");
+    }
+}
+
+/// The callbacks are those that `define()` read.
+#[test]
+fn a_change_of_the_prototype_after_define_changes_no_callback() {
     let out = run_then_read(
-        "globalThis.__log = []; \
-         class BrokenEl extends HTMLElement {} \
-         BrokenEl.prototype.connectedCallback = 42; \
-         class GoodEl extends HTMLElement { connectedCallback() { globalThis.__log.push('good'); } } \
-         customElements.define('broken-el', BrokenEl); \
-         customElements.define('good-el', GoodEl); \
-         document.body.appendChild(document.createElement('broken-el')); \
-         document.body.appendChild(document.createElement('good-el'));",
-        "globalThis.__log.join(',');",
+        "globalThis.log = []; \
+         class C extends HTMLElement { connectedCallback() { log.push('in'); } } \
+         customElements.define('my-el', C); \
+         C.prototype.connectedCallback = () => log.push('new in'); \
+         C.prototype.disconnectedCallback = () => log.push('new out'); \
+         const e = document.createElement('my-el'); \
+         document.body.append(e); e.remove(); \
+         delete C.prototype.connectedCallback; document.body.append(e);",
+        "log.join()",
     );
-    assert_eq!(out, "good");
+    assert_eq!(out, "in,in");
 }
 
 #[test]
 fn absent_lifecycle_callbacks_are_silent_noop() {
     // HTML §4.13.4 `define` steps 14.3–14.4 leave an absent callback
     // null. HTML §4.13.7 “enqueue a custom element callback reaction”
-    // step 4 then skips it. The VM checks at dispatch. This test checks
-    // which callbacks run, without inspecting stderr.
+    // step 4 then queues nothing.
     let out = run_then_read(
         "globalThis.__log = []; \
          class MyEl extends HTMLElement { \
@@ -771,6 +875,8 @@ fn replace_child_fires_disconnected_for_replaced_element() {
 
 mod html_element;
 mod mutation_delivery;
+mod native_exit;
+mod upgrade_reactions;
 
 #[test]
 fn attribute_key_observed_names_are_exact_during_upgrade_and_mutation() {

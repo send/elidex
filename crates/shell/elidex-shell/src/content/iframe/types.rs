@@ -58,6 +58,11 @@ pub enum BrowserToIframe {
         /// New height in logical pixels.
         height: f32,
     },
+    /// The user activation of the tree was consumed (HTML §6.4.2).
+    ConsumeUserActivation,
+    /// Ask whether the Window has transient activation.
+    #[cfg(test)]
+    TestTransientActivation(crossbeam_channel::Sender<bool>),
     /// Stimulate the child Window listener in visibility tests only.
     #[cfg(test)]
     TestWindowMessage {
@@ -80,6 +85,9 @@ pub enum IframeToBrowser {
         display_list: DisplayList,
         needs_animation_frame: bool,
     },
+    /// The document of this generation has run its initial scripts: it has
+    /// finished loading.
+    DocumentLoaded(crate::DocumentGeneration),
 }
 
 // ---------------------------------------------------------------------------
@@ -147,6 +155,14 @@ pub struct IframeEntry {
 }
 
 impl IframeEntry {
+    /// The generation of the frame's document.
+    pub(in crate::content) fn document_generation(&self) -> crate::DocumentGeneration {
+        match &self.handle {
+            IframeHandle::InProcess(ip) => ip.pipeline.generation,
+            IframeHandle::OutOfProcess(oop) => oop.generation,
+        }
+    }
+
     pub(in crate::content) fn is_current(
         &self,
         dom: &elidex_ecs::EcsDom,
@@ -166,8 +182,17 @@ pub struct IframeLoadContext<'a> {
     pub(super) transition_generation: &'a std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Security origin of the parent document.
     pub parent_origin: &'a SecurityOrigin,
-    /// URL of the parent document (for relative URL resolution).
-    pub parent_url: Option<url::Url>,
+    /// The referrer source of the parent document (Referrer Policy §8.3 step 3,
+    /// "client", steps 2.3 and 2.4), from which a frame's `document.referrer` is
+    /// computed. A `srcdoc` document takes it as its referrer source.
+    pub parent_referrer_source: Option<url::Url>,
+    /// The parent document's API base URL as the navigation started, for
+    /// relative URL resolution. An `about:blank` or `about:srcdoc` document
+    /// takes it as its about base URL.
+    pub creator_base_url: url::Url,
+    /// The top-level creation URL of the parent document's environment, which
+    /// the frame's Document takes.
+    pub top_level_creation_url: url::Url,
     /// Shared font database.
     pub font_db: &'a std::sync::Arc<elidex_text::FontDatabase>,
     /// Network handle for communicating with the Network Process broker.

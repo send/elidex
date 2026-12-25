@@ -1,11 +1,26 @@
 //! Native RegExp.prototype methods.
 //!
 //! All regex matching operates on WTF-16 code unit slices (the VM's native
-//! string representation) via `regress::Regex::find_from_utf16`. This avoids
+//! string representation), decoding surrogate pairs only in Unicode mode. This avoids
 //! UTF-8 ↔ UTF-16 round-trip conversions and ensures that `lastIndex`,
 //! `.index`, and capture ranges are correct UTF-16 code unit indices.
 
+mod accessors;
+mod constructor;
+pub(super) mod iteration;
+pub(super) mod protocol;
+pub(super) use accessors::ordinary_flags;
+
 use super::value::{JsValue, NativeContext, ObjectKind, PropertyKey, VmError};
+
+#[cfg(test)]
+thread_local! { pub(super) static SUBJECT_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+pub(super) fn copy_subject(ctx: &NativeContext<'_>, id: super::value::StringId) -> Vec<u16> {
+    #[cfg(test)]
+    SUBJECT_COPIES.set(SUBJECT_COPIES.get() + 1);
+    ctx.get_u16(id).to_vec()
+}
 
 /// Helper: intern a WTF-16 sub-slice.
 fn intern_u16_range(
@@ -16,6 +31,23 @@ fn intern_u16_range(
     ctx.vm.strings.intern_utf16(&units[range.start..range.end])
 }
 
+fn find_from(
+    ctx: &NativeContext<'_>,
+    id: super::value::ObjectId,
+    subject: &[u16],
+    start: usize,
+    unicode: bool,
+) -> Result<Option<regress::Match>, VmError> {
+    let ObjectKind::RegExp { compiled, .. } = &ctx.get_object(id).kind else {
+        return Err(VmError::type_error("not a RegExp"));
+    };
+    Ok(if unicode {
+        compiled.find_from_utf16(subject, start).next()
+    } else {
+        compiled.find_from_ucs2(subject, start).next()
+    })
+}
+
 /// Run a regex match on a WTF-16 subject, handling lastIndex for g/y flags.
 pub(super) fn run_regexp(
     ctx: &mut NativeContext<'_>,
@@ -23,11 +55,15 @@ pub(super) fn run_regexp(
     subject: &[u16],
 ) -> Result<Option<regress::Match>, VmError> {
     // Extract flags.
-    let (is_global, is_sticky) = {
+    let (is_global, is_sticky, unicode) = {
         let obj = ctx.get_object(obj_id);
         if let ObjectKind::RegExp { flags, .. } = &obj.kind {
-            let f = ctx.vm.strings.get_utf8(*flags);
-            (f.contains('g'), f.contains('y'))
+            let f = ctx.get_u16(*flags);
+            (
+                f.contains(&u16::from(b'g')),
+                f.contains(&u16::from(b'y')),
+                super::regexp_compile::code_points(f),
+            )
         } else {
             return Err(VmError::type_error("not a RegExp"));
         }
@@ -58,13 +94,8 @@ pub(super) fn run_regexp(
         0
     };
 
-    // Run the compiled regex on WTF-16 data.
     let found = {
-        let obj = ctx.get_object(obj_id);
-        let ObjectKind::RegExp { ref compiled, .. } = obj.kind else {
-            return Err(VmError::type_error("not a RegExp"));
-        };
-        let m = compiled.find_from_utf16(subject, start).next();
+        let m = find_from(ctx, obj_id, subject, start, unicode)?;
         if is_sticky {
             m.filter(|m| m.start() == start)
         } else {
@@ -93,7 +124,7 @@ pub(super) fn native_regexp_test(
     };
     let arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::coerce::to_string(ctx.vm, arg)?;
-    let subject = ctx.vm.strings.get(sid).to_vec();
+    let subject = copy_subject(ctx, sid);
 
     let found = run_regexp(ctx, obj_id, &subject)?;
     Ok(JsValue::Boolean(found.is_some()))
@@ -111,17 +142,68 @@ pub(super) fn native_regexp_exec(
     };
     let arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::coerce::to_string(ctx.vm, arg)?;
-    let subject = ctx.vm.strings.get(sid).to_vec();
+    let subject = copy_subject(ctx, sid);
 
-    let Some(m) = run_regexp(ctx, obj_id, &subject)? else {
+    exec_on_subject(ctx, obj_id, &subject, sid)
+}
+
+/// The replacement loop already owns a stable copy of the input.
+pub(super) fn exec_on_subject(
+    ctx: &mut NativeContext<'_>,
+    obj_id: super::value::ObjectId,
+    subject: &[u16],
+    sid: super::value::StringId,
+) -> Result<JsValue, VmError> {
+    let Some(m) = run_regexp(ctx, obj_id, subject)? else {
         return Ok(JsValue::Null);
     };
 
+    build_match_result(ctx, subject, &m, sid)
+}
+
+/// RegExpBuiltinExec (§22.2.7.2 steps 30–34).
+pub(super) fn named_groups(
+    ctx: &mut NativeContext<'_>,
+    subject: &[u16],
+    m: &regress::Match,
+) -> JsValue {
+    use super::value::{Object, PropertyStorage, PropertyValue};
+    let mut groups = m.named_groups().peekable();
+    if groups.peek().is_none() {
+        return JsValue::Undefined;
+    }
+    let id = ctx.alloc_object(Object {
+        kind: ObjectKind::Ordinary,
+        storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
+        prototype: None,
+        extensible: true,
+    });
+    for (name, range) in groups {
+        let key = PropertyKey::String(ctx.intern(name));
+        let value = range.map_or(JsValue::Undefined, |r| {
+            JsValue::String(ctx.intern_utf16(&subject[r]))
+        });
+        ctx.vm.define_shaped_property(
+            id,
+            key,
+            PropertyValue::Data(value),
+            super::shape::PropertyAttrs::DATA,
+        );
+    }
+    JsValue::Object(id)
+}
+
+pub(super) fn build_match_result(
+    ctx: &mut NativeContext<'_>,
+    subject: &[u16],
+    m: &regress::Match,
+    sid: super::value::StringId,
+) -> Result<JsValue, VmError> {
     // Build result array: [full_match, ...groups]
-    let mut elements = vec![JsValue::String(intern_u16_range(ctx, &subject, &m.range))];
+    let mut elements = vec![JsValue::String(intern_u16_range(ctx, subject, &m.range))];
     for group in &m.captures {
         match group {
-            Some(range) => elements.push(JsValue::String(intern_u16_range(ctx, &subject, range))),
+            Some(range) => elements.push(JsValue::String(intern_u16_range(ctx, subject, range))),
             None => elements.push(JsValue::Undefined),
         }
     }
@@ -145,6 +227,16 @@ pub(super) fn native_regexp_exec(
         super::shape::PropertyAttrs::DATA,
     );
 
+    let mut roots = ctx.vm.push_stack_scope();
+    roots.stack.push(JsValue::Object(arr_id));
+    let groups = named_groups(&mut NativeContext::new_call(&mut roots), subject, m);
+    let key = PropertyKey::String(roots.well_known.groups);
+    roots.define_shaped_property(
+        arr_id,
+        key,
+        super::value::PropertyValue::Data(groups),
+        super::shape::PropertyAttrs::DATA,
+    );
     Ok(JsValue::Object(arr_id))
 }
 
@@ -158,13 +250,11 @@ pub(super) fn native_regexp_to_string(
             "RegExp.prototype.toString called on non-object",
         ));
     };
-    let (pattern_sid, flags_sid) = {
-        let obj = ctx.get_object(obj_id);
-        let ObjectKind::RegExp { pattern, flags, .. } = &obj.kind else {
-            return Err(VmError::type_error("not a RegExp"));
-        };
-        (*pattern, *flags)
-    };
+    // ECMA-262 §22.2.6.17. Read and convert source before reading flags.
+    let source = ctx.get_property_value(obj_id, PropertyKey::String(ctx.vm.well_known.source))?;
+    let pattern_sid = ctx.to_string_val(source)?;
+    let flags = ctx.get_property_value(obj_id, PropertyKey::String(ctx.vm.well_known.flags))?;
+    let flags_sid = ctx.to_string_val(flags)?;
     // Build `/<pattern>/<flags>` in WTF-16 so the pattern source's lone
     // surrogates are preserved.
     let mut units: Vec<u16> = Vec::new();

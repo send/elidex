@@ -8,6 +8,9 @@ mod formatting;
 pub mod hit_test;
 mod intrinsic;
 mod layout;
+mod rendered_text;
+
+pub use rendered_text::{rendered_text_items, RenderedTextItem};
 
 // Re-export shared types and utilities from subcrates.
 pub use elidex_layout_block::helpers::geometry_applies;
@@ -20,5 +23,5 @@ pub use hit_test::{hit_test, hit_test_with_scroll, HitTestQuery, HitTestResult};
 pub use layout::{
     dispatch_layout_child, document_to_print, layout_fragmented, layout_fragmented_with_tokens,
     layout_page_entry, layout_paged, layout_pages_with_tokens, layout_tree, principal_flow,
-    PageFragment, ScreenViewport, MAX_FRAGMENTS,
+    screen_content_extent, PageFragment, ScreenViewport, MAX_FRAGMENTS,
 };

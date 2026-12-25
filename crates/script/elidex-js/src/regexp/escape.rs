@@ -14,7 +14,7 @@ impl RegExpParser<'_> {
         if self.peek() == Some('{') {
             self.advance();
             let mut val = 0u32;
-            let mut count = 0u32;
+            let mut has_digit = false;
             let mut found_close = false;
             while let Some(c) = self.peek() {
                 if c == '}' {
@@ -23,19 +23,15 @@ impl RegExpParser<'_> {
                     break;
                 }
                 if let Some(d) = hex_val(c) {
-                    // M4: limit to 6 hex digits (max valid codepoint 10FFFF)
-                    if count >= 6 {
-                        val = u32::MAX;
-                    } else {
-                        val = val * 16 + d;
-                    }
-                    count += 1;
+                    // CodePoint bounds the value, including for zero-padded input.
+                    has_digit = true;
+                    val = val.saturating_mul(16).saturating_add(d);
                     self.advance();
                 } else {
                     break;
                 }
             }
-            if !found_close || count == 0 {
+            if !found_close || !has_digit {
                 return None;
             }
             Some(val)
@@ -194,6 +190,13 @@ impl RegExpParser<'_> {
                 EscapeKind::Unicode(char::from_u32(val).unwrap_or('\u{FFFD}'))
             }
             _ => {
+                // §22.2.1 IdentityEscape[~UnicodeMode] excludes UnicodeIDContinue.
+                if self.validate_core
+                    && icu_properties::CodePointSetData::new::<icu_properties::props::IdContinue>()
+                        .contains(c)
+                {
+                    return Err(self.err("Invalid identity escape"));
+                }
                 // A20: in unicode mode, only SyntaxCharacter and `/` may be identity-escaped
                 if self.is_unicode() && !is_regexp_syntax_char(c) && c != '/' {
                     return Err(
@@ -286,7 +289,7 @@ impl RegExpParser<'_> {
 }
 
 /// A20: `SyntaxCharacter` set per ES spec 12.8.5.1
-fn is_regexp_syntax_char(c: char) -> bool {
+pub(crate) fn is_regexp_syntax_char(c: char) -> bool {
     matches!(
         c,
         '^' | '$' | '\\' | '.' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|'

@@ -7,7 +7,10 @@
 use crate::bytecode::compiled::CompiledFunction;
 
 use super::frame::Upvalue;
-use super::value::{FuncId, JsValue, Object, ObjectId, StringId, UpvalueId, VmError};
+use super::shape::PropertyAttrs;
+use super::value::{
+    FuncId, JsValue, Object, ObjectId, PropertyValue, StringId, UpvalueId, VmError,
+};
 use super::{host_data, Vm};
 
 impl Vm {
@@ -92,11 +95,6 @@ impl Vm {
     #[inline]
     pub fn get_object_mut(&mut self, id: ObjectId) -> &mut Object {
         self.inner.get_object_mut(id)
-    }
-
-    /// Register a compiled function in the VM, returning its `FuncId`.
-    pub fn register_function(&mut self, func: CompiledFunction) -> FuncId {
-        self.inner.register_function(func)
     }
 
     /// Get a reference to a compiled function.
@@ -224,6 +222,8 @@ impl Vm {
                 return;
             };
             unsafe { hd.bind(session, dom, document) };
+            let next = &mut hd.session().cssom_next_rule_id;
+            *next = (*next).max(self.inner.next_cssom_id);
             // Resolve the Window ECS entity backing `globalThis`.
             // First bind allocates via `dom().create_window_root()`;
             // subsequent binds reuse the stored entity so identity
@@ -283,12 +283,12 @@ impl Vm {
             hd.live_range_registry = registry;
             let node_iter = elidex_dom_api::NodeIteratorAdjuster::new(iter_shared);
             // D-17 `#11-custom-elements-vm`: clone the HostData-owned
-            // `Arc<Mutex<>>` handles for the CE registry + reaction
-            // queue so the consumer's `handle` writes land in the same
+            // handles for the CE registry + element queues so the
+            // consumer's `handle` writes land in the same
             // state that the `customElements.*` natives read.
             let custom_elements = elidex_custom_elements::CustomElementReactionConsumer::new(
                 std::sync::Arc::clone(&hd.ce_registry),
-                std::sync::Arc::clone(&hd.ce_reaction_queue),
+                std::sync::Arc::clone(&hd.ce_element_queues),
             );
             // D-31: typed `ConsumerDispatcher` replaces the v4-era
             // `MutationBridge` 2-consumer composer (the
@@ -298,11 +298,16 @@ impl Vm {
             // authoritative 7-field list (live_range → node_iter →
             // base_url → form_control → event_handler_attrs → canvas
             // → custom_elements).
+            let (removals, handlers) =
+                elidex_script_session::EventHandlerAttributeConsumer::new_pair(
+                    self.inner.spec_level_policy,
+                );
+            hd.handler_removals = removals;
             let mut dispatcher = crate::vm::consumer_dispatcher::ConsumerDispatcher::new(
                 live_range,
                 node_iter,
                 custom_elements,
-                self.inner.spec_level_policy,
+                handlers,
             );
             // D-31 init pass: pre-bind tree state (e.g. parser-
             // created `<base href>`) never went through
@@ -353,12 +358,12 @@ impl Vm {
                 *entity_bits = target_bits;
             }
         }
-        // Refresh the `document` global so JS code (and listener
-        // bodies) sees the just-bound document entity.  Wrapper
-        // identity is preserved across bind/unbind cycles via
-        // `HostData::wrapper_cache` — repeated binds with the
-        // same document entity return the same ObjectId.
-        self.install_document_global();
+        // What the `document` getter answers from now on. Wrapper identity is
+        // preserved across bind/unbind cycles via `HostData::wrapper_cache` —
+        // repeated binds with the same document entity return the same
+        // ObjectId. A bind writes no property of the global object.
+        let wrapper = self.inner.create_element_wrapper(document);
+        self.inner.associated_document = Some(wrapper);
 
         // S5-2 (Codex R6-D): seed the VisualViewport producer's diff prior to the
         // load-time viewport on the FIRST bind — BEFORE any resize turn mutates
@@ -405,6 +410,8 @@ impl Vm {
                 return;
             };
             unsafe { hd.bind(session, dom, document) };
+            let next = &mut hd.session().cssom_next_rule_id;
+            *next = (*next).max(self.inner.next_cssom_id);
             let we = if let Some(e) = hd.dom().worker_scope_entity() {
                 e
             } else {
@@ -720,11 +727,8 @@ impl Vm {
         // installs onto empty state, so this is a defensive no-op there; it
         // makes a mid-session swap safe rather than connection-stranding.
         if let Some(old) = self.inner.idb_backend.take() {
-            for state in self.inner.idb_transaction_states.values_mut() {
-                if let Some(mut txn) = state.backend_txn.take() {
-                    let _ = txn.abort(old.conn());
-                }
-            }
+            // As in `unbind`: a deletion asked of the old backend happens there.
+            self.inner.idb_roll_back_and_delete(&old);
             // Abort still-pending requests IN PLACE (Done + AbortError) rather
             // than dropping their state: a held `IDBRequest` wrapper must not
             // hang at `readyState === 'pending'` forever once its backend is
@@ -733,20 +737,19 @@ impl Vm {
             self.inner.abort_pending_idb_requests(
                 "IndexedDB backend replaced while a request was pending",
             );
-            // The transaction / database / store / key-range / index / cursor
+            // The transaction / database / store / index / cursor
             // stores are connection-scoped and have no meaning against the new
             // backend.
             self.inner.idb_transaction_states.clear();
             self.inner.idb_database_states.clear();
             self.inner.idb_object_store_states.clear();
-            self.inner.idb_key_range_states.clear();
             self.inner.idb_index_states.clear();
             self.inner.idb_cursor_states.clear();
         }
         self.inner.idb_backend = Some(backend);
     }
 
-    /// Install a new global variable.
+    /// Define a property of the global object ([`Vm::set_global_checked`]).
     ///
     /// Reusing a name is normally a bug — shell host globals and JS-visible
     /// built-ins must not collide — so this convenience method ignores any
@@ -756,16 +759,27 @@ impl Vm {
         let _ = self.set_global_checked(name, value);
     }
 
-    /// Install a new global variable and return the previous value, if any.
+    /// Define a writable, enumerable, configurable data property of the global
+    /// object and return the value of the own data property it replaces, if
+    /// any. Does nothing for a new name once script has made the global object
+    /// non-extensible.
     pub fn set_global_checked(&mut self, name: &str, value: JsValue) -> Option<JsValue> {
         let id = self.inner.strings.intern(name);
-        self.inner.globals.insert(id, value)
+        let previous = self.inner.own_global_data(id);
+        self.inner
+            .define_global_property(id, PropertyValue::Data(value), PropertyAttrs::DATA);
+        previous
     }
 
-    /// Get a global variable.
+    /// The value of a global name: a top-level `let`, `const` or `class`, or an
+    /// own data property of the global object. `None` for an absent name, for a
+    /// declaration that has not run and for an accessor, whose getter is not run.
     pub fn get_global(&self, name: &str) -> Option<JsValue> {
         let sid = self.inner.strings.lookup(name)?;
-        self.inner.globals.get(&sid).copied()
+        if self.inner.global_declarative.position(sid).is_some() {
+            return self.inner.global_declarative.initialized(sid);
+        }
+        self.inner.own_global_data(sid)
     }
 }
 

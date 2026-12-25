@@ -60,8 +60,7 @@
 //! **no-setter RO accessor on `Window.prototype`** whose getter returns the
 //! cached singleton `ObjectId`,
 //! giving it the same treatment its sibling `[Replaceable]` Window
-//! attrs (`innerWidth` / `scrollX` / `devicePixelRatio`) already use — replacing
-//! the anomalous writable `globals.insert`. (Proper `[Replaceable]`
+//! attrs (`innerWidth` / `scrollX` / `devicePixelRatio`) already use. (Proper `[Replaceable]`
 //! value-shadowing is implemented for NONE of the family → deferred engine-wide,
 //! `#11-window-platform-object-rigor-engine-wide`.) The singleton is cached in
 //! `VmInner::visual_viewport_instance` (rooted via the GC proto-roots, SameObject
@@ -179,7 +178,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let ctor_name = self.strings.intern("VisualViewport");
-        self.globals.insert(ctor_name, JsValue::Object(ctor));
+        self.define_global_property(
+            ctor_name,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     /// Return the cached `VisualViewport` singleton, allocating it on the first
@@ -343,11 +346,11 @@ fn fire_vv_event(
     target: ObjectId,
     event_type: &str,
     init: EventInit,
-    shape: super::super::shape::ShapeId,
+    shape: super::event_shapes::EventLayout,
 ) {
     let type_sid = ctx.vm.strings.intern(event_type);
     let payload: Vec<PropertyValue> = Vec::new();
-    let _ = fire_vm_event(ctx, target, type_sid, init, shape, None, payload);
+    let _ = fire_vm_event(ctx, target, type_sid, init, shape, payload);
 }
 
 /// `VisualViewport`'s value-derived RO accessors (CSSOM-View §12.1). Each reads

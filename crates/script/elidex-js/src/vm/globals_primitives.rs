@@ -53,14 +53,11 @@ impl VmInner {
             ("trim", native_string_trim),
             ("trimStart", native_string_trim_start),
             ("trimEnd", native_string_trim_end),
-            ("trimLeft", native_string_trim_start),
-            ("trimRight", native_string_trim_end),
             ("repeat", native_string_repeat),
             ("padStart", native_string_pad_start),
             ("padEnd", native_string_pad_end),
             ("concat", native_string_concat),
             ("replaceAll", native_string_replace_all),
-            ("split", native_string_split),
             ("startsWith", native_string_starts_with),
             ("endsWith", native_string_ends_with),
             ("replace", native_string_replace),
@@ -71,6 +68,9 @@ impl VmInner {
             // Register each method with its own name and the shared Rust callback.
             ("toString", native_string_value_of),
         ]);
+        #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+        self.install_legacy_string_methods(proto_id);
+
         // String.prototype[Symbol.iterator] = native_string_iterator
         let iter_fn_id = self.create_native_function("[Symbol.iterator]", native_string_iterator);
         let sym_iter_key = PropertyKey::Symbol(self.well_known_symbols.iterator);
@@ -88,6 +88,43 @@ impl VmInner {
             super::natives_string::native_string_constructor,
         );
         self.wire_constructor_global("String", ctor_id, proto_id);
+        for (target, name, func, arity) in [
+            (
+                proto_id,
+                "at",
+                super::natives_string::native_string_at as NativeFn,
+                1,
+            ),
+            (
+                proto_id,
+                "isWellFormed",
+                super::natives_string::native_string_is_well_formed,
+                0,
+            ),
+            (
+                proto_id,
+                "toWellFormed",
+                super::natives_string::native_string_to_well_formed,
+                0,
+            ),
+            (
+                proto_id,
+                "matchAll",
+                super::natives_regexp::protocol::native_string_match_all,
+                1,
+            ),
+            (proto_id, "split", native_string_split, 2),
+            (ctor_id, "raw", super::natives_string::native_string_raw, 1),
+        ] {
+            let id = self.create_native_with_arity(name, func, arity);
+            let key = PropertyKey::String(self.strings.intern(name));
+            self.define_shaped_property(
+                target,
+                key,
+                PropertyValue::Data(JsValue::Object(id)),
+                PropertyAttrs::METHOD,
+            );
+        }
 
         // String.fromCharCode / String.fromCodePoint — static methods on constructor
         let from_char_code_fn =
@@ -110,6 +147,42 @@ impl VmInner {
         );
     }
 
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    fn install_legacy_string_methods(&mut self, proto_id: super::value::ObjectId) {
+        use elidex_plugin::EsSpecLevel;
+        if self
+            .spec_level_policy
+            .installs_es(EsSpecLevel::LegacySemantics)
+        {
+            let id = self.create_native_with_arity(
+                "substr",
+                super::natives_string_ext::native_string_substr,
+                2,
+            );
+            let key = PropertyKey::String(self.strings.intern("substr"));
+            self.define_shaped_property(
+                proto_id,
+                key,
+                PropertyValue::Data(JsValue::Object(id)),
+                PropertyAttrs::METHOD,
+            );
+        }
+        if self.spec_level_policy.installs_es(EsSpecLevel::AnnexB) {
+            // ECMA-262 B.2.2.14–15 require the original function objects.
+            for (alias, name) in [("trimLeft", "trimStart"), ("trimRight", "trimEnd")] {
+                let key = PropertyKey::String(self.strings.intern(name));
+                let (value, attrs) = self
+                    .get_object(proto_id)
+                    .storage
+                    .get(key, &self.shapes)
+                    .expect("trim method installed above");
+                let value = *value;
+                let key = PropertyKey::String(self.strings.intern(alias));
+                self.define_shaped_property(proto_id, key, value, attrs);
+            }
+        }
+    }
+
     pub(super) fn register_number_prototype(&mut self) {
         let proto_id = self.create_object_with_methods(&[
             ("toString", native_number_to_string),
@@ -127,6 +200,20 @@ impl VmInner {
             super::natives_number::native_number_constructor,
         );
         self.wire_constructor_global("Number", ctor_id, proto_id);
+
+        // ECMA-262 §21.1.2.12–13: copy the original functions before user code runs.
+        for name in ["parseFloat", "parseInt"] {
+            let key = self.strings.intern(name);
+            let value = self
+                .own_global_data(key)
+                .expect("parser installed before Number");
+            self.define_shaped_property(
+                ctor_id,
+                PropertyKey::String(key),
+                PropertyValue::Data(value),
+                PropertyAttrs::METHOD,
+            );
+        }
 
         // Static methods
         let statics: &[(&str, NativeFn)] = &[
@@ -195,10 +282,63 @@ impl VmInner {
     pub(super) fn register_regexp_prototype(&mut self) {
         let proto_id = self.create_object_with_methods(&[
             ("test", native_regexp_test),
-            ("exec", native_regexp_exec),
             ("toString", native_regexp_to_string),
         ]);
+        let exec = self.create_native_with_arity("exec", native_regexp_exec, 1);
+        self.regexp_exec = Some(exec);
+        self.define_shaped_property(
+            proto_id,
+            PropertyKey::String(self.well_known.exec),
+            PropertyValue::Data(JsValue::Object(exec)),
+            PropertyAttrs::METHOD,
+        );
+        let symbols = &self.well_known_symbols;
+        let methods = [
+            (
+                symbols.r#match,
+                "[Symbol.match]",
+                super::natives_regexp::protocol::match_method as NativeFn,
+                1,
+            ),
+            (
+                symbols.search,
+                "[Symbol.search]",
+                super::natives_regexp::protocol::search_method,
+                1,
+            ),
+            (
+                symbols.replace,
+                "[Symbol.replace]",
+                super::string_replace::regexp::replace,
+                2,
+            ),
+            (
+                symbols.match_all,
+                "[Symbol.matchAll]",
+                super::natives_regexp::iteration::match_all,
+                1,
+            ),
+            (
+                symbols.split,
+                "[Symbol.split]",
+                super::natives_regexp::iteration::split,
+                2,
+            ),
+        ];
+        for (i, (symbol, name, function, arity)) in methods.into_iter().enumerate() {
+            let id = self.create_native_with_arity(name, function, arity);
+            self.regexp_protocols[i] = Some(id);
+            self.define_shaped_property(
+                proto_id,
+                PropertyKey::Symbol(symbol),
+                PropertyValue::Data(JsValue::Object(id)),
+                PropertyAttrs::METHOD,
+            );
+        }
+        self.install_regexp_constructor(proto_id);
+        self.install_regexp_accessors(proto_id);
         self.regexp_prototype = Some(proto_id);
+        self.regexp_initial_shape = self.get_object(proto_id).storage.shape_id();
     }
 
     pub(super) fn register_symbol_prototype(&mut self) {
@@ -210,6 +350,18 @@ impl VmInner {
             ("toString", native_symbol_prototype_to_string),
             ("valueOf", native_symbol_prototype_value_of),
         ]);
+        let getter =
+            self.create_native_with_arity("get description", super::natives_symbol::description, 0);
+        let key = PropertyKey::String(self.strings.intern("description"));
+        self.define_shaped_property(
+            proto_id,
+            key,
+            PropertyValue::Accessor {
+                getter: Some(getter),
+                setter: None,
+            },
+            PropertyAttrs::ES_BUILTIN_ACCESSOR,
+        );
         // §20.4.3.5 `Symbol.prototype [ %Symbol.toPrimitive% ]` — `{ ¬W, ¬E, C }`,
         // a symbol-keyed property, so it is defined explicitly (as for Date).
         let to_prim_fn = self
@@ -236,7 +388,11 @@ impl VmInner {
         // well-known symbol properties.
         let sym_fn_id = self.create_native_function("Symbol", native_symbol_constructor);
         let name_id = self.strings.intern("Symbol");
-        self.globals.insert(name_id, JsValue::Object(sym_fn_id));
+        self.define_global_property(
+            name_id,
+            PropertyValue::Data(JsValue::Object(sym_fn_id)),
+            PropertyAttrs::METHOD,
+        );
 
         // Symbol.for
         let for_fn = self.create_native_function("for", native_symbol_for);
@@ -268,6 +424,12 @@ impl VmInner {
             ("toStringTag", wk.to_string_tag),
             ("species", wk.species),
             ("isConcatSpreadable", wk.is_concat_spreadable),
+            ("replace", wk.replace),
+            ("match", wk.r#match),
+            ("search", wk.search),
+            ("matchAll", wk.match_all),
+            ("split", wk.split),
+            ("unscopables", wk.unscopables), // ECMA-262 §20.4.2.18
         ];
         for (prop_name, sid) in well_known_props {
             let key = PropertyKey::String(self.strings.intern(prop_name));
@@ -350,7 +512,11 @@ impl VmInner {
         );
 
         let bigint_name = self.strings.intern("BigInt");
-        self.globals.insert(bigint_name, JsValue::Object(bigint_fn));
+        self.define_global_property(
+            bigint_name,
+            PropertyValue::Data(JsValue::Object(bigint_fn)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     pub(super) fn register_console(&mut self) {
@@ -387,7 +553,10 @@ impl VmInner {
         }
 
         let console_name = self.strings.intern("console");
-        self.globals
-            .insert(console_name, JsValue::Object(console_id));
+        self.define_global_property(
+            console_name,
+            PropertyValue::Data(JsValue::Object(console_id)),
+            PropertyAttrs::METHOD,
+        );
     }
 }

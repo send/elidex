@@ -98,10 +98,8 @@ fn multicol_midbreak_ifc_persists_flow_with_per_column_lines() {
 
 #[test]
 fn multicol_midbreak_ifc_column_one_lines_not_double_shifted() {
-    // Double-shift guard (the highest-attention Option-D edge): the run-start's
-    // `InlineFlow` is built AFTER the per-column `shift_descendants` loop, so the
-    // column-1 lines carry the column offset baked EXACTLY ONCE (at commit). A
-    // double-shift (the col_children `shift_descendants` ALSO moving the flow) would
+    // The lines of column 1 are made at the place of that column, and nothing moves them
+    // after that. A second offset would
     // push the column-1 lines to x≈600, leaving NO line at x≈300. So asserting a
     // line EXISTS at x≈300 is the robust double-shift guard (it survives legit
     // overflow columns at x≈600).
@@ -130,7 +128,7 @@ fn multicol_midbreak_ifc_column_one_lines_not_double_shifted() {
     let at_col1 = pos.iter().any(|(x, _)| (x - 300.0).abs() < 50.0);
     assert!(
         at_col1,
-        "a column-1 line sits at x≈300 (one column delta, baked once) — \
+        "a column-1 line sits at x≈300 — \
          not double-shifted to x≈600, got {pos:?}"
     );
 }
@@ -222,7 +220,7 @@ fn multicol_midbreak_ifc_spanning_three_columns_lines_in_each() {
 #[test]
 fn multicol_whole_in_column_ifc_still_single_fragment() {
     // Dual-home: a whole-in-column IFC (fits one column) is NOT a mid-break — it
-    // persists its 1-fragment `InlineFlow` via the IFC path + column shift
+    // persists its 1-fragment `InlineFlow` via the IFC path
     // (I-multicol), unchanged by Z-1b. Pins that the mid-break path does not perturb
     // the whole-in-column home (each consumed by exactly one build site).
     let font_db = make_font_db();
@@ -261,11 +259,11 @@ fn multicol_whole_in_column_ifc_still_single_fragment() {
 }
 
 #[test]
-fn multicol_balanced_midbreak_ifc_one_fragment_no_probe_leftover() {
+fn multicol_balanced_midbreak_ifc_one_fragment_per_column_no_probe_leftover() {
     // Balanced fill re-lays via ≤12 probe passes (probe_total_height + binary
-    // search). The run-start `InlineFlow` build in `position_column_fragments` is
+    // search). The run-start `InlineFlow` build in `commit_columns` is
     // `is_probe`-guarded (the box-push analogue) AND uses `insert_one` (replace), so
-    // a mid-break IFC ends with EXACTLY ONE fragment carrying all columns' lines — no
+    // a mid-break IFC ends with EXACTLY ONE fragment per column, with that column's lines — no
     // probe-pass garbage accumulated, no duplicate lines. This is the InlineFlow
     // analogue of `box_fragment::multicol_balanced_midbreak_no_probe_leftover` (which
     // pins the box path) — the highest-recurrence trap class in this convergence
@@ -294,43 +292,31 @@ fn multicol_balanced_midbreak_ifc_one_fragment_no_probe_leftover() {
         .world()
         .get::<&InlineFlow>(tnode)
         .expect("balanced mid-break IFC persists an InlineFlow");
+    let columns: Vec<_> = flow.fragments.iter().map(|part| part.column).collect();
     assert_eq!(
-        flow.fragments.len(),
-        1,
-        "exactly one fragment — no probe-pass leftover, no duplicate accumulation \
+        columns,
+        [Some(0), Some(1)],
+        "exactly one fragment per column — no probe-pass leftover, no duplicate accumulation \
          (is_probe-guarded build + insert_one replace)"
     );
-    // The single fragment holds every column's lines at their baked offsets; lines
-    // span ≥2 columns (the balance distributed the IFC across columns).
-    let xs: Vec<f32> = flow.fragments[0]
-        .lines
-        .iter()
-        .filter_map(|l| l.runs.first().map(elidex_ecs::InlineFlowRun::inline_start))
-        .collect();
-    let distinct_cols = xs.iter().any(|x| x.abs() < 50.0) && xs.iter().any(|x| *x > 100.0);
-    assert!(
-        distinct_cols,
-        "the one fragment's lines span ≥2 columns (balanced mid-break), got {xs:?}"
-    );
+    // Each fragment holds the lines of its own column at their baked offsets.
+    for (part, in_column) in flow.fragments.iter().zip([0.0..100.0, 300.0..400.0]) {
+        let xs: Vec<f32> = part
+            .lines
+            .iter()
+            .filter_map(|l| l.runs.first().map(elidex_ecs::InlineFlowRun::inline_start))
+            .collect();
+        assert!(
+            !xs.is_empty() && xs.iter().all(|x| in_column.contains(x)),
+            "lines at {in_column:?}, got {xs:?}"
+        );
+    }
 }
-
-// NOTE (vertical writing modes): the per-column line offset bake in
-// `position_column_fragments` (`run.inline_start_mut() += inline_offset`) is
-// **axis-agnostic** — `inline_start` already holds the writing-mode-projected
-// physical-per-axis coordinate (physical x for horizontal, physical y for
-// vertical), and `inline_offset` is the column delta along that same inline axis,
-// identical to the box snapshot's `Vector::x_only`/`y_only(inline_offset)` delta
-// which IS exercised for vertical by `geometry::vertical_rl_columns` /
-// `vertical_lr_columns`. So the vertical mid-break IFC bake is the composition of
-// already-tested pieces (the axis-agnostic fold + the vertical box delta), not a
-// new axis path — covered transitively, mirroring the I-multicol vertical-shift
-// transitive-coverage rationale in `inline_flow.rs`. (A dedicated vertical
-// mid-break-IFC integration test is deferred for the same reason.)
 
 #[test]
 fn multicol_midbreak_flow_survives_a_throwaway_probe() {
     // Codex PR#316 R3 (P2) + R4 (Z-1b-0.5 prereq #318): the run-start `InlineFlow` is
-    // built by `position_column_fragments` (is_probe-guarded → not rebuilt during a
+    // built by `commit_columns` (is_probe-guarded → not rebuilt during a
     // probe). A throwaway probe running AFTER a definitive layout must leave that live
     // flow BIT-FOR-BIT intact — neither erased (R3d: the do_carrier path preserves it
     // under is_probe instead of clearing) NOR shifted (R4: the is_probe-aware
@@ -436,7 +422,7 @@ fn multicol_midbreak_multigroup_probe_preserves_all_subflows() {
     // `clear_inline_flows` call (now `is_probe`-gated) must NOT erase a run group
     // whose lines fall in a LATER column — a `position:relative` inline sub-flow is a
     // separate group keyed on the span's first child, and the probe deliberately does
-    // not rebuild it (`position_column_fragments` is `is_probe`-guarded). The earlier
+    // not rebuild it (`commit_columns` is `is_probe`-guarded). The earlier
     // single-group `multicol_midbreak_flow_survives_a_throwaway_probe` cannot catch
     // this: it needs ≥2 groups in one IFC, with one group absent from column 0's
     // slice. Pin: lay definitively (both the top-level text AND the relpos sub-flow
@@ -527,7 +513,7 @@ fn multicol_balanced_midbreak_flow_survives_probe_total_height() {
     // Codex PR#316 R2 (P2): `fill_columns_balanced` Step 1 (`probe_total_height`) lays
     // the IFC with NO fragmentainer (`is_probe=true`), so a mid-break IFC reaches the
     // `persist_flow` arm and (pre-fix) overwrote the live all-column mid-break flow
-    // with single-column col-0 probe geometry; the probe-guarded column positioning
+    // with single-column col-0 probe geometry; the probe-guarded `commit_columns`
     // does not rebuild it, so the corruption survives to render. The earlier
     // probe-survival test uses `column-fill:auto` (no `probe_total_height`); this one
     // uses `balance` to exercise the persist_flow WRITE face. Pin: lay definitively
@@ -664,11 +650,11 @@ fn multicol_midbreak_clipping_block_carriers_and_is_consumable() {
 fn multicol_relay_collapsing_a_span_to_whole_drops_stale_store_fragments() {
     // Codex PR#321 R4-F4 + R6-F1: a definitive re-lay within one pass (no store clear
     // between) can COLLAPSE a child from spanning multiple columns to fitting whole in
-    // one column. It then drops out of `box_snapshots`/`own`, so an `own`-only cleanup
+    // one column. It then drops out of `box_snapshots`, so a cleanup of those only
     // would leave its prior per-column store fragments behind — and the render router
-    // (which ORs over `fragments_for`) would paint phantom columns. The committer now
-    // `remove_entity`s every direct child before re-committing, so the collapsed child
-    // is de-indexed: no stale fragments, not consumable.
+    // (which ORs over `fragments_for`) would paint phantom columns. The container removes
+    // the nodes it made before it fills its columns, so the collapsed child is de-indexed:
+    // no stale fragments, not consumable.
     let font_db = make_font_db();
     if !fonts_available(&font_db) {
         return;

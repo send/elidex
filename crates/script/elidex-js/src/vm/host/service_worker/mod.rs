@@ -107,27 +107,23 @@ impl VmInner {
         )
     }
 
-    /// Install `ServiceWorkerGlobalScope.prototype` (SW §4.1) chaining to
-    /// `EventTarget.prototype`, then splice it as `globalThis`'s prototype.
+    /// Fill in `ServiceWorkerGlobalScope.prototype` (SW §4.1), chaining to
+    /// `EventTarget.prototype`; the caller splices it as `globalThis`'s prototype.
     /// The SW analog of [`register_worker_global_scope_prototype`]
     /// (`host/worker_scope.rs`); installs `skipWaiting` + `importScripts`
-    /// (inherited `WorkerGlobalScope` op, SW §4.1) and the SW event-handler
-    /// IDL attributes (`oninstall`/`onactivate`/`onfetch`/`onmessage`).
+    /// (inherited `WorkerGlobalScope` op, SW §4.1) on it, and the SW
+    /// event-handler IDL attributes (`oninstall`/`onactivate`/`onfetch`/
+    /// `onmessage`) on the global object.
     ///
     /// [`register_worker_global_scope_prototype`]: VmInner::register_worker_global_scope_prototype
     pub(in crate::vm) fn register_service_worker_global_scope_prototype(&mut self) {
-        use super::super::shape;
-        use super::super::value::{Object, ObjectKind, PropertyStorage};
-
         let event_target_proto = self.event_target_prototype.expect(
             "register_service_worker_global_scope_prototype called before register_event_target_prototype",
         );
-        let proto_id = self.alloc_object(Object {
-            kind: ObjectKind::Ordinary,
-            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: Some(event_target_proto),
-            extensible: true,
-        });
+        let proto_id = self
+            .service_worker_scope_prototype
+            .expect("alloc_scope_prototype ran first");
+        self.get_object_mut(proto_id).prototype = Some(event_target_proto);
         let methods: &[(&str, NativeFn)] = &[
             ("skipWaiting", native_skip_waiting),
             ("importScripts", super::worker_scope::native_import_scripts),
@@ -135,8 +131,7 @@ impl VmInner {
         self.install_methods(proto_id, methods);
         // `oninstall`/`onactivate`/`onfetch`/`onmessage` — backed by the
         // `EventListeners` component on the SW scope entity (SW §4.1.5).
-        self.install_sw_handler_attrs(proto_id);
-        self.service_worker_scope_prototype = Some(proto_id);
+        self.install_sw_handler_attrs(self.global_object);
     }
 
     /// Install `self.registration`-independent SW realm globals that need

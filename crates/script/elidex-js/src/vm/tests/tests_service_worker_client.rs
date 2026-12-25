@@ -21,7 +21,7 @@ use super::super::value::JsValue;
 use super::super::Vm;
 
 const BASE: &str = "https://example.com/app/page.html";
-const SCOPE: &str = "https://example.com/app/";
+pub(super) const SCOPE: &str = "https://example.com/app/";
 const SCRIPT: &str = "https://example.com/app/sw.js";
 
 fn build_min_fixture(dom: &mut EcsDom) -> elidex_ecs::Entity {
@@ -42,7 +42,7 @@ impl Drop for UnbindOnDrop<'_> {
 
 /// Bind a window-realm VM at a secure `https://example.com/app/` base (so
 /// `register()` validation passes) and run `f`.
-fn with_vm<F, R>(f: F) -> R
+pub(super) fn with_vm<F, R>(f: F) -> R
 where
     F: FnOnce(&mut Vm) -> R,
 {
@@ -59,7 +59,7 @@ where
     f(guard.0)
 }
 
-fn url(s: &str) -> Url {
+pub(super) fn url(s: &str) -> Url {
     Url::parse(s).unwrap()
 }
 
@@ -72,7 +72,7 @@ fn worker(state: SwState) -> SwWorkerSnapshot {
 
 /// Deliver a successful `Registered` for the standard scope carrying a worker
 /// in `state`.
-fn deliver_registered(vm: &mut Vm, state: SwState) {
+pub(super) fn deliver_registered(vm: &mut Vm, state: SwState) {
     vm.deliver_sw_client_update(SwClientUpdate::Registered {
         scope: url(SCOPE),
         success: true,
@@ -881,4 +881,51 @@ fn registration_then_getter_can_collect_before_second_waiter_settles() {
         deliver_registered(vm, SwState::Installing);
         assert_eq!(eval_string(vm, "log"), "GAB");
     });
+}
+
+#[test]
+fn register_worker_type_defaults_to_classic() {
+    for options in ["{}", "{type:undefined}", "{type:'classic'}"] {
+        with_vm(|vm| {
+            vm.eval(&format!(
+                "navigator.serviceWorker.register('sw.js', {options})"
+            ))
+            .unwrap();
+            assert!(matches!(vm.drain_sw_client_requests().as_slice(),
+                [SwClientRequest::Register { script_url, .. }] if script_url == SCRIPT));
+        });
+    }
+}
+
+#[test]
+fn register_worker_type_rejects_without_staging() {
+    for value in ["'module'", "'bogus'", "null", "''"] {
+        with_vm(|vm| {
+            let call = format!("navigator.serviceWorker.register('sw.js', {{type:{value}}})");
+            assert_eq!(reject_name(vm, &call), "TypeError", "{value}");
+            assert!(vm.drain_sw_client_requests().is_empty());
+        });
+    }
+}
+
+#[test]
+fn register_worker_type_converts_members_in_order() {
+    // Web IDL §3.2.17 steps 3–4. A valid but unsupported type allows
+    // dictionary conversion to finish. An invalid enum stops it early.
+    for (kind, order) in [("classic", "stcu"), ("module", "stcu"), ("invalid", "stc")] {
+        with_vm(|vm| {
+            let call = format!(
+                r"
+                globalThis.log='';
+                navigator.serviceWorker.register('sw.js', {{
+                    get updateViaCache() {{ globalThis.log+='u'; return 'none'; }},
+                    get type() {{ globalThis.log+='t'; return {{toString() {{ globalThis.log+='c'; return '{kind}'; }} }}; }},
+                    get scope() {{ globalThis.log+='s'; return './'; }}
+                }}).catch(()=>{{}});
+            "
+            );
+            vm.eval(&call).unwrap();
+            assert_eq!(eval_string(vm, "globalThis.log"), order, "{kind}");
+        });
+    }
 }

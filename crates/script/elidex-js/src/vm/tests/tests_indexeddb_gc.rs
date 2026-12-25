@@ -3,10 +3,10 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_indexeddb::{IdbKey, RequestResult};
+use elidex_indexeddb::{IdbKey, Record, RequestResult};
 
 use super::super::host::indexeddb::{request, value, DeferredOutcome};
-use super::super::value::JsValue;
+use super::super::value::{JsValue, NativeContext};
 use super::super::Vm;
 use super::helpers::{arm_gc_at_alloc, armed_gc_fired, signal_id};
 use super::tests_indexeddb_common::{eval_string, with_vm};
@@ -41,7 +41,7 @@ fn drain_with_gc(vm: &mut Vm, k: usize, body: &str) {
     assert!(!vm.inner.pending_tasks.is_empty(), "control: task queued");
     arm_gc_at_alloc(vm, k);
     assert!(!armed_gc_fired(vm, k), "control: no collection yet");
-    vm.inner.drain_tasks();
+    vm.inner.settle_tasks_and_reactions();
     assert!(armed_gc_fired(vm, k), "no collection at allocation {k}");
 }
 
@@ -120,10 +120,128 @@ fn success(outcome: DeferredOutcome) -> JsValue {
 }
 
 #[test]
+fn records_keep_their_attribute_values() {
+    let key = |n| IdbKey::Array(vec![IdbKey::Number(n)]);
+    let record = |n| Record {
+        key: key(n),
+        primary_key: key(n + 10.0),
+        value: Some(r#"{"a":[{}]}"#.to_owned()),
+    };
+    for k in 1..=5 {
+        with_vm(|vm| {
+            arm_gc_at_alloc(vm, k);
+            let v = success(request::outcome_of(
+                &mut vm.inner,
+                RequestResult::Records(vec![record(1.0), record(2.0)]),
+                None,
+            ));
+            assert!(armed_gc_fired(vm, k), "no collection at allocation {k}");
+            vm.set_global("converted", v);
+            assert_eq!(
+                render(vm, "converted.map((r) => [r.key, r.primaryKey, r.value])"),
+                r#"[[[1],[11],{"a":[{}]}],[[2],[12],{"a":[{}]}]]"#,
+                "k = {k}"
+            );
+        });
+    }
+}
+
+#[test]
 fn key_conversion_keeps_its_elements() {
     sweep(5, "[[1],[[2]],[3]]", |vm| {
         value::idb_key_to_js(&mut vm.inner, &nested_key())
     });
+}
+
+/// The Arrays that a getter returned are kept until the conversion ends: a
+/// collected one could give its id to a later Array, which would then count as
+/// one that occurs twice.
+#[test]
+fn the_entries_of_a_key_argument_are_kept_until_it_is_converted() {
+    for k in 1..=5 {
+        with_vm(|vm| {
+            let source = vm
+                .eval(
+                    "globalThis.key = [0, 0, 0, 0, 0];
+                     for (let i = 0; i < 5; i++)
+                         Object.defineProperty(key, i, { get() { return [i]; } });
+                     key",
+                )
+                .unwrap();
+            // Without the native call that turns collection off.
+            arm_gc_at_alloc(vm, k);
+            let got = value::js_to_idb_key(&mut NativeContext::new_call(&mut vm.inner), source);
+            assert!(armed_gc_fired(vm, k), "no collection at allocation {k}");
+            let leaf = |n: u8| IdbKey::Array(vec![IdbKey::Number(f64::from(n))]);
+            assert_eq!(
+                got.unwrap(),
+                IdbKey::Array((0..5).map(leaf).collect()),
+                "k = {k}"
+            );
+        });
+    }
+}
+
+/// Date and binary keys are new objects, as Arrays are.
+fn object_key(n: u8) -> IdbKey {
+    IdbKey::Array(vec![
+        IdbKey::Date(f64::from(n)),
+        IdbKey::Binary(vec![n]),
+        IdbKey::Date(f64::from(n) + 1.0),
+    ])
+}
+
+const SHOW_OBJECT_KEY: &str =
+    "([a, b, c]) => [a.getTime(), new Uint8Array(b).join(), c.getTime()].join('/')";
+
+#[test]
+fn date_and_binary_keys_are_kept_while_later_ones_are_made() {
+    for k in 1..=8 {
+        with_vm(|vm| {
+            arm_gc_at_alloc(vm, k);
+            let v = success(request::outcome_of(
+                &mut vm.inner,
+                RequestResult::Keys(vec![object_key(1), object_key(3)]),
+                None,
+            ));
+            assert!(armed_gc_fired(vm, k), "no collection at allocation {k}");
+            vm.set_global("converted", v);
+            assert_eq!(
+                render(vm, &format!("converted.map({SHOW_OBJECT_KEY})")),
+                r#"["1/1/2","3/3/4"]"#,
+                "k = {k}"
+            );
+        });
+    }
+}
+
+#[test]
+fn a_record_keeps_its_date_and_binary_keys() {
+    for k in 1..=5 {
+        with_vm(|vm| {
+            arm_gc_at_alloc(vm, k);
+            let v = success(request::outcome_of(
+                &mut vm.inner,
+                RequestResult::Records(vec![Record {
+                    key: IdbKey::Date(1.0),
+                    primary_key: IdbKey::Binary(vec![2]),
+                    value: Some("{}".to_owned()),
+                }]),
+                None,
+            ));
+            assert!(armed_gc_fired(vm, k), "no collection at allocation {k}");
+            vm.set_global("converted", v);
+            assert_eq!(
+                render(
+                    vm,
+                    "converted.map((r) =>
+                         [r.key.getTime(), new Uint8Array(r.primaryKey).join(), r.value])"
+                ),
+                r#"[[1,"2",{}]]"#,
+                "k = {k}"
+            );
+        });
+    }
 }
 
 #[test]
@@ -156,17 +274,20 @@ fn get_all_keys_results_keep_their_elements() {
     });
 }
 
+/// The clone stays on the VM stack until its JSON form is finished.
 #[test]
-fn a_staged_outcome_is_kept_while_its_request_is_created() {
-    sweep(1, "[1]", |vm| {
-        vm.eval("globalThis.staged = [1];").unwrap();
-        let v = vm.eval("const s = staged; staged = null; s").unwrap();
-        arm_gc_at_alloc(vm, 1);
-        let req =
-            request::stage_outcome(&mut vm.inner, None, None, DeferredOutcome::Success(v), None);
-        match &vm.inner.idb_request_states[&req].deferred {
-            Some(DeferredOutcome::Success(v)) => *v,
-            other => panic!("unexpected {other:?}"),
-        }
+fn a_clone_is_kept_while_it_is_copied_to_json() {
+    with_vm(|vm| {
+        let source = vm
+            .eval("({ a: [{ b: {} }, [1]], s: new String('x') })")
+            .unwrap();
+        vm.inner.gc_enabled = false; // as in every native call
+        let mut roots = vm.inner.push_stack_scope();
+        let clone = value::clone_for_storage(&mut roots, source).unwrap();
+        roots.gc_enabled = true;
+        roots.force_gc_before_next_alloc = true;
+        let json = value::clone_to_json(&mut NativeContext::new_call(&mut roots), clone);
+        assert!(!roots.force_gc_before_next_alloc, "no collection");
+        assert_eq!(json.unwrap(), r#"{"a":[{"b":{}},[1]],"s":"x"}"#);
     });
 }

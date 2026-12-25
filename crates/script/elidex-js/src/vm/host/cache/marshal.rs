@@ -269,16 +269,6 @@ pub(super) fn entry_from_response(
             "Cache.put: response argument is not a Response",
         ));
     }
-    // §5.4.5 step 8: a Response whose body is already consumed (`disturbed`)
-    // or locked to a reader cannot be cached — reject before reading bytes
-    // (otherwise the spent body would silently store as empty).
-    if ctx.vm.disturbed.contains(&response_id)
-        || super::super::body_mixin::is_body_locked(ctx.vm, response_id)
-    {
-        return Err(VmError::type_error(
-            "Cache.put: response body is already used",
-        ));
-    }
     let (status, response_type, status_text_sid, url_sid, headers_id, redirected) = {
         let st = ctx.vm.response_states.get(&response_id).ok_or_else(|| {
             VmError::type_error("Cache.put: Response argument has no internal state")
@@ -302,12 +292,6 @@ pub(super) fn entry_from_response(
 
     let response_status_text = ctx.vm.strings.get_utf8(status_text_sid);
     let response_headers = headers_to_owned(ctx.vm, headers_id);
-    let response_body = ctx
-        .vm
-        .body_data
-        .get(&response_id)
-        .cloned()
-        .unwrap_or_default();
     let final_url = ctx.vm.strings.get_utf8(url_sid);
 
     // §5.4.5: reject Vary:*; otherwise capture the request-side values the
@@ -320,6 +304,9 @@ pub(super) fn entry_from_response(
             |_| VmError::type_error("Cache.put: a response with 'Vary: *' cannot be cached"),
         )?;
 
+    // Service Workers §5.4.5 steps 8–11. Validation precedes reading,
+    // but a later storage failure still leaves the source consumed.
+    let response_body = super::super::body_mixin::take_bytes(ctx.vm, response_id)?;
     let is_opaque = matches!(
         response_type,
         ResponseType::Opaque | ResponseType::OpaqueRedirect

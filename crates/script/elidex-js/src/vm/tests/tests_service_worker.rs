@@ -404,6 +404,18 @@ fn respond_with_sync_response() {
 }
 
 #[test]
+fn respond_with_published_body() {
+    let h =
+        Harness::spawn("self.onfetch=e=>{const r=new Response('sync');r.body;e.respondWith(r)};");
+    h.send(fetch_event("https://example.com/x", "c1"));
+    match h.recv() {
+        SwToContent::FetchResponse { response, .. } => assert_eq!(body_string(&response), "sync"),
+        other => panic!("expected FetchResponse, got {other:?}"),
+    }
+    h.shutdown();
+}
+
+#[test]
 fn respond_with_resolved_promise() {
     // The microtask-settle path.
     let h = Harness::spawn(
@@ -796,11 +808,31 @@ fn window_put(conn: Arc<Mutex<SqliteConnection>>, script: &str) {
     // `eval` drains the `.then` tail; a few extra task/microtask passes make
     // the commit robust regardless of chain depth.
     for _ in 0..20 {
-        vm.inner.drain_tasks();
+        vm.inner.settle_tasks_and_reactions();
         vm.inner.drain_microtasks();
     }
     let _ = vm.eval("String(globalThis.__out)");
     vm.unbind();
     drop((session, dom));
     let _ = doc;
+}
+
+#[test]
+fn handover_respond_with_cannot_resend_bytes() {
+    for setup in [
+        "const r=new Response('x'); self.onfetch=e=>e.respondWith(r);",
+        "const r=new Response('x'); r.body; self.onfetch=e=>e.respondWith(r);",
+    ] {
+        let h = Harness::spawn(setup);
+        for expected in ["x", ""] {
+            h.send(fetch_event("https://example.com/x", "c1"));
+            match h.recv() {
+                SwToContent::FetchResponse { response, .. } => {
+                    assert_eq!(body_string(&response), expected, "{setup}");
+                }
+                other => panic!("expected FetchResponse, got {other:?}"),
+            }
+        }
+        h.shutdown();
+    }
 }

@@ -33,10 +33,21 @@ pub fn escape_css_string(s: &str) -> String {
 pub enum CssValue {
     /// A CSS keyword (e.g. `block`, `inline`, `none`).
     Keyword(String),
-    /// CSS Align 3 §§6–8: explicit overflow position and self-position.
+    /// CSS Align 3 §§5–8: explicit overflow position and content or self position.
     ItemAlignment {
         safety: crate::AlignmentSafety,
         position: String,
+    },
+    /// CSS Grid 2 §7.2. One track, even when it appears in a track list.
+    GridMinMax(Box<[CssValue; 2]>),
+    /// CSS Grid 2 §7.2. A fit-content track with a length-percentage cap.
+    GridFitContent(Box<CssValue>),
+    /// CSS Grid 2 §7.2.2. Names on a line between tracks.
+    GridLineNames(Vec<String>),
+    /// CSS Grid 2 §7.2.3. The available size determines the repeat count.
+    GridAutoRepeat {
+        mode: crate::AutoRepeatMode,
+        pattern: Vec<CssValue>,
     },
     /// A length with a unit (e.g. `10px`, `2em`).
     Length(f32, LengthUnit),
@@ -643,6 +654,35 @@ impl CssValue {
             // string (`;`, `:`) shred the declaration block when the
             // serialized text is re-parsed (style-attribute write-back).
             Self::String(s) => format!("\"{}\"", escape_css_string(s)),
+            Self::GridMinMax(pair) => format!(
+                "minmax({}, {})",
+                pair[0].to_css_string(),
+                pair[1].to_css_string()
+            ),
+            Self::GridLineNames(names) => {
+                let mut out = String::from("[");
+                for (i, name) in names.iter().enumerate() {
+                    if i > 0 {
+                        out.push(' ');
+                    }
+                    cssparser::serialize_identifier(name, &mut out).expect("writing to a string");
+                }
+                out.push(']');
+                out
+            }
+            Self::GridAutoRepeat { mode, pattern } => {
+                let keyword = match mode {
+                    crate::AutoRepeatMode::AutoFill => "auto-fill",
+                    crate::AutoRepeatMode::AutoFit => "auto-fit",
+                };
+                let sizes = pattern
+                    .iter()
+                    .map(Self::to_css_string)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!("repeat({keyword}, {sizes})")
+            }
+            Self::GridFitContent(cap) => format!("fit-content({})", cap.to_css_string()),
             Self::Length(n, unit) => format!("{n}{}", unit.as_str()),
             Self::Color(c) => c.to_string(),
             Self::Integer(n) => n.to_string(),

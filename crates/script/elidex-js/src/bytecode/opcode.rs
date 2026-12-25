@@ -98,10 +98,29 @@ pub enum Op {
     SetUpvalue,
 
     // ── Global access ───────────────────────────────────────────────
-    /// Operand: u32 (constant index for name). `[ -- value]`
+    /// Operands: u32 (constant index for name), u32 (inline cache slot). `[ -- value]`
     GetGlobal,
-    /// Operand: u32 (constant index for name). `[value -- value]`
+    /// Operands: u32 (constant index for name), u32 (inline cache slot).
+    /// `[value -- value]`
     SetGlobal,
+    /// Operands: u32 (constant index for name), u32 (inline cache slot).
+    /// `[ -- reference]`  Evaluate the left side of an assignment to a global
+    /// name (ECMA-262 §9.4.2 ResolveBinding), before the value. It does not
+    /// throw for a name that nothing binds. The reference is for
+    /// `SetGlobalRef` only; no script can read it.
+    ResolveGlobal,
+    /// Operands: u32 (constant index for name), u32 (inline cache slot).
+    /// `[reference value -- value]`  PutValue (§6.2.5.6) through what
+    /// `ResolveGlobal` answered.
+    SetGlobalRef,
+    /// Operand: u32 (constant index for name). `[value -- value]`  ECMA-262
+    /// §9.1.1.4.4 InitializeBinding for a top-level `let`, `const` or `class`.
+    /// It runs once for each declaration, so it has no inline cache.
+    InitializeGlobalBinding,
+    /// Operand: u32 (constant index of a `GlobalDeclarations`).
+    /// `[function... -- ]`  ECMA-262 §16.1.7 GlobalDeclarationInstantiation;
+    /// the function objects are in the order of the table's names.
+    GlobalDeclarationInstantiation,
 
     // ── Property access ─────────────────────────────────────────────
     /// Operand: u32 (constant index for name), u32 (property IC index). `[object -- value]`
@@ -201,6 +220,10 @@ pub enum Op {
     /// Operand: u16 (local index), u8 (0=postfix, 1=prefix). `[ -- value]`
     IncLocal,
     DecLocal,
+    /// Operands: u32 (name constant), u32 (inline cache slot), u8 (prefix
+    /// flag). `[ -- value]`
+    IncGlobal,
+    DecGlobal,
     /// Operand: u32 (name constant), u8 (prefix flag). `[object -- value]`
     IncProp,
     DecProp,
@@ -292,6 +315,11 @@ pub enum Op {
     YieldStar,
     /// `[record -- record value done]`
     IteratorNext,
+    /// IteratorStep: `next` without reading `value`, for an elision.
+    /// `[record -- record]`
+    IteratorSkip,
+    /// Throws a TypeError for null and undefined. `[value -- value]`
+    RequireObjectCoercible,
     /// `[record -- ]`
     IteratorClose,
     /// An incoming throw stays on the stack. [throw record -- throw]
@@ -303,16 +331,9 @@ pub enum Op {
     AsyncIteratorReturn,
     CheckIteratorReturn,
 
-    /// `[record -- array]`
+    /// Marks the record done, then collects what is left of its iterator.
+    /// `[record -- record array]`
     IteratorRest,
-    /// Operand: u32 (constant index for name). `[object -- object value]`
-    DestructureProp,
-    /// `[object key -- object value]`
-    DestructureElem,
-    /// Operand: u16 (count of already-destructured keys). `[object key0..keyN -- rest_object]`
-    ObjectRest,
-    /// Operand: i32 (jump offset). `[value -- value_or_replaced]`
-    DefaultIfUndefined,
 
     // ── Exception handling ──────────────────────────────────────────
     /// Operand: u32 catch PC, u32 finally PC (u32::MAX = absent).
@@ -370,6 +391,9 @@ pub enum Op {
     /// Used by class-chain setup (\[C16\] ClassDefinitionEvaluation
     /// constructorParent / protoParent wiring).
     SetPrototype,
+    /// `[literal value -- literal]` Install an object or null prototype,
+    /// ignoring other values (ECMA-262 §13.2.5.6 step 7).
+    SetLiteralPrototype,
     /// `[value -- ]` Pop `value`; throw TypeError if it is not a
     /// constructor. Used by class-heritage validation (ECMA-262
     /// §15.7.14 ClassDefinitionEvaluation step 8.g) to reject
@@ -501,6 +525,10 @@ impl Op {
             | Self::SetUpvalue
             | Self::GetGlobal
             | Self::SetGlobal
+            | Self::ResolveGlobal
+            | Self::SetGlobalRef
+            | Self::InitializeGlobalBinding
+            | Self::GlobalDeclarationInstantiation
             | Self::GetProp
             | Self::SetProp
             | Self::GetElem
@@ -542,6 +570,8 @@ impl Op {
             | Self::Void
             | Self::IncLocal
             | Self::DecLocal
+            | Self::IncGlobal
+            | Self::DecGlobal
             | Self::IncProp
             | Self::DecProp
             | Self::IncElem
@@ -579,6 +609,8 @@ impl Op {
             | Self::GetIterator
             | Self::YieldStar
             | Self::IteratorNext
+            | Self::IteratorSkip
+            | Self::RequireObjectCoercible
             | Self::IteratorClose
             | Self::IteratorCloseThrow
             | Self::GetAsyncIterator
@@ -587,10 +619,6 @@ impl Op {
             | Self::AsyncIteratorReturn
             | Self::CheckIteratorReturn
             | Self::IteratorRest
-            | Self::DestructureProp
-            | Self::DestructureElem
-            | Self::ObjectRest
-            | Self::DefaultIfUndefined
             | Self::PushExceptionHandler
             | Self::PopExceptionHandler
             | Self::Throw
@@ -603,6 +631,7 @@ impl Op {
             | Self::DefineField
             | Self::SetInstanceElements
             | Self::SetPrototype
+            | Self::SetLiteralPrototype
             | Self::AssertConstructor
             | Self::CreateArguments
             | Self::Yield
@@ -685,6 +714,8 @@ impl Op {
             | Self::GetIterator
             | Self::YieldStar
             | Self::IteratorNext
+            | Self::IteratorSkip
+            | Self::RequireObjectCoercible
             | Self::IteratorClose
             | Self::IteratorCloseThrow
             | Self::GetAsyncIterator
@@ -693,7 +724,6 @@ impl Op {
             | Self::AsyncIteratorReturn
             | Self::CheckIteratorReturn
             | Self::IteratorRest
-            | Self::DestructureElem
             | Self::PopExceptionHandler
             | Self::Throw
             | Self::PushException
@@ -714,6 +744,7 @@ impl Op {
             | Self::CreateArguments
             | Self::InitializeFields
             | Self::SetPrototype
+            | Self::SetLiteralPrototype
             | Self::AssertConstructor
             | Self::IncrementNumeric
             | Self::DecrementNumeric
@@ -740,13 +771,12 @@ impl Op {
             | Self::SetUpvalue
             | Self::GetModuleVar
             | Self::SetInstanceElements
-            | Self::ObjectRest
             | Self::CloseLocal
             | Self::FreshLocal => 2,
             Self::IncLocal | Self::DecLocal => 3,
             Self::PushConst
-            | Self::GetGlobal
-            | Self::SetGlobal
+            | Self::InitializeGlobalBinding
+            | Self::GlobalDeclarationInstantiation
             | Self::DeleteProp
             | Self::GetPrivate
             | Self::SetPrivate
@@ -757,7 +787,6 @@ impl Op {
             | Self::Closure
             | Self::DefineProperty
             | Self::TemplateConcat
-            | Self::DestructureProp
             | Self::CreateClass
             | Self::ThrowTypeError
             | Self::SwitchJump
@@ -765,8 +794,7 @@ impl Op {
             | Self::JumpIfFalse
             | Self::JumpIfTrue
             | Self::JumpIfNullish
-            | Self::JumpIfNotNullish
-            | Self::DefaultIfUndefined => 4,
+            | Self::JumpIfNotNullish => 4,
             Self::Call
             | Self::CallMethod
             | Self::IncProp
@@ -774,7 +802,14 @@ impl Op {
             | Self::DefineMethod
             | Self::DefineGetter
             | Self::DefineSetter => 5,
-            Self::GetProp | Self::SetProp | Self::PushExceptionHandler => 8,
+            Self::GetGlobal
+            | Self::SetGlobal
+            | Self::ResolveGlobal
+            | Self::SetGlobalRef
+            | Self::GetProp
+            | Self::SetProp
+            | Self::PushExceptionHandler => 8,
+            Self::IncGlobal | Self::DecGlobal => 9,
         }
     }
 }

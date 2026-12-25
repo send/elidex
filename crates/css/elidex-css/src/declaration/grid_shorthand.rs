@@ -7,8 +7,7 @@ use cssparser::Parser;
 use elidex_plugin::CssValue;
 
 use super::grid::{
-    is_forbidden_grid_ident, parse_grid_line_value, parse_grid_template, parse_line_names,
-    parse_track_size, TrackListParts,
+    parse_grid_line_value, parse_grid_template, parse_line_names, parse_track_size, push_names,
 };
 use super::{single_decl, Declaration};
 
@@ -51,12 +50,6 @@ pub(super) fn parse_grid_template_areas(input: &mut Parser) -> Vec<Declaration> 
         if cells.is_empty() {
             return Vec::new();
         }
-        // Validate names
-        for cell in &cells {
-            if cell != "." && is_forbidden_grid_ident(cell) {
-                return Vec::new();
-            }
-        }
         rows.push(cells);
     }
 
@@ -88,13 +81,12 @@ pub(super) fn parse_grid_template_areas(input: &mut Parser) -> Vec<Declaration> 
 // Grid auto track size
 // ---------------------------------------------------------------------------
 
-/// Parse `grid-auto-columns` or `grid-auto-rows`: a single `<track-size>`.
+use elidex_plugin::css_resolve::grid::parse_auto_track_list;
+
+/// CSS Grid 2 §7.6: one or more implicit track sizes.
 pub(super) fn parse_grid_auto_track(input: &mut Parser, name: &str) -> Vec<Declaration> {
-    input
-        .try_parse(|i| -> Result<Vec<Declaration>, ()> {
-            let val = parse_track_size(i)?;
-            Ok(single_decl(name, val))
-        })
+    parse_auto_track_list(input)
+        .map(|val| single_decl(name, val))
         .unwrap_or_default()
 }
 
@@ -305,13 +297,13 @@ pub(super) fn parse_grid_template_shorthand(input: &mut Parser) -> Vec<Declarati
 /// ```
 fn parse_grid_template_with_areas(input: &mut Parser) -> Result<Vec<Declaration>, ()> {
     let mut area_rows: Vec<Vec<String>> = Vec::new();
-    let mut row_parts = TrackListParts::new();
+    let mut row_parts = Vec::new();
 
     // Parse rows: each row is optional [line-names], then a string, then optional track-size, then optional [line-names]
     loop {
         // Try leading [line-names]
         if let Ok(names) = input.try_parse(parse_line_names) {
-            row_parts.push_names(names);
+            push_names(&mut row_parts, names);
         }
 
         // Try area string
@@ -337,20 +329,15 @@ fn parse_grid_template_with_areas(input: &mut Parser) -> Result<Vec<Declaration>
         if cells.is_empty() {
             return Err(());
         }
-        for cell in &cells {
-            if cell != "." && is_forbidden_grid_ident(cell) {
-                return Err(());
-            }
-        }
         area_rows.push(cells);
 
         // Optional track size after the area string
         let track = input.try_parse(parse_track_size).unwrap_or(CssValue::Auto);
-        row_parts.push_track(track);
+        row_parts.push(track);
 
         // Try trailing [line-names]
         if let Ok(names) = input.try_parse(parse_line_names) {
-            row_parts.push_names(names);
+            push_names(&mut row_parts, names);
         }
     }
 
@@ -375,7 +362,7 @@ fn parse_grid_template_with_areas(input: &mut Parser) -> Result<Vec<Declaration>
     }
 
     // Build row track value
-    let row_value = row_parts.to_css_value();
+    let row_value = CssValue::SpaceList(row_parts);
 
     // Build areas value
     let areas_value = CssValue::List(
@@ -460,7 +447,9 @@ fn parse_grid_auto_rows_pattern(input: &mut Parser) -> Result<Vec<Declaration>, 
         .unwrap_or(false);
 
     // Optional auto-row track size
-    let auto_rows = input.try_parse(parse_track_size).unwrap_or(CssValue::Auto);
+    let auto_rows = input
+        .try_parse(parse_auto_track_list)
+        .unwrap_or(CssValue::Auto);
 
     // Expect `/`
     input.expect_delim('/').map_err(|_| ())?;
@@ -525,7 +514,9 @@ fn parse_grid_auto_cols_pattern(input: &mut Parser) -> Result<Vec<Declaration>, 
         .unwrap_or(false);
 
     // Optional auto-column track size
-    let auto_cols = input.try_parse(parse_track_size).unwrap_or(CssValue::Auto);
+    let auto_cols = input
+        .try_parse(parse_auto_track_list)
+        .unwrap_or(CssValue::Auto);
 
     // CSS Grid §7.4: `<rows> / [auto-flow] <auto-cols>?` sets
     // grid-auto-flow to `column` (items auto-place along the column axis).

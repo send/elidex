@@ -47,6 +47,14 @@ use super::VmInner;
 
 use super::ops::{parse_array_index_u16, try_as_array_index};
 
+/// A canonical numeric key on a TypedArray (§10.4.5.16).
+#[cfg(feature = "engine")]
+#[derive(Clone, Copy)]
+pub(super) enum TypedIndex {
+    Invalid,
+    Valid(u32),
+}
+
 /// Classification of a WTF-16 string key against the TypedArray
 /// integer-indexed exotic object contract (ECMA-262 §10.4.5 + §7.1.23
 /// `CanonicalNumericIndexString`).
@@ -302,7 +310,7 @@ impl VmInner {
             ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. } => {
                 host::css_style_declaration::try_indexed_get(self, id, key)
             }
-            ObjectKind::CSSRuleList { .. } => {
+            ObjectKind::CSSRuleList { .. } | ObjectKind::MediaList { .. } => {
                 host::cssom_sheet::try_indexed_get_rule_list(self, id, key)
             }
             ObjectKind::StyleSheetList { .. } => {
@@ -563,6 +571,16 @@ impl VmInner {
         id: super::value::ObjectId,
         key: PropertyKey,
     ) -> Option<bool> {
+        self.typed_index(id, key)
+            .map(|index| matches!(index, TypedIndex::Invalid))
+    }
+
+    #[cfg(feature = "engine")]
+    pub(super) fn typed_index(
+        &mut self,
+        id: super::value::ObjectId,
+        key: PropertyKey,
+    ) -> Option<TypedIndex> {
         let PropertyKey::String(sid) = key else {
             return None;
         };
@@ -577,11 +595,13 @@ impl VmInner {
         };
         match classify_typed_array_string_key(self, sid) {
             TypedArrayStringKey::NotNumeric => None,
-            TypedArrayStringKey::CanonicalNonInteger => Some(true),
-            TypedArrayStringKey::IntegerIndex(i) => Some(
-                i >= byte_length / u32::from(element_kind.bytes_per_element())
-                    || super::host::array_buffer::is_detached_buffer(self, buffer_id),
-            ),
+            TypedArrayStringKey::IntegerIndex(i)
+                if i < byte_length / u32::from(element_kind.bytes_per_element())
+                    && !super::host::array_buffer::is_detached_buffer(self, buffer_id) =>
+            {
+                Some(TypedIndex::Valid(i))
+            }
+            _ => Some(TypedIndex::Invalid),
         }
     }
 
@@ -636,7 +656,8 @@ impl VmInner {
                 return Ok(());
             }
             if !p.writable || matches!(p.slot, PropertyValue::Accessor { .. }) {
-                return Err(VmError::type_error("Cannot assign to read only property"));
+                let key = PropertyKey::String(self.strings.intern(&idx.to_string()));
+                return Err(self.read_only_error(key));
             }
         }
         self.set_receiver_index(id, idx, val)
@@ -760,7 +781,7 @@ impl VmInner {
             // Symbol key → §10.1.9 OrdinarySet directly (no string conversion).
             if let JsValue::Symbol(sid) = key {
                 let pk = PropertyKey::Symbol(sid);
-                return self.ordinary_set(id, pk, val, obj).map(|_| ());
+                return self.ordinary_set(id, pk, val, obj);
             }
             // DOMStringMap (HTMLElement.dataset) named-property
             // exotic [[Set]] — `dataset.fooBar = "x"` writes the

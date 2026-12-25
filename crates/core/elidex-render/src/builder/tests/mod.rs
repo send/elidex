@@ -1,11 +1,10 @@
-use std::sync::Arc;
-
 use super::*;
 use elidex_ecs::Attributes;
 use elidex_plugin::{EdgeSizes, Rect};
 
 mod basic;
 mod canvas;
+mod columns;
 mod counter;
 mod display_types;
 mod document_root;

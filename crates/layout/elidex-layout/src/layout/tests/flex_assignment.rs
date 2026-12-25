@@ -243,7 +243,7 @@ fn stretch_uses_content_height_for_descendants_and_replaced_final_pair() {
                 elidex_ecs::ImageData {
                     width: 60,
                     height: 30,
-                    pixels: std::sync::Arc::new(vec![0; 7200]),
+                    pixels: vec![0; 7200].into(),
                 },
             );
         }
@@ -568,7 +568,7 @@ fn fully_assigned_replaced_flex_item_skips_its_dom_children() {
             elidex_ecs::ImageData {
                 width: 60,
                 height: 30,
-                pixels: std::sync::Arc::new(vec![0; 7200]),
+                pixels: vec![0; 7200].into(),
             },
         );
         let child = node(&mut dom, Some(item), style(Display::Block));
@@ -843,6 +843,16 @@ fn vertical_auto_height_uses_available_space_with_indefinite_percentage_referenc
             Some(item),
             ComputedStyle {
                 height: child_height,
+                ..vertical.clone()
+            },
+        );
+        // The item is as high as its content (CSS Flexbox 1 §9.4 step 7), 40px, within its
+        // maximum.
+        node(
+            &mut dom,
+            Some(item),
+            ComputedStyle {
+                height: Dimension::Length(40.0),
                 ..vertical
             },
         );
@@ -850,4 +860,31 @@ fn vertical_auto_height_uses_available_space_with_indefinite_percentage_referenc
         assert_eq!(get_layout(&dom, item).content.size.height, 20.0);
         assert_eq!(get_layout(&dom, child).content.size.height, 20.0);
     }
+}
+
+/// CSS Flexbox 1 §9.4 step 7: the auto height of a vertical item is its fit-content size.
+#[test]
+fn an_empty_vertical_item_that_does_not_stretch_has_no_height() {
+    use elidex_plugin::{AlignItems, WritingMode};
+    let mut dom = EcsDom::new();
+    let parent = node(
+        &mut dom,
+        None,
+        ComputedStyle {
+            align_items: AlignItems::FlexStart,
+            ..style(Display::Flex)
+        },
+    );
+    let item = node(
+        &mut dom,
+        Some(parent),
+        ComputedStyle {
+            writing_mode: WritingMode::VerticalRl,
+            width: Dimension::Length(100.0),
+            max_height: Dimension::Length(20.0),
+            ..style(Display::Block)
+        },
+    );
+    run(&mut dom, parent, 100.0);
+    assert_eq!(get_layout(&dom, item).content.size.height, 0.0);
 }

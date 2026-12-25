@@ -8,9 +8,9 @@ use std::fmt::Write as _;
 
 /// `(container, items, content height of the container, [y, height] of each item)`.
 /// An item is measured by its border box, from the content box of the container.
-type Case<'a> = (&'a str, &'a [&'a str], f32, &'a [[f32; 2]]);
+pub(super) type Case<'a> = (&'a str, &'a [&'a str], f32, &'a [[f32; 2]]);
 
-fn y_and_height(page: &Page, node: Entity, container: Entity) -> [f32; 2] {
+pub(super) fn y_and_height(page: &Page, node: Entity, container: Entity) -> [f32; 2] {
     let rect = get_layout(&page.dom, node).border_box();
     let top = get_layout(&page.dom, container).content.origin.y;
     [rect.origin.y - top, rect.size.height]
@@ -23,7 +23,7 @@ fn close(a: f32, b: f32) -> bool {
 /// Lay out one column container in the body per case. `item>child` is an item with one child.
 /// All the differences are shown in one run.
 #[track_caller]
-fn check(cases: &[Case<'_>]) {
+pub(super) fn check(cases: &[Case<'_>]) {
     let mut differences = String::new();
     for &(css, items, height, want) in cases {
         let mut page = Page::new();
@@ -463,17 +463,12 @@ fn a_row_in_a_vertical_writing_mode_has_the_same_rule() {
     }
 }
 
-/// An auto height has no space for a collapsed item (§4.4), and its siblings keep their size.
+/// An auto height has no space for a collapsed item (§4.4), which stands at the main-start edge.
 #[test]
 fn an_auto_height_leaves_out_a_collapsed_item() {
     let collapsed = "height:30px;visibility:collapse";
     check(&[
-        (
-            "",
-            &["height:50px", collapsed],
-            50.,
-            &[[0., 50.], [50., 0.]],
-        ),
+        ("", &["height:50px", collapsed], 50., &[[0., 50.], [0., 0.]]),
         (
             "",
             &[collapsed, "flex:1>height:50px"],
@@ -484,7 +479,7 @@ fn an_auto_height_leaves_out_a_collapsed_item() {
             "min-height:300px;justify-content:center",
             &["height:50px", collapsed],
             300.,
-            &[[125., 50.], [175., 0.]],
+            &[[125., 50.], [0., 0.]],
         ),
     ]);
 }
@@ -768,7 +763,7 @@ fn the_automatic_minimum_of_an_image_follows_its_ratio() {
         let image = elidex_ecs::ImageData {
             width: 60,
             height: 40,
-            pixels: std::sync::Arc::new(vec![0; 9600]),
+            pixels: vec![0; 9600].into(),
         };
         page.dom.world_mut().insert_one(item, image).unwrap();
         page.layout();

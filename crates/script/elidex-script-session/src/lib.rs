@@ -33,17 +33,18 @@ pub use cssom_api::CssomApiHandler;
 pub use dom_api::DomApiHandler;
 pub use engine::{EvalResult, HostDriver, ScriptContext, ScriptEngine};
 pub use event_dispatch::{
-    apply_retarget, build_dispatch_plan, build_propagation_path, retarget, script_dispatch_event,
-    script_dispatch_event_core, DispatchEvent, DispatchFlags, DispatchPlan, ListenerPlanEntry,
+    build_propagation_path, get_the_parent, has_listener_on_path, retarget, script_dispatch_event,
+    script_dispatch_event_core, DispatchEvent, DispatchFlags, ListenerPlanEntry,
 };
 pub use event_handler_consumer::{
     document_cookie_spec_level, event_handler_attr_event_type, event_handler_attr_spec_level,
     live_collection_spec_level, web_storage_spec_level, EventHandlerAttributeConsumer,
-    HandlerScope, EVENT_HANDLER_ATTRS, WORKER_EVENT_HANDLER_ATTRS,
-    WORKER_OBJECT_EVENT_HANDLER_ATTRS,
+    HandlerRemovals, HandlerScope, DEDICATED_WORKER_EVENT_HANDLER_ATTRS, EVENT_HANDLER_ATTRS,
+    WORKER_EVENT_HANDLER_ATTRS, WORKER_OBJECT_EVENT_HANDLER_ATTRS,
 };
 pub use event_handler_processing::{
-    process_before_handler_write, HandlerAttrsProcessed, PreBindHandlerAttrsProcessed,
+    process_before_handler_write, ActiveDocument, HandlerAttrsProcessed,
+    PreBindHandlerAttrsProcessed,
 };
 pub use event_handler_reconcile::{
     complete_event_handler_compile, reconcile_event_handler, HandlerCompiled, HandlerReconcile,
@@ -64,13 +65,13 @@ pub use mutation::{
     SetInnerHtmlOptions,
 };
 pub use navigation::{
-    window_open_disposition, HistoryAction, HistoryStepEvents, NamedFrameNavigation,
-    NavigationRequest, NavigationType, OpenTabRequest, SerializedState, WindowOpenDisposition,
-    WindowOpenIntent,
+    location_navigation_type, resolve_window_open, window_open_disposition, HistoryAction,
+    HistoryStepEvents, NamedFrameNavigation, NavigationRequest, NavigationType, OpenTabRequest,
+    SerializedState, WindowOpenDisposition, WindowOpenIntent,
 };
 pub use outcome::ScriptFailure;
 pub use scripting::scripting_disabled_for_platform_object;
-pub use session::{CssomSheetState, LayoutReader, SessionCore};
+pub use session::{CssomSheetState, DetachedRules, LayoutReader, SessionCore};
 pub use types::{
     ComponentKind, DocumentGeneration, DomApiError, DomApiErrorKind, JsObjectRef, ReadyState,
 };

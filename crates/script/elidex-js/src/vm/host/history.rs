@@ -38,7 +38,8 @@ use elidex_plugin::can_have_url_rewritten;
 use elidex_script_session::HistoryAction;
 
 use super::super::coerce;
-use super::super::value::{JsValue, NativeContext, VmError};
+use super::super::shape::PropertyAttrs;
+use super::super::value::{JsValue, NativeContext, PropertyValue, VmError};
 use super::super::VmInner;
 
 // ---------------------------------------------------------------------------
@@ -182,10 +183,10 @@ fn state_mutate(
     // §7.2.5 steps 4 and 5: newURL is the document URL when `url` is null OR the **empty
     // string** — the historical empty-string special case, which (per step 5's note)
     // is NOT parsed, unlike `location.href = ""`.  Otherwise parse the (already
-    // coerced) string relative to the document URL and run the gate.
+    // coerced) string against the API base URL and run the gate.
     let new_url = if let Some(input) = url_string.filter(|s| !s.is_empty()) {
-        // §7.2.5 step 5.1: parse `url` relative to the current document URL.
-        let Ok(parsed) = ctx.vm.navigation.current_url.join(&input) else {
+        // §7.2.5 step 5.1: parse `url` against the API base URL.
+        let Ok(parsed) = ctx.vm.api_base_url().join(&input) else {
             // §7.2.5 step 5.2: "If newURL is failure, throw a SecurityError" —
             // pushState/replaceState report **SecurityError** (not SyntaxError)
             // on a URL that fails to parse, unlike the `location.href =` setter
@@ -308,7 +309,13 @@ impl VmInner {
         let obj_id = self.create_object_with_methods(HISTORY_METHODS);
         self.install_ro_accessors(obj_id, HISTORY_RO_ACCESSORS);
         let name = self.well_known.history;
-        self.globals.insert(name, JsValue::Object(obj_id));
+        // Read-only accessor in Web IDL §3.7.6; a writable data property until
+        // `#11-webidl-global-interface-members-own`.
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(obj_id)),
+            PropertyAttrs::DATA,
+        );
     }
 }
 

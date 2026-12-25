@@ -41,7 +41,7 @@ use elidex_navigation::DrainHost;
 use super::drain_host::MAX_TURN_COMPLETION_ROUNDS;
 use super::test_support::{
     app_at, base, current_url, cursor_over_content, document_marker, entry_url, eval, history_len,
-    pipeline_url, popstate_every, popstate_fires, popstate_once, seed_cross_document_pair,
+    pipeline_url, popstate_every, popstate_fires, popstate_once, seed_back_target_without_document,
     seed_same_document_pair, seed_same_document_triple, staged_session_history_work, stamped,
 };
 
@@ -375,9 +375,9 @@ fn app_turn_completion_terminates_at_the_cap_and_leaves_the_residue_staged() {
 ///
 /// The discriminator is a turn whose LATER work exists only because the tail ran
 /// in-iteration:
-/// 1. `back()` (cross-document, so its load fails in this harness) + a
+/// 1. `back()` (to an entry whose URL gives no document) + a
 ///    `location.href` to a fragment. Phase 1b queues the traversal, so Phase 1c
-///    SUPPRESSES the navigation and holds it; Phase 2's failed load moves no
+///    SUPPRESSES the navigation and holds it; Phase 2 commits nothing and moves no
 ///    cursor, so the hold is refuted rather than cancelled.
 /// 2. The in-iteration tail reinstates it. It resolves SameDocument, so
 ///    `same_document_step` runs and its `hashchange` handler runs **within this
@@ -402,9 +402,9 @@ fn app_reinstated_navigation_runs_in_iteration_so_its_own_staging_settles() {
          </script>",
         base(),
     );
-    // [base, /a] as DISTINCT documents, cursor on /a — so `back()` classifies
-    // Rebuild and its cross-document load fails, leaving the cursor unmoved.
-    seed_cross_document_pair(&mut app);
+    // Cursor on /a: `back()` classifies Rebuild and gets no document, leaving the
+    // cursor unmoved.
+    seed_back_target_without_document(&mut app);
 
     eval(&mut app, "history.back(); location.href = '#one';");
     let _ = app.process_pending_navigation();
@@ -507,63 +507,40 @@ fn app_mover_does_not_drain_staged_work_and_the_next_drive_applies_it_at_the_mov
 // never a navigate attempt
 // ---------------------------------------------------------------------------
 
-/// **A FAILED mid-loop load must not move the swap marker.** `navigate`
-/// early-returns on a failed `load_url_into_pipeline`, BEFORE any
-/// `push`/`replace`/`commit_rebuilt_document`, so `document_sequence` — the loop's
-/// swap marker — is unchanged and the old pipeline and its FIFO are intact. That is
-/// the correct semantics: the turn's remaining staged work is still this turn's.
+/// **A mid-loop navigate that gives no document must not move the swap marker.**
+/// `navigate` early-returns BEFORE any `push`/`replace`/`commit_rebuilt_document`, so
+/// `document_sequence` — the loop's swap marker — is unchanged and the old pipeline and
+/// its FIFO are intact: the turn's remaining staged work is still this turn's. A load
+/// that fails commits an error document, which moves the marker.
 ///
-/// **What this test does and does not pin, stated exactly.** It pins the *input* to
-/// the swap comparison (the marker is stable across a failed load), not the
-/// comparison itself: on THIS scenario a break-on-navigate-*attempt*
-/// misimplementation would also pass, because a failed cross-document navigate is
-/// always the drive's LAST iteration by construction — Phase 1c runs after Phase 1b,
-/// a failed load runs no script, and the only mid-drain script vector is the
-/// `popstate` of a cursor-MOVING Phase-2 apply, which CANCELS the held navigation
-/// (`DrainHost::apply_traversal`) rather than letting it run. So nothing can be
-/// staged after the failed navigate for a continuation assertion to observe. The
-/// comparison's *sensitivity* — "a successful same-document navigate must not end
-/// the turn" — is pinned by the sibling
-/// [`app_same_document_navigate_mid_loop_does_not_end_the_turn`], whose mid-loop
-/// navigate SUCCEEDS and stages more work behind itself.
-///
-/// **Neither pins that the branch EXISTS.** Deleting `if
-/// self.current_document_marker() != doc_marker { break; }` outright leaves the
-/// whole `elidex-shell` suite green (mutation-verified), because every scenario the
-/// disconnected harness can build is one where the branch would not have fired
-/// anyway. Pinning its presence needs the firing side, i.e. a successful
-/// cross-document rebuild mid-loop, which the harness cannot produce — so the
-/// branch's presence, not merely its end-to-end behavior, is part of the plan's
-/// own-deferral (§9 #1). Do not read the two pins as covering it.
+/// This pins the *input* to the swap comparison, not the comparison: the navigate is the
+/// drive's LAST iteration by construction, because the only mid-drain script vector is
+/// the `popstate` of a cursor-MOVING Phase-2 apply. The comparison's *sensitivity* is
+/// pinned by [`app_same_document_navigate_mid_loop_does_not_end_the_turn`].
 #[test]
-fn app_failed_mid_loop_load_does_not_move_the_document_marker() {
-    let mut app = app_at(
-        &popstate_once("location.href = 'https://example.com/gone';"),
-        base(),
-    );
-    seed_same_document_pair(&mut app); // [base, /a], cursor on /a
-    let marker_before = document_marker(&app);
+fn app_only_a_document_moves_the_document_marker_mid_loop() {
+    for (target, commits) in [("mailto:x", false), ("https://example.com/gone", true)] {
+        let mut app = app_at(
+            &popstate_once(&format!("location.href = '{target}';")),
+            base(),
+        );
+        seed_same_document_pair(&mut app); // [base, /a], cursor on /a
+        let marker_before = document_marker(&app);
 
-    eval(&mut app, "history.back();");
-    let _ = app.process_pending_navigation();
+        eval(&mut app, "history.back();");
+        let _ = app.process_pending_navigation();
 
-    assert_eq!(
-        document_marker(&app),
-        marker_before,
-        "the popstate-staged location.href reached Phase 1c in a later iteration and \
-         its cross-document load FAILED, so nothing re-stamped the current entry's \
-         document identity — the swap exit reads a marker CHANGE, never a navigate \
-         attempt"
-    );
-    assert!(
-        !staged_session_history_work(&app),
-        "and the drive still reached quiescence"
-    );
-    assert_eq!(
-        pipeline_url(&app).as_deref(),
-        Some("https://example.com/"),
-        "the old pipeline is intact — the failed load left the document in place"
-    );
+        assert_eq!(document_marker(&app) != marker_before, commits, "{target}");
+        assert!(
+            !staged_session_history_work(&app),
+            "the drive reached quiescence: {target}"
+        );
+        assert_eq!(
+            pipeline_url(&app).as_deref(),
+            (!commits).then_some("https://example.com/"),
+            "the old document stays iff there is no new one: {target}"
+        );
+    }
 }
 
 /// **A SUCCESSFUL mid-loop navigate that is same-document must not end the turn** —
@@ -607,7 +584,7 @@ fn app_failed_mid_loop_load_does_not_move_the_document_marker() {
 /// since nothing fails when it does.
 ///
 /// What IS unique here is the scenario: the only mid-loop navigate that SUCCEEDS
-/// from Phase 1c — the failed-load sibling reaches `navigate`'s early return —
+/// from Phase 1c — the sibling without a document reaches `navigate`'s early return —
 /// hence the only coverage of a completed Phase-1c navigation inside the loop.
 #[test]
 fn app_same_document_navigate_mid_loop_does_not_end_the_turn() {
@@ -658,5 +635,42 @@ fn app_same_document_navigate_mid_loop_does_not_end_the_turn() {
         3,
         "[base, base#frag, /after-hash] — the pushState appended behind the fragment \
          entry it was issued from"
+    );
+}
+
+#[test]
+fn inline_wait_pumps_one_generation_and_applies_navigation() {
+    let mut app = app_at("<body></body>", base());
+    assert!(app
+        .inline_state_mut()
+        .pipeline
+        .eval_script(
+            "onmessage = e => {
+        if (e.data < 2) postMessage(e.data + 1, '*');
+        else history.pushState({}, '', '#done');
+    }; postMessage(0, '*');"
+        )
+        .outcome
+        .is_ok());
+    assert!(app.pump_inline_tasks());
+    assert!(!app.pump_inline_tasks());
+    assert!(current_url(&app).unwrap().ends_with("#done"));
+}
+
+#[test]
+fn inline_turn_runs_its_due_timer() {
+    let mut app = app_at(crate::TURN_TIMER_PAGE, base());
+    app.pump_inline_tasks();
+    let p = &mut app.inline_state_mut().pipeline;
+    let body = p.dom.query_by_tag("body")[0];
+    let text = p.dom.get_first_child(body).unwrap();
+    assert_eq!(
+        p.dom
+            .world()
+            .get::<&elidex_ecs::TextContent>(text)
+            .unwrap()
+            .0
+            .to_scalar(),
+        "OK"
     );
 }

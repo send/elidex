@@ -1,5 +1,6 @@
 use super::*;
 use elidex_plugin::background::{BackgroundList, BackgroundLists, BgSizeDimension};
+use std::sync::Arc;
 
 fn area(w: f32, h: f32) -> Rect {
     Rect::new(0.0, 0.0, w, h)
@@ -563,4 +564,162 @@ fn column_rule_of_zero_length_no_output() {
         emit_column_rules(&lb, &style, &info, &mut dl);
         assert_eq!(dl.len(), 1, "only the segment with a length has its rule");
     }
+}
+
+fn background_layer_case(image: BackgroundImage) -> DisplayList {
+    use elidex_plugin::background::{BgRepeat, BgRepeatAxis::NoRepeat};
+    let (mut lb, mut style) = make_bordered_box(4., BorderStyle::Solid, CssColor::RED);
+    lb.padding = elidex_plugin::EdgeSizes::uniform(3.);
+    style.background_lists = Some(Arc::new(BackgroundLists {
+        images: BackgroundList::single(image),
+        origins: BackgroundList::single(BoxArea::ContentBox),
+        clips: BackgroundList::single(BoxArea::BorderBox),
+        positions: BackgroundList::single(BgPosition {
+            x: BgPositionAxis::Percentage(100.),
+            y: BgPositionAxis::Percentage(100.),
+        }),
+        sizes: BackgroundList::single(BgSize::Explicit(
+            Some(BgSizeDimension::Length(20.)),
+            Some(BgSizeDimension::Length(10.)),
+        )),
+        repeats: BackgroundList::single(BgRepeat {
+            x: NoRepeat,
+            y: NoRepeat,
+        }),
+        ..BackgroundLists::initial().clone()
+    }));
+    let images = BackgroundImages {
+        layers: vec![Some(Arc::new(elidex_ecs::ImageData {
+            pixels: vec![255; 4].into(),
+            width: 1,
+            height: 1,
+        }))],
+    };
+    let mut dl = DisplayList::default();
+    emit_background(
+        &lb,
+        CssColor::TRANSPARENT,
+        [0.; 4],
+        1.,
+        Some(&images),
+        &style,
+        Vector::<f32>::ZERO,
+        &mut dl,
+    );
+    dl
+}
+
+#[test]
+fn layer_geometry_url_offsets_from_clip_to_origin() {
+    let dl = background_layer_case(BackgroundImage::Url("tile".into()));
+    let (clip, position) = dl
+        .iter()
+        .find_map(|item| match item {
+            DisplayItem::Image {
+                painting_area,
+                pattern,
+                ..
+            } => Some((*painting_area, pattern.tile.origin - painting_area.origin)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(clip, Rect::new(3., 3., 114., 64.));
+    assert_eq!(position, Vector::new(87., 47.));
+}
+
+#[test]
+fn layer_geometry_gradients_size_and_position_one_tile() {
+    use elidex_plugin::background::{ColorStop, ConicGradient, LinearGradient, RadialGradient};
+    let stops = vec![
+        ColorStop {
+            color: Some(CssColor::RED),
+            position: 0.,
+        },
+        ColorStop {
+            color: Some(CssColor::BLUE),
+            position: 1.,
+        },
+    ];
+    for image in [
+        BackgroundImage::LinearGradient(LinearGradient {
+            angle: 90.,
+            stops: stops.clone(),
+            repeating: false,
+        }),
+        BackgroundImage::RadialGradient(RadialGradient {
+            center: Point::new(50., 50.),
+            radii: Size::ZERO,
+            stops: stops.clone(),
+            repeating: false,
+        }),
+        BackgroundImage::ConicGradient(ConicGradient {
+            center: Point::new(50., 50.),
+            start_angle: 0.,
+            end_angle: 360.,
+            stops,
+            repeating: false,
+        }),
+    ] {
+        let dl = background_layer_case(image);
+        let tiles: Vec<_> = dl
+            .iter()
+            .filter_map(|item| match item {
+                DisplayItem::LinearGradient { pattern, .. }
+                | DisplayItem::RadialGradient { pattern, .. }
+                | DisplayItem::ConicGradient { pattern, .. } => Some(pattern.tile),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tiles, [Rect::new(90., 50., 20., 10.)]);
+    }
+}
+
+#[test]
+fn layer_geometry_full_page_pattern_is_one_command() {
+    use elidex_plugin::background::{ColorStop, LinearGradient};
+    let (mut lb, mut style) = make_bordered_box(0., BorderStyle::None, CssColor::RED);
+    lb.content = area(1000., 5000.);
+    style.background_lists = Some(Arc::new(BackgroundLists {
+        images: BackgroundList::single(BackgroundImage::LinearGradient(LinearGradient {
+            angle: 90.,
+            stops: vec![
+                ColorStop {
+                    color: Some(CssColor::RED),
+                    position: 0.,
+                },
+                ColorStop {
+                    color: Some(CssColor::BLUE),
+                    position: 1.,
+                },
+            ],
+            repeating: false,
+        })),
+        sizes: BackgroundList::single(BgSize::Explicit(
+            Some(BgSizeDimension::Length(4.)),
+            Some(BgSizeDimension::Length(4.)),
+        )),
+        ..BackgroundLists::initial().clone()
+    }));
+    let mut dl = DisplayList::default();
+    emit_background(
+        &lb,
+        CssColor::TRANSPARENT,
+        [0.; 4],
+        1.,
+        None,
+        &style,
+        Vector::<f32>::ZERO,
+        &mut dl,
+    );
+    let [DisplayItem::LinearGradient {
+        painting_area,
+        pattern,
+        ..
+    }] = dl.0.as_slice()
+    else {
+        panic!()
+    };
+    assert_eq!(*painting_area, lb.content);
+    assert_eq!(pattern.tile, area(4., 4.));
+    assert_eq!(pattern.step, Size::new(4., 4.));
 }

@@ -1986,6 +1986,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "hecs",
  "indexmap",
+ "linebender_resource_handle",
  "url",
 ]
 
@@ -2090,6 +2091,7 @@ dependencies = [
  "encoding_rs",
  "getrandom 0.4.4",
  "hashbrown 0.17.2",
+ "icu_properties",
  "libc",
  "num-bigint",
  "num-traits",
@@ -2137,6 +2139,7 @@ dependencies = [
  "elidex-ecs",
  "elidex-layout-block",
  "elidex-plugin",
+ "elidex-shaping",
  "elidex-style",
  "elidex-text",
 ]
@@ -2148,6 +2151,7 @@ dependencies = [
  "elidex-ecs",
  "elidex-layout-block",
  "elidex-plugin",
+ "elidex-shaping",
  "elidex-text",
 ]
 
@@ -2169,6 +2173,7 @@ dependencies = [
  "elidex-ecs",
  "elidex-layout-block",
  "elidex-plugin",
+ "elidex-shaping",
  "elidex-text",
 ]
 
@@ -2184,16 +2189,12 @@ name = "elidex-navigation"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "elidex-css",
- "elidex-css-anim",
- "elidex-dom-compat",
  "elidex-ecs",
  "elidex-html-parser",
  "elidex-net",
  "elidex-plugin",
  "elidex-script-element",
  "elidex-script-session",
- "elidex-style",
  "image",
  "tracing",
  "url",
@@ -2249,6 +2250,7 @@ dependencies = [
  "elidex-text",
  "fontdb",
  "vello",
+ "vello_cpu",
  "wgpu",
 ]
 
@@ -2288,6 +2290,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "elidex-serialized-value"
+version = "0.1.0"
+dependencies = [
+ "static_assertions",
+]
+
+[[package]]
 name = "elidex-shaping"
 version = "0.1.0"
 dependencies = [
@@ -2295,6 +2304,7 @@ dependencies = [
  "elidex-plugin",
  "fontdb",
  "icu_properties",
+ "linebender_resource_handle",
  "rustybuzz",
  "unicode-normalization",
  "unicode-segmentation",
@@ -2314,6 +2324,7 @@ dependencies = [
  "egui-winit",
  "elidex-a11y",
  "elidex-api-canvas",
+ "elidex-api-fetch",
  "elidex-api-sw",
  "elidex-api-workers",
  "elidex-css",
@@ -2332,9 +2343,11 @@ dependencies = [
  "elidex-render",
  "elidex-sandbox",
  "elidex-script-session",
+ "elidex-shaping",
  "elidex-storage-core",
  "elidex-style",
  "elidex-text",
+ "image",
  "percent-encoding",
  "pollster",
  "tracing",
@@ -3095,6 +3108,15 @@ dependencies = [
  "foldhash 0.2.0",
  "serde",
  "serde_core",
+]
+
+[[package]]
+name = "hashlink"
+version = "0.12.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb"
+dependencies = [
+ "hashbrown 0.17.2",
 ]
 
 [[package]]
@@ -5187,6 +5209,7 @@ dependencies = [
  "bitflags 2.13.2",
  "fallible-iterator",
  "fallible-streaming-iterator",
+ "hashlink",
  "libsqlite3-sys",
  "smallvec",
 ]
@@ -5491,6 +5514,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",

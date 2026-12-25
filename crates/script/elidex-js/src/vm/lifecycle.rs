@@ -13,6 +13,12 @@ impl Vm {
     /// Clear host pointers after JS execution.  No-op if unbound.
     #[allow(clippy::too_many_lines)] // bookkeeping over many side tables — splitting would just add forwarding noise
     pub fn unbind(&mut self) {
+        // The host bracket also unbinds while unwinding a Rust panic.
+        // A later bracket must be able to start a fresh outer turn.
+        #[cfg(feature = "engine")]
+        if std::thread::panicking() {
+            self.inner.task_turn = super::host::pending_tasks::TaskTurn::Idle;
+        }
         if let Some(hd) = self.inner.host_data.as_deref_mut() {
             // D-8 PR-A2 — clear the `MutationBridge` from `EcsDom`
             // BEFORE HostData::unbind (which null-zeros `dom_ptr`).
@@ -31,10 +37,17 @@ impl Vm {
             // exists only under `engine`.
             #[cfg(feature = "engine")]
             if hd.is_bound() {
+                self.inner.next_cssom_id = hd.session().cssom_next_rule_id;
                 // `clear_mutation_hook` returns the displaced hook
                 // (currently `()`); we don't read the result — Drop
                 // on the boxed bridge handles cleanup.
                 hd.dom().clear_mutation_dispatcher();
+                hd.retire_removed_handlers();
+                // Custom element reactions that have not run are dropped: the
+                // elements listed in the queues, and the reactions on each of
+                // them. An element with a reaction is always listed, so none
+                // keeps one into the next bind.
+                elidex_custom_elements::discard_reactions(hd.dom_shared(), &hd.ce_element_queues);
                 // Scrub transient MutationObserver registrations (DOM §4.2.3
                 // step-15 entries) from the still-bound world. They are
                 // delivery-cycle-ephemeral (the notify microtask, §4.3 step 6.3,
@@ -148,6 +161,11 @@ impl Vm {
                 use super::wrapper_intern::WrapperKind;
                 hd.wrapper_store.retain(|key, _| {
                     key.kind.is_primary()
+                        || matches!(key.kind, WrapperKind::StyleSheet | WrapperKind::RootRuleList)
+                        // IDs allocated after binding start at this VM's watermark.
+                        // This assumes sessions have no IDs preallocated by a different VM.
+                        // Keep weak entries for deletion and same-DOM reuse.
+                        || matches!(key.subkey, super::wrapper_intern::WrapperSubkey::RuleId(_))
                         || matches!(
                             key.kind,
                             WrapperKind::ServiceWorkerRegistration | WrapperKind::ServiceWorker
@@ -172,7 +190,8 @@ impl Vm {
             // IndexedDB (D-20 `#11-indexed-db-vm`).  The IDB wrapper state
             // maps hold per-VM identity handles (handler / listener / result
             // `ObjectId`s — cross-DOM-aliasing per the side-store→component
-            // rule exception (a)), so they must be cleared on unbind.  But
+            // rule exception (a)), so they must be cleared on unbind (all but
+            // the snapshots, class 4 of the taxonomy below).  But
             // first roll back any still-open SQLite transaction: the backend
             // `IdbTransaction` has NO `Drop` rollback (only an explicit
             // `abort`), so dropping the state map alone would leave the
@@ -181,17 +200,13 @@ impl Vm {
             // and is RETAINED (network_handle parity — the embedder manages
             // re-install on rebind to a new origin).
             if let Some(backend) = self.inner.idb_backend.clone() {
-                for state in self.inner.idb_transaction_states.values_mut() {
-                    if let Some(mut txn) = state.backend_txn.take() {
-                        let _ = txn.abort(backend.conn());
-                    }
-                }
+                // Before the clear, which would drop the waiting deletions.
+                self.inner.idb_roll_back_and_delete(&backend);
             }
             self.inner.idb_request_states.clear();
             self.inner.idb_transaction_states.clear();
             self.inner.idb_database_states.clear();
             self.inner.idb_object_store_states.clear();
-            self.inner.idb_key_range_states.clear();
             self.inner.idb_index_states.clear();
             self.inner.idb_cursor_states.clear();
             // Cache API (D-19 PR-1): drop the per-`Cache`-handle name
@@ -297,14 +312,6 @@ impl Vm {
             if let Some(hd) = self.inner.host_data.as_deref_mut() {
                 hd.mutation_observers.clear_pending_records();
                 hd.intersection_observers.clear_root_entities();
-                // Custom-Elements REACTION QUEUE stays a per-turn scrub:
-                // it is a transient queue drained at every script /
-                // event / microtask checkpoint by `flush_ce_reactions`
-                // (empty at bracket-end in the well-behaved case) and
-                // every variant holds an `Entity`, so it rides the
-                // per-DOM Entity-scrub class alongside
-                // `clear_pending_records` above (`#11-custom-elements-vm`).
-                //
                 // The authoritative CE REGISTRY (`ce_registry` /
                 // `ce_constructors` / `ce_constructor_to_id` /
                 // `ce_when_defined_promises` / the id counter) is
@@ -322,10 +329,6 @@ impl Vm {
                 // grain migration to per-realm components rides
                 // agent-scoped EcsDom,
                 // docs/plans/2026-06-agent-scoped-ecsdom-world.md §5.)
-                hd.ce_reaction_queue
-                    .lock()
-                    .expect("CE reaction queue mutex poisoned")
-                    .clear();
             }
             // (The Attr identity cache — keyed by `(Entity, StringId)`,
             // same cross-DOM aliasing risk — is cleared by the unified
@@ -427,8 +430,11 @@ impl Vm {
             //     per-turn unbind, dropped at `teardown_document` with its data
             //     + brand rows.
             //  3. PER-TURN / Entity-keyed transient — cleared every unbind
-            //     (Node getter wrappers, validity/touch/IDB caches, the CE
-            //     reaction queue).
+            //     (Node getter wrappers, validity/touch caches, IDB handles, the CE
+            //     element queues).
+            //  4. SNAPSHOT — values that refer to no entity, backend or document
+            //     (`IDBRecord`, `IDBKeyRange`): never cleared; the row ends with its wrapper
+            //     (`gc/prune.rs`).
             //
             // D-17 `#11-custom-elements-vm` — keep the class 1 (realm-structural)
             // `custom_element_registry_instance` GC root across unbind and
@@ -565,7 +571,7 @@ impl Vm {
         // with no emit side-effect, so a double-fire (explicit call then the
         // engine-Drop backstop) is a trivial no-op.  NOT cleared here (they
         // stay on the per-turn scrub in `unbind`, called last below):
-        // `ce_reaction_queue` + the SW worker-side per-dispatch state.  The SW
+        // `ce_element_queues` + the SW worker-side per-dispatch state.  The SW
         // wrapper-brand maps (`sw_registration_states` / `service_worker_states`)
         // ARE released here (they are document-lifetime + GC-sweep-pruned, so a
         // retained wrapper stays a valid receiver across batches).  The
@@ -634,10 +640,23 @@ impl Vm {
         self.inner.pending_tasks.clear();
         self.inner.pending_rejections.clear();
         self.inner.outstanding_rejections.clear();
-        self.inner.deferred_notifications.clear();
-        self.inner.notification_started_this_turn = false;
+        self.inner.deferred_tasks.clear();
+        self.inner.task_turn.cancel();
+        if let Some(host) = self.host_data() {
+            host.window_inbox = None;
+        }
 
         // Un-bind the pointers + drop the per-turn caches as the final step.
         self.unbind();
+        if let Some(hd) = self.inner.host_data.as_deref_mut() {
+            hd.cssom_identity = std::sync::Weak::new();
+            hd.wrapper_store.retain(|key, _| {
+                !matches!(
+                    key.kind,
+                    super::wrapper_intern::WrapperKind::StyleSheet
+                        | super::wrapper_intern::WrapperKind::RootRuleList
+                )
+            });
+        }
     }
 }

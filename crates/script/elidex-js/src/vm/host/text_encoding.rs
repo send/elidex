@@ -139,7 +139,7 @@ fn build_decoder(encoding: &'static Encoding, ignore_bom: bool) -> encoding_rs::
 impl VmInner {
     /// Allocate `TextEncoder.prototype`, install its accessor /
     /// method suite, and expose the `TextEncoder` constructor on
-    /// `globals`.  Runs during `register_globals()` after
+    /// the global object.  Runs during `register_globals()` after
     /// `register_typed_array_prototype_global` (TextEncoder.encode
     /// allocates `Uint8Array` instances).
     ///
@@ -177,7 +177,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name_sid = self.well_known.text_encoder_global;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     fn install_text_encoder_members(&mut self, proto_id: ObjectId) {
@@ -206,7 +210,7 @@ impl VmInner {
 
     /// Allocate `TextDecoder.prototype`, install its accessor /
     /// method suite, and expose the `TextDecoder` constructor on
-    /// `globals`.  Must run during `register_globals()` after
+    /// the global object.  Must run during `register_globals()` after
     /// `register_text_encoder_global` — ordering is cosmetic; the
     /// two interfaces are independent.
     ///
@@ -243,7 +247,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name_sid = self.well_known.text_decoder_global;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     fn install_text_decoder_members(&mut self, proto_id: ObjectId) {
@@ -712,7 +720,7 @@ pub(super) fn extract_buffer_source_bytes(
     if allow_undefined_as_empty && matches!(input_arg, JsValue::Undefined) {
         return Ok(Vec::new());
     }
-    buffer_source_to_vec(ctx, input_arg).map_err(|e| {
+    buffer_source_to_vec(ctx.vm, input_arg).map_err(|e| {
         VmError::type_error(format!(
             "{error_prefix}: parameter {param_index} {}",
             e.describe()
@@ -731,7 +739,7 @@ pub(super) fn extract_buffer_source_member(
     error_prefix: &str,
     member: &str,
 ) -> Result<Vec<u8>, VmError> {
-    buffer_source_to_vec(ctx, value).map_err(|e| {
+    buffer_source_to_vec(ctx.vm, value).map_err(|e| {
         VmError::type_error(format!(
             "{error_prefix}: the '{member}' member {}",
             e.describe()
@@ -742,7 +750,7 @@ pub(super) fn extract_buffer_source_member(
 /// A `BufferSource` → bytes conversion failure (Web IDL §4.2 `BufferSource`
 /// typedef + ECMA-262 §25.1.3.4 IsDetachedBuffer), carrying enough to build
 /// either a positional or member-named TypeError message.
-enum BufferSourceError {
+pub(super) enum BufferSourceError {
     Detached,
     ViewDetached,
     NotBufferSource,
@@ -758,10 +766,6 @@ impl BufferSourceError {
     }
 }
 
-/// Snapshot-copy a `BufferSource` (ArrayBuffer / TypedArray / DataView) to a
-/// `Vec<u8>`, or report the conversion failure.  A detached buffer must
-/// surface a TypeError before any byte read (otherwise the consumer would
-/// silently process zero bytes — divergent from browser behaviour).
 /// Whether `value` is a `BufferSource` *type* (ArrayBuffer / TypedArray /
 /// DataView) — the Web IDL type check, with **no** detached check and **no**
 /// byte copy.  Used for WebCrypto §18.4.4 step-6 member-by-member validation,
@@ -777,19 +781,22 @@ pub(super) fn is_buffer_source(ctx: &NativeContext<'_>, value: JsValue) -> bool 
     }
 }
 
-fn buffer_source_to_vec(
-    ctx: &NativeContext<'_>,
+/// Web IDL §4.2 "get a copy of the bytes held by the buffer source", with a
+/// detached buffer reported before any byte is read (the algorithm itself gives
+/// an empty copy for one).
+pub(super) fn buffer_source_to_vec(
+    vm: &VmInner,
     input: JsValue,
 ) -> Result<Vec<u8>, BufferSourceError> {
     let JsValue::Object(id) = input else {
         return Err(BufferSourceError::NotBufferSource);
     };
-    match ctx.vm.get_object(id).kind {
+    match vm.get_object(id).kind {
         ObjectKind::ArrayBuffer => {
-            if super::array_buffer::is_detached_buffer(ctx.vm, id) {
+            if super::array_buffer::is_detached_buffer(vm, id) {
                 return Err(BufferSourceError::Detached);
             }
-            Ok(super::array_buffer::array_buffer_bytes(ctx.vm, id))
+            Ok(super::array_buffer::array_buffer_bytes(vm, id))
         }
         ObjectKind::TypedArray {
             buffer_id,
@@ -802,11 +809,11 @@ fn buffer_source_to_vec(
             byte_offset,
             byte_length,
         } => {
-            if super::array_buffer::is_detached_buffer(ctx.vm, buffer_id) {
+            if super::array_buffer::is_detached_buffer(vm, buffer_id) {
                 return Err(BufferSourceError::ViewDetached);
             }
             Ok(super::array_buffer::array_buffer_view_bytes(
-                ctx.vm,
+                vm,
                 buffer_id,
                 byte_offset as usize,
                 byte_length as usize,

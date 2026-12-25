@@ -5,6 +5,7 @@
 //! NodeIterator tables).
 //! Carved out of `host_data/mod.rs` as a cohesion seam (pure move).
 
+use super::super::super::host::custom_elements::CeConstructor;
 use super::super::super::value::ObjectId;
 use super::super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::{HostData, TreeWalkerState};
@@ -13,6 +14,14 @@ use elidex_script_session::ListenerId;
 use std::collections::HashMap;
 
 impl HostData {
+    /// Handler entries never have an AbortSignal back-reference. An ID cannot
+    /// be reused, even if another write has already reactivated the handler.
+    pub(crate) fn retire_removed_handlers(&mut self) {
+        for id in self.handler_removals.take() {
+            self.listener_store.remove(&id);
+        }
+    }
+
     /// # Panics
     ///
     /// Panics if the `ListenerId` is already registered.  `ListenerId`
@@ -22,6 +31,7 @@ impl HostData {
     /// use-after-free if any JS-side reference to the old listener
     /// still exists.  Enforced in release too.
     pub fn store_listener(&mut self, id: ListenerId, func: ObjectId) {
+        self.retire_removed_handlers();
         let prev = self.listener_store.insert(id, func);
         assert!(prev.is_none(), "duplicate ListenerId {id:?}");
     }
@@ -120,7 +130,7 @@ impl HostData {
             .copied()
             .chain(self.remote_windows.iter().copied())
             // D-17 `#11-custom-elements-vm`: every registered CE
-            // constructor + cached whenDefined Promise must stay
+            // constructor, its lifecycle callbacks + cached whenDefined Promise must stay
             // GC-rooted for the registry's lifetime — otherwise an
             // upgrade after a major GC cycle would dereference a
             // freed `ObjectId`. Both maps are document-lifetime:
@@ -130,7 +140,11 @@ impl HostData {
             // cross-batch upgrade / `whenDefined` resolution) and
             // release only at `Vm::teardown_document`
             // (`#11-per-batch-unbind-document-lifetime-state`).
-            .chain(self.ce_constructors.values().copied())
+            .chain(
+                self.ce_constructors
+                    .values()
+                    .flat_map(CeConstructor::objects),
+            )
             .chain(self.ce_when_defined_promises.values().copied())
             // The document's Selection and its range (Selection API §2). Each is a
             // root of its own: a Selection wrapper retained across a per-turn

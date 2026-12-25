@@ -140,7 +140,7 @@ fn mutation_observer_record_properties_are_readonly() {
     vm.deliver_mutation_records(std::slice::from_ref(&record));
 
     // Engine semantics: writes to a non-writable property throw
-    // TypeError ("Cannot assign to read only property") regardless
+    // TypeError ("Cannot assign to read only property '<name>'") regardless
     // of strict mode.  The test asserts the WEBIDL_RO descriptor is
     // in effect on every MutationRecord member; the prior
     // `PropertyAttrs::DATA` would silently allow the write to land

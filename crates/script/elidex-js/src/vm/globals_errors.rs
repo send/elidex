@@ -5,15 +5,29 @@
 //! `AggregateError`) and their shared / own prototypes live here.
 
 use super::natives::{
-    native_aggregate_error_constructor, native_error_constructor, native_range_error_constructor,
-    native_reference_error_constructor, native_syntax_error_constructor,
-    native_type_error_constructor, native_uri_error_constructor,
+    native_aggregate_error_constructor, native_error_constructor, native_error_is_error,
+    native_range_error_constructor, native_reference_error_constructor,
+    native_syntax_error_constructor, native_type_error_constructor, native_uri_error_constructor,
 };
 use super::shape::{self, PropertyAttrs};
-use super::value::{JsValue, Object, ObjectKind, PropertyKey, PropertyStorage, PropertyValue};
+use super::value::{
+    JsValue, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,
+};
 use super::{NativeFn, VmInner};
 
 impl VmInner {
+    /// `Error.isError` (ECMA-262 §20.5.2.1), on the Error constructor alone.
+    fn install_error_is_error(&mut self, error_ctor: ObjectId) {
+        let is_error = self.create_native_with_arity("isError", native_error_is_error, 1);
+        let key = PropertyKey::String(self.strings.intern("isError"));
+        self.define_shaped_property(
+            error_ctor,
+            key,
+            PropertyValue::Data(JsValue::Object(is_error)),
+            PropertyAttrs::METHOD,
+        );
+    }
+
     /// Allocate `Error.prototype` + all error-subclass constructors
     /// (`Error`, `TypeError`, `ReferenceError`, `RangeError`,
     /// `SyntaxError`, `URIError`, `AggregateError`) and publish them on
@@ -82,8 +96,15 @@ impl VmInner {
                 PropertyValue::Data(JsValue::Object(error_proto)),
                 PropertyAttrs::BUILTIN,
             );
+            if name == "Error" {
+                self.install_error_is_error(fn_id);
+            }
             let name_id = self.strings.intern(name);
-            self.globals.insert(name_id, JsValue::Object(fn_id));
+            self.define_global_property(
+                name_id,
+                PropertyValue::Data(JsValue::Object(fn_id)),
+                PropertyAttrs::METHOD,
+            );
         }
 
         // AggregateError.prototype (§20.5.7.3) — its own prototype
@@ -126,7 +147,63 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(agg_ctor)),
             PropertyAttrs::BUILTIN,
         );
-        self.globals
-            .insert(self.well_known.aggregate_error, JsValue::Object(agg_ctor));
+        self.define_global_property(
+            self.well_known.aggregate_error,
+            PropertyValue::Data(JsValue::Object(agg_ctor)),
+            PropertyAttrs::METHOD,
+        );
+    }
+}
+
+/// The names an error can be serialized under (HTML §2.7.4
+/// StructuredSerializeInternal step 18.2): one for each intrinsic prototype that
+/// §2.7.7 StructuredDeserialize steps 22.1-22.7 can choose.
+#[cfg(feature = "engine")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ErrorName {
+    Error,
+    EvalError,
+    RangeError,
+    ReferenceError,
+    SyntaxError,
+    TypeError,
+    UriError,
+}
+
+/// HTML §2.7.4 StructuredSerializeInternal step 18.2: a value that is not one of
+/// the seven names, a value that is not a String included, gives "Error". The
+/// value is compared, never converted.
+#[cfg(feature = "engine")]
+pub(super) fn serialized_error_name(vm: &VmInner, name: JsValue) -> ErrorName {
+    let JsValue::String(sid) = name else {
+        return ErrorName::Error;
+    };
+    match vm.strings.get_utf8(sid).as_str() {
+        "EvalError" => ErrorName::EvalError,
+        "RangeError" => ErrorName::RangeError,
+        "ReferenceError" => ErrorName::ReferenceError,
+        "SyntaxError" => ErrorName::SyntaxError,
+        "TypeError" => ErrorName::TypeError,
+        "URIError" => ErrorName::UriError,
+        _ => ErrorName::Error,
+    }
+}
+
+#[cfg(feature = "engine")]
+impl VmInner {
+    /// HTML §2.7.7 StructuredDeserialize steps 22.1-22.7: the prototype of the
+    /// error deserialized under `name`. Every arm is `Error.prototype` while the
+    /// native errors share it (`#11-vm-native-error-prototypes`).
+    #[allow(clippy::match_same_arms)] // one arm per step
+    pub(super) fn error_intrinsic_prototype(&self, name: ErrorName) -> Option<ObjectId> {
+        match name {
+            ErrorName::Error => self.error_prototype,
+            ErrorName::EvalError => self.error_prototype,
+            ErrorName::RangeError => self.error_prototype,
+            ErrorName::ReferenceError => self.error_prototype,
+            ErrorName::SyntaxError => self.error_prototype,
+            ErrorName::TypeError => self.error_prototype,
+            ErrorName::UriError => self.error_prototype,
+        }
     }
 }

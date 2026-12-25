@@ -604,24 +604,25 @@ fn unnamed_class_expression_scope() {
 
 #[test]
 fn function_expression_name_inner_scope() {
-    // Named function expression: name should be in function's own scope, not outer
+    // ECMA-262 §15.2.5 steps 4 and 5: the name is an immutable binding of a
+    // scope around the function, not of the function's own scope or the outer one.
     let out = parse_script("let f = function myFunc() { myFunc; };");
     let sa = analyze_scopes(&out.program);
-    // The function scope should have a binding for "myFunc"
-    let func_scope = sa.scopes.iter().find(|s| {
-        s.kind == ScopeKind::Function
-            && s.bindings
-                .iter()
-                .any(|b| r(&out.program, b.name) == "myFunc")
-    });
-    assert!(
-        func_scope.is_some(),
-        "Function expression name should be bound in function scope: {:?}",
-        sa.scopes
-            .iter()
-            .map(|s| (&s.kind, &s.bindings))
-            .collect::<Vec<_>>()
-    );
+    let holders: Vec<_> = sa
+        .scopes
+        .iter()
+        .flat_map(|s| s.bindings.iter().map(move |b| (s, b)))
+        .filter(|(_, b)| r(&out.program, b.name) == "myFunc")
+        .collect();
+    let [(scope, binding)] = holders[..] else {
+        panic!("expected one binding of myFunc: {holders:?}");
+    };
+    assert_eq!(scope.kind, ScopeKind::Block);
+    assert_eq!(binding.kind, BindingKind::Const);
+    let [function] = scope.children[..] else {
+        panic!("expected one scope inside the name's: {:?}", scope.children);
+    };
+    assert_eq!(sa.scopes[function].kind, ScopeKind::Function);
 }
 
 #[test]

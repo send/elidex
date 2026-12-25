@@ -6,6 +6,8 @@ mod arrow;
 mod control_flow;
 mod expr;
 mod function;
+#[cfg(test)]
+mod grammar_tests;
 mod module;
 mod object;
 mod pattern;
@@ -71,10 +73,19 @@ enum LabelTarget {
     Other,
 }
 
+/// The §13.2.5.1 early errors of one object literal that apply only if it
+/// does not cover a pattern, each at its first occurrence.
+struct CoverErrors {
+    duplicate_proto: Option<Span>,
+    initialized_name: Option<Span>,
+}
+
 pub(crate) struct Parser<'a> {
     lexer: Lexer<'a>,
     current: Token,
     had_newline_before: bool,
+    /// Where the last consumed token ended.
+    prev_end: u32,
     /// One-token lookahead buffer for `peek_kind()`.
     peeked: Option<(Token, bool)>,
     pub(crate) context: ParseContext,
@@ -86,9 +97,10 @@ pub(crate) struct Parser<'a> {
     pub(crate) atoms: WellKnownAtoms,
     /// Active labels, including any pending chain at the end.
     labels: Vec<(Atom, LabelTarget)>,
-    /// T2: Span of a `CoverInitializedName` (`{x = 1}`) in an object literal.
-    /// Set during parse, cleared when consumed by destructuring assignment.
-    cover_init_span: Option<Span>,
+    /// §13.2.5.1 early errors of object literals, held until it is known
+    /// whether each literal covers a pattern. Keyed by the literal's node;
+    /// only literals with an error occupy space.
+    cover_errors: std::collections::BTreeMap<u32, CoverErrors>,
     aborted: bool,
     /// Recursion depth counter for stack overflow prevention.
     depth: u32,
@@ -106,6 +118,7 @@ impl<'a> Parser<'a> {
             lexer,
             current: first_token,
             had_newline_before: had_newline,
+            prev_end: 0,
             peeked: None,
             atoms,
             context: ParseContext {
@@ -118,7 +131,7 @@ impl<'a> Parser<'a> {
             exprs: Arena::new(),
             patterns: Arena::new(),
             labels: Vec::new(),
-            cover_init_span: None,
+            cover_errors: std::collections::BTreeMap::new(),
             aborted: false,
             depth: 0,
         };
@@ -164,6 +177,27 @@ impl<'a> Parser<'a> {
             body.push(stmt_id);
         }
 
+        while !self.aborted {
+            let Some((_, errors)) = self.cover_errors.pop_first() else {
+                break;
+            };
+            if let Some(span) = errors.duplicate_proto {
+                self.error_at(
+                    JsParseErrorKind::UnexpectedToken,
+                    "Duplicate __proto__ fields are not allowed in object literals".into(),
+                    span,
+                );
+            }
+            if let Some(span) = errors.initialized_name {
+                self.error_at(
+                    JsParseErrorKind::UnexpectedToken,
+                    "Shorthand property initializer is only valid in destructuring assignment"
+                        .into(),
+                    span,
+                );
+            }
+        }
+
         // Move lexer errors into parser errors
         let mut all_errors = std::mem::take(&mut self.lexer.errors);
         all_errors.append(&mut self.errors);
@@ -196,6 +230,11 @@ impl<'a> Parser<'a> {
         self.current.span
     }
 
+    /// The text from the token at `start` to the end of the last consumed token.
+    pub(crate) fn span_from(&self, start: Span) -> Span {
+        Span::new(start.start, self.prev_end.max(start.start))
+    }
+
     /// Advance to the next token, returning the consumed token.
     pub(crate) fn advance(&mut self) -> Token {
         let prev = std::mem::replace(
@@ -205,6 +244,7 @@ impl<'a> Parser<'a> {
                 span: Span::empty(0),
             },
         );
+        self.prev_end = prev.span.end;
         if let Some((tok, had_nl)) = self.peeked.take() {
             self.current = tok;
             self.had_newline_before = had_nl;
@@ -222,6 +262,11 @@ impl<'a> Parser<'a> {
             self.peeked = Some(self.lexer.next_token());
         }
         &self.peeked.as_ref().expect("peeked token set above").0.kind
+    }
+
+    /// Whether a line terminator precedes the token `peek_kind` returned.
+    pub(crate) fn peek_had_newline(&self) -> bool {
+        self.peeked.as_ref().is_some_and(|(_, newline)| *newline)
     }
 
     /// Consume a template continuation part (after `}`).

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use elidex_ecs::EcsDom;
 use elidex_layout_block::{LayoutEnv, LayoutInput, SubgridContext};
 use elidex_plugin::{
-    AlignItems, CssSize, Direction, GridTrackList, JustifyItems, LayoutBox, Point, Size,
+    AlignItems, AlignmentSafety, CssSize, Direction, GridTrackList, LayoutBox, Point, Size,
     WritingMode, WritingModeContext,
 };
 
@@ -308,8 +308,8 @@ pub(super) fn area_input<'a>(
         height,
     };
     let natural = elidex_layout_block::get_intrinsic_size(dom, item.entity);
-    let inline_stretch = item.justify == JustifyItems::Stretch
-        || (item.justify == JustifyItems::Normal && natural.is_none());
+    let inline_stretch = item.justify == AlignItems::Stretch
+        || (item.justify == AlignItems::Normal && natural.is_none());
     let block_stretch = item.align == AlignItems::Stretch
         || (item.align == AlignItems::Normal && natural.is_none());
     let physical_axes = |inline, block| {
@@ -328,7 +328,7 @@ pub(super) fn area_input<'a>(
     let basis = elidex_layout_block::PercentageBasis::new(width, height, owner_flow);
     let mut sizing = elidex_layout_block::block::GridItemSizing {
         stretch: physical_axes(inline_stretch, block_stretch),
-        subgridded: physical_axes(item.is_subgrid_cols, item.is_subgrid_rows),
+        subgridded: item.subgridded(is_horizontal_wm),
         inner_inline: elidex_layout_block::IntrinsicSizes::default(),
         replaced: natural.is_some(),
         measured: Size {
@@ -426,6 +426,27 @@ fn measure_in_area<'a>(
     (measured, prelim_lb)
 }
 
+#[cfg(test)]
+thread_local! { pub(super) static FORCE_MEASURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+fn can_start_without_measurement(item: &GridItem) -> bool {
+    #[cfg(test)]
+    if FORCE_MEASURE.get() {
+        return false;
+    }
+    let start = |value| {
+        matches!(
+            value,
+            AlignItems::Start | AlignItems::Normal | AlignItems::Stretch
+        )
+    };
+    !item.has_auto_margin
+        && !item.is_subgrid_cols
+        && !item.is_subgrid_rows
+        && start(item.align)
+        && start(item.justify)
+}
+
 /// CSS Grid 2 §11.2: an item at the physical start needs no extra
 /// measurement for alignment. Reversed or scroll-limited edges may need
 /// the margin box, unless the assignment fills the area exactly.
@@ -437,31 +458,10 @@ fn start_input<'a>(
     rect: elidex_plugin::Rect,
 ) -> Option<LayoutInput<'a>> {
     use elidex_layout_block::ScrollEdge;
-    if item.is_subgrid_cols
-        || item.is_subgrid_rows
-        || !matches!(
-            item.align,
-            AlignItems::Start | AlignItems::FlexStart | AlignItems::Normal | AlignItems::Stretch
-        )
-        || !matches!(
-            item.justify,
-            JustifyItems::Start | JustifyItems::Normal | JustifyItems::Stretch
-        )
-    {
+    if !can_start_without_measurement(item) {
         return None;
     }
     let style = elidex_layout_block::get_style(dom, item.entity);
-    if [
-        &style.margin_left,
-        &style.margin_right,
-        &style.margin_top,
-        &style.margin_bottom,
-    ]
-    .iter()
-    .any(|dim| dim.is_auto())
-    {
-        return None;
-    }
     let mode = placement.writing_mode;
     let (inline, block) = if mode.is_horizontal() {
         (rect.size.width, rect.size.height)
@@ -518,7 +518,6 @@ pub(crate) fn position_items(
 ) -> Option<f32> {
     let is_rtl = placement.direction == Direction::Rtl;
     let is_horizontal_wm = placement.writing_mode.is_horizontal();
-    let content_y = placement.content_origin.y;
     let measure = |dom: &mut EcsDom, item: &GridItem, rect| {
         let style = elidex_layout_block::get_style(dom, item.entity);
         let subgrid = placement.child_subgrid(item, &style);
@@ -536,26 +535,57 @@ pub(crate) fn position_items(
     let mut baseline_items = HashMap::new();
 
     // Per-row/column baseline sharing groups (CSS Align 3 §9.2).
-    let mut row_baselines: HashMap<usize, f32> = HashMap::new();
-    let mut col_baselines: HashMap<usize, f32> = HashMap::new();
+    let mut row_baselines: HashMap<usize, BaselineGroup> = HashMap::new();
+    let mut col_baselines: HashMap<usize, BaselineGroup> = HashMap::new();
 
+    // A spanning item shares the first track it occupies (CSS Align 3 §9.2).
     for item in items {
-        let align_bl = item.align == AlignItems::Baseline && item.row_span == 1;
-        let justify_bl = item.justify == JustifyItems::Baseline && item.col_span == 1;
+        let align_bl = item.align == AlignItems::Baseline;
+        let justify_bl = item.justify == AlignItems::Baseline;
         if !align_bl && !justify_bl {
             continue;
         }
         let measured = measure(dom, item, placement.area(item));
         if align_bl {
-            let entry = row_baselines.entry(item.row_start).or_insert(0.0);
-            *entry = entry.max(item_baseline(&measured.1, !is_horizontal_wm));
+            row_baselines
+                .entry(item.row_start)
+                .or_default()
+                .add(item_baseline(&measured.1, !is_horizontal_wm));
         }
         if justify_bl {
-            let entry = col_baselines.entry(item.col_start).or_insert(0.0);
-            *entry = entry.max(item_baseline(&measured.1, is_horizontal_wm));
+            col_baselines
+                .entry(item.col_start)
+                .or_default()
+                .add(item_baseline(&measured.1, is_horizontal_wm));
         }
         baseline_items.insert(item.entity, measured);
     }
+
+    // CSS Grid 2 §11.6, CSS Align 3 §9.1. LayoutBox exposes the first
+    // baseline from the physical top. The Y axis runs through rows in
+    // horizontal writing and columns in vertical writing. There are no
+    // last-baseline groups yet (#11-last-baseline-alignment-missing).
+    let mut first = None;
+    let mut place = |dom: &mut EcsDom, item: &GridItem, input: &LayoutInput<'_>, top: f32| {
+        let lb = env.dispatch.layout(dom, item.entity, input).layout_box;
+        let (track, cell, alignment) = if is_horizontal_wm {
+            (item.row_start, item.col_start, item.align)
+        } else {
+            (item.col_start, item.row_start, item.justify)
+        };
+        // In the first occupied track prefer a participant, then a natural
+        // baseline, then synthesis. Auto margins already cancel participation.
+        // Ties within a cell retain order-modified document order.
+        let source = match (alignment, lb.first_baseline) {
+            (AlignItems::Baseline, _) => BaselineSource::Participant,
+            (_, Some(_)) => BaselineSource::Natural,
+            (_, None) => BaselineSource::Synthesized,
+        };
+        let key = (track, source, cell);
+        if first.is_none_or(|(best, _)| key < best) {
+            first = Some((key, top + item_baseline(&lb, false)));
+        }
+    };
 
     for item in items {
         // Compute the grid area rectangle.
@@ -563,8 +593,11 @@ pub(crate) fn position_items(
         // In horizontal: column → X, row → Y.
         // In vertical: column → Y (inline axis), row → X (block axis).
         let rect = placement.area(item);
+        // Add the local alignment offset only after subtracting page
+        // origins, so a fractional baseline survives a page translation.
+        let area_top = rect.origin.y - placement.content_origin.y;
         if let Some(input) = start_input(dom, item, placement, env, rect) {
-            env.dispatch.layout(dom, item.entity, &input);
+            place(dom, item, &input, area_top);
             continue;
         }
         let (area_width, area_height) = (rect.size.width, rect.size.height);
@@ -584,53 +617,59 @@ pub(crate) fn position_items(
         } else {
             (outer.height, outer.width)
         };
-        let block_offset = compute_alignment_offset(
+        let block_reversed = placement.writing_mode == WritingMode::VerticalRl;
+        let axis = |horizontal: bool,
+                    reversed,
+                    value,
+                    safety,
+                    free,
+                    extent,
+                    group: Option<&BaselineGroup>| {
+            let shared_offset = group
+                .filter(|b| b.members > 1 && value == AlignItems::Baseline)
+                .map(|b| (b.maximum - item_baseline(&prelim_lb, horizontal)).max(0.));
+            let (requested, safety) = alignment_offset(
+                value,
+                safety,
+                free,
+                item.self_flow.start_is_far(horizontal) != reversed,
+                shared_offset,
+            );
+            place_axis(
+                requested,
+                free,
+                extent,
+                reversed,
+                safety,
+                if horizontal {
+                    rect.origin.x
+                } else {
+                    rect.origin.y
+                },
+                if horizontal {
+                    env.scroll_limits.x
+                } else {
+                    env.scroll_limits.y
+                },
+            )
+        };
+        let block_offset = axis(
+            !is_horizontal_wm,
+            block_reversed,
             item.align,
-            row_size,
-            outer_block,
-            (item.row_span == 1).then(|| item_baseline(&prelim_lb, !is_horizontal_wm)),
-            row_baselines.get(&item.row_start).copied().unwrap_or(0.0),
-        );
-        let inline_offset = compute_justify_offset(
-            item.justify,
-            col_size,
-            outer_inline,
-            (item.col_span == 1).then(|| item_baseline(&prelim_lb, is_horizontal_wm)),
-            col_baselines.get(&item.col_start).copied().unwrap_or(0.0),
-        );
-        let block_offset = place_axis(
-            block_offset,
+            item.block_safety,
             row_size - outer_block,
             outer_block,
-            placement.writing_mode == WritingMode::VerticalRl,
-            item.block_safety,
-            if is_horizontal_wm {
-                rect.origin.y
-            } else {
-                rect.origin.x
-            },
-            if is_horizontal_wm {
-                env.scroll_limits.y
-            } else {
-                env.scroll_limits.x
-            },
+            row_baselines.get(&item.row_start),
         );
-        let inline_offset = place_axis(
-            inline_offset,
+        let inline_offset = axis(
+            is_horizontal_wm,
+            is_rtl,
+            item.justify,
+            item.inline_safety,
             col_size - outer_inline,
             outer_inline,
-            is_rtl,
-            item.inline_safety,
-            if is_horizontal_wm {
-                rect.origin.x
-            } else {
-                rect.origin.y
-            },
-            if is_horizontal_wm {
-                env.scroll_limits.x
-            } else {
-                env.scroll_limits.y
-            },
+            col_baselines.get(&item.col_start),
         );
         let (x_offset, y_offset) = if is_horizontal_wm {
             (inline_offset, block_offset)
@@ -647,29 +686,16 @@ pub(crate) fn position_items(
             subgrid: subgrid.as_ref(),
             ..measured
         };
-        env.dispatch.layout(dom, item.entity, &final_input);
+        place(dom, item, &final_input, area_top + y_offset);
     }
+    first.map(|(_, baseline)| baseline)
+}
 
-    // Grid container baseline (CSS Grid 2 §11.6):
-    // Use the shared baseline of the first row if baseline alignment was used,
-    // otherwise fall back to the first item in row 0's baseline from final layout.
-    if let Some(&first_row_bl) = row_baselines.get(&0) {
-        Some(first_row_bl)
-    } else {
-        // Find first item placed in row 0 (not source-order first).
-        items
-            .iter()
-            .find(|i| i.row_start == 0)
-            .and_then(|first_item| {
-                dom.world()
-                    .get::<&LayoutBox>(first_item.entity)
-                    .ok()
-                    .and_then(|lb| {
-                        lb.first_baseline
-                            .map(|bl| lb.content.origin.y - content_y + bl)
-                    })
-            })
-    }
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum BaselineSource {
+    Participant,
+    Natural,
+    Synthesized,
 }
 
 // ---------------------------------------------------------------------------
@@ -698,69 +724,46 @@ pub(super) fn cell_span_size(
     end_pos - start_pos
 }
 
-/// Compute alignment offset within available space.
-///
-/// `item_baseline` is the item's baseline measured from its margin-box edge.
-/// `shared_baseline` is the shared baseline for the item's row/column, computed
-/// in pass 1. Used by both cross-axis (align) and inline-axis (justify).
-fn grid_align_offset(
-    center: bool,
-    end: bool,
-    baseline: bool,
-    available: f32,
-    item_size: f32,
-    item_baseline: Option<f32>,
-    shared_baseline: f32,
-) -> f32 {
-    if baseline {
-        let item_bl = item_baseline.unwrap_or(item_size.max(0.0));
-        (shared_baseline - item_bl).max(0.0)
-    } else if center {
-        (available - item_size) / 2.0
-    } else if end {
-        available - item_size
-    } else {
-        // Start, Stretch — align to start.
-        0.0
+#[derive(Default)]
+struct BaselineGroup {
+    maximum: f32,
+    members: usize,
+}
+
+impl BaselineGroup {
+    fn add(&mut self, baseline: f32) {
+        self.maximum = self.maximum.max(baseline);
+        self.members += 1;
     }
 }
 
-/// Compute cross-axis (vertical) alignment offset for a grid item.
-fn compute_alignment_offset(
-    item_align: AlignItems,
-    available: f32,
-    item_size: f32,
-    item_baseline: Option<f32>,
-    row_baseline: f32,
-) -> f32 {
-    grid_align_offset(
-        item_align == AlignItems::Center,
-        matches!(item_align, AlignItems::End | AlignItems::FlexEnd),
-        item_align == AlignItems::Baseline,
-        available,
-        item_size,
-        item_baseline,
-        row_baseline,
-    )
-}
-
-/// Compute inline-axis (horizontal) alignment offset for a grid item.
-fn compute_justify_offset(
-    justify: JustifyItems,
-    available: f32,
-    item_size: f32,
-    item_baseline: Option<f32>,
-    col_baseline: f32,
-) -> f32 {
-    grid_align_offset(
-        justify == JustifyItems::Center,
-        justify == JustifyItems::End,
-        justify == JustifyItems::Baseline,
-        available,
-        item_size,
-        item_baseline,
-        col_baseline,
-    )
+/// CSS Align 3 §§4.1, 4.2, 9.3. Last baseline falls back even in a
+/// potential sharing group until #11-last-baseline-alignment-missing.
+fn alignment_offset(
+    value: AlignItems,
+    safety: Option<AlignmentSafety>,
+    free: f32,
+    opposite: bool,
+    shared: Option<f32>,
+) -> (f32, Option<AlignmentSafety>) {
+    let (value, safety) = match value {
+        AlignItems::Baseline => {
+            if let Some(offset) = shared {
+                return (offset, safety);
+            }
+            (AlignItems::SelfStart, Some(AlignmentSafety::Safe))
+        }
+        AlignItems::LastBaseline => (AlignItems::SelfEnd, Some(AlignmentSafety::Safe)),
+        _ => (value, safety),
+    };
+    let offset = match value {
+        AlignItems::Center => free / 2.,
+        AlignItems::End => free,
+        AlignItems::SelfStart if opposite => free,
+        AlignItems::SelfEnd if !opposite => free,
+        _ => 0.,
+    };
+    (offset, safety)
 }
 
 /// Map a signed logical margin-box offset to the physical low edge.

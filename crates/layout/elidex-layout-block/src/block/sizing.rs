@@ -12,6 +12,9 @@ pub struct AxisSizing<'a> {
     min: &'a Dimension,
     max: &'a Dimension,
     border_box: bool,
+    /// The box is sized without its limits ([`UsedAssignment::limits_by_parent`],
+    /// [`UsedAssignment::subgridded`]).
+    without_limits: bool,
 }
 
 impl<'a> AxisSizing<'a> {
@@ -36,6 +39,25 @@ impl<'a> AxisSizing<'a> {
             min,
             max,
             border_box: style.box_sizing == BoxSizing::BorderBox,
+            without_limits: false,
+        }
+    }
+
+    /// The axis as the box itself is sized with `assigned`: without limits where the parent
+    /// applies them, and `auto` without limits where the axis is subgridded.
+    #[must_use]
+    pub fn for_box(style: &'a ComputedStyle, assigned: UsedAssignment, width: bool) -> Self {
+        let on_axis = |axes: Size<bool>| if width { axes.width } else { axes.height };
+        let subgridded = on_axis(assigned.subgridded);
+        let own = Self::new(style, width);
+        Self {
+            preferred: if subgridded {
+                &Dimension::Auto
+            } else {
+                own.preferred
+            },
+            without_limits: subgridded || on_axis(assigned.limits_by_parent),
+            ..own
         }
     }
 
@@ -46,17 +68,18 @@ impl<'a> AxisSizing<'a> {
     /// The preferred size as a content-box length. `None` is `auto`, or a percentage of an
     /// indefinite size, which behaves as `auto`.
     pub fn specified(&self, reference: Option<f32>, pb: f32) -> Option<f32> {
+        self.specified_without_floor(reference, pb)
+            .map(|size| size.max(0.0))
+    }
+
+    /// `specified`, but negative where `border-box` edges are larger than the size: a flex
+    /// base size is not floored at zero (CSS Flexbox 1 §9.2 step 3).
+    pub fn specified_without_floor(&self, reference: Option<f32>, pb: f32) -> Option<f32> {
         let specified = self
             .preferred
             .used_value(reference)
             .filter(|px| px.is_finite());
-        specified.map(|size| {
-            if self.border_box {
-                (size - pb).max(0.0)
-            } else {
-                crate::sanitize(size)
-            }
-        })
+        specified.map(|size| if self.border_box { size - pb } else { size })
     }
 
     /// The box's content-box size on this physical axis where its own style makes it definite:
@@ -76,6 +99,9 @@ impl<'a> AxisSizing<'a> {
     /// The minimum and maximum size as content-box lengths. A percentage of an indefinite
     /// size is no limit; a percentage of a definite zero is zero (CSS 2 §10.4, §10.7).
     pub fn limits(&self, reference: Option<f32>, pb: f32) -> (f32, f32) {
+        if self.without_limits {
+            return (0., f32::INFINITY);
+        }
         let mut min = resolve_min_max(self.min, reference, 0.);
         let mut max = resolve_min_max(self.max, reference, f32::INFINITY);
         if self.border_box {
@@ -114,7 +140,7 @@ pub fn fit_inline_content(
     } else {
         input.basis.size.height
     };
-    AxisSizing::new(style, horizontal).constrained(fitted, reference, pb)
+    AxisSizing::for_box(style, input.assigned, horizontal).constrained(fitted, reference, pb)
 }
 
 /// CSS Grid 2 §6.2. The grid supplies stretch intent and intrinsic measurements.
@@ -136,9 +162,10 @@ impl GridItemSizing {
     /// whose percentage basis is `basis`: only on the item's own inline axis, only for an item
     /// that is not replaced, and then by whether the area is definite on that axis. Where it
     /// is indefinite (an orthogonal item whose inline axis runs along rows not yet sized),
-    /// when the preferred size is not a finite length; where it is definite, when the axis is
-    /// not subgridded, the item is not stretched with neither margin auto, and the preferred
-    /// size does not resolve against the area. The caller measures the content only then.
+    /// when the axis is subgridded or the preferred size is not a finite length; where it is
+    /// definite, when the axis is not subgridded, the item is not stretched with neither margin
+    /// auto, and the preferred size does not resolve against the area. The caller measures the
+    /// content only then.
     #[must_use]
     pub fn uses_inner_inline(&self, style: &ComputedStyle, basis: &crate::PercentageBasis) -> bool {
         if self.replaced {
@@ -167,13 +194,21 @@ impl GridItemSizing {
                 &style.margin_bottom,
             )
         };
-        let sizing = AxisSizing::new(style, width);
+        let sizing = AxisSizing::for_box(style, self.assignment(), width);
         match available {
             None => sizing.specified(None, pb).is_none(),
             Some(available) => {
                 let stretched = stretch && !start.is_auto() && !end.is_auto();
                 !subgridded && !stretched && sizing.specified(Some(available), pb).is_none()
             }
+        }
+    }
+
+    /// What the item is told beside its sizes and margins.
+    fn assignment(&self) -> UsedAssignment {
+        UsedAssignment {
+            subgridded: self.subgridded,
+            ..Default::default()
         }
     }
 
@@ -195,7 +230,7 @@ impl GridItemSizing {
                     end: f32| {
             // CSS Grid 2 §12.1: a row contribution has a definite column
             // span, but no row extent to stretch into or resolve percentages.
-            let sizing = AxisSizing::new(style, width);
+            let sizing = AxisSizing::for_box(style, self.assignment(), width);
             let child_inline = width == style.writing_mode.is_horizontal();
             let Some(available) = available else {
                 // An orthogonal item's inline axis runs along the rows.
@@ -278,7 +313,7 @@ impl GridItemSizing {
                 bottom,
                 left,
             },
-            ..Default::default()
+            ..self.assignment()
         }
     }
 }

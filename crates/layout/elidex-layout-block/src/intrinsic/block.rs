@@ -26,7 +26,8 @@ pub(super) fn run_content_sizes(
     env: &LayoutEnv<'_>,
     atomic: &mut dyn FnMut(&mut EcsDom, Entity) -> IntrinsicSizes,
 ) -> IntrinsicSizes {
-    let (items, ..) = inline::collect_inline_items(dom, children, parent_style, parent, false);
+    let (items, ..) =
+        inline::collect_inline_items(dom, children, parent_style, parent, None, false);
     let axis = ShapeAxis::from_mode(parent_style.writing_mode, parent_style.text_orientation);
     inline::inline_content_sizes(
         &items,
@@ -315,16 +316,7 @@ fn collect_child_intrinsic_sizes(
                 .take_while(|&&node| crate::try_get_style(dom, node).is_none())
                 .count();
             let (text, tail) = remaining.split_at(end);
-            let visible = text.iter().any(|&node| {
-                dom.world()
-                    .get::<&elidex_ecs::TextContent>(node)
-                    .is_ok_and(|t| {
-                        !t.0.to_scalar()
-                            .trim_matches([' ', '\t', '\r', '\n', '\x0c'])
-                            .is_empty()
-                    })
-            });
-            if visible {
+            if crate::helpers::text_sequence_has_content(dom, text) {
                 // Text only: no atomic reaches this run.
                 result.push(run_content_sizes(
                     dom,

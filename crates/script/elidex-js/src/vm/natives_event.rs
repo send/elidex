@@ -1,37 +1,70 @@
-//! Native methods installed on Event objects (`ObjectKind::Event`).
-//!
-//! All four methods read `this` as the Event object and match on
-//! `ObjectKind::Event` to locate the internal-slot flag fields.  This
-//! mirrors how `Promise.prototype.then` matches on `ObjectKind::Promise`
-//! and `Generator.prototype.next` matches on `ObjectKind::Generator` —
-//! no closure capture, no per-instance state in the native `fn`
-//! pointer, and the flag fields live in the canonical internal-slot
-//! location rather than as hidden JS properties.
-//!
-//! Event members return fallback values on incompatible receivers
-//! (#11-event-members-receiver-brand).
+//! Web IDL §3.7.6–7 Event members use one internal receiver check.
+use super::event_state::EventInterface;
+use super::host::events::{require_event_subclass_receiver, BrandCheckKind};
+use super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
 
-use super::value::{JsValue, NativeContext, ObjectKind, VmError};
+fn operation(ctx: &NativeContext<'_>, this: JsValue, member: &str) -> Result<ObjectId, VmError> {
+    require_event_subclass_receiver(
+        ctx,
+        this,
+        EventInterface::Event,
+        "Event",
+        || member,
+        BrandCheckKind::Operation,
+    )
+}
 
-/// Accessor getter for `Event.prototype.defaultPrevented`.
-///
-/// DOM §2.2 returns true when the event's canceled flag is set.
-pub(super) fn native_event_get_default_prevented(
+/// DOM §2.2 getters read the internal state even under page shadows.
+pub(super) fn native_event_attribute(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    if let JsValue::Object(id) = this {
-        if let ObjectKind::Event {
-            default_prevented, ..
-        } = &ctx.vm.get_object(id).kind
-        {
-            return Ok(JsValue::Boolean(*default_prevented));
-        }
-    }
-    // Borrowing the getter with an incompatible receiver reaches this fallback
-    // (#11-event-members-receiver-brand).
-    Ok(JsValue::Boolean(false))
+    let name = ctx.bound_key().expect("bound Event getter");
+    let key = &ctx.vm.well_known;
+    let id = require_event_subclass_receiver(
+        ctx,
+        this,
+        EventInterface::Event,
+        "Event",
+        || ctx.get_utf8(name),
+        BrandCheckKind::Attribute("read"),
+    )?;
+    let kind = &ctx.vm.get_object(id).kind;
+    let ObjectKind::Event {
+        state,
+        type_sid,
+        bubbles,
+        cancelable,
+        composed,
+        default_prevented,
+        ..
+    } = kind
+    else {
+        unreachable!()
+    };
+    Ok(if name == key.event_type {
+        JsValue::String(*type_sid)
+    } else if name == key.target || name == key.src_element {
+        state.target.map_or(JsValue::Null, JsValue::Object)
+    } else if name == key.current_target {
+        state.current.map_or(JsValue::Null, JsValue::Object)
+    } else if name == key.event_phase {
+        JsValue::Number(f64::from(state.phase as u8))
+    } else if name == key.bubbles {
+        JsValue::Boolean(*bubbles)
+    } else if name == key.cancelable {
+        JsValue::Boolean(*cancelable)
+    } else if name == key.default_prevented {
+        JsValue::Boolean(*default_prevented)
+    } else if name == key.composed {
+        JsValue::Boolean(*composed)
+    } else if name == key.time_stamp {
+        JsValue::Number(state.timestamp)
+    } else {
+        debug_assert_eq!(name, key.is_trusted);
+        JsValue::Boolean(state.trusted)
+    })
 }
 
 /// DOM §2.2 `preventDefault()` sets the canceled flag when the event is
@@ -42,17 +75,16 @@ pub(super) fn native_event_prevent_default(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    if let JsValue::Object(id) = this {
-        if let ObjectKind::Event {
-            default_prevented,
-            cancelable,
-            passive,
-            ..
-        } = &mut ctx.vm.get_object_mut(id).kind
-        {
-            if *cancelable && !*passive {
-                *default_prevented = true;
-            }
+    let id = operation(ctx, this, "preventDefault")?;
+    if let ObjectKind::Event {
+        default_prevented,
+        cancelable,
+        passive,
+        ..
+    } = &mut ctx.vm.get_object_mut(id).kind
+    {
+        if *cancelable && !*passive {
+            *default_prevented = true;
         }
     }
     Ok(JsValue::Undefined)
@@ -64,14 +96,13 @@ pub(super) fn native_event_stop_propagation(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    if let JsValue::Object(id) = this {
-        if let ObjectKind::Event {
-            propagation_stopped,
-            ..
-        } = &mut ctx.vm.get_object_mut(id).kind
-        {
-            *propagation_stopped = true;
-        }
+    let id = operation(ctx, this, "stopPropagation")?;
+    if let ObjectKind::Event {
+        propagation_stopped,
+        ..
+    } = &mut ctx.vm.get_object_mut(id).kind
+    {
+        *propagation_stopped = true;
     }
     Ok(JsValue::Undefined)
 }
@@ -83,67 +114,34 @@ pub(super) fn native_event_stop_immediate_propagation(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    if let JsValue::Object(id) = this {
-        if let ObjectKind::Event {
-            propagation_stopped,
-            immediate_propagation_stopped,
-            ..
-        } = &mut ctx.vm.get_object_mut(id).kind
-        {
-            *propagation_stopped = true;
-            *immediate_propagation_stopped = true;
-        }
+    let id = operation(ctx, this, "stopImmediatePropagation")?;
+    if let ObjectKind::Event {
+        propagation_stopped,
+        immediate_propagation_stopped,
+        ..
+    } = &mut ctx.vm.get_object_mut(id).kind
+    {
+        *propagation_stopped = true;
+        *immediate_propagation_stopped = true;
     }
     Ok(JsValue::Undefined)
 }
 
-/// `Event.prototype.composedPath()` — returns the Array stored in
-/// the Event's internal `composed_path` slot.
-///
-/// The VM reuses the cached array (#11-event-composed-path-fresh-array).
-///
-/// `create_event_object` populates the slot from
-/// `DispatchEvent.composed_path` when non-empty (resolving each
-/// Entity to its `HostObject` wrapper).  For events whose dispatch
-/// path didn't seed `composed_path` (UA events without a propagation
-/// path), the slot starts as `None`; this function then lazily
-/// allocates an empty Array, writes it back into the slot, and
-/// returns it — so the next call returns the same ObjectId and
-/// identity (`e.composedPath() === e.composedPath()`) holds.
+/// DOM §2.2 composedPath() returns a sequence. Web IDL §3.2.21 creates
+/// a fresh Array for every conversion, including the empty path.
 pub(super) fn native_event_composed_path(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    if let JsValue::Object(id) = this {
-        // Fast path: cached.
-        if let ObjectKind::Event {
-            composed_path: Some(arr),
+    let id = operation(ctx, this, "composedPath")?;
+    let mut vm = ctx.vm.push_temp_root(this);
+    let elements = match vm.get_object(id).kind {
+        ObjectKind::Event {
+            composed_path: Some(path),
             ..
-        } = &ctx.vm.get_object(id).kind
-        {
-            return Ok(JsValue::Object(*arr));
-        }
-        // Lazy alloc + writeback for Event receivers.  Root the
-        // receiver `this` on the VM stack across `create_array_object`
-        // — the existing Event `id` is the only thing that ties the
-        // about-to-be-created Array back to a GC root, so it must
-        // outlive the alloc.  RAII guard is panic-safe (a panic
-        // between alloc and slot-write would otherwise leak the
-        // freshly-allocated Array's potential reachability).
-        if matches!(ctx.vm.get_object(id).kind, ObjectKind::Event { .. }) {
-            let mut g = ctx.vm.push_temp_root(this);
-            let arr = g.create_array_object(Vec::new());
-            if let ObjectKind::Event { composed_path, .. } = &mut g.get_object_mut(id).kind {
-                *composed_path = Some(arr);
-            }
-            drop(g);
-            return Ok(JsValue::Object(arr));
-        }
-    }
-    // Fallback — `this` not an Event.  No slot to cache in; return
-    // a fresh empty Array (callers in this branch are detached
-    // method invocations, identity is not meaningful).
-    let empty = ctx.vm.create_array_object(Vec::new());
-    Ok(JsValue::Object(empty))
+        } => super::array_length::dense_run(&vm.get_object(path).kind, 0..u64::MAX, false).to_vec(),
+        _ => Vec::new(),
+    };
+    Ok(JsValue::Object(vm.create_array_object(elements)))
 }

@@ -101,7 +101,7 @@ pub struct ViewportSnapshot {
 /// message stream.
 ///
 /// **Why a cell + seq** (see `docs/plans/2026-06-viewport-latest-value-cell-plan.md`):
-/// a content thread that blocks on `load_document` before its first build can have
+/// a content thread that blocks on a document load before its first build can have
 /// the window resized *during* that load. A spawn-time `Size` snapshot would then
 /// build (cascade `@media`, run initial `innerWidth`/`matchMedia` scripts, lay out)
 /// at the stale pre-resize size — and the script having already run, no later resize
@@ -199,7 +199,7 @@ impl ViewportCell {
 
     /// Content reader: the latest [`ViewportSnapshot`] atomically (a
     /// lock-copy-release; no lock is held across the caller's subsequent build /
-    /// `load_document`).
+    /// document load).
     #[must_use]
     pub fn read(&self) -> ViewportSnapshot {
         let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
@@ -532,8 +532,14 @@ pub enum ContentToBrowser {
         can_go_forward: bool,
     },
     /// The current URL changed (for chrome address bar).
-    UrlChanged(url::Url),
-    /// A navigation request failed.
+    UrlChanged {
+        /// The URL of the current session history entry.
+        url: url::Url,
+        /// Whether the document is an error document. It is no visit to `url`, and its
+        /// origin is not that of `url`.
+        error_document: bool,
+    },
+    /// A navigation request failed. An error document stands for it.
     NavigationFailed {
         /// The URL that failed to load.
         url: url::Url,

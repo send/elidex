@@ -69,6 +69,7 @@ pub(crate) enum WrapperKind {
     ClosedWorker,
     /// `Attr` per (element, attribute-name) — `subkey = Name(qname)`.
     Attr,
+    SvgAnimatedString,
     ClassList,
     Dataset,
     RelList,
@@ -82,6 +83,10 @@ pub(crate) enum WrapperKind {
     /// rule-source `CSSRuleStyleDeclaration` per (sheet-entity, rule_id) —
     /// `subkey = RuleId`.
     RuleStyle,
+    /// Child list keyed by the enclosing conditional rule.
+    ChildRuleList,
+    RootRuleList,
+    MediaList,
     ValidityState,
     OptionsCollection,
     FormControlsCollection,
@@ -304,7 +309,9 @@ impl WrapperKind {
     pub(crate) fn mark_agent(self) -> MarkAgent {
         match self {
             Self::Node | Self::CharacterDataNode => MarkAgent::StrongRoot,
-            Self::CssStyleRule | Self::RuleStyle => MarkAgent::WeakViaOwnerEntityAndRuleId,
+            Self::CssStyleRule | Self::RuleStyle | Self::ChildRuleList | Self::MediaList => {
+                MarkAgent::WeakViaOwnerEntityAndRuleId
+            }
             Self::FileList => MarkAgent::ViaOwnerTrace,
             // The SW client wrappers are scope/id-owned, not Entity-owned, so the
             // seam mark loop (which extracts an owner `Entity`) must SKIP them.
@@ -318,6 +325,7 @@ impl WrapperKind {
             | Self::Client => MarkAgent::NoProactiveMark,
             // All other entity-owned secondaries.
             Self::Attr
+            | Self::SvgAnimatedString
             | Self::ClassList
             | Self::Dataset
             | Self::RelList
@@ -325,6 +333,7 @@ impl WrapperKind {
             | Self::LinkSizes
             | Self::OutputHtmlFor
             | Self::InlineStyle
+            | Self::RootRuleList
             | Self::StyleSheet
             | Self::ValidityState
             | Self::OptionsCollection

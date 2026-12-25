@@ -124,11 +124,9 @@ fn setup(tree_size: usize) -> (Box<Vm>, Box<SessionCore>, Box<EcsDom>) {
 fn setup_globals(vm: &mut Vm, tree_size: usize) {
     let div_count = tree_size - tree_size.div_ceil(5); // matches the i%5==0 pattern in `setup`
     let mid = div_count / 2;
-    // Functions are assigned to `globalThis` rather than declared via
-    // `function __fn() {}` because each `vm.eval` call runs in its own
-    // script scope — top-level `function` bindings don't leak onto
-    // globalThis the way they would in a real `<script>` element, but
-    // assignments to `globalThis.X` persist across evals.
+    // Assigned to `globalThis` so that they are ordinary properties: a
+    // top-level `var` or function declaration outlives its script too, but
+    // cannot be deleted.
     let bootstrap = format!(
         "globalThis.__coll = document.getElementsByTagName('div');
          globalThis.__mid  = {mid};

@@ -57,6 +57,16 @@ pub(super) fn compile_object_expr(
             }
             continue;
         }
+        if prop.flags.is_proto_setter() {
+            // §13.2.5.6 steps 5–7 evaluate without inferring a function name.
+            let value = prop.value.ok_or_else(|| CompileError {
+                kind: super::CompileErrorKind::Syntax,
+                message: "missing prototype value".into(),
+            })?;
+            compile_expr(fc, prog, analysis, func_scopes, value)?;
+            fc.emit(Op::SetLiteralPrototype);
+            continue;
+        }
         let name = compile_property_key(fc, prog, analysis, func_scopes, &prop.key)?;
         match prop.kind {
             PropertyKind::Init => {

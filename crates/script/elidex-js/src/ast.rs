@@ -340,6 +340,7 @@ impl PropertyFlags {
     const SHORTHAND: u8 = 2;
     const METHOD: u8 = 4;
     const SPREAD: u8 = 8;
+    const PROTO_SETTER: u8 = 16;
 
     #[must_use]
     pub fn computed(self) -> bool {
@@ -358,6 +359,14 @@ impl PropertyFlags {
         self.0 & Self::SPREAD != 0
     }
 
+    /// The non-computed `__proto__: value` production (ECMA-262 §13.2.5.6).
+    pub(crate) fn is_proto_setter(self) -> bool {
+        self.0 & Self::PROTO_SETTER != 0
+    }
+
+    pub(crate) fn set_proto_setter(&mut self) {
+        self.0 |= Self::PROTO_SETTER;
+    }
     pub fn set_computed(&mut self) {
         self.0 |= Self::COMPUTED;
     }

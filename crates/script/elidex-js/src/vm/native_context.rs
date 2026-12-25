@@ -111,7 +111,7 @@ impl NativeContext<'_> {
         self.vm.resolve_slot(slot, this)
     }
 
-    /// Perform a fresh `Get` (§7.3.1) on an object by `PropertyKey`.
+    /// Perform a fresh `Get` (§7.3.2) on an object by `PropertyKey`.
     /// Looks up the property (own + prototype chain), resolves accessors.
     /// Returns `JsValue::Undefined` when the property does not exist.
     pub fn get_property_value(
@@ -259,7 +259,7 @@ impl NativeContext<'_> {
         Some((host.dom_shared(), &mut vm.live_collection_states))
     }
 
-    /// `HasProperty` + `Get` (§7.3.1): returns `None` if the property does
+    /// `HasProperty` + `Get` (§7.3.2): returns `None` if the property does
     /// not exist anywhere on the prototype chain, `Some(value)` otherwise.
     pub fn try_get_property_value(
         &mut self,

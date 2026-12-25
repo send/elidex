@@ -23,6 +23,10 @@ impl VmInner {
     /// Run a full GC cycle: mark, sweep, invalidate ICs.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn collect_garbage(&mut self) {
+        #[cfg(feature = "engine")]
+        if let Some(host) = self.host_data.as_deref_mut() {
+            host.retire_removed_handlers();
+        }
         // 1. Resize and clear mark bit-vectors.
         resize_marks(&mut self.gc_object_marks, self.objects.len());
         resize_marks(&mut self.gc_upvalue_marks, self.upvalues.len());
@@ -33,24 +37,32 @@ impl VmInner {
         // bound session so the mark-roots fan-out for the rule-keyed
         // wrapper caches can gate on rule_id liveness — stale rule_ids
         // (deleted via `deleteRule` or reissued after textContent
-        // rewrite) get unmarked → swept → pruned by the sweep-tail
+        // rewrite) become unmarked → swept → pruned by the sweep-tail
         // `retain`.  Without this gate, insertRule/deleteRule cycles
         // would accumulate permanently-pinned cache entries (Copilot
-        // R9 finding).  Empty when the VM is unbound.
+        // R9 finding).  Between turns, keep wrappers by owner until the next bound GC.
         #[cfg(feature = "engine")]
         let active_cssom_rule_ids = match self.host_data.as_deref_mut() {
             Some(hd) if hd.is_bound() => hd.session().active_cssom_rule_ids(),
             _ => std::collections::HashMap::new(),
         };
 
+        #[cfg(feature = "engine")]
+        let mut cssom = super::cssom::CssomEdges::snapshot(
+            self.host_data.as_deref_mut(),
+            &self.objects,
+            &active_cssom_rule_ids,
+        );
+
         // 2. Mark phase — split borrow: mark bits are &mut, everything else is &.
         let roots = GcRoots {
             stack: &self.stack,
             frames: &self.frames,
-            globals: &self.globals,
             completion_value: self.completion_value,
             saved_completion_stack: &self.saved_completion_stack,
             current_exception: self.current_exception,
+            regexp_protocols: &self.regexp_protocols,
+            regexp_flag_getters: &self.regexp_flag_getters,
             proto_roots: [
                 self.string_prototype,
                 self.symbol_prototype,
@@ -62,6 +74,8 @@ impl VmInner {
                 self.function_prototype,
                 self.bigint_prototype,
                 self.regexp_prototype,
+                self.regexp_constructor,
+                self.regexp_exec,
                 self.map_iterator_prototype,
                 self.set_iterator_prototype,
                 self.map_prototype,
@@ -73,6 +87,7 @@ impl VmInner {
                 self.async_from_sync_prototype,
                 self.array_iterator_prototype,
                 self.string_iterator_prototype,
+                self.regexp_iterator_prototype,
                 self.promise_species,
                 self.promise_resolve,
                 self.promise_then,
@@ -86,6 +101,7 @@ impl VmInner {
                 self.element_prototype,
                 self.window_prototype,
                 self.event_prototype,
+                self.event_trust_getter,
                 #[cfg(feature = "engine")]
                 self.abort_signal_prototype,
                 #[cfg(not(feature = "engine"))]
@@ -132,6 +148,34 @@ impl VmInner {
                 // will chain here via the same pattern.
                 #[cfg(feature = "engine")]
                 self.html_element_prototype,
+                #[cfg(feature = "engine")]
+                self.svg_element_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.svg_animated_string_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.svg_graphics_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.svg_a_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.svg_style_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.svg_script_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.mathml_element_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
                 #[cfg(not(feature = "engine"))]
                 None,
                 // 26 + 1 (DOMException) = 27.
@@ -251,6 +295,10 @@ impl VmInner {
                 None,
                 #[cfg(feature = "engine")]
                 self.document_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.document_unforgeables,
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]
@@ -457,10 +505,10 @@ impl VmInner {
                 // (the constructor-prototype linkage must not let the prototype
                 // collect behind a severed `Screen` / `VisualViewport` global).
                 // The two cached singleton instances are rooted here rather than
-                // through `globals` because (unlike the prior writable-global
-                // install) `window.screen` / `window.visualViewport` are now
-                // no-setter RO accessors returning the cached singleton — so the
-                // instances are NOT `globals` values and need an explicit root.
+                // through the global object because `window.screen` /
+                // `window.visualViewport` are no-setter RO accessors returning
+                // the cached singleton: no property holds the instances, so
+                // they need an explicit root.
                 // Both SURVIVE `Vm::unbind` (the BATCH-BIND model — `unbind`
                 // closes every batch, not only a navigation — so clearing would
                 // break `[SameObject]` + drop VisualViewport listeners across
@@ -477,6 +525,16 @@ impl VmInner {
                 None,
                 #[cfg(feature = "engine")]
                 self.screen_instance,
+                #[cfg(not(feature = "engine"))]
+                None,
+                // The Window's `location` and `document` getters answer from
+                // these two; no property holds the objects.
+                #[cfg(feature = "engine")]
+                self.location_instance,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.associated_document,
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]
@@ -595,6 +653,18 @@ impl VmInner {
                 None,
                 #[cfg(feature = "engine")]
                 self.css_style_rule_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.css_media_rule_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.css_supports_rule_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.css_media_list_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]
@@ -1004,7 +1074,7 @@ impl VmInner {
                 self.intersection_observer_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
-                // M4-12 slot #11-indexed-db-vm: the 11 IndexedDB interface
+                // M4-12 slot #11-indexed-db-vm: the 12 IndexedDB interface
                 // prototypes are cached in `VmInner` and reused for every
                 // host-created IDB object, so they must be rooted here —
                 // otherwise deleting/severing a global IDB constructor could
@@ -1037,6 +1107,10 @@ impl VmInner {
                 None,
                 #[cfg(feature = "engine")]
                 self.idb_key_range_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.idb_record_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]
@@ -1106,6 +1180,61 @@ impl VmInner {
                 self.form_iterator_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
+                // Builtin prototypes and host objects the VM keeps using by
+                // id, whatever script has done to the global bindings.
+                self.function_has_instance,
+                #[cfg(feature = "engine")]
+                self.worker_scope_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.wasm_module_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.wasm_instance_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.wasm_memory_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.wasm_table_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.wasm_global_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.wasm_compile_error_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.wasm_link_error_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.wasm_runtime_error_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.file_list_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.sw_registration_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.sw_worker_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.sw_container,
+                #[cfg(not(feature = "engine"))]
+                None,
             ],
             #[cfg(feature = "engine")]
             subclass_array_proto_roots: &self.subclass_array_prototypes,
@@ -1116,6 +1245,7 @@ impl VmInner {
             #[cfg(not(feature = "engine"))]
             subclass_array_ctor_roots: &[],
             global_object: self.global_object,
+            global_declarative: &self.global_declarative,
             html_element_constructor: self.html_element_constructor,
             object_constructor: self.object_constructor,
             upvalues: &self.upvalues,
@@ -1155,13 +1285,15 @@ impl VmInner {
             #[cfg(feature = "engine")]
             pending_tasks: &self.pending_tasks,
             #[cfg(feature = "engine")]
-            deferred_notifications: &self.deferred_notifications,
+            deferred_tasks: &self.deferred_tasks,
             #[cfg(feature = "engine")]
             active_cssom_rule_ids: &active_cssom_rule_ids,
             #[cfg(feature = "engine")]
             pending_fetches: &self.pending_fetches,
             #[cfg(feature = "engine")]
             idb_transaction_states: &self.idb_transaction_states,
+            #[cfg(feature = "engine")]
+            idb_request_states: &self.idb_request_states,
             #[cfg(feature = "engine")]
             dispatched_events: &self.dispatched_events,
         };
@@ -1382,6 +1514,8 @@ impl VmInner {
             #[cfg(feature = "engine")]
             wrapper_store_ref,
             #[cfg(feature = "engine")]
+            &mut cssom,
+            #[cfg(feature = "engine")]
             &self.wasm_instance_storage,
             #[cfg(feature = "engine")]
             &self.wasm_memory_storage,
@@ -1400,6 +1534,8 @@ impl VmInner {
             #[cfg(feature = "engine")]
             &self.idb_cursor_states,
             #[cfg(feature = "engine")]
+            &self.idb_record_states,
+            #[cfg(feature = "engine")]
             &self.crypto_key_js_cache,
             #[cfg(feature = "engine")]
             mo_bindings_ref,
@@ -1414,6 +1550,10 @@ impl VmInner {
 
         // Remove dead weak keys at the fixed point before IDs can be reused.
         weak.prune(&mut self.objects, &self.gc_object_marks);
+        #[cfg(feature = "engine")]
+        if let Some(hd) = self.host_data.as_deref_mut().filter(|hd| hd.is_bound()) {
+            hd.session().detached_rules.retain(&cssom.live_removed);
+        }
 
         self.outstanding_rejections
             .retain(|id| super::bit_get(&self.gc_object_marks, id.0));

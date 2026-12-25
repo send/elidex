@@ -13,12 +13,12 @@
 //! ## Dispatch model
 //!
 //! The `postMessage` path constructs a MessageEvent-shaped Event
-//! object (core-9 layout + `data` / `origin` / `lastEventId` /
+//! object (isTrusted getter + `data` / `origin` / `lastEventId` /
 //! `source` / `ports` slots) and routes it through
 //! [`super::event_target_dispatch::dispatch_script_event`].  That helper
-//! builds the dispatch plan via the session crate's
-//! `build_dispatch_plan` and applies standard per-listener option
-//! semantics: registration order walk, shared Event identity across
+//! freezes only the path via the session crate's `build_propagation_path`.
+//! Each invocation reads its listeners in registration order. Dispatch
+//! preserves shared Event identity across
 //! handlers (WHATWG DOM §2.9 "same Event object"),
 //! `stopImmediatePropagation`, plus `{once}` auto-removal,
 //! `{signal}` back-ref cleanup, and the `passive` flag toggle.
@@ -41,10 +41,8 @@
 #![cfg(feature = "engine")]
 
 use super::super::coerce;
-use super::super::shape;
 use super::super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
-    PropertyValue, StringId, VmError,
+    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
 };
 use super::super::VmInner;
 use super::event_target_dispatch::dispatch_script_event;
@@ -95,12 +93,31 @@ pub(crate) enum PendingTask {
     /// (`open` step 5.3 and `deleteDatabase` step 4.3).
     #[cfg(feature = "engine")]
     IdbDeliver { request_id: ObjectId },
+    /// Start a transaction, upgrade transactions included (IndexedDB §2.7.1
+    /// step 2).  Queued when it is the transaction's turn for the backend, which
+    /// is reserved for it from then on.
+    #[cfg(feature = "engine")]
+    IdbStartTransaction { txn_id: ObjectId },
+    /// Fire `versionchange` at a connection that an open or a deletion waits for
+    /// (IndexedDB §5.1 step 10.2, §5.3 step 6).
+    #[cfg(feature = "engine")]
+    IdbVersionChange {
+        request_id: ObjectId,
+        db_id: ObjectId,
+    },
+    /// Fire `blocked` at an open request (IndexedDB §5.1 step 10.4, §5.3 step
+    /// 8).
+    #[cfg(feature = "engine")]
+    IdbBlocked { request_id: ObjectId },
+    /// Delete the database of a `deleteDatabase()` request (IndexedDB §5.3 steps
+    /// 10 to 12).  Reserves the backend like [`PendingTask::IdbStartTransaction`].
+    #[cfg(feature = "engine")]
+    IdbDeleteStep { request_id: ObjectId },
     /// W3C IndexedDB §5.4 step 2.5 "queue a database task" — the second
     /// (deferred) phase of committing a transaction: set state `finished`,
     /// fire `complete`, and (for an upgrade transaction) clear the open
-    /// request's `transaction`. The VM also fires open success here, although
-    /// §4.3 requires a separate task (#11-vm-idb-upgrade-open-success-same-task). The synchronous
-    /// first phase (`state = committing` + the durable backend write) ran
+    /// request's `transaction` and queue its [`PendingTask::IdbDeliver`]. The
+    /// synchronous first phase (`state = committing` + the durable backend write) ran
     /// in `txn::commit_transaction`; deferring the event keeps the
     /// auto-commit sweep's map iteration safe (no user JS mid-iteration).
     #[cfg(feature = "engine")]
@@ -115,11 +132,7 @@ pub(crate) enum PendingTask {
     /// upgrade transaction's open request. For subsequent commit and open
     /// success delivery, see [`PendingTask::IdbCommitDone`].
     #[cfg(feature = "engine")]
-    IdbUpgrade {
-        txn_id: ObjectId,
-        old_version: u64,
-        new_version: u64,
-    },
+    IdbUpgrade { txn_id: ObjectId },
     /// Cache API §5 "queue a task" deferred Promise settlement
     /// (`#11-cache-api-vm` / D-19 PR-1, DR-A.1).  Every `caches.*` /
     /// `Cache.*` op runs its backend call synchronously at the call site,
@@ -163,6 +176,30 @@ pub(crate) enum PendingTask {
 // Queue API on VmInner
 // ---------------------------------------------------------------------------
 
+/// The outer settle spans task checkpoints, selection and CE reactions.
+/// A replacement document must never be driven by the old document's loop.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TaskTurn {
+    Idle,
+    Draining,
+    Notifying,
+    Cancelled,
+}
+
+impl TaskTurn {
+    pub(crate) fn cancel(&mut self) {
+        if *self != Self::Idle {
+            *self = Self::Cancelled;
+        }
+    }
+
+    fn defers(self, task: &PendingTask) -> bool {
+        matches!(self, Self::Draining | Self::Notifying)
+            && (matches!(task, PendingTask::PostMessage { .. })
+                || (self == Self::Notifying && task.is_rejection_notification()))
+    }
+}
+
 impl PendingTask {
     fn is_rejection_notification(&self) -> bool {
         matches!(
@@ -173,6 +210,16 @@ impl PendingTask {
 }
 
 impl VmInner {
+    #[cfg(feature = "engine")]
+    pub(crate) fn only_window_messages(&self) -> bool {
+        self.pending_rejections.is_empty()
+            && self
+                .pending_tasks
+                .iter()
+                .chain(&self.deferred_tasks)
+                .all(|task| matches!(task, PendingTask::PostMessage { .. }))
+    }
+
     /// Enqueue `task` for the next drain.  Producer-visible wrapper
     /// around `pending_tasks.push_back` so the field can stay
     /// `pub(crate)` without letting every module mutate it.
@@ -187,33 +234,79 @@ impl VmInner {
         if self.worker_close_requested {
             return;
         }
-        if self.notification_started_this_turn && task.is_rejection_notification() {
-            self.deferred_notifications.push_back(task);
+        if self.task_turn.defers(&task) {
+            self.deferred_tasks.push_back(task);
             return;
         }
         self.pending_tasks.push_back(task);
     }
 
-    /// Drain every queued task in FIFO order, running a microtask
-    /// checkpoint after each one (WHATWG HTML §8.1.7.3).
-    ///
-    /// Reentrancy-guarded: a nested call (a drained task enqueued
-    /// another task that ran inline during its listener body) is
-    /// a no-op — the outer loop picks up the newly-enqueued task
-    /// on its next iteration.  Mirrors
-    /// [`Self::microtask_drain_depth`]'s guard for the microtask
-    /// queue.
-    pub(crate) fn drain_tasks(&mut self) {
-        if self.task_drain_depth > 0 {
-            return;
+    /// Start one generation of posted messages. A rejection queued before
+    /// the first notification keeps its place relative to IDB requests.
+    pub(crate) fn settle_tasks_and_reactions(&mut self) {
+        if self.begin_task_turn() {
+            self.drain_tasks();
+            self.task_turn = TaskTurn::Idle;
         }
-        self.task_drain_depth = self.task_drain_depth.saturating_add(1);
+    }
+
+    /// False when tasks cannot run now.
+    fn begin_task_turn(&mut self) -> bool {
+        if self.task_turn != TaskTurn::Idle {
+            return false;
+        }
+        // An embedder may read a global between bind brackets. A Window
+        // without its DOM cannot dispatch events. Workers have no Window.
+        if self
+            .host_data
+            .as_deref()
+            .is_some_and(|host| !host.is_bound() && host.window_entity().is_some())
+        {
+            return false;
+        }
+        self.task_turn = TaskTurn::Draining;
+        if !self.deferred_tasks.is_empty() {
+            self.deferred_tasks.append(&mut self.pending_tasks);
+            std::mem::swap(&mut self.pending_tasks, &mut self.deferred_tasks);
+        }
+        true
+    }
+
+    /// Run the first task and the microtask checkpoint after it (HTML
+    /// §8.1.7.3).  False when there is no task.
+    fn run_first_task(&mut self) -> bool {
+        let Some(task) = self.pending_tasks.pop_front() else {
+            return false;
+        };
+        if task.is_rejection_notification() {
+            self.task_turn = TaskTurn::Notifying;
+        }
+        self.execute_task(task);
+        if self.task_turn != TaskTurn::Cancelled {
+            self.drain_microtasks();
+        }
+        true
+    }
+
+    /// A turn of one task, for tests that look between tasks.  False when there
+    /// was none.  What [`Self::drain_tasks`] does once the queue is empty
+    /// (`selectionchange`, custom element reactions) is not part of it, and a
+    /// message deferred by this task is ahead of the others in the next call.
+    #[cfg(test)]
+    pub(crate) fn run_next_task(&mut self) -> bool {
+        if !self.begin_task_turn() {
+            return false;
+        }
+        let ran = self.run_first_task();
+        self.task_turn = TaskTurn::Idle;
+        ran
+    }
+
+    fn drain_tasks(&mut self) {
         loop {
-            while let Some(task) = self.pending_tasks.pop_front() {
-                self.notification_started_this_turn |= task.is_rejection_notification();
-                self.execute_task(task);
-                // Per §8.1.7.3: microtask checkpoint between tasks.
-                self.drain_microtasks();
+            while self.task_turn != TaskTurn::Cancelled && self.run_first_task() {}
+            if self.task_turn == TaskTurn::Cancelled {
+                return;
             }
             // Dispatch a pending document selectionchange inside the drain-depth
             // bracket so listeners cannot re-enter the drain. See
@@ -235,39 +328,36 @@ impl VmInner {
             // event to a queued `IdbCommitDone` task; the inner `while`
             // (and the outer `loop` re-entry below) drains that task so
             // `complete` still fires in THIS drain rather than being stranded.
-            if self.pending_tasks.is_empty() {
-                break;
-            }
-        }
-        self.task_drain_depth = self.task_drain_depth.saturating_sub(1);
-    }
-
-    /// The end of an engine turn: run the queued tasks, then the custom-element
-    /// reactions, until neither leaves a task: a reaction can queue one
-    /// (`postMessage`, a rejected promise), and no loop is woken for it.
-    pub(crate) fn settle_tasks_and_reactions(&mut self) {
-        // A VM turn begins at the outermost settle. Once its first notification
-        // starts, even notifications from later message tasks or CE reactions
-        // must wait in FIFO order. Otherwise they can overtake earlier ones or
-        // keep the turn alive forever. Already queued tasks keep their places.
-        if self.task_drain_depth == 0 {
-            self.notification_started_this_turn = false;
-            if !self.deferred_notifications.is_empty() {
-                self.deferred_notifications.append(&mut self.pending_tasks);
-                std::mem::swap(&mut self.pending_tasks, &mut self.deferred_notifications);
-            }
-        }
-        loop {
-            self.drain_tasks();
-            self.flush_ce_reactions();
-            if self.task_drain_depth > 0 {
-                // Inside a running task: its own turn continues.
+            if self.task_turn == TaskTurn::Cancelled {
                 return;
             }
             if self.pending_tasks.is_empty() {
-                break;
+                self.flush_ce_reactions();
+                if self.task_turn == TaskTurn::Cancelled || self.pending_tasks.is_empty() {
+                    return;
+                }
             }
         }
+    }
+
+    /// Incoming frame data is already serialized. No sender VM value crosses
+    /// the thread boundary. Target origin is checked again at dispatch.
+    pub(crate) fn queue_window_message(
+        &mut self,
+        data: &str,
+        origin: &str,
+        target_origin: TargetOrigin,
+    ) {
+        let data = JsValue::String(self.strings.intern(data));
+        let origin_sid = self.strings.intern(origin);
+        self.queue_task(PendingTask::PostMessage {
+            target_origin,
+            target_window_id: self.global_object,
+            data,
+            origin_sid,
+            last_event_id_sid: self.well_known.empty,
+            source_window_id: None,
+        });
     }
 
     #[allow(clippy::needless_pass_by_value)] // task is destructured then dropped; ownership matches a one-shot run
@@ -306,6 +396,22 @@ impl VmInner {
                 super::indexeddb::request::dispatch_idb_deliver(self, request_id);
             }
             #[cfg(feature = "engine")]
+            PendingTask::IdbStartTransaction { txn_id } => {
+                super::indexeddb::txn::dispatch_start_transaction(self, txn_id);
+            }
+            #[cfg(feature = "engine")]
+            PendingTask::IdbVersionChange { request_id, db_id } => {
+                super::indexeddb::dispatch::dispatch_idb_version_change(self, request_id, db_id);
+            }
+            #[cfg(feature = "engine")]
+            PendingTask::IdbBlocked { request_id } => {
+                super::indexeddb::dispatch::dispatch_idb_blocked(self, request_id);
+            }
+            #[cfg(feature = "engine")]
+            PendingTask::IdbDeleteStep { request_id } => {
+                super::indexeddb::factory::dispatch_idb_delete_step(self, request_id);
+            }
+            #[cfg(feature = "engine")]
             PendingTask::IdbCommitDone { txn_id } => {
                 super::indexeddb::txn::dispatch_commit_done(self, txn_id);
             }
@@ -314,17 +420,8 @@ impl VmInner {
                 super::indexeddb::txn::dispatch_abort_done(self, txn_id);
             }
             #[cfg(feature = "engine")]
-            PendingTask::IdbUpgrade {
-                txn_id,
-                old_version,
-                new_version,
-            } => {
-                super::indexeddb::factory::dispatch_idb_upgrade(
-                    self,
-                    txn_id,
-                    old_version,
-                    new_version,
-                );
+            PendingTask::IdbUpgrade { txn_id } => {
+                super::indexeddb::factory::dispatch_idb_upgrade(self, txn_id);
             }
             #[cfg(feature = "engine")]
             PendingTask::CacheDeliver {
@@ -416,92 +513,29 @@ fn dispatch_post_message(
     // interpreter pins it to false), so any intervening
     // `alloc_object` may trigger a cycle that collects the data
     // Object.
-    let mut g_data = vm.push_temp_root(data);
-
-    // Allocate the Event with the authoritative internal slots.
-    // `cancelable = false` makes `preventDefault()` a spec-visible
-    // no-op per MessageEvent's §2.2 default.  `is_trusted = true`
-    // because UA is the synthesizer (postMessage is a browser-
-    // initiated dispatch, not a user script `dispatchEvent(...)` call).
-    //
-    // D-10 §C-7 systemic UA-brand fix: prototype is the
-    // MessageEvent.prototype (chains through Event.prototype) so
-    // `e instanceof MessageEvent` returns true post-fix.  Falls back
-    // to `event_prototype` if (somehow) MessageEvent isn't
-    // registered yet — same belt-and-suspenders pattern as
-    // `prototype_for_payload`.  This site bypasses
-    // `create_event_object` (the standard UA-dispatch path) so the
-    // §C-12 fix doesn't reach it transitively; per lesson #202 ("fix
-    // the pattern, not just the call site") the prototype selection
-    // is mirrored here too.
-    let event_proto = g_data.message_event_prototype.or(g_data.event_prototype);
-    let event_id = g_data.alloc_object(Object {
-        kind: ObjectKind::Event {
-            default_prevented: false,
-            propagation_stopped: false,
-            immediate_propagation_stopped: false,
-            cancelable: false,
-            passive: false,
-            type_sid: message_type_sid,
-            bubbles: false,
-            composed: false,
-            composed_path: None,
-        },
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: event_proto,
-        extensible: true,
-    });
-
-    // Root the event across the subsequent slot installs + dispatch.
-    // Nested under `g_data` so the data payload stays rooted until
-    // slot 9 of the event holds it (see `define_with_precomputed_shape`
-    // call below).
-    let mut g = g_data.push_temp_root(JsValue::Object(event_id));
-
-    // Install core-9 + MessageEvent payload via the precomputed
-    // `shapes.message` terminal shape.  Slot order MUST match
-    // `build_precomputed_event_shapes`'s `core_keys` + Message
-    // extension ordering so `set_event_slot_raw(event_id,
-    // EVENT_SLOT_TARGET=4, ...)` from inside `dispatch_script_event`
-    // hits the `target` slot, and so the trailing payload positions
-    // line up with `data` / `origin` / `lastEventId` / `source` /
-    // `ports`.
-    let message_shape = g
+    let mut g = vm.push_temp_root(data);
+    let layout = g
         .precomputed_event_shapes
         .as_ref()
-        .expect("precomputed_event_shapes built during VM init")
+        .expect("registered Event")
         .message;
-    let timestamp_ms = g.start_instant.elapsed().as_secs_f64() * 1000.0;
-    // HTML §9.3.3 step 8.3 selects the incumbent window's WindowProxy, and
-    // step 8.7 sets the message event's source to it. The same-window producer
-    // supplies its window here. A missing source ID yields null (VM-defined).
-    // `ports` is a fresh empty
-    // Array until MessagePort lands (`#11-messageport-transfer`);
-    // allocating per dispatch keeps identity fresh per event,
-    // since each MessageEvent has its own ports FrozenArray.  Allocate the Array BEFORE
-    // `define_with_precomputed_shape` so the slot vec already has
-    // its `ObjectId`; the outer `g` GC root keeps the event alive,
-    // and the slot install will write `ports_arr` into the event
-    // before any subsequent allocation could collect it.
-    let source_val = source_window_id.map_or(JsValue::Null, JsValue::Object);
-    let ports_arr = g.create_array_object(Vec::new());
-    let slots: Vec<PropertyValue> = vec![
-        PropertyValue::Data(JsValue::String(message_type_sid)),
-        PropertyValue::Data(JsValue::Boolean(false)),
-        PropertyValue::Data(JsValue::Boolean(false)),
-        PropertyValue::Data(JsValue::Number(0.0)),
-        PropertyValue::Data(JsValue::Object(target_window_id)),
-        PropertyValue::Data(JsValue::Object(target_window_id)),
-        PropertyValue::Data(JsValue::Number(timestamp_ms)),
-        PropertyValue::Data(JsValue::Boolean(false)),
-        PropertyValue::Data(JsValue::Boolean(true)),
-        PropertyValue::Data(data),
-        PropertyValue::Data(JsValue::String(origin_sid)),
-        PropertyValue::Data(JsValue::String(last_event_id_sid)),
-        PropertyValue::Data(source_val),
-        PropertyValue::Data(JsValue::Object(ports_arr)),
-    ];
-    g.define_with_precomputed_shape(event_id, message_shape, slots);
+    let ports = g.create_array_object(Vec::new());
+    let slots = [
+        data,
+        JsValue::String(origin_sid),
+        JsValue::String(last_event_id_sid),
+        source_window_id.map_or(JsValue::Null, JsValue::Object),
+        JsValue::Object(ports),
+    ]
+    .into_iter()
+    .map(PropertyValue::Data)
+    .collect();
+    let event_id = g.ua_event(
+        message_type_sid,
+        super::events::EventInit::default(),
+        layout,
+        slots,
+    );
 
     // Bracket `dispatched_events` membership around the dispatch.
     // `dispatch_script_event`'s doc contract requires the event to
@@ -607,6 +641,17 @@ pub(super) fn native_window_post_message(
     // 8. Queue the task.  Drain runs at the end of the current
     //    `eval` (after microtasks); until then `message` listeners
     //    observe nothing.
+    if let Some(take) = ctx
+        .vm
+        .host_data
+        .as_deref()
+        .and_then(|h| h.window_inbox.as_ref())
+    {
+        for msg in take(&origin) {
+            ctx.vm
+                .queue_window_message(&msg.data, &msg.origin.serialize(), msg.target_origin);
+        }
+    }
     ctx.vm.queue_task(PendingTask::PostMessage {
         target_origin,
         target_window_id,

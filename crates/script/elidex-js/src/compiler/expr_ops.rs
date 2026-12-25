@@ -10,6 +10,7 @@ use super::expr::compile_expr;
 use super::expr_assign::{
     emit_const_error, emit_unsupported, rejects_write, unsupported_member_target, Store,
 };
+use super::expr_member::{compile_member_ref, compile_optional_chain, peel_paren, ChainUse};
 use super::function::FunctionCompiler;
 use super::resolve::{resolve_identifier, FunctionScope, VarLocation};
 use super::CompileError;
@@ -133,39 +134,62 @@ pub(super) fn compile_unary_expr(
         }
     }
     if matches!(op, UnaryOp::Delete) {
-        let arg = prog.exprs.get(argument);
-        if let ExprKind::Member {
-            object,
-            property,
-            computed,
-        } = &arg.kind
-        {
-            compile_expr(fc, prog, analysis, func_scopes, *object)?;
-            if !computed {
-                if let MemberProp::Identifier(prop_atom) = property {
-                    let prop_name = prog.interner.get(*prop_atom);
-                    let name_idx = fc.add_name_u16(prop_name)?;
-                    fc.emit_u32(Op::DeleteProp, name_idx);
-                } else {
-                    // Private field delete — always returns true per spec stub.
-                    fc.emit(Op::Pop);
-                    fc.emit(Op::PushTrue);
-                }
-            } else if let MemberProp::Expression(prop_expr_id) = property {
-                compile_expr(fc, prog, analysis, func_scopes, *prop_expr_id)?;
-                fc.emit(Op::DeleteElem);
-            }
-        } else {
-            // `delete identifier` or `delete literal` — evaluate and return true.
-            compile_expr(fc, prog, analysis, func_scopes, argument)?;
-            fc.emit(Op::Pop);
-            fc.emit(Op::PushTrue);
-        }
-        return Ok(());
+        return compile_delete(fc, prog, analysis, func_scopes, argument);
     }
     compile_expr(fc, prog, analysis, func_scopes, argument)?;
     fc.emit(unary_op_to_opcode(op));
     Ok(())
+}
+
+/// §13.5.1.2 `delete UnaryExpression`. A member Reference reaches it through
+/// parentheses and optional chains; an operand that is not a Reference is
+/// evaluated and the result is `true`.
+///
+/// Defect against §13.5.1.1: `delete (x)` and `delete o.#x` are early errors,
+/// but the parser accepts them and the result here is `true`.
+fn compile_delete(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    argument: NodeId<Expr>,
+) -> Result<(), CompileError> {
+    match &prog.exprs.get(peel_paren(prog, argument)).kind {
+        ExprKind::Member {
+            object,
+            property,
+            computed,
+        } => compile_member_ref(
+            fc,
+            prog,
+            analysis,
+            func_scopes,
+            *object,
+            property,
+            *computed,
+            false,
+        )?
+        .emit_delete(fc, prog),
+        ExprKind::OptionalChain { base, chain }
+            if matches!(chain.last(), Some(OptionalChainPart::Member { .. })) =>
+        {
+            compile_optional_chain(
+                fc,
+                prog,
+                analysis,
+                func_scopes,
+                *base,
+                chain,
+                ChainUse::Delete,
+            )
+        }
+        _ => {
+            compile_expr(fc, prog, analysis, func_scopes, argument)?;
+            fc.emit(Op::Pop);
+            fc.emit(Op::PushTrue);
+            Ok(())
+        }
+    }
 }
 
 fn emit_const_update(
@@ -222,18 +246,13 @@ pub(super) fn compile_update_expr(
             }
             VarLocation::Global => {
                 let name = prog.interner.get(*atom);
-                let load_idx = fc.add_name_u16(name)?;
-                let store_idx = fc.add_name_u16(name)?;
-                emit_update_sequence(
-                    fc,
-                    op,
-                    prefix,
-                    |f| f.emit_u32(Op::GetGlobal, load_idx),
-                    |f| {
-                        f.emit_u32(Op::SetGlobal, store_idx);
-                        f.emit(Op::Pop);
-                    },
-                );
+                let name_idx = fc.add_name_u16(name)?;
+                let update_op = match op {
+                    UpdateOp::Increment => Op::IncGlobal,
+                    UpdateOp::Decrement => Op::DecGlobal,
+                };
+                let ic = fc.alloc_ic_slot()?;
+                fc.emit_u32_u32_u8(update_op, name_idx, ic, u8::from(prefix));
                 return Ok(());
             }
             VarLocation::Upvalue(uv_idx) => {

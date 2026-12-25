@@ -685,3 +685,7 @@ spec-coverage map + plan-review). Listed so nothing is silently lost.
   `contentWindow` resolution, the spec's Window-reuse cases, per-Window lifecycle, and the realm-slot
   write/cleanup reconciliation. Likely a prereq split (needed by friendly iframes under B1 *or* B2; gates
   req 3/4/6).
+- **IndexedDB connections of same-agent documents (prereq C-3).** Under B1 the documents of one agent share one `Vm`, so their
+  `IDBDatabase` connections join C-3's same-VM openConnections query (`docs/plans/2026-12-idb-connection-transaction-queue.md` §2.0) with
+  no new mechanism. The B1 plan decides how the per-VM `IdbBackend` and the connection-queue unit (backend, database name) map to the
+  origins inside one agent's `Vm`. Cross-agent connections (other tabs) stay with `#11-idb-cross-tab-versionchange-vm`.

@@ -30,6 +30,11 @@ fn alloc_event_with_path(vm: &mut Vm, path: Option<ObjectId>) -> ObjectId {
     let type_sid = vm.inner.strings.intern("test");
     vm.inner.alloc_object(Object {
         kind: ObjectKind::Event {
+            state: Box::new(crate::vm::event_state::EventState::new(
+                crate::vm::event_state::EventInterface::Event,
+                false,
+                0.0,
+            )),
             default_prevented: false,
             propagation_stopped: false,
             immediate_propagation_stopped: false,
@@ -39,6 +44,7 @@ fn alloc_event_with_path(vm: &mut Vm, path: Option<ObjectId>) -> ObjectId {
             bubbles: false,
             composed: false,
             composed_path: path,
+            related_target_bits: None,
         },
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
         prototype: None,
@@ -191,8 +197,8 @@ fn unrooted_event_is_collected() {
 
 #[test]
 fn host_object_in_global_survives_gc() {
-    // End-to-end: a HostObject installed as a global (`document`)
-    // must survive GC because globals are roots.
+    // End-to-end: the HostObject `document` answers must survive GC, held
+    // by no property.
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -202,14 +208,41 @@ fn host_object_in_global_survives_gc() {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
 
-    let JsValue::Object(doc_id) = vm.get_global("document").unwrap() else {
-        panic!("document must be installed");
+    let JsValue::Object(doc_id) = vm.eval("document").unwrap() else {
+        panic!("document must be an object");
     };
     vm.inner.collect_garbage();
     assert!(
         vm.inner.objects[doc_id.0 as usize].is_some(),
-        "document HostObject reachable via globals + wrapper_cache must survive"
+        "document HostObject held by the VM and wrapper_cache must survive"
     );
 
     vm.unbind();
+}
+
+#[test]
+fn retained_event_traces_each_endpoint_until_cleanup() {
+    let mut vm = Vm::new();
+    let event = alloc_event_with_path(&mut vm, None);
+    vm.inner.stack.push(JsValue::Object(event));
+    let target = vm.inner.create_array_object(Vec::new());
+    let current = vm.inner.create_array_object(Vec::new());
+    let ObjectKind::Event { state, .. } = &mut vm.inner.get_object_mut(event).kind else {
+        unreachable!()
+    };
+    state.target = Some(target);
+    state.current = Some(current);
+    vm.inner.collect_garbage();
+    assert!(vm.inner.objects[target.0 as usize].is_some());
+    assert!(vm.inner.objects[current.0 as usize].is_some());
+    let ObjectKind::Event { state, .. } = &mut vm.inner.get_object_mut(event).kind else {
+        unreachable!()
+    };
+    state.current = None;
+    vm.inner.collect_garbage();
+    assert!(vm.inner.objects[current.0 as usize].is_none());
+    assert!(vm.inner.objects[target.0 as usize].is_some());
+    vm.inner.stack.pop();
+    vm.inner.collect_garbage();
+    assert!(vm.inner.objects[target.0 as usize].is_none());
 }

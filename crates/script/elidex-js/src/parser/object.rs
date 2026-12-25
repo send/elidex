@@ -6,9 +6,10 @@ use crate::arena::NodeId;
 use crate::ast::*;
 use crate::atom::Atom;
 use crate::error::JsParseErrorKind;
+use crate::span::Span;
 use crate::token::TokenKind;
 
-use super::Parser;
+use super::{CoverErrors, Parser};
 
 impl Parser<'_> {
     /// Parse object literal.
@@ -18,7 +19,9 @@ impl Parser<'_> {
         let start = self.span();
         self.advance(); // skip {
         let mut properties = Vec::new();
-        let mut has_proto = false; // P6: track duplicate __proto__
+        let mut has_proto = false;
+        let mut duplicate = None;
+        let mut initialized_name = None;
 
         while !matches!(self.at(), TokenKind::RBrace | TokenKind::Eof) && !self.aborted {
             let prop_start = self.span();
@@ -52,7 +55,8 @@ impl Parser<'_> {
 
             // Method shorthand: `key(params) { body }`
             if matches!(self.at(), TokenKind::LParen) {
-                let func = self.parse_method_function(is_async, is_generator, false, false);
+                let func =
+                    self.parse_method_function(prop_start, is_async, is_generator, false, false);
                 self.validate_accessor_params(method_kind, &func.params);
                 let property_kind = match method_kind {
                     MethodKind::Get => PropertyKind::Get,
@@ -83,7 +87,8 @@ impl Parser<'_> {
                 self.advance();
                 let val = self.parse_assignment_expression();
                 let val_span = self.exprs.get(val).span;
-                // P6: duplicate __proto__ is a syntax error (§13.2.5.1)
+                let mut flags = PropertyFlags::default();
+                // §§13.2.5.1 and 13.2.5.6 use the same static-key test.
                 if !computed && matches!(method_kind, MethodKind::Method | MethodKind::Constructor)
                 {
                     let is_proto = match &key {
@@ -93,16 +98,12 @@ impl Parser<'_> {
                     };
                     if is_proto {
                         if has_proto {
-                            self.error(
-                                JsParseErrorKind::UnexpectedToken,
-                                "Duplicate __proto__ fields are not allowed in object literals"
-                                    .into(),
-                            );
+                            duplicate.get_or_insert(prop_start);
                         }
                         has_proto = true;
+                        flags.set_proto_setter();
                     }
                 }
-                let mut flags = PropertyFlags::default();
                 if computed {
                     flags.set_computed();
                 }
@@ -117,9 +118,8 @@ impl Parser<'_> {
                 // Shorthand property `{ x }` or `{ x = default }`
                 let shorthand_value = self.parse_optional_initializer();
                 let end = shorthand_value.map_or(prop_start, |v| self.exprs.get(v).span);
-                // T2: track CoverInitializedName for later validation
                 if shorthand_value.is_some() {
-                    self.cover_init_span = Some(prop_start.merge(end));
+                    initialized_name.get_or_insert(prop_start.merge(end));
                 }
 
                 if let PropertyKey::Identifier(name) = key {
@@ -166,10 +166,18 @@ impl Parser<'_> {
         let end = self.span();
         let _ = self.expect(&TokenKind::RBrace);
 
-        self.exprs.alloc(Expr {
+        let id = self.exprs.alloc(Expr {
             kind: ExprKind::Object(properties),
             span: start.merge(end),
-        })
+        });
+        if duplicate.is_some() || initialized_name.is_some() {
+            let errors = CoverErrors {
+                duplicate_proto: duplicate,
+                initialized_name,
+            };
+            self.cover_errors.insert(id.index(), errors);
+        }
+        id
     }
 
     /// Parse a property key.
@@ -275,7 +283,7 @@ impl Parser<'_> {
                                 tail: true,
                                 span: part_span,
                             });
-                            self.advance_after_template_part();
+                            self.advance_after_template_part(part_span.end);
                             break;
                         }
                         TokenKind::TemplateMiddle { cooked, raw } => {
@@ -285,7 +293,7 @@ impl Parser<'_> {
                                 tail: false,
                                 span: part_span,
                             });
-                            self.advance_after_template_part();
+                            self.advance_after_template_part(part_span.end);
                         }
                         _ => {
                             self.error(
@@ -320,25 +328,28 @@ impl Parser<'_> {
 
     /// Advance the parser's current token after `lex_template_part()` has been called.
     /// `lex_template_part()` consumes the template span from the lexer but leaves
-    /// `self.current` stale; this fetches the next real token.
-    fn advance_after_template_part(&mut self) {
+    /// `self.current` stale; this fetches the next real token. The consumed token
+    /// is the template part, which ends at `part_end`.
+    fn advance_after_template_part(&mut self, part_end: u32) {
+        self.prev_end = part_end;
         let (next, nl) = self.lexer.next_token();
         self.current = next;
         self.had_newline_before = nl;
     }
 
-    /// Parse method function body (for object/class methods).
+    /// Parse method function body (for object/class methods). `start` is the first
+    /// token of the MethodDefinition: `get`, `set`, `async`, `*` or the key.
     /// A7: when `is_constructor` is true, sets `in_constructor` for `super()` validation.
     /// V11: when `is_derived_constructor` is true, `super()` is allowed.
     #[allow(clippy::fn_params_excessive_bools)] // ECMAScript MethodDefinition has independent async/generator/constructor flags.
     pub(crate) fn parse_method_function(
         &mut self,
+        start: Span,
         is_async: bool,
         is_generator: bool,
         is_constructor: bool,
         is_derived_constructor: bool,
     ) -> Function {
-        let start = self.span();
         let params = self.parse_formal_params(is_async, is_generator);
         let body = self.with_function_context(is_async, is_generator, |this| {
             // S4: methods have [[HomeObject]] — super.prop is valid
@@ -351,14 +362,13 @@ impl Parser<'_> {
             this.parse_block_body()
         });
 
-        let end = self.span();
         Function {
             name: None,
             params,
             body,
             is_async,
             is_generator,
-            span: start.merge(end),
+            span: self.span_from(start),
         }
     }
 }

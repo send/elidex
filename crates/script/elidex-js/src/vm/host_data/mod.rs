@@ -19,6 +19,7 @@ mod effect_queues;
 #[cfg(feature = "engine")]
 mod engine_feature {
     use super::super::host::cache::CacheBackend;
+    use super::super::host::custom_elements::CeConstructor;
     use super::super::host::observer_common::ObserverBinding;
     use super::super::value::ObjectId;
     use super::super::wrapper_intern::WrapperKey;
@@ -64,6 +65,12 @@ mod engine_feature {
         format!("{OPAQUE_ORIGIN_PREFIX}{n}")
     }
 
+    pub(crate) type WindowInboxReader = Box<
+        dyn Fn(&elidex_plugin::SecurityOrigin) -> Vec<elidex_script_session::WindowMessage>
+            + Send
+            + Sync,
+    >;
+
     pub struct HostData {
         session_ptr: *mut elidex_script_session::SessionCore,
         dom_ptr: *mut elidex_ecs::EcsDom,
@@ -105,6 +112,7 @@ mod engine_feature {
         /// stale across rebind (a fresh `EcsDom` can reuse the
         /// same slot for a different entity).  Copilot R9.
         pub(crate) bind_epoch: u32,
+        pub(crate) handler_removals: elidex_script_session::HandlerRemovals,
         pub(crate) listener_store: HashMap<ListenerId, ObjectId>,
         /// Unified wrapper-identity store (`#11-wrapper-identity-seam`) —
         /// every `[SameObject]` DOM wrapper identity (node wrappers + the 23
@@ -117,6 +125,7 @@ mod engine_feature {
         /// World (PR #434 `docs/plans/2026-06-agent-scoped-ecsdom-world.md` §6);
         /// interim form unchanged until B1.
         pub(crate) wrapper_store: HashMap<WrapperKey, ObjectId>,
+        pub(crate) cssom_identity: std::sync::Weak<()>,
         /// Shared cookie storage owned by the embedding shell
         /// (PR6).  Populated via [`Self::install_cookie_jar`]
         /// (typically reached from the shell as
@@ -195,6 +204,7 @@ mod engine_feature {
         /// nesting.  Per-context interim; its B1 ECS grain follows the
         /// decision's grain rule (PR #434 §5 req 5), not asserted here.
         iframe_depth: usize,
+        pub(crate) window_inbox: Option<WindowInboxReader>,
         pub(crate) window_routes: Option<elidex_script_session::WindowRoutes>,
         pub(crate) remote_windows: Vec<ObjectId>,
         /// The S5-6a cross-context effect queues ([`HostEffectQueues`] —
@@ -493,16 +503,10 @@ mod engine_feature {
         /// EcsDom, docs/plans/2026-06-agent-scoped-ecsdom-world.md §5).
         pub(crate) ce_registry:
             std::sync::Arc<std::sync::Mutex<elidex_custom_elements::CustomElementRegistry>>,
-        /// Per-VM reaction queue (HTML §4.13.7) — pushed to by the
-        /// `CustomElementReactionConsumer` on Insert / Remove /
-        /// AttributeChange, drained at script-execution / event-
-        /// dispatch / microtask checkpoints by `flush_ce_reactions`.
-        /// Shared via `Arc<Mutex<>>` with the consumer.
-        pub(crate) ce_reaction_queue: std::sync::Arc<
-            std::sync::Mutex<
-                std::collections::VecDeque<elidex_custom_elements::CustomElementReaction>,
-            >,
-        >,
+        /// The elements with custom element reactions to run (HTML §4.13.7),
+        /// shared with the `CustomElementReactionConsumer`. The reactions
+        /// themselves are in each element's `CustomElementState`.
+        pub(crate) ce_element_queues: std::sync::Arc<elidex_custom_elements::ElementQueues>,
         /// VM-monotonic constructor ID counter — assigned in `define()`
         /// and stored on the `CustomElementDefinition::constructor_id`.
         /// **Document-lifetime**: reset to 0 ONLY at `Vm::teardown_document`,
@@ -511,13 +515,15 @@ mod engine_feature {
         /// later `new.target` to a stale definition
         /// (`#11-per-batch-unbind-document-lifetime-state`).
         pub(crate) ce_next_constructor_id: u64,
-        /// `constructor_id → constructor ObjectId` map. The constructor
-        /// `ObjectId` is per-VM identity (HostData exception (a) — see
+        /// The registry's *element definition is running* (HTML §4.13.4).
+        pub(crate) ce_definition_is_running: bool,
+        /// `constructor_id → constructor and lifecycle callbacks`. Their
+        /// `ObjectId`s are per-VM identity (HostData exception (a) — see
         /// `feedback_boa-hostbridge-port-is-not-a-registry.md`), so this
         /// stays on HostData not as an ECS component. Document-lifetime:
         /// cleared at `Vm::teardown_document` (survives a per-turn unbind,
         /// in lockstep with `ce_registry` above).
-        pub(crate) ce_constructors: HashMap<u64, ObjectId>,
+        pub(crate) ce_constructors: HashMap<u64, CeConstructor>,
         /// Reverse of [`Self::ce_constructors`]: `constructor ObjectId →
         /// constructor_id`. Populated + cleared in lockstep with the
         /// forward map. This is the **single SoT** for reverse-mapping
@@ -528,8 +534,8 @@ mod engine_feature {
         /// impossible by construction — user code with access to a
         /// registered ctor can no longer copy a brand to a different
         /// object to impersonate the registered definition. No extra GC
-        /// roots: the values (ObjectIds) are the same set as
-        /// `ce_constructors.values()` already rooted in `cf_ce_roots`.
+        /// roots: the keys (ObjectIds) are the constructors of
+        /// `ce_constructors`, already rooted in `cf_ce_roots`.
         pub(crate) ce_constructor_to_id: HashMap<ObjectId, u64>,
         /// Cached pending `whenDefined()` Promise per CE name — returns
         /// the same Promise for repeated calls with the same name (per
@@ -580,13 +586,16 @@ mod engine_feature {
                 document_entity: None,
                 window_entity: None,
                 bind_epoch: 0,
+                handler_removals: elidex_script_session::HandlerRemovals::default(),
                 listener_store: HashMap::new(),
                 wrapper_store: HashMap::new(),
+                cssom_identity: std::sync::Weak::new(),
                 cookie_jar: None,
                 sandbox_flags: elidex_plugin::SandboxingFlagSet::unsandboxed(),
                 document_origin_override: None,
                 fallback_opaque_origin: elidex_plugin::SecurityOrigin::opaque(),
                 iframe_depth: 0,
+                window_inbox: None,
                 window_routes: None,
                 remote_windows: Vec::new(),
                 effect_queues: HostEffectQueues::default(),
@@ -627,10 +636,9 @@ mod engine_feature {
                 ce_registry: std::sync::Arc::new(std::sync::Mutex::new(
                     elidex_custom_elements::CustomElementRegistry::new(),
                 )),
-                ce_reaction_queue: std::sync::Arc::new(std::sync::Mutex::new(
-                    std::collections::VecDeque::new(),
-                )),
+                ce_element_queues: std::sync::Arc::default(),
                 ce_next_constructor_id: 0,
+                ce_definition_is_running: false,
                 ce_constructors: HashMap::new(),
                 ce_constructor_to_id: HashMap::new(),
                 ce_when_defined_promises: HashMap::new(),

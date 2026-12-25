@@ -80,10 +80,6 @@ pub struct ScreenGeometry<'a> {
     dom: &'a EcsDom,
 }
 
-/// The screen pass that produced a single box. Paged layout uses a separate
-/// fragment counter and must never make an old screen box current.
-struct ScreenGeneration(u64);
-
 impl EcsDom {
     /// The phase gate for the box-geometry seam (plan-memo §1/§2).
     ///
@@ -103,93 +99,20 @@ impl EcsDom {
     /// The screen-layout bracket — the **only** path that can publish
     /// `CompletedScreen` (plan §2 single-publisher).
     ///
-    /// Clears the fragment store, runs `lay_out`, then publishes. `layout_tree` is its
+    /// Begins a layout pass, runs `lay_out`, removes the output on nodes that `lay_out` did
+    /// not place, then publishes. `layout_tree` is its
     /// one production caller. `FragmentTree::publish_completed_screen` is `pub(crate)`,
     /// so no other crate can reach the phase's promoting edge at all — see that method
     /// for why this narrows rather than seals, and why a true seal is not reachable.
     pub fn screen_layout_pass<R>(&mut self, lay_out: impl FnOnce(&mut Self) -> R) -> R {
-        // Clearing is what makes the pass honest: an emptied store is definitionally not
-        // a completed pass, so the phase is `Invalid` for the whole window below.
-        self.screen_generation += 1;
-        self.fragment_tree.clear();
+        // Clearing the fragments is what makes the pass honest: an emptied store is
+        // definitionally not a completed pass, so the phase is `Invalid` for the whole window
+        // below.
+        self.begin_layout_pass();
         let result = lay_out(self);
+        self.sweep_output();
         self.fragment_tree.publish_completed_screen();
         result
-    }
-
-    /// The **`LayoutBox` write chokepoint** — the component half of the seam's
-    /// provenance rule (plan §2), and the write-side counterpart of
-    /// [`screen_geometry`](Self::screen_geometry).
-    ///
-    /// Writing the component through here invalidates the store phase, so
-    /// `CompletedScreen` means "published after the last write to **either** geometry
-    /// source" **by construction** — the same guarantee `FragmentTree`'s mutators give
-    /// the store half, now at the same granularity. Producers must not reach
-    /// `world_mut().insert_one(e, LayoutBox { .. })` directly; the D4 trip-wire's
-    /// wire #5 enforces that.
-    ///
-    /// Why a write-site chokepoint and not a dispatch-site bracket: an earlier
-    /// revision invalidated at `elidex_layout::dispatch_layout_child`. That was
-    /// bypassable (the algorithms below it — `layout_block_only`,
-    /// `stack_block_children`, `empty_container_box`, … — are `pub` and called directly
-    /// cross-crate) *and* over-eager (it demoted on `display: contents`, which writes
-    /// nothing). Both are the same root: the guard was not where the write is
-    /// (Codex PR#488 R3+R4). Here it is exact in both directions.
-    /// Returns whether the component was actually written — `false` iff `entity` is
-    /// despawned. Producers ignore it (a vanished entity mid-layout is not actionable
-    /// there), but it exists so a caller that DOES care can check without reading
-    /// `LayoutBox` back: a read-back would be a fresh raw reader for C-4's
-    /// "zero reads outside producers" gate to account for, which is precisely the debt
-    /// this seam exists to retire. Deliberately not `#[must_use]` — the 16 producer
-    /// sites legitimately discard it.
-    pub fn set_layout_box(&mut self, entity: Entity, layout_box: LayoutBox) -> bool {
-        // Invalidate only on a write that ACTUALLY HAPPENED. `insert_one` fails for a
-        // despawned entity, and demoting there would be the spurious demotion this
-        // branch removed from `remove_entity` and from the paged early returns
-        // (Codex PR#488 R6).
-        let written = self
-            .world
-            .insert(
-                entity,
-                (layout_box, ScreenGeneration(self.screen_generation)),
-            )
-            .is_ok();
-        if written {
-            self.fragment_tree.invalidate();
-        }
-        written
-    }
-
-    /// Take the [`LayoutBox`] from an entity that this layout gives no box, through the
-    /// same chokepoint as [`set_layout_box`](Self::set_layout_box). Invalidates only if
-    /// there was one.
-    pub fn remove_layout_box(&mut self, entity: Entity) {
-        if self.world.remove_one::<LayoutBox>(entity).is_ok() {
-            self.fragment_tree.invalidate();
-        }
-    }
-
-    /// Read-modify-write access to an entity's [`LayoutBox`], through the same
-    /// chokepoint as [`set_layout_box`](Self::set_layout_box).
-    ///
-    /// Invalidates on **acquire**, not on drop: a caller that takes the handle has
-    /// announced a write, and demoting early is the safe direction (the alternative
-    /// needs a guard type whose `Drop` runs before any read — more machinery for a
-    /// strictly weaker guarantee).
-    ///
-    /// ⚠ But only when there is something to acquire. An earlier revision demoted
-    /// *before* the lookup, so a miss demoted having changed nothing — and that case is
-    /// live, not theoretical: `dispatch_layout_child`'s paged `layout_generation` stamp
-    /// calls this on entities that may carry no `LayoutBox` (the `display: contents` arm
-    /// inserts none), so a paged pass over a boxless element closed `screen_geometry()`
-    /// engine-wide. That is the same defect the guard was moved off the dispatch bracket
-    /// to fix, reintroduced one layer down (Codex PR#488 R6). The lookup now precedes the
-    /// demotion; `world` and `fragment_tree` are disjoint fields, so this costs no second
-    /// lookup.
-    pub fn layout_box_mut(&mut self, entity: Entity) -> Option<hecs::RefMut<'_, LayoutBox>> {
-        let handle = self.world.get::<&mut LayoutBox>(entity).ok()?;
-        self.fragment_tree.invalidate();
-        Some(handle)
     }
 }
 
@@ -268,7 +191,7 @@ impl ScreenGeometry<'_> {
         // for, since the raw component holds the G11 last-column box — so leaving the
         // order to producers would make the seam's headline guarantee depend on every
         // current and future producer's loop order, and the documented
-        // `remove_entity` + re-push re-commit path can already reorder them. Sorting
+        // `remove_made_by` + re-push re-commit path can already reorder them. Sorting
         // here makes the guarantee hold by construction and keeps the folds mutually
         // consistent: an order-independent reduction (the union) would otherwise
         // silently disagree with the one that takes `.next()`.
@@ -278,14 +201,6 @@ impl ScreenGeometry<'_> {
             // fragmentainer — the store knows of none, and inventing `0` would be
             // indistinguishable from a real column 0 (see `FragmentView`). A boxless
             // entity has no `LayoutBox` here → stays empty (box-absent).
-            if !self
-                .dom
-                .world()
-                .get::<&ScreenGeneration>(entity)
-                .is_ok_and(|stamp| stamp.0 == self.dom.screen_generation)
-            {
-                return out;
-            }
             if let Ok(lb) = self.dom.world().get::<&LayoutBox>(entity) {
                 out.push(FragmentView {
                     fragmentainer: None,
@@ -300,6 +215,7 @@ impl ScreenGeometry<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Placement;
     // Not re-exported through `super::*` — only the field-correspondence test needs it.
     use elidex_plugin::EdgeSizes;
 
@@ -356,7 +272,7 @@ mod tests {
     fn phase_gate_is_distinct_from_box_absence() {
         let mut dom = EcsDom::new();
         let e = spawn(&mut dom);
-        assert!(dom.set_layout_box(e, layout_box(0.0, 0.0, 10.0, 10.0)));
+        assert!(dom.put_output(e, layout_box(0.0, 0.0, 10.0, 10.0), Placement::Definitive));
 
         // Phase Invalid (default) ⇒ the whole view is None at the gate — NOT an
         // empty per-entity result.
@@ -384,7 +300,9 @@ mod tests {
     fn skipped_box_does_not_survive_the_next_screen_pass() {
         let mut dom = EcsDom::new();
         let e = spawn(&mut dom);
-        dom.screen_layout_pass(|d| assert!(d.set_layout_box(e, layout_box(0., 0., 10., 10.))));
+        dom.screen_layout_pass(|d| {
+            assert!(d.put_output(e, layout_box(0., 0., 10., 10.), Placement::Definitive));
+        });
         assert!(dom
             .screen_geometry()
             .unwrap()
@@ -403,7 +321,7 @@ mod tests {
         let mut dom = EcsDom::new();
         let e = spawn(&mut dom);
         let lb = layout_box(5.0, 7.0, 100.0, 50.0);
-        assert!(dom.set_layout_box(e, lb.clone()));
+        assert!(dom.put_output(e, lb.clone(), Placement::Definitive));
         dom.fragment_tree_mut().publish_completed_screen();
         let geom = dom.screen_geometry().unwrap();
 
@@ -437,9 +355,9 @@ mod tests {
         // A 2-column mid-break: col 0 at (x=0,y=0,100×50), col 1 at (x=300,y=20,100×60).
         // The DIFFERING y exercises the union's min_y/max_y fold (not just x/right).
         dom.fragment_tree_mut()
-            .push_box(e, 0, box_fragment(0.0, 0.0, 100.0, 50.0), false);
+            .push_box(e, e, 0, box_fragment(0.0, 0.0, 100.0, 50.0), false);
         dom.fragment_tree_mut()
-            .push_box(e, 1, box_fragment(300.0, 20.0, 100.0, 60.0), false);
+            .push_box(e, e, 1, box_fragment(300.0, 20.0, 100.0, 60.0), false);
         dom.fragment_tree_mut().publish_completed_screen();
         let geom = dom.screen_geometry().unwrap();
 
@@ -476,15 +394,15 @@ mod tests {
         // column-1 box while claiming to be "the FIRST-COLUMN box (not the G11
         // last-column box the raw component holds)", which is the exact promise
         // C-3b (clientTop/scrollIntoView) and C-3d (ResizeObserver) migrate onto.
-        // Producers happen to commit ascending today; the documented `remove_entity`
+        // Producers happen to commit ascending today; the documented `remove_made_by`
         // + re-push re-commit path does not have to, so the guarantee must not rest
         // on producer loop order.
         let mut dom = EcsDom::new();
         let e = spawn(&mut dom);
         dom.fragment_tree_mut()
-            .push_box(e, 1, box_fragment(300.0, 20.0, 100.0, 60.0), false);
+            .push_box(e, e, 1, box_fragment(300.0, 20.0, 100.0, 60.0), false);
         dom.fragment_tree_mut()
-            .push_box(e, 0, box_fragment(0.0, 0.0, 100.0, 50.0), false);
+            .push_box(e, e, 0, box_fragment(0.0, 0.0, 100.0, 50.0), false);
         dom.fragment_tree_mut().publish_completed_screen();
         let geom = dom.screen_geometry().unwrap();
 
@@ -515,7 +433,7 @@ mod tests {
         let mut dom = EcsDom::new();
         let e = spawn(&mut dom);
         dom.fragment_tree_mut()
-            .push_box(e, 3, box_fragment(900.0, 0.0, 100.0, 50.0), false);
+            .push_box(e, e, 3, box_fragment(900.0, 0.0, 100.0, 50.0), false);
         dom.fragment_tree_mut().publish_completed_screen();
         let geom = dom.screen_geometry().unwrap();
 
@@ -535,7 +453,7 @@ mod tests {
         let mut dom = EcsDom::new();
         let e = spawn(&mut dom);
         dom.fragment_tree_mut()
-            .push_box(e, 0, box_fragment(0.0, 0.0, 10.0, 10.0), false);
+            .push_box(e, e, 0, box_fragment(0.0, 0.0, 10.0, 10.0), false);
         dom.fragment_tree_mut().publish_completed_screen();
         // Sanity: while live, it reads its fragment.
         assert_eq!(dom.screen_geometry().unwrap().box_fragments(e).count(), 1);

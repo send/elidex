@@ -1,0 +1,347 @@
+//! The `load` event of an `<iframe>` element: synchronous for the initial
+//! about:blank that the frame keeps (HTML §4.8.5), otherwise after the frame's
+//! document has loaded (HTML §7.5.8 step 4).
+
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use elidex_plugin::SecurityOrigin;
+
+use super::event_loop::{idle_wait_timeout, pump_turn};
+use super::iframe::{
+    self, BrowserToIframe, IframeEntry, IframeHandle, IframeToBrowser, OutOfProcessIframe,
+};
+use super::test_support::{
+    base, build_test_content_state_with_url, capture_routes, count_display_lists, entity, eval,
+    fire_frame_loads, probe_body_attr, serve_page, url,
+};
+use super::ContentState;
+use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
+use crate::net_test_support::page_with_headers;
+
+type Browser = LocalChannel<BrowserToContent, ContentToBrowser>;
+type FrameEnd = LocalChannel<IframeToBrowser, BrowserToIframe>;
+
+/// Defines `record`, which appends to the body's `data-log`, and `frame`, which
+/// makes an `<iframe>` whose `load` records its id.
+const SETUP: &str = "
+    globalThis.record = (item) => document.body.setAttribute('data-log',
+        (document.body.getAttribute('data-log') || '') + item + ';');
+    globalThis.frame = (id) => {
+        const f = document.createElement('iframe');
+        f.id = id;
+        f.addEventListener('load', () => record(id));
+        return f;
+    };";
+
+fn page() -> (ContentState, Browser) {
+    let (mut state, browser) = build_test_content_state_with_url("<body></body>", base());
+    eval(&mut state.pipeline, SETUP);
+    (state, browser)
+}
+
+fn log(state: &ContentState) -> String {
+    probe_body_attr(&state.pipeline, "data-log").unwrap_or_default()
+}
+
+fn turn(state: &mut ContentState) {
+    assert!(pump_turn(state, &mut Instant::now()).is_continue());
+}
+
+fn drain_frames(state: &mut ContentState) {
+    state.iframes.drain_frames(&state.pipeline.dom, true);
+}
+
+/// The frame `a` asks for no rendering update of its own.
+fn clear_child_render(state: &mut ContentState) {
+    let element = entity(state, "a");
+    let IframeHandle::InProcess(ip) = &mut state.iframes.get_mut(element).unwrap().handle else {
+        panic!("expected an in-process frame");
+    };
+    ip.needs_render = false;
+}
+
+/// Appends a frame `a` with `attribute` and registers its document.
+fn append(state: &mut ContentState, attribute: &str) {
+    eval(
+        &mut state.pipeline,
+        &format!("const a = frame('a'); a.{attribute}; document.body.appendChild(a);"),
+    );
+    assert!(iframe::rescan_iframes_by_diff(state));
+}
+
+fn remove_and_reinsert(state: &mut ContentState) {
+    eval(
+        &mut state.pipeline,
+        "const e = document.getElementById('a'); e.remove(); document.body.appendChild(e);",
+    );
+}
+
+/// Registers an entry for a new frame `a` whose thread is the returned end.
+fn threaded_frame(state: &mut ContentState) -> (FrameEnd, crate::DocumentGeneration) {
+    eval(
+        &mut state.pipeline,
+        "document.body.appendChild(frame('a'));",
+    );
+    let element = entity(state, "a");
+    let generation = crate::DocumentActivation::new(true).generation;
+    let (parent, child) = crate::ipc::channel_pair();
+    let entry = IframeEntry {
+        handle: IframeHandle::OutOfProcess(OutOfProcessIframe {
+            generation,
+            needs_animation_frame: false,
+            channel: parent,
+            display_list: elidex_render::DisplayList::default(),
+            thread: None,
+        }),
+        incarnation: state.pipeline.dom.iframe_incarnation(element),
+        loaded_src: None,
+        loaded_srcdoc: None,
+    };
+    state
+        .iframes
+        .insert(element, entry, true, &mut state.pipeline);
+    (child, generation)
+}
+
+fn report(child: &FrameEnd, generation: crate::DocumentGeneration) {
+    child
+        .send(IframeToBrowser::DocumentLoaded(generation))
+        .unwrap();
+}
+
+#[test]
+fn a_frame_thread_document_loads_after_its_initial_scripts() {
+    let parent = url("https://outer.example/");
+    let child = base().join("child").unwrap();
+    let (mut state, _browser) = build_test_content_state_with_url("<body></body>", parent);
+    serve_page(
+        &mut state,
+        &child,
+        "<script>parent.postMessage('message', '*');</script>",
+    );
+    eval(&mut state.pipeline, SETUP);
+    eval(
+        &mut state.pipeline,
+        "window.addEventListener('message', (e) => record(e.data));
+         const f = frame('load'); f.src = 'https://example.com/child';
+         document.body.appendChild(f);",
+    );
+    assert!(iframe::rescan_iframes_by_diff(&mut state));
+    let element = entity(&state, "load");
+    assert!(matches!(
+        state.iframes.get(element).unwrap().handle,
+        IframeHandle::OutOfProcess(_)
+    ));
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !(log(&state).contains("load;") && log(&state).contains("message;")) {
+        assert!(Instant::now() < deadline, "log: {}", log(&state));
+        turn(&mut state);
+    }
+    for _ in 0..3 {
+        turn(&mut state);
+    }
+    assert_eq!(log(&state), "message;load;");
+    state.iframes.shutdown_all();
+}
+
+#[test]
+fn the_initial_blank_loads_synchronously_and_only_once() {
+    for attribute in ["id = 'a'", "src = 'about:blank'"] {
+        let (mut state, _browser) = page();
+        append(&mut state, attribute);
+        assert_eq!(log(&state), "a;", "{attribute}");
+        assert!(!state.iframes.has_finished_documents());
+        turn(&mut state);
+        turn(&mut state);
+        assert_eq!(log(&state), "a;", "{attribute}");
+    }
+}
+
+#[test]
+fn a_navigated_frame_loads_in_the_next_turn() {
+    let child = base().join("child").unwrap();
+    for attribute in ["srcdoc = '<p>x</p>'", "src = '/child'"] {
+        let (mut state, _browser) = page();
+        state.pipeline.network_handle = page_with_headers(&child, &[], "<p>x</p>");
+        append(&mut state, attribute);
+        assert_eq!(log(&state), "", "{attribute}");
+        // Only the event that waits can shorten the wait.
+        clear_child_render(&mut state);
+        assert_eq!(
+            idle_wait_timeout(&mut state, Instant::now(), Instant::now()),
+            Duration::ZERO
+        );
+        turn(&mut state);
+        assert_eq!(log(&state), "a;", "{attribute}");
+        turn(&mut state);
+        assert_eq!(log(&state), "a;", "{attribute}");
+    }
+}
+
+#[test]
+fn a_frame_removed_before_the_turn_does_not_load() {
+    let (mut state, _browser) = page();
+    append(&mut state, "srcdoc = '<p>x</p>'");
+    eval(
+        &mut state.pipeline,
+        "document.getElementById('a').remove();",
+    );
+    fire_frame_loads(&mut state);
+    assert_eq!(log(&state), "");
+}
+
+#[test]
+fn a_frame_loaded_again_before_the_turn_loads_only_the_new_document() {
+    let (mut state, _browser) = page();
+    append(&mut state, "srcdoc = '<p>x</p>'");
+    eval(
+        &mut state.pipeline,
+        "document.getElementById('a').srcdoc = '<p>y</p>';",
+    );
+    assert!(iframe::rescan_iframes_by_diff(&mut state));
+    fire_frame_loads(&mut state);
+    assert_eq!(log(&state), "a;");
+    fire_frame_loads(&mut state);
+    assert_eq!(log(&state), "a;");
+}
+
+#[test]
+fn a_report_of_another_generation_does_not_load() {
+    let (mut state, _browser) = page();
+    let (child, generation) = threaded_frame(&mut state);
+    report(&child, crate::DocumentActivation::new(true).generation);
+    drain_frames(&mut state);
+    fire_frame_loads(&mut state);
+    assert_eq!(log(&state), "");
+    report(&child, generation);
+    drain_frames(&mut state);
+    fire_frame_loads(&mut state);
+    assert_eq!(log(&state), "a;");
+}
+
+#[test]
+fn a_report_for_a_removed_and_reinserted_frame_does_not_load() {
+    // The report is read after the removal, then before it.
+    for drained_first in [false, true] {
+        let (mut state, _browser) = page();
+        let (child, generation) = threaded_frame(&mut state);
+        report(&child, generation);
+        if drained_first {
+            drain_frames(&mut state);
+        }
+        remove_and_reinsert(&mut state);
+        drain_frames(&mut state);
+        fire_frame_loads(&mut state);
+        assert_eq!(log(&state), "", "drained first: {drained_first}");
+    }
+}
+
+#[test]
+fn a_frame_thread_report_queued_before_a_reload_does_not_load() {
+    let (mut state, _browser) = page();
+    let (child, generation) = threaded_frame(&mut state);
+    report(&child, generation);
+    drain_frames(&mut state);
+    eval(
+        &mut state.pipeline,
+        "document.getElementById('a').srcdoc = '<p>y</p>';",
+    );
+    assert!(iframe::rescan_iframes_by_diff(&mut state));
+    fire_frame_loads(&mut state);
+    assert_eq!(log(&state), "a;");
+}
+
+#[test]
+fn a_load_listener_that_removes_a_frame_suppresses_its_load() {
+    let (mut state, _browser) = page();
+    eval(
+        &mut state.pipeline,
+        "for (const id of ['a', 'b']) {
+             const f = frame(id); f.srcdoc = '<p>x</p>'; document.body.appendChild(f);
+         }
+         for (const [own, other] of [['a', 'b'], ['b', 'a']]) {
+             document.getElementById(own).addEventListener('load',
+                 () => document.getElementById(other)?.remove());
+         }",
+    );
+    assert!(iframe::rescan_iframes_by_diff(&mut state));
+    fire_frame_loads(&mut state);
+    assert_eq!(log(&state), "a;");
+}
+
+/// A change that no document version records is painted in the turn of the
+/// event, and an event that changes nothing paints nothing.
+#[test]
+fn a_change_made_by_a_load_listener_is_rendered_in_that_turn() {
+    for (value, painted) in [("changed", 1), ("", 0)] {
+        let (mut state, browser) = page();
+        // `record` writes an attribute, so this listener does not use it.
+        eval(
+            &mut state.pipeline,
+            &format!(
+                "const i = document.createElement('input'); document.body.appendChild(i);
+                 const f = document.createElement('iframe'); f.id = 'a'; f.srcdoc = '<p>x</p>';
+                 globalThis.loads = 0;
+                 f.addEventListener('load', () => {{ loads += 1; i.value = '{value}'; }});
+                 document.body.appendChild(f);"
+            ),
+        );
+        assert!(iframe::rescan_iframes_by_diff(&mut state));
+        state.re_render();
+        clear_child_render(&mut state);
+        count_display_lists(&browser);
+        turn(&mut state);
+        assert_eq!(state.pipeline.runtime.eval_string("String(loads)"), "1");
+        assert_eq!(count_display_lists(&browser), painted, "{value:?}");
+    }
+}
+
+#[test]
+fn shutting_down_the_frames_empties_the_queue() {
+    let (mut state, _browser) = page();
+    append(&mut state, "srcdoc = '<p>x</p>'");
+    assert!(state.iframes.has_finished_documents());
+    state.iframes.shutdown_all();
+    assert!(!state.iframes.has_finished_documents());
+}
+
+#[test]
+fn a_navigation_in_a_frame_thread_reports_the_new_document_once() {
+    let target = url("https://child.example/next");
+    let network = page_with_headers(&target, &[], "<p>x</p>");
+    let (mut state, _browser) =
+        build_test_content_state_with_url("<body></body>", url("https://child.example/"));
+    let frame = &mut state.pipeline;
+    let activation = crate::DocumentActivation::new(false);
+    let (parent, child) = crate::ipc::channel_pair();
+
+    iframe::thread::handle_navigate(
+        frame,
+        &target,
+        activation,
+        &child,
+        &capture_routes().0,
+        &SecurityOrigin::from_url(&base()),
+        |url, viewport, grant, inputs| {
+            crate::document_activation::build_url_with_handle(
+                url,
+                viewport,
+                grant,
+                inputs,
+                Rc::clone(&network),
+                std::sync::Arc::default(),
+            )
+        },
+    );
+
+    assert_eq!(frame.url.as_ref(), Some(&target));
+    let loaded: Vec<_> = std::iter::from_fn(|| parent.try_recv().ok())
+        .filter_map(|message| match message {
+            IframeToBrowser::DocumentLoaded(generation) => Some(generation),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(loaded, [activation.generation]);
+}

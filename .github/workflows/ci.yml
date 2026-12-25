@@ -6,9 +6,11 @@ on:
   pull_request:
     branches: [main]
 
+# A run on main is finished, not cancelled by the next merge: it is what checks
+# merged PRs together. Of the runs that wait behind it only the newest is kept.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -60,7 +62,12 @@ jobs:
     name: Check, Test, Lint
     needs: changes
     if: needs.changes.outputs.rust == 'true' || github.event_name == 'push'
-    timeout-minutes: 20
+    # Derived as for `feature-profiles` (its comment): ceil(4 x max(cold, warm)). Cold is
+    # the macOS leg of run 51437594071, which found no cache: 20m06s, and that is a lower
+    # bound, because the former limit of 20 ended it; ceil(4 x 20.1) = 81. Re-derive it
+    # from the next cold run that completes. A cold run has to fit: only a job that ends
+    # well saves its cache, so one that is cut off leaves the next run cold as well.
+    timeout-minutes: 81
     strategy:
       fail-fast: false
       matrix:
@@ -78,6 +85,8 @@ jobs:
           sudo apt-get install -y -qq fonts-dejavu fonts-noto-core fonts-liberation
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: taiki-e/install-action@v2
         with:
@@ -136,6 +145,12 @@ jobs:
   # Cache: `Swatinem/rust-cache`'s default key already separates this job from
   # `check` and the legs by OS. A PR that adds a matrix axis within one OS adds a
   # `key:` too, or the legs of that OS share one cache.
+  # Only `main` saves, in this job and in `check`: one set (both jobs, three OS) is
+  # about 5 GB, the repository's limit is 10 GB, and a pull request's cache is read
+  # by that pull request alone. When every branch with its own `Cargo.lock` saved a
+  # set, `main`'s was evicted, and each run after that built every dependency again
+  # (macOS `check`: 7 minutes of compiling, not 2.5). A pull request that changes the
+  # lock restores `main`'s set by the key's prefix and builds what differs.
   #
   # Timeout: `ceil(4 x max(cold, warm))`, where cold and warm are the slowest
   # leg's end-to-end minutes on this job's first run (no cache of its own) and
@@ -160,6 +175,8 @@ jobs:
       - uses: ./.github/actions/pinned-rust-toolchain
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Run every row (members x feature profiles, clippy + rustdoc)
         run: cargo run --locked -p elidex-feature-profiles

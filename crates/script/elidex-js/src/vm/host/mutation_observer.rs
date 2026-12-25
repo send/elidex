@@ -130,7 +130,11 @@ impl VmInner {
             shape::PropertyAttrs::METHOD,
         );
         let name_sid = self.well_known.mutation_observer_global;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            shape::PropertyAttrs::METHOD,
+        );
     }
 }
 
@@ -367,7 +371,7 @@ fn mutation_record_to_js(
     // WHATWG DOM §4.3.3: every `MutationRecord` member is a
     // `readonly attribute`, so install with `WEBIDL_RO` (¬W, E, C).
     // This VM's property-set path throws `TypeError("Cannot assign
-    // to read only property")` on any assignment regardless of
+    // to read only property '<name>'")` on any assignment regardless of
     // strict-mode (browsers silently ignore in non-strict; the
     // strict-mode parity gap is a VM-wide concern, not specific to
     // MutationRecord).  Matches the event-object property

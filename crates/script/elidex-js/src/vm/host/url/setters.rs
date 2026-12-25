@@ -1,30 +1,23 @@
 //! `URL.prototype` IDL accessor setters (WHATWG URL §6.1).
 //!
-//! Split out of [`super`] so the parent module stays under the
-//! project's 1000-line convention.  Each function is the write
-//! half of an IDL accessor pair installed by
-//! [`super::VmInner::install_url_members`]; the matching read
-//! halves live in [`super::accessors`].
+//! Each function is the write half of an IDL accessor pair installed by
+//! [`super::VmInner::install_url_members`]; the matching read halves live in
+//! [`super::accessors`]. The component setters check the receiver, convert the
+//! argument and call [`elidex_dom_api::element::url_components`], which has the
+//! algorithms. A value that does not parse leaves the URL as the algorithm left it;
+//! only `href` throws.
 //!
-//! Setter helpers: [`take_url_setter_arg`] (argument coercion,
-//! private to this module) and
-//! [`elidex_dom_api::element::href_accessor::split_host_port`]
-//! (parsing `host[:port]` for the `host` setter with bracketed-IPv6
-//! awareness, hoisted to engine-indep in slot
-//! `#11-tags-T2a-url-bearing` so HTMLAnchor/HTMLArea share the same
-//! validation).  The cross-module [`super::rebuild_linked_search_params`]
-//! is invoked by the `href` and `search` setters to refresh the
-//! linked `URLSearchParams` entry list after a query mutation.
+//! The `href` and `search` setters also refresh the entry list of the linked
+//! `URLSearchParams` ([`super::rebuild_linked_search_params`]).
 
-use elidex_dom_api::element::href_accessor::split_host_port;
+use elidex_dom_api::element::url_components;
 
-use super::super::super::value::{JsValue, NativeContext, VmError};
+use super::super::super::value::{JsValue, NativeContext, ObjectId, VmError};
 use super::{rebuild_linked_search_params, require_url_state_mut, require_url_this};
 
 /// `url.href = …` — full re-parse.  Throws `TypeError` when the
 /// new value does not parse as an absolute URL (URL `href` setter
-/// step 2; boa-side throws too).  Re-parse refreshes the
-/// linked `URLSearchParams` entry list (Phase 4 of slot #9.5).
+/// step 2).  Re-parse refreshes the linked `URLSearchParams` entry list.
 pub(super) fn native_url_set_href(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -39,199 +32,77 @@ pub(super) fn native_url_set_href(
     Ok(JsValue::Undefined)
 }
 
-/// `url.protocol = …` — strip a single trailing `:` then call
-/// `url::Url::set_scheme`.  WHATWG URL §6.1 silently ignores
-/// scheme changes that violate the URL parser invariants
-/// (mismatched special / non-special schemes); we mirror that by
-/// discarding the `Result<(), ()>` return.
-pub(super) fn native_url_set_protocol(
+/// Shared body of the component setters. Returns the receiver.
+fn set_component<R>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = require_url_this(ctx, this, "protocol")?;
+    attribute: &str,
+    set: fn(&mut url::Url, &str) -> R,
+) -> Result<ObjectId, VmError> {
+    let id = require_url_this(ctx, this, attribute)?;
     let val = take_url_setter_arg(ctx, args)?;
-    let scheme = val.strip_suffix(':').unwrap_or(&val).to_owned();
-    let state = require_url_state_mut(ctx.vm, id)?;
-    let _ = state.url.set_scheme(&scheme);
-    Ok(JsValue::Undefined)
+    set(&mut require_url_state_mut(ctx.vm, id)?.url, &val);
+    Ok(id)
 }
 
-pub(super) fn native_url_set_username(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = require_url_this(ctx, this, "username")?;
-    let val = take_url_setter_arg(ctx, args)?;
-    let state = require_url_state_mut(ctx.vm, id)?;
-    let _ = state.url.set_username(&val);
-    Ok(JsValue::Undefined)
-}
-
-/// `url.password = …` — empty string clears the password
-/// (WHATWG URL §6.1 "password setter": `Some(empty)` would emit
-/// the trailing `:` separator, so map to `None`).
-pub(super) fn native_url_set_password(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = require_url_this(ctx, this, "password")?;
-    let val = take_url_setter_arg(ctx, args)?;
-    let state = require_url_state_mut(ctx.vm, id)?;
-    let pw = if val.is_empty() {
-        None
-    } else {
-        Some(val.as_str())
-    };
-    let _ = state.url.set_password(pw);
-    Ok(JsValue::Undefined)
-}
-
-/// `url.host = …` — WHATWG URL §6.1 "host setter" parses the
-/// input as `host[:port]`.  The `url` crate's `set_host` only
-/// understands the host portion (it accepts bracketed IPv6 like
-/// `[::1]` but not the trailing `:port`), so [`split_host_port`]
-/// peels the port off correctly for both bracketed IPv6 and
-/// regular hostnames.  An explicit empty port (trailing `:`)
-/// clears the existing port — matching the WHATWG basic URL
-/// parser's port state with state-override.
-pub(super) fn native_url_set_host(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = require_url_this(ctx, this, "host")?;
-    let val = take_url_setter_arg(ctx, args)?;
-    // [`split_host_port`] returns `None` for inputs that the
-    // WHATWG basic URL parser would validation-error on
-    // (bracketed IPv6 with trailing garbage like `[::1]abc`,
-    // non-bracketed multi-colon like `example.com:1:2`).  Those
-    // must leave the URL unchanged — the underlying
-    // `url::Url::set_host` is too lenient (it silently truncates
-    // at the first `:`), so the strict pre-check here is the
-    // only thing keeping the WHATWG "invalid host = no-op"
-    // contract honest.
-    let Some((host_part, port_part)) = split_host_port(&val) else {
-        return Ok(JsValue::Undefined);
-    };
-    let state = require_url_state_mut(ctx.vm, id)?;
-    // Gate the port half on host-parse success so an invalid
-    // host can't partially mutate the URL by clearing or
-    // rewriting the port.
-    if state.url.set_host(Some(&host_part)).is_ok() {
-        if let Some(p) = port_part {
-            if p.is_empty() {
-                // Trailing `:` with empty buffer in port state
-                // clears the port (WHATWG basic URL parser §4.4
-                // "port state" with state override).
-                let _ = state.url.set_port(None);
-            } else if let Ok(parsed_port) = p.parse::<u16>() {
-                let _ = state.url.set_port(Some(parsed_port));
-            }
-            // else: invalid port — split_host_port has already
-            // rejected non-empty non-u16 inputs by returning
-            // None, so this `else` branch is dead but kept as a
-            // defensive no-op (port stays unchanged on the
-            // theoretical impossible-by-construction case).
+macro_rules! component_setter {
+    ($name:ident, $attribute:literal, $set:path) => {
+        pub(super) fn $name(
+            ctx: &mut NativeContext<'_>,
+            this: JsValue,
+            args: &[JsValue],
+        ) -> Result<JsValue, VmError> {
+            set_component(ctx, this, args, $attribute, $set)?;
+            Ok(JsValue::Undefined)
         }
-    }
-    Ok(JsValue::Undefined)
+    };
 }
 
-pub(super) fn native_url_set_hostname(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = require_url_this(ctx, this, "hostname")?;
-    let val = take_url_setter_arg(ctx, args)?;
-    let state = require_url_state_mut(ctx.vm, id)?;
-    let _ = state.url.set_host(Some(&val));
-    Ok(JsValue::Undefined)
-}
+component_setter!(
+    native_url_set_protocol,
+    "protocol",
+    url_components::set_protocol
+);
+component_setter!(
+    native_url_set_username,
+    "username",
+    url_components::set_username
+);
+component_setter!(
+    native_url_set_password,
+    "password",
+    url_components::set_password
+);
+component_setter!(native_url_set_host, "host", url_components::set_host);
+component_setter!(
+    native_url_set_hostname,
+    "hostname",
+    url_components::set_hostname
+);
+component_setter!(native_url_set_port, "port", url_components::set_port);
+component_setter!(
+    native_url_set_pathname,
+    "pathname",
+    url_components::set_pathname
+);
+component_setter!(native_url_set_hash, "hash", url_components::set_hash);
 
-/// `url.port = …` — empty string clears the port; otherwise parse
-/// as `u16` and silently ignore parse failures (matches WHATWG URL
-/// §6.1 "port setter" which short-circuits on invalid values).
-pub(super) fn native_url_set_port(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = require_url_this(ctx, this, "port")?;
-    let val = take_url_setter_arg(ctx, args)?;
-    let state = require_url_state_mut(ctx.vm, id)?;
-    if val.is_empty() {
-        let _ = state.url.set_port(None);
-    } else if let Ok(p) = val.parse::<u16>() {
-        let _ = state.url.set_port(Some(p));
-    }
-    Ok(JsValue::Undefined)
-}
-
-pub(super) fn native_url_set_pathname(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = require_url_this(ctx, this, "pathname")?;
-    let val = take_url_setter_arg(ctx, args)?;
-    require_url_state_mut(ctx.vm, id)?.url.set_path(&val);
-    Ok(JsValue::Undefined)
-}
-
-/// `url.search = …` — strip a single leading `?` then update the
-/// query.  Empty value clears the query entirely.  Refreshes the
-/// linked `URLSearchParams` entry list so
-/// `url.search = "x=1"; url.searchParams.get("x")` returns `"1"`
-/// (Phase 4 of slot #9.5).
+/// `url.search = …` — also refreshes the linked `URLSearchParams` entry list, so
+/// that `url.search = "x=1"; url.searchParams.get("x")` returns `"1"`.
 pub(super) fn native_url_set_search(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let id = require_url_this(ctx, this, "search")?;
-    let val = take_url_setter_arg(ctx, args)?;
-    let query = val.strip_prefix('?').unwrap_or(&val).to_owned();
-    let state = require_url_state_mut(ctx.vm, id)?;
-    if query.is_empty() {
-        state.url.set_query(None);
-    } else {
-        state.url.set_query(Some(&query));
-    }
+    let id = set_component(ctx, this, args, "search", url_components::set_search)?;
     rebuild_linked_search_params(ctx.vm, id);
-    Ok(JsValue::Undefined)
-}
-
-/// `url.hash = …` — strip a single leading `#` then update the
-/// fragment.  Empty value clears the fragment entirely.
-pub(super) fn native_url_set_hash(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = require_url_this(ctx, this, "hash")?;
-    let val = take_url_setter_arg(ctx, args)?;
-    let frag = val.strip_prefix('#').unwrap_or(&val).to_owned();
-    let state = require_url_state_mut(ctx.vm, id)?;
-    if frag.is_empty() {
-        state.url.set_fragment(None);
-    } else {
-        state.url.set_fragment(Some(&frag));
-    }
     Ok(JsValue::Undefined)
 }
 
 // ---------------------------------------------------------------------------
 // Helpers (private to this module)
 // ---------------------------------------------------------------------------
-
-// `split_host_port` was hoisted to
-// [`elidex_dom_api::element::href_accessor::split_host_port`] in slot
-// `#11-tags-T2a-url-bearing` so the HTMLAnchor / HTMLArea host setter
-// shares the same WHATWG URL §6.1 validation as the URL interface.
 
 /// Coerce the first positional argument to a `String` via
 /// [`super::super::super::coerce::to_string`].  Used by every URL

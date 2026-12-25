@@ -4,9 +4,13 @@
 //! and the `TableColumnInput` parameter struct.
 
 use elidex_ecs::{Attributes, EcsDom, Entity};
-use elidex_layout_block::{horizontal_pb, LayoutEnv, LayoutInput};
+use elidex_layout_block::{
+    horizontal_pb, FormattingDispatch, ItemContext, LayoutEnv, LayoutInput, PercentageBasis,
+    UsedAssignment,
+};
 use elidex_plugin::{
-    BoxSizing, ComputedStyle, Dimension, Display, EdgeSizes, LayoutBox, Point, Rect, TableLayout,
+    ComputedStyle, CssSize, Display, EdgeSizes, LayoutBox, Point, Rect, TableLayout,
+    WritingModeContext,
 };
 
 use crate::algo::{auto_column_widths, fixed_column_widths, CollapsedBorders};
@@ -17,17 +21,50 @@ use crate::ColGroupBorderInfo;
 // Small helpers
 // ---------------------------------------------------------------------------
 
-/// Total outer height of a layout box (margin + border + padding + content).
-#[inline]
-#[must_use]
-pub(crate) fn box_total_height(lb: &LayoutBox) -> f32 {
-    lb.margin.top
-        + lb.border.top
-        + lb.padding.top
-        + lb.content.size.height
-        + lb.padding.bottom
-        + lb.border.bottom
-        + lb.margin.bottom
+/// Lay out a caption at `offset` in the wrapper box of its table, whose flow is `flow` and
+/// whose inline extent is `wrapper_inline` (CSS 2 §17.4). Returns the extent of the caption's
+/// margin box along the wrapper's block axis.
+pub(crate) fn layout_caption(
+    dom: &mut EcsDom,
+    caption: Entity,
+    input: &LayoutInput<'_>,
+    flow: WritingModeContext,
+    wrapper_inline: f32,
+    offset: Point,
+    dispatch: FormattingDispatch,
+) -> f32 {
+    let horizontal = flow.is_horizontal();
+    let (width, height) = if horizontal {
+        (Some(wrapper_inline), None)
+    } else {
+        (None, Some(wrapper_inline))
+    };
+    let caption_input = LayoutInput {
+        available_height_if_indefinite: None,
+        basis: PercentageBasis::new(width, height, flow),
+        item_context: ItemContext::NormalFlow,
+        assigned: UsedAssignment::default(),
+        containing: CssSize {
+            width: width.unwrap_or(input.containing.width),
+            height,
+        },
+        offset,
+        depth: input.depth + 1,
+        float_ctx: None,
+        viewport: None,
+        fragmentainer: None,
+        break_token: None,
+        subgrid: None,
+        ..*input
+    };
+    let lb = dispatch.layout(dom, caption, &caption_input).layout_box;
+    let outer = lb.margin_box().size;
+    dom.put_output(caption, lb, input.placement());
+    if horizontal {
+        outer.height
+    } else {
+        outer.width
+    }
 }
 
 /// Build the final `LayoutBox` for the table element.
@@ -174,27 +211,6 @@ pub(crate) fn col_span_count(dom: &EcsDom, entity: Entity) -> usize {
         .and_then(|val| val.as_scalar()?.parse::<u32>().ok())
         .filter(|&n| n >= 1)
         .map_or(1, |n| n.min(1000) as usize)
-}
-
-// ---------------------------------------------------------------------------
-// Table height
-// ---------------------------------------------------------------------------
-
-/// Clamp the unassigned physical content extent of an empty table.
-pub(super) fn constrain_empty_extent(
-    natural: f32,
-    min: &Dimension,
-    max: &Dimension,
-    reference: Option<f32>,
-    edges: f32,
-    sizing: BoxSizing,
-) -> f32 {
-    let mut lower = elidex_layout_block::resolve_min_max(min, reference, 0.0);
-    let mut upper = elidex_layout_block::resolve_min_max(max, reference, f32::INFINITY);
-    if sizing == BoxSizing::BorderBox {
-        elidex_layout_block::adjust_min_max_for_border_box(&mut lower, &mut upper, edges);
-    }
-    elidex_layout_block::clamp_min_max(natural, lower, upper)
 }
 
 // ---------------------------------------------------------------------------

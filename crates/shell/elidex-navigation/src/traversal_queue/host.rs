@@ -273,10 +273,11 @@ pub trait DrainHost {
     /// Returns `true` iff the traversal applied AND shipped its own frame (a
     /// rebuild or same-document apply). A **no-op traversal** — no-target (e.g.
     /// `history.go(999)` with no entry at the resolved step, or a stacked
-    /// `back(); back()` whose cursor already moved), or a failed cross-document
-    /// load — returns `false`, so the coordinator marks NO own-context action and
+    /// `back(); back()` whose cursor already moved), or one that ended without a
+    /// document — returns `false`, so the coordinator marks NO own-context action and
     /// the caller's fallback/default is not suppressed (mirrors
-    /// [`handle_navigation`](Self::handle_navigation)).
+    /// [`handle_navigation`](Self::handle_navigation)). A load that fails commits an
+    /// error document, so it applied.
     fn apply_traversal(&mut self, traversal: &PendingTraversal) -> bool;
 
     /// Ship the current display list / frame (shell-specific). Called once by the

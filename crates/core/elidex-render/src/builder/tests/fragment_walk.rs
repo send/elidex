@@ -8,7 +8,7 @@
 //! is the router signal (the scope guard, test
 //! `nonconsumable_midbreak_uses_single_clip`).
 
-use elidex_ecs::{BoxFragment, InlineFlow, InlineFlowLine, InlineFlowRun};
+use elidex_ecs::{BoxFragment, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment};
 use elidex_plugin::{
     BorderSide, BorderStyle, BoxDecorationBreak, ComputedStyle, CssColor, Display, EdgeSizes,
     LayoutBox, Overflow, Rect,
@@ -69,39 +69,31 @@ fn make_consumable_midbreak(
 
     // The two per-column box fragments (column 0 at x=0, column 1 at x=150).
     dom.fragment_tree_mut()
-        .push_box(div, 0, col_fragment(0.0), consumable);
+        .push_box(div, div, 0, col_fragment(0.0), consumable);
     dom.fragment_tree_mut()
-        .push_box(div, 1, col_fragment(150.0), consumable);
+        .push_box(div, div, 1, col_fragment(150.0), consumable);
 
-    // The converged InlineFlow on the run-start text child: one line per column at
-    // the column's baked inline-start (x≈0 and x≈150).
+    // The InlineFlow on the run-start text child: one line in each column, at the inline-start
+    // of that column.
     let node = dom.create_text_ownerless_fixture("ab cd");
     let _ = dom.append_child(div, node);
-    let flow = InlineFlow::single(
-        0,
-        vec![
-            InlineFlowLine {
-                block_start: 0.0,
-                block_size: 20.0,
-                justify_word_spacing: 0.0,
-                runs: vec![InlineFlowRun::Text {
-                    entity: div,
-                    text: "ab".to_string(),
-                    inline_start: 0.0,
-                }],
-            },
-            InlineFlowLine {
-                block_start: 0.0,
-                block_size: 20.0,
-                justify_word_spacing: 0.0,
-                runs: vec![InlineFlowRun::Text {
-                    entity: div,
-                    text: "cd".to_string(),
-                    inline_start: 150.0,
-                }],
-            },
-        ],
-    );
+    let line = |column, text: &str, inline_start| InlineFragment {
+        generation: 0,
+        column: Some(column),
+        lines: vec![InlineFlowLine {
+            block_start: 0.0,
+            block_size: 20.0,
+            justify_word_spacing: 0.0,
+            runs: vec![InlineFlowRun::Text {
+                entity: div,
+                text: text.to_string(),
+                inline_start,
+            }],
+        }],
+    };
+    let flow = InlineFlow {
+        fragments: vec![line(0, "ab", 0.0), line(1, "cd", 150.0)],
+    };
     let _ = dom.world_mut().insert_one(node, flow);
     (dom, div)
 }
@@ -134,12 +126,8 @@ fn consumable_midbreak_clipping_emits_a_clip_per_column() {
         count(&dl, |i| matches!(i, DisplayItem::PopClip)),
         "every per-column PushClip is matched by a PopClip"
     );
-    // Content survives: the InlineFlow is re-emitted under each column clip (so col-0
-    // text is not clipped away). Disjoint clips make each line visible exactly once.
-    assert!(
-        count(&dl, |i| matches!(i, DisplayItem::Text { .. })) >= 2,
-        "the converged InlineFlow is emitted under each column clip"
-    );
+    // Each line is emitted once, under the clip of its own column.
+    assert_eq!(count(&dl, |i| matches!(i, DisplayItem::Text { .. })), 2);
 }
 
 #[test]
@@ -228,9 +216,13 @@ fn bordered_col_fragment(x: f32) -> BoxFragment {
 }
 
 /// Build a non-clipping, fully-bordered consumable mid-break `div` spanning two
-/// columns with the given `box-decoration-break`, paint it, and return the count of
+/// columns with the given `box-decoration-break`, paint it, and return the
 /// border `SolidRect`s (transparent background ⇒ the only SolidRects are borders).
-fn bordered_midbreak_border_rects(decoration: BoxDecorationBreak) -> usize {
+/// `container` puts the `div` in place and says whose columns they are.
+fn bordered_midbreak_border_rects(
+    decoration: BoxDecorationBreak,
+    container: impl FnOnce(&mut elidex_ecs::EcsDom, elidex_ecs::Entity) -> elidex_ecs::Entity,
+) -> Vec<Rect> {
     let side = BorderSide {
         width: 2.0,
         style: BorderStyle::Solid,
@@ -253,10 +245,11 @@ fn bordered_midbreak_border_rects(decoration: BoxDecorationBreak) -> usize {
             ..Default::default()
         },
     );
+    let container = container(&mut dom, div);
     dom.fragment_tree_mut()
-        .push_box(div, 0, bordered_col_fragment(0.0), true);
+        .push_box(div, container, 0, bordered_col_fragment(0.0), true);
     dom.fragment_tree_mut()
-        .push_box(div, 1, bordered_col_fragment(150.0), true);
+        .push_box(div, container, 1, bordered_col_fragment(150.0), true);
     let node = dom.create_text_ownerless_fixture("ab");
     let _ = dom.append_child(div, node);
     let flow = InlineFlow::single(
@@ -276,8 +269,72 @@ fn bordered_midbreak_border_rects(decoration: BoxDecorationBreak) -> usize {
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
     dl.0.iter()
-        .filter(|i| matches!(i, DisplayItem::SolidRect { .. }))
-        .count()
+        .filter_map(|i| match i {
+            DisplayItem::SolidRect { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The fragments name the box whose columns they are in. Another box with a `MulticolInfo`
+/// that is nearer going up the node tree does not count: one with `display: contents` that was
+/// a multicol before, or the shadow host whose child is slotted into the container.
+#[test]
+fn slice_cuts_along_the_writing_mode_of_the_container() {
+    use elidex_ecs::Attributes;
+    use elidex_plugin::{
+        MulticolInfo,
+        WritingMode::{self, HorizontalTb, VerticalRl},
+    };
+    let info = |writing_mode: WritingMode| MulticolInfo {
+        column_width: 100.0,
+        column_gap: 50.0,
+        writing_mode,
+        segments: Vec::new(),
+    };
+    // How many borders are left and right ones, and how many are top and bottom ones.
+    for (container_mode, nearer_mode, slotted, want) in [
+        (HorizontalTb, VerticalRl, false, (4, 2)),
+        (VerticalRl, HorizontalTb, false, (2, 4)),
+        (HorizontalTb, VerticalRl, true, (4, 2)),
+        (VerticalRl, HorizontalTb, true, (2, 4)),
+    ] {
+        let rects = bordered_midbreak_border_rects(BoxDecorationBreak::Slice, |dom, div| {
+            let document = dom.get_parent(div).unwrap();
+            let displayed = |display| ComputedStyle {
+                display,
+                ..Default::default()
+            };
+            let container = dom.create_element_ownerless_fixture("div", Attributes::default());
+            let nearer = dom.create_element_ownerless_fixture("div", Attributes::default());
+            if slotted {
+                assert!(dom.append_child(document, nearer));
+                let shadow = dom.attach_shadow(nearer, elidex_ecs::ShadowRootMode::Open);
+                let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+                assert!(dom.append_child(shadow.unwrap(), container));
+                assert!(dom.append_child(container, slot));
+                let contents = displayed(Display::Contents);
+                dom.world_mut().insert_one(slot, contents).unwrap();
+            } else {
+                assert!(dom.append_child(document, container));
+                assert!(dom.append_child(container, nearer));
+            }
+            assert!(dom.append_child(nearer, div));
+            dom.world_mut()
+                .insert(container, (displayed(Display::Block), info(container_mode)))
+                .unwrap();
+            dom.world_mut()
+                .insert(nearer, (displayed(Display::Contents), info(nearer_mode)))
+                .unwrap();
+            container
+        });
+        let upright = rects.iter().filter(|rect| rect.size.width == 2.0).count();
+        assert_eq!(
+            (upright, rects.len() - upright),
+            want,
+            "{container_mode:?} {slotted}"
+        );
+    }
 }
 
 #[test]
@@ -288,8 +345,9 @@ fn box_decoration_break_clone_vs_slice_per_column_chrome() {
     //   - clone: 4 sides × 2 columns = 8 border rects
     //   - slice: each column omits one block-axis edge (col 0 the block-end, col 1 the
     //     block-start) ⇒ 3 sides × 2 = 6 border rects
-    let clone_rects = bordered_midbreak_border_rects(BoxDecorationBreak::Cloned);
-    let slice_rects = bordered_midbreak_border_rects(BoxDecorationBreak::Slice);
+    let clone_rects =
+        bordered_midbreak_border_rects(BoxDecorationBreak::Cloned, |_, div| div).len();
+    let slice_rects = bordered_midbreak_border_rects(BoxDecorationBreak::Slice, |_, div| div).len();
     assert_eq!(
         clone_rects, 8,
         "box-decoration-break: clone paints the full 4-side border on every column"
@@ -305,57 +363,32 @@ fn box_decoration_break_clone_vs_slice_per_column_chrome() {
 }
 
 #[test]
-fn paged_consumable_clipping_uses_the_all_column_union_clip() {
-    // Codex PR#321 R4-F3 (regression) + R6-F2 + R8-F2: on the PAGED path (`ctx.paged`,
-    // both renderers) the store fragments are not consumed per-fragment (§2.8), so a
-    // consumable clipping mid-break must NOT clip to the single last-column `LayoutBox`
-    // (it would lose the earlier columns — the #316 loss on the paged path). It clips
-    // to the UNION of the per-column padding boxes: overflow clipped to the element's
-    // overall extent, every column survives. The discriminator is `ctx.paged`, NOT
-    // `expected_generation` — this test drives the LEGACY paged renderer
-    // (`paged: true, expected_generation: None`), the path R8-F2 was wrongly consuming
-    // the store on.
+fn a_broken_box_on_paper_has_a_clip_for_each_part() {
     use super::super::walk::{walk, PaintContext};
     let (dom, div) = make_consumable_midbreak(true, true);
     let font_db = elidex_text::FontDatabase::new();
     let mut dl = crate::display_list::DisplayList::default();
-    let mut font_cache = crate::font_cache::FontCache::new();
     let mut ctx = PaintContext {
         dom: &dom,
         font_db: &font_db,
-        font_cache: &mut font_cache,
         dl: &mut dl,
         caret_visible: false,
         scroll_offset: elidex_plugin::Vector::<f32>::ZERO,
         counter_state: elidex_style::counter::CounterState::new(),
         paged: true,
         canvas_source: None,
-        // Legacy paged renderer: paged with NO generation filter (the R8-F2 path).
         expected_generation: None,
         continuation_entities: None,
+        columns: super::super::columns::PaintColumns::default(),
+        open: Vec::new(),
     };
-    walk(
-        &mut ctx,
-        div,
-        0,
-        &elidex_plugin::transform_math::Perspective::default(),
-        false,
-    );
+    let perspective = elidex_plugin::transform_math::Perspective::default();
+    ctx.paint_child(div, &perspective, |ctx, perspective, columns| {
+        walk(ctx, div, 0, perspective, false, columns);
+    });
     let clips = push_clip_rects(&dl);
-    assert_eq!(
-        clips.len(),
-        1,
-        "exactly one clip — the all-column union (not a per-column or single-box clip)"
-    );
-    // Union of col-0 (x=0,w=100) and col-1 (x=150,w=100) padding boxes = x∈[0,250].
-    assert_eq!(
-        (clips[0].origin.x, clips[0].right()),
-        (0.0, 250.0),
-        "the clip spans both columns (no last-column-only loss), clipping overflow to \
-         the element's overall extent (no bleed)"
-    );
-    assert!(
-        count(&dl, |i| matches!(i, DisplayItem::Text { .. })) >= 2,
-        "both columns' converged lines survive under the union clip"
-    );
+    let parts: Vec<_> = clips.iter().map(|r| (r.origin.x, r.right())).collect();
+    assert_eq!(parts, [(0.0, 100.0), (150.0, 250.0)]);
+    let texts = count(&dl, |item| matches!(item, DisplayItem::Text { .. }));
+    assert_eq!(texts, 2, "each line once");
 }

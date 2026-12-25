@@ -276,8 +276,8 @@ fn call_site_rechecks_receiver_and_direct_prototype_after_growth_and_gc() {
 #[test]
 fn transition_budget_counts_changes_not_value_updates_or_intrinsic_slots() {
     use crate::vm::shape::TRANSITION_LIMIT;
-    let mut vm = Vm::new();
     for init in ["({})", "Array.prototype"] {
+        let mut vm = Vm::new();
         let JsValue::Object(id) = vm.eval(init).unwrap() else {
             panic!("expected object")
         };
@@ -314,8 +314,8 @@ fn transition_budget_counts_changes_not_value_updates_or_intrinsic_slots() {
 #[test]
 fn json_duplicate_at_the_limit_does_not_spend_a_transition() {
     use crate::vm::shape::TRANSITION_LIMIT;
-    let mut vm = Vm::new();
     for count in [TRANSITION_LIMIT - 1, TRANSITION_LIMIT, TRANSITION_LIMIT + 1] {
+        let mut vm = Vm::new();
         let src = format!(
             r#"(function(){{
             const o={{}};for(let i=0;i<{count};i++)o['k'+i]=i;

@@ -10,30 +10,72 @@ use crate::identity_map::IdentityMap;
 use crate::mutation::{apply_mutation, Mutation, MutationRecord};
 use crate::types::{ComponentKind, JsObjectRef, ReadyState};
 
-/// Per-`<style>` parsed-stylesheet snapshot backing the CSSOM
-/// `CSSStyleSheet` API surface (CSSOM §6.1.2). The cache is keyed by the
-/// `<style>` element entity; entries are populated lazily on first
-/// CSSOM access and refreshed when the `<style>` subtree's
-/// `inclusive_descendants_version` diverges from
-/// [`Self::snapshot_version`] (e.g. the script wrote
-/// `<style>.textContent` or appended/removed text children).
-///
-/// Using the ECS version counter rather than a `String` snapshot makes
-/// the divergence check O(1) per CSSOM access instead of
-/// O(text-content-length); for a 100-rule sheet iterated read-only,
-/// this avoids ~100 full text-tree walks + string comparisons. When
-/// CSSOM handlers detect divergence they re-parse and reassign
-/// `rule_id`s — wrappers held over a textContent rewrite become stale
-/// by design.
+/// CSSOM §6.1.2. Parsed owner generation.
 #[derive(Debug)]
 pub struct CssomSheetState {
-    /// Cached parsed stylesheet.
     pub parsed: Stylesheet,
-    /// `EcsDom::inclusive_descendants_version` of the owning `<style>`
-    /// element at the time `parsed` was produced. Compared cheaply
-    /// against the current version on every CSSOM access; mismatch
-    /// triggers a re-walk + re-parse.
     pub snapshot_version: u64,
+}
+
+/// CSSOM §6.4. A deleted rule keeps the subtree below it, independently
+/// of the owner’s current stylesheet. Only live wrappers keep the tree alive.
+#[derive(Debug, Default)]
+pub struct DetachedRules {
+    trees: HashMap<u64, Stylesheet>,
+    roots: HashMap<(Entity, u64), u64>,
+}
+
+impl DetachedRules {
+    pub fn insert(&mut self, owner: Entity, root: u64, tree: Stylesheet) {
+        for id in tree.rule_ids() {
+            self.roots.insert((owner, id), root);
+        }
+        self.trees.insert(root, tree);
+    }
+
+    #[must_use]
+    pub fn get(&self, owner: Entity, id: u64) -> Option<&Stylesheet> {
+        self.trees.get(self.roots.get(&(owner, id))?)
+    }
+
+    /// Edit only the detached tree. The owner key locates its wrappers,
+    /// but no source or generation of the owner's sheet participates.
+    pub fn edit<R>(
+        &mut self,
+        owner: Entity,
+        id: u64,
+        edit: impl FnOnce(&mut Stylesheet) -> R,
+    ) -> Option<R> {
+        let root = *self.roots.get(&(owner, id))?;
+        let tree = self.trees.get_mut(&root)?;
+        for old in tree.rule_ids() {
+            self.roots.remove(&(owner, old));
+        }
+        let result = edit(tree);
+        for new in tree.rule_ids() {
+            self.roots.insert((owner, new), root);
+        }
+        Some(result)
+    }
+
+    /// Membership snapshot used to connect wrappers during GC.
+    #[must_use]
+    pub fn roots(&self) -> &HashMap<(Entity, u64), u64> {
+        &self.roots
+    }
+
+    pub fn discard(&mut self, owner: Entity, root: u64) {
+        if let Some(tree) = self.trees.remove(&root) {
+            for id in tree.rule_ids() {
+                self.roots.remove(&(owner, id));
+            }
+        }
+    }
+
+    pub fn retain(&mut self, live: &std::collections::HashSet<u64>) {
+        self.trees.retain(|root, _| live.contains(root));
+        self.roots.retain(|_, root| live.contains(root));
+    }
 }
 
 /// Central session state for a single script execution context.
@@ -67,6 +109,8 @@ pub struct SessionCore {
     /// Upper bound across all sheets, including evicted cache entries. A
     /// retained CSSRule wrapper must never address a later generation.
     pub cssom_next_rule_id: u64,
+    pub detached_rules: DetachedRules,
+    cssom_identity: std::sync::Arc<()>,
 }
 
 /// Rendering owner supplied at document binding. Refresh must not dispatch script.
@@ -75,9 +119,22 @@ pub trait LayoutReader: std::fmt::Debug + Send + Sync {
     /// box (`width`: CSS 2 §10.2; `transform-origin`: CSS Transforms 1 §4), which decides
     /// whether its resolved value is the used value (CSSOM §9).
     fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool;
+
+    /// Refresh screen layout and collect HTML §3.2.7 text for a rendered target.
+    fn rendered_text(
+        &mut self,
+        dom: &mut EcsDom,
+        target: Entity,
+    ) -> Option<Vec<elidex_plugin::RenderedTextItem>>;
 }
 
 impl SessionCore {
+    /// Compare session identity across binding gaps without retaining the session.
+    #[must_use]
+    pub fn cssom_identity(&self) -> std::sync::Weak<()> {
+        std::sync::Arc::downgrade(&self.cssom_identity)
+    }
+
     /// Install the current document and viewport inputs before entering script.
     pub fn set_layout_reader(&mut self, reader: impl LayoutReader + 'static) {
         self.layout_reader = Some(Box::new(reader));
@@ -92,6 +149,16 @@ impl SessionCore {
         property: &str,
     ) -> Option<bool> {
         Some(self.layout_reader.as_mut()?.refresh(dom, target, property))
+    }
+
+    /// HTML §3.2.7. Without a renderer or a rendered target the caller
+    /// falls back to descendant text content.
+    pub fn rendered_text(
+        &mut self,
+        dom: &mut EcsDom,
+        target: Entity,
+    ) -> Option<Vec<elidex_plugin::RenderedTextItem>> {
+        self.layout_reader.as_mut()?.rendered_text(dom, target)
     }
 
     /// Read delivered visibility for the receiver Document (HTML §6.2).
@@ -121,6 +188,8 @@ impl SessionCore {
             document_ready_state: ReadyState::default(),
             cssom_sheets: HashMap::new(),
             cssom_next_rule_id: 0,
+            detached_rules: DetachedRules::default(),
+            cssom_identity: std::sync::Arc::new(()),
         }
     }
 
@@ -220,7 +289,7 @@ impl SessionCore {
         self.cssom_sheets
             .iter()
             .map(|(entity, state)| {
-                let ids = state.parsed.rules.iter().map(|r| r.rule_id).collect();
+                let ids = state.parsed.rule_ids().collect();
                 (*entity, ids)
             })
             .collect()

@@ -59,7 +59,8 @@ fn listener_fires_on_at_target_phase() {
             .unwrap();
 
         let mut event = DispatchEvent::new_composed("click", target);
-        script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
 
         assert!(get_bool(engine, "fired"));
     });
@@ -81,7 +82,8 @@ fn prevent_default_returns_true_from_dispatch() {
             .unwrap();
 
         let mut event = DispatchEvent::new_composed("click", target);
-        let prevented = script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        let prevented = script_dispatch_event(engine, &mut event, ctx, active);
 
         assert!(
             prevented,
@@ -115,7 +117,8 @@ fn event_bubbles_through_parent() {
             .unwrap();
 
         let mut event = DispatchEvent::new_composed("click", inner);
-        script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
 
         assert!(get_bool(engine, "innerFired"), "at-target listener");
         assert!(get_bool(engine, "outerFired"), "bubble-phase listener");
@@ -152,7 +155,8 @@ fn dispatch_drains_same_window_tasks_enqueued_by_listeners() {
         );
 
         let mut event = DispatchEvent::new_composed("click", target);
-        script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
 
         // The click listener enqueued a `postMessage` task (a same-window task, not
         // a microtask — the per-listener `run_microtasks` does not drain it); the
@@ -193,7 +197,8 @@ fn stop_propagation_blocks_bubble_phase() {
             .unwrap();
 
         let mut event = DispatchEvent::new_composed("click", inner);
-        script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
 
         assert!(get_bool(engine, "innerFired"));
         assert!(
@@ -229,7 +234,8 @@ fn capture_phase_listener_fires_before_target() {
             .unwrap();
 
         let mut event = DispatchEvent::new_composed("click", inner);
-        script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
 
         let JsValue::String(sid) = engine.vm().get_global("order").unwrap() else {
             panic!("order must be a string");
@@ -305,7 +311,8 @@ fn bound_dispatch_listener_dom_mutation_is_sound_and_visible() {
         .unwrap();
 
     let mut event = DispatchEvent::new_composed("click", target);
-    script_dispatch_event(&mut engine, &mut event, &mut ctx);
+    let active = engine.active_document();
+    script_dispatch_event(&mut engine, &mut event, &mut ctx, active);
 
     assert!(
         get_bool(&mut engine, "fired"),
@@ -340,7 +347,7 @@ fn bound_dispatch_listener_dom_mutation_is_sound_and_visible() {
 /// kept it clear of a Stacked-Borrows bug in `EcsDom::dispatch_event`'s
 /// take-and-restore guard, since fixed
 /// (`#11-ecs-dispatch-depth-raw-ptr-soundness`). This isolates the fix under test: the full bound 3-phase walk
-/// (`build_dispatch_plan` / `apply_retarget` / `call_listener`,
+/// (`build_propagation_path` / `call_listener`,
 /// plus the handler reconcile) runs entirely through the
 /// engine's bound `dom_ptr`, never a fresh `ctx.dom` reborrow. The raw
 /// `onclick` content attribute on `outer` is there to exercise the
@@ -387,7 +394,8 @@ fn bound_dispatch_routing_is_stacked_borrows_clean() {
         .unwrap();
 
     let mut event = DispatchEvent::new_composed("click", inner);
-    script_dispatch_event(&mut engine, &mut event, &mut ctx);
+    let active = engine.active_document();
+    script_dispatch_event(&mut engine, &mut event, &mut ctx, active);
 
     let JsValue::String(sid) = engine.vm().get_global("log").unwrap() else {
         panic!("log must be a string");
@@ -422,9 +430,11 @@ fn once_listener_auto_removed_after_first_invocation() {
             .unwrap();
 
         let mut e1 = DispatchEvent::new_composed("click", target);
-        script_dispatch_event(engine, &mut e1, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut e1, ctx, active);
         let mut e2 = DispatchEvent::new_composed("click", target);
-        script_dispatch_event(engine, &mut e2, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut e2, ctx, active);
 
         let count = engine.vm().get_global("count").unwrap();
         assert_eq!(
@@ -472,7 +482,8 @@ fn once_signal_listener_prunes_abort_back_ref() {
         // Fire the event — `{once}` auto-removal triggers
         // `Engine::remove_listener`, which must also scrub the back-ref.
         let mut event = DispatchEvent::new_composed("click", target);
-        script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
 
         assert_eq!(
             engine.vm().inner.abort_listener_back_refs.len(),
@@ -519,7 +530,8 @@ fn passive_listener_prevent_default_does_not_propagate_to_return() {
             .unwrap();
 
         let mut event = DispatchEvent::new_composed("touchstart", target);
-        let prevented = script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        let prevented = script_dispatch_event(engine, &mut event, ctx, active);
 
         assert!(
             !prevented,
@@ -556,7 +568,8 @@ fn mouse_event_payload_visible_to_listener() {
             client_y: 99.0,
             ..Default::default()
         });
-        script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
 
         assert_eq!(engine.vm().get_global("x").unwrap(), JsValue::Number(75.0));
         assert_eq!(engine.vm().get_global("y").unwrap(), JsValue::Number(99.0));
@@ -587,11 +600,381 @@ fn keyboard_event_key_property_visible() {
             code: "Escape".into(),
             ..Default::default()
         });
-        script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
 
         let JsValue::String(sid) = engine.vm().get_global("last_key").unwrap() else {
             panic!("last_key must be a string");
         };
         assert_eq!(engine.vm().inner.strings.get_utf8(sid), "Escape");
     });
+}
+
+#[test]
+fn invocation_snapshot_ua_dispatch_observes_additions_between_passes() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let target = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, target));
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        let wrapper = engine.vm().inner.create_element_wrapper(target);
+        engine.vm().set_global("el", JsValue::Object(wrapper));
+        engine
+            .vm()
+            .eval(
+                r"
+            globalThis.log=[];
+            el.addEventListener('click',()=>log.push('B'));
+            el.addEventListener('click',()=>{
+                log.push('C');
+                el.addEventListener('click',()=>log.push('late'),true);
+                el.addEventListener('click',()=>log.push('new'));
+            },true);
+        ",
+            )
+            .unwrap();
+        let mut event = DispatchEvent::new_composed("click", target);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
+        engine
+            .vm()
+            .eval("if(log.join(',')!=='C,B,new')throw Error(log.join(','))")
+            .unwrap();
+    });
+}
+
+#[test]
+fn composed_path_ua_reads_return_distinct_arrays() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let target = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, target));
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        let wrapper = engine.vm().inner.create_element_wrapper(target);
+        engine.vm().set_global("el", JsValue::Object(wrapper));
+        engine
+            .vm()
+            .eval(
+                r"
+            globalThis.independent=false;
+            el.addEventListener('click',e=>{
+                const first=e.composedPath();
+                first.length=0;
+                const second=e.composedPath();
+                globalThis.independent=first!==second && second[0]===el;
+            });
+        ",
+            )
+            .unwrap();
+        let mut event = DispatchEvent::new_composed("click", target);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
+        assert!(get_bool(engine, "independent"));
+    });
+}
+
+#[test]
+fn retained_event_ua_shares_identity_and_cleans_up() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let target = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, target));
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        let wrapper = engine.vm().inner.create_element_wrapper(target);
+        engine.vm().set_global("el", JsValue::Object(wrapper));
+        engine
+            .vm()
+            .eval(
+                r"
+            globalThis.saved=null;
+            globalThis.shared=false;
+            el.addEventListener('click',e=>{ globalThis.saved=e; e.preventDefault(); },true);
+            el.addEventListener('click',e=>{
+                globalThis.shared=e===saved && e.defaultPrevented && e.currentTarget===el;
+                e.stopPropagation();
+            });
+        ",
+            )
+            .unwrap();
+        let mut event = DispatchEvent::new_composed("click", target);
+        event.cancelable = true;
+        let active = engine.active_document();
+        assert!(script_dispatch_event(engine, &mut event, ctx, active));
+        engine.vm().eval("globalThis.cleaned=saved.target===el && saved.currentTarget===null && saved.eventPhase===0 && saved.composedPath().length===0 && saved.defaultPrevented;").unwrap();
+        assert!(get_bool(engine, "shared"));
+        assert!(get_bool(engine, "cleaned"));
+        assert!(event.composed_path.is_empty());
+        assert!(!event.flags.propagation_stopped);
+    });
+}
+
+#[test]
+fn retained_event_ua_focus_tracks_shadow_endpoints() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let host = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, host));
+    let root = dom
+        .attach_shadow(host, elidex_ecs::ShadowRootMode::Closed)
+        .unwrap();
+    let a = dom.create_element_ownerless_fixture("input", Attributes::default());
+    let b = dom.create_element_ownerless_fixture("input", Attributes::default());
+    assert!(dom.append_child(root, a));
+    assert!(dom.append_child(root, b));
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        for (name, node) in [("a", a), ("b", b), ("host", host)] {
+            let wrapper = engine.vm().inner.create_element_wrapper(node);
+            engine.vm().set_global(name, JsValue::Object(wrapper));
+        }
+        engine
+            .vm()
+            .eval(
+                r"
+            a.addEventListener('focusout',e=>{
+                globalThis.saved=e;
+                globalThis.inside=e.target===a && e.srcElement===a && e.relatedTarget===b;
+            });
+            a.addEventListener('click',e=>{ globalThis.outer=e; e.stopImmediatePropagation(); });
+        ",
+            )
+            .unwrap();
+        let active = engine.active_document();
+        let mut focus = DispatchEvent::new_composed("focusout", a);
+        focus.payload = EventPayload::Focus(elidex_plugin::FocusEventInit {
+            related_target: Some(b.to_bits().get()),
+        });
+        script_dispatch_event(engine, &mut focus, ctx, active);
+        let mut click = DispatchEvent::new_composed("click", a);
+        script_dispatch_event(engine, &mut click, ctx, active);
+        engine
+            .vm()
+            .eval(
+                r"
+            globalThis.cleared=saved.target===null && saved.srcElement===null && saved.relatedTarget===null;
+            globalThis.adjusted=outer.target===host && outer.srcElement===host && outer.currentTarget===null;
+        ",
+            )
+            .unwrap();
+        assert!(get_bool(engine, "inside"));
+        assert!(get_bool(engine, "cleared"));
+        assert!(get_bool(engine, "adjusted"));
+        assert_eq!(click.target, a);
+        assert!(!click.flags.immediate_propagation_stopped);
+    });
+}
+
+#[test]
+fn retained_event_ua_checkpoint_and_nested_dispatch() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let target = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, target));
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        let wrapper = engine.vm().inner.create_element_wrapper(target);
+        engine.vm().set_global("el", JsValue::Object(wrapper));
+        engine
+            .vm()
+            .eval(
+                r"
+            globalThis.blocked=false;
+            el.addEventListener('inner',e=>{ globalThis.nested=e!==outer; });
+            el.addEventListener('click',e=>{
+                globalThis.outer=e;
+                try { el.dispatchEvent(e); } catch (_) { globalThis.blocked=true; }
+                el.dispatchEvent(new Event('inner'));
+                Promise.resolve().then(()=>e.preventDefault());
+            },{passive:true,once:true});
+            el.addEventListener('click',e=>{ globalThis.back=e===outer && !e.defaultPrevented; });
+        ",
+            )
+            .unwrap();
+        let active = engine.active_document();
+        let mut event = DispatchEvent::new_composed("click", target);
+        event.cancelable = true;
+        assert!(!script_dispatch_event(engine, &mut event, ctx, active));
+        for flag in ["blocked", "nested", "back"] {
+            assert!(get_bool(engine, flag), "{flag}");
+        }
+        engine.vm().eval("el.dispatchEvent(outer);").unwrap();
+    });
+}
+
+#[test]
+fn retained_event_passive_keydown_covers_callback_cleanup() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let target = dom.create_element_ownerless_fixture("input", Attributes::default());
+    assert!(dom.append_child(doc, target));
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        let wrapper = engine.vm().inner.create_element_wrapper(target);
+        engine.vm().set_global("el", JsValue::Object(wrapper));
+        engine
+            .vm()
+            .eval(
+                r"
+            el.addEventListener('keydown',e=>{
+                Promise.resolve().then(()=>{
+                    e.preventDefault();
+                    globalThis.passiveIgnored=!e.defaultPrevented;
+                });
+            },{passive:true});
+        ",
+            )
+            .unwrap();
+        let active = engine.active_document();
+        let mut key = DispatchEvent::new_composed("keydown", target);
+        key.cancelable = true;
+        key.payload = EventPayload::Keyboard(KeyboardEventInit {
+            key: "Tab".into(),
+            ..Default::default()
+        });
+        assert!(!script_dispatch_event(engine, &mut key, ctx, active));
+        assert!(!key.flags.default_prevented);
+        assert!(get_bool(engine, "passiveIgnored"));
+        engine
+            .vm()
+            .eval(
+                r"
+            el.addEventListener('keydown',e=>{
+                globalThis.uncanceled=!e.defaultPrevented;
+                e.preventDefault();
+            });
+        ",
+            )
+            .unwrap();
+        assert!(script_dispatch_event(engine, &mut key, ctx, active));
+        assert!(get_bool(engine, "uncanceled"));
+    });
+}
+
+#[test]
+fn retained_event_preserves_page_descriptors() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let target = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, target));
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        let wrapper = engine.vm().inner.create_element_wrapper(target);
+        engine.vm().set_global("el", JsValue::Object(wrapper));
+        engine.vm().eval(r"
+            globalThis.reads=0;
+            el.addEventListener('click',e=>{
+                globalThis.kept=e;
+                Object.defineProperty(e,'currentTarget',{value:42,writable:false,configurable:false});
+                Object.defineProperty(e,'eventPhase',{get(){reads++;return 73;},configurable:true});
+            },true);
+            el.addEventListener('click',e=>{
+                globalThis.during=e.currentTarget===42 && e.eventPhase===73 && e.target===el;
+            });
+        ").unwrap();
+        let active = engine.active_document();
+        let mut event = DispatchEvent::new_composed("click", target);
+        script_dispatch_event(engine, &mut event, ctx, active);
+        engine
+            .vm()
+            .eval(
+                r"
+            globalThis.after=kept.currentTarget===42 && kept.eventPhase===73 && reads===2 &&
+                kept.target===el && kept.composedPath().length===0;
+        ",
+            )
+            .unwrap();
+        assert!(get_bool(engine, "during"));
+        assert!(get_bool(engine, "after"));
+    });
+}
+
+/// Capture an actual trusted UA event before calling the public JS entry.
+fn check_trusted_redispatch(script: &str) {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let target = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, target));
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        let wrapper = engine.vm().inner.create_element_wrapper(target);
+        engine.vm().set_global("el", JsValue::Object(wrapper));
+        engine
+            .vm()
+            .eval(
+                r"
+            el.addEventListener('click', e => {
+                globalThis.saved = e;
+                try { el.dispatchEvent(e); }
+                catch (err) {
+                    globalThis.rejected = err.name === 'InvalidStateError' && e.isTrusted === true;
+                }
+            }, {once:true});
+        ",
+            )
+            .unwrap();
+        let active = engine.active_document();
+        let mut event = DispatchEvent::new_composed("click", target);
+        event.cancelable = true;
+        assert!(!script_dispatch_event(engine, &mut event, ctx, active));
+        assert!(get_bool(engine, "rejected"));
+        engine
+            .vm()
+            .eval(
+                r"
+            globalThis.initial = saved.isTrusted === true &&
+                new Event('click').isTrusted === false;
+        ",
+            )
+            .unwrap();
+        assert!(get_bool(engine, "initial"));
+        engine.vm().eval(script).unwrap();
+        assert!(get_bool(engine, "passed"), "{script}");
+    });
+}
+
+#[test]
+fn trusted_redispatch_clears_before_node_listener() {
+    check_redispatch_listener("document.createElement('div')");
+}
+
+#[test]
+fn trusted_redispatch_clears_before_vm_listener() {
+    check_redispatch_listener("new AbortController().signal");
+}
+
+fn check_redispatch_listener(receiver: &str) {
+    check_trusted_redispatch(&format!(
+        r"
+            const dest = {receiver};
+            Object.freeze(saved);
+            dest.addEventListener('click', e => {{
+                globalThis.during = e === saved && e.isTrusted === false;
+                e.preventDefault();
+                throw 1;
+            }});
+            const result = dest.dispatchEvent(saved);
+            globalThis.passed = during && result === false && saved.isTrusted === false;
+        "
+    ));
+}
+
+#[test]
+fn trusted_redispatch_without_listeners() {
+    check_trusted_redispatch(
+        "globalThis.passed = el.dispatchEvent(saved) && saved.isTrusted === false;",
+    );
+}
+
+#[test]
+fn trusted_redispatch_after_dictionary_conversion() {
+    check_trusted_redispatch(
+        r"
+        saved.extra = 1;
+        delete saved.extra;
+        globalThis.passed = el.dispatchEvent(saved) && saved.isTrusted === false;
+    ",
+    );
+}
+
+#[test]
+fn trusted_redispatch_does_not_invoke_page_accessors() {
+    check_trusted_redispatch(
+        r"
+        let calls = 0;
+        let blocked = false;
+        try { Object.defineProperty(saved, 'isTrusted', {
+            configurable: true, get() { calls++; }, set(v) { calls++; }
+        }); } catch (e) { blocked = e.name === 'TypeError'; }
+        el.dispatchEvent(saved);
+        const desc = Object.getOwnPropertyDescriptor(saved, 'isTrusted');
+        globalThis.passed = blocked && calls === 0 && !desc.configurable && !saved.isTrusted;
+    ",
+    );
 }

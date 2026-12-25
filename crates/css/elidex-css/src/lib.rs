@@ -12,7 +12,7 @@ pub mod escape;
 mod groups;
 pub mod media;
 pub mod page;
-pub use groups::{AtRule, GroupId, RuleTree};
+pub use groups::{AtRule, GroupId, RuleEditError, RuleKind, RuleTree};
 mod parser;
 mod supports;
 pub use supports::supports_condition;
@@ -84,13 +84,22 @@ pub fn parse_color_with_currentcolor(
         .map_err(|()| ParseError::simple("invalid color value"))
 }
 
+/// CSS Syntax 3 §4.2, including CR and form feed before preprocessing.
+fn css_whitespace(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c')
+}
+
+fn trim_css(text: &str) -> &str {
+    text.trim_matches(css_whitespace)
+}
+
 /// Parse a raw CSS token string into a typed [`CssValue`].
 ///
 /// Tries `var()`, color, length/percentage/auto, keyword in order;
 /// falls back to `CssValue::RawTokens`.
 #[must_use]
 pub fn parse_raw_token_value(raw: &str) -> CssValue {
-    let trimmed = raw.trim();
+    let trimmed = trim_css(raw);
     if trimmed.is_empty() {
         return CssValue::RawTokens(String::new());
     }

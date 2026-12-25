@@ -23,14 +23,15 @@ use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_plugin::JsValue;
 use url::Url;
 
+use super::url_components;
 use crate::util::{not_found_error, require_string_arg};
 use elidex_script_session::{apply_set_attribute, DomApiError, DomApiHandler, SessionCore};
 
 /// Resolve `entity`'s effective base URL for `href` resolution.
 ///
-/// - `<base>` receivers: the document's FALLBACK base URL (currently
-///   [`about_blank_url`](elidex_ecs::about_blank_url) in elidex's stub; will become the document
-///   URL once `#11-document-url-real-navigation` lands).  Per WHATWG
+/// - `<base>` receivers: the node document's FALLBACK base URL (its about
+///   base URL, or [`about_blank_url`](elidex_ecs::about_blank_url) in elidex's stub, which becomes
+///   the document URL once `#11-document-base-url` lands).  Per WHATWG
 ///   HTML §4.2.3 IDL `href` getter, `<base>.href` parses the raw href
 ///   against the document's fallback (NOT the document base URL —
 ///   that would be recursive — and NOT the element's own
@@ -45,7 +46,11 @@ use elidex_script_session::{apply_set_attribute, DomApiError, DomApiHandler, Ses
 ///   reflects any installed `<base>` per HTML §2.4.3).
 fn effective_base_url(dom: &EcsDom, entity: Entity) -> Url {
     if dom.is_base_element(entity) {
-        return elidex_ecs::about_blank_url();
+        return dom
+            .node_document(entity)
+            .map_or_else(elidex_ecs::about_blank_url, |doc| {
+                crate::element::document_base::fallback_base_url(dom, doc)
+            });
     }
     // HTML §2.4.3: the document base URL of the element's node document.
     crate::element::document_base::node_document_base_url(dom, entity)
@@ -69,10 +74,12 @@ where
     }
 }
 
-/// Read `href`, parse, mutate one component via the supplied closure,
+/// Read `href`, parse, set one component via the supplied closure,
 /// serialise, and write back to the `href` attribute.  No-op if the
-/// `href` attribute is unparseable (HTML §4.6.3: each component setter returns
-/// when url is null).  Returns `Err` only for ECS access failures.
+/// `href` attribute is unparseable or the closure returns `false` (HTML §4.6.3:
+/// each component setter returns when url is null or cannot have the component,
+/// and otherwise ends with *update href*, also when the value does not parse).
+/// Returns `Err` only for ECS access failures.
 pub fn href_url_set_component<F>(
     entity: Entity,
     dom: &mut EcsDom,
@@ -80,13 +87,14 @@ pub fn href_url_set_component<F>(
     mutate: F,
 ) -> Result<(), DomApiError>
 where
-    F: FnOnce(&mut Url),
+    F: FnOnce(&mut Url) -> bool,
 {
     let href = read_href_attr(entity, dom)?;
     let base = effective_base_url(dom, entity);
     if let Some(mut url) = parse_with_base(&href, &base) {
-        mutate(&mut url);
-        write_href_attr(entity, dom, session, url.as_str())?;
+        if mutate(&mut url) {
+            write_href_attr(entity, dom, session, url.as_str())?;
+        }
     }
     Ok(())
 }
@@ -111,9 +119,9 @@ pub fn set_href(
 /// (when it doesn't).  Implements WHATWG HTML §4.6.5
 /// (HTMLHyperlinkElementUtils) `href` getter step 4: "if url is
 /// null, return this's href content attribute's value".  This
-/// differs from `href_url_component(.., component_href)` — the
-/// latter returns the empty string on parse failure (correct for the
-/// per-component getters but wrong for `href` itself).
+/// differs from [`href_url_component`], which returns the empty string
+/// on parse failure (correct for the per-component getters but wrong for
+/// `href` itself).
 ///
 /// For `<base>` receivers this also implements WHATWG HTML §4.2.3
 /// IDL `href` getter (parse raw href against the document's fallback
@@ -182,133 +190,13 @@ fn parse_with_base(href: &str, base: &Url) -> Option<Url> {
     Url::parse(href).ok().or_else(|| base.join(href).ok())
 }
 
-// ---------------------------------------------------------------------------
-// `host[:port]` parser (WHATWG URL §6.1 host setter, IPv6-aware).
-//
-// Hoisted from `vm/host/url/setters.rs` (private fn there before this
-// PR) so HTMLAnchor/HTMLArea host setter and the `URL` interface host
-// setter share the spec-compliant bracketed-IPv6 + multi-colon
-// validation.  The VM-side setter now imports this through the
-// `elidex_dom_api::element::href_accessor` re-export.
-// ---------------------------------------------------------------------------
-
-/// Split a `host[:port]` string into `(host, Option<port>)` per the
-/// WHATWG URL §6.1 "host setter" expectations.  Returns `None` for
-/// inputs that the WHATWG basic URL parser would validation-error on
-/// (bracketed IPv6 with trailing garbage; non-bracketed multi-colon
-/// like `host:1:2`; non-digit / overflow port).
-///
-/// Successful return shape: `("[ipv6]", Some("8080"))` for `[::1]:8080`;
-/// `("host", None)` for `host`; `("host", Some(""))` for `host:`
-/// (trailing `:` clears the port per port-state with state override).
-pub fn split_host_port(val: &str) -> Option<(String, Option<String>)> {
-    let (host, port): (String, Option<String>) = if val.starts_with('[') {
-        // Bracketed IPv6 — must be `[…]` or `[…]:port`.
-        let end = val.find(']')?;
-        let host = val[..=end].to_owned();
-        let rest = &val[end + 1..];
-        let port = match rest {
-            "" => None,
-            // Trailing garbage after `]` (e.g. `[::1]abc`) — invalid host.
-            r => Some(r.strip_prefix(':')?.to_owned()),
-        };
-        (host, port)
-    } else {
-        // Non-bracketed: at most one `:` separator.  `splitn(3, ':')`
-        // surfaces a third part exactly when the input has more than
-        // one `:` — that's a multi-colon input which the WHATWG host
-        // parser rejects (and `url::Url::set_host` would silently
-        // accept by truncating).
-        let mut parts = val.splitn(3, ':');
-        let h = parts
-            .next()
-            .expect("splitn always yields at least one part");
-        let p = parts.next();
-        if parts.next().is_some() {
-            return None;
-        }
-        (h.to_owned(), p.map(str::to_owned))
-    };
-    if let Some(ref p) = port {
-        if !p.is_empty() && p.parse::<u16>().is_err() {
-            return None;
-        }
-    }
-    Some((host, port))
-}
-
-// ---------------------------------------------------------------------------
-// Per-component closure helpers — the IDL accessors call these via
-// `href_url_component` so the closure body stays small.
-// ---------------------------------------------------------------------------
-
-/// Emit `URL.protocol` per WHATWG URL §6.1 (trailing `:`).
-pub fn component_protocol(u: &Url) -> String {
-    format!("{}:", u.scheme())
-}
-
-/// Emit `URL.host` (`hostname[:port]`).
-pub fn component_host(u: &Url) -> String {
-    match (u.host_str(), u.port()) {
-        (Some(h), Some(p)) => format!("{h}:{p}"),
-        (Some(h), None) => h.to_string(),
-        (None, _) => String::new(),
-    }
-}
-
-/// Emit `URL.hostname`.
-pub fn component_hostname(u: &Url) -> String {
-    u.host_str().unwrap_or("").to_string()
-}
-
-/// Emit `URL.port` ("" when absent, decimal otherwise).
-pub fn component_port(u: &Url) -> String {
-    u.port().map_or_else(String::new, |p| p.to_string())
-}
-
-/// Emit `URL.pathname`.
-pub fn component_pathname(u: &Url) -> String {
-    u.path().to_string()
-}
-
-/// Emit `URL.search` (leading `?` retained when non-empty per spec).
-pub fn component_search(u: &Url) -> String {
-    u.query().map_or_else(String::new, |q| format!("?{q}"))
-}
-
-/// Emit `URL.hash` (leading `#` retained when non-empty per spec).
-pub fn component_hash(u: &Url) -> String {
-    u.fragment().map_or_else(String::new, |h| format!("#{h}"))
-}
-
-/// Emit `URL.username`.
-pub fn component_username(u: &Url) -> String {
-    u.username().to_string()
-}
-
-/// Emit `URL.password`.
-pub fn component_password(u: &Url) -> String {
-    u.password().unwrap_or("").to_string()
-}
-
-/// Emit `URL.origin` ASCII serialisation.  Read-only per WHATWG.
-pub fn component_origin(u: &Url) -> String {
-    u.origin().ascii_serialization()
-}
-
-/// Emit `URL.href` (full serialisation per WHATWG URL §4.5).  Used
-/// for `toString()` and the `href` getter.
-pub fn component_href(u: &Url) -> String {
-    u.as_str().to_string()
-}
-
 // ===========================================================================
 // DomApiHandler structs — registered as `"hyperlink.<component>.{get,set}"`
 // in the dom registry.  VM host calls `invoke_dom_api(ctx, "...", entity, ...)`.
 //
 // Each getter calls `href_url_component` with the matching component
-// closure.  Each setter (where allowed by spec) calls
-// `href_url_set_component` with a `url::Url::set_*` mutation.
+// function of `url_components`.  Each setter (where allowed by spec) calls
+// `href_url_set_component` with the matching setter of that module.
 // ===========================================================================
 
 macro_rules! getter_handler {
@@ -337,8 +225,7 @@ macro_rules! getter_handler {
 /// `href` getter step 4 requires returning the raw `href` content
 /// attribute when the URL
 /// fails to parse (rather than the empty string the per-component
-/// getters use).  Uses the spec-faithful [`href_value_or_raw`] helper
-/// instead of the `component_href` closure.
+/// getters use).  Uses the spec-faithful [`href_value_or_raw`] helper.
 pub struct HyperlinkHrefGet;
 impl DomApiHandler for HyperlinkHrefGet {
     fn method_name(&self) -> &str {
@@ -354,36 +241,44 @@ impl DomApiHandler for HyperlinkHrefGet {
         Ok(JsValue::String(href_value_or_raw(this, dom)?.into()))
     }
 }
-getter_handler!(HyperlinkOriginGet, "hyperlink.origin.get", component_origin);
+getter_handler!(
+    HyperlinkOriginGet,
+    "hyperlink.origin.get",
+    url_components::origin
+);
 getter_handler!(
     HyperlinkProtocolGet,
     "hyperlink.protocol.get",
-    component_protocol
+    url_components::protocol
 );
 getter_handler!(
     HyperlinkUsernameGet,
     "hyperlink.username.get",
-    component_username
+    url_components::username
 );
 getter_handler!(
     HyperlinkPasswordGet,
     "hyperlink.password.get",
-    component_password
+    url_components::password
 );
-getter_handler!(HyperlinkHostGet, "hyperlink.host.get", component_host);
+getter_handler!(HyperlinkHostGet, "hyperlink.host.get", url_components::host);
 getter_handler!(
     HyperlinkHostnameGet,
     "hyperlink.hostname.get",
-    component_hostname
+    url_components::hostname
 );
-getter_handler!(HyperlinkPortGet, "hyperlink.port.get", component_port);
+getter_handler!(HyperlinkPortGet, "hyperlink.port.get", url_components::port);
 getter_handler!(
     HyperlinkPathnameGet,
     "hyperlink.pathname.get",
-    component_pathname
+    url_components::pathname
 );
-getter_handler!(HyperlinkSearchGet, "hyperlink.search.get", component_search);
-getter_handler!(HyperlinkHashGet, "hyperlink.hash.get", component_hash);
+getter_handler!(
+    HyperlinkSearchGet,
+    "hyperlink.search.get",
+    url_components::search
+);
+getter_handler!(HyperlinkHashGet, "hyperlink.hash.get", url_components::hash);
 
 /// `href` setter — replaces the entire URL via `EcsDom::set_attribute`
 /// canonical write path (lesson #181).  `[ReflectSetter]` (HTML §2.6.2): invalid
@@ -407,7 +302,7 @@ impl DomApiHandler for HyperlinkHrefSet {
 }
 
 macro_rules! setter_handler {
-    ($name:ident, $method_name:literal, |$url:ident, $val:ident| $body:expr) => {
+    ($name:ident, $method_name:literal, $set:expr) => {
         pub struct $name;
         impl DomApiHandler for $name {
             fn method_name(&self) -> &str {
@@ -420,96 +315,69 @@ macro_rules! setter_handler {
                 session: &mut SessionCore,
                 dom: &mut EcsDom,
             ) -> Result<JsValue, DomApiError> {
-                let $val = require_string_arg(args, 0)?;
-                href_url_set_component(this, dom, session, |$url| {
-                    $body;
-                })?;
+                let value = require_string_arg(args, 0)?;
+                href_url_set_component(this, dom, session, |url| $set(url, &value))?;
                 Ok(JsValue::Undefined)
             }
         }
     };
 }
 
-setter_handler!(HyperlinkProtocolSet, "hyperlink.protocol.set", |u, v| {
-    // WHATWG URL §6.1 protocol setter strips at most one trailing `:`
-    // (the IDL serialised form `https:` is the canonical input).
-    // Multi-colon inputs like `"https::"` reach `set_scheme` with the
-    // extra colon intact, which `url::Url::set_scheme` rejects — matching
-    // the `URL` interface setter in `vm/host/url/setters.rs`.
-    let scheme = v.strip_suffix(':').unwrap_or(&v);
-    let _ = u.set_scheme(scheme);
-});
-setter_handler!(HyperlinkUsernameSet, "hyperlink.username.set", |u, v| {
-    let _ = u.set_username(&v);
-});
-setter_handler!(HyperlinkPasswordSet, "hyperlink.password.set", |u, v| {
-    let _ = u.set_password(if v.is_empty() { None } else { Some(&v) });
-});
-/// `host` setter — uses [`split_host_port`] for spec-compliant
-/// IPv6-aware parsing (bracketed `[::1]:8080` form, multi-colon
-/// rejection).  Mirrors the WHATWG URL §6.1 host setter contract:
-/// invalid host = no-op (no partial mutation).  Same algorithm shared
-/// with `vm/host/url/setters.rs` URL interface host setter.
-pub struct HyperlinkHostSet;
-impl DomApiHandler for HyperlinkHostSet {
-    fn method_name(&self) -> &str {
-        "hyperlink.host.set"
+setter_handler!(
+    HyperlinkProtocolSet,
+    "hyperlink.protocol.set",
+    |url: &mut Url, value: &str| {
+        // Step 3 ignores a failure; step 4 updates the attribute in any case.
+        let _ = url_components::set_protocol(url, value);
+        true
     }
-    fn invoke(
-        &self,
-        this: Entity,
-        args: &[JsValue],
-        session: &mut SessionCore,
-        dom: &mut EcsDom,
-    ) -> Result<JsValue, DomApiError> {
-        let val = require_string_arg(args, 0)?;
-        let Some((host_part, port_part)) = split_host_port(&val) else {
-            return Ok(JsValue::Undefined);
-        };
-        href_url_set_component(this, dom, session, |u| {
-            if u.set_host(Some(&host_part)).is_ok() {
-                if let Some(p) = port_part {
-                    if p.is_empty() {
-                        let _ = u.set_port(None);
-                    } else if let Ok(parsed_port) = p.parse::<u16>() {
-                        let _ = u.set_port(Some(parsed_port));
-                    }
-                }
-            }
-        })?;
-        Ok(JsValue::Undefined)
+);
+setter_handler!(
+    HyperlinkUsernameSet,
+    "hyperlink.username.set",
+    url_components::set_username
+);
+setter_handler!(
+    HyperlinkPasswordSet,
+    "hyperlink.password.set",
+    url_components::set_password
+);
+setter_handler!(
+    HyperlinkHostSet,
+    "hyperlink.host.set",
+    url_components::set_host
+);
+setter_handler!(
+    HyperlinkHostnameSet,
+    "hyperlink.hostname.set",
+    url_components::set_hostname
+);
+setter_handler!(
+    HyperlinkPortSet,
+    "hyperlink.port.set",
+    url_components::set_port
+);
+setter_handler!(
+    HyperlinkPathnameSet,
+    "hyperlink.pathname.set",
+    url_components::set_pathname
+);
+setter_handler!(
+    HyperlinkSearchSet,
+    "hyperlink.search.set",
+    |url: &mut Url, value: &str| {
+        url_components::set_search(url, value);
+        true
     }
-}
-setter_handler!(HyperlinkHostnameSet, "hyperlink.hostname.set", |u, v| {
-    let _ = u.set_host(if v.is_empty() { None } else { Some(&v) });
-});
-setter_handler!(HyperlinkPortSet, "hyperlink.port.set", |u, v| {
-    let port = if v.is_empty() {
-        None
-    } else {
-        v.parse::<u16>().ok()
-    };
-    let _ = u.set_port(port);
-});
-setter_handler!(HyperlinkPathnameSet, "hyperlink.pathname.set", |u, v| {
-    u.set_path(&v);
-});
-setter_handler!(HyperlinkSearchSet, "hyperlink.search.set", |u, v| {
-    let stripped = v.strip_prefix('?').unwrap_or(&v);
-    u.set_query(if stripped.is_empty() {
-        None
-    } else {
-        Some(stripped)
-    });
-});
-setter_handler!(HyperlinkHashSet, "hyperlink.hash.set", |u, v| {
-    let stripped = v.strip_prefix('#').unwrap_or(&v);
-    u.set_fragment(if stripped.is_empty() {
-        None
-    } else {
-        Some(stripped)
-    });
-});
+);
+setter_handler!(
+    HyperlinkHashSet,
+    "hyperlink.hash.set",
+    |url: &mut Url, value: &str| {
+        url_components::set_hash(url, value);
+        true
+    }
+);
 
 /// `toString()` — alias for `href` getter (HTMLHyperlinkElementUtils §4.6.5).
 /// Uses [`href_value_or_raw`] (same as [`HyperlinkHrefGet`]) so the two
@@ -528,46 +396,5 @@ impl DomApiHandler for HyperlinkToString {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         Ok(JsValue::String(href_value_or_raw(this, dom)?.into()))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn protocol_with_trailing_colon() {
-        let u = Url::parse("https://example.com/").unwrap();
-        assert_eq!(component_protocol(&u), "https:");
-    }
-
-    #[test]
-    fn host_with_port() {
-        let u = Url::parse("https://example.com:8443/").unwrap();
-        assert_eq!(component_host(&u), "example.com:8443");
-    }
-
-    #[test]
-    fn host_default_port_stripped() {
-        let u = Url::parse("https://example.com/").unwrap();
-        assert_eq!(component_host(&u), "example.com");
-    }
-
-    #[test]
-    fn search_includes_leading_question() {
-        let u = Url::parse("https://example.com/?q=1").unwrap();
-        assert_eq!(component_search(&u), "?q=1");
-    }
-
-    #[test]
-    fn search_empty_when_absent() {
-        let u = Url::parse("https://example.com/").unwrap();
-        assert_eq!(component_search(&u), "");
-    }
-
-    #[test]
-    fn hash_includes_leading_hash() {
-        let u = Url::parse("https://example.com/#section").unwrap();
-        assert_eq!(component_hash(&u), "#section");
     }
 }

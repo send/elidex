@@ -21,6 +21,7 @@ mod is_multicol;
 mod mid_break_atomics;
 mod mid_break_flow;
 mod prereqs;
+mod records;
 mod spanner;
 mod support;
 mod zero_height;

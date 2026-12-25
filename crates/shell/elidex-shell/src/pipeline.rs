@@ -1,20 +1,20 @@
 //! Internal pipeline helpers: script execution, lifecycle event dispatch, and
 //! the `build_pipeline_*` builder family (co-located with [`PreEvalFrameState`] and
 //! the `prepare_script_runtime` chokepoint they feed).
+//! The builder that loads by URL is in `document_activation`.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use elidex_css::Stylesheet;
-use elidex_dom_compat::parse_compat_stylesheet_with_registry;
 use elidex_ecs::EcsDom;
 use elidex_ecs::Entity;
 use elidex_html_parser::parse_progressive_str;
 use elidex_js::ElidexJsEngine;
-use elidex_layout::layout_tree;
+
 use elidex_navigation::prepare_inline_scripts;
 use elidex_render::build_display_list;
-use elidex_script_session::{DispatchEvent, HostDriver, ScriptContext, ScriptEngine, SessionCore};
+use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
 use elidex_text::FontDatabase;
 
 use elidex_plugin::ViewportOverflow;
@@ -23,9 +23,15 @@ use elidex_plugin::{EngineMode, SandboxingFlagSet, Size, Vector};
 
 use crate::animation::initialize_document_animations;
 use crate::{
-    create_css_property_registry, resolve_with_mode, PipelineResult, DEFAULT_VIEWPORT_HEIGHT,
-    DEFAULT_VIEWPORT_WIDTH,
+    create_css_property_registry, screen_cascade, screen_sheets, PipelineResult,
+    DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH,
 };
+
+mod document_end;
+pub(crate) use document_end::QueuedForOthers;
+pub(crate) mod error_document;
+mod lifecycle;
+use lifecycle::dispatch_lifecycle_events;
 
 /// Frame state installed on the JS bridge **before the first eval**. It bundles
 /// two concerns that share the same pre-eval install point but not the same
@@ -63,76 +69,29 @@ pub struct PreEvalFrameState {
     /// (`apply_sandbox_origin`, predates S5-4b); `PreEvalFrameState` only carries
     /// the flag so `Navigate` stays consistent with the initial load.
     pub credentialless: bool,
-    /// The document's referrer — the parent document URL for an iframe (WHATWG
-    /// HTML §4.8.5). Installed at the same pre-eval chokepoint as origin/flags
+    /// The document's `document.referrer`, computed for an iframe from its
+    /// parent's referrer source. It is not the referrer source of the
+    /// document's own requests (`srcdoc_referrer_source`, or the document's
+    /// URL). Installed at the same pre-eval chokepoint as origin/flags
     /// so the initial scripts read a populated `document.referrer` instead of
     /// `""`. `None` = no referrer (top-level, or parent has no URL). Already a
     /// parsed `url::Url` (the `compute_referrer` output is parsed once at the
     /// construction site) so the pre-eval seam hands it to the engine's
     /// `set_navigation_referrer(Option<url::Url>)` without re-parsing.
     pub referrer: Option<url::Url>,
-}
-
-/// Deferred inputs for deriving a (sub-)frame's [`PreEvalFrameState`] **after** the
-/// document loads — used by the URL-loading rebuild (`build_pipeline_from_url`,
-/// the OOP iframe `Navigate` path) where the origin must come from the final
-/// post-redirect `loaded.url`, not the requested URL (S5-4b F-a/F-c). The
-/// srcdoc / inherited-origin paths derive their origin before the build and
-/// pass a fully-formed [`PreEvalFrameState`] instead.
-pub struct PreEvalFrameInputs {
-    /// Parsed `sandbox` attribute flag set (`unsandboxed()` = no `sandbox`
-    /// attribute).
-    pub sandbox_flags: elidex_plugin::SandboxingFlagSet,
-    /// Whether this is a `credentialless` iframe (opaques the origin).
-    pub credentialless: bool,
-    /// Iframe nesting depth.
-    pub iframe_depth: usize,
-    /// Referrer URL (parent document URL); carried across the rebuild unchanged.
-    pub referrer: Option<url::Url>,
-}
-
-// `PreEvalFrameInputs::into_pre_eval_state` (the post-redirect origin
-// derivation) lives in `content/iframe/load.rs`, beside the `apply_sandbox_origin`
-// policy it applies — see that module. Keeping the derivation next to its policy
-// lets `apply_sandbox_origin` stay private to `content/iframe`; the URL-loading
-// builder below (`build_pipeline_from_url`) invokes the resolver by method
-// dispatch rather than reaching up into the sandbox-origin policy.
-
-/// Dispatch one UA/lifecycle event through the §4.1 batch-bind bracket — the
-/// free-function analog of [`PipelineResult::dispatch_event`] for the pipeline
-/// builders (`transition_ready_state` / `dispatch_lifecycle_events`), which hold
-/// `session`/`dom`/`document` as separate `&mut` params rather than as a
-/// `PipelineResult`. Under the VM, `script_dispatch_event` → `call_listener`
-/// asserts the VM BOUND for every listener kind; a bare (unbracketed) dispatch
-/// panics "call_listener while unbound".
-/// So every dispatch is bracketed exactly like `dispatch_event`: build
-/// `ScriptContext` ONCE, bind, drive `script_dispatch_event` under the SAME
-/// `&mut ctx`, unbind (RAII-guarded, panic-safe). The post-dispatch
-/// microtask/CE-reaction checkpoint is owned by `script_dispatch_event` (it
-/// drains after the listener walk), so this fn must NOT drain again — a second
-/// checkpoint would run a reaction-queued task (e.g. `postMessage`) in THIS
-/// dispatch turn instead of the next. Sequential brackets (this + a following
-/// `flush_with_ce_reactions`) never overlap, so the bound `*mut dom` aliasing
-/// contract holds.
-#[allow(unsafe_code)]
-/// Returns `true` if a listener called `preventDefault()` (for the cancelable
-/// `beforeunload` gate; the non-cancelable UA/lifecycle callers ignore it).
-fn dispatch_event_bracketed(
-    runtime: &mut ElidexJsEngine,
-    session: &mut SessionCore,
-    dom: &mut EcsDom,
-    document: Entity,
-    event: &mut DispatchEvent,
-) -> bool {
-    let mut ctx = ScriptContext::new(session, dom, document);
-    // SAFETY: mirrors `PipelineResult::dispatch_event` — `ctx` outlives the
-    // bracket and neither this fn nor the trait methods touch `ctx.session` /
-    // `ctx.dom` through a `&mut` while bound (they use the bound pointers).
-    unsafe {
-        runtime.with_bound(&mut ctx, |engine, ctx| {
-            elidex_script_session::script_dispatch_event(engine, event, ctx)
-        })
-    }
+    /// The document's about base URL (HTML §3.1.1): the creator's API base URL
+    /// as it was when the navigation started (HTML §7.4.2.2 *navigate* steps
+    /// 6.4 and 25.5.2). `Some` for an `about:blank` or `about:srcdoc` document
+    /// only.
+    pub about_base_url: Option<url::Url>,
+    /// The top-level creation URL of the frame's Document (HTML §7.5.1 *create
+    /// and initialize a Document object* steps 11.7 and 11.9.2). `Some` for
+    /// every frame.
+    pub top_level_creation_url: Option<url::Url>,
+    /// The referrer source of an iframe `srcdoc` document's requests (Referrer
+    /// Policy §8.3 step 3, "client", steps 2.3 and 2.4). `Some` for a `srcdoc`
+    /// document only.
+    pub srcdoc_referrer_source: Option<url::Url>,
 }
 
 /// Flush pending DOM mutations, then deliver the resulting records to the
@@ -173,12 +132,11 @@ fn flush_with_ce_reactions(
 fn prepare_script_runtime(
     dom: &mut EcsDom,
     document: Entity,
-    stylesheets: &[Stylesheet],
     network_handle: Option<Rc<elidex_net::broker::NetworkHandle>>,
     cookie_jar: Option<std::sync::Arc<elidex_net::CookieJar>>,
     web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
     current_url: Option<&url::Url>,
-    registry: &elidex_plugin::CssPropertyRegistry,
+    registry: &Arc<elidex_plugin::CssPropertyRegistry>,
     viewport: Size,
     device_facts: crate::ipc::DeviceFacts,
     engine_mode: EngineMode,
@@ -201,19 +159,13 @@ fn prepare_script_runtime(
             .expect("active document");
     }
     dom.set_document_visibility(document, activation.visible);
-    let stylesheet_refs: Vec<&Stylesheet> = stylesheets.iter().collect();
+    let stylesheets = screen_sheets(dom, document, registry);
 
     // Initial style resolution (with compat layer) at the real content-area
     // viewport — so `@media (width)` evaluates correctly at the first cascade.
     let media = device_facts.media_environment(viewport);
-    let viewport_overflow = resolve_with_mode(
-        dom,
-        &stylesheet_refs,
-        registry,
-        viewport,
-        media,
-        engine_mode,
-    );
+    let viewport_overflow =
+        screen_cascade(dom, &stylesheets, registry, viewport, media, engine_mode);
 
     // Script execution phase.
     // S5-6b construction chokepoint (§3.1 / §5 item 2): boa
@@ -278,6 +230,17 @@ fn prepare_script_runtime(
         // B23: `.bridge().set_*` → trait methods (1:1 name/signature).
         runtime.set_sandbox_flags(state.sandbox_flags);
         runtime.set_origin(state.origin);
+        // Installed with the origin, so that it is there before the first
+        // script and before any `<base>` of the document is frozen.
+        if let Some(about_base_url) = state.about_base_url {
+            elidex_dom_api::set_about_base_url(dom, document, about_base_url);
+        }
+        if let Some(url) = state.top_level_creation_url {
+            elidex_dom_api::set_top_level_creation_url(dom, document, url);
+        }
+        if let Some(url) = state.srcdoc_referrer_source {
+            elidex_dom_api::set_srcdoc_referrer_source(dom, document, url);
+        }
         runtime.set_iframe_depth(state.iframe_depth);
         // TODO(S5-6b stage2 — B19/§4.5 credentialless is shell-owned): the VM has
         // no `set_credentialless` (its behavior derives from `set_origin`, S5-4b);
@@ -336,8 +299,8 @@ fn prepare_script_runtime(
     // B23: `.bridge().set_history_state` → trait `set_history_state`.
     runtime.set_history_state(history_state);
 
-    let animation_engine =
-        elidex_css_anim::engine::AnimationEngine::from_stylesheets(stylesheets, &media);
+    let mut animation_engine = elidex_css_anim::engine::AnimationEngine::new();
+    animation_engine.sync_stylesheets(&stylesheets, &media);
     (
         SessionCore::new(),
         runtime,
@@ -347,6 +310,26 @@ fn prepare_script_runtime(
 }
 
 impl PipelineResult {
+    /// The API base URL of this document's Window (HTML §7.2.2.6), which is
+    /// also what it hands to a frame it makes.
+    pub(crate) fn api_base_url(&self) -> url::Url {
+        // The VM's URL: a script's `pushState` changes it at once, the shell's
+        // copy only when the history work is drained.
+        let document_url = self
+            .runtime
+            .current_url()
+            .unwrap_or_else(elidex_ecs::about_blank_url);
+        elidex_dom_api::api_base_url(&self.dom, self.document, &document_url)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn print_sheets(&mut self) -> Vec<Stylesheet> {
+        screen_sheets(&mut self.dom, self.document, &self.registry)
+            .iter()
+            .map(|sheet| (**sheet).clone())
+            .collect()
+    }
+
     /// Release parser scripts and lifecycle callbacks once the owner publishes this Document.
     #[allow(unsafe_code)]
     pub(crate) fn run_initial_scripts(&mut self) {
@@ -392,21 +375,13 @@ impl PipelineResult {
         dispatch_lifecycle_events(runtime, session, dom, document);
         flush_with_ce_reactions(runtime, session, dom, document);
 
-        // Re-resolve styles after DOM mutations from scripts (with compat layer).
-        let stylesheet_refs: Vec<_> = self.stylesheets.iter().collect();
-        self.viewport_overflow = resolve_with_mode(
-            dom,
-            &stylesheet_refs,
-            &self.registry,
-            self.viewport,
-            self.device_facts.media_environment(self.viewport),
-            self.engine_mode,
-        );
-
-        layout_tree(dom, self.viewport, &self.font_db);
-        self.display_list = build_display_list(dom, &self.font_db);
+        // Initial scripts can edit the live sheets before the first frame.
+        let pass = crate::Screen::from(&*self).begin(&mut self.dom, &mut self.animation_engine);
+        self.viewport_overflow = pass.overflow;
+        pass.finish(&mut self.dom);
+        self.display_list = build_display_list(&self.dom, &self.font_db);
         // Initial layout establishes the first frame baseline.
-        let _ = crate::animation::take_before_change(dom, document);
+        let _ = crate::animation::take_before_change(&mut self.dom, document);
         initialize_document_animations(self);
     }
 }
@@ -446,132 +421,11 @@ pub(super) fn build_paged_pipeline(
     (display, pages)
 }
 
-/// Dispatch lifecycle events on the document per the HTML spec.
-///
-/// Sequence:
-/// 1. `readystatechange` (Interactive) — document transitions to "interactive"
-/// 2. `DOMContentLoaded` — HTML parsing and script execution complete
-/// 3. `readystatechange` (Complete) — document transitions to "complete"
-/// 4. `load` — all sub-resources have loaded
-fn dispatch_lifecycle_events(
-    runtime: &mut ElidexJsEngine,
-    session: &mut SessionCore,
-    dom: &mut EcsDom,
-    document: Entity,
-) {
-    // 1. Transition to "interactive" and fire readystatechange.
-    transition_ready_state(
-        runtime,
-        session,
-        dom,
-        document,
-        elidex_script_session::ReadyState::Interactive,
-    );
-
-    // 2. DOMContentLoaded: bubbles, not cancelable.
-    let mut dcl_event = DispatchEvent::new("DOMContentLoaded", document);
-    dcl_event.cancelable = false;
-    dispatch_event_bracketed(runtime, session, dom, document, &mut dcl_event);
-    flush_with_ce_reactions(runtime, session, dom, document);
-
-    // 3. Transition to "complete" and fire readystatechange.
-    transition_ready_state(
-        runtime,
-        session,
-        dom,
-        document,
-        elidex_script_session::ReadyState::Complete,
-    );
-
-    // 4. load: does NOT bubble (spec), not cancelable.
-    //
-    // Per HTML "the end" processing model, the document `load` event fires at
-    // the **Window**. After the VM flip `window.onload` /
-    // `window.addEventListener('load', …)` register on the dedicated Window
-    // entity, and `load` does not bubble, so a document-targeted dispatch would
-    // skip them — target the Window entity (falling back to `document` pre-bind),
-    // exactly like `beforeunload`/`unload` above. Binding document unchanged.
-    let window_target = runtime.window_entity().unwrap_or(document);
-    let mut load_event = DispatchEvent::new("load", window_target);
-    load_event.bubbles = false;
-    load_event.cancelable = false;
-    dispatch_event_bracketed(runtime, session, dom, document, &mut load_event);
-}
-
-/// Transition `document.readyState` and dispatch `readystatechange`.
-///
-/// Per HTML spec §3.1.5: The `readystatechange` event fires on the Document
-/// object each time the readyState attribute's value changes.
-fn transition_ready_state(
-    runtime: &mut ElidexJsEngine,
-    session: &mut SessionCore,
-    dom: &mut EcsDom,
-    document: Entity,
-    new_state: elidex_script_session::ReadyState,
-) {
-    session.document_ready_state = new_state;
-    let mut event = DispatchEvent::new("readystatechange", document);
-    event.bubbles = false;
-    event.cancelable = false;
-    dispatch_event_bracketed(runtime, session, dom, document, &mut event);
-    flush_with_ce_reactions(runtime, session, dom, document);
-}
-
-/// Dispatch `beforeunload` and `unload` events before navigation or shutdown.
-///
-/// Per HTML spec §7.1.8: `beforeunload` is cancelable (can prevent navigation),
-/// `unload` is not cancelable. Both fire on the **Window** — after the VM flip
-/// `window.addEventListener('beforeunload'|'unload', …)` / `window.onbeforeunload`
-/// record their listeners against the dedicated Window entity (window.rs), so a
-/// document-targeted dispatch would silently miss them (the same window-vs-
-/// document routing the `resize` dispatch fixed). Target the VM's Window entity,
-/// falling back to `document` pre-bind (`window_entity() == None`).
-///
-/// Returns `true` if navigation should proceed (beforeunload not cancelled).
-pub(crate) fn dispatch_unload_events(
-    runtime: &mut ElidexJsEngine,
-    session: &mut SessionCore,
-    dom: &mut EcsDom,
-    document: Entity,
-) -> bool {
-    // Event TARGET = the VM Window entity (so window-registered listeners fire);
-    // the ScriptContext still binds to `document` (the active document), exactly
-    // like the `resize` dispatch (event target Window, binding document).
-    let window_target = runtime.window_entity().unwrap_or(document);
-    // beforeunload: cancelable (returnValue or preventDefault can block navigation).
-    let mut beforeunload = DispatchEvent::new("beforeunload", window_target);
-    beforeunload.cancelable = true;
-    beforeunload.bubbles = false;
-    let prevented = dispatch_event_bracketed(runtime, session, dom, document, &mut beforeunload);
-    // Always flush mutations from beforeunload handlers, regardless of
-    // whether the event was prevented, so the page state remains consistent.
-    flush_with_ce_reactions(runtime, session, dom, document);
-    if prevented {
-        return false; // Navigation blocked by beforeunload handler.
-    }
-
-    // unload: not cancelable, not bubble.
-    let mut unload = DispatchEvent::new("unload", window_target);
-    unload.bubbles = false;
-    unload.cancelable = false;
-    dispatch_event_bracketed(runtime, session, dom, document, &mut unload);
-    flush_with_ce_reactions(runtime, session, dom, document);
-    true
-}
-
 // ---------------------------------------------------------------------------
 // Pipeline builders (moved from lib.rs — touch-time 1000-line split, S5-4b F-f)
 // ---------------------------------------------------------------------------
 
-/// Embed an out-of-band `css` argument as a DOM `<style>` owner so `re_render`'s
-/// DOM-as-truth stylesheet re-collection (`collect_document_stylesheets`, S5-6a)
-/// finds it. The build cascade uses the parsed `stylesheets` vec directly, but
-/// `re_render` re-collects author CSS from the live DOM's `<style>`/`<link>`
-/// owners every frame — so a css-arg that never entered the DOM would VANISH on
-/// the first re-render (dropping author styles, `@media` matches, `@keyframes`
-/// animations). Test/standalone builders take css out-of-band; production
-/// (`build_pipeline_from_loaded`) already has its CSS as `<style>`/`<link>` DOM
-/// owners, so this only affects the css-arg builders below.
+/// Give standalone CSS a DOM owner so initial and later cascades see the same sources.
 fn html_with_author_style<'a>(html: &'a str, css: &str) -> std::borrow::Cow<'a, str> {
     if css.is_empty() {
         std::borrow::Cow::Borrowed(html)
@@ -600,12 +454,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
 
     let registry = Arc::new(create_css_property_registry());
 
-    let stylesheets = vec![parse_compat_stylesheet_with_registry(
-        css,
-        elidex_css::Origin::Author,
-        &registry,
-    )];
-    let font_db = Arc::new(FontDatabase::new());
+    let font_db = Arc::clone(FontDatabase::system());
 
     let scripts = prepare_inline_scripts(
         &mut dom,
@@ -618,7 +467,6 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
         &mut dom,
         document,
-        &stylesheets,
         None, // No NetworkHandle in standalone mode.
         None, // No CookieJar.
         None, // No WebStorageManager (hermetic test build → in-memory fallback).
@@ -645,7 +493,6 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         document,
         session,
         runtime,
-        stylesheets,
         font_db,
         url: None,
         redirected: false,
@@ -695,12 +542,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
     elidex_form::init_form_controls(&mut dom);
 
     let registry = Arc::new(create_css_property_registry());
-    let stylesheets = vec![parse_compat_stylesheet_with_registry(
-        css,
-        elidex_css::Origin::Author,
-        &registry,
-    )];
-    let font_db = Arc::new(FontDatabase::new());
+    let font_db = Arc::clone(FontDatabase::system());
     let scripts = prepare_inline_scripts(
         &mut dom,
         document,
@@ -711,7 +553,6 @@ pub(crate) fn build_pipeline_interactive_with_network(
     let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
         &mut dom,
         document,
-        &stylesheets,
         Some(Rc::clone(&network_handle)),
         Some(Arc::clone(&cookie_jar)),
         Some(web_storage),
@@ -735,7 +576,6 @@ pub(crate) fn build_pipeline_interactive_with_network(
         document,
         session,
         runtime,
-        stylesheets,
         font_db,
         url: None,
         redirected: false,
@@ -792,12 +632,6 @@ pub(crate) fn build_pipeline_interactive_shared(
 
     elidex_form::init_form_controls(&mut dom);
 
-    let stylesheets = vec![parse_compat_stylesheet_with_registry(
-        "",
-        elidex_css::Origin::Author,
-        &registry,
-    )];
-
     let scripts = prepare_inline_scripts(
         &mut dom,
         document,
@@ -816,7 +650,6 @@ pub(crate) fn build_pipeline_interactive_shared(
     let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
         &mut dom,
         document,
-        &stylesheets,
         Some(Rc::clone(&network_handle)),
         cookie_jar.clone(),
         web_storage,
@@ -840,7 +673,6 @@ pub(crate) fn build_pipeline_interactive_shared(
         document,
         session,
         runtime,
-        stylesheets,
         font_db,
         url,
         redirected: false,
@@ -867,7 +699,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     result
 }
 
-/// Build a pipeline from a pre-loaded document (from [`elidex_navigation::load_document`]).
+/// Build a pipeline from a pre-loaded document (from [`elidex_navigation::publish_document`]).
 ///
 /// Merges all stylesheets, executes all scripts in document order,
 /// resolves styles, computes layout, and builds the display list.
@@ -898,12 +730,10 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     let elidex_navigation::LoadedDocument {
         mut dom,
         document,
-        stylesheets,
         scripts,
         url,
         redirected,
-        response_headers: _, // Used by iframe loading for CSP/X-Frame-Options checks.
-        manifest_url: _,     // Handled by content thread → IPC → browser thread.
+        manifest_url: _, // Handled by content thread → IPC → browser thread.
     } = loaded;
 
     elidex_form::init_form_controls(&mut dom);
@@ -919,7 +749,6 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
         &mut dom,
         document,
-        &stylesheets,
         Some(Rc::clone(&network_handle)),
         cookie_jar.clone(),
         web_storage,
@@ -941,7 +770,6 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         document,
         session,
         runtime,
-        stylesheets,
         font_db,
         url: Some(url),
         redirected,
@@ -969,43 +797,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     result
 }
 
-/// Build a pipeline from a URL.
-///
-/// Spawns a temporary Network Process broker to load the document (standalone mode).
-/// Content threads should use `build_pipeline_from_loaded` with a proper `NetworkHandle`.
-///
-/// `pre_eval_state` is `Some` on the OOP iframe thread's `Navigate` re-build
-/// (`content/iframe/thread.rs`). It carries [`PreEvalFrameInputs`] rather than
-/// a fully-formed `PreEvalFrameState` because the frame's origin must be derived
-/// from the **post-redirect** `loaded.url` (S5-4b F-a/F-c): this builder resolves
-/// the fetch (following redirects) and only then computes
-/// `PreEvalFrameState.origin = apply_sandbox_origin(from_url(loaded.url), flags,
-/// credentialless)` — the same derivation the initial OOP load performs — before
-/// installing it at the pre-eval chokepoint (see [`PreEvalFrameState`]). Standalone
-/// top-level callers pass `None` (URL-derived origin, unsandboxed).
-pub(crate) fn build_pipeline_from_url_for_activation(
-    url: &url::Url,
-    viewport: Size,
-    activation: crate::DocumentActivation,
-    pre_eval_state: Option<PreEvalFrameInputs>,
-) -> Result<PipelineResult, elidex_navigation::LoadError> {
-    // Standalone mode: use a disconnected handle for pipeline (no broker).
-    // load_document still routes through NetworkHandle::fetch_blocking which
-    // returns "network process disconnected" for disconnected handles, so
-    // we create a temporary broker for standalone URL loading.
-    let np = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
-    let network_handle = Rc::new(np.create_renderer_handle());
-    let mut result = crate::document_activation::build_url_with_handle(
-        url,
-        viewport,
-        activation,
-        pre_eval_state,
-        network_handle,
-        Arc::clone(np.cookie_jar()),
-    )?;
-    result.broker_keepalive = Some(np);
-    Ok(result)
-}
-
+#[cfg(test)]
+mod author_background;
 #[cfg(test)]
 mod page_unit_tests;

@@ -5,8 +5,8 @@
 
 use std::collections::HashMap;
 
-use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::{Point, Rect, Size, Vector, WritingModeContext};
+use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
+use elidex_plugin::{Point, Position, Rect, Size, Vector, WritingModeContext};
 
 use crate::{
     adjust_min_max_for_border_box, clamp_min_max, get_style, horizontal_pb, resolve_min_max,
@@ -110,21 +110,98 @@ pub fn lays_out_fixed_descendants(dom: &EcsDom, entity: Entity, has_viewport: bo
         || try_get_style(dom, entity).is_some_and(|style| style.has_transform)
 }
 
+/// Whether an owner of positioned descendants with this style contains a box with this
+/// `position`: a fixed one only if the owner is transformed (CSS Transforms 1 §2).
+fn contains_position(owner: &elidex_plugin::ComputedStyle, position: Position) -> bool {
+    position != Position::Fixed || owner.has_transform
+}
+
+/// The box against which layout places a box with this `position` that `owner` lays out:
+/// `owner`, or `None` for the viewport or the initial containing block.
+fn containing_box(
+    owner: Option<(Entity, &elidex_plugin::ComputedStyle)>,
+    position: Position,
+) -> Option<(Entity, &elidex_plugin::ComputedStyle)> {
+    owner.filter(|(_, style)| contains_position(style, position))
+}
+
+/// The box that contains this absolutely positioned box; `None` for the viewport and the
+/// initial containing block. It is for readers after layout. It goes up the node tree: an
+/// absolute box is in the first owner of positioned descendants, a fixed one in the first that
+/// is also transformed. Layout uses the same box, but for a fixed box in a positioned box
+/// without a transform: layout places that one against the viewport, also if a box further out
+/// is transformed (`#11-fixed-box-in-positioned-box-ignores-outer-transform`).
+#[must_use]
+pub fn containing_box_of(dom: &EcsDom, entity: Entity) -> Option<Entity> {
+    let position = dom
+        .world()
+        .get::<&elidex_plugin::ComputedStyle>(entity)
+        .ok()?
+        .position;
+    containing_box_around(dom, entity, position)
+}
+
+/// The nodes around `entity`, inside out, that are inside the box of [`containing_box_of`], if
+/// `entity` has this `position`. It goes up only as far as it is read.
+pub fn nodes_inside_containing_box(
+    dom: &EcsDom,
+    entity: Entity,
+    position: Position,
+) -> impl Iterator<Item = Entity> + '_ {
+    nodes_around(dom, entity).take_while(move |&node| !contains_box(dom, node, position))
+}
+
+/// The nearest box around `entity`, not itself, that contains a box with this `position`.
+fn containing_box_around(dom: &EcsDom, entity: Entity, position: Position) -> Option<Entity> {
+    nodes_around(dom, entity).find(|&node| contains_box(dom, node, position))
+}
+
+/// The nodes above `entity`, without the document.
+fn nodes_around(dom: &EcsDom, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
+    std::iter::successors(dom.get_parent(entity), |&node| dom.get_parent(node))
+        .take(MAX_ANCESTOR_DEPTH)
+        .take_while(|&node| !dom.is_document_root(node))
+}
+
+/// Whether the box of `node` contains a box with this `position` further in.
+fn contains_box(dom: &EcsDom, node: Entity, position: Position) -> bool {
+    let style = dom.world().get::<&elidex_plugin::ComputedStyle>(node);
+    style.is_ok_and(|style| {
+        contains_position(&style, position)
+            && (super::owns_positioned_descendants(&style) || dom.get_parent(node).is_none())
+    })
+}
+
+/// Whether `found`, the answer of [`containing_box_of`] for a box with this `position`, agrees
+/// with the box that layout uses for it.
+fn agrees_with_layout(
+    dom: &EcsDom,
+    found: Option<Entity>,
+    owner: Option<(Entity, &elidex_plugin::ComputedStyle)>,
+    position: Position,
+) -> bool {
+    let used = containing_box(owner, position).map(|(entity, _)| entity);
+    // #11-fixed-box-in-positioned-box-ignores-outer-transform: `owner` is not transformed, so
+    // layout uses the viewport, but a box around `owner` is transformed.
+    let is_that_slot = || {
+        position == Position::Fixed
+            && used.is_none()
+            && found.is_some()
+            && owner.is_some_and(|(owner, _)| found == containing_box_around(dom, owner, position))
+    };
+    found == used || is_that_slot()
+}
+
 /// CSS Writing Modes 4 §8.1: the initial containing block and viewport
-/// inherit the principal writing mode. A transform captures fixed descendants.
+/// inherit the principal writing mode.
 fn containing_block_flow(
     dom: &EcsDom,
-    owner: Option<(Entity, &elidex_plugin::ComputedStyle)>,
-    position: elidex_plugin::Position,
+    containing: Option<(Entity, &elidex_plugin::ComputedStyle)>,
     env: &crate::LayoutEnv<'_>,
 ) -> WritingModeContext {
-    match owner {
-        Some((entity, style))
-            if position != elidex_plugin::Position::Fixed || style.has_transform =>
-        {
-            env.scroll_limits.flow_for_children(dom, entity, style)
-        }
-        _ => env.scroll_limits.viewport_flow,
+    match containing {
+        Some((entity, style)) => env.scroll_limits.flow_for_children(dom, entity, style),
+        None => env.scroll_limits.viewport_flow,
     }
 }
 
@@ -148,7 +225,14 @@ pub fn layout_absolutely_positioned(
     env: &crate::LayoutEnv<'_>,
 ) {
     let style = get_style(dom, entity);
-    let owner_flow = containing_block_flow(dom, owner, style.position, env);
+    let containing = containing_box(owner, style.position);
+    debug_assert!(
+        agrees_with_layout(dom, containing_box_of(dom, entity), owner, style.position),
+        "the containing block that readers find is the one of this layout: {:?}, {:?}",
+        containing_box_of(dom, entity),
+        containing.map(|(entity, _)| entity),
+    );
+    let owner_flow = containing_block_flow(dom, containing, env);
     let wm = WritingModeContext::new(style.writing_mode, style.direction);
 
     // CSS Box Model L3 §5.3: percentage padding/margin resolve against the
@@ -524,11 +608,14 @@ pub fn layout_absolutely_positioned(
         )
     };
 
+    let margin =
+        elidex_plugin::EdgeSizes::new(margin_top, margin_right, margin_bottom, margin_left);
     // Compute final position relative to viewport (cb origin + offset).
-    let content_origin = cb.origin
+    let margin_origin = cb.origin + Vector::new(used_left, used_top);
+    let content_origin = margin_origin
         + Vector::new(
-            used_left + margin_left + border.left + padding.left,
-            used_top + margin_top + border.top + padding.top,
+            margin.left + border.left + padding.left,
+            margin.top + border.top + padding.top,
         );
 
     // CSS 2 §10.5, §10.6.4: a content-derived block size positions the
@@ -549,10 +636,17 @@ pub fn layout_absolutely_positioned(
                 width: wm.is_horizontal() || definite_block,
                 height: !wm.is_horizontal() || definite_block,
             },
+            // The equation of an absolutely positioned box is solved above.
+            margin: elidex_plugin::EdgeSizes {
+                top: Some(margin.top),
+                right: Some(margin.right),
+                bottom: Some(margin.bottom),
+                left: Some(margin.left),
+            },
             ..Default::default()
         },
         containing: elidex_plugin::CssSize::definite(content_width, content_height),
-        offset: content_origin,
+        offset: margin_origin,
         font_db: env.font_db,
         depth: env.depth + 1,
         float_ctx: None,
@@ -576,11 +670,11 @@ pub fn layout_absolutely_positioned(
         content: Rect::from_origin_size(content_origin, Size::new(content_width, content_height)),
         padding,
         border,
-        margin: elidex_plugin::EdgeSizes::new(margin_top, margin_right, margin_bottom, margin_left),
+        margin,
         first_baseline: child_lb.first_baseline,
         layout_generation: env.layout_generation,
     };
-    dom.set_layout_box(entity, lb);
+    dom.put_output(entity, lb, env.placement());
 
     // Shift descendants to match final position.
     let delta = content_origin - child_lb.content.origin;

@@ -306,118 +306,52 @@ fn host_setter_handles_ipv6_with_port() {
     );
 }
 
+/// A host that does not parse leaves the URL unchanged, with the port after it
+/// (URL §4.4 *host state* steps 2.4 and 3.4).
 #[test]
-fn host_setter_invalid_host_does_not_partial_mutate_port() {
-    // R2 IMP: WHATWG URL §6.1 host setter — when the basic URL
-    // parser fails on the host portion, the URL must be left
-    // unchanged.  A naive implementation that discards
-    // `set_host`'s Result and still applies the port half would
-    // wrongly clear or rewrite the port; gate the port logic on
-    // host-parse success.
+fn host_setter_invalid_host_changes_nothing() {
     let mut vm = Vm::new();
-    assert_eq!(
-        eval_string(
-            &mut vm,
-            "let u = new URL('https://x.com:8080/'); \
-             u.host = 'inv@lid:9000'; \
-             u.host;"
-        ),
-        "x.com:8080"
-    );
+    for value in ["inv@lid:9000", "[::1]abc", "[::1]]:80"] {
+        assert_eq!(
+            eval_string(
+                &mut vm,
+                &format!(
+                    "(() => {{ let u = new URL('https://x.com:8080/'); \
+                     u.host = '{value}'; return u.host; }})()"
+                )
+            ),
+            "x.com:8080",
+            "{value}"
+        );
+    }
 }
 
+/// The host is set before the port is parsed (*host state* step 2.5). With a state
+/// override the *port state* ends at the first code point that is not a digit
+/// (step 2.1.5), and is a failure without a digit (step 2.2) or out of range
+/// (step 2.1.2), which leaves the port as it was.
 #[test]
-fn host_setter_rejects_bracketed_ipv6_with_trailing_garbage() {
-    // R7 IMP: `[::1]abc` and `[::1]]:80` must leave the URL
-    // unchanged.  `url::Url::set_host` accepts `[::1]abc` as
-    // InvalidIpv6Address, but `[::1]]` would otherwise be
-    // truncated by the previous split_host_port behaviour to
-    // host = `[::1]` and port = `]:80`.  The strict pre-check
-    // in `split_host_port` now rejects both, leaving the URL
-    // intact.
+fn host_setter_port_part() {
     let mut vm = Vm::new();
-    assert_eq!(
-        eval_string(
-            &mut vm,
-            "let u = new URL('https://x.com:8080/'); \
-             u.host = '[::1]abc'; \
-             u.host;"
-        ),
-        "x.com:8080"
-    );
-    assert_eq!(
-        eval_string(
-            &mut vm,
-            "let u = new URL('https://x.com:8080/'); \
-             u.host = '[::1]]:80'; \
-             u.host;"
-        ),
-        "x.com:8080"
-    );
-}
-
-#[test]
-fn host_setter_rejects_invalid_port_string_no_partial_mutation() {
-    // R8 IMP: `host:not` and `host:99999` — port part fails u16
-    // parse, so per WHATWG basic URL parser port-state-with-
-    // override the whole assignment is a validation error and
-    // the URL stays unchanged.  The previous impl let `set_host`
-    // succeed (rewriting the host) before discovering the port
-    // was invalid, leaving a partial mutation.
-    let mut vm = Vm::new();
-    assert_eq!(
-        eval_string(
-            &mut vm,
-            "let u = new URL('https://x.com:8080/'); \
-             u.host = 'y.com:not'; \
-             u.host;"
-        ),
-        "x.com:8080"
-    );
-    assert_eq!(
-        eval_string(
-            &mut vm,
-            "let u = new URL('https://x.com:8080/'); \
-             u.host = 'y.com:99999'; \
-             u.host;"
-        ),
-        "x.com:8080"
-    );
-}
-
-#[test]
-fn host_setter_rejects_multi_colon_non_bracketed() {
-    // R7 IMP: `example.com:1:2` is rejected by the WHATWG host
-    // parser (port state can't contain `:`), and `url::Url
-    // ::set_host` is too lenient (silently truncates at the
-    // first `:`).  Strict pre-check in `split_host_port`
-    // rejects multi-colon inputs so the URL stays unchanged.
-    let mut vm = Vm::new();
-    assert_eq!(
-        eval_string(
-            &mut vm,
-            "let u = new URL('https://x.com:8080/'); \
-             u.host = 'y.com:1:2'; \
-             u.host;"
-        ),
-        "x.com:8080"
-    );
-}
-
-#[test]
-fn host_setter_trailing_colon_clears_port() {
-    // R1 IMP: WHATWG basic URL parser port-state-with-override:
-    // an empty buffer after `:` clears the port.
-    let mut vm = Vm::new();
-    assert_eq!(
-        eval_string(
-            &mut vm,
-            "let u = new URL('https://x.com:8080/'); \
-             u.host = 'y.com:'; \
-             u.port;"
-        ),
-        ""
-    );
+    for (value, expected) in [
+        ("y.com:1:2", "y.com:1"),
+        ("y.com:82abc", "y.com:82"),
+        ("y.com:", "y.com:8080"),
+        ("y.com:not", "y.com:8080"),
+        ("y.com:99999", "y.com:8080"),
+    ] {
+        assert_eq!(
+            eval_string(
+                &mut vm,
+                &format!(
+                    "(() => {{ let u = new URL('https://x.com:8080/'); \
+                     u.host = '{value}'; return u.host; }})()"
+                )
+            ),
+            expected,
+            "{value}"
+        );
+    }
 }
 
 #[test]
@@ -826,11 +760,9 @@ fn gc_keeps_url_alive_through_search_params_reference() {
     // then mutate and verify the URL wrapper plus its
     // `url_states` entry survived (mutation routing through
     // `usp_parent_url` would otherwise drop on the floor).
-    // Pin the searchParams reference on `globalThis` so it
-    // survives across `vm.eval` calls — `let` declarations are
-    // script-local in this VM.
+    // The declarative record holds it between the scripts (L15).
     let mut vm = Vm::new();
-    vm.eval("globalThis.p = new URL('https://x.com/?a=1').searchParams;")
+    vm.eval("let p = new URL('https://x.com/?a=1').searchParams;")
         .unwrap();
     vm.inner.collect_garbage();
     // After GC, mutate via the orphaned-from-the-script-side URL

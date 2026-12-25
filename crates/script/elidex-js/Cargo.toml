@@ -70,6 +70,7 @@ hashbrown = "0.17"
 num-bigint = "0.4"
 num-traits = "0.2"
 regress = { workspace = true }
+icu_properties = { workspace = true }
 unicode-ident = "1.0"
 # WHATWG URL parser — consumed by the `location` / `history`
 # host globals (PR5a C6).  Workspace dep; the elidex-net crate
@@ -131,7 +132,7 @@ elidex-api-workers = { workspace = true, optional = true }
 # `RecvTimeoutError` for the worker thread loop's `recv_timeout` (Timeout
 # vs Disconnected) — the `elidex-plugin` `LocalChannel` is crossbeam-backed.
 crossbeam-channel = { workspace = true, optional = true }
-# Custom Elements v1 registry + reaction queue + state + validation +
+# Custom Elements v1 registry + reactions + state + validation +
 # `CustomElementReactionConsumer` (WHATWG HTML §4.13) consumed by the
 # VM thin binding (slot `#11-custom-elements-vm` / D-17). Engine-gated
 # because the custom-elements surface depends on the engine-only DOM /
@@ -204,6 +205,7 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
+elidex-css = { workspace = true, features = ["fixtures"] }
 elidex-ecs = { workspace = true, features = ["fixtures"] }
 criterion = { workspace = true }
 # Mock `NetworkHandle` for fetch tests.  Separate from the

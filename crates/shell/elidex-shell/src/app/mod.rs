@@ -10,6 +10,7 @@
 //! - **Legacy inline** (`InteractiveState`): all processing on the main
 //!   thread (used by `build_pipeline` test API).
 
+mod chrome_fonts;
 mod content_messages;
 mod drain_host;
 pub(crate) mod events;
@@ -26,6 +27,14 @@ mod viewport;
 #[cfg(test)]
 #[path = "../app_test_support.rs"]
 mod test_support;
+
+#[cfg(test)]
+#[path = "../app_key_target_tests.rs"]
+mod key_target_tests;
+
+#[cfg(test)]
+#[path = "../app_user_activation_tests.rs"]
+mod user_activation_tests;
 
 #[cfg(test)]
 #[path = "../app_fragment_nav_tests.rs"]
@@ -46,6 +55,18 @@ mod turn_completion_tests;
 #[cfg(test)]
 #[path = "../app_redirect_commit_tests.rs"]
 mod redirect_commit_tests;
+
+#[cfg(test)]
+#[path = "../app_error_document_tests.rs"]
+mod error_document_tests;
+
+#[cfg(test)]
+#[path = "../app_unload_tests.rs"]
+mod unload_tests;
+
+#[cfg(test)]
+#[path = "../app_framing_header_tests.rs"]
+mod framing_header_tests;
 
 use std::sync::Arc;
 
@@ -174,6 +195,7 @@ pub(super) struct RenderState {
     pub(super) egui_ctx: egui::Context,
     pub(super) egui_state: egui_winit::State,
     pub(super) egui_renderer: egui_wgpu::Renderer,
+    chrome_fonts: chrome_fonts::ChromeFonts,
     pub(super) a11y_adapter: accesskit_winit::Adapter,
 }
 
@@ -679,6 +701,25 @@ impl App {
             })
     }
 
+    fn pump_inline_tasks(&mut self) -> bool {
+        let Some(state) = &mut self.interactive else {
+            return false;
+        };
+        let Some(changed) = state.pipeline.pump_host_turn() else {
+            return false;
+        };
+        if changed {
+            state.pipeline.render_after_tasks();
+        }
+        self.process_pending_navigation();
+        if changed {
+            if let Some(render) = &self.render_state {
+                render.window.request_redraw();
+            }
+        }
+        elidex_script_session::HostDriver::has_queued_tasks(&self.inline_state().pipeline.runtime)
+    }
+
     /// Build tab bar info for all tabs.
     fn tab_bar_infos(&self) -> Vec<TabBarInfo> {
         let Some(mgr) = &self.tab_manager else {
@@ -698,6 +739,11 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
+        // A drop runs no page script: a listener that panics in the unwinding of
+        // another panic would abort.
+        if let Some(interactive) = &mut self.interactive {
+            interactive.pipeline.destroy();
+        }
         if let Some(mgr) = &mut self.tab_manager {
             mgr.shutdown_all();
         }
@@ -706,6 +752,7 @@ impl Drop for App {
 
 impl ApplicationHandler<crate::WakeEvent> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let runnable = self.pump_inline_tasks();
         let flow =
             self.render_state
                 .as_mut()
@@ -714,7 +761,11 @@ impl ApplicationHandler<crate::WakeEvent> for App {
                         .repaint
                         .before_wait(std::time::Instant::now(), || state.window.request_redraw())
                 });
-        event_loop.set_control_flow(flow);
+        event_loop.set_control_flow(if runnable {
+            winit::event_loop::ControlFlow::Poll
+        } else {
+            flow
+        });
     }
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: crate::WakeEvent) {
@@ -823,6 +874,7 @@ impl ApplicationHandler<crate::WakeEvent> for App {
         // Handle events that always need processing regardless of egui.
         match &event {
             WindowEvent::CloseRequested => {
+                self.close_documents();
                 event_loop.exit();
                 return;
             }

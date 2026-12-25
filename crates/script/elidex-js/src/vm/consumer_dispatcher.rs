@@ -78,14 +78,15 @@ pub struct ConsumerDispatcher {
     /// covered. Order-independent — it only touches the `Canvas2dContext`
     /// component, which no other consumer reads.
     canvas: CanvasReconciler,
-    /// Custom Elements v1 lifecycle reaction queue (HTML §4.13.7). Reads
+    /// Queues Custom Elements v1 lifecycle reactions (HTML §4.13.7). Reads
     /// the per-VM registry's `observed_attributes` table to gate
     /// `attributeChangedCallback` and enqueues Connected / Disconnected
     /// / AttributeChanged reactions for upgraded (CEState::Custom)
-    /// elements on the matching mutation events. Drained by
-    /// `VmInner::flush_ce_reactions` at script-execution / event-
-    /// dispatch / microtask checkpoints. Order-independent — only
-    /// pushes to the side-band reaction queue, which no other consumer
+    /// elements on the matching mutation events. They run when the
+    /// operation that made the mutation ends
+    /// (`VmInner::leave_element_queue`), or at the next
+    /// `VmInner::flush_ce_reactions` when there is none. Order-independent —
+    /// only adds to the elements' reaction queues, which no other consumer
     /// reads.  On `MutationEvent::CloneCreated` it also writes
     /// `CustomElementState.is_value` (async-autonomous null-is rule), which
     /// no other consumer reads, so it stays order-independent.
@@ -102,7 +103,7 @@ impl ConsumerDispatcher {
         live_range: LiveRangeBridge,
         node_iter: NodeIteratorAdjuster,
         custom_elements: CustomElementReactionConsumer,
-        spec_level_policy: elidex_plugin::SpecLevelPolicy,
+        event_handler_attrs: EventHandlerAttributeConsumer,
     ) -> Self {
         Self {
             live_range,
@@ -112,7 +113,7 @@ impl ConsumerDispatcher {
             // A2: gate the content-attribute handler-attr seam by the same engine-wide
             // policy as the IDL accessor seam, so a `Legacy` attr (`onstorage`) is absent
             // together in `BrowserCore`/`App` (no split surface via `<body onstorage=…>`).
-            event_handler_attrs: EventHandlerAttributeConsumer::with_policy(spec_level_policy),
+            event_handler_attrs,
             canvas: CanvasReconciler,
             custom_elements,
         }

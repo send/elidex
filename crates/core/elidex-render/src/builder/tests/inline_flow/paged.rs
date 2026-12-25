@@ -30,6 +30,7 @@ fn paged_consume_paints_only_matching_generation() {
             fragments: vec![
                 InlineFragment {
                     generation: 1,
+                    column: None,
                     lines: vec![InlineFlowLine {
                         block_start: 0.0,
                         block_size: 20.0,
@@ -43,6 +44,7 @@ fn paged_consume_paints_only_matching_generation() {
                 },
                 InlineFragment {
                     generation: 2,
+                    column: None,
                     lines: vec![InlineFlowLine {
                         block_start: 0.0,
                         block_size: 20.0,
@@ -61,11 +63,9 @@ fn paged_consume_paints_only_matching_generation() {
     // Render the inline run with the paged context pinned to page 2.
     let font_db = elidex_text::FontDatabase::new();
     let mut dl = crate::display_list::DisplayList::default();
-    let mut font_cache = FontCache::new();
     let mut ctx = PaintContext {
         dom: &dom,
         font_db: &font_db,
-        font_cache: &mut font_cache,
         dl: &mut dl,
         caret_visible: false,
         scroll_offset: elidex_plugin::Vector::<f32>::ZERO,
@@ -74,6 +74,8 @@ fn paged_consume_paints_only_matching_generation() {
         canvas_source: None,
         expected_generation: Some(2),
         continuation_entities: None,
+        columns: super::super::super::columns::PaintColumns::default(),
+        open: Vec::new(),
     };
     emit_inline_run(
         &mut ctx,

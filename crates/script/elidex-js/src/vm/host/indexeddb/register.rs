@@ -12,6 +12,7 @@
 //! IDBTransaction.prototype        → EventTarget.prototype
 //! IDBObjectStore.prototype        → Object.prototype
 //! IDBKeyRange.prototype           → Object.prototype   (ctor carries the statics)
+//! IDBRecord.prototype             → Object.prototype
 //! IDBIndex.prototype              → Object.prototype
 //! IDBCursor.prototype             → Object.prototype
 //! IDBCursorWithValue.prototype    → IDBCursor.prototype
@@ -39,11 +40,13 @@
 use super::super::super::shape::{self, PropertyAttrs};
 use super::super::super::value::{
     native_illegal_constructor_unreachable, CallShape, JsValue, Object, ObjectId, ObjectKind,
-    PropertyStorage,
+    PropertyStorage, PropertyValue,
 };
 use super::super::super::{NativeFn, VmInner};
 use super::super::events::install_ctor;
-use super::{cursor, database, factory, index, key_range, object_store, request, txn};
+use super::{
+    cursor, database, factory, index, key_range, object_store, record, request, retrieve, txn,
+};
 
 impl VmInner {
     /// Register the `indexedDB` global, the `IDBKeyRange` constructor, and all
@@ -154,8 +157,13 @@ impl VmInner {
         self.idb_install_method(os_proto, "put", object_store::native_os_put);
         self.idb_install_method(os_proto, "get", object_store::native_os_get);
         self.idb_install_method(os_proto, "getKey", object_store::native_os_get_key);
-        self.idb_install_method(os_proto, "getAll", object_store::native_os_get_all);
-        self.idb_install_method(os_proto, "getAllKeys", object_store::native_os_get_all_keys);
+        self.idb_install_method(os_proto, "getAll", retrieve::native_os_get_all);
+        self.idb_install_method(os_proto, "getAllKeys", retrieve::native_os_get_all_keys);
+        self.idb_install_method(
+            os_proto,
+            "getAllRecords",
+            retrieve::native_os_get_all_records,
+        );
         self.idb_install_method(os_proto, "delete", object_store::native_os_delete);
         self.idb_install_method(os_proto, "clear", object_store::native_os_clear);
         self.idb_install_method(os_proto, "count", object_store::native_os_count);
@@ -192,8 +200,13 @@ impl VmInner {
         );
         self.idb_install_method(idx_proto, "get", index::native_index_get);
         self.idb_install_method(idx_proto, "getKey", index::native_index_get_key);
-        self.idb_install_method(idx_proto, "getAll", index::native_index_get_all);
-        self.idb_install_method(idx_proto, "getAllKeys", index::native_index_get_all_keys);
+        self.idb_install_method(idx_proto, "getAll", retrieve::native_index_get_all);
+        self.idb_install_method(idx_proto, "getAllKeys", retrieve::native_index_get_all_keys);
+        self.idb_install_method(
+            idx_proto,
+            "getAllRecords",
+            retrieve::native_index_get_all_records,
+        );
         self.idb_install_method(idx_proto, "count", index::native_index_count);
         self.idb_install_method(idx_proto, "openCursor", index::native_index_open_cursor);
         self.idb_install_method(
@@ -268,6 +281,19 @@ impl VmInner {
         );
         self.idb_install_method(kr_ctor, "bound", key_range::native_key_range_bound);
 
+        // --- IDBRecord : Object --------------------------------------------
+        let record_proto = self.alloc_idb_proto(obj_proto);
+        self.idb_install_ro_getter(record_proto, "key", record::native_record_get_key);
+        self.idb_install_ro_getter(
+            record_proto,
+            "primaryKey",
+            record::native_record_get_primary_key,
+        );
+        self.idb_install_ro_getter(record_proto, "value", record::native_record_get_value);
+        self.idb_install_record_tag(record_proto);
+        self.idb_record_prototype = Some(record_proto);
+        self.idb_install_interface(record_proto, "IDBRecord");
+
         // --- IDBFactory + the `indexedDB` singleton ------------------------
         let factory_proto = self.alloc_idb_proto(obj_proto);
         self.idb_install_method(factory_proto, "open", factory::native_idb_open);
@@ -287,8 +313,13 @@ impl VmInner {
             extensible: true,
         });
         let indexeddb_sid = self.strings.intern("indexedDB");
-        self.globals
-            .insert(indexeddb_sid, JsValue::Object(singleton));
+        // Read-only accessor in Web IDL §3.7.6; a data property until
+        // `#11-webidl-global-interface-members-own`.
+        self.define_scope_member(
+            indexeddb_sid,
+            PropertyValue::Data(JsValue::Object(singleton)),
+            PropertyAttrs::DATA,
+        );
 
         // --- IDBVersionChangeEvent : Event ---------------------------------
         // `oldVersion` / `newVersion` are installed as own data properties on
@@ -321,11 +352,7 @@ impl VmInner {
             native_illegal_constructor_unreachable,
             global_sid,
             CallShape::IllegalConstructor,
-        );
-        match self.globals.get(&global_sid).copied() {
-            Some(JsValue::Object(id)) => id,
-            _ => unreachable!("install_ctor did not insert the interface object"),
-        }
+        )
     }
 
     /// Install one read-only getter accessor keyed by `name`.

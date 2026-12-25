@@ -1,179 +1,138 @@
-//! Pin tests for how IndexedDB requests and transactions are scheduled today
-//! (prereq C plan §6, C-1).  They record the BASE behaviour — the in-line
-//! `BEGIN` at transaction creation, no transaction queue and no connection
-//! queue, synchronous `DataError`s — so C-2 flips the entries the plan marks
-//! "反転" (X0, X1, X7, X15 (v), X16) with the diff in view; X15 (i) and (ii)
-//! stay.  Each test names the plan entry it pins and what the later slice
-//! changes.  C1 (below) pins the one behaviour of this slice that is not a
-//! plan entry: a store deleted while `add()` / `put()` clones its value.
-//!
-//! Tasks are not stepped one at a time here: X0 runs `Vm::call` + an explicit
-//! `drain_microtasks` (the shell's animation checkpoint path), and the others
-//! read `__log` after `Vm::eval`'s own task drain (plan §6, "task を 1 つずつ
-//! 進める seam": not needed for the C-1 pins).
+//! How IndexedDB transactions wait for each other (IndexedDB §2.7.1, §2.7.2) and
+//! for the open requests that write (§5.1, §5.3).  One backend connection takes
+//! one writer at a time, in creation order.
 
 #![cfg(feature = "engine")]
 
+use std::rc::Rc;
+
+use super::super::host::indexeddb::{IdbReadyState, IdbTransactionState, IdbTxnState};
 use super::super::host::pending_tasks::PendingTask;
-use super::super::value::JsValue;
-use super::tests_indexeddb_common::{eval_bool, eval_string, with_vm};
+use super::super::value::ObjectId;
+use super::super::Vm;
+use super::helpers::{arm_gc_at_alloc, armed_gc_fired};
+use super::tests_indexeddb_common::{
+    backend, call_logged, call_only, create_version, eval_bool, eval_string, finish, hold_backend,
+    logged, open_stores, run_logged, start_queued, sweep_allocations, txn_on, with_vm,
+};
+use elidex_indexeddb::scheduling::StartStage;
+use elidex_indexeddb::{IdbBackend, IdbKey};
 
-/// Open database `name` (version 1) with one store `s` created by
-/// `options_js` (a JS expression run as `db.createObjectStore('s', …)`'s
-/// options argument), and leave the connection in `globalThis.__db`.
-fn open_with_store(vm: &mut super::super::Vm, name: &str, options_js: &str) {
-    vm.eval(&format!(
-        "globalThis.__db = null;
-         const o = indexedDB.open('{name}', 1);
-         o.onupgradeneeded = (e) => {{ e.target.result.createObjectStore('s', {options_js}); }};
-         o.onsuccess = (e) => {{ globalThis.__db = e.target.result; }};"
-    ))
-    .unwrap();
-    assert!(eval_bool(vm, "globalThis.__db !== null"), "open succeeded");
-}
-
-/// X0 (U9, C-1 pin): the animation checkpoint path — `Vm::call` then only
-/// `drain_microtasks` — leaves the transaction's backend `BEGIN` open and its
-/// request's `IdbDeliver` queued.  Recorded base: the backend transaction is
-/// opened at creation and survives the checkpoint until the bracket closes
-/// (`unbind` then rolls it back).  C-2 flips this: `BEGIN` moves into a start
-/// task, so at the same point `backend_txn` is `None` and the queued task is
-/// `IdbStartTransaction`.
+/// X0: §2.7.1 step 2 "queue a database task to start the transaction".  A
+/// checkpoint without tasks therefore leaves nothing open in the backend, and
+/// the request placed on the transaction has not run.
 #[test]
-fn x0_checkpoint_only_path_keeps_backend_txn_open_with_deliver_queued() {
+fn x0_a_checkpoint_alone_starts_no_transaction() {
     with_vm(|vm| {
-        open_with_store(vm, "x0", "{}");
-        vm.eval(
-            "globalThis.__f = function () {
-                 const tx = globalThis.__db.transaction('s', 'readwrite');
-                 tx.objectStore('s').put('v', 'k');
-                 globalThis.__tx = tx;
-             };",
-        )
-        .unwrap();
-        let JsValue::Object(f) = vm.eval("globalThis.__f").unwrap() else {
-            panic!("function expected");
-        };
-        vm.call(f, JsValue::Undefined, &[]).unwrap();
-        // The checkpoint that runs after the animation callbacks: microtasks
-        // only, no task drain.
+        open_stores(vm, "x0", "'s'");
+        call_only(
+            vm,
+            "x0.transaction('s', 'readwrite').objectStore('s').put('v', 'k');",
+        );
         vm.inner.drain_microtasks();
 
-        let open_backend_txns = vm
+        assert!(vm
             .inner
             .idb_transaction_states
             .values()
-            .filter(|t| t.backend_txn.is_some())
-            .count();
-        assert_eq!(
-            open_backend_txns, 1,
-            "base: the put's transaction still holds its backend BEGIN"
-        );
+            .all(|t| t.backend_txn.is_none()));
+        let queued: Vec<_> = vm.inner.pending_tasks.iter().collect();
         assert!(
-            vm.inner
-                .pending_tasks
-                .iter()
-                .any(|t| matches!(t, PendingTask::IdbDeliver { .. })),
-            "base: the put's delivery is queued, not run"
+            matches!(queued[..], [PendingTask::IdbStartTransaction { .. }]),
+            "{queued:?}"
         );
-        // The write itself already happened: the record is readable from the
-        // backend at the checkpoint (an implementation that delays the write
-        // until the delivery fails here).
-        let backend = vm
-            .inner
-            .ensure_idb_backend()
-            .expect("the put created the backend");
+        let backend = backend(vm);
+        let key = IdbKey::string("k");
         assert_eq!(
-            elidex_indexeddb::ops::get(
-                &backend,
-                "x0",
-                "s",
-                &elidex_indexeddb::IdbKey::String("k".into())
-            )
-            .unwrap()
-            .as_deref(),
-            Some(r#""v""#),
-            "base: the put's record is written before its delivery"
-        );
-        assert!(
-            !vm.inner
-                .pending_tasks
-                .iter()
-                .any(|t| matches!(t, PendingTask::IdbCommitDone { .. })),
-            "base: the transaction has not committed yet"
+            elidex_indexeddb::ops::get(&backend, "x0", "s", &key).unwrap(),
+            None
         );
     });
 }
 
-/// X1 (C-1 pin): with a readwrite transaction A holding the connection, a
-/// second `db.transaction()` in the same task THROWS today (the in-line
-/// `BEGIN` fails — `database.rs` creation path, U-C6).  C-2 flips this: B is
-/// created, waits for A, and its get sees A's put.
+/// X1: a transaction whose scope overlaps that of an earlier read/write one
+/// waits for it to finish (§2.7.2) and then sees its writes.
 #[test]
-fn x1_second_overlapping_transaction_throws_at_creation() {
+fn x1_an_overlapping_transaction_waits_and_sees_the_writes() {
     with_vm(|vm| {
-        open_with_store(vm, "x1", "{}");
-        vm.eval(
-            "globalThis.__log = [];
-             const a = globalThis.__db.transaction('s', 'readwrite');
-             a.objectStore('s').put('v', 1);
-             try {
-                 globalThis.__db.transaction('s', 'readwrite');
-                 globalThis.__log.push('created');
-             } catch (e) {
-                 globalThis.__log.push('threw:' + e.name);
-             }",
-        )
-        .unwrap();
-        let log = eval_string(vm, "globalThis.__log.join(',')");
-        // The backend's nested-`BEGIN` rejection is `BackendError::Internal`,
-        // whose DOMException name is `UnknownError`.
-        assert_eq!(
-            log, "threw:UnknownError",
-            "base: B's creation throws while A holds the connection"
+        open_stores(vm, "x1", "'s'");
+        let log = run_logged(
+            vm,
+            "const a = watch('a', x1.transaction('s', 'readwrite'));
+             watch('put', a.objectStore('s').put('v', 1));
+             const b = watch('b', x1.transaction('s', 'readwrite'));
+             const get = watch('get', b.objectStore('s').get(1));
+             get.addEventListener('success', () => log(get.result));",
         );
+        assert_eq!(log, "put:success,a:complete,get:success,v,b:complete");
     });
 }
 
-/// X7 (C-1 pin): `indexedDB.open('db2', 1)` while db1's transaction A holds
-/// the connection ends in an `error` event today (the upgrade's `BEGIN`
-/// fails), not an `upgradeneeded` after A completes.  C-2 flips this.
+/// X7: the upgrade transaction of another database waits too, and its version
+/// change is part of it (§5.7 steps 6 and 8), not of the transaction before.
 #[test]
-fn x7_open_of_another_db_during_a_held_transaction_errors() {
+fn x7_an_upgrade_of_another_database_waits() {
+    for (end, ended) in [("", "a:complete"), ("a.abort();", "a:abort")] {
+        with_vm(|vm| {
+            open_stores(vm, "x7", "'s'");
+            let log = run_logged(
+                vm,
+                &format!(
+                    "const a = watch('a', x7.transaction('s', 'readwrite'));
+                     watch('put', a.objectStore('s').put('v', 1))
+                         .addEventListener('success', () => {{ {end} }});
+                     watch('open', indexedDB.open('other', 1));"
+                ),
+            );
+            assert_eq!(
+                log,
+                format!("put:success,{ended},open:upgradeneeded 0,open:success")
+            );
+            let backend = backend(vm);
+            assert_eq!(backend.get_version("other").unwrap(), Some(1), "{end}");
+        });
+    }
+}
+
+/// X13: a first upgrade that aborts leaves the database at version 0: §5.1 step
+/// 6 creates it outside the upgrade transaction, whose abort reverts only the
+/// version (§5.7 step 8, §5.8 step 3).  Without a version it opens as it is
+/// (§5.1 step 5), and `databases()` skips it (step 4.3.1).
+#[test]
+fn x13_an_aborted_first_upgrade_leaves_the_database_at_version_0() {
     with_vm(|vm| {
-        open_with_store(vm, "x7_db1", "{}");
-        vm.eval(
-            "globalThis.__log = [];
-             const a = globalThis.__db.transaction('s', 'readwrite');
-             a.objectStore('s').put('v', 1);
-             const o2 = indexedDB.open('x7_db2', 1);
-             o2.onupgradeneeded = () => { globalThis.__log.push('upgradeneeded'); };
-             o2.onsuccess = () => { globalThis.__log.push('success'); };
-             o2.onerror = () => { globalThis.__log.push('error:' + o2.error.name); };",
-        )
-        .unwrap();
-        let log = eval_string(vm, "globalThis.__log.join(',')");
-        // The upgrade's `BEGIN` failure is `BackendError::Internal` (`UnknownError`).
-        assert_eq!(
-            log, "error:UnknownError",
-            "base: the second open fails without an upgrade"
+        open_stores(vm, "x13", "'s'");
+        let log = run_logged(
+            vm,
+            "const o = watch('open', indexedDB.open('n', 2));
+             o.addEventListener('upgradeneeded', () => o.transaction.abort());",
         );
+        assert_eq!(log, "open:upgradeneeded 0,open:error AbortError");
+        let log = run_logged(
+            vm,
+            "const again = watch('again', indexedDB.open('n'));
+             again.addEventListener('success', () => log(again.result.version));
+             indexedDB.databases().then((all) => log(all.map((d) => d.name).join('+')));",
+        );
+        assert_eq!(log, "x13,again:success,0");
     });
 }
 
 /// Run `body` (a JS block using `store`, an `IDBObjectStore` on a readwrite
 /// transaction) and return what it logged.
 fn run_put_cases(vm: &mut super::super::Vm, db: &str, options_js: &str, body: &str) -> String {
-    open_with_store(vm, db, options_js);
+    open_stores(vm, db, &format!("['s', {options_js}]"));
     vm.eval(&format!(
         "globalThis.__log = [];
          globalThis.__ran = false;
-         const store = globalThis.__db.transaction('s', 'readwrite').objectStore('s');
+         {{
+         const store = {db}.transaction('s', 'readwrite').objectStore('s');
          const attempt = (label, fn) => {{
              try {{ fn(); globalThis.__log.push(label + ':ok'); }}
              catch (e) {{ globalThis.__log.push(label + ':' + e.name); }}
          }};
-         {body}"
+         {body}
+         }}"
     ))
     .unwrap();
     eval_string(vm, "globalThis.__log.join(',')")
@@ -181,7 +140,7 @@ fn run_put_cases(vm: &mut super::super::Vm, db: &str, options_js: &str, body: &s
 
 /// X15 (i) (C-1 pin): §4.5 add or put step 11.4.1 — key path `id`, no
 /// generator, a value without `id`: the call throws `DataError` synchronously
-/// (no request).  C-2 keeps this.
+/// (no request).
 #[test]
 fn x15_i_missing_inline_key_is_a_synchronous_data_error() {
     with_vm(|vm| {
@@ -196,164 +155,62 @@ fn x15_i_missing_inline_key_is_a_synchronous_data_error() {
     });
 }
 
-/// Install the `toJSON` hook on `Object.prototype` around `body` (removed
-/// even when `body` throws).  The hook records `globalThis.__ran`. This checks
-/// the later JSON serialization step independently of own getters.
-fn with_to_json_hook(body: &str) -> String {
-    format!(
-        "Object.prototype.toJSON = function () {{ globalThis.__ran = true; return {{}}; }};
-         try {{ {body} }} finally {{ delete Object.prototype.toJSON; }}"
-    )
-}
-
-/// X15 (ii) (C-1 pin): §4.5 add or put step 6 runs before the clone — an
+/// X15 (ii): §4.5 add or put step 6 runs before the clone — an
 /// explicit key to an in-line-key store throws `DataError`, and the script
-/// that the clone step can run (an inherited `toJSON`) never runs.  Step 7
+/// that the clone step can run (an own getter) never runs.  Step 7
 /// (no key, no key path, no generator) likewise.  The value also carries a
 /// function property, whose clone would fail with `DataCloneError`: an
 /// implementation that cloned before the check would report that instead (or
-/// run the hook).  C-2 keeps this and adds the waiting-transaction version.
+/// run the getter).  X15 (iii) is the waiting-transaction version.
 #[test]
 fn x15_ii_step_6_and_7_throw_before_the_clone_runs_script() {
     with_vm(|vm| {
-        let log = run_put_cases(
-            vm,
-            "x15ii_inline",
-            "{ keyPath: 'id' }",
-            &with_to_json_hook("attempt('step6', () => store.put({ f() {} }, 5));"),
-        );
-        assert_eq!(log, "step6:DataError");
-        assert!(
-            !eval_bool(vm, "globalThis.__ran"),
-            "the hook must not run: step 6 precedes the clone"
-        );
-
-        let log = run_put_cases(
-            vm,
-            "x15ii_outofline",
-            "{}",
-            &with_to_json_hook("attempt('step7', () => store.put({ f() {} }));"),
-        );
-        assert_eq!(log, "step7:DataError");
-        assert!(
-            !eval_bool(vm, "globalThis.__ran"),
-            "the hook must not run: step 7 precedes the clone"
-        );
+        for (db, options, body) in [
+            (
+                "x15ii_inline",
+                "{ keyPath: 'id' }",
+                "attempt('put', () => store.put({ get x() { globalThis.__ran = true; }, f() {} }, 5));",
+            ),
+            (
+                "x15ii_outofline",
+                "{}",
+                "attempt('put', () => store.put({ get x() { globalThis.__ran = true; }, f() {} }));",
+            ),
+        ] {
+            assert_eq!(run_put_cases(vm, db, options, body), "put:DataError", "{db}");
+            assert!(
+                !eval_bool(vm, "globalThis.__ran"),
+                "{db}: the getter must not run before steps 6 and 7"
+            );
+        }
     });
 }
 
-/// Control for X15 (ii): the same hook DOES run for a `put()` that passes the
-/// step 6 / 7 checks, so the `__ran == false` assertions above are meaningful.
+/// Control for X15 (ii): the same getter DOES run for a `put()` that passes
+/// the step 6 / 7 checks, so the `__ran == false` assertions above are
+/// meaningful.
 #[test]
-fn x15_ii_control_the_hook_runs_for_a_put_that_passes_the_checks() {
+fn x15_ii_control_the_getter_runs_for_a_put_that_passes_the_checks() {
     with_vm(|vm| {
         let log = run_put_cases(
             vm,
             "x15ii_control",
             "{}",
-            &with_to_json_hook("attempt('control', () => store.put({ a: 1 }, 5));"),
+            "attempt('control', () => store.put({ get x() { globalThis.__ran = true; return 1; } }, 5));",
         );
         assert_eq!(log, "control:ok");
-        assert!(
-            eval_bool(vm, "globalThis.__ran"),
-            "the hook runs when the clone runs"
-        );
+        assert!(eval_bool(vm, "globalThis.__ran"));
     });
 }
 
-/// C1 (this slice, not a plan entry): the clone of `add()` / `put()` can run
-/// script (an inherited `toJSON`) that deletes the database.  The store's
-/// metadata is read again after the clone, so the call returns a request that
-/// fails with `NotFoundError` (delivered as an `error` event, whose
-/// uncancelled dispatch aborts the transaction and rolls the deletion back)
-/// instead of deciding from metadata read before the clone.  Today
-/// `deleteDatabase` deletes at once on the same backend (VM-defined; plan C-3
-/// removes the route).  Wrong implementation: deciding the key check from
-/// the metadata read before the clone (no throw, a wrong request, or a
-/// `DataError` thrown from the stale decision).
-fn delete_database_during_clone(vm: &mut super::super::Vm, name: &str, method: &str) {
-    open_with_store(vm, name, "{ keyPath: 'id' }");
-    vm.eval(
-        "globalThis.__done = false;
-         const first = globalThis.__db.transaction('s', 'readwrite');
-         first.objectStore('s').put({ id: 1, v: 'old' });
-         first.oncomplete = () => { globalThis.__done = true; };",
-    )
-    .unwrap();
-    assert!(
-        eval_bool(vm, "globalThis.__done"),
-        "the first record committed"
-    );
-
-    vm.eval(
-        &r"globalThis.__log = [];
-         const tx = globalThis.__db.transaction('s', 'readwrite');
-         tx.onabort = () => globalThis.__log.push('abort');
-         const hooked = tx.objectStore('s');
-         Object.prototype.toJSON = function () {
-             delete Object.prototype.toJSON;
-             indexedDB.deleteDatabase('NAME');
-             return {};
-         };
-         try {
-             const r = hooked.METHOD({});
-             r.onsuccess = () => globalThis.__log.push('success');
-             r.onerror = () => globalThis.__log.push('error:' + r.error.name);
-             globalThis.__log.push('returned');
-         } catch (e) {
-             globalThis.__log.push('threw:' + e.name);
-         } finally {
-             delete Object.prototype.toJSON;
-         }"
-        .replace("NAME", name)
-        .replace("METHOD", method),
-    )
-    .unwrap();
-    assert_eq!(
-        eval_string(vm, "globalThis.__log.join(',')"),
-        "returned,error:NotFoundError,abort",
-        "{method}: no throw; the request fails and the transaction aborts"
-    );
-
-    // The abort rolled the deletion back: version 1, no upgrade, old record.
-    vm.eval(
-        &r"globalThis.__log2 = [];
-         const reopen = indexedDB.open('NAME');
-         reopen.onupgradeneeded = () => globalThis.__log2.push('upgradeneeded');
-         reopen.onsuccess = (e) => {
-             const db = e.target.result;
-             globalThis.__log2.push('version:' + db.version);
-             const g = db.transaction('s').objectStore('s').get(1);
-             g.onsuccess = () => globalThis.__log2.push('old:' + g.result.v);
-         };"
-        .replace("NAME", name),
-    )
-    .unwrap();
-    assert_eq!(
-        eval_string(vm, "globalThis.__log2.join(',')"),
-        "version:1,old:old",
-        "{method}: the database survived the aborted deletion"
-    );
-}
-
+/// X15 (v): §4.5 add or put step 11 runs before the storage-format guard
+/// (`DataCloneError`, VM-defined).  Without a generator, `undefined` is a
+/// failure (§7.1) → step 11.4.1, and `{}` is an invalid key → step 11.2.
+/// The generator cases pass step 11 and meet the guard; the spec stores all
+/// three (a generated, a Date and a binary key) — an existing defect, slot
+/// `#11-idb-structured-clone-storage`, not a core expectation.
 #[test]
-fn c1_put_after_a_clone_that_deletes_the_database_fails_with_not_found() {
-    with_vm(|vm| delete_database_during_clone(vm, "c1put", "put"));
-}
-
-#[test]
-fn c1_add_after_a_clone_that_deletes_the_database_fails_with_not_found() {
-    with_vm(|vm| delete_database_during_clone(vm, "c1add", "add"));
-}
-
-/// X15 (v) (C-1 pin, base): the storage-format guard (DataCloneError) runs
-/// BEFORE step 11, so these values are DataCloneError today.  C-2 moves the
-/// guard after step 11: the first two become `DataError`; the generator cases
-/// stay DataCloneError (spec expects success — existing defect, slots
-/// `#11-idb-structured-clone-storage` and `#11-idb-binary-key`, not a core
-/// expectation).
-#[test]
-fn x15_v_storage_guard_precedes_step_11_in_base() {
+fn x15_v_step_11_precedes_the_storage_guard() {
     with_vm(|vm| {
         let log = run_put_cases(
             vm,
@@ -362,7 +219,7 @@ fn x15_v_storage_guard_precedes_step_11_in_base() {
             "attempt('undef', () => store.put({ id: undefined }));
              attempt('invalid_nan', () => store.put({ id: {}, x: NaN }));",
         );
-        assert_eq!(log, "undef:DataCloneError,invalid_nan:DataCloneError");
+        assert_eq!(log, "undef:DataError,invalid_nan:DataError");
 
         let log = run_put_cases(
             vm,
@@ -379,74 +236,10 @@ fn x15_v_storage_guard_precedes_step_11_in_base() {
     });
 }
 
-/// Open `name` at each `(version)` in one task and log every event as
-/// `<tag>:<event>` in delivery order.
-fn open_sequence(vm: &mut super::super::Vm, name: &str, versions: &[u32]) -> String {
-    let opens = versions
-        .iter()
-        .enumerate()
-        .map(|(i, v)| {
-            format!(
-                "{{ const o = indexedDB.open('{name}', {v});
-                   o.onupgradeneeded = () => globalThis.__log.push('{i}:upgradeneeded');
-                   o.onsuccess = () => globalThis.__log.push('{i}:success');
-                   o.onerror = (e) => {{ globalThis.__log.push('{i}:error:' + o.error.name); e.preventDefault(); }}; }}"
-            )
-        })
-        .collect::<Vec<_>>()
-        .concat();
-    vm.eval(&format!("globalThis.__log = []; {opens}")).unwrap();
-    eval_string(vm, "globalThis.__log.join(',')")
-}
-
-/// X16 (i) (C-1 pin): `open('n', 3)` then `open('n', 2)` in one task.  Base:
-/// the first open writes version 3 before its `BEGIN`, so the second open
-/// decides VersionError at its call site and its error event is delivered
-/// BEFORE the first open's success (after the first open's `upgradeneeded`,
-/// whose task was queued first).  C-2 flips the order: the second open is
-/// decided after the first upgrade finishes (error after the first success).
-#[test]
-fn x16_i_second_open_decides_before_the_first_upgrade_finishes() {
-    with_vm(|vm| {
-        let log = open_sequence(vm, "x16i", &[3, 2]);
-        assert_eq!(
-            log, "0:upgradeneeded,1:error:VersionError,0:success",
-            "base: the second open's VersionError precedes the first success"
-        );
-    });
-}
-
-/// X16 (ii) (C-1 pin): the database exists at version 3 (created, then the
-/// connection closed); `open('n', 4)` twice in one task.  Base: the second
-/// open reads the version the first already wrote (autocommit, before its
-/// `BEGIN`) and succeeds without an upgrade while the first upgrade is still
-/// running — it does not wait (§5.1 step 3).  Records the event order; C-2
-/// makes the second success follow the first.
-#[test]
-fn x16_ii_second_open_of_same_version_does_not_wait_for_the_first_upgrade() {
-    with_vm(|vm| {
-        vm.eval(
-            "globalThis.__created = false;
-             const create = indexedDB.open('x16ii', 3);
-             create.onsuccess = (e) => {
-                 e.target.result.close();
-                 globalThis.__created = true;
-             };",
-        )
-        .unwrap();
-        assert!(eval_bool(vm, "globalThis.__created"), "version 3 created");
-        let log = open_sequence(vm, "x16ii", &[4, 4]);
-        assert_eq!(
-            log, "0:upgradeneeded,1:success,0:success",
-            "base: the second success is delivered during the first upgrade"
-        );
-    });
-}
-
 #[test]
 fn sequence_binding_store_names_use_iterator_and_deduplicate() {
     with_vm(|vm| {
-        open_with_store(vm, "sequence_scope", "{}");
+        open_stores(vm, "sequence_scope", "['s', {}]");
         assert!(eval_bool(
             vm,
             "let reads=0;
@@ -454,7 +247,7 @@ fn sequence_binding_store_names_use_iterator_and_deduplicate() {
              Object.defineProperty(names, Symbol.iterator, {get() {
                  reads++; return function(){return ['s','s'].values();};
              }});
-             const tx=__db.transaction(names);
+             const tx=sequence_scope.transaction(names);
              reads===1 && tx.objectStoreNames.length===1 && tx.objectStoreNames[0]==='s';"
         ));
     });
@@ -463,12 +256,12 @@ fn sequence_binding_store_names_use_iterator_and_deduplicate() {
 #[test]
 fn sequence_binding_transaction_rechecks_connection_after_conversion() {
     with_vm(|vm| {
-        open_with_store(vm, "sequence_reentry", "{}");
+        open_stores(vm, "sequence_reentry", "['s', {}]");
         assert!(eval_bool(
             vm,
-            "const names={[Symbol.iterator](){ __db.close(); return ['s'].values(); }};
+            "const names={[Symbol.iterator](){ sequence_reentry.close(); return ['s'].values(); }};
              let err;
-             try { __db.transaction(names); } catch(e) {err=e;}
+             try { sequence_reentry.transaction(names); } catch(e) {err=e;}
              err.name==='InvalidStateError';"
         ));
     });
@@ -477,16 +270,16 @@ fn sequence_binding_transaction_rechecks_connection_after_conversion() {
 #[test]
 fn sequence_binding_transaction_mode_error_order() {
     with_vm(|vm| {
-        open_with_store(vm, "mode_order", "{}");
+        open_stores(vm, "mode_order", "['s', {}]");
         let errors = eval_string(
             vm,
             "function error(names,mode){
-                 try { __db.transaction(names,mode); } catch(e) { return e.name; }
+                 try { mode_order.transaction(names,mode); } catch(e) { return e.name; }
              }
              const results = [error([], 'versionchange'),
                               error('missing', 'versionchange'),
                               error('s', 'versionchange')];
-             __db.close();
+             mode_order.close();
              results.push(error('s','versionchange'), error('s','bogus'));
              results.join();",
         );
@@ -494,5 +287,661 @@ fn sequence_binding_transaction_mode_error_order() {
             errors,
             "InvalidAccessError,NotFoundError,TypeError,InvalidStateError,TypeError"
         );
+    });
+}
+
+/// X16: open requests for one name are decided one at a time (§5.1 step 3), so
+/// each reads the version (steps 4 and 7) that the one before it left.
+#[test]
+fn x16_an_open_is_decided_after_the_upgrade_before_it() {
+    with_vm(|vm| {
+        open_stores(vm, "x16", "'s'");
+        let open_twice = |versions: [u32; 2]| {
+            format!(
+                "{versions:?}.forEach((version, i) => {{
+                     const o = watch(i, indexedDB.open('n', version));
+                     o.addEventListener('success', () => o.result.close());
+                 }});"
+            )
+        };
+        assert_eq!(
+            run_logged(vm, &open_twice([3, 2])),
+            "0:upgradeneeded 0,0:success,1:error VersionError"
+        );
+        let backend = backend(vm);
+        assert_eq!(backend.get_version("n").unwrap(), Some(3));
+        assert_eq!(
+            run_logged(vm, &open_twice([4, 4])),
+            "0:upgradeneeded 3,0:success,1:success"
+        );
+    });
+}
+
+/// Runs tasks one by one and checks, as long as the transaction on `first` has
+/// not finished, that the one on `second` has not been started.
+fn assert_waits(vm: &mut Vm, first: &str, second: &str) {
+    let mut checked = 0;
+    while vm.inner.run_next_task() {
+        if txn_on(vm, first).state != IdbTxnState::Finished {
+            assert_eq!(txn_on(vm, second).start, StartStage::Waiting);
+            checked += 1;
+        }
+    }
+    assert!(checked > 1, "control: the first one took some tasks");
+}
+
+/// X2, X3: two transactions that could overlap in time by the constraints of
+/// §2.7.2 (disjoint scopes; two readers) still run one after the other, which
+/// it allows ("Implementations may impose additional constraints"): the backend
+/// is one connection, with one transaction at a time.
+#[test]
+fn x2_x3_transactions_without_a_conflict_are_serial_too() {
+    for (mode, first, second, op) in [
+        ("readwrite", "['s1']", "['s2']", "put('v', 1)"),
+        ("readonly", "['s1', 's2']", "['s2']", "count()"),
+    ] {
+        with_vm(|vm| {
+            open_stores(vm, "x2", "'s1', 's2'");
+            call_only(
+                vm,
+                &format!(
+                    "const a = watch('a', x2.transaction({first}, '{mode}'));
+                     watch('a-op', a.objectStore('s1').{op});
+                     const b = watch('b', x2.transaction({second}, '{mode}'));
+                     watch('b-op', b.objectStore('s2').{op});"
+                ),
+            );
+            assert_waits(vm, "s1", "s2");
+            assert_eq!(
+                logged(vm),
+                "a-op:success,a:complete,b-op:success,b:complete",
+                "{mode}"
+            );
+        });
+    }
+}
+
+/// X5: a transaction can be aborted before it has started (§2.7.1 step 4); its
+/// requests get their `AbortError` (§5.5 step 6), and the others go on.
+#[test]
+fn x5_a_waiting_transaction_can_be_aborted() {
+    with_vm(|vm| {
+        open_stores(vm, "x5", "'s'");
+        let log = call_logged(
+            vm,
+            "const a = watch('a', x5.transaction('s', 'readwrite'));
+             watch('a-put', a.objectStore('s').put('a', 1));
+             const b = watch('b', x5.transaction('s', 'readwrite'));
+             watch('b-put', b.objectStore('s').put('b', 2));
+             b.abort();
+             const c = watch('c', x5.transaction('s', 'readwrite'));
+             const keys = watch('c-keys', c.objectStore('s').getAllKeys());
+             keys.addEventListener('success', () => log(keys.result.join('+')));",
+        );
+        assert_eq!(
+            log,
+            "b-put:error AbortError,b:abort,a-put:success,a:complete,c-keys:success,1,c:complete"
+        );
+    });
+}
+
+/// X6: a transaction without requests commits without having started: there is
+/// nothing to wait for (§5.4 step 2.1) and nothing to write.
+#[test]
+fn x6_an_empty_transaction_completes_without_a_start() {
+    for (commit, expected) in [
+        ("", "a-put:success,b:complete,a:complete"),
+        ("b.commit();", "b:complete,a-put:success,a:complete"),
+    ] {
+        with_vm(|vm| {
+            open_stores(vm, "x6", "'s1', 's2'");
+            call_only(
+                vm,
+                &format!(
+                    "const a = watch('a', x6.transaction('s1', 'readwrite'));
+                     watch('a-put', a.objectStore('s1').put('v', 1));
+                     const b = watch('b', x6.transaction('s2', 'readwrite')); {commit}"
+                ),
+            );
+            assert!(vm.inner.run_next_task());
+            assert!(!txn_on(vm, "s2").start.has_begun());
+            let done = vm
+                .inner
+                .pending_tasks
+                .iter()
+                .filter(|t| matches!(t, PendingTask::IdbCommitDone { .. }))
+                .count();
+            assert_eq!(done, 1, "one `complete` is queued for b");
+            assert_eq!(finish(vm), expected);
+        });
+    }
+}
+
+/// X6, with nothing holding the backend: the start of an empty transaction is
+/// queued before the checkpoint commits it (§2.7.1 steps 2 and 5), and then
+/// does nothing.
+#[test]
+fn x6_a_queued_start_of_a_committed_transaction_does_nothing() {
+    with_vm(|vm| {
+        open_stores(vm, "x6n", "'s1', 's2'");
+        call_only(
+            vm,
+            "watch('a', x6n.transaction('s1', 'readwrite'));
+             const b = watch('b', x6n.transaction('s2', 'readwrite'));
+             watch('b-put', b.objectStore('s2').put('v', 1));",
+        );
+        assert!(start_queued(vm));
+        assert_eq!(txn_on(vm, "s1").start, StartStage::StartQueued);
+        vm.inner.drain_microtasks();
+        assert_eq!(txn_on(vm, "s1").state, IdbTxnState::Committing);
+        assert!(vm.inner.run_next_task());
+        let a = txn_on(vm, "s1");
+        assert!(a.backend_txn.is_none() && !a.start.has_begun());
+        assert_eq!(finish(vm), "a:complete,b-put:success,b:complete");
+    });
+}
+
+/// The empty transactions of one task complete in the order they were made
+/// (VM-defined: §2.7.1 states no order for the cleanup).  Enough of them that
+/// hash order does not pass for it.
+#[test]
+fn empty_transactions_of_one_task_complete_in_creation_order() {
+    with_vm(|vm| {
+        open_stores(vm, "order", "'s'");
+        let log = run_logged(
+            vm,
+            "for (const tag of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'])
+                 watch(tag, order.transaction('s', 'readwrite'));",
+        );
+        assert_eq!(
+            log,
+            "a:complete,b:complete,c:complete,d:complete,e:complete,f:complete,g:complete,h:complete"
+        );
+    });
+}
+
+/// X8: a waiting transaction that nothing else refers to is kept, with its
+/// requests, until it has run (§2.7.1: it is live from its creation).
+#[test]
+fn x8_a_waiting_transaction_survives_a_collection() {
+    with_vm(|vm| {
+        open_stores(vm, "x8", "'s'");
+        call_only(
+            vm,
+            "x8.transaction('s', 'readwrite').objectStore('s').put('a', 1);
+             x8.transaction('s', 'readwrite').objectStore('s').put('b', 2);",
+        );
+        vm.inner.collect_garbage();
+        finish(vm);
+        let log = run_logged(
+            vm,
+            "const all = x8.transaction('s').objectStore('s').getAll();
+             all.onsuccess = () => log(all.result.join('+'));",
+        );
+        assert_eq!(log, "a+b");
+    });
+}
+
+/// X9: the next start is queued by the checkpoint after the task in which the
+/// transaction finishes, not after the one that commits it: until `complete` it
+/// is committing (§5.4 step 2.5).  No transaction is new in that checkpoint.
+#[test]
+fn x9_the_next_start_is_queued_by_a_checkpoint() {
+    for listener in ["", "a.oncomplete = () => log('complete');"] {
+        with_vm(|vm| {
+            open_stores(vm, "x9", "'s1', 's2'");
+            call_only(
+                vm,
+                &format!(
+                    "const a = x9.transaction('s1', 'readwrite'); {listener}
+                     a.objectStore('s1').put('v', 1);
+                     x9.transaction('s2', 'readwrite').objectStore('s2').put('v', 1);"
+                ),
+            );
+            for (task, state) in [
+                ("start", IdbTxnState::Inactive),
+                ("delivery", IdbTxnState::Committing),
+            ] {
+                assert!(vm.inner.run_next_task());
+                assert_eq!(txn_on(vm, "s1").state, state, "after the {task}");
+                assert!(!start_queued(vm), "after the {task}");
+            }
+            assert!(vm
+                .inner
+                .idb_transaction_states
+                .values()
+                .all(|t| !t.cleanup_pending));
+            assert!(vm.inner.run_next_task());
+            assert_eq!(txn_on(vm, "s1").state, IdbTxnState::Finished);
+            assert!(start_queued(vm), "after `complete`");
+            let b = txn_on(vm, "s2");
+            assert!(b.start == StartStage::StartQueued && b.backend_txn.is_none());
+            finish(vm);
+            assert_eq!(txn_on(vm, "s2").state, IdbTxnState::Finished);
+        });
+    }
+}
+
+/// X11: `commit()` before the start: the requests placed so far still run.
+#[test]
+fn x11_a_waiting_transaction_can_be_committed() {
+    with_vm(|vm| {
+        open_stores(vm, "x11", "'s'");
+        let log = call_logged(
+            vm,
+            "const a = watch('a', x11.transaction('s', 'readwrite'));
+             watch('a-put', a.objectStore('s').put('v', 1));
+             const b = watch('b', x11.transaction('s', 'readwrite'));
+             watch('b-put', b.objectStore('s').put('w', 2));
+             b.commit();",
+        );
+        assert_eq!(log, "a-put:success,a:complete,b-put:success,b:complete");
+        let keys = run_logged(
+            vm,
+            "const keys = x11.transaction('s').objectStore('s').getAllKeys();
+             keys.onsuccess = () => log(keys.result.join('+'));",
+        );
+        assert_eq!(keys, "1+2");
+    });
+}
+
+/// X12: a transaction left without a request is committed in the checkpoint
+/// after its creation (§2.7.1 step 5), so before any later task sees it.
+#[test]
+fn x12_an_empty_sibling_is_committed_before_a_later_task() {
+    with_vm(|vm| {
+        open_stores(vm, "x12", "'s1', 's2'");
+        let log = call_logged(
+            vm,
+            "const a = watch('a', x12.transaction('s1', 'readwrite'));
+             const b = watch('b', x12.transaction('s2', 'readwrite'));
+             watch('b-put', b.objectStore('s2').put('v', 1)).addEventListener('success', () => {
+                 try { a.objectStore('s1'); log('usable'); } catch (e) { log(e.name); }
+             });",
+        );
+        assert_eq!(log, "a:complete,b-put:success,InvalidStateError,b:complete");
+    });
+}
+
+/// X14: a cursor opened on a waiting transaction reads at the start, so it
+/// finds what the transaction before it wrote (§2.7.1: "Until the transaction is
+/// started the implementation must not execute these requests").
+#[test]
+fn x14_a_waiting_cursor_reads_after_the_start() {
+    with_vm(|vm| {
+        open_stores(vm, "x14", "'s'");
+        call_only(
+            vm,
+            "x14.transaction('s', 'readwrite').objectStore('s').put(1, 'k');
+             const open = x14.transaction('s').objectStore('s').openCursor();
+             open.onsuccess = () => log(open.result && open.result.key + '=' + open.result.value);",
+        );
+        let positions: Vec<_> = vm
+            .inner
+            .idb_cursor_states
+            .values()
+            .map(|c| c.backend.current().is_some())
+            .collect();
+        assert_eq!(positions, [false]);
+        assert_eq!(finish(vm), "k=1");
+    });
+}
+
+/// X15 (iii): the checks of add or put that throw (§4.5 steps 6 and 11.4.1) do
+/// so at the call when the transaction waits too, and place no request.
+#[test]
+fn x15_iii_a_data_error_is_synchronous_while_waiting() {
+    with_vm(|vm| {
+        open_stores(vm, "x15", "['s', { keyPath: 'id' }]");
+        call_only(
+            vm,
+            "globalThis.ran = 'getter not run';
+             const attempt = (f) => { try { f(); log('no throw'); } catch (e) { log(e.name); } };
+             x15.transaction('s', 'readwrite').objectStore('s').put({ id: 1 });
+             const s = x15.transaction('s', 'readwrite').objectStore('s');
+             attempt(() => s.put({}));
+             attempt(() => s.put({ get x() { ran = 'ran'; throw 1; } }, 5));
+             log(ran);",
+        );
+        assert_eq!(logged(vm), "DataError,DataError,getter not run");
+        let placed: usize = vm
+            .inner
+            .idb_transaction_states
+            .values()
+            .filter(|t| t.state != IdbTxnState::Finished)
+            .map(|t| t.request_list.len())
+            .sum();
+        assert_eq!(placed, 1, "the request of the first transaction only");
+    });
+}
+
+fn waiting_requests(vm: &Vm) -> Vec<ObjectId> {
+    vm.inner
+        .idb_request_states
+        .iter()
+        .filter_map(|(id, r)| (r.pending_op.is_some() || r.conn_queue.is_some()).then_some(*id))
+        .collect()
+}
+
+/// X10 and Y13: what a replacement of the backend leaves of `waiting` requests,
+/// and of the one task queued for them: nothing that touches the new `backend`.
+fn assert_replaced(vm: &mut Vm, backend: &IdbBackend, waiting: &[ObjectId]) {
+    assert!(vm.inner.idb_transaction_states.is_empty());
+    for id in waiting {
+        let request = &vm.inner.idb_request_states[id];
+        assert_eq!(request.ready_state, IdbReadyState::Done);
+        assert!(request.error.is_some());
+        assert!(request.pending_op.is_none() && request.conn_queue.is_none());
+    }
+    assert_eq!(vm.inner.pending_tasks.len(), 1, "control: a task is left");
+    assert!(vm.inner.run_next_task());
+    assert!(vm.inner.pending_tasks.is_empty());
+    assert!(backend.conn().is_autocommit());
+    assert_eq!(logged(vm), "", "no event");
+
+    vm.inner.collect_garbage();
+    for id in waiting {
+        assert!(
+            !vm.inner.idb_request_states.contains_key(id),
+            "kept: {id:?}"
+        );
+    }
+
+    open_stores(vm, "c", "'s'");
+    let log = run_logged(
+        vm,
+        "const t = watch('t', c.transaction('s', 'readwrite'));
+         watch('put', t.objectStore('s').put('v', 1));",
+    );
+    assert_eq!(log, "put:success,t:complete");
+}
+
+/// X10 and Y13: gives `vm` a new backend while `count` requests wait, and checks
+/// what that leaves.  `deleted` is the database that a waiting deletion names:
+/// it is gone from the old backend at once, and one of that name in the new
+/// backend stays.
+pub(super) fn replace_backend(vm: &mut Vm, count: usize, deleted: Option<&str>) {
+    let waiting = waiting_requests(vm);
+    assert_eq!(waiting.len(), count, "control");
+    let old = backend(vm);
+    let new = Rc::new(IdbBackend::open_in_memory().unwrap());
+    if let Some(name) = deleted {
+        create_version(&new, name, 1);
+    }
+    vm.install_idb_backend(new.clone());
+    if let Some(name) = deleted {
+        assert_eq!(old.get_version(name).unwrap(), None);
+    }
+    assert_replaced(vm, &new, &waiting);
+    if let Some(name) = deleted {
+        assert_eq!(new.get_version(name).unwrap(), Some(1));
+    }
+}
+
+/// X10 (a): a start that was queued for the old backend.
+#[test]
+fn x10_a_a_queued_start_does_not_reach_a_new_backend() {
+    with_vm(|vm| {
+        open_stores(vm, "x10", "'s'");
+        call_only(
+            vm,
+            "for (const tag of ['t', 'b']) {
+                 watch(tag, x10.transaction('s', 'readwrite').objectStore('s').put('v', tag));
+             }",
+        );
+        assert!(start_queued(vm));
+        let mut starts: Vec<_> = vm
+            .inner
+            .idb_transaction_states
+            .values()
+            .filter(|t| t.state != IdbTxnState::Finished)
+            .map(|t| (t.seq, t.start))
+            .collect();
+        starts.sort_by_key(|(seq, _)| *seq);
+        let starts: Vec<_> = starts.into_iter().map(|(_, start)| start).collect();
+        assert_eq!(starts, [StartStage::StartQueued, StartStage::Waiting]);
+        replace_backend(vm, 2, None);
+    });
+}
+
+/// X10 (b): a deletion queued for the old backend happens there, at the
+/// replacement (VM-defined), and not in the new one.  An open behind it is
+/// never decided.
+#[test]
+fn x10_b_a_queued_deletion_does_not_reach_a_new_backend() {
+    with_vm(|vm| {
+        open_stores(vm, "x10", "'s'");
+        create_version(&backend(vm), "m", 1);
+        call_only(
+            vm,
+            "watch('delete', indexedDB.deleteDatabase('m')); watch('open', indexedDB.open('m', 1));",
+        );
+        assert!(matches!(
+            vm.inner.pending_tasks.front(),
+            Some(PendingTask::IdbDeleteStep { .. })
+        ));
+        replace_backend(vm, 2, Some("m"));
+    });
+}
+
+/// X10 (d): a deletion that waits for a started transaction happens after its
+/// rollback, which would otherwise undo it.
+#[test]
+fn x10_d_a_waiting_deletion_happens_in_the_old_backend() {
+    with_vm(|vm| {
+        open_stores(vm, "x10", "'s'");
+        let old = backend(vm);
+        create_version(&old, "m", 1);
+        call_only(
+            vm,
+            "x10.transaction('s', 'readwrite').objectStore('s').put('v', 1);
+             watch('delete', indexedDB.deleteDatabase('m'));",
+        );
+        assert!(vm.inner.run_next_task());
+        let one = IdbKey::Number(1.0);
+        let stored = || elidex_indexeddb::ops::get(&old, "x10", "s", &one).unwrap();
+        assert!(stored().is_some() && !old.conn().is_autocommit(), "control");
+        replace_backend(vm, 1, Some("m"));
+        assert_eq!(stored(), None);
+    });
+}
+
+/// X17: open requests that wait are kept though script holds none of them and
+/// no task or transaction refers to them.
+#[test]
+fn x17_waiting_open_requests_survive_a_collection() {
+    with_vm(|vm| {
+        open_stores(vm, "x17", "'s'");
+        create_version(&backend(vm), "n", 1);
+        call_only(
+            vm,
+            "watch('put', x17.transaction('s', 'readwrite').objectStore('s').put('v', 1));
+             watch('delete', indexedDB.deleteDatabase('n'));
+             watch('open', indexedDB.open('n', 1));",
+        );
+        vm.inner.collect_garbage();
+        assert_eq!(
+            finish(vm),
+            "put:success,delete:success,open:upgradeneeded 0,open:success"
+        );
+    });
+}
+
+/// X18 (i), (ii): the backend goes on to the next one after a deletion, whether
+/// it succeeds or fails.
+#[test]
+fn x18_a_deletion_gives_the_backend_back() {
+    for fails in [false, true] {
+        with_vm(|vm| {
+            open_stores(vm, "x18", "'s'");
+            let backend = backend(vm);
+            create_version(&backend, "n", 1);
+            call_only(
+                vm,
+                "watch('delete', indexedDB.deleteDatabase('n'));
+                 const t = watch('t', x18.transaction('s', 'readwrite'));
+                 watch('put', t.objectStore('s').put('v', 1));",
+            );
+            if fails {
+                // Now: earlier, the deletion would fail before it waits.
+                let sql = "DROP TABLE _idb_meta";
+                backend.conn().execute_batch(sql).unwrap();
+            }
+            assert_eq!(txn_on(vm, "s").start, StartStage::Waiting);
+            assert!(vm.inner.run_next_task());
+            assert!(waiting_requests(vm).len() == 1, "the put only");
+            assert_eq!(txn_on(vm, "s").start, StartStage::StartQueued);
+            let log = finish(vm);
+            if fails {
+                assert!(log.starts_with("delete:error UnknownError,"), "{log}");
+                assert_eq!(txn_on(vm, "s").state, IdbTxnState::Finished);
+            } else {
+                assert_eq!(log, "delete:success,put:success,t:complete");
+            }
+        });
+    }
+}
+
+/// X18 (iii): an upgrade that cannot begin fails the open, and does not keep the
+/// name or the backend.  §5.1 step 10.8 gives `AbortError` for an aborted
+/// upgrade; VM-defined: for one that could not begin, the VM reports the
+/// backend's error.
+#[test]
+fn x18_an_upgrade_that_cannot_begin_gives_the_backend_back() {
+    with_vm(|vm| {
+        open_stores(vm, "x18", "'s'");
+        let backend = backend(vm);
+        call_only(vm, "watch('open', indexedDB.open('n', 1));");
+        let mut held = hold_backend(&backend);
+        let log = finish(vm);
+        assert_eq!(log, "open:error UnknownError");
+        assert!(vm
+            .inner
+            .idb_transaction_states
+            .values()
+            .all(|t| t.state == IdbTxnState::Finished));
+        held.abort(backend.conn()).unwrap();
+        let log = run_logged(vm, "watch('open', indexedDB.open('n', 1));");
+        assert_eq!(log, "open:upgradeneeded 0,open:success");
+    });
+}
+
+/// X27: requests recorded on a waiting transaction, held by nothing else, and
+/// the cursor of one, survive a collection at any allocation of the start.
+#[test]
+fn x27_recorded_requests_survive_a_collection_during_the_start() {
+    let waits = |t: &IdbTransactionState| t.start == StartStage::Waiting;
+    let k = sweep_allocations(|vm, k| {
+        open_stores(vm, "x27", "'s1', 's2'");
+        call_only(
+            vm,
+            "x27.transaction('s1', 'readwrite').objectStore('s1').put('v', 1);
+                 const s = x27.transaction('s2', 'readwrite').objectStore('s2');
+                 watch('put', s.put({ a: [1] }, [1, ['k']]));
+                 const cursor = watch('cursor', s.openCursor());
+                 cursor.addEventListener('success', (e) => log(JSON.stringify(
+                     [e.target.result.key, e.target.result.value])));
+                 const all = watch('all', s.getAll());
+                 all.addEventListener('success', (e) => log(JSON.stringify(e.target.result)));",
+        );
+        while waits(txn_on(vm, "s2")) {
+            assert!(vm.inner.run_next_task());
+        }
+        arm_gc_at_alloc(vm, k);
+        assert!(vm.inner.run_next_task());
+        assert!(txn_on(vm, "s2").start.has_begun(), "control");
+        let fired = armed_gc_fired(vm, k);
+        assert_eq!(
+            finish(vm),
+            r#"put:success,cursor:success,[[1,["k"]],{"a":[1]}],all:success,[{"a":[1]}]"#,
+            "k = {k}"
+        );
+        fired
+    });
+    assert!(k > 3, "control: the start allocates");
+}
+
+/// X28 (i): a deletion comes after the transactions made before it, which also
+/// keep the closed connection open (§5.2 step 3, §5.3 step 9).
+#[test]
+fn x28_a_deletion_waits_for_an_earlier_transaction() {
+    with_vm(|vm| {
+        open_stores(vm, "x28", "'s'");
+        let log = call_logged(
+            vm,
+            "const t = watch('t', x28.transaction('s', 'readwrite'));
+             watch('put', t.objectStore('s').put('v', 1));
+             x28.close();
+             watch('delete', indexedDB.deleteDatabase('x28'));",
+        );
+        assert_eq!(log, "put:success,t:complete,delete:success");
+        let log = run_logged(vm, "watch('open', indexedDB.open('x28', 1));");
+        assert_eq!(log, "open:upgradeneeded 0,open:success");
+    });
+}
+
+/// X28 (ii): also a deletion asked for by script that the clone of the value
+/// runs (§4.5 add or put step 10): the request being made is on a transaction
+/// that exists already.  The put runs in a transaction that a task starts
+/// (§2.7.1 step 2), and the deletion is asked for with an open request
+/// (§2.8.1).
+#[test]
+fn x28_a_deletion_during_the_clone_waits_for_the_transaction() {
+    for method in ["put", "add"] {
+        with_vm(|vm| {
+            open_stores(vm, "x28", "['s', { keyPath: 'id' }]");
+            let log = call_logged(
+                vm,
+                &format!(
+                    "const t = watch('t', x28.transaction('s', 'readwrite'));
+                     const value = {{ id: 1, get x() {{
+                         watch('delete', indexedDB.deleteDatabase('x28')); return 1; }} }};
+                     watch('{method}', t.objectStore('s').{method}(value));
+                     x28.close();"
+                ),
+            );
+            assert_eq!(log, format!("{method}:success,t:complete,delete:success"));
+            let backend = backend(vm);
+            assert_eq!(backend.get_version("x28").unwrap(), None);
+        });
+    }
+}
+
+/// A checkpoint looks through the requests only while an open request waits:
+/// otherwise each of n deliveries would look at n requests.
+#[test]
+fn requests_are_not_searched_when_no_open_request_waits() {
+    with_vm(|vm| {
+        open_stores(vm, "many", "'s'");
+        call_only(
+            vm,
+            "watch('put', many.transaction('s', 'readwrite').objectStore('s').put('v', 1));
+             watch('b', many.transaction('s', 'readwrite').objectStore('s').put('v', 2));
+             indexedDB.deleteDatabase('absent');",
+        );
+        assert_eq!(vm.inner.idb_conn_queue_bound, 1, "control");
+        vm.inner.drain_microtasks();
+        assert_eq!(vm.inner.idb_conn_queue_bound, 0);
+        assert_eq!(finish(vm), "put:success,b:success");
+    });
+}
+
+/// Likewise during an upgrade, whose own open request is still in its queue: it
+/// is found through the transaction.
+#[test]
+fn requests_are_not_searched_during_an_upgrade() {
+    with_vm(|vm| {
+        open_stores(vm, "many", "'s'");
+        call_only(
+            vm,
+            "watch('0', indexedDB.open('n', 1)); watch('1', indexedDB.open('n', 1));",
+        );
+        assert_eq!(vm.inner.conn_queue_requests().len(), 2, "control");
+        // Too low, to see that there is no search: it would find the second.
+        vm.inner.idb_conn_queue_bound = 1;
+        assert_eq!(vm.inner.conn_queue_requests().len(), 1);
+        vm.inner.idb_conn_queue_bound = 2;
+        assert_eq!(finish(vm), "0:upgradeneeded 0,0:success,1:success");
+        assert_eq!(vm.inner.idb_conn_queue_bound, 0);
     });
 }

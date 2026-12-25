@@ -9,27 +9,9 @@ use super::coerce::{abstract_eq, strict_eq, to_boolean, to_number, typeof_str};
 use super::coerce_ops::{op_bitnot, op_neg, op_not, op_pos, op_void, BitwiseOp, NumericBinaryOp};
 use super::dispatch_iter::{CloseCompletion, DelegateStep};
 use super::frame::{FrameKind, HandlerEntry};
-use super::ops::{parse_array_index_u16, try_as_array_index};
-use super::value::{
-    FrameCompletion, GeneratorStatus, JsValue, ObjectId, ObjectKind, PropertyKey, VmError,
-};
+use super::global_env::GlobalReference;
+use super::value::{FrameCompletion, GeneratorStatus, JsValue, VmError};
 use super::VmInner;
-
-/// ECMA-262 §13.5.1.2 Runtime Semantics: Evaluation, `UnaryExpression : delete
-/// UnaryExpression` step 4.f: strict-mode TypeError message when `[[Delete]]`
-/// returns `false`.
-const NON_CONFIGURABLE_DELETE_MSG: &str = "Cannot delete property: property is not configurable";
-
-/// ECMA-262 §13.5.1.2 `UnaryExpression : delete UnaryExpression` step 4.c
-/// `? ToObject(ref.[[Base]])`.  Null/undefined throw TypeError (via ToObject);
-/// other primitives are boxed to their wrapper so their `[[Delete]]` applies to
-/// the (temporary) wrapper.
-fn resolve_delete_base(vm: &mut VmInner, obj: JsValue) -> Result<super::value::ObjectId, VmError> {
-    match obj {
-        JsValue::Object(id) => Ok(id),
-        _ => super::coerce::to_object(vm, obj),
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Main dispatch loop
@@ -196,56 +178,56 @@ impl VmInner {
                 // ── Global access ───────────────────────────────────
                 Op::GetGlobal => {
                     let name_idx = self.read_u32_op();
-                    let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                    if let Some(val) = self.globals.get(&name_id).copied() {
-                        self.stack.push(val);
-                    } else {
-                        // Fall back to the global object (supports accessor properties
-                        // defined via Object.defineProperty(globalThis, ...)).
-                        // Check property existence on the global object, then resolve.
-                        let global_obj = self.global_object;
-                        let pk = PropertyKey::String(name_id);
-                        if let Some(result) = super::coerce::get_property(self, global_obj, pk) {
-                            match self.resolve_property(result, JsValue::Object(global_obj)) {
-                                Ok(val) => self.stack.push(val),
-                                Err(e) => {
-                                    self.throw_error(e, entry_frame_depth)?;
-                                }
-                            }
-                        } else {
-                            let name_str = self.strings.get_utf8(name_id);
-                            let msg = format!("{name_str} is not defined");
-                            let err = VmError::reference_error(&msg);
-                            self.throw_error(err, entry_frame_depth)?;
-                        }
+                    let ic_idx = self.read_u32_op() as usize;
+                    match self.ic_get_global(func_id, name_idx, ic_idx) {
+                        Ok(val) => self.stack.push(val),
+                        Err(e) => self.throw_error(e, entry_frame_depth)?,
                     }
                 }
                 Op::SetGlobal => {
                     let name_idx = self.read_u32_op();
-                    let name_id = self.constant_to_string_id(func_id, name_idx)?;
+                    let ic_idx = self.read_u32_op() as usize;
                     let val = self.peek()?;
-                    // §8.1.1.2.5: assigning to an undeclared binding throws
-                    // ReferenceError.
-                    let exists_on_global = {
-                        let pk = PropertyKey::String(name_id);
-                        self.globals.contains_key(&name_id)
-                            || super::coerce::get_property(self, self.global_object, pk).is_some()
-                    };
-                    if exists_on_global {
-                        // Delegate to set_property_val, which invokes any
-                        // accessor setter on globalThis and syncs the
-                        // globals HashMap only on a DataWritten outcome.
-                        let global_obj = self.global_object;
-                        if let Err(e) =
-                            self.set_property_val(JsValue::Object(global_obj), name_id, val)
-                        {
-                            self.throw_error(e, entry_frame_depth)?;
+                    if let Err(e) = self.ic_set_global(func_id, name_idx, ic_idx, val) {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
+                Op::ResolveGlobal => {
+                    let name_idx = self.read_u32_op();
+                    let ic_idx = self.read_u32_op() as usize;
+                    match self.ic_resolve_global(func_id, name_idx, ic_idx) {
+                        Ok(reference) => self.stack.push(reference.to_stack_value()),
+                        Err(e) => self.throw_error(e, entry_frame_depth)?,
+                    }
+                }
+                Op::SetGlobalRef => {
+                    let name_idx = self.read_u32_op();
+                    let ic_idx = self.read_u32_op() as usize;
+                    // The value stays on the stack, a root, while a setter runs.
+                    let value = self.peek()?;
+                    let below = self.stack.len().checked_sub(2);
+                    let reference = below
+                        .and_then(|at| GlobalReference::from_stack_value(self.stack[at]))
+                        .ok_or_else(|| VmError::internal("no reference under the value"))?;
+                    match self.ic_set_global_ref(func_id, name_idx, ic_idx, reference, value) {
+                        Ok(()) => {
+                            self.pop()?;
+                            self.pop()?;
+                            self.stack.push(value);
                         }
-                    } else {
-                        let name_str = self.strings.get_utf8(name_id);
-                        let msg = format!("{name_str} is not defined");
-                        let err = VmError::reference_error(&msg);
-                        self.throw_error(err, entry_frame_depth)?;
+                        Err(e) => self.throw_error(e, entry_frame_depth)?,
+                    }
+                }
+                Op::InitializeGlobalBinding => {
+                    let name_idx = self.read_u32_op();
+                    let name = self.constant_to_string_id(func_id, name_idx)?;
+                    let value = self.peek()?;
+                    self.initialize_global_binding(name, value)?;
+                }
+                Op::GlobalDeclarationInstantiation => {
+                    let table = self.read_u32_op();
+                    if let Err(e) = self.global_declaration_instantiation(func_id, table) {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
 
@@ -376,7 +358,9 @@ impl VmInner {
                     let result = match op {
                         Op::Neg => op_neg(self, a),
                         Op::Pos => op_pos(self, a),
-                        _ => self.update_numeric(a, op == Op::IncrementNumeric),
+                        _ => self
+                            .update_numeric(a, op == Op::IncrementNumeric)
+                            .map(|(_, new)| new),
                     };
                     match result {
                         Ok(r) => self.stack.push(r),
@@ -402,23 +386,11 @@ impl VmInner {
                 Op::TypeOfGlobal => {
                     let name_idx = self.read_u32_op();
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                    let val = if let Some(&v) = self.globals.get(&name_id) {
-                        v
-                    } else {
-                        // Fall back to global object (supports accessor properties).
-                        let global_obj = self.global_object;
-                        let pk = PropertyKey::String(name_id);
-                        match super::coerce::get_property(self, global_obj, pk) {
-                            Some(result) => {
-                                match self.resolve_property(result, JsValue::Object(global_obj)) {
-                                    Ok(v) => v,
-                                    Err(e) => {
-                                        self.throw_error(e, entry_frame_depth)?;
-                                        continue;
-                                    }
-                                }
-                            }
-                            None => JsValue::Undefined,
+                    let val = match self.typeof_global_binding(name_id) {
+                        Ok(val) => val,
+                        Err(e) => {
+                            self.throw_error(e, entry_frame_depth)?;
+                            continue;
                         }
                     };
                     let s = typeof_str(self, val);
@@ -445,6 +417,15 @@ impl VmInner {
                             let push_val = if prefix { new } else { old };
                             self.stack.push(JsValue::Number(push_val));
                         }
+                        Err(e) => self.throw_error(e, entry_frame_depth)?,
+                    }
+                }
+                Op::IncGlobal | Op::DecGlobal => {
+                    let name_idx = self.read_u32_op();
+                    let ic_idx = self.read_u32_op() as usize;
+                    let (inc, prefix) = (op == Op::IncGlobal, self.read_u8_op() != 0);
+                    match self.ic_update_global(func_id, name_idx, ic_idx, inc, prefix) {
+                        Ok(val) => self.stack.push(val),
                         Err(e) => self.throw_error(e, entry_frame_depth)?,
                     }
                 }
@@ -536,6 +517,16 @@ impl VmInner {
                     self.complete_inline_frame(val, entry_frame_depth)?;
                 }
                 Op::ReturnUndefined => {
+                    // The compiler emits this op only where a body ends, so
+                    // every statement has finished: the frame holds its
+                    // locals and nothing else. A value above them was left by
+                    // an expression or statement that is not balanced.
+                    debug_assert_eq!(
+                        self.stack.len() - self.frames[frame_idx].base,
+                        self.compiled_functions[func_id.0 as usize].local_count as usize,
+                        "operands left at the end of function {:?}",
+                        self.compiled_functions[func_id.0 as usize].name,
+                    );
                     if frame_idx == entry_frame_depth {
                         let return_val = match self.frames[frame_idx].kind {
                             // ECMA-262 §16.1.6 ScriptEvaluation step 13.a +
@@ -614,69 +605,16 @@ impl VmInner {
                 Op::DeleteProp => {
                     let name_idx = self.read_u32_op();
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                    let pk = PropertyKey::String(name_id);
                     let obj_val = self.pop()?;
-                    let id = match resolve_delete_base(self, obj_val) {
-                        Ok(id) => id,
-                        Err(e) => {
-                            self.throw_error(e, entry_frame_depth)?;
-                            continue;
-                        }
-                    };
-                    match self.try_delete_property(id, pk) {
-                        Ok(true) => self.stack.push(JsValue::Boolean(true)),
-                        // §13.5.1.2 step 4.f: `delete` operator throws
-                        // TypeError in strict mode when [[Delete]] returns
-                        // false.  All code is strict, so we always throw.
-                        Ok(false) => self.throw_error(
-                            VmError::type_error(NON_CONFIGURABLE_DELETE_MSG),
-                            entry_frame_depth,
-                        )?,
-                        Err(e) => self.throw_error(e, entry_frame_depth)?,
+                    if let Err(e) = self.op_delete_prop(obj_val, name_id) {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
                 Op::DeleteElem => {
                     let key = self.pop()?;
                     let obj_val = self.pop()?;
-                    let id = match resolve_delete_base(self, obj_val) {
-                        Ok(id) => id,
-                        Err(e) => {
-                            self.throw_error(e, entry_frame_depth)?;
-                            continue;
-                        }
-                    };
-                    // Resolve array index from Number or String key.
-                    let arr_idx = match key {
-                        JsValue::Number(n) => try_as_array_index(n),
-                        JsValue::String(sid) => parse_array_index_u16(self.strings.get(sid)),
-                        _ => None,
-                    };
-                    // Fast path: array element present → set to Empty.
-                    if let Some(allowed) =
-                        arr_idx.and_then(|idx| self.delete_present_dense(id, idx))
-                    {
-                        if !allowed {
-                            self.throw_error(
-                                VmError::type_error(NON_CONFIGURABLE_DELETE_MSG),
-                                entry_frame_depth,
-                            )?;
-                            continue;
-                        }
-                        self.stack.push(JsValue::Boolean(true));
-                    } else {
-                        match self
-                            .make_property_key(key)
-                            .and_then(|pk| self.try_delete_property(id, pk))
-                        {
-                            Ok(true) => self.stack.push(JsValue::Boolean(true)),
-                            // §13.5.1.2 step 4.f: strict-mode throw when
-                            // [[Delete]] returns false.
-                            Ok(false) => self.throw_error(
-                                VmError::type_error(NON_CONFIGURABLE_DELETE_MSG),
-                                entry_frame_depth,
-                            )?,
-                            Err(e) => self.throw_error(e, entry_frame_depth)?,
-                        }
+                    if let Err(e) = self.op_delete_elem(obj_val, key) {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
 
@@ -875,34 +813,7 @@ impl VmInner {
                 }
 
                 // ── Arguments object ────────────────────────────────
-                Op::CreateArguments => {
-                    let args = self.frames[frame_idx]
-                        .actual_args
-                        .take()
-                        .unwrap_or_default();
-                    let len = args.len();
-                    // GC safety: args (taken from frame) are in a Rust-local Vec.
-                    let saved_gc = self.gc_enabled;
-                    self.gc_enabled = false;
-                    let args_obj = self.alloc_object(super::value::Object {
-                        kind: ObjectKind::Arguments { values: args },
-                        storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
-                        prototype: self.object_prototype,
-                        extensible: true,
-                    });
-                    self.gc_enabled = saved_gc;
-                    // Set the `length` property.
-                    let length_key = PropertyKey::String(self.well_known.length);
-                    #[allow(clippy::cast_precision_loss)]
-                    // arguments.length is non-enumerable (§10.4.4.5).
-                    self.define_shaped_property(
-                        args_obj,
-                        length_key,
-                        super::value::PropertyValue::Data(JsValue::Number(len as f64)),
-                        super::shape::PropertyAttrs::METHOD,
-                    );
-                    self.stack.push(JsValue::Object(args_obj));
-                }
+                Op::CreateArguments => self.op_create_arguments(),
 
                 // ── Stubs for remaining opcodes ─────────────────────
                 Op::TaggedTemplate => {
@@ -966,6 +877,16 @@ impl VmInner {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
+                Op::IteratorSkip => {
+                    if let Err(e) = self.op_iterator_skip() {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
+                Op::RequireObjectCoercible => {
+                    if let Err(e) = super::coerce::require_object_coercible(self.peek()?) {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
                 Op::IteratorRest => {
                     if let Err(e) = self.op_iterator_rest() {
                         self.throw_error(e, entry_frame_depth)?;
@@ -981,14 +902,8 @@ impl VmInner {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
-                Op::DestructureElem | Op::Debugger => {
-                    // Destructuring stubs / no-op instructions.
-                }
-                Op::DefaultIfUndefined | Op::DestructureProp => {
-                    self.read_u32_op();
-                }
-                Op::ObjectRest => {
-                    self.read_u16_op();
+                Op::Debugger => {
+                    // No-op instruction.
                 }
 
                 // ── Class (Step 9 stubs) ────────────────────────────
@@ -1015,64 +930,17 @@ impl VmInner {
                 // It only starts the call: an error here is a VM invariant
                 // violation, propagated and not made catchable.
                 Op::InitializeFields => self.op_initialize_fields()?,
-                Op::SetPrototype => {
-                    // `[child parent -- child]` — set child.[[Prototype]] = parent.
-                    // parent must be Object or Null. Used by class-chain setup
-                    // (\[C16\] constructorParent / protoParent wiring). Narrow
-                    // fast path: `child` is always a freshly-allocated, extensible
-                    // ctor or prototype object emitted within compile_class, so
-                    // the OrdinarySetPrototypeOf non-extensible + cycle checks
-                    // can't fire here by construction. User-facing
-                    // `Object.setPrototypeOf` takes the full spec path via
-                    // `native_object_set_prototype_of` (which performs both
-                    // checks) — do NOT reuse this opcode for user-controlled
-                    // receivers.
+                Op::SetPrototype | Op::SetLiteralPrototype => {
                     let parent = self.pop()?;
                     let child = self.peek()?;
-                    let JsValue::Object(child_id) = child else {
-                        let e = VmError::type_error("SetPrototype: receiver must be an object");
+                    let literal = op == Op::SetLiteralPrototype;
+                    if let Err(e) = self.op_set_prototype(child, parent, literal) {
                         self.throw_error(e, entry_frame_depth)?;
-                        continue;
-                    };
-                    let new_proto: Option<ObjectId> = match parent {
-                        JsValue::Object(id) => Some(id),
-                        JsValue::Null => None,
-                        _ => {
-                            // Spec-aligned class-heritage wording (ECMA-262
-                            // §15.7.14 ClassDefinitionEvaluation step 8.h.ii
-                            // throws TypeError when protoParent,
-                            // `Get(superclass, "prototype")`, is neither an
-                            // Object nor null). Mirrors
-                            // V8 / SpiderMonkey error text for
-                            // `class A extends 1 {}`.
-                            let e = VmError::type_error(
-                                "Class extends value is not a constructor or null",
-                            );
-                            self.throw_error(e, entry_frame_depth)?;
-                            continue;
-                        }
-                    };
-                    self.get_object_mut(child_id).prototype = new_proto;
+                    }
                 }
                 Op::AssertConstructor => {
-                    // `[value -- ]` ECMA-262 §15.7.14 step 8
-                    // ClassDefinitionEvaluation: the heritage value
-                    // must be either `null` (step 8.f — protoParent
-                    // = null, ctorParent = %Function.prototype%)
-                    // or a constructor (step 8.g throws). Other values
-                    // (arrow functions, other primitives, ordinary objects)
-                    // throw TypeError at class-definition time. VM defect (#11-vm-symbol-bigint-class-heritage):
-                    // CallableOnly also rejects Symbol and BigInt as heritage.
-                    // Emitted by `compile_class` for the Expr arm
-                    // BEFORE the prototype splices; the splice phase
-                    // then runtime-branches on Null so the null path
-                    // matches `ClassHeritage::Null`.
                     let value = self.pop()?;
-                    let ok = matches!(value, JsValue::Null)
-                        || matches!(value, JsValue::Object(id) if super::construct_admission::is_constructor(self, id));
-                    if !ok {
-                        let e =
-                            VmError::type_error("Class extends value is not a constructor or null");
+                    if let Err(e) = self.op_assert_constructor(value) {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }

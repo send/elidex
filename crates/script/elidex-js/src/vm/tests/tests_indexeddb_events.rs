@@ -332,7 +332,7 @@ fn dispatch_event_returns_false_for_precanceled_event_with_no_listeners() {
 fn inline_store_explicit_key_rejects_before_running_value_side_effects() {
     with_vm(|vm| {
         // R10 #2 / §4.5 add or put step 6: the inline-key DataError is thrown BEFORE the value
-        // is cloned, so the value's `toJSON` / getter side effects never run.
+        // is cloned, so the value's getters never run.
         vm.eval(
             "globalThis.__log = [];
              const open = indexedDB.open('db_pre_clone', 1);
@@ -341,13 +341,13 @@ fn inline_store_explicit_key_rejects_before_running_value_side_effects() {
              };
              open.onsuccess = (e) => {
                  const tx = e.target.result.transaction(['s'], 'readwrite');
-                 const val = { id: 1, toJSON() { globalThis.__log.push('cloned'); return { id: 1 }; } };
+                 const val = { id: 1, get x() { globalThis.__log.push('cloned'); return 1; } };
                  try { tx.objectStore('s').add(val, 1); globalThis.__log.push('no-throw'); }
                  catch (err) { globalThis.__log.push('threw:' + err.name); }
              };",
         )
         .unwrap();
-        // DataError thrown, and `toJSON` ('cloned') never ran.
+        // DataError thrown, and the getter ('cloned') never ran.
         assert_eq!(
             eval_string(vm, "globalThis.__log.join(',')"),
             "threw:DataError"
@@ -532,26 +532,30 @@ fn add_stores_structured_clone_not_tojson_output() {
 }
 
 #[test]
-fn get_all_with_null_query_throws_data_error() {
+fn get_all_with_null_query_returns_all_records() {
     with_vm(|vm| {
-        // R15 #4 / §4.5: a SUPPLIED `null` query is not an omitted optional
-        // argument — it goes through key conversion and fails with `DataError`
-        // (whereas an omitted query returns all records).
+        // "create a request to retrieve multiple items": null is no potentially
+        // valid key range (step 8), so it is converted as the options
+        // dictionary, whose `query` is undefined, and step 9.1 gives the
+        // unbounded range, as for an omitted query.
         vm.eval(
             "globalThis.__log = [];
              const open = indexedDB.open('db_null_q', 1);
-             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
+             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s').put('a', 1); };
              open.onsuccess = (e) => {
                  const store = e.target.result.transaction(['s'], 'readonly').objectStore('s');
-                 try { store.getAll(null); globalThis.__log.push('null:no-throw'); }
-                 catch (err) { globalThis.__log.push('null:' + err.name); }
-                 store.getAll().onsuccess = () => { globalThis.__log.push('omitted:ok'); };
+                 try {
+                     const n = store.getAll(null);
+                     n.onsuccess = () => { globalThis.__log.push('null:' + n.result.length); };
+                 } catch (err) { globalThis.__log.push('null:' + err.name); }
+                 const o = store.getAll();
+                 o.onsuccess = () => { globalThis.__log.push('omitted:' + o.result.length); };
              };",
         )
         .unwrap();
         assert_eq!(
             eval_string(vm, "globalThis.__log.join(',')"),
-            "null:DataError,omitted:ok"
+            "null:1,omitted:1"
         );
     });
 }
@@ -621,6 +625,8 @@ fn add_value_with_non_json_primitive_throws_data_clone_error() {
                  const cases = [
                      ['undef', { x: undefined }],
                      ['nan', { x: NaN }],
+                     ['nan_wrapper', { x: new Number(NaN) }],
+                     ['inf_wrapper', new Number(-Infinity)],
                      ['inf', { x: Infinity }],
                      ['neginf', { x: -Infinity }],
                      ['bigint', { x: 10n }],
@@ -641,7 +647,8 @@ fn add_value_with_non_json_primitive_throws_data_clone_error() {
         .unwrap();
         assert_eq!(
             eval_string(vm, "globalThis.__log.join(',')"),
-            "undef:DataCloneError,nan:DataCloneError,inf:DataCloneError,\
+            "undef:DataCloneError,nan:DataCloneError,nan_wrapper:DataCloneError,\
+             inf_wrapper:DataCloneError,inf:DataCloneError,\
              neginf:DataCloneError,bigint:DataCloneError,arr_undef:DataCloneError,\
              negzero:STORED"
         );
@@ -802,5 +809,36 @@ fn onsuccess_interleaves_with_addeventlistener_in_registration_order() {
         )
         .unwrap();
         assert_eq!(eval_string(vm, "globalThis.__log.join(',')"), "o2,add");
+    });
+}
+
+#[test]
+fn composed_path_is_target_first_and_survives_collection_between_callbacks() {
+    with_vm(|vm| {
+        super::tests_eval_result_root_gc::install_arm_gc(vm);
+        vm.eval(
+            r"
+            const open = indexedDB.open('db_event_path', 1);
+            open.onupgradeneeded = e => e.target.result.createObjectStore('s');
+            open.onsuccess = e => {
+                const db = e.target.result;
+                const tx = db.transaction(['s'], 'readwrite');
+                const req = tx.objectStore('s').add('v', 1);
+                req.addEventListener('success', ev => {
+                    globalThis.saved = ev;
+                    ev.composedPath().length = 0;
+                    __armGc();
+                    globalThis.probe = {};
+                });
+                req.addEventListener('success', ev => {
+                    const path = ev.composedPath();
+                    globalThis.intact = path.length === 3 && path[0] === req &&
+                        path[1] === tx && path[2] === db;
+                });
+            };
+        ",
+        )
+        .unwrap();
+        assert!(eval_bool(vm, "intact && saved.composedPath().length === 0"));
     });
 }

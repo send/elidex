@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity, Placement};
 use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Point, Rect};
 
 // ---------------------------------------------------------------------------
@@ -45,15 +45,17 @@ pub(in crate::inline) struct EntityBounds {
 ///
 /// Each entity that has a `ComputedStyle` (i.e. is an element, not a text node)
 /// and was tracked during line packing receives a `LayoutBox` with its
-/// bounding rectangle in layout coordinates.
+/// bounding rectangle in layout coordinates. An element with `display: contents` is not
+/// tracked: its text counts for the element around it (`StyledRun::box_element`).
 ///
 /// Every pass writes the boxes anew: what is shifted after the inline layout (by
-/// `vertical-align` in a cell, a relative offset or a column) is shifted from here again.
+/// `vertical-align` in a cell or a relative offset) is shifted from here again.
 /// Two kinds of entity keep the box they have: an atomic inline (a key of `atomics`),
 /// whose own layout made it, and an element that has `begun` in an earlier fragment of
 /// its inline context, which keeps the box of that fragment.
 ///
-/// Returns the elements that got the rectangles of their lines here.
+/// `laid_out`, if there is one, gets the elements that got their box here.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::inline) fn assign_inline_layout_boxes(
     dom: &mut EcsDom,
     entity_bounds: &HashMap<Entity, EntityBounds>,
@@ -62,15 +64,16 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
     layout_generation: u32,
     atomics: &HashMap<Entity, Point>,
     begun: &HashSet<Entity>,
-) -> Vec<Entity> {
-    let mut with_line_rects = Vec::new();
+    placement: Placement,
+    mut laid_out: Option<&mut Vec<Entity>>,
+) {
     let (origin_x, origin_y) = (content_origin.x, content_origin.y);
     for (entity, bounds) in entity_bounds {
         if dom.world().get::<&ComputedStyle>(*entity).is_err() {
             continue;
         }
         if atomics.contains_key(entity)
-            || (begun.contains(entity) && dom.world().get::<&LayoutBox>(*entity).is_ok())
+            || (begun.contains(entity) && dom.output::<LayoutBox>(*entity).is_some())
         {
             continue;
         }
@@ -97,7 +100,10 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
             first_baseline: None,
             layout_generation,
         };
-        dom.set_layout_box(*entity, lb);
+        dom.put_output(*entity, lb, placement);
+        if let Some(laid_out) = &mut laid_out {
+            laid_out.push(*entity);
+        }
 
         // Store per-line rects for getClientRects() (CSSOM View §6): one border-box
         // fragment per line. A single-line element (`len() == 1` after the per-line
@@ -125,15 +131,9 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
                     }
                 })
                 .collect();
-            let _ = dom
-                .world_mut()
-                .insert_one(*entity, elidex_plugin::InlineClientRects(rects));
-            with_line_rects.push(*entity);
+            dom.put_output(*entity, elidex_plugin::InlineClientRects(rects), placement);
         } else {
-            let _ = dom
-                .world_mut()
-                .remove_one::<elidex_plugin::InlineClientRects>(*entity);
+            dom.take_output::<elidex_plugin::InlineClientRects>(*entity, placement);
         }
     }
-    with_line_rects
 }

@@ -17,10 +17,16 @@
 
 mod attribute;
 mod attribute_reconcile;
+mod children_version;
 mod classify;
+mod document_loading;
+mod document_unloading;
 pub(crate) mod equality;
+mod error_document;
 mod geometry;
+mod global_root;
 mod iframe_connection;
+mod layout_output;
 mod mutation_event;
 mod node_document;
 pub mod shadow;
@@ -34,6 +40,8 @@ mod tree_clone;
 
 pub use attribute::AttributeWrite;
 pub use geometry::{FragmentView, ScreenGeometry};
+pub use global_root::TRANSIENT_ACTIVATION_DURATION;
+pub use layout_output::{layout_output_types, LayoutOutput, Placement, SweepCounts};
 pub use mutation_event::{AdoptedContents, CloneScope, MutationDispatcher, MutationEvent};
 pub use node_document::NewNodeOwner;
 pub use tree::{FragmentInsertion, TemplateContentsWalk};
@@ -72,6 +80,15 @@ enum ProjectionChange {
     VerifiedPseudoEdit,
 }
 
+#[derive(Default)]
+struct TreeVersions {
+    /// Last inclusive-descendant version issued, including for detached trees.
+    descendants: u64,
+    authored: u64,
+    /// Once enabled, stays set even after the last tracked parent is removed.
+    tracks_children: bool,
+}
+
 /// ECS-backed DOM storage.
 ///
 /// Each DOM node is an `Entity` in the `hecs::World`, with component data
@@ -107,9 +124,10 @@ pub struct EcsDom {
     /// render. Cleared + rebuilt each layout pass. See
     /// [`crate::FragmentTree`].
     fragment_tree: crate::FragmentTree,
-    screen_generation: u64,
-    /// Last inclusive-descendant version issued, including for detached trees.
-    descendants_version: u64,
+    /// The number of the layout pass that runs, or ran last.
+    layout_pass: u64,
+    last_sweep: SweepCounts,
+    versions: TreeVersions,
     last_dispatch_edit: u64,
     projection_recovery_pending: bool,
     /// When set, [`rev_version`](Self::rev_version) is a no-op. Scoped on by
@@ -200,8 +218,9 @@ impl EcsDom {
             prepare_despawn: None,
             dispatch_depth: 0,
             fragment_tree: crate::FragmentTree::default(),
-            screen_generation: 0,
-            descendants_version: 0,
+            layout_pass: 0,
+            last_sweep: SweepCounts::default(),
+            versions: TreeVersions::default(),
             last_dispatch_edit: 0,
             projection_recovery_pending: false,
             version_propagation_suppressed: false,
@@ -285,6 +304,9 @@ impl EcsDom {
     /// builds when this is violated; release builds silently no-op
     /// (nested dispatch sees an empty dispatcher slot and skips).
     fn dispatch_event(&mut self, event: &MutationEvent<'_>) {
+        if self.versions.tracks_children {
+            self.record_text_change(event);
+        }
         debug_assert_eq!(
             self.dispatch_depth, 0,
             "EcsDom mutation primitive called from inside \
@@ -308,10 +330,10 @@ impl EcsDom {
         // Disjoint borrows of the guard's two fields: the callback gets the
         // dom, the guard keeps the dispatcher to restore.
         if let Some(d) = guard.pending.as_mut() {
-            let before = guard.dom.descendants_version;
+            let before = guard.dom.versions.descendants;
             d.dispatch(event, guard.dom);
-            if before != guard.dom.descendants_version {
-                guard.dom.last_dispatch_edit = guard.dom.descendants_version;
+            if before != guard.dom.versions.descendants {
+                guard.dom.last_dispatch_edit = guard.dom.versions.descendants;
             }
         }
     }
@@ -606,68 +628,6 @@ impl EcsDom {
         elements
     }
 
-    /// Create a Window root entity (WHATWG HTML §7.2.2).
-    ///
-    /// The Window entity is **not** a Node and does **not** participate in
-    /// the DOM tree: it carries only the [`NodeKind::Window`] component and
-    /// has no `TreeRelation`. It exists purely as a stable ECS address so
-    /// that the scripting layer can attach `EventListeners` / other
-    /// window-scoped component data to a single entity per `Vm`.
-    pub fn create_window_root(&mut self) -> Entity {
-        self.world.spawn((NodeKind::Window,))
-    }
-
-    /// Locate the single [`NodeKind::Window`] entity, if one exists.
-    ///
-    /// One Window entity is created per `Vm` (via [`Self::create_window_root`]
-    /// at bind time). Engine-independent consumers (e.g. the inline
-    /// event-handler detector routing `<body>` WindowEventHandlers content
-    /// attributes to the Window per WHATWG HTML §8.1.8.2) need it without a
-    /// VM-side handle. Linear scan — only invoked off the hot path (a body
-    /// element gaining a WindowEventHandlers `on*` attribute).
-    #[must_use]
-    pub fn window_entity(&self) -> Option<Entity> {
-        self.world
-            .query::<(Entity, &NodeKind)>()
-            .iter()
-            .find(|(_, kind)| matches!(**kind, NodeKind::Window))
-            .map(|(entity, _)| entity)
-    }
-
-    /// Create a worker global scope root entity (WHATWG HTML §10.2.1.1).
-    ///
-    /// The worker realm's analog of [`create_window_root`](Self::create_window_root):
-    /// the entity carries only the [`NodeKind::Worker`] component, has no
-    /// `TreeRelation`, and exists purely as a stable ECS address for the
-    /// worker scope's `EventListeners`. One per worker `Vm`.
-    pub fn create_worker_global_scope_root(&mut self) -> Entity {
-        self.world.spawn((NodeKind::Worker,))
-    }
-
-    /// Locate the worker-global-scope entity, if one exists **unambiguously**.
-    ///
-    /// **Worker-VM DOMs only**: a worker `Vm`'s `EcsDom` holds exactly one
-    /// [`NodeKind::Worker`] entity (the worker scope, created at bind time), so
-    /// the lookup is unambiguous and returns it. A *main*-VM DOM may hold many
-    /// `NodeKind::Worker` entities (one per main-side `Worker` object) — this
-    /// helper is not meant for that DOM, so rather than return an arbitrary one
-    /// it returns `None` when zero **or more than one** `Worker` entity exists.
-    /// Misuse on a main DOM therefore fails safe (no silent misrouting) instead
-    /// of resolving to a random `Worker` handle. Linear scan (stops after the
-    /// second hit) — only invoked off the hot path (worker bind / WEH routing).
-    #[must_use]
-    pub fn worker_scope_entity(&self) -> Option<Entity> {
-        let mut query = self.world.query::<(Entity, &NodeKind)>();
-        let mut workers = query
-            .iter()
-            .filter(|(_, kind)| matches!(**kind, NodeKind::Worker))
-            .map(|(entity, _)| entity);
-        match (workers.next(), workers.next()) {
-            (Some(entity), None) => Some(entity),
-            _ => None,
-        }
-    }
-
     /// Create an ownerless text node.
     ///
     /// Test fixture: an ownerless node, which production code cannot create
@@ -780,7 +740,23 @@ impl EcsDom {
         self.advance_descendants_version(entity, ProjectionChange::Unchanged);
     }
 
+    /// World-wide input revision for screen layout. Unlike the per-node
+    /// version this excludes verified edits of generated pseudo elements.
+    #[must_use]
+    pub fn authored_revision(&self) -> u64 {
+        self.versions.authored
+    }
+
+    /// Identity of the last complete screen pass. Geometry writers invalidate it.
+    #[must_use]
+    pub fn published_screen_generation(&self) -> Option<u64> {
+        self.screen_geometry().map(|_| self.layout_pass)
+    }
+
     fn advance_descendants_version(&mut self, entity: Entity, change: ProjectionChange) {
+        if change != ProjectionChange::VerifiedPseudoEdit {
+            self.versions.authored = self.versions.authored.saturating_add(1);
+        }
         if self.projection_recovery_pending && change != ProjectionChange::Unchanged {
             self.invalidate_world_projections();
             return;
@@ -791,8 +767,8 @@ impl EcsDom {
             self.defer_teardown_version(entity);
             return;
         }
-        self.descendants_version = self.descendants_version.wrapping_add(1);
-        let new_version = self.descendants_version;
+        self.versions.descendants = self.versions.descendants.wrapping_add(1);
+        let new_version = self.versions.descendants;
 
         // Set the same version on entity and all ancestors.
         // When the parent chain ends at a ShadowRoot (no parent), jump to the

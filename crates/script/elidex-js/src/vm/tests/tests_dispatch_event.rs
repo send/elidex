@@ -55,7 +55,7 @@ fn build_simple_tree(vm: &mut Vm, session: &mut SessionCore, dom: &mut EcsDom) {
     vm.set_global("html", JsValue::Object(html_wrapper));
 }
 
-fn eval_tree_string(script: &str) -> String {
+pub(super) fn eval_tree_string(script: &str) -> String {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -323,15 +323,15 @@ fn dispatch_missing_arg_throws_type_error() {
 #[test]
 fn composed_path_returns_path_during_dispatch() {
     // During dispatch on a bubbling event, composedPath() returns
-    // the propagation path (root → target).
+    // the propagation path (target → root).
     let out = eval_tree_number(
         "var len = -1;\
          el.addEventListener('c', function (e) { len = e.composedPath().length; });\
          el.dispatchEvent(new Event('c', {bubbles: true, composed: true}));\
          len;",
     );
-    // path = [doc, html, body, p] → length 4.
-    assert_eq!(out, 4.0);
+    // composedPath() starts at p and ends at Window.
+    assert_eq!(out, 5.0);
 }
 
 #[test]
@@ -546,19 +546,8 @@ fn event_object_remains_event_kind_after_dispatch() {
 }
 
 #[test]
-fn dispatch_after_user_delete_core_slot_does_not_panic() {
-    // WebIDL core Event attributes install as `WEBIDL_RO`
-    // (configurable=true), so `delete evt.target` is a legal JS
-    // operation that flips the object from Shaped → Dictionary
-    // storage.  Before this regression defence, the in-place slot
-    // write in `set_event_slot_raw` `unreachable!`-panicked on
-    // Dictionary storage, crashing the VM whenever a user
-    // deleted any of `target` / `currentTarget` / `eventPhase`
-    // and then dispatched the same event.  The Dictionary
-    // fallback path preserves the semantic contract (dispatch
-    // re-installs the attribute, user's delete is transparently
-    // overwritten — the observable result of WebIDL §3.7.6's accessor-on-prototype
-    // behaviour).
+fn deleting_absent_own_properties_preserves_dispatch_getters() {
+    // Web IDL §3.7.6 puts these attributes on Event.prototype.
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -577,7 +566,7 @@ fn dispatch_after_user_delete_core_slot_does_not_panic() {
         .unwrap();
     assert!(
         matches!(out, JsValue::Boolean(true)),
-        "post-delete dispatch must restore target so listener sees the wrapper"
+        "the inherited target getter must expose the wrapper"
     );
     vm.unbind();
 }
@@ -761,4 +750,41 @@ fn growing_event_in_first_listener_keeps_dispatch_slots_live() {
         .unwrap();
     vm.unbind();
     assert!(matches!(out, JsValue::Boolean(true)));
+}
+
+#[test]
+fn event_getters_follow_both_dispatch_paths_under_shadows() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    build_simple_tree(&mut vm, &mut session, &mut dom);
+    let out = vm
+        .eval(
+            r"
+        const evt = new Event('x');
+        const get = k => Object.getOwnPropertyDescriptor(Event.prototype,k).get;
+        const target = get('target'), src = get('srcElement'), current = get('currentTarget');
+        Object.defineProperty(evt,'target',{value:7, configurable:true});
+        Object.defineProperty(evt,'currentTarget',{get(){throw 1;}});
+        Object.setPrototypeOf(evt,null);
+        const path = Event.prototype.composedPath;
+        [el,new AbortController().signal].every(dest => {
+            let seen = false;
+            dest.addEventListener('x',e => {
+                const a = path.call(e);
+                a[0] = null;
+                seen = target.call(e) === dest && src.call(e) === dest &&
+                    current.call(e) === dest && path.call(e)[0] === dest;
+            });
+            dest.dispatchEvent(evt);
+            return seen && evt.target === 7 && target.call(evt) === dest &&
+                src.call(evt) === dest && current.call(evt) === null &&
+                Object.getOwnPropertyDescriptor(evt,'target').configurable &&
+                path.call(evt).length === 0;
+        })
+    ",
+        )
+        .unwrap();
+    vm.unbind();
+    assert_eq!(out, JsValue::Boolean(true));
 }

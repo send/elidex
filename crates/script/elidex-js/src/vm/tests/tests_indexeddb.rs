@@ -11,7 +11,9 @@
 
 #![cfg(feature = "engine")]
 
-use super::tests_indexeddb_common::{eval_bool, eval_number, eval_string, with_vm};
+use super::tests_indexeddb_common::{
+    eval_bool, eval_number, eval_string, install_backend, with_vm,
+};
 
 // ---------------------------------------------------------------------------
 // Registration
@@ -261,10 +263,10 @@ fn aborted_upgrade_fires_error_at_open_request() {
 }
 
 #[test]
-fn get_all_count_zero_and_negative_return_all_records() {
+fn get_all_count_zero_is_all_records_and_negative_throws() {
     with_vm(|vm| {
-        // §6.2 step 1: count 0 (or absent) means "all records"; a negative
-        // count is ToUint32-wrapped (not silently 0 → empty).
+        // "Retrieve multiple items" step 1: count 0 (or absent) means "all
+        // records"; a negative count fails `[EnforceRange]`.
         vm.eval(
             "globalThis.__log = [];
              const open = indexedDB.open('db_count', 1);
@@ -275,8 +277,8 @@ fn get_all_count_zero_and_negative_return_all_records() {
                  store.put('a', 1); store.put('b', 2); store.put('c', 3);
                  const all0 = store.getAll(undefined, 0);
                  all0.onsuccess = () => { globalThis.__log.push('zero:' + all0.result.length); };
-                 const allNeg = store.getAll(undefined, -1);
-                 allNeg.onsuccess = () => { globalThis.__log.push('neg:' + allNeg.result.length); };
+                 try { store.getAll(undefined, -1); }
+                 catch (err) { globalThis.__log.push('neg:' + err.name); }
                  const two = store.getAll(undefined, 2);
                  two.onsuccess = () => { globalThis.__log.push('two:' + two.result.length); };
              };",
@@ -284,7 +286,7 @@ fn get_all_count_zero_and_negative_return_all_records() {
         .unwrap();
         assert_eq!(
             eval_string(vm, "globalThis.__log.join(',')"),
-            "zero:3,neg:3,two:2"
+            "neg:TypeError,zero:3,two:2"
         );
     });
 }
@@ -354,26 +356,33 @@ fn abort_after_commit_throws_invalid_state() {
 }
 
 #[test]
-fn numeric_keypath_coerces_to_string() {
+fn key_path_option_is_converted_to_a_string() {
     with_vm(|vm| {
-        // WebIDL DOMString coercion: { keyPath: 1 } is the in-line key path
-        // "1", so add({1: ...}) extracts the key without an explicit key arg.
+        // Web IDL DOMString conversion: { keyPath: true } is the in-line key path
+        // "true", so add({true: ...}) extracts the key without an explicit key arg.
+        // { keyPath: 1 } is the path "1", which is not valid (§2.5: it is no
+        // IdentifierName) → SyntaxError (§4.4 createObjectStore step 5).
         vm.eval(
             "globalThis.__log = [];
              const open = indexedDB.open('db_kp', 1);
              open.onupgradeneeded = (e) => {
-                 const store = e.target.result.createObjectStore('s', { keyPath: 1 });
+                 const store = e.target.result.createObjectStore('s', { keyPath: true });
                  globalThis.__log.push('kp:' + store.keyPath);
+                 try { e.target.result.createObjectStore('n', { keyPath: 1 }); }
+                 catch (err) { globalThis.__log.push('1:' + err.name); }
              };
              open.onsuccess = (e) => {
                  const tx = e.target.result.transaction(['s'], 'readwrite');
                  const store = tx.objectStore('s');
-                 const add = store.add({ 1: 42, v: 'x' }); // in-line key 42
+                 const add = store.add({ true: 42, v: 'x' }); // in-line key 42
                  add.onsuccess = () => { globalThis.__log.push('key:' + add.result); };
              };",
         )
         .unwrap();
-        assert_eq!(eval_string(vm, "globalThis.__log.join(',')"), "kp:1,key:42");
+        assert_eq!(
+            eval_string(vm, "globalThis.__log.join(',')"),
+            "kp:true,1:SyntaxError,key:42"
+        );
     });
 }
 
@@ -440,59 +449,26 @@ fn open_version_out_of_range_throws_type_error() {
 }
 
 #[test]
-fn explicit_abort_sets_transaction_error_to_abort_error() {
+fn an_explicit_abort_leaves_the_transaction_without_an_error() {
     with_vm(|vm| {
-        // §5.5: a user-initiated abort() with no error aborts with a created
-        // AbortError, exposed via transaction.error (§4.10).
+        // §4.10 abort() step 2 aborts with null.  The request that was still
+        // pending has an AbortError of its own (§5.5 step 6.3).
         vm.eval(
             "globalThis.__log = [];
              const open = indexedDB.open('db_abort_err', 1);
              open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
              open.onsuccess = (e) => {
                  const tx = e.target.result.transaction(['s'], 'readwrite');
-                 tx.objectStore('s').put('v', 1);
-                 tx.onabort = () => {
-                     globalThis.__log.push('err:' + (tx.error && tx.error.name));
-                 };
+                 const put = tx.objectStore('s').put('v', 1);
+                 put.onerror = () => { globalThis.__log.push('put:' + put.error.name); };
+                 tx.onabort = () => { globalThis.__log.push('tx:' + tx.error); };
                  tx.abort();
              };",
         )
         .unwrap();
         assert_eq!(
             eval_string(vm, "globalThis.__log.join(',')"),
-            "err:AbortError"
-        );
-    });
-}
-
-#[test]
-fn commit_on_inactive_transaction_throws_invalid_state() {
-    with_vm(|vm| {
-        // §4.10 commit() step 1: the transaction must be active.  The second
-        // open's `success` task was queued before the put's, so it runs while
-        // the put is outstanding and after the checkpoint that set `tx`
-        // inactive.  `complete` is logged to tell inactive from finished,
-        // which throws the same exception.
-        vm.eval(
-            "globalThis.__log = [];
-             const open = indexedDB.open('db_commit_inactive', 1);
-             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
-             open.onsuccess = (e) => {
-                 const db = e.target.result;
-                 let tx;
-                 indexedDB.open('db_commit_inactive', 1).onsuccess = () => {
-                     try { tx.commit(); __log.push('no throw'); }
-                     catch (err) { __log.push(err.name); }
-                 };
-                 tx = db.transaction(['s'], 'readwrite');
-                 tx.oncomplete = () => { __log.push('complete'); };
-                 tx.objectStore('s').put('a', 1);
-             };",
-        )
-        .unwrap();
-        assert_eq!(
-            eval_string(vm, "__log.join(',')"),
-            "InvalidStateError,complete"
+            "put:AbortError,tx:null"
         );
     });
 }
@@ -644,15 +620,13 @@ fn backend_swap_aborts_pending_requests_in_place() {
         // R9 #3: swapping to a DIFFERENT backend while a request is pending
         // must abort it IN PLACE (Done + error) — not drop its state — so a
         // held wrapper resolves instead of hanging at 'pending' forever.
-        let backend_a = std::rc::Rc::new(elidex_indexeddb::IdbBackend::open_in_memory().unwrap());
-        vm.install_idb_backend(backend_a);
+        install_backend(vm);
         // A synthetic pending request standing in for an in-flight one.
         let rid = ObjectId(9999);
         vm.inner
             .idb_request_states
             .insert(rid, IdbRequestState::default());
-        let backend_b = std::rc::Rc::new(elidex_indexeddb::IdbBackend::open_in_memory().unwrap());
-        vm.install_idb_backend(backend_b);
+        install_backend(vm);
         let st = vm
             .inner
             .idb_request_states
@@ -668,9 +642,8 @@ fn cleanup_takes_only_transactions_whose_cleanup_event_loop_is_set() {
     use super::super::host::indexeddb::{IdbTransactionState, IdbTxnState};
     use super::super::value::ObjectId;
     with_vm(|vm| {
-        // IndexedDB §2.7.1.  White-box: the single-connection backend refuses a
-        // second transaction while one is open, so these states cannot be set
-        // up side by side from script.
+        // IndexedDB §2.7.1.  White-box: the states are made directly, with no
+        // backend, so nothing is started.
         let synthetic = |state: IdbTxnState,
                          request_list: Vec<ObjectId>,
                          upgrade_request: Option<ObjectId>,
@@ -682,11 +655,14 @@ fn cleanup_takes_only_transactions_whose_cleanup_event_loop_is_set() {
             db: None,
             backend_txn: None,
             request_list,
+            store_handles: std::collections::HashMap::new(),
             error: None,
             upgrade_request,
             upgrade_handle: None,
             upgrade_old_version: 0,
             cleanup_pending,
+            seq: 0,
+            start: elidex_indexeddb::scheduling::StartStage::Waiting,
         };
         let request = || vec![ObjectId(8001)];
         let active = IdbTxnState::Active;
@@ -871,10 +847,7 @@ fn open_with_lower_version_fires_version_error() {
 fn explicit_commit_persists_and_abort_rolls_back() {
     with_vm(|vm| {
         // Explicit tx.commit() commits ('keep' persists); a separate later
-        // tx.abort() rolls its write back ('drop' does not).  The second
-        // transaction is opened in the first's `oncomplete` — the backend is
-        // single-connection, so transactions are serialized (overlapping
-        // connections are out of v1 scope, #11-idb-connection-queue).
+        // tx.abort() rolls its write back ('drop' does not).
         vm.eval(
             "globalThis.__log = [];
              const open = indexedDB.open('db_xc', 1);

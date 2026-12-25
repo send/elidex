@@ -1,23 +1,27 @@
 //! CSS Conditional 3 §2. Keep the author tree while sharing leaves with
 //! the source-ordered cascade, animation and page collections.
-use crate::{
-    media::{evaluate, MediaEnvironment, MediaQueryList},
-    CssRule, Stylesheet,
-};
+mod edit;
+mod list;
+pub use list::RuleKind;
+#[cfg(test)]
+mod tests;
+pub use edit::RuleEditError;
+
+use crate::media::{evaluate, MediaEnvironment, MediaQueryList};
 
 #[derive(Clone, Debug)]
 pub(crate) enum Condition {
     Media(MediaQueryList),
-    Supports(bool),
+    Supports { matches: bool, text: String },
 }
 
-/// Stable within one parsed stylesheet. Group slots are never reordered.
+/// Preorder slot valid until the next structural edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GroupId(usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Child {
-    Style(u64),
+    Style(usize),
     Group(GroupId),
     Keyframes(usize),
     Page(usize),
@@ -25,6 +29,7 @@ pub(crate) enum Child {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Group {
+    pub rule_id: u64,
     pub parent: Option<GroupId>,
     pub condition: Condition,
     pub header: String,
@@ -51,9 +56,11 @@ impl RuleTree {
         parent: Option<GroupId>,
         condition: Condition,
         header: String,
+        rule_id: u64,
     ) -> GroupId {
         let id = GroupId(self.groups.len());
         self.groups.push(Group {
+            rule_id,
             parent,
             condition,
             header,
@@ -61,6 +68,34 @@ impl RuleTree {
         });
         self.append(parent, Child::Group(id));
         id
+    }
+
+    /// Update both the evaluator and the owner source. A query that ends
+    /// inside a block must not consume a later query or a sibling on reparse.
+    pub fn replace_media(&mut self, rule_id: u64, list: &MediaQueryList) -> bool {
+        let Some(id) = self.group_id(rule_id) else {
+            return false;
+        };
+        let group = &mut self.groups[id.0];
+        let Condition::Media(current) = &mut group.condition else {
+            return false;
+        };
+        let text = list
+            .0
+            .iter()
+            .map(|query| crate::parser::eof::complete_body(&query.to_string()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        *current = crate::media::parse_media_query_list(&text);
+        group.header = format!("@media {text} {{");
+        true
+    }
+
+    pub(crate) fn group_id(&self, rule_id: u64) -> Option<GroupId> {
+        self.groups
+            .iter()
+            .position(|g| g.rule_id == rule_id)
+            .map(GroupId)
     }
 
     pub(crate) fn group(&self, id: GroupId) -> &Group {
@@ -74,7 +109,7 @@ impl RuleTree {
             let group = self.group(id);
             let matches = match &group.condition {
                 Condition::Media(query) => evaluate(query, env),
-                Condition::Supports(value) => *value,
+                Condition::Supports { matches, .. } => *matches,
             };
             if !matches {
                 return false;
@@ -84,7 +119,6 @@ impl RuleTree {
         true
     }
 
-    #[cfg(test)]
     pub(crate) fn depth(&self, mut parent: Option<GroupId>) -> usize {
         let mut n = 0;
         while let Some(id) = parent {
@@ -101,26 +135,4 @@ pub struct AtRule<T> {
     pub parent: Option<GroupId>,
     pub value: T,
     pub(crate) source: String,
-}
-
-impl Stylesheet {
-    /// Insert before the named top-level style rule, or append after all groups.
-    pub fn insert_style(&mut self, index: usize, mut rule: CssRule) {
-        rule.rule_id = self.next_rule_id;
-        self.next_rule_id = self.next_rule_id.saturating_add(1);
-        let roots = &mut self.tree.roots;
-        let pos = self
-            .rules
-            .get(index)
-            .and_then(|next| roots.iter().position(|r| *r == Child::Style(next.rule_id)))
-            .unwrap_or(roots.len());
-        roots.insert(pos, Child::Style(rule.rule_id));
-        self.rules.insert(index, rule);
-    }
-
-    /// Remove a top-level style rule by its index in the flattened list.
-    pub fn remove_style(&mut self, index: usize) {
-        let id = self.rules.remove(index).rule_id;
-        self.tree.roots.retain(|item| *item != Child::Style(id));
-    }
 }

@@ -134,7 +134,7 @@ pub(super) fn build_test_content_state(
         crate::ipc::DeviceFacts::default(),
     );
     (
-        finalize_test_content_state(content, pipeline, viewport),
+        finalize_test_content_state(content, pipeline, viewport, test_web_storage()),
         browser,
     )
 }
@@ -143,8 +143,9 @@ pub(super) fn build_test_content_state(
 /// so the parent pipeline carries a real tuple origin (`SecurityOrigin::from_url`)
 /// and `state.pipeline.url` is `Some`. Iframe security tests use this: a
 /// sandboxed child's opaque origin is only distinguishable from "inherited the
-/// parent origin" when the parent origin is a tuple, and the srcdoc/blank
-/// iframe build feeds the parent URL into the child pipeline as its base URL.
+/// parent origin" when the parent origin is a tuple, which the srcdoc/blank
+/// iframe build hands to the child pipeline as its origin, beside the parent's
+/// base URL as its about base URL.
 pub(super) fn build_test_content_state_with_url(
     html: &str,
     url: url::Url,
@@ -152,15 +153,43 @@ pub(super) fn build_test_content_state_with_url(
     ContentState,
     LocalChannel<BrowserToContent, ContentToBrowser>,
 ) {
-    let (browser, content, nh, viewport) = test_content_scaffold();
+    let nh = std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected());
+    build_test_content_state_with_network(html, url, nh)
+}
+
+/// Like [`build_test_content_state_with_url`], with `nh` as the network of the shell
+/// and of the document's scripts.
+pub(super) fn build_test_content_state_with_network(
+    html: &str,
+    url: url::Url,
+    nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+) -> (
+    ContentState,
+    LocalChannel<BrowserToContent, ContentToBrowser>,
+) {
+    build_test_content_state_with_storage(html, url, nh, test_web_storage())
+}
+
+/// Like [`build_test_content_state_with_network`], with `web_storage` as the storage
+/// manager.
+pub(super) fn build_test_content_state_with_storage(
+    html: &str,
+    url: url::Url,
+    nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+    web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
+) -> (
+    ContentState,
+    LocalChannel<BrowserToContent, ContentToBrowser>,
+) {
+    let (browser, content, _, viewport) = test_content_scaffold();
     let pipeline = crate::build_pipeline_interactive_shared(
         html,
         Some(url),
-        std::sync::Arc::new(elidex_text::FontDatabase::new()),
+        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
         nh,
         std::sync::Arc::new(crate::create_css_property_registry()),
         None,
-        Some(test_web_storage()),
+        Some(std::sync::Arc::clone(&web_storage)),
         viewport,
         crate::ipc::DeviceFacts::default(),
         crate::DocumentActivation::new(true),
@@ -168,7 +197,7 @@ pub(super) fn build_test_content_state_with_url(
         None,
     );
     (
-        finalize_test_content_state(content, pipeline, viewport),
+        finalize_test_content_state(content, pipeline, viewport, web_storage),
         browser,
     )
 }
@@ -185,13 +214,14 @@ fn finalize_test_content_state(
     content: LocalChannel<ContentToBrowser, BrowserToContent>,
     pipeline: crate::PipelineResult,
     viewport: elidex_plugin::Size,
+    web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
 ) -> ContentState {
     let viewport_cell = crate::ipc::ViewportCell::new(viewport);
     let mut state = ContentState::new(
         super::BrowserChannel::new(content, Box::new(|| {})),
         elidex_navigation::NavigationController::new(),
         pipeline,
-        test_web_storage(),
+        web_storage,
         viewport_cell,
         0,
         0,
@@ -206,6 +236,11 @@ fn finalize_test_content_state(
 pub(super) fn serve_page(state: &mut ContentState, url: &url::Url, html: &'static str) {
     state.pipeline.network_handle =
         crate::net_test_support::redirected_page_handle(std::slice::from_ref(url), html);
+}
+
+/// Fire the `load` events that wait for the next turn, without a turn.
+pub(super) fn fire_frame_loads(state: &mut ContentState) {
+    super::iframe::fire_finished_frame_loads(state, &mut crate::task_turn::TurnRender::default());
 }
 
 /// Serve one HTML response whose **final** URL (`landed`) differs from the requested
@@ -349,11 +384,9 @@ pub(super) fn synth_loaded(html: &str, url: &str) -> elidex_navigation::LoadedDo
     elidex_navigation::LoadedDocument {
         dom: parsed.dom,
         document: parsed.document,
-        stylesheets: Vec::new(),
         scripts,
         url: url::Url::parse(url).expect("test URL should parse"),
         redirected: false,
-        response_headers: std::collections::HashMap::new(),
         manifest_url: None,
     }
 }
@@ -406,7 +439,8 @@ pub(super) fn run_oop_and_collect_posts(entry: IframeEntry) -> Vec<(String, Stri
                     .unwrap();
             }
             Ok(IframeToBrowser::DisplayListReady { .. }) => frames += 1,
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+            Ok(IframeToBrowser::DocumentLoaded(_))
+            | Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
         }
     }
@@ -441,7 +475,7 @@ pub(super) fn build_main_document(
     let pipeline = crate::build_pipeline_from_loaded(
         synth_loaded(html, "https://example.com/"),
         std::rc::Rc::new(nh),
-        std::sync::Arc::new(elidex_text::FontDatabase::new()),
+        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
         Some(jar),
         None,
         elidex_plugin::Size::new(
@@ -526,12 +560,9 @@ pub(super) fn event_log(p: &crate::PipelineResult) -> String {
 
 /// The shared JS event-logger prelude: resets `__log` and defines
 /// `listen(el, t, fmt?)`, which appends `fmt(t, e)` (default: `t`) to `__log` and
-/// mirrors it into `<body data-log>`. `listen` takes `t` as a parameter so each
-/// listener closes over its own type: the VM's `for (const …)` loop shares one
-/// binding across iterations, `#11-vm-per-iteration-loop-environment`; inline
-/// the loop body again when that slot lands. A macro so test modules can
-/// `concat!` it into their own `const` logger strings (each keeps only its list
-/// of watched event types).
+/// mirrors it into `<body data-log>`. A macro so test modules can `concat!` it
+/// into their own `const` logger strings (each keeps only its list of watched
+/// event types).
 macro_rules! log_listener_js {
     () => {
         "globalThis.__log = []; \
@@ -544,3 +575,14 @@ macro_rules! log_listener_js {
     };
 }
 pub(super) use log_listener_js;
+
+pub(super) fn send(state: &mut ContentState, message: BrowserToContent) {
+    assert!(super::message_dispatch::handle_message(message, state));
+}
+
+/// Run what the document queued, three turns long.
+pub(super) fn settle(state: &mut ContentState) {
+    for _ in 0..3 {
+        let _ = elidex_navigation::DrainCoordinator::drain_same_turn(state);
+    }
+}

@@ -1,196 +1,93 @@
-//! Flexbox algorithm phases: line splitting, flexible length resolution,
-//! cross-size resolution, and positioning.
+//! Flexbox algorithm phases: line splitting, cross-size resolution, and positioning.
 
 use elidex_ecs::EcsDom;
 use elidex_layout_block::{clamp_min_max, total_gap, LayoutInput};
 use elidex_plugin::{AlignItems, CssSize, EdgeSizes, FlexWrap, Point, Size};
 
-use super::align::{apply_justify_safety, compute_justify_offsets};
+use super::align::compute_justify_offsets;
+use elidex_layout_block::content_alignment::ContentAlignment;
 
-use super::{FlexContext, FlexItem};
+use super::{rounds::Strut, FlexContext, FlexItem};
 
 /// Re-export shared layout environment from block crate.
 pub(crate) use elidex_layout_block::LayoutEnv;
 
 /// Line geometry for positioning items.
-pub(crate) struct LineGeometry<'a> {
-    pub(crate) line_ranges: &'a [(usize, usize)],
-    pub(crate) line_cross_sizes: &'a [f32],
-    pub(crate) line_offsets: &'a [f32],
-    /// Per-line maximum baseline for baseline alignment (CSS Flexbox §9.4).
-    pub(crate) line_baselines: &'a [f32],
+pub(crate) struct LineGeometry {
+    pub(crate) line_ranges: Vec<(usize, usize)>,
+    /// With the extra size of `align-content: stretch`.
+    pub(crate) line_cross_sizes: Vec<f32>,
+    pub(crate) line_offsets: Vec<f32>,
+    /// Distance from the physical top of each line to its shared baseline.
+    pub(crate) line_baselines: Vec<Option<f32>>,
     pub(crate) container_main: f32,
     pub(crate) container_cross: f32,
 }
-
-/// Epsilon for floating-point comparison in the flex freeze loop.
-///
-/// Values within this tolerance of their min/max-clamped result are
-/// considered "not violated" — the final clamp pass after the loop
-/// corrects any remaining sub-pixel differences.
-const FLEX_FREEZE_EPSILON: f32 = 0.001;
 
 // ---------------------------------------------------------------------------
 // Line splitting (§9.3)
 // ---------------------------------------------------------------------------
 
-/// Build line ranges from items. Returns `Vec<(start, end)>`.
+/// Build the `(start, end)` range of each line, and the line of each strut.
+///
+/// §9.4 step 4: in the second round a collapsed item has "zero main size" here. elidex reads
+/// this as no margins, no padding and no gap either: the later steps ignore the item as if it
+/// were `display:none`, so the size that breaks a line is the size the line then has.
+/// It is still an item here: after items that are too long it starts a new line.
 pub(crate) fn build_line_ranges(
     items: &[FlexItem],
+    struts: &[Strut],
     container_main: f32,
     wrap: FlexWrap,
     gap_main: f32,
-) -> Vec<(usize, usize)> {
-    let line_lengths = split_into_lines(items, container_main, wrap, gap_main);
-    let mut ranges = Vec::with_capacity(line_lengths.len());
-    let mut start = 0;
-    for len in line_lengths {
-        ranges.push((start, start + len));
-        start += len;
-    }
-    ranges
-}
-
-fn split_into_lines(
-    items: &[FlexItem],
-    container_main: f32,
-    wrap: FlexWrap,
-    gap_main: f32,
-) -> Vec<usize> {
-    if items.is_empty() {
-        return Vec::new();
-    }
-    if wrap == FlexWrap::Nowrap {
-        return vec![items.len()];
-    }
-    // A container of the size of its items has that sum rounded once to `f32`, which is less
-    // than this tolerance.
-    let limit = f64::from(container_main) + f64::from(container_main.abs() * f32::EPSILON);
+) -> (Vec<(usize, usize)>, Vec<usize>) {
+    let limit = if wrap == FlexWrap::Nowrap {
+        f64::INFINITY
+    } else {
+        // A container of the size of its items has that sum rounded once to `f32`, which is
+        // less than this tolerance.
+        f64::from(container_main) + f64::from(container_main.abs() * f32::EPSILON)
+    };
 
     let mut lines = Vec::new();
+    let mut strut_lines = Vec::with_capacity(struts.len());
+    let mut struts = struts.iter().peekable();
     let mut line_start = 0;
     let mut line_main = 0.0_f64;
-    let mut line_count = 0_usize;
-    for (i, item) in items.iter().enumerate() {
+    // Whether the line has an item or a strut.
+    let mut occupied = false;
+    for i in 0..=items.len() {
+        while struts.next_if(|strut| strut.index == i).is_some() {
+            if occupied && line_main > limit {
+                lines.push((line_start, i));
+                line_start = i;
+                line_main = 0.0;
+            }
+            occupied = true;
+            strut_lines.push(lines.len());
+        }
+        let Some(item) = items.get(i) else { break };
         let item_main =
             f64::from(item.hypo_main) + f64::from(item.pb_main) + f64::from(item.margin_main);
         // Include gap between items when checking overflow.
-        let gap_before = if line_count > 0 {
+        let gap_before = if i > line_start {
             f64::from(gap_main)
         } else {
             0.0
         };
-        if i > line_start && line_main + gap_before + item_main > limit {
-            lines.push(i - line_start);
+        if occupied && line_main + gap_before + item_main > limit {
+            lines.push((line_start, i));
             line_start = i;
             line_main = item_main;
-            line_count = 1;
         } else {
             line_main += gap_before + item_main;
-            line_count += 1;
         }
+        occupied = true;
     }
-    lines.push(items.len() - line_start);
-    lines
-}
-
-// ---------------------------------------------------------------------------
-// Flexible length resolution (§9.7)
-// ---------------------------------------------------------------------------
-
-/// Resolve flexible lengths with min/max clamping (CSS §9.7).
-///
-/// Uses a simplified freeze loop: after initial grow/shrink distribution,
-/// items that violate min/max constraints are frozen at their clamped size,
-/// and remaining free space is redistributed among unfrozen items.
-// CSS Flexbox 1 §9.7: finite f32 factors may overflow when added or
-// multiplied by a base size. Narrow only the final distributed size.
-#[allow(clippy::cast_possible_truncation)]
-pub(crate) fn resolve_flexible_lengths(items: &mut [FlexItem], container_main: f32, gap_main: f32) {
-    if items.is_empty() {
-        return;
+    if occupied {
+        lines.push((line_start, items.len()));
     }
-    // Subtract total gap from available space.
-    let total_gap = total_gap(items.len(), gap_main);
-
-    let mut frozen = vec![false; items.len()];
-
-    // Iterative freeze loop (max iterations = item count to guarantee termination).
-    for _ in 0..items.len() {
-        let total_hypo: f32 = items
-            .iter()
-            .enumerate()
-            .map(|(i, it)| {
-                if frozen[i] {
-                    it.final_main + it.pb_main + it.margin_main
-                } else {
-                    it.hypo_main + it.pb_main + it.margin_main
-                }
-            })
-            .sum();
-        let free_space = container_main - total_hypo - total_gap;
-
-        if free_space > 0.0 {
-            let total_grow: f64 = items
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| !frozen[*i])
-                .map(|(_, it)| f64::from(it.grow))
-                .sum();
-            if total_grow > 0.0 {
-                for (i, item) in items.iter_mut().enumerate() {
-                    if !frozen[i] && item.grow > 0.0 {
-                        let portion = f64::from(free_space) * (f64::from(item.grow) / total_grow);
-                        item.final_main = (f64::from(item.hypo_main) + portion)
-                            .clamp(0., f64::from(f32::MAX))
-                            as f32;
-                    }
-                }
-            }
-        } else if free_space < 0.0 {
-            // CSS Flexbox §9.7: scaled flex shrink factor uses flex base size.
-            let total_shrink_scaled: f64 = items
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| !frozen[*i])
-                .map(|(_, it)| f64::from(it.shrink) * f64::from(it.flex_base_size))
-                .sum();
-            if total_shrink_scaled > 0.0 {
-                for (i, item) in items.iter_mut().enumerate() {
-                    if !frozen[i] && item.shrink > 0.0 {
-                        let scaled = f64::from(item.shrink) * f64::from(item.flex_base_size);
-                        let portion = f64::from(free_space.abs()) * (scaled / total_shrink_scaled);
-                        item.final_main = (f64::from(item.hypo_main) - portion).max(0.0) as f32;
-                    }
-                }
-            }
-        }
-
-        // Freeze items that violate min/max constraints.
-        let mut any_frozen = false;
-        for (i, item) in items.iter_mut().enumerate() {
-            if frozen[i] {
-                continue;
-            }
-            let clamped = clamp_min_max(item.final_main, item.min_main, item.max_main);
-            // Epsilon accounts for floating-point rounding during grow/shrink
-            // distribution. The final clamp pass (after the loop) corrects any
-            // remaining sub-pixel violations.
-            if (clamped - item.final_main).abs() > FLEX_FREEZE_EPSILON {
-                item.final_main = clamped;
-                frozen[i] = true;
-                any_frozen = true;
-            }
-        }
-        if !any_frozen {
-            break;
-        }
-    }
-
-    // Final clamp for any remaining items.
-    for item in items.iter_mut() {
-        item.final_main = clamp_min_max(item.final_main, item.min_main, item.max_main);
-    }
+    (lines, strut_lines)
 }
 
 // ---------------------------------------------------------------------------
@@ -199,8 +96,9 @@ pub(crate) fn resolve_flexible_lengths(items: &mut [FlexItem], container_main: f
 
 // Each flex item is laid out up to 3 times (collect_flex_items for content
 // sizing, layout_items_cross for cross-size, position_items for final
-// placement). Items with explicit cross sizes skip the layout call here,
-// reducing redundant work for deep subtrees.
+// placement), and once more for the cross size if the container has a collapsed item.
+// Items with explicit cross sizes skip the layout call here, reducing redundant work for
+// deep subtrees, unless their baseline is used.
 pub(crate) fn layout_items_cross(
     dom: &mut EcsDom,
     items: &mut [FlexItem],
@@ -208,10 +106,20 @@ pub(crate) fn layout_items_cross(
     env: &LayoutEnv<'_>,
 ) {
     for item in items.iter_mut() {
-        // Optimization: skip layout if the item has an explicit cross size.
-        // The cross size is known without layout, avoiding a redundant pass.
         if let Some(explicit_cross) = item.preferred_cross {
             item.final_cross = explicit_cross + item.pb_cross;
+            // CSS Flexbox 1 §9.4. A definite size does not determine the
+            // baseline. Probe at the resolved dimensions before the line
+            // reads its participants, just as for auto-sized items.
+            if item.aligns_by_baseline(ctx.horizontal) {
+                let probe = LayoutEnv {
+                    is_probe: true,
+                    ..*env
+                };
+                let placement = ItemPlacement::new(item, ctx, Point::ZERO, EdgeSizes::default());
+                let input = placing_input(item, &placement, ctx, &probe);
+                probe.dispatch.layout(dom, item.entity, &input);
+            }
             continue;
         }
         let child_containing = if ctx.horizontal {
@@ -226,9 +134,10 @@ pub(crate) fn layout_items_cross(
                     width: ctx.horizontal.then_some(item.final_main),
                     height: (!ctx.horizontal).then_some(item.final_main),
                 },
-                // CSS Flexbox 1 §9.4 (#cross-sizing) step 1 treats an `auto` cross size as
-                // `fit-content`. A stretched item gets the size of its line instead.
-                fit: if ctx.cross_is_inline_width() && !item.stretches() {
+                // CSS Flexbox 1 §9.4 step 7 (#algo-cross-item) treats an `auto` cross size as
+                // `fit-content`. On the item's block axis that is the same as `auto`, so no fit
+                // is asked for there. A stretched item gets the size of its line instead.
+                fit: if item.cross_is_own_inline && !item.stretches() {
                     elidex_layout_block::FitTarget::FitContent
                 } else {
                     elidex_layout_block::FitTarget::None
@@ -256,39 +165,25 @@ pub(crate) fn layout_items_cross(
     }
 }
 
-pub(crate) fn compute_line_cross_sizes(
-    items: &[FlexItem],
-    line_ranges: &[(usize, usize)],
-    line_baselines: &[f32],
-) -> (Vec<f32>, f32) {
-    let sizes: Vec<f32> = line_ranges
-        .iter()
-        .enumerate()
-        .map(|(idx, &(s, e))| {
-            let normal_max = items[s..e]
-                .iter()
-                .map(|i| i.final_cross + i.margin_cross)
-                .fold(0.0_f32, f32::max);
-            let line_bl = line_baselines.get(idx).copied().unwrap_or(0.0);
-            if line_bl <= 0.0 {
-                return normal_max;
-            }
-            // CSS Flexbox §9.4: line cross size must accommodate both
-            // the tallest baseline-above and tallest baseline-below portions.
-            let baseline_below = items[s..e]
-                .iter()
-                .filter(|i| {
-                    i.align == AlignItems::Baseline
-                        && !i.margin_cross_start_auto
-                        && !i.margin_cross_end_auto
-                })
-                .map(|i| (i.final_cross + i.margin_cross) - i.baseline_or_synthesized())
-                .fold(0.0_f32, f32::max);
-            normal_max.max(line_bl + baseline_below)
-        })
-        .collect();
-    let total = sizes.iter().sum();
-    (sizes, total)
+/// CSS Flexbox 1 §§8.3, 9.4. Size the line for both sides of the shared
+/// baseline. Keep the distance from cross-start until stretch is known.
+pub(crate) fn line_metrics(items: &[FlexItem], ctx: &FlexContext) -> (f32, Option<f32>) {
+    let mut largest = 0.0_f32;
+    let mut above = 0.0_f32;
+    let mut below = 0.0_f32;
+    let mut participates = false;
+    for item in items {
+        let outer = item.final_cross + item.margin_cross;
+        largest = largest.max(outer);
+        if item.aligns_by_baseline(ctx.horizontal) {
+            participates = true;
+            let baseline = item.baseline_or_synthesized();
+            above = above.max(baseline);
+            below = below.max(outer - baseline);
+        }
+    }
+    let distance = if ctx.reversed_cross() { below } else { above };
+    (largest.max(above + below), participates.then_some(distance))
 }
 
 pub(crate) fn stretch_items(
@@ -315,99 +210,129 @@ pub(crate) fn stretch_items(
 /// Compute the cross-axis alignment offset for a single flex item.
 ///
 /// Based on the item's `align-self` (resolved to `AlignItems`), returns the
-/// offset within the line's cross space. For baseline alignment, `line_max_baseline`
-/// is the maximum baseline among baseline-participating items in the line.
-/// In a column the start edges can be on the right: `start` follows the `direction` of the
-/// container, `flex-start` (also for `stretch` and `baseline`) its cross-start edge.
+/// offset within the line's cross space. For baseline alignment, `line_baseline`
+/// is the shared baseline from the physical top of the line.
+/// CSS Align 3 §4.1 distinguishes logical start, flow-start and the item's own start.
 fn cross_align_offset(
     item: &FlexItem,
     ctx: &FlexContext,
     line_cross: f32,
-    line_max_baseline: f32,
+    line_baseline: Option<f32>,
 ) -> f32 {
     debug_assert!(
         line_cross >= 0.0,
         "line_cross must be non-negative: {line_cross}"
     );
-    let item_outer_cross = item.final_cross + item.margin_cross;
-    let start_at_far_edge = ctx.cross_is_rtl();
-    let flex_start_at_far_edge = ctx.cross_is_inline_width() && ctx.reversed_cross();
-    let at_far_edge = match item.align {
-        AlignItems::Start => start_at_far_edge,
-        AlignItems::End => !start_at_far_edge,
-        AlignItems::FlexEnd => !flex_start_at_far_edge,
-        _ => flex_start_at_far_edge,
-    };
-    match item.align {
-        AlignItems::Center => (line_cross - item_outer_cross) / 2.0,
-        AlignItems::Baseline if ctx.horizontal => {
-            // CSS Flexbox §9.4: align item's baseline with the line's max baseline.
-            (line_max_baseline - item.baseline_or_synthesized()).max(0.0)
+    let free = line_cross - (item.final_cross + item.margin_cross);
+    let flow_start = ctx.reversed_cross();
+    // CSS Flexbox §9.4: keep the shared first baseline on horizontal lines.
+    if let Some(baseline) = line_baseline.filter(|_| item.aligns_by_baseline(ctx.horizontal)) {
+        return baseline - item.baseline_or_synthesized();
+    }
+    // CSS Align 3 §4.4: safe overflow falls back to flow-start.
+    let at_far_edge = if free < 0.0
+        && (item.align_safety == Some(elidex_plugin::AlignmentSafety::Safe)
+            || matches!(item.align, AlignItems::Baseline | AlignItems::LastBaseline))
+    {
+        flow_start
+    } else {
+        match item.align {
+            AlignItems::Start => ctx.cross_start_is_far(),
+            AlignItems::End => !ctx.cross_start_is_far(),
+            AlignItems::FlexEnd | AlignItems::FlowEnd => !flow_start,
+            AlignItems::Center => return free / 2.0,
+            // CSS Align 3 §§4.2, 9.3: safe self-start/end. Last baseline
+            // uses the fallback even for potential sharing groups until
+            // #11-last-baseline-alignment-missing.
+            AlignItems::Baseline | AlignItems::SelfStart => item.self_start_is_far,
+            AlignItems::LastBaseline | AlignItems::SelfEnd => !item.self_start_is_far,
+            _ => flow_start,
         }
-        _ if at_far_edge => line_cross - item_outer_cross,
-        _ => 0.0,
+    };
+    if at_far_edge {
+        free
+    } else {
+        0.0
     }
 }
 
-/// Dispatch the definitive item from its margin-box origin (Flexbox §9.8).
-fn relayout_item_at_position(
-    dom: &mut EcsDom,
-    item: &FlexItem,
-    ctx: &FlexContext,
-    margin_box_pos: Point,
-    margin: EdgeSizes<Option<f32>>,
-    env: &LayoutEnv<'_>,
-) -> elidex_layout_block::LayoutOutcome {
-    let item_content_width = if ctx.horizontal {
-        item.final_main
-    } else {
-        (item.final_cross - item.pb_cross).max(0.0)
-    };
-    let item_content_height = if ctx.horizontal {
-        (item.final_cross - item.pb_cross).max(0.0)
-    } else {
-        item.final_main
-    };
+/// Where an item goes.
+#[derive(Debug, PartialEq)]
+pub(crate) struct ItemPlacement {
+    /// Origin of the margin box.
+    pub(crate) position: Point,
+    /// The used margins, with the share of `auto` ones; `None` leaves a margin to its style.
+    pub(crate) margin: EdgeSizes<Option<f32>>,
+    /// Size of the content box.
+    pub(crate) content: Size,
+}
 
+impl ItemPlacement {
+    fn new(
+        item: &FlexItem,
+        ctx: &FlexContext,
+        position: Point,
+        margin: EdgeSizes<Option<f32>>,
+    ) -> Self {
+        let cross = (item.final_cross - item.pb_cross).max(0.0);
+        let content = if ctx.horizontal {
+            Size::new(item.final_main, cross)
+        } else {
+            Size::new(cross, item.final_main)
+        };
+        Self {
+            position,
+            margin,
+            content,
+        }
+    }
+}
+
+/// The input that lays out `item` with its used sizes at its `placement` (Flexbox §9.8).
+fn placing_input<'a>(
+    item: &FlexItem,
+    placement: &ItemPlacement,
+    ctx: &FlexContext,
+    env: &LayoutEnv<'a>,
+) -> LayoutInput<'a> {
+    let content = placement.content;
     // CSS Flexbox 1 §9.8 (item 3): stretched items have a definite cross size
     // for their children's percentage-height resolution. Pass the resolved cross
     // size as the containing height (for row flex) or containing width (for
     // column flex).
     let stretched = item.stretches();
     let child_containing_width = if !ctx.horizontal && stretched {
-        item_content_width
+        content.width
     } else {
         ctx.content_width
     };
     let child_containing_height = if ctx.horizontal && stretched {
-        Some(item_content_height)
+        Some(content.height)
     } else {
         ctx.resolved_height
     };
 
-    // Re-layout the item at its final margin-box position so
-    // descendants get correct absolute coordinates.
-    let child_input = LayoutInput {
+    LayoutInput {
         available_height_if_indefinite: None,
         basis: ctx.item_basis(),
         item_context: elidex_layout_block::ItemContext::Independent,
         assigned: elidex_layout_block::UsedAssignment {
             content: Size {
-                width: Some(item_content_width),
-                height: Some(item_content_height),
+                width: Some(content.width),
+                height: Some(content.height),
             },
             definite_for_percentages: Size {
                 width: ctx.horizontal || stretched || item.preferred_cross.is_some(),
                 height: !ctx.horizontal || stretched || item.preferred_cross.is_some(),
             },
-            margin,
+            margin: placement.margin,
             ..Default::default()
         },
         containing: CssSize {
             width: child_containing_width,
             height: child_containing_height,
         },
-        offset: margin_box_pos,
+        offset: placement.position,
         font_db: env.font_db,
         depth: env.depth + 1,
         float_ctx: None,
@@ -418,36 +343,53 @@ fn relayout_item_at_position(
         subgrid: None,
         layout_generation: env.layout_generation,
         is_probe: env.is_probe,
-    };
-    env.dispatch.layout(dom, item.entity, &child_input)
+    }
 }
 
-#[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
+/// Lay out each item at its final place, so that its descendants get their coordinates.
 pub(crate) fn position_items(
     dom: &mut EcsDom,
     items: &[FlexItem],
-    lines: &LineGeometry<'_>,
+    lines: &LineGeometry,
     ctx: &FlexContext,
     env: &LayoutEnv<'_>,
 ) {
-    let line_ranges = lines.line_ranges;
-    let line_cross_sizes = lines.line_cross_sizes;
-    let line_offsets = lines.line_offsets;
-    let container_cross = lines.container_cross;
+    place_items(dom, items, &item_placements(items, lines, ctx), ctx, env);
+}
+
+fn place_items(
+    dom: &mut EcsDom,
+    items: &[FlexItem],
+    placements: &[ItemPlacement],
+    ctx: &FlexContext,
+    env: &LayoutEnv<'_>,
+) {
+    for (item, placement) in items.iter().zip(placements) {
+        let input = placing_input(item, placement, ctx, env);
+        env.dispatch.layout(dom, item.entity, &input);
+    }
+}
+
+/// The place of each item, in the order of `items`: Flexbox §8.1 to §8.3 on every line.
+#[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
+pub(crate) fn item_placements(
+    items: &[FlexItem],
+    lines: &LineGeometry,
+    ctx: &FlexContext,
+) -> Vec<ItemPlacement> {
+    let mut placements = Vec::with_capacity(items.len());
+    let line_ranges = &lines.line_ranges;
+    let line_cross_sizes = &lines.line_cross_sizes;
     // CSS Flexbox §4.2: RTL flips the main-axis direction for row layouts.
     // Row + RTL → reversed, RowReverse + RTL → not reversed (double reversal).
     let reversed_main = ctx.reversed_main();
-    let reversed_cross = ctx.reversed_cross();
+    let justify = ContentAlignment::Justify(ctx.justify, ctx.main_alignment_direction());
 
     for (line_idx, &(start, end)) in line_ranges.iter().enumerate() {
         let line_items = &items[start..end];
         let line_cross = line_cross_sizes[line_idx];
-        let line_bl = lines.line_baselines.get(line_idx).copied().unwrap_or(0.0);
-        let cross_offset = if reversed_cross {
-            container_cross - line_offsets[line_idx] - line_cross
-        } else {
-            line_offsets[line_idx]
-        };
+        let line_bl = lines.line_baselines[line_idx];
+        let cross_offset = lines.line_offsets[line_idx];
 
         let total_main_used: f32 = line_items
             .iter()
@@ -455,7 +397,7 @@ pub(crate) fn position_items(
             .sum();
         // Total gap between items on the main axis.
         let total_gap = total_gap(line_items.len(), ctx.gap_main);
-        let free_space = (lines.container_main - total_main_used - total_gap).max(0.0);
+        let free_space = lines.container_main - total_main_used - total_gap;
 
         // Flex §8.1: count auto main margins. When present, they absorb free space
         // and override justify-content.
@@ -474,7 +416,11 @@ pub(crate) fn position_items(
             (0.0, 0.0)
         } else {
             compute_justify_offsets(
-                apply_justify_safety(ctx.justify, free_space, ctx.justify_content_safety),
+                justify.resolve(
+                    super::is_reversed(ctx.direction),
+                    ctx.justify_content_safety,
+                    free_space,
+                ),
                 free_space,
                 line_items.len(),
             )
@@ -557,7 +503,7 @@ pub(crate) fn position_items(
                     ctx.content_origin.y + main_cursor,
                 )
             };
-            relayout_item_at_position(dom, item, ctx, pos, margin, env);
+            placements.push(ItemPlacement::new(item, ctx, pos, margin));
 
             if reversed_main {
                 main_cursor -= gap;
@@ -566,21 +512,8 @@ pub(crate) fn position_items(
             }
         }
     }
-}
-
-pub(crate) fn compute_container_height(
-    ctx: &FlexContext,
-    container_main: f32,
-    line_count: usize,
-    total_line_cross: f32,
-) -> f32 {
-    if ctx.horizontal {
-        // Auto height: include cross-axis gaps between lines.
-        let cross_gaps = total_gap(line_count, ctx.gap_cross);
-        ctx.resolved_height.unwrap_or(total_line_cross + cross_gaps)
-    } else {
-        container_main
-    }
+    debug_assert_eq!(placements.len(), items.len());
+    placements
 }
 
 // Justify-content and align-content helpers are in the `align` module.

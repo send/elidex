@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use super::value::{self, JsValue, NativeContext, Object, ObjectId, ObjectKind, StringId, VmError};
 use super::{coerce, frame, shape, VmInner};
-use crate::bytecode::compiled::{CompiledFunction, Constant};
+use crate::bytecode::compiled::{CompiledFunction, CompiledScript, Constant, FunctionName};
 use value::{FuncId, NativeFunction, UpvalueId};
 
 impl VmInner {
@@ -149,7 +149,8 @@ impl VmInner {
     /// transition walk.
     ///
     /// Used by hot paths where the final property layout is fixed at
-    /// VM creation time (e.g. event objects via `PrecomputedEventShapes`):
+    /// VM creation time (function objects, and event objects via
+    /// `PrecomputedEventShapes`):
     /// allocate the object at `ROOT_SHAPE` with an empty slot vec,
     /// then call this API once with the precomputed terminal shape and
     /// the pre-assembled slot values.  Replaces ~N `define_shaped_property`
@@ -176,13 +177,6 @@ impl VmInner {
     /// caller should only route objects that have never left
     /// `Shaped` (freshly-allocated event objects never transition to
     /// Dictionary).
-    //
-    // Engine-feature gated — the sole consumer is
-    // `host::events::create_event_object`, which is itself engine-only
-    // (no DOM events to dispatch in non-engine builds).  A future
-    // non-engine caller can relax this, but for now it keeps the
-    // non-engine build free of dead-code warnings.
-    #[cfg(feature = "engine")]
     pub(crate) fn define_with_precomputed_shape(
         &mut self,
         obj_id: ObjectId,
@@ -289,18 +283,29 @@ impl VmInner {
     /// the definition is refused.  The messages are VM-defined.
     ///
     /// An array index at or past an array's length extends the length after insertion
-    /// (§10.4.2.1).  On the global object a data property is mirrored in
-    /// `globals`, the GetGlobal fast path; an accessor removes the mirrored
-    /// value, so GetGlobal falls back to the object.
+    /// (§10.4.2.1).
     pub(crate) fn define_own_property_or_throw(
         &mut self,
         obj_id: ObjectId,
         key: value::PropertyKey,
         new: value::Property,
     ) -> Result<(), VmError> {
-        // A cross-origin window refuses every definition.
-        #[cfg(feature = "engine")]
-        self.check_window_write(obj_id)?;
+        // Public fields on ordinary instances need no descriptor conversion.
+        if !self.get_object(obj_id).kind.has_plain_own_properties()
+            && self.define_exotic(obj_id, key, &new.into())?.or_throw()?
+        {
+            return Ok(());
+        }
+        self.define_regular_or_throw(obj_id, key, new)
+    }
+
+    /// Ordinary and Array definitions after the exotic descriptor checks.
+    pub(super) fn define_regular_or_throw(
+        &mut self,
+        obj_id: ObjectId,
+        key: value::PropertyKey,
+        new: value::Property,
+    ) -> Result<(), VmError> {
         // §10.4.2.1 step 1: an array's `length` has its own definition.
         if self.is_array_length(obj_id, key) {
             let attrs = new.attrs();
@@ -374,19 +379,6 @@ impl VmInner {
             Some(_) => self.reconfigure_property(obj_id, key, new_attrs, Some(new.slot))?,
             None => self.try_define_shaped_property(obj_id, key, new.slot, new_attrs)?,
         }
-
-        if obj_id == self.global_object {
-            if let value::PropertyKey::String(sid) = key {
-                match new.slot {
-                    value::PropertyValue::Data(v) => {
-                        self.globals.insert(sid, v);
-                    }
-                    value::PropertyValue::Accessor { .. } => {
-                        self.globals.remove(&sid);
-                    }
-                }
-            }
-        }
         Ok(())
     }
 
@@ -421,13 +413,17 @@ impl VmInner {
     ///
     /// The inline caches live in the code, so closures of the same code share
     /// them.  Every cached fact is guarded by what it depends on (the
-    /// receiver's shape, the prototype's identity and shape, the callee
+    /// receiver's layout, the prototype's identity and layout, the callee
     /// object's identity), never by which closure is running.
-    pub(crate) fn register_function(&mut self, func: CompiledFunction) -> FuncId {
+    fn register_function(&mut self, func: CompiledFunction) -> FuncId {
         let first = self.compiled_functions.len();
         self.compiled_functions.push(func);
         let mut parent = first;
         while parent < self.compiled_functions.len() {
+            let name = &mut self.compiled_functions[parent].name;
+            if let FunctionName::Source(units) = name {
+                *name = FunctionName::Interned(self.strings.intern_utf16(units));
+            }
             for index in 0..self.compiled_functions[parent].constants.len() {
                 let id = FuncId(self.compiled_functions.len() as u32);
                 let constant = &mut self.compiled_functions[parent].constants[index];
@@ -443,6 +439,38 @@ impl VmInner {
             parent += 1;
         }
         FuncId(first as u32)
+    }
+
+    /// Register the code of a script, returning the `FuncId` of its top level.
+    /// The source text is kept only if the script has a function of its own.
+    pub(crate) fn register_script(&mut self, script: CompiledScript) -> FuncId {
+        let top_level = self.register_function(script.top_level);
+        if self.compiled_functions.len() > top_level.0 as usize + 1 {
+            self.script_sources.push((top_level, script.source));
+        }
+        top_level
+    }
+
+    /// The source text of the function `id`, which is not a script's top level,
+    /// as a string value.
+    pub(crate) fn intern_source_text(&mut self, id: FuncId) -> StringId {
+        let span = self.get_compiled(id).span;
+        let after = self
+            .script_sources
+            .partition_point(|(first, _)| first.0 <= id.0);
+        let (_, source) = &self.script_sources[after - 1];
+        self.strings
+            .intern(&source[span.start as usize..span.end as usize])
+    }
+
+    /// The `name` the function objects of `id` are created with, which the
+    /// class call error shows too.
+    #[inline]
+    pub(crate) fn initial_function_name(&self, id: FuncId) -> StringId {
+        match self.get_compiled(id).name {
+            FunctionName::Interned(name) => name,
+            FunctionName::Source(_) => unreachable!("register_function interns every name"),
+        }
     }
 
     /// Get a reference to a compiled function.
@@ -744,6 +772,8 @@ impl VmInner {
                 func,
                 shape,
                 bound_key,
+                #[cfg(feature = "engine")]
+                realm_object: None,
             }),
             storage: value::PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: self.function_prototype,
@@ -775,6 +805,12 @@ impl VmInner {
         key: value::PropertyKey,
         val: JsValue,
     ) -> Result<bool, VmError> {
+        use super::exotic_define::Definition;
+        match self.define_exotic(obj_id, key, &value::Property::data(val).into())? {
+            Definition::Accepted => return Ok(true),
+            Definition::Refused(_) => return Ok(false),
+            Definition::Ordinary => {}
+        }
         if self.is_array_length(obj_id, key) {
             return Ok(false);
         }
@@ -791,11 +827,6 @@ impl VmInner {
             return Ok(false);
         }
         self.upsert_data_property(obj_id, key, val, shape::PropertyAttrs::DATA)?;
-        if obj_id == self.global_object {
-            if let value::PropertyKey::String(sid) = key {
-                self.globals.insert(sid, val);
-            }
-        }
         Ok(true)
     }
 
@@ -853,6 +884,26 @@ impl VmInner {
         Ok(())
     }
 
+    /// The call of a getter (ECMA-262 §10.1.8.1 step 7). The global object's
+    /// getters of realm objects run no page code and cannot fail for that
+    /// receiver, so their answer is read without building the call.
+    #[inline]
+    pub(super) fn call_getter(
+        &mut self,
+        getter: ObjectId,
+        this: JsValue,
+    ) -> Result<JsValue, VmError> {
+        #[cfg(feature = "engine")]
+        if this == JsValue::Object(self.global_object) {
+            if let ObjectKind::NativeFunction(native) = &self.get_object(getter).kind {
+                if let Some(which) = native.realm_object {
+                    return Ok(self.realm_object(which));
+                }
+            }
+        }
+        self.call(getter, this, &[])
+    }
+
     /// Resolve a `PropertyValue` slot to a `JsValue`, invoking the getter
     /// if the slot is an accessor.
     pub(crate) fn resolve_slot(
@@ -864,12 +915,12 @@ impl VmInner {
             value::PropertyValue::Data(v) => Ok(v),
             value::PropertyValue::Accessor {
                 getter: Some(g), ..
-            } => self.call(g, this, &[]),
+            } => self.call_getter(g, this),
             value::PropertyValue::Accessor { getter: None, .. } => Ok(JsValue::Undefined),
         }
     }
 
-    /// Perform a fresh `Get` (§7.3.1) on an object by `PropertyKey`.
+    /// Perform a fresh `Get` (§7.3.2) on an object by `PropertyKey`.
     pub(crate) fn get_property_value(
         &mut self,
         obj_id: value::ObjectId,
@@ -878,7 +929,7 @@ impl VmInner {
         let result = self.lookup_property(obj_id, key)?;
         match result {
             Some(coerce::PropertyResult::Data(v)) => Ok(v),
-            Some(coerce::PropertyResult::Getter(g)) => self.call(g, JsValue::Object(obj_id), &[]),
+            Some(coerce::PropertyResult::Getter(g)) => self.call_getter(g, JsValue::Object(obj_id)),
             None => Ok(JsValue::Undefined),
         }
     }

@@ -9,6 +9,8 @@
 
 mod bidi;
 mod canvas;
+mod clips;
+mod columns;
 mod form;
 mod glyph;
 mod inline;
@@ -30,7 +32,6 @@ use elidex_style::counter::CounterState;
 use elidex_text::FontDatabase;
 
 use crate::display_list::DisplayList;
-use crate::font_cache::FontCache;
 
 // Re-export sub-module items used across sibling modules.
 use crate::display_list::DisplayItem;
@@ -138,13 +139,9 @@ pub fn build_display_list_with_scroll(
     scroll_offset: Vector,
 ) -> DisplayList {
     let mut dl = DisplayList::default();
-    let mut font_cache = FontCache::new();
     let has_scroll = scroll_offset.x.abs() > f32::EPSILON || scroll_offset.y.abs() > f32::EPSILON;
 
-    let canvas = canvas::Canvas::select(dom);
-    if let Some(canvas) = &canvas {
-        canvas.paint_color(&mut dl);
-    }
+    let canvas_source = canvas::paint(dom, has_scroll.then_some(scroll_offset), &mut dl);
     if has_scroll {
         dl.push(DisplayItem::PushScrollOffset { scroll_offset });
     }
@@ -152,15 +149,16 @@ pub fn build_display_list_with_scroll(
     let mut ctx = PaintContext {
         dom,
         font_db,
-        font_cache: &mut font_cache,
         dl: &mut dl,
         caret_visible,
         scroll_offset,
         counter_state: CounterState::new(),
         paged: false,
-        canvas_source: canvas.map(|c| c.source),
+        canvas_source,
         expected_generation: None,
         continuation_entities: None,
+        columns: columns::PaintColumns::default(),
+        open: Vec::new(),
     };
     if let Some(document) = dom.document_root() {
         walk(
@@ -169,6 +167,7 @@ pub fn build_display_list_with_scroll(
             0,
             &elidex_plugin::transform_math::Perspective::default(),
             false,
+            None,
         );
     }
 

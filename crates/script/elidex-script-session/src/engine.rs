@@ -64,6 +64,23 @@ pub trait ScriptEngine {
     /// `EvalResult::error` is for a caller that needs the outcome.
     fn eval(&mut self, source: &str, ctx: &mut ScriptContext<'_>) -> EvalResult;
 
+    /// Scope a single, lazily materialized Event across all listeners.
+    fn with_event_dispatch(
+        &mut self,
+        _targets: crate::event_dispatch::FinalTargets,
+        invoke: impl FnOnce(&mut Self),
+    ) where
+        Self: Sized,
+    {
+        invoke(self);
+    }
+
+    /// DOM §2.9 inner invoke 2.11–14. Finish callback cleanup before
+    /// clearing the passive flag and reading back the cancellation state.
+    fn finish_event_listener(&mut self, _event: &mut DispatchEvent, ctx: &mut ScriptContext<'_>) {
+        self.run_microtasks(ctx);
+    }
+
     /// Invoke a single event listener by ID.
     ///
     /// Called by the shared `script_dispatch_event` function for each
@@ -559,14 +576,16 @@ pub trait HostDriver {
 
     /// The ECS entity backing `globalThis` / `window` (WHATWG HTML §7.2), or
     /// `None` before the engine has ever bound (the entity is created on first
-    /// bind). Distinct from the Document entity: `window.addEventListener('resize'
-    /// | 'load' | …)` records the listener against THIS entity, so the shell must
-    /// dispatch Window-targeted UA events (e.g. `resize`, CSSOM-View §13.1) at it
-    /// — a `document`-targeted dispatch would miss every `window`-registered
-    /// listener. Falls back to the document entity at the shell dispatch site when
-    /// `None` (pre-bind).
+    /// bind). Dispatch Window-targeted UA events such as resize (CSSOM View
+    /// §13.1) directly at this entity. A dispatch at Document would give
+    /// listeners a different target and phase (DOM §2.9).
     #[must_use]
     fn window_entity(&self) -> Option<Entity>;
+
+    /// The bound document and its Window for DOM §4.5 get the parent.
+    /// Read inside the binding bracket. Unbound engines return None.
+    #[must_use]
+    fn active_document(&self) -> Option<crate::ActiveDocument>;
 
     /// Drain the scroll offset a script requested via `window.scrollTo` /
     /// `scrollBy` (CSSOM View §4) since the last turn, for the shell to apply to

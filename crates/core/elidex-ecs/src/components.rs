@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use hecs::Entity;
 use indexmap::IndexMap;
+use linebender_resource_handle::Blob;
 
 use elidex_plugin::{DomString, Size, Vector};
 
@@ -132,6 +133,40 @@ pub struct BaseFrozenUrl(pub url::Url);
 #[derive(Debug, Clone)]
 pub struct DocumentBaseUrl(pub url::Url);
 
+/// A Document's about base URL (HTML §3.1.1), present where it is non-null.
+///
+/// Only an `about:blank` or `about:srcdoc` document has one. It is a snapshot
+/// that does not change for the life of the document.
+///
+/// Written by `elidex_dom_api::set_about_base_url` and copied to a clone of the
+/// Document.
+#[derive(Debug, Clone)]
+pub struct AboutBaseUrl(pub url::Url);
+
+/// The top-level creation URL of a frame's Document (HTML §8.1.3.1
+/// environments), which its settings object takes at creation (§7.5.1 *create and
+/// initialize a Document object* steps 11.7 and 11.9.2).
+///
+/// Present on the Document of every frame, its error document included, and on
+/// no top-level Document, whose own URL is used. A navigation of the frame
+/// carries it to the new Document.
+///
+/// Written by `elidex_dom_api::set_top_level_creation_url`. No clone copies it.
+#[derive(Debug, Clone)]
+pub struct TopLevelCreationUrl(pub url::Url);
+
+/// The referrer source of an iframe `srcdoc` document (Referrer Policy §8.3
+/// *Determine request's Referrer* step 3, "client", steps 2.3 and 2.4): the URL
+/// of its nearest container document that is not `srcdoc`, so never
+/// `about:srcdoc`.
+///
+/// Present on the Document of an iframe `srcdoc` document only. It is the value
+/// as the navigation of the frame started.
+///
+/// Written by `elidex_dom_api::set_srcdoc_referrer_source`. No clone copies it.
+#[derive(Debug, Clone)]
+pub struct SrcdocReferrerSource(pub url::Url);
+
 /// Tree structure relationships linking entities into a DOM tree.
 ///
 /// Fields are `pub(crate)` to ensure tree mutations go through [`EcsDom`]
@@ -173,6 +208,9 @@ pub use inline_flow::{ColumnFlowSlice, InlineFlow, InlineFlowLine, InlineFlowRun
 mod inline_style;
 pub use inline_style::InlineStyle;
 
+mod layout_records;
+pub use layout_records::InColumn;
+
 /// Marker component for pseudo-element entities (`::before`, `::after`).
 ///
 /// Pseudo-element entities are generated during style resolution and
@@ -198,9 +236,9 @@ pub struct ListItemMarker(pub String);
 
 /// Dynamic element state flags for CSS pseudo-class matching.
 ///
-/// Tracks whether an element is hovered, focused, active, or a link.
+/// Tracks whether an element is hovered, focused or active.
 /// Used by the selector engine to match `:hover`, `:focus`, `:active`,
-/// `:link`, `:visited`, and form-related pseudo-classes.
+/// `:visited`, and form-related pseudo-classes.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct ElementState(pub u16);
 
@@ -208,7 +246,6 @@ impl ElementState {
     pub const HOVER: u16 = 0x0001;
     pub const FOCUS: u16 = 0x0002;
     pub const ACTIVE: u16 = 0x0004;
-    pub const LINK: u16 = 0x0008;
     pub const VISITED: u16 = 0x0010;
     pub const DISABLED: u16 = 0x0020;
     pub const CHECKED: u16 = 0x0040;
@@ -411,9 +448,9 @@ pub struct OutputValueOverride(pub Option<elidex_plugin::DomString>);
 pub struct ImageData {
     /// RGBA8 pixel data (width × height × 4 bytes).
     ///
-    /// Wrapped in `Arc` so that the display list can share the data
-    /// without cloning the entire pixel buffer every frame.
-    pub pixels: Arc<Vec<u8>>,
+    /// The display list and the renderer share the buffer. Its id names the
+    /// contents, so new pixels need a new `Blob`.
+    pub pixels: Blob<u8>,
     /// Image width in pixels.
     pub width: u32,
     /// Image height in pixels.
@@ -434,7 +471,7 @@ pub struct ImageData {
 pub struct LinkStylesheet {
     /// Raw CSS source text as fetched (parsed lazily by the CSSOM cache,
     /// mirroring how `<style>` text content is parsed lazily).
-    pub source: String,
+    pub source: Arc<str>,
     /// Resolved absolute URL of the linked sheet (CSSOM §6.2
     /// `StyleSheet.href`).
     pub href: String,

@@ -1,6 +1,7 @@
 //! Web IDL §3.9.1, §3.9.6 and §3.9.7. Snapshot keys, never live values.
 use super::super::array_index::OwnKey;
 use super::super::coerce_format::parse_array_index_u32;
+use super::super::exotic_define::Definition;
 use super::super::value::{
     JsValue, NativeContext, ObjectId, ObjectKind, Property, PropertyKey, StringId, VmError,
 };
@@ -17,6 +18,7 @@ pub(in crate::vm) fn supports(kind: &ObjectKind) -> bool {
         | ObjectKind::CSSStyleDeclaration { .. }
         | ObjectKind::CSSRuleStyleDeclaration { .. }
         | ObjectKind::CSSRuleList { .. }
+        | ObjectKind::MediaList { .. }
         | ObjectKind::StyleSheetList { .. } => true,
         #[cfg(feature = "compat-webapi")]
         ObjectKind::Storage { .. } => true,
@@ -107,6 +109,7 @@ fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmEr
             super::css_style_declaration::native_style_length_get
         }
         ObjectKind::CSSRuleList { .. } => super::cssom_sheet::native_rule_list_length_get,
+        ObjectKind::MediaList { .. } => super::cssom_sheet::media_length,
         ObjectKind::StyleSheetList { .. } => super::cssom_sheet::native_style_sheet_list_length_get,
         _ => unreachable!(),
     };
@@ -209,13 +212,18 @@ fn set_option(vm: &mut VmInner, id: ObjectId, index: u32, value: JsValue) -> Res
         }
         _ => return Err(VmError::type_error("Expected an HTMLOptionElement")),
     };
-    super::dom_bridge::invoke_dom_api(
+    let mark = vm.element_queue_length();
+    let result = super::dom_bridge::invoke_dom_api(
         &mut NativeContext::new_call(vm),
         "options.index.set",
         select,
         &[JsValue::Number(f64::from(index)), option],
-    )?;
-    Ok(true)
+    );
+    let thrown = result
+        .as_ref()
+        .map_or_else(VmError::thrown_value, |_| JsValue::Undefined);
+    vm.leave_element_queue(mark, &[JsValue::Object(id), value, thrown]);
+    result.map(|_| true)
 }
 
 /// Web IDL §3.9.2. Unsupported indices can reach inherited setters.
@@ -241,7 +249,7 @@ pub(in crate::vm) fn try_set_index(
             return set_option(vm, id, index, value);
         }
     } else if supports_key(vm, id, sid)? {
-        return Err(VmError::type_error("Cannot assign to read only property"));
+        return Err(vm.read_only_error(key));
     }
     Ok(false)
 }
@@ -253,35 +261,40 @@ pub(in crate::vm) fn try_define(
     id: ObjectId,
     key: PropertyKey,
     value: Option<JsValue>,
-) -> Result<bool, VmError> {
+) -> Result<Definition, VmError> {
     let PropertyKey::String(sid) = key else {
-        return Ok(false);
+        return Ok(Definition::Ordinary);
     };
     let data = || value.ok_or_else(|| VmError::type_error("Expected a data descriptor"));
     let obj = vm.get_object(id);
     if !named_only(&obj.kind) {
         if let Some(index) = parse_array_index_u32(vm.strings.get(sid)) {
             if !has_indexed_setter(vm, id) {
-                return Err(VmError::type_error("Cannot define read-only index"));
+                return Ok(Definition::Refused("Cannot define read-only index"));
             }
-            return set_option(vm, id, index, data()?);
+            set_option(vm, id, index, data()?)?;
+            return Ok(Definition::Accepted);
         }
     }
     let raw = JsValue::String(sid);
     let result = match obj.kind {
         ObjectKind::DOMStringMap { .. } => super::dataset::try_set(vm, id, raw, data()?),
-        _ if obj.storage.get(key, &vm.shapes).is_some() => return Ok(false),
+        _ if obj.storage.get(key, &vm.shapes).is_some() => return Ok(Definition::Ordinary),
         #[cfg(feature = "compat-webapi")]
         ObjectKind::Storage { .. } => super::storage::try_set(vm, id, raw, data()?),
         ObjectKind::HtmlCollection | ObjectKind::NamedNodeMap => {
             if supports_key(vm, id, sid)? {
-                return Err(VmError::type_error(
+                return Ok(Definition::Refused(
                     "Cannot define read-only named property",
                 ));
             }
-            return Ok(false);
+            return Ok(Definition::Ordinary);
         }
-        _ => return Ok(false),
+        _ => return Ok(Definition::Ordinary),
     };
-    Ok(result.transpose()?.is_some())
+    Ok(if result.transpose()?.is_some() {
+        Definition::Accepted
+    } else {
+        Definition::Ordinary
+    })
 }

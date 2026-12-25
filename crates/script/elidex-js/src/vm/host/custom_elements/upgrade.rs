@@ -4,9 +4,8 @@
 //!
 //! HTML §4.13.7 “invoke custom element reactions” catches and reports
 //! upgrade exceptions. The VM callers of `invoke_upgrade` log errors to
-//! stderr (`#11-html-report-an-exception`). Both the reaction drain and
-//! the synchronous `customElements.upgrade(root)` walk continue after
-//! a failed candidate.
+//! stderr (`#11-html-report-an-exception`) and continue after a failed
+//! candidate.
 
 #![cfg(feature = "engine")]
 
@@ -103,18 +102,18 @@ enum Phase1Outcome {
 ///
 /// Returns:
 /// - `Ok(())` on a successful upgrade (state transitions to
-///   `CEState::Custom`), with `attributeChangedCallback` /
-///   `connectedCallback` reactions appended to the queue for the
-///   element's existing observed attributes + connectedness.
+///   `CEState::Custom`). The `attributeChangedCallback` /
+///   `connectedCallback` reactions for the observed attributes and the
+///   connectedness it had before the constructor ran are queued on it.
 /// - `Err(VmError)` on a constructor throw. The caller logs the error.
 ///
-/// The state machine itself (resolve definition → enter Precustomized
-/// → mark Custom/Failed → enqueue Connected/AttributeChanged) lives in
+/// The state machine itself (resolve definition → enqueue
+/// AttributeChanged/Connected → mark Custom/Failed) lives in
 /// the engine-indep crate; this function only sequences the
 /// engine-bound steps (constructor.prototype Object validation,
 /// element-wrapper allocation, `ctx.vm.call`) between
 /// [`elidex_custom_elements::prepare_upgrade`] /
-/// [`enter_constructor`](elidex_custom_elements::enter_constructor) /
+/// [`begin_upgrade`](elidex_custom_elements::begin_upgrade) /
 /// [`finalize_success`](elidex_custom_elements::finalize_success) /
 /// [`finalize_failure`](elidex_custom_elements::finalize_failure).
 #[allow(clippy::too_many_lines)] // 5-phase orchestration (resolve / validate / pre-publish / construct / finalize)
@@ -168,9 +167,7 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
             // surface as VmError::internal AND mark the entity Failed
             // so a re-enqueue loop cannot form (D-17b R12 G12-1).
             // Without the Failed transition, the entity would stay in
-            // CEState::Undefined and re-eligible for upgrade →
-            // reaction-queue churn bounded only by
-            // MAX_CE_DRAIN_ITERATIONS.
+            // CEState::Undefined and re-eligible for upgrade.
             finalize_failure_shim(ctx, entity);
             return Err(VmError::internal(
                 "invoke_upgrade: lookup_by_constructor returned None after \
@@ -178,7 +175,11 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
             ));
         }
     };
-    let Some(constructor) = host.ce_constructors.get(&constructor_id).copied() else {
+    let Some(constructor) = host
+        .ce_constructors
+        .get(&constructor_id)
+        .map(|c| c.constructor)
+    else {
         // Invariant violation: registry's `prepare_upgrade` resolved
         // the definition by `constructor_id`, but the host-side
         // `ce_constructors` map (which stores the per-VM JS ObjectId
@@ -195,6 +196,16 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
              resolved by prepare_upgrade — registry/host invariant violated",
         ));
     };
+
+    let queues = Arc::clone(&host.ce_element_queues);
+    let registry = Arc::clone(&host.ce_registry);
+    elidex_custom_elements::begin_upgrade(
+        host.dom(),
+        &queues,
+        &registry.lock().unwrap_or_else(PoisonError::into_inner),
+        entity,
+        &observed_attributes,
+    );
 
     // Phase 2: the VM checks `constructor.prototype` before construction
     // for the early wrapper update in Phase 3 (D-17b §6). HTML §4.13.5
@@ -225,16 +236,17 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
     // lookup, document.querySelector, construction-stack peek) sees
     // the prototype selected by the Phase 2 read. The constructor can
     // observe a different value when it reads the property again.
-    let wrapper_id = ctx.vm.create_element_wrapper(entity);
-    super::html_element::set_wrapper_prototype(ctx.vm, wrapper_id, proto_id);
+    //
+    // A `prototype` getter can return an object that nothing else holds, and
+    // creating the wrapper can collect.
+    let wrapper_id = {
+        let mut rooted = ctx.vm.push_temp_root(JsValue::Object(proto_id));
+        let wrapper_id = rooted.create_element_wrapper(entity);
+        super::html_element::set_wrapper_prototype(&mut rooted, wrapper_id, proto_id);
+        wrapper_id
+    };
 
-    // Phase 4: the VM enters Precustomized before pushing. HTML §4.13.5
-    // pushes at step 6 and sets the state at step 11.2.
-    {
-        let dom = ctx.host().dom();
-        elidex_custom_elements::enter_constructor(dom, entity);
-    }
-    // Push the construction-stack entry (\[C2\] field + \[C4\] §4.13.5
+    // Phase 4: push the construction-stack entry (\[C2\] field + \[C4\] §4.13.5
     // step 6) inside an RAII guard so the matching pop fires on
     // Drop regardless of how this scope exits — `Ok(())`, early
     // `Err`, or a downstream panic. Without the guard, a panic
@@ -252,9 +264,11 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
     };
     // Construct-mode invocation (\[C11\] [[Construct]]) — drives
     // construct_synchronous so the HTMLElement ctor's upgrade branch
-    // sees `new_target = constructor` (the originally-invoked CE
+    // sees new.target = `constructor` (the originally-invoked CE
     // class) baked into the frame's `CallMode::Construct` +
-    // `is_construct() == true` on the `NativeContext`. Routed via
+    // `is_construct() == true` on the `NativeContext`.  For a bound
+    // `constructor` it sees the target instead (ECMA-262 §10.4.1.2
+    // step 5), which this definition does not name. Routed via
     // the Stage 3 helper (single SoT for JS-side + native-side
     // construct dispatch), whose admission applies IsConstructor with
     // the `New` entry: "upgrade an element" (HTML §4.13.5) step 11.3
@@ -290,15 +304,7 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
                      different object than the element being upgraded.",
                 ));
             }
-            let host = ctx.host();
-            // Clone the queue Arc BEFORE the `&mut EcsDom` re-borrow —
-            // the Arc is a disjoint owned field of HostData, so the
-            // MutexGuard projected from the clone shares no aliasing
-            // with the `dom()` re-borrow.
-            let queue_arc = std::sync::Arc::clone(&host.ce_reaction_queue);
-            let dom = host.dom();
-            let mut queue = queue_arc.lock().unwrap_or_else(PoisonError::into_inner);
-            elidex_custom_elements::finalize_success(dom, &mut queue, entity, &observed_attributes);
+            elidex_custom_elements::finalize_success(ctx.host().dom(), entity);
         }
         Err(err) => {
             finalize_failure_shim(ctx, entity);
@@ -309,15 +315,10 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
     Ok(())
 }
 
-/// Thin shim that locks the per-VM reaction queue + calls into the
-/// engine-indep [`elidex_custom_elements::finalize_failure`] helper
-/// (mark Failed + scrub pending reactions).
+/// Calls the engine-indep [`elidex_custom_elements::finalize_failure`]
+/// (mark Failed + empty the element's reaction queue) on the bound DOM.
 fn finalize_failure_shim(ctx: &mut NativeContext<'_>, entity: Entity) {
-    let host = ctx.host();
-    let queue_arc = std::sync::Arc::clone(&host.ce_reaction_queue);
-    let dom = host.dom();
-    let mut queue = queue_arc.lock().unwrap_or_else(PoisonError::into_inner);
-    elidex_custom_elements::finalize_failure(dom, &mut queue, entity);
+    elidex_custom_elements::finalize_failure(ctx.host().dom(), entity);
 }
 
 #[cfg(test)]

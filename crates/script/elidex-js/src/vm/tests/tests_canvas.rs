@@ -167,7 +167,7 @@ fn draw_then_sync_writes_image_data() {
             .expect("ImageData synced");
         assert_eq!((img.width, img.height), (4, 3));
         assert_eq!(img.pixels.len(), 4 * 3 * 4);
-        assert_eq!(&img.pixels[0..4], &[0, 0, 255, 255]);
+        assert_eq!(&img.pixels.data()[0..4], &[0, 0, 255, 255]);
     });
 }
 
@@ -193,7 +193,7 @@ fn width_attribute_change_resets_bitmap() {
             .expect("ImageData synced");
         assert_eq!((img.width, img.height), (8, 2));
         assert!(
-            img.pixels.iter().all(|&b| b == 0),
+            img.pixels.data().iter().all(|&b| b == 0),
             "bitmap reset to transparent black on width change"
         );
     });
@@ -415,30 +415,44 @@ fn canvas_width_setter_uses_to_uint32() {
     });
 }
 
+/// Assert that `call` throws the TypeError of the canvas receiver check.
+fn assert_illegal_invocation(vm: &mut Vm, setup: &str, call: &str) {
+    assert!(
+        eval_bool(
+            vm,
+            &format!(
+                "{setup} try {{ {call}; false }} catch (e) \
+                 {{ e instanceof TypeError && e.message.endsWith('Illegal invocation') }}"
+            )
+        ),
+        "{call}"
+    );
+}
+
 #[test]
 fn get_context_rejects_non_canvas_receiver() {
     // getContext.call(<div>, '2d') must throw Illegal invocation, not attach
     // canvas state to a non-canvas element.
     with_vm(|vm, _dom| {
-        assert!(vm
-            .eval(
-                "var d = document.createElement('div'); \
-                 HTMLCanvasElement.prototype.getContext.call(d, '2d');"
-            )
-            .is_err());
+        assert_illegal_invocation(
+            vm,
+            "var d = document.createElement('div'); \
+             var c = document.createElement('canvas');",
+            "c.getContext.call(d, '2d')",
+        );
     });
 }
 
 #[test]
 fn width_accessor_rejects_non_canvas_receiver() {
     with_vm(|vm, _dom| {
-        assert!(vm
-            .eval(
-                "var d = document.createElement('div'); \
-                 var g = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width').get; \
-                 g.call(d);"
-            )
-            .is_err());
+        assert_illegal_invocation(
+            vm,
+            "var d = document.createElement('div'); \
+             var proto = Object.getPrototypeOf(document.createElement('canvas')); \
+             var g = Object.getOwnPropertyDescriptor(proto, 'width').get;",
+            "g.call(d)",
+        );
     });
 }
 
@@ -447,12 +461,11 @@ fn canvas_method_rejects_context_wrapper_receiver() {
     // The context wrapper shares its canvas entity, but an HTMLCanvasElement
     // method invoked with this = ctx must throw (it's not the element wrapper).
     with_vm(|vm, _dom| {
-        assert!(vm
-            .eval(
-                "var c = document.createElement('canvas'); var ctx = c.getContext('2d'); \
-                 HTMLCanvasElement.prototype.getContext.call(ctx, '2d');"
-            )
-            .is_err());
+        assert_illegal_invocation(
+            vm,
+            "var c = document.createElement('canvas'); var ctx = c.getContext('2d');",
+            "c.getContext.call(ctx, '2d')",
+        );
     });
 }
 

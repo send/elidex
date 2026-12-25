@@ -1,8 +1,8 @@
 //! Serialization helpers for CSS grid computed values.
 
 use elidex_plugin::{
-    AutoRepeatMode, CssValue, GridLine, GridTemplateAreas, GridTrackList, LengthUnit, TrackBreadth,
-    TrackSection, TrackSize,
+    CssValue, GridLine, GridTemplateAreas, GridTrackList, LengthUnit, TrackBreadth, TrackSection,
+    TrackSize,
 };
 
 /// Serialize a `GridTrackList` back to `CssValue`.
@@ -19,84 +19,41 @@ pub(crate) fn track_list_to_css(list: &GridTrackList) -> CssValue {
             CssValue::List(items)
         }
         GridTrackList::AutoRepeat(repeat) => {
-            let elidex_plugin::AutoRepeatTracks {
-                before,
-                pattern,
-                mode,
-                after,
-            } = repeat.as_ref();
-            let mode_str = match mode {
-                AutoRepeatMode::AutoFill => "auto-fill",
-                AutoRepeatMode::AutoFit => "auto-fit",
-            };
-            CssValue::List(vec![
-                CssValue::Keyword("auto-repeat".to_string()),
-                CssValue::Keyword(mode_str.to_string()),
-                section_to_css_inner(before),
-                section_to_css_inner(pattern),
-                section_to_css_inner(after),
-            ])
+            let mut items = section_values(&repeat.before);
+            items.push(CssValue::GridAutoRepeat {
+                mode: repeat.mode,
+                pattern: section_values(&repeat.pattern),
+            });
+            items.extend(section_values(&repeat.after));
+            CssValue::SpaceList(items)
         }
     }
 }
 
-/// Serialize a `TrackSection` to a `CssValue`.
 fn section_to_css(section: &TrackSection) -> CssValue {
-    if section.tracks.is_empty() {
-        return CssValue::Keyword("none".to_string());
+    let mut items = section_values(section);
+    match items.len() {
+        0 => CssValue::Keyword("none".into()),
+        1 => items.pop().expect("one track"),
+        _ => CssValue::SpaceList(items),
     }
-    let has_names = section.line_names.iter().any(|names| !names.is_empty());
-    if !has_names {
-        if section.tracks.len() == 1 {
-            return track_size_to_css(&section.tracks[0]);
-        }
-        return CssValue::List(section.tracks.iter().map(track_size_to_css).collect());
-    }
-    // Encode with named-tracks marker
-    let mut items = vec![CssValue::Keyword("named-tracks".to_string())];
-    for (i, track) in section.tracks.iter().enumerate() {
-        let names = section.line_names.get(i).cloned().unwrap_or_default();
-        items.push(CssValue::List(
-            names.into_iter().map(CssValue::Keyword).collect(),
-        ));
-        items.push(track_size_to_css(track));
-    }
-    // Trailing line names
-    let trailing = section
-        .line_names
-        .get(section.tracks.len())
-        .cloned()
-        .unwrap_or_default();
-    items.push(CssValue::List(
-        trailing.into_iter().map(CssValue::Keyword).collect(),
-    ));
-    CssValue::List(items)
 }
 
-/// Serialize a `TrackSection` for use inside auto-repeat `CssValue` list.
-fn section_to_css_inner(section: &TrackSection) -> CssValue {
-    let has_names = section.line_names.iter().any(|names| !names.is_empty());
-    if !has_names {
-        return CssValue::List(section.tracks.iter().map(track_size_to_css).collect());
+fn section_values(section: &TrackSection) -> Vec<CssValue> {
+    let mut items = Vec::new();
+    for index in 0..=section.tracks.len() {
+        if let Some(names) = section
+            .line_names
+            .get(index)
+            .filter(|names| !names.is_empty())
+        {
+            items.push(CssValue::GridLineNames(names.clone()));
+        }
+        if let Some(track) = section.tracks.get(index) {
+            items.push(track_size_to_css(track));
+        }
     }
-    // Encode with named-tracks marker
-    let mut items = vec![CssValue::Keyword("named-tracks".to_string())];
-    for (i, track) in section.tracks.iter().enumerate() {
-        let names = section.line_names.get(i).cloned().unwrap_or_default();
-        items.push(CssValue::List(
-            names.into_iter().map(CssValue::Keyword).collect(),
-        ));
-        items.push(track_size_to_css(track));
-    }
-    let trailing = section
-        .line_names
-        .get(section.tracks.len())
-        .cloned()
-        .unwrap_or_default();
-    items.push(CssValue::List(
-        trailing.into_iter().map(CssValue::Keyword).collect(),
-    ));
-    CssValue::List(items)
+    items
 }
 
 /// Serialize a single `TrackSize` to `CssValue`.
@@ -105,16 +62,12 @@ fn track_size_to_css(ts: &TrackSize) -> CssValue {
         TrackSize::Length(px) => CssValue::Length(*px, LengthUnit::Px),
         TrackSize::Fr(f) => CssValue::Length(*f, LengthUnit::Fr),
         TrackSize::Percentage(p) => CssValue::Percentage(*p),
+        TrackSize::Calc(v) => CssValue::ComputedLength(elidex_plugin::Dimension::Calc(v.clone())),
         TrackSize::Auto => CssValue::Auto,
-        TrackSize::MinMax(min, max) => CssValue::List(vec![
-            CssValue::Keyword("minmax".to_string()),
-            breadth_to_css(min),
-            breadth_to_css(max),
-        ]),
-        TrackSize::FitContent(px) => CssValue::List(vec![
-            CssValue::Keyword("fit-content".to_string()),
-            CssValue::Length(*px, LengthUnit::Px),
-        ]),
+        TrackSize::MinMax(min, max) => {
+            CssValue::GridMinMax(Box::new([breadth_to_css(min), breadth_to_css(max)]))
+        }
+        TrackSize::FitContent(cap) => CssValue::GridFitContent(Box::new(cap.to_css_value())),
     }
 }
 
@@ -124,6 +77,9 @@ fn breadth_to_css(b: &TrackBreadth) -> CssValue {
         TrackBreadth::Length(px) => CssValue::Length(*px, LengthUnit::Px),
         TrackBreadth::Fr(f) => CssValue::Length(*f, LengthUnit::Fr),
         TrackBreadth::Percentage(p) => CssValue::Percentage(*p),
+        TrackBreadth::Calc(v) => {
+            CssValue::ComputedLength(elidex_plugin::Dimension::Calc(v.clone()))
+        }
         TrackBreadth::Auto => CssValue::Auto,
         TrackBreadth::MinContent => CssValue::Keyword("min-content".to_string()),
         TrackBreadth::MaxContent => CssValue::Keyword("max-content".to_string()),
@@ -153,7 +109,7 @@ pub(crate) fn auto_track_list_to_css(tracks: &[TrackSize]) -> CssValue {
     if tracks.len() == 1 {
         return track_size_to_css(&tracks[0]);
     }
-    CssValue::List(tracks.iter().map(track_size_to_css).collect())
+    CssValue::SpaceList(tracks.iter().map(track_size_to_css).collect())
 }
 
 /// Serialize a `GridLine` to `CssValue`.

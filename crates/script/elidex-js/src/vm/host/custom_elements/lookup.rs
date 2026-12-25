@@ -38,8 +38,7 @@ pub(crate) fn native_ce_get(
     Ok(host
         .ce_constructors
         .get(&constructor_id_u64)
-        .copied()
-        .map_or(JsValue::Undefined, JsValue::Object))
+        .map_or(JsValue::Undefined, |c| JsValue::Object(c.constructor)))
 }
 
 pub(crate) fn native_ce_when_defined(
@@ -93,7 +92,8 @@ pub(crate) fn native_ce_when_defined(
         registry
             .get(&name)
             .map(|d| d.constructor_id)
-            .and_then(|cid| host.ce_constructors.get(&cid).copied())
+            .and_then(|cid| host.ce_constructors.get(&cid))
+            .map(|c| c.constructor)
     };
     if let Some(ctor_id) = ctor_id_opt {
         let promise = natives_promise::create_promise(ctx.vm);
@@ -135,12 +135,9 @@ pub(crate) fn native_ce_upgrade(
     })?;
     let root_entity = super::super::node_proto::require_node_arg(ctx, root_value, "upgrade")?;
 
-    // Walk shadow-including descendants, collect candidates, then
-    // synchronously upgrade — `customElements.upgrade()` is a sync API
-    // per HTML §4.13.4. Each candidate's constructor exception is
-    // isolated (eprintln + continue) rather than propagated so a
-    // single bad element does not abort the remaining candidates in
-    // the subtree (matches Blink's batch-upgrade isolation).
+    // Walk shadow-including descendants, collect candidates, then queue an
+    // upgrade reaction for each (HTML §4.13.4). The reactions run at this
+    // native's exit (`leave_element_queue`).
     let mut candidates: Vec<elidex_ecs::Entity> = Vec::new();
     {
         let host = ctx.host();
@@ -162,7 +159,7 @@ pub(crate) fn native_ce_upgrade(
                 // `customElements.upgrade()` never upgrades them (the
                 // definition lookup against their (null) registry is
                 // always null).
-                if matches!(state.state, CEState::Undefined)
+                if matches!(state.state, CEState::Undefined | CEState::Precustomized)
                     && matches!(
                         state.registry,
                         elidex_custom_elements::RegistryAssociation::Document
@@ -176,13 +173,18 @@ pub(crate) fn native_ce_upgrade(
             }
         });
     }
-    // HTML §4.13.7 “invoke custom element reactions” catches and reports
-    // upgrade exceptions. This synchronous walk logs each failure to stderr
-    // and continues with the next candidate (`#11-html-report-an-exception`).
+    let host = ctx.host();
+    let registry = host
+        .ce_registry
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     for entity in candidates {
-        if let Err(err) = super::upgrade::invoke_upgrade(ctx, entity) {
-            eprintln!("[CE Upgrade Error] {}", err.message);
-        }
+        elidex_custom_elements::enqueue_reaction(
+            host.dom_shared(),
+            &host.ce_element_queues,
+            &registry,
+            elidex_custom_elements::CustomElementReaction::Upgrade(entity),
+        );
     }
     Ok(JsValue::Undefined)
 }

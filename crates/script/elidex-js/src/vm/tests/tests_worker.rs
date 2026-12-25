@@ -33,7 +33,12 @@ pub(super) const WORKER_URL: &str = "https://example.com/app/worker.js";
 /// both alive and untouched for the VM's lifetime (raw-pointer aliasing
 /// contract — see [`Vm::bind_worker`]).
 #[allow(unsafe_code)]
-unsafe fn bind_worker_vm(vm: &mut Vm, session: &mut SessionCore, dom: &mut EcsDom, doc: Entity) {
+pub(super) unsafe fn bind_worker_vm(
+    vm: &mut Vm,
+    session: &mut SessionCore,
+    dom: &mut EcsDom,
+    doc: Entity,
+) {
     if vm.host_data().is_none() {
         vm.install_host_data(HostData::new());
     }
@@ -105,6 +110,24 @@ where
 // ---------------------------------------------------------------------------
 
 #[test]
+fn grouping_interfaces_are_window_only() {
+    const ABSENT: &str = "['CSSGroupingRule','CSSConditionRule','CSSMediaRule','CSSSupportsRule','MediaList'].every(k=>!(k in globalThis))";
+    with_worker_vm("", WORKER_URL, true, |vm| assert!(eval_bool_on(vm, ABSENT)));
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let mut vm = Vm::new_service_worker(
+        Url::parse("https://example.com/").unwrap(),
+        Url::parse("https://example.com/sw.js").unwrap(),
+        true,
+        CredentialsMode::SameOrigin,
+        elidex_plugin::EngineMode::BrowserCompat,
+    );
+    unsafe { bind_worker_vm(&mut vm, &mut session, &mut dom, doc) };
+    assert!(eval_bool_on(&mut vm, ABSENT));
+}
+
+#[test]
 fn worker_self_is_global() {
     with_worker_vm("", WORKER_URL, true, |vm| {
         assert!(eval_bool_on(vm, "self === globalThis"));
@@ -163,6 +186,55 @@ fn worker_has_no_document_or_window() {
         assert!(eval_bool_on(vm, "typeof document === 'undefined'"));
         assert!(eval_bool_on(vm, "typeof window === 'undefined'"));
     });
+}
+
+/// Web IDL §3.8 puts a `[Global]` interface's own regular members on the object:
+/// those of `DedicatedWorkerGlobalScope` are own properties, those of
+/// `WorkerGlobalScope` stay on its prototype.
+#[test]
+fn worker_handler_attributes_are_split_by_interface() {
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        assert!(eval_bool_on(
+            vm,
+            "typeof document === 'undefined' && !('document' in globalThis)"
+        ));
+        assert!(eval_bool_on(
+            vm,
+            "['onmessage', 'onmessageerror'].every(k => {
+                 var d = Object.getOwnPropertyDescriptor(self, k);
+                 return d !== undefined && d.enumerable && d.configurable;
+             })"
+        ));
+        assert!(eval_bool_on(
+            vm,
+            "['onerror', 'onlanguagechange', 'onoffline', 'ononline', 'onrejectionhandled',
+              'onunhandledrejection'].every(
+                 k => k in self && Object.getOwnPropertyDescriptor(self, k) === undefined)"
+        ));
+    });
+}
+
+#[test]
+fn service_worker_handler_attributes_are_own() {
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let mut vm = Vm::new_service_worker(
+        Url::parse("https://example.com/").unwrap(),
+        Url::parse("https://example.com/sw.js").unwrap(),
+        true,
+        CredentialsMode::SameOrigin,
+        elidex_plugin::EngineMode::BrowserCompat,
+    );
+    unsafe { bind_worker_vm(&mut vm, &mut session, &mut dom, doc) };
+    assert!(eval_bool_on(
+        &mut vm,
+        "['oninstall', 'onactivate', 'onfetch', 'onmessage'].every(
+             k => Object.getOwnPropertyDescriptor(self, k) !== undefined)"
+    ));
+    drop(vm);
+    drop(session);
+    drop(dom);
 }
 
 #[test]
@@ -342,6 +414,40 @@ fn import_scripts_fetches_validates_and_runs() {
         // applies CORS/same-origin gating (F-R7-1).
         assert_eq!(req.mode, elidex_net::RequestMode::SameOrigin);
     });
+}
+
+/// Run `source` in a worker whose only fetchable script is `helper.js`.
+fn with_helper_script(body: &'static [u8], source: &str) {
+    let helper = "https://example.com/app/helper.js";
+    let response = js_response(helper, "application/javascript", body);
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        let handle = Rc::new(NetworkHandle::mock_with_responses(vec![(
+            Url::parse(helper).unwrap(),
+            Ok(response),
+        )]));
+        vm.install_network_handle(handle);
+        assert!(eval_bool_on(vm, source), "{source}");
+    });
+}
+
+/// HTML §10.3.1 step 6.2 runs each one as a classic script of this global
+/// scope, so its `var`s and functions stay.
+#[test]
+fn import_scripts_keeps_the_declarations_of_the_script() {
+    with_helper_script(
+        b"var importedVar = 42; function importedFn() { return 7 }",
+        "importScripts('helper.js'); importedVar === 42 && importedFn() === 7",
+    );
+}
+
+/// The error of the script's GlobalDeclarationInstantiation is rethrown.
+#[test]
+fn import_scripts_rethrows_a_refused_declaration() {
+    with_helper_script(
+        b"globalThis.ran = 1; function undefined() {}",
+        "let caught; try { importScripts('helper.js') } catch (e) { caught = e } \
+         caught instanceof TypeError && !('ran' in globalThis)",
+    );
 }
 
 /// Every URL is converted and parsed before the first one is fetched (HTML §10.3.1 step 5).
@@ -526,17 +632,28 @@ fn worker_thread_drains_pending_tasks_without_timer() {
 }
 
 #[test]
+fn worker_thread_discards_task_queued_before_close() {
+    check_close("read(); close();");
+}
+
+#[test]
 fn worker_thread_discards_task_queued_after_close() {
+    check_close("close(); read();");
+}
+
+fn check_close(actions: &'static str) {
     let url = Url::parse(WORKER_URL).unwrap();
     let handle = spawn_worker(String::new(), move |ch| {
         run_worker_with_source(
-            "self.onmessage = () => {
+            &format!(
+                "self.onmessage = () => {{
                  postMessage('first');
-                 close();
                  const fr = new FileReader();
                  fr.onload = () => postMessage('leak');
-                 fr.readAsText(new Blob(['x']));
-             };",
+                 const read = () => fr.readAsText(new Blob(['x']));
+                 {actions}
+             }};"
+            ),
             &url,
             String::new(),
             true,
@@ -552,11 +669,9 @@ fn worker_thread_discards_task_queued_after_close() {
         Some(WorkerToParent::PostMessage { data }) => assert_eq!(data, "\"first\""),
         other => panic!("expected the pre-close message, got {other:?}"),
     }
-    // HTML §10.2.2 `dom-workerglobalscope-closing`: once the closing flag is set the
-    // event loop discards further tasks, so nothing may follow but `Closed`.
     assert!(
         matches!(recv_next(&handle), Some(WorkerToParent::Closed)),
-        "a task queued after close() must be discarded"
+        "local task survived {actions}"
     );
 }
 
@@ -754,5 +869,46 @@ fn index_width_import_scripts_reports_the_local_limit_and_recovers() {
         )
         .unwrap();
         assert_eq!(vm.inner.worker_outgoing, [r#""RangeError""#, "42"]);
+    });
+}
+
+#[test]
+fn handler_return_worker_global_error_uses_five_arguments_and_true_cancels() {
+    with_worker_vm("worker", "https://example.com/w.js", true, |vm| {
+        assert!(eval_bool_on(
+            vm,
+            r"
+            let seen = false;
+            self.onerror = function(message,file,line,column,error) {
+                seen = this === self && arguments.length === 5 && message === 'boom' &&
+                    file === 'w.js' && line === 2 && column === 4 && error === 7;
+                return true;
+            };
+            const e = new ErrorEvent('error', {cancelable:true, message:'boom',
+                filename:'w.js', lineno:2, colno:4, error:7});
+            !self.dispatchEvent(e) && seen && e.defaultPrevented
+        "
+        ));
+    });
+}
+
+#[test]
+fn deactivate_worker_handler_preserves_object_then_appends_new_listener() {
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        vm.eval(
+            r"
+            globalThis.log = '';
+            const obj = {get handleEvent() { log += 'x'; }};
+            self.onmessage = obj;
+            self.addEventListener('message', () => { log += 'a'; });
+        ",
+        )
+        .unwrap();
+        assert!(eval_bool_on(vm, "self.onmessage === obj"));
+        vm.inner.dispatch_worker_message("null", "");
+        vm.eval("self.onmessage = null; self.onmessage = () => { log += 'b'; };")
+            .unwrap();
+        vm.inner.dispatch_worker_message("null", "");
+        assert_eq!(eval_str_on(vm, "log"), "aab");
     });
 }

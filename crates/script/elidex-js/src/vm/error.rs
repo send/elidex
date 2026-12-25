@@ -147,17 +147,19 @@ impl VmInner {
     }
 
     /// The diagnostic text of `error`, running NO user script (the report
-    /// path must not re-enter the script that just failed).  A non-`ThrowValue`
-    /// error is its `Display` text.  A thrown primitive is formatted directly.
-    /// A thrown Error-like object ([`Self::is_error_like`]) renders as
-    /// ECMA-262 `Error.prototype.toString` does, except that `name` /
-    /// `message` are read with
-    /// [`coerce::get_property`] and used only when they are data properties
-    /// holding a primitive: an accessor or an object-valued property would
-    /// need a getter call or a ToString, so it reads as absent.  A thrown
-    /// DOMException reads its `name` / `message` from
-    /// `dom_exception_states` (engine feature).  Any other
-    /// thrown object falls back to the `Debug` form.
+    /// path must not re-enter the script that just failed).  The text is
+    /// VM-defined (HTML §8.1.4.6 *extract error information* step 3
+    /// asks for "implementation-defined values derived from exception").
+    ///
+    /// A non-`ThrowValue` error is its `Display` text.  A thrown primitive is
+    /// formatted directly.  A thrown object is not asked whether it is an
+    /// error:
+    ///
+    /// 1. a DOMException reads its `name` / `message` from
+    ///    `dom_exception_states` (engine feature);
+    /// 2. any other object renders from its `name` / `message`
+    ///    ([`Self::name_message_text`]);
+    /// 3. if that gives no text, the `Debug` form.
     pub(crate) fn exception_text(&mut self, error: &VmError) -> String {
         let VmErrorKind::ThrowValue(value) = &error.kind else {
             return error.to_string();
@@ -165,7 +167,7 @@ impl VmInner {
         let text = match *value {
             JsValue::Object(id) => self
                 .dom_exception_text(id)
-                .or_else(|| self.error_like_text(id)),
+                .or_else(|| self.name_message_text(id)),
             primitive => {
                 let id = coerce::to_display_string(self, primitive);
                 Some(self.strings.get_utf8(id))
@@ -177,15 +179,16 @@ impl VmInner {
         }
     }
 
-    /// `Error.prototype.toString` (ECMA-262 §20.5.3.4 steps 3–9) over the
-    /// no-script reads of [`Self::exception_text`]; `None` for an object that
-    /// is not Error-like ([`Self::is_error_like`]) or whose `name` and
-    /// `message` are both unreadable (accessors: a DOMException), where the
-    /// spec's default `"Error"` would misname it.
-    fn error_like_text(&mut self, id: ObjectId) -> Option<String> {
-        if !self.is_error_like(id) {
-            return None;
-        }
+    /// The text of a thrown object from its `name` and `message`, each read
+    /// only as a data property holding a primitive, own or inherited
+    /// ([`Self::data_property_text`]): an accessor or an object-valued
+    /// property would need a getter call or a `ToString`, so it reads as
+    /// absent.  They are joined as `Error.prototype.toString` (ECMA-262
+    /// §20.5.3.4 steps 4 and 6-9) joins them, an unreadable `name` being
+    /// `"Error"` and an unreadable `message` empty.  `None` when neither is
+    /// readable (there the default `"Error"` would misname the object) or
+    /// when the joined text is empty.
+    fn name_message_text(&mut self, id: ObjectId) -> Option<String> {
         let name = self.data_property_text(id, self.well_known.name);
         let message = self.data_property_text(id, self.well_known.message);
         if name.is_none() && message.is_none() {
@@ -193,12 +196,29 @@ impl VmInner {
         }
         let name = name.unwrap_or_else(|| "Error".to_string());
         let message = message.unwrap_or_default();
-        Some(join_name_message(name, message))
+        Some(join_name_message(name, message)).filter(|text| !text.is_empty())
+    }
+
+    /// Whether `id` has an `[[ErrorData]]` slot: an object an Error constructor
+    /// made (ECMA-262 §20.5.4), or a DOMException (WebIDL §3.14.1).
+    pub(crate) fn has_error_data(&self, id: ObjectId) -> bool {
+        matches!(self.get_object(id).kind, ObjectKind::Error) || self.is_dom_exception(id)
+    }
+
+    #[cfg(feature = "engine")]
+    fn is_dom_exception(&self, id: ObjectId) -> bool {
+        self.dom_exception_states.contains_key(&id)
+    }
+
+    #[cfg(not(feature = "engine"))]
+    #[allow(clippy::unused_self)]
+    fn is_dom_exception(&self, _id: ObjectId) -> bool {
+        false
     }
 
     /// A thrown DOMException's text, read from its engine-side state
     /// (`dom_exception_states`: its `name` / `message` are prototype accessors,
-    /// which [`Self::error_like_text`] must not call), joined as
+    /// which [`Self::name_message_text`] does not call), joined as
     /// `Error.prototype.toString` joins them.  `None` for any other object.
     #[cfg(feature = "engine")]
     fn dom_exception_text(&self, id: ObjectId) -> Option<String> {
@@ -213,32 +233,6 @@ impl VmInner {
     #[allow(clippy::unused_self)]
     fn dom_exception_text(&self, _id: ObjectId) -> Option<String> {
         None
-    }
-
-    /// Whether `id` carries error data: a VM-built [`ObjectKind::Error`], or
-    /// an object with `Error.prototype` on its prototype chain (what the
-    /// `Error` constructors allocate).  A plain prototype walk: no
-    /// `Symbol.hasInstance`, no trap.
-    fn is_error_like(&self, id: ObjectId) -> bool {
-        let object_of = |id: ObjectId| self.objects.get(id.0 as usize).and_then(Option::as_ref);
-        let Some(obj) = object_of(id) else {
-            return false;
-        };
-        if matches!(obj.kind, ObjectKind::Error { .. }) {
-            return true;
-        }
-        let Some(error_prototype) = self.error_prototype else {
-            return false;
-        };
-        let mut current = obj.prototype;
-        for _ in 0..coerce::PROTO_CHAIN_LIMIT {
-            match current {
-                Some(p) if p == error_prototype => return true,
-                Some(p) => current = object_of(p).and_then(|o| o.prototype),
-                None => return false,
-            }
-        }
-        false
     }
 
     /// The text of `id`'s `key` property when it is a data property holding a
@@ -272,6 +266,15 @@ impl VmError {
         Self {
             kind: VmErrorKind::ThrowValue(value),
             message: "JavaScript value thrown".to_string(),
+        }
+    }
+
+    /// The thrown JS value, or `undefined` for an error that holds none. For
+    /// rooting an error across a call that may collect.
+    pub(crate) fn thrown_value(&self) -> JsValue {
+        match self.kind {
+            VmErrorKind::ThrowValue(value) => value,
+            _ => JsValue::Undefined,
         }
     }
 

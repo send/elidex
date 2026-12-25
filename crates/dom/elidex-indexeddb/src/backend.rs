@@ -7,6 +7,8 @@
 //! `OriginStorageManager`. `IdbBackend` receives a `SqliteConnection`
 //! and applies IDB-specific schema via `StorageBackend::migrate()`.
 
+use std::cell::Cell;
+
 use elidex_storage_core::{
     Migration, SqliteBackend, SqliteConnection, StorageBackend, StorageConnection,
 };
@@ -15,9 +17,10 @@ use rusqlite::{params, OptionalExtension};
 use crate::IdbKey;
 
 /// IDB schema migrations.
-const IDB_MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    sql: "\
+const IDB_MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        sql: "\
 CREATE TABLE IF NOT EXISTS _idb_meta (
     db_name TEXT PRIMARY KEY,
     version INTEGER NOT NULL DEFAULT 0
@@ -39,7 +42,19 @@ CREATE TABLE IF NOT EXISTS _idb_indexes (
     multi_entry INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (db_name, store_name, index_name)
 );",
-}];
+    },
+    // The `SourceId` of each store and index.
+    Migration {
+        version: 2,
+        sql: "\
+ALTER TABLE _idb_stores ADD COLUMN id INTEGER;
+UPDATE _idb_stores SET id = random();
+CREATE UNIQUE INDEX _idb_store_ids ON _idb_stores (id);
+ALTER TABLE _idb_indexes ADD COLUMN id INTEGER;
+UPDATE _idb_indexes SET id = random();
+CREATE UNIQUE INDEX _idb_index_ids ON _idb_indexes (id);",
+    },
+];
 
 /// Wrapper around a `SqliteConnection` providing IDB operations.
 ///
@@ -47,6 +62,8 @@ CREATE TABLE IF NOT EXISTS _idb_indexes (
 /// IDB-specific schema is applied via `StorageBackend::migrate()`.
 pub struct IdbBackend {
     storage_conn: SqliteConnection,
+    /// Source of [`IdbBackend::next_occupant_seq`].
+    occupant_seq: Cell<u64>,
 }
 
 /// Error type for backend operations.
@@ -134,7 +151,10 @@ impl IdbBackend {
         backend
             .migrate(&storage_conn, IDB_MIGRATIONS)
             .map_err(|e| BackendError::Internal(format!("IDB schema migration failed: {e}")))?;
-        Ok(Self { storage_conn })
+        Ok(Self {
+            storage_conn,
+            occupant_seq: Cell::new(0),
+        })
     }
 
     /// Open an in-memory backend (for testing).
@@ -150,6 +170,15 @@ impl IdbBackend {
     /// expressible via `StorageOp`. Direct SQL access is appropriate here.
     pub fn conn(&self) -> &rusqlite::Connection {
         self.storage_conn.raw_connection()
+    }
+
+    /// The next creation-order number for the transaction queue.  It belongs
+    /// to the backend because that is what transactions queue for: a new
+    /// backend starts a new order.
+    pub fn next_occupant_seq(&self) -> u64 {
+        let seq = self.occupant_seq.get();
+        self.occupant_seq.set(seq + 1);
+        seq
     }
 
     // -- Database lifecycle --
@@ -254,8 +283,16 @@ impl IdbBackend {
             )));
         }
 
+        // §4.4 createObjectStore step 8, after step 6 above: a generated key
+        // cannot be injected at the empty path.
+        if auto_increment && key_path == Some("") {
+            return Err(BackendError::InvalidAccessError(
+                "a key generator needs a key path that is not empty".into(),
+            ));
+        }
+
         self.conn().execute(
-            "INSERT INTO _idb_stores (db_name, store_name, key_path, auto_increment) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO _idb_stores (db_name, store_name, key_path, auto_increment, id) VALUES (?1, ?2, ?3, ?4, random())",
             params![db_name, store_name, key_path, i32::from(auto_increment)],
         )?;
 
@@ -359,8 +396,10 @@ impl IdbBackend {
     ) -> Result<(Option<String>, bool), BackendError> {
         let result = self
             .conn()
-            .query_row(
+            .prepare_cached(
                 "SELECT key_path, auto_increment FROM _idb_stores WHERE db_name = ?1 AND store_name = ?2",
+            )?
+            .query_row(
                 params![db_name, store_name],
                 |row| {
                     let key_path: Option<String> = row.get(0)?;
@@ -377,7 +416,7 @@ impl IdbBackend {
     /// Get and atomically increment the next auto-increment key for a store.
     ///
     /// W3C §2.11: If the current number exceeds 2^53, returns `ConstraintError`.
-    pub fn next_auto_key(&self, db_name: &str, store_name: &str) -> Result<IdbKey, BackendError> {
+    pub fn next_auto_key(&self, db_name: &str, store_name: &str) -> Result<f64, BackendError> {
         /// Maximum auto-increment value per W3C `IndexedDB` §2.11.
         const MAX_KEY: i64 = 1_i64 << 53; // 9007199254740992
 
@@ -396,7 +435,7 @@ impl IdbBackend {
             params![db_name, store_name],
         )?;
         #[allow(clippy::cast_precision_loss)]
-        Ok(IdbKey::Number(current as f64))
+        Ok(current as f64)
     }
 
     /// Update the next auto-increment key if the provided key is >= current.
@@ -454,6 +493,14 @@ mod tests {
     }
 
     #[test]
+    fn occupant_seq_increases_per_backend() {
+        let b = mem_backend();
+        let first = b.next_occupant_seq();
+        assert!(b.next_occupant_seq() > first);
+        assert_eq!(mem_backend().next_occupant_seq(), first);
+    }
+
+    #[test]
     fn version_lifecycle() {
         let b = mem_backend();
         assert_eq!(b.get_version("testdb").unwrap(), None);
@@ -496,6 +543,19 @@ mod tests {
         assert!(matches!(err, Err(BackendError::ConstraintError(_))));
     }
 
+    /// §4.4 createObjectStore step 6 (the name exists) comes before step 8.
+    #[test]
+    fn create_store_checks_the_name_before_the_generator() {
+        let b = mem_backend();
+        b.create_object_store("db", "items", None, false).unwrap();
+        let err = b.create_object_store("db", "items", Some(""), true);
+        assert!(matches!(err, Err(BackendError::ConstraintError(_))));
+        let err = b.create_object_store("db", "fresh", Some(""), true);
+        assert!(matches!(err, Err(BackendError::InvalidAccessError(_))));
+        b.create_object_store("db", "fresh", Some(""), false)
+            .unwrap();
+    }
+
     #[test]
     fn delete_store() {
         let b = mem_backend();
@@ -512,6 +572,45 @@ mod tests {
         let b = mem_backend();
         let err = b.delete_object_store("db", "nope");
         assert!(matches!(err, Err(BackendError::NotFoundError(_))));
+    }
+
+    /// The first version of the schema had no ids.
+    #[test]
+    fn a_stored_database_keeps_its_records_and_gets_ids() {
+        use crate::ops::test_support;
+        let b = mem_backend();
+        let source = |name: &str| crate::RecordSource::ObjectStore {
+            db_name: "db".into(),
+            store_name: name.into(),
+        };
+        for name in ["s", "t"] {
+            b.create_object_store("db", name, None, false).unwrap();
+        }
+        let key = IdbKey::Number(1.0);
+        test_support::put(&b, "db", "s", Some(key.clone()), "1").unwrap();
+        b.conn()
+            .execute_batch(
+                "DROP INDEX _idb_store_ids;
+                 DROP INDEX _idb_index_ids;
+                 ALTER TABLE _idb_stores DROP COLUMN id;
+                 ALTER TABLE _idb_indexes DROP COLUMN id;
+                 DELETE FROM _schema_version WHERE version = 2;",
+            )
+            .unwrap();
+        assert!(source("s").id(&b).is_err());
+        let b = IdbBackend::new(b.storage_conn).unwrap();
+        assert_ne!(source("s").id(&b).unwrap(), source("t").id(&b).unwrap());
+        assert_eq!(test_support::keys(&b, "db", "s"), [key]);
+    }
+
+    #[test]
+    fn two_stores_cannot_have_one_id() {
+        let b = mem_backend();
+        for name in ["s", "t"] {
+            b.create_object_store("db", name, None, false).unwrap();
+        }
+        let same = "UPDATE _idb_stores SET id = 1";
+        assert!(b.conn().execute_batch(same).is_err());
     }
 
     #[test]
@@ -547,9 +646,9 @@ mod tests {
         let k2 = b.next_auto_key("db", "s").unwrap();
         let k3 = b.next_auto_key("db", "s").unwrap();
 
-        assert_eq!(k1, IdbKey::Number(1.0));
-        assert_eq!(k2, IdbKey::Number(2.0));
-        assert_eq!(k3, IdbKey::Number(3.0));
+        assert_eq!(k1.to_bits(), 1.0_f64.to_bits());
+        assert_eq!(k2.to_bits(), 2.0_f64.to_bits());
+        assert_eq!(k3.to_bits(), 3.0_f64.to_bits());
     }
 
     #[test]
@@ -562,7 +661,7 @@ mod tests {
         b.maybe_bump_auto_key("db", "s", &IdbKey::Number(99.5))
             .unwrap();
         let k = b.next_auto_key("db", "s").unwrap();
-        assert_eq!(k, IdbKey::Number(100.0));
+        assert_eq!(k.to_bits(), 100.0_f64.to_bits());
     }
 
     #[test]

@@ -511,33 +511,38 @@ pub(crate) fn to_uint16(vm: &mut VmInner, val: JsValue) -> Result<u16, VmError> 
     Ok(f64_to_uint16(n))
 }
 
-/// WebIDL `[EnforceRange] unsigned short` conversion (§3.2.4.7
-/// step 7).  NaN / ±∞ / out-of-`[0, 65535]` all throw `TypeError`
-/// rather than silently wrapping — the spec-mandated path for
-/// `ResponseInit.status`, `Response.redirect(..., status)`, and
-/// every other `[EnforceRange] unsigned short` Fetch attribute.
-///
-/// `error_prefix` is the caller's reporting context
-/// (e.g. `"Failed to construct 'Response'"` or
-/// `"Failed to execute 'redirect' on 'Response'"`) so the
-/// rejection message mirrors what the method would report on
-/// any other WebIDL conversion failure.
+/// WebIDL `[EnforceRange]` conversion of a Number to an unsigned integer type
+/// whose largest value is `max`: a `TypeError` for NaN, ±∞ and a value that
+/// truncates to outside `[0, max]`.  `error_prefix` names the caller.
 #[cfg(feature = "engine")]
-pub(crate) fn enforce_range_unsigned_short(n: f64, error_prefix: &str) -> Result<u16, VmError> {
+pub(crate) fn enforce_range_unsigned(
+    n: f64,
+    max: u32,
+    type_name: &str,
+    error_prefix: &str,
+) -> Result<u32, VmError> {
     if !n.is_finite() {
         return Err(VmError::type_error(format!(
             "{error_prefix}: Value is not a finite number."
         )));
     }
-    // WebIDL §3.2.4.7 step 3: truncate toward zero (ToInteger).
     let truncated = n.trunc();
-    if !(0.0..=65_535.0).contains(&truncated) {
+    if !(0.0..=f64::from(max)).contains(&truncated) {
         return Err(VmError::type_error(format!(
-            "{error_prefix}: Value {n} is outside the range of unsigned short [0, 65535]."
+            "{error_prefix}: Value {n} is outside the range of {type_name} [0, {max}]."
         )));
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let result = truncated as u16;
+    let result = truncated as u32;
+    Ok(result)
+}
+
+/// [`enforce_range_unsigned`] for `[EnforceRange] unsigned short`.
+#[cfg(feature = "engine")]
+pub(crate) fn enforce_range_unsigned_short(n: f64, error_prefix: &str) -> Result<u16, VmError> {
+    let result = enforce_range_unsigned(n, u16::MAX.into(), "unsigned short", error_prefix)?;
+    #[allow(clippy::cast_possible_truncation)]
+    let result = result as u16;
     Ok(result)
 }
 
@@ -868,6 +873,19 @@ pub(crate) enum PropertyResult {
     Getter(ObjectId),
 }
 
+/// A property found on a prototype chain and where it is stored, for the
+/// inline caches.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FoundProperty {
+    pub(super) result: PropertyResult,
+    pub(super) holder: ObjectId,
+    /// Prototype links from the start of the walk to `holder`.
+    pub(super) hops: usize,
+    /// The position in the named storage of `holder`. `None` for an element or
+    /// the length of an array and for a host value.
+    pub(super) position: Option<usize>,
+}
+
 /// Maximum prototype-chain depth walked by any VM prototype traversal
 /// (property lookup, `instanceof`, iterator-protocol probing, host brand
 /// checks). The canonical VM-wide limit — a hop cap that doubles as the
@@ -881,6 +899,15 @@ pub(crate) fn get_property(
     obj_id: ObjectId,
     key: PropertyKey,
 ) -> Option<PropertyResult> {
+    locate_property(vm, obj_id, key).map(|found| found.result)
+}
+
+/// [`get_property`] with the place of the property.
+pub(super) fn locate_property(
+    vm: &VmInner,
+    obj_id: ObjectId,
+    key: PropertyKey,
+) -> Option<FoundProperty> {
     let Ok(found) = super::ops_property::walk_property(vm, obj_id, key, |_, _| {
         Ok::<_, std::convert::Infallible>(None)
     });

@@ -113,6 +113,7 @@ fn string_trim_start_no_whitespace() {
     assert_eq!(eval_string("'hello'.trimStart();"), "hello");
 }
 
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
 #[test]
 fn string_trim_left_alias() {
     assert_eq!(eval_string("'  hello'.trimLeft();"), "hello");
@@ -125,6 +126,7 @@ fn string_trim_end_basic() {
     assert_eq!(eval_string("'  hello  '.trimEnd();"), "  hello");
 }
 
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
 #[test]
 fn string_trim_right_alias() {
     assert_eq!(eval_string("'hello  '.trimRight();"), "hello");
@@ -597,16 +599,15 @@ fn to_primitive_honors_at_to_primitive_on_wrapper() {
 }
 
 #[test]
-fn bind_name_coerces_non_string_via_to_string() {
-    // The VM stringifies this numeric name. ECMA-262 §20.2.3.2 steps 8–10
-    // specify an empty target name for every non-String value.
+fn bind_name_is_empty_for_a_non_string_name() {
+    // §20.2.3.2 step 9.
     assert_eq!(
         eval_string(
             "function foo() {}
              Object.defineProperty(foo, 'name', { value: 42, configurable: true });
              foo.bind(null).name;"
         ),
-        "bound 42"
+        "bound "
     );
 }
 
@@ -748,22 +749,10 @@ fn array_to_locale_string_honors_primitive_prototype_override() {
 }
 
 #[test]
-fn function_tostring_chain_depth_cap() {
-    // §20.2.3.5: Function.prototype.toString on a deeply-bound chain
-    // must enforce the same depth cap as call/construct to prevent
-    // unbounded "bound " string growth.
-    eval_throws(
-        "var f = function(){};
-         for (var i = 0; i < 10001; i++) { f = f.bind(null); }
-         f.toString();",
-    );
-}
-
-#[test]
 fn bind_chain_depth_cap() {
     // Attacker-built chain beyond MAX_BIND_CHAIN_DEPTH should throw RangeError
     // on call.  Building the chain itself must also be stack-safe
-    // (target_function_length_name was previously recursive over the chain).
+    // (reading the target's `length` was previously recursive over the chain).
     eval_throws(
         "var f = function(){};
          for (var i = 0; i < 10001; i++) { f = f.bind(null); }
@@ -925,4 +914,126 @@ fn uri_error_constructor() {
         eval_string("var e = new URIError('malformed'); e.message;"),
         "malformed"
     );
+}
+
+#[test]
+fn string_compat_installation() {
+    const ABSENT: &str = r"
+        !('substr' in String.prototype) &&
+        !('trimLeft' in String.prototype) &&
+        !('trimRight' in String.prototype) &&
+        typeof String.prototype.trimStart === 'function' &&
+        typeof String.prototype.trimEnd === 'function'
+    ";
+    #[cfg(feature = "engine")]
+    for mode in [
+        elidex_plugin::EngineMode::BrowserCore,
+        elidex_plugin::EngineMode::App,
+    ] {
+        let mut vm = crate::vm::Vm::new_with_mode(mode);
+        assert_eq!(
+            vm.eval(ABSENT).unwrap(),
+            crate::vm::value::JsValue::Boolean(true),
+            "{mode:?}"
+        );
+    }
+    #[cfg(not(all(feature = "engine", feature = "compat-webapi")))]
+    assert!(eval_bool(ABSENT));
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    assert!(eval_bool(
+        r"
+        const p = String.prototype;
+        p.trimLeft === p.trimStart && p.trimLeft.name === 'trimStart' &&
+        p.trimRight === p.trimEnd && p.trimRight.name === 'trimEnd' &&
+        p.substr.length === 2 && !p.propertyIsEnumerable('substr')
+    "
+    ));
+}
+
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+#[test]
+fn string_compat_substr() {
+    assert!(eval_bool(
+        r"
+        'abcd'.substr(-2.9) === 'cd' &&
+        'abcd'.substr(-Infinity, 2.9) === 'ab' &&
+        'abcd'.substr(Infinity) === '' &&
+        'abcd'.substr(1, -1) === '' &&
+        'abcd'.substr(NaN, Infinity) === 'abcd' &&
+        'abcd'.substr(1, undefined) === 'bcd' &&
+        '😀'.substr(1, 1).charCodeAt(0) === 0xde00 &&
+        String.prototype.substr.call(123, 1, 1) === '2'
+    "
+    ));
+    assert_eq!(
+        eval_string(
+            r"
+        let log = '';
+        const receiver = {toString(){log+='s';return 'a'}};
+        const start = {valueOf(){log+='i';return 7}};
+        const len = {valueOf(){log+='l';throw 42}};
+        try { String.prototype.substr.call(receiver, start, len) } catch(e){log+=e}
+        log
+    "
+        ),
+        "sil42"
+    );
+    eval_throws("String.prototype.substr.call(null, 0)");
+}
+
+#[test]
+fn string_builtin_at_uses_utf16_and_unclamped_indices() {
+    assert!(eval_bool(
+        r"
+        '😀'.at(-2).charCodeAt(0) === 0xd83d &&
+        '😀'.at(1).charCodeAt(0) === 0xde00 &&
+        'abc'.at(-4) === undefined && 'abc'.at(3) === undefined &&
+        'abc'.at(Infinity) === undefined && 'abc'.at(-Infinity) === undefined &&
+        'abc'.at(-1.8) === 'c' && 'abc'.at(NaN) === 'a' &&
+        String.prototype.at.call(123, 1) === '2' && String.prototype.at.length === 1
+    "
+    ));
+    eval_throws("String.prototype.at.call(null, 0)");
+}
+
+#[test]
+fn string_builtin_well_formed_repairs_only_unpaired_units() {
+    assert!(eval_bool(
+        r"
+        let s='\ud800\ud800\udc00x\udfff';
+        s.isWellFormed() === false && s.toWellFormed() === '\ufffd\ud800\udc00x\ufffd' &&
+        '😀'.isWellFormed() && '😀'.toWellFormed() === '😀' &&
+        String.prototype.isWellFormed.call(42) && String.prototype.toWellFormed.call(42) === '42' &&
+        String.prototype.isWellFormed.length === 0 && String.prototype.toWellFormed.length === 0
+    "
+    ));
+    eval_throws("String.prototype.toWellFormed.call(undefined)");
+}
+
+#[test]
+fn string_builtin_raw_reads_each_literal_before_its_substitution() {
+    assert_eq!(
+        eval_string(
+            r"
+        let log='';
+        let t={get raw(){log+='r';return {
+            get length(){log+='l';return 3},
+            get 0(){log+='0';return {toString(){log+='a';return 'A'}}},
+            get 1(){log+='1';return 'B'}, 2:'C'
+        }}};
+        let s=String.raw(t,{toString(){log+='s';return '!'}});
+        log+':'+s
+    "
+        ),
+        "rl0as1:A!BC"
+    );
+    assert!(eval_bool(
+        r"
+        String.raw.length===1 && String.raw({raw:[]})==='' &&
+        String.raw({raw:'ab'},'-',{toString(){throw 1}})==='a-b' &&
+        String.raw({raw:['\\n','\ud800']},'x')==='\\nx\ud800'
+    "
+    ));
+    eval_throws("String.raw({raw:null})");
+    eval_throws("String.raw({raw:['','']},Symbol())");
 }

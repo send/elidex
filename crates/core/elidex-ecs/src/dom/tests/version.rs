@@ -26,6 +26,9 @@ fn version_propagates_through_a_deep_detached_tree() {
         dom.inclusive_descendants_version(root),
         dom.inclusive_descendants_version(leaf)
     );
+    let below = elem(&mut dom, "div");
+    assert!(dom.append_child(leaf, below));
+    assert_eq!(dom.get_parent(below), Some(leaf));
 }
 
 #[test]

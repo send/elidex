@@ -8,6 +8,7 @@
 
 #![cfg(feature = "engine")]
 
+use super::super::shape::PropertyAttrs;
 use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
 use super::super::webidl_sequence::{webidl_sequence_to_vec, SeqMessages};
 use super::super::VmInner;
@@ -23,10 +24,11 @@ impl VmInner {
     /// `register_array_buffer_global()` so the wrapper-allocation
     /// helpers have their prototypes in place.
     pub(in crate::vm) fn register_structured_clone_global(&mut self) {
-        let name = "structuredClone";
-        let fn_id = self.create_native_function(name, native_structured_clone);
-        let name_sid = self.strings.intern(name);
-        self.globals.insert(name_sid, JsValue::Object(fn_id));
+        self.register_scope_function(
+            "structuredClone",
+            native_structured_clone,
+            PropertyAttrs::DATA,
+        );
     }
 }
 

@@ -68,13 +68,16 @@ fn resolve_flex_keyword_enums(
         style.flex_wrap,
         FlexWrap::from_keyword
     );
-    resolve_keyword_enum_prop!(
-        "justify-content",
-        winners,
-        parent_style,
-        style.justify_content,
-        JustifyContent::from_keyword
-    );
+    if let Some(value) =
+        super::helpers::get_resolved_winner("justify-content", winners, parent_style)
+    {
+        if let Some((keyword, safety)) =
+            elidex_plugin::css_resolve::resolve_item_alignment(&value, JustifyContent::from_keyword)
+        {
+            style.justify_content = keyword;
+            style.justify_content_safety = safety;
+        }
+    }
     if let Some(value) = super::helpers::get_resolved_winner("align-items", winners, parent_style) {
         if let Some((align, safety)) =
             elidex_plugin::css_resolve::resolve_item_alignment(&value, AlignItems::from_keyword)
@@ -83,13 +86,15 @@ fn resolve_flex_keyword_enums(
             style.align_items_safety = safety;
         }
     }
-    resolve_keyword_enum_prop!(
-        "align-content",
-        winners,
-        parent_style,
-        style.align_content,
-        AlignContent::from_keyword
-    );
+    if let Some(value) = super::helpers::get_resolved_winner("align-content", winners, parent_style)
+    {
+        if let Some((keyword, safety)) =
+            elidex_plugin::css_resolve::resolve_item_alignment(&value, AlignContent::from_keyword)
+        {
+            style.align_content = keyword;
+            style.align_content_safety = safety;
+        }
+    }
     if let Some(value) = super::helpers::get_resolved_winner("align-self", winners, parent_style) {
         if let Some((align, safety)) =
             elidex_plugin::css_resolve::resolve_item_alignment(&value, AlignSelf::from_keyword)

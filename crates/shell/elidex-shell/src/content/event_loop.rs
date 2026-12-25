@@ -11,9 +11,10 @@ use crossbeam_channel::{RecvTimeoutError, TryRecvError};
 use elidex_script_session::HostDriver;
 
 use crate::ipc::{BrowserToContent, ContentToBrowser};
+use crate::pipeline::QueuedForOthers;
 
 use super::message_dispatch::handle_message;
-use super::{dispatch_message_event, iframe, ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL};
+use super::{iframe, ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL};
 
 pub(super) fn run_event_loop(state: &mut ContentState) {
     let mut last_frame = Instant::now();
@@ -22,6 +23,13 @@ pub(super) fn run_event_loop(state: &mut ContentState) {
     // observe the Phase-1-enqueue / Phase-2-apply task boundary across turns
     // (`pump_turn_applies_enqueued_traversal_on_a_later_turn`).
     while pump_turn(state, &mut last_frame).is_continue() {}
+    // The loop also ends when the browser's end of the channel closes. The
+    // document then ends without events, by HTML §7.3.1.6 *Navigable destruction*:
+    // the user agent may destroy a top-level traversable at any time.
+    if !state.pipeline.is_destroyed() {
+        state.iframes.destroy_all();
+        state.pipeline.destroy();
+    }
 }
 
 /// Wait-duration only (NOT an ordering gate): fold a pending deferred
@@ -31,14 +39,18 @@ pub(super) fn run_event_loop(state: &mut ContentState) {
 /// animation/timer timeout inputs. A pending in-process child rendering update
 /// (an iframe registered after this turn's `re_render_all_iframes`) folds in the
 /// same way, and so is an in-process child's earliest timer deadline, so step 5 renders /
-/// ticks it without a poll-interval delay. Timer deadlines only shorten the wait: the poll
+/// ticks it without a poll-interval delay. A frame element's `load` event that is
+/// still to fire folds in too. Timer deadlines only shorten the wait: the poll
 /// interval is an upper bound because periodic work (caret blink) runs on poll turns.
 pub(super) fn idle_wait_timeout(
     state: &mut ContentState,
     last_frame: Instant,
     now: Instant,
 ) -> Duration {
-    if state.traversal_queue.is_empty() && !iframe::any_iframe_needs_render(state) {
+    if state.traversal_queue.is_empty()
+        && !iframe::any_iframe_needs_render(state)
+        && !state.iframes.has_finished_documents()
+    {
         // Parent and in-process child timers share one earliest deadline.
         let timer_timeout = [
             state.pipeline.runtime.next_timer_deadline(),
@@ -77,13 +89,24 @@ pub(super) fn idle_wait_timeout(
 /// replay channel. Returns
 /// [`ControlFlow::Break`] to stop the loop (Shutdown / channel disconnect),
 /// [`ControlFlow::Continue`] otherwise.
-#[allow(clippy::too_many_lines)] // Event loop with iframe integration.
 pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> ControlFlow<()> {
+    // `idle_wait_timeout` never exceeds the poll interval, so this caps nothing.
+    pump_turn_within(state, last_frame, DEFAULT_POLL_INTERVAL)
+}
+
+/// [`pump_turn`] that waits at most `max_wait` for a message. A test that sends no
+/// message passes zero, so that its turns do not each wait out the poll interval.
+#[allow(clippy::too_many_lines)] // Event loop with iframe integration.
+fn pump_turn_within(
+    state: &mut ContentState,
+    last_frame: &mut Instant,
+    max_wait: Duration,
+) -> ControlFlow<()> {
     {
         // === Step 0: entry invariant (DOCUMENTED, not a live guard) ===
         // Teardown safety is enforced at the SEAM BOUNDARY, not by the post-drain checks
         // below: every pipeline-mutating `DrainHost` seam fails closed on
-        // `shutdown_requested` at entry (see the `impl DrainHost for ContentState` doc
+        // a destroyed top document at entry (see the `impl DrainHost for ContentState` doc
         // comment for the enumerated seams + the `handle_navigation` cause-not-victim
         // exception). Because `DrainCoordinator` touches the pipeline ONLY through those
         // seams, a `Shutdown` handled mid-drain (`drain_host::dispatch_or_buffer_reentrant`,
@@ -92,21 +115,21 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // post-drain check cannot give (a check placed AFTER a compound drain always
         // leaves a "the next seam ran before the check" hole; Codex PR#469 R14).
         //
-        // The pump's own `shutdown_requested` checks (steps 3/4/6) are therefore NOT the
+        // The pump's own `is_destroyed` checks (steps 3/4/6) are therefore NOT the
         // teardown-safety mechanism. They (a) promptly EXIT the loop once a mid-drain
-        // teardown has set the flag, and (b) guard the DIRECT, non-coordinator pump work
+        // teardown has destroyed the document, and (b) guard the DIRECT, non-coordinator pump work
         // — the step-4 held `handle_message` and the step-5 frame tick — which does not
-        // pass through a seam. So a turn that returns `Continue` leaves the flag false,
-        // and `pump_turn` is only ever re-entered with it clear. This ENTRY invariant is
-        // ASSERTED, not live-checked: a runtime `if shutdown_requested { Break }` here
+        // pass through a seam. So a turn that returns `Continue` leaves the document alive,
+        // and `pump_turn` is only ever re-entered with a live one. This ENTRY invariant is
+        // ASSERTED, not live-checked: a runtime `if is_destroyed { Break }` here
         // would re-add the per-phase shutdown accretion the restructure removed, for a
         // by-construction-unreachable state. The `debug_assert` documents (and, in debug
         // builds, enforces) it without that cost.
         debug_assert!(
-            !state.shutdown_requested,
+            !state.pipeline.is_destroyed(),
             "pump_turn entry invariant: teardown safety is seam-guarded (every \
              pipeline-mutating DrainHost seam fails closed at entry) and every \
-             shutdown_requested set-site Breaks same-turn (steps 3/4/6), so Continue ⟹ flag false"
+             mid-drain teardown Breaks same-turn (steps 3/4/6), so Continue ⟹ document alive"
         );
 
         // === Step 1: intake ONE message, HELD (plan §4 message-held skeleton) ===
@@ -119,7 +142,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // Phase-2 apply (step 3, before it) and the R9 bottom drain (step 6, after it)
         // — retiring the old top-of-turn replay batch (a 2nd dispatch channel; §0).
         let msg: Option<BrowserToContent> = if state.deferred_reentrant_messages.is_empty() {
-            let timeout = idle_wait_timeout(state, *last_frame, Instant::now());
+            let timeout = idle_wait_timeout(state, *last_frame, Instant::now()).min(max_wait);
             match state.channel.recv_timeout(timeout) {
                 Ok(m) => Some(m),
                 Err(RecvTimeoutError::Timeout) => None,
@@ -163,18 +186,10 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // variant — reconstruct it for dispatch). elidex teardown-priority policy,
         // permitted by §8.1.7.3 step 2.1 (the event loop picks "one such task queue,
         // chosen in an implementation-defined manner").
-        // `handle_message(Shutdown)` returns `false` iff it ACTUALLY tore down (unload
-        // ran) → Break; a `beforeunload`-CANCELED `Shutdown` returns `true` (keep
-        // running) — do NOT force the exit, matching the recv-path `Shutdown` contract:
-        // consume it and continue this turn message-less (msg → `None`).
-        let msg = if matches!(msg, Some(BrowserToContent::Shutdown)) {
-            if !handle_message(BrowserToContent::Shutdown, state) {
-                return ControlFlow::Break(());
-            }
-            None
-        } else {
-            msg
-        };
+        if matches!(msg, Some(BrowserToContent::Shutdown)) {
+            handle_message(BrowserToContent::Shutdown, state);
+            return ControlFlow::Break(());
+        }
 
         // === Step 3: Phase-2 apply + popstate SAME-document sync settle ===
         // Phase 2 (§7.4.6.1 *apply the history step*) applies ONLY the traversals a
@@ -221,12 +236,12 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         let _ = elidex_navigation::DrainCoordinator::run_deferred_traversals(state);
         let _ = elidex_navigation::DrainCoordinator::drain_synchronous_updates(state);
         // The step-3 drains can reach `handle_navigate`'s SW-wait (via a Phase-2 apply
-        // or the top drain), where a re-dispatched `Shutdown` runs teardown + sets
-        // `shutdown_requested`. Those drains' seams are now seam-guarded (fail closed at
+        // or the top drain), where a re-dispatched `Shutdown` runs teardown and destroys
+        // the document. Those drains' seams are now seam-guarded (fail closed at
         // entry — no post-teardown pipeline mutation), so this check is NOT the
         // teardown-safety mechanism: it is a prompt loop-exit, breaking before step 4's
         // DIRECT held-message dispatch touches the torn-down pipeline (Codex PR#469 R14).
-        if state.shutdown_requested {
+        if state.pipeline.is_destroyed() {
             return ControlFlow::Break(());
         }
 
@@ -247,11 +262,11 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
             // The step-4 held `handle_message` is DIRECT pump work (not a coordinator
             // seam), so it is guarded HERE, not at a seam: a fresh navigation's
             // (non-nested) SW-wait can see a re-dispatched `Shutdown` — `handle_navigate`
-            // ran teardown + set `shutdown_requested` and returned without applying, but
+            // ran teardown, which destroyed the document, and returned without applying, but
             // its caller `handle_message` returned `true`. Break so the thread exits
             // without a frame tick on the torn-down pipeline (prompt loop-exit +
             // direct-work guard; Codex PR#469 R14).
-            if state.shutdown_requested {
+            if state.pipeline.is_destroyed() {
                 return ControlFlow::Break(());
             }
             state.pipeline.prune_unused_keyframes();
@@ -259,9 +274,10 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
 
         // === Step 5: frame tick (animations / timers / iframe / network / render) ===
         // Every JS phase that may STAGE a nav intent (drained by the step-6 bottom
-        // drain): `drain_timers`, `dispatch_message_event`, `tick_network`,
+        // drain): `drain_timers`, `WindowInbox::deliver`, `tick_network`,
         // `drain_worker_messages`, plus the re-render.
         let now = Instant::now();
+        let mut render = crate::task_turn::TurnRender::default();
         let mut needs_render = iframe::advance_document_animation_frames(state, now);
 
         if state
@@ -270,8 +286,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
             .next_timer_deadline()
             .is_some_and(|d| d <= now)
         {
-            state.pipeline.drain_timers();
-            needs_render = true;
+            state.pipeline.pump_into(&mut render);
         }
 
         if state
@@ -280,95 +295,16 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         {
             *last_frame = now;
         }
-        for (target, msg) in state.iframes.inbox.take() {
-            if state.iframes.inbox.permits(&state.pipeline, &target, &msg) {
-                dispatch_message_event(state, &msg.data, &msg.origin.serialize());
-            }
-        }
+        state
+            .iframes
+            .inbox
+            .deliver(&mut state.pipeline, &mut render);
+        // After the delivery: what a frame posted in its initial scripts arrives
+        // before its element's `load`.
+        iframe::fire_finished_frame_loads(state, &mut render);
 
-        for change in state.pipeline.runtime.take_pending_storage_changes() {
-            let _ = state.channel.send(ContentToBrowser::StorageChanged {
-                origin: change.origin,
-                key: change.key,
-                old_value: change.old_value,
-                new_value: change.new_value,
-                url: change.url,
-            });
-        }
-
-        for req in state
-            .pipeline
-            .runtime
-            .take_pending_idb_versionchange_requests()
-        {
-            let _ = state
-                .channel
-                .send(ContentToBrowser::IdbVersionChangeRequest {
-                    request_id: req.request_id,
-                    origin: req.origin,
-                    db_name: req.db_name,
-                    old_version: req.old_version,
-                    new_version: req.new_version,
-                });
-        }
-
-        // Drain all four `ServiceWorkerContainer`/`ServiceWorkerRegistration`/
-        // `ServiceWorker` client requests and route each onto its browser IPC.
-        // The VM queues all four arms and settles their promises via
-        // `deliver_sw_client_update`, so dropping any arm would HANG its
-        // promise (§8). A page with no current_url cannot own SW requests.
-        if let Some(current_url) = state.pipeline.runtime.current_url() {
-            for req in state.pipeline.runtime.drain_sw_client_requests() {
-                match req {
-                    elidex_api_sw::SwClientRequest::Register {
-                        script_url,
-                        scope,
-                        update_via_cache,
-                    } => {
-                        // URLs are already resolved against the doc base
-                        // (canonical) — parse verbatim, no join/default_scope.
-                        let (Ok(script_url), Ok(scope)) =
-                            (url::Url::parse(&script_url), url::Url::parse(&scope))
-                        else {
-                            continue;
-                        };
-                        let origin = current_url.origin().unicode_serialization();
-                        let _ = state.channel.send(ContentToBrowser::SwRegister {
-                            script_url,
-                            scope,
-                            origin,
-                            page_url: current_url.clone(),
-                            update_via_cache,
-                        });
-                    }
-                    elidex_api_sw::SwClientRequest::Update { scope } => {
-                        let Ok(scope) = url::Url::parse(&scope) else {
-                            continue;
-                        };
-                        let _ = state.channel.send(ContentToBrowser::SwUpdate { scope });
-                    }
-                    elidex_api_sw::SwClientRequest::Unregister { scope } => {
-                        let Ok(scope) = url::Url::parse(&scope) else {
-                            continue;
-                        };
-                        let _ = state.channel.send(ContentToBrowser::SwUnregister { scope });
-                    }
-                    elidex_api_sw::SwClientRequest::PostMessage { scope, data } => {
-                        let Ok(scope) = url::Url::parse(&scope) else {
-                            continue;
-                        };
-                        let origin = current_url.origin().unicode_serialization();
-                        let client_id = state.client_id.clone();
-                        let _ = state.channel.send(ContentToBrowser::SwPostMessage {
-                            scope,
-                            data,
-                            origin,
-                            client_id,
-                        });
-                    }
-                }
-            }
-        }
+        let queued = state.pipeline.take_queued_for_others();
+        send_queued_for_others(state, queued);
 
         // Persist any `localStorage` origins this turn's scripts dirtied to disk.
         // The VM-native Storage natives write through the shell-owned
@@ -405,13 +341,16 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // driven DOM mutation is restored by the inclusive-descendants version-
         // delta below (stage 2d-2), which subsumed the boa per-drain `has_js_events`
         // bool this block used to carry.
+        render.before_tasks(&state.pipeline);
         state.pipeline.tick_network();
 
         // §4.3.8: worker-drive needs_render now comes from the version-delta (stage 2d-2).
+        render.before_tasks(&state.pipeline);
         state.pipeline.drain_worker_messages();
 
-        iframe::run_iframe_tasks(state);
-        iframe::tick_iframe_timers(state, now);
+        needs_render |= render.needs_render(&state.pipeline);
+
+        iframe::tick_iframe_timers(state);
 
         if state.update_caret_blink() {
             needs_render = true;
@@ -430,17 +369,8 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
             needs_render = true;
         }
 
-        // §4.3.8: two render effects bump NO DOM-tree version, so the delta above
-        // misses a turn whose ONLY visible effect is one of them — restore the
-        // explicit render-dirty signal the pre-flip loop carried. Both drain
-        // INSIDE `re_render` (scroll via `take_pending_scroll`, canvas via
-        // `sync_dirty_canvases`), so a pure-async handler (WS/SSE/worker/
-        // postMessage) that only `scrollTo`s or draws a canvas would otherwise
-        // leave `needs_render` false and stall until a later render/interaction.
-        // PEEK, don't consume — `re_render` stays the single drain point.
-        if state.pipeline.runtime.has_pending_scroll() || state.pipeline.has_dirty_canvas() {
-            needs_render = true;
-        }
+        needs_render |=
+            state.pipeline.runtime.has_pending_scroll() || state.pipeline.has_dirty_canvas();
 
         // §4.3.8: an in-process child's rendering update runs only inside the parent's
         // (`re_render_all_iframes`), so a child `needs_render` (child timer, late
@@ -459,7 +389,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // Phase 1 (§7.4.2 last-wins navigation / §7.4.4 synchronous history
         // updates) — the R9 BOTTOM drain, the FULL `drain_synchronous_phase` (1a
         // window-opens + 1b same-document sync + 1c CROSS-document nav), run AFTER
-        // every frame-tick JS phase above: `drain_timers`, `dispatch_message_event`
+        // every frame-tick JS phase above: `drain_timers`, `WindowInbox::deliver`
         // (postMessage), `tick_network` (fetch callbacks), `drain_worker_messages`,
         // and any non-input step-4 held message handler (e.g. a
         // `resize`/`visibilitychange` listener). Any of those callbacks may call
@@ -505,7 +435,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
 
         // The step-6 bottom drain (`drain_synchronous_phase`) can reach
         // `handle_navigate`'s SW-wait via a callback-staged `location.*` nav, where a
-        // re-dispatched `Shutdown` runs teardown + sets `shutdown_requested`
+        // re-dispatched `Shutdown` runs teardown, which destroys the document
         // (`dispatch_or_buffer_reentrant`). Its seams are seam-guarded (fail closed at
         // entry), so this is NOT the "check after EVERY phase" catch-all it once was: it
         // is a prompt loop-exit — break after a bottom-drain teardown so the next turn
@@ -514,12 +444,98 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // frame-tick work already ran on the live pipeline (gated by the step-4 check —
         // step 5 stages navs for this drain but cannot itself reach the SW-wait teardown)
         // (Codex PR#469 R14).
-        if state.shutdown_requested {
+        if state.pipeline.is_destroyed() {
             return ControlFlow::Break(());
         }
     }
 
     ControlFlow::Continue(())
+}
+
+/// Send the browser what the document queued for others: storage changes, `IndexedDB`
+/// version changes and service-worker messages. Each turn does this, and so do the commit
+/// of the next document and the close, with what [`crate::PipelineResult::unload`]
+/// returned.
+pub(super) fn send_queued_for_others(state: &ContentState, queued: QueuedForOthers) {
+    for change in queued.storage_changes {
+        let _ = state.channel.send(ContentToBrowser::StorageChanged {
+            origin: change.origin,
+            key: change.key,
+            old_value: change.old_value,
+            new_value: change.new_value,
+            url: change.url,
+        });
+    }
+
+    for req in queued.idb_versionchange_requests {
+        let _ = state
+            .channel
+            .send(ContentToBrowser::IdbVersionChangeRequest {
+                request_id: req.request_id,
+                origin: req.origin,
+                db_name: req.db_name,
+                old_version: req.old_version,
+                new_version: req.new_version,
+            });
+    }
+
+    // Drain all four `ServiceWorkerContainer`/`ServiceWorkerRegistration`/
+    // `ServiceWorker` client requests and route each onto its browser IPC.
+    // The VM queues all four arms and settles their promises via
+    // `deliver_sw_client_update`, so dropping any arm would HANG its
+    // promise (§8). A page with no current_url cannot own SW requests.
+    if let Some(current_url) = queued.url {
+        for req in queued.sw_client_requests {
+            match req {
+                elidex_api_sw::SwClientRequest::Register {
+                    script_url,
+                    scope,
+                    update_via_cache,
+                } => {
+                    // URLs are already resolved against the doc base
+                    // (canonical) — parse verbatim, no join/default_scope.
+                    let (Ok(script_url), Ok(scope)) =
+                        (url::Url::parse(&script_url), url::Url::parse(&scope))
+                    else {
+                        continue;
+                    };
+                    let origin = current_url.origin().unicode_serialization();
+                    let _ = state.channel.send(ContentToBrowser::SwRegister {
+                        script_url,
+                        scope,
+                        origin,
+                        page_url: current_url.clone(),
+                        update_via_cache,
+                    });
+                }
+                elidex_api_sw::SwClientRequest::Update { scope } => {
+                    let Ok(scope) = url::Url::parse(&scope) else {
+                        continue;
+                    };
+                    let _ = state.channel.send(ContentToBrowser::SwUpdate { scope });
+                }
+                elidex_api_sw::SwClientRequest::Unregister { scope } => {
+                    let Ok(scope) = url::Url::parse(&scope) else {
+                        continue;
+                    };
+                    let _ = state.channel.send(ContentToBrowser::SwUnregister { scope });
+                }
+                elidex_api_sw::SwClientRequest::PostMessage { scope, data } => {
+                    let Ok(scope) = url::Url::parse(&scope) else {
+                        continue;
+                    };
+                    let origin = current_url.origin().unicode_serialization();
+                    let client_id = state.client_id.clone();
+                    let _ = state.channel.send(ContentToBrowser::SwPostMessage {
+                        scope,
+                        data,
+                        origin,
+                        client_id,
+                    });
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

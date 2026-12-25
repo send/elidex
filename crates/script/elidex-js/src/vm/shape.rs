@@ -32,6 +32,49 @@ pub type ShapeId = u32;
 /// The root (empty) shape.  Always `shapes[0]`.
 pub const ROOT_SHAPE: ShapeId = 0;
 
+// The shapes of a function object made from script source and of its
+// prototype object.  `VmInner::install_function_shapes` makes them first, in
+// this order, so their ids are fixed; 1 is `length` alone.
+/// `length`, `name`: an arrow function.
+pub const CLOSURE_SHAPE: ShapeId = 2;
+/// `length`, `name`, writable `prototype`.
+pub const CLOSURE_WITH_PROTOTYPE_SHAPE: ShapeId = 3;
+/// `length`, `name`, non-writable `prototype`: a class constructor.
+pub const CLASS_SHAPE: ShapeId = 4;
+/// `constructor`: a prototype object with a backlink.
+pub const PROTOTYPE_OBJECT_SHAPE: ShapeId = 5;
+
+impl super::VmInner {
+    /// Make the function shapes.  Call before any other shape is made.
+    pub(super) fn install_function_shapes(&mut self) {
+        let length = PropertyKey::String(self.well_known.length);
+        let name = PropertyKey::String(self.well_known.name);
+        let prototype = PropertyKey::String(self.well_known.prototype);
+        let constructor = PropertyKey::String(self.well_known.constructor);
+        // ECMA-262 §10.2.9 step 7, §10.2.10 step 2.
+        let read_only = PropertyAttrs::READONLY_CONFIGURABLE;
+
+        let length_only = self.shape_add_transition(ROOT_SHAPE, length, read_only);
+        let closure = self.shape_add_transition(length_only, name, read_only);
+        // §10.2.5 MakeConstructor; §15.7.14 passes `writablePrototype` false.
+        let with_prototype =
+            self.shape_add_transition(closure, prototype, PropertyAttrs::WRITABLE_HIDDEN);
+        let class = self.shape_add_transition(closure, prototype, PropertyAttrs::BUILTIN);
+        let prototype_object =
+            self.shape_add_transition(ROOT_SHAPE, constructor, PropertyAttrs::METHOD);
+        // A wrong id would corrupt every function silently.
+        assert_eq!(
+            (closure, with_prototype, class, prototype_object),
+            (
+                CLOSURE_SHAPE,
+                CLOSURE_WITH_PROTOTYPE_SHAPE,
+                CLASS_SHAPE,
+                PROTOTYPE_OBJECT_SHAPE
+            )
+        );
+    }
+}
+
 /// Bound the number of full property maps retained per distinct chain.
 pub(super) const TRANSITION_LIMIT: u16 = 128;
 
@@ -58,11 +101,28 @@ impl PropertyAttrs {
         is_accessor: false,
     };
 
+    /// Attributes of a global `var` or function binding (`{W, E, ¬C}`,
+    /// ECMA-262 §9.1.1.4.16 and §9.1.1.4.17).
+    pub const GLOBAL_BINDING: Self = Self {
+        writable: true,
+        enumerable: true,
+        configurable: false,
+        is_accessor: false,
+    };
+
     /// Attributes for a built-in property (`{¬W, ¬E, ¬C}`).
     pub const BUILTIN: Self = Self {
         writable: false,
         enumerable: false,
         configurable: false,
+        is_accessor: false,
+    };
+
+    /// Attributes of a function's `length` and `name` (`{¬W, ¬E, C}`).
+    pub const READONLY_CONFIGURABLE: Self = Self {
+        writable: false,
+        enumerable: false,
+        configurable: true,
         is_accessor: false,
     };
 
@@ -102,7 +162,8 @@ impl PropertyAttrs {
     /// reachability + identity must be carried by the property itself
     /// (`ImageData` `data`/`width`/`height`): non-configurable so `delete` /
     /// redefine cannot corrupt the instance's invariant the way `WEBIDL_RO`
-    /// (configurable) would.
+    /// (configurable) would.  Also the attributes of a `[LegacyUnforgeable]`
+    /// operation (Web IDL §3.7.7).
     pub const WEBIDL_RO_PERMANENT: Self = Self {
         writable: false,
         enumerable: true,
@@ -122,6 +183,15 @@ impl PropertyAttrs {
         writable: false,
         enumerable: true,
         configurable: true,
+        is_accessor: true,
+    };
+
+    /// Accessor of a `[LegacyUnforgeable]` attribute (Web IDL §3.7.6): enumerable
+    /// and **non-configurable**. The operations use [`Self::WEBIDL_RO_PERMANENT`].
+    pub const WEBIDL_UNFORGEABLE_ACCESSOR: Self = Self {
+        writable: false,
+        enumerable: true,
+        configurable: false,
         is_accessor: true,
     };
 

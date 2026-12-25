@@ -5,8 +5,8 @@
 //! Fragment-branch gate is `classify_navigation == SameDocument AND nav_type !=
 //! Reload`. These tests build an `App` via [`App::new_interactive_with_url`] (no
 //! winit — `render_state` is `None`) over a **disconnected** network, so a
-//! REBUILD `load_document` fails (leaving `pipeline.url` + the controller
-//! unchanged) while a FRAGMENT nav takes the no-rebuild path (updating
+//! REBUILD load fails (committing an error document, whose `pipeline.url`
+//! is `None`) while a FRAGMENT nav takes the no-rebuild path (updating
 //! `pipeline.url` in place + committing an entry). The reload/replace collision
 //! the `NavigationType` enum fixes (a `replace: bool` conflated them) is pinned
 //! via the scroll side effect: a `Replace('#x')` fragment-skips (and scrolls to
@@ -22,7 +22,7 @@ fn scroll_y(app: &App) -> f32 {
 }
 
 /// An app-mode fragment nav takes the no-rebuild path: `pipeline.url` updates in
-/// place (a rebuild would fail on the disconnected network, leaving it unchanged)
+/// place (a rebuild would fail on the disconnected network, and an error document has no URL)
 /// and one history entry is committed.
 #[test]
 fn app_fragment_nav_no_rebuild_pushes_entry() {

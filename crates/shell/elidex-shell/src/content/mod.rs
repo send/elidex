@@ -15,7 +15,14 @@ mod ime;
 mod link_nav;
 mod message_dispatch;
 mod navigation;
+#[cfg(test)]
+mod place_alignment_tests;
+#[cfg(test)]
+mod pointer_events_tests;
 pub(crate) mod scroll;
+pub(crate) mod user_activation;
+#[cfg(test)]
+mod user_activation_tests;
 #[cfg(test)]
 mod visibility_tests;
 
@@ -27,6 +34,7 @@ use elidex_navigation::{NavigationController, TraversalQueue};
 use elidex_script_session::HostDriver;
 
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
+use crate::pipeline::error_document::{error_document, LoadFailure, NavigableFacts};
 use crate::PipelineResult;
 
 /// Default poll interval when no timers or animations are active.
@@ -89,17 +97,6 @@ struct ContentState {
     /// interim guard; the FULL canonical serialization (routing every nav-mutating
     /// step through the traversal queue) is Slice 4.
     deferred_reentrant_messages: Vec<BrowserToContent>,
-    /// Set the instant a `Shutdown` is handled at the interim-reentrancy vector
-    /// (`drain_host::dispatch_or_buffer_reentrant`) DURING a guarded SW-fetch wait
-    /// — the message ran unload/teardown immediately and must NOT sit in
-    /// [`deferred_reentrant_messages`](Self::deferred_reentrant_messages) waiting
-    /// on the ~30s SW deadline (Codex PR#469 R8). Once set, the SW-wait loop breaks,
-    /// `handle_navigate` returns WITHOUT loading/committing against the torn-down
-    /// pipeline, the Phase-2 `apply_traversal` / `handle_history_action` seams
-    /// no-op (no post-teardown mutation), and `pump_turn` returns
-    /// [`ControlFlow::Break`](std::ops::ControlFlow::Break) so `run_event_loop`
-    /// exits promptly. Never cleared — a torn-down content thread is exiting.
-    shutdown_requested: bool,
     /// Number of the navigation or traversal that started last
     /// ([`navigation::OngoingNavigation`]).
     last_navigation: u64,
@@ -120,7 +117,7 @@ struct ContentState {
     focused_iframe: Option<Entity>,
     /// Latest browser-published content-area viewport (a *pull* source) — read at
     /// every build site, including the navigation rebuild in `handle_navigate`, so a
-    /// resize landing during a blocking `load_document` is observed by construction
+    /// resize landing during a blocking load is observed by construction
     /// rather than reconciled after the fact. Shared `Arc` (one per window; all tabs
     /// share the content area). See [`crate::ipc::ViewportCell`].
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
@@ -167,7 +164,10 @@ impl ContentState {
 
     /// Send URL change notification to the browser thread (+ wake).
     fn send_url_changed(&self, url: &url::Url) {
-        self.notify_browser(ContentToBrowser::UrlChanged(url.clone()));
+        self.notify_browser(ContentToBrowser::UrlChanged {
+            url: url.clone(),
+            error_document: self.pipeline.is_error_document(),
+        });
     }
 
     /// Send a window-title change to the browser thread (+ wake). The single
@@ -179,10 +179,10 @@ impl ContentState {
     /// Send all post-navigation notifications to the browser thread
     /// (title, URL, navigation state, display list).
     ///
-    /// Title and URL come from the installed pipeline's URL (the committed
-    /// document's, `LoadedDocument::url`); with no URL they are skipped.
+    /// Title and URL come from the current history entry, because an error document
+    /// has no URL of its own; with no entry they are skipped.
     fn notify_navigation(&self) {
-        if let Some(url) = &self.pipeline.url {
+        if let Some(url) = self.nav_controller.current_url() {
             self.send_title(crate::chrome::window_title(url));
             self.send_url_changed(url);
         }
@@ -227,7 +227,6 @@ impl ContentState {
             nav_controller,
             traversal_queue: TraversalQueue::new(),
             deferred_reentrant_messages: Vec::new(),
-            shutdown_requested: false,
             last_navigation: 0,
             hover_chain: Vec::new(),
             active_chain: Vec::new(),
@@ -573,7 +572,7 @@ fn content_thread_main(
     }
 
     // Read the latest published viewport + device facts by construction (no
-    // `load_document` blocks this HTML path, so the read is immediate). `build_seq`
+    // fetch blocks this HTML path, so the read is immediate). `build_seq`
     // becomes the document's high-water mark so the resume-time
     // `broadcast_viewport(seq)` re-delivery — and any queued resize at
     // `seq ≤ build_seq` — is dropped instead of double-painting. The device facts
@@ -639,11 +638,13 @@ fn content_thread_main_url(
 }
 
 /// Load `url` as the tab's first document: build its pipeline, push the history
-/// entry, and send the first-load notifications. `None` after sending
-/// `NavigationFailed` when the load fails.
+/// entry, and send the first-load notifications. A load that fails gives an error
+/// document (HTML §7.4.5 *attempt to populate the history entry's document*, step 5.4),
+/// and `NavigationFailed` follows the notifications. `None`, with nothing sent, when the
+/// scheme of `url` or the answer gives the navigation no document.
 ///
-/// The entry and the notifications take the installed pipeline's URL (the
-/// post-redirect `LoadedDocument::url`), not the requested `url`.
+/// The entry has the committed document's URL (the post-redirect
+/// `LoadedDocument::url`), and `url` for an error document.
 fn load_initial_document(
     channel: BrowserChannel,
     nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
@@ -652,25 +653,20 @@ fn load_initial_document(
     url: &url::Url,
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
 ) -> Option<ContentState> {
-    let loaded = match elidex_navigation::load_document(
-        url,
-        &nh,
-        None,
-        elidex_plugin::SandboxingFlagSet::unsandboxed(),
-    ) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!(
-                "Content thread: failed to load {}: {e}",
-                elidex_net::display_url(url)
-            );
-            let _ = channel.send(ContentToBrowser::NavigationFailed {
-                url: url.clone(),
-                error: format!("{e}"),
-            });
-            return None;
-        }
-    };
+    if elidex_navigation::document_scheme(url) == elidex_navigation::DocumentScheme::NoDocument {
+        return None;
+    }
+    let loaded = elidex_navigation::receive_document(url, None, &nh)
+        .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
+        .transpose()?
+        .map(|accepted| {
+            elidex_navigation::publish_document(
+                accepted,
+                &nh,
+                elidex_plugin::SandboxingFlagSet::unsandboxed(),
+            )
+        });
+    let failed = loaded.as_ref().err().map(ToString::to_string);
     // Read the cell **after** the blocking load returns, so a resize that landed
     // during the load is observed by construction (the build's `innerWidth`/`@media`
     // see the real size, never the spawn-time snapshot). `build_seq` is the document's
@@ -679,27 +675,45 @@ fn load_initial_document(
     // Device facts (dppx / color-scheme) ride the same construction read (C3).
     let snapshot = viewport_cell.read();
     let (viewport, build_seq, build_facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
-    // Extract manifest URL before pipeline builder consumes LoadedDocument.
-    let manifest_url = loaded.manifest_url.clone();
-    let font_db = std::sync::Arc::new(elidex_text::FontDatabase::new());
-    let pipeline = crate::build_pipeline_from_loaded(
-        loaded,
-        nh,
-        font_db,
-        Some(cookie_jar),
-        Some(std::sync::Arc::clone(&web_storage)),
-        viewport,
-        snapshot.facts,
-        // Top-level document: no frame security (URL-derived origin).
-        None,
-        // Initial document load (not a traversal) → no `history.state` seed.
-        None,
-    );
+    let font_db = std::sync::Arc::clone(elidex_text::FontDatabase::system());
+    // The manifest URL and the entry's URL are read before the builder consumes `loaded`.
+    let (pipeline, entry_url, manifest_url) = match loaded {
+        Ok(loaded) => {
+            let (entry_url, manifest_url) = (loaded.url.clone(), loaded.manifest_url.clone());
+            let pipeline = crate::build_pipeline_from_loaded(
+                loaded,
+                nh,
+                font_db,
+                Some(cookie_jar),
+                Some(std::sync::Arc::clone(&web_storage)),
+                viewport,
+                snapshot.facts,
+                // Top-level document: no frame security (URL-derived origin).
+                None,
+                // Initial document load (not a traversal) → no `history.state` seed.
+                None,
+            );
+            (pipeline, entry_url, manifest_url)
+        }
+        Err(e) => {
+            let pipeline = error_document(
+                NavigableFacts::top_level(),
+                LoadFailure::from(&e),
+                url.host_str(),
+                font_db,
+                nh,
+                std::sync::Arc::new(crate::create_css_property_registry()),
+                Some(cookie_jar),
+                viewport,
+                snapshot.facts,
+                crate::DocumentActivation::new(true),
+            );
+            (pipeline, url.clone(), None)
+        }
+    };
 
     let mut nav_controller = NavigationController::new();
-    if let Some(committed_url) = &pipeline.url {
-        nav_controller.push(committed_url.clone());
-    }
+    nav_controller.push(entry_url);
 
     let mut state = ContentState::new(
         channel,
@@ -723,6 +737,16 @@ fn load_initial_document(
     iframe::scan_initial_iframes(&mut state);
     state.re_render();
     state.notify_navigation();
+    if let Some(error) = failed {
+        eprintln!(
+            "Content thread: failed to load {}: {error}",
+            elidex_net::display_url(url)
+        );
+        state.notify_browser(ContentToBrowser::NavigationFailed {
+            url: url.clone(),
+            error,
+        });
+    }
     Some(state)
 }
 
@@ -762,23 +786,6 @@ fn dispatch_storage_event(
     state.pipeline.dispatch_event(&mut event);
 }
 
-/// Dispatch a `MessageEvent` on the parent document (WHATWG HTML §9.3.3 step 8.7).
-fn dispatch_message_event(state: &mut ContentState, data: &str, origin: &str) {
-    // `message` fires on the Window (HTML §9.3.3) — after the VM flip
-    let Some(window_target) = state.pipeline.runtime.window_entity() else {
-        return;
-    };
-    let mut event = elidex_script_session::DispatchEvent::new_composed("message", window_target);
-    event.bubbles = false;
-    event.cancelable = false;
-    event.payload = elidex_plugin::EventPayload::Message {
-        data: data.to_string(),
-        origin: origin.to_string(),
-        last_event_id: String::new(),
-    };
-    state.pipeline.dispatch_event(&mut event);
-}
-
 #[cfg(test)]
 #[path = "../render_constructs_effects/content.rs"]
 pub(crate) mod render_constructs_content;
@@ -792,6 +799,10 @@ mod test_support;
 mod content_tests;
 
 #[cfg(test)]
+#[path = "../content_key_target_tests.rs"]
+mod key_target_tests;
+
+#[cfg(test)]
 #[path = "../content_button_tests.rs"]
 mod button_tests;
 
@@ -800,7 +811,41 @@ mod button_tests;
 mod iframe_security_tests;
 
 #[cfg(test)]
+#[path = "../content_error_document_tests.rs"]
+mod error_document_tests;
+
+#[cfg(test)]
+mod no_document_answer_tests;
+
+#[cfg(test)]
+mod iframe_about_base_url_tests;
+
+#[cfg(test)]
+mod iframe_document_url_tests;
+
+#[cfg(test)]
+mod iframe_error_document_tests;
+
+#[cfg(test)]
+mod iframe_framing_tests;
+
+#[cfg(test)]
+mod iframe_load_event_tests;
+
+#[cfg(test)]
+mod top_level_framing_header_tests;
+
+#[cfg(test)]
 mod iframe_message_tests;
+
+#[cfg(test)]
+mod loading_navigation_tests;
+#[cfg(test)]
+mod location_replace_tests;
+
+#[cfg(test)]
+#[path = "../content_unload_tests.rs"]
+mod unload_tests;
 
 #[cfg(test)]
 #[path = "../content_eh_attrs_bind_tests.rs"]
@@ -835,9 +880,17 @@ mod fragment_nav_tests;
 mod viewport_tests;
 
 #[cfg(test)]
+#[path = "../content_event_path_window_tests.rs"]
+mod event_path_window_tests;
+
+#[cfg(test)]
 #[path = "../content_change_on_blur_tests.rs"]
 mod change_on_blur_tests;
 
 #[cfg(test)]
 #[path = "../content_focus_fixup_tests.rs"]
 mod focus_fixup_tests;
+
+#[cfg(test)]
+#[path = "../pass_output_tests.rs"]
+mod pass_output_tests;

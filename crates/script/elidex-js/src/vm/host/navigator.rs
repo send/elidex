@@ -176,7 +176,13 @@ impl VmInner {
         }
 
         let name = self.well_known.navigator;
-        self.globals.insert(name, JsValue::Object(obj_id));
+        // Read-only accessor in Web IDL §3.7.6; a writable data property until
+        // `#11-webidl-global-interface-members-own`.
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(obj_id)),
+            PropertyAttrs::DATA,
+        );
     }
 
     /// Build an **empty** `PluginArray` / `MimeTypeArray` (WHATWG HTML §8.10.1.6):
@@ -338,8 +344,8 @@ fn native_plugin_array_refresh(
 /// since `cookieEnabled` is the global cookie
 /// setting, not per-document write-eligibility, per the normative §8.10.1.5 text
 /// ("the user agent attempts to handle cookies", not "a write at this URL would
-/// succeed"). The host-less `document.cookie` write behavior is the separate
-/// `#11-cookie-opaque-origin-securityerror` concern, not this signal. Reads shared
+/// succeed"). What `document.cookie` answers for such a document is HTML §3.1.4's
+/// (a cookie-averse Document, or an opaque origin), not this signal. Reads shared
 /// cross-cutting cookie state (always-compiled in every mode), so it is independent
 /// of the `compat-webapi`-gated `document.cookie` accessor: a session that handles
 /// cookies reports `true` even where `document.cookie` is hidden.

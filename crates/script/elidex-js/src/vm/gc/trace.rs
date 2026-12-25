@@ -116,6 +116,7 @@ pub(super) fn trace_work_list(
         super::super::wrapper_intern::WrapperKey,
         ObjectId,
     >,
+    #[cfg(feature = "engine")] cssom: &mut super::cssom::CssomEdges,
     // (WebSocket / EventSource handler ObjectIds are NOT traced here
     // since `#11-realtime-event-listeners`: their on* handlers +
     // addEventListener listeners live in `vm_event_listeners`, rooted
@@ -189,6 +190,10 @@ pub(super) fn trace_work_list(
         ObjectId,
         super::super::host::indexeddb::IdbCursorState,
     >,
+    #[cfg(feature = "engine")] idb_record_states: &std::collections::HashMap<
+        ObjectId,
+        super::super::host::indexeddb::IdbRecordState,
+    >,
     // `#11-crypto-subtle-full` — CryptoKey cached `algorithm` / `usages`
     // wrappers (`[[algorithm_cached]]` / `[[usages_cached]]`, §13.4).  The
     // `ObjectKind::CryptoKey` arm marks both cached `ObjectId`s so they
@@ -229,6 +234,10 @@ pub(super) fn trace_work_list(
     let mut weak = super::weak::Ephemerons::default();
     while let Some(obj_idx) = work.pop() {
         weak.activate(obj_idx, obj_marks, work);
+        #[cfg(feature = "engine")]
+        if !cssom.is_empty() {
+            cssom.trace(ObjectId(obj_idx), obj_marks, work);
+        }
         let Some(obj) = &objects[obj_idx as usize] else {
             continue;
         };
@@ -310,6 +319,11 @@ pub(super) fn trace_work_list(
                     mark_object(id, obj_marks, work);
                 }
             }
+            ObjectKind::RegExpStringIterator(state) => {
+                if let Some(state) = state {
+                    mark_object(state.search.id, obj_marks, work);
+                }
+            }
             ObjectKind::ArrayIterator(state) => {
                 if let Some(id) = state.array_id {
                     mark_object(id, obj_marks, work);
@@ -383,7 +397,16 @@ pub(super) fn trace_work_list(
             ObjectKind::AsyncDriverStep { gen, .. } => {
                 mark_object(*gen, obj_marks, work);
             }
-            ObjectKind::Event { composed_path, .. } => {
+            ObjectKind::Event {
+                composed_path,
+                #[cfg(feature = "engine")]
+                state,
+                ..
+            } => {
+                #[cfg(feature = "engine")]
+                for id in [state.target, state.current].into_iter().flatten() {
+                    mark_object(id, obj_marks, work);
+                }
                 if let Some(id) = *composed_path {
                     mark_object(id, obj_marks, work);
                 }
@@ -450,6 +473,10 @@ pub(super) fn trace_work_list(
                 host::idb_index(obj_idx, idb_index_states, obj_marks, work);
             }
             #[cfg(feature = "engine")]
+            ObjectKind::IdbRecord => {
+                host::idb_record(obj_idx, idb_record_states, obj_marks, work);
+            }
+            #[cfg(feature = "engine")]
             ObjectKind::IdbCursor => {
                 host::idb_cursor(obj_idx, idb_cursor_states, obj_marks, work);
             }
@@ -504,7 +531,7 @@ pub(super) fn trace_work_list(
             ObjectKind::Ordinary
             | ObjectKind::NativeFunction(_)
             | ObjectKind::RegExp { .. }
-            | ObjectKind::Error { .. }
+            | ObjectKind::Error
             | ObjectKind::StringIterator(_)
             | ObjectKind::NumberWrapper(_)
             // `Date`'s `[[DateValue]]` is a plain `f64` — no GC edges.
@@ -585,7 +612,7 @@ pub(super) fn trace_work_list(
             // `dataset_wrapper_cache`) are scanned in mark-roots
             // step `(e3)` and pruned in the sweep tail.
             #[cfg(feature = "engine")]
-            ObjectKind::DOMTokenList { .. } | ObjectKind::DOMStringMap { .. } => {}
+            ObjectKind::DOMTokenList { .. } | ObjectKind::DOMStringMap { .. } | ObjectKind::SvgAnimatedString { .. } => {}
             // `CSSStyleDeclaration` carries only `(source, key_bits)`
             // inline — no `ObjectId` references and no side table.
             // Inline-source identity is tracked by
@@ -594,18 +621,13 @@ pub(super) fn trace_work_list(
             // not cached.  Trace fan-out is a no-op.
             #[cfg(feature = "engine")]
             ObjectKind::CSSStyleDeclaration { .. } => {}
-            // CSSOM stylesheet wrappers (`#11-style-declaration` PR-B)
-            // — every variant carries only inline `Entity` / `rule_id`
-            // bits, no `ObjectId` references.  Identity for cached
-            // wrappers (CSSStyleSheet / CSSStyleRule /
-            // CSSRuleStyleDeclaration) is tracked by their respective
-            // `*_wrapper_cache` maps, scanned in mark-roots `(e3)` and
-            // pruned in the sweep tail.  CSSRuleList / StyleSheetList
-            // are fresh-alloc per access (not cached).
+            // Active rule wrappers are rooted via the owner. Detached
+            // wrapper edges are traced by rule key in the work loop above.
             #[cfg(feature = "engine")]
             ObjectKind::CSSStyleSheet { .. }
             | ObjectKind::CSSRuleList { .. }
-            | ObjectKind::CSSStyleRule { .. }
+            | ObjectKind::CSSRule { .. }
+            | ObjectKind::MediaList { .. }
             | ObjectKind::CSSRuleStyleDeclaration { .. }
             | ObjectKind::StyleSheetList { .. } => {}
             // Observer-family (MutationObserver / ResizeObserver /
@@ -662,12 +684,6 @@ pub(super) fn trace_work_list(
             // host-data GC root path), not inline on the wrapper.
             #[cfg(feature = "engine")]
             ObjectKind::CustomElementRegistry => {}
-            // `StorageEvent` has no inline `ObjectId` payload — the
-            // 5 IDL attributes (`key` / `oldValue` / `newValue` /
-            // `url` / `storageArea`) live as own-data props on the
-            // shape, traced through the ordinary shaped-storage walk.
-            #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-            ObjectKind::StorageEvent => {}
             // `ValidityState` carries only an `entity_bits: u64` —
             // no inline `ObjectId` payload to trace.  The
             // `validity_state_wrappers` cache is pruned in the

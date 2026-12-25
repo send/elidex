@@ -5,6 +5,9 @@ use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit};
 use elidex_script_session::{DispatchEvent, NavigationType};
 
 use super::{winit_button_to_dom, App};
+use crate::content::user_activation::is_activation_triggering;
+use crate::ipc::ModifierState;
+use crate::shortcuts::{browser_shortcut, BrowserShortcut};
 
 impl App {
     /// Handle a mouse click event.
@@ -38,6 +41,8 @@ impl App {
                 return;
             };
             let hit_entity = hit.entity;
+
+            pipeline.notify_user_activation();
 
             // Update focus through the shared reconciler — the canonical
             // `ElementState::FOCUS` bit is the single source of truth, so the
@@ -109,8 +114,8 @@ impl App {
         if button_num == 0 && !click_prevented {
             // ⚠ LOAD-BEARING CROSS-CRATE INVARIANT — `hit_entity` is captured BEFORE
             // the drain above and resolved AFTER it, and a drain can replace the
-            // whole `EcsDom`: `load_url_into_pipeline`'s `Ok` arm runs
-            // `teardown_document()` and then `interactive.pipeline = new_pipeline`,
+            // whole `EcsDom`: `load_url_into_pipeline` runs
+            // `unload_with_frames()` and then `interactive.pipeline = new_pipeline`,
             // and `EcsDom::new()` builds a FRESH `hecs::World`, so entity ids and
             // generations restart. A stale `Entity` would not dangle — it would
             // ALIAS a live one and resolve a DIFFERENT element's `href`.
@@ -125,8 +130,6 @@ impl App {
             //     `run_synchronous_phase_body` (`elidex-navigation`
             //     `traversal_queue/coordinator.rs`) — independent of whether the apply then
             //     succeeded, and true for a cross-turn queued traversal too.
-            // No test can pin it: the app-mode harness's disconnected network makes a
-            // SUCCESSFUL rebuild-during-click unreachable.
             //
             // ⚠ SCOPE — this invariant covers **rebuilds performed by the drain
             // above, and nothing else.** It is NOT a general "a handler may hold an
@@ -171,17 +174,21 @@ impl App {
             return;
         };
         let pipeline = &mut interactive.pipeline;
-        // The focused element (canonical FOCUS bit); `current_focus` filters
-        // connectedness, subsuming the prior "still exists" check + reset.
-        let Some(target) = elidex_dom_api::focus::current_focus(&pipeline.dom, pipeline.document)
-        else {
-            return;
+
+        let mods = ModifierState {
+            alt: init.alt_key,
+            ctrl: init.ctrl_key,
+            meta: init.meta_key,
+            shift: init.shift_key,
         };
+        let reserved = browser_shortcut(&init.key, mods).is_some_and(BrowserShortcut::is_history);
+        if is_activation_triggering(event_type, &init.key, reserved) {
+            pipeline.notify_user_activation();
+        }
 
-        let mut event = DispatchEvent::new_composed(event_type, target);
-        event.payload = EventPayload::Keyboard(init);
-
-        let _default_prevented = pipeline.dispatch_event(&mut event);
+        if !pipeline.dispatch_key_event(event_type, init).dispatched {
+            return;
+        }
 
         crate::re_render(pipeline);
 

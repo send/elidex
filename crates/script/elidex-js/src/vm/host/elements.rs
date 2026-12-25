@@ -132,17 +132,60 @@ impl VmInner {
             .as_deref()
             .expect("create_element_wrapper requires installed HostData")
             .prototype_kind_for(entity);
-        let proto = match kind {
+        let proto = self.node_wrapper_prototype(kind, entity);
+        let obj = self.alloc_object(Object {
+            kind: ObjectKind::HostObject {
+                entity_bits: entity.to_bits().get(),
+            },
+            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+            prototype: Some(proto),
+            extensible: true,
+        });
+
+        // Register in the wrapper cache so the next lookup for this
+        // Entity returns the same ObjectId (and the object stays
+        // rooted via `HostData::gc_root_object_ids`).
+        let cache_kind = match kind {
+            PrototypeKind::Text
+            | PrototypeKind::CdataSection
+            | PrototypeKind::OtherCharacterData => WrapperKind::CharacterDataNode,
+            _ => WrapperKind::Node,
+        };
+        self.host_data
+            .as_deref_mut()
+            .expect("create_element_wrapper requires installed HostData")
+            .cache_primary_node(entity, obj, cache_kind);
+        if Some(proto) == self.document_prototype {
+            self.define_document_unforgeables(obj);
+        }
+        obj
+    }
+
+    /// The prototype of the wrapper of `entity`, a node of this `kind`.
+    fn node_wrapper_prototype(
+        &self,
+        kind: super::super::host_data::PrototypeKind,
+        entity: elidex_ecs::Entity,
+    ) -> ObjectId {
+        match kind {
             super::super::host_data::PrototypeKind::Element => {
-                // Tag-specific secondary lookup.  Each known tag
-                // routes through its own per-tag prototype; unknown
-                // tags fall back to the shared
-                // `HTMLElement.prototype` so `div instanceof
-                // HTMLElement === true` (WHATWG §3.2.8).
-                self.tag_specific_html_prototype(entity)
-                    .or(self.html_element_prototype)
-                    .or(self.element_prototype)
-                    .expect("create_element_wrapper called before register_element_prototype")
+                let host = self.host_data.as_deref().expect("bound element");
+                match host.dom_shared().namespace_of(entity) {
+                    elidex_ecs::Namespace::Html => self
+                        .tag_specific_html_prototype(entity)
+                        .or(self.html_element_prototype),
+                    elidex_ecs::Namespace::MathMl => self.mathml_element_prototype,
+                    elidex_ecs::Namespace::Svg => {
+                        host.dom_shared().with_tag_name(entity, |tag| match tag {
+                            Some("a") => self.svg_a_prototype,
+                            Some("style") => self.svg_style_prototype,
+                            Some("script") => self.svg_script_prototype,
+                            _ => self.svg_element_prototype,
+                        })
+                    }
+                }
+                .or(self.element_prototype)
+                .expect("element prototype registered")
             }
             super::super::host_data::PrototypeKind::Text => {
                 // Text wrappers chain `Text.prototype →
@@ -198,30 +241,7 @@ impl VmInner {
             super::super::host_data::PrototypeKind::OtherNode => self
                 .node_prototype
                 .expect("create_element_wrapper called before register_node_prototype"),
-        };
-        let obj = self.alloc_object(Object {
-            kind: ObjectKind::HostObject {
-                entity_bits: entity.to_bits().get(),
-            },
-            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: Some(proto),
-            extensible: true,
-        });
-
-        // Register in the wrapper cache so the next lookup for this
-        // Entity returns the same ObjectId (and the object stays
-        // rooted via `HostData::gc_root_object_ids`).
-        let cache_kind = match kind {
-            PrototypeKind::Text
-            | PrototypeKind::CdataSection
-            | PrototypeKind::OtherCharacterData => WrapperKind::CharacterDataNode,
-            _ => WrapperKind::Node,
-        };
-        self.host_data
-            .as_deref_mut()
-            .expect("create_element_wrapper requires installed HostData")
-            .cache_primary_node(entity, obj, cache_kind);
-        obj
+        }
     }
 
     /// Resolve a per-tag HTML element prototype from a tag string.
@@ -311,8 +331,8 @@ impl VmInner {
         if host.tag_matches_ascii_case(entity, "head") {
             return self.html_head_prototype;
         }
-        // `body`: see `is_html_body_element` (HTML namespace only, D-T11).
-        if is_html_body_element(host, entity) {
+        // Namespace already checked at wrapper allocation.
+        if host.tag_matches_ascii_case(entity, "body") {
             return self.html_body_prototype;
         }
         if host.tag_matches_ascii_case(entity, "title") {
@@ -475,19 +495,8 @@ impl VmInner {
     }
 }
 
-/// D-T11. The one statement of "an HTML `body`" for the VM's interface choice
-/// (the `body` arm of `tag_specific_t2b_prototype`) and for the body pair's
-/// brand check (`require_body_receiver`), so an entity has the body prototype
-/// iff it passes the check.
-///
-/// `HTMLBodyElement` is the interface of the local name `body` **in the HTML
-/// namespace** (WHATWG HTML §3.2.2 Elements in the DOM, *element interface*
-/// step 4, with §4.3.1 The body element). For any other namespace HTML states
-/// nothing and DOM §4.5 Interface Document's default (`Element`) stands unless
-/// that namespace's spec states otherwise, so a foreign `body` takes the
-/// fallback `HTMLElement.prototype` every foreign element without an HTML
-/// namesake takes today (the foreign-interface class, registered as
-/// `#11-html-element-type-tests-without-namespace`).
+/// D-T11. The body receiver checks the same namespace and local name
+/// as wrapper allocation (HTML §3.2.2 and §4.3.1).
 ///
 /// The tag test comes first: it is false for an unbound host, and `dom_shared`
 /// asserts a bound one.

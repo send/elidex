@@ -98,7 +98,7 @@ impl VmInner {
         self.install_event_source_members(proto_id);
 
         let global_sid = self.well_known.event_source_global;
-        install_ctor(
+        let ctor_id = install_ctor(
             self,
             proto_id,
             "EventSource",
@@ -107,7 +107,7 @@ impl VmInner {
             super::super::value::CallShape::ConstructorOnly,
         );
 
-        install_sse_readystate_constants(self, proto_id, global_sid);
+        install_sse_readystate_constants(self, proto_id, ctor_id);
     }
 
     fn install_event_source_members(&mut self, proto_id: ObjectId) {
@@ -151,10 +151,7 @@ impl VmInner {
 
 /// Install the EventSource readyState constants declared in HTML §9.2.2 on
 /// the interface object and prototype (Web IDL §§3.7.1 and 3.7.3).
-fn install_sse_readystate_constants(vm: &mut VmInner, proto_id: ObjectId, global_sid: StringId) {
-    let Some(JsValue::Object(ctor_id)) = vm.globals.get(&global_sid).copied() else {
-        return;
-    };
+fn install_sse_readystate_constants(vm: &mut VmInner, proto_id: ObjectId, ctor_id: ObjectId) {
     let constants: [(StringId, u8); 3] = [
         (vm.well_known.ws_connecting_const, 0),
         (vm.well_known.ws_open_const, 1),
@@ -244,8 +241,8 @@ fn native_event_source_constructor(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // Step 1: required `url` arg + parse against the document
-    // base URL.
+    // Required `url` arg, encoding-parsed relative to the settings object
+    // (HTML §9.2.2, constructor steps 3 and 4).
     let url_arg = args.first().copied().ok_or_else(|| {
         VmError::type_error(
             "Failed to construct 'EventSource': 1 argument required, but only 0 present.",
@@ -253,8 +250,7 @@ fn native_event_source_constructor(
     })?;
     let url_sid = super::super::coerce::to_string(ctx.vm, url_arg)?;
     let url_str = ctx.vm.strings.get_utf8(url_sid);
-    // Resolve the input against the VM's current navigation URL.
-    let url = ctx.vm.navigation.current_url.join(&url_str).map_err(|e| {
+    let url = ctx.vm.api_base_url().join(&url_str).map_err(|e| {
         VmError::syntax_error(format!(
             "Failed to construct 'EventSource': The URL '{url_str}' is invalid: {e}"
         ))

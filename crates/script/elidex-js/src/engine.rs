@@ -18,8 +18,9 @@ use elidex_script_session::{
 };
 
 use crate::vm::host_data::HostData;
-use crate::vm::value::{JsValue, ObjectKind};
+use crate::vm::value::{JsValue, ObjectId};
 use crate::vm::Vm;
+use elidex_script_session::event_dispatch::FinalTargets;
 
 /// elidex-js VM backed [`ScriptEngine`] + [`HostDriver`] implementation.
 ///
@@ -32,6 +33,9 @@ use crate::vm::Vm;
 /// [`vm`](Self::vm) is observed too.
 pub struct ElidexJsEngine {
     vm: Vm,
+    // One lazy slot per nested shell dispatch. The VM's dispatched_events
+    // set roots the object and rejects recursive dispatch of that Event.
+    dispatches: Vec<Option<ObjectId>>,
 }
 
 impl ElidexJsEngine {
@@ -42,7 +46,79 @@ impl ElidexJsEngine {
     pub fn new() -> Self {
         let mut vm = Vm::new();
         vm.install_host_data(HostData::new());
-        Self { vm }
+        Self {
+            vm,
+            dispatches: Vec::new(),
+        }
+    }
+
+    /// Exclude the synthetic wake used to resume deferred tasks.
+    pub fn has_due_timer(&self, now: Instant) -> bool {
+        self.vm
+            .inner
+            .next_timer_deadline()
+            .is_some_and(|d| d <= now)
+    }
+
+    /// Whether a queued turn contains window messages alone.
+    pub fn has_only_window_messages(&self) -> bool {
+        self.has_queued_tasks() && self.vm.inner.only_window_messages()
+    }
+
+    /// Like ScriptEngine::drain_timers, inside the same bound bracket.
+    /// Report real timers at the actual cutoff, including AbortSignal.timeout
+    /// and timers scheduled by the preceding message handlers.
+    pub fn drain_timers_with_activity(
+        &mut self,
+        _ctx: &mut ScriptContext<'_>,
+    ) -> (bool, Vec<EvalResult>) {
+        // WHATWG HTML §8.7 — fire every expired setTimeout/setInterval callback
+        // through the bound VM, one `EvalResult` per callback. Assume-bound:
+        // runs within the shell's batch bracket. `inner.drain_timers` runs the
+        // full post-callback checkpoint (microtask + same-window task + CE
+        // reaction drain) **per fired timer** — matching boa, which runs each
+        // ready timer through `eval` — so a `postMessage` / `checkValidity` /
+        // DOM mutation an earlier callback made is settled before a later
+        // expired timer observes it. The `scripts_allowed` gate is transitive
+        // (a script-disabled context never ran the `setTimeout`).
+        if self.has_queued_tasks() {
+            self.settle_tasks_and_reactions();
+        }
+        let now = Instant::now();
+        let due = self.has_due_timer(now);
+        let results = self
+            .vm
+            .inner
+            .drain_timers(now)
+            .into_iter()
+            .map(eval_result)
+            .collect();
+        (due, results)
+    }
+
+    /// Order this document's self-posts against its children's accepted messages.
+    pub fn install_window_inbox(
+        &mut self,
+        take: impl Fn(&elidex_plugin::SecurityOrigin) -> Vec<elidex_script_session::WindowMessage>
+            + Send
+            + Sync
+            + 'static,
+    ) {
+        if let Some(host) = self.vm.host_data() {
+            host.window_inbox = Some(Box::new(take));
+        }
+    }
+
+    /// Enqueue a child message for the next bound turn (HTML §9.3.3).
+    pub fn queue_window_message(
+        &mut self,
+        data: &str,
+        origin: &str,
+        target_origin: elidex_script_session::TargetOrigin,
+    ) {
+        self.vm
+            .inner
+            .queue_window_message(data, origin, target_origin);
     }
 
     /// Evaluate `src` in the VM's global scope and marshal the completion value
@@ -98,7 +174,10 @@ impl ElidexJsEngine {
     pub fn new_with_mode(engine_mode: elidex_plugin::EngineMode) -> Self {
         let mut vm = Vm::new_with_mode(engine_mode);
         vm.install_host_data(HostData::new());
-        Self { vm }
+        Self {
+            vm,
+            dispatches: Vec::new(),
+        }
     }
 
     /// Monotonic origin shared by this global's performance clock and event timestamps.
@@ -160,7 +239,7 @@ impl ElidexJsEngine {
     /// timers via the call path, not `eval`, so without this the tasks an event
     /// handler or timer callback enqueues (`postMessage`, IndexedDB
     /// completions, coalesced `selectionchange`) and the custom-element
-    /// reactions its DOM mutations enqueue would sit pending until some later
+    /// reactions in the backup element queue would sit pending until some later
     /// `eval` instead of settling on this turn. Order mirrors `eval`:
     /// `drain_tasks` (which runs a microtask checkpoint between tasks) before
     /// the CE flush (a task body may enqueue reactions). Both are
@@ -218,6 +297,33 @@ impl ScriptEngine for ElidexJsEngine {
             self.vm.inner.report_exception("JS Script Error", &e);
             self.vm.inner.exception_text(&e)
         }))
+    }
+
+    fn with_event_dispatch(&mut self, targets: FinalTargets, invoke: impl FnOnce(&mut Self)) {
+        struct Frame<'a>(&'a mut ElidexJsEngine, FinalTargets);
+        impl Drop for Frame<'_> {
+            fn drop(&mut self) {
+                if let Some(Some(id)) = self.0.dispatches.pop() {
+                    let vm = &mut self.0.vm.inner;
+                    vm.finish_node_dispatch(id, Some(self.1));
+                    vm.dispatched_events.remove(&id);
+                }
+            }
+        }
+        self.dispatches.push(None);
+        let frame = Frame(self, targets);
+        invoke(frame.0);
+    }
+
+    fn finish_event_listener(&mut self, event: &mut DispatchEvent, ctx: &mut ScriptContext<'_>) {
+        // HTML §8.1.4.4 clean up after running script, step 3. The callback's
+        // Promise jobs still run in the passive listener when the stack empties.
+        if self.vm.inner.execution_context_stack_is_empty() {
+            self.run_microtasks(ctx);
+        }
+        if let Some(&Some(id)) = self.dispatches.last() {
+            self.vm.inner.leave_ua_listener(id, event);
+        }
     }
 
     fn call_listener(
@@ -279,46 +385,40 @@ impl ScriptEngine for ElidexJsEngine {
         let target_wrapper = self.vm.inner.create_element_wrapper(event.target);
         let current_wrapper = self.vm.inner.create_element_wrapper(current_target);
 
-        // Build the per-listener event object, root it (the call's own
-        // `args` rooting ends when the call returns, and the flag sync
-        // below reads it after), invoke the listener,
-        // then sync flag fields back into `event.flags` so the next
-        // listener / outer dispatch loop sees prior preventDefault /
-        // stopPropagation calls.
-        //
-        // Microtask checkpoint is NOT performed here — the shared
-        // dispatch loop in
-        // `elidex_script_session::event_dispatch::script_dispatch_event_core`
-        // calls `engine.run_microtasks(ctx)` after every listener
-        // invocation (HTML §8.1.7.3).  Timer drain is similarly host
-        // event-loop driven, not per-listener.
-        let event_obj_id =
+        // Only materialize the Event once a callable has resolved. A direct
+        // call outside a dispatch frame needs just the temporary root below.
+        let event_obj_id = if let Some(&Some(id)) = self.dispatches.last() {
             self.vm
                 .inner
-                .create_event_object(event, target_wrapper, current_wrapper, passive);
+                .update_ua_event(id, event, target_wrapper, current_wrapper, passive);
+            id
+        } else {
+            let id =
+                self.vm
+                    .inner
+                    .create_event_object(event, target_wrapper, current_wrapper, passive);
+            if let Some(slot) = self.dispatches.last_mut() {
+                self.vm.inner.dispatched_events.insert(id);
+                *slot = Some(id);
+            }
+            id
+        };
         let mut g = self.vm.push_temp_root(JsValue::Object(event_obj_id));
-        let called = g.call(
+        let called = g.call_event_listener(
             listener_obj_id,
-            JsValue::Object(current_wrapper),
-            &[JsValue::Object(event_obj_id)],
+            current_wrapper,
+            event_obj_id,
+            is_handler,
+            crate::vm::VmInner::call,
         );
-        if let ObjectKind::Event {
-            default_prevented,
-            propagation_stopped,
-            immediate_propagation_stopped,
-            ..
-        } = g.get_object(event_obj_id).kind
-        {
-            event.flags.default_prevented = default_prevented;
-            event.flags.propagation_stopped = propagation_stopped;
-            event.flags.immediate_propagation_stopped = immediate_propagation_stopped;
-        }
-        // `g` drops here; restores stack to pre-push length, even
-        // if the listener body panicked under `catch_unwind`.
         drop(g);
+        // A standalone call has no dispatch frame or listener checkpoint.
+        if self.dispatches.is_empty() {
+            self.vm.inner.leave_ua_listener(event_obj_id, event);
+        }
         // WHATWG DOM §2.9 *inner invoke* step 2.13.1: a listener that throws
         // is reported through `VmInner::report_exception`.
-        called.map(|_| ()).map_err(|err| {
+        called.map_err(|err| {
             self.vm.inner.report_exception("JS Listener Error", &err);
             ScriptFailure
         })
@@ -361,25 +461,8 @@ impl ScriptEngine for ElidexJsEngine {
         self.settle_tasks_and_reactions();
     }
 
-    fn drain_timers(&mut self, _ctx: &mut ScriptContext<'_>) -> Vec<EvalResult> {
-        // WHATWG HTML §8.7 — fire every expired setTimeout/setInterval callback
-        // through the bound VM, one `EvalResult` per callback. Assume-bound:
-        // runs within the shell's batch bracket. `inner.drain_timers` runs the
-        // full post-callback checkpoint (microtask + same-window task + CE
-        // reaction drain) **per fired timer** — matching boa, which runs each
-        // ready timer through `eval` — so a `postMessage` / `checkValidity` /
-        // DOM mutation an earlier callback made is settled before a later
-        // expired timer observes it. The `scripts_allowed` gate is transitive
-        // (a script-disabled context never ran the `setTimeout`).
-        if !self.vm.inner.deferred_notifications.is_empty() {
-            self.settle_tasks_and_reactions();
-        }
-        self.vm
-            .inner
-            .drain_timers(Instant::now())
-            .into_iter()
-            .map(eval_result)
-            .collect()
+    fn drain_timers(&mut self, ctx: &mut ScriptContext<'_>) -> Vec<EvalResult> {
+        self.drain_timers_with_activity(ctx).1
     }
 
     fn bound_dom_mut(&mut self) -> Option<&mut elidex_ecs::EcsDom> {
@@ -564,7 +647,7 @@ impl HostDriver for ElidexJsEngine {
     fn next_timer_deadline(&self) -> Option<Instant> {
         // Wake the content loop as for an expired timer, even without input.
         // Worker loops already call pump_once on recv_timeout.
-        if !self.vm.inner.deferred_notifications.is_empty() {
+        if !self.vm.inner.deferred_tasks.is_empty() {
             return Some(self.vm.inner.start_instant);
         }
         self.vm.inner.next_timer_deadline()
@@ -574,7 +657,7 @@ impl HostDriver for ElidexJsEngine {
         let vm = &self.vm.inner;
         !vm.pending_tasks.is_empty()
             || !vm.pending_rejections.is_empty()
-            || !vm.deferred_notifications.is_empty()
+            || !vm.deferred_tasks.is_empty()
     }
 
     fn sw_controller_scope(&self) -> Option<url::Url> {
@@ -734,6 +817,14 @@ impl HostDriver for ElidexJsEngine {
             .and_then(HostData::window_entity)
     }
 
+    fn active_document(&self) -> Option<elidex_script_session::ActiveDocument> {
+        self.vm
+            .inner
+            .host_data
+            .as_deref()
+            .and_then(HostData::active_document)
+    }
+
     fn take_pending_scroll(&mut self) -> Option<(f64, f64)> {
         self.vm.take_pending_scroll()
     }
@@ -851,3 +942,6 @@ impl Drop for ElidexJsEngine {
         }
     }
 }
+
+#[cfg(test)]
+mod tests_handler_return;
