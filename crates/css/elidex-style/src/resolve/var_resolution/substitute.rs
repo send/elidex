@@ -3,11 +3,10 @@
 
 use elidex_css::SubstitutionWriter as Writer;
 use elidex_plugin::component_values::{
-    ComponentKind as Kind, ComponentValues as Sequence, ComputedCustom,
+    ComponentKind as Kind, ComponentValues as Sequence, ComputedCustom, ComputedCustomProperties,
 };
 use std::{collections::HashMap, ops::Range};
 
-type ComputedMap = HashMap<String, ComputedCustom>;
 const MAX_DEPTH: usize = 32;
 
 #[derive(Clone)]
@@ -29,7 +28,7 @@ struct Active {
 }
 
 pub(super) struct Environment<'a> {
-    inherited: &'a ComputedMap,
+    inherited: &'a ComputedCustomProperties,
     locals: HashMap<String, Sequence>,
     cache: HashMap<String, Cached>,
     active: Vec<Active>,
@@ -39,7 +38,10 @@ pub(super) struct Environment<'a> {
 }
 
 impl<'a> Environment<'a> {
-    pub(super) fn new(inherited: &'a ComputedMap, locals: HashMap<String, Sequence>) -> Self {
+    pub(super) fn new(
+        inherited: &'a ComputedCustomProperties,
+        locals: HashMap<String, Sequence>,
+    ) -> Self {
         Self {
             inherited,
             locals,
@@ -182,7 +184,7 @@ impl<'a> Environment<'a> {
         unreachable!("work list starts with a root request")
     }
 
-    pub(super) fn computed(mut self) -> ComputedMap {
+    pub(super) fn computed(mut self) -> ComputedCustomProperties {
         let mut result = self.inherited.clone();
         for name in self.locals.keys().cloned().collect::<Vec<_>>() {
             result.insert(name.clone(), self.root(&name));

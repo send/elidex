@@ -1,11 +1,13 @@
 //! Connected iframe navigables (HTML §4.8.5 post-connection and removing steps).
 
 use super::EcsDom;
-use crate::{Entity, TemplateContentsWalk};
+use crate::{Entity, NavigableId, TemplateContentsWalk};
 use std::sync::Arc;
 
+// Only the component owns the outer Arc. Cloning the id keeps its
+// identity alive without extending the connection.
 #[derive(Default)]
-pub(super) struct IframeConnection(Option<Arc<u64>>);
+pub(super) struct IframeConnection(Option<Arc<NavigableId>>);
 
 /// Installed by the browsing-context owner. Parser and cloned Documents stay inert
 /// even when they own a connected subtree in this World.
@@ -28,11 +30,11 @@ impl EcsDom {
     /// Identity of this container's current connection. Ordinary reconnection
     /// creates a new navigable even when the element and its URL are unchanged.
     #[must_use]
-    pub fn iframe_incarnation(&self, entity: Entity) -> Option<u64> {
+    pub fn iframe_navigable(&self, entity: Entity) -> Option<NavigableId> {
         self.world
             .get::<&IframeConnection>(entity)
             .ok()
-            .and_then(|connection| connection.0.as_deref().copied())
+            .and_then(|connection| connection.0.as_deref().cloned())
     }
 
     /// HTML §4.8.5 iframe removing steps. Only the ECS component owns the
@@ -98,7 +100,7 @@ impl EcsDom {
         }
         for entity in targets {
             if let Ok(mut connection) = self.world.get::<&mut IframeConnection>(entity) {
-                connection.0 = connected.then(|| Arc::new(self.link_revision));
+                connection.0 = connected.then(|| Arc::new(NavigableId::fresh()));
             }
         }
     }
@@ -108,6 +110,69 @@ impl EcsDom {
 mod tests {
     use super::*;
     use crate::{Attributes, ShadowRootMode};
+
+    fn connected_frame() -> (EcsDom, Entity, Entity) {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        dom.activate_iframe_containers(doc);
+        let frame = dom.create_element_with_owner(
+            "iframe",
+            Attributes::default(),
+            dom.node_document_for_new_nodes(doc),
+        );
+        assert!(dom.append_child(doc, frame));
+        (dom, doc, frame)
+    }
+
+    #[test]
+    fn iframe_navigable_follows_the_connection_across_loads() {
+        let (mut dom, doc, frame) = connected_frame();
+        let first = dom.iframe_navigable(frame).unwrap();
+        let connected = dom.iframe_connection_check(frame);
+        for (name, value) in [("srcdoc", "child"), ("src", "/one"), ("src", "/two")] {
+            let _ = dom.set_attribute(frame, name, value);
+            assert_eq!(dom.iframe_navigable(frame).as_ref(), Some(&first));
+        }
+        assert!(connected());
+        assert!(dom.remove_child(doc, frame));
+        assert!(!connected());
+        assert!(dom.iframe_navigable(frame).is_none());
+        assert!(dom.append_child(doc, frame));
+        assert_ne!(dom.iframe_navigable(frame).unwrap(), first);
+        assert!(!connected());
+    }
+
+    #[test]
+    fn iframe_navigable_is_unique_across_siblings_and_worlds() {
+        let (mut dom, doc, frame) = connected_frame();
+        let (other, _, second) = connected_frame();
+        assert_eq!(frame, second);
+        let sibling = dom.create_element_with_owner(
+            "iframe",
+            Attributes::default(),
+            dom.node_document_for_new_nodes(doc),
+        );
+        assert!(dom.append_child(doc, sibling));
+        let first = dom.iframe_navigable(frame).unwrap();
+        let ids = std::collections::HashSet::from([
+            first.clone(),
+            dom.iframe_navigable(sibling).unwrap(),
+            other.iframe_navigable(second).unwrap(),
+        ]);
+        assert_eq!(ids.len(), 3);
+        assert!(ids.contains(&first));
+    }
+
+    #[test]
+    fn cloned_document_does_not_activate_its_iframe() {
+        let (mut dom, doc, frame) = connected_frame();
+        let copy = dom
+            .clone_subtree(doc, &mut Vec::new(), dom.node_document_for_new_nodes(doc))
+            .unwrap();
+        let child = dom.get_first_child(copy).unwrap();
+        assert!(dom.iframe_navigable(child).is_none());
+        assert!(dom.iframe_navigable(frame).is_some());
+    }
 
     #[test]
     fn independent_document_does_not_create_an_iframe_navigable() {
@@ -121,9 +186,9 @@ mod tests {
             dom.node_document_for_new_nodes(detached),
         );
         assert!(dom.append_child(detached, frame));
-        assert_eq!(dom.iframe_incarnation(frame), None);
+        assert_eq!(dom.iframe_navigable(frame), None);
         assert!(dom.append_child(active, frame));
-        assert!(dom.iframe_incarnation(frame).is_some());
+        assert!(dom.iframe_navigable(frame).is_some());
     }
 
     #[test]
@@ -137,17 +202,17 @@ mod tests {
         let frame = dom.create_element_with_owner("iframe", Attributes::default(), owner);
         let shadow = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
         assert!(dom.append_child(shadow, frame));
-        assert_eq!(dom.iframe_incarnation(frame), None);
+        assert_eq!(dom.iframe_navigable(frame), None);
         assert!(dom.append_child(doc, host));
         assert!(dom.append_child(doc, other));
         assert!(dom.remove_child(shadow, frame));
         assert!(dom.append_child(shadow, frame));
-        let first = dom.iframe_incarnation(frame).unwrap();
+        let first = dom.iframe_navigable(frame).unwrap();
         assert!(dom.move_for_slot_steps(host, other, None, |_| {}));
-        assert_eq!(dom.iframe_incarnation(frame), Some(first));
+        assert_eq!(dom.iframe_navigable(frame), Some(first.clone()));
         assert!(dom.remove_child(other, host));
-        assert_eq!(dom.iframe_incarnation(frame), None);
+        assert_eq!(dom.iframe_navigable(frame), None);
         assert!(dom.append_child(other, host));
-        assert_ne!(dom.iframe_incarnation(frame).unwrap(), first);
+        assert_ne!(dom.iframe_navigable(frame).unwrap(), first);
     }
 }

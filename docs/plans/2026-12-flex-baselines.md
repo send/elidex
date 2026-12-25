@@ -391,6 +391,8 @@ pub(crate) struct Sources { pub order: Vec<usize>, pub synthesized: Option<f32> 
 
 It comes in two steps. FB-4 brings `line_baselines` with `shared: Option<f32>` in place of `groups`, over the items that
 main counts, and `shared_baseline`; FB-5 brings the groups and the other functions.
+**As built in FB-4**: since #1324 `line_metrics` (algo.rs) is this function with one shared baseline, and `layout_lines`
+already keeps it for both uses. So FB-4 only gives its distances their signs. FB-5 replaces it with the groups.
 
 `line_baselines` runs once per line and round, in `layout_lines` (rounds.rs). An item's distance is
 `baseline_or_synthesized`: its top margin, the returned top border and padding, and its answer; or its bottom border
@@ -573,7 +575,7 @@ Align §9.2 (row 28; this corrects the second page of PM 3007). FB-5's PR text g
 | 12 | outer: a block with one line that holds I as `inline-flex`; T | the same, through the line | T y 25, h 45 | T y 15, h 40 | FB-5 | `synthesized_read_by_a_line` |
 | 13 | a table row, two cells with `vertical-align: baseline`: I; T | §8.5: a flex container gives a cell a baseline "just as a line box or table-row does" | T y 25, row 45 | T y 15, row 40 | FB-5 | `synthesized_read_by_a_cell` |
 | 14 | a grid, `align-items: baseline`, two 100px columns: I; T | the item's baseline | T y 25, h 40 | T y 15, h 40 | FB-5 | `synthesized_read_by_a_grid` |
-| 15 | outer: a baseline row, `padding-bottom: 10px`, one empty item 0 high; T | invariant V: a shared baseline of 0 | row y 5, h 20 | row y 15, h 25 | FB-4 | `zero_is_a_baseline` |
+| 15 | outer: a baseline row, `padding-bottom: 10px`, one empty item 0 high; T | invariant V: a shared baseline of 0 | the same: main has it right since #1324 (measured at 1b40ee02f) | row y 15, h 25 | FB-4, a control | `zero_is_a_baseline` |
 | 16 | outer: a block that holds W and T; T. W is a `vertical-rl` flex row holding a `horizontal-tb` T and an empty block 40px high | §8.5: W's set is vertical, so the block's baseline is that of its T | T y 0, h 80 | T y 60, h 80 | FB-5 | `vertical_container_has_no_horizontal_baseline` |
 | 17 | outer: T with `margin-top: -30px`; T with `margin-top: -20px` | §8.3: the largest distance, −5, is flush | both y −15, own baseline 0 | both y −20, own baseline −5 | FB-4 | `negative_shared_baseline` |
 | 18 | outer: a block with `max-height: 10px` that holds T, alone | step 2.1: 15 + (−5) | h 15 | 10 | FB-4 | `signed_sum_short_item` |

@@ -4,25 +4,7 @@ use std::sync::Arc;
 
 use crate::DocumentGeneration;
 
-/// A shell registration identifies a navigable across document replacements.
-/// A new token can never address an existing registration.
-#[derive(Clone, Debug)]
-pub struct NavigableId(Arc<()>);
-
-impl NavigableId {
-    #[must_use]
-    pub fn fresh() -> Self {
-        Self(Arc::new(()))
-    }
-}
-
-impl PartialEq for NavigableId {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for NavigableId {}
+pub use elidex_plugin::NavigableId;
 
 /// The shell fixes the target document before accepting a task.
 #[derive(Clone, Debug)]

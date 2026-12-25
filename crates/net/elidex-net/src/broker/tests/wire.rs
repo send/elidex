@@ -1,7 +1,7 @@
 //! Observe serialized requests and the broker's actual reply channels.
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
 use url::Url;
 
 use crate::broker::{spawn_network_process, FetchId, NetworkHandle, NetworkToRenderer};
@@ -20,6 +20,10 @@ fn scripted_client() -> NetClient {
 }
 
 async fn read_head(stream: &mut DuplexStream) -> Vec<String> {
+    read_request(stream).await.0
+}
+
+async fn read_request(stream: &mut DuplexStream) -> (Vec<String>, Vec<u8>) {
     tokio::time::timeout(TIMEOUT, async {
         let mut stream = BufReader::new(stream);
         let mut head = Vec::new();
@@ -31,7 +35,14 @@ async fn read_head(stream: &mut DuplexStream) -> Vec<String> {
             }
             head.push(line.trim_end().to_owned());
         }
-        head
+        let len = head
+            .iter()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+            .map_or(0, |(_, value)| value.trim().parse().unwrap());
+        let mut body = vec![0; len];
+        stream.read_exact(&mut body).await.unwrap();
+        (head, body)
     })
     .await
     .expect("expected an HTTP request")
@@ -379,4 +390,137 @@ async fn fetch_redirect_preflight_lists_and_reuse() {
     .await
     .unwrap();
     assert!(cached.unwrap().starts_with("PUT "));
+}
+
+#[tokio::test]
+async fn fetch_redirect_steps_terminal_response() {
+    for allowed in [true, false] {
+        let client = scripted_client();
+        let first = Url::parse("https://a.example.test/start").unwrap();
+        let last = Url::parse("https://b.example.test/end").unwrap();
+        let start = tokio::spawn(serve_once(client.transport.script_http1(&first).await,
+            format!("HTTP/1.1 302 Found\r\nLocation: {last}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")));
+        let fields = if allowed {
+            "Access-Control-Allow-Origin: *\r\n"
+        } else {
+            ""
+        };
+        let end = tokio::spawn(serve_once(
+            client.transport.script_http1(&last).await,
+            format!(
+                "HTTP/1.1 302 Found\r\n{fields}Content-Length: 2\r\nConnection: close\r\n\r\nok"
+            ),
+        ));
+        let broker = spawn_network_process(client);
+        let requester = broker.create_renderer_handle();
+        let id = requester.fetch_async(Request {
+            url: first.clone(),
+            method: "GET".into(),
+            mode: crate::RequestMode::Cors,
+            origin: Some(elidex_plugin::SecurityOrigin::from_url(&first)),
+            ..Default::default()
+        });
+        let reply = receive(&requester, id).await;
+        broker.shutdown();
+        assert!(start.await.unwrap().is_some());
+        assert!(end.await.unwrap().is_some());
+        if allowed {
+            let response = reply.unwrap();
+            assert_eq!(response.url_list, [first, last]);
+            assert!(response.is_redirect_tainted);
+            assert_eq!(response.status, 302);
+            assert_eq!(response.body.as_ref(), b"ok");
+        } else {
+            assert!(reply.is_err());
+        }
+    }
+}
+
+#[tokio::test]
+async fn fetch_redirect_steps_method_and_fields() {
+    for (status, method, expected) in [
+        (303, "GET", "GET"),
+        (303, "HEAD", "HEAD"),
+        (301, "POST", "GET"),
+        (302, "POST", "GET"),
+        (303, "POST", "GET"),
+        (307, "POST", "POST"),
+        (308, "POST", "POST"),
+    ] {
+        let client = scripted_client();
+        let first = Url::parse("https://a.example.test/start").unwrap();
+        let last = Url::parse("https://b.example.test/end").unwrap();
+        let peer = client.transport.script_http1(&first).await;
+        let redirect =
+            format!("HTTP/1.1 {status} Redirect\r\nLocation: {last}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let start = tokio::spawn(serve_once(peer, redirect));
+        let mut end = client.transport.script_http1(&last).await;
+        let broker = spawn_network_process(client);
+        let requester = broker.create_renderer_handle();
+        let changed = method != expected;
+        let fields = &[
+            ("Content-Encoding", "identity"),
+            ("content-Type", "text/plain"),
+            ("Content-Language", "en"),
+            ("Content-Location", "/payload"),
+        ];
+        // On 303 POST only Content-Location would trigger a preflight.
+        let fields = if status == 303 && changed {
+            &fields[2..]
+        } else {
+            &fields[..]
+        };
+        let id = requester.fetch_async(Request {
+            method: method.into(),
+            url: first.clone(),
+            body: if method == "POST" {
+                bytes::Bytes::from_static(b"sample")
+            } else {
+                bytes::Bytes::new()
+            },
+            headers: fields
+                .iter()
+                .map(|&(k, v)| (k.to_owned(), v.to_owned()))
+                .collect(),
+            origin: Some(elidex_plugin::SecurityOrigin::from_url(&first)),
+            mode: if changed {
+                crate::RequestMode::Cors
+            } else {
+                crate::RequestMode::NoCors
+            },
+            ..Default::default()
+        });
+        let (head, body) = read_request(&mut end).await;
+        assert_eq!(
+            body,
+            if expected == "POST" {
+                b"sample".as_slice()
+            } else {
+                b""
+            }
+        );
+        end.write_all(b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+        let result = receive(&requester, id).await;
+        broker.shutdown();
+        assert!(start.await.unwrap().is_some());
+        assert_eq!(
+            head[0],
+            format!("{expected} /end HTTP/1.1"),
+            "{status} {method}"
+        );
+        for (k, v) in fields {
+            assert_eq!(
+                head.iter()
+                    .any(|line| line.eq_ignore_ascii_case(&format!("{k}: {v}"))),
+                !changed,
+                "{status} {method} {k}"
+            );
+        }
+        assert_eq!(
+            head.iter()
+                .any(|line| line.eq_ignore_ascii_case("Content-Length: 6")),
+            expected == "POST"
+        );
+        assert_eq!(result.unwrap().status, 200);
+    }
 }

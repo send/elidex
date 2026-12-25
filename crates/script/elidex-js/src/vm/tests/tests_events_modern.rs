@@ -9,7 +9,7 @@
 //!   `long` truncation on pointerId/tilt/twist
 //! - DragEvent dataTransfer brand-check + null/undefined accept
 //! - DataTransfer ctor + dropEffect/effectAllowed enum string
-//!   accessors (ASCII-CI input + silent-retain on invalid)
+//!   accessors (exact spelling, retain on invalid)
 //! - DataTransfer.setData / getData / clearData round-trip
 //! - DataTransfer.items `[SameObject]` cache
 //! - DataTransfer.types FrozenArray fresh-each-call + Files literal
@@ -304,12 +304,33 @@ fn data_transfer_default_effect_allowed_none() {
 }
 
 #[test]
-fn data_transfer_drop_effect_setter_canonicalize() {
-    // Spec: ASCII-CI match against enum; canonicalize to lowercase.
-    let out = run("var dt = new DataTransfer(); \
-         dt.dropEffect = 'COPY'; \
-         dt.dropEffect;");
-    assert_eq!(out, "copy");
+fn data_transfer_drop_effect_requires_exact_spelling() {
+    let out = run(r"
+        var dt = new DataTransfer();
+        var seen = ['copy','link','move','none'].map(v => {dt.dropEffect=v; return dt.dropEffect});
+        dt.dropEffect='move';
+        dt.dropEffect='COPY';
+        dt.dropEffect='link ';
+        seen.join() + ':' + dt.dropEffect;
+    ");
+    assert_eq!(out, "copy,link,move,none:move");
+}
+
+#[test]
+fn data_transfer_effect_allowed_requires_exact_spelling() {
+    let out = run(r"
+        var dt = new DataTransfer();
+        var seen = ['copy','copyLink','copyMove','link','linkMove','move','all','uninitialized','none']
+            .map(v => {dt.effectAllowed=v; return dt.effectAllowed});
+        dt.effectAllowed='copyLink';
+        dt.effectAllowed='copymove';
+        dt.effectAllowed='ALL';
+        seen.join() + ':' + dt.effectAllowed;
+    ");
+    assert_eq!(
+        out,
+        "copy,copyLink,copyMove,link,linkMove,move,all,uninitialized,none:copyLink"
+    );
 }
 
 #[test]

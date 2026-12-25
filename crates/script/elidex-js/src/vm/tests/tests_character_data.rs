@@ -769,3 +769,34 @@ fn character_data_keeps_units_through_clone_splice_and_observation() {
     assert!(matches!(result, JsValue::Boolean(true)));
     vm.unbind();
 }
+
+#[test]
+fn character_data_element_siblings_are_live_and_skip_non_elements() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let result = vm
+        .eval(
+            r"
+        var p = document.createElement('div'), a = document.createElement('a');
+        var b = document.createElement('b'), t = document.createTextNode('t');
+        var c = document.createComment('c'), proto = Object.getPrototypeOf(c);
+        p.append(a, t, c, b);
+        var before = t.previousElementSibling === a && c.previousElementSibling === a
+            && t.nextElementSibling === b && c.nextElementSibling === b;
+        a.remove();
+        b.remove();
+        before && t.previousElementSibling === null && c.nextElementSibling === null
+           && ['previousElementSibling','nextElementSibling'].every(k => {
+               var d = Object.getOwnPropertyDescriptor(proto, k);
+               return typeof d.get === 'function' && d.set === undefined
+                  && d.enumerable && d.configurable && !t.hasOwnProperty(k);
+           });
+    ",
+        )
+        .unwrap();
+    assert_eq!(result, JsValue::Boolean(true));
+    vm.unbind();
+}

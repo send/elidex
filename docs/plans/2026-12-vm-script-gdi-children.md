@@ -108,7 +108,7 @@ by the child's red-cell commit (the #650 practice) — none was run for this mem
 | A3×A5 (step 8 order; early errors before any list) | S10, S11, S19, S21 | GDI-2 |
 | A3×A6 (nested scopes entered, B(a)) | L18-L20 | GDI-3 |
 | A3×A8 (module roots unchanged) | S14b | GDI-2 |
-| A4×A6 (`typeof` of TDZ; the held reference to a declarative binding) | L9, L22 | GDI-3 |
+| A4×A6 (`typeof` of TDZ; a held reference and a declarative binding that appears under it) | L9, L22 | GDI-3 |
 | A5×A7 (closures on the stack) | S9 under GC (S9b) | GDI-2 |
 | A5×A8 (abrupt GDI is the script's completion; rethrow; a handler body declares nothing) | S6, S13b, S22 | GDI-2 |
 | A6×A8 (strict const write) | L10 | GDI-3 |
@@ -497,9 +497,10 @@ GDI-1a, so GDI-3 waits for GDI-2 only. It relies on B(a) entering every scope: o
   SyntaxError (3.d) and nothing is created; `let name = 1` runs (configurable), `name === 1`, `window.name === ''` — red →
   green. Needs GDI-1b.
 - L22 (worker, `importScripts` as the right side) helper `let q22 = 5`: `globalThis.q22 = 1` / `q22 = (importScripts('q.js'),
-  2)` → `globalThis.q22 === 2` and `q22 === 5` (the reference was to the object record); helper `let m22 = 5`: `m22 =
+  2)` → `globalThis.q22 === 1` and `q22 === 2` (the reference has the global environment, whose SetMutableBinding asks the
+  declarative record at the write, §9.1.1.4.5 steps 1-2); helper `let m22 = 5`: `m22 =
   (importScripts('m.js'), 2)` → ReferenceError and `m22 === 5`; `globalThis.v22 = 1` / `var v22 = (importScripts('v.js'), 2)`
-  with helper `let v22 = 5` → `globalThis.v22 === 2` and `v22 === 5`, and the same with `var { a: v22 = … } = {}` — red →
+  with helper `let v22 = 5` → `globalThis.v22 === 1` and `v22 === 2`, and the same with `var { a: v22 = … } = {}` — red →
   green.
 
 **Mutants**:
@@ -510,7 +511,7 @@ GDI-1a, so GDI-3 waits for GDI-2 only. It relies on B(a) entering every scope: o
 - M3-5 root (d) skips the record → L13 (to confirm red at the implementation head with forced reuse; precedent C1-9).
 - M3-6 step 15 before step 3's checks → L7.
 - M3-7 `build_function_scopes` keeps root lexical locals → L1, L15.
-- M3-8 `Op::SetGlobalRef` asks the declarative record again instead of using the reference → L22.
+- M3-8 the `Object` arm of `set_global_binding` does not ask the declarative record → L22.
 - M3-9 the `switch` arm or `compile_finalizer` does not enter its scope (B(a) undone) → L18-L20.
 - For the caches: the layout number kept in step 15; the initialized check, or the `mutable` check, left out at a hit;
   the number taken away before the checks; step 15 before step 8; a position cut to `u16`.

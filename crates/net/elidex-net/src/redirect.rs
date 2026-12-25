@@ -12,7 +12,8 @@ use bytes::Bytes;
 
 /// Follow redirects for a request, returning the final response.
 ///
-/// - 301, 302, 303: change method to GET and drop body
+/// - Fetch §4.5 step 12: rewrite POST on 301/302 and methods other than
+///   GET and HEAD on 303 to GET without a body.
 /// - 307, 308: preserve method and body
 /// - Each redirect URL is validated against SSRF rules (unless
 ///   `allow_private_ips` is true, for testing)
@@ -53,13 +54,11 @@ pub async fn follow_redirects(
     let check_credentials = request.credentials;
     let mut tainted = false;
 
-    loop {
-        let mut response = transport.send(&request, cancel).await?;
+    let mut response = loop {
+        let response = transport.send(&request, cancel).await?;
 
         if !is_redirect(response.status) {
-            response.url_list = url_list;
-            response.is_redirect_tainted = tainted;
-            return Ok((response, request.credentials));
+            break response;
         }
         // Fetch §4.4 steps 4.4 and 6. Once response tainting becomes
         // cors it persists through a return to the initiator (§4.1).
@@ -82,11 +81,7 @@ pub async fn follow_redirects(
         };
         match redirect_mode {
             RedirectMode::Follow => {}
-            RedirectMode::Manual => {
-                response.url_list = url_list;
-                response.is_redirect_tainted = tainted;
-                return Ok((response, request.credentials));
-            }
+            RedirectMode::Manual => break response,
             RedirectMode::Error => {
                 return Err(NetError::new(
                     NetErrorKind::BadRedirect,
@@ -98,7 +93,9 @@ pub async fn follow_redirects(
             }
         }
         // Fetch §4.5 steps 3–8. Resolve and check the scheme before the limit.
-        let next_url = resolve_next_url(&request, &response, skip_ssrf)?;
+        let Some(next_url) = resolve_next_url(&request, &response, skip_ssrf)? else {
+            break response;
+        };
         if redirects >= max_redirects {
             return Err(NetError::new(
                 NetErrorKind::TooManyRedirects,
@@ -148,7 +145,10 @@ pub async fn follow_redirects(
             run_preflight_with_wire_mode(transport, cache, &probe, wire_credentials, cancel)
                 .await?;
         }
-    }
+    };
+    response.url_list = url_list;
+    response.is_redirect_tainted = tainted;
+    Ok((response, request.credentials))
 }
 
 /// Fetch §4.5 steps 9–10 and URL Standard #include-credentials.
@@ -168,30 +168,27 @@ fn check_cors_location(
     Ok(())
 }
 
-/// Resolve the redirect target URL from a 3xx response's
-/// `Location` header against the current request URL, then run
-/// SSRF revalidation on the resolved URL (skipped when the
-/// transport is configured for private-IP testing).  A Location without a
-/// fragment inherits the current request URL's fragment (Fetch §2.2.6
-/// "location URL" step 4).  Returns a `NetError` of kind `Other` when no `Location` is
-/// present and `InvalidUrl` for unparseable Locations.
+/// Fetch §2.2.6 location URL and §4.5 steps 3–6.
 fn resolve_next_url(
     request: &Request,
     response: &Response,
     skip_ssrf: bool,
-) -> Result<url::Url, NetError> {
-    let location = response
+) -> Result<Option<url::Url>, NetError> {
+    let mut locations = response
         .headers
         .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("location"))
-        .map(|(_, v)| v.clone())
-        .ok_or_else(|| {
-            NetError::new(
-                NetErrorKind::Other,
-                format!("{} redirect without Location header", response.status),
-            )
-        })?;
-    let mut next_url = request.url.join(&location).map_err(|e| {
+        .filter(|(name, _)| name.eq_ignore_ascii_case("location"));
+    let Some((_, location)) = locations.next() else {
+        return Ok(None);
+    };
+    // Fetch §2.2.2, extract header list values, step 2.
+    if locations.next().is_some() {
+        return Err(NetError::new(
+            NetErrorKind::InvalidUrl,
+            "multiple Location fields",
+        ));
+    }
+    let mut next_url = response.url.join(location).map_err(|e| {
         NetError::with_source(
             NetErrorKind::InvalidUrl,
             // Without the value: it does not parse, so a username and password in it
@@ -212,15 +209,11 @@ fn resolve_next_url(
     if !skip_ssrf || !matches!(next_url.scheme(), "http" | "https") {
         elidex_plugin::url_security::validate_url(&next_url)?;
     }
-    Ok(next_url)
+    Ok(Some(next_url))
 }
 
-/// Build the method / body / headers triple for the redirected
-/// request per RFC 9110 §15.4:
-/// - 303: always change to GET (and drop body)
-/// - 301, 302: change POST to GET (Fetch, HTTP-redirect fetch), preserve
-///   other methods
-/// - 307, 308: preserve method and body
+/// Fetch §4.5 step 12. A 303 preserves GET and HEAD. A 301 or 302
+/// only rewrites POST. A 307 or 308 preserves the method and body.
 ///
 /// Cross-origin redirects strip credential headers
 /// ([`filter_headers_for_redirect`]), and method-changing
@@ -230,10 +223,8 @@ fn prepare_next_hop_request(
     response: &Response,
     next_url: &url::Url,
 ) -> (String, Bytes, Vec<(String, String)>) {
-    let changes_method = matches!(
-        (response.status, request.method.as_str()),
-        (303, _) | (301 | 302, "POST")
-    );
+    let changes_method = (matches!(response.status, 301 | 302) && request.method == "POST")
+        || (response.status == 303 && !matches!(request.method.as_str(), "GET" | "HEAD"));
     let (method, body) = if changes_method {
         ("GET".to_string(), Bytes::new())
     } else {
@@ -246,6 +237,8 @@ fn prepare_next_hop_request(
             lower != "content-type"
                 && lower != "content-length"
                 && lower != "content-encoding"
+                && lower != "content-language"
+                && lower != "content-location"
                 && lower != "transfer-encoding"
         });
     }
@@ -538,18 +531,68 @@ mod tests {
     /// Spawn a TCP listener that always answers with the supplied
     /// raw bytes on the first accepted connection.  Returns the
     /// bound port.  Used by the redirect-mode tests below.
-    async fn spawn_one_shot(response_bytes: &'static [u8]) -> u16 {
+    async fn spawn_one_shot(response_bytes: &[u8]) -> u16 {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
+        let response_bytes = response_bytes.to_vec();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut buf = [0u8; 4096];
             let _ = stream.read(&mut buf).await;
-            stream.write_all(response_bytes).await.unwrap();
+            stream.write_all(&response_bytes).await.unwrap();
         });
         port
+    }
+
+    #[tokio::test]
+    async fn fetch_redirect_steps_location() {
+        let transport = HttpTransport::with_config(crate::transport::TransportConfig {
+            allow_private_ips: true,
+            ..Default::default()
+        });
+        for (fields, expected) in [
+            ("Location: \r\n", NetErrorKind::TooManyRedirects),
+            ("Location: https://[\r\n", NetErrorKind::InvalidUrl),
+            ("Location: /a\r\nlOcAtIoN: /a\r\n", NetErrorKind::InvalidUrl),
+        ] {
+            let reply = format!("HTTP/1.1 302 Found\r\n{fields}Content-Length: 0\r\n\r\n");
+            let port = spawn_one_shot(reply.as_bytes()).await;
+            let request = get_request(&format!("http://127.0.0.1:{port}/"));
+            let error = follow_redirects(&transport, request, 0, None, None)
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind, expected, "{fields}");
+        }
+    }
+
+    #[tokio::test]
+    async fn fetch_redirect_steps_null() {
+        let transport = HttpTransport::with_config(crate::transport::TransportConfig {
+            allow_private_ips: true,
+            ..Default::default()
+        });
+        for mode in [
+            RedirectMode::Error,
+            RedirectMode::Manual,
+            RedirectMode::Follow,
+        ] {
+            let port = spawn_one_shot(b"HTTP/1.1 302 Found\r\nContent-Length: 2\r\n\r\nok").await;
+            let mut request = get_request(&format!("http://127.0.0.1:{port}/"));
+            request.redirect = mode;
+            let url = request.url.clone();
+            let result = follow_redirects(&transport, request, 0, None, None).await;
+            if mode == RedirectMode::Error {
+                assert_eq!(result.unwrap_err().kind, NetErrorKind::BadRedirect);
+            } else {
+                let (res, _) = result.unwrap();
+                assert_eq!(res.status, 302);
+                assert_eq!(res.body.as_ref(), b"ok");
+                assert_eq!(res.url_list, [url]);
+                assert!(!res.is_redirect_tainted);
+            }
+        }
     }
 
     #[tokio::test]
@@ -672,10 +715,14 @@ mod tests {
                 "http://example.com/new?q=1",
             ),
         ];
-        for (request, location, expected) in cases {
-            let next = resolve_next_url(&get_request(request), &redirect_response(location), true)
+        for (source, location, expected) in cases {
+            let request = get_request(source);
+            let mut response = redirect_response(location);
+            response.url = request.url.clone();
+            let next = resolve_next_url(&request, &response, true)
+                .unwrap()
                 .unwrap();
-            assert_eq!(next.as_str(), expected, "{request} -> {location}");
+            assert_eq!(next.as_str(), expected, "{source} -> {location}");
         }
     }
 

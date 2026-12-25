@@ -13,15 +13,15 @@ use elidex_plugin::{
     BorderStyle, BoxModel, ComputedStyle, CssColor, LayoutBox, ListStyleType, Point, Rect, Size,
     Vector,
 };
-use elidex_text::{shape_text, to_fontdb_style, FontDatabase};
+use elidex_text::{to_fontdb_style, FontDatabase};
 
 use crate::display_list::{DisplayItem, DisplayList};
 
 pub(crate) use track::emit_track_background;
 
 use super::{
-    families_as_refs, place_glyphs, DECIMAL_MARKER_GAP_FACTOR, MARKER_SIZE_FACTOR,
-    MARKER_X_OFFSET_FACTOR, MARKER_Y_CENTER_FACTOR,
+    families_as_refs, DECIMAL_MARKER_GAP_FACTOR, MARKER_SIZE_FACTOR, MARKER_X_OFFSET_FACTOR,
+    MARKER_Y_CENTER_FACTOR,
 };
 
 /// Maximum depth for ancestor walks to prevent infinite loops on corrupted trees.
@@ -594,6 +594,20 @@ pub(crate) fn emit_list_marker_with_counter(
     font_db: &FontDatabase,
     dl: &mut DisplayList,
 ) {
+    if !matches!(
+        style.list_style_type,
+        ListStyleType::Disc | ListStyleType::Circle | ListStyleType::Square | ListStyleType::None
+    ) {
+        let Some(shaped) = super::text::shape_label(font_db, style, &format!("{marker_text}."))
+        else {
+            return;
+        };
+        let x =
+            content.origin.x - shaped.total_advance - style.font_size * DECIMAL_MARKER_GAP_FACTOR;
+        let origin = Point::new(x, content.origin.y + shaped.metrics.ascent);
+        super::glyph::emit_horizontal(&shaped, origin, style.font_size, style.color, font_db, dl);
+        return;
+    }
     let marker_size = style.font_size * MARKER_SIZE_FACTOR;
     let marker_x = content.origin.x - style.font_size * MARKER_X_OFFSET_FACTOR;
 
@@ -635,70 +649,8 @@ pub(crate) fn emit_list_marker_with_counter(
                 color,
             });
         }
-        ListStyleType::None => {}
-        // Decimal and all other variants: render as "N." text marker.
-        _ => {
-            emit_text_marker(
-                content,
-                style,
-                marker_text,
-                &families,
-                font_style,
-                ascent,
-                color,
-                font_db,
-                dl,
-            );
-        }
+        _ => {}
     }
-}
-
-/// Emit a text-based list marker (e.g. "1.", "2.") to the left of the content box.
-///
-/// `marker_text` is the pre-formatted counter string (e.g. "1", "ii", "a").
-/// A trailing period is appended for display.
-#[allow(clippy::too_many_arguments)]
-fn emit_text_marker(
-    content: Rect,
-    style: &ComputedStyle,
-    marker_text: &str,
-    families: &[&str],
-    font_style: fontdb::Style,
-    ascent: f32,
-    color: CssColor,
-    font_db: &FontDatabase,
-    dl: &mut DisplayList,
-) {
-    let marker_text = format!("{marker_text}.");
-    let Some(font_id) = font_db.query(families, style.font_weight, font_style) else {
-        return;
-    };
-    let Some(shaped) = shape_text(font_db, font_id, style.font_size, &marker_text) else {
-        return;
-    };
-    let Some(font) = font_db.font_data(font_id) else {
-        return;
-    };
-    let text_width: f32 = shaped.glyphs.iter().map(|g| g.x_advance).sum();
-    if !text_width.is_finite() {
-        return;
-    }
-    let baseline_y = content.origin.y + ascent;
-    let mut text_x = content.origin.x - text_width - style.font_size * DECIMAL_MARKER_GAP_FACTOR;
-    let glyphs = place_glyphs(
-        &shaped.glyphs,
-        &mut text_x,
-        baseline_y,
-        0.0,
-        0.0,
-        &marker_text,
-    );
-    dl.push(DisplayItem::Text {
-        glyphs,
-        font,
-        font_size: style.font_size,
-        color,
-    });
 }
 
 /// Emit column rules between columns of a multicol container.

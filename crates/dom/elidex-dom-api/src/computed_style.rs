@@ -219,7 +219,7 @@ mod tests {
             ),
             ("--bad", ComputedCustom::Invalid),
         ] {
-            style.custom_properties.insert(name.into(), value);
+            std::sync::Arc::make_mut(&mut style.custom_properties).insert(name.into(), value);
         }
         let _ = dom.world_mut().insert_one(elem, style);
         let mut session = SessionCore::new();

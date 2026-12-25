@@ -531,20 +531,16 @@ fn a_text_item_has_its_fit_content_width() {
 
 /// The content measure of an item is not a layout of it.
 #[test]
-fn a_fit_content_item_is_laid_out_as_often_as_a_stretched_one() {
+fn only_the_fit_content_item_needs_a_cross_size_probe() {
     let counts = ["align-items:center", "align-items:stretch"].map(|css| {
         let mut page = Page::new();
         let container = page.column(page.body, css);
         let item = page.add(container, "");
         page.add(item, W100);
-        TRACK_CHILD.set(Some(item));
-        TRACK_TOTAL.set(0);
-        page.layout();
-        TRACK_CHILD.set(None);
-        TRACK_TOTAL.get()
+        layouts_of(&mut page, item)
     });
-    // Flex base size, cross size, position.
-    assert_eq!(counts, [3, 3]);
+    // Both need the flex base size and final placement.
+    assert_eq!(counts, [3, 2]);
 }
 
 /// In a column, cross-start is the inline-start edge of the container, and `wrap-reverse`
@@ -621,4 +617,71 @@ fn a_column_aligns_to_the_edges_of_its_direction_and_wrap() {
             &[[1100., 0., 100.], [1160., 20., 40.]],
         ),
     ]);
+}
+
+fn layouts_of(page: &mut Page, item: Entity) -> usize {
+    TRACK_CHILD.set(Some(item));
+    TRACK_TOTAL.set(0);
+    page.layout();
+    TRACK_CHILD.set(None);
+    TRACK_TOTAL.get()
+}
+
+#[test]
+fn nested_column_layout_counts() {
+    let twice = [2, 4, 8, 16];
+    for (container, item, leaf, want) in [
+        ("", "flex:1", "", [1; 4]),
+        ("", "flex:auto", "", twice),
+        ("", "flex:1;min-height:auto", "", twice),
+        ("align-items:flex-start", "flex:1", "", twice),
+        ("flex-wrap:wrap", "flex:1", "", twice),
+        (
+            "",
+            "flex:1",
+            "writing-mode:vertical-rl;flex-direction:row",
+            [1; 4],
+        ),
+    ] {
+        let counts = [1, 2, 3, 4].map(|depth| {
+            let mut page = Page::new();
+            let mut parent =
+                page.column(page.body, &format!("width:300px;height:300px;{container}"));
+            for _ in 1..depth {
+                parent = page.column(parent, &format!("{item};{container};{leaf}"));
+            }
+            let child = page.add(parent, &format!("{item};{leaf}"));
+            page.add(child, W100);
+            layouts_of(&mut page, child)
+        });
+        assert_eq!(counts, want, "{container} {item} {leaf}");
+    }
+}
+
+#[test]
+fn columns_sized_by_their_items() {
+    let mut differences = Differences::default();
+    for (css, count) in [
+        ("float:left", 2),
+        ("position:absolute", 4),
+        ("display:inline-flex", 2),
+    ] {
+        let mut page = Page::new();
+        let column = page.column(page.body, css);
+        let wide = page.add(column, "");
+        page.add(wide, W100);
+        let narrow = page.add(column, "");
+        page.add(narrow, "width:40px;height:20px");
+        assert_eq!(layouts_of(&mut page, narrow), count, "{css}");
+        differences.check(
+            css,
+            &[
+                page.at(column, page.body),
+                page.at(wide, column),
+                page.at(narrow, column),
+            ],
+            &[[0., 0., 100.], [0., 0., 100.], [0., 20., 100.]],
+        );
+    }
+    differences.done();
 }

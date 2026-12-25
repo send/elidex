@@ -189,7 +189,7 @@ impl VmInner {
             ("shift", method!(Shift)),
             ("unshift", method!(Unshift)),
             ("reverse", method!(Reverse)),
-            ("sort", native_array_sort),
+            ("sort", native_array_sort::<false>),
             ("splice", method!(Splice)),
             ("fill", method!(Fill)),
             ("copyWithin", method!(CopyWithin)),
@@ -216,8 +216,20 @@ impl VmInner {
             ("toString", method!(ToString)),
             ("toLocaleString", method!(ToLocaleString)),
         ];
+        let with_arity: &[(&str, NativeFn, u8)] = &[
+            ("findLast", method!(FindLast), 1),
+            ("findLastIndex", method!(FindLastIndex), 1),
+            ("toReversed", method!(ToReversed), 0),
+            ("toSorted", native_array_sort::<true>, 1),
+            ("toSpliced", method!(ToSpliced), 2),
+            ("with", method!(With), 2),
+        ];
         for &(name, func) in methods {
-            let fn_id = self.create_native_function(name, func);
+            let sid = self.strings.intern(name);
+            self.install_native_method(arr_proto, sid, func, PropertyAttrs::METHOD);
+        }
+        for &(name, func, arity) in with_arity {
+            let fn_id = self.create_native_with_arity(name, func, arity);
             let key = PropertyKey::String(self.strings.intern(name));
             self.define_shaped_property(
                 arr_proto,
@@ -226,6 +238,46 @@ impl VmInner {
                 PropertyAttrs::METHOD,
             );
         }
+
+        // §23.1.3.41. The list has a null prototype and excludes "with".
+        let list = self.alloc_object(Object {
+            kind: ObjectKind::Ordinary,
+            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+            prototype: None,
+            extensible: true,
+        });
+        for name in [
+            "at",
+            "copyWithin",
+            "entries",
+            "fill",
+            "find",
+            "findIndex",
+            "findLast",
+            "findLastIndex",
+            "flat",
+            "flatMap",
+            "includes",
+            "keys",
+            "toReversed",
+            "toSorted",
+            "toSpliced",
+            "values",
+        ] {
+            let key = PropertyKey::String(self.strings.intern(name));
+            self.define_shaped_property(
+                list,
+                key,
+                PropertyValue::Data(JsValue::Boolean(true)),
+                PropertyAttrs::DATA,
+            );
+        }
+        self.define_shaped_property(
+            arr_proto,
+            PropertyKey::Symbol(self.well_known_symbols.unscopables),
+            PropertyValue::Data(JsValue::Object(list)),
+            PropertyAttrs::READONLY_CONFIGURABLE,
+        );
     }
 
     pub(super) fn register_iterator_prototypes(&mut self) {

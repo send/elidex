@@ -469,15 +469,18 @@ cost of a read step by step and the acceptance conditions are in the GDI-1a memo
 an upvalue or a module import is fixed at compile time, so only a global name can change in between. For those:
 
 - `Op::ResolveGlobal <name, ic>` (NEW) pushes the reference: `GlobalReference` (NEW, `vm/global_env.rs`) `Unresolvable`,
-  `Object` or `Declarative(position)`. On the stack it is a small integer no script can read. It never throws for an
+  `Object` or `Declarative(position)`. `Object` means that the name was resolvable when the left side was evaluated and
+  was not in the declarative record then. On the stack it is a small integer no script can read. It never throws for an
   unresolvable name. Its cache holds the position in the declarative record, or the place of the found property, own or
   inherited; a miss that finds nothing leaves it.
 - `Op::SetGlobalRef <name, ic>` (NEW), `[ref value -- value]`: `Unresolvable` → ReferenceError (PutValue step 2.a);
-  `Object` → HasProperty again, a miss is a ReferenceError (§9.1.1.2.5 steps 2-3), then Set with throw; `Declarative` →
-  that record's SetMutableBinding.
+  `Object` → the declarative record is asked first, and its SetMutableBinding writes the name if it has it by now
+  (§9.1.1.4.5 steps 1-2); else HasProperty again, a miss is a ReferenceError (§9.1.1.2.5 steps 2-3), then Set with throw.
+  `Declarative` → that record's SetMutableBinding.
 - A `Declarative` reference names its binding, so `Op::SetGlobalRef` writes there and uses no cache. Its cache serves
-  `Object` only, holds only an own data property and is never read as a declarative entry, so a reference to the object
-  record cannot write a binding that appeared after it.
+  `Object` only, holds only an own data property and is never read as a declarative entry. It is not filled for a name of
+  the declarative record, and a script that declares a lexical name takes the global object's layout number away, so a hit
+  is never on the property of a name that the declarative record has.
 
 | Form | Spec | Lowering | Covered by |
 |---|---|---|---|
@@ -554,7 +557,7 @@ says.
   attributes, `undefined = 1` throws, the map is gone, and adding or deleting many globals is linear. The Window's names
   are { W, E, C } data as their map values were, so nothing is newly protected and nothing newly exposed. GDI-1b — the
   Window's names are protected by their own descriptors, a bind touches no property, and an assignment to a global name
-  writes the binding it resolved. GDI-2 and GDI-3 as in the list at the top.
+  writes through the reference that its left side resolved to (D-9). GDI-2 and GDI-3 as in the list at the top.
 - **Why GDI-1 is two PRs**: the store and its cost (A1, A7) and the descriptors plus the reference (A1×A8, A4) fail
   independently, touch different layers (core storage; host install and compiler), and 1a alone already edits about 60
   files.

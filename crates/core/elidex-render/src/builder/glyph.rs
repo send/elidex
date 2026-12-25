@@ -1,9 +1,9 @@
 //! Glyph placement helpers.
 
 use elidex_plugin::Point;
-use elidex_text::is_word_separator;
+use elidex_text::{FontDatabase, ShapedTextWithFonts};
 
-use crate::display_list::GlyphEntry;
+use crate::display_list::{DisplayItem, DisplayList, GlyphEntry};
 
 /// Sanitize a float value: replace NaN/infinity with `0.0`.
 #[inline]
@@ -15,64 +15,41 @@ fn sanitize_float(v: f32) -> f32 {
     }
 }
 
-/// Place shaped glyphs into a `Vec<GlyphEntry>`, advancing `cursor_x`.
-///
-/// `letter_spacing` is added between clusters (not between glyphs within the
-/// same cluster, and not after the last cluster) per CSS Text Level 3 §4.2.
-/// `word_spacing` is added once per Unicode Zs (space separator) cluster per CSS Text Level 3 §4.3.
-///
-/// Returns the placed glyphs. `cursor_x` is updated to reflect the total advance.
-#[must_use]
-pub(crate) fn place_glyphs(
-    shaped_glyphs: &[elidex_text::ShapedGlyph],
-    cursor_x: &mut f32,
-    baseline_y: f32,
-    letter_spacing: f32,
-    word_spacing: f32,
-    text: &str,
-) -> Vec<GlyphEntry> {
-    // Sanitize inputs: NaN/infinity would corrupt cursor position and glyph coordinates.
-    let ls = sanitize_float(letter_spacing);
-    let ws = sanitize_float(word_spacing);
-    let by = sanitize_float(baseline_y);
-
-    let mut glyphs = Vec::with_capacity(shaped_glyphs.len());
-    let mut last_ws_cluster: Option<u32> = None;
-    for (i, glyph) in shaped_glyphs.iter().enumerate() {
-        let x = *cursor_x + glyph.x_offset;
-        let y = by - glyph.y_offset;
-        glyphs.push(GlyphEntry {
-            glyph_id: u32::from(glyph.glyph_id),
-            position: Point::new(x, y),
-        });
-        *cursor_x += glyph.x_advance;
-
-        // Word spacing: add once per Unicode Zs separator cluster (CSS Text L3 §4.3).
-        // Multiple glyphs can share a cluster (ligatures/combining marks); only
-        // apply word-spacing on the first glyph of each space cluster.
-        if ws != 0.0 && last_ws_cluster != Some(glyph.cluster) {
-            let idx = glyph.cluster as usize;
-            if idx < text.len() && text.is_char_boundary(idx) {
-                if let Some(ch) = text[idx..].chars().next() {
-                    if is_word_separator(ch) {
-                        *cursor_x += ws;
-                        last_ws_cluster = Some(glyph.cluster);
-                    }
+/// Emit visual runs on one baseline. The shaper already applied spacing
+/// across cluster and face boundaries. Keep the pen relative to the origin
+/// so alignment does not change rounding at each successive glyph.
+pub(super) fn emit_horizontal(
+    shaped: &ShapedTextWithFonts,
+    origin: Point,
+    font_size: f32,
+    color: elidex_plugin::CssColor,
+    font_db: &FontDatabase,
+    dl: &mut DisplayList,
+) {
+    let y = sanitize_float(origin.y);
+    let mut pen = 0.0;
+    for run in &shaped.runs {
+        let glyphs = run
+            .glyphs
+            .iter()
+            .map(|glyph| {
+                let x = pen + glyph.x_offset;
+                pen += glyph.x_advance;
+                GlyphEntry {
+                    glyph_id: u32::from(glyph.glyph_id),
+                    position: Point::new(origin.x + x, y - glyph.y_offset),
                 }
-            }
-        }
-
-        // Letter spacing: between clusters, not between glyphs within the same
-        // cluster (CSS Text L3 §4.2). Skip after the last glyph.
-        if ls != 0.0 {
-            if let Some(next) = shaped_glyphs.get(i + 1) {
-                if next.cluster != glyph.cluster {
-                    *cursor_x += ls;
-                }
-            }
+            })
+            .collect();
+        if let Some(font) = font_db.font_data(run.font_id) {
+            dl.push(DisplayItem::Text {
+                glyphs,
+                font,
+                font_size,
+                color,
+            });
         }
     }
-    glyphs
 }
 
 /// Place shaped glyphs vertically (top-to-bottom), advancing `cursor_y`.

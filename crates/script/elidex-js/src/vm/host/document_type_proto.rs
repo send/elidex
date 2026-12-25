@@ -17,12 +17,8 @@
 //!   (WHATWG: non-nullable DOMString).
 //! - `systemId` — SYSTEM identifier, same empty-string semantics.
 //!
-//! ChildNode mixin methods (`before` / `after` / `remove` /
-//! `replaceWith`) are not installed here — WHATWG §4.7 DocumentType
-//! does include the mixin, but the existing `childnode` / `parentnode`
-//! mixin installers run on Element.prototype and CharacterData.prototype;
-//! DocumentType routing is deferred to PR5b alongside HTMLCollection /
-//! NamedNodeMap (see `m4-12-pr4f-plan` defer list).
+//! DOM §4.2.8 adds ChildNode. DOM §4.2.7 excludes DocumentType from
+//! the element sibling accessors.
 
 #![cfg(feature = "engine")]
 
@@ -63,6 +59,7 @@ impl VmInner {
                 shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
             );
         }
+        self.install_child_node_mixin(proto_id);
     }
 }
 

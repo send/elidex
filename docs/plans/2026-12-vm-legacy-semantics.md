@@ -518,7 +518,7 @@ test with the non-strict result beside each. Found by reading, all in `vm/tests/
 | File | Tests whose result PR-3 would change |
 |---|---|
 | `tests_core_eval.rs` | `eval_set_global_strict_mode_reference_error`; `a_name_that_nothing_binds_is_reported_as_read_or_written` (`nope = 1` and the deleted property; its `for` head is row 6) |
-| `tests_global_reference.rs` | `a_name_that_the_right_side_creates_stays_unresolvable`, `a_name_that_the_right_side_deletes_is_not_written`, `an_accessor_that_the_right_side_creates_is_not_called`, `a_generator_keeps_the_reference_across_a_yield`, `a_lexical_name_that_the_right_side_declares_does_not_take_the_write` (second half; the global-store slot changes the first) |
+| `tests_global_reference.rs` | `a_name_that_the_right_side_creates_stays_unresolvable`, `a_name_that_the_right_side_deletes_is_not_written`, `an_accessor_that_the_right_side_creates_is_not_called`, `a_generator_keeps_the_reference_across_a_yield`, `a_lexical_name_that_the_right_side_declares_takes_the_write` (second half) |
 | `tests_global_write_cache.rs` | `a_global_object_with_a_shape_is_written_in_place`, `a_read_only_global_refuses_cached_writes`, `a_global_becomes_an_accessor_and_data_again`, `a_deleted_global_is_not_written`, `a_write_to_an_inherited_name_makes_an_own_property`, `places_of_several_scripts_share_a_global` |
 | `tests_global_object_record.rs` | `read_only_globals_refuse_writes`, `absent_and_inherited_names`, `worker_writes_shadow_the_prototype` |
 | `tests_object_complement.rs` | `a_refused_write_names_the_property` (`Infinity = 1`; its other two are row 7) |

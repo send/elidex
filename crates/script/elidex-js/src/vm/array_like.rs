@@ -30,6 +30,11 @@ pub(super) enum Method {
     ReduceRight,
     Find,
     FindIndex,
+    FindLast,
+    FindLastIndex,
+    ToReversed,
+    ToSpliced,
+    With,
     Flat,
     FlatMap,
     Entries,
@@ -119,8 +124,19 @@ pub(super) fn dispatch(
             | Method::Unshift
             | Method::Reverse
             | Method::Splice
+            | Method::ToSpliced
             | Method::Fill
             | Method::CopyWithin => super::array_mutation::apply(ctx, id, len, args, method),
+            Method::ToReversed => {
+                let out = result_array(ctx, len)?;
+                copy_values(ctx, id, (0..len).rev(), out)?;
+                Ok(out)
+            }
+            Method::With => {
+                let index = absolute_index(ctx, arg(args, 0), len)?
+                    .ok_or_else(|| VmError::range_error("Invalid array index"))?;
+                copy_replacing(ctx, id, len, index..index + 1, &[arg(args, 1)])
+            }
             Method::Slice => slice(ctx, id, len, args),
             Method::Join | Method::ToLocaleString => {
                 join(ctx, id, len, args, method == Method::ToLocaleString)
@@ -149,18 +165,60 @@ pub(super) fn dispatch(
     })
 }
 
-// §23.1.3.1. The unclamped relative index may be outside either end.
+// §23.1.3.1 and §23.1.3.39. An out-of-bounds index yields undefined
+// for at and a RangeError for with. Neither clamps it to an endpoint.
 #[allow(clippy::cast_precision_loss)]
+fn absolute_index(
+    ctx: &mut NativeContext<'_>,
+    value: JsValue,
+    len: u64,
+) -> Result<Option<u64>, VmError> {
+    let len = len as f64;
+    let n = coerce::to_integer_or_infinity(ctx.to_number(value)?);
+    let k = if n < 0.0 { len + n } else { n };
+    Ok((0.0..len).contains(&k).then(|| nonnegative(k)))
+}
+
 pub(super) fn at(ctx: &mut NativeContext<'_>, this: JsValue, args: &[JsValue]) -> Output {
     boxed(ctx, this, |ctx, id| {
-        let len = length(ctx.vm, id)? as f64;
-        let n = coerce::to_integer_or_infinity(ctx.to_number(arg(args, 0))?);
-        let k = if n < 0.0 { len + n } else { n };
-        if k < 0.0 || k >= len {
+        let len = length(ctx.vm, id)?;
+        let Some(k) = absolute_index(ctx, arg(args, 0), len)? else {
             return Ok(JsValue::Undefined);
-        }
-        ctx.vm.get_element(JsValue::Object(id), JsValue::Number(k))
+        };
+        ctx.vm.get_element(JsValue::Object(id), number(k))
     })
+}
+
+// §23.1.3.33, .35 and .39 perform Get even for a missing property.
+// Each hole therefore produces an own value in the new array.
+fn copy_values(
+    ctx: &mut NativeContext<'_>,
+    id: ObjectId,
+    indices: impl Iterator<Item = u64>,
+    out: JsValue,
+) -> Result<(), VmError> {
+    for i in indices {
+        let value = ctx.vm.get_element(JsValue::Object(id), number(i))?;
+        append(ctx, out, value)?;
+    }
+    Ok(())
+}
+
+// §23.1.3.35 and .39. Neither operation observes a skipped getter.
+pub(super) fn copy_replacing(
+    ctx: &mut NativeContext<'_>,
+    id: ObjectId,
+    len: u64,
+    skip: std::ops::Range<u64>,
+    items: &[JsValue],
+) -> Output {
+    let out = result_array(ctx, len - (skip.end - skip.start) + items.len() as u64)?;
+    copy_values(ctx, id, 0..skip.start, out)?;
+    for &item in items {
+        append(ctx, out, item)?;
+    }
+    copy_values(ctx, id, skip.end..len, out)?;
+    Ok(out)
 }
 
 /// §10.4.2.3 default Array result. The fresh result cannot escape until
@@ -176,7 +234,11 @@ pub(super) fn result_array(ctx: &mut NativeContext<'_>, len: u64) -> Output {
     Ok(result)
 }
 
-fn append(ctx: &mut NativeContext<'_>, result: JsValue, item: JsValue) -> Result<(), VmError> {
+pub(super) fn append(
+    ctx: &mut NativeContext<'_>,
+    result: JsValue,
+    item: JsValue,
+) -> Result<(), VmError> {
     let JsValue::Object(id) = result else {
         unreachable!()
     };
@@ -353,20 +415,24 @@ fn callback(
         Method::Filter | Method::FlatMap => result_array(ctx, 0)?,
         Method::Every => JsValue::Boolean(true),
         Method::Some => JsValue::Boolean(false),
-        Method::FindIndex => JsValue::Number(-1.0),
+        Method::FindIndex | Method::FindLastIndex => JsValue::Number(-1.0),
         _ => JsValue::Undefined,
     };
     let reduce = matches!(method, Method::Reduce | Method::ReduceRight);
-    let find = matches!(method, Method::Find | Method::FindIndex);
+    // §23.1.3.12.1 FindViaPredicate visits holes in either direction.
+    let find = matches!(
+        method,
+        Method::Find | Method::FindIndex | Method::FindLast | Method::FindLastIndex
+    );
+    let descending = matches!(
+        method,
+        Method::ReduceRight | Method::FindLast | Method::FindLastIndex
+    );
     let mut accumulator = args.get(1).copied();
     let slot = ctx.vm.stack.len();
     ctx.vm.stack.extend([extra, JsValue::Undefined]);
     for offset in 0..len {
-        let i = if method == Method::ReduceRight {
-            len - 1 - offset
-        } else {
-            offset
-        };
+        let i = if descending { len - 1 - offset } else { offset };
         let key = number(i);
         let value = if find {
             ctx.vm.get_element(this, key)?
@@ -404,8 +470,8 @@ fn callback(
             Method::Filter if ctx.to_boolean(mapped) => append(ctx, result, value)?,
             Method::Every if !ctx.to_boolean(mapped) => return Ok(JsValue::Boolean(false)),
             Method::Some if ctx.to_boolean(mapped) => return Ok(JsValue::Boolean(true)),
-            Method::Find if ctx.to_boolean(mapped) => return Ok(value),
-            Method::FindIndex if ctx.to_boolean(mapped) => return Ok(key),
+            Method::Find | Method::FindLast if ctx.to_boolean(mapped) => return Ok(value),
+            Method::FindIndex | Method::FindLastIndex if ctx.to_boolean(mapped) => return Ok(key),
             _ => {}
         }
     }

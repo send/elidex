@@ -496,7 +496,7 @@ mod tests {
                         elidex_plugin::component_values::ComponentValues::capture("red").unwrap(),
                     ),
                 );
-                m
+                m.into()
             },
             ..ComputedStyle::default()
         };

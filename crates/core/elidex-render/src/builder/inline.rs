@@ -16,9 +16,8 @@ use super::inline_flow::{emit_inline_flow, fragment_matches_page};
 use super::text::shape_segment;
 use super::{
     bidi_visual_order, collapse_segments, compute_text_align_offset, find_nearest_layout_box,
-    place_glyphs, place_glyphs_vertical, resolve_text_align, PaintContext,
-    DECORATION_THICKNESS_DIVISOR, LINE_THROUGH_POSITION_FACTOR, OVERLINE_POSITION_FACTOR,
-    UNDERLINE_POSITION_FACTOR,
+    place_glyphs_vertical, resolve_text_align, PaintContext, DECORATION_THICKNESS_DIVISOR,
+    LINE_THROUGH_POSITION_FACTOR, OVERLINE_POSITION_FACTOR, UNDERLINE_POSITION_FACTOR,
 };
 use elidex_text::ShapeAxis;
 
@@ -382,21 +381,14 @@ pub(super) fn emit_text_segment(
         return;
     }
     let seg_width = shaped.total_advance;
-    let mut pen = 0.0;
-    for run in shaped.runs {
-        let mut glyphs = place_glyphs(&run.glyphs, &mut pen, baseline_y, 0.0, 0.0, text);
-        for glyph in &mut glyphs {
-            glyph.position.x += seg_start_x;
-        }
-        if let Some(font) = font_db.font_data(run.font_id) {
-            dl.push(DisplayItem::Text {
-                glyphs,
-                font,
-                font_size: seg.font_size,
-                color: text_color,
-            });
-        }
-    }
+    super::glyph::emit_horizontal(
+        &shaped,
+        elidex_plugin::Point::new(seg_start_x, baseline_y),
+        seg.font_size,
+        text_color,
+        font_db,
+        dl,
+    );
 
     // Text decoration.
     let decoration_thickness = (seg.font_size / DECORATION_THICKNESS_DIVISOR).max(1.0);
