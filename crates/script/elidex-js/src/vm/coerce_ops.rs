@@ -192,57 +192,65 @@ pub(crate) enum NumericBinaryOp {
 // Comparison operators (ECMA-262 §7.2.12 IsLessThan)
 // ---------------------------------------------------------------------------
 
-/// Abstract relational comparison. Returns `Ok(Some(true))` if x < y,
-/// `Ok(Some(false))` if x >= y, `Ok(None)` if undefined (NaN involved),
-/// or `Err` if ToNumber throws (e.g. Symbol).
+/// IsLessThan(x, y, leftFirst) (§7.2.12). `Ok(None)` is its `undefined`.
 pub(crate) fn abstract_relational(
     vm: &mut VmInner,
     x: JsValue,
     y: JsValue,
     left_first: bool,
 ) -> Result<Option<bool>, VmError> {
-    if let (JsValue::String(a), JsValue::String(b)) = (x, y) {
-        return Ok(Some(vm.strings.get(a) < vm.strings.get(b)));
+    if let (JsValue::Number(a), JsValue::Number(b)) = (x, y) {
+        return Ok(number_less_than(a, b));
     }
-
-    if let (JsValue::BigInt(a), JsValue::BigInt(b)) = (x, y) {
-        return Ok(Some(vm.bigints.get(a) < vm.bigints.get(b)));
-    }
-    if let (JsValue::BigInt(bi), JsValue::Number(n)) | (JsValue::Number(n), JsValue::BigInt(bi)) =
-        (x, y)
-    {
-        use std::cmp::Ordering;
-        let cmp = compare_bigint_number(vm.bigints.get(bi), n);
-        return if matches!(x, JsValue::BigInt(_)) {
-            Ok(cmp.map(|o| o == Ordering::Less))
-        } else {
-            Ok(cmp.map(|o| o == Ordering::Greater))
-        };
-    }
-
-    // BigInt vs non-Number (String/Boolean/etc.): coerce the non-BigInt
-    // to Number, then compare BigInt vs Number.
-    if matches!(x, JsValue::BigInt(_)) {
-        let ny = to_number(vm, y)?;
-        return abstract_relational(vm, x, JsValue::Number(ny), left_first);
-    }
-    if matches!(y, JsValue::BigInt(_)) {
-        let nx = to_number(vm, x)?;
-        return abstract_relational(vm, JsValue::Number(nx), y, left_first);
-    }
-
-    let (nx, ny) = if left_first {
-        (to_number(vm, x)?, to_number(vm, y)?)
+    // Steps 1–2.
+    let (px, py) = if left_first {
+        let px = vm.to_primitive(x, "number")?;
+        (px, vm.to_primitive(y, "number")?)
     } else {
-        let b = to_number(vm, y)?;
-        let a = to_number(vm, x)?;
-        (a, b)
+        let py = vm.to_primitive(y, "number")?;
+        (vm.to_primitive(x, "number")?, py)
     };
-
-    if nx.is_nan() || ny.is_nan() {
-        return Ok(None);
+    match (px, py) {
+        // Step 3: by code units.
+        (JsValue::String(a), JsValue::String(b)) => {
+            return Ok(Some(vm.strings.get(a) < vm.strings.get(b)));
+        }
+        // Steps 4–5.
+        (JsValue::BigInt(a), JsValue::String(b)) => {
+            let ny = string_to_bigint(&vm.strings.get_utf8(b));
+            return Ok(ny.map(|ny| vm.bigints.get(a) < &ny));
+        }
+        (JsValue::String(a), JsValue::BigInt(b)) => {
+            let nx = string_to_bigint(&vm.strings.get_utf8(a));
+            return Ok(nx.map(|nx| &nx < vm.bigints.get(b)));
+        }
+        _ => {}
     }
-    Ok(Some(nx < ny))
+    // Steps 7–15.
+    let nx = to_numeric(vm, px)?;
+    let ny = to_numeric(vm, py)?;
+    Ok(match (nx, ny) {
+        (JsValue::BigInt(a), JsValue::BigInt(b)) => Some(vm.bigints.get(a) < vm.bigints.get(b)),
+        (JsValue::BigInt(a), _) => {
+            let n = to_number(vm, ny)?;
+            compare_bigint_number(vm.bigints.get(a), n).map(std::cmp::Ordering::is_lt)
+        }
+        (_, JsValue::BigInt(b)) => {
+            let n = to_number(vm, nx)?;
+            compare_bigint_number(vm.bigints.get(b), n).map(std::cmp::Ordering::is_gt)
+        }
+        _ => number_less_than(to_number(vm, nx)?, to_number(vm, ny)?),
+    })
+}
+
+/// Number::lessThan (§6.1.6.1.12).
+#[inline]
+fn number_less_than(x: f64, y: f64) -> Option<bool> {
+    if x.is_nan() || y.is_nan() {
+        None
+    } else {
+        Some(x < y)
+    }
 }
 
 // ---------------------------------------------------------------------------
