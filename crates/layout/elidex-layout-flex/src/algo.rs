@@ -97,8 +97,8 @@ pub(crate) fn build_line_ranges(
 // Each flex item is laid out up to 3 times (collect_flex_items for content
 // sizing, layout_items_cross for cross-size, position_items for final
 // placement), and once more for the cross size if the container has a collapsed item.
-// Items with explicit cross sizes skip the layout call here,
-// reducing redundant work for deep subtrees.
+// Items with explicit cross sizes skip the layout call here, reducing redundant work for
+// deep subtrees, unless their baseline is used.
 pub(crate) fn layout_items_cross(
     dom: &mut EcsDom,
     items: &mut [FlexItem],
@@ -111,7 +111,7 @@ pub(crate) fn layout_items_cross(
             // CSS Flexbox 1 §9.4. A definite size does not determine the
             // baseline. Probe at the resolved dimensions before the line
             // reads its participants, just as for auto-sized items.
-            if ctx.horizontal && item.participates_in_baseline() {
+            if item.aligns_by_baseline(ctx.horizontal) {
                 let probe = LayoutEnv {
                     is_probe: true,
                     ..*env
@@ -180,7 +180,7 @@ pub(crate) fn line_metrics(items: &[FlexItem], ctx: &FlexContext) -> (f32, Optio
     for item in items {
         let outer = item.final_cross + item.margin_cross;
         largest = largest.max(outer);
-        if ctx.horizontal && item.participates_in_baseline() {
+        if item.aligns_by_baseline(ctx.horizontal) {
             participates = true;
             let baseline = item.baseline_or_synthesized();
             above = above.max(baseline);
@@ -231,7 +231,7 @@ fn cross_align_offset(
     let free = line_cross - (item.final_cross + item.margin_cross);
     let flow_start = ctx.reversed_cross();
     // CSS Flexbox §9.4: keep the shared first baseline on horizontal lines.
-    if let Some(baseline) = line_baseline.filter(|_| item.participates_in_baseline()) {
+    if let Some(baseline) = line_baseline.filter(|_| item.aligns_by_baseline(ctx.horizontal)) {
         return baseline - item.baseline_or_synthesized();
     }
     // CSS Align 3 §4.4: safe overflow falls back to flow-start.
@@ -261,7 +261,7 @@ fn cross_align_offset(
     }
 }
 
-/// Dispatch the definitive item from its margin-box origin (Flexbox §9.8).
+/// Dispatch the item with its used sizes from its margin-box origin (Flexbox §9.8).
 fn relayout_item_at_position(
     dom: &mut EcsDom,
     item: &FlexItem,

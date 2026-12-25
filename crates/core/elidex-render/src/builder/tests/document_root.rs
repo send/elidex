@@ -19,7 +19,7 @@ fn give_box(dom: &mut EcsDom, e: Entity, color: CssColor, height: f32) {
         content: Rect::new(0.0, 0.0, 50.0, height),
         ..Default::default()
     };
-    assert!(dom.set_layout_box(e, layout_box));
+    assert!(dom.put_output(e, layout_box, elidex_ecs::Placement::Definitive));
 }
 
 fn unrendered(dom: &mut EcsDom) {

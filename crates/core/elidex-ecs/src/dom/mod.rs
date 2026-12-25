@@ -26,6 +26,7 @@ mod error_document;
 mod geometry;
 mod global_root;
 mod iframe_connection;
+mod layout_output;
 mod mutation_event;
 mod node_document;
 pub mod shadow;
@@ -40,6 +41,7 @@ mod tree_clone;
 pub use attribute::AttributeWrite;
 pub use geometry::{FragmentView, ScreenGeometry};
 pub use global_root::TRANSIENT_ACTIVATION_DURATION;
+pub use layout_output::{layout_output_types, LayoutOutput, Placement, SweepCounts};
 pub use mutation_event::{AdoptedContents, CloneScope, MutationDispatcher, MutationEvent};
 pub use node_document::NewNodeOwner;
 pub use tree::{FragmentInsertion, TemplateContentsWalk};
@@ -122,7 +124,9 @@ pub struct EcsDom {
     /// render. Cleared + rebuilt each layout pass. See
     /// [`crate::FragmentTree`].
     fragment_tree: crate::FragmentTree,
-    screen_generation: u64,
+    /// The number of the layout pass that runs, or ran last.
+    layout_pass: u64,
+    last_sweep: SweepCounts,
     versions: TreeVersions,
     last_dispatch_edit: u64,
     projection_recovery_pending: bool,
@@ -214,7 +218,8 @@ impl EcsDom {
             prepare_despawn: None,
             dispatch_depth: 0,
             fragment_tree: crate::FragmentTree::default(),
-            screen_generation: 0,
+            layout_pass: 0,
+            last_sweep: SweepCounts::default(),
             versions: TreeVersions::default(),
             last_dispatch_edit: 0,
             projection_recovery_pending: false,
@@ -745,7 +750,7 @@ impl EcsDom {
     /// Identity of the last complete screen pass. Geometry writers invalidate it.
     #[must_use]
     pub fn published_screen_generation(&self) -> Option<u64> {
-        self.screen_geometry().map(|_| self.screen_generation)
+        self.screen_geometry().map(|_| self.layout_pass)
     }
 
     fn advance_descendants_version(&mut self, entity: Entity, change: ProjectionChange) {

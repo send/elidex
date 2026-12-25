@@ -527,10 +527,12 @@ Both functions run the production walks, so a fixture cannot get a shape that a 
 
 ### §7.7 The sweep of old boxes is inherited, with its key
 
-`#11-layout-box-retained-after-display-none` lands before BX-2c in L1's PR (plan `2026-12-screen-layout-publication.md`,
-`80e547fc`, to be revised; conditions C1 to C4, PM 1909 and 1915). At the end of `layout_tree` it removes the box of
-every entity that no definitive placement marked in this pass. BX-2c was to replace the mark by membership in the
-relation. **It does not**, because the two sets differ:
+`#11-layout-box-retained-after-display-none` lands before BX-2c (plan `2026-12-screen-layout-publication.md`; conditions
+C1 to C4, PM 1909 and 1915). `EcsDom::screen_layout_pass` runs the sweep after layout and before the publish. It takes all
+layout output on nodes, not only boxes: the box, the line rectangles of an inline element, the inline flow, the column of
+an atomic, the lines of the current column and the multicol record. From every entity it removes what no definitive
+placement wrote in this pass. The mark is `LayoutStamp`, one component per entity with the number of the pass. BX-2c was to
+replace the mark by membership in the relation. **It does not**, because the two sets differ:
 
 | Entity | Placed in this pass | Member by §7.4 |
 |---|---|---|
@@ -539,12 +541,12 @@ relation. **It does not**, because the two sets differ:
 
 With membership as the key, the box of the first one would stay: the defect the sweep was written for. The mark says
 "layout placed it", the relation says "the rules give it a box". These are two facts, so keeping both is no duplicate.
-The mark can go when the two sets are equal, which needs at least BX-4 and IBP-layout. The removal
-then belongs to the last of the slices that make them equal.
+The mark does not go when the two sets are equal either: layout reads its own output inside a
+pass, and `EcsDom::output` answers from the mark whether this pass wrote it. Membership cannot say that.
 
 What C1 to C4 give BX-2c: the sweep is one place at the end of layout, inside the entry of §7.5 (C1, C2); readers
-already handle an element without a box (C3); marks left by print are cleared when the next screen pass starts (C4), which
-fits the paged entry's exit above. Nothing is missing. Agreed (PM 1955); the umbrella's row BX-2 and its slot row in §5.1
+already handle an element without a box (C3); output left by print is old by its pass number when the next screen pass
+starts, and that pass removes it (C4), which fits the paged entry's exit above. Nothing is missing. Agreed (PM 1955); the umbrella's row BX-2 and its slot row in §5.1
 change in this memo's PR.
 
 ## §8. Cells
