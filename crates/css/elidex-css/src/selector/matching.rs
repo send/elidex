@@ -1,7 +1,8 @@
 //! Selector matching: right-to-left component matching against the DOM.
 
 use elidex_ecs::{
-    Attributes, EcsDom, ElementState, Entity, NodeKind, ShadowRoot, TagType, TextContent,
+    Attributes, EcsDom, ElementState, Entity, NodeKind, PseudoElementMarker, ShadowRoot, TagType,
+    TextContent,
 };
 
 use elidex_plugin::DomString;
@@ -333,12 +334,14 @@ fn matches_empty(entity: Entity, dom: &EcsDom) -> bool {
             Some(NodeKind::Comment | NodeKind::ProcessingInstruction | NodeKind::DocumentType) => {}
             // A text node is allowed only if its data is entirely document
             // white space (an empty-string text node trivially qualifies).
+            // `::before` and `::after` text is not in the document tree.
             Some(NodeKind::Text) => {
-                let ws_only = dom
-                    .world()
-                    .get::<&TextContent>(child)
-                    .is_ok_and(|tc| tc.0.to_scalar().chars().all(is_document_white_space));
-                if !ws_only {
+                let ignorable = dom.world().get::<&PseudoElementMarker>(child).is_ok()
+                    || dom
+                        .world()
+                        .get::<&TextContent>(child)
+                        .is_ok_and(|tc| tc.0.to_scalar().chars().all(is_document_white_space));
+                if !ignorable {
                     return false;
                 }
             }
