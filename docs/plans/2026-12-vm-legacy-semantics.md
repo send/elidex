@@ -1,11 +1,11 @@
 # LegacySemantics — how code that is not strict gets its meaning (umbrella)
 
-**Status**: draft, pre-implementation, not ratified. Lane: VM P4. Next: PM, then the architect's structure review, then
-`/elidex-plan-review`. Edge-dense (§2: seven coupled axes), so the work is this umbrella plus one per-PR plan for each
+**Status**: draft, pre-implementation, not ratified. Lane: VM P4. The architect's structure review passed the structure
+with four conditions, which this text meets. Next: PM, then `/elidex-plan-review`. Edge-dense (§2: seven coupled axes), so the work is this umbrella plus one per-PR plan for each
 PR of §6, each reviewed before code (CLAUDE.md "Edge-dense work").
 
-**Binding input**: the architect's ruling `2026-12-25-legacy-semantics-boundary-and-start.md`, section r2 (PM 3531),
-and the cause confirmed on a real page (PM 3542). This plan does not reopen r2; §1 restates it as the program's rules.
+**Binding input**: the architect's ruling `2026-12-25-legacy-semantics-boundary-and-start.md`, section r2 (PM 3531) and
+its correction, the structure review `2026-12-vm-legacy-semantics.md-9d76960e5.md`, and the cause confirmed on a real page (PM 3542). This plan does not reopen r2; §1 restates it as the program's rules.
 
 Paths without a crate are relative to `crates/script/elidex-js/src/`. Code was read on branch
 `vm-legacy-semantics-umbrella` at `22952b3ee`. Nothing was built or run; every statement about what a change will do
@@ -68,6 +68,7 @@ code).
 | A3×A5 | Compiled code is never shared between realms (no cache today, D-3), so an IC never sees code compiled under another policy. |
 | A4×A5 | The fast path of the store must give the result of the slow path for all three reference kinds, including after the right-hand side removed or added the binding. |
 | A1×A3 | The determination is the same in every build and mode. Only A2 depends on A3. |
+| A4×A7 | The meeting point with the scope chain of event handler attributes. HTML §8.1.8.1 (get the current value of the event handler, step 3.9) puts object environments of the document, the form owner and the element between an element's handler function and the global environment. Main makes none of them (`lazy_compile_handler`). Once they exist, a free name in such a body can be bound by an object environment that is not the global one, and neither `Op::ResolveGlobal` nor `Op::SetGlobalRef` reaches it. Receiver: `#11-event-handler-attribute-edge-cases`, facet 1; its plan covers the write to such an environment from a body that is not strict (§5 rows 4–6 and 21). |
 | A6×A7 | Dynamic code entries do not exist yet (no `eval` global, `Function` throws, string timers throw); each has a slot (§5). |
 
 ## §3. Spec coverage map
@@ -133,13 +134,24 @@ The chosen form, concretely:
 - **Object-level behaviour (later slices, e.g. mapped `arguments`).** The same fence: an `ObjectKind` variant under
   the feature, whose internal methods live in `vm/legacy/`. The VM selects an exotic object's internal methods by
   matching on `ObjectKind` inside the property operations (`vm/ops_property.rs`, `vm/ops_element.rs`,
-  `vm/natives_object/descriptor.rs`), and compat kinds already enter there under `cfg` (`ObjectKind::Storage` in
-  `VmInner::set_named`). A legacy kind enters the same way: one arm per internal method, forwarding to the compat
-  module. This is selection by the kind of the object, which is how ECMA-262 §10.4 defines exotic objects; it is not
-  a strictness test, and strict code that receives such an object must reach these methods (the spec requires it).
-  **Open for the structure review**: whether a `cfg` arm inside those shared functions satisfies r2 3(b) as worded.
-  The alternative is a prerequisite that moves every exotic kind behind one internal-method dispatch, which is a
-  core refactor of its own program size. This umbrella does not need the answer before the mapped-`arguments` slice.
+  `vm/natives_object/descriptor.rs`). A legacy kind enters the same way: one arm per internal method, forwarding to
+  the compat module. This is selection by the kind of the object, which is how ECMA-262 §10.4 defines exotic objects;
+  it is not a strictness test, and strict code that receives such an object must reach these methods (the spec
+  requires it). So it meets r2 3(b), which forbids a branch on strictness (structure review §2 (a)).
+  **Precedent**, read at `5859c86b2`: `ObjectKind::Storage` exists only under `compat-webapi`. It enters the selection
+  through the arms of `supports`, `named_only` and `prefix` in `vm/host/legacy_own.rs`, which the shared functions ask
+  (`ordinary_set_with_throw` and `write_data_to_receiver` in `vm/ops_property.rs`, `define_exotic` in
+  `vm/exotic_define.rs`, `vm/array_index.rs`), and through arms of its own in `get_property_val`,
+  `try_delete_property`, `VmInner::set_named`, `set_element`, `try_host_property` and `op_in`.
+  **Conditions**, which the plan of the mapped-`arguments` slice meets:
+  - an arm only passes on to a function of `vm/legacy/`; it decides nothing itself;
+  - the fast path of the inline cache gets no new branch: the kind stays out of the caches by the means that keeps
+    the other exotic kinds out (`ObjectKind::has_virtual_names`, which `ic_get_prop` asks already);
+  - the plan lists every place that chooses by kind, and each internal method has a test, because a forgotten arm is a
+    silent error;
+  - the slice returns to structure review.
+  Moving every exotic kind behind one internal-method dispatch is not a prerequisite. It would be a core refactor
+  without a legacy motive.
 
 ### D-2 How the internal reference crosses the right-hand side
 
@@ -184,6 +196,8 @@ nothing new enters core for this slice except visibility of the shared functions
   pass its result. `compile_script(source)` keeps its signature and means "default options": today's instruction
   list for any source; tests and dumps use it. A tracked check (per-PR plan) fails if code under `vm/` outside tests
   calls the compiler without options, so a new entry cannot forget the policy.
+- **More than one realm in a VM.** Today the policy is a fact of the VM. When one VM holds more than one realm (after
+  B1), `VmInner::compile_options` reads the policy of the realm that is being compiled; it stays one function.
 - **Cached or shared compiled code.** None. Each caller compiles and hands the `CompiledScript` by value to
   `run_script`. If a cache is added later, the options are part of its key (stated here so the invariant has a home).
 - **Entries that do not exist.** Modules: `parse_module` has no caller outside tests; a module root is strict anyway.
@@ -228,6 +242,11 @@ and the parser the determination for that form, and its per-PR plan lists the re
 
 ## §5. The differences between strict and non-strict code
 
+**Who owns a difference.** Whatever changes meaning with strictness is LegacySemantics, wherever the specification
+puts it. An Annex B addition that does not depend on strictness is AnnexB. So AnnexB needs neither the determination
+nor the lowering stage. The rows of this table are LegacySemantics rows, or the part of a core feature that is not
+strict.
+
 Derived from Annex C (ECMA-262 §C, all 17 bullets; rows 1–19) and from the other steps and early-error rules that
 test IsStrict, [[Strict]] or a `strict` argument (rows 20–28). Looked up with `.claude/tools/webref` on 2026-12-25.
 "LS" = LegacySemantics. "Syntax" = the difference needs the lexer, the parser or a scope error to change.
@@ -254,14 +273,14 @@ test IsStrict, [[Strict]] or a `strict` argument (rows 20–28). Looked up with 
 | 18 | Duplicate parameter names | §15.2.1 | scope error (R2) | LS | yes | `#11-vm-legacy-identifier-forms` (new) |
 | 19 | Own `caller` / `arguments` of non-strict functions (the spec only forbids them for strict ones) | §17.1, §10.2.4 | none exist (0 hits for `"caller"` under `vm/`) | LS, optional | no | `#11-vm-legacy-function-caller-property` (new) |
 | 20 | A write to the own name of a function expression is silent | §9.1.1.1.5 step 5, §15.2.5 | TypeError (D-4 row 4) | LS | no | `#11-vm-legacy-function-name-binding-write` (new) |
-| 21 | Reading through an object record whose property vanished gives undefined | §9.1.1.2.6 step 3 | ReferenceError (`locate_in_object_record`); reachable in practice only with `with` | LS | no | `#11-vm-legacy-with-statement` (new) |
+| 21 | Reading through an object record whose property vanished gives undefined | §9.1.1.2.6 step 3 | ReferenceError (`locate_in_object_record`); not reachable through the global object, because no script runs between the two lookups | LS | no | `#11-vm-legacy-with-statement` (new) for `with`; `#11-event-handler-attribute-edge-cases`, facet 1, for the environments of a handler attribute (§2, A4×A7). Rows 4–6 also meet names of those environments, and the same facet receives them |
 | 22 | A store to a declarative record that lost the binding recreates it | §9.1.1.1.5 step 1 | unreachable (needs row 13) | LS | no | `#11-vm-legacy-sloppy-eval-declarations` (new) |
 | 23 | Non-strict functions get separate environments for parameters and top-level lexical names | §10.2.11 steps 19, 31 | one environment; observable only with row 13 | LS | no | `#11-vm-legacy-sloppy-eval-declarations` (new) |
 | 24 | `Function(...)`: strictness from the body | §20.2.1.1.1, §10.2.3 step 7 | always throws (`native_function_constructor`) | core / LS by the body | no | `#11-vm-function-constructor-global` |
 | 25 | A timer's string handler is compiled as a classic script | WHATWG HTML §8.7 (timer initialization steps) | TypeError (`schedule_timer`) | core / LS by the source | no | `#11-vm-timer-string-handler-dynamic-code` |
-| 26 | Labelled function declarations; function declarations as the clause of an `if` | §14.13.1, §B.3.1, §B.3.3 | parser error (`parse_sub_statement`, `parser/stmt.rs`) | AnnexB | yes | `#11-vm-annexb-non-strict-syntax` (new) |
-| 27 | Block-level function declarations also bind in the enclosing function or script | §B.3.2 (and the "strict is false" additions to §16.1.7, §19.2.1.4) | lexical in the block only | AnnexB | no | `#11-vm-annexb-non-strict-syntax` (new) |
-| 28 | An initializer in a `for (var x = … in …)` head; a call as an assignment target failing at run time | §B.3.5, §8.6.4 | parser error (`parser/control_flow.rs`; `is_valid_assign_target`) | AnnexB | yes | `#11-vm-annexb-non-strict-syntax` (new) |
+| 26 | Labelled function declarations; function declarations as the clause of an `if` | §14.13.1, §B.3.1, §B.3.3 | parser error (`parse_sub_statement`, `parser/stmt.rs`) | LS | yes | `#11-vm-legacy-web-compat-forms` (new) |
+| 27 | Block-level function declarations also bind in the enclosing function or script | §B.3.2 (and the "strict is false" additions to §16.1.7, §19.2.1.4) | lexical in the block only | LS | no | `#11-vm-legacy-web-compat-forms` (new) |
+| 28 | An initializer in a `for (var x = … in …)` head; a call as an assignment target failing at run time | §B.3.5, §8.6.4 | parser error (`parser/control_flow.rs`; `is_valid_assign_target`) | LS | yes | `#11-vm-legacy-web-compat-forms` (new) |
 
 Counts: 28 rows; 2 with a slice; 26 with a slot. Slots reused: 4 (`#11-vm-legacy-sloppy-refused-write`,
 `#11-vm-function-constructor-global`, `#11-vm-timer-string-handler-dynamic-code`, `#11-eval-direct-vs-indirect-flag`).
@@ -270,6 +289,9 @@ New slot names proposed: 11 (the PM registers them; this plan edits no ledger).
 Not a difference, recorded so it is not mistaken for one: `==` is IsLooselyEqual (§7.2.13) in both modes
 (§13.11.1); `var` hoisting to the function is the same in both modes; a script's top-level `this` is the global
 object in both.
+
+Also not a difference: §B.3.4, a `var` in a catch block with the name of the catch parameter. It is an Annex B addition
+that does not depend on strictness, so it is AnnexB.
 
 ## §6. PR split and order
 
@@ -348,9 +370,9 @@ In `docs/design/ja/14-script-engines-webapi.md` §14.1 (and the parallel English
 2. Add after the split criterion for dynamic code: the boundary is compile time — strictness is decided per source
    region; the lowering stage chooses the instructions per site; nothing reads strictness at run time; what
    LegacySemantics owns is absent without `compat-webapi`; a difference is on only when its slice is complete.
-3. Two more statements in the same block and table do not match §5 and need the architect's classification before
-   they are edited (they change what the document decides, not its wording): "ブロック内function hoisting" under
-   LegacySemantics is §B.3.2, which the ruling gives to AnnexB; the row "var hoisting（関数スコープ）… コアではlet
+3. Two more statements in the same block and table are not edited by PR-D. "ブロック内function hoisting" under
+   LegacySemantics stays as it is: it is §B.3.2, which the criterion of §5 gives to LegacySemantics (row 27). The other
+   one waits for the user's answer, because an edit would change what the document decides: the row "var hoisting（関数スコープ）… コアではlet
    として扱われる" describes neither the spec (hoisting is the same in both modes) nor the code (`BindingKind::Var`,
    `ScopeState::var_scope`).
 
@@ -364,7 +386,7 @@ New names, with the rows of §5 each receives: `#11-vm-legacy-identifier-forms` 
 `#11-vm-legacy-mapped-arguments` (10, 11, 12) · `#11-vm-legacy-sloppy-eval-declarations` (13, 22, 23) ·
 `#11-vm-legacy-this-coercion` (14) · `#11-vm-legacy-delete-identifier` (15) · `#11-vm-legacy-with-statement` (17, 21)
 · `#11-vm-legacy-function-caller-property` (19) · `#11-vm-legacy-function-name-binding-write` (20) ·
-`#11-vm-annexb-non-strict-syntax` (26, 27, 28).
+`#11-vm-legacy-web-compat-forms` (26, 27, 28).
 
 `#11-vm-legacy-sloppy-refused-write` keeps rows 7 and 16; slice A closes its "assignment to an undeclared name"
 line (added 2026-12-25) and the plain-`=` part of its global-name examples. Its `var crypto = …` examples are `var`
