@@ -709,7 +709,7 @@ fn walk_child_with_fixed_check(
     let in_transform = in_transform || is_fixed_vp;
     ctx.paint_child(child, child_perspective, |ctx, perspective, columns| {
         let left = match position {
-            Position::Absolute | Position::Fixed => ctx.leave_clips(child),
+            Position::Absolute | Position::Fixed => ctx.leave_clips(child, position),
             _ => Vec::new(),
         };
         if is_fixed_vp {
