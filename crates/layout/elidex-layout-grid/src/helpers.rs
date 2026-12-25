@@ -700,22 +700,17 @@ fn grid_alignment(
 // ---------------------------------------------------------------------------
 
 /// What decides the number of repetitions on one physical axis of a grid (CSS Grid 2 §7.2.3.2).
-/// `assigned` is a definite size from the parent, `reference` that of percentages, and `pb` the
-/// padding and border of the axis. The limits count also where the parent applies them
+/// `assigned` is a definite size from the parent, `reference` that of percentages on the axis, and
+/// `pb` its padding and border. The limits count also where the parent applies them
 /// (`limits_by_parent`): they do not size the box there, but the number of tracks is its own.
 pub(crate) fn auto_repeat_space(
     style: &ComputedStyle,
     width: bool,
     assigned: Option<f32>,
-    reference: Size<Option<f32>>,
+    reference: Option<f32>,
     pb: f32,
 ) -> TrackRepeat {
     let sizing = AxisSizing::new(style, width);
-    let reference = if width {
-        reference.width
-    } else {
-        reference.height
-    };
     let (min, max) = sizing.limits(reference, pb);
     if let Some(size) = assigned.or_else(|| sizing.definite_content_size(reference, pb)) {
         TrackRepeat::Fits(size)
@@ -739,13 +734,20 @@ pub fn compute_grid_intrinsic(
 ) -> elidex_layout_block::IntrinsicSizes {
     let style = question.style();
 
-    // No size is assigned here. The reference is `None` on the inline axis, where a percentage
-    // is cyclic, and percentages of the padding count as zero (CSS Sizing 3 §5.2.1).
+    // No size is assigned here. A percentage is cyclic on the inline axis, and percentages of
+    // the padding count as zero (CSS Sizing 3 §5.2.1).
     let wm = WritingModeContext::new(style.writing_mode, style.direction);
     let (padding, border) = (sanitize_padding(style), sanitize_border(style));
-    let repeat = |width, pb| auto_repeat_space(style, width, None, question.reference(), pb);
-    let col_repeat = repeat(wm.is_horizontal(), inline_pb(&wm, &padding, &border));
-    let row_repeat = repeat(!wm.is_horizontal(), block_pb(&wm, &padding, &border));
+    let horizontal = wm.is_horizontal();
+    let Size { width, height } = question.reference();
+    let block_reference = if horizontal { height } else { width };
+    let repeat = |width, reference, pb| auto_repeat_space(style, width, None, reference, pb);
+    let col_repeat = repeat(horizontal, None, inline_pb(&wm, &padding, &border));
+    let row_repeat = repeat(
+        !horizontal,
+        block_reference,
+        block_pb(&wm, &padding, &border),
+    );
     let gap = resolve_gap(&style.column_gap, None);
     let (cols, rows) = (&style.grid_template_columns, &style.grid_template_rows);
     let col_section = cols.expand_with_names(col_repeat, gap);
