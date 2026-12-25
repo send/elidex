@@ -287,6 +287,8 @@ mod tests {
     #[test]
     fn minimum_size_distinguishes_auto_from_zero() {
         let mut style = ComputedStyle::default();
+        assert_eq!(style.min_width, Dimension::Auto);
+        assert_eq!(style.min_height, Dimension::Auto);
         for property in ["min-width", "min-height"] {
             apply_animated_value(&mut style, property, &CssValue::Length(0., LengthUnit::Px));
         }

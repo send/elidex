@@ -5,7 +5,7 @@ use elidex_layout_block::{
     block::AxisSizing, clamp_min_max, effective_align, horizontal_pb, intrinsic, sanitize,
     sanitize_border, vertical_pb, LayoutInput,
 };
-use elidex_plugin::{BoxSizing, ComputedStyle, Visibility};
+use elidex_plugin::{ComputedStyle, Visibility};
 
 use super::{main_size, resolve_flex_basis, FlexContext, FlexItem};
 
@@ -169,31 +169,19 @@ pub(crate) fn collect_flex_items(
         let main_is_own_inline = child_style.writing_mode.is_horizontal() == ctx.horizontal;
         if !minimum.is_auto() || overflow.allows_programmatic_scroll() {
             // `limits` gives 0 for `auto`. `clip` does not make a scroll container.
-        } else if ctx.horizontal && !main_is_own_inline {
-            let minimum = limit_base_size(block_axis_minimum(
-                dom,
-                child,
-                &child_style,
-                ctx,
-                env,
-                pb_main,
-            ));
-            // Both sizes are content-box sizes already, so for a border box this takes the edges
-            // off twice (`#11-flex-automatic-minimum-measured-at-1px`).
-            min_main = if child_style.box_sizing == BoxSizing::BorderBox {
-                (minimum - pb_main).max(0.)
-            } else {
-                minimum
-            };
         } else {
             // The size of the content, or the preferred or the maximum size if that is smaller.
             let content = if main_is_own_inline {
                 let reference = ctx.item_basis().size;
                 intrinsic::content_sizes(dom, child, reference, &env.deeper()).min_content
+            } else if ctx.horizontal {
+                block_axis_minimum(dom, child, &child_style, ctx, env)
             } else {
+                // Until grid and table report their content size, a stated height
+                // is no evidence for a content floor (#11-layout-outcome-without-content-size).
                 main_size::measured(&mut measured, dom, child, &child_style, ctx, env)
                     .content
-                    .unwrap_or(f32::INFINITY)
+                    .unwrap_or(0.0)
             };
             let preferred = main.specified(ctx.main_reference, pb_main);
             // With the limit of the base size: the same content or preferred size gives both.
@@ -266,17 +254,15 @@ pub(crate) fn collect_flex_items(
     items
 }
 
-/// The automatic minimum width (CSS Flexbox 1 §4.5) of an item in a vertical writing mode on a
-/// horizontal main axis, which is its block axis: the width of a layout in 1px, or a stated
-/// length if that is smaller. The layout applies the item's own width and limits, which the
-/// content size suggestion leaves out (`#11-flex-automatic-minimum-measured-at-1px`).
+/// Content size suggestion for a vertical item in a row (CSS Flexbox 1 §4.5).
+/// Use the natural block size before applying the preferred width. The probe
+/// still has only 1px available (#11-flex-automatic-minimum-measured-at-1px).
 fn block_axis_minimum(
     dom: &mut EcsDom,
     child: Entity,
     child_style: &ComputedStyle,
     ctx: &FlexContext,
     env: &super::algo::LayoutEnv<'_>,
-    pb_main: f32,
 ) -> f32 {
     // A percentage width does not set the size of the content.
     let mut basis = ctx.item_basis();
@@ -287,11 +273,13 @@ fn block_axis_minimum(
         item_context: elidex_layout_block::ItemContext::Independent,
         ..LayoutInput::probe(env, basis, 1.0)
     };
-    let probe = env.dispatch.layout(dom, child, &probe_input).layout_box;
-    let stated = AxisSizing::new(child_style, true).specified(None, pb_main);
-    probe
-        .content
-        .size
-        .width
-        .min(stated.unwrap_or(f32::INFINITY))
+    let probe = env.dispatch.layout(dom, child, &probe_input);
+    let stated = AxisSizing::new(child_style, true)
+        .specified(basis.size.width, 0.0)
+        .is_some();
+    probe.natural_block_size.unwrap_or(if stated {
+        0.0
+    } else {
+        probe.layout_box.content.size.width
+    })
 }

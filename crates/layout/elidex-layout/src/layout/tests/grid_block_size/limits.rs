@@ -231,3 +231,20 @@ fn vertical_grids() {
         ",
     );
 }
+
+/// CSS Sizing 3 §5.2.1 rule 4. A cyclic percentage in the minimum
+/// resolves against zero, leaving 80px for the middle row. Once placed,
+/// the item resolves its minimum against that row and occupies 88px.
+#[test]
+fn a_cyclic_minimum_keeps_its_length() {
+    check(
+        "
+        = horizontal
+        G;max-height:100px;grid-template-rows:20px 1fr 20px{10}{min-height:calc(80px + 10%){~height:80px}}{10}
+        0 0 300 100 | 0 0 300 20 | 0 20 300 88 | 0 100 300 20
+        = vertical
+        display:grid;writing-mode:vertical-rl;height:300px;max-width:100px;grid-template-rows:20px 1fr 20px{{~width:10px}}{min-width:calc(80px + 10%){~width:80px}}{{~width:10px}}
+        0 0 100 300 | 80 0 20 300 | 0 0 88 300 | -20 0 20 300
+        ",
+    );
+}

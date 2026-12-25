@@ -599,3 +599,29 @@ fn columns_of_a_grid_in_a_block() {
         ),
     ]);
 }
+
+#[test]
+fn a_column_item_can_shrink_below_its_stated_height() {
+    check_boxes(&[
+        (
+            "grid",
+            "COLUMN;height:30px;width:100px{*display:grid;height:100px;grid-template-rows:20px{20}}",
+            &[[0., 100., 30.]],
+        ),
+        (
+            "table",
+            "COLUMN;height:30px;width:100px{*TABLE;height:100px{TR;{TD;height:20px}}}",
+            &[[0., 100., 30.]],
+        ),
+        (
+            "image with a stated width",
+            "COLUMN;height:30px;width:100px{*IMAGE;width:30px;height:100px}",
+            &[[0., 30., 30.]],
+        ),
+        (
+            "image without a stated width",
+            "COLUMN;height:30px;width:100px{*IMAGE;height:100px}",
+            &[[0., 100., 40.]],
+        ),
+    ]);
+}

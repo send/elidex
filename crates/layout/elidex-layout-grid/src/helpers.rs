@@ -431,7 +431,9 @@ fn minimum_contribution_without_automatic_minimum(
     if sizing.specified(None, edges).is_some() {
         extent
     } else {
-        extent - content + sizing.constrained(0.0, None, edges)
+        // CSS Sizing 3 §5.2.1 rule 4: resolve a cyclic percentage
+        // against zero, preserving the length term of a mixed minimum.
+        extent - content + sizing.limits(Some(0.0), edges).0
     }
 }
 

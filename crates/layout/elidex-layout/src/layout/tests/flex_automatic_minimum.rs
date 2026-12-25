@@ -343,19 +343,33 @@ fn a_vertical_inline_axis_has_the_same_rule() {
     );
 }
 
-/// The width is the block axis of these items, and their content is 20 wide, so the specified
-/// value is 20 for both. A stated width counts as content: the second value is a defect
-/// (`#11-flex-automatic-minimum-measured-at-1px`).
+/// CSS Flexbox 1 §4.5: a vertical item's content width excludes its
+/// preferred width. The border box includes its padding exactly once.
 #[test]
 fn a_vertical_item_in_a_row_has_the_width_of_a_layout() {
-    const BOX: &str = "display:inline-block;width:20px;height:40px";
-    for (css, want) in [("", 20.), ("width:100px;", 100.)] {
-        let item = format!("{css}writing-mode:vertical-lr>{BOX}");
-        check(
-            true,
-            &[("width:30px;height:200px", &[FULL, &item], &[30., want])],
-        );
-    }
+    let row = "width:30px;height:200px";
+    let item = "writing-mode:vertical-lr;width:100px";
+    let child = "display:inline-block;width:20px;height:40px";
+    check(
+        true,
+        &[
+            (
+                row,
+                &[FULL, &format!("writing-mode:vertical-lr>{child}")],
+                &[30., 20.],
+            ),
+            (row, &[FULL, &format!("{item}>{child}")], &[30., 20.]),
+            (row, &[&format!("{item}>{child}")], &[30.]),
+            (
+                row,
+                &[
+                    FULL,
+                    &format!("{item};box-sizing:border-box;padding:0 5px>{child}"),
+                ],
+                &[30., 20.],
+            ),
+        ],
+    );
 }
 
 /// CSS Flexbox 1 §4.5. Only an explicit zero opts out of the content minimum here.
