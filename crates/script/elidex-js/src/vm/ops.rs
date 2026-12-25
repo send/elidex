@@ -1,13 +1,16 @@
 //! VM operation helpers: function calls, exception handling, upvalue management,
 //! and operator helpers. Property access methods live in `ops_property.rs`.
 
+use std::sync::Arc;
+
 use super::coerce::{to_boolean, to_number, to_string, PropertyResult};
 use super::coerce_ops::{
     abstract_relational, op_bitwise, op_numeric_binary, BitwiseOp, NumericBinaryOp,
 };
 use super::frame::{HandlerEntry, Upvalue, UpvalueState};
 use super::value::{
-    FrameCompletion, FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue, VmError, VmErrorKind,
+    FrameCompletion, FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue, UpvalueId, VmError,
+    VmErrorKind,
 };
 use super::VmInner;
 use crate::bytecode::compiled::Constant;
@@ -790,56 +793,61 @@ impl VmInner {
         };
 
         let compiled = self.get_compiled(func_id);
-        let upvalue_descs = compiled.upvalues.clone();
+        let upvalue_count = compiled.upvalues.len();
         let is_arrow = compiled.is_arrow;
         let generator = compiled.is_generator && !compiled.is_async;
         let is_class_ctor = compiled.is_class_ctor;
         let observes_this_environment = compiled.observes_this_environment;
         let name = compiled.name.clone();
 
-        // Build upvalue IDs from descriptors.
-        let frame = self.frames.last().unwrap();
-        let frame_base = frame.base;
-        let parent_upvalues = frame.upvalue_ids.clone();
-
-        let mut upvalue_ids = Vec::with_capacity(upvalue_descs.len());
-        for desc in &upvalue_descs {
-            let uv_id = if desc.is_local {
-                // Capture from parent's locals.  Closures over one binding
-                // share its cell (ECMA-262 §9.1: a closure keeps the
-                // environment record, not a copy), until the entry of its
-                // scope is closed.  Where a slot stands for two bindings at
-                // once, a parameter that the body declares again
-                // (`#11-vm-parameter-environment-instantiation`), every
-                // closure gets its own cell.
-                let slot = usize::from(desc.index);
-                let frame = self.frames.last().unwrap();
-                let shared = frame.shared_upvalues.get(slot).copied().flatten();
-                shared.unwrap_or_else(|| {
-                    let id = self.alloc_upvalue(Upvalue {
-                        state: UpvalueState::Open {
-                            frame_base,
-                            slot: desc.index,
-                        },
-                    });
-                    let frame = self.frames.last_mut().unwrap();
-                    // Track on the current frame, which closes it when it ends.
-                    if desc.one_binding {
-                        if frame.shared_upvalues.len() <= slot {
-                            frame.shared_upvalues.resize(slot + 1, None);
-                        }
-                        frame.shared_upvalues[slot] = Some(id);
+        // The captured upvalues, collected straight into the shared slice; an
+        // empty one needs no allocation.
+        let upvalue_ids: Arc<[UpvalueId]> = if upvalue_count == 0 {
+            Arc::default()
+        } else {
+            let frame = self.frames.last().unwrap();
+            let frame_base = frame.base;
+            let parent_upvalues = frame.upvalue_ids.clone();
+            (0..upvalue_count)
+                .map(|i| {
+                    let desc = self.get_compiled(func_id).upvalues[i];
+                    if desc.is_local {
+                        // Capture from parent's locals.  Closures over one binding
+                        // share its cell (ECMA-262 §9.1: a closure keeps the
+                        // environment record, not a copy), until the entry of its
+                        // scope is closed.  Where a slot stands for two bindings at
+                        // once, a parameter that the body declares again
+                        // (`#11-vm-parameter-environment-instantiation`), every
+                        // closure gets its own cell.
+                        let slot = usize::from(desc.index);
+                        let frame = self.frames.last().unwrap();
+                        let shared = frame.shared_upvalues.get(slot).copied().flatten();
+                        shared.unwrap_or_else(|| {
+                            let id = self.alloc_upvalue(Upvalue {
+                                state: UpvalueState::Open {
+                                    frame_base,
+                                    slot: desc.index,
+                                },
+                            });
+                            let frame = self.frames.last_mut().unwrap();
+                            // Track on the current frame, which closes it when it ends.
+                            if desc.one_binding {
+                                if frame.shared_upvalues.len() <= slot {
+                                    frame.shared_upvalues.resize(slot + 1, None);
+                                }
+                                frame.shared_upvalues[slot] = Some(id);
+                            } else {
+                                frame.local_upvalue_ids.push(id);
+                            }
+                            id
+                        })
                     } else {
-                        frame.local_upvalue_ids.push(id);
+                        // Capture from parent's upvalues.
+                        parent_upvalues[desc.index as usize]
                     }
-                    id
                 })
-            } else {
-                // Capture from parent's upvalues.
-                parent_upvalues[desc.index as usize]
-            };
-            upvalue_ids.push(uv_id);
-        }
+                .collect()
+        };
 
         let this_mode = if is_arrow {
             super::value::ThisMode::Lexical
@@ -867,7 +875,7 @@ impl VmInner {
         let func_obj = self.alloc_object(super::value::Object {
             kind: ObjectKind::Function(super::value::FunctionObject {
                 func_id,
-                upvalue_ids: upvalue_ids.into(),
+                upvalue_ids,
                 this_mode,
                 name: name_id,
                 this_env,
