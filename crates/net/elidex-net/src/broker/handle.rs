@@ -47,12 +47,7 @@ impl NetworkProcessHandle {
     /// The returned [`NetworkHandle`] should be passed to the content thread.
     ///
     /// **Blocks** until the broker acknowledges the registration
-    /// (slot #10.6c).  This closes the cross-channel race where
-    /// a Fetch on `request_tx` could be observed by the broker
-    /// BEFORE the matching `RegisterRenderer` on `control_tx`
-    /// — the broker's stale-cid gate would have silently dropped
-    /// the Fetch and the renderer-side `pending_fetches[id]`
-    /// Promise would have stayed pending forever.  The wait is
+    /// with the dedicated sender for this connection. The wait is
     /// bounded by an internal 500 ms `REGISTER_ACK_TIMEOUT`;
     /// on timeout or channel disconnect the call falls through
     /// to a **pre-unregistered** [`NetworkHandle`].  The
@@ -206,14 +201,8 @@ pub struct NetworkHandle {
     /// Slot #10.6b: in-flight [`FetchId`]s that the renderer has
     /// submitted via `fetch_async` / `fetch_blocking` and for
     /// which no terminal `FetchResponse` has yet been observed
-    /// on the response channel.  Used to close the
-    /// `synthesise_aborted_replies_for_client → cancel →
-    /// clients.remove` race window in the broker's
-    /// `UnregisterRenderer` path: a fetch submitted *between*
-    /// the synthesise step (1) and the `clients.remove` step
-    /// (4) lands in `request_rx` and hits the broker's stale-
-    /// cid gate (`handle_request` early-return) — the broker
-    /// emits no terminal event for it.  When the renderer's
+    /// on the response channel. A request submitted during removal
+    /// can outlive its receiver. When the renderer's
     /// drain observes [`NetworkToRenderer::RendererUnregistered`],
     /// every id still in this set gets a synthetic `Err` reply
     /// pushed onto `buffered` so the renderer-side
@@ -317,8 +306,8 @@ impl NetworkHandle {
     /// Create a sibling handle sharing the same Network Process broker.
     ///
     /// Used to create the handle of each document and of each Web Worker.
-    /// The sibling gets its own client ID and response channel but shares
-    /// the request and control channels (same broker, same cookie jar).
+    /// Each sibling has its own client ID, request receiver and response
+    /// channel. Siblings share the control channel, broker and cookie jar.
     ///
     /// The sibling of a [`disconnected`](Self::disconnected) handle is a
     /// disconnected handle: there is no broker to register it with.
@@ -538,25 +527,23 @@ impl NetworkHandle {
             return fetch_id;
         }
 
-        // Slot #10.6b layer 2: track BEFORE the send so a
-        // marker that arrives between this insert and the next
-        // drain triggers the straggler-synthesis path for
-        // `fetch_id`.  Without the pre-send insert, a fetch
-        // dropped by the broker's stale-cid gate would have no
-        // outstanding entry to recover on marker arrival,
-        // leaving the Promise stranded.
-        self.outstanding_fetches.borrow_mut().insert(fetch_id);
+        self.submit_async(fetch_id, request);
+        fetch_id
+    }
 
-        // Send may fail when the broker has shut down or the handle
-        // was created via `disconnected()`; in that case buffer a
-        // synthetic `Err` reply so the renderer's `pending_fetches`
-        // table can settle on the next `drain_events()` instead of
-        // leaking the entry forever (R1.1).
+    fn submit_async(&self, fetch_id: FetchId, request: Request) {
+        self.outstanding_fetches.borrow_mut().insert(fetch_id);
         if self
             .request_tx
             .send(BrokerRequest::Fetch(fetch_id, request))
             .is_err()
         {
+            // Removal publishes the marker before retiring the inbox.
+            // Drain it with this ID still tracked so all pending replies
+            // are emitted once, in submission order.
+            if self.check_unregistered() {
+                return;
+            }
             self.outstanding_fetches.borrow_mut().remove(&fetch_id);
             self.buffered
                 .borrow_mut()
@@ -565,7 +552,6 @@ impl NetworkHandle {
                     Err("network process disconnected".into()),
                 ));
         }
-        fetch_id
     }
 
     /// Cancel an in-flight fetch.  Idempotent: calling on a
@@ -649,12 +635,24 @@ impl NetworkHandle {
         }
 
         let fetch_id = FetchId::next();
-        // Track BEFORE send for the same race-window reason as
-        // `fetch_async`.
+        self.submit_blocking(fetch_id, request)
+    }
+
+    fn submit_blocking(&self, fetch_id: FetchId, request: Request) -> Result<Response, String> {
         self.outstanding_fetches.borrow_mut().insert(fetch_id);
-        let _ = self
+        if self
             .request_tx
-            .send(BrokerRequest::Fetch(fetch_id, request));
+            .send(BrokerRequest::Fetch(fetch_id, request))
+            .is_err()
+        {
+            // This ID settles via the return value. Drain only earlier IDs.
+            self.outstanding_fetches.borrow_mut().remove(&fetch_id);
+            return Err(if self.check_unregistered() {
+                "renderer unregistered".into()
+            } else {
+                "network process disconnected".into()
+            });
+        }
 
         let mut buf = self.buffered.borrow_mut();
         loop {
@@ -913,4 +911,54 @@ pub(crate) fn spawn_network_process_with_limit(
         thread: Some(thread),
         cookie_jar,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::broker::requests::Requests;
+
+    #[test]
+    fn unregister_between_check_and_send_settles_each_fetch_once() {
+        for blocking in [false, true] {
+            let mut handle = NetworkHandle::disconnected();
+            let mut requests = Requests::new();
+            handle.request_tx = requests.register(1);
+            let (responses, rx) = crossbeam_channel::unbounded();
+            handle.response_rx = rx;
+            let first = handle.fetch_async(Request::default());
+            assert!(!handle.check_unregistered());
+            responses
+                .send(NetworkToRenderer::RendererUnregistered)
+                .unwrap();
+            requests.remove(1);
+            let last = FetchId::next();
+            let mut expected = vec![first];
+            if blocking {
+                assert_eq!(
+                    handle
+                        .submit_blocking(last, Request::default())
+                        .unwrap_err(),
+                    "renderer unregistered"
+                );
+            } else {
+                handle.submit_async(last, Request::default());
+                expected.push(last);
+            }
+            let actual: Vec<_> = handle
+                .drain_events()
+                .into_iter()
+                .map(|event| {
+                    let NetworkToRenderer::FetchResponse(id, Err(error)) = event else {
+                        panic!("expected a terminal error");
+                    };
+                    assert_eq!(error, "renderer unregistered");
+                    id
+                })
+                .collect();
+            assert_eq!(actual, expected);
+            assert!(handle.drain_events().is_empty());
+            assert!(handle.outstanding_fetches.borrow().is_empty());
+        }
+    }
 }

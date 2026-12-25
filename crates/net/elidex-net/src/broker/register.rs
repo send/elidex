@@ -298,34 +298,39 @@ mod tests {
         );
     }
 
-    /// Slot #10.6c happy path sanity: when the broker's
-    /// surrogate sends the ack promptly, `register_with_ack`
-    /// returns a sender.  The control_rx side
-    /// drives a tiny ack-relay thread to mimic the broker's
-    /// `dispatch::handle_control::RegisterRenderer` path.
     #[test]
     fn ack_path_returns_live_handle() {
+        use crate::broker::{
+            requests::{Requests, Turn},
+            BrokerRequest, RendererToNetwork,
+        };
         let (control_tx, control_rx) = crossbeam_channel::unbounded();
         let (response_tx, _response_rx) = crossbeam_channel::unbounded();
-
         let surrogate = std::thread::spawn(move || {
-            // Recv with the same timeout pattern the broker uses
-            // (so this test isn't sensitive to surrogate startup
-            // ordering on a loaded CI runner).
-            if let Ok(NetworkProcessControl::RegisterRenderer { ack_tx, .. }) =
-                control_rx.recv_timeout(Duration::from_secs(2))
-            {
-                let _ = ack_tx.send(RequestSender::disconnected());
-            }
+            let mut requests = Requests::new();
+            let NetworkProcessControl::RegisterRenderer {
+                client_id, ack_tx, ..
+            } = control_rx.recv_timeout(Duration::from_secs(2)).unwrap()
+            else {
+                panic!("expected registration")
+            };
+            ack_tx.send(requests.register(client_id)).unwrap();
+            requests
         });
-
         let sender =
-            register_with_ack_for_test(&control_tx, 7, response_tx, "test", Duration::from_secs(2));
-        assert!(
-            sender.is_some(),
-            "ack received from surrogate broker — live handle expected"
-        );
-        surrogate.join().expect("surrogate broker thread panicked");
+            register_with_ack_for_test(&control_tx, 7, response_tx, "test", Duration::from_secs(2))
+                .unwrap();
+        let requests = surrogate.join().unwrap();
+        sender
+            .send(BrokerRequest::Message(RendererToNetwork::Shutdown))
+            .unwrap();
+        let Some(Turn::Ready(inbox)) = requests.next() else {
+            panic!("expected ready receiver")
+        };
+        assert!(matches!(
+            inbox.receive(),
+            (7, BrokerRequest::Message(RendererToNetwork::Shutdown))
+        ));
     }
 
     /// Slot #10.6c (Copilot R12 F1) regression: distinct from

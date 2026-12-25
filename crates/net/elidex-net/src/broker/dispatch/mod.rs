@@ -454,18 +454,9 @@ impl NetworkProcessState {
                 ack_tx,
             } => {
                 self.clients.insert(client_id, response_tx);
-                // Slot #10.6c: ack AFTER insert so a renderer
-                // waking from `recv_timeout` observes the cid as
-                // registered.  Send is best-effort: a dropped
-                // receiver (renderer abandoned the handshake on
-                // its own timeout / disconnect path) is not an
-                // error from the broker's perspective.  The
-                // handshake closes the cross-channel race where
-                // a Fetch on `request_tx` could be observed
-                // before the matching Register on `control_tx`
-                // (the stale-cid gate would silently drop it);
-                // see [`super::NetworkProcessControl::RegisterRenderer`]
-                // for the full rationale.
+                // Install both directions before handing the dedicated
+                // sender to the renderer. Dropping an unclaimed sender
+                // schedules retirement of this connection alone.
                 let _ = ack_tx.send(self.requests.register(client_id));
                 true
             }
