@@ -940,3 +940,6 @@ impl Drop for ElidexJsEngine {
         }
     }
 }
+
+#[cfg(test)]
+mod tests_handler_return;
