@@ -7,7 +7,7 @@
 //! row uses a missing closing parenthesis, with the limit tested separately.
 use super::super::{value::JsValue, Vm};
 
-const CASES: &str = r###"
+const CASES: &str = r"
 Pattern parse_disjunction - (a) (a 10
 Disjunction parse_disjunction_inner - a|b a|+ 10
 Alternative parse_alternative - a||b a|* 10
@@ -93,7 +93,7 @@ EE-CharacterClassEscape-strings parse_escape v \p{Basic_Emoji} \P{Basic_Emoji} 1
 EE-CharacterClass-strings parse_class_set_expression v [^\q{a}] [^\q{ab}] 11
 EE-NestedClass-strings parse_v_class_atom v [[^\q{a}]] [[^\q{ab}]] 11
 EE-ClassSetRange-order parse_class_set_expression v [a-b] [b-a] 10
-"###;
+";
 
 fn accepts(vm: &mut Vm, expr: &str) -> bool {
     let source = format!(
