@@ -608,3 +608,28 @@ fn await_in_async_param_default_error() {
         out.errors
     );
 }
+
+// ── A function's or class's span is its source text ──
+
+#[test]
+fn export_default_spans_are_the_source_text() {
+    for text in [
+        "function /* c */ () {}",
+        "async /* c */ function f() {}",
+        "class C { m() {} }",
+    ] {
+        let source = format!("export default {text} ;\n1;");
+        let out = crate::parse_module(&source);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        let StmtKind::ExportDeclaration(export) = &out.program.stmts.get(out.program.body[0]).kind
+        else {
+            panic!("expected an export");
+        };
+        let span = match &export.kind {
+            ExportKind::DefaultFunction(f) => f.span,
+            ExportKind::DefaultClass(c) => c.span,
+            other => panic!("expected a default function or class, got {other:?}"),
+        };
+        assert_eq!(&source[span.start as usize..span.end as usize], text);
+    }
+}
