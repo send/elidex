@@ -376,7 +376,7 @@ impl BufferSourceError {
 /// DataView) — the Web IDL type check, with **no** detached check and **no**
 /// byte copy.  Used for WebCrypto §18.4.4 step-6 member-by-member validation,
 /// which must classify each member before reading the next; the detached
-/// check + byte copy happen later (step 10, via [`extract_buffer_source_member`]).
+/// check + byte copy happen later (step 10, via [`extract_buffer_source_member`](super::text_encoding::extract_buffer_source_member)).
 pub(super) fn is_buffer_source(ctx: &NativeContext<'_>, value: JsValue) -> bool {
     match value {
         JsValue::Object(id) => matches!(
