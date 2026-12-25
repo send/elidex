@@ -259,6 +259,7 @@ closure 1 つあたりの bytes (`size_of` と slot の容量)。closure を作�
 - 関数と呼び出しの型は `vm/value.rs` が 1,000 行を越えたので、先の commit で `vm/function_types.rs` に移した。`FunctionObject` はそこにある。
 - shape の slot を 1 回で埋めるのは `define_with_precomputed_shape` (vm/shape_ops.rs) で、engine feature の gate を外した。関数の object は空で作り、同じ所で埋める。
 - 共有の属性 `PropertyAttrs::READONLY_CONFIGURABLE` を足し、shape、`set_function_name`、`bind` が使う。
+- 書き換えた試験は §4 の一覧のほかに 1 つ: `known_deviation_no_name_property` (vm/tests/tests_function_expression_name.rs) は `name` が無いことを固定していたので、自分の名前を期待する形にした。
 
 ## §6. 台帳の証拠の行き先
 
