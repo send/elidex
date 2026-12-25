@@ -9,19 +9,27 @@ use super::super::super::value::{
     PropertyValue, VmError,
 };
 use super::super::super::VmInner;
+use super::super::serialized_value::deserialize_from_storage;
 use super::{value, IdbRecordState};
 
 /// An `IDBRecord` of `record`.  Its attribute values are made here, once, so
 /// every read of `value` returns the same object.
-pub(super) fn create_record(vm: &mut VmInner, record: &elidex_indexeddb::Record) -> JsValue {
+///
+/// # Errors
+///
+/// A stored value that cannot be deserialized.
+pub(super) fn create_record(
+    vm: &mut VmInner,
+    record: elidex_indexeddb::Record,
+) -> Result<JsValue, VmError> {
     // Each value stays rooted while the later ones are allocated.
     let mut roots = vm.push_stack_scope();
     let key = value::idb_key_to_js(&mut roots, &record.key);
     roots.stack.push(key);
     let primary_key = value::idb_key_to_js(&mut roots, &record.primary_key);
     roots.stack.push(primary_key);
-    let value = match &record.value {
-        Some(json) => value::json_to_js(&mut roots, json),
+    let value = match record.value {
+        Some(stored) => deserialize_from_storage(&mut roots, stored)?,
         None => JsValue::Undefined,
     };
     roots.stack.push(value);
@@ -40,7 +48,7 @@ pub(super) fn create_record(vm: &mut VmInner, record: &elidex_indexeddb::Record)
             value,
         },
     );
-    JsValue::Object(id)
+    Ok(JsValue::Object(id))
 }
 
 /// Brand-check `this` and read one attribute of its snapshot.

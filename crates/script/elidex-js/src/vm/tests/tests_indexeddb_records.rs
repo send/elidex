@@ -8,28 +8,26 @@ use super::tests_indexeddb_gc::{drain_with_gc, render};
 
 #[test]
 fn a_cursors_staged_values_are_kept_while_the_next_result_is_made() {
-    for k in 1..=12 {
+    for k in 1..=20 {
         with_vm(|vm| {
-            // The requests run when the transaction starts, the cursor's first.
-            // A stored value is parsed with collection off, so the key request
-            // is where a collection lands after the cursor's values are staged.
+            // The requests run when the transaction starts, the cursor's first,
+            // so a collection while the second value is made finds the cursor's
+            // values staged.
             drain_with_gc(
                 vm,
                 k,
                 "const s = db.transaction(['items']).objectStore('items');
                  globalThis.cur = s.openCursor();
-                 globalThis.got = s.get([1, ['p']]);
-                 globalThis.found = s.getKey([1, ['p']]);",
+                 globalThis.got = s.get([1, ['p']]);",
             );
             let out = render(
                 vm,
-                "[cur.result.key, cur.result.primaryKey, cur.result.value, got.result,
-                  found.result]",
+                "[cur.result.key, cur.result.primaryKey, cur.result.value, got.result]",
             );
             let value = r#"{"id":[1,["p"]],"k":[2,["q"]],"o":[{"b":{}}]}"#;
             assert_eq!(
                 out,
-                format!(r#"[[1,["p"]],[1,["p"]],{value},{value},[1,["p"]]]"#),
+                format!(r#"[[1,["p"]],[1,["p"]],{value},{value}]"#),
                 "k = {k}"
             );
         });

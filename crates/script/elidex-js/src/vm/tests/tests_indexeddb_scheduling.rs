@@ -43,10 +43,9 @@ fn x0_a_checkpoint_alone_starts_no_transaction() {
         );
         let backend = backend(vm);
         let key = IdbKey::string("k");
-        assert_eq!(
-            elidex_indexeddb::ops::get(&backend, "x0", "s", &key).unwrap(),
-            None
-        );
+        assert!(elidex_indexeddb::ops::get(&backend, "x0", "s", &key)
+            .unwrap()
+            .is_none());
     });
 }
 
@@ -203,14 +202,12 @@ fn x15_ii_control_the_getter_runs_for_a_put_that_passes_the_checks() {
     });
 }
 
-/// X15 (v): §4.5 add or put step 11 runs before the storage-format guard
-/// (`DataCloneError`, VM-defined).  Without a generator, `undefined` is a
-/// failure (§7.1) → step 11.4.1, and `{}` is an invalid key → step 11.2.
-/// The generator cases pass step 11 and meet the guard; the spec stores all
-/// three (a generated, a Date and a binary key) — an existing defect, slot
-/// `#11-idb-structured-clone-storage`, not a core expectation.
+/// X15 (v): §4.5 add or put step 11 decides on the clone.  Without a generator,
+/// `undefined` is a failure (§7.1) → step 11.4.1, and `{}` is an invalid key →
+/// step 11.2.  With one, `{ id: undefined }` takes a generated key, and a Date or
+/// a binary value is a key.
 #[test]
-fn x15_v_step_11_precedes_the_storage_guard() {
+fn x15_v_step_11_decides_on_the_clone() {
     with_vm(|vm| {
         let log = run_put_cases(
             vm,
@@ -229,10 +226,7 @@ fn x15_v_step_11_precedes_the_storage_guard() {
              attempt('date', () => store.put({ id: new Date(0) }));
              attempt('binary', () => store.put({ id: new Uint8Array([1]) }));",
         );
-        assert_eq!(
-            log,
-            "undef:DataCloneError,date:DataCloneError,binary:DataCloneError"
-        );
+        assert_eq!(log, "undef:ok,date:ok,binary:ok");
     });
 }
 
@@ -742,7 +736,7 @@ fn x10_d_a_waiting_deletion_happens_in_the_old_backend() {
         let stored = || elidex_indexeddb::ops::get(&old, "x10", "s", &one).unwrap();
         assert!(stored().is_some() && !old.conn().is_autocommit(), "control");
         replace_backend(vm, 1, Some("m"));
-        assert_eq!(stored(), None);
+        assert!(stored().is_none());
     });
 }
 

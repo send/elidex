@@ -8,7 +8,7 @@
 
 #![cfg(feature = "engine")]
 
-use super::tests_indexeddb_common::{eval_bool, eval_string, with_vm};
+use super::tests_indexeddb_common::{eval_bool, eval_string, with_vm, STORED};
 
 #[test]
 fn error_event_bubbles_to_transaction_and_preventdefault_cancels_abort() {
@@ -491,8 +491,8 @@ fn idb_prototype_survives_gc_after_global_constructor_deleted() {
 fn add_value_with_nested_function_throws_data_clone_error() {
     with_vm(|vm| {
         // R15 #3 / §5.11: a function (or symbol) nested in an otherwise
-        // serializable value is a `DataCloneError` — NOT silently dropped by
-        // `JSON.stringify` (which would corrupt the stored value).
+        // serializable value is a `DataCloneError` (HTML §2.7.4 step 21), not a
+        // property that is left out.
         vm.eval(
             "globalThis.__err = 'none';
              const open = indexedDB.open('db_nested_fn', 1);
@@ -561,96 +561,66 @@ fn get_all_with_null_query_returns_all_records() {
 }
 
 #[test]
-fn add_value_with_cloneable_non_json_type_throws_data_clone_error() {
+fn a_platform_or_binary_value_is_stored() {
     with_vm(|vm| {
-        // R18 §5.11 v1 JSON-storage gap: the clone step accepts these as
-        // structured-cloneable, but the JSON storage path would silently
-        // coerce them to `{}` / index-keyed objects (e.g.
-        // `new Uint8Array([1])` -> `{"0":1}`), corrupting the stored value.
-        // Each must throw `DataCloneError` (nested inside an object, to prove
-        // the recursive walk) until faithful storage lands
-        // (`#11-idb-structured-clone-storage`).
-        vm.eval(
+        // §5.11: what has a structured clone is stored and read back equal.
+        vm.eval(&format!(
             "globalThis.__log = [];
-             const open = indexedDB.open('db_nonjson', 1);
-             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
-             open.onsuccess = (e) => {
-                 const db = e.target.result;
-                 const cases = {
+             {STORED}
+             const open = indexedDB.open('db_binary', 1);
+             open.onupgradeneeded = (e) => {{ e.target.result.createObjectStore('s'); }};
+             open.onsuccess = (e) => {{
+                 const cases = {{
                      buffer: new ArrayBuffer(4),
                      typed: new Uint8Array([1, 2, 3]),
                      view: new DataView(new ArrayBuffer(4)),
                      err: new Error('x'),
                      blob: new Blob(['x']),
                      regexp: /abc/g,
-                 };
-                 // One transaction reused across all cases: each `add` throws
-                 // `DataCloneError` synchronously (before a request is created,
-                 // so the transaction is not aborted and stays active).
-                 const store = db.transaction(['s'], 'readwrite').objectStore('s');
-                 for (const [name, v] of Object.entries(cases)) {
-                     try {
-                         store.add({ wrapped: v }, name);
-                         globalThis.__log.push(name + ':STORED');
-                     } catch (err) {
-                         globalThis.__log.push(name + ':' + err.name);
-                     }
-                 }
-             };",
-        )
+                 }};
+                 const store = e.target.result.transaction(['s'], 'readwrite').objectStore('s');
+                 for (const [name, v] of Object.entries(cases)) {{
+                     stored(store, name, {{ wrapped: v }}, name);
+                 }}
+             }};"
+        ))
         .unwrap();
         assert_eq!(
             eval_string(vm, "globalThis.__log.join(',')"),
-            "buffer:DataCloneError,typed:DataCloneError,view:DataCloneError,\
-             err:DataCloneError,blob:DataCloneError,regexp:DataCloneError"
+            "buffer:same,typed:same,view:same,err:same,blob:same,regexp:same"
         );
     });
 }
 
 #[test]
-fn add_value_with_non_json_primitive_throws_data_clone_error() {
+fn a_value_holding_any_primitive_is_stored() {
     with_vm(|vm| {
-        // R19 §5.11 v1 JSON-storage gap (primitive edge of R18): nested
-        // `undefined` is dropped by `JSON.stringify`, `NaN` / `±Infinity`
-        // become `null`, and a `BigInt` throws — each silently corrupts the
-        // stored record, so all must throw `DataCloneError`.  `-0` is the
-        // deliberate exception: JSON stores it as `0` (`-0 === 0`), accepted
-        // as a negligible loss, so it is STORED.
-        vm.eval(
+        vm.eval(&format!(
             "globalThis.__log = [];
-             const open = indexedDB.open('db_nonjson_prim', 1);
-             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
-             open.onsuccess = (e) => {
-                 const db = e.target.result;
+             {STORED}
+             const open = indexedDB.open('db_prim', 1);
+             open.onupgradeneeded = (e) => {{ e.target.result.createObjectStore('s'); }};
+             open.onsuccess = (e) => {{
                  const cases = [
-                     ['undef', { x: undefined }],
-                     ['nan', { x: NaN }],
-                     ['nan_wrapper', { x: new Number(NaN) }],
+                     ['undef', {{ x: undefined }}],
+                     ['nan', {{ x: NaN }}],
+                     ['nan_wrapper', {{ x: new Number(NaN) }}],
                      ['inf_wrapper', new Number(-Infinity)],
-                     ['inf', { x: Infinity }],
-                     ['neginf', { x: -Infinity }],
-                     ['bigint', { x: 10n }],
+                     ['inf', {{ x: Infinity }}],
+                     ['neginf', {{ x: -Infinity }}],
+                     ['bigint', {{ x: 10n }}],
                      ['arr_undef', [undefined]],
-                     ['negzero', { x: -0 }],
+                     ['negzero', {{ x: -0 }}],
                  ];
-                 const store = db.transaction(['s'], 'readwrite').objectStore('s');
-                 for (const [name, v] of cases) {
-                     try {
-                         store.add(v, name);
-                         globalThis.__log.push(name + ':STORED');
-                     } catch (err) {
-                         globalThis.__log.push(name + ':' + err.name);
-                     }
-                 }
-             };",
-        )
+                 const store = e.target.result.transaction(['s'], 'readwrite').objectStore('s');
+                 for (const [name, v] of cases) stored(store, name, v, name);
+             }};"
+        ))
         .unwrap();
         assert_eq!(
             eval_string(vm, "globalThis.__log.join(',')"),
-            "undef:DataCloneError,nan:DataCloneError,nan_wrapper:DataCloneError,\
-             inf_wrapper:DataCloneError,inf:DataCloneError,\
-             neginf:DataCloneError,bigint:DataCloneError,arr_undef:DataCloneError,\
-             negzero:STORED"
+            "undef:same,nan:same,nan_wrapper:same,inf_wrapper:same,inf:same,\
+             neginf:same,bigint:same,arr_undef:same,negzero:same"
         );
     });
 }

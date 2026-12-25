@@ -39,7 +39,8 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
-use super::value::{self, JsCloneValue};
+use super::super::serialized_value::deserialize_from_storage;
+use super::value;
 use super::{object_store, request, CursorRecord, IdbCursorState, IdbReadyState};
 use elidex_indexeddb::RequestOperation;
 
@@ -121,13 +122,25 @@ pub(super) fn create_cursor(
 }
 
 /// The values of the record the cursor's backend position is at, made when the
-/// operation has run; `None` when it is exhausted.
-pub(super) fn iteration_record(vm: &mut VmInner, cursor_id: ObjectId) -> Option<CursorRecord> {
-    let state = vm.idb_cursor_states.get(&cursor_id)?;
-    let key_only = state.backend.is_key_only();
-    let entry = state.backend.current()?;
+/// operation has run; `None` when it is exhausted.  The stored value is taken
+/// from the cursor, so this is made once for a position.
+///
+/// # Errors
+///
+/// A stored value that cannot be deserialized.
+pub(super) fn iteration_record(
+    vm: &mut VmInner,
+    cursor_id: ObjectId,
+) -> Result<Option<CursorRecord>, VmError> {
+    let Some(state) = vm.idb_cursor_states.get_mut(&cursor_id) else {
+        return Ok(None);
+    };
+    let Some(entry) = state.backend.current() else {
+        return Ok(None);
+    };
     let (key, primary_key) = (entry.key.clone(), entry.primary_key.clone());
-    let value_json = entry.value.clone();
+    // §4.9: a key-only cursor has no `value` attribute, and no value here.
+    let stored = state.backend.take_value();
     // Nothing else keeps a cursor that is being opened, or each converted value
     // while the later ones are allocated.
     let mut roots = vm.push_stack_scope();
@@ -137,19 +150,15 @@ pub(super) fn iteration_record(vm: &mut VmInner, cursor_id: ObjectId) -> Option<
     vm.stack.push(key);
     let primary_key = value::idb_key_to_js(vm, &primary_key);
     vm.stack.push(primary_key);
-    // §4.9: a key-only cursor has no `value` attribute.
-    let value = if key_only {
-        JsValue::Undefined
-    } else {
-        value_json
-            .as_deref()
-            .map_or(JsValue::Undefined, |j| value::json_to_js(vm, j))
+    let value = match stored {
+        Some(record) => deserialize_from_storage(vm, record)?,
+        None => JsValue::Undefined,
     };
-    Some(CursorRecord {
+    Ok(Some(CursorRecord {
         key,
         primary_key,
         value,
-    })
+    }))
 }
 
 /// W3C IDB §6.7 "iterate a cursor" — the delivery step (called from
@@ -515,21 +524,16 @@ pub(crate) fn native_cursor_update(
     let value_arg = value::require_arg(args, 0, "IDBCursor", "update", 1)?;
     let txn = require_writable_cursor(ctx, cursor_id, "update")?;
     // §4.9 update step 8: clone the value (txn inactive during the clone,
-    // §5.11), then re-check active (a getter could have aborted the txn).  The
-    // scope keeps the clone alive until it is stored.
-    let mut roots = ctx.vm.push_stack_scope();
-    let ctx = &mut NativeContext::new_call(&mut roots);
-    let clone = object_store::clone_value_guarded(ctx, txn, value_arg)?;
+    // §5.11), then re-check active (a getter could have aborted the txn).
+    let record = object_store::serialize_value_guarded(ctx, txn, value_arg)?;
     object_store::require_active(ctx, txn, "update")?;
-    // Step 9, on the clone and before the storage form's own limits.
+    // Step 9, on the clone.
     if let Some((key_path, effective_key)) = in_line_key(ctx, cursor_id)? {
-        let key = extract_key(&mut JsCloneValue(ctx.vm), clone, &key_path, false);
+        let key = extract_key(&record, record.root(), &key_path, false);
         check_cursor_update_key(&key, &effective_key)
             .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
     }
-    let op = RequestOperation::CursorUpdate {
-        value: value::clone_to_json(ctx, clone)?,
-    };
+    let op = RequestOperation::CursorUpdate { value: record };
     // The request's result is the record's primary key.
     request::issue(ctx, cursor_id, txn, op, Some(cursor_id))
 }

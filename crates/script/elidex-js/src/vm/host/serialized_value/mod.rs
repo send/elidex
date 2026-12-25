@@ -2,7 +2,8 @@
 //!
 //! A clone is a record made by `serialize` and used up by `deserialize`. The
 //! record names strings by the VM's handles, so it stays inside this module: no
-//! function here gives one out. Source and target are the VM's one realm
+//! function here gives one out. A stored value is the string-table form of the
+//! record, which names no handle. Source and target are the VM's one realm
 //! (VM-defined); a cross-realm or worker clone is
 //! `#11-history-state-structured-serialize-fidelity`.
 //!
@@ -25,9 +26,16 @@ mod deserialize;
 mod interfaces;
 mod serialize;
 #[cfg(test)]
+#[expect(unused_imports, reason = "a switch for the tests of `put`")]
+pub(in crate::vm) use serialize::break_next_record;
+#[cfg(test)]
 pub(in crate::vm) mod test_seam;
 
-use elidex_serialized_value::{BuildError, SerializedValue, StringHandle};
+#[cfg(test)]
+use std::cell::Cell;
+
+use elidex_serialized_value::{BigInt, BuildError, Invalid, SerializedValue, StringHandle};
+use num_bigint::Sign;
 
 use super::super::value::{BigIntId, JsValue, ObjectId, StringId, VmError};
 use super::super::VmInner;
@@ -51,6 +59,94 @@ pub(in crate::vm) fn structured_clone(
 ) -> Result<JsValue, VmError> {
     let record = serialize::serialize(vm, input)?;
     deserialize::deserialize(vm, record)
+}
+
+/// HTML §2.7.5 StructuredSerialize, for a value that is stored (IndexedDB §5.11
+/// steps 3-4). It calls getters.
+///
+/// # Errors
+/// What a getter throws; `DataCloneError` for a value that has no clone; a
+/// `RangeError` where a list grows past its limit; `UnknownError` for a record
+/// that cannot be made or written (VM-defined).
+pub(in crate::vm) fn serialize_for_storage(
+    vm: &mut VmInner,
+    input: JsValue,
+) -> Result<SerializedValue, VmError> {
+    let record = serialize::serialize(vm, input)?;
+    into_table(vm, record).map_err(|_| serializer_defect(vm))
+}
+
+/// HTML §2.7.7 StructuredDeserialize of a stored value. It runs no script. The
+/// result is in no root of the collector.
+///
+/// # Errors
+/// A `RangeError` where the string pool is full; what deserialization throws for
+/// an unknown platform object or a RegExp that cannot be compiled.
+pub(in crate::vm) fn deserialize_from_storage(
+    vm: &mut VmInner,
+    record: SerializedValue,
+) -> Result<JsValue, VmError> {
+    let record = into_handles(vm, record)
+        .map_err(|PoolFull| VmError::range_error("the string pool is full"))?;
+    deserialize::deserialize(vm, record)
+}
+
+/// The string-table form of `record`, with the text and numbers of the pools.
+fn into_table(vm: &VmInner, record: Record) -> Result<SerializedValue, Invalid> {
+    record.into_table(
+        |name| vm.strings.get(name),
+        |n| {
+            let (sign, magnitude) = vm.bigints.get(n).to_bytes_le();
+            BigInt::new(sign == Sign::Minus, magnitude)
+        },
+    )
+}
+
+/// The string pool has no room for a string of the record.
+#[derive(Debug)]
+struct PoolFull;
+
+/// The handle form of `record`, its strings and BigInts entered in the pools.
+fn into_handles(vm: &mut VmInner, record: SerializedValue) -> Result<Record, PoolFull> {
+    let VmInner {
+        strings, bigints, ..
+    } = vm;
+    let empty = strings.intern_utf16(&[]);
+    record.into_handles(
+        |units| {
+            let id = strings.intern_utf16(units);
+            #[cfg(test)]
+            if REPORT_POOL_FULL.replace(false) {
+                return Err(PoolFull);
+            }
+            // A full pool answers with the empty string's handle.
+            if id == empty && !units.is_empty() {
+                return Err(PoolFull);
+            }
+            Ok(id)
+        },
+        |n| {
+            let sign = if n.is_negative() {
+                Sign::Minus
+            } else {
+                Sign::Plus
+            };
+            // An empty magnitude gives zero whatever the sign is.
+            Ok(bigints.alloc(num_bigint::BigInt::from_bytes_le(sign, n.magnitude())))
+        },
+    )
+}
+
+#[cfg(test)]
+thread_local! {
+    static REPORT_POOL_FULL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Makes the next string that a stored value enters report a full pool.
+#[cfg(test)]
+#[expect(dead_code, reason = "a switch for the tests of `get`")]
+pub(in crate::vm) fn report_pool_full_next() {
+    REPORT_POOL_FULL.set(true);
 }
 
 /// HTML §2.7.8 StructuredSerializeWithTransfer steps 2 to 5 for a nonempty list,
@@ -82,10 +178,15 @@ pub(in crate::vm) fn check_pending_transfer(
 fn build_error(vm: &mut VmInner, error: BuildError) -> VmError {
     match error {
         BuildError::TooLarge => VmError::range_error("the value is too large to clone"),
-        // A defect of the serializer, never the page's doing.
-        BuildError::Unfilled => VmError::dom_exception(
-            vm.strings.intern("UnknownError"),
-            "the value could not be serialized",
-        ),
+        BuildError::Unfilled => serializer_defect(vm),
     }
+}
+
+/// The exception for a record that the serializer got wrong, never the page's
+/// doing (VM-defined).
+fn serializer_defect(vm: &mut VmInner) -> VmError {
+    VmError::dom_exception(
+        vm.strings.intern("UnknownError"),
+        "the value could not be serialized",
+    )
 }

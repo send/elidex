@@ -3,12 +3,10 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_indexeddb::key_path::{could_inject, extract_key, KeyPath, KeyPathEval};
+use elidex_indexeddb::key_path::{extract_key, KeyPath, KeyPathEval};
 use elidex_indexeddb::IdbKey;
 
-use super::super::host::indexeddb::value::{clone_for_storage, JsCloneValue};
-use super::super::value::JsValue;
-use super::super::Vm;
+use super::super::host::serialized_value::serialize_for_storage;
 use super::tests_indexeddb_common::{eval_string, with_vm, ATTEMPT};
 
 /// §2.6 / §6.1 store a record step 5.1: an index key is the §7.1 extraction on
@@ -34,9 +32,7 @@ fn x20_index_keys_follow_the_key_path_algorithm() {
                      s.put('v', 2);
                      s.put({{ tags: [1, 1, {{}}, 2] }}, 3);
                      s.put({{ n: null }}, 4);
-                     // Storage-form difference: the clone's String wrapper is an
-                     // invalid key, the stored JSON holds 'ab'
-                     // (#11-idb-structured-clone-storage).
+                     // §7.4 takes a String, not an object that wraps one.
                      s.put({{ t: new String('ab') }}, 5);
                      if (!{index_first}) index();
                  }};
@@ -58,7 +54,7 @@ fn x20_index_keys_follow_the_key_path_algorithm() {
             .unwrap();
             assert_eq!(
                 eval_string(vm, "globalThis.__log.join(',')"),
-                "len=1,whole=2,wholeCount=1,tag1=3,tag2=3,tagCount=2,nCount=0,t=5",
+                "len=1,whole=2,wholeCount=1,tag1=3,tag2=3,tagCount=2,nCount=0,t=undefined",
                 "index_first: {index_first}"
             );
         });
@@ -178,53 +174,62 @@ fn in_transaction(options: &str, upgrade: &str, body: &str) -> String {
     })
 }
 
-/// A generated key that the JSON storage form cannot take at the key path (into
-/// an Array, or into or beneath a primitive wrapper) is refused at the call,
-/// although §7.2 could inject it (`#11-idb-structured-clone-storage`).  Nothing
-/// is stored, the generator does not advance and the transaction stays usable.
+/// §7.2 writes a generated key into an Array's named property; a wrapper holds
+/// none of its properties in the record, so there the key is dropped from the
+/// stored value.  Either way the record is stored under the key.
 #[test]
-fn a_generated_key_the_storage_form_cannot_take_is_a_data_clone_error() {
-    for (path, value) in [
-        ("id", "[1, 2]"),
-        ("a.b", "{ a: [] }"),
-        ("a.b", "{ a: new Number(1) }"),
-        ("id", "new String('x')"),
+fn a_generated_key_is_injected_into_what_the_record_holds() {
+    for (path, value, read, expected) in [
+        ("id", "[1, 2]", "[r.length, r.id].join()", "2,1"),
+        ("a.b", "{ a: [] }", "r.a.b", "1"),
+        (
+            "a.b",
+            "{ a: new Number(1) }",
+            "[r.a instanceof Number, r.a.b].join()",
+            "true,",
+        ),
+        (
+            "id",
+            "new String('x')",
+            "[r instanceof String, r.id].join()",
+            "true,",
+        ),
     ] {
         let log = in_transaction(
             &format!("{{ keyPath: '{path}', autoIncrement: true }}"),
             "",
             &format!(
-                "try {{ s.put({value}); __log.push('stored'); }}
-                 catch (err) {{ __log.push(err.name); }}
+                "s.put({value}).onsuccess = (e) => __log.push('key ' + e.target.result);
+                 s.get(1).onsuccess = (e) => {{ const r = e.target.result; __log.push(String({read})); }};
                  s.put({{}}).onsuccess = (e) => __log.push('key ' + e.target.result);
                  s.count().onsuccess = (e) => __log.push('count ' + e.target.result);"
             ),
         );
         assert_eq!(
-            log, "DataCloneError; key 1; count 1; complete",
+            log,
+            format!("key 1; {expected}; key 2; count 2; complete"),
             "{path} / {value}"
         );
     }
 }
 
-/// Key injection reads the stored JSON with the reader the indexes use: a value
-/// it refuses fails the operation (`#11-idb-structured-clone-storage`).
+/// Key injection reads the record, which holds a string with an unpaired
+/// surrogate like any other.
 #[test]
-fn key_injection_into_an_unreadable_value_is_an_unknown_error() {
+fn a_key_is_injected_beside_an_unpaired_surrogate() {
     let log = in_transaction(
         "{ keyPath: 'id', autoIncrement: true }",
         "",
-        r"const r = s.put({ s: '\ud800' });
-         r.onerror = (e) => {
-             e.preventDefault();
-             const read = r.error.message.includes('cannot be read for key injection');
-             __log.push(r.error.name + ' ' + read);
+        r"s.put({ s: '\ud800' });
+         s.get(1).onsuccess = (e) => {
+             const r = e.target.result;
+             __log.push(r.id + ' ' + (r.s === '\ud800'));
          };",
     );
-    assert_eq!(log, "UnknownError true; complete");
+    assert_eq!(log, "1 true; complete");
 }
 
-/// A number read back from the stored JSON is the number that was stored: the
+/// A number read back from the store is the number that was stored: the
 /// index key of a record equals its store key.
 #[test]
 fn an_index_key_is_the_exact_number_of_the_value() {
@@ -328,9 +333,8 @@ fn x15_vi_step_11_reads_the_clone() {
     );
 }
 
-/// A key found on an Array's own named property passes step 11, and the value
-/// is then refused: the storage form holds an Array's elements only
-/// (`#11-idb-structured-clone-storage`; the spec stores it).
+/// A key found on an Array's own named property is the record's key, and the
+/// property is stored with the Array.
 #[test]
 fn a_key_on_an_array_property() {
     assert_eq!(
@@ -341,17 +345,17 @@ fn a_key_on_an_array_property() {
              attempt('number', () => store.put(value(5)));
              attempt('date', () => store.put(value(new Date(0))));
              attempt('nested', () => store.put(value([[new Date(0)]])));
-             attempt('binary', () => store.put(value(new Uint8Array(1))));",
+             attempt('binary', () => store.put(value(new Uint8Array(1))));
+             const g = store.get(5);
+             g.onsuccess = () => __log.push('k ' + g.result.a.k);",
         ),
-        "number:DataCloneError; date:DataCloneError; nested:DataCloneError; \
-         binary:DataCloneError; all=[]"
+        r#"number=5; date="1970-01-01T00:00:00.000Z"; nested=[["1970-01-01T00:00:00.000Z"]]; binary={}; k 5; all=[{"a":[1]},{"a":[1]},{"a":[1]},{"a":[1]}]"#
     );
 }
 
 /// X15 (viii): the clone is stored without running script (HTML §2.7.4
-/// `StructuredSerializeInternal` has no `toJSON` or `valueOf` step).  The spec
-/// keeps the wrappers; the storage form opens them
-/// (`#11-idb-structured-clone-storage`).
+/// `StructuredSerializeInternal` has no `toJSON` or `valueOf` step), and keeps
+/// its wrappers and its hole.
 #[test]
 fn x15_viii_storing_the_clone_runs_no_script() {
     assert_eq!(
@@ -359,6 +363,7 @@ fn x15_viii_storing_the_clone_runs_no_script() {
             "{}",
             "",
             "const hook = (name) => function () { __log.push('ran ' + name); return 'hooked'; };
+             const valueOf = Number.prototype.valueOf, toString = String.prototype.toString;
              Object.prototype.toJSON = hook('toJSON');
              Number.prototype.valueOf = hook('valueOf');
              String.prototype.toString = hook('toString');
@@ -370,14 +375,22 @@ fn x15_viii_storing_the_clone_runs_no_script() {
              } finally {
                  delete Object.prototype.toJSON;
                  delete Array.prototype[1];
-             }",
+                 Number.prototype.valueOf = valueOf;
+                 String.prototype.toString = toString;
+             }
+             const g = store.get(5);
+             g.onsuccess = () => {
+                 const r = g.result;
+                 __log.push([r.n instanceof Number, r.s instanceof String,
+                             r.b instanceof Boolean, 1 in r.h].join());
+             };",
         ),
-        r#"put=5; all=[{"a":1,"n":5,"s":"x","b":false,"h":[1,null,{"c":3}]}]"#
+        r#"put=5; true,true,true,false; all=[{"a":1,"n":5,"s":"x","b":false,"h":[1,null,{"c":3}]}]"#
     );
 }
 
 /// X19: §4.9 `IDBCursor` update step 9.2 throws for a failure, an invalid key and
-/// any key but the cursor's, read from the clone and before the storage guard.
+/// any key but the cursor's, read from the clone.
 #[test]
 fn x19_cursor_update_checks_the_key_of_the_clone() {
     assert_eq!(
@@ -388,12 +401,12 @@ fn x19_cursor_update_checks_the_key_of_the_clone() {
              attempt('invalid', () => cursor.update({ id: {} }));
              attempt('other', () => cursor.update({ id: 2 }));
              attempt('wrapper', () => cursor.update({ id: new Number(1) }));
-             attempt('guard', () => cursor.update({ id: 1, x: NaN }));
+             attempt('same', () => cursor.update({ id: 1, x: NaN }));
              attempt('other first', () => cursor.update({ id: 9, x: NaN }));
              attempt('binary', () => cursor.update({ id: new Uint8Array([1]) }));
              attempt('date', () => cursor.update({ id: new Date(1) }));",
         ),
-        r#"failure:DataError; invalid:DataError; other:DataError; wrapper:DataError; guard:DataCloneError; other first:DataError; binary:DataError; date:DataError; all=[{"id":1}]"#
+        r#"failure:DataError; invalid:DataError; other:DataError; wrapper:DataError; other first:DataError; binary:DataError; date:DataError; same=1; all=[{"id":1,"x":null}]"#
     );
     assert_eq!(
         run(
@@ -413,201 +426,38 @@ fn x19_cursor_update_checks_the_key_of_the_clone() {
     );
 }
 
-/// The structured clone of the value of `source`.
-fn cloned(vm: &mut Vm, source: &str) -> JsValue {
-    let value = vm.eval(source).unwrap();
-    let gc = std::mem::replace(&mut vm.inner.gc_enabled, false);
-    let clone = clone_for_storage(&mut vm.inner, value).unwrap();
-    vm.inner.gc_enabled = gc;
-    clone
-}
-
-/// The crate's `extract_key_table` (`key_path.rs`), read from clones, with the
-/// values JSON cannot hold.
+/// §7.1 step 4 on the record of a Blob: the key path reads the fields that the
+/// serializer writes.
 #[test]
-fn js_clone_value_extract_key_table() {
+fn a_key_path_reads_the_fields_of_a_serialized_blob() {
     use KeyPathEval::{Failure, Invalid, Key};
-    let n = |n: f64| Key(IdbKey::Number(n));
-    let s = |s: &str| Key(IdbKey::string(s));
-    let units = |units: &[u16]| Key(IdbKey::String(units.to_vec()));
-    let bytes = |bytes: &[u8]| Key(IdbKey::Binary(bytes.to_vec()));
-    let array = |keys: &[f64]| {
-        Key(IdbKey::Array(
-            keys.iter().map(|k| IdbKey::Number(*k)).collect(),
-        ))
-    };
-    let nested = |depth: usize| format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
-    let (deepest, too_deep) = (nested(64), nested(65));
-    let cases = [
-        ("({ a: { b: { c: 7 } } })", "a.b.c", n(7.0)),
-        ("({ name: 'bob' })", "id", Failure),
-        ("({})", "toString", Failure), // inherited only
-        ("({ a: 1 })", "a.b", Failure),
-        ("({ a: undefined })", "a", Failure),
-        ("({ a: null })", "a", Invalid),
-        ("'v'", "", s("v")),
-        ("({})", "", Invalid),
-        ("true", "", Invalid),
-        ("10n", "", Invalid),
-        ("/x/", "", Invalid),
-        ("new Map()", "", Invalid),
-        // `length`
-        ("'abc'", "length", n(3.0)),
-        ("'😀'", "length", n(2.0)),
-        ("[]", "length", n(0.0)),
-        ("[1, , 3]", "length", n(3.0)),
-        ("({ s: 'abc' })", "s.length.x", Failure),
-        ("({ t: new String('ab') })", "t.length", n(2.0)),
-        ("({ length: 9 })", "length", n(9.0)),
-        // Numbers and Dates
-        ("NaN", "", Invalid),
-        ("-Infinity", "", n(f64::NEG_INFINITY)),
-        ("new Date(5)", "", Key(IdbKey::Date(5.0))),
-        ("new Date(NaN)", "", Invalid),
-        (
-            "({ d: [new Date(5)] })",
-            "d",
-            Key(IdbKey::Array(vec![IdbKey::Date(5.0)])),
-        ),
-        // Strings
-        ("'😀'", "", s("😀")),
-        ("'\\uD800'", "", units(&[0xD800])),
-        ("'\\uDC00a'", "", units(&[0xDC00, 0x61])),
-        // Binary
-        ("new ArrayBuffer(1)", "", bytes(&[0])),
-        ("new Uint8Array([7, 8, 9]).subarray(1)", "", bytes(&[8, 9])),
-        ("new DataView(new ArrayBuffer(4), 1, 2)", "", bytes(&[0, 0])),
-        (
-            "[1, new Uint8Array(1)]",
-            "",
-            Key(IdbKey::Array(vec![
-                IdbKey::Number(1.0),
-                IdbKey::Binary(vec![0]),
-            ])),
-        ),
-        ("[new Uint8Array(1), {}]", "", Invalid),
-        ("[{}, new Uint8Array(1)]", "", Invalid),
-        // Wrappers
-        ("new Number(1)", "", Invalid),
-        ("new String('a')", "", Invalid),
-        ("new Boolean(true)", "", Invalid),
-        ("[new Number(1)]", "", Invalid),
-        // Arrays
-        ("[1, 2]", "", array(&[1.0, 2.0])),
-        ("[1, , 3]", "", Invalid),
-        ("[1, undefined]", "", Invalid),
-        ("const cycle = [1]; cycle.push(cycle); cycle", "", Invalid),
-        ("const twice = [1]; [twice, twice]", "", Invalid),
-        ("Object.assign([1], { k: 5 })", "k", n(5.0)),
-        ("Object.assign([1], { k: 5 })", "", array(&[1.0])),
-        ("Object.assign([1], { k: undefined })", "k", Failure),
-        (&too_deep, "", Invalid),
-        // Blob
-        ("new Blob(['abc'], { type: 'text/plain' })", "size", n(3.0)),
-        (
-            "new Blob(['abc'], { type: 'text/plain' })",
-            "type",
-            s("text/plain"),
-        ),
-        (
-            "new Blob(['abc'], { type: 'text/plain' })",
-            "type.length",
-            n(10.0),
-        ),
-        ("new Blob(['abc'])", "name", Failure),
-        ("new Blob(['abc'])", "", Invalid),
-    ];
     with_vm(|vm| {
-        for (source, path, expected) in &cases {
-            let clone = cloned(vm, source);
-            let path_value = KeyPath::String((*path).to_owned());
-            let got = extract_key(&mut JsCloneValue(&mut vm.inner), clone, &path_value, false);
-            assert_eq!(got, *expected, "{source} / {path}");
-        }
-        let clone = cloned(vm, &deepest);
-        let whole = KeyPath::String(String::new());
-        let got = extract_key(&mut JsCloneValue(&mut vm.inner), clone, &whole, false);
-        assert!(matches!(got, Key(_)), "depth 64");
-    });
-}
-
-/// §7.1 step 4 for a File.  Read without a clone: the VM's structured clone
-/// refuses a File (`#11-file-filelist-serializable`).
-#[test]
-fn js_clone_value_reads_a_file() {
-    use KeyPathEval::{Invalid, Key};
-    with_vm(|vm| {
-        let file = vm
-            .eval("new File(['ab'], 'f.txt', { type: 'text/x', lastModified: 12 })")
+        let blob = vm
+            .eval("new Blob(['abc'], { type: 'text/plain' })")
             .unwrap();
+        let record = serialize_for_storage(&mut vm.inner, blob).unwrap();
         for (path, expected) in [
-            ("size", Key(IdbKey::Number(2.0))),
-            ("type", Key(IdbKey::string("text/x"))),
-            ("name", Key(IdbKey::string("f.txt"))),
-            ("lastModified", Key(IdbKey::Number(12.0))),
+            ("size", Key(IdbKey::Number(3.0))),
+            ("type", Key(IdbKey::string("text/plain"))),
+            ("type.length", Key(IdbKey::Number(10.0))),
+            ("name", Failure),
             ("", Invalid),
         ] {
             let key_path = KeyPath::String(path.to_owned());
-            let got = extract_key(&mut JsCloneValue(&mut vm.inner), file, &key_path, false);
+            let got = extract_key(&record, record.root(), &key_path, false);
             assert_eq!(got, expected, "{path}");
         }
     });
 }
 
+/// A File has no record yet (`#11-file-filelist-serializable`), so `put` throws.
 #[test]
-fn js_clone_value_list_multi_entry_and_injection_tables() {
-    use KeyPathEval::{Failure, Invalid, Key};
-    let array = |keys: &[f64]| {
-        Key(IdbKey::Array(
-            keys.iter().map(|k| IdbKey::Number(*k)).collect(),
-        ))
-    };
-    with_vm(|vm| {
-        let list = KeyPath::List(vec!["a".into(), "b".into()]);
-        for (source, expected) in [
-            ("({ a: 1, b: 2 })", array(&[1.0, 2.0])),
-            ("({ a: 1, b: undefined })", Failure),
-            ("({ a: 1, b: {} })", Invalid),
-            ("(() => { const a = [1]; return { a, b: a }; })()", Invalid),
-        ] {
-            let clone = cloned(vm, source);
-            let got = extract_key(&mut JsCloneValue(&mut vm.inner), clone, &list, false);
-            assert_eq!(got, expected, "{source}");
-        }
-        let whole = KeyPath::String(String::new());
-        for (source, expected) in [
-            (
-                "[2, 1, , 1, {}, NaN, new Uint8Array(1), new Number(3), 2, new Uint8Array(1)]",
-                Key(IdbKey::Array(vec![
-                    IdbKey::Number(1.0),
-                    IdbKey::Number(2.0),
-                    IdbKey::Binary(vec![0]),
-                ])),
-            ),
-            // A sparse Array costs its entries and not its length.
-            (
-                "(() => { const a = [1]; a[4294967294] = 2; return a; })()",
-                array(&[1.0, 2.0]),
-            ),
-            ("({})", Invalid),
-        ] {
-            let clone = cloned(vm, source);
-            let got = extract_key(&mut JsCloneValue(&mut vm.inner), clone, &whole, true);
-            assert_eq!(got, expected, "{source}");
-        }
-        for (source, path, expected) in [
-            ("({ a: 1 })", "a.b", false),
-            ("({ a: undefined })", "a.b", false),
-            ("({})", "a.b", true),
-            ("({ a: {} })", "a.b", true),
-            ("({ a: [] })", "a.b", true),
-            ("({ a: new Number(1) })", "a.b", true),
-            ("({ a: new String('x') })", "a.length.b", false),
-            ("'v'", "id", false),
-        ] {
-            let clone = cloned(vm, source);
-            let got = could_inject(&mut JsCloneValue(&mut vm.inner), clone, path);
-            assert_eq!(got, expected, "{source} / {path}");
-        }
-    });
+fn a_file_is_refused_by_the_serializer() {
+    let log = in_transaction(
+        "{}",
+        "",
+        "try { s.put(new File(['ab'], 'f.txt'), 1); __log.push('stored'); }
+         catch (err) { __log.push(err.name); }",
+    );
+    assert_eq!(log, "DataCloneError; complete");
 }

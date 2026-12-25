@@ -13,12 +13,15 @@ use super::super::super::value::{
 };
 use super::super::super::VmInner;
 use super::super::pending_tasks::PendingTask;
+use super::super::serialized_value::deserialize_from_storage;
 use super::object_store::check_source;
 use super::{
     fire_idb_event, fire_version_change_event, record, txn, value, DeferredOutcome, FireResult,
     IdbReadyState, IdbRequestState, IdbTxnState,
 };
-use elidex_indexeddb::{IdbBackend, RequestOperation, RequestResult};
+use std::convert::Infallible;
+
+use elidex_indexeddb::{BackendError, IdbBackend, RequestOperation, RequestResult};
 
 /// Allocate a fresh `IDBRequest` (or `IDBOpenDBRequest` when `is_open`)
 /// wrapper + its side-store state.  Prototype is chosen so
@@ -98,7 +101,7 @@ pub(crate) fn async_execute(
     };
     st.request_list.push(request);
     if st.start.has_begun() {
-        run_recorded(vm, &backend, request, &op, cursor);
+        run_recorded(vm, &backend, request, op, cursor);
         return Ok(());
     }
     // Only an open: script gets the cursor of any other from an event, so after
@@ -127,7 +130,7 @@ pub(super) fn run_pending(vm: &mut VmInner, backend: &IdbBackend, request: Objec
         Some(DeferredOutcome::CursorIteration { cursor_id, .. }) => Some(cursor_id),
         _ => None,
     };
-    run_recorded(vm, backend, request, &op, cursor);
+    run_recorded(vm, backend, request, op, cursor);
 }
 
 /// Perform `op` and queue the delivery of its result at `request` (§5.6 steps
@@ -142,7 +145,7 @@ fn run_recorded(
     vm: &mut VmInner,
     backend: &IdbBackend,
     request: ObjectId,
-    op: &RequestOperation,
+    op: RequestOperation,
     cursor: Option<ObjectId>,
 ) {
     let source = vm.idb_request_states.get(&request).and_then(|r| r.source);
@@ -161,30 +164,47 @@ fn run_recorded(
 }
 
 /// Marshal an operation's owned [`RequestResult`] into the request's staged
-/// outcome (the JS-value conversion that used to sit at each call site).
+/// outcome.  A stored value that cannot be deserialized fails the whole request
+/// with `NotReadableError`: no row is skipped and none reads as `undefined`.
 pub(crate) fn outcome_of(
     vm: &mut VmInner,
     result: RequestResult,
     cursor: Option<ObjectId>,
 ) -> DeferredOutcome {
-    match result {
+    converted_outcome(vm, result, cursor).unwrap_or_else(|_| {
+        let error = BackendError::NotReadable("a stored value cannot be read".into());
+        DeferredOutcome::Error(value::backend_error_to_dom_exception(vm, &error))
+    })
+}
+
+/// [`outcome_of`], with the error of a value that cannot be made.
+fn converted_outcome(
+    vm: &mut VmInner,
+    result: RequestResult,
+    cursor: Option<ObjectId>,
+) -> Result<DeferredOutcome, VmError> {
+    let keys_of = |vm: &mut VmInner, keys: &[elidex_indexeddb::IdbKey]| {
+        let Ok(array) = value::converted_array(vm, keys, |vm, key| {
+            Ok::<_, Infallible>(value::idb_key_to_js(vm, key))
+        });
+        array
+    };
+    Ok(match result {
         RequestResult::StoredKey(k) | RequestResult::Key(Some(k)) => {
             DeferredOutcome::Success(value::idb_key_to_js(vm, &k))
         }
-        RequestResult::Value(Some(json)) => DeferredOutcome::Success(value::json_to_js(vm, &json)),
+        RequestResult::Value(Some(stored)) => {
+            DeferredOutcome::Success(deserialize_from_storage(vm, stored)?)
+        }
         RequestResult::Value(None) | RequestResult::Key(None) | RequestResult::Done => {
             DeferredOutcome::Success(JsValue::Undefined)
         }
         RequestResult::Values(rows) => {
-            DeferredOutcome::Success(value::converted_array(vm, &rows, |vm, json| {
-                value::json_to_js(vm, json)
-            }))
+            DeferredOutcome::Success(value::converted_array(vm, rows, deserialize_from_storage)?)
         }
-        RequestResult::Keys(keys) => {
-            DeferredOutcome::Success(value::converted_array(vm, &keys, value::idb_key_to_js))
-        }
+        RequestResult::Keys(keys) => DeferredOutcome::Success(keys_of(vm, &keys)),
         RequestResult::Records(records) => {
-            DeferredOutcome::Success(value::converted_array(vm, &records, record::create_record))
+            DeferredOutcome::Success(value::converted_array(vm, records, record::create_record)?)
         }
         #[allow(clippy::cast_precision_loss)]
         RequestResult::Count(n) => DeferredOutcome::Success(JsValue::Number(n as f64)),
@@ -214,10 +234,10 @@ pub(crate) fn outcome_of(
             let cursor_id = cursor.expect("a cursor operation names its cursor");
             DeferredOutcome::CursorIteration {
                 cursor_id,
-                record: super::cursor::iteration_record(vm, cursor_id),
+                record: super::cursor::iteration_record(vm, cursor_id)?,
             }
         }
-    }
+    })
 }
 
 /// Stage an already-decided `outcome` at `request` and queue its delivery (§5.6;

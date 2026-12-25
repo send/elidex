@@ -12,6 +12,9 @@
 //! object there), and the entries of every Map and Set being walked. The strings
 //! of the record and of the key snapshots need no root: the pool keeps them.
 
+#[cfg(test)]
+use std::cell::Cell;
+
 use elidex_serialized_value::{
     BuildError, Builder, Elem, ErrorName, Node, NodeId, Num, OpenRun, Prop, Reserved, Value,
     ViewKind,
@@ -34,6 +37,19 @@ use super::interfaces::{Interface, BLOB, CRYPTO_KEY};
 use super::{build_error, Record};
 
 type Val = Value<StringId>;
+
+#[cfg(test)]
+thread_local! {
+    static BREAK_NEXT_RECORD: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Makes the second property of the next plain object take the name of the first,
+/// which no valid record has.
+#[cfg(test)]
+#[expect(dead_code, reason = "a switch for the tests of `put`")]
+pub(in crate::vm) fn break_next_record() {
+    BREAK_NEXT_RECORD.set(true);
+}
 
 /// HTML §2.7.5 StructuredSerialize.
 pub(super) fn serialize(vm: &mut VmInner, input: JsValue) -> Result<Record, VmError> {
@@ -541,6 +557,12 @@ impl Frame {
             Self::Object { keys, run, .. } => {
                 while let Some((key, value)) = keys.next(&mut s.vm)? {
                     let name = name_of(&mut s.vm, key);
+                    #[cfg(test)]
+                    let name = if run.len() == 1 && BREAK_NEXT_RECORD.replace(false) {
+                        name_of(&mut s.vm, keys.list[0])
+                    } else {
+                        name
+                    };
                     let (value, child) = s.value(value)?;
                     let pushed = s.builder.push_prop(run, name, value);
                     s.built(pushed)?;

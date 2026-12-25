@@ -479,10 +479,9 @@ fn x36_the_cursor_is_checked_again_after_the_key_is_converted() {
     );
 }
 
-/// Values the stored JSON can hold but the crate's JSON reader cannot: a string
-/// with an unpaired surrogate, and nesting of 128 levels or more
-/// (`#11-idb-structured-clone-storage`).
-const UNREADABLE: [(&str, &str); 2] = [
+/// Values that are stored and read back like any other: a string with an
+/// unpaired surrogate, and nesting of 128 levels or more.
+const DEEP_OR_SURROGATE: [(&str, &str); 2] = [
     ("surrogate", "'\\ud800'"),
     (
         "200 levels",
@@ -490,43 +489,30 @@ const UNREADABLE: [(&str, &str); 2] = [
     ),
 ];
 
-/// A store with an index cannot take such a value: the request fails with
-/// `UnknownError` (VM-defined), never a record that is in no index.
+/// A store with an index takes such a value, which is then in the index.
 #[test]
-fn an_unreadable_value_fails_the_put_to_an_indexed_store() {
+fn a_deep_or_surrogate_value_is_put_to_an_indexed_store() {
     const STORE: &str =
         "db.createObjectStore('s', { keyPath: 'id' }).createIndex('u', 'u', { unique: true });";
-    for (name, value) in UNREADABLE {
-        let canceled = format!(
+    for (name, value) in DEEP_OR_SURROGATE {
+        let script = format!(
             "const tx = db.transaction('s', 'readwrite'), s = tx.objectStore('s');
-             attempt('bad', () => s.put({{ id: 1, u: 1, s: {value} }}));
-             attempt('good', () => s.put({{ id: 2, u: 2 }}));
+             attempt('first', () => s.put({{ id: 1, u: 1, s: {value} }}));
+             attempt('second', () => s.put({{ id: 2, u: 2 }}));
              dump(tx, ['keys', (s) => s.getAllKeys()], ['u', (s) => s.index('u').count()]);"
         );
         assert_eq!(
-            run(STORE, &canceled),
-            "bad:request UnknownError; good=2; complete; keys=[2]; u=1",
-            "{name}"
-        );
-        let uncanceled = format!(
-            "const tx = db.transaction('s', 'readwrite');
-             const r = tx.objectStore('s').put({{ id: 1, u: 1, s: {value} }});
-             r.onerror = () => __log.push(r.error.name);
-             tx.oncomplete = () => __log.push('complete');
-             tx.onabort = () => __log.push('abort ' + tx.error.name);"
-        );
-        assert_eq!(
-            run(STORE, &uncanceled),
-            "UnknownError; abort UnknownError",
+            run(STORE, &script),
+            "first=1; second=2; complete; keys=[1,2]; u=2",
             "{name}"
         );
     }
 }
 
-/// Without an index nothing reads the value, which is stored and read back.
+/// The value is read back equal.
 #[test]
-fn an_unreadable_value_is_stored_without_an_index() {
-    for (name, value) in UNREADABLE {
+fn a_deep_or_surrogate_value_is_read_back() {
+    for (name, value) in DEEP_OR_SURROGATE {
         let script = format!(
             "const tx = db.transaction('s', 'readwrite'), s = tx.objectStore('s');
              const value = {value};
@@ -543,25 +529,26 @@ fn an_unreadable_value_is_stored_without_an_index() {
     }
 }
 
-/// `createIndex` over such a record aborts the upgrade with that error.
+/// `createIndex` over such a record indexes it.
 #[test]
-fn create_index_over_an_unreadable_record_aborts_the_upgrade() {
-    for (name, value) in UNREADABLE {
+fn create_index_over_a_deep_or_surrogate_record() {
+    for (name, value) in DEEP_OR_SURROGATE {
         let script = format!(
-            "const o = indexedDB.open('unreadable', 1);
+            "const o = indexedDB.open('indexed', 1);
              o.onupgradeneeded = (e) => {{
                  const s = e.target.result.createObjectStore('s');
                  s.put({{ u: 1, s: {value} }}, 1);
                  const tx = e.target.transaction;
                  tx.oncomplete = () => __log.push('complete');
                  tx.onabort = () => __log.push('abort ' + tx.error.name);
-                 s.createIndex('u', 'u');
+                 const c = s.createIndex('u', 'u').count();
+                 c.onsuccess = () => __log.push('count ' + c.result);
              }};
              o.onsuccess = () => __log.push('success');"
         );
         assert_eq!(
             run("db.createObjectStore('s');", &script),
-            "abort UnknownError",
+            "count 1; complete; success",
             "{name}"
         );
     }
