@@ -16,6 +16,7 @@ mod tests_array_mutation;
 mod tests_array_prototype;
 mod tests_array_prototype_ext;
 mod tests_array_sort;
+mod tests_assignment_targets;
 mod tests_associated_document;
 mod tests_async;
 mod tests_async_fetch;
