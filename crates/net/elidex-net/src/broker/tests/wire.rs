@@ -273,24 +273,14 @@ async fn redirected_options(cached: bool) {
     broker.shutdown();
     assert!(a.await.unwrap().unwrap().starts_with("PUT "));
     let second = tokio::time::timeout(TIMEOUT, b).await.unwrap().unwrap();
-    assert_eq!(
-        second.as_deref(),
-        (!cached).then_some("OPTIONS / HTTP/1.1\r\n")
-    );
+    assert_eq!(second.as_deref(), Some("OPTIONS / HTTP/1.1\r\n"));
     assert!(tokio::time::timeout(TIMEOUT, actual)
         .await
         .unwrap()
         .unwrap()
         .is_none());
     let error = result.unwrap_err();
-    assert!(
-        error.contains(if cached {
-            "preflight cache"
-        } else {
-            "Access-Control-Allow-Origin"
-        }),
-        "{error}"
-    );
+    assert!(error.contains("Access-Control-Allow-Origin"), "{error}");
 }
 
 #[tokio::test]
