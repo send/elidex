@@ -8,7 +8,7 @@
 
 #![cfg(feature = "engine")]
 
-use super::super::value::{JsValue, NativeContext, ObjectKind, VmError};
+use super::super::value::{JsValue, NativeContext, VmError};
 use super::super::VmInner;
 use super::event_target::entity_from_this;
 
@@ -343,17 +343,12 @@ fn prepare_arg(ctx: &mut NativeContext<'_>, v: JsValue) -> Result<PreVal, VmErro
         JsValue::Boolean(b) => PreVal::Primitive(Pv::Bool(b)),
         JsValue::Number(n) => PreVal::Primitive(Pv::Number(n)),
         JsValue::String(sid) => PreVal::Primitive(Pv::String(ctx.vm.strings.dom_string(sid))),
-        JsValue::Object(obj_id) => match &ctx.vm.get_object(obj_id).kind {
-            ObjectKind::HostObject { entity_bits } => {
-                let entity = Entity::from_bits(*entity_bits).ok_or_else(|| {
-                    VmError::type_error("DOM API: argument wraps an invalid entity")
-                })?;
-                PreVal::Entity(entity)
-            }
-            _ => {
-                return Err(VmError::type_error("DOM API expected a Node argument"));
-            }
-        },
+        JsValue::Object(_) => PreVal::Entity(super::event_target::require_primary_host_entity(
+            ctx.vm,
+            v,
+            || VmError::type_error("DOM API expected a Node argument"),
+            || VmError::type_error("DOM API: argument wraps an invalid entity"),
+        )?),
         JsValue::Symbol(_) => {
             return Err(VmError::type_error(
                 "Cannot convert a Symbol value to a DOM API argument",
@@ -563,6 +558,35 @@ pub(super) fn invoke_dom_api(
 mod tests {
     use super::super::super::value::VmErrorKind;
     use super::*;
+
+    // Exercise the bridge directly: appendChild validates its argument earlier.
+    #[cfg(feature = "engine")]
+    #[test]
+    fn context_wrapper_is_not_a_bridge_node() {
+        use crate::vm::{test_helpers::bind_vm, Vm};
+        let mut vm = Vm::new();
+        let mut session = elidex_script_session::SessionCore::new();
+        let mut dom = elidex_ecs::EcsDom::new();
+        let doc = dom.create_document_root();
+        // SAFETY: the session and DOM stay live and stationary until unbind.
+        #[allow(unsafe_code)]
+        unsafe {
+            bind_vm(&mut vm, &mut session, &mut dom, doc);
+        }
+        let canvas = vm
+            .eval("var c = document.createElement('canvas'); c")
+            .unwrap();
+        let context = vm.eval("c.getContext('2d')").unwrap();
+        let mut ctx = NativeContext::new_call(&mut vm.inner);
+        assert!(matches!(
+            prepare_arg(&mut ctx, canvas),
+            Ok(PreVal::Entity(_))
+        ));
+        assert!(
+            matches!(prepare_arg(&mut ctx, context), Err(e) if matches!(e.kind, VmErrorKind::TypeError))
+        );
+        vm.unbind();
+    }
 
     #[test]
     fn require_node_wrapper_kind_accepts_node_kinds() {
