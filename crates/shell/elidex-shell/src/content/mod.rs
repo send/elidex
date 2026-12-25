@@ -34,6 +34,7 @@ use elidex_navigation::{NavigationController, TraversalQueue};
 use elidex_script_session::HostDriver;
 
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
+use crate::pipeline::error_document::{error_document, LoadFailure, NavigableFacts};
 use crate::PipelineResult;
 
 /// Default poll interval when no timers or animations are active.
@@ -649,11 +650,13 @@ fn content_thread_main_url(
 }
 
 /// Load `url` as the tab's first document: build its pipeline, push the history
-/// entry, and send the first-load notifications. `None` after sending
-/// `NavigationFailed` when the load fails.
+/// entry, and send the first-load notifications. A load that fails gives an error
+/// document (HTML §7.4.5 *attempt to populate the history entry's document*, step 5.4),
+/// and `NavigationFailed` follows the notifications. `None`, with nothing sent, when the
+/// scheme of `url` gives a top-level navigation no document.
 ///
-/// The entry and the notifications take the installed pipeline's URL (the
-/// post-redirect `LoadedDocument::url`), not the requested `url`.
+/// The entry has the committed document's URL (the post-redirect
+/// `LoadedDocument::url`), and `url` for an error document.
 fn load_initial_document(
     channel: BrowserChannel,
     nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
@@ -662,26 +665,19 @@ fn load_initial_document(
     url: &url::Url,
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
 ) -> Option<ContentState> {
-    let accepted = elidex_navigation::receive_document(url, None, &nh)
-        .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
-    let loaded = match accepted {
-        Ok(accepted) => elidex_navigation::publish_document(
-            accepted,
-            &nh,
-            elidex_plugin::SandboxingFlagSet::unsandboxed(),
-        ),
-        Err(e) => {
-            eprintln!(
-                "Content thread: failed to load {}: {e}",
-                elidex_net::display_url(url)
-            );
-            let _ = channel.send(ContentToBrowser::NavigationFailed {
-                url: url.clone(),
-                error: format!("{e}"),
-            });
-            return None;
-        }
-    };
+    if elidex_navigation::document_scheme(url) == elidex_navigation::DocumentScheme::NoDocument {
+        return None;
+    }
+    let loaded = elidex_navigation::receive_document(url, None, &nh)
+        .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
+        .map(|accepted| {
+            elidex_navigation::publish_document(
+                accepted,
+                &nh,
+                elidex_plugin::SandboxingFlagSet::unsandboxed(),
+            )
+        });
+    let failed = loaded.as_ref().err().map(ToString::to_string);
     // Read the cell **after** the blocking load returns, so a resize that landed
     // during the load is observed by construction (the build's `innerWidth`/`@media`
     // see the real size, never the spawn-time snapshot). `build_seq` is the document's
@@ -690,27 +686,45 @@ fn load_initial_document(
     // Device facts (dppx / color-scheme) ride the same construction read (C3).
     let snapshot = viewport_cell.read();
     let (viewport, build_seq, build_facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
-    // Extract manifest URL before pipeline builder consumes LoadedDocument.
-    let manifest_url = loaded.manifest_url.clone();
     let font_db = std::sync::Arc::clone(elidex_text::FontDatabase::system());
-    let pipeline = crate::build_pipeline_from_loaded(
-        loaded,
-        nh,
-        font_db,
-        Some(cookie_jar),
-        Some(std::sync::Arc::clone(&web_storage)),
-        viewport,
-        snapshot.facts,
-        // Top-level document: no frame security (URL-derived origin).
-        None,
-        // Initial document load (not a traversal) → no `history.state` seed.
-        None,
-    );
+    // The manifest URL and the entry's URL are read before the builder consumes `loaded`.
+    let (pipeline, entry_url, manifest_url) = match loaded {
+        Ok(loaded) => {
+            let (entry_url, manifest_url) = (loaded.url.clone(), loaded.manifest_url.clone());
+            let pipeline = crate::build_pipeline_from_loaded(
+                loaded,
+                nh,
+                font_db,
+                Some(cookie_jar),
+                Some(std::sync::Arc::clone(&web_storage)),
+                viewport,
+                snapshot.facts,
+                // Top-level document: no frame security (URL-derived origin).
+                None,
+                // Initial document load (not a traversal) → no `history.state` seed.
+                None,
+            );
+            (pipeline, entry_url, manifest_url)
+        }
+        Err(e) => {
+            let pipeline = error_document(
+                NavigableFacts::top_level(),
+                LoadFailure::from(&e),
+                url.host_str(),
+                font_db,
+                nh,
+                std::sync::Arc::new(crate::create_css_property_registry()),
+                Some(cookie_jar),
+                viewport,
+                snapshot.facts,
+                crate::DocumentActivation::new(true),
+            );
+            (pipeline, url.clone(), None)
+        }
+    };
 
     let mut nav_controller = NavigationController::new();
-    if let Some(committed_url) = &pipeline.url {
-        nav_controller.push(committed_url.clone());
-    }
+    nav_controller.push(entry_url);
 
     let mut state = ContentState::new(
         channel,
@@ -734,6 +748,16 @@ fn load_initial_document(
     iframe::scan_initial_iframes(&mut state);
     state.re_render();
     state.notify_navigation();
+    if let Some(error) = failed {
+        eprintln!(
+            "Content thread: failed to load {}: {error}",
+            elidex_net::display_url(url)
+        );
+        state.notify_browser(ContentToBrowser::NavigationFailed {
+            url: url.clone(),
+            error,
+        });
+    }
     Some(state)
 }
 

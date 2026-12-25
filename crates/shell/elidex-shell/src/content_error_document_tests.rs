@@ -14,7 +14,7 @@ use elidex_script_session::HostDriver;
 use super::navigation::{handle_navigate, HistoryCursorOp};
 use super::test_support::{
     base, build_test_content_state_with_url, drain_browser, entity, eval, probe_attr, serve_page,
-    url,
+    test_web_storage, url,
 };
 use super::{event_handlers, message_dispatch, ContentState};
 use crate::ipc::{
@@ -289,6 +289,81 @@ fn traversals_around_an_error_document_make_requests() {
     assert_eq!(sent_requests(&network), [format!("GET {MISSING}")]);
     assert_eq!(error_text(&state.pipeline), NO_ANSWER);
     assert_eq!(state.nav_controller.current_index(), 2);
+}
+
+/// The first load of a tab.
+#[test]
+fn a_failed_first_load_gives_the_tab_an_error_document() {
+    let (browser, content) = crate::ipc::channel_pair();
+    let state = super::load_initial_document(
+        super::BrowserChannel::new(content, Box::new(|| {})),
+        Rc::new(NetworkHandle::mock_with_responses(Vec::new())),
+        std::sync::Arc::new(elidex_net::CookieJar::new()),
+        test_web_storage(),
+        &url(MISSING),
+        default_viewport(),
+    )
+    .expect("the tab has a document");
+
+    assert_eq!(error_text(&state.pipeline), NO_ANSWER);
+    assert_eq!(entries(&state), [MISSING]);
+    let sent = sent(&browser);
+    assert_eq!(sent.urls, [MISSING]);
+    assert_eq!(sent.failed, [MISSING]);
+}
+
+/// The first load of a tab at a URL without a document.
+#[test]
+fn a_first_load_without_a_document_sends_nothing() {
+    let (browser, content) = crate::ipc::channel_pair();
+    let state = super::load_initial_document(
+        super::BrowserChannel::new(content, Box::new(|| {})),
+        Rc::new(NetworkHandle::mock_with_responses(Vec::new())),
+        std::sync::Arc::new(elidex_net::CookieJar::new()),
+        test_web_storage(),
+        &url("mailto:x@example.com"),
+        default_viewport(),
+    );
+    assert!(state.is_none());
+    assert!(browser.try_recv().is_err());
+}
+
+fn default_viewport() -> std::sync::Arc<crate::ipc::ViewportCell> {
+    crate::ipc::ViewportCell::new(elidex_plugin::Size::new(
+        crate::DEFAULT_VIEWPORT_WIDTH,
+        crate::DEFAULT_VIEWPORT_HEIGHT,
+    ))
+}
+
+/// The content thread goes on after a failed first load, until `Shutdown`.
+#[test]
+fn the_thread_of_a_failed_first_load_runs_until_shutdown() {
+    let (browser, content) = crate::ipc::channel_pair();
+    let thread = super::spawn_content_thread_url(
+        content,
+        NetworkHandle::mock_with_responses(Vec::new()),
+        std::sync::Arc::new(elidex_net::CookieJar::new()),
+        test_web_storage(),
+        url(MISSING),
+        default_viewport(),
+        Box::new(|| {}),
+    );
+    // One failure is that of the first load, one that of the reload.
+    for _ in 0..2 {
+        loop {
+            match browser.recv_timeout(Duration::from_secs(20)) {
+                Ok(ContentToBrowser::NavigationFailed { url, .. }) => {
+                    assert_eq!(url.as_str(), MISSING);
+                    break;
+                }
+                Ok(_) => {}
+                Err(e) => panic!("the thread sent no failure: {e}"),
+            }
+        }
+        browser.send(BrowserToContent::Reload).unwrap();
+    }
+    browser.send(BrowserToContent::Shutdown).unwrap();
+    thread.join().unwrap();
 }
 
 /// A navigation that starts during the wait of a reload for the service worker, and
