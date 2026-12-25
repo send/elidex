@@ -315,7 +315,8 @@ fn try_load_iframe_entity(
         return;
     }
     state.iframes.remove_lazy_pending(entity);
-    // HTML §7.4.2.2 *navigate* step 25.1: a frame's navigation asks that frame only.
+    // HTML §7.4.2.2 *navigate* step 25.1 asks the frame's document and the documents in it.
+    // Frames in frames are not loaded (`#11-nested-iframe-loading`), so that is the frame alone.
     ask_frames_to_unload(&mut state.iframes, &state.pipeline.dom, &[entity]);
     let ctx = build_load_context(state, entity, &parent_origin, creator_base_url);
     let Some(entry) = load_iframe(source, &data, &ctx) else {
