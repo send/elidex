@@ -781,21 +781,19 @@ fn recycle_during_dispatch_is_safe_and_fires_no_stale_change() {
 #[test]
 fn same_document_mql_delivers_across_a_batch_rebind() {
     // R2-1 (Codex): the engine's BATCH-BIND model brackets every batch
-    // (script-exec / event-dispatch / frame-drain) with bind/unbind, bumping
-    // `bind_epoch` each time. So an MQL created in one batch
-    // (`eval(matchMedia + listener)`) MUST still deliver in a LATER batch
-    // (`set_media_environment` + `deliver_media_query_changes`) for the SAME
-    // document. Scoping on the document `Entity` (not the per-batch
-    // `bind_epoch`) makes this hold — an epoch filter would skip it (the R1
-    // regression this guards against).
+    // (script-exec / event-dispatch / frame-drain) with bind/unbind. So an MQL
+    // created in one batch (`eval(matchMedia + listener)`) MUST still deliver
+    // in a LATER batch (`set_media_environment` +
+    // `deliver_media_query_changes`) for the SAME document. The document
+    // `Entity` is the per-document identity; a bracket ending is not a
+    // document change.
     let mut vm = Vm::new();
     vm.install_host_data(HostData::new());
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();
 
-    // Batch 1: create the MQL + listener, then close the batch (unbind bumps
-    // `bind_epoch`).
+    // Batch 1: create the MQL + listener, then close the batch.
     #[allow(unsafe_code)]
     unsafe {
         vm.bind(&raw mut session, &raw mut dom, doc);
@@ -824,7 +822,7 @@ fn same_document_mql_delivers_across_a_batch_rebind() {
     assert!(
         eval_bool(&mut vm, "fired === 1;"),
         "an MQL created in an earlier batch must still deliver in a later batch \
-         for the SAME document (document-Entity scope, not per-batch bind_epoch)",
+         for the SAME document (document-Entity scope, not per batch)",
     );
     vm.unbind();
 }
@@ -838,11 +836,7 @@ fn retained_prior_document_mql_is_inert_in_a_different_document() {
     // MQL created in the new document fires normally.
     //
     // Two distinct document entities in ONE `EcsDom`, so their `Entity`s are
-    // provably different (no cross-`EcsDom`-world index aliasing — that edge is
-    // the deferred world_id concern).
-    // ⚠ SUPERSEDED 2026-06-30: world_id retracted → agent-scoped EcsDom World
-    // (PR #434 docs/plans/2026-06-agent-scoped-ecsdom-world.md §6); interim form
-    // unchanged until B1.
+    // provably different.
     let mut vm = Vm::new();
     vm.install_host_data(HostData::new());
     let mut session = SessionCore::new();

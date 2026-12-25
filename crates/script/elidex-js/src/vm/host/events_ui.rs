@@ -11,14 +11,14 @@
 //! ```
 //!
 //! Each subclass's prototype chains through `UIEvent.prototype → Event.prototype`.
-//! The first two payload keys are view and detail.
+//! All descendants inherit view and detail from UIEvent.prototype.
 //!
 //! Init-dict coercion follows Chrome's invocation order verified via a
 //! userland getter probe (matches the pattern established in
 //! [`super::events::parse_event_init`]).  Numeric fields use
 //! [`coerce::to_number`](crate::vm::coerce::to_number); boolean modifier flags use
 //! [`coerce::to_boolean`](crate::vm::coerce::to_boolean); relatedTarget / view accept only nullish
-//! values + Window (for `view`) or HostObject with a bound DOM entity
+//! values + Window (for `view`) or an EventTarget
 //! (for `relatedTarget`) — otherwise TypeError per WebIDL
 //! `EventTarget?` / `Window?` interface coercion.
 //!
@@ -31,6 +31,8 @@
 
 #![cfg(feature = "engine")]
 
+pub(super) mod attributes;
+use super::super::event_state::{MouseData, MouseExtra};
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
     PropertyValue, StringId, VmError,
@@ -132,7 +134,7 @@ fn resolve_related_target(vm: &VmInner, val: JsValue, interface: &str) -> Result
 pub(super) struct UIEventInit {
     pub(super) base: EventInit,
     pub(super) view: JsValue,
-    pub(super) detail: f64,
+    pub(super) detail: i32,
 }
 
 /// Parse the `view` + `detail` members of a UIEventInit (WebIDL §3.2).
@@ -144,9 +146,9 @@ fn parse_ui_members(
     ctx: &mut NativeContext<'_>,
     opts_id: Option<ObjectId>,
     interface: &str,
-) -> Result<(JsValue, f64), VmError> {
+) -> Result<(JsValue, i32), VmError> {
     let Some(opts_id) = opts_id else {
-        return Ok((JsValue::Null, 0.0));
+        return Ok((JsValue::Null, 0));
     };
     let view_val = ctx
         .vm
@@ -161,10 +163,10 @@ fn parse_ui_members(
     // `new UIEvent('x', {detail: NaN}).detail`; preserving NaN was the
     // pre-R3.4 behaviour.
     let detail = if let JsValue::Undefined = detail_val {
-        0.0
+        0
     } else {
         let n = super::super::coerce::to_number(ctx.vm, detail_val)?;
-        f64::from(super::super::coerce::f64_to_int32(n))
+        super::super::coerce::f64_to_int32(n)
     };
     Ok((view, detail))
 }
@@ -272,33 +274,12 @@ fn to_int16(n: f64) -> i16 {
     }
 }
 
-/// Result of parsing a `MouseEventInit` dictionary — the 13 own-data
-/// slot values that match the `mouse_event_constructed` shape transition
-/// chain, plus `related_target` returned separately so the caller can
-/// GC-root it across event allocation (the `Object` flavoured slot may
-/// reference a freshly-created element wrapper that isn't yet
-/// reachable).
+/// The wrapper stays on the VM side of the constructor boundary.
 pub(super) struct MouseEventMembers {
-    /// Element wrapper or `null` — also embedded in `slots` at the
-    /// `relatedTarget` position; returned separately so the caller can
-    /// `push_temp_root` it before `build_ui_event_instance` allocates.
     pub(super) related_target: JsValue,
-    /// 13 slots: screenX, screenY, clientX, clientY, ctrlKey, shiftKey,
-    /// altKey, metaKey, button, buttons, relatedTarget, movementX,
-    /// movementY.  Order MUST match the `mouse_event_constructed` shape
-    /// transition chain in `build_precomputed_event_shapes`.
-    pub(super) slots: Vec<PropertyValue>,
+    pub(super) base: elidex_plugin::MouseEventInit,
 }
 
-/// Parse a MouseEventInit dictionary into the 13 own-data slot values
-/// expected by the `mouse_event_constructed` shape.  Shared by
-/// MouseEvent and WheelEvent constructors (WheelEvent extends
-/// MouseEvent — same 13-key prefix, then 4 wheel-specific slots).
-///
-/// Slot order matches the shape transition chain so the resulting
-/// `slots` Vec can be appended to the UIEvent prefix and handed to
-/// `build_ui_event_instance` directly (or extended with descendant-
-/// specific values, as WheelEvent does with its 4 delta slots).
 #[allow(clippy::similar_names)] // button/buttons + movement_x/y_raw mirror spec field names.
 pub(super) fn parse_mouse_event_members(
     ctx: &mut NativeContext<'_>,
@@ -330,9 +311,9 @@ pub(super) fn parse_mouse_event_members(
         let client_x = read_number(ctx, opts_id, k_client_x, 0.0)?;
         let client_y = read_number(ctx, opts_id, k_client_y, 0.0)?;
         let button_num = read_number(ctx, opts_id, k_button, 0.0)?;
-        let button = f64::from(to_int16(button_num));
+        let button = to_int16(button_num);
         let buttons_num = read_number(ctx, opts_id, k_buttons, 0.0)?;
-        let buttons = f64::from(super::super::coerce::f64_to_uint16(buttons_num));
+        let buttons = super::super::coerce::f64_to_uint16(buttons_num);
         let related_raw = ctx
             .vm
             .get_property_value(opts_id, PropertyKey::String(k_related))?;
@@ -344,10 +325,13 @@ pub(super) fn parse_mouse_event_members(
         // in its `relatedTarget` brand-error message too because the
         // member is inherited from `MouseEventInit`.
         let related_target = resolve_related_target(ctx.vm, related_raw, "MouseEvent")?;
-        let movement_x_raw = read_number(ctx, opts_id, k_movement_x, 0.0)?;
-        let movement_y_raw = read_number(ctx, opts_id, k_movement_y, 0.0)?;
-        let movement_x = f64::from(super::super::coerce::f64_to_int32(movement_x_raw));
-        let movement_y = f64::from(super::super::coerce::f64_to_int32(movement_y_raw));
+        // Later dictionary getters may run script and trigger GC.
+        let mut root = ctx.vm.push_temp_root(related_target);
+        let ctx = &mut NativeContext::new_call(&mut root);
+        let movement_x =
+            super::super::coerce::f64_to_int32(read_number(ctx, opts_id, k_movement_x, 0.0)?);
+        let movement_y =
+            super::super::coerce::f64_to_int32(read_number(ctx, opts_id, k_movement_y, 0.0)?);
         (
             screen_x,
             screen_y,
@@ -360,27 +344,25 @@ pub(super) fn parse_mouse_event_members(
             movement_y,
         )
     } else {
-        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, JsValue::Null, 0.0, 0.0)
+        (0.0, 0.0, 0.0, 0.0, 0, 0, JsValue::Null, 0, 0)
     };
     let [ctrl, shift, alt, meta] = modifiers;
-    let slots = vec![
-        PropertyValue::Data(JsValue::Number(screen_x)),
-        PropertyValue::Data(JsValue::Number(screen_y)),
-        PropertyValue::Data(JsValue::Number(client_x)),
-        PropertyValue::Data(JsValue::Number(client_y)),
-        PropertyValue::Data(JsValue::Boolean(ctrl)),
-        PropertyValue::Data(JsValue::Boolean(shift)),
-        PropertyValue::Data(JsValue::Boolean(alt)),
-        PropertyValue::Data(JsValue::Boolean(meta)),
-        PropertyValue::Data(JsValue::Number(button)),
-        PropertyValue::Data(JsValue::Number(buttons)),
-        PropertyValue::Data(related_target),
-        PropertyValue::Data(JsValue::Number(movement_x)),
-        PropertyValue::Data(JsValue::Number(movement_y)),
-    ];
     Ok(MouseEventMembers {
         related_target,
-        slots,
+        base: elidex_plugin::MouseEventInit {
+            screen_x,
+            screen_y,
+            client_x,
+            client_y,
+            button,
+            buttons,
+            movement_x,
+            movement_y,
+            ctrl_key: ctrl,
+            shift_key: shift,
+            alt_key: alt,
+            meta_key: meta,
+        },
     })
 }
 
@@ -407,6 +389,7 @@ impl VmInner {
             extensible: true,
         });
         self.ui_event_prototype = Some(proto_id);
+        attributes::install_ui(self, proto_id);
 
         install_ctor(
             self,
@@ -425,7 +408,10 @@ impl VmInner {
             "MouseEvent",
             native_mouse_event_constructor,
             self.well_known.mouse_event_global,
-            |vm, id| vm.mouse_event_prototype = Some(id),
+            |vm, id| {
+                vm.mouse_event_prototype = Some(id);
+                attributes::install_mouse(vm, id);
+            },
         );
     }
 
@@ -447,7 +433,10 @@ impl VmInner {
             "FocusEvent",
             native_focus_event_constructor,
             self.well_known.focus_event_global,
-            |vm, id| vm.focus_event_prototype = Some(id),
+            |vm, id| {
+                vm.focus_event_prototype = Some(id);
+                attributes::install_focus(vm, id);
+            },
         );
     }
 
@@ -487,7 +476,7 @@ impl VmInner {
     }
 
     /// Shared post-construction path for every UIEvent-family ctor.
-    /// Prepend view and detail to the descendant payload.
+    /// Initialize inherited attributes before returning the new object.
     #[allow(clippy::too_many_arguments)] // UIEvent surface = base event params + view/detail + descendant proto + slots + mode; non-collapsible
     pub(super) fn build_ui_event_instance(
         &mut self,
@@ -499,14 +488,32 @@ impl VmInner {
         variant_slots: Vec<PropertyValue>,
         mode: super::super::value::CallMode,
     ) -> ObjectId {
-        // `view` / `detail` precede the descendant's own slots (matches
-        // the shape chain `core → +view → +detail → +<variant keys>`).
-        let mut payload = Vec::with_capacity(2 + variant_slots.len());
-        payload.push(PropertyValue::Data(init.view));
-        payload.push(PropertyValue::Data(JsValue::Number(init.detail)));
-        payload.extend(variant_slots);
-        // Construct preserves the supplied receiver prototype for subclasses.
-        self.create_fresh_event_object(this, type_sid, init.base, shape_id, payload, false, mode)
+        let id = self.create_fresh_event_object(
+            this,
+            type_sid,
+            init.base,
+            shape_id,
+            variant_slots,
+            false,
+            mode,
+        );
+        let state = self.event_state_mut(id);
+        state.view = init.view;
+        state.detail = crate::vm::event_state::EventDetail::Ui(elidex_plugin::UiEventData {
+            detail: init.detail,
+        });
+        id
+    }
+
+    pub(super) fn seed_mouse(
+        &mut self,
+        id: ObjectId,
+        base: elidex_plugin::MouseEventInit,
+        extra: MouseExtra,
+        related: JsValue,
+    ) {
+        self.event_state_mut(id).mouse = Some(Box::new(MouseData { base, extra }));
+        self.seed_related_target(id, related);
     }
 }
 
@@ -596,16 +603,8 @@ fn native_mouse_event_constructor(
     let mouse_proto = g
         .mouse_event_prototype
         .expect("MouseEvent.prototype must be registered before native_mouse_event_constructor");
-    let id = g.build_ui_event_instance(
-        this,
-        type_sid,
-        ui,
-        shape_id,
-        mouse_proto,
-        members.slots,
-        mode,
-    );
-    g.seed_related_target(id, members.related_target);
+    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, mouse_proto, Vec::new(), mode);
+    g.seed_mouse(id, members.base, MouseExtra::None, members.related_target);
     drop(g);
     Ok(JsValue::Object(id))
 }
@@ -702,12 +701,11 @@ fn native_focus_event_constructor(
         .as_ref()
         .expect("precomputed_event_shapes missing")
         .focus_event_constructed;
-    let slots = vec![PropertyValue::Data(related_target)];
     let mut g = ctx.vm.push_temp_root(related_target);
     let focus_proto = g
         .focus_event_prototype
         .expect("FocusEvent.prototype must be registered before native_focus_event_constructor");
-    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, focus_proto, slots, mode);
+    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, focus_proto, Vec::new(), mode);
     g.seed_related_target(id, related_target);
     drop(g);
     Ok(JsValue::Object(id))

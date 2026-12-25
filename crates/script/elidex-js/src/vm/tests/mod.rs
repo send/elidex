@@ -294,6 +294,7 @@ mod tests_window_open_modals;
 mod tests_with_call_mode;
 mod tests_worker;
 mod tests_worker_parent;
+mod tests_world_binding;
 mod tests_wrapper_coercion;
 mod tests_wrapper_intern;
 

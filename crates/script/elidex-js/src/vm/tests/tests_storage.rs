@@ -510,14 +510,12 @@ fn storage_session_cleared_on_unbind() {
     assert_eq!(vm.inner.strings.get_utf8(sid), "v");
     vm.unbind();
 
-    // Rebind to a fresh DOM with a fresh document — sessionStorage
-    // should be empty per `Vm::unbind`'s clear.
-    let mut next_session = SessionCore::new();
-    let mut next_world = EcsDom::new();
-    let next_doc = build_doc(&mut next_world);
+    // Asserts a known defect, `#11-session-storage-cleared-per-turn`: in one
+    // document the value must survive. That slot's PR flips this expectation
+    // to `v`.
     #[allow(unsafe_code)]
     unsafe {
-        bind_vm(&mut vm, &mut next_session, &mut next_world, next_doc);
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
     let after = vm.eval("String(sessionStorage.getItem('k'));").unwrap();
     let JsValue::String(asid) = after else {
@@ -557,9 +555,7 @@ fn storage_pre_install_host_data_constructor_no_panic() {
 }
 
 #[test]
-fn storage_get_item_post_unbind_returns_null() {
-    // Retained `localStorage` reference after unbind: methods
-    // silently return `null` / `undefined` instead of panicking.
+fn a_retained_storage_reads_and_writes_in_the_next_bracket() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -572,26 +568,19 @@ fn storage_get_item_post_unbind_returns_null() {
         .unwrap();
     vm.unbind();
 
-    // Rebind fresh so eval can run, but call into the retained
-    // reference whose stored key is gone (sessionStorage cleared,
-    // and instance cache cleared so .savedLs's brand survives but
-    // the per-VM session_storage is empty).
-    let mut next_session = SessionCore::new();
-    let mut next_world = EcsDom::new();
-    let next_doc = build_doc(&mut next_world);
+    // The retained reference keeps working in the next bracket, although the
+    // cached instance behind `localStorage` was dropped at `unbind`.
     #[allow(unsafe_code)]
     unsafe {
-        bind_vm(&mut vm, &mut next_session, &mut next_world, next_doc);
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
+    vm.eval("savedLs.getItem('k');")
+        .expect("retained reference must not throw post-unbind");
     let out = vm
-        .eval("typeof savedLs.getItem('k');")
+        .eval("savedLs.setItem('n', 'w'); savedLs.getItem('n');")
         .expect("retained reference must not throw post-unbind");
     let JsValue::String(sid) = out else { panic!() };
-    // Either "string" (rebound localStorage data via brand check) or
-    // an unbound short-circuit; both are acceptable post-unbind
-    // contracts.  The point: no panic.
-    let s = vm.inner.strings.get_utf8(sid);
-    assert!(s == "object" || s == "string", "got: {s}");
+    assert_eq!(vm.inner.strings.get_utf8(sid), "w");
     vm.unbind();
 }
 

@@ -54,15 +54,10 @@
 //! scrub (unlike `localStorage`, which clears on unbind for cross-ORIGIN
 //! data-leak safety). A script that retains `screen` across an actual navigation
 //! still reads the current `ViewportState` (the `Screen` interface, CSSOM-View
-//! §4.3, defines no not-fully-active step — unlike `visualViewport` §12.1);
-//! resetting wrapper
-//! identity on a cross-DOM navigation is the world-id discriminator's job
-//! (`#11-wrapper-cache-cross-dom-discriminator`), shared by every payload-free
-//! cached singleton (`localStorage` / `subtleCrypto` / `visualViewport`), not a
-//! Screen-only patch (One-issue-one-way).
-//! ⚠ SUPERSEDED 2026-06-30: world_id retracted → agent-scoped EcsDom World
-//! (PR #434 `docs/plans/2026-06-agent-scoped-ecsdom-world.md` §6); interim form
-//! unchanged until B1.
+//! §4.3, defines no not-fully-active step — unlike `visualViewport` §12.1).
+//! The singleton survives brackets because the document continues; a new
+//! document in another World has a new `Vm` (the wrapper-lifetime taxonomy in
+//! `vm/lifecycle.rs`).
 
 #![cfg(feature = "engine")]
 

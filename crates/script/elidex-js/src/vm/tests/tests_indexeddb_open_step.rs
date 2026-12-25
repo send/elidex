@@ -13,7 +13,7 @@ use super::super::Vm;
 use super::helpers::{arm_gc_at_alloc, armed_gc_fired};
 use super::tests_indexeddb_common::{
     announced, backend, call_logged, call_only, create_version, finish, hold_backend,
-    install_backend, open_stores, run_logged, sweep_allocations, with_bound, with_vm,
+    install_backend, open_stores, run_logged, sweep_allocations, with_bound, with_vm, Page,
 };
 use elidex_indexeddb::scheduling::ConnQueueStage;
 use elidex_indexeddb::{IdbBackend, IdbKey};
@@ -277,9 +277,9 @@ fn x32_the_deletion_of_an_absent_database_does_not_wait() {
 /// asked for still happens (§5.3 step 11; at that moment: VM-defined).
 /// `script` runs in a microtask after which no task runs, and `started` says
 /// whether to run the start of the transaction on `a` that precedes it.
-fn unbind_with_waiting(started: bool, script: &str) -> (Vm, Rc<IdbBackend>) {
-    let mut vm = Vm::new();
-    let backend = with_bound(&mut vm, |vm| {
+fn unbind_with_waiting(started: bool, script: &str) -> (Page, Vm, Rc<IdbBackend>) {
+    let (mut page, mut vm) = (Page::new(), Vm::new());
+    let backend = page.with_bound(&mut vm, |vm| {
         let backend = install_backend(vm);
         open_stores(vm, "a", "'s'");
         create_version(&backend, "b", 1);
@@ -316,7 +316,7 @@ fn unbind_with_waiting(started: bool, script: &str) -> (Vm, Rc<IdbBackend>) {
         backend
     });
     assert!(backend.conn().is_autocommit(), "rolled back");
-    (vm, backend)
+    (page, vm, backend)
 }
 
 /// Whether the record that [`unbind_with_waiting`] puts is there.
@@ -332,18 +332,18 @@ const DELETE_B: &str = "watch('delete', indexedDB.deleteDatabase('b'));";
 /// X33 (i), (v), (vi).
 #[test]
 fn x33_a_waiting_deletion_happens_at_unbind() {
-    let (mut vm, backend) = unbind_with_waiting(false, DELETE_B);
+    let (mut page, mut vm, backend) = unbind_with_waiting(false, DELETE_B);
     assert_eq!(backend.get_version("b").unwrap(), None);
     assert_eq!(backend.get_version("a").unwrap(), Some(1));
     assert_eq!(announced(&mut vm), [("b".to_owned(), 1, None)]);
-    with_bound(&mut vm, |vm| assert_eq!(finish(vm), "", "no event"));
+    page.with_bound(&mut vm, |vm| assert_eq!(finish(vm), "", "no event"));
 }
 
 /// X33 (ii): the open transaction is rolled back first, which would take the
 /// deletion with it; and the deletion comes before the requests are dropped.
 #[test]
 fn x33_a_waiting_deletion_happens_after_the_rollback() {
-    let (_vm, backend) = unbind_with_waiting(true, DELETE_B);
+    let (_page, _vm, backend) = unbind_with_waiting(true, DELETE_B);
     assert_eq!(backend.get_version("b").unwrap(), None);
     assert!(!stored(&backend));
 }
@@ -351,9 +351,9 @@ fn x33_a_waiting_deletion_happens_after_the_rollback() {
 /// X33 (iii): the same, of the database that the transaction is on.
 #[test]
 fn x33_a_waiting_deletion_of_the_transactions_own_database() {
-    let (mut vm, backend) = unbind_with_waiting(true, "indexedDB.deleteDatabase('a');");
+    let (mut page, mut vm, backend) = unbind_with_waiting(true, "indexedDB.deleteDatabase('a');");
     assert_eq!(backend.get_version("a").unwrap(), None);
-    with_bound(&mut vm, |vm| {
+    page.with_bound(&mut vm, |vm| {
         vm.install_idb_backend(backend);
         let log = run_logged(vm, "watch('open', indexedDB.open('a', 1));");
         assert_eq!(log, "open:upgradeneeded 0,open:success");
@@ -364,7 +364,7 @@ fn x33_a_waiting_deletion_of_the_transactions_own_database() {
 /// that is not decided yet nor one whose upgrade has not started.
 #[test]
 fn x33_a_waiting_open_is_dropped_at_unbind() {
-    let (mut vm, backend) = unbind_with_waiting(
+    let (mut page, mut vm, backend) = unbind_with_waiting(
         true,
         "watch('delete', indexedDB.deleteDatabase('c'));
          watch('0', indexedDB.deleteDatabase('b'));
@@ -374,7 +374,7 @@ fn x33_a_waiting_open_is_dropped_at_unbind() {
     for name in ["b", "c", "d"] {
         assert_eq!(backend.get_version(name).unwrap(), None, "{name}");
     }
-    with_bound(&mut vm, |vm| assert_eq!(finish(vm), "", "no event"));
+    page.with_bound(&mut vm, |vm| assert_eq!(finish(vm), "", "no event"));
 }
 
 /// X33 (vii): the `versionchange` goes to the origin of the call, also for a

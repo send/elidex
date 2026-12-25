@@ -779,9 +779,8 @@ fn removed_attr_stays_detached_after_same_name_set() {
 
 // ---------------------------------------------------------------------------
 // R2 #3 regression — `Vm::unbind` must clear the Entity-keyed
-// `attr_wrapper_cache` so a rebind to a fresh `EcsDom::new()` cannot
-// resolve through a previous DOM's cached Attr wrapper (the two
-// worlds share entity-index space).
+// `attr_wrapper_cache` (the `Attr` rows are per-bracket until
+// `#11-dom-api-attr-entity-model-unification`).
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -813,7 +812,7 @@ fn attr_wrapper_cache_cleared_on_unbind() {
     assert_eq!(
         count_wrapper_kind(&vm, WrapperKind::Attr),
         0,
-        "Attr wrappers must be cleared after unbind to avoid cross-DOM aliasing"
+        "Attr wrappers must be cleared after unbind"
     );
     assert_eq!(
         count_wrapper_kind(&vm, WrapperKind::ClassList),
@@ -831,8 +830,8 @@ fn attr_wrapper_cache_cleared_on_unbind() {
 // PR178 R3 regression — `Vm::unbind` must clear the T2a-slot
 // per-attr DOMTokenList wrapper caches (`rel_list_wrapper_cache` /
 // `link_rel_list_wrapper_cache` / `link_sizes_wrapper_cache`) for the
-// same cross-DOM Entity-index aliasing reason as `attr_wrapper_cache`
-// / `class_list_wrapper_cache` / `dataset_wrapper_cache`.
+// same reason as `attr_wrapper_cache` / `class_list_wrapper_cache` /
+// `dataset_wrapper_cache`.
 // ---------------------------------------------------------------------------
 
 #[test]

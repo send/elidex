@@ -254,7 +254,7 @@ fn a_frame_in_a_thread_takes_the_secure_context_of_the_top_level() {
         assert!(event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
         seen = probe_attr(&state.pipeline, "log", "data-seen").unwrap();
     }
-    state.iframes.shutdown_all();
+    state.iframes.destroy_all();
     assert_eq!(seen, "SecurityError");
 }
 

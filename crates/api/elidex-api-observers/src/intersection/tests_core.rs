@@ -135,6 +135,8 @@ fn clear_root_entities_scrubs_explicit_roots_only() {
     // would alias an unrelated entity in the rebound DOM (worlds share
     // index space).  `clear_root_entities` reverts those to `None`
     // (implicit viewport) without touching the rest of the config.
+    // (No bind reaches another DOM since `WorldBinding`; child C3 of
+    // `#11-unbind-clears-held-object-state` removes this clear.)
     let mut dom = EcsDom::new();
     let explicit_root = elem(&mut dom, "div");
 

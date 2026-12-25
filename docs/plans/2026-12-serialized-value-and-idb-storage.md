@@ -799,7 +799,7 @@ missing mandatory field, a RegExp source that does not compile.
 - **Untrusted input.** Every count is checked against the bytes that remain, by the least size of one item, before
   anything is allocated, so memory is bounded by the input: at most 3 × M + 4 × `size_of::<&[u16]>()` bytes per input
   byte, plus a constant. M is the largest of `size_of` over the least encoded size, taken over `Node` (1 byte), `Str`
-  (1), `Value` (1), a `Value` with its boxed `BigInt` (2), `(StrId, Value)` (2), `(u32, Value)` (2), `(Value, Value)`
+  (1), `Value` (1), a `Value` or a `Node` with its boxed `BigInt` (2), `(StrId, Value)` (2), `(u32, Value)` (2), `(Value, Value)`
   (2), `(StrId, u8, Value)` (3), `(StrId, Field)` (2); 3 covers a shared `Vec` that grows with old and new alive; the
   second term is the validation's sets of names and strings. The test (§5.1) computes it from `size_of` (*not run*).
   The `length` of an Array allocates nothing. The decoder has no recursion, no indexing without a bound check, no

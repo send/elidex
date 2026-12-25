@@ -121,21 +121,14 @@ pub(crate) struct MediaQueryEntry {
     /// is inert for the new document's pass.
     ///
     /// This is the **document `Entity`** (the canonical per-document
-    /// identity, the per-document-entity precedent), NOT
-    /// `bind_epoch`: the engine's BATCH-BIND model (`HostDriver`) brackets
-    /// *every* batch (script-exec / event-dispatch / frame-drain) with
-    /// `bind`/`unbind`, bumping `bind_epoch` each time, so `bind_epoch`
-    /// distinguishes *batches*, not *documents* — filtering on it would skip
-    /// an MQL the moment its creating batch ends (the common
-    /// `matchMedia`-then-later-`deliver` flow; Codex R2). `None` only for an
+    /// identity, the per-document-entity precedent): the document `Entity` is
+    /// the per-document identity; a bracket ending is not a document change,
+    /// so an MQL still delivers in a later batch than the one that made it (the
+    /// common `matchMedia`-then-later-`deliver` flow). `None` only for an
     /// MQL created while unbound (no document — reachable from `matchMedia`
     /// in the unbound unit-test harness, never in the bound batch model),
-    /// which then matches no delivery document. The cross-`EcsDom`-world
-    /// `Entity`-aliasing edge is the same deferred concern as the wrapper
-    /// caches (`#11-wrapper-cache-cross-dom-discriminator` / world_id).
-    /// ⚠ SUPERSEDED 2026-06-30: world_id retracted → agent-scoped EcsDom World
-    /// (PR #434 `docs/plans/2026-06-agent-scoped-ecsdom-world.md` §6); interim
-    /// form unchanged until B1.
+    /// which then matches no delivery document. The comparison never spans two
+    /// Worlds: a `Vm` is refused at a bind to another (`WorldBinding`).
     pub(crate) document: Option<Entity>,
 }
 
@@ -150,12 +143,8 @@ impl MediaQueryEntry {
     /// unbound VM (`None`) delivers to nothing; an MQL created while unbound
     /// (`document == None`) is never deliverable once a real document binds.
     ///
-    /// Same-`EcsDom` `Entity` identity only — the cross-`EcsDom` raw-`Entity`
-    /// aliasing (`Vm::unbind`'s note; `MediaQueryEntry::document` doc) is this
-    /// pass's pre-existing exposure. ⚠ SUPERSEDED 2026-06-30: dissolved by B1
-    /// (agent-scoped `EcsDom` World, PR #434) not a world_id discriminator — a
-    /// `Vm` is bound to one world for life, so this compare never spans two
-    /// worlds. See `MediaQueryEntry::keepalive_worthy`.
+    /// The comparison is between entities of one World: a `Vm` is refused at a
+    /// bind to another (`WorldBinding`).
     pub(crate) fn deliverable_to(&self, current_document: Option<Entity>) -> bool {
         current_document.is_some() && self.document == current_document
     }
@@ -176,18 +165,10 @@ impl MediaQueryEntry {
     /// every `document`-tagged MQL (`document.is_some()`); an unbound-created MQL
     /// (`document == None`) is never deliverable and is collected.
     ///
-    /// The one case it CANNOT resolve while unbound: a same-`EcsDom` rebind
-    /// (keep — correct) vs a cross-`EcsDom` rebind whose `Entity` indices collide
-    /// (should collect). ⚠ SUPERSEDED 2026-06-30 (resolves Codex R6): dissolved
-    /// by B1 (agent-scoped `EcsDom` World, PR #434,
-    /// `docs/plans/2026-06-agent-scoped-ecsdom-world.md`), NOT world identity and
-    /// NOT a nav-scrub gate. Under B1 a `Vm` never rebinds across worlds —
-    /// navigation allocates a NEW `Vm` (not a cross-world rebind) and same-agent
-    /// frames share ONE World+`Vm` (1-agent=1-World), so the cross-`EcsDom`
-    /// rebind does not occur in production; within one world hecs `generation`
-    /// handles staleness. Reachable only via the unbound-rebind unit harness
-    /// today (non-production; `deliver` stays boa-driven until the S5-6 flip),
-    /// where it is inert.
+    /// While unbound it cannot tell whether the next bracket is for the same
+    /// document, and it need not tell Worlds apart: a `Vm` is refused at a
+    /// bind to another (`WorldBinding`), and within one World the entity's
+    /// generation handles staleness.
     pub(crate) fn keepalive_worthy(&self, current_document: Option<Entity>) -> bool {
         self.document.is_some()
             && (current_document.is_none() || self.deliverable_to(current_document))
@@ -423,11 +404,9 @@ impl VmInner {
         // unbind (DOM-free), so it can hold MQLs from a *prior* document; each
         // entry's `document` (the creating document's `Entity`) is matched
         // against the currently-bound document so a retained prior-document MQL
-        // is inert. The document `Entity` — NOT `bind_epoch` — is the
-        // per-document identity: the BATCH-BIND model bumps `bind_epoch` on
-        // every batch boundary (script-exec / event-dispatch / frame-drain), so
-        // an epoch filter would skip an MQL as soon as its creating batch ended
-        // (Codex R2). `is_bound` passed above, so `host_data` is `Some`.
+        // is inert. The document `Entity` is the per-document identity; a
+        // bracket ending is not a document change. `is_bound` passed above, so
+        // `host_data` is `Some`.
         let current_document = self
             .host_data
             .as_deref()

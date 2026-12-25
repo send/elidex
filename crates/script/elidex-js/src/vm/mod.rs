@@ -366,8 +366,8 @@ pub(crate) struct VmInner {
     /// accessor replacing the boa runtime's `ConsoleOutput` capture); oldest
     /// entries drop first once [`natives::CONSOLE_CAPTURE_LIMIT`] is reached.
     ///
-    /// **Deliberately NOT cleared on [`Vm::unbind`]** (unlike the cross-DOM
-    /// identity caches unbind clears): under the batch-bind model, `unbind`
+    /// **Deliberately NOT cleared on [`Vm::unbind`]** (unlike the identity
+    /// caches unbind clears): under the batch-bind model, `unbind`
     /// closes every batch bracket — a per-TURN boundary, not a navigation —
     /// and the B26 oracle reads the buffer AFTER the bracket closes (the
     /// same drain-after-bracket standing as the S5-6a `pending_*` queues).
@@ -821,12 +821,9 @@ pub(crate) struct VmInner {
     /// **survives `Vm::unbind`**: `unbind` closes every batch (BATCH-BIND model),
     /// not only a navigation, so clearing here would break `screen === screen`
     /// across batches; `Screen` is a payload-free device-fact reader with no
-    /// per-origin / per-document state to scrub. Cross-DOM identity reset on a
-    /// navigation is the world-id discriminator's job
-    /// (`#11-wrapper-cache-cross-dom-discriminator`). S5-2.
-    /// ⚠ SUPERSEDED 2026-06-30: world_id retracted → agent-scoped EcsDom World
-    /// (PR #434 `docs/plans/2026-06-agent-scoped-ecsdom-world.md` §6); interim
-    /// form unchanged until B1.
+    /// per-origin / per-document state to scrub. It survives brackets because
+    /// the document continues; a new document in another World has a new `Vm`
+    /// (the wrapper-lifetime taxonomy in `vm/lifecycle.rs`). S5-2.
     #[cfg(feature = "engine")]
     pub(crate) screen_instance: Option<ObjectId>,
     /// The `Location` object the Window's `location` getter returns. A realm
@@ -854,12 +851,10 @@ pub(crate) struct VmInner {
     /// here would break `visualViewport === visualViewport` across batches AND
     /// drop a `resize` listener registered in an earlier batch (the next
     /// frame-drain producer would fire at a fresh, listener-less singleton — Codex
-    /// R4-B). Payload-free device-fact reader, no per-origin / per-document state;
-    /// cross-DOM reset on a navigation is world-id's job
-    /// (`#11-wrapper-cache-cross-dom-discriminator`). S5-2.
-    /// ⚠ SUPERSEDED 2026-06-30: world_id retracted → agent-scoped EcsDom World
-    /// (PR #434 `docs/plans/2026-06-agent-scoped-ecsdom-world.md` §6); interim
-    /// form unchanged until B1.
+    /// R4-B). Payload-free device-fact reader, no per-origin / per-document state:
+    /// it survives brackets because the document continues; a new document in
+    /// another World has a new `Vm` (the wrapper-lifetime taxonomy in
+    /// `vm/lifecycle.rs`). S5-2.
     #[cfg(feature = "engine")]
     pub(crate) visual_viewport_instance: Option<ObjectId>,
     /// The size prior the `VisualViewport` event producer
@@ -1411,9 +1406,9 @@ pub(crate) struct VmInner {
     /// binds to no DOM entity / browsing-context resource), matching
     /// `abort_signal_states`; but a survivor belongs to its creating
     /// document, so `deliver_media_query_changes` filters by the entry's
-    /// `document` `Entity` (NOT `bind_epoch` — a per-batch counter under the
-    /// BATCH-BIND model; Codex R2) — a retained MQL is inert for a *foreign*
-    /// document's report-changes pass.
+    /// `document` `Entity` (the document `Entity` is the per-document identity;
+    /// a bracket ending is not a document change) — a retained MQL is inert
+    /// for a *foreign* document's report-changes pass.
     #[cfg(feature = "engine")]
     pub(crate) media_query_list_registry: HashMap<ObjectId, host::media_query::MediaQueryEntry>,
     /// Monotonic source for [`MediaQueryEntry::seq`](host::media_query::MediaQueryEntry::seq) — the recycle-immune
@@ -1509,22 +1504,10 @@ pub(crate) struct VmInner {
     /// `register_custom_event_global` during `register_globals`.
     #[cfg(feature = "engine")]
     pub(crate) custom_event_prototype: Option<ObjectId>,
-    /// `UIEvent.prototype` (UI Events §3.1).  Chains to
-    /// [`Self::event_prototype`].  `view` / `detail` are own-data slots on
-    /// every UIEvent-family instance (constructed via `new UIEvent` or
-    /// any descendant ctor), kept in shape slot 9 / 10 so reads hit
-    /// the own-property fast path.  `UIEvent.prototype` itself carries
-    /// no instance state — it's the chain anchor for MouseEvent /
-    /// KeyboardEvent / FocusEvent / InputEvent.  `None` until
-    /// `register_ui_event_global()` runs during `register_globals()`.
+    /// `UIEvent.prototype`. Declares the view and detail getters.
     #[cfg(feature = "engine")]
     pub(crate) ui_event_prototype: Option<ObjectId>,
-    /// `MouseEvent.prototype` (UI Events §5.1).  Chains to
-    /// [`Self::ui_event_prototype`].  MouseEvent instances have `view` /
-    /// `detail` + 13 mouse-specific slots (clientX/Y, button, buttons,
-    /// altKey/ctrlKey/metaKey/shiftKey, screenX/Y, movementX/Y,
-    /// relatedTarget) as own-data, matching WebIDL `[Unforgeable]`
-    /// reflection.  `None` until `register_mouse_event_global()` runs.
+    /// `MouseEvent.prototype`. Declares coordinate, modifier, button and relatedTarget getters.
     #[cfg(feature = "engine")]
     pub(crate) mouse_event_prototype: Option<ObjectId>,
     /// `KeyboardEvent.prototype` (UI Events §7.1).  Chains to
@@ -1534,8 +1517,7 @@ pub(crate) struct VmInner {
     /// `register_keyboard_event_global()` runs.
     #[cfg(feature = "engine")]
     pub(crate) keyboard_event_prototype: Option<ObjectId>,
-    /// `FocusEvent.prototype` (UI Events §6.1).  Chains to
-    /// [`Self::ui_event_prototype`].  Adds `relatedTarget` own-data slot.
+    /// `FocusEvent.prototype`. Declares its own relatedTarget getter.
     #[cfg(feature = "engine")]
     pub(crate) focus_event_prototype: Option<ObjectId>,
     /// `InputEvent.prototype` (UI Events §8.1).  Chains to
@@ -1620,10 +1602,7 @@ pub(crate) struct VmInner {
     /// `message` shape).
     #[cfg(feature = "engine")]
     pub(crate) message_event_prototype: Option<ObjectId>,
-    /// `WheelEvent.prototype` (UI Events §5.5).  Chains to
-    /// [`Self::mouse_event_prototype`].  Adds `deltaX` / `deltaY` / `deltaZ` /
-    /// `deltaMode` own-data slots beyond the MouseEvent base, plus
-    /// DOM_DELTA_* constants installed as static fields on the prototype.
+    /// `WheelEvent.prototype`. Declares delta getters and DOM_DELTA_* constants.
     #[cfg(feature = "engine")]
     pub(crate) wheel_event_prototype: Option<ObjectId>,
     /// `PageTransitionEvent.prototype` (HTML §7.10.1.7.4).  Chains to
@@ -1632,16 +1611,10 @@ pub(crate) struct VmInner {
     #[cfg(feature = "engine")]
     pub(crate) page_transition_event_prototype: Option<ObjectId>,
     // -- D-9 events-modern-input (slot #11-events-modern-input) --
-    /// `PointerEvent.prototype` (UI Events Pointer §6).  Chains to
-    /// [`Self::mouse_event_prototype`].  Adds 12 own-data slots (pointerId
-    /// / width / height / pressure / tangentialPressure / tiltX /
-    /// tiltY / twist / altitudeAngle / azimuthAngle / pointerType /
-    /// isPrimary), plus `getCoalescedEvents()` / `getPredictedEvents()`
-    /// stub methods that return fresh empty Arrays per call.
+    /// `PointerEvent.prototype`. Declares pointer getters and the coalesced and predicted event methods.
     #[cfg(feature = "engine")]
     pub(crate) pointer_event_prototype: Option<ObjectId>,
-    /// `DragEvent.prototype` (HTML DnD §6.4).  Chains to
-    /// [`Self::mouse_event_prototype`].  Adds `dataTransfer` own-data slot.
+    /// `DragEvent.prototype`. Declares the dataTransfer getter.
     #[cfg(feature = "engine")]
     pub(crate) drag_event_prototype: Option<ObjectId>,
     /// `TouchEvent.prototype` (Touch Events §5).  Chains to
@@ -1683,7 +1656,9 @@ pub(crate) struct VmInner {
     /// GC contract: the trace step fans out via the wrappers and
     /// any blob `ObjectId`s on file entries.  `Vm::unbind` clears
     /// the map because `drag_image_entity` is cross-DOM.  Sweep
-    /// tail prunes entries whose key was collected.
+    /// tail prunes entries whose key was collected.  (No bind reaches another
+    /// DOM since `WorldBinding`; child C3 of
+    /// `#11-unbind-clears-held-object-state` removes this clear.)
     #[cfg(feature = "engine")]
     pub(crate) data_transfer_states: HashMap<ObjectId, host::events_modern::DataTransferState>,
     /// Per-`Touch` instance state (Touch Events §3).  Keyed by the
@@ -1940,7 +1915,10 @@ pub(crate) struct VmInner {
     /// alive as the host object).  Sweep tail prunes entries whose
     /// ArrayBuffer key was collected.  Cleared on `Vm::unbind`
     /// (keyed by per-VM identity-handle ArrayBuffer ObjectIds —
-    /// cross-DOM rebind invalidates).
+    /// cross-DOM rebind invalidates.  No bind reaches another DOM since
+    /// `WorldBinding`; PR-0b of
+    /// `#11-wasm-objects-lose-storage-across-bind-brackets` removes this
+    /// clear.)
     #[cfg(feature = "engine")]
     pub(crate) wasm_backed_buffers: HashMap<ObjectId, ObjectId>,
     /// Lazily-initialized engine-bridge `WasmRuntime` singleton (slot
@@ -2329,6 +2307,9 @@ pub(crate) struct VmInner {
     /// GC contract: trace marks handlers / listeners / result / error /
     /// source / transaction; sweep prunes dead keys; cleared on
     /// [`Vm::unbind`] (handler `ObjectId`s are cross-DOM-aliasing).
+    /// (No bind reaches another DOM since `WorldBinding`; PR-0b of
+    /// `#11-wasm-objects-lose-storage-across-bind-brackets` removes this
+    /// clear.)
     #[cfg(feature = "engine")]
     pub(crate) idb_request_states: HashMap<ObjectId, host::indexeddb::IdbRequestState>,
     /// At least the number of entries of `idb_request_states` that have a
@@ -2833,6 +2814,11 @@ pub(crate) struct VmInner {
 /// survive between evaluations.
 pub struct Vm {
     pub(crate) inner: VmInner,
+    /// The `EcsDom` World this Vm belongs to (VM-defined), claimed at the
+    /// first bind.  A field of `Vm`, so that neither a replacement of the host
+    /// state nor a native, which reaches `VmInner` only, can unset it.
+    #[cfg(feature = "engine")]
+    world_binding: elidex_ecs::WorldBinding,
 }
 
 // `Vm::new` lives in `vm/init.rs` — split out so this file stays

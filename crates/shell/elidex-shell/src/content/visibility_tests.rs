@@ -129,7 +129,7 @@ fn production_oop_child_advances_two_frames_after_synthetic_parent_grants() {
         }
     }
     assert_eq!(collect(&state), ["start:visible"]);
-    state.iframes.shutdown_all();
+    state.iframes.destroy_all();
 }
 
 fn eval(p: &mut crate::PipelineResult, js: &str) {
@@ -352,7 +352,7 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
         );
     }
     assert_eq!(log, ["first:hidden/true", "now:visible/false"]);
-    state.iframes.shutdown_all();
+    state.iframes.destroy_all();
 }
 
 const FIRST: &str = r#"<div id="x"></div><script>
