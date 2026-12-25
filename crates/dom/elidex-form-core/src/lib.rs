@@ -4,7 +4,7 @@
 //! `impl` (the value model — Rust coherence E0116 binds it to the type's
 //! crate), plus the pure derivation closure that reads that state:
 //! constraint validation ([`validate_control`] / [`ValidityState`]), the
-//! fieldset disabled-ancestry predicate ([`is_fieldset_disabled`]), value
+//! label association ([`find_label_target`]), the fieldset disabled-ancestry predicate ([`is_fieldset_disabled`]), value
 //! sanitization, the step-grid + datetime primitives, the `value` IDL
 //! value-mode cluster ([`ValueMode`] / [`ValueSetAction`]), and the
 //! selection / clipboard value-model helpers ([`select_all`] /
@@ -23,6 +23,7 @@ mod clipboard;
 mod datetime;
 mod fieldset;
 mod input;
+mod label;
 mod reflect;
 mod sanitize;
 mod selection;
@@ -38,6 +39,7 @@ pub use input::{
     apply_step, form_control_key_input_action, resolve_input_list, sanitize_for_type_change,
     KeyAction, StepError,
 };
+pub use label::{find_label_target, is_label, is_labelable_element, resolve_label_for};
 pub use reflect::{
     input_visible_size, parse_nonnegative_integer, parse_positive_with_fallback,
     reflected_nonnegative, MAX_PATTERN_LENGTH,
