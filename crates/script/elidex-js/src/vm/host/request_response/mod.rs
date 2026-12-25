@@ -71,7 +71,7 @@
 //!   supplies the `ReadableStream` replacement).
 //! - `init.signal` is honoured by the `fetch()` path (pre-flight
 //!   brand / aborted check — see [`super::fetch`]); the ctor
-//!   itself silently accepts and stores the option.
+//!   does not read or store it (#11-request-signal-member-missing).
 //!
 //! ## Deferred
 //!
@@ -113,10 +113,7 @@ use response_statics::{
     native_response_static_error, native_response_static_json, native_response_static_redirect,
 };
 
-// Re-export `extract_body_bytes` so the
-// `fetch()` host (and url_search_params doc-links) keep working
-// at `super::request_response::*` after the split.
-pub(in crate::vm::host) use body_init::extract_body_bytes;
+pub(super) use request_ctor::{prepare_request, Operation, PreparedRequest};
 
 // ---------------------------------------------------------------------------
 // Enums (WHATWG Fetch §5.3 / §5.5)
@@ -193,10 +190,7 @@ pub(crate) enum ResponseType {
 /// `Ok(None)` when the input is `undefined` (member absent).
 /// `null` is rejected: WebIDL enum members are not nullable so
 /// `null` ToString-coerces to `"null"`, which is not a valid
-/// enum value (throws).  `"navigate"` is also rejected from the
-/// JS-facing init dictionary per WHATWG Fetch §5.3 step 23
-/// (navigate is reserved for navigation requests built
-/// internally).
+/// enum value (throws). Fetch §5.4 step 17 rejects navigate after conversion.
 pub(crate) fn parse_request_mode(
     ctx: &mut NativeContext<'_>,
     value: JsValue,
@@ -211,11 +205,7 @@ pub(crate) fn parse_request_mode(
         "cors" => RequestMode::Cors,
         "no-cors" => RequestMode::NoCors,
         "same-origin" => RequestMode::SameOrigin,
-        "navigate" => {
-            return Err(VmError::type_error(format!(
-                "{operation}: 'navigate' is not a valid request mode"
-            )));
-        }
+        "navigate" => RequestMode::Navigate,
         other => {
             return Err(VmError::type_error(format!(
                 "{operation}: '{other}' is not a valid request mode"
@@ -595,23 +585,6 @@ pub(super) fn parse_url(vm: &VmInner, input: &str) -> Result<Url, VmError> {
             "Failed to construct 'Request': Invalid URL '{input}'"
         ))),
     }
-}
-
-/// Populate `headers_id` from a `HeadersInit`-shaped value
-/// (Headers, record or sequence of pairs). Undefined leaves the list unchanged.
-/// Delegates to [`super::headers::fill_headers_from_init`] so the
-/// WHATWG §5.2 "fill a Headers object" algorithm lives in one
-/// place and name / value validation does not drift.
-/// `error_prefix` is the caller's reporting context (e.g.
-/// `"Failed to construct 'Request'"`) threaded into any validation
-/// error so users see the surface that triggered the failure.
-pub(super) fn fill_headers_like(
-    ctx: &mut NativeContext<'_>,
-    target_headers_id: ObjectId,
-    init: JsValue,
-    error_prefix: &str,
-) -> Result<(), VmError> {
-    super::headers::fill_headers_from_init(ctx, target_headers_id, init, error_prefix)
 }
 
 /// Splice every entry from `src_id` into `dst_id`.  Entries are

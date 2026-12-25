@@ -11,16 +11,6 @@
 
 use super::super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, StringId, VmError};
 
-/// Convert and immediately extract the body and its optional media type
-/// for Request and fetch. Response converts the dictionary in between.
-#[allow(clippy::type_complexity)] // private return shape, refactor would not improve clarity
-pub(in crate::vm::host) fn extract_body_bytes(
-    ctx: &mut NativeContext<'_>,
-    val: JsValue,
-) -> Result<Option<(Vec<u8>, Option<StringId>)>, VmError> {
-    Ok(BodyInit::convert(ctx, val)?.map(|body| body.extract(ctx)))
-}
-
 /// Web IDL §3.2.25. Convert string inputs during argument conversion.
 /// Keep object references until Fetch extracts the body.
 pub(super) enum BodyInit {
@@ -51,16 +41,7 @@ impl BodyInit {
             return text(ctx).map(Some);
         };
         Ok(Some(match ctx.vm.get_object(id).kind {
-            ObjectKind::ArrayBuffer => {
-                // Elidex rejects buffers and views already detached at conversion
-                // (#11-bodyinit-rejects-detached-buffer).
-                if super::super::array_buffer::is_detached_buffer(ctx.vm, id) {
-                    return Err(VmError::type_error(
-                        "Failed to extract body: body is a detached ArrayBuffer",
-                    ));
-                }
-                Self::Buffer(id)
-            }
+            ObjectKind::ArrayBuffer => Self::Buffer(id),
             ObjectKind::TypedArray {
                 buffer_id,
                 byte_offset,
@@ -71,18 +52,11 @@ impl BodyInit {
                 buffer_id,
                 byte_offset,
                 byte_length,
-            } => {
-                if super::super::array_buffer::is_detached_buffer(ctx.vm, buffer_id) {
-                    return Err(VmError::type_error(
-                        "Failed to extract body: body is a view onto a detached ArrayBuffer",
-                    ));
-                }
-                Self::View {
-                    buffer: buffer_id,
-                    offset: byte_offset as usize,
-                    length: byte_length as usize,
-                }
-            }
+            } => Self::View {
+                buffer: buffer_id,
+                offset: byte_offset as usize,
+                length: byte_length as usize,
+            },
             ObjectKind::Blob => Self::Blob(id),
             ObjectKind::URLSearchParams => Self::Params(id),
             ObjectKind::FormData => Self::Form(id),
@@ -97,7 +71,7 @@ impl BodyInit {
     }
 
     /// Fetch §5.2, extract a body. Web IDL §3.2.26, get a copy of the
-    /// bytes, step 7 gives an empty sequence if detached since conversion.
+    /// bytes, step 7 gives an empty sequence for a detached buffer.
     pub(super) fn extract(self, ctx: &mut NativeContext<'_>) -> (Vec<u8>, Option<StringId>) {
         match self {
             Self::Text(id) => (

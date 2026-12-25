@@ -44,6 +44,15 @@ pub(crate) fn block_extent(cell: &LayoutBox, horizontal: bool) -> f32 {
     }
 }
 
+/// The padding and border of a cell along the block axis of the table.
+pub(crate) fn block_edges(cell: &LayoutBox, horizontal: bool) -> f32 {
+    if horizontal {
+        cell.padding.vertical() + cell.border.vertical()
+    } else {
+        cell.padding.horizontal() + cell.border.horizontal()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Alignment {
     pub wm: WritingModeContext,

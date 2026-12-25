@@ -61,7 +61,7 @@ pub(super) fn layout_atomic_items(
             ..
         } = item
         {
-            let input = crate::LayoutInput {
+            let mut input = crate::LayoutInput {
                 available_height_if_indefinite: known_block_size.filter(|_| !is_vertical),
                 basis: crate::PercentageBasis::new(
                     containing_width_definite.then_some(containing.width),
@@ -83,6 +83,10 @@ pub(super) fn layout_atomic_items(
                 layout_generation: env.layout_generation,
                 is_probe: env.is_probe,
             };
+            if env.measures_cell {
+                let style = crate::get_style(dom, *entity);
+                crate::block::size_child_of_measured_cell(dom, *entity, &style, &mut input);
+            }
             let lb = env.dispatch.layout(dom, *entity, &input).layout_box;
             let margin_box = lb.margin_box();
             // The returned box is un-offset (dispatch returns the original box;

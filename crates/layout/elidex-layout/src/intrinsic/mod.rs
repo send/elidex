@@ -49,6 +49,7 @@ mod tests {
             layout_generation: 0,
             is_probe: false,
             no_probe: false,
+            measures_cell: false,
         }
     }
 

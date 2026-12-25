@@ -235,12 +235,11 @@ fn cell_pct_height_resolved_against_explicit_table_height() {
         table_lb.content.size.height,
     );
 
-    // Cell's containing_height was set to table explicit height (200px),
-    // so cell with height:50% should resolve to 100px content height.
+    // The percentage raises the row to 100px, and the only row gets the rest of the 200px.
     let cell_lb = get_layout(&dom, td);
     assert!(
         cell_lb.content.size.height >= 99.0,
-        "Cell with height:50% against table height:200px should be ~100px, got {}",
+        "Cell with height:50% in a table of 200px should be at least 100px, got {}",
         cell_lb.content.size.height,
     );
 }
