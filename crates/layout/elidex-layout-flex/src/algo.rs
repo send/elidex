@@ -18,8 +18,8 @@ pub(crate) struct LineGeometry {
     /// With the extra size of `align-content: stretch`.
     pub(crate) line_cross_sizes: Vec<f32>,
     pub(crate) line_offsets: Vec<f32>,
-    /// Per-line maximum baseline for baseline alignment (CSS Flexbox §9.4).
-    pub(crate) line_baselines: Vec<f32>,
+    /// Distance from the physical top of each line to its shared baseline.
+    pub(crate) line_baselines: Vec<Option<f32>>,
     pub(crate) container_main: f32,
     pub(crate) container_cross: f32,
 }
@@ -170,33 +170,25 @@ pub(crate) fn layout_items_cross(
     }
 }
 
-pub(crate) fn compute_line_cross_sizes(
-    items: &[FlexItem],
-    line_ranges: &[(usize, usize)],
-    line_baselines: &[f32],
-) -> Vec<f32> {
-    line_ranges
-        .iter()
-        .enumerate()
-        .map(|(idx, &(s, e))| {
-            let normal_max = items[s..e]
-                .iter()
-                .map(|i| i.final_cross + i.margin_cross)
-                .fold(0.0_f32, f32::max);
-            let line_bl = line_baselines.get(idx).copied().unwrap_or(0.0);
-            if line_bl <= 0.0 {
-                return normal_max;
-            }
-            // CSS Flexbox §9.4: line cross size must accommodate both
-            // the tallest baseline-above and tallest baseline-below portions.
-            let baseline_below = items[s..e]
-                .iter()
-                .filter(|i| i.participates_in_baseline())
-                .map(|i| (i.final_cross + i.margin_cross) - i.baseline_or_synthesized())
-                .fold(0.0_f32, f32::max);
-            normal_max.max(line_bl + baseline_below)
-        })
-        .collect()
+/// CSS Flexbox 1 §§8.3, 9.4. Size the line for both sides of the shared
+/// baseline. Keep the distance from cross-start until stretch is known.
+pub(crate) fn line_metrics(items: &[FlexItem], ctx: &FlexContext) -> (f32, Option<f32>) {
+    let mut largest = 0.0_f32;
+    let mut above = 0.0_f32;
+    let mut below = 0.0_f32;
+    let mut participates = false;
+    for item in items {
+        let outer = item.final_cross + item.margin_cross;
+        largest = largest.max(outer);
+        if ctx.horizontal && item.participates_in_baseline() {
+            participates = true;
+            let baseline = item.baseline_or_synthesized();
+            above = above.max(baseline);
+            below = below.max(outer - baseline);
+        }
+    }
+    let distance = if ctx.reversed_cross() { below } else { above };
+    (largest.max(above + below), participates.then_some(distance))
 }
 
 pub(crate) fn stretch_items(
@@ -223,14 +215,14 @@ pub(crate) fn stretch_items(
 /// Compute the cross-axis alignment offset for a single flex item.
 ///
 /// Based on the item's `align-self` (resolved to `AlignItems`), returns the
-/// offset within the line's cross space. For baseline alignment, `line_max_baseline`
-/// is the maximum baseline among baseline-participating items in the line.
+/// offset within the line's cross space. For baseline alignment, `line_baseline`
+/// is the shared baseline from the physical top of the line.
 /// CSS Align 3 §4.1 distinguishes logical start, flow-start and the item's own start.
 fn cross_align_offset(
     item: &FlexItem,
     ctx: &FlexContext,
     line_cross: f32,
-    line_max_baseline: f32,
+    line_baseline: Option<f32>,
 ) -> f32 {
     debug_assert!(
         line_cross >= 0.0,
@@ -239,8 +231,8 @@ fn cross_align_offset(
     let free = line_cross - (item.final_cross + item.margin_cross);
     let flow_start = ctx.reversed_cross();
     // CSS Flexbox §9.4: keep the shared first baseline on horizontal lines.
-    if item.participates_in_baseline() && ctx.horizontal {
-        return (line_max_baseline - item.baseline_or_synthesized()).max(0.0);
+    if let Some(baseline) = line_baseline.filter(|_| item.participates_in_baseline()) {
+        return baseline - item.baseline_or_synthesized();
     }
     // CSS Align 3 §4.4: safe overflow falls back to flow-start.
     let at_far_edge = if free < 0.0
@@ -352,23 +344,16 @@ pub(crate) fn position_items(
 ) {
     let line_ranges = &lines.line_ranges;
     let line_cross_sizes = &lines.line_cross_sizes;
-    let line_offsets = &lines.line_offsets;
-    let container_cross = lines.container_cross;
     // CSS Flexbox §4.2: RTL flips the main-axis direction for row layouts.
     // Row + RTL → reversed, RowReverse + RTL → not reversed (double reversal).
     let reversed_main = ctx.reversed_main();
     let justify = ContentAlignment::Justify(ctx.justify, ctx.main_alignment_direction());
-    let reversed_cross = ctx.reversed_cross();
 
     for (line_idx, &(start, end)) in line_ranges.iter().enumerate() {
         let line_items = &items[start..end];
         let line_cross = line_cross_sizes[line_idx];
-        let line_bl = lines.line_baselines.get(line_idx).copied().unwrap_or(0.0);
-        let cross_offset = if reversed_cross {
-            container_cross - line_offsets[line_idx] - line_cross
-        } else {
-            line_offsets[line_idx]
-        };
+        let line_bl = lines.line_baselines[line_idx];
+        let cross_offset = lines.line_offsets[line_idx];
 
         let total_main_used: f32 = line_items
             .iter()

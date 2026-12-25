@@ -24,6 +24,7 @@ mod baseline;
 mod content_alignment;
 mod flexible_tracks;
 mod free_space;
+mod item_alignment;
 mod limits;
 mod track_lists;
 

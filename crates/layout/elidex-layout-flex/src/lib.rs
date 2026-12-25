@@ -506,19 +506,9 @@ pub fn layout_flex(
         lines.container_main
     };
 
-    // Flex container baseline (CSS Flexbox §9.4): first line's max baseline.
-    let wrap_reverse = matches!(ctx.wrap, FlexWrap::WrapReverse);
-    let first_baseline = if !lines.line_baselines.is_empty() && lines.line_baselines[0] > 0.0 {
-        // First logical line's max baseline, content-box relative.
-        // wrap-reverse mirrors cross positions: visual offset = container_cross - off - line_cross.
-        lines.line_offsets.first().map(|&off| {
-            let cross_off = if wrap_reverse {
-                lines.container_cross - off - lines.line_cross_sizes[0]
-            } else {
-                off
-            };
-            cross_off + lines.line_baselines[0]
-        })
+    // CSS Flexbox 1 §8.5: use the same physical line as item placement.
+    let first_baseline = if let Some(&Some(baseline)) = lines.line_baselines.first() {
+        Some(lines.line_offsets[0] + baseline)
     } else if !items.is_empty() {
         // Fallback: first item's own baseline.
         let first_item = &items[0];
