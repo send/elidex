@@ -13,7 +13,7 @@
 //! ## Dispatch model
 //!
 //! The `postMessage` path constructs a MessageEvent-shaped Event
-//! object (core-9 layout + `data` / `origin` / `lastEventId` /
+//! object (isTrusted getter + `data` / `origin` / `lastEventId` /
 //! `source` / `ports` slots) and routes it through
 //! [`super::event_target_dispatch::dispatch_script_event`].  That helper
 //! freezes only the path via the session crate's `build_propagation_path`.
@@ -41,10 +41,8 @@
 #![cfg(feature = "engine")]
 
 use super::super::coerce;
-use super::super::shape;
 use super::super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
-    PropertyValue, StringId, VmError,
+    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
 };
 use super::super::VmInner;
 use super::event_target_dispatch::dispatch_script_event;
@@ -515,93 +513,29 @@ fn dispatch_post_message(
     // interpreter pins it to false), so any intervening
     // `alloc_object` may trigger a cycle that collects the data
     // Object.
-    let mut g_data = vm.push_temp_root(data);
-
-    // Allocate the Event with the authoritative internal slots.
-    // `cancelable = false` makes `preventDefault()` a spec-visible
-    // no-op per MessageEvent's §2.2 default.  `is_trusted = true`
-    // because UA is the synthesizer (postMessage is a browser-
-    // initiated dispatch, not a user script `dispatchEvent(...)` call).
-    //
-    // D-10 §C-7 systemic UA-brand fix: prototype is the
-    // MessageEvent.prototype (chains through Event.prototype) so
-    // `e instanceof MessageEvent` returns true post-fix.  Falls back
-    // to `event_prototype` if (somehow) MessageEvent isn't
-    // registered yet — same belt-and-suspenders pattern as
-    // `prototype_for_payload`.  This site bypasses
-    // `create_event_object` (the standard UA-dispatch path) so the
-    // §C-12 fix doesn't reach it transitively; per lesson #202 ("fix
-    // the pattern, not just the call site") the prototype selection
-    // is mirrored here too.
-    let event_proto = g_data.message_event_prototype.or(g_data.event_prototype);
-    let event_id = g_data.alloc_object(Object {
-        kind: ObjectKind::Event {
-            default_prevented: false,
-            propagation_stopped: false,
-            immediate_propagation_stopped: false,
-            cancelable: false,
-            passive: false,
-            type_sid: message_type_sid,
-            bubbles: false,
-            composed: false,
-            composed_path: None,
-            related_target_bits: None,
-        },
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: event_proto,
-        extensible: true,
-    });
-
-    // Root the event across the subsequent slot installs + dispatch.
-    // Nested under `g_data` so the data payload stays rooted until
-    // slot 9 of the event holds it (see `define_with_precomputed_shape`
-    // call below).
-    let mut g = g_data.push_temp_root(JsValue::Object(event_id));
-
-    // Install core-9 + MessageEvent payload via the precomputed
-    // `shapes.message` terminal shape.  Slot order MUST match
-    // `build_precomputed_event_shapes`'s `core_keys` + Message
-    // extension ordering so `set_event_slot_raw(event_id,
-    // EVENT_SLOT_TARGET=4, ...)` from inside `dispatch_script_event`
-    // hits the `target` slot, and so the trailing payload positions
-    // line up with `data` / `origin` / `lastEventId` / `source` /
-    // `ports`.
-    let message_shape = g
+    let mut g = vm.push_temp_root(data);
+    let layout = g
         .precomputed_event_shapes
         .as_ref()
-        .expect("precomputed_event_shapes built during VM init")
+        .expect("registered Event")
         .message;
-    let timestamp_ms = g.start_instant.elapsed().as_secs_f64() * 1000.0;
-    // HTML §9.3.3 step 8.3 selects the incumbent window's WindowProxy, and
-    // step 8.7 sets the message event's source to it. The same-window producer
-    // supplies its window here. A missing source ID yields null (VM-defined).
-    // `ports` is a fresh empty
-    // Array until MessagePort lands (`#11-messageport-transfer`);
-    // allocating per dispatch keeps identity fresh per event,
-    // since each MessageEvent has its own ports FrozenArray.  Allocate the Array BEFORE
-    // `define_with_precomputed_shape` so the slot vec already has
-    // its `ObjectId`; the outer `g` GC root keeps the event alive,
-    // and the slot install will write `ports_arr` into the event
-    // before any subsequent allocation could collect it.
-    let source_val = source_window_id.map_or(JsValue::Null, JsValue::Object);
-    let ports_arr = g.create_array_object(Vec::new());
-    let slots: Vec<PropertyValue> = vec![
-        PropertyValue::Data(JsValue::String(message_type_sid)),
-        PropertyValue::Data(JsValue::Boolean(false)),
-        PropertyValue::Data(JsValue::Boolean(false)),
-        PropertyValue::Data(JsValue::Number(0.0)),
-        PropertyValue::Data(JsValue::Object(target_window_id)),
-        PropertyValue::Data(JsValue::Object(target_window_id)),
-        PropertyValue::Data(JsValue::Number(timestamp_ms)),
-        PropertyValue::Data(JsValue::Boolean(false)),
-        PropertyValue::Data(JsValue::Boolean(true)),
-        PropertyValue::Data(data),
-        PropertyValue::Data(JsValue::String(origin_sid)),
-        PropertyValue::Data(JsValue::String(last_event_id_sid)),
-        PropertyValue::Data(source_val),
-        PropertyValue::Data(JsValue::Object(ports_arr)),
-    ];
-    g.define_with_precomputed_shape(event_id, message_shape, slots);
+    let ports = g.create_array_object(Vec::new());
+    let slots = [
+        data,
+        JsValue::String(origin_sid),
+        JsValue::String(last_event_id_sid),
+        source_window_id.map_or(JsValue::Null, JsValue::Object),
+        JsValue::Object(ports),
+    ]
+    .into_iter()
+    .map(PropertyValue::Data)
+    .collect();
+    let event_id = g.ua_event(
+        message_type_sid,
+        super::events::EventInit::default(),
+        layout,
+        slots,
+    );
 
     // Bracket `dispatched_events` membership around the dispatch.
     // `dispatch_script_event`'s doc contract requires the event to

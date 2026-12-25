@@ -27,6 +27,7 @@ use crate::{
     DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH,
 };
 
+pub(crate) mod error_document;
 mod lifecycle;
 use lifecycle::dispatch_lifecycle_events;
 pub(crate) use lifecycle::dispatch_unload_events;

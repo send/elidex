@@ -11,10 +11,7 @@
 //! ```
 //!
 //! Each subclass's prototype chains through `UIEvent.prototype → Event.prototype`.
-//! `view` and `detail` live as own-data slots on every instance (at
-//! slot 9 / 10 of the `ui_event_constructed` shape and its descendants);
-//! this makes `event.view` / `event.detail` resolve via the own-property
-//! fast path instead of a prototype-accessor + side-table lookup.
+//! The first two payload keys are view and detail.
 //!
 //! Init-dict coercion follows Chrome's invocation order verified via a
 //! userland getter probe (matches the pattern established in
@@ -34,12 +31,12 @@
 
 #![cfg(feature = "engine")]
 
-use super::super::shape::ShapeId;
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
     PropertyValue, StringId, VmError,
 };
 use super::super::{NativeFn, VmInner};
+use super::event_shapes::EventLayout;
 use super::events::{install_ctor, parse_event_init, type_arg, EventInit};
 
 // ---------------------------------------------------------------------------
@@ -396,7 +393,7 @@ impl VmInner {
     /// publish the `UIEvent` global constructor.  `UIEvent.prototype`
     /// itself carries no own methods — every accessor for the instance
     /// members (`view`, `detail`) resolves against the shape's own-data
-    /// slots (slot 9 / 10 on `ui_event_constructed`).  The prototype
+    /// slots.  The prototype
     /// exists mainly as the chain anchor for MouseEvent / KeyboardEvent
     /// / FocusEvent / InputEvent.
     pub(in crate::vm) fn register_ui_event_global(&mut self) {
@@ -490,23 +487,14 @@ impl VmInner {
     }
 
     /// Shared post-construction path for every UIEvent-family ctor.
-    /// Assembles the UIEvent-prefix slots (`view`, `detail`) on top of
-    /// the core-9 values [`Self::create_fresh_event_object`] writes,
-    /// then appends variant-specific slots supplied by the caller.
-    ///
-    /// `proto` is the target prototype (MouseEvent.prototype / …).  The
-    /// base [`Self::create_fresh_event_object`] installs
-    /// `Event.prototype` on the allocated receiver; we swap it to the
-    /// descendant prototype afterwards so the chain ends
-    /// `instance → <Descendant>.prototype → UIEvent.prototype →
-    /// Event.prototype`.
+    /// Prepend view and detail to the descendant payload.
     #[allow(clippy::too_many_arguments)] // UIEvent surface = base event params + view/detail + descendant proto + slots + mode; non-collapsible
     pub(super) fn build_ui_event_instance(
         &mut self,
         this: JsValue,
         type_sid: StringId,
         init: UIEventInit,
-        shape_id: ShapeId,
+        shape_id: EventLayout,
         _descendant_proto: ObjectId,
         variant_slots: Vec<PropertyValue>,
         mode: super::super::value::CallMode,
@@ -517,18 +505,7 @@ impl VmInner {
         payload.push(PropertyValue::Data(init.view));
         payload.push(PropertyValue::Data(JsValue::Number(init.detail)));
         payload.extend(variant_slots);
-        // `create_fresh_event_object`'s `ensure_instance_or_alloc`
-        // already preserves the receiver's prototype in construct-mode
-        // (i.e. whatever `do_new` set based on `new.target.prototype`).
-        // For `new MouseEvent()` that's `MouseEvent.prototype`; for
-        // `class Sub extends MouseEvent; new Sub()` it's
-        // `Sub.prototype`.  A blanket overwrite to `descendant_proto`
-        // here would correctly handle the former (no-op) but silently
-        // break the subclass chain in the latter, so we do NOT touch
-        // the prototype — `_descendant_proto` is retained in the
-        // signature as a load-bearing registration-check
-        // (`.expect()` at the call site catches a missed prototype
-        // install) but the value itself is no longer applied.
+        // Construct preserves the supplied receiver prototype for subclasses.
         self.create_fresh_event_object(this, type_sid, init.base, shape_id, payload, false, mode)
     }
 }
@@ -628,6 +605,7 @@ fn native_mouse_event_constructor(
         members.slots,
         mode,
     );
+    g.seed_related_target(id, members.related_target);
     drop(g);
     Ok(JsValue::Object(id))
 }
@@ -730,6 +708,7 @@ fn native_focus_event_constructor(
         .focus_event_prototype
         .expect("FocusEvent.prototype must be registered before native_focus_event_constructor");
     let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, focus_proto, slots, mode);
+    g.seed_related_target(id, related_target);
     drop(g);
     Ok(JsValue::Object(id))
 }
@@ -818,8 +797,7 @@ fn native_input_event_constructor(
 /// and-range` paired with `#11-event-modern-extras`).
 ///
 /// Brand-checks the receiver per WebIDL §3.7.7: `this` must be an
-/// `ObjectKind::Event` whose prototype chain includes
-/// `InputEvent.prototype`.  Calling `InputEvent.prototype.
+/// branded InputEvent.  Calling `InputEvent.prototype.
 /// getTargetRanges.call({})` or `.call(new MouseEvent(...))` therefore
 /// throws a `TypeError` ("create an operation function" step 2.1.2.3;
 /// the "Illegal invocation" text is a message choice).
@@ -831,9 +809,9 @@ fn native_input_event_get_target_ranges(
     let _id = super::events::require_event_subclass_receiver(
         ctx,
         this,
-        ctx.vm.input_event_prototype,
+        crate::vm::event_state::EventInterface::Input,
         "InputEvent",
-        "getTargetRanges",
+        || "getTargetRanges",
         super::events::BrandCheckKind::Operation,
     )?;
     let arr = ctx.vm.create_array_object(Vec::new());

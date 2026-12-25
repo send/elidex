@@ -728,7 +728,7 @@ fn retained_event_ua_focus_tracks_shadow_endpoints() {
                 r"
             a.addEventListener('focusout',e=>{
                 globalThis.saved=e;
-                globalThis.inside=e.target===a && e.relatedTarget===b;
+                globalThis.inside=e.target===a && e.srcElement===a && e.relatedTarget===b;
             });
             a.addEventListener('click',e=>{ globalThis.outer=e; e.stopImmediatePropagation(); });
         ",
@@ -746,8 +746,8 @@ fn retained_event_ua_focus_tracks_shadow_endpoints() {
             .vm()
             .eval(
                 r"
-            globalThis.cleared=saved.target===null && saved.relatedTarget===null;
-            globalThis.adjusted=outer.target===host && outer.currentTarget===null;
+            globalThis.cleared=saved.target===null && saved.srcElement===null && saved.relatedTarget===null;
+            globalThis.adjusted=outer.target===host && outer.srcElement===host && outer.currentTarget===null;
         ",
             )
             .unwrap();
@@ -933,6 +933,7 @@ fn check_redispatch_listener(receiver: &str) {
     check_trusted_redispatch(&format!(
         r"
             const dest = {receiver};
+            Object.freeze(saved);
             dest.addEventListener('click', e => {{
                 globalThis.during = e === saved && e.isTrusted === false;
                 e.preventDefault();
@@ -967,12 +968,13 @@ fn trusted_redispatch_does_not_invoke_page_accessors() {
     check_trusted_redispatch(
         r"
         let calls = 0;
-        Object.defineProperty(saved, 'isTrusted', {
+        let blocked = false;
+        try { Object.defineProperty(saved, 'isTrusted', {
             configurable: true, get() { calls++; }, set(v) { calls++; }
-        });
+        }); } catch (e) { blocked = e.name === 'TypeError'; }
         el.dispatchEvent(saved);
         const desc = Object.getOwnPropertyDescriptor(saved, 'isTrusted');
-        globalThis.passed = calls === 0 && typeof desc.get === 'function';
+        globalThis.passed = blocked && calls === 0 && !desc.configurable && !saved.isTrusted;
     ",
     );
 }

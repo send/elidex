@@ -10,6 +10,7 @@ use super::function::{in_scope, FunctionCompiler};
 use super::resolve::FunctionScope;
 use super::{CompileError, CompileErrorKind};
 use crate::scope::{ScopeAnalysis, ScopeKind};
+use crate::span::Span;
 
 use super::expr::{compile_expr, compile_property_key};
 use super::expr_class_field::{
@@ -75,6 +76,7 @@ fn classify_heritage(prog: &Program, super_class: Option<NodeId<Expr>>) -> Class
 fn synthesize_default_class_ctor(
     bytecode: Vec<u8>,
     name: FunctionName,
+    span: Span,
     param_count: u16,
     local_count: u16,
     has_rest_param: bool,
@@ -82,6 +84,7 @@ fn synthesize_default_class_ctor(
     crate::bytecode::compiled::CompiledFunction {
         bytecode,
         name,
+        span,
         param_count,
         local_count,
         has_rest_param,
@@ -192,6 +195,8 @@ fn compile_class_in_scope(
             )?;
             child.is_derived_ctor = class.super_class.is_some();
             child.name = class_name;
+            // §15.7.14 step 16: a written constructor's text is the class's.
+            child.span = class.span;
             let idx = fc.add_constant(Constant::Function(Box::new(child)))?;
             fc.emit_u32(Op::Closure, idx);
         }
@@ -219,7 +224,7 @@ fn compile_class_in_scope(
             Op::ReturnUndefined as u8,
         ];
         let mut default_derived_ctor = synthesize_default_class_ctor(
-            bytecode, class_name, /* param_count */ 1, // (...args)
+            bytecode, class_name, class.span, /* param_count */ 1, // (...args)
             /* local_count */ 1, // slot 0 for args
             /* has_rest_param */ true,
         );
@@ -240,7 +245,7 @@ fn compile_class_in_scope(
         }
         bytecode.push(Op::ReturnUndefined as u8);
         let default_ctor = synthesize_default_class_ctor(
-            bytecode, class_name, /* param_count */ 0, /* local_count */ 0,
+            bytecode, class_name, class.span, /* param_count */ 0, /* local_count */ 0,
             /* has_rest_param */ false,
         );
         let idx = fc.add_constant(Constant::Function(Box::new(default_ctor)))?;
