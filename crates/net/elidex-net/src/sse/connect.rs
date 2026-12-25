@@ -525,3 +525,35 @@ mod tests {
         assert!(!req.contains("Last-Event-ID: 42\r\nX-Injected: yes\r\n"));
     }
 }
+
+#[tokio::test]
+async fn fetch_redirect_event_source() {
+    let first = url::Url::parse("https://first.sse-wire.test/start").unwrap();
+    let next = url::Url::parse("https://next.sse-wire.test/end").unwrap();
+    let mut a = super::test_io::register(&first);
+    let mut b = super::test_io::register(&next);
+    a.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {next}\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    b.write_all(b"HTTP/1.1 204 No Content\r\n\r\n")
+        .await
+        .unwrap();
+    let result = connect_sse_stream(&first, "", None, Some("https://example.test"), false).await;
+    let unused = super::test_io::remove(&next);
+    assert!(matches!(result, Err(SseConnectError::Fatal(_))));
+    assert!(unused.is_some());
+}
+
+#[tokio::test]
+async fn fetch_redirect_event_source_fields() {
+    let mut bad = BufReader::new(&b"Name: \xff\r\n\r\n"[..]).take(MAX_SSE_HEAD_BYTES);
+    assert!(matches!(
+        read_sse_fields(&mut bad).await,
+        Err(SseConnectError::Fatal(_))
+    ));
+    let mut eof = BufReader::new(&b"Name: value"[..]).take(MAX_SSE_HEAD_BYTES);
+    assert!(matches!(
+        read_sse_fields(&mut eof).await,
+        Err(SseConnectError::Recoverable(_))
+    ));
+}

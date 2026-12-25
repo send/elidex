@@ -839,3 +839,21 @@ fn fetch_filter_redirected_uses_filtered_url_list() {
         assert_eq!(vm.get_global("flag"), Some(JsValue::Boolean(redirected)));
     }
 }
+
+#[test]
+fn fetch_redirect_include_response() {
+    let mut response = cors_response("http://other.com/api", Some("*"));
+    response.is_redirect_tainted = true;
+    response.credentialed_network = false;
+    response
+        .url_list
+        .insert(0, url::Url::parse("http://example.com/start").unwrap());
+    let (mut vm, _) = vm_with_origin_and_mock(
+        "http://example.com/page",
+        "http://example.com/start",
+        Ok(response),
+    );
+    vm.eval("fetch('/start',{credentials:'include'}).catch(e=>{globalThis.rejected=e instanceof TypeError;});").unwrap();
+    drain(&mut vm);
+    assert_eq!(vm.get_global("rejected"), Some(JsValue::Boolean(true)));
+}

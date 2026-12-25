@@ -482,3 +482,14 @@ fn drain_sw_outgoing(vm: &mut Vm, channel: &SwChannel) {
         let _ = channel.send(msg);
     }
 }
+
+#[test]
+fn fetch_redirect_service_worker_update() {
+    let url = url::Url::parse("https://example.test/sw.js").unwrap();
+    let handle =
+        NetworkHandle::mock_with_responses(vec![(url.clone(), Err("network error".into()))]);
+    assert!(obtain_sw_source(&url, &handle).is_err());
+    let requests = handle.drain_recorded_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].redirect, elidex_net::RedirectMode::Error);
+}
