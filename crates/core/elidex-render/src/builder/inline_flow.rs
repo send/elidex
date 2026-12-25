@@ -203,6 +203,8 @@ pub(super) fn emit_inline_flow(
     // Paint each atomic inline-level box by walking it at its (layout-repositioned)
     // `LayoutBox` — the same depth/perspective/in_transform a block child gets
     // (`paint_non_sc` walks block children at `depth + 1`).
+    // Deferred atomics can split a shared inline ancestor's opacity group.
+    // See #11-inline-opacity-group-split-by-atomic-order.
     for atomic in atomics {
         ctx.paint_child(atomic, child_perspective, |ctx, perspective, columns| {
             // The atomic box opens its own group in walk, but its inline
