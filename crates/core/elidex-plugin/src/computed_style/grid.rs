@@ -693,8 +693,8 @@ mod tests {
     fn auto_repeat_count_survives_the_rounding_of_a_sum() {
         for size in [33.3_f32, 20.1, 1.1, 7.7] {
             for n in [1_u16, 3, 7, 50, 100, 500] {
-                // The layout adds up in f64.
-                let sum = (0..n).map(|_| f64::from(size)).sum::<f64>() as f32;
+                // Rounded once, as the layout does.
+                let sum = f32::from(n) * size;
                 // As it is, and after a padding was added and taken off.
                 let padded = (sum + 20.2) - 20.2;
                 for space in [Fits(sum), Fulfils(sum), Fits(padded), Fulfils(padded)] {
