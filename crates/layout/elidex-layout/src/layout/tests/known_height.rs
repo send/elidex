@@ -78,7 +78,7 @@ fn add<'a>(page: &mut Page, parent: Entity, source: &'a str, shown: &mut Vec<Ent
 }
 
 /// The border boxes of the shown elements in page coordinates, in document order.
-fn boxes(source: &str) -> Vec<elidex_plugin::Rect> {
+pub(super) fn boxes(source: &str) -> Vec<elidex_plugin::Rect> {
     let mut source = SHORT
         .iter()
         .fold(source.to_string(), |page, (short, long)| {

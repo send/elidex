@@ -4,7 +4,7 @@
 //! The pages have the form of known_height.rs. `*grid-column:-2` is an item in the last explicit
 //! column, so its place shows the number.
 
-use super::known_height::check;
+use super::known_height::{boxes, check};
 
 /// `[x, width]` of each shown box.
 #[track_caller]
@@ -214,30 +214,37 @@ fn a_percentage_gap_counts_as_zero_only_while_the_width_is_found() {
     )]);
 }
 
-/// The width of the grid is the sum of the tracks with its padding and border; the layout takes
-/// these off and counts again, because a percentage limits the width. The number is the one that
-/// the minimum width asked for.
+/// The box around the grid is as wide as the tracks with the padding and border of the grid. The
+/// grid fills that box: it takes its padding and border off and counts again. The number is the one
+/// that the minimum width asked for.
 #[test]
 fn the_number_survives_the_way_through_the_outer_width() {
-    for (track, gap, padding, border, n) in [
+    let cases = [
         (33.3, 3.7, 10.1, 1.3, 30_u16),
         (33.3, 3.7, 10.1, 1.3, 100),
         (33.3, 3.7, 10.1, 1.3, 500),
         (20.1, 0., 10.1, 0., 50),
         (1.1, 0., 10.1, 0., 100),
-    ] {
-        let number = f32::from(n);
-        let min = number * (track + gap) - gap - track / 2.;
-        let source = format!(
-            "width:20000px{{display:inline-grid;padding:0 {padding}px;border:{border}px solid;\
-             column-gap:{gap}px;min-width:{min}px;max-width:100%;\
-             grid-template-columns:repeat(auto-fill,{track}px){{*grid-column:-2}}}}"
-        );
-        check(&[("", source.as_str(), &[[number]])], |boxes| {
-            let last_track = boxes[0].origin.x - padding - border;
-            vec![[(last_track / (track + gap)).round() + 1.]]
-        });
+        (17.7, 0., 10.1, 0., 115),
+    ];
+    let sources = cases.map(|(track, gap, padding, border, n)| {
+        let min = f32::from(n) * (track + gap) - gap - track / 2.;
+        format!(
+            "width:20000px{{display:inline-block{{*display:grid;padding:0 {padding}px;\
+             border:{border}px solid;column-gap:{gap}px;min-width:{min}px;\
+             grid-template-columns:repeat(auto-fill,{track}px){{*grid-column:-2}}}}}}"
+        )
+    });
+    let mut wrong = Vec::new();
+    for ((track, gap, padding, border, n), source) in cases.into_iter().zip(&sources) {
+        let boxes = boxes(source);
+        let last_track = boxes[1].origin.x - padding - border;
+        let number = (last_track / (track + gap)).round() + 1.;
+        if (number - f32::from(n)).abs() > 0.5 {
+            wrong.push((track, n, number, boxes[0].size.width));
+        }
     }
+    assert!(wrong.is_empty(), "track, wanted, got, width: {wrong:?}");
 }
 
 /// The row gap is a percentage of the height, which is definite also while the width is found: one
