@@ -20,6 +20,7 @@
 #![cfg(feature = "engine")]
 
 use super::super::super::array_index::{OwnKey, OwnSnapshot};
+use super::super::super::collections::Brand;
 use super::super::super::value::{
     JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
 };
@@ -400,10 +401,10 @@ pub(crate) fn value_to_bounded_key_range(
     Ok(query)
 }
 
-/// Walk the structured-cloned graph and reject any object kind that is
-/// cloneable but NOT faithfully JSON-representable (the v1 IDB storage format
-/// is `serde_json` TEXT).  Such kinds would be silently corrupted by
-/// the JSON copy (→ `{}` / index-keyed object), so they must throw
+/// Walk the structured-cloned graph and reject every object whose kind is not
+/// one the JSON storage form is known to hold: a plain object, an Array, and a
+/// Number (finite), String or Boolean object.  The JSON copy would silently
+/// corrupt another kind (→ `{}` / index-keyed object), so it must throw
 /// `DataCloneError` until `#11-idb-structured-clone-storage` lands.  Operates
 /// on the CLONE (plain data — no accessors), so traversal runs no user hooks.
 /// `seen` breaks reference cycles: a back-edge is left for the JSON copy to
@@ -444,9 +445,15 @@ fn reject_non_json_storable(
             return Err(reject_unstorable(ctx, label));
         }
         JsValue::BigInt(_) => return Err(reject_unstorable(ctx, "a BigInt")),
+        // The clone step refuses a Symbol before this.
+        JsValue::Symbol(_) => return Err(reject_unstorable(ctx, "a Symbol")),
+        // An absent element of an Array: the walk below does not reach it.
+        JsValue::Empty => return Err(reject_unstorable(ctx, "an empty slot")),
         // Faithfully JSON-representable primitives (null / boolean / string /
         // finite number, incl. `-0`) are leaves.
-        _ => return Ok(()),
+        JsValue::Null | JsValue::Boolean(_) | JsValue::String(_) | JsValue::Number(_) => {
+            return Ok(())
+        }
     };
     if !seen.insert(id) {
         return Ok(());
@@ -458,28 +465,12 @@ fn reject_non_json_storable(
         // another own enumerable string-keyed property is refused below.
         kind @ ObjectKind::Array { .. } => Kind::Array(kind.array_len().expect("Array")),
         ObjectKind::Ordinary => Kind::Ordinary,
-        // Cloneable but not JSON-representable → silent corruption under
-        // `JSON.stringify`.  Reject upfront with the spec-correct type name.
-        // An error's `name` and `message` are non-enumerable.
-        ObjectKind::Error => Kind::Reject("an Error"),
-        // A Date is structured-cloneable but not JSON-representable: the JSON
-        // copy would store `{}`.  Reject upfront — same stance as the other
-        // cloneable-but-not-JSON kinds here — until
-        // `#11-idb-structured-clone-storage` lands.
-        ObjectKind::Date(_) => Kind::Reject("a Date"),
-        // Stored as its primitive, which JSON writes as `null`.
-        ObjectKind::NumberWrapper(n) if !n.is_finite() => {
-            Kind::Reject("a Number object holding NaN or an infinity")
-        }
-        ObjectKind::RegExp { .. } => Kind::Reject("a RegExp"),
-        ObjectKind::ArrayBuffer => Kind::Reject("an ArrayBuffer"),
-        ObjectKind::Blob => Kind::Reject("a Blob"),
-        ObjectKind::TypedArray { .. } => Kind::Reject("a typed array"),
-        ObjectKind::DataView { .. } => Kind::Reject("a DataView"),
-        // Primitive wrappers (Number/String/Boolean) JSON-serialize as their
-        // primitive; everything else either can't reach here (unclonable, so
-        // `clone_value` already threw) or is a leaf.
-        _ => Kind::Leaf,
+        // Stored as their primitive.
+        ObjectKind::NumberWrapper(n) if n.is_finite() => Kind::Leaf,
+        ObjectKind::StringWrapper(_) | ObjectKind::BooleanWrapper(_) => Kind::Leaf,
+        // Every other kind is refused, so that one that is added later is not
+        // stored as something else (JSON writes most of them as `{}`).
+        kind => Kind::Reject(unstorable_label(kind)),
     };
     let children: Vec<JsValue> = match kind {
         Kind::Reject(label) => return Err(reject_unstorable(ctx, label)),
@@ -529,6 +520,27 @@ fn reject_non_json_storable(
         reject_non_json_storable(ctx, child, seen)?;
     }
     Ok(())
+}
+
+/// What the refusal of [`reject_non_json_storable`] calls an object.
+fn unstorable_label(kind: &ObjectKind) -> &'static str {
+    match kind {
+        ObjectKind::Collection(store) => match store.brand {
+            Brand::Map => "a Map",
+            Brand::Set => "a Set",
+        },
+        ObjectKind::Error => "an Error",
+        ObjectKind::Date(_) => "a Date",
+        ObjectKind::NumberWrapper(_) => "a Number object holding NaN or an infinity",
+        ObjectKind::BigIntWrapper(_) => "a BigInt object",
+        ObjectKind::RegExp { .. } => "a RegExp",
+        ObjectKind::ArrayBuffer => "an ArrayBuffer",
+        ObjectKind::Blob => "a Blob",
+        ObjectKind::TypedArray { .. } => "a typed array",
+        ObjectKind::DataView { .. } => "a DataView",
+        ObjectKind::CryptoKey => "a CryptoKey",
+        _ => "an object of this kind",
+    }
 }
 
 /// Build the `DataCloneError` for a cloneable-but-not-JSON-storable value.  The

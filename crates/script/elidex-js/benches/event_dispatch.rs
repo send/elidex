@@ -1,4 +1,5 @@
-//! Event-object construction throughput (PR3.6).
+//! Event-object construction throughput (PR3.6), and the cost of a whole
+//! dispatch along a deep path (`event_dispatch/walk`).
 //!
 //! Measures the per-dispatch cost of [`Vm::create_event_object`] for
 //! the three dominant payload variants (Mouse, Keyboard, None).  The
@@ -27,10 +28,13 @@ use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Through
 use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_js::vm::host_data::HostData;
 use elidex_js::vm::test_helpers::make_event;
-use elidex_js::vm::value::ObjectId;
+use elidex_js::vm::value::{JsValue, ObjectId};
 use elidex_js::vm::Vm;
+use elidex_js::ElidexJsEngine;
 use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit};
-use elidex_script_session::SessionCore;
+use elidex_script_session::{
+    script_dispatch_event, DispatchEvent, HostDriver, ScriptContext, SessionCore,
+};
 
 /// Stand up a Vm bound to a fresh DOM with a single `<button>` that
 /// we reuse as event target/currentTarget for every sample.
@@ -136,5 +140,96 @@ fn bench_no_payload(c: &mut Criterion) {
     vm.unbind();
 }
 
-criterion_group!(benches, bench_mouse, bench_keyboard, bench_no_payload);
+/// Elements between the document and the dispatch target, the target included.
+const WALK_DEPTH: usize = 32;
+
+/// `dispatchEvent` calls made by one `eval`, so that compiling the script is a
+/// small part of a sample.
+const DISPATCHES_PER_EVAL: u64 = 100;
+
+/// Bind a fresh engine to a document holding a chain of `WALK_DEPTH` elements,
+/// and run `f` with the innermost one, also exposed to script as `el`.
+#[allow(unsafe_code)]
+fn with_deep_target(f: impl FnOnce(&mut ElidexJsEngine, &mut ScriptContext<'_>, Entity)) {
+    let mut engine = ElidexJsEngine::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let mut target = doc;
+    for _ in 0..WALK_DEPTH {
+        let el = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(dom.append_child(target, el));
+        target = el;
+    }
+
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
+    // SAFETY: `ctx` outlives the bracket, and `f` reaches the session and the
+    // DOM only through the bound engine.
+    unsafe {
+        engine.with_bound(&mut ctx, |engine, ctx| {
+            let wrapper = engine.vm().create_element_wrapper(target);
+            engine.vm().set_global("el", JsValue::Object(wrapper));
+            f(engine, ctx, target);
+        });
+    }
+}
+
+/// One `click` through `script_dispatch_event`, the shell's path.
+fn dispatch_click(engine: &mut ElidexJsEngine, ctx: &mut ScriptContext<'_>, target: Entity) {
+    let mut event = DispatchEvent::new_composed("click", target);
+    let active = engine.active_document();
+    let prevented = script_dispatch_event(engine, &mut event, ctx, active);
+    std::hint::black_box(prevented);
+}
+
+fn bench_walk(c: &mut Criterion) {
+    let mut group = c.benchmark_group("event_dispatch/walk");
+    group.throughput(Throughput::Elements(1));
+
+    with_deep_target(|engine, ctx, target| {
+        group.bench_function(BenchmarkId::from_parameter("path_no_listener"), |b| {
+            b.iter(|| dispatch_click(engine, ctx, target));
+        });
+    });
+
+    with_deep_target(|engine, ctx, target| {
+        engine
+            .vm()
+            .eval("el.addEventListener('click', function () {});")
+            .expect("listener registers");
+        group.bench_function(BenchmarkId::from_parameter("path_target_listener"), |b| {
+            b.iter(|| dispatch_click(engine, ctx, target));
+        });
+    });
+
+    group.throughput(Throughput::Elements(DISPATCHES_PER_EVAL));
+    with_deep_target(|engine, _ctx, _target| {
+        engine
+            .vm()
+            .eval(
+                "globalThis.ev = new Event('click', { bubbles: true });
+                 el.addEventListener('click', function () {});",
+            )
+            .expect("listener registers");
+        let src = format!("for (let i = 0; i < {DISPATCHES_PER_EVAL}; i++) el.dispatchEvent(ev);");
+        group.bench_function(
+            BenchmarkId::from_parameter("dispatch_event_target_listener"),
+            |b| {
+                b.iter(|| {
+                    engine.vm().eval(&src).expect("dispatchEvent succeeds");
+                });
+            },
+        );
+    });
+
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    bench_mouse,
+    bench_keyboard,
+    bench_no_payload,
+    bench_walk
+);
 criterion_main!(benches);

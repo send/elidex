@@ -1,63 +1,108 @@
 //! Screen canvas backgrounds (CSS Backgrounds 3 §2.11).
-//! #11-background-gradient-layer-geometry will move image layers onto the canvas.
-
+use super::paint::{apply_opacity, background_layer};
 use crate::display_list::{DisplayItem, DisplayList};
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{BackgroundImages, BoxFragment, EcsDom, Entity};
 use elidex_layout::ScreenViewport;
-use elidex_plugin::{background::BackgroundImage, ComputedStyle, CssColor, Display, Point, Rect};
+use elidex_plugin::{
+    background::{BackgroundImage, BgAttachment},
+    ComputedStyle, Display, EdgeSizes, Point, Rect, Vector,
+};
 
-pub(super) struct Canvas {
-    pub(super) source: Entity,
-    viewport: Rect,
-    color: CssColor,
-}
-
-impl Canvas {
-    /// §2.11.2 uses the first direct HTML body, even when that body is hidden.
-    /// A missing image resource does not make a computed URL into none.
-    pub(super) fn select(dom: &EcsDom) -> Option<Self> {
-        let document = dom.document_root()?;
-        let viewport = dom.world().get::<&ScreenViewport>(document).ok()?.0;
-        let root = dom.first_element_child(document)?;
-        let root_style = dom.world().get::<&ComputedStyle>(root).ok()?;
-        if root_style.display == Display::None {
-            return None;
-        }
-        let source = if root_style.background_color.a == 0
-            && !has_image(&root_style)
-            && dom.is_html_namespace(root)
-            && dom.has_tag(root, "html")
-        {
-            std::iter::successors(dom.first_element_child(root), |&node| {
-                dom.next_element_sibling(node)
-            })
-            .find(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "body"))?
-        } else {
-            root
-        };
-        let style = dom.world().get::<&ComputedStyle>(source).ok()?;
-        if style.display == Display::None || style.background_color.a == 0 {
-            return None;
-        }
-        Some(Self {
-            source,
-            viewport: Rect::from_origin_size(Point::ZERO, viewport),
-            // Compositing 1 §8.3: the canvas belongs to the root group even
-            // when the body supplies the color. This fill precedes the root walk.
-            color: super::apply_opacity(style.background_color, root_style.opacity),
-        })
+/// Select one source for color and images, and return it so the walk skips
+/// its box background. A missing resource does not turn a URL into none.
+pub(super) fn paint(dom: &EcsDom, scroll: Option<Vector>, dl: &mut DisplayList) -> Option<Entity> {
+    let document = dom.document_root()?;
+    let viewport = dom.world().get::<&ScreenViewport>(document).ok()?.0;
+    let root = dom.first_element_child(document)?;
+    let root_style = dom.world().get::<&ComputedStyle>(root).ok()?;
+    if root_style.display == Display::None {
+        return None;
     }
-
-    /// A uniform fill outside the scroll transform covers every visible slice.
-    pub(super) fn paint_color(&self, dl: &mut DisplayList) {
-        if self.color.a == 0 {
-            return;
-        }
+    let source = if root_style.background_color.a == 0
+        && !has_image(&root_style)
+        && dom.is_html_namespace(root)
+        && dom.has_tag(root, "html")
+    {
+        std::iter::successors(dom.first_element_child(root), |&node| {
+            dom.next_element_sibling(node)
+        })
+        .find(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "body"))?
+    } else {
+        root
+    };
+    let style = dom.world().get::<&ComputedStyle>(source).ok()?;
+    if style.display == Display::None {
+        return None;
+    }
+    let images = has_image(&style);
+    if !images && style.background_color.a == 0 {
+        return None;
+    }
+    let viewport = Rect::from_origin_size(Point::ZERO, viewport);
+    // Compositing 1 §8.3: the canvas belongs to the root group even
+    // when the body supplies the background.
+    let color = apply_opacity(style.background_color, root_style.opacity);
+    if color.a > 0 {
         dl.push(DisplayItem::SolidRect {
-            rect: self.viewport,
-            color: self.color,
+            rect: viewport,
+            color,
         });
     }
+    if images {
+        // §2.11.1–2: keep the source's layer indices and resources, but
+        // position on the root and paint across the entire visible canvas.
+        let root_box = dom
+            .screen_geometry()
+            .and_then(|g| g.principal_fragment(root));
+        let initial = BoxFragment {
+            content: viewport,
+            padding: EdgeSizes::default(),
+            border: EdgeSizes::default(),
+            margin: EdgeSizes::default(),
+            first_baseline: None,
+        };
+        let extent = elidex_layout::screen_content_extent(dom);
+        let canvas = Rect::new(
+            0.,
+            0.,
+            viewport.size.width.max(extent.width),
+            viewport.size.height.max(extent.height),
+        );
+        let resources = dom.world().get::<&BackgroundImages>(source).ok();
+        for (i, layer) in style.backgrounds().layers().enumerate().rev() {
+            // §2.8: fixed layers use the initial containing block for all origins.
+            // Keep scroll out of tile coordinates. The shell patches only
+            // PushScrollOffset on subsequent wheel events and on clamping.
+            let (area, clip, offset) = if layer.attachment == BgAttachment::Fixed {
+                (&initial, viewport, None)
+            } else if let Some(area) = &root_box {
+                (area, canvas, scroll)
+            } else {
+                continue;
+            };
+            let Some(item) = background_layer(
+                &layer,
+                i,
+                area,
+                [0.; 4],
+                Some(clip),
+                root_style.color,
+                root_style.opacity,
+                resources.as_deref(),
+                Vector::<f32>::ZERO,
+            ) else {
+                continue;
+            };
+            if let Some(scroll_offset) = offset {
+                dl.push(DisplayItem::PushScrollOffset { scroll_offset });
+            }
+            dl.push(item);
+            if offset.is_some() {
+                dl.push(DisplayItem::PopScrollOffset);
+            }
+        }
+    }
+    Some(source)
 }
 
 fn has_image(style: &ComputedStyle) -> bool {

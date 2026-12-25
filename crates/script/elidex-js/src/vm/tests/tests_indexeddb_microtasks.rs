@@ -284,14 +284,14 @@ fn a_request_added_by_the_last_microtask_belongs_to_the_transaction() {
         assert_eq!(eval_string(vm, "log.join(',')"), "key1,key2,end,complete");
         vm.eval(
             "globalThis.log = [];
-             const o = indexedDB.open('micro-up', 1);
-             o.onupgradeneeded = (e) => {
+             const up = indexedDB.open('micro-up', 1);
+             up.onupgradeneeded = (e) => {
                  const store = e.target.result.createObjectStore('s');
                  Promise.resolve().then(() => {
                      store.put('v', 1).onsuccess = () => log.push('put');
                  });
              };
-             o.onsuccess = () => log.push('open');",
+             up.onsuccess = () => log.push('open');",
         )
         .unwrap();
         assert_eq!(eval_string(vm, "log.join(',')"), "put,open");

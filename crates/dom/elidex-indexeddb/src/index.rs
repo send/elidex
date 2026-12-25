@@ -178,7 +178,7 @@ pub fn index_get_key(
             |row| row.get(0),
         )
         .optional()?;
-    Ok(result.and_then(|b| IdbKey::deserialize(&b)))
+    result.map(|b| util::stored_key(&b)).transpose()
 }
 
 /// Count index entries matching a key range.

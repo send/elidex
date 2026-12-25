@@ -190,19 +190,12 @@ impl ScopeAnalysis {
             .find(|&idx| self.scopes[idx].binding_index.contains_key(&name))
     }
 
-    /// Whether the binding of `name` that `scope` declares is a property of the
-    /// global object: a `var` or function declaration at the top of a script
-    /// (ECMA-262 §16.1.7 GlobalDeclarationInstantiation steps 16-17).  Such a
-    /// binding has no local slot, and nothing captures it.
-    pub(crate) fn is_global_object_binding(&self, scope: usize, name: Atom) -> bool {
-        let scope = &self.scopes[scope];
-        scope.kind == ScopeKind::Global
-            && scope.binding_index.get(&name).is_some_and(|&i| {
-                matches!(
-                    scope.bindings[i].kind,
-                    BindingKind::Var | BindingKind::Function
-                )
-            })
+    /// Whether what `scope` declares is in the global environment: it is the
+    /// top of a script (ECMA-262 §16.1.7 GlobalDeclarationInstantiation).  Such
+    /// a binding is found by name when the code runs: it has no local slot, and
+    /// nothing captures it.
+    pub(crate) fn declares_globals(&self, scope: usize) -> bool {
+        self.scopes[scope].kind == ScopeKind::Global
     }
 
     /// Mark the bindings that the references of functions nested in the one
@@ -213,7 +206,7 @@ impl ScopeAnalysis {
                 continue;
             };
             if self.scope_to_func[found] != self.scope_to_func[from]
-                && !self.is_global_object_binding(found, name)
+                && !self.declares_globals(found)
             {
                 let scope = &mut self.scopes[found];
                 scope.bindings[scope.binding_index[&name]].captured = true;

@@ -40,14 +40,15 @@ impl CompiledScript {
 ///
 /// Not `Clone`: once registered, its inline caches and `RegisteredFunction` ids
 /// mean something only in the VM that ran it, so a copy could be registered in
-/// another VM and write to the wrong global.
+/// another VM and write to the wrong global. The inline caches and the constant
+/// pool are crate-private for the same reason.
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct CompiledFunction {
     /// The bytecode instruction stream.
     pub bytecode: Vec<u8>,
     /// Constant pool for this function.
-    pub constants: Vec<Constant>,
+    pub(crate) constants: Vec<Constant>,
     /// Number of local variable slots (params + locals).
     pub local_count: u16,
     /// Number of parameters (not counting rest).
@@ -101,9 +102,9 @@ pub struct CompiledFunction {
     /// Inline cache slots for property access (GetProp/SetProp) and the
     /// global names (GetGlobal/SetGlobal/IncGlobal/DecGlobal).
     /// Allocated by the compiler; populated at runtime.
-    pub ic_slots: Vec<Option<crate::vm::ic::PropertyIC>>,
+    pub(crate) ic_slots: Vec<Option<crate::vm::ic::PropertyIC>>,
     /// Inline cache slots for call sites (Call/CallMethod).
-    pub call_ic_slots: Vec<Option<crate::vm::ic::CallIC>>,
+    pub(crate) call_ic_slots: Vec<Option<crate::vm::ic::CallIC>>,
 }
 
 impl CompiledFunction {
@@ -141,9 +142,8 @@ impl Default for CompiledFunction {
     }
 }
 
-/// The names that a script declares on the global object, for
-/// `Op::GlobalDeclarationInstantiation`.  Lexical names are not here: they are
-/// still locals of the script (`#11-vm-script-global-declaration-instantiation`).
+/// The names that a script declares in the global environment, for
+/// `Op::GlobalDeclarationInstantiation`.
 #[derive(Debug, Default)]
 pub struct GlobalDeclarations {
     /// The names of funcsToInitialize, in its order (ECMA-262 §16.1.7 step 8):
@@ -152,6 +152,9 @@ pub struct GlobalDeclarations {
     /// declaredVariableNames (step 10): each name once, in source order,
     /// without those of `functions`.
     pub vars: Vec<Vec<u16>>,
+    /// LexicallyDeclaredNames (step 1) in source order, each with
+    /// IsConstantDeclaration (step 15), which is true for `const` only.
+    pub lexical: Vec<(Vec<u16>, bool)>,
 }
 
 /// Constant pool entry.

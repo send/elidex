@@ -11,5 +11,7 @@ pub use builder::{
     build_display_list, build_display_list_with_caret, build_display_list_with_scroll,
 };
 pub use builder::{build_paged_display_lists, build_paged_display_lists_interleaved};
-pub use display_list::{DisplayItem, DisplayList, GlyphEntry, IframeDisplayList, PagedDisplayList};
+pub use display_list::{
+    DisplayItem, DisplayList, GlyphEntry, IframeDisplayList, PagedDisplayList, TilePattern,
+};
 pub use vello_backend::{ContentPlacement, VelloRenderer};

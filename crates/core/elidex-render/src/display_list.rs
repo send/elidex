@@ -20,6 +20,32 @@ pub struct GlyphEntry {
     pub position: Point,
 }
 
+/// Geometry shared by decoded and generated images. All lengths are CSS pixels.
+#[derive(Clone, Debug)]
+pub struct TilePattern {
+    /// One full tile in document coordinates, before clipping.
+    pub tile: Rect,
+    /// Distance between tile origins. Zero means no repetition on that axis.
+    pub step: Size,
+    /// Corner radii of the painting area.
+    pub radii: [f32; 4],
+    /// A display-list clone shares the last raster at its device resolution.
+    pub(crate) raster: Option<Arc<std::sync::Mutex<Option<vello::peniko::ImageData>>>>,
+}
+
+impl TilePattern {
+    #[must_use]
+    pub fn new(tile: Rect, step: Size, radii: [f32; 4]) -> Self {
+        let raster = (step != Size::ZERO).then(Default::default);
+        Self {
+            tile,
+            step,
+            radii,
+            raster,
+        }
+    }
+}
+
 /// A single paint operation in the display list.
 #[derive(Clone, Debug)]
 pub enum DisplayItem {
@@ -54,20 +80,14 @@ pub enum DisplayItem {
     Image {
         /// The painting area (clip boundary).
         painting_area: Rect,
+        /// Placement and repetition of the unclipped image.
+        pattern: TilePattern,
         /// Decoded RGBA8 pixel data.
         pixels: Blob<u8>,
         /// Image width in pixels.
         image_width: u32,
         /// Image height in pixels.
         image_height: u32,
-        /// Position within the painting area.
-        position: Point,
-        /// Rendered size in pixels.
-        size: Size,
-        /// Repeat mode for tiling.
-        repeat: elidex_plugin::background::BgRepeat,
-        /// Space between two tiles of an axis that is `repeat`.
-        gap: Size,
         /// Element opacity (0.0–1.0).
         opacity: f32,
     },
@@ -75,6 +95,8 @@ pub enum DisplayItem {
     LinearGradient {
         /// The painting area.
         painting_area: Rect,
+        /// Placement and repetition of the unclipped image.
+        pattern: TilePattern,
         /// Gradient line angle in degrees (0 = to top, 90 = to right).
         angle: f32,
         /// Resolved color stops with normalized positions (0.0–1.0).
@@ -88,7 +110,9 @@ pub enum DisplayItem {
     RadialGradient {
         /// The painting area.
         painting_area: Rect,
-        /// Center position in pixels relative to painting area.
+        /// Placement and repetition of the unclipped image.
+        pattern: TilePattern,
+        /// Center in document coordinates on the reference tile.
         center: Point,
         /// Ellipse radii in pixels.
         radii: Size,
@@ -103,7 +127,9 @@ pub enum DisplayItem {
     ConicGradient {
         /// The painting area.
         painting_area: Rect,
-        /// Center position in pixels relative to painting area.
+        /// Placement and repetition of the unclipped image.
+        pattern: TilePattern,
+        /// Center in document coordinates on the reference tile.
         center: Point,
         /// Start angle in degrees.
         start_angle: f32,
