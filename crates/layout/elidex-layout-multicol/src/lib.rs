@@ -120,7 +120,10 @@ pub fn layout_multicol(
     let mut block_cursor: f32 = 0.0;
     let mut multicol_segments: Vec<(u32, f32, f32)> = Vec::new();
 
-    for segment in &segments {
+    // The definite height is within its limits already. A minimum above the maximum wins.
+    let limit = definite_height.unwrap_or(max_block_size.max(min_block));
+
+    for (index, segment) in segments.iter().enumerate() {
         match segment {
             Segment::Normal(seg_children) => {
                 if seg_children.is_empty() {
@@ -132,10 +135,18 @@ pub fn layout_multicol(
                     wm,
                     child_flow,
                 };
-                let balance_max = if max_block_size.is_finite() {
-                    Some(max_block_size)
-                } else {
-                    None
+                // What the segments and spanners before this one left. The specification does not
+                // say what columns without room do: elidex balances them without a limit, so that
+                // no content is in columns of no height.
+                let left = limit - block_cursor;
+                let height = SegmentHeight {
+                    limit: (left.is_finite() && (left > 0.0 || block_cursor <= 0.0))
+                        .then_some(left),
+                    // CSS Multicol 1 §7.1: `column-fill` is for the content "that does not
+                    // immediately precede a spanner".
+                    fill: definite_height.is_some()
+                        && style.column_fill == ColumnFill::Auto
+                        && index + 1 == segments.len(),
                 };
                 let layout_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
                 let env = ColumnFillEnv {
@@ -145,14 +156,7 @@ pub fn layout_multicol(
                     parent_entity: entity,
                     col_ctx: &col_ctx,
                 };
-                let (frags, col_height) = layout_normal_segment(
-                    dom,
-                    seg_children,
-                    &env,
-                    definite_height,
-                    balance_max,
-                    &style,
-                );
+                let (frags, col_height) = layout_normal_segment(dom, seg_children, &env, height);
 
                 #[allow(clippy::cast_possible_truncation)]
                 let actual_count = frags.len().min(u32::MAX as usize) as u32;
@@ -284,6 +288,14 @@ pub fn layout_multicol(
     outcome
 }
 
+/// The height that the columns of a segment can take.
+#[derive(Clone, Copy)]
+struct SegmentHeight {
+    limit: Option<f32>,
+    /// Whether the columns are filled to the limit one after the other, not balanced.
+    fill: bool,
+}
+
 /// Lay out a normal (non-spanner) segment across columns.
 ///
 /// Returns the column fragments and the resolved column height.
@@ -291,25 +303,14 @@ fn layout_normal_segment(
     dom: &mut EcsDom,
     children: &[Entity],
     env: &ColumnFillEnv<'_>,
-    definite_height: Option<f32>,
-    balance_max_height: Option<f32>,
-    style: &ComputedStyle,
+    height: SegmentHeight,
 ) -> (Vec<fill::ColumnFragment>, f32) {
-    let (frags, height) = match (definite_height, style.column_fill) {
-        // Definite height + auto fill → sequential
-        (Some(h), ColumnFill::Auto) => {
-            let frags = fill_columns_sequential(dom, children, env, h, u32::MAX, false);
-            (frags, h)
+    let (frags, height) = match height.limit.filter(|_| height.fill) {
+        Some(limit) => {
+            let frags = fill_columns_sequential(dom, children, env, limit, u32::MAX, false);
+            (frags, limit)
         }
-        // Definite height + balance → balanced with max_height
-        (Some(h), ColumnFill::Balance) => {
-            // Use min(definite_height, max-block-size) as balance upper bound.
-            let max_h = balance_max_height.map_or(h, |m| h.min(m));
-            let (frags, col_height) = fill_columns_balanced(dom, children, env, Some(max_h));
-            (frags, col_height.min(h))
-        }
-        // Auto height → always balance (CSS Multi-column L1 §7)
-        (None, _) => fill_columns_balanced(dom, children, env, balance_max_height),
+        None => fill_columns_balanced(dom, children, env, height.limit),
     };
     // Not in a probe of a box around this container: the next layout that is not a probe has
     // the last word. The probes of the balanced fill do not come here.

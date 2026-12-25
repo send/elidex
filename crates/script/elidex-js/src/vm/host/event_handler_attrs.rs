@@ -345,7 +345,7 @@ fn native_event_handler_get(
 
 /// Shared setter for every event-handler IDL attribute (WHATWG HTML
 /// §8.1.8.1 — setter / "activate an event handler"; WebIDL §3.7.6). A
-/// callable value activates the handler; any non-callable value
+/// JS object activates the handler; any non-object value
 /// (including `null`/`undefined`) clears it to `null` silently (the
 /// WebIDL `EventHandler?` conversion does not throw).
 fn native_event_handler_set(
@@ -359,8 +359,8 @@ fn native_event_handler_set(
         return Ok(JsValue::Undefined);
     };
     marshal_before_handler_write(ctx, entity, &name);
-    let callable = callable_arg(ctx, args);
-    activate_event_handler(ctx, DispatchTarget::Node(entity), &event_type, callable);
+    let value = handler_value(args);
+    activate_event_handler(ctx, DispatchTarget::Node(entity), &event_type, value);
     Ok(JsValue::Undefined)
 }
 
@@ -396,7 +396,7 @@ pub(super) fn native_vm_event_handler_get(
 }
 
 /// Shared setter for a non-entity EventTarget's event-handler IDL
-/// attribute.  A callable activates the handler; any non-callable
+/// attribute.  An object activates the handler; any non-object
 /// (incl. `null`/`undefined`) clears it (WebIDL `EventHandler?`).
 pub(super) fn native_vm_event_handler_set(
     ctx: &mut NativeContext<'_>,
@@ -407,8 +407,8 @@ pub(super) fn native_vm_event_handler_set(
     let Some(target) = vm_handler_target(ctx, this) else {
         return Ok(JsValue::Undefined);
     };
-    let callable = callable_arg(ctx, args);
-    activate_event_handler(ctx, target, &event_type, callable);
+    let value = handler_value(args);
+    activate_event_handler(ctx, target, &event_type, value);
     Ok(JsValue::Undefined)
 }
 
@@ -480,13 +480,8 @@ fn native_body_weh_set(
         return Ok(JsValue::Undefined);
     };
     marshal_before_handler_write(ctx, body, &name);
-    let callable = callable_arg(ctx, args);
-    activate_event_handler(
-        ctx,
-        DispatchTarget::Node(window_entity),
-        &event_type,
-        callable,
-    );
+    let value = handler_value(args);
+    activate_event_handler(ctx, DispatchTarget::Node(window_entity), &event_type, value);
     Ok(JsValue::Undefined)
 }
 
@@ -506,17 +501,17 @@ fn bound_event_type(ctx: &NativeContext<'_>) -> String {
 }
 
 impl VmInner {
-    /// Store `callable` as the compiled callable for handler listener `id`,
+    /// Store `value` as the current object for handler listener `id`,
     /// replacing any previous one. Event-handler reassignment intentionally
     /// overwrites the slot (unlike `addEventListener`, whose `store_listener`
     /// asserts uniqueness): remove the old entry first so the insert does
     /// not trip that guard. The `listener_store` map is itself the GC root
     /// set, so the dropped callable is correctly unrooted and the new one
     /// rooted.
-    pub(in crate::vm) fn set_handler_callable(&mut self, id: ListenerId, callable: ObjectId) {
+    pub(in crate::vm) fn set_handler_value(&mut self, id: ListenerId, value: ObjectId) {
         if let Some(host) = self.host_data.as_deref_mut() {
             let _ = host.remove_listener(id);
-            host.store_listener(id, callable);
+            host.store_listener(id, value);
         }
     }
 
@@ -575,7 +570,7 @@ impl VmInner {
                 self.remove_listener_and_prune_back_ref(id);
                 let (outcome, result) = match compiled {
                     Ok(Some(callable)) => {
-                        self.set_handler_callable(id, callable);
+                        self.set_handler_value(id, callable);
                         (Ok(HandlerCompiled::Compiled), Ok(()))
                     }
                     Ok(None) => (Ok(HandlerCompiled::NotParsable), Ok(())),
@@ -602,11 +597,11 @@ impl VmInner {
     }
 }
 
-/// `args[0]` if it is a callable object, else `None` (the WebIDL
-/// `EventHandler?` setter treats any non-callable as `null`).
-fn callable_arg(ctx: &NativeContext<'_>, args: &[JsValue]) -> Option<ObjectId> {
-    match args.first().copied().unwrap_or(JsValue::Undefined) {
-        JsValue::Object(obj) if ctx.vm.get_object(obj).kind.is_callable() => Some(obj),
+/// Web IDL §3.4.8 `[LegacyTreatNonObjectAsNull]`. Keep even a
+/// non-callable object so the IDL getter returns that same object.
+fn handler_value(args: &[JsValue]) -> Option<ObjectId> {
+    match args.first() {
+        Some(JsValue::Object(obj)) => Some(*obj),
         _ => None,
     }
 }
@@ -616,7 +611,7 @@ fn callable_arg(ctx: &NativeContext<'_>, args: &[JsValue]) -> Option<ObjectId> {
 /// the target's listener home (via the [`DispatchTarget`] adapter). Brings
 /// the handler up to date via the adapter's [`DispatchTarget::reconcile_handler`]
 /// (Node-only lazy compile / drop on clear; a no-op for VmObject), then
-/// returns the stored callable or `null`.
+/// returns the stored object or `null`.
 fn read_event_handler(
     ctx: &mut NativeContext<'_>,
     target: DispatchTarget,
@@ -656,35 +651,30 @@ fn marshal_before_handler_write(
 /// handler (WHATWG HTML §8.1.8.1 "activate an event handler" / setter) in
 /// the target's listener home (via the [`DispatchTarget`] adapter). The
 /// listener entry is added at most once per `(target, event type)` and
-/// reused on subsequent writes — the stored callable is what changes.
-/// Clearing keeps the entry (registration-order stability) but drops the
-/// callable so dispatch skips it.
+/// reused for non-null replacements. Deactivation removes it so that
+/// reactivation appends a fresh listener (HTML §8.1.8.1).
 fn activate_event_handler(
     ctx: &mut NativeContext<'_>,
     target: DispatchTarget,
     event_type: &str,
-    callable: Option<ObjectId>,
+    value: Option<ObjectId>,
 ) {
-    if let Some(obj) = callable {
+    if let Some(obj) = value {
         let id = target.with_listeners_mut_or_insert(ctx, |listeners| {
             let id = listeners
                 .find_event_handler(event_type)
                 .unwrap_or_else(|| listeners.add_event_handler(event_type.to_string()));
             // IDL write is the last write: any stale inline source is
-            // superseded by this fresh compiled callable.
+            // superseded by the new callback object.
             listeners.clear_uncompiled(id);
             id
         });
         if let Some(id) = id {
-            ctx.vm.set_handler_callable(id, obj);
+            ctx.vm.set_handler_value(id, obj);
         }
     } else {
         let id = target
-            .with_listeners_mut(ctx, |listeners| {
-                let id = listeners.find_event_handler(event_type)?;
-                listeners.clear_uncompiled(id);
-                Some(id)
-            })
+            .with_listeners_mut(ctx, |listeners| listeners.deactivate_handler(event_type))
             .flatten();
         if let Some(id) = id {
             ctx.vm.remove_listener_and_prune_back_ref(id);

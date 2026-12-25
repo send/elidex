@@ -439,6 +439,42 @@ fn drop_unbound_engine_runs_document_teardown() {
     );
 }
 
+/// The document teardown is a bracket like any other: a panic in it leaves the
+/// VM unbound (`#11-teardown-document-bind-without-unbind-guard`). A poisoned
+/// custom element registry lock is what makes the release panic here.
+#[test]
+#[allow(unsafe_code)]
+fn a_panic_in_the_document_teardown_leaves_the_vm_unbound() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let registry = std::sync::Arc::clone(
+        &engine
+            .vm()
+            .host_data()
+            .expect("host data installed")
+            .ce_registry,
+    );
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _held = registry.lock().expect("not poisoned yet");
+        panic!("poison the registry lock");
+    }));
+    assert!(poisoned.is_err() && registry.is_poisoned());
+
+    let torn_down = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
+        // SAFETY: `ctx` borrows `session` / `dom` exclusively for this call.
+        unsafe { HostDriver::teardown_document(&mut engine, &mut ctx) };
+    }));
+    assert!(
+        torn_down.is_err(),
+        "the poisoned lock makes the release panic"
+    );
+    let bound = engine.vm().is_bound();
+
+    // Before the assert: the engine's own `Drop` takes the same lock.
+    registry.clear_poison();
+    assert!(!bound, "the bracket closes while the panic unwinds");
+}
+
 #[test]
 fn deferred_rejection_wakes_the_page_without_input() {
     let (mut engine, mut session, mut dom, doc) = fresh_unbound();

@@ -31,6 +31,9 @@ pub(crate) struct PreEvalFrameInputs {
     pub iframe_depth: usize,
     /// Referrer URL (parent document URL); carried across the rebuild unchanged.
     pub referrer: Option<url::Url>,
+    /// The top-level creation URL of the frame's Document, carried across the
+    /// rebuild unchanged.
+    pub top_level_creation_url: Option<url::Url>,
     /// The origin of the parent's document, for the framing check. A copy of the
     /// parent runtime's origin, which its URL does not always give.
     pub parent_origin: elidex_plugin::SecurityOrigin,
@@ -49,7 +52,7 @@ pub(crate) enum UrlLoadTarget {
     /// A top-level document: URL-derived origin, unsandboxed, no framing check.
     TopLevel,
     /// The document of a frame with these facts.
-    Framed(PreEvalFrameInputs),
+    Framed(Box<PreEvalFrameInputs>),
 }
 
 /// Activate a loaded top-level document in a visible window.
@@ -79,11 +82,12 @@ pub fn build_pipeline_from_loaded(
     )
 }
 
-/// Load a URL in a visible standalone window.
+/// Load a URL in a visible standalone window. `None` if the answer makes no document
+/// ([`DocumentResponse::accept`](elidex_navigation::DocumentResponse::accept)).
 pub fn build_pipeline_from_url(
     url: &url::Url,
     viewport: elidex_plugin::Size,
-) -> Result<PipelineResult, elidex_navigation::LoadError> {
+) -> Result<Option<PipelineResult>, elidex_navigation::LoadError> {
     build_pipeline_from_url_for_activation(
         url,
         viewport,
@@ -99,13 +103,16 @@ pub(crate) fn build_url_with_handle(
     target: UrlLoadTarget,
     network_handle: Rc<elidex_net::broker::NetworkHandle>,
     cookie_jar: Arc<elidex_net::CookieJar>,
-) -> Result<PipelineResult, elidex_navigation::LoadError> {
+) -> Result<Option<PipelineResult>, elidex_navigation::LoadError> {
     let (embedding, sandbox_flags) = match &target {
         UrlLoadTarget::TopLevel => (Embedding::TopLevel, SandboxingFlagSet::unsandboxed()),
         UrlLoadTarget::Framed(inputs) => (inputs.embedding(), inputs.sandbox_flags),
     };
-    let accepted =
-        elidex_navigation::receive_document(url, None, &network_handle)?.accept(embedding)?;
+    let Some(accepted) =
+        elidex_navigation::receive_document(url, None, &network_handle)?.accept(embedding)?
+    else {
+        return Ok(None);
+    };
     let loaded = elidex_navigation::publish_document(accepted, &network_handle, sandbox_flags);
     // Derive the frame security from the post-redirect loaded URL: the origin
     // (and its credentialless/sandbox opaqueness) is a property of the document
@@ -119,7 +126,7 @@ pub(crate) fn build_url_with_handle(
     // the default on-disk profile (origin-scoped) rather than the per-VM in-memory
     // fallback (F14 / §4.3.3).
     let web_storage = Arc::new(elidex_storage_core::WebStorageManager::with_default_profile());
-    Ok(crate::pipeline::build_pipeline_from_loaded_for_activation(
+    let pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
         loaded,
         network_handle,
         font_db,
@@ -132,7 +139,8 @@ pub(crate) fn build_url_with_handle(
         pre_eval_state,
         // Standalone URL load → no traversal → no `history.state` seed.
         None,
-    ))
+    );
+    Ok(Some(pipeline))
 }
 
 /// Build a pipeline from a URL.
@@ -154,7 +162,7 @@ pub(crate) fn build_pipeline_from_url_for_activation(
     viewport: Size,
     activation: crate::DocumentActivation,
     target: UrlLoadTarget,
-) -> Result<PipelineResult, elidex_navigation::LoadError> {
+) -> Result<Option<PipelineResult>, elidex_navigation::LoadError> {
     // Standalone mode: use a disconnected handle for pipeline (no broker).
     // receive_document still routes through NetworkHandle::fetch_blocking which
     // returns "network process disconnected" for disconnected handles, so
@@ -169,7 +177,9 @@ pub(crate) fn build_pipeline_from_url_for_activation(
         network_handle,
         Arc::clone(np.cookie_jar()),
     )?;
-    result.broker_keepalive = Some(np);
+    if let Some(pipeline) = &mut result {
+        pipeline.broker_keepalive = Some(np);
+    }
     Ok(result)
 }
 

@@ -27,6 +27,15 @@ pub fn about_blank_url() -> url::Url {
         .clone()
 }
 
+/// `about:srcdoc`, the URL of an iframe `srcdoc` document (HTML §4.8.5
+/// *process the iframe attributes* step 1.3).  Pre-parsed once on first call.
+#[must_use]
+pub fn about_srcdoc_url() -> url::Url {
+    static URL: std::sync::OnceLock<url::Url> = std::sync::OnceLock::new();
+    URL.get_or_init(|| url::Url::parse("about:srcdoc").expect("about:srcdoc is valid"))
+        .clone()
+}
+
 pub(crate) use components::ShadowHost;
 pub use components::{
     AboutBaseUrl, AnonymousTableMarker, AttrData, AttrEntityCache, AttributeKey, Attributes,
@@ -34,8 +43,8 @@ pub use components::{
     DocumentBaseUrl, ElementState, IframeData, ImageData, InColumn, InlineFlow, InlineFlowLine,
     InlineFlowRun, InlineFragment, InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker,
     LoadingAttribute, Namespace, NodeKind, OutputDefaultValue, OutputValueOverride,
-    PseudoElementMarker, ScrollState, ShadowRoot, ShadowRootMode, SlotAssignmentMode, TagType,
-    TextContent,
+    PseudoElementMarker, ScrollState, ShadowRoot, ShadowRootMode, SlotAssignmentMode,
+    SrcdocReferrerSource, TagType, TextContent, TopLevelCreationUrl,
 };
 pub use dom::equality::{
     DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS, DOCUMENT_POSITION_DISCONNECTED,

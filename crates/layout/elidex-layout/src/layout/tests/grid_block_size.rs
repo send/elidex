@@ -155,7 +155,7 @@ fn boxes(source: &str) -> String {
 
 /// Lays out every page of a table; one failure lists all pages with other boxes.
 #[track_caller]
-fn check(table: &str) {
+pub(super) fn check(table: &str) {
     let lines: Vec<_> = table
         .lines()
         .map(str::trim)

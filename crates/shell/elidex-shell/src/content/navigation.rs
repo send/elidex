@@ -200,10 +200,13 @@ pub(super) fn handle_navigate(
     let ongoing = match cursor_op {
         HistoryCursorOp::Push | HistoryCursorOp::Replace => {
             let ongoing = OngoingNavigation::begin(state, cursor_op);
-            state.pipeline.ask_to_unload(|_| {});
+            state.pipeline.ask_to_unload(|page| {
+                super::iframe::ask_documents_to_unload(&mut state.iframes, page);
+            });
             ongoing
         }
         HistoryCursorOp::Commit(_) | HistoryCursorOp::Keep => {
+            // The top document alone: its frames "would end up unloaded, not traversed".
             state.pipeline.ask_to_unload(|_| {});
             OngoingNavigation::begin(state, cursor_op)
         }
@@ -326,6 +329,10 @@ pub(super) fn handle_navigate(
     let network_handle = &state.pipeline.network_handle;
     let accepted = elidex_navigation::receive_document(url, request, network_handle)
         .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
+    // The answer makes no document: as for a scheme that makes none, nothing is replaced.
+    let Some(accepted) = accepted.transpose() else {
+        return false;
+    };
     let failed = accepted.as_ref().err().map(ToString::to_string);
     replace_document(state, url, accepted, ongoing.target_index(), replace);
     if let Some(error) = failed {
@@ -358,7 +365,7 @@ fn replace_document(
     // the history step*, step 14.12 is before 14.13).
     let queued = state
         .pipeline
-        .unload_with_frames(|_| state.iframes.shutdown_all());
+        .unload_with_frames(|page| super::iframe::unload_frames(&mut state.iframes, page));
     state.focused_iframe = None;
     super::event_loop::send_queued_for_others(state, queued);
     let loaded = accepted.map(|accepted| {

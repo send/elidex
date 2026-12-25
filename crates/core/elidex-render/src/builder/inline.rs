@@ -228,7 +228,7 @@ fn collect_styled_inline_text(
                 continue;
             }
             // Inline element: use this element's style for its children.
-            let children: Vec<Entity> = dom.composed_children(entity);
+            let children = elidex_layout_block::helpers::box_children(dom, entity);
             segments.extend(collect_styled_inline_text(
                 dom,
                 &children,

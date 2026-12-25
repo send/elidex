@@ -26,8 +26,8 @@ use elidex_ecs::Entity;
 use elidex_script_session::{HostDriver, WindowRoutes};
 
 pub(super) use lifecycle::{
-    check_lazy_iframes, find_iframe_by_name, fire_finished_frame_loads, navigate_iframe,
-    rescan_iframes_by_diff, scan_initial_iframes,
+    ask_documents_to_unload, check_lazy_iframes, find_iframe_by_name, fire_finished_frame_loads,
+    navigate_iframe, rescan_iframes_by_diff, scan_initial_iframes, unload_frames,
 };
 // Exposed within `content` for the OOP-path ordering tests
 // (`content_iframe_security_tests`), which drive the OOP entry directly with a
@@ -43,7 +43,7 @@ pub(super) use thread::{click_event_types, mouse_event_init_from_click};
 pub(super) use thread::{dispatch_click_in_pipeline, dispatch_key_in_pipeline};
 pub use types::*;
 
-use lifecycle::{destroy_iframe_handle, unload_iframe_handle};
+use lifecycle::destroy_iframe_handle;
 
 // ---------------------------------------------------------------------------
 // IframeRegistry
@@ -183,24 +183,31 @@ impl IframeRegistry {
         frame_admitted
     }
 
-    /// Shut down all iframes gracefully (WHATWG HTML §7.1.3).
-    pub fn shutdown_all(&mut self) {
+    /// Take every entry out. The parent document accepts no more messages from the frames,
+    /// and nothing of theirs waits.
+    fn take_all(&mut self) -> HashMap<Entity, IframeEntry> {
         self.inbox.disconnect_all();
         self.lazy_pending.clear();
         self.finished_documents.clear();
-        for (_, entry) in self.entries.drain() {
-            unload_iframe_handle(entry.handle);
-        }
+        std::mem::take(&mut self.entries)
     }
 
     /// Destroy all iframes without any event.
     pub(in crate::content) fn destroy_all(&mut self) {
-        self.inbox.disconnect_all();
-        self.lazy_pending.clear();
-        self.finished_documents.clear();
-        for (_, entry) in self.entries.drain() {
+        for entry in self.take_all().into_values() {
             destroy_iframe_handle(entry.handle);
         }
+    }
+
+    /// The entry of `entity`, if its element is still connected as it was registered.
+    fn current_mut(
+        &mut self,
+        dom: &elidex_ecs::EcsDom,
+        entity: Entity,
+    ) -> Option<&mut IframeEntry> {
+        self.entries
+            .get_mut(&entity)
+            .filter(|entry| entry.is_current(dom, entity))
     }
 
     // --- Finished documents ---
@@ -239,6 +246,9 @@ impl IframeRegistry {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod unload_tests;
 
 #[cfg(test)]
 mod tests {
@@ -296,9 +306,9 @@ mod tests {
     }
 
     #[test]
-    fn iframe_registry_shutdown_empty() {
+    fn iframe_registry_destroy_empty() {
         let mut registry = IframeRegistry::new();
-        registry.shutdown_all();
+        registry.destroy_all();
     }
 
     #[test]
