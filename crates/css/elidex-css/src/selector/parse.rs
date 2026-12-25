@@ -256,7 +256,7 @@ fn parse_compound_selector(
     let _ = input.try_parse(|i| -> Result<(), ()> {
         match i.next_including_whitespace().map_err(|_| ())? {
             Token::Ident(ref name) => {
-                components.push(SelectorComponent::Tag(name.to_ascii_lowercase()));
+                components.push(SelectorComponent::Tag(name.as_ref().into()));
                 specificity.tag = specificity.tag.saturating_add(1);
                 Ok(())
             }
@@ -294,7 +294,7 @@ fn parse_compound_selector(
                     }
                     Token::SquareBracketBlock => {
                         i.parse_nested_block(|block| {
-                            let name = block.expect_ident()?.as_ref().to_ascii_lowercase();
+                            let name = block.expect_ident()?.as_ref().into();
                             let Ok((matcher, case)) = parse_attribute_matcher(block) else {
                                 return Err(block.new_custom_error(()));
                             };

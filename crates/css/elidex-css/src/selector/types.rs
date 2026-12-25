@@ -84,6 +84,36 @@ pub enum MatchesAnyKind {
     Where,
 }
 
+/// HTML §4.16.2. Keep the selector's case for CSSOM and precompute
+/// the existing HTML comparison key once, outside the matching loop.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct SelectorName {
+    pub(super) original: Box<str>,
+    folded: Option<Box<str>>,
+}
+
+impl From<&str> for SelectorName {
+    fn from(name: &str) -> Self {
+        let uppercase = name.bytes().any(|b| b.is_ascii_uppercase());
+        Self {
+            original: name.into(),
+            folded: uppercase.then(|| name.to_ascii_lowercase().into()),
+        }
+    }
+}
+
+impl SelectorName {
+    pub(super) fn html_key(&self) -> &str {
+        self.folded.as_deref().unwrap_or(&self.original)
+    }
+}
+
+impl PartialEq<str> for SelectorName {
+    fn eq(&self, other: &str) -> bool {
+        self.original.as_ref() == other
+    }
+}
+
 /// A single component of a CSS selector.
 ///
 /// Components are stored right-to-left for efficient matching.
@@ -94,8 +124,8 @@ pub enum SelectorComponent {
     Universal,
     /// An HTML default namespace constraint in a UA rule.
     HtmlNamespace,
-    /// A tag/type selector (e.g. `div`). Always lowercase.
-    Tag(String),
+    /// A tag/type selector (e.g. `div`). Preserves author case.
+    Tag(SelectorName),
     /// A class selector (e.g. `.foo`).
     Class(String),
     /// An ID selector (e.g. `#bar`).
@@ -123,7 +153,7 @@ pub enum SelectorComponent {
     },
     /// Attribute selector (e.g. `[href]`, `[type="text"]`).
     Attribute {
-        name: String,
+        name: SelectorName,
         matcher: Option<AttributeMatcher>,
         /// Value comparison modifier (Selectors 4 §6.3).
         case: AttributeCase,

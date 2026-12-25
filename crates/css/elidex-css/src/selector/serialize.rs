@@ -39,7 +39,7 @@ fn component(part: &Part, out: &mut String) -> Option<()> {
         Part::Universal => out.push('*'),
         // Internal UA restriction with no author syntax.
         Part::HtmlNamespace => return None,
-        Part::Tag(name) => out.push_str(&escape_ident(name)),
+        Part::Tag(name) => out.push_str(&escape_ident(&name.original)),
         Part::Class(name) => {
             out.push('.');
             out.push_str(&escape_ident(name));
@@ -62,7 +62,7 @@ fn component(part: &Part, out: &mut String) -> Option<()> {
             case,
         } => {
             out.push('[');
-            out.push_str(&escape_ident(name));
+            out.push_str(&escape_ident(&name.original));
             if let Some(matcher) = matcher {
                 attribute_value(matcher, *case, out);
             }

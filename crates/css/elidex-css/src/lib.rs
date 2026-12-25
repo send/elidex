@@ -42,7 +42,7 @@ pub use parser::{
 pub use selector::{
     parse_selector_from_str, parse_selector_list, AnPlusB, AttributeCase, AttributeMatcher,
     MatchesAnyKind, NthDirection, PseudoClass, PseudoElement, Selector, SelectorComponent,
-    Specificity,
+    SelectorName, Specificity,
 };
 // Shorthand *serialization* (the read-side twin of the parser's shorthand
 // expansion) lives in `elidex-style`: it dispatches the per-family collapse to
