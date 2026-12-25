@@ -96,6 +96,11 @@ impl<'a> AxisSizing<'a> {
         clamp_min_max(value, min, max)
     }
 
+    /// Whether the minimum or the maximum depends on the containing block.
+    pub fn has_percentage_limit(&self) -> bool {
+        self.min.depends_on_percentage() || self.max.depends_on_percentage()
+    }
+
     /// The minimum and maximum size as content-box lengths. A percentage of an indefinite
     /// size is no limit; a percentage of a definite zero is zero (CSS 2 §10.4, §10.7).
     pub fn limits(&self, reference: Option<f32>, pb: f32) -> (f32, f32) {

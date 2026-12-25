@@ -1,6 +1,6 @@
 //! CSS Grid keyword enums and types.
 
-use std::fmt;
+use std::{fmt, ops::Range};
 
 keyword_enum! {
     /// The CSS `grid-auto-flow` property.
@@ -235,11 +235,7 @@ impl GridTrackList {
     /// Returns the range of track indices that belong to the auto-repeat section
     /// after expansion. `None` for `Explicit` and `Subgrid`.
     #[must_use]
-    pub fn auto_repeat_range(
-        &self,
-        space: TrackRepeat,
-        gap: f32,
-    ) -> Option<std::ops::Range<usize>> {
+    pub fn auto_repeat_range(&self, space: TrackRepeat, gap: f32) -> Option<Range<usize>> {
         match self {
             Self::Explicit(_) | Self::Subgrid { .. } => None,
             Self::AutoRepeat(repeat) => {
@@ -302,9 +298,7 @@ fn append_section_names(
 /// `Fits`: `fixed_space + N * pattern_space + (total_tracks - 1) * gap <= available`
 /// (`Fulfils`: `>=`), where `total_tracks = before.len() + N * pattern.len() + after.len()`.
 ///
-/// Against a division by zero the specification floors the track size at a value that the UA
-/// chooses. Here nothing is floored: a pattern of size 0 repeats once, and the cap at the end
-/// bounds the number for a very small one.
+/// No track size is floored: a pattern of size 0 repeats once, and the cap bounds a tiny one.
 fn compute_auto_repeat_count(
     before: &[TrackSize],
     pattern: &[TrackSize],
@@ -312,9 +306,6 @@ fn compute_auto_repeat_count(
     space: TrackRepeat,
     gap: f32,
 ) -> usize {
-    /// In repetitions: a size summed up from N of them gives N only up to rounding. This is
-    /// enough for about 100.
-    const TOLERANCE: f32 = 1e-4;
     let (TrackRepeat::Fits(available) | TrackRepeat::Fulfils(available)) = space else {
         return 1;
     };
@@ -365,10 +356,12 @@ fn compute_auto_repeat_count(
     }
 
     let repetitions = remaining / per_repetition;
+    // A size summed up from N repetitions gives N only up to rounding, which grows with N.
+    let tolerance = repetitions * 1e-5;
     let count = if matches!(space, TrackRepeat::Fulfils(_)) {
-        (repetitions - TOLERANCE).ceil()
+        (repetitions - tolerance).ceil()
     } else {
-        (repetitions + TOLERANCE).floor()
+        (repetitions + tolerance).floor()
     };
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     (count as usize).clamp(1, 10_000)
@@ -714,7 +707,7 @@ mod tests {
     #[test]
     fn auto_repeat_count_survives_the_rounding_of_a_sum() {
         for size in [33.3_f32, 0.1, 7.7] {
-            for n in [1_u8, 3, 7, 100] {
+            for n in [1_u16, 3, 7, 100, 500] {
                 let sum: f32 = (0..n).map(|_| size).sum();
                 for space in [Fits(sum), Fulfils(sum)] {
                     let got = compute_auto_repeat_count(&[], &[px(size)], &[], space, 0.);

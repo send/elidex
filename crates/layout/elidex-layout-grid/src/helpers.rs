@@ -734,12 +734,10 @@ pub fn compute_grid_intrinsic(
 ) -> elidex_layout_block::IntrinsicSizes {
     let style = question.style();
 
-    // No size is assigned here. A percentage is cyclic on the inline axis, and percentages of
-    // the padding count as zero (CSS Sizing 3 §5.2.1).
+    // A percentage is cyclic on the inline axis, and zero in the padding (CSS Sizing 3 §5.2.1).
     let wm = WritingModeContext::new(style.writing_mode, style.direction);
     let (padding, border) = (sanitize_padding(style), sanitize_border(style));
-    let horizontal = wm.is_horizontal();
-    let Size { width, height } = question.reference();
+    let (horizontal, Size { width, height }) = (wm.is_horizontal(), question.reference());
     let block_reference = if horizontal { height } else { width };
     let repeat = |width, reference, pb| auto_repeat_space(style, width, None, reference, pb);
     let col_repeat = repeat(horizontal, None, inline_pb(&wm, &padding, &border));

@@ -699,16 +699,16 @@ came from the content, so the grid's own style decides.
 
 `compute_grid_intrinsic`, which measures the content for that width, counts by the same rule, without a size from the
 parent, so the measured width has the columns of the layout. A percentage limit on the inline axis is cyclic there and
-no limit, and `layout_grid` leaves it out too where the width was shrunk to fit. A percentage gap is the exception: it is
-0 in that measure and is resolved against the container in `layout_grid`, so the two numbers can differ.
+no limit; it applies to the measured width afterwards, so with one `layout_grid` counts what fits that width. A percentage
+gap is 0 in that measure and is resolved against the container in `layout_grid`, so there the two numbers can differ.
 
 **Left** (`#11-grid-auto-repeat-counts-a-fitted-width`): a grid item that is not stretched, an item of a flex container
 and an absolutely positioned grid get their content's width as an assigned one, so there the count fits that width.
 
 The number is between 1 and 10,000. The specification says that "the UA must floor the track size to a UA-specified
 value to avoid division by zero"; elidex has no such floor: a pattern of size 0 repeats once, and the cap bounds the
-number for a very small one. A size that was summed up from n repetitions gives n again by a tolerance of 1/10,000 of a
-repetition.
+number for a very small one. A size that was summed up from n repetitions gives n again by a tolerance of
+1/100,000 of n; without gaps and with tracks of 0.1px to 100px that holds for at least 500 repetitions.
 
 docs/plans/2026-11-grid-track-lengths.md has the same rule among its fixtures (three repetitions of 35px for a minimum
 of 100px); AR builds it, and that plan keeps it.
