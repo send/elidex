@@ -13,9 +13,9 @@ disallowed-methods = [
     { path = "hyper_util::client::legacy::connect::HttpConnector::new", allow-invalid = true },
     { path = "hyper_util::client::legacy::connect::HttpConnector::new_with_resolver", allow-invalid = true },
     { path = "hyper_util::client::legacy::Builder::build_http", allow-invalid = true },
-  # Keep entity handles with the World that issued them (elidex-ecs `WorldBinding`).
-  { path = "hecs::World::take", reason = "writes or moves entity handles past the World's identity; #11-ecs-component-write-capability" },
-  { path = "hecs::World::spawn_at", reason = "writes or moves entity handles past the World's identity; #11-ecs-component-write-capability" },
-  { path = "hecs::World::spawn_column_batch_at", reason = "writes or moves entity handles past the World's identity; #11-ecs-component-write-capability" },
-  { path = "hecs::World::set_freelist", reason = "writes or moves entity handles past the World's identity; #11-ecs-component-write-capability" },
+    # Keep entity handles with the World that issued them (elidex-ecs `WorldBinding`).
+    { path = "hecs::World::take", reason = "writes or moves entity handles past the World's identity; #11-ecs-component-write-capability" },
+    { path = "hecs::World::spawn_at", reason = "writes or moves entity handles past the World's identity; #11-ecs-component-write-capability" },
+    { path = "hecs::World::spawn_column_batch_at", reason = "writes or moves entity handles past the World's identity; #11-ecs-component-write-capability" },
+    { path = "hecs::World::set_freelist", reason = "writes or moves entity handles past the World's identity; #11-ecs-component-write-capability" },
 ]

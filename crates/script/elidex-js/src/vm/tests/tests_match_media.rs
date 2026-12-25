@@ -784,8 +784,9 @@ fn same_document_mql_delivers_across_a_batch_rebind() {
     // (script-exec / event-dispatch / frame-drain) with bind/unbind. So an MQL
     // created in one batch (`eval(matchMedia + listener)`) MUST still deliver
     // in a LATER batch (`set_media_environment` +
-    // `deliver_media_query_changes`) for the SAME document. The document `Entity` is the per-document identity; a bracket
-    // ending is not a document change.
+    // `deliver_media_query_changes`) for the SAME document. The document
+    // `Entity` is the per-document identity; a bracket ending is not a
+    // document change.
     let mut vm = Vm::new();
     vm.install_host_data(HostData::new());
     let mut session = SessionCore::new();
