@@ -6,9 +6,19 @@ use crossbeam_channel::{unbounded, Receiver, Sender};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 
-struct Inbox {
+pub(super) struct Inbox {
     client: u64,
     requests: Receiver<BrokerRequest>,
+}
+
+impl Inbox {
+    pub(super) fn receive(&self) -> (u64, BrokerRequest) {
+        let request = self
+            .requests
+            .try_recv()
+            .expect("request precedes its notice");
+        (self.client, request)
+    }
 }
 
 enum Notice {
@@ -61,7 +71,7 @@ pub(super) struct Requests {
 }
 
 pub(super) enum Turn {
-    Request(u64, BrokerRequest),
+    Ready(Arc<Inbox>),
     Closed(u64),
     Retired,
 }
@@ -102,13 +112,7 @@ impl Requests {
     pub(super) fn next(&self) -> Option<Turn> {
         // Retired notifications count towards the same per-turn budget.
         Some(match self.ready.try_recv().ok()? {
-            Notice::Ready(slot) => slot.upgrade().map_or(Turn::Retired, |inbox| {
-                let request = inbox
-                    .requests
-                    .try_recv()
-                    .expect("request precedes its notice");
-                Turn::Request(inbox.client, request)
-            }),
+            Notice::Ready(slot) => slot.upgrade().map_or(Turn::Retired, Turn::Ready),
             Notice::Closed(slot) => slot
                 .upgrade()
                 .map_or(Turn::Retired, |inbox| Turn::Closed(inbox.client)),

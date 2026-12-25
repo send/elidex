@@ -157,7 +157,10 @@ impl NetworkProcessState {
     fn drain_requests(&mut self, client: &Arc<NetClient>) {
         for _ in 0..64 {
             match self.requests.next() {
-                Some(Turn::Request(cid, msg)) => self.handle_request(cid, msg, client),
+                Some(Turn::Ready(inbox)) => {
+                    let (cid, msg) = inbox.receive();
+                    self.handle_request(cid, msg, client);
+                }
                 Some(Turn::Closed(client_id)) => {
                     self.handle_control(NetworkProcessControl::UnregisterRenderer { client_id });
                 }
