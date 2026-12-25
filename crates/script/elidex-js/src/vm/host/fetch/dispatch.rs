@@ -629,21 +629,12 @@ fn parse_init_overrides(
                 Some(snapshot)
             };
 
-            let (body_override, body_ct_default) = match body_val {
-                JsValue::Undefined | JsValue::Null => (None, None),
-                _ => match extract_body_bytes(ctx, body_val)? {
-                    None => (None, None),
-                    Some((bytes, Some(ct_override))) => {
-                        let ct = ctx.vm.strings.get_utf8(ct_override);
-                        (Some(Bytes::from_owner(bytes)), Some(ct))
-                    }
-                    Some((bytes, None)) => {
-                        let ct_default =
-                            super::super::request_response::content_type_for_body(ctx, body_val)
-                                .map(|sid| ctx.vm.strings.get_utf8(sid));
-                        (Some(Bytes::from_owner(bytes)), ct_default)
-                    }
-                },
+            let (body_override, body_ct_default) = match extract_body_bytes(ctx, body_val)? {
+                Some((bytes, ty)) => (
+                    Some(Bytes::from_owner(bytes)),
+                    ty.map(|id| ctx.vm.strings.get_utf8(id)),
+                ),
+                None => (None, None),
             };
 
             Ok(InitOverrides {

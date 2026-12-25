@@ -1,7 +1,7 @@
 //! Flexbox algorithm phases: line splitting, cross-size resolution, and positioning.
 
 use elidex_ecs::EcsDom;
-use elidex_layout_block::{clamp_min_max, total_gap, LayoutInput};
+use elidex_layout_block::{clamp_min_max, total_gap, LayoutInput, SizeOrigin};
 use elidex_plugin::{AlignItems, CssSize, EdgeSizes, FlexWrap, Point, Size};
 
 use super::align::compute_justify_offsets;
@@ -148,6 +148,7 @@ pub(crate) fn layout_items_cross(
                 width: child_containing,
                 height: ctx.resolved_height,
             },
+            available_height_if_indefinite: ctx.known_height,
             viewport: env.viewport,
             ..LayoutInput::probe(env, ctx.item_basis(), child_containing)
         };
@@ -311,9 +312,14 @@ fn placing_input<'a>(
     } else {
         ctx.resolved_height
     };
+    let cross_origin = if stretched || item.preferred_cross.is_some() {
+        SizeOrigin::Definite
+    } else {
+        SizeOrigin::Content
+    };
 
     LayoutInput {
-        available_height_if_indefinite: None,
+        available_height_if_indefinite: ctx.known_height,
         basis: ctx.item_basis(),
         item_context: elidex_layout_block::ItemContext::Independent,
         assigned: elidex_layout_block::UsedAssignment {
@@ -321,9 +327,16 @@ fn placing_input<'a>(
                 width: Some(content.width),
                 height: Some(content.height),
             },
-            definite_for_percentages: Size {
-                width: ctx.horizontal || stretched || item.preferred_cross.is_some(),
-                height: !ctx.horizontal || stretched || item.preferred_cross.is_some(),
+            origin: if ctx.horizontal {
+                Size {
+                    width: SizeOrigin::Definite,
+                    height: cross_origin,
+                }
+            } else {
+                Size {
+                    width: cross_origin,
+                    height: SizeOrigin::Definite,
+                }
             },
             margin: placement.margin,
             ..Default::default()

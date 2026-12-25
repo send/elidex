@@ -363,9 +363,9 @@ fn a_scroll_container_in_a_row_with_a_fixed_maximum() {
         = beside a higher row
         G;grid-template-rows:minmax(auto,50px) auto{overflow:auto{~height:80px}}{overflow:auto{~height:100px}}
         0 0 300 150 | 0 0 300 50 | 0 50 300 100
-        = minmax(auto, 50%), auto for the size of the grid: FB-2 of docs/plans/2026-12-flex-baselines.md
+        = minmax(auto, 50%), auto for the size of the grid
         G;grid-template-rows:minmax(auto,50%){overflow:auto{~height:40px}}
-        0 0 300 40 | 0 0 300 40
+        0 0 300 40 | 0 0 300 20
         ",
     );
 }

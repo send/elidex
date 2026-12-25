@@ -104,11 +104,58 @@ pub(crate) enum MouseExtra {
 #[derive(Debug, Clone)]
 pub(crate) enum EventData {
     None,
+    Transition(elidex_plugin::TransitionEventData<StringId>),
+    Animation(elidex_plugin::AnimationEventData<StringId>),
+    MediaQueryList {
+        media: StringId,
+        matches: bool,
+    },
+    HashChange(elidex_plugin::HashChangeEventData<StringId>),
+    PageTransition(elidex_plugin::PageTransitionEventInit),
+    PopState(JsValue),
+    #[cfg(feature = "compat-webapi")]
+    Storage {
+        key: JsValue,
+        old_value: JsValue,
+        new_value: JsValue,
+        url: JsValue,
+        storage_area: JsValue,
+    },
+    Submit(JsValue),
+    FormData(JsValue),
+    Toggle {
+        old_state: StringId,
+        new_state: StringId,
+    },
+    Fetch {
+        request: ObjectId,
+        client_id: StringId,
+        resulting_client_id: StringId,
+    },
+    VersionChange {
+        old_version: f64,
+        new_version: Option<f64>,
+    },
     Mouse(Box<MouseData>),
     Keyboard(elidex_plugin::KeyboardEventData<StringId>),
     Input(elidex_plugin::InputEventData<StringId>, JsValue),
     Composition(elidex_plugin::CompositionEventData<StringId>),
     Clipboard(JsValue),
+    Message {
+        fields: elidex_plugin::MessageEventData<StringId, JsValue>,
+        source: JsValue,
+        ports: JsValue,
+    },
+    Error {
+        fields: elidex_plugin::ErrorEventData<StringId>,
+        error: JsValue,
+    },
+    Close(elidex_plugin::CloseEventData<StringId>),
+    Progress(elidex_plugin::ProgressEventData),
+    Rejection {
+        promise: JsValue,
+        reason: JsValue,
+    },
     Touch {
         lists: [ObjectId; 3],
         modifiers: elidex_plugin::TouchModifiers,
@@ -150,6 +197,63 @@ impl EventState {
             target: None,
             current: None,
             phase: elidex_plugin::EventPhase::None,
+        }
+    }
+}
+
+impl EventData {
+    /// Visit the same edges during publication and collection.
+    pub(crate) fn visit_values(&self, mut visit: impl FnMut(JsValue)) {
+        match self {
+            Self::Mouse(mouse) => {
+                if let MouseExtra::Drag(value) = mouse.extra {
+                    visit(value);
+                }
+            }
+            Self::Touch { lists, .. } => {
+                for &list in lists {
+                    visit(JsValue::Object(list));
+                }
+            }
+            Self::Fetch { request, .. } => visit(JsValue::Object(*request)),
+            #[cfg(feature = "compat-webapi")]
+            Self::Storage {
+                storage_area: value,
+                ..
+            } => visit(*value),
+            Self::PopState(value)
+            | Self::Submit(value)
+            | Self::FormData(value)
+            | Self::Input(_, value)
+            | Self::Clipboard(value)
+            | Self::Error { error: value, .. } => {
+                visit(*value);
+            }
+            Self::Message {
+                fields,
+                source,
+                ports,
+            } => {
+                visit(fields.data);
+                visit(*source);
+                visit(*ports);
+            }
+            Self::Rejection { promise, reason } => {
+                visit(*promise);
+                visit(*reason);
+            }
+            Self::None
+            | Self::Transition(_)
+            | Self::Animation(_)
+            | Self::MediaQueryList { .. }
+            | Self::HashChange(_)
+            | Self::PageTransition(_)
+            | Self::Toggle { .. }
+            | Self::VersionChange { .. }
+            | Self::Keyboard(_)
+            | Self::Composition(_)
+            | Self::Close(_)
+            | Self::Progress(_) => {}
         }
     }
 }

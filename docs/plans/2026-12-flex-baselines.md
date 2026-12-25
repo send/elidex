@@ -198,7 +198,20 @@ found first, and the rows are then sized in it, `fr` rows too. So nothing is lef
 percentage rows (`final_defs`), and whether the minimum of an item counts as that of a grid sized by its rows
 (`set_row_minimums`). The percentage rows go further than the sentence above: docs/plans/2026-12-grid-block-size.md
 (§4.6 there) leaves to FB-2 that they are `auto` only while the size of the grid is found, and resolve against that size
-in every grid, as §7.2.1 has it. That includes a grid whose `auto` height nobody assigned.
+in every grid, as §7.2.1 has it. That includes a grid whose `auto` height nobody assigned. `set_row_minimums` stays as
+it is: with a `Set` height counted as known there, a flexible row in a box cut by `max-height` would lose the automatic
+minimum of its item (rows 80, 20 would go to 50, 50), as it does today in a definite height
+(`#11-grid-track-ignores-minimum-contribution`).
+
+**As built in FB-2.** An absolutely positioned box is measured without its own limits on the block axis
+(`limits_by_parent`), and they are applied to the result: only so can it be said whether a limit changed the size
+(`Set`) or not (`Content`). At place 8 `stack_block_children` takes the known size beside its input, whose height can be
+a `Content` one (place 12). Place 5 is not changed: the only `Set` height of FB-2, that of an absolutely positioned
+box, is also in its `containing`, which `measure_item_content` reads. **For FB-3**: in row 39 the 300 reach the grid as
+`available_height_if_indefinite`, once the main size of its column's item is `Set`, and `measure_item_content` does not
+read that. FB-3 has to pass it on, but not a `Content` height that place 12 puts there. A percentage inside `minmax()`,
+except as the maximum beside an `auto` minimum, is still 0 while the size of the grid is found; G4 of the grid plan
+makes it `auto`.
 
 **The readers.** The search, over the production files of the six layout crates at 505c27e59: `git grep -n -P
 'definite_for_percentages|reference_or_else|available_height|basis\.size|\.basis\b|basis\.block\(|basis\.inline\(|
@@ -212,7 +225,7 @@ one.
 | **2** | flex, `placing_input` | the same (F4) | **the same** | FB-2 |
 | 3 | grid, `distribute_tracks` in `layout_grid` | `align-content` | height, since #1303 | — |
 | **4** | grid, `resolve_tracks`, `percentage_tracks_to_auto`, `resolve_gap` for rows | free space, `row-gap`: height, since #1303. Percentage rows | **height, reads %** | FB-2 |
-| **5** | grid, `measure_item_content` | the space of an item while columns are measured | **height, reads %** | FB-2 |
+| **5** | grid, `measure_item_content` | the space of an item while columns are measured | **height, reads %** | FB-3 |
 | **6** | multicol, `layout_multicol`: `definite_height` | the height columns are filled to | **height, reads %** | FB-2 |
 | **7** | multicol, the spanner's input | the space of the spanner | **height, reads %** | FB-2 |
 | **8** | block, `layout_block_inner` and children/helpers.rs → `layout_inline_context_fragmented` → inline/atomic.rs | the space of an atomic inline | **height, reads %**: one more argument beside `containing_block_size` | FB-2 |
@@ -510,7 +523,7 @@ Align §9.2 (row 28; this corrects the second page of PM 3007). FB-5's PR text g
 | 47 | P as row 34; as row 35 | Grid §11.5; §12.7: P's own minimum | row y 0; middle row h 0 | y 140; h 260 | the grid-limits PR; FB-2 keeps it | `rows_in_a_set_height` |
 | 48 | P as row 36; as row 37 | Grid §7.2.1; Gaps §2.3 | first row h 20; second row y 24 | h 150; y 50 | FB-2 | `row_percentages_in_a_set_height` |
 | 49 | a centre row, and a box with `position: absolute` and no limit, each a grid with rows `25% 20px` and a T in each | Grid §7.2.1: "then resolve against that resulting grid container size for the purpose of laying out the grid and its items" | first row h 20: `auto` (not measured) | h 10: 25% of 40 | FB-2 | `row_percentages_in_a_content_height` |
-| 50 | P: `display: flex; align-items: flex-start` with the vertical item of row 38; P as row 42 | the height is known | h 20; h 100, 40 wide | h 100; h 200, 20 wide | FB-2 | `space_of_a_vertical_box_in_a_set_height` |
+| 50 | P: `display: flex; align-items: flex-start` with the vertical item of row 38; P as row 42 | the height is known | h 100, as after (read: the space is the width of P); the same item with ten chips and `flex: 0 0 20px` h 100. P as row 42: h 100, 40 wide | h 100; ten chips h 200; h 200, 20 wide | FB-2 | `space_of_a_vertical_box_in_a_set_height` |
 | 51 | P as row 40; and with the content of row 45 | Multicol §2, §6.1 | columns 100, 100; spanner y 100.78, below it 100, 100 | 200, 0; spanner y 100 (by FB-B), below it 180, 20 | FB-2 | `columns_fill_a_set_height` |
 | 52 | P as the table of row 46 | Tables §3.10.5 | rows 150, 150 | 225, 75 | FB-2t | `cell_percentages_in_a_set_height` |
 | 53 | a table with `height: 300px`, M and P, cells `75%` and `50%` with a T | the weighted mean | 225, 150, higher than the table; P: 150, 150 | 179, 121 | FB-2t | `cell_percentages_do_not_exceed_the_table` |
@@ -624,7 +637,7 @@ gate exists.
 | **FB-1**, #1357 | none: a move of code | `item_placements`, `place_items`, `placing_input`, all in algo.rs; `position_items` calls the first two and keeps its signature, so its two callers, lib.rs and `place_collapsed` in rounds.rs, stay. It keeps no outcome that nobody reads | nothing | 90 / 200 | the PM |
 | **FB-B**, #1245 | how high is a balanced column? | the rule of §4.2 in `fill_columns_balanced`; `extent` on `ColumnFragment`, `StackResult` and `LayoutOutcome`; `FIT_SLACK`. Closes `#11-multicol-balance-ends-within-one-pixel` | rows 45, 79 to 81, and the spanner in rows 51 and 60 | 70 / 180 | the PM |
 | **FB-M**, #1359 | what does a segment of columns get around a spanner? | the rule of §4.2 in `layout_multicol` and `layout_normal_segment`. Closes `#11-multicol-balance-before-spanner` | rows 56, 59 to 61 | 30 / 120 | the PM |
-| **FB-2** | is the height known? | `SizeOrigin`, places 1, 2 and 4 to 8 of §4.2, and the two that assign | rows 48 to 51; the gap of row 48 is right since #1303 (read) | 105 / 260 | code gate |
+| **FB-2** | is the height known? | `SizeOrigin`, places 1, 2, 4 and 6 to 8 of §4.2, and the two that assign | rows 48 to 51; the gap of row 48 is right since #1303 (read) | 105 / 260 | code gate |
 | **FB-2t** | how high are the rows of a table? | place 9: §3.10.5; the stated height of a row (§3.10.1) and the percentage of a row group; §3.10.2 for cells with a percentage height | rows 52 to 54, 63 to 73, 76 to 78 | 145 / 390 | code gate |
 | **AR** | how often does a track list repeat? | §7.1: `compute_auto_repeat_count` in elidex-plugin and the grid's callers | row 58, and row 57 in part | 60 / 160 | the PM |
 | **FB-3** | may a percentage resolve? | `main_is_definite`; one new fact on `FlexItem`: the basis is definite (the third condition reads `cross_is_own_inline`, which geometry PR 2 brings); else the origin is `Set`. Closes `#11-column-flex-item-height-always-definite` | rows 6, 55, 57 | 30 / 150 | code gate |
@@ -656,7 +669,7 @@ gate exists.
 - **FB-2, AR and FB-3 rely on the two grid PRs, which are on main by then.** They built more than this
   plan expected of them (§4.2, "On main since #1303"): the free space, the row gap and `align-content` use a height that
   the parent set too, so row 47 and the gap of row 48 are right before FB-2, and rows 34, 35 and 37 do not need it for
-  FB-3. What FB-2 changes in the grid is the percentage rows (rows 36, 48, 49) and place 5. AR needs the grid-limits
+  FB-3. What FB-2 changes in the grid is the percentage rows (rows 36, 48, 49). AR needs the grid-limits
   PR for the height of the box (§7.1). No row here has content in an `fr` row of unknown height, so none expects a
   number that the first defect hides.
 - **FB-B is before FB-M**: FB-M hands on what is left of a height, and with columns up to 1px too high a block that fits

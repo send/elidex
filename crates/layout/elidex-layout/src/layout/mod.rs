@@ -674,7 +674,7 @@ fn layout_document(
     };
 
     let children = elidex_layout_block::composed_children_flat(dom, document);
-    let stack = stack_block_children(dom, &children, &root_input, DISPATCH, true, document);
+    let stack = stack_block_children(dom, &children, &root_input, None, DISPATCH, true, document);
     finish_initial_positions(dom, document, &root_input, &stack.static_positions);
 }
 

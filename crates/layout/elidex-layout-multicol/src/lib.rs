@@ -98,6 +98,8 @@ pub fn layout_multicol(
     let (min_block, max_block_size) = axis.limits(containing_block, pb);
     let definite_height =
         assigned_block.reference_or_else(|| axis.definite_content_size(containing_block, pb));
+    // The height that the columns are filled to, also where percentages do not resolve against it.
+    let known_height = assigned_block.known_or_else(|| definite_height);
 
     // --- Collect children and split into segments ---
     let children = composed_children_flat(dom, entity);
@@ -120,8 +122,8 @@ pub fn layout_multicol(
     let mut block_cursor: f32 = 0.0;
     let mut multicol_segments: Vec<(u32, f32, f32)> = Vec::new();
 
-    // The definite height is within its limits already. A minimum above the maximum wins.
-    let limit = definite_height.unwrap_or(max_block_size.max(min_block));
+    // A known height is within its limits already. A minimum above the maximum wins.
+    let limit = known_height.unwrap_or(max_block_size.max(min_block));
 
     for (index, segment) in segments.iter().enumerate() {
         match segment {
@@ -144,7 +146,7 @@ pub fn layout_multicol(
                         .then_some(left),
                     // CSS Multicol 1 §7.1: `column-fill` is for the content "that does not
                     // immediately precede a spanner".
-                    fill: definite_height.is_some()
+                    fill: known_height.is_some()
                         && style.column_fill == ColumnFill::Auto
                         && index + 1 == segments.len(),
                 };
@@ -168,7 +170,7 @@ pub fn layout_multicol(
             Segment::Spanner(spanner_entity) => {
                 // Lay out spanner at full container width.
                 let spanner_input = LayoutInput {
-                    available_height_if_indefinite: None,
+                    available_height_if_indefinite: known_height.filter(|_| is_horizontal),
                     basis: elidex_layout_block::PercentageBasis::new(
                         if is_horizontal {
                             Some(content_inline)
@@ -188,7 +190,7 @@ pub fn layout_multicol(
                         width: if is_horizontal {
                             content_inline
                         } else {
-                            definite_height.unwrap_or(input.containing.width)
+                            known_height.unwrap_or(input.containing.width)
                         },
                         height: if is_horizontal {
                             definite_height

@@ -267,6 +267,7 @@ pub fn layout_block_inner(
     let pb = crate::block_pb(&wm, &padding, &border);
     let child_containing_block =
         block_assignment.reference_or_else(|| axis.definite_content_size(containing_block, pb));
+    let known_block = block_assignment.known_or_else(|| child_containing_block);
 
     // Keep available space for layout independent of the reference used by percentages.
     let inline_definite = inline_assignment
@@ -377,8 +378,15 @@ pub fn layout_block_inner(
         let is_bfc = matches!(input.item_context, crate::ItemContext::Independent)
             || establishes_bfc(&style, input.basis.flow.writing_mode)
             || lays_out_children;
-        let mut result =
-            stack_block_children(dom, &children, &child_input, dispatch, is_bfc, entity);
+        let mut result = stack_block_children(
+            dom,
+            &children,
+            &child_input,
+            known_block,
+            dispatch,
+            is_bfc,
+            entity,
+        );
 
         // Capture fragmentation results from stack_block_children.
         child_break_token = result.break_token.take();
@@ -492,6 +500,7 @@ pub fn layout_block_inner(
             inline_definite.then_some(content_inline),
             entity,
             child_containing_block,
+            known_block,
             Point::new(content_x, content_y),
             &env,
             inline_frag_constraint.as_ref(),

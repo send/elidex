@@ -149,8 +149,7 @@ impl VmInner {
     /// transition walk.
     ///
     /// Used by hot paths where the final property layout is fixed at
-    /// VM creation time (function objects, and event objects via
-    /// `PrecomputedEventShapes`):
+    /// VM creation time (e.g. function objects). First
     /// allocate the object at `ROOT_SHAPE` with an empty slot vec,
     /// then call this API once with the precomputed terminal shape and
     /// the pre-assembled slot values.  Replaces ~N `define_shaped_property`
@@ -159,11 +158,7 @@ impl VmInner {
     /// `slots` is consumed by value and **moved** into the object
     /// (the caller's `Vec` becomes the object's slot storage
     /// directly) — no intermediate `collect()` allocates a second
-    /// vector.  Callers that need accessor properties on the fast
-    /// path must fall back to `define_shaped_property` (a design
-    /// trade-off — this API is optimised for the event-object case,
-    /// where every own property is a data property and accessors
-    /// live on the shared `Event.prototype`).
+    /// vector.
     ///
     /// # Panics
     ///
@@ -175,8 +170,7 @@ impl VmInner {
     ///
     /// Also panics if the object is in `Dictionary` storage mode —
     /// caller should only route objects that have never left
-    /// `Shaped` (freshly-allocated event objects never transition to
-    /// Dictionary).
+    /// `Shaped` storage.
     pub(crate) fn define_with_precomputed_shape(
         &mut self,
         obj_id: ObjectId,

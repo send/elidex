@@ -202,55 +202,106 @@ fn request_ctor_rejects_invalid_url_with_type_error() {
 }
 
 #[test]
-fn response_ctor_rejects_nan_status_with_type_error() {
-    // WebIDL `[EnforceRange] unsigned short` rejects NaN before
-    // the [200, 599] RangeError path (spec §3.2.4.7 step 6).
-    // Crucially, the rejection is *TypeError* — conflating it
-    // with RangeError would hide the conversion failure behind
-    // a range-failure message.
+fn response_init_unsigned_short() {
     let mut vm = Vm::new();
     vm.eval(
-        "globalThis.r = ''; \
-         try { new Response('', {status: NaN}); } \
-         catch (e) { globalThis.r = e instanceof TypeError ? e.name : e.name + '-unexpected'; }",
+        r"
+        globalThis.ok = true;
+        for (const make of [init => new Response(null, init), init => Response.json({}, init)]) {
+            for (const value of [65736, -65336, 200.9]) {
+                if (make({status:value}).status !== 200) globalThis.ok = false;
+            }
+            for (const value of [NaN, Infinity, -Infinity, 65536, 66136]) {
+                try { make({status:value}); globalThis.ok = false; }
+                catch (e) { if (!(e instanceof RangeError)) globalThis.ok = false; }
+            }
+        }
+    ",
     )
     .unwrap();
-    match vm.get_global("r") {
-        Some(JsValue::String(id)) => assert_eq!(vm.get_string(id), "TypeError"),
-        other => panic!("expected TypeError, got {other:?}"),
+    assert_eq!(vm.get_global("ok"), Some(JsValue::Boolean(true)));
+}
+
+#[test]
+fn response_init_body_bytes_after_dictionary() {
+    let mut vm = Vm::new();
+    vm.eval(
+        r"
+        const bytes = new Uint8Array([65, 66, 67]);
+        const init = {
+            get headers() { bytes[0] = 88; },
+            get status() { bytes[1] = 89; },
+            get statusText() { bytes[2] = 90; }
+        };
+        const response = new Response(bytes.buffer, init);
+        bytes[1] = 66;
+        response.text().then(text => { globalThis.full = text; });
+        const view = new DataView(bytes.buffer, 1, 1);
+        new Response(view, init).text().then(text => { globalThis.slice = text; });
+    ",
+    )
+    .unwrap();
+    for (key, expected) in [("full", "XYZ"), ("slice", "Y")] {
+        let Some(JsValue::String(id)) = vm.get_global(key) else {
+            panic!("{key}");
+        };
+        assert_eq!(vm.get_string(id), expected);
     }
 }
 
 #[test]
-fn response_ctor_rejects_out_of_uint16_status_with_type_error() {
-    // Regression: without [EnforceRange], a status of 65736 would
-    // wrap through `f64_to_uint16` into 200 and silently construct
-    // a 200 OK Response.  With enforce-range it must reject with
-    // TypeError at the WebIDL boundary, never reaching the
-    // 200..=599 check.
+fn response_init_mutable_form_bodies() {
     let mut vm = Vm::new();
     vm.eval(
-        "globalThis.r = ''; \
-         globalThis.s = -1; \
-         try { \
-             var resp = new Response('', {status: 65736}); \
-             globalThis.s = resp.status; \
-         } catch (e) { \
-             globalThis.r = e instanceof TypeError ? e.name : e.name + '-unexpected'; \
-         }",
+        r"
+        const params = new URLSearchParams('a=1');
+        const form = new FormData();
+        new Response(params, {get headers(){params.set('a','2');}})
+            .text().then(text => { globalThis.paramsOk = text === 'a=2'; });
+        const response = new Response(form, {get status(){form.append('key','value');}});
+        response.text().then(text => {
+            globalThis.formOk = text.includes('value') &&
+                response.headers.get('content-type').includes('boundary=');
+        });
+    ",
     )
     .unwrap();
-    match vm.get_global("r") {
-        Some(JsValue::String(id)) => assert_eq!(vm.get_string(id), "TypeError"),
-        other => panic!("expected TypeError (no wrap-to-200), got {other:?}"),
+    for key in ["paramsOk", "formOk"] {
+        assert_eq!(vm.get_global(key), Some(JsValue::Boolean(true)), "{key}");
     }
-    match vm.get_global("s") {
-        Some(JsValue::Number(n)) => assert!(
-            (n - -1.0).abs() < f64::EPSILON,
-            "status must not have been observed — wrap-to-200 leaked through"
-        ),
-        other => panic!("expected s untouched, got {other:?}"),
-    }
+}
+
+#[test]
+fn response_init_string_conversion_precedes_dictionary() {
+    let mut vm = Vm::new();
+    vm.eval(
+        r"
+        let order = '';
+        new Response({toString(){order+='b'; return 'body';}},
+            {get headers(){order+='h';}, get status(){order+='s';}, get statusText(){order+='t';}});
+        globalThis.ok = order === 'bhst';
+    ",
+    )
+    .unwrap();
+    assert_eq!(vm.get_global("ok"), Some(JsValue::Boolean(true)));
+}
+
+#[test]
+fn response_init_headers_before_null_body_status() {
+    let mut vm = Vm::new();
+    // Both failures are TypeErrors. Use the VM diagnostic to identify the step.
+    vm.eval(r"
+        globalThis.ok = true;
+        for (const make of [init => new Response('x', init), init => Response.json({}, init)]) {
+            for (const status of [204,205,304]) {
+                try { make({status, headers:{'bad name':'x'}}); globalThis.ok = false; }
+                catch (e) {
+                    if (!(e instanceof TypeError) || !e.message.includes('Invalid header name')) globalThis.ok = false;
+                }
+            }
+        }
+    ").unwrap();
+    assert_eq!(vm.get_global("ok"), Some(JsValue::Boolean(true)));
 }
 
 #[test]
@@ -662,4 +713,51 @@ fn response_redirect_type_is_opaque_redirect() {
         Some(JsValue::String(id)) => assert_eq!(vm.get_string(id), "opaqueredirect"),
         other => panic!("expected 'opaqueredirect', got {other:?}"),
     }
+}
+
+#[test]
+fn body_init_type_converted_strings() {
+    let mut vm = Vm::new();
+    vm.eval(r"
+        const url = 'https://example.com/';
+        const type = 'text/plain;charset=UTF-8';
+        globalThis.number = new Response(42).headers.get('content-type') === type;
+        globalThis.object = new Response({toString(){return 'x'}}).headers.get('content-type') === type;
+        globalThis.request = new Request(url, {method:'POST', body:42}).headers.get('content-type') === type;
+    ").unwrap();
+    let actual = ["number", "object", "request"].map(|key| vm.get_global(key));
+    assert_eq!(actual, [Some(JsValue::Boolean(true)); 3]);
+}
+
+#[test]
+fn body_init_type_binary_inputs() {
+    let mut vm = Vm::new();
+    vm.eval(
+        r"
+        globalThis.ok = true;
+        for (const body of [new ArrayBuffer(3), new Uint8Array(1), new Blob(['x'])]) {
+            if (new Response(body).headers.has('content-type')) globalThis.ok = false;
+        }
+    ",
+    )
+    .unwrap();
+    assert_eq!(vm.get_global("ok"), Some(JsValue::Boolean(true)));
+}
+
+#[test]
+fn body_init_type_fetch_post() {
+    let mut vm = Vm::new();
+    vm.inner.navigation.current_url = url::Url::parse("http://example.com/page").unwrap();
+    let handle = Rc::new(NetworkHandle::mock_with_responses(vec![]));
+    vm.install_network_handle(handle.clone());
+    vm.eval("fetch('http://example.com/', {method:'POST', body:42}).catch(()=>{});")
+        .unwrap();
+    let requests = handle.drain_recorded_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].body.as_ref(), b"42");
+    assert!(requests[0]
+        .headers
+        .iter()
+        .any(|(name, value)| name.eq_ignore_ascii_case("content-type")
+            && value == "text/plain;charset=UTF-8"));
 }

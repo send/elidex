@@ -16,10 +16,7 @@
 #![cfg(feature = "engine")]
 
 use super::super::super::event_state::EventInterface;
-use super::super::super::shape::PropertyAttrs;
-use super::super::super::value::{
-    JsValue, NativeContext, ObjectId, PropertyKey, PropertyValue, StringId,
-};
+use super::super::super::value::{JsValue, NativeContext, ObjectId, StringId};
 use super::super::super::VmInner;
 use super::super::event_target_dispatch_vm::{dispatch_vm_event, vm_path_has_listener};
 use super::super::events::EventInit;
@@ -50,19 +47,18 @@ pub(crate) fn fire_idb_event(
     cancelable: bool,
     bubbles: bool,
 ) -> FireResult {
-    fire_idb_event_with_props(
+    fire_idb_event_with_data(
         ctx,
         target,
         event_type,
         cancelable,
         bubbles,
         EventInterface::Event,
-        &[],
+        crate::vm::event_state::EventData::None,
     )
 }
 
-/// Fire an `IDBVersionChangeEvent` (§4.2) at `target` — a base `Event`
-/// with own `oldVersion` / `newVersion` data properties + the
+/// Fire an `IDBVersionChangeEvent` (§4.2) at `target` with the
 /// `IDBVersionChangeEvent.prototype`.  Used for `upgradeneeded` /
 /// `versionchange` / `blocked`, and the `success` of `deleteDatabase()`.
 /// `new_version` is `null` for a deletion.
@@ -74,22 +70,18 @@ pub(crate) fn fire_version_change_event(
     new_version: Option<u64>,
 ) -> FireResult {
     #[allow(clippy::cast_precision_loss)]
-    let new_v = new_version.map_or(JsValue::Null, |v| JsValue::Number(v as f64));
-    let old_sid = ctx.vm.well_known.old_version;
-    let new_sid = ctx.vm.well_known.new_version;
-    #[allow(clippy::cast_precision_loss)]
-    let props = [
-        (old_sid, JsValue::Number(old_version as f64)),
-        (new_sid, new_v),
-    ];
-    fire_idb_event_with_props(
+    let data = crate::vm::event_state::EventData::VersionChange {
+        old_version: old_version as f64,
+        new_version: new_version.map(|v| v as f64),
+    };
+    fire_idb_event_with_data(
         ctx,
         target,
         event_type,
         false,
         false,
         EventInterface::VersionChange,
-        &props,
+        data,
     )
 }
 
@@ -216,20 +208,19 @@ impl VmInner {
     }
 }
 
-/// Shared UA-fire seam. `extra_props`
-/// installs own data properties before dispatch.  Builds the event lazily
+/// Allocate the event lazily
 /// — only when a node on the propagation path actually has a listener /
 /// handler (a fire at an unobserved target allocates nothing) — brackets it
 /// in `dispatched_events` (the §2.9 dispatch flag + GC root) for the walk,
 /// and routes through the shared [`dispatch_vm_event`].
-fn fire_idb_event_with_props(
+fn fire_idb_event_with_data(
     ctx: &mut NativeContext<'_>,
     target: ObjectId,
     event_type: StringId,
     cancelable: bool,
     bubbles: bool,
     interface: EventInterface,
-    extra_props: &[(StringId, JsValue)],
+    data: crate::vm::event_state::EventData,
 ) -> FireResult {
     // No observer anywhere on the path → no event object is allocated
     // (matches the node UA-fire only insofar as IDB fires `success` on
@@ -242,27 +233,12 @@ fn fire_idb_event_with_props(
         };
     }
 
-    let shape = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing — register_globals did not run")
-        .core;
     let init = EventInit {
         bubbles,
         cancelable,
         composed: false,
     };
-    let layout = shape.with_interface(interface);
-    let event_id = ctx.vm.ua_event(event_type, init, layout, Vec::new());
-    for &(key, value) in extra_props {
-        ctx.vm.define_shaped_property(
-            event_id,
-            PropertyKey::String(key),
-            PropertyValue::Data(value),
-            PropertyAttrs::BUILTIN,
-        );
-    }
+    let event_id = ctx.vm.ua_event(event_type, init, interface, data);
 
     // §2.9 step 1 dispatch flag + GC root for the walk window.
     ctx.vm.dispatched_events.insert(event_id);

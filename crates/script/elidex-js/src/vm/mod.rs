@@ -1499,6 +1499,9 @@ pub(crate) struct VmInner {
     /// `ObjectKind::Event` (UA-initiated or script-constructed)
     /// chains through this prototype.
     pub(crate) event_prototype: Option<ObjectId>,
+    /// Initial own property layout for every Event, independent of the payload.
+    #[cfg(feature = "engine")]
+    pub(crate) event_trust_shape: shape::ShapeId,
     /// Shared getter for the unforgeable Event attribute.
     pub(crate) event_trust_getter: Option<ObjectId>,
     /// `CustomEvent.prototype` (WebIDL §2.3).  Chains to
@@ -1521,52 +1524,43 @@ pub(crate) struct VmInner {
     /// `InputEvent.prototype` declares input getters and getTargetRanges.
     #[cfg(feature = "engine")]
     pub(crate) input_event_prototype: Option<ObjectId>,
-    /// `PromiseRejectionEvent.prototype` (HTML §8.1.4.7).  Chains to
-    /// [`Self::event_prototype`] (sibling of UIEvent, not descendant).  Adds
-    /// `promise` / `reason` own-data slots.
+    /// `PromiseRejectionEvent.prototype` declares the interface getters.
     #[cfg(feature = "engine")]
     pub(crate) promise_rejection_event_prototype: Option<ObjectId>,
-    /// `ErrorEvent.prototype` (HTML §8.1.4.6).  Chains to
-    /// [`Self::event_prototype`].  Adds `message` / `filename` / `lineno` /
-    /// `colno` / `error` own-data slots.
+    /// `ErrorEvent.prototype` declares the interface getters.
     #[cfg(feature = "engine")]
     pub(crate) error_event_prototype: Option<ObjectId>,
     /// `HashChangeEvent.prototype` (HTML §7.2.7.3).  Chains to
-    /// [`Self::event_prototype`].  Adds `oldURL` / `newURL` own-data slots
-    /// (reuses the UA-dispatch `hash_change` shape).
+    /// [`Self::event_prototype`].  Adds `oldURL` / `newURL` getters.
     #[cfg(feature = "engine")]
     pub(crate) hash_change_event_prototype: Option<ObjectId>,
     /// `PopStateEvent.prototype` (HTML §7.2.7.2).  Chains to
-    /// [`Self::event_prototype`].  Adds `state` own-data slot.
+    /// [`Self::event_prototype`].  Adds `state` getter.
     #[cfg(feature = "engine")]
     pub(crate) pop_state_event_prototype: Option<ObjectId>,
     /// `AnimationEvent.prototype` (CSS Animations Level 1 §4.2).
     /// Chains to [`Self::event_prototype`].  Adds `animationName` /
-    /// `elapsedTime` / `pseudoElement` own-data slots (reuses the
-    /// UA-dispatch `animation` shape).
+    /// `elapsedTime` / `pseudoElement` getters.
     #[cfg(feature = "engine")]
     pub(crate) animation_event_prototype: Option<ObjectId>,
     /// `TransitionEvent.prototype` (CSS Transitions Level 1 §6).
     /// Chains to [`Self::event_prototype`].  Adds `propertyName` /
-    /// `elapsedTime` / `pseudoElement` own-data slots (reuses the
-    /// UA-dispatch `transition` shape).
+    /// `elapsedTime` / `pseudoElement` getters.
     #[cfg(feature = "engine")]
     pub(crate) transition_event_prototype: Option<ObjectId>,
-    /// `CloseEvent.prototype` (WebSockets §6). Chains to
-    /// [`Self::event_prototype`].  Adds `code` / `reason` / `wasClean`
-    /// own-data slots (reuses the UA-dispatch `close_event` shape).
+    /// `CloseEvent.prototype` declares the interface getters.
     #[cfg(feature = "engine")]
     pub(crate) close_event_prototype: Option<ObjectId>,
     /// `SubmitEvent.prototype` (HTML §4.10.22.10).  Chains to
-    /// [`Self::event_prototype`].  Adds `submitter` own-data slot.
+    /// [`Self::event_prototype`].  Adds `submitter` getter.
     #[cfg(feature = "engine")]
     pub(crate) submit_event_prototype: Option<ObjectId>,
     /// `FormDataEvent.prototype` (HTML §4.10.22.11).  Chains to
-    /// [`Self::event_prototype`].  Adds `formData` own-data slot.
+    /// [`Self::event_prototype`].  Adds `formData` getter.
     #[cfg(feature = "engine")]
     pub(crate) formdata_event_prototype: Option<ObjectId>,
     /// `ToggleEvent.prototype` (HTML §6.5.1).  Chains to
-    /// [`Self::event_prototype`].  Adds `newState` / `oldState` own-data slots.
+    /// [`Self::event_prototype`].  Adds `oldState` / `newState` getters.
     #[cfg(feature = "engine")]
     pub(crate) toggle_event_prototype: Option<ObjectId>,
     /// `CompositionEvent.prototype` declares the data getter.
@@ -1575,9 +1569,7 @@ pub(crate) struct VmInner {
     /// `ClipboardEvent.prototype` declares the clipboardData getter.
     #[cfg(feature = "engine")]
     pub(crate) clipboard_event_prototype: Option<ObjectId>,
-    /// `ProgressEvent.prototype` (XHR §10).  Chains to
-    /// [`Self::event_prototype`].  Adds `lengthComputable` / `loaded` / `total`
-    /// own-data slots.
+    /// `ProgressEvent.prototype` declares the interface getters.
     #[cfg(feature = "engine")]
     pub(crate) progress_event_prototype: Option<ObjectId>,
     /// `BeforeUnloadEvent.prototype` (HTML §7.2.7.7).  Chains to
@@ -1589,18 +1581,14 @@ pub(crate) struct VmInner {
     /// instances pass `instanceof BeforeUnloadEvent`.
     #[cfg(feature = "engine")]
     pub(crate) before_unload_event_prototype: Option<ObjectId>,
-    /// `MessageEvent.prototype` (HTML §9.4.4).  Chains to
-    /// [`Self::event_prototype`].  Adds `data` / `origin` / `lastEventId` /
-    /// `source` / `ports` own-data slots (reuses the UA-dispatch
-    /// `message` shape).
+    /// `MessageEvent.prototype` declares the interface getters.
     #[cfg(feature = "engine")]
     pub(crate) message_event_prototype: Option<ObjectId>,
     /// `WheelEvent.prototype`. Declares delta getters and DOM_DELTA_* constants.
     #[cfg(feature = "engine")]
     pub(crate) wheel_event_prototype: Option<ObjectId>,
     /// `PageTransitionEvent.prototype` (HTML §7.10.1.7.4).  Chains to
-    /// [`Self::event_prototype`].  Adds `persisted` own-data slot (reuses the
-    /// UA-dispatch `page_transition` shape).
+    /// [`Self::event_prototype`].  Adds `persisted` getter.
     #[cfg(feature = "engine")]
     pub(crate) page_transition_event_prototype: Option<ObjectId>,
     // -- D-9 events-modern-input (slot #11-events-modern-input) --
@@ -2643,18 +2631,6 @@ pub(crate) struct VmInner {
     /// `fetch_abort_observers`.
     #[cfg(feature = "engine")]
     pub(crate) fetch_signal_back_refs: HashMap<elidex_net::broker::FetchId, ObjectId>,
-    /// Terminal `ShapeId` per `EventPayload` variant, built once
-    /// during `register_globals`.  `None` on non-engine builds
-    /// (events don't dispatch there), `Some` on engine builds after
-    /// VM creation.
-    ///
-    /// Allows `create_event_object` to allocate at the final shape
-    /// instead of walking `shape_add_transition` 9-17 times per event
-    /// — the hot path for high-frequency dispatchers like mousemove.
-    /// See `host/event_shapes.rs` module doc for the per-variant
-    /// property list.
-    #[cfg(feature = "engine")]
-    pub(crate) precomputed_event_shapes: Option<host::event_shapes::PrecomputedEventShapes>,
     /// Set by `Op::Yield` to signal the enclosing `resume_generator` of
     /// the yielded value.  `None` outside a yield dispatch.
     pub(crate) generator_yielded: Option<JsValue>,
