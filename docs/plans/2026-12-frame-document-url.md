@@ -194,7 +194,7 @@ The parent is `https://parent.example/dir/page?q#f` unless the cell says otherwi
 | 3 `fix(vm)` | `SrcdocReferrerSource`, `referrer_source_url`, `VmInner::referrer_source`, B4; `parent_referrer_source`; cell b14 |
 | 4 `fix(shell)` | the `Srcdoc` arm: `about_srcdoc_url`, `AboutBaseUrl`, `SrcdocReferrerSource`; the other cells |
 
-- `PreEvalFrameState` is built at 11 sites and `PreEvalFrameInputs` at 3 (`git grep -nE 'PreEvalFrameState \{$' -- crates/shell`: 14 lines, of them the type and two signatures; `git grep -nE 'PreEvalFrameInputs \{$' -- crates/shell`: 5 lines, of them the type and an `impl`). `NavigableFacts` is built at 2 sites beside `top_level()` (`git grep -nF 'NavigableFacts {' -- crates/shell`: 4 lines, of them the type and an `impl`). None has a `Default`, so each must name the new fields.
+- `PreEvalFrameState` is built at 12 sites and `PreEvalFrameInputs` at 3 (`git grep -nE 'PreEvalFrameState \{$' -- crates/shell`: 15 lines at `3a0da18bf`, of them the type and two signatures; `git grep -nE 'PreEvalFrameInputs \{$' -- crates/shell`: 5 lines, of them the type and an `impl`). `NavigableFacts` is built at 2 sites beside `top_level()` (`git grep -nF 'NavigableFacts {' -- crates/shell`: 4 lines, of them the type and an `impl`). None has a `Default`, so each must name the new fields.
 - Hot paths: none. Neither style nor layout reads the two components, so `screen.rs` `Inputs` does not change.
 
 **Text and comments.**

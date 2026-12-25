@@ -74,8 +74,8 @@
 | WHATWG HTML §7.2.4 The Location interface | `href` setter 2; `assign`, `replace` | relative input | `resolve_url` (`host/location.rs`) | ✓ | yes |
 | WHATWG HTML §7.2.2.1 Opening and closing windows | window open steps 4.1 | relative input | the same `resolve_url` | ✓ | yes |
 | WHATWG HTML §7.2.5 The History interface | shared push/replace 5.1, 5.3 | parse on the base; rewrite check on the URL | `host/history.rs` | ✓ | yes |
-| WHATWG HTML §9.2.2 The EventSource interface | constructor 2, 3 | relative input | `host/event_source.rs` | ✓ | yes |
-| WHATWG HTML §10.2.6.3 Dedicated workers and the Worker interface | constructor 2, 3 | relative input | `host/worker.rs` | ✗ (the failure is thrown, not an event: §8) | yes |
+| WHATWG HTML §9.2.2 The EventSource interface | constructor 3, 4 | relative input | `host/event_source.rs` | ✓ | yes |
+| WHATWG HTML §10.2.6.3 Dedicated workers and the Worker interface | constructor 3, 4 | relative input | `host/worker.rs` | ✗ (the failure is thrown, not an event: §8) | yes |
 | WHATWG HTML §8.1.4.2 Fetching scripts | fetch a classic worker script 1 | same-origin mode | `resolve_worker_script_url` | ✓ | yes |
 | WHATWG Fetch §5.4 Request class | constructor 3, 5.1 | relative input | `parse_url` (`host/request_response/mod.rs`) | ✓ | yes |
 | WHATWG Fetch §5.5 Response class | `redirect` 1 | relative input | the same `parse_url` | ✓ | yes |
@@ -119,7 +119,7 @@
 
 ## §5. Census: the document's URL used as a base
 
-`git grep -nP '^(?!\s*//).*navigation\.current_url' -- crates/script/elidex-js/src ':!crates/script/elidex-js/src/vm/tests'` has 29 lines at `72668770f`; 3 are in test modules (`tests_engine_s1b.rs`, `host/fetch_tick.rs`). Of the other 26, seven read a base:
+`git grep -nP '^(?!\s*//).*navigation\.current_url' -- crates/script/elidex-js/src ':!crates/script/elidex-js/src/vm/tests'` has 30 lines at `3a0da18bf`; 3 are in test modules (`tests_engine_s1b.rs`, `host/fetch_tick.rs`). Of the other 27, seven read a base:
 
 | Site | Use | This PR |
 |---|---|---|
@@ -131,7 +131,7 @@
 | `host/service_worker/container.rs`, `register` | script and scope | moves; `validate_registration` keeps the document's URL as its third argument |
 | `host/service_worker/container.rs`, `getRegistration` | the client URL | moves, with I-5 (steps 5 and 6) |
 
-The other 19 lines: the URL itself (`host/document_accessors.rs`, `host/location.rs` getters and component setters, `host/history.rs`, `host/storage.rs`, `host/dom_parser.rs`, `host/service_worker/deliver.rs`, `engine.rs`), the origin source (`host/navigation.rs`), the referrer source and the secure-context flag (`host/fetch/dispatch.rs`, `host/worker.rs`: PR b), and the service worker's seed (`sw_thread.rs`: PR g, PR h).
+The other 20 lines: the URL itself (`host/document_accessors.rs`, `host/location.rs` getters and component setters, `host/history.rs`, `host/storage.rs`, `host/dom_parser.rs`, `host/service_worker/deliver.rs`, `engine.rs`), the origin source (`host/navigation.rs`), the referrer source and the secure-context flag (`host/fetch/dispatch.rs`, `host/worker.rs`: PR b), and the service worker's seed (`sw_thread.rs`: PR g, PR h).
 
 | Not moved | Why | Receiver |
 |---|---|---|
@@ -202,7 +202,7 @@ The parent is `https://parent.example/dir/page?q#f` unless the cell says otherwi
 | 3 `fix(workers)` | `resolve_worker_script_url` takes the origin; cell a12 |
 | 4 `fix(shell)` | `PipelineResult::api_base_url`, the snapshot, `IframeLoadContext`, `PreEvalFrameState`, the `Blank` arm; the other cells |
 
-- `PreEvalFrameState` is built at 11 sites: two in `content/iframe/load.rs`, one in `pipeline/error_document.rs`, eight in tests (`git grep -nE 'PreEvalFrameState \{$' -- crates/shell` has 14 lines: these, the type and two signatures). There is no `Default`, so each must name the new field.
+- `PreEvalFrameState` is built at 12 sites: two in `content/iframe/load.rs`, one in `pipeline/error_document.rs`, nine in tests (`git grep -nE 'PreEvalFrameState \{$' -- crates/shell` has 15 lines at `3a0da18bf`: these, the type and two signatures). There is no `Default`, so each must name the new field.
 - Hot paths: none. Each new lookup is made when a URL is parsed or a document is built, not in layout, style, dispatch, GC or paint. Neither style nor layout reads `AboutBaseUrl`, so `screen.rs` `Inputs` does not change.
 
 **Text and comments.**
