@@ -11,123 +11,30 @@ use bytes::Bytes;
 use elidex_plugin::SecurityOrigin;
 use url::Url;
 
-use super::super::super::value::{
-    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, VmError,
-};
-use super::super::request_response::{
-    extract_body_bytes, parse_request_cache, parse_request_credentials, parse_request_mode,
-    parse_request_redirect, parse_url, RedirectMode, RequestCache, RequestCredentials, RequestMode,
-};
+use super::super::super::value::{NativeContext, VmError};
+use super::super::request_response::{PreparedRequest, RequestCache, RequestMode};
 
-/// Build an [`elidex_net::Request`] from `fetch()`'s arguments.
-///
-/// Two input shapes:
-/// - **Request instance** — start with `method` / `url` / `headers`
-///   / `body` from the Request's VM state; any member present in
-///   `init` overrides the corresponding field (WHATWG Fetch §5.1
-///   step 12, §5.3 Request ctor).
-/// - **URL string** — parse against `navigation.current_url`;
-///   `init.method` / `init.headers` / `init.body` supply the
-///   remaining fields, defaulting to `GET` / empty / empty.
-///
-/// In both cases `init` is parsed via [`parse_init_overrides`],
-/// which returns `None` for each field that the caller's `init`
-/// did not explicitly set — `None` preserves the base, `Some`
-/// replaces it.
-///
-/// Returns the broker `Request` plus a
-/// [`super::super::cors::FetchCorsMeta`] snapshot so the
-/// settlement step can run the CORS classifier without re-deriving
-/// any of these values.
+/// Translate the result of Fetch §5.4 into a broker request.
 pub(super) fn build_net_request(
-    ctx: &mut NativeContext<'_>,
-    args: &[JsValue],
+    ctx: &NativeContext<'_>,
+    prepared: PreparedRequest,
 ) -> Result<(elidex_net::Request, super::super::cors::FetchCorsMeta), VmError> {
-    // `native_fetch` rejects the empty-args case with a synchronous
-    // `VmError::type_error` before calling us (R19.1 — WebIDL
-    // binding "not enough arguments").  An empty slice here would
-    // mean a future caller bypassed that gate; prefer a clear
-    // panic in that hypothetical over silent index-out-of-bounds.
-    debug_assert!(
-        !args.is_empty(),
-        "build_net_request called with empty args — native_fetch must reject earlier",
-    );
-    let input = args[0];
-    let init = args.get(1).copied().unwrap_or(JsValue::Undefined);
-
-    let overrides = parse_init_overrides(ctx, init)?;
-
-    // Case 1: input is a Request instance — start with its state.
-    if let JsValue::Object(obj_id) = input {
-        if matches!(ctx.vm.get_object(obj_id).kind, ObjectKind::Request) {
-            let (mut method, url, mut headers, base_state) = request_base_from_vm(ctx, obj_id)?;
-            if let Some(m) = overrides.method {
-                method = m;
-            }
-            if let Some(h) = overrides.headers {
-                headers = h;
-            }
-            // Fetch #dom-global-fetch step 2 invokes #dom-request steps 34–41.
-            let has_input = super::super::body_mixin::has_body(ctx.vm, obj_id);
-            reject_get_head_with_body(&method, overrides.body.is_some() || has_input)?;
-            let final_body = match overrides.body {
-                None if has_input => Some(Bytes::from(super::super::body_mixin::take_bytes(
-                    ctx.vm, obj_id,
-                )?)),
-                other => other,
-            };
-            apply_default_content_type(&mut headers, overrides.body_ct_default.as_deref());
-            let mode = overrides.mode.unwrap_or(base_state.mode);
-            let credentials = overrides.credentials.unwrap_or(base_state.credentials);
-            let redirect = overrides.redirect.unwrap_or(base_state.redirect);
-            let cache = overrides.cache.unwrap_or(base_state.cache);
-            apply_cache_mode_headers(&mut headers, cache);
-            let doc_origin = fetch_request_origin(ctx);
-            reject_same_origin_cross_origin(&doc_origin, &url, mode)?;
-            let cors_meta = super::super::cors::FetchCorsMeta {
-                request_url: url.clone(),
-                request_origin: Some(doc_origin.clone()),
-                request_mode: mode,
-                credentials,
-                redirect_mode: redirect,
-            };
-            let mut request = elidex_net::Request {
-                method,
-                url,
-                headers,
-                body: final_body.unwrap_or_default(),
-                origin: Some(doc_origin),
-                redirect,
-                credentials,
-                mode,
-            };
-            attach_default_origin(&mut request);
-            attach_default_referer(ctx.vm.referrer_source().as_ref(), &mut request);
-            return Ok((request, cors_meta));
-        }
-    }
-
-    // Case 2: input is a URL string (or ToString-coerced).
-    let url_sid = super::super::super::coerce::to_string(ctx.vm, input)?;
-    let raw_url_owned = ctx.vm.strings.get_utf8(url_sid);
-    let url = parse_url(ctx.vm, &raw_url_owned).map_err(|_| {
-        VmError::type_error(format!(
-            "Failed to execute 'fetch': Invalid URL '{raw_url_owned}'"
-        ))
-    })?;
-    let method = overrides.method.unwrap_or_else(|| "GET".to_string());
-    let final_body = overrides.body;
-    reject_get_head_with_body(&method, final_body.is_some())?;
-    let mut headers = overrides.headers.unwrap_or_default();
-    apply_default_content_type(&mut headers, overrides.body_ct_default.as_deref());
-    // URL-input path: spec defaults for the four enums unless
-    // `init.*` overrides them.
-    let mode = overrides.mode.unwrap_or(RequestMode::Cors);
-    let credentials = overrides
-        .credentials
-        .unwrap_or(RequestCredentials::SameOrigin);
-    let redirect = overrides.redirect.unwrap_or(RedirectMode::Follow);
-    let cache = overrides.cache.unwrap_or(RequestCache::Default);
+    let PreparedRequest {
+        url,
+        method,
+        headers,
+        body,
+        mode,
+        credentials,
+        redirect,
+        cache,
+        ..
+    } = prepared;
+    let method = ctx.vm.strings.get_utf8(method);
+    let mut headers = headers
+        .into_iter()
+        .map(|(n, v)| (ctx.vm.strings.get_utf8(n), ctx.vm.strings.get_utf8(v)))
+        .collect();
     apply_cache_mode_headers(&mut headers, cache);
     let doc_origin = fetch_request_origin(ctx);
     reject_same_origin_cross_origin(&doc_origin, &url, mode)?;
@@ -142,7 +49,7 @@ pub(super) fn build_net_request(
         method,
         url,
         headers,
-        body: final_body.unwrap_or_default(),
+        body: body.map(Bytes::from).unwrap_or_default(),
         origin: Some(doc_origin),
         redirect,
         credentials,
@@ -273,23 +180,6 @@ fn apply_cache_mode_headers(headers: &mut Vec<(String, String)>, cache: RequestC
     }
 }
 
-/// Splice `Content-Type: <ct>` into a broker-bound headers list
-/// when the caller did not already provide one (case-insensitive
-/// match — broker headers retain their original casing, but
-/// duplicate `Content-Type` entries violate WHATWG §5 "extract a
-/// body" step 2).  No-op when `ct` is `None`.
-fn apply_default_content_type(headers: &mut Vec<(String, String)>, ct: Option<&str>) {
-    let Some(ct) = ct else {
-        return;
-    };
-    let already_set = headers
-        .iter()
-        .any(|(name, _)| name.eq_ignore_ascii_case("content-type"));
-    if !already_set {
-        headers.push(("Content-Type".to_string(), ct.to_string()));
-    }
-}
-
 /// Attach the `Origin` header for cross-origin `fetch()` requests
 /// (WHATWG Fetch §3.2 / §5.4).  Always set on cross-origin
 /// HTTP(S) fetches regardless of `init.mode` — the header itself
@@ -416,240 +306,5 @@ fn compute_default_referer(source: &Url, target: &Url) -> Option<String> {
         // refactoring) cannot produce a tuple serialisation.
         let origin = source.origin();
         origin.is_tuple().then(|| origin.ascii_serialization())
-    }
-}
-
-/// WHATWG Fetch §5.3 step 40: if method is `GET` / `HEAD` and the
-/// final Request has a body, throw `TypeError`.  Shared between
-/// the Request-input and URL-input `build_net_request` paths
-/// (R25.1 / R25.2).  `fetch()` routes the resulting error through
-/// `reject_promise_sync`, so the observable shape is a rejected
-/// Promise — matching how `new Request(url, {method:'GET', body:
-/// 'x'})` throws synchronously while `fetch(url, {method:'GET',
-/// body:'x'})` rejects.
-fn reject_get_head_with_body(method: &str, has_body: bool) -> Result<(), VmError> {
-    if has_body && (method == "GET" || method == "HEAD") {
-        return Err(VmError::type_error(format!(
-            "Failed to execute 'fetch': Request with {method} method cannot have body"
-        )));
-    }
-    Ok(())
-}
-
-/// Snapshot Request metadata. Its body is transferred only after validation.
-#[allow(clippy::type_complexity)] // tuple is private return shape; refactoring would not improve clarity
-fn request_base_from_vm(
-    ctx: &NativeContext<'_>,
-    obj_id: ObjectId,
-) -> Result<(String, Url, Vec<(String, String)>, BaseState), VmError> {
-    let state = ctx
-        .vm
-        .request_states
-        .get(&obj_id)
-        .expect("Request without request_states entry");
-
-    let method = ctx.vm.strings.get_utf8(state.method_sid);
-    let url_str = ctx.vm.strings.get_utf8(state.url_sid);
-    let url = Url::parse(&url_str).map_err(|_| {
-        VmError::type_error(format!(
-            "Failed to execute 'fetch': Request URL '{url_str}' did not re-parse"
-        ))
-    })?;
-
-    let base_state = BaseState {
-        mode: state.mode,
-        credentials: state.credentials,
-        redirect: state.redirect,
-        cache: state.cache,
-    };
-
-    let headers: Vec<(String, String)> = ctx
-        .vm
-        .headers_states
-        .get(&state.headers_id)
-        .map(|hs| {
-            hs.list()
-                .iter()
-                .map(|(n, v)| (ctx.vm.strings.get_utf8(*n), ctx.vm.strings.get_utf8(*v)))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    Ok((method, url, headers, base_state))
-}
-
-/// `mode` / `credentials` / `redirect` / `cache` carried over
-/// from a source `Request` into [`build_net_request`]'s
-/// Request-input path.  Returned alongside the URL/method/
-/// headers tuple from [`request_base_from_vm`] so the
-/// caller can layer `init.*` overrides on top.
-struct BaseState {
-    mode: RequestMode,
-    credentials: RequestCredentials,
-    redirect: RedirectMode,
-    cache: RequestCache,
-}
-
-/// Returned by [`parse_init_overrides`].
-///
-/// Method and headers are plain `Option<_>` — `None` means absent,
-/// `Some(_)` means explicit.
-///
-/// Only non-null body initializers override the input (Fetch #dom-request step 38).
-///
-/// `body_ct_default` is the optional default `Content-Type`
-/// derived from the body type (WHATWG Fetch §5 "extract a body"
-/// step 4 / §5.3 step 38).  `None` when no default applies (e.g.
-/// ArrayBuffer / clone path) or when `init.body` was not
-/// present.  The fetch-call path splices this header before
-/// relaying to the broker so a `fetch(..., {body: new FormData()})`
-/// request goes out with the boundary-bearing
-/// `multipart/form-data` Content-Type.
-///
-/// The four enum overrides — `mode` / `credentials` / `redirect`
-/// / `cache` — are `None` when `init` did not set the member,
-/// allowing the Request-input path to preserve the source's
-/// values.  The URL-input path falls back to spec defaults
-/// (`Cors` / `SameOrigin` / `Follow` / `Default`).
-///
-/// `build_net_request` enforces these values end-to-end:
-/// - `mode = SameOrigin` rejects cross-origin URLs synchronously
-///   with `TypeError` (Stage 3).
-/// - `credentials` is threaded into the broker `Request` so
-///   `should_attach_cookies` gates Cookie attach + storage;
-///   classifier uses it to enforce the credentialed-CORS
-///   strict ACAO/ACAC rules (Stage 4 + Copilot R3).
-/// - `redirect` is threaded so the broker's `follow_redirects`
-///   honours Error / Manual modes (Stage 2).
-/// - `cache` triggers `apply_cache_mode_headers` to inject the
-///   spec `Cache-Control` / `Pragma` headers (Stage 5).
-/// - `mode` also drives `response_type` classification at
-///   settlement time (Stage 4 — `host/cors.rs`).
-struct InitOverrides {
-    method: Option<String>,
-    headers: Option<Vec<(String, String)>>,
-    body: Option<Bytes>,
-    body_ct_default: Option<String>,
-    mode: Option<RequestMode>,
-    credentials: Option<RequestCredentials>,
-    redirect: Option<RedirectMode>,
-    cache: Option<RequestCache>,
-}
-
-/// Parse the `init` dict.  Every field is `Option<_>`; a present
-/// value means `init` explicitly set it.  `undefined` (including
-/// the field being absent entirely) always maps to `None`.
-fn parse_init_overrides(
-    ctx: &mut NativeContext<'_>,
-    init: JsValue,
-) -> Result<InitOverrides, VmError> {
-    match init {
-        JsValue::Undefined | JsValue::Null => Ok(InitOverrides {
-            method: None,
-            headers: None,
-            body: None,
-            body_ct_default: None,
-            mode: None,
-            credentials: None,
-            redirect: None,
-            cache: None,
-        }),
-        JsValue::Object(opts_id) => {
-            let method_sid_key = PropertyKey::String(ctx.vm.well_known.method);
-            let headers_key = PropertyKey::String(ctx.vm.well_known.headers);
-            let body_key = PropertyKey::String(ctx.vm.well_known.body);
-            let mode_key = PropertyKey::String(ctx.vm.well_known.mode);
-            let credentials_key = PropertyKey::String(ctx.vm.well_known.credentials);
-            let redirect_key = PropertyKey::String(ctx.vm.well_known.redirect);
-            let cache_key = PropertyKey::String(ctx.vm.well_known.cache);
-
-            let method_val = ctx.get_property_value(opts_id, method_sid_key)?;
-            let headers_val = ctx.get_property_value(opts_id, headers_key)?;
-            let body_val = ctx.get_property_value(opts_id, body_key)?;
-            let mode_val = ctx.get_property_value(opts_id, mode_key)?;
-            let credentials_val = ctx.get_property_value(opts_id, credentials_key)?;
-            let redirect_val = ctx.get_property_value(opts_id, redirect_key)?;
-            let cache_val = ctx.get_property_value(opts_id, cache_key)?;
-
-            let mode_override = parse_request_mode(ctx, mode_val, "Failed to execute 'fetch'")?;
-            let credentials_override =
-                parse_request_credentials(ctx, credentials_val, "Failed to execute 'fetch'")?;
-            let redirect_override =
-                parse_request_redirect(ctx, redirect_val, "Failed to execute 'fetch'")?;
-            let cache_override = parse_request_cache(ctx, cache_val, "Failed to execute 'fetch'")?;
-
-            // Method — shared forbidden-method filter with
-            // `Request`'s ctor.
-            let method_override = if matches!(method_val, JsValue::Undefined) {
-                None
-            } else {
-                let sid = super::super::super::coerce::to_string(ctx.vm, method_val)?;
-                let raw = ctx.vm.strings.get_utf8(sid);
-                Some(super::super::request_response::validate_http_method(
-                    &raw,
-                    "Failed to execute 'fetch'",
-                )?)
-            };
-
-            // Headers — reuse the shared `new Headers(init)`
-            // algorithm (lowercasing / validation /
-            // Array-of-pairs / Record paths converge on the same
-            // code) via `parse_headers_init_entries`, which
-            // returns the parsed entries directly as
-            // `Vec<(StringId, StringId)>` without allocating a
-            // throwaway `Headers` JS object (R8.2).
-            //
-            // An absent or undefined member leaves the base headers in place.
-            let headers_override = if matches!(headers_val, JsValue::Undefined) {
-                None
-            } else {
-                let entries = super::super::headers::parse_headers_init_entries(
-                    ctx,
-                    headers_val,
-                    "Failed to execute 'fetch'",
-                )?;
-                // WHATWG Fetch §2.2.2 forbidden-request-header
-                // filter applies to the URL-input path too.
-                // The Request-input path filters via the
-                // companion Headers' `Request` guard during
-                // ctor; this path has no companion, so the
-                // filter happens here at snapshot time.
-                let snapshot: Vec<(String, String)> = entries
-                    .into_iter()
-                    .filter_map(|(n, v)| {
-                        let name = ctx.vm.strings.get_utf8(n);
-                        let value = ctx.vm.strings.get_utf8(v);
-                        if elidex_api_fetch::is_forbidden_request_header(&name, || &value) {
-                            None
-                        } else {
-                            Some((name, value))
-                        }
-                    })
-                    .collect();
-                Some(snapshot)
-            };
-
-            let (body_override, body_ct_default) = match extract_body_bytes(ctx, body_val)? {
-                Some((bytes, ty)) => (
-                    Some(Bytes::from_owner(bytes)),
-                    ty.map(|id| ctx.vm.strings.get_utf8(id)),
-                ),
-                None => (None, None),
-            };
-
-            Ok(InitOverrides {
-                method: method_override,
-                headers: headers_override,
-                body: body_override,
-                body_ct_default,
-                mode: mode_override,
-                credentials: credentials_override,
-                redirect: redirect_override,
-                cache: cache_override,
-            })
-        }
-        _ => Err(VmError::type_error(
-            "Failed to execute 'fetch': init must be an object",
-        )),
     }
 }

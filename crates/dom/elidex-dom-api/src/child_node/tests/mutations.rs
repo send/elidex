@@ -407,6 +407,25 @@ fn replace_children() {
 }
 
 #[test]
+fn replace_children_excludes_both_old_doctype_and_element() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let [old, next] = ["html", "svg"].map(|name| {
+        dom.create_document_type(name, "", "", elidex_ecs::NewNodeOwner::ownerless_fixture())
+    });
+    let root = dom.create_element_ownerless_fixture("html", Attributes::default());
+    assert!(dom.insert_children_before(doc, &[old, root], None));
+    let mut session = SessionCore::new();
+    let id = session
+        .get_or_create_wrapper(next, ComponentKind::DocumentType)
+        .to_raw();
+    ReplaceChildren
+        .invoke(doc, &[JsValue::ObjectRef(id)], &mut session, &mut dom)
+        .unwrap();
+    assert_eq!(dom.child_list_uncapped(doc), [next]);
+}
+
+#[test]
 fn replace_children_validates_before_removing() {
     let mut dom = EcsDom::new();
     let text = dom.create_text_ownerless_fixture("hello");

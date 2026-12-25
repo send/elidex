@@ -496,3 +496,38 @@ fn exposed_child_count_rejects_foreign_shadow_roots_at_either_end() {
     assert_eq!(dom.first_exposed_child(parent), Some(a));
     assert_eq!(dom.last_exposed_child(parent), Some(b));
 }
+
+#[test]
+fn exposed_indices_across_shadow_attachment_and_teardown() {
+    use super::mutation_hook::{install_mock, MockEvent};
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let [a, b, c] = ["a", "b", "span"].map(|tag| elem(&mut dom, tag));
+    assert!(dom.insert_children_before(host, &[a, b], None));
+    let events = install_mock(&mut dom);
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let check = |dom: &EcsDom, expected: &[Entity]| {
+        assert_eq!(dom.child_list_uncapped(host), expected);
+        assert_eq!(dom.exposed_child_count(host), expected.len());
+        for (i, &child) in expected.iter().enumerate() {
+            assert_eq!(dom.index_in_parent(child), Some(i));
+        }
+    };
+    check(&dom, &[a, b]);
+    assert!(dom.append_child(host, c));
+    check(&dom, &[a, b, c]);
+
+    // The removal event captures the exposed index before detaching c.
+    events.lock().unwrap().clear();
+    assert!(dom.destroy_entity(c));
+    assert_eq!(
+        *events.lock().unwrap(),
+        [MockEvent::Remove {
+            node: c,
+            parent: host,
+            index: 2
+        }]
+    );
+    assert!(dom.destroy_entity(root));
+    check(&dom, &[a, b]);
+}

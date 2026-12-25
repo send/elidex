@@ -84,7 +84,7 @@ pub(super) fn fail_next_reservation() {
 }
 
 /// Runs `body` with a store limited to `bytes`, on this thread.
-#[cfg(test)]
+#[cfg(all(test, feature = "engine"))]
 pub(super) fn with_byte_limit<R>(bytes: usize, body: impl FnOnce() -> R) -> R {
     let old = LIMIT.replace(bytes);
     let result = body();

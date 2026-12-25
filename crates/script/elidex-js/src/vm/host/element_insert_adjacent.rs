@@ -32,9 +32,9 @@
 
 #![cfg(feature = "engine")]
 
-use super::super::value::{JsValue, NativeContext, ObjectKind, VmError};
+use super::super::value::{JsValue, NativeContext, VmError};
 
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::NodeKind;
 
 // ---------------------------------------------------------------------------
 // `Element` argument brand-check — WebIDL interface-type binding (marshalling)
@@ -74,13 +74,12 @@ fn adjacent_element_detached_error() -> VmError {
 /// `materialize`, before the handler runs), so this brand-check stays VM-side as
 /// marshalling (mirroring `childnode::normalize_mixin_arg`).
 fn require_element_arg(ctx: &mut NativeContext<'_>, value: JsValue) -> Result<(), VmError> {
-    let JsValue::Object(id) = value else {
-        return Err(adjacent_element_arg_error());
-    };
-    let ObjectKind::HostObject { entity_bits } = ctx.vm.get_object(id).kind else {
-        return Err(adjacent_element_arg_error());
-    };
-    let entity = Entity::from_bits(entity_bits).ok_or_else(adjacent_element_detached_error)?;
+    let entity = super::event_target::require_primary_host_entity(
+        ctx.vm,
+        value,
+        adjacent_element_arg_error,
+        adjacent_element_detached_error,
+    )?;
     // Stale-entity check BEFORE the kind lookup: a destroyed entity
     // has no components, so `is_element` would return false
     // and masquerade as "wrong type".  Catching it here keeps the

@@ -736,6 +736,13 @@ live-range cell (R3.3, §12); the live-range slot stays open, and the receiver o
   Read against the code, the exclusion is `tree_order_cmp`'s (§4.3). The comment is corrected, and PS pins it.
 - **F-1** (§6): a predicted panic at base, not run. The code PR runs it first (W7b, E9) and a differing result
   returns the memo to plan-review.
+- **R-1 update (PM 3671 and PM 3674, 2026-12-26).** The measurements for option A crossed both triggers below.
+  Use the existing `EcsDom::index_in_parent` for the index (uncapped since #863), with zero for a shadow
+  root regardless of storage order. PM 3674 reads the host’s shadow root once before the predecessor
+  walk and uses the maintained exposed child count for length. Repeat both measurements. Since the base deletion already exceeds
+  250 ms, R-1a may land within 1.2 times its base median. Report any excess to the PM. R-1b retains the
+  250 ms limit per loop. The analysis below describes the original proposal.
+
 - **R-1 (cost; not measured).** `child_list_uncapped` walks the whole stored child list and allocates a `Vec` and
   a `HashSet` per call, whatever child is asked for. What that changes, per read:
   - **Constant → linear in the parent's width** (the reads that stop early at base and allocate nothing):
@@ -819,6 +826,14 @@ live-range cell (R3.3, §12); the live-range slot stays open, and the receiver o
 - **Q-S2: answered.** The slot's text does not name `is_ancestor` or `ancestor_chain`, and names `find_tree_root`
   only for Selection's `root_is_document`. That was the slot's text before 12-03; the depth facet that names
   the three climbs is now registered on it (ledger read 2026-12-03; §0.2 row 5).
+- **OQ-3 decision (PM 3671 and PM 3674, 2026-12-26).** Reuse `index_in_parent` for both index paths. Its guarded
+  predecessor walk skips shadow roots without allocating. Check every exposed position against
+  `child_list_uncapped` on a wide parent and on hosts with the root stored first, in the middle and last.
+  Check the same list against `node_length`, which uses `exposed_child_count` for non-CharacterData.
+  Spans, insertion references and Selection containment keep the snapshot. This supersedes the index
+  and length sketches and scope in §§4.1 and 10 (five snapshot reads, one in range/mod.rs). The ECS
+  implementation compares each predecessor with the host's one shadow root. No new ECS API.
+
 - **OQ-3 (for `/elidex-plan-review`; R2, from the pre-review's IMP 4): is `child_list_uncapped` the right read for
   the index and the length, given R-1?** Options: (A) as planned: the existing accessor, the cost measured and
   reported (R-1a, R-1b). (B) a non-allocating uncapped read in `elidex-ecs` (an iterator with the same cycle guard,

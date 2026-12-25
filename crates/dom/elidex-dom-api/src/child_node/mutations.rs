@@ -352,7 +352,7 @@ impl DomApiHandler for ReplaceChildren {
         // step 2: ensure pre-insertion validity of node into this before null
         // (replace-all itself makes no tree-constraint checks — the spec note).
         if let Some(n) = node {
-            ensure_pre_insertion_validity(this, n, None, dom)?;
+            super::ensure_validity(this, n, super::Insertion::ReplaceChildren, dom)?;
         }
 
         // step 3: replace all with node within this — remove all children +

@@ -1,342 +1,230 @@
-//! `new Request(input, init?)` constructor + private helpers
-//! (WHATWG Fetch §5.3).
-//!
-//! Split from [`super`] (`request_response/mod.rs`) to keep each
-//! file below the 1000-line convention.  The constructor body and
-//! three of its private helpers ([`resolve_request_input`] /
-//! [`parse_request_init`] / [`normalise_method`]) live here; the
-//! wider Request / Response infrastructure — enums, side-table
-//! state structs, the Response ctor / static factories, and the
-//! shared HTTP helpers ([`super::validate_http_method`] /
-//! [`super::extract_body_bytes`] / [`super::parse_url`] /
-//! [`super::fill_headers_like`] / [`super::copy_headers_entries`])
-//! — stays in the parent module.
-
+//! Request argument conversion and construction for Fetch §5.4 and #dom-global-fetch.
 #![cfg(feature = "engine")]
 
 use super::super::super::value::{
     JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, StringId, VmError,
 };
-use super::super::headers::HeadersGuard;
+use super::super::super::webidl_string::to_usv_string;
+use super::super::headers::{to_byte_string, HeadersGuard, HeadersInit};
+use super::body_init::BodyInit;
 use super::{
-    copy_headers_entries, ensure_content_type, extract_body_bytes, fill_headers_like,
     parse_request_cache, parse_request_credentials, parse_request_mode, parse_request_redirect,
     parse_url, validate_http_method, RedirectMode, RequestCache, RequestCredentials, RequestMode,
     RequestState,
 };
 
-/// Returned by [`resolve_request_input`]: when the input is a
-/// `Request` instance, the resolved fields carry that Request's
-/// state (URL / method / headers / body / mode / credentials /
-/// redirect / cache); for a URL-string input the four enum
-/// fields default per spec (`Cors` / `SameOrigin` / `Follow` /
-/// `Default`) and headers / body are absent.
-struct RequestInputParts {
-    url_sid: StringId,
-    method_sid: StringId,
-    source_headers: Option<ObjectId>,
-    source_body: Option<ObjectId>,
-    base_mode: RequestMode,
-    base_credentials: RequestCredentials,
-    base_redirect: RedirectMode,
-    base_cache: RequestCache,
-}
-
-/// Returned by [`parse_request_init`].  Each enum override is
-/// `None` when `init` did not set the corresponding member; the
-/// constructor preserves the base Request's value (or the
-/// per-input default for the URL-string path) in that case.
-///
-/// Fetch #dom-request steps 34–41. Only a non-null initializer
-/// supplies a replacement body. Empty bytes still count as a body.
-///
-/// Fetch §5.2 returns `body_ct_default` alongside the extracted bytes.
-struct RequestInitParts {
-    method: Option<StringId>,
-    headers: Option<JsValue>,
-    body: Option<Vec<u8>>,
-    body_ct_default: Option<StringId>,
-    mode: Option<RequestMode>,
-    credentials: Option<RequestCredentials>,
-    redirect: Option<RedirectMode>,
+#[derive(Default)]
+struct RequestInit {
+    body: Option<BodyInit>,
     cache: Option<RequestCache>,
+    credentials: Option<RequestCredentials>,
+    headers: Option<HeadersInit>,
+    method: Option<StringId>,
+    mode: Option<RequestMode>,
+    redirect: Option<RedirectMode>,
+    signal: Option<ObjectId>,
 }
 
-/// `new Request(input, init?)` (WHATWG §5.3).
-pub(super) fn native_request_constructor(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    if args.is_empty() {
-        return Err(VmError::type_error(
-            "Failed to construct 'Request': 1 argument required, but only 0 present.",
-        ));
-    }
-    let JsValue::Object(inst_id) = this else {
-        unreachable!("constructor `this` is always an Object after `do_new`");
-    };
-
-    let input = args[0];
-    let init = args.get(1).copied().unwrap_or(JsValue::Undefined);
-
-    let RequestInputParts {
-        url_sid,
-        method_sid: base_method_sid,
-        source_headers,
-        source_body,
-        base_mode,
-        base_credentials,
-        base_redirect,
-        base_cache,
-    } = resolve_request_input(ctx, input)?;
-    let RequestInitParts {
-        method: override_method,
-        headers: headers_init_arg,
-        body: body_init_arg,
-        body_ct_default,
-        mode: mode_override,
-        credentials: credentials_override,
-        redirect: redirect_override,
-        cache: cache_override,
-    } = parse_request_init(ctx, init)?;
-    let method_sid = override_method.unwrap_or(base_method_sid);
-    let mode = mode_override.unwrap_or(base_mode);
-    let credentials = credentials_override.unwrap_or(base_credentials);
-    let redirect = redirect_override.unwrap_or(base_redirect);
-    let cache = cache_override.unwrap_or(base_cache);
-
-    // Allocate companion Headers under the `Request` guard
-    // (WHATWG Fetch §5.3 step 31): forbidden-name mutations from
-    // both init.headers parse and post-ctor `req.headers.append`
-    // silently no-op per §2.2.2.
-    //
-    // Root `headers_id` across `fill_headers_like` / `copy_headers_
-    // entries` / `body_data.insert` / `request_states.insert`:
-    // `headers_states` is **not** itself a GC root — the Headers
-    // object is reached only via `request_states[inst_id]
-    // .headers_id`, which isn't installed until the end of this
-    // function.  `fill_headers_like` in particular can run arbitrary
-    // user code (a user-supplied iterable's `.next()` / `.return()`)
-    // whose allocations would otherwise collect `headers_id` under a
-    // future GC-enabled path.  `inst_id` is the constructor receiver
-    // and is already rooted by the caller.  Same invariant as R16
-    // (Response clone) / R18.2 (broker Response) (R18-audit).
-    let headers_id = ctx.vm.create_headers(HeadersGuard::Request);
-    let mut g = ctx.vm.push_temp_root(JsValue::Object(headers_id));
-    let mut rooted_holder = super::super::super::value::NativeContext::new_call(&mut g);
-    let ctx = &mut rooted_holder;
-    // Copy entries from either the source Request's headers or the
-    // init dict's `headers` value (if provided, it overrides).
-    match headers_init_arg {
-        Some(h) => fill_headers_like(ctx, headers_id, h, "Failed to construct 'Request'")?,
-        None => {
-            if let Some(src_headers_id) = source_headers {
-                copy_headers_entries(ctx, src_headers_id, headers_id);
-            }
-        }
-    }
-    // WHATWG §5.3 step 38: when the body sets a default Content-
-    // Type and the caller did not splice one in via init.headers,
-    // populate it.  Only fires for `init.body` paths (a Request-
-    // clone path preserves the source's CT through
-    // `copy_headers_entries`).
-    if let Some(ct_sid) = body_ct_default {
-        ensure_content_type(ctx, headers_id, ct_sid);
-    }
-
-    // Fetch #dom-request steps 34–35. Validate before taking the input.
-    let input = source_body.filter(|&id| super::super::body_mixin::has_body(ctx.vm, id));
-    if body_init_arg.is_some() || input.is_some() {
-        let method = ctx.vm.strings.get_utf8(method_sid);
-        if method == "GET" || method == "HEAD" {
-            return Err(VmError::type_error(format!(
-                "Failed to construct 'Request': Request with {method} method cannot have body"
-            )));
-        }
-    }
-
-    // Step 41. An initializer can replace even a locked input body.
-    let final_body = match body_init_arg {
-        Some(bytes) => Some(bytes),
-        None => input
-            .map(|id| super::super::body_mixin::take_bytes(ctx.vm, id))
-            .transpose()?,
-    };
-    if let Some(bytes) = final_body {
-        ctx.vm.body_data.insert(inst_id, bytes);
-    }
-
-    // Promote the pre-allocated Ordinary instance into Request.
-    ctx.vm.get_object_mut(inst_id).kind = ObjectKind::Request;
-    ctx.vm.request_states.insert(
-        inst_id,
-        RequestState {
-            method_sid,
-            url_sid,
-            headers_id,
-            redirect,
-            mode,
-            credentials,
-            cache,
-        },
-    );
-    Ok(JsValue::Object(inst_id))
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::vm::host) enum Operation {
+    Constructor,
+    Fetch,
 }
 
-/// Resolve `input` (first arg of `new Request(...)`) into its
-/// URL / default method / optional source-headers / optional
-/// source-body.
-///
-/// - String → parse URL (relative → resolve against
-///   `navigation.current_url`), method defaults to `"GET"`, no
-///   source Headers, no source body.
-/// - Request object → snapshot metadata and defer body transfer until step 41.
-/// - Anything else → `TypeError`.
-fn resolve_request_input(
-    ctx: &mut NativeContext<'_>,
-    input: JsValue,
-) -> Result<RequestInputParts, VmError> {
-    match input {
-        JsValue::String(sid) => {
-            let raw = ctx.vm.strings.get_utf8(sid);
-            let url = parse_url(ctx.vm, &raw)?;
-            let url_sid = ctx.vm.strings.intern(url.as_str());
-            Ok(RequestInputParts {
-                url_sid,
-                method_sid: ctx.vm.well_known.http_get,
-                source_headers: None,
-                source_body: None,
-                base_mode: RequestMode::Cors,
-                base_credentials: RequestCredentials::SameOrigin,
-                base_redirect: RedirectMode::Follow,
-                base_cache: RequestCache::Default,
-            })
+impl Operation {
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Constructor => "Failed to construct 'Request'",
+            Self::Fetch => "Failed to execute 'fetch'",
         }
-        JsValue::Object(obj_id) => {
-            if !matches!(ctx.vm.get_object(obj_id).kind, ObjectKind::Request) {
-                return Err(VmError::type_error(
-                    "Failed to construct 'Request': input must be a URL string or Request",
-                ));
-            }
-            let state = ctx
-                .vm
-                .request_states
-                .get(&obj_id)
-                .expect("Request without request_states entry");
-            let url_sid = state.url_sid;
-            let method_sid = state.method_sid;
-            let headers_id = state.headers_id;
-            let base_mode = state.mode;
-            let base_credentials = state.credentials;
-            let base_redirect = state.redirect;
-            let base_cache = state.cache;
-            Ok(RequestInputParts {
-                url_sid,
-                method_sid,
-                source_headers: Some(headers_id),
-                source_body: Some(obj_id),
-                base_mode,
-                base_credentials,
-                base_redirect,
-                base_cache,
-            })
-        }
-        _ => Err(VmError::type_error(
-            "Failed to construct 'Request': input must be a URL string or Request",
-        )),
     }
 }
 
-/// Parse the `init` dict (§5.3 step 27-38).  Each member is
-/// independent — unset members map to `None` so the caller can
-/// preserve the source Request's value (or fall back to the
-/// per-input default for the URL-string path).  Invalid enum
-/// strings throw TypeError per WebIDL §3.2.18.
-fn parse_request_init(
+enum RequestInfo {
+    Url(StringId),
+    Request(ObjectId),
+}
+
+/// Web IDL §3.2.17 step 4.1. Convert each member before getting the next.
+/// The caller's stack scope holds references across subsequent getters.
+fn convert_init(
     ctx: &mut NativeContext<'_>,
     init: JsValue,
-) -> Result<RequestInitParts, VmError> {
-    match init {
-        JsValue::Undefined | JsValue::Null => Ok(RequestInitParts {
-            method: None,
-            headers: None,
-            body: None,
-            body_ct_default: None,
-            mode: None,
-            credentials: None,
-            redirect: None,
-            cache: None,
-        }),
-        JsValue::Object(opts_id) => {
-            let wk = &ctx.vm.well_known;
-            let method_key = PropertyKey::String(wk.method);
-            let headers_key = PropertyKey::String(wk.headers);
-            let body_key = PropertyKey::String(wk.body);
-            let mode_key = PropertyKey::String(wk.mode);
-            let credentials_key = PropertyKey::String(wk.credentials);
-            let redirect_key = PropertyKey::String(wk.redirect);
-            let cache_key = PropertyKey::String(wk.cache);
-
-            let method_val = ctx.get_property_value(opts_id, method_key)?;
-            let headers_val = ctx.get_property_value(opts_id, headers_key)?;
-            let body_val = ctx.get_property_value(opts_id, body_key)?;
-            let mode_val = ctx.get_property_value(opts_id, mode_key)?;
-            let credentials_val = ctx.get_property_value(opts_id, credentials_key)?;
-            let redirect_val = ctx.get_property_value(opts_id, redirect_key)?;
-            let cache_val = ctx.get_property_value(opts_id, cache_key)?;
-
-            let method_override = match method_val {
-                JsValue::Undefined => None,
-                other => Some(normalise_method(ctx, other)?),
-            };
-            let headers_override = match headers_val {
-                JsValue::Undefined => None,
-                other => Some(other),
-            };
-            let mode_override = parse_request_mode(ctx, mode_val, "Failed to construct 'Request'")?;
-            let credentials_override =
-                parse_request_credentials(ctx, credentials_val, "Failed to construct 'Request'")?;
-            let redirect_override =
-                parse_request_redirect(ctx, redirect_val, "Failed to construct 'Request'")?;
-            let cache_override =
-                parse_request_cache(ctx, cache_val, "Failed to construct 'Request'")?;
-            let (body_override, body_ct_default) = match extract_body_bytes(ctx, body_val)? {
-                Some((bytes, ty)) => (Some(bytes), ty),
-                None => (None, None),
-            };
-            Ok(RequestInitParts {
-                method: method_override,
-                headers: headers_override,
-                body: body_override,
-                body_ct_default,
-                mode: mode_override,
-                credentials: credentials_override,
-                redirect: redirect_override,
-                cache: cache_override,
-            })
+    op: Operation,
+) -> Result<RequestInit, VmError> {
+    let prefix = op.prefix();
+    let id = match init {
+        JsValue::Null | JsValue::Undefined => return Ok(RequestInit::default()),
+        JsValue::Object(id) => id,
+        _ => {
+            return Err(VmError::type_error(format!(
+                "{prefix}: init must be an object"
+            )))
         }
-        _ => Err(VmError::type_error(
-            "Failed to construct 'Request': init must be an object",
-        )),
-    }
+    };
+    let value = ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.body))?;
+    ctx.vm.stack.push(value);
+    let body = BodyInit::convert(ctx, value)?;
+    let value = ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.cache))?;
+    let cache = parse_request_cache(ctx, value, prefix)?;
+    let value = ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.credentials))?;
+    let credentials = parse_request_credentials(ctx, value, prefix)?;
+    let headers =
+        match ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.headers))? {
+            JsValue::Undefined => None,
+            value => Some(HeadersInit::convert(ctx, value, prefix)?),
+        };
+    let method = match ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.method))? {
+        JsValue::Undefined => None,
+        value => Some(to_byte_string(ctx, value)?),
+    };
+    let value = ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.mode))?;
+    let mode = parse_request_mode(ctx, value, prefix)?;
+    let value = ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.redirect))?;
+    let redirect = parse_request_redirect(ctx, value, prefix)?;
+    // Request.signal is tracked separately (#11-request-signal-member-missing).
+    let signal = if op == Operation::Fetch {
+        match ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.signal))? {
+            JsValue::Null | JsValue::Undefined => None,
+            JsValue::Object(sid)
+                if matches!(ctx.vm.get_object(sid).kind, ObjectKind::AbortSignal) =>
+            {
+                ctx.vm.stack.push(JsValue::Object(sid));
+                Some(sid)
+            }
+            _ => {
+                return Err(VmError::type_error(format!(
+                    "{prefix}: member signal is not of type AbortSignal."
+                )))
+            }
+        }
+    } else {
+        None
+    };
+    Ok(RequestInit {
+        body,
+        cache,
+        credentials,
+        headers,
+        method,
+        mode,
+        redirect,
+        signal,
+    })
 }
 
-/// WHATWG §5.3 step 23 + §2.2.1 forbidden-method filter.
-/// Uppercases canonical method names; rejects `CONNECT` / `TRACE` /
-/// `TRACK` (forbidden).  Other tokens pass through verbatim — spec
-/// also requires them to match RFC 7230 token syntax, which
-/// Phase 2 defers (unknown methods that violate RFC 7230 are
-/// accepted and relayed downstream).
-fn normalise_method(ctx: &mut NativeContext<'_>, val: JsValue) -> Result<StringId, VmError> {
-    let raw_sid = super::super::super::coerce::to_string(ctx.vm, val)?;
-    let raw = ctx.vm.strings.get_utf8(raw_sid);
-    let canonical = validate_http_method(&raw, "Failed to construct 'Request'")?;
+/// Fetch §5.4. Keep the header list independent of a JS wrapper for fetch().
+pub(in crate::vm::host) struct PreparedRequest {
+    pub(in crate::vm::host) url: url::Url,
+    pub(in crate::vm::host) method: StringId,
+    pub(in crate::vm::host) headers: Vec<(StringId, StringId)>,
+    pub(in crate::vm::host) body: Option<Vec<u8>>,
+    pub(in crate::vm::host) mode: RequestMode,
+    pub(in crate::vm::host) credentials: RequestCredentials,
+    pub(in crate::vm::host) redirect: RedirectMode,
+    pub(in crate::vm::host) cache: RequestCache,
+    pub(in crate::vm::host) signal: Option<ObjectId>,
+}
+
+pub(in crate::vm::host) fn prepare_request(
+    ctx: &mut NativeContext<'_>,
+    args: &[JsValue],
+    op: Operation,
+) -> Result<PreparedRequest, VmError> {
+    let prefix = op.prefix();
+    let Some(&input) = args.first() else {
+        return Err(VmError::type_error(format!(
+            "{prefix}: 1 argument required, but only 0 present."
+        )));
+    };
+    // Web IDL #dfn-overload-resolution-algorithm converts arguments left to right.
+    let mut scope = ctx.vm.push_stack_scope();
+    let ctx = &mut NativeContext::new_call(&mut scope);
+    let input = match input {
+        JsValue::Object(id) if matches!(ctx.vm.get_object(id).kind, ObjectKind::Request) => {
+            RequestInfo::Request(id)
+        }
+        other => RequestInfo::Url(to_usv_string(ctx, other)?),
+    };
+    let init = convert_init(ctx, args.get(1).copied().unwrap_or(JsValue::Undefined), op)?;
+
+    // Fetch §5.4 steps 5–6. Observe the source after all dictionary getters.
+    let (url, source) = match input {
+        RequestInfo::Url(sid) => (parse_url(ctx.vm, &ctx.vm.strings.get_utf8(sid))?, None),
+        RequestInfo::Request(id) => {
+            let state = &ctx.vm.request_states[&id];
+            (
+                parse_url(ctx.vm, &ctx.vm.strings.get_utf8(state.url_sid))?,
+                Some((id, state)),
+            )
+        }
+    };
+    let base = source.map(|(_, s)| s);
+    let mode = init
+        .mode
+        .or_else(|| base.map(|s| s.mode))
+        .unwrap_or(RequestMode::Cors);
+    let credentials = init
+        .credentials
+        .or_else(|| base.map(|s| s.credentials))
+        .unwrap_or(RequestCredentials::SameOrigin);
+    let redirect = init
+        .redirect
+        .or_else(|| base.map(|s| s.redirect))
+        .unwrap_or(RedirectMode::Follow);
+    let cache = init
+        .cache
+        .or_else(|| base.map(|s| s.cache))
+        .unwrap_or(RequestCache::Default);
+    let method = base.map_or(ctx.vm.well_known.http_get, |s| s.method_sid);
+    let source_headers = base.map(|s| s.headers_id);
+    let source_body = source.map(|(id, _)| id);
+
+    // Steps 17, 25 and 33. Fetch validation follows IDL conversion.
+    if init.mode == Some(RequestMode::Navigate) {
+        return Err(VmError::type_error(format!(
+            "{prefix}: 'navigate' is not a valid request mode"
+        )));
+    }
+    let method = match init.method {
+        Some(sid) => normalise_method(ctx, sid, prefix)?,
+        None => method,
+    };
+    let mut headers = if let Some(h) = init.headers {
+        let mut entries = h.into_entries(ctx, prefix)?;
+        entries.retain(|&(n, v)| {
+            !elidex_api_fetch::is_forbidden_request_header(&ctx.vm.strings.get_utf8(n), || {
+                ctx.vm.strings.get_utf8(v)
+            })
+        });
+        entries
+    } else {
+        source_headers
+            .and_then(|id| ctx.vm.headers_states.get(&id))
+            .map(|s| s.list().to_vec())
+            .unwrap_or_default()
+    };
+    let body = request_body(ctx, method, init.body, source_body, &mut headers, prefix)?;
+    Ok(PreparedRequest {
+        url,
+        method,
+        headers,
+        body,
+        mode,
+        credentials,
+        redirect,
+        cache,
+        signal: init.signal,
+    })
+}
+
+fn normalise_method(
+    ctx: &mut NativeContext<'_>,
+    sid: StringId,
+    prefix: &str,
+) -> Result<StringId, VmError> {
+    let canonical = validate_http_method(&ctx.vm.strings.get_utf8(sid), prefix)?;
     let wk = &ctx.vm.well_known;
-    // `validate_http_method` returns the uppercased token for the
-    // six normalized methods plus `PATCH`, the original casing otherwise —
-    // dispatching on the uppercase here is safe because the match
-    // arms cover exactly the canonical-uppercase forms.
     Ok(match canonical.as_str() {
         "GET" => wk.http_get,
         "HEAD" => wk.http_head,
@@ -345,6 +233,77 @@ fn normalise_method(ctx: &mut NativeContext<'_>, val: JsValue) -> Result<StringI
         "DELETE" => wk.http_delete,
         "OPTIONS" => wk.http_options,
         "PATCH" => wk.http_patch,
-        _ => ctx.vm.strings.intern(&canonical),
+        _ => sid,
     })
+}
+
+/// Fetch §5.4 steps 34–41. A present, zero-length body still counts.
+fn request_body(
+    ctx: &mut NativeContext<'_>,
+    method: StringId,
+    init_body: Option<BodyInit>,
+    source_body: Option<ObjectId>,
+    headers: &mut Vec<(StringId, StringId)>,
+    prefix: &str,
+) -> Result<Option<Vec<u8>>, VmError> {
+    let input_body = source_body.filter(|&id| super::super::body_mixin::has_body(ctx.vm, id));
+    if init_body.is_some() || input_body.is_some() {
+        let name = ctx.vm.strings.get_utf8(method);
+        if matches!(name.as_str(), "GET" | "HEAD") {
+            return Err(VmError::type_error(format!(
+                "{prefix}: Request with {name} method cannot have body"
+            )));
+        }
+    }
+    let body = if let Some(body) = init_body {
+        let (bytes, ty) = body.extract(ctx);
+        if let Some(ty) = ty {
+            let name = ctx.vm.well_known.content_type;
+            if !headers.iter().any(|(n, _)| *n == name) {
+                headers.push((name, ty));
+            }
+        }
+        Some(bytes)
+    } else {
+        input_body
+            .map(|id| super::super::body_mixin::take_bytes(ctx.vm, id))
+            .transpose()?
+    };
+    Ok(body)
+}
+
+pub(super) fn native_request_constructor(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let JsValue::Object(inst_id) = this else {
+        unreachable!("constructor instance")
+    };
+    let request = prepare_request(ctx, args, Operation::Constructor)?;
+    let headers_id = ctx.vm.create_headers(HeadersGuard::Request);
+    ctx.vm
+        .headers_states
+        .get_mut(&headers_id)
+        .expect("fresh Headers")
+        .list_mut()
+        .extend(request.headers);
+    if let Some(body) = request.body {
+        ctx.vm.body_data.insert(inst_id, body);
+    }
+    let url_sid = ctx.vm.strings.intern(request.url.as_str());
+    ctx.vm.get_object_mut(inst_id).kind = ObjectKind::Request;
+    ctx.vm.request_states.insert(
+        inst_id,
+        RequestState {
+            method_sid: request.method,
+            url_sid,
+            headers_id,
+            redirect: request.redirect,
+            mode: request.mode,
+            credentials: request.credentials,
+            cache: request.cache,
+        },
+    );
+    Ok(this)
 }

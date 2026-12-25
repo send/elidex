@@ -53,7 +53,7 @@ impl HeadersInit {
         Ok(Self(entries))
     }
 
-    fn into_entries(
+    pub(in crate::vm::host) fn into_entries(
         self,
         ctx: &mut NativeContext<'_>,
         prefix: &str,
@@ -107,12 +107,4 @@ pub(in crate::vm::host) fn fill_headers_from_init(
         return Ok(());
     }
     HeadersInit::convert(ctx, input, prefix)?.fill(ctx, target, prefix)
-}
-
-pub(in crate::vm::host) fn parse_headers_init_entries(
-    ctx: &mut NativeContext<'_>,
-    input: JsValue,
-    prefix: &str,
-) -> Result<Vec<(StringId, StringId)>, VmError> {
-    HeadersInit::convert(ctx, input, prefix)?.into_entries(ctx, prefix)
 }

@@ -411,39 +411,25 @@ fn document_append_adds_to_document_root() {
 }
 
 #[test]
-fn document_replace_children_with_element_child_throws_hierarchy_error() {
+fn document_replace_children_checks_the_incoming_fragment_before_removal() {
     let (mut vm, mut session, mut dom, doc) = setup();
     #[allow(unsafe_code)]
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    // Seed the document with its single element child. This first
-    // `document.appendChild` is the documentElement — valid even under the
-    // B1.2b-3 pre-insertion-validity fold (ensure pre-insert validity step 9.1 allows ONE element child);
-    // a *second* element via `document.appendChild` would now throw
-    // HierarchyRequestError too, exactly like the `replaceChildren` below.
     vm.eval("document.appendChild(document.createElement('a'));")
         .unwrap();
-    // `replaceChildren` runs "ensure pre-insertion validity" (WHATWG DOM §4.2.3
-    // step 6, Element branch: "parent has an element child") BEFORE the
-    // "replace all" step clears the children — so a Document that already has an
-    // element child rejects a replacement element with HierarchyRequestError.
-    // This matches the spec + boa; the VM previously skipped the check (a lax
-    // path removed by the B1.2b convergence onto the dom-api handler).
-    let threw = eval_num(
-        &mut vm,
-        "var err = null;\n\
-         try { document.replaceChildren(document.createElement('root')); }\n\
-         catch (e) { err = e; }\n\
-         (err !== null && err.name === 'HierarchyRequestError') ? 1 : 0;",
-    );
-    assert_eq!(
-        threw, 1.0,
-        "replaceChildren must throw HierarchyRequestError"
-    );
-    // Validity throws before "replace all" mutates, so the document is unchanged.
-    assert_eq!(eval_num(&mut vm, "document.childNodes.length;"), 1.0);
-    assert_eq!(eval_str(&mut vm, "document.childNodes[0].tagName;"), "A");
+    for args in [
+        "document.createElement('b'), document.createElement('c')",
+        "document.createElement('b'), 'text'",
+    ] {
+        let script = format!("var failure = ''; try {{ document.replaceChildren({args}); }} catch (e) {{ failure = e.name; }} failure;");
+        assert_eq!(eval_str(&mut vm, &script), "HierarchyRequestError");
+        assert_eq!(eval_str(&mut vm, "document.firstChild.tagName"), "A");
+    }
+    vm.eval("document.replaceChildren(document.createElement('main'));")
+        .unwrap();
+    assert_eq!(eval_str(&mut vm, "document.firstChild.tagName"), "MAIN");
     vm.unbind();
 }
 
@@ -699,5 +685,29 @@ fn shadow_root_reader_mixin_reaches_via_document_fragment_chain() {
     assert_eq!(eval_num(&mut vm, "sr.children.length;"), 2.0);
     assert_eq!(eval_str(&mut vm, "sr.firstElementChild.tagName;"), "SPAN");
     assert_eq!(eval_str(&mut vm, "sr.querySelector('em').tagName;"), "EM");
+    vm.unbind();
+}
+
+#[test]
+fn document_replaces_existing_root_and_comment() {
+    // DOM §4.2.6 replaceChildren step 2 excludes the current children.
+    let (mut vm, mut session, mut dom, doc) = setup();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    assert_eq!(
+        eval_str(
+            &mut vm,
+            r"
+        var old = document.createElement('html'), root = document.createElement('main');
+        var note = document.createComment('note');
+        document.appendChild(old);
+        document.replaceChildren(root, note);
+        String(old.parentNode === null && document.firstChild === root && root.nextSibling === note)
+    "
+        ),
+        "true"
+    );
     vm.unbind();
 }
