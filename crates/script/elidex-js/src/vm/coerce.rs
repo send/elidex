@@ -665,10 +665,10 @@ pub(crate) fn to_index_u64(
 /// §7.2.1 RequireObjectCoercible: throws TypeError for null/undefined
 /// (including the internal `Empty` sentinel, which should not leak out of
 /// firewalled paths but is defensively rejected here), otherwise returns
-/// `Ok(())`.  Used by property access/assignment/delete paths that must
-/// reject nullish bases before any prototype-chain walk or ToObject boxing.
-/// The TypeError message mirrors [`to_object`] for consistency across the
-/// VM's user-visible nullish-conversion errors.
+/// `Ok(())`.  Used by paths that must reject nullish bases before any
+/// prototype-chain walk or ToObject boxing.  The TypeError message is
+/// VM-defined and is that of [`to_object`]; a property read has its own,
+/// which names the property (`VmInner::require_readable_base`).
 pub(super) fn require_object_coercible(val: JsValue) -> Result<(), VmError> {
     match val {
         JsValue::Null | JsValue::Undefined | JsValue::Empty => Err(VmError::type_error(

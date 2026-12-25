@@ -1,0 +1,242 @@
+//! The comparison check, on in every shell test: where a published pass is reused,
+//! run the pass all the same and compare what the two leave. It repairs nothing: a
+//! difference ends the process.
+use super::{EcsDom, Entity, FrameDuties, PipelineResult, Published, ViewportOverflow};
+use elidex_ecs::MutationDispatcher;
+use elidex_plugin::{ComputedStyle, DomString, RenderedTextItem, Size};
+use std::cell::Cell;
+use std::io::Write as _;
+use std::sync::{atomic::AtomicU64, atomic::Ordering, Arc};
+
+thread_local! {
+    static CHECK: Cell<bool> = const { Cell::new(true) };
+    /// Passes of style and layout on this thread, the check's own left out.
+    pub(crate) static SCREEN_PASSES: Cell<u32> = const { Cell::new(0) };
+}
+
+/// The check is off on this thread while this lives.
+pub(crate) struct CheckOff(bool);
+
+impl Drop for CheckOff {
+    fn drop(&mut self) {
+        CHECK.set(self.0);
+    }
+}
+
+pub(crate) fn check_off() -> CheckOff {
+    CheckOff(CHECK.replace(false))
+}
+
+/// Run a test cell with the check off, then with it on.
+pub(crate) fn check_off_and_on(cell: impl Fn()) {
+    {
+        let _off = check_off();
+        cell();
+    }
+    cell();
+}
+
+pub(crate) fn enabled() -> bool {
+    CHECK.get()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ObservedNode {
+    /// The node itself, or the parent of a generated node: a new pass replaces
+    /// generated entities.
+    pub owner: Entity,
+    pub generated_index: Option<usize>,
+    pub style: ComputedStyle,
+    pub fragments: Vec<elidex_ecs::FragmentView>,
+    pub text: Option<DomString>,
+}
+
+/// What a pass leaves on the DOM. Nodes that are not connected are left out: no
+/// pass writes on them.
+#[derive(Clone, Debug)]
+pub(super) struct Observation {
+    pub overflow: ViewportOverflow,
+    pub extent: Size,
+    pub viewport: Option<elidex_layout::ScreenViewport>,
+    pub nodes: Vec<ObservedNode>,
+    pub text: Option<Vec<RenderedTextItem>>,
+}
+
+/// `None` when no pass is published.
+///
+/// The rendered text is that of `target`.
+pub(super) fn observe(
+    dom: &mut EcsDom,
+    document: Entity,
+    target: Option<Entity>,
+) -> Option<Observation> {
+    let geometry = dom.screen_geometry()?;
+    let overflow = dom.world().get::<&Published>(document).ok()?.overflow;
+    let mut nodes = Vec::new();
+    for (e, style) in &mut dom.world().query::<(Entity, &ComputedStyle)>() {
+        if !dom.is_connected(e) {
+            continue;
+        }
+        let generated = dom
+            .world()
+            .get::<&elidex_ecs::PseudoElementMarker>(e)
+            .is_ok();
+        nodes.push(ObservedNode {
+            owner: if generated {
+                dom.get_parent(e).expect("connected")
+            } else {
+                e
+            },
+            generated_index: generated.then(|| dom.index_in_parent(e).expect("connected")),
+            style: style.clone(),
+            fragments: geometry.box_fragments(e).collect(),
+            text: dom
+                .world()
+                .get::<&elidex_ecs::TextContent>(e)
+                .ok()
+                .map(|t| t.0.clone()),
+        });
+    }
+    nodes.sort_unstable_by_key(|n| (n.owner, n.generated_index));
+    Some(Observation {
+        overflow,
+        extent: elidex_layout::screen_content_extent(dom),
+        viewport: dom
+            .world()
+            .get::<&elidex_layout::ScreenViewport>(document)
+            .ok()
+            .map(|viewport| *viewport),
+        nodes,
+        text: target.and_then(|target| elidex_layout::rendered_text_items(dom, target)),
+    })
+}
+
+/// What one side of a comparison shows.
+#[derive(Clone, Debug)]
+pub(super) struct Seen {
+    pub observation: Observation,
+    /// The `Debug` text of the display list, where one is built.
+    pub list: Option<String>,
+}
+
+fn part<T: PartialEq + std::fmt::Debug>(name: &str, a: &T, b: &T) -> Option<String> {
+    (a != b).then(|| format!("{name}: reused {a:?}, full pass {b:?}"))
+}
+
+/// The first difference between two sides.
+pub(super) fn compare(expected: &Seen, actual: &Seen) -> Option<String> {
+    let (a, b) = (&expected.observation, &actual.observation);
+    part("viewport overflow", &a.overflow, &b.overflow)
+        .or_else(|| part("content extent", &a.extent, &b.extent))
+        .or_else(|| part("screen viewport", &a.viewport, &b.viewport))
+        .or_else(|| {
+            a.nodes.iter().zip(&b.nodes).find_map(|(a, b)| {
+                let node = format!("node {:?} {:?}", a.owner, a.generated_index);
+                part(
+                    &node,
+                    &(a.owner, a.generated_index),
+                    &(b.owner, b.generated_index),
+                )
+                .or_else(|| part(&format!("{node} style"), &a.style, &b.style))
+                .or_else(|| part(&format!("{node} fragments"), &a.fragments, &b.fragments))
+                .or_else(|| part(&format!("{node} text"), &a.text, &b.text))
+            })
+        })
+        .or_else(|| part("node count", &a.nodes.len(), &b.nodes.len()))
+        .or_else(|| part("rendered text", &a.text, &b.text))
+        .or_else(|| part("display list", &expected.list, &actual.list))
+}
+
+/// One checked reuse: [`start`](Self::start), run the pass, [`finish`](Self::finish).
+pub(crate) struct Rerun {
+    expected: Seen,
+    duties: FrameDuties,
+    passes: u32,
+    // Set aside, so the pass is not counted as a mutation and moves no range.
+    dispatcher: Option<Box<dyn MutationDispatcher + Send + Sync>>,
+}
+
+impl Rerun {
+    pub(crate) fn start(dom: &mut EcsDom, document: Entity, target: Option<Entity>) -> Self {
+        let duties = dom
+            .world()
+            .get::<&Published>(document)
+            .expect("a reuse")
+            .duties;
+        let observation = observe(dom, document, target).expect("a reuse");
+        Self {
+            expected: Seen {
+                observation,
+                list: None,
+            },
+            duties,
+            passes: SCREEN_PASSES.get(),
+            dispatcher: dom.take_mutation_dispatcher(),
+        }
+    }
+
+    /// The duties of the reused pass, which the pass that replaces it keeps.
+    pub(crate) fn duties(&self) -> FrameDuties {
+        self.duties
+    }
+
+    pub(crate) fn finish(self, dom: &mut EcsDom, document: Entity, target: Option<Entity>) {
+        stop_on(self.difference(dom, document, target, None));
+    }
+
+    fn difference(
+        self,
+        dom: &mut EcsDom,
+        document: Entity,
+        target: Option<Entity>,
+        list: Option<String>,
+    ) -> Option<String> {
+        if let Some(dispatcher) = self.dispatcher {
+            dom.set_mutation_dispatcher(dispatcher);
+        }
+        SCREEN_PASSES.set(self.passes);
+        match observe(dom, document, target) {
+            Some(observation) => compare(&self.expected, &Seen { observation, list }),
+            None => Some("the full pass published nothing".into()),
+        }
+    }
+}
+
+/// The check of a frame that reused a pass, after its display list is built. An effect
+/// that the full pass starts shows as a pass that publishes nothing.
+pub(crate) fn rerun_frame(page: &mut PipelineResult) {
+    let document = page.document;
+    let target = page
+        .dom
+        .children_iter(document)
+        .find(|&child| page.dom.is_element(child));
+    let mut rerun = Rerun::start(&mut page.dom, document, target);
+    rerun.expected.list = Some(format!("{:?}", page.display_list));
+    let overflow = page.viewport_overflow;
+    let events = page.pending_animation_events();
+    // A number of its own, so the shared one does not move.
+    let number = AtomicU64::new(page.transition_generation.load(Ordering::Relaxed));
+    let shared = std::mem::replace(&mut page.transition_generation, Arc::new(number));
+    crate::style_and_layout(page);
+    page.transition_generation = shared;
+    page.display_list = crate::display_list(page);
+    let list = Some(format!("{:?}", page.display_list));
+    stop_on(
+        rerun
+            .difference(&mut page.dom, document, target, list)
+            .or_else(|| part("frame overflow", &overflow, &page.viewport_overflow))
+            .or_else(|| {
+                let after = page.pending_animation_events();
+                part("animation events", &events, &after)
+            }),
+    );
+}
+
+fn stop_on(difference: Option<String>) {
+    if let Some(difference) = difference {
+        // An abort, not a panic: a panic is lost on a thread that is only joined.
+        // `std::io::stderr` is not captured by the test harness.
+        let _ = writeln!(std::io::stderr(), "stale screen reuse: {difference}");
+        std::process::abort();
+    }
+}

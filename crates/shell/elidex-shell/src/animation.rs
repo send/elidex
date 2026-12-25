@@ -235,7 +235,7 @@ pub(crate) fn detect_and_start_transitions(
 
 /// Synchronize target-owned effects with the computed animation-name list.
 ///
-/// CSS Animations Level 1 4.2: when `animation-name` on an element changes,
+/// CSS Animations Level 1 §4.1: when `animation-name` on an element changes,
 /// animations for removed names are cancelled (emitting `animationcancel`) and
 /// animations for new names are started.
 ///
