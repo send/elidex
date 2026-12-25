@@ -130,9 +130,9 @@ impl PipelineResult {
     }
 
     /// Release this document's browsing-context-scoped resources (force-close
-    /// WS/SSE connections + terminate dedicated workers). Bracketless:
-    /// `HostDriver::teardown_document` manages its own bind/unbind (it is
-    /// terminal, not a per-turn deliver helper). Idempotent.
+    /// WS/SSE connections + terminate dedicated workers). Not inside a
+    /// bracket: `HostDriver::teardown_document` opens and closes its own.
+    /// Idempotent.
     #[allow(unsafe_code)]
     fn teardown_document(&mut self) {
         self.clear_document_animations();

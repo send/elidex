@@ -100,7 +100,9 @@ window と iframe の VM だけの欠陥 — worker と SW の VM は `bind_work
   (「a live `Vm` only ever rebinds the SAME `EcsDom` (navigation allocates a NEW `Vm`)」)、
   `crates/script/elidex-js/src/vm/host/media_query.rs:184-190`、`docs/plans/2026-06-agent-scoped-ecsdom-world.md` §1.3
   (「every `unbind`→`bind` re-binds the *same* World」)。今この事実を支えているのは「pipeline の field を個別に代入する行が無い」という
-  grep の事実で (§4 D3)、PR-0b はそれを test の pin で構造として保つ (§4 D3-5、裁定 r2 の注 2)。
+  grep の事実で (§4 D3)、このうち別の World への張り替えは C1 の拒否 (`WorldBinding`、
+  `docs/plans/2026-12-vm-unbind-c1-world-binding.md`) が保ち、経路ごとに新しい VM になることは PR-0b の test の pin で保つ
+  (§4 D3-5、裁定 r2 の注 2)。
 - **N5. 同じ形の先例が着地済み。** `docs/plans/2026-07-per-batch-unbind-document-lifetime-plan.md` (slot
   `#11-per-batch-unbind-document-lifetime-state`、#459) は Custom Elements の registry と `navigator.serviceWorker` の client 状態を
   「per-turn の `unbind` に誤って置かれた文書の寿命の clear」として `teardown_document` に移した。その時に `lifecycle.rs:411-434` の
@@ -128,8 +130,8 @@ window と iframe の VM だけの欠陥 — worker と SW の VM は `bind_work
    すべてがその規則の同じ判定で分類される (§4 D1 の判定表、PM 1714)。17 の clear の理由の comment (cross-DOM rebind、例外 (a) の
    誤った引用) が事実に合う形に直る (裁定 r2 の 1)。 **[設計原則: One issue, one way]**
 
-範囲外 (受け手は §4 D1 の判定表と D3-4): entity を参照する per-bracket の clear (u2・u4・u5・u6・u10・u11 —
-`#11-cross-batch-wrapper-identity` と B1)、sessionStorage の寿命 (u12 — `#11-session-storage-cleared-per-turn`)、OOP iframe の thread が
+範囲外 (受け手は §4 D1 の判定表と D3-4): entity を参照する per-bracket の clear (u2・u4・u5・u6・u10 —
+umbrella (`docs/plans/2026-12-vm-unbind-held-object-state.md`)、u11 — `#11-cross-batch-wrapper-identity` と B1)、sessionStorage の寿命 (u12 — `#11-session-storage-cleared-per-turn`)、OOP iframe の thread が
 `teardown_document` を明示的に呼ばないこと (umbrella PR-2、PM 1714)。
 
 ---
@@ -356,7 +358,8 @@ next bind cycle」)、Cache (`:197-202`「must not observe the prior bind's stor
 | u15 | **`CryptoKey` の 2 つ** | `:498-499` | `ObjectId`、鍵の素材 | 次の bind cycle に漏らさない | **文書 (r5)** — N3、D3-2 | **移す** |
 
 判定の結果: 移す 4 群 (u7・u8・u14・u15 = 17 の map と IDB の abort)、bracket に正しく残る 3 群 (u1・u3・u9)、受け手つきで残る
-6 群 (u2・u4・u5・u6・u10・u11 — PR-0 は動かさず、受け手 `#11-cross-batch-wrapper-identity` / B1 が決める)、realm 1 群 (u13)、文書より長い 1 群 (u12 →
+6 群 (u2・u4・u5・u6・u10・u11 — PR-0 は動かさず、u2・u4・u5・u6・u10 の受け手は umbrella (`docs/plans/2026-12-vm-unbind-held-object-state.md`)、u11 は
+`#11-cross-batch-wrapper-identity` / B1 が決める)、realm 1 群 (u13)、文書より長い 1 群 (u12 →
 `#11-session-storage-cleared-per-turn`)。**移す群のうち症状が無い可能性があるもの**: IDB の request / transaction / store / index /
 cursor (§1.1)。それでも移すのは、(1) 判定が r5 で、群の単位は IDB の 7 つと abort の 1 つの clear であること (`lifecycle.rs:183-196`
 が 1 つの塊)、(2) 7 つは互いを `ObjectId` で指し (J8)、database だけ移すと `tx.db` などが state の無い相手を辿る半分の状態が
@@ -453,6 +456,7 @@ verified 2026-12-11 via `git grep -n 'teardown_document' -- crates/shell/elidex-
     realm の global と heap は今も B に見えている (`lifecycle.rs:382-407` の既知の面、B1 が受ける) が、entry が残ることで鍵の *操作* が
     新しく届く。production の経路ではない (N4) が、`PipelineResult` の field は `pub` (`lib.rs:201-209`) で、型は使い回しを排除して
     いない。したがって N4 を grep の事実のままにせず、D3-5 で構造として保つ。
+    **C1 の後**: bind A → unbind → bind B は bind B で panic する (`WorldBinding`) ので、この新しい届き方は無い。
   **[設計原則: Security by structure, not review convention。測定 (上の grep)]**
 - **D3-3. bracket ごとの clear は境界を守っていなかった。** 今の `Vm::unbind` の clear は entry を消すが、鍵を `exportKey` した
   byte や wasm の memory を copy した ArrayBuffer は heap に残る。origin の分離を担っているのは「navigation は新しい VM」で、
@@ -486,6 +490,8 @@ verified 2026-12-11 via `git grep -n 'teardown_document' -- crates/shell/elidex-
   - **規則 (PM の答え 1、12-12、draft 3 への返事)**: 文書を切り替える経路を足す PR は、同じ PR でその経路の pin (D-4 の表の行) を足す。PR-0b はこの規則を
     review の慣行に置かず、code の側に書く — pin の test の置き場 (§10 U4) の冒頭の comment と、`lifecycle.rs` の taxonomy の comment
     (見出しの語「Wrapper-lifetime taxonomy」は保つ、PM 1720) の N4 の行に、同じ 1 文を置く。
+  - **C1 の拒否との関係**: C1 (`WorldBinding`) は別の World への bind を拒むだけで、§9 で棄却した「検出して clear する」案では
+    ない。上の pin は残る。
   **[設計原則: Security by structure, not review convention]**
 
 ### D4. 解放の後の wrapper — brand check が entry の有無を見る
@@ -874,8 +880,8 @@ PR-0a と PR-0b それぞれの着地の時に、PM が pmo に渡す文言 (ど
 - (PR-0b) umbrella F2 (`CryptoKey` の状態が bracket をまたいで失われる) → umbrella の台帳の行を **済** に: 「<PR> (<sha>)」。
 - (PR-0b) IDB と Cache の handle の同じ欠陥 (PM 1714) → slot は立てていないので、PR-0 の行に「IDB の 7 つと `cache_handle_states` も同じ規則で
   移した」を添えるだけ。
-- `#11-cross-batch-wrapper-identity` → 変えない。裁定 r2 の 3 により、entity を参照する 6 群 (u2・u4・u5・u6・u10・u11) の clear の時点は
-  この slot と B1 が決める (PR-0 は判定表で受け手を名指しただけ)。裁定が受け手への入力として採った「群の中でも解除・配送・取消の時点を
+- `#11-cross-batch-wrapper-identity` → 変えない。裁定 r2 の 3 により、entity を参照する 6 群のうち u2・u4・u5・u6・u10 の clear の時点は
+  umbrella (`docs/plans/2026-12-vm-unbind-held-object-state.md`) が、u11 はこの slot と B1 が決める (PR-0 は判定表で受け手を名指しただけ)。裁定が受け手への入力として採った「群の中でも解除・配送・取消の時点を
   分ける」は裁定の file に在る。
 - (PR-0b) B1 (`docs/plans/2026-06-agent-scoped-ecsdom-world.md` §8) → PR-0b 自身が 1 行足す (§4 D2)。台帳の操作は無い。
 - `#11-session-storage-cleared-per-turn` → 変えない (PR-0 の判定表 u12 が受け手として名指しただけ)。
@@ -886,9 +892,9 @@ PR-0a と PR-0b それぞれの着地の時に、PM が pmo に渡す文言 (ど
 
 - **案 B: bracket ごとの clear を残し、wasm の panic だけ TypeError に直す。** 症状の修正。鍵・wasm・IDB・Cache の object が turn を
   またいで使えないままで、仕様に対する欠陥が残る (§4 D1)。umbrella I4 と PM 1714 に衝突する。
-- **`Vm::bind` で「前と違う文書か」を検出して、その時だけ clear する。** 文書の同一性を表す値が無い: `EcsDom` の address は
-  pipeline の move で変わり、`Entity` の番号は World の間で重なる。world の discriminator は撤回済み (B1 の plan §6)。検出を足すと
-  撤回した機構を別の名前で作ることになる。
+- **`Vm::bind` で「前と違う文書か」を検出して、その時だけ clear する。** 棄却するのは検出して **clear** する形だけ。World の
+  同一性は C1 の `WorldBinding` が持ち、別の World への bind は拒否する (clear はしない)。`EcsDom` の address は pipeline の move
+  で変わり、`Entity` の番号は World の間で重なる。
 - **`unbind(teardown: bool)` の flag。** 決定の表面を呼び出し元に移すだけ (2f と #459 が同じ理由で棄却)。
 - **`CryptoKey` を entity + component にする。** §4 D2 の 4 つの理由。
 - **`teardown_document` では clear せず、GC と VM の drop だけに任せる。** 仕様の寿命 (object / agent) には最も近いが、古い VM が
@@ -906,7 +912,8 @@ PR-0a と PR-0b それぞれの着地の時に、PM が pmo に渡す文言 (ど
 - **IDB の 7 つのうち症状の見える database と key range だけを移す。** 7 つは互いを `ObjectId` で指し (J8)、clear と abort は 1 つの
   塊 (`lifecycle.rs:183-196`)。半分だけ移すと `tx.db` などが state の無い相手を辿る状態を作る。
 - **entity を参照する clear (u2・u4・u5・u6・u10・u11) も PR-0 で動かす。** 同一性の問題 (`#11-cross-batch-wrapper-identity`) と
-  cross-DOM の前提 (B1) という別の軸が入り、PM 1714 の範囲 (IDB と Cache) を越える。判定表で受け手を名指すに留める。
+  cross-DOM の前提 (B1) という別の軸が入り、PM 1714 の範囲 (IDB と Cache) を越える。判定表で受け手を名指すに留める
+  (u2・u4・u5・u6・u10 の受け手は umbrella (`docs/plans/2026-12-vm-unbind-held-object-state.md`))。
 - **P5・P6 に明示の `teardown_document` を PR-0 で足す。** realtime の close と unload の event の振る舞いが変わり、17 の寿命と
   別の軸が入る。受け手は PR-2 (PM 1714、§4 D3-4)。
 - **案 D (「unbind-clear」は文書の境界。entity を参照する 6 群も文書の寿命であるべき残りと書く)。** 裁定 r2 が棄却 — entity の表の
