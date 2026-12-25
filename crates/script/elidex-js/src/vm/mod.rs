@@ -30,6 +30,7 @@ mod dispatch_objects;
 mod error;
 mod exotic_define;
 pub mod frame;
+mod function_types;
 pub(crate) mod gc;
 mod global_env;
 mod globals;
