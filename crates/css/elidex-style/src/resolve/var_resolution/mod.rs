@@ -6,12 +6,12 @@ mod substitution_tokens;
 
 use super::helpers::PropertyMap;
 use crate::cascade::CascadeEntry;
-use elidex_plugin::{component_values::ComputedCustom, ComputedStyle, CssValue};
-use std::{borrow::Cow, collections::HashMap};
+use elidex_plugin::{component_values::ComputedCustomProperties, ComputedStyle, CssValue};
+use std::{borrow::Cow, collections::HashMap, sync::Arc};
 use substitute::Environment;
 
 pub(crate) struct Resolved<'a> {
-    pub(crate) custom: HashMap<String, ComputedCustom>,
+    pub(crate) custom: Arc<ComputedCustomProperties>,
     ordinary: HashMap<Cow<'a, str>, (CascadeEntry<'a>, Cow<'a, CssValue>)>,
 }
 
@@ -62,11 +62,17 @@ pub(crate) fn resolve_in_context<'a>(
             );
         }
     }
-    let locals = locals
-        .into_iter()
-        .map(|(name, (_, seq))| (name.into_owned(), seq))
-        .collect();
-    let custom = Environment::new(&parent.custom_properties, locals).computed();
+    // CSS Variables §2: inherit the already computed values. Only a
+    // declaration on this element requires a separate table.
+    let custom = if locals.is_empty() {
+        Arc::clone(&parent.custom_properties)
+    } else {
+        let locals = locals
+            .into_iter()
+            .map(|(name, (_, seq))| (name.into_owned(), seq))
+            .collect();
+        Arc::new(Environment::new(&parent.custom_properties, locals).computed())
+    };
     let mut ordinary = HashMap::new();
     let mut env = Environment::new(&custom, HashMap::new());
     for &entry in candidates {

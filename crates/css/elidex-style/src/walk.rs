@@ -223,8 +223,7 @@ fn compute_element_style(
     let element_ctx = ctx.with_em_base(parent_style.font_size);
 
     // Resolve values → ComputedStyle.
-    let mut resolved = crate::resolve::resolve_candidates(&winners, parent_style);
-    let custom = std::mem::take(&mut resolved.custom);
+    let resolved = crate::resolve::resolve_candidates(&winners, parent_style);
     let winners = resolved.ordinary();
     let mut style = build_style_for_subject(
         &winners,
@@ -234,9 +233,10 @@ fn compute_element_style(
         effective_parent,
     );
 
-    style.custom_properties = custom;
+    let animation = build_anim_style_from_winners(&winners);
+    style.custom_properties = resolved.custom;
 
-    (style, build_anim_style_from_winners(&winners))
+    (style, animation)
 }
 
 pub(crate) fn preliminary_root(
