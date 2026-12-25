@@ -467,12 +467,13 @@ In `docs/design/ja/14-script-engines-webapi.md` §14.1 (and the parallel English
 2. Add after the split criterion for dynamic code: the boundary is compile time — strictness is decided per source
    region; the lowering stage chooses the instructions per site; nothing reads strictness at run time; what
    LegacySemantics owns is absent without `compat-webapi`; a difference is on only when its slice is complete.
-3. Two more statements in the same block and table are not edited by PR-D. "ブロック内function hoisting" under
-   LegacySemantics stays as it is: it is §B.3.2, which the criterion of §5 gives to LegacySemantics (row 27). The other
-   one waits for the user's answer, because an edit would change what the document decides:
-   the row "var hoisting（関数スコープ）… コアではlet
-   として扱われる" describes neither the spec (hoisting is the same in both modes) nor the code (`BindingKind::Var`,
-   `ScopeState::var_scope`).
+3. The row "var hoisting（関数スコープ）… コアではletとして扱われる" of §14.1.1, in both languages: hoisting of `var` to the
+   function scope is core ✓, because it is the same standard behaviour in strict mode code (decided by the user, PM 3669).
+   The code does this already (`BindingKind::Var`, `ScopeState::var_scope`) and does not change. The words "var hoisting
+   quirks" in the comment of the `EsSpecLevel` block get a form that says what they mean: the `var` declarations of an eval
+   that is not strict (row 13) and function declarations in blocks (row 27).
+   "ブロック内function hoisting" under LegacySemantics stays as it is: it is §B.3.2, which the criterion of §5 gives to
+   LegacySemantics (row 27).
 4. The steps of PerformEval (§19.2.1.1) in the table rows on `eval()` and in the paragraph on dynamic code, in both
    languages: "If strictCaller is true, let strictEval be true" is step 13 and "Else, let strictEval be ScriptIsStrict
    of script" is step 14 (the document says 12 and 13), and step 1 reads "Assert: If direct is indirect-eval, then
