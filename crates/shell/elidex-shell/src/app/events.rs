@@ -114,7 +114,7 @@ impl App {
         if button_num == 0 && !click_prevented {
             // ⚠ LOAD-BEARING CROSS-CRATE INVARIANT — `hit_entity` is captured BEFORE
             // the drain above and resolved AFTER it, and a drain can replace the
-            // whole `EcsDom`: `load_url_into_pipeline`'s `Ok` arm runs
+            // whole `EcsDom`: `load_url_into_pipeline` runs
             // `teardown_document()` and then `interactive.pipeline = new_pipeline`,
             // and `EcsDom::new()` builds a FRESH `hecs::World`, so entity ids and
             // generations restart. A stale `Entity` would not dangle — it would
@@ -130,8 +130,6 @@ impl App {
             //     `run_synchronous_phase_body` (`elidex-navigation`
             //     `traversal_queue/coordinator.rs`) — independent of whether the apply then
             //     succeeded, and true for a cross-turn queued traversal too.
-            // No test can pin it: the app-mode harness's disconnected network makes a
-            // SUCCESSFUL rebuild-during-click unreachable.
             //
             // ⚠ SCOPE — this invariant covers **rebuilds performed by the drain
             // above, and nothing else.** It is NOT a general "a handler may hold an
