@@ -10,7 +10,7 @@
 //! marshalling), one-line dispatch into the registry helpers, and
 //! per-entry marshalling at delivery time.  The actual observation
 //! algorithm — target tracking, root rect lookup, `rootMargin` parsing
-//! and application, ratio computation, threshold-crossing detection,
+//! and application, ratio computation, the comparison with the previous update,
 //! frame-broadcast gathering — lives in
 //! [`elidex_api_observers::intersection`].
 //!

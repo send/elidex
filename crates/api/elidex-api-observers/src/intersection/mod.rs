@@ -3,8 +3,8 @@
 //! Observes visibility changes of elements relative to a root element or viewport.
 //!
 //! ECS-native model: each observation lives as an `IntersectionObservedBy`
-//! component on the observed target entity (carrying the per-observer
-//! last-reported ratio for threshold-crossing detection), so a despawned entity
+//! component on the observed target entity (carrying, for each observer, what
+//! the last update found), so a despawned entity
 //! drops its observations automatically. The registry holds the id counter plus
 //! the per-observer `IntersectionObserverInit` configuration.
 
@@ -70,8 +70,34 @@ pub struct IntersectionObserverEntry {
 #[derive(Debug, Clone)]
 struct IntersectionObservation {
     observer: IntersectionObserverId,
-    /// Last reported intersection ratio (for threshold-crossing detection).
-    last_ratio: Option<f64>,
+    /// What the last update found, `None` before the first one. The specification
+    /// starts with the index -1, which no update finds, so the first update
+    /// always differs.
+    previous: Option<Crossing>,
+}
+
+/// What an update compares with the previous one to decide if it queues an entry:
+/// `previousThresholdIndex` and `previousIsIntersecting` of an
+/// `IntersectionObserverRegistration` (Intersection Observer §3.1.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Crossing {
+    threshold_index: usize,
+    is_intersecting: bool,
+}
+
+impl Crossing {
+    /// Intersection Observer §3.2.10 step 13: the index of the first threshold
+    /// greater than the ratio, or the length of the list. The constructor has
+    /// sorted `thresholds` (§3.2.1).
+    fn new(ratio: f64, is_intersecting: bool, thresholds: &[f64]) -> Self {
+        Self {
+            threshold_index: thresholds
+                .iter()
+                .position(|&t| t > ratio)
+                .unwrap_or(thresholds.len()),
+            is_intersecting,
+        }
+    }
 }
 
 /// Per-node component listing the intersection observers watching this entity.
@@ -151,7 +177,7 @@ impl IntersectionObserverRegistry {
             if !comp.0.iter().any(|o| o.observer == id) {
                 comp.0.push(IntersectionObservation {
                     observer: id,
-                    last_ratio: None,
+                    previous: None,
                 });
             }
             return;
@@ -160,7 +186,7 @@ impl IntersectionObserverRegistry {
             target,
             IntersectionObservedBy(vec![IntersectionObservation {
                 observer: id,
-                last_ratio: None,
+                previous: None,
             }]),
         );
     }
@@ -258,7 +284,8 @@ impl IntersectionObserverRegistry {
     /// `rect_fn` provides the current bounding rect for an entity, taking
     /// `&EcsDom` so it can read layout without aliasing the `&mut EcsDom`
     /// write-back borrow. `viewport` is the root viewport rect. Returns
-    /// `(observer_id, entries)` pairs for observers with threshold crossings.
+    /// `(observer_id, entries)` pairs for the observers with a target whose
+    /// threshold index or `isIntersecting` changed.
     pub fn gather_observations(
         &mut self,
         dom: &mut EcsDom,
@@ -271,7 +298,7 @@ impl IntersectionObserverRegistry {
             IntersectionObserverId,
             Vec<IntersectionObserverEntry>,
         > = std::collections::BTreeMap::new();
-        let mut changes: Vec<(Entity, IntersectionObserverId, f64)> = Vec::new();
+        let mut changes: Vec<(Entity, IntersectionObserverId, Crossing)> = Vec::new();
 
         // Memoised per-observer (post-rootMargin) root rect.  The
         // root rect + parsed margin vary by observer, not by target,
@@ -287,11 +314,8 @@ impl IntersectionObserverRegistry {
         // the `&IntersectionObservedBy` query and `rect_fn`'s layout reads
         // touch disjoint components, so they coexist).
         //
-        // Intersection Observer §3.2.2 initializes the previous threshold index
-        // to -1, so the first update queues an entry (§3.2.10 steps 13 and 18).
-        // This registry compares ratios. A target without a layout box has ratio 0,
-        // so its first update crosses a threshold only if the list includes 0.
-        // Its boundingClientRect and intersectionRect are zero and isIntersecting is false.
+        // A target without a layout box has ratio 0, its boundingClientRect and
+        // intersectionRect are zero and isIntersecting is false.
         for (entity, comp) in &mut dom.world().query::<(Entity, &IntersectionObservedBy)>() {
             let maybe_rect = rect_fn(&*dom, entity);
             for obs in &comp.0 {
@@ -335,9 +359,11 @@ impl IntersectionObserverRegistry {
                         }
                         None => (0.0, false, Rect::default(), Rect::default()),
                     };
-                let last = obs.last_ratio.unwrap_or(-1.0);
-                if crossed_threshold(last, ratio, thresholds) {
-                    changes.push((entity, obs.observer, ratio));
+                // Intersection Observer §3.2.10 step 18: an entry if the index or
+                // isIntersecting is not the previous one.
+                let crossing = Crossing::new(ratio, is_intersecting, thresholds);
+                if obs.previous != Some(crossing) {
+                    changes.push((entity, obs.observer, crossing));
                     grouped
                         .entry(obs.observer)
                         .or_default()
@@ -353,11 +379,11 @@ impl IntersectionObserverRegistry {
             }
         }
 
-        // Phase B: write back last ratios (exclusive borrow).
-        for (entity, observer, ratio) in changes {
+        // Phase B: write back what changed (exclusive borrow; §3.2.10 steps 19 and 20).
+        for (entity, observer, crossing) in changes {
             if let Ok(mut comp) = dom.world_mut().get::<&mut IntersectionObservedBy>(entity) {
                 if let Some(obs) = comp.0.iter_mut().find(|o| o.observer == observer) {
-                    obs.last_ratio = Some(ratio);
+                    obs.previous = Some(crossing);
                 }
             }
         }
@@ -379,12 +405,12 @@ impl IntersectionObserverRegistry {
 /// Unlike `MutationObserver`, IntersectionObserver has NO second "pending
 /// undelivered entries" keepalive clause: its delivery is **synchronous** within
 /// `deliver_intersection_observations` (`gather_observations` computes the
-/// threshold-crossing entries and delivers them in the SAME call), and this
+/// entries and delivers them in the SAME call), and this
 /// registry keeps NO persistent per-observer entry queue that survives a GC-able
 /// window between "entry queued" and "delivered". (`takeRecords()` correspondingly
-/// returns an empty array — the VM buffers no entries between frames.) Crossing
-/// entries are recomputed each frame from the live `IntersectionObservedBy`
-/// components (ratio diff), so there is no cross-checkpoint pending state to root.
+/// returns an empty array — the VM buffers no entries between frames.) Entries
+/// are recomputed each frame from the live `IntersectionObservedBy`
+/// components, so there is no cross-checkpoint pending state to root.
 /// Active-observation membership is the sole keepalive signal.
 #[must_use]
 pub fn observing_observer_ids(dom: &EcsDom) -> std::collections::HashSet<u64> {
@@ -423,18 +449,6 @@ fn compute_intersection_ratio(target: Rect, root: Rect) -> f64 {
     let is_intersecting = inter_opt.is_some();
     let overlap = inter_opt.unwrap_or_default();
     ratio_from_overlap(target.size.area_f64(), &overlap, is_intersecting)
-}
-
-/// Check if the ratio transition crosses any threshold.
-fn crossed_threshold(old: f64, new: f64, thresholds: &[f64]) -> bool {
-    for &t in thresholds {
-        let old_above = old >= t;
-        let new_above = new >= t;
-        if old_above != new_above {
-            return true;
-        }
-    }
-    false
 }
 
 /// One component of the parsed root margin. See `apply_root_margin` for its basis.
