@@ -322,6 +322,12 @@ fn what_the_encoder_never_writes_is_refused() {
         refuses(&[version, 0, 0, 0], DecodeError::UnknownVersion);
     }
 
+    // The shortest entries that a count can stand for: two bytes for one of a Map, two for a
+    // platform object's field.
+    assert!(SerializedValue::decode(&node(&[12, 1, 0, 0])).is_ok());
+    let fields = [1, 2, 1, 97, 0, 1, 98, 0, 1, 8, 0, 15, 0, 2, 0, 1, 1, 1];
+    assert!(SerializedValue::decode(&fields).is_ok());
+
     // A count that the bytes left cannot hold, in each place.
     let huge = with(&[1], &MAX, &[0, 0, 0, 0]);
     assert_eq!(huge.len(), 10);
