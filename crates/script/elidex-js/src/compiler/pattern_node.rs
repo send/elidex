@@ -198,13 +198,15 @@ fn open_object_literal<'a>(
             rest = Some(target);
             continue;
         }
-        let is_value = property.kind == PropertyKind::Init
-            && !property.flags.method()
-            && !matches!(property.key, PropertyKey::PrivateIdentifier(_));
-        let Some(value) = property.value.filter(|_| is_value) else {
+        // The value of a method, getter or setter is a function, which is
+        // refused as a target when it is opened.
+        let (key, Some(value)) = (&property.key, property.value) else {
             return Err(invalid_target());
         };
-        properties.push((&property.key, PatternNode::Assign(value)));
+        if matches!(key, PropertyKey::PrivateIdentifier(_)) {
+            return Err(invalid_target());
+        }
+        properties.push((key, PatternNode::Assign(value)));
     }
     Ok(Opened::Object { properties, rest })
 }
