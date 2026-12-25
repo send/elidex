@@ -604,7 +604,8 @@ Files near or above 1000 lines:
 
 ## §8. The docs PR (PR-D)
 
-Items 1 to 9 were done; the text below is the record of what was wrong and what replaced it.
+Items 1 to 9 were done, and the same corrections in chapter 13 and in the family's slice plan; the text below is the
+record of what was wrong and what replaced it.
 
 In `docs/design/ja/14-script-engines-webapi.md` §14.1 (and the parallel English file, same PR):
 
