@@ -131,10 +131,9 @@ impl VmInner {
     /// and [`Self::construct_synchronous`] (the `super(...)` /
     /// invoke_upgrade path) call — and, through its target-only form
     /// [`Self::bound_chain_target`], by the predicate
-    /// [`super::construct_admission::is_constructor`], so the depth
-    /// limit is applied by one piece of code (in `vm/` core; the
-    /// TypedArray resolver's walker in `vm/host/typed_array_static.rs`
-    /// is `#11-vm-typed-array-create-construct`'s). Keeping the logic
+    /// [`super::construct_admission::is_constructor`] and by the
+    /// TypedArray resolver (`vm/host/typed_array_static.rs`), so the
+    /// depth limit is applied by one piece of code. Keeping the logic
     /// in one place ensures
     /// `new BoundCtor()` and `class B extends BoundCtor { ... }` /
     /// `super()` behave consistently — D-17b R4 G4-4 fix for the
@@ -253,30 +252,38 @@ impl VmInner {
         // `args`) and before any frame push or callee body.  The
         // admission owns every refusal and unwraps a bound chain.
         let (ctor_id, prepended) = self.admit_construct(callee, entry, args.len())?;
+        // Bound Function Exotic Objects `[[Construct]]` (ECMA-262 §10.4.1.2
+        // step 5): a newTarget that is the bound function being constructed
+        // becomes its target.  One that is an inner bound function of the
+        // callee's chain is not handled: nothing can pass it before
+        // `Reflect.construct` exists (`#11-vm-proxy-reflect`).
+        let mode = match mode {
+            CallMode::Construct { new_target } if JsValue::Object(new_target) == callee => {
+                CallMode::Construct {
+                    new_target: ctor_id,
+                }
+            }
+            other => other,
+        };
         let mut allocation = self.push_stack_scope();
-        let (receiver, mode, pre_alloc_instance) =
+        let (receiver, pre_alloc_instance) =
             if pre_alloc_instance.is_none() && matches!(receiver, JsValue::Undefined) {
-                // NewPromiseCapability forwards the unwrapped target. A repeated
-                // SuperCall keeps the original new.target (§13.3.7.1 step 6).
-                let target = match (entry, mode) {
-                    (ConstructEntry::Super, CallMode::Construct { new_target }) => new_target,
-                    _ => ctor_id,
-                };
+                // The receiver takes its prototype from new.target, which a
+                // repeated SuperCall keeps (§13.3.7.1 step 6).
+                let target = mode
+                    .new_target()
+                    .ok_or_else(|| VmError::internal("construct_synchronous: no new.target"))?;
                 // Reading the prototype may run script after arguments were popped.
                 allocation.stack.push(JsValue::Object(ctor_id));
                 allocation.stack.extend_from_slice(&prepended);
                 allocation.stack.extend_from_slice(args);
                 let id = allocation.new_receiver(target)?;
                 allocation.stack.push(JsValue::Object(id));
-                (
-                    JsValue::Object(id),
-                    CallMode::Construct { new_target: target },
-                    Some(id),
-                )
+                (JsValue::Object(id), Some(id))
             } else {
                 // An escaped arrow can consume the cell's last receiver root.
                 allocation.stack.push(receiver);
-                (receiver, mode, pre_alloc_instance)
+                (receiver, pre_alloc_instance)
             };
         let combined_args: Vec<JsValue> = if prepended.is_empty() {
             args.to_vec()
