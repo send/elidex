@@ -3,6 +3,7 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::convert::Infallible;
 use std::mem::size_of;
 use std::sync::Arc;
 
@@ -64,6 +65,7 @@ fn factor() -> usize {
         (size_of::<Box<[u16]>>(), 1),
         (value, 1),
         (value + size_of::<BigInt>(), 2),
+        (size_of::<Node<StrId>>() + size_of::<BigInt>(), 2),
         (size_of::<(StrId, Value<StrId>)>(), 2),
         (size_of::<(u32, Value<StrId>)>(), 2),
         (size_of::<(Value<StrId>, Value<StrId>)>(), 2),
@@ -106,7 +108,9 @@ fn int(mut n: usize) -> Vec<u8> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 struct Index(u32);
 
-impl StringHandle for Index {}
+impl StringHandle for Index {
+    type BigInt = Infallible;
+}
 
 /// The bytes of one object or platform object of `count` distinct names.
 fn names(count: u32, platform: bool) -> Vec<u8> {
@@ -134,7 +138,7 @@ fn names(count: u32, platform: bool) -> Vec<u8> {
     builder
         .finish(Value::Node(id))
         .unwrap()
-        .into_table(|name| &texts[name.0 as usize])
+        .into_table(|name| &texts[name.0 as usize], |none| match none {})
         .unwrap()
         .encode()
 }

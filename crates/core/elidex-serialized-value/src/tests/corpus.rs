@@ -9,7 +9,17 @@ use super::{
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 struct Name(u32);
 
-impl StringHandle for Name {}
+impl StringHandle for Name {
+    type BigInt = Digits;
+}
+
+/// A sign and up to three bytes of magnitude.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Digits {
+    negative: bool,
+    bytes: [u8; 3],
+    len: usize,
+}
 
 /// Distinct texts, none an array index or a name that a rule reserves.
 const TEXTS: [&[u16]; 8] = [
@@ -43,7 +53,10 @@ fn encode(builder: Builder<Name>, root: Value<Name>) -> Vec<u8> {
     builder
         .finish(root)
         .unwrap()
-        .into_table(|name| TEXTS[name.0 as usize])
+        .into_table(
+            |name| TEXTS[name.0 as usize],
+            |n| BigInt::new(n.negative, n.bytes[..n.len].to_vec()),
+        )
         .unwrap()
         .encode()
 }
@@ -80,15 +93,19 @@ fn viewed(kind: ViewKind) -> Vec<u8> {
 
 /// One record for each kind of value and node.
 pub fn corpus() -> Vec<Vec<u8>> {
-    let bigint = |negative| BigInt::new(negative, vec![1, 2]);
+    let bigint = |negative| Digits {
+        negative,
+        bytes: [1, 2, 0],
+        len: 2,
+    };
     let values = [
         Value::Undefined,
         Value::Null,
         Value::Boolean(false),
         Value::Boolean(true),
         Value::Number(Num::new(f64::NAN)),
-        Value::BigInt(Box::new(bigint(false))),
-        Value::BigInt(Box::new(bigint(true))),
+        Value::BigInt(bigint(false)),
+        Value::BigInt(bigint(true)),
         Value::String(Name(6)),
     ];
     let mut all: Vec<Vec<u8>> = values
@@ -155,17 +172,23 @@ fn random_value(rng: &mut Rng, nodes: &[NodeId]) -> Value<Name> {
         1 => Value::Null,
         2 => Value::Boolean(rng.below(2) == 1),
         3 => Value::Number(Num::new(f64::from_bits((rng.below(1 << 16) as u64) << 48))),
-        4 => Value::BigInt(Box::new(random_bigint(rng))),
+        4 => Value::BigInt(random_bigint(rng)),
         5 => Value::String(Name(u32::try_from(rng.below(TEXTS.len())).unwrap())),
         _ => Value::Node(nodes[rng.below(nodes.len())]),
     }
 }
 
-fn random_bigint(rng: &mut Rng) -> BigInt {
-    let magnitude = (0..rng.below(4))
-        .map(|_| u8::try_from(rng.below(256)).unwrap())
-        .collect();
-    BigInt::new(rng.below(2) == 1, magnitude)
+fn random_bigint(rng: &mut Rng) -> Digits {
+    let len = rng.below(4);
+    let mut bytes = [0; 3];
+    for byte in &mut bytes[..len] {
+        *byte = u8::try_from(rng.below(256)).unwrap();
+    }
+    Digits {
+        negative: rng.below(2) == 1,
+        bytes,
+        len,
+    }
 }
 
 /// Up to four entries under distinct names.

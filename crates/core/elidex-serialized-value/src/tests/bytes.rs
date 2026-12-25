@@ -36,7 +36,7 @@ fn at(n: u32) -> Value<StrId> {
 /// A record with a node of every kind and a value of every tag.
 fn every_kind() -> SerializedValue {
     let (a, odd, empty) = (StrId(0), StrId(1), StrId(2));
-    let bigint = |negative, magnitude: &[u8]| BigInt::new(negative, magnitude.to_vec());
+    let bigint = |negative, magnitude: &[u8]| Box::new(BigInt::new(negative, magnitude.to_vec()));
     let one_point = || Num::new(1.0);
     let view = |kind, byte_offset| Node::View {
         kind,
@@ -52,8 +52,8 @@ fn every_kind() -> SerializedValue {
         Node::Array {
             length: 300,
             run: run(0, 2),
-            rest: vec![(200, Value::BigInt(Box::new(bigint(false, &[5]))))],
-            named: vec![(a, Value::BigInt(Box::new(bigint(true, &[1, 2]))))],
+            rest: vec![(200, Value::BigInt(bigint(false, &[5])))],
+            named: vec![(a, Value::BigInt(bigint(true, &[1, 2])))],
         },
         Node::Boolean(false),
         Node::Boolean(true),

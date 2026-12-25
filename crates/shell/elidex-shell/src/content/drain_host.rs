@@ -329,16 +329,14 @@ impl DrainHost for ContentState {
 /// (One-issue-one-way: one traversal-apply body, not a fork).
 ///
 /// Peeks the target WITHOUT moving the cursor; `handle_navigate` commits the move
-/// (via [`HistoryCursorOp::Commit`]) ONLY if the load succeeds — an atomic
-/// traversal (Codex R3), with the commit threaded into `handle_navigate` before
-/// its `notify_navigation` (Codex R5). A failed load leaves the cursor on the
-/// still-active document, so a trailing same-turn `pushState` commits from the
-/// correct index (no speculative move, no rollback).
+/// (via [`HistoryCursorOp::Commit`]) together with the document, before its
+/// `notify_navigation` — an atomic traversal, with no speculative move and no
+/// rollback. A load that fails commits an error document and moves the cursor too.
 ///
 /// Returns `true` iff `handle_navigate` applied (a rebuild that replaced the
 /// pipeline, or a same-document apply-in-place). A no-op (no target — e.g. a
 /// stacked `back(); back()` whose cursor already moved, or an out-of-range `go`)
-/// or a failed cross-document load returns `false`. The coordinator cancels any
+/// or a traversal that was superseded returns `false`. The coordinator cancels any
 /// trailing straddle `SyncUpdate` once ANY traversal applies (Resolution D
 /// generalized, R6), so this no longer reports document-change discrimination.
 pub(super) fn apply_traversal_delta(state: &mut ContentState, delta: TraversalDelta) -> bool {

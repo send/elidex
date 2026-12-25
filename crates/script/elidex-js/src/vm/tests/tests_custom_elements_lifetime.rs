@@ -40,6 +40,38 @@ fn rebind(vm: &mut Vm, session: &mut SessionCore, dom: &mut EcsDom, doc: elidex_
     }
 }
 
+#[test]
+fn second_super_in_upgrade_observes_the_already_constructed_marker() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    rebind(&mut vm, &mut session, &mut dom, doc);
+    vm.eval(
+        r"
+        document.body.innerHTML = '<x-a></x-a>';
+        globalThis.el = document.querySelector('x-a');
+        class X extends HTMLElement {
+            constructor() {
+                super();
+                try { super(); } catch (e) { this.second = e.name; }
+            }
+        }
+        customElements.define('x-a', X);
+    ",
+    )
+    .unwrap();
+    assert_eq!(
+        vm.eval(
+            "el.second === 'TypeError' && el instanceof X && el === document.querySelector('x-a')"
+        )
+        .unwrap(),
+        JsValue::Boolean(true)
+    );
+    vm.unbind();
+    assert_eq!(dom.query_by_tag("x-a").len(), 1);
+}
+
 /// A `customElements.define()` in one script batch must survive the batch's
 /// per-turn (BATCH-BIND) `unbind` and be visible to a later batch — the
 /// authoritative registry is document-lifetime, cleared only at
@@ -245,4 +277,50 @@ fn custom_element_registry_wrapper_identity_survives_teardown_document() {
         "customElements must stay the document registry across teardown+rebind (realm-structural wrapper)",
     );
     vm.unbind();
+}
+
+/// HTML §4.13.5 rejects an upgrade that returns another object. A native
+/// Event constructor must leave the existing wrapper and its expandos intact.
+#[test]
+fn event_super_during_upgrade_preserves_the_element() {
+    use elidex_custom_elements::{CEState, CustomElementState};
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    rebind(&mut vm, &mut session, &mut dom, doc);
+    vm.eval(
+        r"
+        document.body.innerHTML = '<x-a></x-a>';
+        globalThis.el = document.querySelector('x-a');
+        el.keep = 7;
+        el.extra = 1;
+        delete el.extra;
+        class X extends HTMLElement {
+            constructor() { Object.setPrototypeOf(X,Event); super('x'); }
+        }
+        customElements.define('x-a', X);
+    ",
+    )
+    .unwrap();
+    let JsValue::Object(id) = vm.eval("el").unwrap() else {
+        panic!("missing wrapper")
+    };
+    assert!(matches!(
+        vm.inner.get_object(id).kind,
+        super::super::value::ObjectKind::HostObject { .. }
+    ));
+    assert_eq!(vm.eval("el.keep").unwrap(), JsValue::Number(7.0));
+    assert_eq!(
+        vm.eval("document.querySelector('x-a')").unwrap(),
+        JsValue::Object(id)
+    );
+    vm.unbind();
+    let [a] = dom.query_by_tag("x-a")[..] else {
+        panic!("expected one x-a")
+    };
+    assert_eq!(
+        dom.world().get::<&CustomElementState>(a).unwrap().state,
+        CEState::Failed
+    );
 }

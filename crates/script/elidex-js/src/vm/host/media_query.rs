@@ -484,7 +484,6 @@ impl VmInner {
                 .as_ref()
                 .expect("precomputed_event_shapes built during VM init")
                 .media_query_list_event;
-            let proto = self.media_query_list_event_prototype;
             let change_sid = self.well_known.change;
             for (id, seq, now) in flips {
                 // Per-id liveness + identity re-check: an earlier `change`
@@ -540,7 +539,7 @@ impl VmInner {
                 // discipline.
                 let mut guard = self.push_temp_root(JsValue::Object(id));
                 let mut ctx = NativeContext::new_call(&mut guard);
-                let _ = fire_vm_event(&mut ctx, id, change_sid, init, shape, proto, payload);
+                let _ = fire_vm_event(&mut ctx, id, change_sid, init, shape, payload);
             }
         }
 

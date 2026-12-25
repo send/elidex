@@ -9,7 +9,7 @@ use std::sync::Arc;
 /// A serialized value: a root and a flat table of nodes.
 ///
 /// `S` names a string. With the default [`StrId`] the record holds its own string
-/// table; with a [`StringHandle`] it names strings in a pool of its owner.
+/// table and its BigInts; with a [`StringHandle`] it names both in pools of its owner.
 #[derive(Debug)]
 pub struct SerializedValue<S: StringForm = StrId> {
     pub(crate) root: Value<S>,
@@ -139,12 +139,12 @@ impl BigInt {
 
 /// A value: a primitive, or the id of a node.
 #[derive(PartialEq, Debug)]
-pub enum Value<S> {
+pub enum Value<S: StringForm> {
     Undefined,
     Null,
     Boolean(bool),
     Number(Num),
-    BigInt(Box<BigInt>),
+    BigInt(S::BigInt),
     String(S),
     Node(NodeId),
 }
@@ -153,7 +153,7 @@ const _: () = assert!(std::mem::size_of::<Value<StrId>>() <= 16);
 
 /// An object of the serialized graph.
 #[derive(Debug)]
-pub enum Node<S> {
+pub enum Node<S: StringForm> {
     Object {
         run: Run<Prop>,
     },
@@ -166,7 +166,7 @@ pub enum Node<S> {
     /// A Boolean wrapper object; the three variants after it are wrappers too.
     Boolean(bool),
     Number(Num),
-    BigInt(BigInt),
+    BigInt(S::BigInt),
     String(S),
     Date(Num),
     RegExp {
@@ -202,7 +202,7 @@ pub enum Node<S> {
 
 /// A field of a platform object.
 #[derive(PartialEq)]
-pub enum Field<S> {
+pub enum Field<S: StringForm> {
     Value(Value<S>),
     Bytes(Arc<[u8]>),
     /// Bytes that must be sealed before they reach a disk, and that `Debug` never
@@ -210,7 +210,7 @@ pub enum Field<S> {
     Secret(Box<[u8]>),
 }
 
-impl<S: fmt::Debug> fmt::Debug for Field<S> {
+impl<S: StringForm + fmt::Debug> fmt::Debug for Field<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Value(value) => f.debug_tuple("Value").field(value).finish(),
@@ -270,13 +270,17 @@ pub enum ViewKind {
     TypedArray(ElementKind),
 }
 
-/// What names a string in a record.
+/// What names a string in a record, and what a BigInt is beside it.
 pub trait StringForm {
+    /// What stands for a BigInt, in a value and in a wrapper object.
+    type BigInt: PartialEq + fmt::Debug;
     /// What the record keeps beside its nodes to give the names their texts.
     type Table;
 }
 
 impl StringForm for StrId {
+    // The box keeps a `Value` at 16 bytes.
+    type BigInt = Box<BigInt>;
     type Table = Vec<Str>;
 }
 
@@ -284,11 +288,16 @@ impl StringForm for StrId {
 ///
 /// Two handles are equal if and only if their texts are. The default fills a
 /// reserved slot, which no reader sees.
-pub trait StringHandle: Copy + Eq + Hash + Default {}
+pub trait StringHandle: Copy + Eq + Hash + Default {
+    /// A BigInt of a pool that the record's owner holds. Unlike the strings', two
+    /// handles may stand for one number.
+    type BigInt: Copy + PartialEq + fmt::Debug;
+}
 
 // The marker takes `Send` and `Sync` from every handle-form record, whatever
 // the handle is: a handle means nothing outside its pool.
 impl<H: StringHandle> StringForm for H {
+    type BigInt = H::BigInt;
     type Table = PhantomData<*const ()>;
 }
 

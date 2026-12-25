@@ -23,20 +23,6 @@ fn require_callable_this(ctx: &NativeContext<'_>, this: JsValue) -> Result<Objec
     Ok(id)
 }
 
-/// Extract the display name from a function object kind.
-/// Return the function's display name as WTF-16 code units, preserving lone
-/// surrogates that may appear in user-defined function names.
-fn function_display_name_u16(ctx: &NativeContext<'_>, kind: &ObjectKind) -> Vec<u16> {
-    match kind {
-        ObjectKind::Function(fo) => {
-            let name = ctx.vm.initial_function_name(fo.func_id);
-            ctx.vm.strings.get(name).to_vec()
-        }
-        ObjectKind::NativeFunction(nf) => ctx.vm.strings.get(nf.name).to_vec(),
-        _ => Vec::new(),
-    }
-}
-
 /// `Function.prototype.call(thisArg, ...args)` — ECMA-262 §20.2.3.3
 pub(super) fn native_function_call(
     ctx: &mut NativeContext<'_>,
@@ -156,48 +142,30 @@ pub(super) fn native_function_to_string(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    let type_error = || VmError::type_error("Function.prototype.toString requires a function");
     let JsValue::Object(obj_id) = this else {
-        return Err(VmError::type_error(
-            "Function.prototype.toString requires a function",
-        ));
+        return Err(type_error());
     };
-    if !ctx.get_object(obj_id).kind.is_callable() {
-        return Err(VmError::type_error(
-            "Function.prototype.toString requires a function",
-        ));
+    let kind = &ctx.get_object(obj_id).kind;
+    if !kind.is_callable() {
+        return Err(type_error());
     }
-    // Unwrap BoundFunction chain iteratively, counting "bound " prefixes.
-    // Attacker-controlled bind depth would otherwise drive O(N²) name
-    // string construction; cap via MAX_BIND_CHAIN_DEPTH (same policy as
-    // call / construct paths).
-    let mut current = obj_id;
-    let mut bound_depth = 0usize;
-    while let ObjectKind::BoundFunction { target, .. } = &ctx.get_object(current).kind {
-        bound_depth += 1;
-        if bound_depth > crate::vm::MAX_BIND_CHAIN_DEPTH {
-            return Err(VmError::range_error("Maximum bind chain depth exceeded"));
+    // Steps 3 and 4 give the syntax of a NativeFunction. Only a built-in
+    // function has its name in it: a bound function prints none.
+    let name = match kind {
+        // Step 2: a function with source text prints that text.
+        ObjectKind::Function(fo) => {
+            let func_id = fo.func_id;
+            return Ok(JsValue::String(ctx.vm.intern_source_text(func_id)));
         }
-        current = *target;
-    }
-    let base_name = function_display_name_u16(ctx, &ctx.get_object(current).kind);
-    // Assemble in WTF-16 so user-defined names with lone surrogates
-    // round-trip losslessly.  Pre-compute "bound " once instead of
-    // re-encoding per iteration.
-    let bound_prefix: Vec<u16> = "bound ".encode_utf16().collect();
-    let suffix: Vec<u16> = "() { [native code] }".encode_utf16().collect();
-    let total = "function ".encode_utf16().count()
-        + bound_prefix.len() * bound_depth
-        + base_name.len()
-        + suffix.len();
-    let mut units: Vec<u16> = Vec::with_capacity(total);
-    units.extend("function ".encode_utf16());
-    for _ in 0..bound_depth {
-        units.extend_from_slice(&bound_prefix);
-    }
-    units.extend_from_slice(&base_name);
-    units.extend_from_slice(&suffix);
-    let sid = ctx.vm.strings.intern_utf16(&units);
-    Ok(JsValue::String(sid))
+        ObjectKind::NativeFunction(nf) => ctx.vm.strings.get(nf.name).to_vec(),
+        _ => Vec::new(),
+    };
+    // Built in WTF-16, so that a name with a lone surrogate keeps it.
+    let mut units: Vec<u16> = "function ".encode_utf16().collect();
+    units.extend_from_slice(&name);
+    units.extend("() { [native code] }".encode_utf16());
+    Ok(JsValue::String(ctx.vm.strings.intern_utf16(&units)))
 }
 
 /// ECMA-262 §7.3.19 CreateListFromArrayLike for call arguments.

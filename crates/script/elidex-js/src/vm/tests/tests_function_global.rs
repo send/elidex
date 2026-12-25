@@ -105,7 +105,7 @@ fn assigning_prototype_throws() {
 fn prototype_methods_through_the_global() {
     assert_eq!(
         eval_string("Function.prototype.toString.call(function f() {})"),
-        "function f() { [native code] }"
+        "function f() {}"
     );
     assert_eq!(
         eval_string("Function.prototype.toString.call(Function)"),

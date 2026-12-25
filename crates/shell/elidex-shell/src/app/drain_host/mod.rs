@@ -515,7 +515,7 @@ impl App {
         // coordinator's `traversal_applied` latch uses to cancel a deferred
         // `SyncUpdate`, applied to the §7.4.2 leg instead of the §7.4.4 one. What
         // reaches here is therefore a suppression whose premise this turn REFUTED:
-        // every queued traversal was a no-op or a failed load and the navigable never
+        // every queued traversal was a no-op and the navigable never
         // traversed at all — so the navigation still applies, in the turn that issued
         // it. (Not "a turn late": Phase 1c already drained the VM slot, and the request
         // has been held on the host ever since, so it cannot re-fire on a later turn.)
@@ -523,10 +523,10 @@ impl App {
         // navigation the spec would have let start — is the slot's, not this tail's.
         //
         // This restores the contract origin/main's hand-rolled drain had on the §7.4.2
-        // leg — "a no-target / failed-load traversal returns `false` … so the loop
-        // CONTINUES and trailing same-turn intents still apply (Codex R1 P2 / R2)" —
-        // which Slice B otherwise kept only for the deferred `SyncUpdate` leg (pinned
-        // by `app_failed_traversal_does_not_cancel_trailing_sync_update`).
+        // leg — a traversal that applied nothing returns `false`, so trailing same-turn
+        // intents still apply — which Slice B otherwise kept only for the deferred
+        // `SyncUpdate` leg. A traversal whose load fails is not one of these: it commits
+        // an error document and moves the cursor.
         //
         // Content-mode deliberately has NO mirror of this tail: its Phase 2 is a
         // genuinely later task, so by the time the prediction settles, applying the
@@ -589,9 +589,10 @@ impl App {
     /// naming at this end, because the loop's correctness rests on them:
     /// same-document applies do not restamp, so a fragment nav or a same-document
     /// traversal does NOT end the loop — correct, since their staged follow-ups are
-    /// this turn's work; and a mid-loop navigate whose load FAILS does not restamp
+    /// this turn's work; and a mid-loop navigate that gives NO DOCUMENT does not restamp
     /// either (`navigate` early-returns before any stamp site), so the loop
-    /// continues against the still-intact old pipeline and FIFO — also correct.
+    /// continues against the still-intact old pipeline and FIFO — also correct. One whose
+    /// load fails commits an error document, which is a swap.
     ///
     /// **The one exception to "same-document applies do not restamp" is the EMPTY
     /// entry list** — `push_same_document` has nothing to inherit there and

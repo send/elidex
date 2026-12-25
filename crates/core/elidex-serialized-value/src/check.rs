@@ -115,7 +115,7 @@ enum Part<S> {
     Node(NodeId),
 }
 
-fn part_of<S: Copy>(
+fn part_of<S: StringForm + Copy>(
     value: &Value<S>,
     visit: &mut impl FnMut(Part<S>) -> Result<(), Invalid>,
 ) -> Result<(), Invalid> {
