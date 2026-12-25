@@ -194,6 +194,32 @@ fn parent_step(
     })
 }
 
+/// The VM retains the identity of non-Node EventTargets. Only Node
+/// endpoints can change during the walk through the document tree.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RelatedEndpoint {
+    /// A Node subject to DOM §4.8 retargeting.
+    Node(Entity),
+    /// Preserve the VM endpoint unless DOM §2.9 clears both targets.
+    Opaque,
+}
+
+impl RelatedEndpoint {
+    fn adjusted(self, dom: &EcsDom, invocation: Entity) -> Self {
+        match self {
+            Self::Node(node) => Self::Node(retarget(dom, node, invocation)),
+            Self::Opaque => self,
+        }
+    }
+
+    fn node(self) -> Option<Entity> {
+        match self {
+            Self::Node(node) => Some(node),
+            Self::Opaque => None,
+        }
+    }
+}
+
 /// DOM §2.2 path item, with the effective target for invoke steps 1–3
 /// already resolved. Closed-tree flags and touch targets are still pending.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -205,7 +231,7 @@ pub struct EventPathItem {
     /// Target visible from this invocation.
     pub target: Entity,
     /// Other endpoint visible from this invocation.
-    pub related_target: Option<Entity>,
+    pub related_target: Option<RelatedEndpoint>,
 }
 
 impl EventPathItem {
@@ -214,7 +240,10 @@ impl EventPathItem {
         event.current_target = Some(self.invocation);
         event.target = self.target;
         if let EventPayload::Focus(focus) = &mut event.payload {
-            focus.related_target = self.related_target.map(|e| e.to_bits().get());
+            focus.related_target = self
+                .related_target
+                .and_then(RelatedEndpoint::node)
+                .map(|e| e.to_bits().get());
         }
     }
 }
@@ -222,10 +251,12 @@ impl EventPathItem {
 /// Endpoints visible after dispatch, independent of the Rust routing target.
 #[derive(Clone, Copy, Debug)]
 pub struct FinalTargets {
+    /// DOM §2.9 step 11 also clears non-Node related targets held by the engine.
+    pub clear_targets: bool,
     /// Last adjusted target, or null when clearTargets applies.
     pub target: Option<Entity>,
     /// Other endpoint retained for redispatch.
-    pub related_target: Option<Entity>,
+    pub related_target: Option<RelatedEndpoint>,
 }
 
 /// DOM §2.9 dispatch steps 6.10–11 and 7–12. Freeze this before callbacks.
@@ -247,11 +278,16 @@ pub fn final_targets(dom: &EcsDom, path: &[EventPathItem], bubbles: bool) -> Opt
     let clear = if path.len() > MAX_ANCESTOR_DEPTH {
         // The safety cap can leave us short of the actual tree root.
         let in_shadow = |node| dom.is_shadow_root(dom.find_tree_root(node));
-        in_shadow(last.target) || last.related_target.is_some_and(in_shadow)
+        in_shadow(last.target)
+            || last
+                .related_target
+                .and_then(RelatedEndpoint::node)
+                .is_some_and(in_shadow)
     } else {
         dom.is_shadow_root(first.invocation)
     };
     Some(FinalTargets {
+        clear_targets: clear,
         target: (!clear).then_some(last.target),
         related_target: if clear { None } else { last.related_target },
     })
@@ -264,15 +300,15 @@ pub fn build_propagation_path(
     dom: &EcsDom,
     event: &DispatchEvent,
     active: Option<ActiveDocument>,
-    related: Option<Entity>,
+    related: Option<RelatedEndpoint>,
 ) -> Vec<EventPathItem> {
     // Leave room for the document and window above a short element chain.
     let mut path = Vec::with_capacity(8);
     let mut invocation = event.target;
     let mut at_target = true;
     let mut target = event.target;
-    let mut related_target = related.map(|r| retarget(dom, r, invocation));
-    if related_target == Some(target) && related != related_target {
+    let mut related_target = related.map(|r| r.adjusted(dom, invocation));
+    if related_target == Some(RelatedEndpoint::Node(target)) && related != related_target {
         return path;
     }
     // Step 2: the first item's target, when the flag names a Window target.
@@ -300,8 +336,8 @@ pub fn build_propagation_path(
         // crosses out of the target's tree (§2.9 steps 6.9.6–8).
         at_target = crosses_shadow;
         if at_target {
-            related_target = related.map(|r| retarget(dom, r, parent));
-            if related_target == Some(parent) {
+            related_target = related.map(|r| r.adjusted(dom, parent));
+            if related_target == Some(RelatedEndpoint::Node(parent)) {
                 break;
             }
             target = adjusted_target(dom, event.target, parent);
@@ -405,7 +441,9 @@ pub fn script_dispatch_event_core(
             dom,
             event,
             active,
-            saved_related.and_then(Entity::from_bits),
+            saved_related
+                .and_then(Entity::from_bits)
+                .map(RelatedEndpoint::Node),
         );
         let targets = final_targets(dom, &path, event.bubbles);
         (path, targets)
@@ -420,7 +458,10 @@ pub fn script_dispatch_event_core(
         // The caller needs its routing entity even if the JS target is null.
         event.target = saved_target;
         if let EventPayload::Focus(focus) = &mut event.payload {
-            focus.related_target = targets.related_target.map(|e| e.to_bits().get());
+            focus.related_target = targets
+                .related_target
+                .and_then(RelatedEndpoint::node)
+                .map(|e| e.to_bits().get());
         }
     }
     event.phase = EventPhase::None;
@@ -457,7 +498,14 @@ pub fn script_dispatch_event(
 ///
 /// Returns the retargeted entity (which may be `A` itself if no retargeting
 /// is needed).
-pub fn retarget(dom: &EcsDom, mut a: Entity, b: Entity) -> Entity {
+pub fn retarget(dom: &EcsDom, a: Entity, b: Entity) -> Entity {
+    retarget_against(dom, a, Some(b))
+}
+
+/// DOM §4.8 *retarget*, step 1. A non-Node invocation target cannot
+/// be a shadow-including descendant of any shadow root.
+#[must_use]
+pub fn retarget_against(dom: &EcsDom, mut a: Entity, b: Option<Entity>) -> Entity {
     let mut depth = 0;
     loop {
         depth += 1;
@@ -474,7 +522,7 @@ pub fn retarget(dom: &EcsDom, mut a: Entity, b: Entity) -> Entity {
         };
 
         // If root's tree contains B → B is inside the same shadow tree, no retarget.
-        if is_in_subtree_of(dom, b, root) {
+        if b.is_some_and(|node| is_in_subtree_of(dom, node, root)) {
             break;
         }
 

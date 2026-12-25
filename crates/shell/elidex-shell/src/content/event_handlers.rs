@@ -291,6 +291,7 @@ pub(super) fn handle_key(
         ctrl_key: mods.ctrl,
         meta_key: mods.meta,
         shift_key: mods.shift,
+        ..Default::default()
     };
 
     let KeyDispatch {
@@ -948,6 +949,7 @@ pub(super) fn try_route_key_to_iframe(
                 ctrl_key: mods.ctrl,
                 meta_key: mods.meta,
                 shift_key: mods.shift,
+                ..Default::default()
             };
             let dispatched = iframe
                 .pipeline

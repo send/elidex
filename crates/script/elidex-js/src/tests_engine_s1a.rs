@@ -312,6 +312,22 @@ fn drain_reactions_composes_and_is_noop_on_empty_queue() {
 }
 
 #[test]
+#[should_panic(expected = "belongs to another World")]
+fn with_bound_refuses_a_second_world() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let mut second = EcsDom::new();
+    let second_doc = second.create_document_root();
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |_, _| {});
+    with_bound_ctx(
+        &mut engine,
+        &mut session,
+        &mut second,
+        second_doc,
+        |_, _| {},
+    );
+}
+
+#[test]
 #[cfg(debug_assertions)]
 #[should_panic(expected = "batch brackets must not nest")]
 fn nested_bind_trips_non_reentrancy_assert() {

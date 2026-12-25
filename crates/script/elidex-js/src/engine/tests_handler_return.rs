@@ -115,6 +115,7 @@ fn ua_window_error_uses_five_arguments_and_true_cancels() {
         // existing-object listener path with a real ErrorEvent in the frame.
         engine.with_event_dispatch(
             FinalTargets {
+                clear_targets: false,
                 target: Some(window),
                 related_target: None,
             },

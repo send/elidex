@@ -20,10 +20,11 @@ use elidex_script_session::event_dispatch::phases::{
 };
 use elidex_script_session::event_dispatch::{
     build_propagation_path, final_targets, DispatchEvent, DispatchFlags, EventPathItem,
-    FinalTargets, ListenerPlanEntry,
+    FinalTargets, ListenerPlanEntry, RelatedEndpoint,
 };
 use elidex_script_session::{ListenerId, ScriptFailure};
 
+use super::super::event_state::RelatedTarget;
 use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
 use super::dispatch_target::DispatchTarget;
 use super::events::EventInit;
@@ -50,7 +51,7 @@ pub(super) fn dispatch_script_event(
         bubbles,
         cancelable,
         composed,
-        ref related_target_bits,
+        ref state,
         ..
     } = ctx.vm.get_object(event_id).kind
     else {
@@ -88,9 +89,11 @@ pub(super) fn dispatch_script_event(
     // `EventPayload::None` + `EventPhase::None`; we override the
     // user-facing invariants below. The other endpoint is an input to
     // path construction, independent of the JS-visible property.
-    let related = related_target_bits
-        .as_ref()
-        .and_then(|&(current, _)| elidex_ecs::Entity::from_bits(current));
+    let related = match state.related {
+        RelatedTarget::Absent => None,
+        RelatedTarget::Node(node, _) => Some(RelatedEndpoint::Node(node)),
+        RelatedTarget::Other(_) => Some(RelatedEndpoint::Opaque),
+    };
     let mut local = DispatchEvent::new_untrusted(event_type_str, target_entity);
     local.bubbles = bubbles;
     local.cancelable = cancelable;
@@ -159,7 +162,11 @@ impl super::super::VmInner {
         if let Some(targets) = targets {
             let target = targets.target.map(|node| self.create_element_wrapper(node));
             self.set_dispatch_target(event_id, target);
-            self.set_event_related_target(event_id, targets.related_target);
+            if targets.clear_targets {
+                self.set_event_related_target(event_id, None);
+            } else if let Some(RelatedEndpoint::Node(node)) = targets.related_target {
+                self.set_event_related_target(event_id, Some(node));
+            }
         }
         self.finish_dispatch(event_id)
     }
@@ -230,7 +237,7 @@ impl PhaseDriver<EventPathItem> for VmDriver<'_, '_, NodeState> {
     fn enter(&mut self, item: EventPathItem, phase: EventPhase) -> Self::Target {
         let state = &mut self.state;
         item.apply(&mut state.local);
-        if let Some(related) = item.related_target {
+        if let Some(RelatedEndpoint::Node(related)) = item.related_target {
             self.ctx
                 .vm
                 .set_event_related_target(self.event_id, Some(related));

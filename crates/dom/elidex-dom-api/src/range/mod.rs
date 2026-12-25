@@ -6,9 +6,11 @@
 mod boundary;
 pub mod live;
 mod mutation;
+mod static_range;
 
 pub use boundary::RangePointError;
 pub use live::{LiveRangeBridge, LiveRangeRegistry, RangeId};
+pub use static_range::static_range_is_valid;
 
 /// Test-only minimal [`elidex_ecs::MutationDispatcher`] wiring ONLY
 /// the [`LiveRangeBridge`] consumer.  Used by range / char_data tests

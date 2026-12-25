@@ -26,24 +26,6 @@ fn attribute(vm: &mut Vm, obj: ObjectId, name: &str) -> JsValue {
         .unwrap()
 }
 
-/// Read a named own property off an object and assert it is a Data
-/// property with the expected `JsValue`.
-fn expect_data(vm: &Vm, obj: ObjectId, name: &str) -> JsValue {
-    let sid = vm.inner.strings.lookup(name).unwrap_or_else(|| {
-        panic!("property {name} not interned — create_event_object should have interned it")
-    });
-    let storage = &vm.inner.get_object(obj).storage;
-    let (slot, _attrs) = storage
-        .get(PropertyKey::String(sid), &vm.inner.shapes)
-        .unwrap_or_else(|| panic!("missing property {name}"));
-    match slot {
-        PropertyValue::Data(v) => *v,
-        other @ PropertyValue::Accessor { .. } => {
-            panic!("{name}: expected Data, got {other:?}")
-        }
-    }
-}
-
 fn js_string_eq(vm: &Vm, value: JsValue, expected: &str) -> bool {
     match value {
         JsValue::String(sid) => vm.inner.strings.get_utf8(sid) == expected,
@@ -230,19 +212,20 @@ fn mouse_payload_installs_coords_and_modifier_keys() {
         ctrl_key: false,
         meta_key: false,
         shift_key: true,
+        ..Default::default()
     });
     let target = vm.inner.create_element_wrapper(el);
     let ev = make_event("click", true, payload, el);
     let obj = vm.inner.create_event_object(&ev, target, target, false);
 
-    assert_eq!(expect_data(&vm, obj, "clientX"), JsValue::Number(42.0));
-    assert_eq!(expect_data(&vm, obj, "clientY"), JsValue::Number(17.0));
-    assert_eq!(expect_data(&vm, obj, "button"), JsValue::Number(2.0));
-    assert_eq!(expect_data(&vm, obj, "buttons"), JsValue::Number(4.0));
-    assert_eq!(expect_data(&vm, obj, "altKey"), JsValue::Boolean(true));
-    assert_eq!(expect_data(&vm, obj, "ctrlKey"), JsValue::Boolean(false));
-    assert_eq!(expect_data(&vm, obj, "metaKey"), JsValue::Boolean(false));
-    assert_eq!(expect_data(&vm, obj, "shiftKey"), JsValue::Boolean(true));
+    assert_eq!(attribute(&mut vm, obj, "clientX"), JsValue::Number(42.0));
+    assert_eq!(attribute(&mut vm, obj, "clientY"), JsValue::Number(17.0));
+    assert_eq!(attribute(&mut vm, obj, "button"), JsValue::Number(2.0));
+    assert_eq!(attribute(&mut vm, obj, "buttons"), JsValue::Number(4.0));
+    assert_eq!(attribute(&mut vm, obj, "altKey"), JsValue::Boolean(true));
+    assert_eq!(attribute(&mut vm, obj, "ctrlKey"), JsValue::Boolean(false));
+    assert_eq!(attribute(&mut vm, obj, "metaKey"), JsValue::Boolean(false));
+    assert_eq!(attribute(&mut vm, obj, "shiftKey"), JsValue::Boolean(true));
 
     vm.unbind();
 }
@@ -268,15 +251,18 @@ fn keyboard_payload_installs_key_code_and_repeat() {
         meta_key: false,
         shift_key: false,
         repeat: true,
+        ..Default::default()
     });
     let target = vm.inner.create_element_wrapper(el);
     let ev = make_event("keydown", true, payload, el);
     let obj = vm.inner.create_event_object(&ev, target, target, false);
 
-    assert!(js_string_eq(&vm, expect_data(&vm, obj, "key"), "Enter"));
-    assert!(js_string_eq(&vm, expect_data(&vm, obj, "code"), "Enter"));
-    assert_eq!(expect_data(&vm, obj, "ctrlKey"), JsValue::Boolean(true));
-    assert_eq!(expect_data(&vm, obj, "repeat"), JsValue::Boolean(true));
+    let key = attribute(&mut vm, obj, "key");
+    assert!(js_string_eq(&vm, key, "Enter"));
+    let code = attribute(&mut vm, obj, "code");
+    assert!(js_string_eq(&vm, code, "Enter"));
+    assert_eq!(attribute(&mut vm, obj, "ctrlKey"), JsValue::Boolean(true));
+    assert_eq!(attribute(&mut vm, obj, "repeat"), JsValue::Boolean(true));
 
     vm.unbind();
 }
@@ -303,7 +289,7 @@ fn focus_payload_resolves_related_target_to_wrapper() {
     let ev = make_event("focus", false, payload, el);
     let obj = vm.inner.create_event_object(&ev, target, target, false);
 
-    let related_val = expect_data(&vm, obj, "relatedTarget");
+    let related_val = attribute(&mut vm, obj, "relatedTarget");
     let JsValue::Object(related_wrapper_id) = related_val else {
         panic!("relatedTarget must resolve to a HostObject wrapper, got {related_val:?}");
     };
@@ -323,7 +309,7 @@ fn focus_payload_resolves_related_target_to_wrapper() {
         el,
     );
     let obj2 = vm.inner.create_event_object(&ev2, target, target, false);
-    assert_eq!(expect_data(&vm, obj2, "relatedTarget"), JsValue::Null);
+    assert_eq!(attribute(&mut vm, obj2, "relatedTarget"), JsValue::Null);
 
     vm.unbind();
 }
@@ -425,12 +411,8 @@ fn timestamp_is_monotonic_and_shares_origin_with_performance_now() {
 // ---------------------------------------------------------------------
 // Precomputed shape sharing.
 //
-// `create_event_object` allocates at the terminal shape for the
-// payload variant; two events with the same variant must share the
-// same `ShapeId` so that the hidden-class fast path (PIC etc.) sees
-// them as a single type.  A separate variant must land at a different
-// ShapeId — cross-type shape sharing would cause hidden-class
-// polymorphism and defeat the precomputed-shape optimisation.
+// An identical set of own keys can share a shape across interfaces.
+// Prototype getters use the event interface brand independently.
 // ---------------------------------------------------------------------
 
 fn shape_of(vm: &Vm, obj: ObjectId) -> u32 {
@@ -464,6 +446,7 @@ fn two_mouse_events_share_one_shape() {
         ctrl_key: false,
         meta_key: false,
         shift_key: false,
+        ..Default::default()
     });
     let target = vm.inner.create_element_wrapper(el);
     let ev1 = make_event("click", true, payload.clone(), el);
@@ -482,7 +465,7 @@ fn two_mouse_events_share_one_shape() {
 }
 
 #[test]
-fn different_payload_variants_use_different_shapes() {
+fn mouse_keyboard_and_plain_event_share_the_core_shape() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -503,6 +486,7 @@ fn different_payload_variants_use_different_shapes() {
         meta_key: false,
         shift_key: false,
         repeat: false,
+        ..Default::default()
     });
     let none_payload = EventPayload::None;
 
@@ -518,9 +502,8 @@ fn different_payload_variants_use_different_shapes() {
     let sm = shape_of(&vm, obj_m);
     let sk = shape_of(&vm, obj_k);
     let sn = shape_of(&vm, obj_n);
-    assert_ne!(sm, sk, "Mouse and Keyboard must have distinct shapes");
-    assert_ne!(sm, sn, "Mouse and None must have distinct shapes");
-    assert_ne!(sk, sn, "Keyboard and None must have distinct shapes");
+    assert_eq!(sm, sk);
+    assert_eq!(sm, sn, "Mouse and None only carry isTrusted");
 
     vm.unbind();
 }

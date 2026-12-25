@@ -92,7 +92,10 @@ impl VmInner {
             "CompositionEvent",
             native_composition_event_constructor,
             self.well_known.composition_event_global,
-            |vm, id| vm.composition_event_prototype = Some(id),
+            |vm, id| {
+                vm.composition_event_prototype = Some(id);
+                super::events_ui::attributes::install_composition(vm, id);
+            },
         );
     }
 
@@ -102,7 +105,10 @@ impl VmInner {
             "ClipboardEvent",
             native_clipboard_event_constructor,
             self.well_known.clipboard_event_global,
-            |vm, id| vm.clipboard_event_prototype = Some(id),
+            |vm, id| {
+                vm.clipboard_event_prototype = Some(id);
+                super::events_ui::attributes::install_clipboard(vm, id);
+            },
         );
     }
 
@@ -181,14 +187,6 @@ impl VmInner {
     }
 
     pub(in crate::vm) fn register_wheel_event_global(&mut self) {
-        let ctor_id = register_descendant(
-            self,
-            self.mouse_event_prototype,
-            "WheelEvent",
-            native_wheel_event_constructor,
-            self.well_known.wheel_event_global,
-            |vm, id| vm.wheel_event_prototype = Some(id),
-        );
         // Install DOM_DELTA_* numeric constants on BOTH the
         // `WheelEvent` interface object (constructor) AND on
         // `WheelEvent.prototype` per WebIDL §3.7.6: const members of
@@ -205,22 +203,31 @@ impl VmInner {
         // intrinsic surfaces; matches the engine convention for other
         // exposed-readonly constants.
         // #11-vm-webidl-constants-configurable
-        let proto_id = self
-            .wheel_event_prototype
-            .expect("register_wheel_event_global just stored wheel_event_prototype");
         let constants = [
             (self.well_known.dom_delta_pixel, 0.0_f64),
             (self.well_known.dom_delta_line, 1.0_f64),
             (self.well_known.dom_delta_page, 2.0_f64),
         ];
+        let ctor_id = register_descendant(
+            self,
+            self.mouse_event_prototype,
+            "WheelEvent",
+            native_wheel_event_constructor,
+            self.well_known.wheel_event_global,
+            |vm, id| {
+                vm.wheel_event_prototype = Some(id);
+                super::events_ui::attributes::install_wheel(vm, id);
+                for (sid, value) in constants {
+                    vm.define_shaped_property(
+                        id,
+                        PropertyKey::String(sid),
+                        PropertyValue::Data(JsValue::Number(value)),
+                        shape::PropertyAttrs::WEBIDL_RO,
+                    );
+                }
+            },
+        );
         for (sid, value) in constants {
-            // Prototype side.
-            self.define_shaped_property(
-                proto_id,
-                PropertyKey::String(sid),
-                PropertyValue::Data(JsValue::Number(value)),
-                shape::PropertyAttrs::WEBIDL_RO,
-            );
             // Constructor / interface-object side — same value and
             // attrs as the prototype slot.
             self.define_shaped_property(
@@ -475,14 +482,13 @@ fn native_composition_event_constructor(
         .as_ref()
         .expect("precomputed_event_shapes missing")
         .composition_event_constructed;
-    let slots = vec![PropertyValue::Data(JsValue::String(data_sid))];
-    let proto = ctx
-        .vm
-        .composition_event_prototype
-        .expect("CompositionEvent.prototype must be registered before ctor");
     let id = ctx
         .vm
-        .build_ui_event_instance(this, type_sid, ui, shape_id, proto, slots, mode);
+        .build_ui_event_instance(this, type_sid, ui, shape_id, mode);
+    ctx.vm.event_state_mut(id).data =
+        crate::vm::event_state::EventData::Composition(elidex_plugin::CompositionEventData {
+            data: data_sid,
+        });
     Ok(JsValue::Object(id))
 }
 
@@ -522,13 +528,9 @@ fn native_clipboard_event_constructor(
         .as_ref()
         .expect("precomputed_event_shapes missing")
         .clipboard_event_constructed;
-    let slots = vec![PropertyValue::Data(clipboard_data)];
     let mut g = ctx.vm.push_temp_root(clipboard_data);
-    let _proto = g
-        .clipboard_event_prototype
-        .expect("ClipboardEvent.prototype must be registered before ctor");
-    let id = g.create_fresh_event_object(this, type_sid, base, shape_id, slots, false, mode);
-    drop(g);
+    let id = g.create_fresh_event_object(this, type_sid, base, shape_id, Vec::new(), false, mode);
+    g.event_state_mut(id).data = crate::vm::event_state::EventData::Clipboard(clipboard_data);
     Ok(JsValue::Object(id))
 }
 
@@ -737,9 +739,10 @@ fn native_wheel_event_constructor(
     let opts_id = opts_object_id(init_arg);
     let MouseEventMembers {
         related_target,
-        mut slots,
+        base,
     } = parse_mouse_event_members(ctx, opts_id)?;
-    // 4 wheel-specific slots: deltaX, deltaY, deltaZ, deltaMode.
+    let mut root = ctx.vm.push_temp_root(related_target);
+    let ctx = &mut NativeContext::new_call(&mut root);
     // WebIDL §3.2.4.6 converts deltaMode to unsigned long modulo 2³².
     let (delta_x, delta_y, delta_z, delta_mode) = if let Some(opts_id) = opts_id {
         let k_dx = ctx.vm.well_known.delta_x;
@@ -750,28 +753,31 @@ fn native_wheel_event_constructor(
         let dy = read_number(ctx, opts_id, k_dy, 0.0)?;
         let dz = read_number(ctx, opts_id, k_dz, 0.0)?;
         let dm_raw = read_number(ctx, opts_id, k_dm, 0.0)?;
-        let dm = f64::from(super::super::coerce::f64_to_uint32(dm_raw));
+        let dm = super::super::coerce::f64_to_uint32(dm_raw);
         (dx, dy, dz, dm)
     } else {
-        (0.0, 0.0, 0.0, 0.0)
+        (0.0, 0.0, 0.0, 0)
     };
-    slots.push(PropertyValue::Data(JsValue::Number(delta_x)));
-    slots.push(PropertyValue::Data(JsValue::Number(delta_y)));
-    slots.push(PropertyValue::Data(JsValue::Number(delta_z)));
-    slots.push(PropertyValue::Data(JsValue::Number(delta_mode)));
+    let wheel = elidex_plugin::WheelEventInit {
+        delta_x,
+        delta_y,
+        delta_z,
+        delta_mode,
+    };
     let shape_id = ctx
         .vm
         .precomputed_event_shapes
         .as_ref()
         .expect("precomputed_event_shapes missing")
         .wheel_event_constructed;
-    let mut g = ctx.vm.push_temp_root(related_target);
-    let wheel_proto = g
-        .wheel_event_prototype
-        .expect("WheelEvent.prototype must be registered before ctor");
-    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, wheel_proto, slots, mode);
-    g.seed_related_target(id, related_target);
-    drop(g);
+    let g = &mut *ctx.vm;
+    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, mode);
+    g.seed_mouse(
+        id,
+        base,
+        crate::vm::event_state::MouseExtra::Wheel(wheel),
+        related_target,
+    );
     Ok(JsValue::Object(id))
 }
 

@@ -40,7 +40,6 @@ fn alloc_event(vm: &mut Vm, cancelable: bool, passive: bool) -> ObjectId {
             bubbles: false,
             composed: false,
             composed_path: None,
-            related_target_bits: None,
         },
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
         prototype: None,

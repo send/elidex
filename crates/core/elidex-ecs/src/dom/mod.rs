@@ -37,6 +37,7 @@ mod template_owner;
 mod text_data;
 mod tree;
 mod tree_clone;
+mod world_binding;
 
 pub use attribute::AttributeWrite;
 pub use geometry::{FragmentView, ScreenGeometry};
@@ -45,6 +46,7 @@ pub use layout_output::{layout_output_types, LayoutOutput, Placement, SweepCount
 pub use mutation_event::{AdoptedContents, CloneScope, MutationDispatcher, MutationEvent};
 pub use node_document::NewNodeOwner;
 pub use tree::{FragmentInsertion, TemplateContentsWalk};
+pub use world_binding::WorldBinding;
 
 use crate::components::{
     AssociatedDocument, Attributes, CommentData, DocTypeData, DocumentBaseUrl, Namespace, NodeKind,
@@ -100,6 +102,8 @@ pub struct EcsDom {
     after_physical_unlink: Option<UnlinkObservation>,
     prepare_despawn: Option<fn(&EcsDom, Entity) -> Option<DespawnCapture>>,
     world: World,
+    /// The entity that carries this World's identity (see `world_binding`).
+    world_identity: Entity,
     link_revision: u64,
     slot_change_trace: Option<Vec<Entity>>,
     /// Optional mutation event dispatcher.  Fires synchronously from
@@ -208,10 +212,13 @@ impl Drop for RestoreDispatcher<'_> {
 impl EcsDom {
     /// Create a new, empty DOM.
     pub fn new() -> Self {
+        let mut world = World::new();
+        let world_identity = world_binding::spawn_world_identity(&mut world);
         Self {
             #[cfg(any(test, feature = "fixtures"))]
             after_physical_unlink: None,
-            world: World::new(),
+            world,
+            world_identity,
             link_revision: 0,
             slot_change_trace: None,
             dispatcher: DispatcherSlot::Absent,
