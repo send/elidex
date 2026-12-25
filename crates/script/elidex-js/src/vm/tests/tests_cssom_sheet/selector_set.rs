@@ -54,11 +54,11 @@ fn conversion_can_detach_leaf_or_parent() {
             run_with_css(
                 css,
                 r"
-            const s=document.styleSheets[0], top=s.cssRules[0];
-            const r=top.cssRules ? top.cssRules[0] : top;
+            const s=document.styleSheets[0], rootRule=s.cssRules[0];
+            const r=rootRule.cssRules ? rootRule.cssRules[0] : rootRule;
             r.selectorText={toString(){s.deleteRule(0);s.insertRule('b{}');return 'a';}};
             r.selectorText==='a' && r.parentStyleSheet===null && r.style.parentRule===r &&
-              r.parentRule===(r===top ? null : top) && s.cssRules[0].selectorText==='b' &&
+              r.parentRule===(r===rootRule ? null : rootRule) && s.cssRules[0].selectorText==='b' &&
               !s.ownerNode.textContent.includes('a');
         "
             ),
