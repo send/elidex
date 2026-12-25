@@ -542,6 +542,8 @@ pub(super) fn send_queued_for_others(state: &ContentState, queued: QueuedForOthe
 mod tests {
     mod child_positions;
 
+    mod held_objects;
+
     mod typed;
 
     use elidex_script_session::HostDriver;
