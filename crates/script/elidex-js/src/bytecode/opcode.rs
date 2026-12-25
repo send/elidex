@@ -441,6 +441,8 @@ pub enum Op {
     FreshLocal,
     /// Next opcode uses 32-bit operands instead of 16-bit.
     Wide,
+    /// `[value -- numeric]` ToNumeric.
+    ToNumeric,
 }
 
 /// How an op relates to the this-environment record
@@ -461,8 +463,8 @@ impl Op {
     #[must_use]
     #[allow(unsafe_code)]
     pub fn from_byte(byte: u8) -> Option<Self> {
-        if byte <= Self::Wide as u8 {
-            // SAFETY: All values 0..=Wide are valid repr(u8) discriminants
+        if byte <= Self::ToNumeric as u8 {
+            // SAFETY: All values 0..=ToNumeric are valid repr(u8) discriminants
             // with no gaps (enum variants are sequential from 0).
             Some(unsafe { std::mem::transmute::<u8, Self>(byte) })
         } else {
@@ -647,7 +649,8 @@ impl Op {
             | Self::DecrementNumeric
             | Self::CloseLocal
             | Self::FreshLocal
-            | Self::Wide => ThisEnvRead::No,
+            | Self::Wide
+            | Self::ToNumeric => ThisEnvRead::No,
         }
     }
 
@@ -748,7 +751,8 @@ impl Op {
             | Self::AssertConstructor
             | Self::IncrementNumeric
             | Self::DecrementNumeric
-            | Self::Wide => 0,
+            | Self::Wide
+            | Self::ToNumeric => 0,
 
             // 1-byte operand (u8 or i8)
             Self::PushI8
@@ -820,7 +824,7 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        for byte in 0..=Op::Wide as u8 {
+        for byte in 0..=Op::ToNumeric as u8 {
             let op = Op::from_byte(byte).unwrap();
             assert_eq!(op.to_byte(), byte);
         }

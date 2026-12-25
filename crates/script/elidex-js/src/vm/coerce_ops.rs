@@ -9,6 +9,23 @@ use num_bigint::BigInt as BigIntValue;
 use num_bigint::Sign;
 
 // ---------------------------------------------------------------------------
+// Numeric conversion
+// ---------------------------------------------------------------------------
+
+/// ToNumeric (ECMA-262 §7.1.3): the result is a Number or a BigInt.
+#[inline]
+pub(crate) fn to_numeric(vm: &mut VmInner, val: JsValue) -> Result<JsValue, VmError> {
+    if let JsValue::Number(_) = val {
+        return Ok(val);
+    }
+    let primitive = vm.to_primitive(val, "number")?;
+    if let JsValue::BigInt(_) = primitive {
+        return Ok(primitive);
+    }
+    Ok(JsValue::Number(to_number(vm, primitive)?))
+}
+
+// ---------------------------------------------------------------------------
 // Arithmetic operators
 // ---------------------------------------------------------------------------
 

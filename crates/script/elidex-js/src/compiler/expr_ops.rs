@@ -80,31 +80,6 @@ fn unary_op_to_opcode(op: UnaryOp) -> Op {
     }
 }
 
-/// Emit a prefix/postfix update sequence (++/--) for non-local targets.
-///
-/// `emit_load` pushes the current value; `emit_store` pops and stores the new value.
-fn emit_update_sequence(
-    fc: &mut FunctionCompiler,
-    op: UpdateOp,
-    prefix: bool,
-    emit_load: impl FnOnce(&mut FunctionCompiler),
-    emit_store: impl FnOnce(&mut FunctionCompiler),
-) {
-    emit_load(fc);
-    if !prefix {
-        fc.emit(Op::Dup); // postfix: keep old value under new
-    }
-    fc.emit_u8(Op::PushI8, 1);
-    fc.emit(match op {
-        UpdateOp::Increment => Op::Add,
-        UpdateOp::Decrement => Op::Sub,
-    });
-    if prefix {
-        fc.emit(Op::Dup); // prefix: keep new value
-    }
-    emit_store(fc);
-}
-
 /// Compile a unary expression (typeof, delete, and standard unary ops).
 pub(super) fn compile_unary_expr(
     fc: &mut FunctionCompiler,
@@ -256,16 +231,22 @@ pub(super) fn compile_update_expr(
                 return Ok(());
             }
             VarLocation::Upvalue(uv_idx) => {
-                emit_update_sequence(
-                    fc,
-                    op,
-                    prefix,
-                    |f| f.emit_u16(Op::GetUpvalue, uv_idx),
-                    |f| {
-                        f.emit_u16(Op::SetUpvalue, uv_idx);
-                        f.emit(Op::Pop);
-                    },
-                );
+                let step = match op {
+                    UpdateOp::Increment => Op::IncrementNumeric,
+                    UpdateOp::Decrement => Op::DecrementNumeric,
+                };
+                fc.emit_u16(Op::GetUpvalue, uv_idx);
+                if prefix {
+                    fc.emit(step);
+                    fc.emit_u16(Op::SetUpvalue, uv_idx);
+                } else {
+                    // The converted old value stays under the new one.
+                    fc.emit(Op::ToNumeric);
+                    fc.emit(Op::Dup);
+                    fc.emit(step);
+                    fc.emit_u16(Op::SetUpvalue, uv_idx);
+                    fc.emit(Op::Pop);
+                }
                 return Ok(());
             }
             // Slot: `#11-vm-assignment-target-completeness`.
