@@ -287,13 +287,13 @@ fn popstate_cross_document_navigation_deferred_below_held_input() {
 /// **HOLE A — `route_window_opens` fails closed after a mid-drain teardown.** In a pump
 /// turn's step 3, `run_deferred_traversals` (drain-1) can apply a traversal whose SW-wait
 /// re-dispatches a `Shutdown` (`dispatch_or_buffer_reentrant`), tearing the pipeline down
-/// and setting `shutdown_requested`. The very next drain-2 (`drain_synchronous_updates`)
-/// runs Phase-1a `route_window_opens` BEFORE the pump's post-step-3 `shutdown_requested`
+/// and destroying the document. The very next drain-2 (`drain_synchronous_updates`)
+/// runs Phase-1a `route_window_opens` BEFORE the pump's post-step-3 `is_destroyed`
 /// check, so without the seam's entry guard it would re-render + ship a display list (and
 /// route an `OpenNewTab`) from the torn-down pipeline (Codex PR#469 R14).
 ///
 /// The disconnected harness cannot drive a real SW-wait teardown, so this pins the SEAM
-/// guard directly: with `shutdown_requested` already set (as drain-1 would leave it) and a
+/// guard directly: with the document already destroyed (as drain-1 would leave it) and a
 /// `window.open` popup staged, the drain-2 entry point must NOT consume the pending open
 /// nor ship. Fail-before-fix witnesses: the open stays QUEUED (the guard returned before
 /// `take_pending_window_opens`) and zero display lists are sent (unguarded,
@@ -307,8 +307,8 @@ fn route_window_opens_fails_closed_after_mid_drain_teardown() {
         .runtime
         .vm()
         .eval("window.open('https://example.com/popup');");
-    // Simulate drain-1's teardown: the SW-wait `Shutdown` already set the flag.
-    state.shutdown_requested = true;
+    // Simulate drain-1's teardown: the SW-wait `Shutdown` already destroyed the document.
+    state.pipeline.destroy();
     drain_browser(&browser);
 
     // Drain-2 of step 3 — its Phase-1a `route_window_opens` seam must fail closed.
@@ -333,12 +333,12 @@ fn route_window_opens_fails_closed_after_mid_drain_teardown() {
 /// **HOLE B — `ship_frame` fails closed after a mid-drain teardown.** `ship_frame` is
 /// reached via the coordinator's shared `ship_if_needed` tail, which runs INSIDE
 /// `run_deferred_traversals` / `drain_synchronous_phase` — BEFORE the pump's post-drain
-/// `shutdown_requested` check. So a Phase-1c `handle_navigation` SW-wait (or a Phase-2
+/// `is_destroyed` check. So a Phase-1c `handle_navigation` SW-wait (or a Phase-2
 /// apply) that tears down mid-drain, with an own-context effect already recorded this pass
 /// (e.g. a co-staged `pushState`), would let `ship_if_needed` ship the torn-down
 /// pipeline's display list — a dead frame (Codex PR#469 R14).
 ///
-/// Pinned via the real coordinator path with `shutdown_requested` pre-set (as a mid-drain
+/// Pinned via the real coordinator path with the document destroyed beforehand (as a mid-drain
 /// teardown would leave it): a staged `pushState` drives `run_synchronous_updates_body` to
 /// record `own_context_action` (even though the already-guarded `handle_history_action`
 /// no-ops on the torn-down controller), so `ship_if_needed` calls `ship_frame`. The
@@ -354,8 +354,8 @@ fn ship_frame_fails_closed_after_mid_drain_teardown() {
         .runtime
         .vm()
         .eval("history.pushState(null, '', '/a');");
-    // Simulate the mid-drain teardown: Phase-1c's SW-wait `Shutdown` already set it.
-    state.shutdown_requested = true;
+    // Simulate the mid-drain teardown: Phase-1c's SW-wait `Shutdown` already destroyed it.
+    state.pipeline.destroy();
     drain_browser(&browser);
 
     // The full Phase-1 drain (the step-6 role) records own_context_action from the

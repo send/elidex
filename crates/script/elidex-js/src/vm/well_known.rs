@@ -1570,6 +1570,8 @@ pub(crate) struct WellKnownSymbols {
     pub(crate) replace: SymbolId,
     pub(crate) r#match: SymbolId,
     pub(crate) search: SymbolId,
+    pub(crate) match_all: SymbolId,
+    pub(crate) split: SymbolId,
     pub(crate) unscopables: SymbolId,
 }
 
@@ -1599,6 +1601,8 @@ impl WellKnownSymbols {
             replace: alloc("Symbol.replace"),
             r#match: alloc("Symbol.match"),
             search: alloc("Symbol.search"),
+            match_all: alloc("Symbol.matchAll"),
+            split: alloc("Symbol.split"),
             unscopables: alloc("Symbol.unscopables"),
         };
         (well_known, symbols)

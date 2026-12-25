@@ -57,7 +57,7 @@ fn only_the_document_root_is_hit() {
                 content: Rect::new(200.0, 200.0, 50.0, 50.0),
                 ..Default::default()
             };
-            assert!(dom.set_layout_box(e, layout_box));
+            assert!(dom.put_output(e, layout_box, elidex_ecs::Placement::Definitive));
         }
         assert_eq!(hit(&dom, 10.0).is_some(), rendered, "control");
         assert!(hit(&dom, 210.0).is_none(), "{rendered}");

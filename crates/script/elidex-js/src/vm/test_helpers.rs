@@ -334,7 +334,7 @@ pub fn set_layout_box(vm: &mut crate::vm::Vm, entity: Entity, content: Rect) {
     // site for C-4's "zero reads outside producers" gate — the exact debt the seam
     // exists to retire.
     assert!(
-        dom.set_layout_box(entity, lb),
+        dom.put_output(entity, lb, elidex_ecs::Placement::Definitive),
         "set_layout_box: write rejected (entity despawned?)"
     );
 }

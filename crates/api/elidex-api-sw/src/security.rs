@@ -45,7 +45,8 @@ impl std::fmt::Display for SwRegisterError {
 /// Layering mandate):
 /// - "Start Register": script + scope must use an `http`/`https` scheme
 ///   (`data:`/`file:`/`blob:`/… → [`SwRegisterError::TypeError`]).
-/// - "Register": secure context (HTTPS or localhost/::1).
+/// - "Register": secure context, which the caller answers in
+///   `secure_context` for its client (HTML §8.1.3.5).
 /// - "Register": script same-origin as the page; scope same-origin as
 ///   the script.
 /// - "Update": scope within the script directory.  The client cannot see
@@ -58,6 +59,7 @@ pub fn validate_registration(
     script_url: &Url,
     scope: &Url,
     page_url: &Url,
+    secure_context: bool,
 ) -> Result<(), SwRegisterError> {
     // "Start Register" — http(s) scheme only (rejects data:/file:/blob:/…).
     if !is_http_scheme(script_url) {
@@ -71,8 +73,8 @@ pub fn validate_registration(
         ));
     }
 
-    // "Register" — secure context required (HTTPS, localhost, or ::1).
-    if !is_secure_context(page_url) {
+    // "Register" — secure context required: the caller's `secure_context`.
+    if !secure_context {
         return Err(SwRegisterError::SecurityError(
             "Service Workers require a secure context (HTTPS or localhost)".into(),
         ));
@@ -183,24 +185,6 @@ pub fn validate_mime_type(content_type: &str) -> bool {
         .is_some_and(elidex_api_fetch::is_javascript_mime_essence)
 }
 
-/// Check if a URL represents a secure context.
-///
-/// HTTPS, localhost, and ::1 (IPv6 loopback) are secure.
-pub fn is_secure_context(url: &Url) -> bool {
-    match url.scheme() {
-        "http" | "ws" => {
-            matches!(
-                url.host_str(),
-                Some("localhost" | "127.0.0.1" | "::1" | "[::1]")
-            )
-        }
-        "https" | "wss" => true,
-        // file: URLs are not secure contexts for SW registration.
-        // SW scripts must be served over HTTP(S).
-        _ => false,
-    }
-}
-
 /// Get the directory portion of a script URL.
 fn script_directory(url: &Url) -> String {
     let path = url.path();
@@ -227,21 +211,11 @@ mod tests {
     }
 
     #[test]
-    fn secure_context() {
-        assert!(is_secure_context(&url("https://example.com/")));
-        assert!(is_secure_context(&url("http://localhost:8080/")));
-        assert!(is_secure_context(&url("http://127.0.0.1/")));
-        assert!(is_secure_context(&url("http://[::1]/")));
-        assert!(!is_secure_context(&url("file:///tmp/test.html")));
-        assert!(!is_secure_context(&url("http://example.com/")));
-    }
-
-    #[test]
     fn validate_registration_https() {
         let script = url("https://example.com/sw.js");
         let scope = url("https://example.com/");
         let page = url("https://example.com/index.html");
-        assert!(validate_registration(&script, &scope, &page).is_ok());
+        assert!(validate_registration(&script, &scope, &page, true).is_ok());
     }
 
     #[test]
@@ -249,7 +223,7 @@ mod tests {
         let script = url("http://example.com/sw.js");
         let scope = url("http://example.com/");
         let page = url("http://example.com/index.html");
-        assert!(validate_registration(&script, &scope, &page).is_err());
+        assert!(validate_registration(&script, &scope, &page, false).is_err());
     }
 
     #[test]
@@ -257,7 +231,7 @@ mod tests {
         let script = url("http://localhost:3000/sw.js");
         let scope = url("http://localhost:3000/");
         let page = url("http://localhost:3000/index.html");
-        assert!(validate_registration(&script, &scope, &page).is_ok());
+        assert!(validate_registration(&script, &scope, &page, true).is_ok());
     }
 
     #[test]
@@ -265,7 +239,7 @@ mod tests {
         let script = url("https://cdn.example.com/sw.js");
         let scope = url("https://example.com/");
         let page = url("https://example.com/index.html");
-        assert!(validate_registration(&script, &scope, &page).is_err());
+        assert!(validate_registration(&script, &scope, &page, true).is_err());
     }
 
     #[test]
@@ -273,7 +247,7 @@ mod tests {
         let script = url("data:application/javascript,self.onmessage=()=>{}");
         let scope = url("https://example.com/");
         let page = url("https://example.com/index.html");
-        assert!(validate_registration(&script, &scope, &page).is_err());
+        assert!(validate_registration(&script, &scope, &page, true).is_err());
     }
 
     #[test]
@@ -341,6 +315,7 @@ mod tests {
             &url("data:application/javascript,self.onmessage=()=>{}"),
             &url("https://example.com/"),
             &url("https://example.com/index.html"),
+            true,
         )
         .unwrap_err();
         assert!(matches!(err, SwRegisterError::TypeError(_)));
@@ -352,6 +327,7 @@ mod tests {
             &url("http://example.com/sw.js"),
             &url("http://example.com/"),
             &url("http://example.com/index.html"),
+            false,
         )
         .unwrap_err();
         assert!(matches!(err, SwRegisterError::SecurityError(_)));
@@ -363,6 +339,7 @@ mod tests {
             &url("https://cdn.example.com/sw.js"),
             &url("https://example.com/"),
             &url("https://example.com/index.html"),
+            true,
         )
         .unwrap_err();
         assert!(matches!(err, SwRegisterError::SecurityError(_)));
@@ -376,6 +353,7 @@ mod tests {
             &url("https://example.com/js/sw.js"),
             &url("https://example.com/"),
             &url("https://example.com/index.html"),
+            true,
         )
         .unwrap_err();
         assert!(matches!(err, SwRegisterError::SecurityError(_)));

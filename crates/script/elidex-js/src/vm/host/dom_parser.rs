@@ -25,7 +25,7 @@
 //! marshalling). The native here only:
 //!
 //! 1. brand-checks the receiver + ToString-coerces / MIME-validates the args,
-//! 2. resolves the caller document's URL (HTML §8.5.1 step 2 base fallback),
+//! 2. resolves the caller document's URL (HTML §8.5.1 step 3),
 //! 3. calls [`elidex_form::parse_into_inert_document`] inside
 //!    `with_session_and_dom` to get the throwaway Document entity, and
 //! 4. wraps it with `create_element_wrapper`, which gives every Document

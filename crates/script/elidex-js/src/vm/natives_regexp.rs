@@ -7,6 +7,7 @@
 
 mod accessors;
 mod constructor;
+pub(super) mod iteration;
 pub(super) mod protocol;
 pub(super) use accessors::ordinary_flags;
 
@@ -28,6 +29,23 @@ fn intern_u16_range(
     range: &std::ops::Range<usize>,
 ) -> super::value::StringId {
     ctx.vm.strings.intern_utf16(&units[range.start..range.end])
+}
+
+fn find_from(
+    ctx: &NativeContext<'_>,
+    id: super::value::ObjectId,
+    subject: &[u16],
+    start: usize,
+    unicode: bool,
+) -> Result<Option<regress::Match>, VmError> {
+    let ObjectKind::RegExp { compiled, .. } = &ctx.get_object(id).kind else {
+        return Err(VmError::type_error("not a RegExp"));
+    };
+    Ok(if unicode {
+        compiled.find_from_utf16(subject, start).next()
+    } else {
+        compiled.find_from_ucs2(subject, start).next()
+    })
 }
 
 /// Run a regex match on a WTF-16 subject, handling lastIndex for g/y flags.
@@ -76,17 +94,8 @@ pub(super) fn run_regexp(
         0
     };
 
-    // Run the compiled regex on WTF-16 data.
     let found = {
-        let obj = ctx.get_object(obj_id);
-        let ObjectKind::RegExp { ref compiled, .. } = obj.kind else {
-            return Err(VmError::type_error("not a RegExp"));
-        };
-        let m = if unicode {
-            compiled.find_from_utf16(subject, start).next()
-        } else {
-            compiled.find_from_ucs2(subject, start).next()
-        };
+        let m = find_from(ctx, obj_id, subject, start, unicode)?;
         if is_sticky {
             m.filter(|m| m.start() == start)
         } else {

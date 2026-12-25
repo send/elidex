@@ -37,10 +37,10 @@ pub struct FragmentId(pub u32);
 /// fact (not per-entity), so it lives on the store rather than as a component.
 ///
 /// A geometry consumer reading box fragments as **screen** geometry needs this
-/// because `LayoutBox` and the fragment store have different authority windows: the
-/// store holds the prior pass's coords during a probe re-measure, is empty/partial
-/// mid-pass (`clear()` runs at the top of `layout_tree`), and is **page-relative**
-/// during a paged/print render. None of those is a completed screen pass, and the
+/// because geometry on nodes and in the fragment store is complete only when a pass is:
+/// both are partial mid-pass (`EcsDom::begin_layout_pass` clears the store and makes the
+/// output on nodes old, and the sweep at the end removes what the pass did not place), and
+/// both are **page-relative** during a paged/print render. None of those is a completed screen pass, and the
 /// distinction is invisible from the node contents alone — so the **writers** stamp it,
 /// under one rule at one granularity: *any write to either geometry source invalidates
 /// the phase; only `layout_tree` publishes, at completion*. See the C-3a plan-memo §2.
@@ -78,7 +78,7 @@ pub struct FragmentTree {
     /// Provenance guard for the screen-geometry seam (terminal-Z C-3a). Demoted at every
     /// write to either geometry source — [`clear`](Self::clear) / `invalidate_on_write`
     /// (private) for the store, and [`invalidate`](Self::invalidate) from
-    /// `EcsDom::set_layout_box` / `layout_box_mut` for the `LayoutBox` component — and
+    /// `EcsDom::put_output` / `output_mut` / `take_output` for the output on nodes — and
     /// promoted only by
     /// [`publish_completed_screen`](Self::publish_completed_screen), which only
     /// `layout_tree` calls; read by
@@ -224,8 +224,8 @@ impl FragmentTree {
 
     /// Mark the store as **not** a completed screen pass.
     ///
-    /// The sole production caller is `EcsDom::set_layout_box` / `layout_box_mut` — the
-    /// `LayoutBox` **component** write chokepoint, which is the component half of the one
+    /// The production callers are `EcsDom::put_output` / `output_mut` / `take_output` and
+    /// the sweep, through which all layout output on nodes is written: the component half of the one
     /// rule (`invalidate_on_write`, private, is the store half). Both fire *at the write*,
     /// so the rule holds at one granularity with no caller obligation anywhere.
     ///
@@ -265,10 +265,10 @@ impl FragmentTree {
     /// are covered by construction:
     ///
     /// * **store** — every content mutator here calls `invalidate_on_write` (private).
-    /// * **`LayoutBox` component** — every write goes through `EcsDom::set_layout_box` /
-    ///   `layout_box_mut`, which call [`invalidate`](Self::invalidate). All 19 producer
-    ///   write sites across 6 crates are routed through them, and the D4 trip-wire's
-    ///   wire #5 rejects a raw `insert_one(e, LayoutBox { … })` / `get::<&mut LayoutBox>`.
+    /// * **layout output on nodes** (the `LayoutBox` among it) — every write goes through
+    ///   `EcsDom::put_output` / `output_mut` / `take_output`, which call
+    ///   [`invalidate`](Self::invalidate), and the D4 trip-wire's wire #5 rejects a raw
+    ///   `insert_one(e, LayoutBox { … })` / `get::<&mut LayoutBox>`.
     ///
     /// Both fire **at the write**, so neither rests on a caller remembering anything.
     /// Without the second, a dirty-subtree or probe relayout of an ordinary non-multicol
@@ -806,8 +806,8 @@ mod tests {
         tree.publish_completed_screen();
         assert!(tree.is_completed_screen());
 
-        // A `LayoutBox` component write demotes it: `EcsDom::set_layout_box` /
-        // `layout_box_mut` call this, so any pass that actually writes geometry (screen
+        // A write of layout output on a node demotes it: `EcsDom::put_output` /
+        // `output_mut` / `take_output` call this, so any pass that actually writes geometry (screen
         // re-entry, paged, probe) clears a stale `CompletedScreen` before it can be read.
         tree.invalidate();
         assert!(

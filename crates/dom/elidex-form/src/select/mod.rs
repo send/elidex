@@ -11,6 +11,17 @@ use crate::{FormControlState, SelectOption};
 /// The DOM API also uses it to populate the live selectedOptions collection.
 pub use elidex_dom_api::element::is_option_disabled;
 
+/// HTML §15.5.16. The closed single-select paints its label in place of
+/// its option subtree. Keep multiple selects on the list-box path even
+/// when size is one. Read live attributes as for default selection.
+#[must_use]
+pub fn is_drop_down_select(dom: &EcsDom, entity: Entity) -> bool {
+    dom.world()
+        .get::<&FormControlState>(entity)
+        .is_ok_and(|control| control.kind == crate::FormControlKind::Select)
+        && select_uses_implicit_default(dom, entity)
+}
+
 /// Engine predicate for the HTML §4.10.7 selectedness setting algorithm’s fallback.
 ///
 /// Step 1 excludes multiple selects. Step 6 requires display size 1.

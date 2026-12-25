@@ -7,7 +7,7 @@
 pub mod algo;
 mod fill;
 
-use elidex_ecs::{EcsDom, Entity, InColumn, InlineFlow, InlineFragment};
+use elidex_ecs::{EcsDom, Entity, InColumn, InlineFlow, InlineFragment, Placement};
 use elidex_layout_block::block::{inline_geometry, AxisSizing, InlineGeometry};
 use elidex_layout_block::{
     clamp_min_max, composed_children_flat, helpers::is_text_node, resolve_dimension_value,
@@ -120,7 +120,10 @@ pub fn layout_multicol(
     let mut block_cursor: f32 = 0.0;
     let mut multicol_segments: Vec<(u32, f32, f32)> = Vec::new();
 
-    for segment in &segments {
+    // The definite height is within its limits already. A minimum above the maximum wins.
+    let limit = definite_height.unwrap_or(max_block_size.max(min_block));
+
+    for (index, segment) in segments.iter().enumerate() {
         match segment {
             Segment::Normal(seg_children) => {
                 if seg_children.is_empty() {
@@ -132,10 +135,18 @@ pub fn layout_multicol(
                     wm,
                     child_flow,
                 };
-                let balance_max = if max_block_size.is_finite() {
-                    Some(max_block_size)
-                } else {
-                    None
+                // What the segments and spanners before this one left. The specification does not
+                // say what columns without room do: elidex balances them without a limit, so that
+                // no content is in columns of no height.
+                let left = limit - block_cursor;
+                let height = SegmentHeight {
+                    limit: (left.is_finite() && (left > 0.0 || block_cursor <= 0.0))
+                        .then_some(left),
+                    // CSS Multicol 1 §7.1: `column-fill` is for the content "that does not
+                    // immediately precede a spanner".
+                    fill: definite_height.is_some()
+                        && style.column_fill == ColumnFill::Auto
+                        && index + 1 == segments.len(),
                 };
                 let layout_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
                 let env = ColumnFillEnv {
@@ -145,14 +156,7 @@ pub fn layout_multicol(
                     parent_entity: entity,
                     col_ctx: &col_ctx,
                 };
-                let (frags, col_height) = layout_normal_segment(
-                    dom,
-                    seg_children,
-                    &env,
-                    definite_height,
-                    balance_max,
-                    &style,
-                );
+                let (frags, col_height) = layout_normal_segment(dom, seg_children, &env, height);
 
                 #[allow(clippy::cast_possible_truncation)]
                 let actual_count = frags.len().min(u32::MAX as usize) as u32;
@@ -239,7 +243,7 @@ pub fn layout_multicol(
         layout_generation: 0,
     };
 
-    dom.set_layout_box(entity, lb.clone());
+    dom.put_output(entity, lb.clone(), input.placement());
 
     // Attach MulticolInfo for column rule rendering.
     let info = MulticolInfo {
@@ -248,7 +252,7 @@ pub fn layout_multicol(
         writing_mode: style.writing_mode,
         segments: multicol_segments,
     };
-    let _ = dom.world_mut().insert_one(entity, info);
+    dom.put_output(entity, info, input.placement());
 
     // --- Layout positioned descendants ---
     let is_root = dom.get_parent(entity).is_none();
@@ -274,9 +278,7 @@ pub fn layout_multicol(
     // The lines of a run directly in this container that breaks. `fill` takes the lines of the
     // broken boxes below the container only (`#11-multicol-direct-inline-flow`), and what is left
     // here would be moved and read as that of a block container.
-    let _ = dom
-        .world_mut()
-        .remove_one::<elidex_ecs::ColumnFlowSlice>(entity);
+    dom.take_output::<elidex_ecs::ColumnFlowSlice>(entity, input.placement());
 
     let mut outcome = LayoutOutcome::from(lb);
     if cell {
@@ -286,6 +288,14 @@ pub fn layout_multicol(
     outcome
 }
 
+/// The height that the columns of a segment can take.
+#[derive(Clone, Copy)]
+struct SegmentHeight {
+    limit: Option<f32>,
+    /// Whether the columns are filled to the limit one after the other, not balanced.
+    fill: bool,
+}
+
 /// Lay out a normal (non-spanner) segment across columns.
 ///
 /// Returns the column fragments and the resolved column height.
@@ -293,25 +303,14 @@ fn layout_normal_segment(
     dom: &mut EcsDom,
     children: &[Entity],
     env: &ColumnFillEnv<'_>,
-    definite_height: Option<f32>,
-    balance_max_height: Option<f32>,
-    style: &ComputedStyle,
+    height: SegmentHeight,
 ) -> (Vec<fill::ColumnFragment>, f32) {
-    let (frags, height) = match (definite_height, style.column_fill) {
-        // Definite height + auto fill → sequential
-        (Some(h), ColumnFill::Auto) => {
-            let frags = fill_columns_sequential(dom, children, env, h, u32::MAX, false);
-            (frags, h)
+    let (frags, height) = match height.limit.filter(|_| height.fill) {
+        Some(limit) => {
+            let frags = fill_columns_sequential(dom, children, env, limit, u32::MAX, false);
+            (frags, limit)
         }
-        // Definite height + balance → balanced with max_height
-        (Some(h), ColumnFill::Balance) => {
-            // Use min(definite_height, max-block-size) as balance upper bound.
-            let max_h = balance_max_height.map_or(h, |m| h.min(m));
-            let (frags, col_height) = fill_columns_balanced(dom, children, env, Some(max_h));
-            (frags, col_height.min(h))
-        }
-        // Auto height → always balance (CSS Multi-column L1 §7)
-        (None, _) => fill_columns_balanced(dom, children, env, balance_max_height),
+        None => fill_columns_balanced(dom, children, env, height.limit),
     };
     // Not in a probe of a box around this container: the next layout that is not a probe has
     // the last word. The probes of the balanced fill do not come here.
@@ -346,8 +345,10 @@ fn commit_columns(
             .or_insert_with(|| composed_children_flat(dom, snap.entity));
         for child in children.drain(first.min(children.len())..) {
             if !is_text_node(dom, child) {
-                let _ = dom.world_mut().insert_one(child, InColumn(column));
-            } else if let Ok(mut flow) = dom.world_mut().get::<&mut InlineFlow>(child) {
+                dom.put_output(child, InColumn(column), Placement::Definitive);
+            } else if let Some(mut flow) =
+                dom.output_mut::<InlineFlow>(child, Placement::Definitive)
+            {
                 // A whole run that begins here. That of a run that breaks is written below.
                 for lines in &mut flow.fragments {
                     lines.column = Some(column);
@@ -368,7 +369,7 @@ fn commit_columns(
         // After the children: the first child of a run that breaks begins no later than the run,
         // and the run knows in which column each of its boxes is.
         for &entity in &snap.flow.laid_out {
-            let _ = dom.world_mut().insert_one(entity, InColumn(column));
+            dom.put_output(entity, InColumn(column), Placement::Definitive);
         }
         for (run_start, lines) in &snap.flow.flow_groups {
             flows.entry(*run_start).or_default().push(InlineFragment {
@@ -379,9 +380,7 @@ fn commit_columns(
         }
     }
     for (run_start, fragments) in flows {
-        let _ = dom
-            .world_mut()
-            .insert_one(run_start, InlineFlow { fragments });
+        dom.put_output(run_start, InlineFlow { fragments }, Placement::Definitive);
     }
 }
 

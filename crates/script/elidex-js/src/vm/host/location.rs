@@ -135,13 +135,20 @@ fn native_location_get_href(
     url_component(ctx, |u| u.as_str().to_string())
 }
 
+/// Whether the `beforeunload` or `unload` event of the VM's document runs.
+pub(super) fn is_unloading(ctx: &mut NativeContext<'_>) -> bool {
+    ctx.host_if_bound()
+        .is_some_and(|host| host.dom_shared().is_unloading(host.document()))
+}
+
 /// *Location-object navigate* (HTML §7.2.4) — used by `href = …`, `assign(url)`,
 /// `replace(url)` and the component setters. `nav_type` is
 /// [`NavigationType::Replace`] for `replace` (overwrite the current session-history
 /// entry), [`NavigationType::Push`] for the others (push a new one). `new_url` is
 /// the already-parsed + validated absolute target.
 ///
-/// Step 3 is [`location_navigation_type`].
+/// Step 3 is [`location_navigation_type`]. While the document's `beforeunload` or
+/// `unload` runs, nothing is queued (*navigate* step 10).
 ///
 /// Enqueue-only (WHATWG HTML §7.4.2.2 "Beginning navigation"): records a
 /// [`NavigationRequest`] for the shell to load, leaving `current_url` unchanged
@@ -149,6 +156,11 @@ fn native_location_get_href(
 /// `NavigationController` owns the session-history stack, so the VM does not
 /// push/replace an entry here.
 fn set_location(ctx: &mut NativeContext<'_>, new_url: &Url, nav_type: NavigationType) {
+    // HTML §7.4.2.2 *navigate* step 10: the document's unload counter is greater
+    // than 0, so return. It is before the fragment step (16).
+    if is_unloading(ctx) {
+        return;
+    }
     let now = Instant::now();
     let (completely_loaded, active) = ctx.host_if_bound().map_or((true, false), |host| {
         let dom = host.dom_shared();

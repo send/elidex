@@ -118,6 +118,8 @@ fn positioned_subflow_key(
 /// What is around the children collected at one level.
 #[derive(Clone, Copy)]
 struct Around {
+    /// The nearest element around that has a box: the block container or an inline box.
+    box_element: Entity,
     /// Whether the IFC root's writing mode is horizontal (the projection axis the
     /// persist block uses for ALL groups). A positioned inline whose writing mode
     /// differs gets no sub-flow (render would read it with the wrong axis).
@@ -129,9 +131,9 @@ struct Around {
 }
 
 impl Around {
-    /// The same root, with the box of `style` around too. The advance is the one the packer
-    /// gives text: the font size in a vertical writing mode.
-    fn within(self, style: &ComputedStyle) -> Self {
+    /// The same root, with the box of `element` around too if its `style` gives it one. The
+    /// advance is the one the packer gives text: the font size in a vertical writing mode.
+    fn within(self, element: Entity, style: &ComputedStyle) -> Self {
         if style.display == Display::Contents {
             return self;
         }
@@ -141,16 +143,17 @@ impl Around {
             style.font_size
         };
         Self {
+            box_element: element,
             strut: self.strut.max(advance),
             ..self
         }
     }
 
-    /// The least block size of the line that the inline box of `style` makes when it is empty:
+    /// The least block size of the line that the inline box of `element` makes when it is empty:
     /// `None` unless a margin, border or padding is non-zero on some side (CSS 2 §9.4.2).
     /// A box that is not `display: inline` is no inline box. That leaves out a block-level box
     /// in an inline element, which should break the element (CSS 2 §9.2.1.1) and does not yet.
-    fn empty_box(self, style: &ComputedStyle) -> Option<f32> {
+    fn empty_box(self, element: Entity, style: &ComputedStyle) -> Option<f32> {
         if style.display != Display::Inline {
             return None;
         }
@@ -159,18 +162,26 @@ impl Around {
         [padding, border, margin]
             .iter()
             .any(|edges| *edges != EdgeSizes::default())
-            .then(|| self.within(style).strut)
+            .then(|| self.within(element, style).strut)
     }
 }
 
 /// The run without text that stands for `element` itself, `empty_box` as in [`StyledRun`].
 fn empty_run(
     element: Entity,
+    box_element: Entity,
     style: &ComputedStyle,
     group_key: Option<Entity>,
     empty_box: Option<f32>,
 ) -> InlineItem {
-    let mut run = StyledRun::from_style(element, element, String::new(), style, group_key);
+    let mut run = StyledRun::from_style(
+        element,
+        box_element,
+        element,
+        String::new(),
+        style,
+        group_key,
+    );
     run.empty_box = empty_box;
     InlineItem::Text(run)
 }
@@ -235,6 +246,7 @@ pub(crate) fn collect_inline_items(
     let mut candidate_keys: Vec<Entity> = children.to_vec();
     let top_level_key = first_eligible_child(dom, children);
     let around = Around {
+        box_element: parent_entity,
         root_horizontal: parent_style.writing_mode.is_horizontal(),
         reference,
         strut: 0.0,
@@ -248,7 +260,7 @@ pub(crate) fn collect_inline_items(
         &mut items,
         top_level_key,
         &mut candidate_keys,
-        around.within(parent_style),
+        around.within(parent_entity, parent_style),
         track_source,
     );
     collapse_inline_whitespace(&mut items, track_source);
@@ -423,17 +435,23 @@ fn collect_inline_items_inner(
             if kind == InlineChild::Generated {
                 if let Ok(tc) = dom.world().get::<&TextContent>(child) {
                     let text = tc.0.to_scalar().into_owned();
+                    let box_element = around.within(child, &style).box_element;
                     let empty_box = around
-                        .empty_box(&style)
+                        .empty_box(child, &style)
                         .filter(|_| collapses_away(&text, style.white_space));
                     // Both runs have one source: a break before the line of the first must
                     // not finish it with the second, so the empty run comes first.
                     if empty_box.is_some() {
-                        items.push(empty_run(child, &style, group_key, empty_box));
+                        items.push(empty_run(child, box_element, &style, group_key, empty_box));
                     }
                     if track_source || !text.is_empty() {
                         items.push(InlineItem::Text(StyledRun::from_style(
-                            child, child, text, &style, group_key,
+                            child,
+                            box_element,
+                            child,
+                            text,
+                            &style,
+                            group_key,
                         )));
                     }
                 }
@@ -445,7 +463,8 @@ fn collect_inline_items_inner(
             // break (CSS Text 3 §4.1.1) whatever the element's own `white-space` is.
             // No group key: a break has no glyph to paint.
             if kind == InlineChild::Break {
-                let mut run = StyledRun::from_style(child, child, String::from("\n"), &style, None);
+                let mut run =
+                    StyledRun::from_style(child, child, child, String::from("\n"), &style, None);
                 run.white_space = WhiteSpace::PreLine;
                 items.push(InlineItem::Text(run));
                 continue;
@@ -469,6 +488,7 @@ fn collect_inline_items_inner(
                 group_key
             };
             let first = items.len();
+            let within = around.within(child, &style);
             collect_inline_items_inner(
                 dom,
                 &grandchildren,
@@ -478,16 +498,19 @@ fn collect_inline_items_inner(
                 items,
                 child_group,
                 candidate_keys,
-                around.within(&style),
+                within,
                 track_source,
             );
             let empty_box = around
-                .empty_box(&style)
+                .empty_box(child, &style)
                 .filter(|_| !items[first..].iter().any(InlineItem::makes_line));
             if empty_box.is_some() || (track_source && grandchildren.is_empty()) {
                 // In front of white space in the element, which may go to a line of its own
                 // after text that overflows.
-                items.insert(first, empty_run(child, &style, child_group, empty_box));
+                items.insert(
+                    first,
+                    empty_run(child, within.box_element, &style, child_group, empty_box),
+                );
             }
         } else if let Ok(tc) = dom.world().get::<&TextContent>(child) {
             // Text node: produce a run with the parent element's style. Neither bidi
@@ -498,6 +521,7 @@ fn collect_inline_items_inner(
             if track_source || !tc.0.is_empty() {
                 items.push(InlineItem::Text(StyledRun::from_style(
                     parent_entity,
+                    around.box_element,
                     child,
                     tc.0.to_scalar().into_owned(),
                     parent_style,

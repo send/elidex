@@ -617,6 +617,7 @@ impl LinePacker {
                     line.trimmed,
                     seg_line_advance,
                     run.entity,
+                    run.box_element,
                     line_limit(&line),
                     contributes_content,
                     FlowMember::Text(shown),
@@ -647,7 +648,7 @@ impl LinePacker {
                 // CSS 2.1 §10.8.1: atomic inline boxes use their own first_baseline,
                 // or fall back to the margin-box bottom edge.
                 if self.first_baseline.is_none() && !is_vertical {
-                    if let Ok(child_lb) = dom.world().get::<&LayoutBox>(*entity) {
+                    if let Some(child_lb) = dom.output::<LayoutBox>(*entity) {
                         // Fallback: content-bottom + padding.bottom + border.bottom + margin.bottom
                         // (the remaining distance from content top to margin-box bottom).
                         let bl = child_lb.first_baseline.unwrap_or(
@@ -681,6 +682,7 @@ impl LinePacker {
                     *inline_size,
                     *inline_size,
                     *block_size,
+                    *entity,
                     *entity,
                     containing_inline_size,
                     true,
@@ -730,6 +732,7 @@ impl LinePacker {
         trimmed_width: f32,
         block_advance: f32,
         entity: Entity,
+        box_element: Entity,
         containing_inline_size: f32,
         contributes_content: bool,
         member: FlowMember<'_>,
@@ -753,11 +756,11 @@ impl LinePacker {
         }
         self.current_line_last_hang += (full_width - trimmed_width).max(0.0);
 
-        if entity != self.parent_entity {
+        if box_element != self.parent_entity {
             // Collect tentatively for the current line; flush_line commits these into
             // entity_bounds only if the line has rendered content (else discards them).
             self.current_line_entity_rects.push((
-                entity,
+                box_element,
                 InlineLineRect {
                     ordinal: self.line_boxes.len(),
                     inline_start: seg_inline_start.min(self.current_inline),

@@ -25,7 +25,6 @@ After this program the end of loading is a sequence of tasks (HTML §13.2.7 step
 | `window.open` and `location` called in a frame (the shell takes those requests only from the top document's runtime); a named target resolved inside the call | `#11-browsing-context-model-window-open-postmessage` |
 | A blocked `_top` from `window.open`: HTML throws "SecurityError" (§7.2.2.1 step 16.1, *navigate* step 6.2.1) | `#11-window-open-blocked-navigation-returns-null` |
 | Step 8.4, the ServiceWorkerContainer's client message queue | `#11-sw-client-postmessage-inbound` |
-| A 204 answer makes no document in HTML (*finalize* step 3) | `#11-navigation-no-content-answer-makes-a-document`, a small PR right after L3 |
 | Steps 1–3, 5, 6 (the parser's own state), 12 (printing); 8.1, 8.3, 11.4, 11.8, 11.13 (timing: no interface reads it); 8.5, 11.6, 11.7 (WebDriver BiDi); §7.5.8 step 5 (no container but `iframe` exists) | none |
 
 ## §1. Where things live
@@ -166,8 +165,7 @@ Between the tasks the loop runs what it runs today. A navigation or a cross-docu
 3. The first scan stays after all parser scripts: right for a script before the frame, wrong for one after it, until `#11-parser-blocking-script-execution`.
 4. A document fetch blocks the content thread (`#11-navigation-fetch-blocks-content-thread`).
 5. `window.open('/x', 'name'); location.href = '/y'` in one handler while loading, with no frame of that name: HTML consumes in the call and replaces. Here a miss is known when the shell routes the open, so the second call still pushes.
-6. A frame whose answer is a 204 gets a document, a report and an element `load` (§0).
-7. A blocked `_top` returns null (§0).
+6. A blocked `_top` returns null (§0).
 
 ## §6. The PRs
 

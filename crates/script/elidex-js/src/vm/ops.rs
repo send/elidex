@@ -623,6 +623,18 @@ impl VmInner {
         iter_val: JsValue,
         next_fn: JsValue,
     ) -> Result<Option<JsValue>, VmError> {
+        self.iter_step_with_method(iter_val, next_fn, true)
+    }
+
+    /// [`Self::iter_next_with_method`], or with `read_value` false the
+    /// §7.4.9 IteratorStep alone: `value` is not read, and a step that is not
+    /// done yields undefined.
+    pub(super) fn iter_step_with_method(
+        &mut self,
+        iter_val: JsValue,
+        next_fn: JsValue,
+        read_value: bool,
+    ) -> Result<Option<JsValue>, VmError> {
         let result = self.call_value(next_fn, iter_val, &[])?;
         let JsValue::Object(result_id) = result else {
             return Err(VmError::type_error("iterator.next() must return an object"));
@@ -634,6 +646,9 @@ impl VmInner {
         let done = frame.get_property_value(result_id, done_key)?;
         if to_boolean(&frame, done) {
             return Ok(None);
+        }
+        if !read_value {
+            return Ok(Some(JsValue::Undefined));
         }
         let value_key = PropertyKey::String(frame.well_known.value);
         let value = frame.get_property_value(result_id, value_key)?;

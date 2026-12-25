@@ -68,6 +68,43 @@ fn ua_stylesheet_body_margin() {
 }
 
 #[test]
+fn ua_dialog_rules_follow_html_namespace_and_author_cascade() {
+    for disabled in [false, true] {
+        let (mut dom, root, _, body) = build_simple_dom();
+        if disabled {
+            dom.world_mut()
+                .insert_one(root, crate::ua::ScriptingDisabled)
+                .unwrap();
+        }
+        let dialog = dom.create_element_ownerless_fixture("dialog", Attributes::default());
+        let foreign = dom.create_element_ownerless_fixture("dialog", Attributes::default());
+        dom.world_mut().insert_one(foreign, Namespace::Svg).unwrap();
+        dom.append_child(body, dialog);
+        dom.append_child(body, foreign);
+        let viewport = Size::new(800.0, 600.0);
+        resolve_styles(&mut dom, &[], viewport);
+        assert_eq!(get_style(&dom, dialog).display, Display::None);
+        assert_eq!(get_style(&dom, foreign).display, Display::Inline);
+
+        let author = parse_stylesheet("dialog { display: flex }", Origin::Author);
+        resolve_styles(&mut dom, &[&author], viewport);
+        assert_eq!(get_style(&dom, dialog).display, Display::Flex);
+
+        dom.set_attribute(dialog, "open", "false");
+        let sheet = parse_stylesheet("body { color: red; font-size: 20px }", Origin::Author);
+        resolve_styles(&mut dom, &[&sheet], viewport);
+        let style = get_style(&dom, dialog);
+        assert_eq!(style.display, Display::Block);
+        assert_eq!(style.position, Position::Absolute);
+        assert_eq!(style.margin_left, Dimension::Auto);
+        assert_eq!(style.border_top.style, BorderStyle::Solid);
+        assert_eq!(style.padding.top, Dimension::Length(20.0));
+        assert_eq!(style.background_color, CssColor::WHITE);
+        assert_eq!(style.color, CssColor::BLACK);
+    }
+}
+
+#[test]
 fn inherit_keyword() {
     let (mut dom, _root, _html, body) = build_simple_dom();
     let div = dom.create_element_ownerless_fixture("div", Attributes::default());

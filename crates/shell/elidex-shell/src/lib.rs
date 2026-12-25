@@ -659,25 +659,6 @@ impl PipelineResult {
         }
     }
 
-    /// Release this document's browsing-context-scoped resources (force-close
-    /// WS/SSE connections + terminate dedicated workers) at a document-
-    /// destruction boundary — shutdown / cross-document navigation / pipeline
-    /// replacement. Bracketless: `HostDriver::teardown_document` manages its own
-    /// bind/unbind (it is terminal, not a per-turn deliver helper). Idempotent.
-    #[allow(unsafe_code)]
-    pub fn teardown_document(&mut self) {
-        self.clear_document_animations();
-        self.bind_layout_reader();
-        let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
-        // SAFETY: `ctx` borrows `self.session` / `self.dom` exclusively for this
-        // call and nothing else accesses them meanwhile — the `with_bound`
-        // unaliased contract, upheld here because the call is synchronous and
-        // terminal.
-        unsafe {
-            self.runtime.teardown_document(&mut ctx);
-        }
-    }
-
     /// Advance the network/event-loop turn for THIS document, in ONE batch
     /// bracket (§4.1): settle resolved `fetch()` promises, dispatch
     /// `WebSocket` / `EventSource` messages, and run a microtask checkpoint —
