@@ -581,7 +581,8 @@ test callers change their calls; §4.4 names the ones that also change how they 
     → exactly one hit is a write, the `mem::replace` in `DispatcherTake::open`; every other hit is a pattern. At
     `5859c86b2`: 4 lines, all in `dom/mod.rs` (`:271`, `:293` the write, `:295`, `:413`).
   - **C-3, no window restores by hand.** `git grep -n -w set_mutation_dispatcher --` the four window files
-    (`tree/teardown.rs`, `elidex-html-parser/src/lib.rs`, `tree_builder/mod.rs`, `inert_document.rs`) → **0** lines.
+    (`tree/teardown.rs`, `elidex-html-parser/src/lib.rs`, `tree_builder/mod.rs`, `inert_document.rs`) → **0** lines outside test
+    modules (U-8's module in `inert_document.rs` installs a dispatcher).
     At `5859c86b2`: 4 lines (`teardown.rs:311`, `lib.rs:227`, `tree_builder/mod.rs:277`, `inert_document.rs:212`).
   - **C-4, the flags.** `git grep -n -w -E 'version_propagation_suppressed|focus_clear_suppressed' -- crates ':!crates/core/elidex-ecs/src/dom/tests'`
     → every hit is the field, its doc, the constructor, a read, or inside `TeardownWindow::open` /
