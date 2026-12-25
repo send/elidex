@@ -6,19 +6,18 @@ use crate::{build_pipeline_interactive, re_render};
 use elidex_ecs::PseudoElementMarker;
 use elidex_plugin::{EdgeSizes, PageGeometry, Size};
 
-fn eval(p: &mut PipelineResult, source: &str) {
+pub(super) fn eval(p: &mut PipelineResult, source: &str) {
     let result = p.eval_script(source);
-    assert!(result.error.is_none(), "{:?}", result.error);
+    assert!(result.error.is_none(), "{source}: {:?}", result.error);
 }
+
+pub(super) const READ: &str = "void getComputedStyle(document.getElementById('x')).width";
 
 fn read(p: &mut PipelineResult) {
-    eval(
-        p,
-        "void getComputedStyle(document.getElementById('x')).width",
-    );
+    eval(p, READ);
 }
 
-fn x(p: &PipelineResult) -> Entity {
+pub(super) fn x(p: &PipelineResult) -> Entity {
     p.dom.find_by_id(p.document, "x").unwrap()
 }
 
@@ -27,10 +26,14 @@ fn generated_page(html: &str) -> PipelineResult {
 }
 
 /// The generated nodes in the world, and whether each has a parent.
-fn generated(dom: &EcsDom) -> Vec<bool> {
+pub(super) fn generated(dom: &EcsDom) -> Vec<bool> {
     let mut query = dom.world().query::<(Entity, &PseudoElementMarker)>();
-    let nodes = query.iter().map(|(e, _)| dom.get_parent(e).is_some());
-    nodes.collect()
+    let mut nodes: Vec<_> = query
+        .iter()
+        .map(|(e, _)| dom.get_parent(e).is_some())
+        .collect();
+    nodes.sort_unstable();
+    nodes
 }
 
 /// G1, the read: script removes a generated node, which no authored revision counts.
@@ -69,9 +72,11 @@ fn the_check_leaves_detached_generated_nodes_out() {
     read(&mut p);
     eval(&mut p, "document.getElementById('x').replaceChildren()");
     re_render(&mut p);
-    let mut nodes = generated(&p.dom);
-    nodes.sort_unstable();
-    assert_eq!(nodes, [false, true], "control: one detached, one new");
+    assert_eq!(
+        generated(&p.dom),
+        [false, true],
+        "control: one detached, one new"
+    );
     let passes = SCREEN_PASSES.get();
     read(&mut p);
     assert_eq!(SCREEN_PASSES.get(), passes);
@@ -84,7 +89,7 @@ fn compare_sees_each_part_of_an_observation() {
     re_render(&mut p);
     let target = x(&p);
     let seen = Seen {
-        observation: observe(&mut p.dom, p.document, target).unwrap(),
+        observation: observe(&mut p.dom, p.document, Some(target)).unwrap(),
         list: None,
     };
     assert_eq!(compare(&seen, &seen.clone()), None, "control");
@@ -129,7 +134,7 @@ fn compare_sees_the_display_list() {
     let mut p = page("red");
     re_render(&mut p);
     let target = x(&p);
-    let observation = observe(&mut p.dom, p.document, target).unwrap();
+    let observation = observe(&mut p.dom, p.document, Some(target)).unwrap();
     let seen = |list: &PipelineResult| Seen {
         observation: observation.clone(),
         list: Some(format!("{:?}", list.display_list)),

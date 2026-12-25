@@ -1,5 +1,12 @@
 //! One publication path for initial layout, frames and synchronous reads.
-//! A frame always runs. A read can reuse only a stable, completed pass.
+//! Style and layout run again only when an input changed: a read or a frame can use a
+//! stable, completed pass. A frame needs a pass that a frame made, because only a frame
+//! starts transitions and animations.
+//!
+//! No later step repairs a missed input. A value that style or layout reads, and that
+//! neither advances a compared revision nor has a row in [`Inputs`], stays wrong on the
+//! screen until something else changes. In tests, `check` runs the full pass on every
+//! reuse and compares.
 use super::{
     screen_cascade, screen_sheets, AnimationEngine, EcsDom, EngineMode, Entity, FontDatabase,
     PipelineResult, Size, ViewportOverflow,
@@ -80,6 +87,8 @@ impl<C: Send + Sync + 'static, V: PartialEq> Snapshot<C, V> {
 
 // New component reads in selector/matching, style/walk or layout must
 // either advance authored_revision or have a row here.
+// `RenderInputs` in `task_turn.rs` asks another question (is there anything new to
+// paint?); a value belongs here only if style or layout reads it.
 struct Inputs {
     revision: u64,
     scripting_disabled: bool,
@@ -240,6 +249,8 @@ pub(super) fn unpublish(dom: &mut EcsDom) {
 
 #[cfg(test)]
 pub(crate) mod check;
+#[cfg(test)]
+mod frame_reuse_tests;
 #[cfg(test)]
 mod reuse_tests;
 #[cfg(test)]

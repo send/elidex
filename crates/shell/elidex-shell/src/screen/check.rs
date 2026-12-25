@@ -1,11 +1,12 @@
 //! The comparison check, on in every shell test: where a published pass is reused,
 //! run the pass all the same and compare what the two leave. It repairs nothing: a
 //! difference ends the process.
-use super::{EcsDom, Entity, FrameDuties, Published, ViewportOverflow};
+use super::{EcsDom, Entity, FrameDuties, PipelineResult, Published, ViewportOverflow};
 use elidex_ecs::MutationDispatcher;
 use elidex_plugin::{ComputedStyle, DomString, RenderedTextItem, Size};
 use std::cell::Cell;
 use std::io::Write as _;
+use std::sync::{atomic::AtomicU64, atomic::Ordering, Arc};
 
 thread_local! {
     static CHECK: Cell<bool> = const { Cell::new(true) };
@@ -24,6 +25,15 @@ impl Drop for CheckOff {
 
 pub(crate) fn check_off() -> CheckOff {
     CheckOff(CHECK.replace(false))
+}
+
+/// Run a test cell with the check off, then with it on.
+pub(crate) fn check_off_and_on(cell: impl Fn()) {
+    {
+        let _off = check_off();
+        cell();
+    }
+    cell();
 }
 
 pub(crate) fn enabled() -> bool {
@@ -53,7 +63,13 @@ pub(super) struct Observation {
 }
 
 /// `None` when no pass is published.
-pub(super) fn observe(dom: &mut EcsDom, document: Entity, target: Entity) -> Option<Observation> {
+///
+/// The rendered text is that of `target`.
+pub(super) fn observe(
+    dom: &mut EcsDom,
+    document: Entity,
+    target: Option<Entity>,
+) -> Option<Observation> {
     let geometry = dom.screen_geometry()?;
     let overflow = dom.world().get::<&Published>(document).ok()?.overflow;
     let mut nodes = Vec::new();
@@ -91,7 +107,7 @@ pub(super) fn observe(dom: &mut EcsDom, document: Entity, target: Entity) -> Opt
             .ok()
             .map(|viewport| *viewport),
         nodes,
-        text: elidex_layout::rendered_text_items(dom, target),
+        text: target.and_then(|target| elidex_layout::rendered_text_items(dom, target)),
     })
 }
 
@@ -103,11 +119,12 @@ pub(super) struct Seen {
     pub list: Option<String>,
 }
 
+fn part<T: PartialEq + std::fmt::Debug>(name: &str, a: &T, b: &T) -> Option<String> {
+    (a != b).then(|| format!("{name}: reused {a:?}, full pass {b:?}"))
+}
+
 /// The first difference between two sides.
 pub(super) fn compare(expected: &Seen, actual: &Seen) -> Option<String> {
-    fn part<T: PartialEq + std::fmt::Debug>(name: &str, a: &T, b: &T) -> Option<String> {
-        (a != b).then(|| format!("{name}: reused {a:?}, full pass {b:?}"))
-    }
     let (a, b) = (&expected.observation, &actual.observation);
     part("viewport overflow", &a.overflow, &b.overflow)
         .or_else(|| part("content extent", &a.extent, &b.extent))
@@ -140,7 +157,7 @@ pub(crate) struct Rerun {
 }
 
 impl Rerun {
-    pub(crate) fn start(dom: &mut EcsDom, document: Entity, target: Entity) -> Self {
+    pub(crate) fn start(dom: &mut EcsDom, document: Entity, target: Option<Entity>) -> Self {
         let duties = dom
             .world()
             .get::<&Published>(document)
@@ -163,29 +180,63 @@ impl Rerun {
         self.duties
     }
 
-    pub(crate) fn finish(self, dom: &mut EcsDom, document: Entity, target: Entity) {
+    pub(crate) fn finish(self, dom: &mut EcsDom, document: Entity, target: Option<Entity>) {
+        stop_on(self.difference(dom, document, target, None));
+    }
+
+    fn difference(
+        self,
+        dom: &mut EcsDom,
+        document: Entity,
+        target: Option<Entity>,
+        list: Option<String>,
+    ) -> Option<String> {
         if let Some(dispatcher) = self.dispatcher {
             dom.set_mutation_dispatcher(dispatcher);
         }
         SCREEN_PASSES.set(self.passes);
-        let difference = match observe(dom, document, target) {
-            Some(observation) => compare(
-                &self.expected,
-                &Seen {
-                    observation,
-                    list: None,
-                },
-            ),
+        match observe(dom, document, target) {
+            Some(observation) => compare(&self.expected, &Seen { observation, list }),
             None => Some("the full pass published nothing".into()),
-        };
-        if let Some(difference) = difference {
-            // An abort, not a panic: a panic is lost on a thread that is only joined.
-            // `std::io::stderr` is not captured by the test harness.
-            let _ = writeln!(
-                std::io::stderr(),
-                "stale screen reuse for {target:?}: {difference}"
-            );
-            std::process::abort();
         }
+    }
+}
+
+/// The check of a frame that reused a pass, after its display list is built. An effect
+/// that the full pass starts shows as a pass that publishes nothing.
+pub(crate) fn rerun_frame(page: &mut PipelineResult) {
+    let document = page.document;
+    let target = page
+        .dom
+        .children_iter(document)
+        .find(|&child| page.dom.is_element(child));
+    let mut rerun = Rerun::start(&mut page.dom, document, target);
+    rerun.expected.list = Some(format!("{:?}", page.display_list));
+    let overflow = page.viewport_overflow;
+    let events = page.pending_animation_events();
+    // A number of its own, so the shared one does not move.
+    let number = AtomicU64::new(page.transition_generation.load(Ordering::Relaxed));
+    let shared = std::mem::replace(&mut page.transition_generation, Arc::new(number));
+    crate::style_and_layout(page);
+    page.transition_generation = shared;
+    page.display_list = crate::display_list(page);
+    let list = Some(format!("{:?}", page.display_list));
+    stop_on(
+        rerun
+            .difference(&mut page.dom, document, target, list)
+            .or_else(|| part("frame overflow", &overflow, &page.viewport_overflow))
+            .or_else(|| {
+                let after = page.pending_animation_events();
+                part("animation events", &events, &after)
+            }),
+    );
+}
+
+fn stop_on(difference: Option<String>) {
+    if let Some(difference) = difference {
+        // An abort, not a panic: a panic is lost on a thread that is only joined.
+        // `std::io::stderr` is not captured by the test harness.
+        let _ = writeln!(std::io::stderr(), "stale screen reuse: {difference}");
+        std::process::abort();
     }
 }

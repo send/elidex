@@ -367,9 +367,9 @@ impl ScreenRead {
         #[cfg(test)]
         if reused && screen::check::enabled() {
             let document = self.screen.document;
-            let rerun = screen::check::Rerun::start(dom, document, target);
+            let rerun = screen::check::Rerun::start(dom, document, Some(target));
             self.run_pass(dom, rerun.duties());
-            rerun.finish(dom, document, target);
+            rerun.finish(dom, document, Some(target));
         }
     }
 
@@ -736,9 +736,10 @@ impl PipelineResult {
     }
 }
 
-/// Re-render after DOM changes: re-resolve styles, re-layout, and rebuild display list.
+/// Re-render after DOM changes: re-resolve styles and re-layout, unless the published
+/// pass still holds ([`Screen::current`]), and rebuild the display list.
 ///
-/// Includes transition detection: saves old computed values for entities with
+/// A pass includes transition detection: saves old computed values for entities with
 /// `AnimStyle`, re-resolves styles, compares old vs new values to detect
 /// transitions, updates the target’s `ActiveAnimations`, and applies animated
 /// values to `ComputedStyle` before layout.
@@ -819,14 +820,25 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     // Listener JS running mid-render → `#11-fixup-author-js-render-phase`.
     crate::content::focus::focus_fixup(result);
 
-    style_and_layout(result);
+    let reused = Screen::from(&*result).current(&result.dom, FrameDuties::Done);
+    if !reused {
+        style_and_layout(result);
+    }
+    result.display_list = display_list(result);
+    #[cfg(test)]
+    if reused && screen::check::enabled() {
+        screen::check::rerun_frame(result);
+    }
+}
 
-    result.display_list = build_display_list_with_scroll(
-        &result.dom,
-        &result.font_db,
-        result.caret_visible,
-        result.scroll_offset,
-    );
+/// The display list of the page as style and layout left it.
+fn display_list(page: &PipelineResult) -> DisplayList {
+    build_display_list_with_scroll(
+        &page.dom,
+        &page.font_db,
+        page.caret_visible,
+        page.scroll_offset,
+    )
 }
 
 /// The style and layout of one frame, from the transition baseline to the published
