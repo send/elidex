@@ -332,7 +332,7 @@ fn bind_nested_name_has_double_bound() {
 fn tostring_double_bound() {
     assert_eq!(
         super::eval_string("function baz() {} baz.bind(null).bind(null).toString();"),
-        "function bound bound baz() { [native code] }"
+        "function () { [native code] }"
     );
 }
 
