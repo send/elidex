@@ -62,6 +62,18 @@ pub enum AutoRepeatMode {
     AutoFit,
 }
 
+/// What decides how often an auto-repeat section repeats on one axis (CSS Grid 2 §7.2.3.2).
+/// The size is that of the content box; percentage tracks are counted against it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TrackRepeat {
+    /// A definite preferred or maximum size: the largest number of repetitions that fits it.
+    Fits(f32),
+    /// Only a definite minimum size: the smallest number of repetitions that fulfils it.
+    Fulfils(f32),
+    /// No definite size: one repetition.
+    Once,
+}
+
 /// A section of tracks paired with their boundary line names.
 ///
 /// `line_names[i]` contains the names for the line *before* `tracks[i]`.
@@ -157,12 +169,11 @@ impl GridTrackList {
         }
     }
 
-    /// Expand the track list into a flat `Vec<TrackSize>` given the available
-    /// space on this axis. For `Explicit`, returns the tracks as-is.
-    /// For `AutoRepeat`, computes the repeat count from available space.
+    /// Expand the track list into a flat `Vec<TrackSize>`. For `Explicit`, returns the
+    /// tracks as-is. For `AutoRepeat`, `space` and `gap` decide the number of repetitions.
     #[must_use]
-    pub fn expand(&self, available: f32, gap: f32) -> Vec<TrackSize> {
-        self.expand_with_names(available, gap).tracks
+    pub fn expand(&self, space: TrackRepeat, gap: f32) -> Vec<TrackSize> {
+        self.expand_with_names(space, gap).tracks
     }
 
     /// Expand the track list into a `TrackSection` with both tracks and line names.
@@ -170,7 +181,7 @@ impl GridTrackList {
     /// For `AutoRepeat`, repetition boundary line names are merged:
     /// e.g. `repeat(auto-fill, [a] 200px [b])` × 3 → `[a], [b a], [b a], [b]`.
     #[must_use]
-    pub fn expand_with_names(&self, available: f32, gap: f32) -> TrackSection {
+    pub fn expand_with_names(&self, space: TrackRepeat, gap: f32) -> TrackSection {
         match self {
             Self::Explicit(s) => s.clone(),
             // Subgrid: no own tracks — return empty section (parent provides tracks).
@@ -186,7 +197,7 @@ impl GridTrackList {
                     &before.tracks,
                     &pattern.tracks,
                     &after.tracks,
-                    available,
+                    space,
                     gap,
                 );
                 let total_tracks =
@@ -224,7 +235,11 @@ impl GridTrackList {
     /// Returns the range of track indices that belong to the auto-repeat section
     /// after expansion. `None` for `Explicit` and `Subgrid`.
     #[must_use]
-    pub fn auto_repeat_range(&self, available: f32, gap: f32) -> Option<std::ops::Range<usize>> {
+    pub fn auto_repeat_range(
+        &self,
+        space: TrackRepeat,
+        gap: f32,
+    ) -> Option<std::ops::Range<usize>> {
         match self {
             Self::Explicit(_) | Self::Subgrid { .. } => None,
             Self::AutoRepeat(repeat) => {
@@ -238,7 +253,7 @@ impl GridTrackList {
                     &before.tracks,
                     &pattern.tracks,
                     &after.tracks,
-                    available,
+                    space,
                     gap,
                 );
                 let start = before.tracks.len();
@@ -282,19 +297,26 @@ fn append_section_names(
     }
 }
 
-/// Compute the number of auto-repeat repetitions that fit in the available space.
+/// The number of repetitions of an auto-repeat section (CSS Grid 2 §7.2.3.2), 1 to 10,000.
 ///
-/// CSS Grid Level 1 §7.2.3.2: The repeat count is the largest integer N such that
-/// `fixed_space + N * pattern_space + (total_tracks - 1) * gap <= available`
-/// where `total_tracks = before.len() + N * pattern.len() + after.len()`.
-/// Minimum 1 repetition.
+/// `Fits`: `fixed_space + N * pattern_space + (total_tracks - 1) * gap <= available`
+/// (`Fulfils`: `>=`), where `total_tracks = before.len() + N * pattern.len() + after.len()`.
+///
+/// Against a division by zero the specification floors the track size at a value that the UA
+/// chooses. Here nothing is floored: a pattern of size 0 repeats once, and the cap at the end
+/// bounds the number for a very small one.
 fn compute_auto_repeat_count(
     before: &[TrackSize],
     pattern: &[TrackSize],
     after: &[TrackSize],
-    available: f32,
+    space: TrackRepeat,
     gap: f32,
 ) -> usize {
+    /// In repetitions: a size summed up from N of them gives N only up to rounding.
+    const TOLERANCE: f32 = 1e-4;
+    let (TrackRepeat::Fits(available) | TrackRepeat::Fulfils(available)) = space else {
+        return 1;
+    };
     if pattern.is_empty() {
         return 1;
     }
@@ -341,9 +363,14 @@ fn compute_auto_repeat_count(
         return 1;
     }
 
+    let repetitions = remaining / per_repetition;
+    let count = if matches!(space, TrackRepeat::Fulfils(_)) {
+        (repetitions - TOLERANCE).ceil()
+    } else {
+        (repetitions + TOLERANCE).floor()
+    };
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let count = (remaining / per_repetition).floor() as usize;
-    count.clamp(1, 10_000)
+    (count as usize).clamp(1, 10_000)
 }
 
 impl TrackBreadth {
@@ -372,13 +399,15 @@ impl TrackSize {
     }
 }
 
-/// CSS Grid 2 §7.2.3.2 counts repetitions using the definite maximum or minimum.
+/// CSS Grid 2 §7.2.3.2 counts a track with its maximum or minimum, whichever is definite, and
+/// with the larger one where both are.
 fn track_size_fixed_contribution(ts: &TrackSize, available: f32) -> f32 {
     match ts {
         TrackSize::FitContent(cap) => cap.used_value(Some(available)),
-        TrackSize::MinMax(min, max) => max
-            .fixed_size(available)
-            .or_else(|| min.fixed_size(available)),
+        TrackSize::MinMax(min, max) => [min, max]
+            .into_iter()
+            .filter_map(|breadth| breadth.fixed_size(available))
+            .reduce(f32::max),
         _ => ts.fixed_size(available),
     }
     .unwrap_or_default()
@@ -623,7 +652,7 @@ mod tests {
         };
         let track_list = GridTrackList::Explicit(section);
         // expand_with_names with a large available space
-        let expanded = track_list.expand_with_names(1000.0, 0.0);
+        let expanded = track_list.expand_with_names(TrackRepeat::Fits(1000.0), 0.0);
         assert_eq!(expanded.tracks.len(), 2, "should have 2 expanded tracks");
         assert_eq!(
             expanded.line_names.len(),
@@ -633,6 +662,91 @@ mod tests {
         assert_eq!(expanded.line_names[0], vec!["start".to_string()]);
         assert_eq!(expanded.line_names[1], vec!["mid".to_string()]);
         assert_eq!(expanded.line_names[2], vec!["end".to_string()]);
+    }
+
+    // ---------------------------------------------------------------------------
+    // Auto-repeat tests (CSS Grid 2 §7.2.3.2)
+    // ---------------------------------------------------------------------------
+
+    use TrackRepeat::{Fits, Fulfils, Once};
+
+    fn px(size: f32) -> TrackSize {
+        TrackSize::Length(size)
+    }
+
+    fn minmax(min: TrackBreadth, max: TrackBreadth) -> TrackSize {
+        TrackSize::MinMax(Box::new(min), Box::new(max))
+    }
+
+    #[test]
+    fn auto_repeat_count_fits_or_fulfils() {
+        for (space, gap, count) in [
+            // n tracks take 30n - 10.
+            (Fits(100.), 10., 3),
+            (Fits(110.), 10., 4),
+            (Fits(5.), 10., 1),
+            (Fits(0.), 10., 1),
+            (Fulfils(100.), 10., 4),
+            (Fulfils(110.), 10., 4),
+            (Fulfils(111.), 10., 5),
+            (Fulfils(5.), 10., 1),
+            (Once, 10., 1),
+            (Fulfils(100.), 0., 5),
+        ] {
+            let got = compute_auto_repeat_count(&[], &[px(20.)], &[], space, gap);
+            assert_eq!(got, count, "{space:?}, gap {gap}");
+        }
+    }
+
+    #[test]
+    fn auto_repeat_count_leaves_room_for_the_other_tracks() {
+        // 10 and 30 beside n patterns of 20 and 5, gap 10: 50 + 45n.
+        let count = |space| {
+            compute_auto_repeat_count(&[px(10.)], &[px(20.), px(5.)], &[px(30.)], space, 10.)
+        };
+        assert_eq!(count(Fits(184.)), 2);
+        assert_eq!(count(Fits(185.)), 3);
+        assert_eq!(count(Fulfils(185.)), 3);
+        assert_eq!(count(Fulfils(186.)), 4);
+    }
+
+    #[test]
+    fn auto_repeat_count_survives_the_rounding_of_a_sum() {
+        for size in [33.3_f32, 0.1, 7.7] {
+            for n in [1_u8, 3, 7, 100] {
+                let sum: f32 = (0..n).map(|_| size).sum();
+                for space in [Fits(sum), Fulfils(sum)] {
+                    let got = compute_auto_repeat_count(&[], &[px(size)], &[], space, 0.);
+                    assert_eq!(got, usize::from(n), "{space:?}, tracks of {size}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn auto_repeat_count_is_bounded() {
+        for space in [Fits(100.), Fulfils(100.)] {
+            for (size, gap, count) in [(0., 0., 1), (0., 10., 1), (0.001, 0., 10_000)] {
+                let got = compute_auto_repeat_count(&[], &[px(size)], &[], space, gap);
+                assert_eq!(got, count, "{space:?}, tracks of {size}, gap {gap}");
+            }
+        }
+    }
+
+    #[test]
+    fn auto_repeat_counts_minmax_with_the_larger_definite_function() {
+        use TrackBreadth::{Auto, Fr, Length, Percentage};
+        for (track, count) in [
+            (minmax(Length(20.), Length(50.)), 2),
+            (minmax(Length(50.), Length(20.)), 2),
+            (minmax(Percentage(50.), Length(20.)), 2),
+            (minmax(Length(25.), Fr(1.)), 4),
+            (minmax(Auto, Length(25.)), 4),
+        ] {
+            let got =
+                compute_auto_repeat_count(&[], std::slice::from_ref(&track), &[], Fits(100.), 0.);
+            assert_eq!(got, count, "{track:?}");
+        }
     }
 
     // ---------------------------------------------------------------------------

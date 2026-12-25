@@ -101,11 +101,13 @@ fn fit_content_caps_reach_both_track_axes() {
         ] {
             let (page, shown) = super::build(&format!("G;height:200px;{css}{{}}"));
             let style = page.dom.world().get::<&ComputedStyle>(shown[0]).unwrap();
+            // The list is explicit: no size is read.
+            let space = elidex_plugin::TrackRepeat::Once;
             let sizes = match (rows, implicit) {
                 (true, true) => style.grid_auto_rows.clone(),
                 (false, true) => style.grid_auto_columns.clone(),
-                (true, false) => style.grid_template_rows.expand(200., 0.),
-                (false, false) => style.grid_template_columns.expand(300., 0.),
+                (true, false) => style.grid_template_rows.expand(space, 0.),
+                (false, false) => style.grid_template_columns.expand(space, 0.),
             };
             assert_eq!(sizes, vec![TrackSize::FitContent(limit.clone())], "{css}");
         }

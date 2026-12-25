@@ -52,8 +52,8 @@ pub use computed_style::{
     ListStylePosition, ListStyleType, MarginBoxContent, MulticolInfo, NamedPageSize, Overflow,
     PageGeometry, PageSelector, PointerEvents, Position, PreparedPage, PreparedPages, TableLayout,
     TextAlign, TextDecorationLine, TextDecorationStyle, TextOrientation, TextTransform,
-    TrackBreadth, TrackSection, TrackSize, UnicodeBidi, VerticalAlign, ViewportOverflow,
-    Visibility, WhiteSpace, WritingMode,
+    TrackBreadth, TrackRepeat, TrackSection, TrackSize, UnicodeBidi, VerticalAlign,
+    ViewportOverflow, Visibility, WhiteSpace, WritingMode,
 };
 pub use dom_string::DomString;
 pub use error::ParseError;

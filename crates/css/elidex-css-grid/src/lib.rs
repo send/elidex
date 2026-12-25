@@ -598,10 +598,11 @@ mod tests {
         assert!(subgrid.is_subgrid());
         assert!(!subgrid.is_empty());
         // expand returns empty TrackSection (parent provides tracks)
-        let expanded = subgrid.expand_with_names(1000.0, 10.0);
+        let space = elidex_plugin::TrackRepeat::Fits(1000.0);
+        let expanded = subgrid.expand_with_names(space, 10.0);
         assert!(expanded.tracks.is_empty());
         assert!(!subgrid.is_auto_fit());
-        assert!(subgrid.auto_repeat_range(1000.0, 10.0).is_none());
+        assert!(subgrid.auto_repeat_range(space, 10.0).is_none());
     }
 
     #[test]
