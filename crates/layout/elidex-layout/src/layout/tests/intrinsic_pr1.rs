@@ -76,6 +76,7 @@ fn env(fonts: &FontDatabase) -> elidex_layout_block::LayoutEnv<'_> {
         layout_generation: 0,
         is_probe: false,
         no_probe: false,
+        measures_cell: false,
     }
 }
 

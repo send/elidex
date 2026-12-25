@@ -696,3 +696,75 @@ fn a_registered_context_meets_no_second_world() {
         bind_vm(&mut vm, &mut session, &mut second, second_doc);
     }
 }
+
+// Web IDL §3.2.15. Sharing an entity does not implement Element.
+#[test]
+fn context_wrapper_is_not_an_adjacent_element() {
+    with_vm(|vm, _| {
+        assert!(eval_bool(
+            vm,
+            r"
+            var c = document.createElement('canvas'), ctx = c.getContext('2d');
+            var p = document.createElement('div'), rejected = false;
+            try { p.insertAdjacentElement('beforeend', ctx); }
+            catch (e) { rejected = e instanceof TypeError; }
+            rejected && c.parentNode === null && p.insertAdjacentElement('beforeend', c) === c
+        "
+        ));
+    });
+}
+
+// Web IDL §3.2.25. The (Node or DOMString) union takes its string arm.
+#[test]
+fn context_wrapper_appends_as_text() {
+    with_vm(|vm, _| {
+        assert!(eval_bool(
+            vm,
+            r"
+            var c = document.createElement('canvas'), ctx = c.getContext('2d');
+            var p = document.createElement('div'), calls = 0;
+            ctx.toString = function() { calls++; return 'text'; };
+            p.append(ctx);
+            calls === 1 && p.firstChild.nodeType === 3 && p.textContent === 'text' &&
+                c.parentNode === null
+        "
+        ));
+    });
+}
+
+#[test]
+fn context_wrapper_does_not_subscribe_its_canvas() {
+    with_vm(|vm, _| {
+        assert!(eval_bool(
+            vm,
+            r"
+            var c = document.createElement('canvas'), ctx = c.getContext('2d');
+            var seen = '';
+            c.addEventListener.call(ctx, 'probe', function(){ seen += 'context'; });
+            c.addEventListener('probe', function(){ seen += 'canvas'; });
+            c.dispatchEvent(new Event('probe'));
+            seen === 'canvas'
+        "
+        ));
+    });
+}
+
+#[test]
+fn context_wrapper_offscreen_canvas_is_the_event_target() {
+    // HTML §4.12.5.3: OffscreenCanvas implements EventTarget.
+    with_vm(|vm, _| {
+        assert!(eval_bool(
+            vm,
+            r"
+            var canvas = new OffscreenCanvas(1, 1), ctx = canvas.getContext('2d');
+            var seen = '';
+            canvas.addEventListener('probe', function(){ seen += 'canvas'; });
+            canvas.addEventListener.call(ctx, 'probe', function(){ seen += 'context'; });
+            canvas.dispatchEvent.call(ctx, new Event('probe'));
+            var ignored = seen === '';
+            canvas.dispatchEvent(new Event('probe'));
+            ignored && seen === 'canvas'
+        "
+        ));
+    });
+}

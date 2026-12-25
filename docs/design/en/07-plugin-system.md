@@ -169,7 +169,7 @@ The dual-dispatch pattern applies uniformly to every extensible layer in elidex:
 | Layout Algorithms | Block, Flex, Grid, Table layout | Experimental layout models |
 | Network | HTTP loader, cache, file:// loader | Ad blockers, DevTools logger, privacy filters, API mocking |
 | DOM API | Living Standard methods (querySelector, MutationObserver, ...) | Legacy DOM shims (live collections, document.write, attachEvent) |
-| ECMAScript | ES2020+ core (let/const, class, async/await, modules) | Annex B semantics, var quirks, sloppy eval |
+| ECMAScript | ES2020+ core (let/const, class, async/await, modules) | Annex B semantics, assignment to an undeclared name, this coercion, mapped arguments, with, non-strict eval (with its var declarations), function hoisting in blocks |
 | Parser Recovery | Rule-based error recovery patterns | LLM fallback (extension point in design, currently paused) |
 
 This uniformity means a single elidex-plugin crate, a single proc macro, and a single mental model for all contributors and extension authors, regardless of which layer they are working on.
@@ -196,7 +196,7 @@ pub enum DomSpecLevel {
 // ECMAScript — per-feature classification (defined in Chapter 14)
 pub enum EsSpecLevel {
     Modern,          // ES2020+: let/const, class, async/await, modules, ...
-    LegacySemantics, // var hoisting, sloppy mode, ...
+    LegacySemantics, // assignment to an undeclared name, this coercion, mapped arguments, with, ...
     AnnexB,          // HTML comments in JS, Object.prototype.__proto__ accessor, ...
 }
 

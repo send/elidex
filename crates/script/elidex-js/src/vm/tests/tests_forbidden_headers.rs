@@ -192,7 +192,7 @@ fn fetch_url_input_init_headers_drop_forbidden_names() {
     // The URL-input fetch path does not allocate a companion
     // Headers — the entries snapshot bypasses the Request guard
     // path.  Forbidden filtering happens at snapshot time inside
-    // `parse_init_overrides`.  Verified via the broker's
+    // `prepare_request`.  Verified via the broker's
     // recorded-requests log.
     let url = url::Url::parse("http://example.com/api").expect("valid");
     let (mut vm, handle) = mock_vm(vec![(url.clone(), Ok(ok_response(url.as_str())))]);

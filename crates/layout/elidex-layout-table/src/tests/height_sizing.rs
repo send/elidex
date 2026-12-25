@@ -4,12 +4,12 @@ use super::*;
 use elidex_plugin::{BorderSide, BorderStyle, Dimension};
 
 // ---------------------------------------------------------------------------
-// Height redistribution (CSS 2.1 §17.5.3)
+// Height redistribution (CSS Tables 3 §3.10.5)
 // ---------------------------------------------------------------------------
 
 #[test]
-fn height_redistribution_proportional() {
-    // Table with explicit height > content height -> surplus distributed proportionally.
+fn height_redistribution_equal_rows() {
+    // Table with explicit height > content height -> the rest goes to the rows in equal parts.
     let (mut dom, table, _cells) = create_simple_table(
         2,
         1,
@@ -20,7 +20,7 @@ fn height_redistribution_proportional() {
         },
     );
     // Row 0 cell: 20px, Row 1 cell: 20px. Content height ~ 40 + spacing.
-    // Explicit height 200 -> surplus distributed.
+    // Explicit height 200 -> the rest is shared.
     let font_db = FontDatabase::new();
     do_layout_table(
         &mut dom,

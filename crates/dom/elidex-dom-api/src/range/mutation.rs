@@ -6,7 +6,9 @@ use elidex_script_session::{
     apply_append_child, apply_insert_before, apply_remove_child, apply_replace_data, MutationRecord,
 };
 
-use super::{compare_points, next_in_preorder_global, node_length, Range};
+use super::{
+    children_between_offsets, compare_points, next_in_preorder_global, node_length, Range,
+};
 use crate::element::tree::extend_text_units;
 
 impl Range {
@@ -26,8 +28,12 @@ impl Range {
             }
             // Non-text container: collect text from children in range.
             let mut result = Vec::new();
-            let children: Vec<_> = dom.children_iter(self.start_container).collect();
-            for &child in &children[self.start_offset..self.end_offset.min(children.len())] {
+            for child in children_between_offsets(
+                self.start_container,
+                self.start_offset,
+                self.end_offset,
+                dom,
+            ) {
                 extend_text_units(child, dom, &mut result);
             }
             return DomString::from_units(result);
@@ -81,14 +87,13 @@ impl Range {
     /// - root clause: for a walk that starts in the light tree, the preorder
     ///   candidate walk's two child steps (`next_in_preorder_global`) stay in
     ///   the node tree, so a shadow tree's nodes are never candidates reached
-    ///   by descent. The walk's upward step is unchanged (it climbs from a
-    ///   shadow root to its host: `#11-shadow-root-is-a-tree-root`), so a walk
-    ///   that starts inside a shadow tree is not covered by the walk; the
-    ///   `compare_points` test below excludes those candidates only through
-    ///   position order, which today counts the stored shadow root among the
-    ///   host's children (`child_index_in_ancestor`, D13 (a):
-    ///   `#11-range-compare-points-shadow-index`), so this holds only until
-    ///   that slot changes the count;
+    ///   by descent. The walk can climb from a shadow root to its host
+    ///   (`#11-shadow-root-is-a-tree-root`). With both endpoints in that
+    ///   shadow tree and complete ancestor chains, it can then visit later
+    ///   siblings and their descendants, never the host or an ancestor.
+    ///   Neither an outside candidate nor the end container is an ancestor
+    ///   of the other. Thus `compare_points` uses tree order, which places
+    ///   the candidate after the end regardless of the host's child indices.
     /// - position clauses: the canonical `compare_points` test below. The walk
     ///   is only an over-approximation of these — it includes nodes *outside*
     ///   the range (e.g. children before an element `start_offset`, Codex
@@ -184,9 +189,12 @@ impl Range {
             // Non-text container: remove children in range via the
             // record-producing `apply_remove_child` — one childList removal
             // record per child (§5.6 deleteContents step 10).
-            let children: Vec<_> = dom.children_iter(self.start_container).collect();
-            let end = self.end_offset.min(children.len());
-            for &child in &children[self.start_offset..end] {
+            for child in children_between_offsets(
+                self.start_container,
+                self.start_offset,
+                self.end_offset,
+                dom,
+            ) {
                 records.extend(apply_remove_child(dom, self.start_container, child));
             }
             self.end_offset = self.start_offset;
@@ -331,10 +339,12 @@ impl Range {
             // = original parent) + an UNOBSERVED fragment-insertion. F2: replace
             // the remove+append pair with ONE apply_append_child so
             // `capture_move_source` reads the old parent pre-move.
-            let children: Vec<_> = dom.children_iter(self.start_container).collect();
-            let end = self.end_offset.min(children.len());
-            let to_move: Vec<_> = children[self.start_offset..end].to_vec();
-            for child in to_move {
+            for child in children_between_offsets(
+                self.start_container,
+                self.start_offset,
+                self.end_offset,
+                dom,
+            ) {
                 records.extend(apply_append_child(dom, frag, child));
             }
             self.end_offset = self.start_offset;
@@ -444,7 +454,7 @@ impl Range {
             let parent = dom.get_parent(start_container)?;
             (Some(start_container), parent)
         } else {
-            let children: Vec<_> = dom.children_iter(start_container).collect();
+            let children = dom.child_list_uncapped(start_container);
             let r = children.get(start_offset).copied();
             (r, start_container)
         };
