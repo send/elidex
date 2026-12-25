@@ -1002,7 +1002,7 @@ None is a change this program makes unless the row says so.
 | a reserved node was never filled (the builder's `Unfilled`, a defect of the serializer) | `structuredClone`, `postMessage` and `put` throw the same `UnknownError` DOMException, in a release build too | VM-defined, of no step |
 | a value without end (a getter that returns a new object each time) | the clone grows with it, where the native stack ended it with a `RangeError` before S2a-1. HTML §2.7.4 has no limit. The VM has no memory limit; `#11-vm-memory-limit` receives it | changed by S2a-1 |
 | a RegExp that does not compile on deserialize (`compile_regexp`, `vm/regexp_compile.rs`: too little native stack at that point; its limit on nesting only for a source that this VM never compiled, a stored one) | `structuredClone` and `postMessage` throw its `RangeError`; before S2a-1 the matcher was copied, with no such failure. A read of IndexedDB fails the request like any deserialize failure (§4.3) | changed by S2a-1; VM-defined |
-| [[Stack]] (HTML §2.7.4 steps 18.5 and 18.6, §2.7.7 step 22.12) | the VM has no [[Stack]], so the record has no field for it; a `stack` the page set is carried in `extra` like any other property | VM-defined; receiver: §7.2 |
+| [[Stack]] (HTML §2.7.4 steps 18.5 and 18.6, §2.7.7 step 22.12) | the VM has no [[Stack]], so the record has no field for it; a `stack` the page set is carried in `extra` like any other property | VM-defined; `#11-vm-error-stack-slot` |
 | the string pool is full when a stored value is read (`into_handles`, §4.1) | the request fails with `NotReadableError` | VM-defined |
 | exposure (§2.7.7 step 23.2) | an interface is exposed when the steps table has it; exposure by secure context (CryptoKey is `[SecureContext]`) is not modelled | not covered |
 | CryptoKey's [[type]] (secret, public, private) | a field of the record, never the node's interface identifier, which is `"CryptoKey"` | as specified |
@@ -1397,7 +1397,7 @@ window arrives as a string. Each child sends or keeps the string-table form; the
 |---|---|---|---|
 | `#11-idb-binary-key` | closed by KEY | KEY | 2027-01-31 |
 | `#11-idb-structured-clone-storage` | closed by S2b; from KEY's landing it also holds the in-line and index keys of type Date and binary | S2b | 2027-01-31 |
-| `#11-structured-clone-error-record-fidelity` | closed by S2a-1, whose rewrite of the Error branch is its trigger (§4.1, §5.3). Its four points: `message`'s attributes are done; an accompanying value that cannot be cloned fails the clone by choice (§4.1); the own `name` goes to `#11-vm-native-error-prototypes`; [[Stack]] goes to the next row | S2a-1 | 2027-02-28 |
+| `#11-structured-clone-error-record-fidelity` | closed by S2a-1, whose rewrite of the Error branch is its trigger (§4.1, §5.3). Its four points: `message`'s attributes are done; an accompanying value that cannot be cloned fails the clone by choice (§4.1); the own `name` goes to `#11-vm-native-error-prototypes`; [[Stack]] goes to `#11-vm-error-stack-slot` | S2a-1 | 2027-02-28 |
 | `#11-vm-error-stack-slot` (Owner VM P4) | the VM has no [[Stack]] (HTML §2.7.4 steps 18.5 and 18.6, §2.7.7 step 22.12); the PR that gives it one adds the record's field and decides what a `stack` the page set becomes | an error object with a stack | 2027-03-31 |
 | `#11-vm-native-error-prototypes` (Owner VM P4) | its E2 deletes the hidden own `name` the deserializer defines (§4.8) | E2 | per live ledger |
 | `#11-vm-memory-limit` (Owner VM P4) | the VM has no memory limit (§4.9) | its own plan | 2027-03-31 |
