@@ -266,8 +266,9 @@ impl VmInner {
     /// (step 5.a adds it).  The key is a property key: a private name reaches
     /// here as the string of its description (step 3).  Preserve UTF-16 code
     /// units in property names and distinguish an absent Symbol description
-    /// from an empty one (step 2).  Step 1 asserts that the function has no own
-    /// `name` yet; every caller names a function it has just created.
+    /// from an empty one (step 2).  The function already has the `name` slot
+    /// it was created with, so only its value is written; every caller names a
+    /// function it has just created, before any script runs.
     fn set_function_name(
         &mut self,
         id: super::value::ObjectId,
@@ -290,18 +291,15 @@ impl VmInner {
             }
         }
         let name = self.strings.intern_utf16(&name);
-        if let ObjectKind::Function(f) = &mut self.get_object_mut(id).kind {
-            f.name = Some(name);
-        }
-        self.define_shaped_property(
+        self.write_own_property(
             id,
             PropertyKey::String(self.well_known.name),
-            PropertyValue::Data(JsValue::String(name)),
-            super::shape::PropertyAttrs {
-                configurable: true,
-                ..super::shape::PropertyAttrs::BUILTIN
-            },
-        );
+            super::value::Property::from_attrs(
+                PropertyValue::Data(JsValue::String(name)),
+                super::shape::PropertyAttrs::READONLY_CONFIGURABLE,
+            ),
+        )
+        .expect("a function object takes every property write");
     }
 
     /// The accessor property that a `get` or `set` element defines: the other

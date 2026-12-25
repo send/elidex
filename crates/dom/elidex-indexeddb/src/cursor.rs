@@ -585,7 +585,7 @@ mod tests {
     /// The entry the cursor is at is the record `id` with the index key `tag`.
     fn assert_at(cur: &IdbCursorState, tag: &str, id: i32) {
         let entry = cur.current().unwrap();
-        assert_eq!(entry.key, IdbKey::String(tag.into()));
+        assert_eq!(entry.key, IdbKey::string(tag));
         assert_eq!(entry.primary_key, IdbKey::Number(f64::from(id)));
         assert_eq!(
             entry.value.as_deref(),
@@ -615,7 +615,7 @@ mod tests {
             assert!(cur.current().is_none());
 
             let mut cur = open_tag_cursor(&b, direction);
-            continue_cursor(&b, &mut cur, Some(&IdbKey::String("b".into()))).unwrap();
+            continue_cursor(&b, &mut cur, Some(&IdbKey::string("b"))).unwrap();
             assert_at(&cur, "b", 4);
         }
     }

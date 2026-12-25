@@ -1,5 +1,6 @@
-//! Key paths (W3C `IndexedDB` 3.0 §7): evaluate a path on a value, convert the
-//! result to a key, check that a generated key could be injected.
+//! Key paths (W3C `IndexedDB` 3.0 §7): evaluate a path on a value, make the
+//! result a key ([`crate::key_convert`]), check that a generated key could be
+//! injected.
 //!
 //! The algorithms read a value only through [`KeyPathValue`], so the stored
 //! JSON and a structured clone share them.
@@ -11,7 +12,11 @@ use std::marker::PhantomData;
 
 use serde_json::Value;
 
-use crate::key::{IdbKey, MAX_KEY_DEPTH};
+use crate::key::IdbKey;
+use crate::key_convert::{
+    convert_entry, convert_value_to_multi_entry_key, number_key, CloneSource, Converted, KeyInput,
+    KeySource,
+};
 
 /// A key path (§2.5): one string, or a list of strings.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,11 +56,17 @@ pub trait KeyPathValue {
     /// The own property `name` of an Object (`None` when it has none).
     fn own_property(&mut self, v: Self::Value, name: &str) -> Option<Self::Value>;
 
-    /// The element `index` of an Array (`None` for a hole).
-    fn element(&mut self, v: Self::Value, index: usize) -> Option<Self::Value>;
+    /// Whether an Array has the element `index` (false for a hole).
+    fn has_element(&mut self, v: Self::Value, index: u32) -> bool;
 
-    /// The identity of an Array, for the `seen` set of §7.4; `None` when the
-    /// values cannot hold a shared or cyclic Array.
+    /// The element `index` of an Array, which has it.
+    fn element(&mut self, v: Self::Value, index: u32) -> Self::Value;
+
+    /// The indices of the elements of an Array, holes left out.
+    fn present_indices(&mut self, v: Self::Value) -> Vec<u32>;
+
+    /// The identity of an Array, for the `seen` set of §7.4; `None` for any
+    /// other value.
     fn identity(&mut self, v: Self::Value) -> Option<Self::Identity>;
 
     /// Whether the JSON storage form of a value is a JSON object.
@@ -64,10 +75,13 @@ pub trait KeyPathValue {
     /// The number of UTF-16 code units of a String.
     fn string_utf16_len(&mut self, v: Self::Value) -> usize;
 
-    fn array_length(&mut self, v: Self::Value) -> usize;
+    fn array_length(&mut self, v: Self::Value) -> u32;
 
-    /// A String as UTF-8; `None` when it holds an unpaired surrogate.
-    fn string_key(&mut self, v: Self::Value) -> Option<String>;
+    /// The code units of a String.
+    fn string_key(&mut self, v: Self::Value) -> Vec<u16>;
+
+    /// A copy of the bytes held by a buffer source; `None` when it is detached.
+    fn binary_key(&mut self, v: Self::Value) -> Option<Vec<u8>>;
 
     fn blob_size(&mut self, v: Self::Value) -> f64;
     fn blob_type(&mut self, v: Self::Value) -> String;
@@ -82,9 +96,6 @@ pub enum KeyPathEval {
     Failure,
     /// The path yields a value that is not a key.
     Invalid,
-    /// The path yields a binary key, which [`IdbKey`] cannot hold yet
-    /// (VM-defined; `#11-idb-binary-key`).
-    Unsupported,
     Key(IdbKey),
 }
 
@@ -138,7 +149,9 @@ fn evaluate_string<R: KeyPathValue>(
                 (ValueKind::String, "length") => {
                     Evaluated::Number(reader.string_utf16_len(v) as f64)
                 }
-                (ValueKind::Array, "length") => Evaluated::Number(reader.array_length(v) as f64),
+                (ValueKind::Array, "length") => {
+                    Evaluated::Number(f64::from(reader.array_length(v)))
+                }
                 (ValueKind::Blob | ValueKind::File, "size") => {
                     Evaluated::Number(reader.blob_size(v))
                 }
@@ -176,107 +189,94 @@ fn is_object(kind: ValueKind) -> bool {
     )
 }
 
-/// §7.4 "convert a value to a key", or "to a multiEntry key" with
+/// What a key path yielded, as a key (§7.4), or as a multiEntry key with
 /// `multi_entry`.  Never yields [`KeyPathEval::Failure`].
 pub fn convert_to_key<R: KeyPathValue>(
     reader: &mut R,
     input: &Evaluated<R::Value>,
     multi_entry: bool,
 ) -> KeyPathEval {
-    match input {
-        Evaluated::Value(v) if multi_entry && reader.kind(*v) == ValueKind::Array => {
-            convert_multi_entry(reader, *v)
-        }
-        _ => convert(reader, input, &mut HashSet::new(), 0),
+    let source = &mut ReaderSource(reader);
+    let converted = match input {
+        Evaluated::Value(v) if multi_entry => convert_value_to_multi_entry_key(source, *v),
+        _ => convert_evaluated(source, input, &mut HashSet::new(), 0),
+    };
+    match converted {
+        Converted::Key(key) => KeyPathEval::Key(key),
+        Converted::InvalidValue | Converted::InvalidType => KeyPathEval::Invalid,
     }
 }
 
-/// The conversion of one value; `depth` counts the enclosing arrays.
-fn convert<R: KeyPathValue>(
-    reader: &mut R,
+/// §7.4 on one evaluation result.  The results of a list are converted as the
+/// entries of one Array: one `seen` for all, one level of `depth`.
+fn convert_evaluated<R: KeyPathValue>(
+    source: &mut ReaderSource<'_, R>,
     input: &Evaluated<R::Value>,
     seen: &mut HashSet<R::Identity>,
     depth: usize,
-) -> KeyPathEval {
+) -> Converted {
     match input {
+        Evaluated::Value(v) => {
+            let Ok(converted) = convert_entry(source, *v, seen, depth);
+            converted
+        }
         Evaluated::Number(n) => number_key(*n),
-        Evaluated::String(s) => KeyPathEval::Key(IdbKey::String(s.clone())),
-        // The maximum depth is VM-defined.
-        Evaluated::List(_) if depth >= MAX_KEY_DEPTH => KeyPathEval::Invalid,
+        Evaluated::String(s) => Converted::Key(IdbKey::string(s)),
         Evaluated::List(items) => {
-            array_key(items.iter().map(|i| convert(reader, i, seen, depth + 1)))
-        }
-        Evaluated::Value(v) => match reader.kind(*v) {
-            ValueKind::Number(n) => number_key(n),
-            ValueKind::Date(ms) if !ms.is_nan() => KeyPathEval::Key(IdbKey::Date(ms)),
-            // Not representable as UTF-8 is VM-defined invalid.
-            ValueKind::String => reader.string_key(*v).map_or(KeyPathEval::Invalid, |s| {
-                KeyPathEval::Key(IdbKey::String(s))
-            }),
-            ValueKind::Binary => KeyPathEval::Unsupported,
-            ValueKind::Array => {
-                if depth >= MAX_KEY_DEPTH || reader.identity(*v).is_some_and(|id| !seen.insert(id))
-                {
-                    return KeyPathEval::Invalid;
-                }
-                let len = reader.array_length(*v);
-                array_key((0..len).map(|i| {
-                    // A hole is invalid.
-                    match reader.element(*v, i) {
-                        Some(entry) => convert(reader, &Evaluated::Value(entry), seen, depth + 1),
-                        None => KeyPathEval::Invalid,
-                    }
-                }))
+            let mut keys = Vec::with_capacity(items.len());
+            for item in items {
+                let Converted::Key(key) = convert_evaluated(source, item, seen, depth + 1) else {
+                    return Converted::InvalidValue;
+                };
+                keys.push(key);
             }
-            _ => KeyPathEval::Invalid,
-        },
-    }
-}
-
-fn number_key(n: f64) -> KeyPathEval {
-    if n.is_nan() {
-        KeyPathEval::Invalid
-    } else {
-        KeyPathEval::Key(IdbKey::Number(n))
-    }
-}
-
-/// The array key of the converted entries.  Stops at the first invalid one;
-/// otherwise any unsupported entry makes the whole key unsupported.
-fn array_key(entries: impl Iterator<Item = KeyPathEval>) -> KeyPathEval {
-    let mut keys = Vec::new();
-    let mut unsupported = false;
-    for entry in entries {
-        match entry {
-            KeyPathEval::Key(key) => keys.push(key),
-            KeyPathEval::Unsupported => unsupported = true,
-            KeyPathEval::Failure | KeyPathEval::Invalid => return KeyPathEval::Invalid,
+            Converted::Key(IdbKey::Array(keys))
         }
     }
-    if unsupported {
-        KeyPathEval::Unsupported
-    } else {
-        KeyPathEval::Key(IdbKey::Array(keys))
+}
+
+/// A [`KeyPathValue`] reader as the source of §7.4.
+struct ReaderSource<'r, R>(&'r mut R);
+
+impl<R: KeyPathValue> KeySource for ReaderSource<'_, R> {
+    type Value = R::Value;
+    type Id = R::Identity;
+    type Error = Infallible;
+
+    fn kind(&mut self, v: R::Value) -> KeyInput<R::Identity> {
+        match self.0.kind(v) {
+            ValueKind::Number(n) => KeyInput::Number(n),
+            ValueKind::Date(ms) => KeyInput::Date(ms),
+            ValueKind::String => KeyInput::String(self.0.string_key(v)),
+            ValueKind::Binary => KeyInput::Binary(self.0.binary_key(v)),
+            ValueKind::Array => match self.0.identity(v) {
+                Some(id) => KeyInput::Array {
+                    id,
+                    length: self.0.array_length(v),
+                },
+                None => KeyInput::Other,
+            },
+            ValueKind::Undefined
+            | ValueKind::Blob
+            | ValueKind::File
+            | ValueKind::Object
+            | ValueKind::Other => KeyInput::Other,
+        }
+    }
+
+    fn has_own_index(&mut self, array: R::Value, index: u32) -> Result<bool, Infallible> {
+        Ok(self.0.has_element(array, index))
+    }
+
+    fn get_index(&mut self, array: R::Value, index: u32) -> Result<R::Value, Infallible> {
+        Ok(self.0.element(array, index))
     }
 }
 
-/// §7.4 "convert a value to a multiEntry key" for an Array: entries that are
-/// not keys are skipped, and so are duplicates.
-fn convert_multi_entry<R: KeyPathValue>(reader: &mut R, array: R::Value) -> KeyPathEval {
-    let mut seen: HashSet<_> = reader.identity(array).into_iter().collect();
-    let mut keys = Vec::new();
-    for i in 0..reader.array_length(array) {
-        let Some(entry) = reader.element(array, i) else {
-            continue;
-        };
-        if let KeyPathEval::Key(key) = convert(reader, &Evaluated::Value(entry), &mut seen, 1) {
-            keys.push(key);
-        }
+impl<R: KeyPathValue> CloneSource for ReaderSource<'_, R> {
+    fn present_indices(&mut self, array: R::Value) -> Vec<u32> {
+        self.0.present_indices(array)
     }
-    // The order of a record's index keys is not observable.
-    keys.sort();
-    keys.dedup();
-    KeyPathEval::Key(IdbKey::Array(keys))
 }
 
 /// §7.1 "extract a key from a value using a key path".
@@ -345,7 +345,11 @@ pub(crate) struct JsonReader<'a>(PhantomData<&'a Value>);
 
 impl<'a> KeyPathValue for JsonReader<'a> {
     type Value = &'a Value;
-    type Identity = Infallible;
+    /// The address of the node: two nodes with equal contents are two Arrays.
+    /// So are the two nodes that JSON holds for one Array found twice in the
+    /// clone, which is a defect against §7.4 step 2
+    /// (`#11-idb-structured-clone-storage`).
+    type Identity = *const Value;
 
     fn kind(&mut self, v: &'a Value) -> ValueKind {
         match v {
@@ -361,12 +365,20 @@ impl<'a> KeyPathValue for JsonReader<'a> {
         v.as_object()?.get(name)
     }
 
-    fn element(&mut self, v: &'a Value, index: usize) -> Option<&'a Value> {
-        v.as_array()?.get(index)
+    fn has_element(&mut self, v: &'a Value, index: u32) -> bool {
+        index < self.array_length(v)
     }
 
-    fn identity(&mut self, _: &'a Value) -> Option<Infallible> {
-        None
+    fn element(&mut self, v: &'a Value, index: u32) -> &'a Value {
+        v.get(index as usize).unwrap_or(&Value::Null)
+    }
+
+    fn present_indices(&mut self, v: &'a Value) -> Vec<u32> {
+        (0..self.array_length(v)).collect()
+    }
+
+    fn identity(&mut self, v: &'a Value) -> Option<*const Value> {
+        v.is_array().then(|| std::ptr::from_ref(v))
     }
 
     fn stored_as_object(&mut self, v: &'a Value) -> bool {
@@ -377,16 +389,22 @@ impl<'a> KeyPathValue for JsonReader<'a> {
         v.as_str().map_or(0, |s| s.encode_utf16().count())
     }
 
-    fn array_length(&mut self, v: &'a Value) -> usize {
-        v.as_array().map_or(0, Vec::len)
+    fn array_length(&mut self, v: &'a Value) -> u32 {
+        v.as_array()
+            .map_or(0, |items| u32::try_from(items.len()).unwrap_or(u32::MAX))
     }
 
-    fn string_key(&mut self, v: &'a Value) -> Option<String> {
-        v.as_str().map(str::to_owned)
+    fn string_key(&mut self, v: &'a Value) -> Vec<u16> {
+        v.as_str()
+            .map_or_else(Vec::new, |s| s.encode_utf16().collect())
     }
 
-    // The four below are called only for a `Blob` or `File` kind, and `kind`
-    // above returns neither (`grep -n 'ValueKind::' key_path.rs`).
+    // The five below are called only for a `Binary`, `Blob` or `File` kind, and
+    // `kind` above returns none of them (`grep -n 'ValueKind::' key_path.rs`).
+    fn binary_key(&mut self, _: &'a Value) -> Option<Vec<u8>> {
+        unreachable!("JSON holds no buffer")
+    }
+
     fn blob_size(&mut self, _: &'a Value) -> f64 {
         unreachable!("JSON holds no Blob")
     }
@@ -423,7 +441,7 @@ mod tests {
     }
 
     fn s(s: &str) -> IdbKey {
-        IdbKey::String(s.to_owned())
+        IdbKey::string(s)
     }
 
     fn key(k: IdbKey) -> KeyPathEval {
@@ -482,9 +500,25 @@ mod tests {
             (json!({"a":1,"b":"x"}), array(vec![n(1), s("x")])),
             (json!({"a":1}), KeyPathEval::Failure),
             (json!({"a":1,"b":{}}), KeyPathEval::Invalid),
+            // Two equal Arrays are not one Array.
+            (
+                json!({"a":[1],"b":[1]}),
+                array(vec![IdbKey::Array(vec![n(1)]), IdbKey::Array(vec![n(1)])]),
+            ),
+            // The list is one level of depth.
+            (json!({"a":1,"b":nested(64)}), KeyPathEval::Invalid),
         ];
         for (value, expected) in cases {
             assert_eq!(extract(&value, &list, false), expected, "{value}");
+        }
+        // §7.4 step 2: one Array found at two paths is in `seen`.
+        let twice = KeyPath::List(vec!["a".into(), "a".into()]);
+        let cases = [
+            (json!({"a":[1]}), KeyPathEval::Invalid),
+            (json!({"a":1}), array(vec![n(1), n(1)])),
+        ];
+        for (value, expected) in cases {
+            assert_eq!(extract(&value, &twice, false), expected, "{value}");
         }
     }
 
@@ -495,6 +529,10 @@ mod tests {
             (json!([]), array(vec![])),
             (json!("x"), key(s("x"))),
             (json!({}), KeyPathEval::Invalid),
+            (
+                json!([[1], [1], [2, {}]]),
+                array(vec![IdbKey::Array(vec![n(1)])]),
+            ),
         ];
         for (value, expected) in cases {
             assert_eq!(extract(&value, &path(""), true), expected, "{value}");

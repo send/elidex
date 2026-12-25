@@ -202,9 +202,9 @@ pub struct ListItemMarker(pub String);
 
 /// Dynamic element state flags for CSS pseudo-class matching.
 ///
-/// Tracks whether an element is hovered, focused, active, or a link.
+/// Tracks whether an element is hovered, focused or active.
 /// Used by the selector engine to match `:hover`, `:focus`, `:active`,
-/// `:link`, `:visited`, and form-related pseudo-classes.
+/// `:visited`, and form-related pseudo-classes.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct ElementState(pub u16);
 
@@ -212,7 +212,6 @@ impl ElementState {
     pub const HOVER: u16 = 0x0001;
     pub const FOCUS: u16 = 0x0002;
     pub const ACTIVE: u16 = 0x0004;
-    pub const LINK: u16 = 0x0008;
     pub const VISITED: u16 = 0x0010;
     pub const DISABLED: u16 = 0x0020;
     pub const CHECKED: u16 = 0x0040;

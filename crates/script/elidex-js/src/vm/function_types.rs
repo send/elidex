@@ -16,8 +16,6 @@ pub struct FunctionObject {
     pub upvalue_ids: Arc<[UpvalueId]>,
     /// How `this` is resolved.
     pub this_mode: ThisMode,
-    /// Function name (for stack traces / `.name` property).
-    pub name: Option<StringId>,
     /// For an arrow that observes the this-environment (the compiler's
     /// `CompiledFunction::observes_this_environment`): the handle of the
     /// enclosing function's record, boxed at closure creation and shared

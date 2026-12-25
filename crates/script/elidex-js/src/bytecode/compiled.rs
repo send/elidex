@@ -1,6 +1,7 @@
 //! Compilation unit structures for the elidex-js bytecode.
 
 use crate::span::SourceLocation;
+use crate::vm::value::StringId;
 
 use super::source_map::SourceMap;
 
@@ -36,6 +37,22 @@ impl CompiledScript {
     }
 }
 
+/// The name a function object is created with (ECMA-262 §10.2.9
+/// `SetFunctionName`); empty for an unnamed function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FunctionName {
+    /// As the compiler emits it.
+    Source(Vec<u16>),
+    /// Interned by the VM that registered the code.
+    Interned(StringId),
+}
+
+impl Default for FunctionName {
+    fn default() -> Self {
+        Self::Source(Vec::new())
+    }
+}
+
 /// A single compiled function (or script body, class initializer, eval).
 ///
 /// Not `Clone`: once registered, its inline caches and `RegisteredFunction` ids
@@ -53,12 +70,15 @@ pub struct CompiledFunction {
     pub local_count: u16,
     /// Number of parameters (not counting rest).
     pub param_count: u16,
+    /// The `length` of the function object (ECMA-262 §15.1.5
+    /// `ExpectedArgumentCount`).
+    pub length: u16,
     /// Upvalue descriptors: how to capture each upvalue.
     pub upvalues: Vec<UpvalueDesc>,
     /// Source map: bytecode offset → source Span.
     pub source_map: SourceMap,
-    /// Function name (for stack traces).
-    pub name: Option<String>,
+    /// The initial `name` of the function object.
+    pub name: FunctionName,
     /// Exception handler table (sorted by start offset).
     pub exception_handlers: Vec<ExceptionHandler>,
     /// Flags.
@@ -117,9 +137,10 @@ impl CompiledFunction {
             constants: Vec::new(),
             local_count: 0,
             param_count: 0,
+            length: 0,
             upvalues: Vec::new(),
             source_map: SourceMap::new(),
-            name: None,
+            name: FunctionName::default(),
             exception_handlers: Vec::new(),
             is_async: false,
             is_generator: false,

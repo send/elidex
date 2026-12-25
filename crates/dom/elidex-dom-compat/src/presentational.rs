@@ -427,7 +427,9 @@ fn push_dir_attr(attrs: &Attributes, entity: Entity, dom: &EcsDom, decls: &mut V
 
 /// Collect all descendant text content for first-strong-character detection.
 ///
-/// Walks the subtree in pre-order, concatenating `TextContent` values.
+/// Walks the authored subtree in pre-order, concatenating `TextContent` values: HTML
+/// §3.2.6.4 reads the element's descendants, which are neither `::before` / `::after`
+/// text nor a shadow tree.
 /// Stops at a reasonable depth to avoid pathological cases.
 fn collect_descendant_text(entity: Entity, dom: &EcsDom) -> String {
     let mut text = String::new();
@@ -443,11 +445,9 @@ fn collect_text_recursive(entity: Entity, dom: &EcsDom, out: &mut String, depth:
     if let Ok(tc) = dom.world().get::<&TextContent>(entity) {
         out.push_str(&tc.0.to_scalar());
     }
-    let mut child = dom.get_first_child(entity);
-    while let Some(c) = child {
-        collect_text_recursive(c, dom, out, depth + 1);
-        child = dom.get_next_sibling(c);
-    }
+    dom.visit_authored_children(entity, |child| {
+        collect_text_recursive(child, dom, out, depth + 1);
+    });
 }
 
 /// Push align attribute → text-align CSS declaration.

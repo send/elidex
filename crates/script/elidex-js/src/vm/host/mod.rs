@@ -328,6 +328,8 @@ pub(super) mod screen;
 #[cfg(feature = "engine")]
 pub(super) mod selection_api;
 #[cfg(feature = "engine")]
+pub(super) mod serialized_value;
+#[cfg(feature = "engine")]
 pub(crate) mod service_worker;
 #[cfg(feature = "engine")]
 pub(super) mod static_range_proto;

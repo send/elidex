@@ -922,6 +922,7 @@ impl Vm {
             },
         };
 
+        vm.inner.install_function_shapes();
         vm.inner.register_globals();
         vm.inner.shape_transition_limit = Some(shape::TRANSITION_LIMIT);
         vm.inner.gc_enabled = true;
