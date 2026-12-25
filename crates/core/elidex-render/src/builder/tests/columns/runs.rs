@@ -2,8 +2,6 @@
 //! under the transform and the clip of the part of the box in its own column.
 
 use super::*;
-use elidex_ecs::FragmentContent;
-use elidex_plugin::BoxModel;
 
 const FIRST: &str = "in 0,0 200x100:";
 const SECOND: &str = "in 200,0 200x100:";
@@ -22,10 +20,12 @@ fn lines_in_a_broken_paragraph() {
     let mut pages = Differences::default();
     let parts = "P 0,0 200x100; P 200,0 200x100;";
     let below = |css: &str| div("C", css, p("", lines(10)));
-    // Below the first level it is not painted in parts, and has no lines: PR B.
-    let want = "no clip: C 200,0 200x100; P 200,0 200x100; joined 200: 0;";
-    pages.page("12", &filled(2), below(""), &[want]);
-    let want = "no clip: C 207,0 200x100; P 207,0 200x100; joined 207: 0;";
+    let want = format!(
+        "no clip: C 0,0 200x100; C 200,0 200x100; {parts} t 0: 0 20 40 60 80 200: 0 20 40 60 80;"
+    );
+    pages.page("12", &filled(2), below(""), &[&want]);
+    let want = "no clip: C 7,0 200x100; C 207,0 200x100; P 7,0 200x100; P 207,0 200x100; \
+                t 7: 0 20 40 60 80 207: 0 20 40 60 80;";
     pages.page(
         "17",
         &filled(2),
@@ -33,7 +33,8 @@ fn lines_in_a_broken_paragraph() {
         &[want],
     );
     let content = div("W", "margin-top:5px", p("margin-top:10px", lines(8)));
-    let want = "no clip: C 200,0 200x75; W 200,5 200x70; P 200,15 200x60; joined 200: 15;";
+    let want = "no clip: C 0,5 200x110; C 200,0 200x75; W 0,10 200x110; W 200,5 200x70; \
+                P 0,10 200x100; P 200,15 200x60; t 0: 10 30 50 70 90 200: 15 35 55;";
     pages.page("16", &filled(2), div("C", "", content), &[want]);
 
     let want = format!("no clip: {parts} t 0: 0 20 40 60 80 200: 0 20 40 60 80;");
@@ -89,8 +90,8 @@ fn inline_boxes_in_a_broken_paragraph() {
     let want = format!("{parts} t 180: 80 (20 wide) 190: 60 40 20 0 390: 80 60 40 20 0;");
     let page = Page::laid_out(&filled(2), p(TURNED, content));
     pages.laid_out("32, inline", &page, &[&want]);
-    // An inline box has no recorded column until PR B.
-    assert_eq!(page.hit(390.0, 90.0), "A");
+    assert_eq!(page.hit(190.0, 90.0), "A");
+    assert_eq!(page.hit(390.0, 90.0), "P");
 
     // `Q` goes with `A`, not with the `span`, which has content in both columns.
     let inner = || div("Q", "position:relative;height:20px", Tree::new());
@@ -119,7 +120,6 @@ fn inline_boxes_in_a_broken_paragraph() {
         &[&want],
     );
 
-    // The box of `S` has no recorded column until PR B, but its text has one.
     let content = [
         span("S", "position:relative", text("1")),
         text("\n"),
@@ -129,8 +129,8 @@ fn inline_boxes_in_a_broken_paragraph() {
     let want = [
         parts,
         &format!("{FIRST} t 0: 20 40 60 80;"),
-        &format!("{SECOND} t 200: 0 20 40 60 80; S 200,0 10x20;"),
-        &format!("{FIRST} t 0: 0;"),
+        &format!("{SECOND} t 200: 0 20 40 60 80;"),
+        &format!("{FIRST} S 0,0 10x20; t 0: 0;"),
     ];
     pages.page("38", &filled(2), p(CLIPS, content), &want);
 
@@ -139,22 +139,17 @@ fn inline_boxes_in_a_broken_paragraph() {
     let word = |css: &str| div("D", &format!("position:relative;{css}"), text("123"));
     let first = format!("{FIRST} t 0: 20 40 60 80;");
     let short = "in 200,0 200x60:";
-    for (page, moved, d, t) in [
-        ("52", "", "200,0", "0"),
+    for (page, moved, x) in [
+        ("52", "", "0"),
         // The transform of a box in a line is that of its text too, wherever the box is.
-        (
-            "derived: 52, moved",
-            "transform:translateX(5px)",
-            "205,0",
-            "5",
-        ),
+        ("derived: 52, moved", "transform:translateX(5px)", "5"),
     ] {
         let content = [span("S", "", word(moved)), text("\n"), lines(7)].concat();
         let want = [
             parts,
             &first,
-            &format!("{short} t 200: 0 20 40; D {d} 30x20;"),
-            &format!("{FIRST} t {t}: 0 (30 wide);"),
+            &format!("{short} t 200: 0 20 40;"),
+            &format!("{FIRST} D {x},0 30x20; t {x}: 0 (30 wide);"),
         ];
         pages.page(page, &filled(2), p(css, content), &want);
     }
@@ -164,37 +159,11 @@ fn inline_boxes_in_a_broken_paragraph() {
         &format!("{FIRST} t 0: 0 20 40 60 80;"),
         &format!("{short} t 200: 0 40; D 200,20 30x20; t 200: 20 (30 wide);"),
     ];
-    let page = Page::laid_out(&filled(2), p(css, span("S", "", content)));
-    let painted = page.paint();
-    pages.check("53", &report(&painted), &want);
-    // `S` has no recorded column until PR B, so it is hit in its one `LayoutBox`, which goes
-    // on below the last part of `P`.
-    let below = [(206.7, 66.7), (206.7, 86.7)];
-    let [whole, broken] = ["S", "P"].map(|name| page.named(name));
-    let whole = page.dom.world().get::<&LayoutBox>(whole).unwrap();
-    let whole = whole.border_box();
-    let parts: Vec<_> = page.dom.fragment_tree().fragments_for(broken).collect();
-    let parts = parts.into_iter().map(|part| {
-        let FragmentContent::Box(part) = &part.content;
-        part.border_box()
-    });
-    let parts: Vec<_> = parts.collect();
-    for (x, y) in below {
-        let point = Point::new(x, y);
-        let in_parts = parts.iter().any(|part| part.contains(point));
-        assert!(
-            whole.contains(point) && !in_parts,
-            "{x},{y}: S {whole:?}, P {parts:?}"
-        );
-    }
-    let wrong = below.map(|(x, y)| format!("at {x},{y}: hit P, painted -"));
-    let wrong = wrong.each_ref().map(String::as_str);
-    pages.check("53, hits", &page.wrong_hits(&painted), &wrong);
+    pages.page("53", &filled(2), p(css, span("S", "", content)), &want);
     pages.done();
 }
 
-/// Blocks beside a run that breaks: they have no recorded column until PR B, and stay where
-/// they were.
+/// Blocks beside a run that breaks.
 #[test]
 fn lines_and_blocks_in_a_broken_block() {
     let mut pages = Differences::default();
@@ -203,24 +172,22 @@ fn lines_and_blocks_in_a_broken_block() {
     let head = || div("B", "height:40px", Tree::new());
     let want = [
         parts,
-        &format!("{SECOND} B 200,0 200x40;"),
-        &format!("{FIRST} t 0: 40 60 80;"),
+        &format!("{FIRST} B 0,0 200x40; t 0: 40 60 80;"),
         &format!("{SECOND} t 200: 0 20 40 60 80;"),
     ];
     let page = Page::laid_out(&filled(2), c(CLIPS, [head(), lines(8)].concat()));
     pages.laid_out("37", &page, &want);
-    assert_eq!(page.hit(100.0, 10.0), "C");
-    // `B` is beside the three columns, and turned with the box that is there.
-    let want = "no clip: C 0,0 200x100; C 200,0 200x100; C 400,0 200x100; B 600,60 200x40; \
+    assert_eq!(page.hit(100.0, 10.0), "B");
+    let want = "no clip: C 0,0 200x100; C 200,0 200x100; C 400,0 200x100; B 0,60 200x40; \
                 t 190: 40 20 0 390: 80 60 40 20 0 590: 80 60 40 20 0;";
     let content = c(TURNED, [head(), lines(13)].concat());
     pages.page("40", &filled(3), content, &[want]);
     let content = [a("position:relative"), blocks(1), lines(8)].concat();
     let want = [
         parts,
-        &format!("{SECOND} b 200: 20;"),
-        &format!("{FIRST} t 0: 40 60 80;"),
-        &format!("{SECOND} t 200: 0 20 40 60 80; A 200,0 20x20;"),
+        &format!("{FIRST} b 0: 20; t 0: 40 60 80;"),
+        &format!("{SECOND} t 200: 0 20 40 60 80;"),
+        &format!("{FIRST} A 0,0 20x20;"),
     ];
     pages.page("44", &filled(2), c(IN_FRONT, content), &want);
     pages.done();
@@ -233,7 +200,7 @@ fn absolute_and_fixed_boxes_in_a_broken_paragraph() {
     let content = |css: &str, count| [lines(count), small(css)].concat();
     // An absolute box is where the last layout of `P` put it.
     let want = "no clip: P 0,0 200x100; P 200,0 200x100; P 400,0 200x100; \
-                t 190: 80 60 40 20 0 390: 80 60 40 20 0 590: 80 60 40 20 0; X 780,80 20x20;";
+                t 190: 80 60 40 20 0 390: 80 60 40 20 0 590: 80 60 40 20 0; X 580,80 20x20;";
     let absolute = "position:absolute;left:0;top:0";
     pages.page(
         "derived: turned",
@@ -259,7 +226,7 @@ fn absolute_and_fixed_boxes_in_a_broken_paragraph() {
         parts,
         &first,
         &format!("{SECOND} t 200: 0 20 40 60 80;"),
-        "no clip: X 205,5 20x20;",
+        "no clip: X 5,5 20x20;",
     ];
     let fixed = "position:fixed;left:5px;top:5px";
     pages.page(
@@ -326,13 +293,13 @@ fn a_fixed_box_in_a_positioned_box_in_a_transformed_one() {
     };
     let page = laid_out("transform:rotateY(180deg);backface-visibility:hidden");
     pages.check("57", &report(&page.paint()), &[]);
-    pages.check("57, hit", &[page.hit(210.0, 10.0).into()], &["-"]);
+    pages.check("57, hit", &[page.hit(10.0, 10.0).into()], &["-"]);
     let page = laid_out("transform:translateX(10px)");
     let want = "no clip: C 10,0 200x100; C 210,0 200x100; t 10: 40 60 80 210: 0 20 40 60 80; \
-                B 210,0 200x40; X 215,5 20x20;";
+                B 10,0 200x40; X 15,5 20x20;";
     pages.check("58", &report(&page.paint()), &[want]);
     // The second point is in `X`, but not in `X` without the translation.
-    let hits = [212.0, 230.0].map(|x| page.hit(x, 10.0).to_owned());
+    let hits = [12.0, 30.0].map(|x| page.hit(x, 10.0).to_owned());
     pages.check("58, hits", &hits, &["B", "X"]);
     pages.done();
 }
@@ -377,10 +344,10 @@ fn a_fixed_box_in_a_broken_box_with_an_identity_transform() {
     let page = laid_out(10);
     let want =
         "no clip: P 0,-3 200x100; P 200,-3 200x100; t 0: -3 17 37 57 77 200: -3 17 37 57 77; \
-                X 205,2 20x20;";
+                X 5,2 20x20;";
     assert_eq!(painted(&page), [want]);
     let hit = |y| {
-        let point = Point::new(210.0, y);
+        let point = Point::new(10.0, y);
         hit_test_with_scroll(&page.dom, &HitTestQuery { point, scroll }).map(|hit| hit.entity)
     };
     let [x, p] = ["X", "P"].map(|name| page.named(name));
