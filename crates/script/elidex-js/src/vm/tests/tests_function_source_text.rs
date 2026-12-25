@@ -279,20 +279,6 @@ mod handlers {
         });
     }
 
-    /// A defect against HTML §8.1.8.1 step 3.9, which gives `onerror` on a
-    /// Window five parameters (`#11-event-handler-attribute-edge-cases`
-    /// facet 2). This is the text of the function that is made.
-    #[test]
-    fn window_onerror_handler_has_one_parameter() {
-        with_page(|vm| {
-            run(vm, "document.body.setAttribute('onerror', 'return 1')");
-            assert_eq!(
-                source_of(vm, "window.onerror"),
-                "function onerror(event) {\nreturn 1\n}"
-            );
-        });
-    }
-
     #[test]
     fn function_written_in_a_handler() {
         with_el(|vm| {

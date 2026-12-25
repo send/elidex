@@ -715,8 +715,9 @@ impl VmInner {
     /// with(form-owner) with(element)`) is deferred
     /// (`#11-event-handler-attribute-edge-cases`, facet 1); `event` + `this` = currentTarget
     /// cover the common case. The 5-argument `onerror` signature is deferred
-    /// (`#11-event-handler-attribute-edge-cases`, facet 2), so `onerror` on a
-    /// Window takes `event` only, and its source text says so.
+    /// (`#11-event-handler-attribute-edge-cases`, facet 2). It cannot arise from
+    /// a content attribute today: `<body onerror>` stays on the body element
+    /// (`#11-event-handler-target-determination`, facet 4).
     pub(in crate::vm) fn lazy_compile_handler(
         &mut self,
         name: &str,
