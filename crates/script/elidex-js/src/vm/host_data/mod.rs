@@ -106,12 +106,6 @@ mod engine_feature {
         /// by construction. The caller contract stays the interim
         /// invariant; the full removal lands with the B1 implementation.
         window_entity: Option<Entity>,
-        /// Monotonic bind-cycle counter — incremented on every
-        /// `unbind()`.  Used by `StaticRange.isValid()` to detect
-        /// retained instances whose captured `Entity` bits became
-        /// stale across rebind (a fresh `EcsDom` can reuse the
-        /// same slot for a different entity).  Copilot R9.
-        pub(crate) bind_epoch: u32,
         pub(crate) listener_store: HashMap<ListenerId, ObjectId>,
         /// Unified wrapper-identity store (`#11-wrapper-identity-seam`) —
         /// every `[SameObject]` DOM wrapper identity (node wrappers + the 23
@@ -584,7 +578,6 @@ mod engine_feature {
                 dom_ptr: std::ptr::null_mut(),
                 document_entity: None,
                 window_entity: None,
-                bind_epoch: 0,
                 listener_store: HashMap::new(),
                 wrapper_store: HashMap::new(),
                 cssom_identity: std::sync::Weak::new(),

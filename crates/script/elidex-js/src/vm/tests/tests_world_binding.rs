@@ -201,3 +201,23 @@ fn a_moved_dom_is_the_same_world() {
     bind(&mut vm, &mut session, &mut moved, doc);
     vm.unbind();
 }
+
+#[test]
+fn static_range_validity_is_not_ended_by_a_bracket() {
+    let mut session = SessionCore::new();
+    let (mut dom, doc) = page();
+    let mut vm = Vm::new();
+    bind(&mut vm, &mut session, &mut dom, doc);
+    vm.eval(
+        "var b = document.body; \
+         globalThis.sr = new StaticRange({startContainer: b, startOffset: 0, \
+                                          endContainer: b, endOffset: 0});",
+    )
+    .unwrap();
+    assert_eq!(vm.eval("sr.isValid();").unwrap(), JsValue::Boolean(true));
+    vm.unbind();
+    assert_eq!(vm.eval("sr.isValid();").unwrap(), JsValue::Boolean(false));
+    bind(&mut vm, &mut session, &mut dom, doc);
+    assert_eq!(vm.eval("sr.isValid();").unwrap(), JsValue::Boolean(true));
+    vm.unbind();
+}

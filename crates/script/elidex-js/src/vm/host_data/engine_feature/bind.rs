@@ -1,6 +1,6 @@
 //! `HostData` bind lifecycle and bound-pointer access.
 //!
-//! `bind` / `unbind` / `bind_epoch` / `is_bound`, the raw-pointer
+//! `bind` / `unbind` / `is_bound`, the raw-pointer
 //! accessors (`session` / `dom` / `bound_dom_mut` / `dom_shared` /
 //! `with_session_and_dom`), the disjoint-borrow projections
 //! (`split_dom_*`) that rest on `bind`'s "disjoint allocations" safety
@@ -106,19 +106,6 @@ impl HostData {
         self.session_ptr = std::ptr::null_mut();
         self.dom_ptr = std::ptr::null_mut();
         self.document_entity = None;
-        // Copilot R9: bump bind epoch so retained `StaticRange`
-        // wrappers (which captured the prior epoch) invalidate
-        // on `isValid()` even if their stored `Entity` bits
-        // collide with a new slot in a rebound `EcsDom`.
-        self.bind_epoch = self.bind_epoch.wrapping_add(1);
-    }
-
-    /// Current bind epoch — incremented on every `Vm::unbind` so
-    /// retained `StaticRange` wrappers can detect stale entity
-    /// bits after a rebind.  See [`Self::unbind`].
-    #[inline]
-    pub fn bind_epoch(&self) -> u32 {
-        self.bind_epoch
     }
 
     /// Returns `true` only when **both** `session_ptr` and

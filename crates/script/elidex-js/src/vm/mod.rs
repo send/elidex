@@ -1411,9 +1411,9 @@ pub(crate) struct VmInner {
     /// binds to no DOM entity / browsing-context resource), matching
     /// `abort_signal_states`; but a survivor belongs to its creating
     /// document, so `deliver_media_query_changes` filters by the entry's
-    /// `document` `Entity` (NOT `bind_epoch` — a per-batch counter under the
-    /// BATCH-BIND model; Codex R2) — a retained MQL is inert for a *foreign*
-    /// document's report-changes pass.
+    /// `document` `Entity` (the document `Entity` is the per-document identity;
+    /// a bracket ending is not a document change) — a retained MQL is inert
+    /// for a *foreign* document's report-changes pass.
     #[cfg(feature = "engine")]
     pub(crate) media_query_list_registry: HashMap<ObjectId, host::media_query::MediaQueryEntry>,
     /// Monotonic source for [`MediaQueryEntry::seq`](host::media_query::MediaQueryEntry::seq) — the recycle-immune

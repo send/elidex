@@ -397,9 +397,9 @@ pub enum ObjectKind {
     /// / browsing-context resource), matching `abort_signal_states`; but a
     /// survivor belongs to its creating document, so report-changes filters
     /// by the entry's `document` `Entity` (CSSOM-View §4.2 associated-
-    /// document scope — NOT `bind_epoch`, which the BATCH-BIND model bumps
-    /// per batch; Codex R2) — a retained MQL is inert for a foreign
-    /// document's pass.
+    /// document scope: the document `Entity` is the per-document identity; a
+    /// bracket ending is not a document change) — a retained MQL is inert for
+    /// a foreign document's pass.
     #[cfg(feature = "engine")]
     MediaQueryList,
     /// `Headers` instance (WHATWG Fetch §5.2) — the header list
@@ -1146,12 +1146,6 @@ pub enum ObjectKind {
         start_offset: u32,
         end_container_bits: u64,
         end_offset: u32,
-        /// Copilot R9: `HostData::bind_epoch` snapshot at ctor.
-        /// `isValid()` rejects when the current epoch differs —
-        /// detects retained instances across `Vm::unbind`/rebind
-        /// even when the new `EcsDom` happens to reuse the same
-        /// `Entity` slots.
-        bind_epoch: u32,
     },
     /// `TreeWalker` instance (WHATWG DOM §6.2 Interface TreeWalker).  Stateful walker
     /// over a DOM subtree filtered by `whatToShow` + optional

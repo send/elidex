@@ -121,13 +121,10 @@ pub(crate) struct MediaQueryEntry {
     /// is inert for the new document's pass.
     ///
     /// This is the **document `Entity`** (the canonical per-document
-    /// identity, the per-document-entity precedent), NOT
-    /// `bind_epoch`: the engine's BATCH-BIND model (`HostDriver`) brackets
-    /// *every* batch (script-exec / event-dispatch / frame-drain) with
-    /// `bind`/`unbind`, bumping `bind_epoch` each time, so `bind_epoch`
-    /// distinguishes *batches*, not *documents* — filtering on it would skip
-    /// an MQL the moment its creating batch ends (the common
-    /// `matchMedia`-then-later-`deliver` flow; Codex R2). `None` only for an
+    /// identity, the per-document-entity precedent): the document `Entity` is
+    /// the per-document identity; a bracket ending is not a document change,
+    /// so an MQL still delivers in a later batch than the one that made it (the
+    /// common `matchMedia`-then-later-`deliver` flow). `None` only for an
     /// MQL created while unbound (no document — reachable from `matchMedia`
     /// in the unbound unit-test harness, never in the bound batch model),
     /// which then matches no delivery document. The cross-`EcsDom`-world
@@ -423,11 +420,9 @@ impl VmInner {
         // unbind (DOM-free), so it can hold MQLs from a *prior* document; each
         // entry's `document` (the creating document's `Entity`) is matched
         // against the currently-bound document so a retained prior-document MQL
-        // is inert. The document `Entity` — NOT `bind_epoch` — is the
-        // per-document identity: the BATCH-BIND model bumps `bind_epoch` on
-        // every batch boundary (script-exec / event-dispatch / frame-drain), so
-        // an epoch filter would skip an MQL as soon as its creating batch ended
-        // (Codex R2). `is_bound` passed above, so `host_data` is `Some`.
+        // is inert. The document `Entity` is the per-document identity; a
+        // bracket ending is not a document change. `is_bound` passed above, so
+        // `host_data` is `Some`.
         let current_document = self
             .host_data
             .as_deref()
