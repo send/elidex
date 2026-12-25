@@ -394,3 +394,41 @@ fn c8e_iv_ua_dispatch_reconciles_set_then_removed_attribute() {
     );
     assert_head_control(&pipeline, "2");
 }
+
+#[test]
+fn deactivate_between_ua_dispatches_retires_the_old_handler() {
+    let (mut pipeline, _np) = build_main_document(
+        "<body><button id=b onclick=\"document.body.dataset.order+='x'\"></button></body>",
+    );
+    eval_ok(
+        &mut pipeline,
+        r"
+        document.body.dataset.order = '';
+        const button = document.getElementById('b');
+        button.addEventListener('click', () => { document.body.dataset.order += 'a'; });
+    ",
+    );
+    click(&mut pipeline, "b");
+    eval_ok(
+        &mut pipeline,
+        "document.getElementById('b').removeAttribute('onclick')",
+    );
+    let target = pipeline.dom.find_by_id(pipeline.document, "b").unwrap();
+    // The script bracket has unbound. Only the ordinary listener remains.
+    assert!(pipeline
+        .dom
+        .world()
+        .get::<&elidex_script_session::EventListeners>(target)
+        .unwrap()
+        .find_event_handler("click")
+        .is_none());
+    eval_ok(
+        &mut pipeline,
+        "document.getElementById('b').onclick = () => { document.body.dataset.order += 'b'; };",
+    );
+    click(&mut pipeline, "b");
+    assert_eq!(
+        probe_body_attr(&pipeline, "data-order").as_deref(),
+        Some("xaab")
+    );
+}
