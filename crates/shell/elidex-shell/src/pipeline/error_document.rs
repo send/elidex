@@ -63,6 +63,18 @@ pub(crate) struct NavigableFacts {
     pub referrer: Option<url::Url>,
 }
 
+impl NavigableFacts {
+    /// The facts of a top-level navigable.
+    pub(crate) fn top_level() -> Self {
+        Self {
+            sandbox_flags: SandboxingFlagSet::unsandboxed(),
+            credentialless: false,
+            iframe_depth: 0,
+            referrer: None,
+        }
+    }
+}
+
 /// Build the error document of `navigable`. Every error document is made here.
 ///
 /// Its body is one text node that names the kind of `failure` and `host`, the host of

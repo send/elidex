@@ -24,7 +24,7 @@ use super::ContentState;
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
 use crate::net_test_support::{
     credentialed_redirect, cross_origin_redirect, fragment_redirect, pages_handle,
-    same_origin_redirect, HREF_PAGE, PUSH_STATE_PAGE,
+    same_origin_redirect, sent_requests, HREF_PAGE, PUSH_STATE_PAGE,
 };
 
 /// `expr` evaluated in the live VM after the commit.
@@ -43,7 +43,7 @@ fn notifications(
     let (mut urls, mut titles) = (Vec::new(), Vec::new());
     while let Ok(msg) = browser.try_recv() {
         match msg {
-            ContentToBrowser::UrlChanged(u) => urls.push(u),
+            ContentToBrowser::UrlChanged(url) => urls.push(url),
             ContentToBrowser::TitleChanged(t) => titles.push(t),
             _ => {}
         }
@@ -358,10 +358,10 @@ fn without_a_redirect_the_entry_state_is_kept() {
     assert_eq!(entry_state(&state, 0), before);
 }
 
-/// A load that fails leaves the entry (URL and state) alone and the cursor where it
-/// was.
+/// A failed load of a traversal moves the cursor to the target entry, which keeps its
+/// URL and its state for a later load. The error document does not get the state.
 #[test]
-fn a_failed_load_leaves_the_entry_and_the_cursor_untouched() {
+fn a_failed_load_moves_the_cursor_and_keeps_the_state_of_the_entry() {
     let (old, other) = (
         url("https://example.com/old"),
         url("https://example.com/other"),
@@ -371,19 +371,22 @@ fn a_failed_load_leaves_the_entry_and_the_cursor_untouched() {
     let before = entry_state(&state, 0);
     // The scaffold's network is disconnected: no response is available.
 
-    assert!(!handle_navigate(
+    assert!(handle_navigate(
         &mut state,
         &old,
         HistoryCursorOp::Commit(0),
         None
     ));
 
-    assert_eq!(state.nav_controller.current_index(), 1);
+    assert_eq!(state.nav_controller.current_index(), 0);
     assert_eq!(state.nav_controller.entry(0).map(|e| &e.url), Some(&old));
     assert_eq!(entry_state(&state, 0), before);
-    assert_eq!(state.nav_controller.current_url(), Some(&other));
-    // The document is the one at `old`: the fixture moved only the cursor.
-    assert_vm_at(&state, &old);
+    assert_eq!(state.nav_controller.entry(1).map(|e| &e.url), Some(&other));
+    assert!(state.pipeline.is_error_document());
+    assert_eq!(
+        state.pipeline.runtime.eval_string("String(history.state)"),
+        "null"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -715,13 +718,14 @@ fn a_same_document_back_during_a_reload_stops_the_reload() {
     assert_still_controlled(&state, &controlled());
 }
 
-/// The later navigation stops the earlier one when it starts, also when its own load
-/// then fails.
+/// The Back's load fails, and the reload still stops: the document is the error document
+/// of the Back's entry, and nothing requests the reload's URL.
 #[test]
 fn a_failed_back_during_a_reload_still_stops_the_reload() {
     let other = url("https://other.example/b");
     let (mut state, browser) = controlled_after(&other);
     serve_page(&mut state, &controlled(), STATE_PAGE);
+    let network = std::rc::Rc::clone(&state.pipeline.network_handle);
 
     dispatch_with_a_message_during_the_wait(
         &mut state,
@@ -730,8 +734,10 @@ fn a_failed_back_during_a_reload_still_stops_the_reload() {
         BrowserToContent::GoBack,
     );
 
-    assert_eq!(state.nav_controller.current_index(), 1);
-    assert_still_controlled(&state, &controlled());
+    assert_eq!(state.nav_controller.current_index(), 0);
+    assert_eq!(state.nav_controller.current_url(), Some(&other));
+    assert!(state.pipeline.is_error_document());
+    assert_eq!(sent_requests(&network), [format!("GET {other}")]);
 }
 
 /// Cancel every `beforeunload` after the first.

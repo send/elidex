@@ -186,10 +186,10 @@ impl ContentState {
     /// Send all post-navigation notifications to the browser thread
     /// (title, URL, navigation state, display list).
     ///
-    /// Title and URL come from the installed pipeline's URL (the committed
-    /// document's, `LoadedDocument::url`); with no URL they are skipped.
+    /// Title and URL come from the current history entry, because an error document
+    /// has no URL of its own; with no entry they are skipped.
     fn notify_navigation(&self) {
-        if let Some(url) = &self.pipeline.url {
+        if let Some(url) = self.nav_controller.current_url() {
             self.send_title(crate::chrome::window_title(url));
             self.send_url_changed(url);
         }
@@ -793,6 +793,10 @@ mod button_tests;
 #[cfg(test)]
 #[path = "../content_iframe_security_tests.rs"]
 mod iframe_security_tests;
+
+#[cfg(test)]
+#[path = "../content_error_document_tests.rs"]
+mod error_document_tests;
 
 #[cfg(test)]
 mod iframe_error_document_tests;

@@ -7,6 +7,7 @@ use elidex_script_session::{HistoryStepEvents, HostDriver};
 
 use crate::app::navigation::resolve_nav_url;
 use crate::ipc::ContentToBrowser;
+use crate::pipeline::error_document::{error_document, LoadFailure, NavigableFacts};
 
 use super::ContentState;
 
@@ -114,22 +115,24 @@ fn entry_key(state: &ContentState, index: usize) -> Option<String> {
 /// Navigate to a URL, loading the document and updating state.
 ///
 /// `cursor_op` selects how this load moves the session-history cursor (see
-/// [`HistoryCursorOp`]) — applied in the `Ok` branch BEFORE `notify_navigation`,
-/// so the chrome's `NavigationState` reflects the post-move cursor and a failed
-/// load never moves it.
+/// [`HistoryCursorOp`]) — applied BEFORE `notify_navigation`, so the chrome's
+/// `NavigationState` reflects the post-move cursor. A load that fails commits an
+/// [`error_document`] (HTML §7.4.5 *attempt to populate the history entry's document*,
+/// step 5.4) and moves the cursor as any other; `NavigationFailed` follows its
+/// notifications.
 ///
 /// When `request` is `Some`, that request is sent instead of a default GET
 /// (used for POST form submissions).
 ///
-/// Returns `true` iff the step was **handled** — a cross-document load that
-/// succeeded and replaced the pipeline (`Ok`, including a `go(0)` reload), OR a
-/// same-document step applied in place (a fresh fragment nav, or a same-document
-/// traversal that restored + fired popstate — no rebuild). Returns `false` when this
-/// step applied nothing: the load failed (`Err` — a `NavigationFailed` is sent and
-/// `state.pipeline` is left UNCHANGED, so the old document stays active), or the step
-/// stopped while it waited for the service worker (a `Shutdown`, or
-/// [`OngoingNavigation::still_applies`]). The history drain propagates this
-/// so a failed traversal load does not supersede the current document (Codex R2).
+/// Returns `true` iff the step was **handled**: a document was committed (a loaded one
+/// or an error document, also for a `go(0)` reload), or a same-document step was applied
+/// in place (a fresh fragment nav, or a same-document traversal that restored + fired
+/// popstate — no rebuild). Returns `false` when this step applied nothing: the scheme of
+/// `url` gives a top-level navigation no document
+/// ([`DocumentScheme::NoDocument`](elidex_navigation::DocumentScheme::NoDocument)), or
+/// the step stopped while it waited for the service worker (a `Shutdown`, or
+/// [`OngoingNavigation::still_applies`]). The document, the history and the URL shown
+/// then stay, and nothing is sent.
 #[allow(clippy::too_many_lines)]
 pub(super) fn handle_navigate(
     state: &mut ContentState,
@@ -143,8 +146,8 @@ pub(super) fn handle_navigate(
     // common chokepoint on leaving ANY entry — fresh nav, fragment, traversal, or
     // reload). The cursor has not moved yet (Commit/Push happen below), so this
     // writes the entry being left; `re_render`/rebuild reset `viewport_scroll`
-    // after (CR-6/DR-4). No-op-safe on a failed load (writes the current scroll to
-    // the still-current entry).
+    // after (CR-6/DR-4). A step that applies nothing only writes the current scroll to
+    // the still-current entry.
     capture_scroll_on_leave(state);
 
     // The no-rebuild same-document path, split by `cursor_op`:
@@ -195,6 +198,12 @@ pub(super) fn handle_navigate(
                 );
             }
         }
+    }
+
+    // HTML §7.4.2.3.1 *finalize a cross-document navigation* step 3: with no document
+    // there is no entry and no commit.
+    if elidex_navigation::document_scheme(url) == elidex_navigation::DocumentScheme::NoDocument {
+        return false;
     }
 
     // WHATWG SW Handle Fetch — a rebuilding navigation consults the controlling
@@ -305,151 +314,180 @@ pub(super) fn handle_navigate(
         return false;
     }
 
-    let network_handle = Rc::clone(&state.pipeline.network_handle);
-    let font_db = Arc::clone(&state.pipeline.font_db);
-
-    let accepted = elidex_navigation::receive_document(url, request, &network_handle)
-        .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
-
-    match accepted {
-        Ok(accepted) => {
-            let loaded = elidex_navigation::publish_document(
+    let network_handle = &state.pipeline.network_handle;
+    let loaded = elidex_navigation::receive_document(url, request, network_handle)
+        .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
+        .map(|accepted| {
+            elidex_navigation::publish_document(
                 accepted,
-                &network_handle,
-                elidex_plugin::SandboxingFlagSet::unsandboxed(),
-            );
-            // The committed document's URL is the post-redirect `loaded.url`, not the
-            // requested `url` (`LoadedDocument::url`): the pipeline builder installs
-            // it, and the history entry, the notification and the title below read
-            // it back from `state.pipeline.url`. `redirected` is read before
-            // `loaded` moves into the builder.
-            let redirected = loaded.redirected;
-            // Document teardown on the OUTGOING pipeline before it is replaced
-            // (cross-document navigation / history-traversal rebuild both funnel
-            // through this single `handle_navigate` chokepoint): force-close
-            // WS/SSE AND terminate dedicated workers (WHATWG HTML §10.2.4 — the
-            // former boa path only closed realtime, leaking workers across a nav).
-            state.iframes.shutdown_all();
-            state.focused_iframe = None;
-            state.pipeline.teardown_document();
-            // Preserve cookie jar across navigations.
-            let cookie_jar = state.pipeline.cookie_jar.clone();
-            // Rebuild at the tab's CURRENT viewport + device facts (not `DEFAULT`) so
-            // the new document's initial scripts + layout see the real
-            // `innerWidth`/`@media`/`devicePixelRatio` (C1/C3; the new runtime's JS
-            // bridge is seeded from this snapshot inside the builder — the fresh
-            // document's bridge would otherwise default to 1×/Light). Read the
-            // **latest browser-published** snapshot from the viewport cell *after* the
-            // blocking load above returns: a resize/scale change that landed
-            // during the load is observed by construction, where the old
-            // `state.pipeline.viewport` snapshot would be stale. `seq` re-bases this
-            // document's high-water mark below.
-            let snapshot = state.viewport_cell.read();
-            let (viewport, seq, facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
-            // A rebuild restores the target entry's `history.state` in the rebuilt
-            // document (§7.4.6.1 restore state, BEFORE "scripts may run" — J5)
-            // WITHOUT firing popstate (`documentIsNew=true` — J6): a restore-only
-            // seed, NOT a `deliver_history_step_events` call.
-            // The target entry is the PEEKED one of a cross-document traversal (the
-            // same-document case early-returned), NEVER `current()`: the cursor
-            // commits (`commit_document`, below) only AFTER this rebuild, so
-            // `current()` still points at the departing document (DR-1). For a reload
-            // it is the entry the reload started from. A fresh navigation has no
-            // target entry and no prior state. A redirected load seeds `None`
-            // (`LoadedDocument::redirected`).
-            let target_index = ongoing.target_index();
-            let history_seed = target_index.and_then(|index| {
-                state
-                    .nav_controller
-                    .rebuild_history_state(index, redirected)
-            });
-            // Restore persisted scroll after layout of the new document
-            // (HTML §7.4.6.2 step 7.5.2, scrollRestoration=auto). `capture_scroll_on_leave`
-            // stored it on the departing entry; the return trip reapplies it — for a
-            // cross-document Commit traversal (the PEEKED TARGET entry — DR-1) and a
-            // reload (the current entry). A fresh navigation lands at the top
-            // (a new entry, no captured offset). Without this, a cross-document Back
-            // rebuilds at the top even though the offset was captured (F3).
-            let restored_scroll = target_index
-                .and_then(|index| state.nav_controller.entry(index))
-                .and_then(|entry| entry.scroll_position);
-            let mut new_pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
-                loaded,
                 network_handle,
-                font_db,
-                cookie_jar,
-                // Re-install the SAME process-wide manager into the rebuilt
-                // document so a cross-document nav keeps same-origin localStorage
-                // persistent + shared (F14).
-                Some(std::sync::Arc::clone(&state.web_storage)),
-                viewport,
-                snapshot.facts,
-                crate::DocumentActivation::new(state.system_visible).after_publication(),
-                // Top-level document: no frame security (URL-derived origin).
-                None,
-                history_seed,
-            );
-            new_pipeline.transition_generation = state.pipeline.transition_generation.clone();
-            state.pipeline = new_pipeline;
-            #[cfg(test)]
-            if let Some(observe) = state.on_top_publication.take() {
-                observe(&state.pipeline);
-            }
-            state.pipeline.run_initial_scripts();
-            // Focus lives in the new pipeline's `EcsDom` (empty by construction
-            // — a fresh document); no field to reset, no blur to dispatch.
-            state.hover_chain.clear();
-            state.active_chain.clear();
-            state.focusable_cache = None;
-            state.viewport_scroll = elidex_ecs::ScrollState::default();
-            // Re-base the viewport + facts high-water marks to the rebuild's cell-read
-            // generations, in the per-pipeline reset cluster: every rebuild re-anchors
-            // them so a queued `SetViewport` / `SetDeviceFacts` is judged against THIS
-            // document's build, not the prior document's (else a post-nav resize / DPI
-            // change is mis-dropped as stale, or a stale pre-nav delivery mis-applies).
-            // Unconditional — the new document consumed exactly `seq` / `facts_seq`.
-            state.applied_viewport_seq = seq;
-            state.applied_facts_seq = facts_seq;
-            super::scroll::update_viewport_scroll_dimensions(state);
-
-            // Move the session-history cursor BEFORE `notify_navigation` below,
-            // so the `NavigationState` it ships reads the post-move
-            // `can_go_back`/`can_go_forward` (Codex R5). A JS traversal commits
-            // here (the peeked target), symmetric with the fresh-nav push — the
-            // caller no longer commits after we return.
-            commit_document(state, target_index, replace);
-            state.pipeline.runtime.set_session_history(
-                state.nav_controller.current_index(),
-                state.nav_controller.len(),
-            );
-            // Restore the persisted scroll onto the freshly-laid-out document, then
-            // `re_render` clamps it against the rebuilt content size + echoes
-            // `scrollX`/`scrollY`, so the display list `notify_navigation` ships is
-            // already scrolled (not an un-applied 0 offset). Only for a traversal /
-            // reload with a captured offset (F3).
-            super::iframe::scan_initial_iframes(state);
-            if let Some((x, y)) = restored_scroll {
-                state.viewport_scroll.scroll_offset =
-                    super::scroll::scroll_offset_from_position((x, y));
-                state.re_render();
-            }
-            state.notify_navigation();
-            true
-        }
-        Err(e) => {
-            eprintln!("Content thread navigation error: {e}");
-            let _ = state.channel.send(ContentToBrowser::NavigationFailed {
-                url: url.clone(),
-                error: format!("{e}"),
-            });
-            false
-        }
+                elidex_plugin::SandboxingFlagSet::unsandboxed(),
+            )
+        });
+    let failed = loaded.as_ref().err().map(ToString::to_string);
+    replace_document(state, url, loaded, ongoing.target_index(), replace);
+    if let Some(error) = failed {
+        eprintln!("Content thread navigation error: {error}");
+        state.notify_browser(ContentToBrowser::NavigationFailed {
+            url: url.clone(),
+            error,
+        });
     }
+    true
 }
 
-/// Move the session-history cursor onto the document `handle_navigate` just
-/// installed, taking its URL from `state.pipeline.url` (the committed document's,
-/// `LoadedDocument::url`) and its `redirected` flag from `state.pipeline.redirected`.
+/// Replace the current document with the result of a load of `requested`: the loaded
+/// document, or the error document of a failed load. One tail for both kinds: it ends
+/// the old document, builds and installs the new one, commits the history entry
+/// ([`commit_document`]) and notifies the browser.
+fn replace_document(
+    state: &mut ContentState,
+    requested: &url::Url,
+    loaded: Result<elidex_navigation::LoadedDocument, elidex_navigation::LoadError>,
+    target_index: Option<usize>,
+    replace: bool,
+) {
+    let network_handle = Rc::clone(&state.pipeline.network_handle);
+    let font_db = Arc::clone(&state.pipeline.font_db);
+    // The entry has the committed document's URL, which is the post-redirect
+    // `LoadedDocument::url` and not the requested one. An error document has no URL, and
+    // its entry has the requested one. Read here, before `loaded` moves into the builder.
+    let (entry_url, redirected) = match &loaded {
+        Ok(document) => (document.url.clone(), document.redirected),
+        Err(_) => (requested.clone(), false),
+    };
+    // Document teardown on the OUTGOING pipeline before it is replaced
+    // (cross-document navigation / history-traversal rebuild both funnel
+    // through this single `handle_navigate` chokepoint): force-close
+    // WS/SSE AND terminate dedicated workers (WHATWG HTML §10.2.4 — the
+    // former boa path only closed realtime, leaking workers across a nav).
+    state.iframes.shutdown_all();
+    state.focused_iframe = None;
+    super::event_loop::send_queued_for_others(state);
+    state.pipeline.teardown_document();
+    // Preserve cookie jar across navigations.
+    let cookie_jar = state.pipeline.cookie_jar.clone();
+    // Rebuild at the tab's CURRENT viewport + device facts (not `DEFAULT`) so
+    // the new document's initial scripts + layout see the real
+    // `innerWidth`/`@media`/`devicePixelRatio` (C1/C3; the new runtime's JS
+    // bridge is seeded from this snapshot inside the builder — the fresh
+    // document's bridge would otherwise default to 1×/Light). Read the
+    // **latest browser-published** snapshot from the viewport cell *after* the
+    // blocking load above returns: a resize/scale change that landed
+    // during the load is observed by construction, where the old
+    // `state.pipeline.viewport` snapshot would be stale. `seq` re-bases this
+    // document's high-water mark below.
+    let snapshot = state.viewport_cell.read();
+    let (viewport, seq, facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
+    // A rebuild restores the target entry's `history.state` in the rebuilt
+    // document (§7.4.6.1 restore state, BEFORE "scripts may run" — J5)
+    // WITHOUT firing popstate (`documentIsNew=true` — J6): a restore-only
+    // seed, NOT a `deliver_history_step_events` call.
+    // The target entry is the PEEKED one of a cross-document traversal (the
+    // same-document case early-returned), NEVER `current()`: the cursor
+    // commits (`commit_document`, below) only AFTER this rebuild, so
+    // `current()` still points at the departing document (DR-1). For a reload
+    // it is the entry the reload started from. A fresh navigation has no
+    // target entry and no prior state. A redirected load seeds `None`
+    // (`LoadedDocument::redirected`).
+    // An error document gets neither the state nor the scroll of the entry, which keeps
+    // both for a later load.
+    let restore_index = target_index.filter(|_| loaded.is_ok());
+    let history_seed = restore_index.and_then(|index| {
+        state
+            .nav_controller
+            .rebuild_history_state(index, redirected)
+    });
+    // Restore persisted scroll after layout of the new document
+    // (HTML §7.4.6.2 step 7.5.2, scrollRestoration=auto). `capture_scroll_on_leave`
+    // stored it on the departing entry; the return trip reapplies it — for a
+    // cross-document Commit traversal (the PEEKED TARGET entry — DR-1) and a
+    // reload (the current entry). A fresh navigation lands at the top
+    // (a new entry, no captured offset). Without this, a cross-document Back
+    // rebuilds at the top even though the offset was captured (F3).
+    let restored_scroll = restore_index
+        .and_then(|index| state.nav_controller.entry(index))
+        .and_then(|entry| entry.scroll_position);
+    let activation = crate::DocumentActivation::new(state.system_visible).after_publication();
+    let mut new_pipeline = match loaded {
+        Ok(loaded) => crate::pipeline::build_pipeline_from_loaded_for_activation(
+            loaded,
+            network_handle,
+            font_db,
+            cookie_jar,
+            // Re-install the SAME process-wide manager into the rebuilt
+            // document so a cross-document nav keeps same-origin localStorage
+            // persistent + shared (F14).
+            Some(std::sync::Arc::clone(&state.web_storage)),
+            viewport,
+            snapshot.facts,
+            activation,
+            // Top-level document: no frame security (URL-derived origin).
+            None,
+            history_seed,
+        ),
+        Err(e) => error_document(
+            NavigableFacts::top_level(),
+            LoadFailure::from(&e),
+            requested.host_str(),
+            font_db,
+            network_handle,
+            Arc::clone(&state.pipeline.registry),
+            cookie_jar,
+            viewport,
+            snapshot.facts,
+            activation,
+        ),
+    };
+    new_pipeline.transition_generation = state.pipeline.transition_generation.clone();
+    state.pipeline = new_pipeline;
+    #[cfg(test)]
+    if let Some(observe) = state.on_top_publication.take() {
+        observe(&state.pipeline);
+    }
+    state.pipeline.run_initial_scripts();
+    // Focus lives in the new pipeline's `EcsDom` (empty by construction
+    // — a fresh document); no field to reset, no blur to dispatch.
+    state.hover_chain.clear();
+    state.active_chain.clear();
+    state.focusable_cache = None;
+    state.viewport_scroll = elidex_ecs::ScrollState::default();
+    // Re-base the viewport + facts high-water marks to the rebuild's cell-read
+    // generations, in the per-pipeline reset cluster: every rebuild re-anchors
+    // them so a queued `SetViewport` / `SetDeviceFacts` is judged against THIS
+    // document's build, not the prior document's (else a post-nav resize / DPI
+    // change is mis-dropped as stale, or a stale pre-nav delivery mis-applies).
+    // Unconditional — the new document consumed exactly `seq` / `facts_seq`.
+    state.applied_viewport_seq = seq;
+    state.applied_facts_seq = facts_seq;
+    super::scroll::update_viewport_scroll_dimensions(state);
+
+    // Move the session-history cursor BEFORE `notify_navigation` below,
+    // so the `NavigationState` it ships reads the post-move
+    // `can_go_back`/`can_go_forward` (Codex R5). A JS traversal commits
+    // here (the peeked target), symmetric with the fresh-nav push — the
+    // caller no longer commits after we return.
+    commit_document(state, entry_url, redirected, target_index, replace);
+    state.pipeline.runtime.set_session_history(
+        state.nav_controller.current_index(),
+        state.nav_controller.len(),
+    );
+    // Restore the persisted scroll onto the freshly-laid-out document, then
+    // `re_render` clamps it against the rebuilt content size + echoes
+    // `scrollX`/`scrollY`, so the display list `notify_navigation` ships is
+    // already scrolled (not an un-applied 0 offset). Only for a traversal /
+    // reload with a captured offset (F3).
+    super::iframe::scan_initial_iframes(state);
+    if let Some((x, y)) = restored_scroll {
+        state.viewport_scroll.scroll_offset = super::scroll::scroll_offset_from_position((x, y));
+        state.re_render();
+    }
+    state.notify_navigation();
+}
+
+/// Move the session-history cursor onto the document [`replace_document`] just
+/// installed. `entry_url` becomes the URL of its entry, and `redirected` is
+/// `LoadedDocument::redirected`.
 ///
 /// `target_index` is the entry of a cross-document traversal (the same-document case
 /// early-returned via `same_document_step`) or of a reload. That entry's document was
@@ -458,18 +496,20 @@ pub(super) fn handle_navigate(
 /// Document): without it a neighbor entry that shared the pre-rebuild
 /// `document_sequence` would mis-classify same-document on a later traversal. `None`
 /// is a fresh navigation: it replaces the current entry if `replace`, else pushes one.
-fn commit_document(state: &mut ContentState, target_index: Option<usize>, replace: bool) {
-    let Some(committed_url) = state.pipeline.url.clone() else {
-        return;
-    };
-    let redirected = state.pipeline.redirected;
+fn commit_document(
+    state: &mut ContentState,
+    entry_url: url::Url,
+    redirected: bool,
+    target_index: Option<usize>,
+    replace: bool,
+) {
     match target_index {
-        None if replace => state.nav_controller.replace(committed_url),
-        None => state.nav_controller.push(committed_url),
+        None if replace => state.nav_controller.replace(entry_url),
+        None => state.nav_controller.push(entry_url),
         Some(index) => {
             state
                 .nav_controller
-                .commit_rebuilt_document(index, committed_url, redirected);
+                .commit_rebuilt_document(index, entry_url, redirected);
         }
     }
 }

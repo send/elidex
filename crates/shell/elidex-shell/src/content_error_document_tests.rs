@@ -1,0 +1,506 @@
+//! A top-level load that fails commits an error document (HTML §7.4.5 *attempt to
+//! populate the history entry's document*, step 5.4), and a URL whose scheme gives no
+//! document commits nothing.
+
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use elidex_layout::HitTestQuery;
+use elidex_navigation::DrainCoordinator;
+use elidex_net::broker::NetworkHandle;
+use elidex_plugin::{LayoutBox, Point};
+use elidex_script_session::HostDriver;
+
+use super::navigation::{handle_navigate, HistoryCursorOp};
+use super::test_support::{
+    base, build_test_content_state_with_url, drain_browser, entity, eval, probe_attr, serve_page,
+    url,
+};
+use super::{event_handlers, message_dispatch, ContentState};
+use crate::ipc::{
+    BrowserToContent, ContentToBrowser, LocalChannel, ModifierState, MouseClickEvent,
+};
+use crate::net_test_support::{pages_handle, sent_requests};
+use crate::pipeline::error_document::{error_document, error_text, LoadFailure, NavigableFacts};
+
+type Browser = LocalChannel<BrowserToContent, ContentToBrowser>;
+
+const FIRST: &str = "https://example.com/first";
+const LAST: &str = "https://example.com/last";
+const MISSING: &str = "https://example.com/x";
+const NO_ANSWER: &str = "The page of example.com could not be loaded: there was no answer.";
+const PAGE: &str = r#"<a id="link" style="display: block" href="/x">next</a>
+    <form action="/x"><button id="get" name="b" value="v">get</button></form>
+    <form action="/x" method="post"><button id="post">post</button></form>
+    <div id="x"></div>"#;
+
+/// History `[FIRST, base(), LAST]` with the cursor on `base()`, whose document is
+/// `html`. The network records the requests and answers none.
+fn in_the_middle(html: &str) -> (ContentState, Browser) {
+    let (mut state, browser) = build_test_content_state_with_url(html, base());
+    for at in [url(FIRST), base(), url(LAST)] {
+        state.nav_controller.push(at);
+    }
+    state.nav_controller.commit_index(1);
+    state.pipeline.runtime.set_session_history(1, 3);
+    no_answers(&mut state);
+    drain_browser(&browser);
+    (state, browser)
+}
+
+fn no_answers(state: &mut ContentState) {
+    state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
+}
+
+fn send(state: &mut ContentState, message: BrowserToContent) {
+    assert!(message_dispatch::handle_message(message, state));
+}
+
+/// Run what the document queued, three turns long.
+fn settle(state: &mut ContentState) {
+    for _ in 0..3 {
+        let _ = DrainCoordinator::drain_same_turn(state);
+    }
+}
+
+fn run(state: &mut ContentState, script: &str) {
+    eval(&mut state.pipeline, script);
+    settle(state);
+}
+
+/// A primary click on the middle of the element `id`.
+fn click(state: &mut ContentState, id: &str) {
+    let target = entity(state, id);
+    let bounds = state
+        .pipeline
+        .dom
+        .world()
+        .get::<&LayoutBox>(target)
+        .expect("the element has a layout box")
+        .border_box();
+    let point = bounds.center();
+    let scroll = state.viewport_scroll.scroll_offset;
+    let hit = state.pipeline.hit_test(&HitTestQuery { point, scroll });
+    assert_eq!(hit.map(|hit| hit.entity), Some(target), "{bounds:?}");
+    event_handlers::handle_click(
+        state,
+        &MouseClickEvent {
+            point,
+            client_point: Point::new(f64::from(point.x), f64::from(point.y)),
+            button: 0,
+            mods: ModifierState::default(),
+            placement_seq: 0,
+        },
+    );
+}
+
+fn entries(state: &ContentState) -> Vec<&str> {
+    (0..state.nav_controller.len())
+        .map(|i| state.nav_controller.entry(i).unwrap().url.as_str())
+        .collect()
+}
+
+/// What the browser got since the last drain.
+#[derive(Debug, Default)]
+struct Sent {
+    urls: Vec<String>,
+    failed: Vec<String>,
+    storage_keys: Vec<Option<String>>,
+    history: Option<(bool, bool)>,
+}
+
+impl Sent {
+    fn add(&mut self, message: ContentToBrowser) {
+        match message {
+            ContentToBrowser::UrlChanged(url) => self.urls.push(url.into()),
+            ContentToBrowser::NavigationFailed { url, .. } => self.failed.push(url.into()),
+            ContentToBrowser::StorageChanged { key, .. } => self.storage_keys.push(key),
+            ContentToBrowser::NavigationState {
+                can_go_back,
+                can_go_forward,
+            } => self.history = Some((can_go_back, can_go_forward)),
+            _ => {}
+        }
+    }
+}
+
+fn sent(browser: &Browser) -> Sent {
+    let mut sent = Sent::default();
+    while let Ok(message) = browser.try_recv() {
+        sent.add(message);
+    }
+    sent
+}
+
+type EntryPoint = (&'static str, fn(&mut ContentState));
+
+/// Each entry point of a navigation, in a history with a neighbor on both sides: the
+/// failed load commits one error document, and the history moves as for a page.
+#[test]
+fn every_entry_point_commits_an_error_document() {
+    let pushed: &[&str] = &[FIRST, "https://example.com/", MISSING];
+    let replaced: &[&str] = &[FIRST, MISSING, LAST];
+    let kept: &[&str] = &[FIRST, "https://example.com/", LAST];
+    let cases: [(EntryPoint, String, &[&str], usize); 11] = [
+        (
+            ("address bar", |s| {
+                send(s, BrowserToContent::Navigate(url(MISSING)));
+            }),
+            format!("GET {MISSING}"),
+            pushed,
+            2,
+        ),
+        (
+            ("link", |s| click(s, "link")),
+            format!("GET {MISSING}"),
+            pushed,
+            2,
+        ),
+        (
+            ("form get", |s| click(s, "get")),
+            format!("GET {MISSING}?b=v"),
+            &[FIRST, "https://example.com/", "https://example.com/x?b=v"],
+            2,
+        ),
+        (
+            ("form post", |s| click(s, "post")),
+            format!("POST {MISSING}"),
+            pushed,
+            2,
+        ),
+        (
+            ("location.href", |s| run(s, "location.href = '/x'")),
+            format!("GET {MISSING}"),
+            pushed,
+            2,
+        ),
+        (
+            ("assign", |s| run(s, "location.assign('/x')")),
+            format!("GET {MISSING}"),
+            pushed,
+            2,
+        ),
+        (
+            ("replace", |s| run(s, "location.replace('/x')")),
+            format!("GET {MISSING}"),
+            replaced,
+            1,
+        ),
+        (
+            ("location.reload", |s| run(s, "location.reload()")),
+            format!("GET {}", base()),
+            kept,
+            1,
+        ),
+        (
+            ("reload message", |s| send(s, BrowserToContent::Reload)),
+            format!("GET {}", base()),
+            kept,
+            1,
+        ),
+        (
+            ("history.back", |s| run(s, "history.back()")),
+            format!("GET {FIRST}"),
+            kept,
+            0,
+        ),
+        (
+            ("back message", |s| send(s, BrowserToContent::GoBack)),
+            format!("GET {FIRST}"),
+            kept,
+            0,
+        ),
+    ];
+    for ((name, start), request, history, index) in cases {
+        let (mut state, browser) = in_the_middle(PAGE);
+        let network = Rc::clone(&state.pipeline.network_handle);
+
+        start(&mut state);
+        settle(&mut state);
+
+        assert_eq!(sent_requests(&network), [request], "{name}");
+        assert_eq!(error_text(&state.pipeline), NO_ANSWER, "{name}");
+        assert_eq!(entries(&state), history, "{name}");
+        assert_eq!(state.nav_controller.current_index(), index, "{name}");
+        let sent = sent(&browser);
+        assert_eq!(sent.urls, [history[index]], "{name}");
+        assert_eq!(sent.failed, [history[index]], "{name}");
+        assert_eq!(
+            sent.history,
+            Some((index > 0, index + 1 < history.len())),
+            "{name}"
+        );
+    }
+}
+
+/// The step was handled, also when its document is an error document.
+#[test]
+fn handle_navigate_reports_an_error_document_as_handled() {
+    let (mut state, _browser) = in_the_middle(PAGE);
+    assert!(handle_navigate(
+        &mut state,
+        &url(MISSING),
+        HistoryCursorOp::Push,
+        None
+    ));
+}
+
+/// A reload of an error document requests the URL of its entry.
+#[test]
+fn a_reload_after_a_failed_load_requests_the_url_again() {
+    let (mut state, browser) = in_the_middle(PAGE);
+    send(&mut state, BrowserToContent::Navigate(url(MISSING)));
+    let length = state.nav_controller.len();
+    serve_page(&mut state, &url(MISSING), "<div id='x' doc='answer'></div>");
+    let network = Rc::clone(&state.pipeline.network_handle);
+    drain_browser(&browser);
+
+    send(&mut state, BrowserToContent::Reload);
+
+    assert_eq!(sent_requests(&network), [format!("GET {MISSING}")]);
+    assert_eq!(
+        probe_attr(&state.pipeline, "x", "doc").as_deref(),
+        Some("answer")
+    );
+    assert!(!state
+        .pipeline
+        .dom
+        .is_error_document(state.pipeline.document));
+    assert_eq!(state.nav_controller.len(), length);
+    assert!(sent(&browser).failed.is_empty());
+}
+
+/// An error document is another document than its neighbors: a traversal from it and to
+/// it makes a request.
+#[test]
+fn traversals_around_an_error_document_make_requests() {
+    let (mut state, _browser) = in_the_middle(PAGE);
+    click(&mut state, "link");
+    state.pipeline.network_handle = pages_handle(&[&[base()]], "<div id='x' doc='first'></div>");
+    let network = Rc::clone(&state.pipeline.network_handle);
+
+    send(&mut state, BrowserToContent::GoBack);
+    assert_eq!(sent_requests(&network), [format!("GET {}", base())]);
+    assert_eq!(state.pipeline.url, Some(base()));
+    assert_eq!(state.nav_controller.current_index(), 1);
+
+    send(&mut state, BrowserToContent::GoForward);
+    assert_eq!(sent_requests(&network), [format!("GET {MISSING}")]);
+    assert_eq!(error_text(&state.pipeline), NO_ANSWER);
+    assert_eq!(state.nav_controller.current_index(), 2);
+}
+
+/// A navigation that starts during the wait of a reload for the service worker, and
+/// fails: the error document is that of the navigation, and the reload ends without one.
+#[test]
+fn a_failed_navigation_during_a_waiting_reload_commits_once() {
+    let (mut state, browser) = in_the_middle(PAGE);
+    state.pipeline.runtime.seed_sw_client(Some(base()), &[]);
+    let network = Rc::clone(&state.pipeline.network_handle);
+    // The browser sends the navigation when the first wait begins, and lets every later
+    // request pass the service worker.
+    let answers = std::thread::spawn(move || {
+        let (mut sent, mut waits) = (Sent::default(), 0);
+        while let Ok(message) = browser.recv_timeout(Duration::from_secs(20)) {
+            let ContentToBrowser::SwFetchRequest { fetch_id, .. } = message else {
+                sent.add(message);
+                continue;
+            };
+            waits += 1;
+            let _ = browser.send(if waits == 1 {
+                BrowserToContent::Navigate(url(MISSING))
+            } else {
+                BrowserToContent::SwFetchResponse {
+                    fetch_id,
+                    response: None,
+                }
+            });
+        }
+        (sent, waits)
+    });
+
+    send(&mut state, BrowserToContent::Reload);
+    settle(&mut state);
+
+    assert_eq!(sent_requests(&network), [format!("GET {MISSING}")]);
+    assert_eq!(error_text(&state.pipeline), NO_ANSWER);
+    assert_eq!(entries(&state), [FIRST, base().as_str(), MISSING]);
+    drop(state);
+    let (sent, waits) = answers.join().unwrap();
+    assert!(waits >= 1, "the reload waited");
+    assert_eq!(sent.failed, [MISSING]);
+    assert_eq!(sent.urls, [MISSING]);
+}
+
+/// An answer is a document, whatever its status.
+#[test]
+fn an_answer_with_an_error_status_is_a_document() {
+    for (status, body, text) in [
+        (404, "<div id='x' doc='missing'></div>", Some("missing")),
+        (204, "", None),
+    ] {
+        let (mut state, browser) = in_the_middle(PAGE);
+        let target = url(MISSING);
+        let response = elidex_net::Response {
+            status,
+            headers: vec![("content-type".into(), "text/html".into())],
+            body: body.into(),
+            url: target.clone(),
+            version: elidex_net::HttpVersion::H1,
+            url_list: vec![target.clone()],
+            is_redirect_tainted: false,
+            credentialed_network: false,
+        };
+        state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![(
+            target.clone(),
+            Ok(response),
+        )]));
+
+        send(&mut state, BrowserToContent::Navigate(target.clone()));
+
+        assert!(!state
+            .pipeline
+            .dom
+            .is_error_document(state.pipeline.document));
+        assert_eq!(state.pipeline.url, Some(target), "{status}");
+        assert_eq!(probe_attr(&state.pipeline, "x", "doc").as_deref(), text);
+        assert!(sent(&browser).failed.is_empty(), "{status}");
+    }
+}
+
+/// A `beforeunload` listener that asks for a reload every time does not start a second
+/// load: what the old document queued ends with it.
+#[test]
+fn a_reload_from_beforeunload_ends_with_the_document() {
+    for (message, target) in [
+        (BrowserToContent::Navigate(url(MISSING)), url(MISSING)),
+        (BrowserToContent::Reload, base()),
+    ] {
+        let (mut state, browser) = in_the_middle(PAGE);
+        eval(
+            &mut state.pipeline,
+            "window.addEventListener('beforeunload', () => {
+                 localStorage.setItem('log', (localStorage.getItem('log') || '') + 'beforeunload;');
+                 location.reload();
+             });",
+        );
+        let network = Rc::clone(&state.pipeline.network_handle);
+
+        send(&mut state, message);
+        settle(&mut state);
+
+        assert_eq!(sent_requests(&network), [format!("GET {target}")]);
+        assert_eq!(error_text(&state.pipeline), NO_ANSWER, "{target}");
+        assert_eq!(sent(&browser).failed, [target.as_str()]);
+        assert_eq!(stored(&state, "log").as_deref(), Some("beforeunload;"));
+    }
+}
+
+/// The value of `key` in the `localStorage` of [`base`].
+fn stored(state: &ContentState, key: &str) -> Option<String> {
+    let origin = base().origin().ascii_serialization();
+    state.web_storage.local_get(&origin, key)
+}
+
+/// A URL that is refused, and a URL whose scheme gives no document: the page, its script
+/// state and the history stay, and nothing says that a load failed.
+#[test]
+fn a_url_without_a_document_changes_nothing() {
+    let mut cases: Vec<(String, bool)> = vec![("javascript:0".to_owned(), true)];
+    for target in [
+        "mailto:x",
+        "tel:1",
+        "blob:https://example.com/7c1a6a3e-3f43-4a0e-9d0c-0d6f3f7f6a11",
+        "data:text/html,x",
+        "about:blank",
+    ] {
+        cases.push((target.to_owned(), true));
+        cases.push((target.to_owned(), false));
+    }
+    for (target, typed) in cases {
+        let (mut state, browser) = in_the_middle(&format!(
+            r#"<a id="link" style="display: block" href="{target}">next</a>"#
+        ));
+        eval(&mut state.pipeline, "globalThis.kept = 'kept'");
+        let network = Rc::clone(&state.pipeline.network_handle);
+
+        if typed {
+            send(&mut state, BrowserToContent::Navigate(url(&target)));
+        } else {
+            click(&mut state, "link");
+        }
+        settle(&mut state);
+
+        assert!(sent_requests(&network).is_empty(), "{target}");
+        assert_eq!(
+            state.pipeline.runtime.eval_string("globalThis.kept"),
+            "kept"
+        );
+        assert_eq!(state.pipeline.url, Some(base()), "{target}");
+        assert_eq!(entries(&state), [FIRST, base().as_str(), LAST], "{target}");
+        assert_eq!(state.nav_controller.current_index(), 1, "{target}");
+        let sent = sent(&browser);
+        assert!(sent.failed.is_empty(), "{target}: {:?}", sent.failed);
+        assert!(sent.urls.is_empty(), "{target}: {:?}", sent.urls);
+    }
+}
+
+/// A scheme that elidex does not know gives an error document, without a request.
+#[test]
+fn an_unknown_scheme_commits_an_error_document() {
+    let (mut state, browser) =
+        in_the_middle(r#"<a id="link" style="display: block" href="foo:x">next</a>"#);
+    let network = Rc::clone(&state.pipeline.network_handle);
+
+    click(&mut state, "link");
+
+    assert!(sent_requests(&network).is_empty());
+    assert_eq!(
+        error_text(&state.pipeline),
+        "The page could not be loaded: this kind of address is not supported."
+    );
+    assert_eq!(entries(&state), [FIRST, base().as_str(), "foo:x"]);
+    assert_eq!(sent(&browser).failed, ["foo:x"]);
+}
+
+/// The document that is left hands on the storage changes it queued, once.
+#[test]
+fn a_storage_change_of_the_click_that_leaves_is_sent_once() {
+    let (mut state, browser) = in_the_middle(PAGE);
+    eval(
+        &mut state.pipeline,
+        "document.getElementById('link').addEventListener('click',
+             () => localStorage.setItem('key', 'value'));",
+    );
+
+    click(&mut state, "link");
+    let _ = super::event_loop::pump_turn(&mut state, &mut Instant::now());
+
+    assert_eq!(sent(&browser).storage_keys, [Some("key".to_owned())]);
+    assert_eq!(stored(&state, "key").as_deref(), Some("value"));
+}
+
+/// The host is text, not HTML. `url::Url` refuses such hosts, so the maker gets them here.
+#[test]
+fn the_host_in_an_error_document_is_text() {
+    let (state, _browser) = in_the_middle(PAGE);
+    let old = &state.pipeline;
+    for host in ["a<b>.example", "a&lt;b&gt;.example"] {
+        let pipeline = error_document(
+            NavigableFacts::top_level(),
+            LoadFailure::NoResponse,
+            Some(host),
+            old.font_db.clone(),
+            Rc::clone(&old.network_handle),
+            old.registry.clone(),
+            None,
+            old.viewport,
+            crate::ipc::DeviceFacts::default(),
+            crate::DocumentActivation::new(true),
+        );
+        assert_eq!(
+            error_text(&pipeline),
+            format!("The page of {host} could not be loaded: there was no answer.")
+        );
+    }
+}
