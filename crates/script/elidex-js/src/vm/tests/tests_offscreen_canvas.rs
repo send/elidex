@@ -10,6 +10,7 @@ use elidex_script_session::SessionCore;
 use super::super::test_helpers::bind_vm;
 use super::super::value::JsValue;
 use super::super::Vm;
+use super::tests_unbind_kept_rows::{bitmap_pixel, compare, eval_rows, Rows};
 
 fn build_doc(dom: &mut EcsDom) -> elidex_ecs::Entity {
     let doc = dom.create_document_root();
@@ -567,4 +568,98 @@ fn width_setter_throws_range_error_on_overflow() {
             "expected RangeError, got {msg}"
         );
     });
+}
+
+// ---------------------------------------------------------------------------
+// T7 — a context held across `unbind`
+// ---------------------------------------------------------------------------
+
+/// Turn 1 makes `oc` / `ctx` and draws in red. A second turn runs `turn2`, then
+/// `rows`; `bitmap` (x, expected pixel) is read from the component afterwards.
+fn held_into_a_later_turn(turn2: &str, rows: Rows<'_>, bitmap: Option<(usize, &str)>) {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval(
+        "var oc = new OffscreenCanvas(4, 4); var ctx = oc.getContext('2d'); \
+         ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 4, 4);",
+    )
+    .expect("setup");
+    assert_eq!(
+        bitmap_pixel(&mut vm, &dom, "oc", 0),
+        "255,0,0,255",
+        "setup: draws"
+    );
+    vm.unbind();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval(turn2).expect("setup: second turn");
+    let mut out = eval_rows(&mut vm, rows);
+    let mut rows = rows.to_vec();
+    if let Some((x, expected)) = bitmap {
+        out.push('\u{1}');
+        out.push_str(&bitmap_pixel(&mut vm, &dom, "oc", x));
+        rows.push(("bitmap pixel", "", expected));
+    }
+    compare("T7 OffscreenCanvas", &rows, &out);
+    vm.unbind();
+}
+
+#[test]
+fn held_context_is_the_same_object_in_a_later_turn() {
+    held_into_a_later_turn(
+        "",
+        &[("same object", "oc.getContext('2d') === ctx", "true")],
+        None,
+    );
+}
+
+#[test]
+fn held_context_draws_in_a_later_turn() {
+    held_into_a_later_turn(
+        "",
+        &[
+            ("fillStyle kept", "ctx.fillStyle", "#ff0000"),
+            (
+                "clear and draw",
+                "(ctx.clearRect(0, 0, 4, 4), ctx.fillRect(0, 0, 4, 4), 'ok')",
+                "ok",
+            ),
+        ],
+        Some((0, "255,0,0,255")),
+    );
+}
+
+#[test]
+fn a_resize_in_a_later_turn_keeps_the_context_object() {
+    held_into_a_later_turn(
+        "oc.width = 8;",
+        &[("same object", "oc.getContext('2d') === ctx", "true")],
+        None,
+    );
+}
+
+#[test]
+fn a_resize_in_a_later_turn_resets_the_held_context() {
+    held_into_a_later_turn(
+        "oc.width = 8;",
+        &[("fillStyle default", "ctx.fillStyle", "#000000")],
+        Some((0, "0,0,0,0")),
+    );
+}
+
+#[test]
+fn a_held_context_draws_after_a_resize_in_a_later_turn() {
+    held_into_a_later_turn(
+        "oc.width = 8;",
+        &[("fillRect", "(ctx.fillRect(0, 0, 8, 4), 'ok')", "ok")],
+        Some((7, "0,0,0,255")),
+    );
 }
