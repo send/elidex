@@ -341,11 +341,9 @@ fn rl_vm_eval_compile_resource_limit_kind() {
 fn rl_regexp_literal_error_is_catchable() {
     let mut vm = Vm::new();
     assert!(
-        crate::vm::regexp_compile::compile_regexp(
-            &"a{2,1}".encode_utf16().collect::<Vec<_>>(),
-            &[]
-        )
-        .is_err(),
+        vm.inner
+            .compile_regexp(&"a{2,1}".encode_utf16().collect::<Vec<_>>(), &[])
+            .is_err(),
         "regress accepts the vehicle"
     );
     vm.eval("globalThis.r = undefined; try { /a{2,1}/ } catch (e) { r = e }")

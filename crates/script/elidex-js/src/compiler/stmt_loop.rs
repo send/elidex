@@ -20,7 +20,7 @@ use super::expr_assign::{
 };
 use super::function::{emit_scope_entry, FunctionCompiler};
 use super::resolve::FunctionScope;
-use super::stmt::compile_stmt;
+use super::stmt::{compile_declarators, compile_stmt};
 use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store};
 use super::CompileError;
 
@@ -233,33 +233,7 @@ pub(super) fn compile_for(
     if let Some(for_init) = init {
         match for_init {
             ForInit::Declaration { kind, declarators } => {
-                for decl in declarators {
-                    if let Some(init_expr) = decl.init {
-                        compile_expr(fc, prog, analysis, func_scopes, init_expr)?;
-                    } else if *kind == VarKind::Var {
-                        // var without init: already undefined at function entry.
-                        continue;
-                    } else {
-                        // let/const without init: push undefined to exit TDZ.
-                        fc.emit(Op::PushUndefined);
-                    }
-                    let pattern = prog.patterns.get(decl.pattern);
-                    match &pattern.kind {
-                        PatternKind::Identifier(atom) => {
-                            compile_pattern_store(fc, prog, analysis, func_scopes, *atom, *kind)?;
-                        }
-                        _ => {
-                            compile_destructure_pattern(
-                                fc,
-                                prog,
-                                analysis,
-                                func_scopes,
-                                decl.pattern,
-                                *kind,
-                            )?;
-                        }
-                    }
-                }
+                compile_declarators(fc, prog, analysis, func_scopes, *kind, declarators)?;
             }
             ForInit::Expression(e) => {
                 compile_expr(fc, prog, analysis, func_scopes, *e)?;

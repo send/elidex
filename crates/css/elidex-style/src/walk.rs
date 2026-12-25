@@ -4,7 +4,7 @@ use elidex_css::media::MediaEnvironment;
 use elidex_css::{parse_stylesheet_with_registry, Declaration, Origin, PseudoElement, Stylesheet};
 use elidex_css_anim::resolve::{resolve_anim_property, ANIM_LONGHAND_NAMES};
 use elidex_css_anim::style::AnimStyle;
-use elidex_ecs::{EcsDom, ElementState, Entity, PseudoElementMarker, TagType, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{EcsDom, Entity, PseudoElementMarker, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{ComputedStyle, CssValue, Display, Overflow, ViewportOverflow};
 
 use crate::cascade::{
@@ -125,10 +125,6 @@ fn resolve_and_attach_style(
     if !dom.is_element(entity) {
         return (parent_style.clone(), state.ctx);
     }
-
-    // Set LINK state for `<a href>` elements BEFORE cascade,
-    // so :link pseudo-class matching can see the state.
-    set_link_state(dom, entity);
 
     // Remove stale pseudo-element entities from previous resolution
     // BEFORE cascade, so :empty and other structural pseudo-classes
@@ -254,7 +250,6 @@ pub(crate) fn preliminary_root(
     let Some(root) = dom.document_root().and_then(|r| dom.first_element_child(r)) else {
         return parent;
     };
-    set_link_state(dom, root);
     remove_pseudo_entities(dom, root);
     let sheet = host_stylesheet(dom, root, &mut 0);
     let shadow = ShadowCascade {
@@ -500,39 +495,6 @@ fn collect_shadow_styles_recursive(
             collect_shadow_styles_recursive(dom, child, css, total_css, depth + 1);
         }
     }
-}
-
-/// Set `:link` state on an element if it is a link element per Selectors §3.2.
-///
-/// `:link` and `:visited` are mutually exclusive; we always set `:link`
-/// and clear `:visited` (privacy-preserving — all links treated as unvisited).
-fn set_link_state(dom: &mut EcsDom, entity: Entity) {
-    if !is_link_element(dom, entity) {
-        return;
-    }
-    let mut state = dom
-        .world()
-        .get::<&ElementState>(entity)
-        .ok()
-        .map_or(ElementState::default(), |s| *s);
-    state.insert(ElementState::LINK);
-    state.remove(ElementState::VISITED);
-    let _ = dom.world_mut().insert_one(entity, state);
-}
-
-/// Check if an entity is a link element per Selectors §3.2.
-///
-/// Matches `<a>`, `<area>`, and `<link>` elements that have an `href` attribute
-/// (an SVG `<a>` also by `xlink:href`).
-fn is_link_element(dom: &EcsDom, entity: Entity) -> bool {
-    let is_link_tag = dom
-        .world()
-        .get::<&TagType>(entity)
-        .is_ok_and(|t| matches!(t.0.as_str(), "a" | "area" | "link"));
-    if !is_link_tag {
-        return false;
-    }
-    dom.href_reference(entity).is_some()
 }
 
 // ---------------------------------------------------------------------------
