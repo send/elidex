@@ -5,7 +5,7 @@
 //! The objects are on one stack scope, whose slots are the memory map of step 24:
 //! an allocation of the first loop can collect.
 
-use elidex_serialized_value::{BigInt, ErrorName, Node, NodeId, Value, ViewKind};
+use elidex_serialized_value::{ErrorName, Node, NodeId, Value, ViewKind};
 
 use super::super::super::array_length::LengthWrite;
 use super::super::super::collections::Brand;
@@ -13,8 +13,8 @@ use super::super::super::ops::DENSE_ARRAY_LEN_LIMIT;
 use super::super::super::shape::{PropertyAttrs, ROOT_SHAPE};
 use super::super::super::temp_root::VmStackScope;
 use super::super::super::value::{
-    BigIntId, JsValue, Object, ObjectId, ObjectKind, Property, PropertyKey, PropertyStorage,
-    PropertyValue, StringId, VmError,
+    JsValue, Object, ObjectId, ObjectKind, Property, PropertyKey, PropertyStorage, PropertyValue,
+    StringId, VmError,
 };
 use super::super::super::VmInner;
 use super::super::array_buffer::create_array_buffer_from_bytes;
@@ -72,7 +72,7 @@ impl<'a> Targets<'a> {
             Value::Null => JsValue::Null,
             Value::Boolean(b) => JsValue::Boolean(*b),
             Value::Number(n) => JsValue::Number(n.get()),
-            Value::BigInt(n) => JsValue::BigInt(bigint(&mut self.vm, n)),
+            Value::BigInt(n) => JsValue::BigInt(*n),
             Value::String(s) => JsValue::String(*s),
             Value::Node(node) => self.slot(*node),
         }
@@ -94,10 +94,7 @@ impl<'a> Targets<'a> {
             Node::Array { .. } => return Ok(vm.create_array_object(Vec::new())),
             Node::Boolean(b) => (ObjectKind::BooleanWrapper(*b), vm.boolean_prototype),
             Node::Number(n) => (ObjectKind::NumberWrapper(n.get()), vm.number_prototype),
-            Node::BigInt(n) => {
-                let n = bigint(vm, n);
-                (ObjectKind::BigIntWrapper(n), vm.bigint_prototype)
-            }
+            Node::BigInt(n) => (ObjectKind::BigIntWrapper(*n), vm.bigint_prototype),
             Node::String(s) => (ObjectKind::StringWrapper(*s), vm.string_prototype),
             Node::Date(time) => return Ok(vm.create_date(time.get())),
             Node::RegExp { source, flags } => return regexp(vm, *source, *flags),
@@ -196,6 +193,9 @@ impl<'a> Targets<'a> {
             }
             Some(Node::Map { entries }) => {
                 let target = self.slot(id);
+                self.vm
+                    .keyed_receiver(target, Brand::Map)?
+                    .reserve(entries.len());
                 for (key, value) in entries {
                     let key = self.value(key);
                     let value = self.value(value);
@@ -204,6 +204,9 @@ impl<'a> Targets<'a> {
             }
             Some(Node::Set { entries }) => {
                 let target = self.slot(id);
+                self.vm
+                    .keyed_receiver(target, Brand::Set)?
+                    .reserve(entries.len());
                 for entry in entries {
                     let entry = self.value(entry);
                     self.vm.insert_keyed_entry(target, entry, None)?;
@@ -326,17 +329,6 @@ fn alloc(vm: &mut VmInner, kind: ObjectKind, prototype: Option<ObjectId>) -> Obj
         prototype,
         extensible: true,
     })
-}
-
-fn bigint(vm: &mut VmInner, n: &BigInt) -> BigIntId {
-    let sign = if n.is_negative() {
-        num_bigint::Sign::Minus
-    } else {
-        num_bigint::Sign::Plus
-    };
-    // An empty magnitude gives zero whatever the sign is.
-    vm.bigints
-        .alloc(num_bigint::BigInt::from_bytes_le(sign, n.magnitude()))
 }
 
 /// Step 12, less `[[RegExpMatcher]]`: the record has none, and the source and the

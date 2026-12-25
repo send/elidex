@@ -29,11 +29,13 @@ pub(in crate::vm) mod test_seam;
 
 use elidex_serialized_value::{BuildError, SerializedValue, StringHandle};
 
-use super::super::value::{JsValue, ObjectId, StringId, VmError};
+use super::super::value::{BigIntId, JsValue, ObjectId, StringId, VmError};
 use super::super::VmInner;
 
-// The pool gives one id to equal texts and never removes an entry.
-impl StringHandle for StringId {}
+// The pool of the strings gives one id to equal texts. Neither pool removes an entry.
+impl StringHandle for StringId {
+    type BigInt = BigIntId;
+}
 
 type Record = SerializedValue<StringId>;
 

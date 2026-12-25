@@ -1,9 +1,11 @@
 //! Keys through the fields of a serialized record and back, and the field sets
 //! that are refused.
 
+use std::convert::Infallible;
+use std::fmt;
 use std::sync::Arc;
 
-use elidex_serialized_value::{Field, Num, Value};
+use elidex_serialized_value::{Field, Num, StringForm, Value};
 
 use crate::serialized::{from_fields, to_fields};
 use crate::{
@@ -11,14 +13,33 @@ use crate::{
     NamedCurve, RsaVariant,
 };
 
-type Fields = Vec<(String, Field<String>)>;
+/// A string that a record of these tests holds itself.
+#[derive(Clone, PartialEq, Debug)]
+struct Text(String);
+
+impl StringForm for Text {
+    type BigInt = Infallible;
+    type Table = ();
+}
+
+impl fmt::Display for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+fn text(text: &str) -> Text {
+    Text(text.to_owned())
+}
+
+type Fields = Vec<(Text, Field<Text>)>;
 
 fn fields_of(key: &CryptoKeyData) -> Fields {
-    to_fields(key, str::to_owned)
+    to_fields(key, text)
 }
 
 fn read(fields: &Fields) -> Option<CryptoKeyData> {
-    from_fields(fields, String::clone)
+    from_fields(fields, |text| text.0.clone())
 }
 
 fn key(
@@ -147,9 +168,12 @@ fn the_material_is_in_secret_fields_only() {
                     secrets += 1;
                 }
                 Field::Bytes(bytes) => {
-                    assert_eq!((name.as_str(), &*bytes), ("publicExponent", &[1, 0, 1][..]));
+                    assert_eq!(
+                        (name.0.as_str(), &*bytes),
+                        ("publicExponent", &[1, 0, 1][..])
+                    );
                 }
-                Field::Value(Value::String(text)) => assert!(text.is_ascii(), "{name}"),
+                Field::Value(Value::String(text)) => assert!(text.0.is_ascii(), "{name}"),
                 Field::Value(Value::Boolean(_) | Value::Number(_)) => {}
                 Field::Value(other) => panic!("{name}: {other:?}"),
             }
@@ -162,7 +186,7 @@ fn the_material_is_in_secret_fields_only() {
 #[test]
 fn the_names_and_words_of_the_fields() {
     let fields = fields_of(&rsa(RsaVariant::RsaPss)[1]);
-    let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
+    let names: Vec<&str> = fields.iter().map(|(name, _)| name.0.as_str()).collect();
     assert_eq!(
         names,
         [
@@ -177,8 +201,8 @@ fn the_names_and_words_of_the_fields() {
             "pkcs8"
         ]
     );
-    let word = |name: &str| match fields.iter().find(|(n, _)| n == name) {
-        Some((_, Field::Value(Value::String(word)))) => word.as_str(),
+    let word = |name: &str| match fields.iter().find(|(n, _)| n.0 == name) {
+        Some((_, Field::Value(Value::String(word)))) => word.0.as_str(),
         other => panic!("{other:?}"),
     };
     assert_eq!(word("type"), "private");
@@ -268,18 +292,18 @@ fn a_material_that_does_not_fit_its_algorithm_is_refused() {
     }
 }
 
-fn word(text: &str) -> Field<String> {
-    Field::Value(Value::String(text.to_owned()))
+fn word(word: &str) -> Field<Text> {
+    Field::Value(Value::String(text(word)))
 }
 
-fn number(n: f64) -> Field<String> {
+fn number(n: f64) -> Field<Text> {
     Field::Value(Value::Number(Num::new(n)))
 }
 
 /// `key`'s fields with the one named `name` replaced; the field must be there.
-fn with(key: &CryptoKeyData, name: &str, field: Field<String>) -> Fields {
+fn with(key: &CryptoKeyData, name: &str, field: Field<Text>) -> Fields {
     let mut fields = fields_of(key);
-    fields.iter_mut().find(|(n, _)| n == name).unwrap().1 = field;
+    fields.iter_mut().find(|(n, _)| n.0 == name).unwrap().1 = field;
     fields
 }
 
@@ -350,7 +374,7 @@ fn a_missing_or_extra_field_is_refused() {
             assert_eq!(read(&fields), None, "{:?} without {name}", key.algorithm);
         }
         let mut fields = fields_of(&key);
-        fields.push(("extra".into(), word("")));
+        fields.push((text("extra"), word("")));
         assert_eq!(read(&fields), None, "{:?}", key.algorithm);
         let mut fields = fields_of(&key);
         let again = fields_of(&key).swap_remove(0);

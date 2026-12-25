@@ -151,6 +151,7 @@ define_well_known_strings! {
         rejected => "rejected",
         reason => "reason",
         errors => "errors",
+        cause => "cause",
         aggregate_error => "AggregateError",
     }
 

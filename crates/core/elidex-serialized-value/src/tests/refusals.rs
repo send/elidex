@@ -9,7 +9,7 @@ fn refused(make: impl Fn(&mut Pool) -> Record, rule: Invalid) {
     assert_eq!(record.check(|h| pool.text(h)), Err(rule));
     let mut pool = Pool::new();
     let record = make(&mut pool);
-    assert_eq!(record.into_table(|h| pool.text(h)).err(), Some(rule));
+    assert_eq!(pool.table(record).err(), Some(rule));
 }
 
 #[test]

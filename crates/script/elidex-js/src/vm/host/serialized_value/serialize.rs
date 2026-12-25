@@ -13,8 +13,8 @@
 //! of the record and of the key snapshots need no root: the pool keeps them.
 
 use elidex_serialized_value::{
-    BigInt, BuildError, Builder, Elem, ErrorName, Node, NodeId, Num, OpenRun, Prop, Reserved,
-    Value, ViewKind,
+    BuildError, Builder, Elem, ErrorName, Node, NodeId, Num, OpenRun, Prop, Reserved, Value,
+    ViewKind,
 };
 use hashbrown::HashMap;
 
@@ -25,7 +25,7 @@ use super::super::super::globals_errors::serialized_error_name;
 use super::super::super::shape::PropertyAttrs;
 use super::super::super::temp_root::VmStackScope;
 use super::super::super::value::{
-    BigIntId, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
+    JsValue, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
 };
 use super::super::super::VmInner;
 use super::super::array_buffer::{array_buffer_bytes, is_detached_buffer};
@@ -138,7 +138,7 @@ impl<'a> Serializer<'a> {
     /// The record of a value, and the frame that reads what is inside it, where
     /// there is something.
     fn value(&mut self, value: JsValue) -> Result<(Val, Option<Frame>), VmError> {
-        if let Some(value) = primitive(&self.vm, value.or_undefined()) {
+        if let Some(value) = primitive(value.or_undefined()) {
             return Ok((value, None));
         }
         let JsValue::Object(id) = value else {
@@ -160,7 +160,7 @@ impl<'a> Serializer<'a> {
             CloneKind::Date(time) => Node::Date(Num::new(time)),
             CloneKind::StringWrapper(s) => Node::String(s),
             CloneKind::BooleanWrapper(b) => Node::Boolean(b),
-            CloneKind::BigIntWrapper(n) => Node::BigInt(bigint(&self.vm, n)),
+            CloneKind::BigIntWrapper(n) => Node::BigInt(n),
             CloneKind::RegExp => self.regexp(id),
             CloneKind::ArrayBuffer => return Ok((Value::Node(self.buffer(id)?), None)),
             CloneKind::TypedArray | CloneKind::DataView => self.view(id)?,
@@ -192,16 +192,12 @@ impl<'a> Serializer<'a> {
         let node = self.reserve(id)?;
         let value = Value::Node(node.id());
         let vm = &*self.vm;
-        let object = vm.get_object(id);
-        let ObjectKind::Array { store } = &object.kind else {
+        let Some((length, slots, no_others)) = vm.array_parts(id) else {
             unreachable!("classify gives Array for this kind only");
         };
-        let length = store.length;
-        let leading = store.elements.iter().map_while(|&v| primitive(vm, v));
+        let leading = slots.iter().map_while(|&v| primitive(v));
         let run = self.builder.open_elements(leading);
-        let only_leading = run.as_ref().is_ok_and(|r| r.len() == store.elements.len())
-            && store.sparse.as_ref().is_none_or(|table| table.is_empty())
-            && object.storage.iter_keys(&vm.shapes).next().is_none();
+        let only_leading = no_others && run.as_ref().is_ok_and(|r| r.len() == slots.len());
         let mut run = self.built(run)?;
         let keys = if only_leading {
             Keys {
@@ -235,37 +231,60 @@ impl<'a> Serializer<'a> {
         Ok((value, Some(frame)))
     }
 
-    /// Steps 16 and 17, and the copied lists of steps 28.1 and 28.2: a getter can
-    /// empty the collection.
+    /// Steps 16 and 17, and the copied lists of steps 28.1 and 28.2. The leading
+    /// entries are read from the store while they are primitives, as reading one runs
+    /// no script. The others are copied first: a getter can empty the collection.
     fn collection(&mut self, id: ObjectId) -> Result<(Val, Option<Frame>), VmError> {
         let node = self.reserve(id)?;
-        let value = Value::Node(node.id());
-        let ObjectKind::Collection(store) = &self.vm.get_object(id).kind else {
+        let node_id = node.id();
+        let vm = &*self.vm;
+        let ObjectKind::Collection(store) = &vm.get_object(id).kind else {
             unreachable!("classify gives Collection for this kind only");
         };
-        let is_map = matches!(store.brand, Brand::Map);
-        let entries: Vec<(JsValue, Option<JsValue>)> = store.entries().collect();
-        for &(key, value) in &entries {
-            self.vm.stack.push(key);
-            self.vm.stack.extend(value);
-        }
-        let count = entries.len();
-        let entries = entries.into_iter();
-        let frame = if is_map {
+        let mut entries = store.entries();
+        let mut rest = Vec::new();
+        let frame = if matches!(store.brand, Brand::Map) {
+            let mut out = Vec::with_capacity(store.len());
+            for (key, value) in entries.by_ref() {
+                let value = value.unwrap_or(JsValue::Undefined);
+                if let (Some(key), Some(value)) = (primitive(key), primitive(value)) {
+                    out.push((key, value));
+                } else {
+                    rest.push((key, Some(value)));
+                    break;
+                }
+            }
+            rest.extend(entries);
             Frame::Map {
                 node,
-                entries,
+                entries: rest.into_iter(),
                 half: None,
-                out: Vec::with_capacity(count),
+                out,
             }
         } else {
+            let mut out = Vec::with_capacity(store.len());
+            for (entry, _) in entries.by_ref() {
+                if let Some(entry) = primitive(entry) {
+                    out.push(entry);
+                } else {
+                    rest.push((entry, None));
+                    break;
+                }
+            }
+            rest.extend(entries);
             Frame::Set {
                 node,
-                entries,
-                out: Vec::with_capacity(count),
+                entries: rest.into_iter(),
+                out,
             }
         };
-        Ok((value, Some(frame)))
+        if let Frame::Map { entries, .. } | Frame::Set { entries, .. } = &frame {
+            for &(key, value) in entries.as_slice() {
+                self.vm.stack.push(key);
+                self.vm.stack.extend(value);
+            }
+        }
+        Ok((Value::Node(node_id), Some(frame)))
     }
 
     /// Steps 18.1 to 18.6. They run page code before the memory entry of step 27.
@@ -290,7 +309,7 @@ impl<'a> Serializer<'a> {
             source: id,
             name,
             message,
-            hidden: ["cause", "errors"].into_iter(),
+            hidden: [self.vm.well_known.cause, self.vm.well_known.errors].into_iter(),
             rest: None,
             extra: Vec::new(),
         };
@@ -377,21 +396,16 @@ impl<'a> Serializer<'a> {
 }
 
 /// Step 5. `None` for a Symbol, an object and the empty slot of an Array.
-fn primitive(vm: &VmInner, value: JsValue) -> Option<Val> {
+fn primitive(value: JsValue) -> Option<Val> {
     Some(match value {
         JsValue::Undefined => Value::Undefined,
         JsValue::Null => Value::Null,
         JsValue::Boolean(b) => Value::Boolean(b),
         JsValue::Number(n) => Value::Number(Num::new(n)),
         JsValue::String(s) => Value::String(s),
-        JsValue::BigInt(n) => Value::BigInt(Box::new(bigint(vm, n))),
+        JsValue::BigInt(n) => Value::BigInt(n),
         JsValue::Empty | JsValue::Symbol(_) | JsValue::Object(_) => return None,
     })
-}
-
-fn bigint(vm: &VmInner, id: BigIntId) -> BigInt {
-    let (sign, magnitude) = vm.bigints.get(id).to_bytes_le();
-    BigInt::new(sign == num_bigint::Sign::Minus, magnitude)
 }
 
 /// The attributes in the bits of an Error node's `extra`.
@@ -509,7 +523,7 @@ enum Frame {
         name: ErrorName,
         message: Option<StringId>,
         /// The names whose data property is carried, hidden or not.
-        hidden: std::array::IntoIter<&'static str, 2>,
+        hidden: std::array::IntoIter<StringId, 2>,
         /// The other keys, taken after `hidden` was read.
         rest: Option<Keys>,
         extra: Vec<(StringId, u8, Val)>,
@@ -645,12 +659,11 @@ impl Frame {
 fn advance_error(
     s: &mut Serializer<'_>,
     source: ObjectId,
-    hidden: &mut std::array::IntoIter<&'static str, 2>,
+    hidden: &mut std::array::IntoIter<StringId, 2>,
     rest: &mut Option<Keys>,
     extra: &mut Vec<(StringId, u8, Val)>,
 ) -> Result<Option<Frame>, VmError> {
     for name in hidden {
-        let name = s.vm.strings.intern(name);
         let Some(property) = own_property(&mut s.vm, source, PropertyKey::String(name)) else {
             continue;
         };
@@ -664,8 +677,8 @@ fn advance_error(
         }
     }
     if rest.is_none() {
-        let skip = ["name", "message", "cause", "errors"]
-            .map(|name| PropertyKey::String(s.vm.strings.intern(name)));
+        let known = &s.vm.well_known;
+        let skip = [known.name, known.message, known.cause, known.errors].map(PropertyKey::String);
         *rest = Some(Keys::new(&mut s.vm, source, 0, &skip)?);
     }
     if let Some(keys) = rest {

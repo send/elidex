@@ -462,11 +462,11 @@ impl<'a> Decoder<'a> {
         }
     }
 
-    fn bigint(&mut self, negative: bool) -> Result<BigInt, DecodeError> {
+    fn bigint(&mut self, negative: bool) -> Result<Box<BigInt>, DecodeError> {
         let magnitude = self.bytes()?;
         let n = BigInt::new(negative, magnitude.to_vec());
         if n.is_negative() == negative && n.magnitude().len() == magnitude.len() {
-            Ok(n)
+            Ok(Box::new(n))
         } else {
             Err(DecodeError::NotNormal)
         }
@@ -484,9 +484,7 @@ impl<'a> Decoder<'a> {
             FALSE => Value::Boolean(false),
             TRUE => Value::Boolean(true),
             NUMBER => Value::Number(self.num()?),
-            BIGINT | NEGATIVE_BIGINT => {
-                Value::BigInt(Box::new(self.bigint(tag == NEGATIVE_BIGINT)?))
-            }
+            BIGINT | NEGATIVE_BIGINT => Value::BigInt(self.bigint(tag == NEGATIVE_BIGINT)?),
             STRING => Value::String(self.str()?),
             NODE => Value::Node(self.node_id()?),
             _ => return Err(DecodeError::UnknownTag),

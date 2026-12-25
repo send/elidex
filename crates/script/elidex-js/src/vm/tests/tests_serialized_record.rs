@@ -394,3 +394,35 @@ fn an_invalid_date() {
     });
     assert!(ok);
 }
+
+/// The entries before the first object are read from the store, the others from a
+/// copy of the list, which a getter that empties the collection does not change.
+#[test]
+fn collections_of_primitives_and_objects() {
+    run_rows(
+        &[
+            row(
+                "a Map",
+                "var v = new Map([[1, 'a'], [2n, undefined], [NaN, null]]);
+                 v.set('o', {get x() { v.clear(); return 'x'; }}).set('p', true).set({}, 5);",
+                "[...c].map(([k, w]) => typeof k + String(w && w.x || w)).join()",
+                "numbera,bigintundefined,numbernull,stringx,stringtrue,object5",
+            ),
+            row(
+                "a Set",
+                "var v = new Set([1, 'a', -2n]);
+                 v.add({get x() { v.clear(); return 'x'; }}).add(false);",
+                "[...c].map((e) => String(e.x || e)).join()",
+                "1,a,-2,x,false",
+            ),
+            row(
+                "empty ones",
+                "var v = [new Map(), new Set()];",
+                "c[0].size + c[1].size",
+                "0",
+            ),
+        ],
+        clone_script,
+        Path::ALL,
+    );
+}

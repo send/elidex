@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use elidex_serialized_value::{Field, Num, Value};
+use elidex_serialized_value::{Field, Num, StringForm, Value};
 
 use crate::algorithm::{AesVariant, NamedCurve, RsaVariant};
 use crate::hash::HashAlgorithm;
@@ -21,7 +21,10 @@ const ECDSA: &str = "ECDSA";
 const ECDH: &str = "ECDH";
 
 /// The fields of `key`. `enter` gives the record's string for a text.
-pub fn to_fields<S>(key: &CryptoKeyData, mut enter: impl FnMut(&str) -> S) -> Vec<(S, Field<S>)> {
+pub fn to_fields<S: StringForm>(
+    key: &CryptoKeyData,
+    mut enter: impl FnMut(&str) -> S,
+) -> Vec<(S, Field<S>)> {
     let mut word = |text: &str| Field::Value(Value::String(enter(text)));
     let mut fields = vec![
         ("type", word(key.key_type.as_str())),
@@ -85,11 +88,11 @@ pub fn to_fields<S>(key: &CryptoKeyData, mut enter: impl FnMut(&str) -> S) -> Ve
         .collect()
 }
 
-fn number<S>(n: u32) -> Field<S> {
+fn number<S: StringForm>(n: u32) -> Field<S> {
     Field::Value(Value::Number(Num::new(f64::from(n))))
 }
 
-fn secret<S>(bytes: &[u8]) -> Field<S> {
+fn secret<S: StringForm>(bytes: &[u8]) -> Field<S> {
     Field::Secret(bytes.into())
 }
 
@@ -99,7 +102,7 @@ fn secret<S>(bytes: &[u8]) -> Field<S> {
 /// algorithm, `[[type]]` and material do not fit each other: the operations of this
 /// crate rely on that fit. What the bytes of a point, a scalar or a DER structure
 /// say is checked by the operation that uses the key.
-pub fn from_fields<S>(
+pub fn from_fields<S: StringForm>(
     fields: &[(S, Field<S>)],
     text: impl Fn(&S) -> String,
 ) -> Option<CryptoKeyData> {
@@ -126,7 +129,7 @@ pub fn from_fields<S>(
     (reader.read == fields.len() && fits(&key)).then_some(key)
 }
 
-struct Reader<'a, S, T> {
+struct Reader<'a, S: StringForm, T> {
     fields: &'a [(S, Field<S>)],
     text: T,
     /// The number of fields read with the type asked for. A field that was not
@@ -134,7 +137,7 @@ struct Reader<'a, S, T> {
     read: usize,
 }
 
-impl<'a, S, T: Fn(&S) -> String> Reader<'a, S, T> {
+impl<'a, S: StringForm, T: Fn(&S) -> String> Reader<'a, S, T> {
     fn find(&self, name: &str) -> Option<&'a Field<S>> {
         self.fields
             .iter()

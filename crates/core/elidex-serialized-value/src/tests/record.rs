@@ -33,8 +33,8 @@ fn ordinary_object_round_trips_cycles_sharing_surrogates_and_numbers() {
         number(-0.0),
         number(f64::NAN),
         number(f64::from_bits(0xfff8_0000_0000_0007)),
-        Value::BigInt(Box::new(BigInt::new(true, vec![1, 0]))),
-        Value::BigInt(Box::new(BigInt::new(true, vec![0]))),
+        Value::BigInt(pool.enter_bigint(true, &[1, 0])),
+        Value::BigInt(pool.enter_bigint(true, &[0])),
         Value::String(lone),
         Value::Undefined,
         Value::Null,
@@ -165,7 +165,7 @@ fn the_four_wrappers_round_trip() {
     let nodes = [
         Node::Boolean(false),
         Node::Number(Num::new(-0.0)),
-        Node::BigInt(BigInt::new(true, vec![7])),
+        Node::BigInt(pool.enter_bigint(true, &[7])),
         Node::String(pool.units(&[0xdc00, 0x61])),
     ];
     let members = nodes.map(|node| fill_node(&mut builder, node));
@@ -257,9 +257,7 @@ fn a_string_is_held_once_and_numbered_by_first_use() {
     let tail = fill_object(&mut builder, vec![(last, Value::Null)]);
     let mut members = members;
     members.insert(0, tail);
-    let table = finish_set(builder, members)
-        .into_table(|h| pool.text(h))
-        .unwrap();
+    let table = pool.table(finish_set(builder, members)).unwrap();
     assert_eq!(table.strings.len(), 2);
     // Node order, not the order of reference or of the pool.
     assert_eq!(table.text(StrId(0)), Some(pool.text(name)));
@@ -293,10 +291,14 @@ fn a_run_slot_left_unfilled_puts_no_string_in_the_table() {
 #[test]
 fn an_error_of_enter_leaves_into_handles() {
     let mut pool = Pool::new();
-    let table = one(Node::String(pool.str("a")))
-        .into_table(|h| pool.text(h))
-        .unwrap();
-    let result = table.into_handles::<TestHandle, _>(|_| Err("full"));
+    let record = one(Node::String(pool.str("a")));
+    let table = pool.table(record).unwrap();
+    let result = table.into_handles::<TestHandle, _>(|_| Err("full"), |_| Err("no BigInt"));
+    assert_eq!(result.err(), Some("full"));
+
+    let record = one(Node::BigInt(pool.enter_bigint(false, &[1])));
+    let table = pool.table(record).unwrap();
+    let result = table.into_handles::<TestHandle, _>(|_| Err("no string"), |_| Err("full"));
     assert_eq!(result.err(), Some("full"));
 }
 
@@ -312,7 +314,7 @@ fn a_wrong_id_or_kind_reads_as_none() {
         assert!(record.take_bytes(wrong).is_none());
     }
     let pool = Pool::new();
-    let table = record.into_table(|h| pool.text(h)).unwrap();
+    let table = pool.table(record).unwrap();
     assert!(table.text(StrId(0)).is_none());
 }
 

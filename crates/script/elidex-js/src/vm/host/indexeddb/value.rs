@@ -424,9 +424,6 @@ fn reject_non_json_storable(
     value: JsValue,
     seen: &mut std::collections::HashSet<ObjectId>,
 ) -> Result<(), VmError> {
-    // The clone can be deeper than the native stack: the serializer does not
-    // recurse, and this walk does.
-    crate::stack_guard::ensure_stack().map_err(|_| VmError::resource_limit())?;
     // Classify into an owned result first so the `&Object` borrow is released
     // before `dom_exc` / the recursion re-borrow `ctx`.
     enum Kind {
@@ -435,6 +432,9 @@ fn reject_non_json_storable(
         Reject(&'static str),
         Leaf,
     }
+    // The clone can be deeper than the native stack: the serializer does not
+    // recurse, and this walk does.
+    crate::stack_guard::ensure_stack().map_err(|_| VmError::resource_limit())?;
     let id = match value {
         JsValue::Object(id) => id,
         // §5.11 v1 JSON storage: these structured-cloneable PRIMITIVES are not
