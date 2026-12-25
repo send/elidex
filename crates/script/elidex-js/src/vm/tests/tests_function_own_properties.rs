@@ -177,12 +177,12 @@ fn name_given_at_run_time_keeps_the_order() {
     );
 }
 
-/// Evaluate `make` inside a function, with a collection at the `k`-th object
+/// Evaluate `source` inside a function, with a collection at the `k`-th object
 /// allocation of the call, and check `expr` on the result `made`.
-fn made_under_gc(make: &str, k: usize, expr: &str) {
+fn made_under_gc(source: &str, k: usize, expr: &str) {
     let mut vm = Vm::new();
     vm.eval(&format!(
-        "{PRELUDE} globalThis.mk = function () {{ return {make}; }};"
+        "{PRELUDE} globalThis.mk = function () {{ return {source}; }};"
     ))
     .unwrap();
     let Some(JsValue::Object(mk)) = vm.get_global("mk") else {
@@ -192,13 +192,13 @@ fn made_under_gc(make: &str, k: usize, expr: &str) {
     let made = vm.call(mk, JsValue::Undefined, &[]).unwrap();
     assert!(
         armed_gc_fired(&vm, k),
-        "no collection was placed — `{make}` never reached allocation {k}"
+        "no collection was placed — `{source}` never reached allocation {k}"
     );
     vm.set_global("made", made);
     assert_eq!(
         vm.eval(expr).unwrap(),
         JsValue::Boolean(true),
-        "{make}, k = {k}: {expr}"
+        "{source}, k = {k}: {expr}"
     );
 }
 

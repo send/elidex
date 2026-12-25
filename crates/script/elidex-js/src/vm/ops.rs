@@ -801,54 +801,7 @@ impl VmInner {
         let length = compiled.length;
         let name = self.initial_function_name(func_id);
 
-        // The captured upvalues, collected straight into the shared slice; an
-        // empty one needs no allocation.
-        let upvalue_ids: Arc<[UpvalueId]> = if upvalue_count == 0 {
-            Arc::default()
-        } else {
-            let frame = self.frames.last().unwrap();
-            let frame_base = frame.base;
-            let parent_upvalues = frame.upvalue_ids.clone();
-            (0..upvalue_count)
-                .map(|i| {
-                    let desc = self.get_compiled(func_id).upvalues[i];
-                    if desc.is_local {
-                        // Capture from parent's locals.  Closures over one binding
-                        // share its cell (ECMA-262 §9.1: a closure keeps the
-                        // environment record, not a copy), until the entry of its
-                        // scope is closed.  Where a slot stands for two bindings at
-                        // once, a parameter that the body declares again
-                        // (`#11-vm-parameter-environment-instantiation`), every
-                        // closure gets its own cell.
-                        let slot = usize::from(desc.index);
-                        let frame = self.frames.last().unwrap();
-                        let shared = frame.shared_upvalues.get(slot).copied().flatten();
-                        shared.unwrap_or_else(|| {
-                            let id = self.alloc_upvalue(Upvalue {
-                                state: UpvalueState::Open {
-                                    frame_base,
-                                    slot: desc.index,
-                                },
-                            });
-                            let frame = self.frames.last_mut().unwrap();
-                            // Track on the current frame, which closes it when it ends.
-                            if desc.one_binding {
-                                if frame.shared_upvalues.len() <= slot {
-                                    frame.shared_upvalues.resize(slot + 1, None);
-                                }
-                                frame.shared_upvalues[slot] = Some(id);
-                            } else {
-                                frame.local_upvalue_ids.push(id);
-                            }
-                            id
-                        })
-                    } else {
-                        // Capture from parent's upvalues.
-                        parent_upvalues[desc.index as usize]
-                    }
-                })
-                .collect()
-        };
+        let upvalue_ids = self.capture_upvalues(func_id, upvalue_count);
 
         let this_mode = if is_arrow {
             super::value::ThisMode::Lexical
@@ -942,5 +895,57 @@ impl VmInner {
             .last_mut()
             .expect("the prototype object was pushed above") = JsValue::Object(func_obj);
         Ok(())
+    }
+
+    /// The upvalues that a closure of `func_id`, created by the current frame,
+    /// captures: `count` of them, collected straight into the shared slice; an
+    /// empty one needs no allocation.
+    fn capture_upvalues(&mut self, func_id: FuncId, count: usize) -> Arc<[UpvalueId]> {
+        if count == 0 {
+            Arc::default()
+        } else {
+            let frame = self.frames.last().unwrap();
+            let frame_base = frame.base;
+            let parent_upvalues = frame.upvalue_ids.clone();
+            (0..count)
+                .map(|i| {
+                    let desc = self.get_compiled(func_id).upvalues[i];
+                    if desc.is_local {
+                        // Capture from parent's locals.  Closures over one binding
+                        // share its cell (ECMA-262 §9.1: a closure keeps the
+                        // environment record, not a copy), until the entry of its
+                        // scope is closed.  Where a slot stands for two bindings at
+                        // once, a parameter that the body declares again
+                        // (`#11-vm-parameter-environment-instantiation`), every
+                        // closure gets its own cell.
+                        let slot = usize::from(desc.index);
+                        let frame = self.frames.last().unwrap();
+                        let shared = frame.shared_upvalues.get(slot).copied().flatten();
+                        shared.unwrap_or_else(|| {
+                            let id = self.alloc_upvalue(Upvalue {
+                                state: UpvalueState::Open {
+                                    frame_base,
+                                    slot: desc.index,
+                                },
+                            });
+                            let frame = self.frames.last_mut().unwrap();
+                            // Track on the current frame, which closes it when it ends.
+                            if desc.one_binding {
+                                if frame.shared_upvalues.len() <= slot {
+                                    frame.shared_upvalues.resize(slot + 1, None);
+                                }
+                                frame.shared_upvalues[slot] = Some(id);
+                            } else {
+                                frame.local_upvalue_ids.push(id);
+                            }
+                            id
+                        })
+                    } else {
+                        // Capture from parent's upvalues.
+                        parent_upvalues[desc.index as usize]
+                    }
+                })
+                .collect()
+        }
     }
 }
