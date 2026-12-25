@@ -6,7 +6,7 @@ use super::known_height::{boxes, check};
 use super::*;
 
 /// An item that the flex algorithm needs no layout of, but for its baseline.
-const STATED: &str = "width:100px;min-width:0";
+pub(super) const STATED: &str = "width:100px;min-width:0";
 
 /// The bottom edges of an atomic inline in each of two items, whose baselines they are.
 fn baselines(align: &str) -> [[f32; 2]; 2] {
@@ -148,7 +148,7 @@ fn number_of_layouts_in_nested_baseline_containers() {
 /// `[y, height]` of each shown box on pages in a row, 400px wide, whose items are 100px wide and
 /// aligned by their baselines. `ITEM` is such an item. The baseline of `T` is 14.8px below its top.
 #[track_caller]
-fn check_rows(cases: &[(&str, &str, &[[f32; 2]])]) {
+pub(super) fn check_rows(cases: &[(&str, &str, &[[f32; 2]])]) {
     let pages: Vec<_> = cases
         .iter()
         .map(|&(name, items, want)| {

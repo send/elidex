@@ -12,6 +12,7 @@ mod baseline;
 mod direction;
 mod fragmentation;
 mod grow_shrink;
+mod no_stored;
 pub(super) mod references;
 mod spec_compliance;
 mod writing_mode;
