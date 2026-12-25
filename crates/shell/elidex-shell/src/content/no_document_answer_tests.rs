@@ -45,7 +45,7 @@ fn an_answer_without_a_document_leaves_the_page() {
         (("form post", |s| click(s, "post")), MISSING),
         (
             ("location", |s| {
-                eval(&mut s.pipeline, "location.href = '/x'")
+                eval(&mut s.pipeline, "location.href = '/x'");
             }),
             MISSING,
         ),
