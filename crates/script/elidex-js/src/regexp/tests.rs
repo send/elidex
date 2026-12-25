@@ -892,3 +892,17 @@ fn capture_count_early_error() {
         assert_eq!(parse(&mut parser).is_ok(), valid, "{text}");
     }
 }
+
+#[test]
+fn runtime_validation_does_not_store_ast_collections() {
+    for pattern in [
+        "|".repeat(parser::MAX_REGEXP_PARTS),
+        "x".repeat(parser::MAX_REGEXP_PARTS + 1),
+        format!("[{}]", "x".repeat(parser::MAX_REGEXP_PARTS + 1)),
+        format!("(?<{}>x)", "a".repeat(1024)),
+        "x{4294967296}".to_owned(),
+    ] {
+        assert!(parse_pattern(&pattern).is_err());
+        assert!(validate_non_unicode(&pattern.encode_utf16().collect::<Vec<_>>()).is_ok());
+    }
+}

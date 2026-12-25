@@ -112,15 +112,9 @@ impl<'a> RegExpParser<'a> {
             self.depth -= 1;
             return Err(self.err("RegExp pattern nesting too deep"));
         }
-        // Validation needs the parser's capture tables, not a recursive AST.
-        // Release each group body here so dropping it also has bounded depth.
-        let result = self.parse_disjunction_inner().map(|body| {
-            if self.validate_core {
-                RegExpNode::Alternative(Vec::new())
-            } else {
-                body
-            }
-        });
+        // During validation, discard terms, alternatives and class ranges
+        // as they are checked. Only AST construction needs collection limits.
+        let result = self.parse_disjunction_inner();
         self.depth -= 1;
         result
     }
@@ -144,7 +138,10 @@ impl<'a> RegExpParser<'a> {
             if alternatives.len() >= MAX_REGEXP_PARTS {
                 return Err(self.err("Too many elements in regexp"));
             }
-            alternatives.push(self.parse_alternative()?);
+            let next = self.parse_alternative()?;
+            if !self.validate_core {
+                alternatives.push(next);
+            }
             if !self.eat('|') {
                 break;
             }
@@ -167,7 +164,10 @@ impl<'a> RegExpParser<'a> {
             if terms.len() >= MAX_REGEXP_PARTS {
                 return Err(self.err("Too many elements in regexp"));
             }
-            terms.push(self.parse_term()?);
+            let term = self.parse_term()?;
+            if !self.validate_core {
+                terms.push(term);
+            }
         }
         if terms.len() == 1 {
             Ok(terms.remove(0))
@@ -234,37 +234,35 @@ impl<'a> RegExpParser<'a> {
         let (min, max) = match self.peek() {
             Some('*') => {
                 self.advance();
-                (0, None)
+                ("0", None)
             }
             Some('+') => {
                 self.advance();
-                (1, None)
+                ("1", None)
             }
             Some('?') => {
                 self.advance();
-                (0, Some(1))
+                ("0", Some("1"))
             }
             Some('{') => {
-                if let Some((lo, hi)) = self.try_parse_braced_quantifier()? {
-                    (lo, hi)
-                } else {
+                let save = self.pos;
+                let Some(bounds) = self.try_parse_braced_quantifier() else {
+                    self.pos = save;
                     return Ok(atom);
-                }
+                };
+                bounds
             }
             _ => return Ok(atom),
         };
+        let greedy = !self.eat('?');
 
-        let greedy = if self.peek() == Some('?') {
-            self.advance();
-            false
-        } else {
-            true
-        };
-
-        // B25: {n,m} where n > m is an error
-        if let Some(m) = max {
-            if min > m {
-                return Err(self.err(format!("Quantifier range out of order: {{{min},{m}}}")));
+        // §22.2.1.1 compares mathematical values. Equal-length decimal
+        // strings without leading zeros sort in numeric order.
+        if let Some(upper) = max {
+            let lo = min.trim_start_matches('0');
+            let hi = upper.trim_start_matches('0');
+            if (lo.len(), lo) > (hi.len(), hi) {
+                return Err(self.err("Quantifier range out of order"));
             }
         }
 
@@ -280,59 +278,41 @@ impl<'a> RegExpParser<'a> {
             }
         }
 
+        // Only the public AST stores u32 bounds. The runtime matcher
+        // receives the original pattern, including all decimal digits.
+        if self.validate_core {
+            return Ok(atom);
+        }
+        let bound = |digits: &str| {
+            digits
+                .parse::<u32>()
+                .map_err(|_| self.err("Quantifier value too large"))
+        };
         Ok(RegExpNode::Quantifier {
             body: Box::new(atom),
-            min,
-            max,
+            min: bound(min)?,
+            max: max.map(bound).transpose()?,
             greedy,
         })
     }
 
-    fn try_parse_braced_quantifier(&mut self) -> Result<Option<(u32, Option<u32>)>, RegExpError> {
-        let save = self.pos;
+    fn try_parse_braced_quantifier(&mut self) -> Option<(&'a str, Option<&'a str>)> {
         self.advance(); // skip {
-        let Some(min) = self.parse_digits()? else {
-            self.pos = save; // A10: restore on failed parse
-            return Ok(None);
-        };
+        let min = self.parse_digits()?;
         let max = if self.eat(',') {
-            if self.peek() == Some('}') {
-                None
-            } else {
-                let Some(hi) = self.parse_digits()? else {
-                    self.pos = save; // A10: restore on failed parse
-                    return Ok(None);
-                };
-                Some(hi)
-            }
+            self.parse_digits()
         } else {
             Some(min)
         };
-        if self.eat('}') {
-            Ok(Some((min, max)))
-        } else {
-            self.pos = save;
-            Ok(None)
-        }
+        self.eat('}').then_some((min, max))
     }
 
-    /// R16: Compute integer inline instead of building a String.
-    fn parse_digits(&mut self) -> Result<Option<u32>, RegExpError> {
-        let mut val: u32 = 0;
-        let mut has_digit = false;
-        while let Some(c) = self.peek() {
-            if let Some(d) = c.to_digit(10) {
-                has_digit = true;
-                self.advance();
-                val = val
-                    .checked_mul(10)
-                    .and_then(|v| v.checked_add(d))
-                    .ok_or_else(|| self.err("Quantifier value too large"))?;
-            } else {
-                break;
-            }
+    fn parse_digits(&mut self) -> Option<&'a str> {
+        let start = self.pos;
+        while matches!(self.peek(), Some('0'..='9')) {
+            self.advance();
         }
-        Ok(if has_digit { Some(val) } else { None })
+        (start != self.pos).then_some(&self.source[start..self.pos])
     }
 
     /// Parse a character class `[...]`.
@@ -388,8 +368,10 @@ impl<'a> RegExpParser<'a> {
                             // A12: class escapes (\d, \w, etc.) cannot be range endpoints
                             return Err(self.err("Invalid range in character class"));
                         }
-                        ranges.push(CharRange::Range(atom, end));
-                    } else {
+                        if !self.validate_core {
+                            ranges.push(CharRange::Range(atom, end));
+                        }
+                    } else if !self.validate_core {
                         ranges.push(CharRange::Single(atom));
                     }
                 }
@@ -537,8 +519,9 @@ impl<'a> RegExpParser<'a> {
     pub(super) fn parse_group_name_raw(&mut self) -> Result<String, RegExpError> {
         let mut name = String::new();
         loop {
-            // S11: length limit to prevent OOM
-            if name.len() >= 1024 {
+            // The public AST caps stored names. Runtime validation must
+            // accept the same identifiers as the matcher (§22.2.1).
+            if !self.validate_core && name.len() >= 1024 {
                 return Err(self.err("Group name exceeds maximum length"));
             }
             let start = self.pos;
