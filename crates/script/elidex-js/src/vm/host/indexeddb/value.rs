@@ -21,10 +21,10 @@ use super::super::super::value::{
     VmError,
 };
 use super::super::super::VmInner;
+use super::super::array_buffer::buffer_source_to_vec;
 use super::super::array_buffer::create_array_buffer_from_bytes;
 use super::super::blob::BlobData;
 use super::super::file::FileSideData;
-use super::super::text_encoding::buffer_source_to_vec;
 use elidex_indexeddb::key_convert::{convert_value_to_key, Converted, KeyInput, KeySource};
 use elidex_indexeddb::key_path::{KeyPathValue, ValueKind};
 use elidex_indexeddb::{IdbKey, KeyQuery};
