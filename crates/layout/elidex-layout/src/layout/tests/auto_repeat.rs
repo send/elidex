@@ -162,10 +162,23 @@ fn the_shrunk_width_is_not_a_stated_size() {
 #[test]
 fn a_width_made_from_the_columns_gives_their_number_again() {
     check_inline(&[(
-        "a positioned grid with a maximum",
+        "an item of a row with a maximum",
+        "display:flex{*flex:none;display:grid;max-width:100px;\
+         grid-template-columns:repeat(auto-fill,33.3px){*grid-column:-2}}",
+        &[[0., 99.9], [66.6, 33.3]],
+    )]);
+}
+
+/// The width of a positioned box is measured from its children only, without the tracks
+/// (#11-intrinsic-contribution-producer): 0 here, so one column. The specification has 99.9 and
+/// three columns.
+#[test]
+fn a_positioned_grid_is_measured_without_its_columns() {
+    check_inline(&[(
+        "a maximum",
         "*position:absolute;display:grid;max-width:100px;\
          grid-template-columns:repeat(auto-fill,33.3px){*grid-column:-2}",
-        &[[0., 99.9], [66.6, 33.3]],
+        &[[0., 0.], [0., 33.3]],
     )]);
 }
 
