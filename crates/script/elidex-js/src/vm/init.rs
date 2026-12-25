@@ -196,6 +196,8 @@ impl Vm {
         let (well_known_symbols, symbols) = WellKnownSymbols::alloc_all(&mut strings);
 
         let mut vm = Vm {
+            #[cfg(feature = "engine")]
+            world_binding: elidex_ecs::WorldBinding::unbound(),
             inner: VmInner {
                 stack: Vec::with_capacity(256),
                 frames: Vec::with_capacity(16),

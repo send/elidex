@@ -291,7 +291,6 @@ define_well_known_strings! {
         input_type => "inputType",
         data => "data",
         is_composing => "isComposing",
-        data_type => "dataType",
         related_target => "relatedTarget",
         delta_x => "deltaX",
         delta_y => "deltaY",

@@ -65,6 +65,15 @@ pub(super) fn iframe_thread_main(
     loop {
         match channel.recv_timeout(message_wait(&pipeline).min(frame_interval)) {
             Ok(msg) => match msg {
+                BrowserToIframe::BeforeUnload(answer) => {
+                    pipeline.fire_beforeunload();
+                    let _ = answer.send(());
+                }
+                BrowserToIframe::Unload => {
+                    // What a frame's document queues for others has no reader.
+                    let _ = pipeline.unload();
+                    break;
+                }
                 BrowserToIframe::Shutdown => break,
                 BrowserToIframe::Activate { .. } => {}
                 BrowserToIframe::VisibilityChanged {
@@ -150,13 +159,22 @@ pub(super) fn iframe_thread_main(
                     .send(IframeToBrowser::RequestFrame(pipeline.generation))
                     .is_ok();
             }
-            pipeline.render_after_tasks();
-            let _ = channel.send(IframeToBrowser::DisplayListReady {
-                display_list: pipeline.display_list.clone(),
-                needs_animation_frame: pipeline.needs_animation_frame(),
-            });
+            render_and_send(&mut pipeline, channel);
         }
     }
+    pipeline.destroy();
+}
+
+/// Render what the tasks changed and send the parent the display list.
+fn render_and_send(
+    pipeline: &mut crate::PipelineResult,
+    channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
+) {
+    pipeline.render_after_tasks();
+    let _ = channel.send(IframeToBrowser::DisplayListReady {
+        display_list: pipeline.display_list.clone(),
+        needs_animation_frame: pipeline.needs_animation_frame(),
+    });
 }
 
 /// How long the loop waits for a message: until the next timer is due.
@@ -223,6 +241,7 @@ pub(in crate::content) fn dispatch_key_in_pipeline(
         ctrl_key: mods.ctrl,
         meta_key: mods.meta,
         shift_key: mods.shift,
+        ..Default::default()
     };
     pipeline.dispatch_key_event(event_type, init);
 }
@@ -305,9 +324,14 @@ pub(in crate::content) fn handle_navigate(
     // handoff are out of scope until a production Navigate sender exists.
     let activation = activation.after_publication();
     let target = UrlLoadTarget::Framed(Box::new(inputs.clone()));
-    let mut new_pipeline = match build(url, viewport, activation, target) {
-        Ok(Some(new_pipeline)) => new_pipeline,
-        Ok(None) => return false,
+    pipeline.fire_beforeunload();
+    let Some(outcome) = build(url, viewport, activation, target).transpose() else {
+        return false;
+    };
+    // What a frame's document queues for others has no reader.
+    let _ = pipeline.unload();
+    let mut new_pipeline = match outcome {
+        Ok(new_pipeline) => new_pipeline,
         Err(e) => {
             eprintln!(
                 "OOP iframe navigate to {} failed: {e}",

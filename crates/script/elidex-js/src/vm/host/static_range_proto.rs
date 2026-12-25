@@ -21,16 +21,11 @@
 //! ## `isValid()` — lazy validation
 //!
 //! The VM exposes DOM §5.5’s prose predicate as a JS method outside the IDL
-//! (`#11-range-interface-prototype-chain`). The predicate requires:
-//! - both containers share a root,
-//! - `startOffset ≤ length(startContainer)`,
-//! - `endOffset ≤ length(endContainer)`, and
-//! - `(startContainer, startOffset)` is before-or-equal
-//!   `(endContainer, endOffset)`.
+//! (`#11-range-interface-prototype-chain`), `false` while unbound. The
+//! predicate itself is `elidex_dom_api::range::static_range_is_valid`.
 
 #![cfg(feature = "engine")]
 
-use elidex_dom_api::range::Range;
 use elidex_ecs::Entity;
 
 use super::super::shape;
@@ -132,7 +127,6 @@ struct StaticRangeFields {
     start_offset: u32,
     end_container: Entity,
     end_offset: u32,
-    bind_epoch: u32,
 }
 
 fn require_static_range_receiver(
@@ -150,7 +144,6 @@ fn require_static_range_receiver(
         start_offset,
         end_container_bits,
         end_offset,
-        bind_epoch,
     } = ctx.vm.get_object(id).kind
     else {
         return Err(VmError::type_error(format!(
@@ -172,7 +165,6 @@ fn require_static_range_receiver(
         start_offset,
         end_container,
         end_offset,
-        bind_epoch,
     })
 }
 
@@ -235,15 +227,11 @@ fn native_static_range_constructor(
     reject_invalid_container(ctx, start_container)?;
     reject_invalid_container(ctx, end_container)?;
 
-    // Copilot R9: capture current bind epoch so retained instances
-    // across `Vm::unbind`/rebind invalidate via `isValid()`.
-    let bind_epoch = ctx.host().bind_epoch();
     ctx.vm.get_object_mut(this_id).kind = ObjectKind::StaticRange {
         start_container_bits: start_container.to_bits().into(),
         start_offset,
         end_container_bits: end_container.to_bits().into(),
         end_offset,
-        bind_epoch,
     };
     Ok(JsValue::Object(this_id))
 }
@@ -351,56 +339,14 @@ fn native_static_range_is_valid(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let f = require_static_range_receiver(ctx, this, "isValid")?;
-    // Copilot R9: a `Vm::unbind`/rebind cycle invalidates ALL
-    // retained StaticRange instances because the stored
-    // `Entity` bits may now resolve to an unrelated entity in
-    // the fresh `EcsDom`.  Reject if the captured epoch differs
-    // from the current bind epoch — even if `dom.contains`
-    // happens to succeed against a recycled slot.
     if ctx.host_if_bound().is_none() {
         return Ok(JsValue::Boolean(false));
     }
-    if f.bind_epoch != ctx.host().bind_epoch() {
-        return Ok(JsValue::Boolean(false));
-    }
-    let dom = ctx.host().dom();
-    // Copilot R2: a stored Entity may have been despawned since
-    // construction.  `dom.contains` is the canonical liveness
-    // check — combined with the bind-epoch guard above, this
-    // rejects both cross-rebind stale entities and same-bind
-    // despawned ones.
-    if !dom.contains(f.start_container) || !dom.contains(f.end_container) {
-        return Ok(JsValue::Boolean(false));
-    }
-    // Clause (a): both containers must share a root.  Detached
-    // containers (no longer in the tree) return false because
-    // `find_tree_root` returns the entity itself for orphans, so two
-    // unrelated orphans never match.
-    if dom.find_tree_root(f.start_container) != dom.find_tree_root(f.end_container) {
-        return Ok(JsValue::Boolean(false));
-    }
-    // Clause (b) + (c): offsets in bounds. Use the canonical engine-indep
-    // `node_length` (WHATWG DOM §4.2 "length of a node") so StaticRange
-    // bounds-checking agrees with the live Range path — incl. the
-    // CharacterData (Text / CDATASection / Comment) data-length cases.
-    if (f.start_offset as usize) > elidex_dom_api::range::node_length(f.start_container, dom) {
-        return Ok(JsValue::Boolean(false));
-    }
-    if (f.end_offset as usize) > elidex_dom_api::range::node_length(f.end_container, dom) {
-        return Ok(JsValue::Boolean(false));
-    }
-    // DOM §5.5 requires start ≤ end. With the same range as both operands,
-    // END_TO_START compares its start with its end (§5.6 compareBoundaryPoints step 4).
-    let r = build_static_range(&f);
-    let ordering = r.compare_boundary_points(elidex_dom_api::range::END_TO_START, &r, dom);
-    Ok(JsValue::Boolean(ordering <= 0))
-}
-
-fn build_static_range(f: &StaticRangeFields) -> Range {
-    let mut r = Range::new(f.start_container);
-    r.start_container = f.start_container;
-    r.start_offset = f.start_offset as usize;
-    r.end_container = f.end_container;
-    r.end_offset = f.end_offset as usize;
-    r
+    Ok(JsValue::Boolean(
+        elidex_dom_api::range::static_range_is_valid(
+            (f.start_container, f.start_offset as usize),
+            (f.end_container, f.end_offset as usize),
+            ctx.host().dom(),
+        ),
+    ))
 }

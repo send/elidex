@@ -5,7 +5,7 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_ecs::EcsDom;
+use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_script_session::SessionCore;
 
 use super::super::super::test_helpers::bind_vm;
@@ -384,104 +384,88 @@ fn slot_assign_cross_slot_dedup_fires_slotchange_at_both() {
 // Lifecycle / unbind regression
 // -------------------------------------------------------------------------
 
-#[test]
-fn shadow_root_accessor_throws_after_unbind_and_rebind() {
-    // Post-H-migration replacement for the field-introspection test
-    // `shadow_root_states_cleared_on_unbind`.  The same invariant
-    // (retained ShadowRoot wrapper must not silently resolve to an
-    // unrelated entity in a rebound DOM) is now expressed via a
-    // JS-observable accessor call — the brand check looks up the
-    // `elidex_ecs::ShadowRoot` component on the wrapper's entity bits
-    // in the *currently bound* DOM and throws "Illegal invocation"
-    // when the entity slot has been recycled into a non-shadow node
-    // (or absent entirely).  Locks the Phase 2 brand-check rewrite +
-    // Phase 6 simplified unbind clear.
-    let mut vm = Vm::new();
-    let mut session = SessionCore::new();
-    let mut dom = EcsDom::new();
-    let doc = build_doc(&mut dom);
+/// Bind `vm`, attach a shadow root to a `<div>`, keep it in `globalThis.sr`,
+/// unbind, and return the shadow root's entity.
+fn retained_shadow_root(
+    vm: &mut Vm,
+    session: &mut SessionCore,
+    dom: &mut EcsDom,
+    doc: Entity,
+) -> Entity {
+    let host = dom.create_element_ownerless_fixture("div", Attributes::default());
     #[allow(unsafe_code)]
     unsafe {
-        bind_vm(&mut vm, &mut session, &mut dom, doc);
+        bind_vm(vm, session, dom, doc);
     }
-    vm.eval("globalThis.sr = document.createElement('div').attachShadow({mode: 'open'});")
+    let wrapper = vm.inner.create_element_wrapper(host);
+    vm.set_global("host", JsValue::Object(wrapper));
+    vm.eval("globalThis.sr = host.attachShadow({mode: 'open'});")
         .unwrap();
     vm.unbind();
-    let mut next_dom = EcsDom::new();
-    let next_root = build_doc(&mut next_dom);
+    dom.get_shadow_root(host).expect("a shadow root")
+}
+
+/// Rebind to the same World and require `access` to throw a `TypeError`.
+fn assert_throws_type_error_after_rebind(
+    vm: &mut Vm,
+    session: &mut SessionCore,
+    dom: &mut EcsDom,
+    doc: Entity,
+    access: &str,
+) {
     #[allow(unsafe_code)]
     unsafe {
-        bind_vm(&mut vm, &mut session, &mut next_dom, next_root);
+        bind_vm(vm, session, dom, doc);
     }
     let out = vm
-        .eval(
+        .eval(&format!(
             "var caught = null; \
-             try { globalThis.sr.host; } \
-             catch (e) { caught = e; } \
+             try {{ {access}; }} \
+             catch (e) {{ caught = e; }} \
              (caught !== null && caught.name === 'TypeError') \
-               ? 'ok' : 'fail:' + (caught && caught.name);",
-        )
+               ? 'ok' : 'fail:' + (caught && caught.name);"
+        ))
         .unwrap();
     vm.unbind();
     let JsValue::String(sid) = out else {
         panic!("expected string, got {out:?}");
     };
-    assert_eq!(
-        vm.inner.strings.get_utf8(sid),
-        "ok",
-        "post-rebind ShadowRoot accessor should throw TypeError when entity bits do not resolve to a shadow root in the current DOM"
-    );
+    assert_eq!(vm.inner.strings.get_utf8(sid), "ok", "{access}");
+}
+
+#[test]
+fn shadow_root_accessor_throws_after_unbind_and_rebind() {
+    // The brand check looks up the `elidex_ecs::ShadowRoot` component on the
+    // wrapper's entity: once that entity is destroyed, its index reused by
+    // another node does not make the retained wrapper resolve.
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    let shadow_root = retained_shadow_root(&mut vm, &mut session, &mut dom, doc);
+    assert!(dom.destroy_entity(shadow_root));
+    let reuse = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert_eq!(reuse.id(), shadow_root.id());
+    assert_ne!(reuse, shadow_root);
+    assert_throws_type_error_after_rebind(&mut vm, &mut session, &mut dom, doc, "sr.host");
 }
 
 #[test]
 fn require_node_arg_rejects_shadow_root_with_destroyed_entity() {
-    // R6 finding #2: A retained ShadowRoot wrapper whose backing
-    // entity is destroyed must throw "Illegal invocation" via the
-    // shared existence check, not silently hand a stale entity to
-    // Node IDL methods.  Simulated by unbinding + rebinding to a
-    // fresh DOM (the ShadowRoot ECS component on the original entity
-    // is no longer reachable; the brand check then fails on entity
-    // existence in the new DOM world).
+    // A retained ShadowRoot wrapper whose entity is destroyed is not a Node to
+    // the IDL methods that take one.
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
     let doc = build_doc(&mut dom);
-    #[allow(unsafe_code)]
-    unsafe {
-        bind_vm(&mut vm, &mut session, &mut dom, doc);
-    }
-    // Retain the wrapper across the unbind boundary in a global.
-    vm.eval(
-        "globalThis.host = document.createElement('div'); \
-         globalThis.sr = globalThis.host.attachShadow({mode: 'open'});",
-    )
-    .unwrap();
-    vm.unbind();
-    // Rebind to a fresh DOM (entity indices likely reused).
-    let mut next_dom = EcsDom::new();
-    let next_root = build_doc(&mut next_dom);
-    #[allow(unsafe_code)]
-    unsafe {
-        bind_vm(&mut vm, &mut session, &mut next_dom, next_root);
-    }
-    let out = vm
-        .eval(
-            "var caught = null; \
-         var probe = document.createElement('div'); \
-         try { probe.contains(globalThis.sr); } \
-         catch (e) { caught = e; } \
-         (caught !== null && caught.name === 'TypeError') \
-           ? 'ok' : 'fail:' + (caught && caught.name);",
-        )
-        .unwrap();
-    vm.unbind();
-    let JsValue::String(sid) = out else {
-        panic!("expected string, got {out:?}");
-    };
-    assert_eq!(
-        vm.inner.strings.get_utf8(sid),
-        "ok",
-        "post-unbind ShadowRoot wrapper should throw TypeError when used as Node arg"
+    let shadow_root = retained_shadow_root(&mut vm, &mut session, &mut dom, doc);
+    assert!(dom.destroy_entity(shadow_root));
+    assert_throws_type_error_after_rebind(
+        &mut vm,
+        &mut session,
+        &mut dom,
+        doc,
+        "document.createElement('div').contains(sr)",
     );
 }
 

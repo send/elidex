@@ -71,7 +71,12 @@ pub enum BrowserToIframe {
         /// Sender's serialized origin.
         origin: String,
     },
-    /// Shut down the iframe thread.
+    /// Fire `beforeunload` at the document, then answer. A thread that ends without an
+    /// answer closes the channel.
+    BeforeUnload(crossbeam_channel::Sender<()>),
+    /// Unload the document and end the thread.
+    Unload,
+    /// Destroy the document without any event and end the thread.
     Shutdown,
 }
 

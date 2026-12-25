@@ -56,7 +56,8 @@ pub use dom::{
     layout_output_types, AdoptedContents, AttributeWrite, CloneScope, DespawnCapture, EcsDom,
     FragmentInsertion, FragmentView, LayoutOutput, MutationDispatcher, MutationEvent, NewNodeOwner,
     Placement, ScreenGeometry, SlotExpansion, SlotOrigin, StructuralStop, SummarySlots,
-    SweepCounts, TemplateContentsWalk, MAX_ANCESTOR_DEPTH, TRANSIENT_ACTIVATION_DURATION,
+    SweepCounts, TemplateContentsWalk, WorldBinding, MAX_ANCESTOR_DEPTH,
+    TRANSIENT_ACTIVATION_DURATION,
 };
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};
 /// The shared bytes of [`ImageData`], not the `Blob` of the File API.
