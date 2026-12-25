@@ -413,24 +413,23 @@ fn percentage_in_a_content_sized_column_item() {
 }
 
 /// A maximum makes the height of a column no definite one (CSS Flexbox 1 §9.8 item 1), so the
-/// scroll container is as high as its content. Without a minimum of its own, the item is not
-/// smaller than that (§4.5); with `min-height: 0` it shrinks, and the box overflows it.
+/// scroll container is as high as its content. An automatic minimum keeps the item as high as that
+/// (§4.5); with a minimum of zero it shrinks, and the box overflows it. A page that states no
+/// minimum gets zero, not `auto`, until `#11-min-size-initial-value-auto`.
 #[test]
 fn percentage_below_a_maximum_of_the_column() {
     const BOX: &str = "{*height:100%;overflow:auto{height:500px}}}";
-    let [automatic, zero] = ["", "min-height:0"]
+    let [automatic, zero, unstated] = ["min-height:auto", "min-height:0", ""]
         .map(|item| format!("*COLUMN;width:100px;max-height:300px{{*{item}{BOX}"));
+    let shrunk: &[[f32; 3]] = &[[0., 100., 300.], [0., 100., 300.], [0., 100., 500.]];
     check_boxes(&[
         (
             "an automatic minimum",
             automatic.as_str(),
             &[[0., 100., 300.], [0., 100., 500.], [0., 100., 500.]],
         ),
-        (
-            "no minimum",
-            zero.as_str(),
-            &[[0., 100., 300.], [0., 100., 300.], [0., 100., 500.]],
-        ),
+        ("a minimum of zero", zero.as_str(), shrunk),
+        ("no stated minimum", unstated.as_str(), shrunk),
     ]);
 }
 
