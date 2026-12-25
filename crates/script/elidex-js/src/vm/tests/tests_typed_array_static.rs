@@ -466,15 +466,10 @@ fn typed_array_of_accepts_bound_typed_array_constructor() {
     // TypedArrayCreateFromConstructor step 1 calls Construct. Bound `[[Construct]]` delegates
     // to the target. The VM unwraps bound targets to find the element kind.
     // (TypedArrayCreateFromConstructor §23.2.4.1.)
-    //
-    // Use .of.call(Bound, ...). BoundFunctionCreate steps 1 and 4 obtain and install the
-    // target’s prototype. The wrapper in this VM does not inherit that prototype.
-    // (BoundFunctionCreate §10.4.1.3.)
-    // #11-vm-bound-function-prototype-inheritance
     assert!(eval_bool(
         &mut vm,
         "var Bound = Uint8Array.bind(null); \
-         var a = Uint8Array.of.call(Bound, 10, 20, 30); \
+         var a = Bound.of(10, 20, 30); \
          a.length === 3 && a[0] === 10 && a[2] === 30 && \
          a instanceof Uint8Array;"
     ));
@@ -485,13 +480,11 @@ fn typed_array_from_accepts_bound_typed_array_constructor() {
     let mut vm = Vm::new();
     // Companion to the `of` bound-ctor test — `from` must also
     // accept a bound TypedArray constructor receiver via the
-    // BoundFunction unwrap.  Same `.from.call(...)` workaround
-    // for the engine's bind-prototype gap.
-    // #11-vm-bound-function-prototype-inheritance
+    // BoundFunction unwrap.
     assert!(eval_bool(
         &mut vm,
         "var Bound = Float32Array.bind(null); \
-         var a = Float32Array.from.call(Bound, [1.5, 2.5, 3.5]); \
+         var a = Bound.from([1.5, 2.5, 3.5]); \
          a.length === 3 && a[0] === 1.5 && a[2] === 3.5 && \
          a instanceof Float32Array;"
     ));

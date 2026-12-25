@@ -752,7 +752,7 @@ fn array_to_locale_string_honors_primitive_prototype_override() {
 fn bind_chain_depth_cap() {
     // Attacker-built chain beyond MAX_BIND_CHAIN_DEPTH should throw RangeError
     // on call.  Building the chain itself must also be stack-safe
-    // (target_function_length_name was previously recursive over the chain).
+    // (reading the target's `length` was previously recursive over the chain).
     eval_throws(
         "var f = function(){};
          for (var i = 0; i < 10001; i++) { f = f.bind(null); }
