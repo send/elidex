@@ -485,7 +485,7 @@ pub use elidex_serialized_value::ElementKind;
 
 /// What the VM needs of an [`ElementKind`] beside what its crate gives.
 #[cfg(feature = "engine")]
-pub(crate) trait ElementKindExt: Sized {
+pub(crate) trait ElementKindExt: Copy {
     /// Number of concrete TypedArray kinds implemented by this VM (11). The current
     /// specification also lists Float16Array.
     const COUNT: usize;
