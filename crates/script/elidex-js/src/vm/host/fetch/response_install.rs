@@ -143,7 +143,8 @@ pub(in crate::vm::host) fn create_response_from_net(
             .intern(&response.url[..url::Position::AfterQuery])
     };
     let status_text_sid = g2.well_known.empty;
-    let redirected = response.url_list.len() > 1;
+    // Fetch §2.2.6 and §5.5. Only the opaque filter empties the URL list.
+    let redirected = response_type != ResponseType::Opaque && response.url_list.len() > 1;
 
     g2.response_states.insert(
         inst_id,

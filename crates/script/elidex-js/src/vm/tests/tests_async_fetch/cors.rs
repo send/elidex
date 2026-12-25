@@ -819,3 +819,23 @@ fn fetch_filter_exposed_names_follow_request_credentials() {
         );
     }
 }
+
+#[test]
+fn fetch_filter_redirected_uses_filtered_url_list() {
+    let target = "http://other.com/api";
+    for (mode, kind, redirected) in [("cors", "cors", true), ("no-cors", "opaque", false)] {
+        let mut response = cors_response(target, Some("*"));
+        response
+            .url_list
+            .insert(0, url::Url::parse("http://other.com/start").unwrap());
+        let (mut vm, _) = vm_with_origin_and_mock(
+            "http://example.com/page",
+            "http://other.com/start",
+            Ok(response),
+        );
+        vm.eval(&format!("fetch('http://other.com/start',{{mode:'{mode}'}}).then(r=>{{globalThis.kind=r.type;globalThis.flag=r.redirected;}});")).unwrap();
+        drain(&mut vm);
+        assert_eq!(read_string(&vm, "kind"), kind);
+        assert_eq!(vm.get_global("flag"), Some(JsValue::Boolean(redirected)));
+    }
+}
