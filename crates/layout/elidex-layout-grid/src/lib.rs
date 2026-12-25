@@ -161,6 +161,7 @@ pub fn layout_grid(
     };
     let block_available = assigned_block
         .reference_or_else(|| block_sizing.definite_content_size(block_reference, block_edges));
+    let known_block = assigned_block.known_or_else(|| block_available);
 
     let used_block = assigned_block.used.or(block_available);
     // The grid's own limits, for a size that comes from its rows.
@@ -301,6 +302,7 @@ pub fn layout_grid(
             container_inline_size,
             item_flow,
             input,
+            known_block.filter(|_| block_available.is_none()),
             dispatch,
         );
 
@@ -372,7 +374,6 @@ pub fn layout_grid(
         } else {
             let row_defs =
                 build_track_definitions(expanded_rows, &style.grid_auto_rows, actual_rows);
-            let auto_row_defs = percentage_tracks_to_auto(row_defs.clone());
             let collapsed = collapsed_auto_fit_tracks(
                 row_track_list,
                 block_available.unwrap_or(0.0),
@@ -386,7 +387,7 @@ pub fn layout_grid(
                 &items,
                 &mut row_contribs,
                 &row_defs,
-                block_available.is_none(),
+                known_block.is_none(),
                 is_horizontal_wm,
             );
             let resolve_rows = |definitions: &[TrackSize], available, gap| {
@@ -404,6 +405,9 @@ pub fn layout_grid(
                 })
             };
             // CSS Grid 2 §12 steps 2 and 3: find the size of the grid, then size the rows in it.
+            // §7.2.1: a percentage is `auto` for the first, and resolves against that size in
+            // the second.
+            let auto_row_defs = percentage_tracks_to_auto(row_defs.clone());
             let unsized_gap = row_gap_in(None);
             let natural = track::total_track_size(
                 &resolve_rows(&auto_row_defs, None, unsized_gap),
@@ -411,12 +415,7 @@ pub fn layout_grid(
             );
             content_block = used_block.unwrap_or_else(|| limited(natural));
             gap_row = row_gap_in(Some(content_block));
-            let final_defs = if block_available.is_none() {
-                &auto_row_defs
-            } else {
-                &row_defs
-            };
-            row_tracks = resolve_rows(final_defs, Some(content_block), gap_row);
+            row_tracks = resolve_rows(&row_defs, Some(content_block), gap_row);
             row_positions = track::compute_track_positions(&row_tracks, gap_row);
             distribute_tracks(
                 &mut row_positions,
