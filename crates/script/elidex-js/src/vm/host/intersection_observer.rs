@@ -10,7 +10,7 @@
 //! marshalling), one-line dispatch into the registry helpers, and
 //! per-entry marshalling at delivery time.  The actual observation
 //! algorithm — target tracking, root rect lookup, `rootMargin` parsing
-//! and application, ratio computation, threshold-crossing detection,
+//! and application, ratio computation, the comparison with the previous update,
 //! frame-broadcast gathering — lives in
 //! [`elidex_api_observers::intersection`].
 //!
@@ -357,11 +357,6 @@ fn parse_intersection_observer_init(
 
     let raw_threshold = ctx.get_property_value(opts_id, PropertyKey::String(wk_threshold))?;
     init.threshold = parse_threshold(ctx, raw_threshold)?;
-    // Intersection Observer §3.2.1 steps 6–9 range-check and sort the values.
-    // This VM additionally removes duplicate thresholds.
-    init.threshold
-        .sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    init.threshold.dedup();
 
     Ok(init)
 }
