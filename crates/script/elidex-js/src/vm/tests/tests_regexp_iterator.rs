@@ -163,3 +163,18 @@ fn split_preserves_receiver_and_non_global_iterator_finishes_once() {
     "
     ));
 }
+
+#[test]
+fn split_literal_requires_exact_code_unit_matches() {
+    assert!(eval_bool(
+        r"
+        const sep=/ab/gy;
+        sep.lastIndex=7;
+        'aababb'.split(sep).join('|')==='a||b' && sep.lastIndex===7 &&
+        'aABb'.split(/ab/i).join('|')==='a|b' &&
+        'a9b'.split(/\d/).join('|')==='a|b' &&
+        'abc'.split(/./).length===4 &&
+        'a\uD83D\uDE00b'.split(new RegExp('\uD83D','u')).length===1
+    "
+    ));
+}

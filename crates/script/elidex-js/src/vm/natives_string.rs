@@ -430,6 +430,15 @@ pub(super) fn native_string_split(
     if matches!(separator, JsValue::Undefined) {
         return Ok(create_array(ctx, vec![JsValue::String(sid)]));
     }
+    split_string(ctx, sid, sep_id, limit)
+}
+
+pub(super) fn split_string(
+    ctx: &mut NativeContext<'_>,
+    sid: StringId,
+    sep_id: StringId,
+    limit: usize,
+) -> Result<JsValue, VmError> {
     // sep must be owned: we need it across intern_utf16 calls that borrow ctx mutably.
     let sep = ctx.get_u16(sep_id).to_vec();
     let mut parts: Vec<JsValue> = Vec::new();

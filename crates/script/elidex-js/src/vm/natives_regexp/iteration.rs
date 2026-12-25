@@ -168,6 +168,28 @@ impl Captures {
     }
 }
 
+// A nonempty sequence of case-sensitive, non-surrogate PatternCharacters
+// matches exactly the same code units as StringIndexOf, even in Unicode mode.
+fn literal_separator(
+    ctx: &NativeContext<'_>,
+    search: Search,
+) -> Option<crate::vm::value::StringId> {
+    let ObjectKind::RegExp { pattern, flags, .. } = &ctx.get_object(search.id).kind else {
+        return None;
+    };
+    let units = ctx.get_u16(*pattern);
+    if units.is_empty() || ctx.get_u16(*flags).contains(&u16::from(b'i')) {
+        return None;
+    }
+    units
+        .iter()
+        .all(|&unit| {
+            char::from_u32(u32::from(unit))
+                .is_some_and(|ch| !crate::regexp::is_regexp_syntax_char(ch))
+        })
+        .then_some(*pattern)
+}
+
 pub(in crate::vm) fn split(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -198,6 +220,9 @@ pub(in crate::vm) fn split(
     let mut parts = Vec::new();
     if limit == 0 {
         return Ok(natives_array::create_array(ctx, parts));
+    }
+    if let Some(separator) = direct.and_then(|s| literal_separator(ctx, s)) {
+        return crate::vm::natives_string::split_string(ctx, search.string, separator, limit);
     }
     let subject = super::copy_subject(ctx, search.string);
     if subject.is_empty() {
