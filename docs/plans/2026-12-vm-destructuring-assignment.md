@@ -13,7 +13,7 @@ code gate は D2b で 1 回だけ。D1 と D2a は PM が差分を読む。D1 �
 | D2a | 宣言の pattern の lowering を 1 つに書き直す。VM の命令と、宣言に残る欠陥 K1〜K3 | operand stack の試験 (#1224、着地済み) | §1.2〜§1.4 |
 | D2b | 代入の木を同じ lowering に通す。式と `for` の頭の分割代入 | D1、D2a、`2026-12-vm-cover-initialized-name.md` の PR (`[{x = 1}] = a` が今は構文エラー) | §1.2〜§1.5 |
 
-**D1 は 3m を待つ。** 要るのは `peel_paren` (括弧を剥がす唯一の所)、`compile_member_ref` (base と key を、key を変換せずに積む)、`MemberRef` (積んだ形の種類。D1 の `emit_set` はこの型の method) の 3 つで、main に無く、D1 で書けば同じ部品が 2 つになる。
+**D1 が使う 3m の部品は main にある** (compiler/expr_member.rs): `peel_paren`、`compile_member_key`、`compile_member_ref`、`MemberRef` (`emit_get` を含む)。D1 の着手までに main は他にも変わった: global の名前への代入は reference を持ち (`emit_reference_for_store` が `StoreVia` を返し、論理代入の置き場に `GlobalRef` がある)、pattern の `catch` と文法の表 (parser/grammar_tests) も入った。以下の §0 は 51a3f1f27 の記録。
 
 ## §0. いまの状態
 
@@ -41,9 +41,9 @@ code gate は D2b で 1 回だけ。D1 と D2a は PM が差分を読む。D1 �
 | 部品 | 形 | 中身 |
 |---|---|---|
 | `MemberRef::emit_get_keep` (NEW)、`MemberRef::emit_set` (NEW)、`MemberRef::ref_slots` (NEW) | 3m-S の設計のまま | `Op::GetElemRef` か `Dup; GetProp`、`Op::SetElem` か `Op::SetProp`、2 か 1 |
-| `AssignRef` (NEW、compiler/expr_assign.rs) | `Name(Atom)` / `Member(MemberRef)` | 評価した代入先。`LogicalStore` を置き換える |
-| `compile_assign_ref` (NEW) | `[ -- ref...]`、`Option<AssignRef>` を返す | `peel_paren` の後、識別子は何も積まず、member は `unsupported_member_target` を見てから `compile_member_ref`。`None` は「未対応を投げる命令を出した」 |
-| `AssignRef::store` (NEW) | `[ref... value -- value]` | `compile_identifier_store` (`Store::Assign`) か `emit_set` |
+| `AssignRef` (NEW、compiler/expr_assign.rs) | `Name { atom, via: StoreVia }` / `Member(MemberRef)` | 評価した代入先。`LogicalStore` を置き換える。`ref_slots` (0、global の reference は 1、member はその数)、`load_keep` (古い値を読み、reference は残す) |
+| `compile_assign_ref` (NEW) | `[ -- ref...]`、`Option<AssignRef>` を返す | `peel_paren` の後、識別子は `emit_reference_for_store` を通り (global の名前は reference を積む)、member は `unsupported_member_target` を見てから `compile_member_ref`。`None` は「未対応を投げる命令を出した」 |
+| `AssignRef::store` (NEW) | `[ref... value -- value]` | `compile_store_via` (NEW、`Store::Assign`) か `emit_set`。`compile_store_via` は名前の store と global の reference への store を選ぶ唯一の所で、`var` の宣言 (stmt.rs、stmt_destructure.rs) も呼ぶ |
 
 - 呼ぶ側は `compile_assignment` (`=`、複合、論理) と `compile_forin_left_binding`。`compile_member_assignment` は消える。
 - `for` の頭は値を先に得て、target を反復ごとに評価する (§14.7.5.7 step 8.g.ii.1)。member の時だけ値を隠れ local に置く: `SetLocal v; Pop; ref; GetLocal v; store; Pop`。識別子の頭は今のまま、pattern の頭は D2b まで「未対応」のまま。
@@ -129,11 +129,11 @@ parser は `=` の左の一番外しか見ないので、中の不正な target 
 | I1×I5 | 段を書くのは `compile_pattern_element` だけ。宣言は段 1 が空になるだけで順序が変わらない | I3×I6 | 隠れ local は名前を持たず、捕捉も `CloseLocal` もされない |
 | I1×I6 | `const` と TDZ の誤りは値を得た後の段 4 で出る。識別子の解決 (ResolveBinding) は、local・捕捉・lexical の束縛では観測されない。global の名前では観測される (下) | I4×I5 | `Op::SetElem` と `Op::SetProp` は、object の key の変換と setter の間、object・key・値を stack に置く (`set_element`、`call_dispatch`)。根の無いのは特別な値の変換だけで、普通の代入と同じ窓 (§3.1) |
 | I2×I3 | 正常な閉じは自分の handler を外した後。閉じの throw は外側の pattern か loop の handler へ行き、そこで外側を閉じる | I4×I6 | 捕捉した束縛への書きは upvalue 経由で、値は `Pop` まで stack にある |
-| I2×I4 | 閉じる間、record は `op_iterator_close` が stack に残し、元の throw は `IteratorCloseThrow` の下にある | I5×I6 | 識別子の書きは宣言も代入も `compile_identifier_store`。違いは `Store` だけ |
+| I2×I4 | 閉じる間、record は `op_iterator_close` が stack に残し、元の throw は `IteratorCloseThrow` の下にある | I5×I6 | 識別子の書きは宣言も代入も `compile_store_via`。違いは `Store` と `StoreVia` だけ |
 | I2×I5 | 閉じる命令は配列の枝の終わりと `emit_iterator_cleanup` だけ。rest 用の別の道は無い |  |  |
 
 **global の名前 (仕様に対する欠陥、D2b は変えない)**: 右辺、`next()`、getter、既定値の中で現れた global の名前は、先に解決した時に無かったので ReferenceError になる (§13.15.5.5 AssignmentElement step 1.a、§6.2.5.6 step 2.a)。
-今は書く時に探すので書けてしまい、`x = (globalThis.x = 1, 2)` も同じ (実測)。直すのは代入の全部の形をまとめて持つ GDI の子 1b-R (`Op::ResolveGlobal` (NEW) / `Op::SetGlobalRef` (NEW)、GDI-3 の後) で、pattern で解決を出す所は `compile_pattern_element` の段 1 だけ。誤った値を期待する試験は書かない。
+今は書く時に探すので書けてしまい、`x = (globalThis.x = 1, 2)` も同じ (実測)。直すのは代入の全部の形をまとめて持つ GDI の子 1b-R (`Op::ResolveGlobal` (NEW) / `Op::SetGlobalRef` (NEW)、GDI-3 の後) で、pattern で解決を出す所は `compile_pattern_element` の段 1 だけ。誤った値を期待する試験は書かない。(D1 の時点: `Op::ResolveGlobal` / `Op::SetGlobalRef` は main にあり、式の単純な target は左辺を先に解決する。pattern の名前の扱いは D2b の着手で確かめ直す。)
 **try / finally と body の終わり**: pattern の中に文は無いので、`break` や `return` がこの handler を越えることは無く、`Region` は足さない。越えるのは throw と generator の `return()` だけで、後者は `emit_iterator_cleanup` の `EndFinally` が外の finally へ渡す。body の終わりに frame に local 以外が残らない、という debug assertion (#1224) はそのまま成り立つ。
 
 ## §3. Spec coverage map
@@ -248,7 +248,7 @@ parser は `=` の左の一番外しか見ないので、中の不正な target 
 | D2a | compiler/stmt_destructure.rs (182 → 約 230)、bytecode/opcode.rs (808)、bytecode/disasm.rs (290)、vm/dispatch.rs (1187)、vm/dispatch_iter.rs (423)、vm/ops.rs (936)、vm/tests/mod.rs、vm/tests/tests_branch_width.rs (161)、vm/tests/tests_destructuring_declaration.rs (NEW、約 300) |
 | D2b | compiler/stmt_destructure.rs (→ 約 400)、compiler/expr_assign.rs、compiler/stmt_loop.rs、compiler/resolve.rs (試験だけ)、ast.rs (757)、parser の expr.rs (704)、object.rs (366)、pattern.rs (510)、arrow.rs (486)、function.rs (638)、scope/visitor.rs (792)、vm/tests/mod.rs、vm/tests/tests_member_compound_assign.rs、vm/tests/tests_operand_stack.rs、試験 2 つ (NEW、各 400 以下) |
 
-1000 行を越えるのは vm/dispatch.rs だけ。命令の平らな表で cohesion の切れ目が無く、枝は 2 つ足して 4 つ消すので、分割しない。vm/ops.rs は約 10 行増で越えない。
+1000 行を越えるのは vm/dispatch.rs だけ。PR #1339 (2026-12-25 の時点で open) が 5 つの枝を外へ移し、約 1,060 行になる。D2a は枝を 2 つ足して 4 つ消す。vm/ops.rs は約 10 行増で越えない。
 **分け方の理由**: 合否の決まり方が違う。D1 は「括弧の無い形の命令の列が同じ」、D2a は「宣言の形が仕様どおりで、よくある形の命令の列が同じ」、D2b は新しい振る舞いの順序。代入の木には今 lowering が無いので、D2a の後に古い手順で動く木は残らず、どの PR の後も main は正しい。
 
 ## §6. 行 0bc の証拠の行き先
