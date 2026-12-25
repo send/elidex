@@ -6,6 +6,38 @@ fn computed_custom(declarations: &str, property: &str) -> String {
 }
 
 #[test]
+fn only_local_custom_declarations_fork_the_inherited_table() {
+    use std::sync::Arc;
+
+    let (mut dom, _, _, body) = build_simple_dom();
+    let [inheriting, overriding] = ["span", "div"].map(|tag| {
+        let child = dom.create_element_ownerless_fixture(tag, Attributes::default());
+        dom.append_child(body, child);
+        child
+    });
+    let sheet = parse_stylesheet(
+        "body { --x:10px; --y:var(--x) } span { width:var(--x) } div { --x:20px }",
+        Origin::Author,
+    );
+    resolve_styles(&mut dom, &[&sheet], Size::new(1920., 1080.));
+    let parent = get_style(&dom, body);
+    let sibling = get_style(&dom, inheriting);
+    let child = get_style(&dom, overriding);
+    assert!(Arc::ptr_eq(
+        &parent.custom_properties,
+        &sibling.custom_properties
+    ));
+    assert!(!Arc::ptr_eq(
+        &parent.custom_properties,
+        &child.custom_properties
+    ));
+    assert_eq!(serialize_resolved_value("--x", &parent), "10px");
+    assert_eq!(serialize_resolved_value("--x", &sibling), "10px");
+    assert_eq!(serialize_resolved_value("--x", &child), "20px");
+    assert_eq!(serialize_resolved_value("--y", &child), "10px");
+}
+
+#[test]
 fn list_style_type_substitution_and_inheritance() {
     use elidex_plugin::ListStyleType;
     for name in ["list-style-type", "list-style"] {
@@ -515,7 +547,7 @@ fn receiving_grammars_match_direct_declarations() {
         let direct = resolve_single(&format!("div {{{property}:{value}}}")).2;
         let mut pending =
             resolve_single(&format!("div {{--arg:{value}; {property}:var(--arg)}}")).2;
-        pending.custom_properties.clear();
+        pending.custom_properties = std::sync::Arc::default();
         assert_eq!(direct, pending, "{property}: {value}");
     }
 }

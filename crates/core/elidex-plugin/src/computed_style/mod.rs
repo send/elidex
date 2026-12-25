@@ -4,9 +4,10 @@
 //! style resolution. It contains fully resolved values for all supported
 //! CSS properties.
 
-use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
 
 use crate::background::BackgroundLists;
+use crate::component_values::ComputedCustomProperties;
 use crate::{BackfaceVisibility, CssColor, EdgeSizes, TransformFunction, TransformStyle};
 
 /// Define a CSS keyword enum with `Default` (first variant), `AsRef<str>`, and
@@ -453,12 +454,13 @@ pub struct ComputedStyle {
     ///
     /// Keys include the `--` prefix. Values are immutable computed component sequences or guaranteed-invalid.
     /// Custom properties are inherited by default (CSS Variables Level 1).
-    pub custom_properties: HashMap<String, crate::component_values::ComputedCustom>,
+    pub custom_properties: Arc<ComputedCustomProperties>,
 }
 
 impl Default for ComputedStyle {
     #[allow(clippy::too_many_lines)] // All CSS initial values need explicit initialization.
     fn default() -> Self {
+        static EMPTY_CUSTOM: LazyLock<Arc<ComputedCustomProperties>> = LazyLock::new(Arc::default);
         let color = CssColor::BLACK;
         Self {
             // Inherited
@@ -647,7 +649,7 @@ impl Default for ComputedStyle {
             will_change: Vec::new(),
 
             // Custom properties
-            custom_properties: HashMap::new(),
+            custom_properties: Arc::clone(&EMPTY_CUSTOM),
         }
     }
 }

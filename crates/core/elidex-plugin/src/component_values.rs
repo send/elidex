@@ -345,6 +345,9 @@ impl ComponentValues {
     }
 }
 
+/// Computed custom properties shared by styles that inherit the same declarations.
+pub type ComputedCustomProperties = std::collections::HashMap<String, ComputedCustom>;
+
 /// The computed value of an unregistered custom property (CSS Variables §2).
 #[derive(Clone, Debug, PartialEq)]
 pub enum ComputedCustom {

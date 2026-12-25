@@ -913,10 +913,14 @@ fn anonymous_table_boxes_inherit_computed_custom_properties() {
         ),
         ("--invalid", ComputedCustom::Invalid),
     ] {
-        parent.custom_properties.insert(name.into(), value);
+        std::sync::Arc::make_mut(&mut parent.custom_properties).insert(name.into(), value);
     }
     let child = crate::fixup::inherit_for_anonymous(&parent, elidex_plugin::Display::TableCell);
     assert_eq!(child.custom_properties, parent.custom_properties);
+    assert!(std::sync::Arc::ptr_eq(
+        &child.custom_properties,
+        &parent.custom_properties
+    ));
 }
 
 #[test]
