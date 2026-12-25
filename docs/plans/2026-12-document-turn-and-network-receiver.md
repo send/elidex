@@ -132,7 +132,7 @@ A `PipelineResult` that is dropped without either (a one-shot build, an unwindin
 2. If something has arrived (`has_deliveries`, §5), one bracket with four calls in this order: `tick_network`, `drain_reactions`, `drain_worker_messages`, `drain_reactions`. The first `drain_reactions` runs what a network callback queued before any worker message, as today.
 3. If nothing is queued, due or arrived, `run_turn` opens no bracket: every bracket ends with a checkpoint, so none is owed, and opening one costs time that grows with the document (§6).
 
-A turn thus runs one generation of queued tasks: a message that a page posts to itself while tasks run waits for the next turn, in every document. A task that waits makes the next wait of the loop zero, so the next turn follows at once. The painted result is the same; a chain of n such messages takes n baselines instead of one.
+A turn thus runs one generation of queued tasks: a message that a page posts to itself while tasks run waits for the next turn, in every document. (A paint that follows has checkpoints of its own, which can run one more generation.) A task that waits makes the next wait of the loop zero, so the next turn follows at once. The painted result is the same; a chain of n such messages takes n baselines instead of one.
 
 `PipelineResult::tick_network` and `PipelineResult::drain_worker_messages` fold into this step and are no longer public functions of their own. The one test that calls one of them (`worker_secure_context`, `content/iframe_document_url_tests.rs`) runs a turn instead.
 
