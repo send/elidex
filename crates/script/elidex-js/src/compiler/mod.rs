@@ -109,9 +109,14 @@ pub fn compile_script(source: &str) -> Result<CompiledScript, CompileError> {
 }
 
 /// [`compile_script`] for a source built by putting a function body between
-/// `(function (…) {` and `})`: a body that closes the function itself
+/// `(function name(…) {` and `})`, the name being that of an event handler: a body that closes the function itself
 /// (`}), f(), (function () {`) is not a FunctionBody, so it is a syntax error
 /// here although the whole text is a valid script.
+///
+/// The name is taken off the function before scope analysis. It is in the
+/// function's source text, but HTML §8.1.8.1 *get the current value of the event
+/// handler* step 3.9 creates the function with OrdinaryFunctionCreate, which
+/// binds no name of its own for the body to read.
 #[cfg(feature = "engine")]
 pub(crate) fn compile_function_expression(source: &str) -> Result<CompiledScript, CompileError> {
     compile_script_if(source, |program| {
@@ -123,8 +128,9 @@ pub(crate) fn compile_function_expression(source: &str) -> Result<CompiledScript
             _ => None,
         };
         if let Some(id) = expr {
-            let kind = &program.exprs.get(expr_member::peel_paren(program, id)).kind;
-            if matches!(kind, ExprKind::Function(_)) {
+            let function = expr_member::peel_paren(program, id);
+            if let ExprKind::Function(f) = &mut program.exprs.get_mut(function).kind {
+                f.name = None;
                 return Ok(());
             }
         }
@@ -137,18 +143,18 @@ pub(crate) fn compile_function_expression(source: &str) -> Result<CompiledScript
 
 fn compile_script_if(
     source: &str,
-    accept: impl FnOnce(&Program) -> Result<(), CompileError>,
+    accept: impl FnOnce(&mut Program) -> Result<(), CompileError>,
 ) -> Result<CompiledScript, CompileError> {
     #[cfg(test)]
     crate::vm::resource_limit::compile_hook()?;
-    let output = crate::parse_script(source);
+    let mut output = crate::parse_script(source);
     if !output.errors.is_empty() {
         return Err(CompileError {
             kind: CompileErrorKind::Syntax,
             message: format!("parse errors: {:?}", output.errors),
         });
     }
-    accept(&output.program)?;
+    accept(&mut output.program)?;
     let analysis = crate::analyze_scopes(&output.program);
     if !analysis.errors.is_empty() {
         return Err(CompileError {

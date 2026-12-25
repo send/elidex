@@ -463,8 +463,8 @@ impl VmInner {
             .intern(&source[span.start as usize..span.end as usize])
     }
 
-    /// The `name` the function objects of `id` are created with: what
-    /// `Function.prototype.toString` and the class call error show.
+    /// The `name` the function objects of `id` are created with, which the
+    /// class call error shows too.
     #[inline]
     pub(crate) fn initial_function_name(&self, id: FuncId) -> StringId {
         match self.get_compiled(id).name {
