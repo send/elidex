@@ -837,6 +837,11 @@ mod top_level_framing_header_tests;
 
 #[cfg(test)]
 mod iframe_message_tests;
+#[cfg(test)]
+mod reuse_tests;
+
+#[cfg(test)]
+mod frame_render_timing_tests;
 
 #[cfg(test)]
 mod loading_navigation_tests;

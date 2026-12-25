@@ -11,6 +11,8 @@ thread_local! {
     pub(crate) static SNAPSHOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// What a turn compares to see if there is anything new to paint. Whether style and
+/// layout must run is asked by `Inputs` in `screen.rs`.
 pub(super) struct RenderInputs {
     version: u64,
     viewport: Size,
