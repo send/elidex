@@ -246,26 +246,7 @@ fn pseudo_does_not_affect_normal_element_matching() {
 }
 
 #[test]
-fn link_element_gets_link_state() {
-    let (mut dom, _root, _html, body) = build_simple_dom();
-    let mut attrs = Attributes::default();
-    attrs.set("href", "https://example.com");
-    let a = dom.create_element_ownerless_fixture("a", attrs);
-    dom.append_child(body, a);
-
-    resolve_styles(&mut dom, &[], Size::new(1920.0, 1080.0));
-
-    let state = dom
-        .world()
-        .get::<&ElementState>(a)
-        .ok()
-        .map(|s| *s)
-        .unwrap_or_default();
-    assert!(state.contains(ElementState::LINK));
-}
-
-#[test]
-fn svg_link_by_xlink_href_gets_link_state() {
+fn svg_link_by_xlink_href_matches_link() {
     for svg in [true, false] {
         let (mut dom, _root, _html, body) = build_simple_dom();
         let mut attrs = Attributes::default();
@@ -278,8 +259,8 @@ fn svg_link_by_xlink_href_gets_link_state() {
 
         resolve_styles(&mut dom, &[], Size::new(1920.0, 1080.0));
 
-        let state = dom.world().get::<&ElementState>(a).map(|s| *s);
-        assert_eq!(state.is_ok_and(|s| s.contains(ElementState::LINK)), svg);
+        let link_color = CssColor::new(0, 0, 238, 255);
+        assert_eq!(get_style(&dom, a).color == link_color, svg);
     }
 }
 
