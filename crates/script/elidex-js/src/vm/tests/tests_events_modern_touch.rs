@@ -407,3 +407,45 @@ fn touch_ctor_requires_new() {
 fn touch_event_ctor_requires_new() {
     super::assert_ctor_requires_new("TouchEvent('touchstart')", "TouchEvent");
 }
+
+#[test]
+fn touch_event_keeps_generator_item_alive_during_later_dictionary_getter() {
+    let mut vm = Vm::new();
+    super::tests_eval_result_root_gc::install_arm_gc(&mut vm);
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_empty_doc(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    // A weak key verifies identity without keeping the yielded Touch alive.
+    let result = vm
+        .eval(
+            r"
+        const seen = new WeakSet();
+        function* touches() {
+            const t = new Touch({identifier: 37, target: document.body});
+            seen.add(t);
+            yield t;
+        }
+        let count = 0;
+        const event = new TouchEvent('touchstart', {
+            touches: touches(),
+            get targetTouches() {
+                __armGc();
+                const junk = [];
+                for (let i = 0; i < 2048; i++) junk.push({i});
+                count = junk.length;
+                return [];
+            }
+        });
+        const item = event.touches.item(0);
+        count === 2048 && event.touches.length === 1 && seen.has(item) &&
+            item.identifier === 37 && item === event.touches.item(0)
+    ",
+        )
+        .unwrap();
+    vm.unbind();
+    assert_eq!(result, JsValue::Boolean(true));
+}
