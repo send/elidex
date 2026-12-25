@@ -13,6 +13,7 @@ mod expr_member;
 mod expr_object;
 mod expr_ops;
 pub mod function;
+mod pattern_node;
 pub mod resolve;
 mod stmt;
 mod stmt_destructure;

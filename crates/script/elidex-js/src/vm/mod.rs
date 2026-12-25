@@ -504,6 +504,8 @@ pub(crate) struct VmInner {
     #[cfg(feature = "engine")]
     pub(crate) svg_graphics_prototype: Option<ObjectId>,
     #[cfg(feature = "engine")]
+    pub(crate) svg_svg_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
     pub(crate) svg_a_prototype: Option<ObjectId>,
     #[cfg(feature = "engine")]
     pub(crate) svg_style_prototype: Option<ObjectId>,

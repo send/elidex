@@ -75,9 +75,14 @@ fn an_auto_height_is_the_max_content_size() {
             50.,
             &[[0., 50.]],
         ),
-        // An item that does not grow is not larger than its base size, one that does not
-        // shrink is not smaller.
-        ("", &["flex:0 0 50px>height:80px"], 50., &[[0., 50.]]),
+        // The automatic minimum (§4.5) can raise even an inflexible base size.
+        ("", &["flex:0 0 50px>height:80px"], 80., &[[0., 80.]]),
+        (
+            "",
+            &["flex:0 0 50px;min-height:0>height:80px"],
+            50.,
+            &[[0., 50.]],
+        ),
         ("", &["flex:0 1 200px>height:80px"], 80., &[[0., 80.]]),
         ("", &["flex:1 1 50px>height:80px"], 80., &[[0., 80.]]),
         ("", &["flex:1 1 200px>height:80px"], 80., &[[0., 80.]]),
@@ -141,12 +146,14 @@ fn an_auto_height_is_the_max_content_size() {
 /// §9.9.1.1, "Implications": 100 * 0.5 / 0.5 is the fraction, and half of it is added.
 #[test]
 fn a_grow_factor_below_one_gives_a_part_of_the_content() {
-    let mut page = Page::new();
-    let container = page.column(page.body, "");
-    let item = page.add(container, "flex:0.5 1 100px");
-    page.add(item, "height:200px");
-    page.layout();
-    assert_eq!(get_layout(&page.dom, container).content.size.height, 150.);
+    for (minimum, want) in [("min-height:0", 150.), ("", 200.)] {
+        let mut page = Page::new();
+        let container = page.column(page.body, "");
+        let item = page.add(container, &format!("flex:0.5 1 100px;{minimum}"));
+        page.add(item, "height:200px");
+        page.layout();
+        assert_eq!(get_layout(&page.dom, container).content.size.height, want);
+    }
 }
 
 #[test]
@@ -513,7 +520,7 @@ fn a_nested_column_uses_the_size_its_parent_gives() {
         ("min-height:300px", "flex:1", [300., 300., 300.]),
         ("height:300px", "flex:1", [300., 300., 300.]),
         ("", "min-height:200px", [200., 200., 200.]),
-        ("max-height:30px", "flex:1;min-height:0", [30., 30., 30.]),
+        ("max-height:30px", "flex:1;min-height:0", [30., 30., 50.]),
         // A row gives a stretched column its line, and lets the others have their content.
         ("flex-direction:row;height:200px", "", [200., 200., 200.]),
         ("flex-direction:row", "", [50., 50., 50.]),

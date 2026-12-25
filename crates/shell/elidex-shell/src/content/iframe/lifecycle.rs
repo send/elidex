@@ -48,10 +48,10 @@ pub(in crate::content) fn rescan_iframes_by_diff(state: &mut crate::content::Con
         .iframes
         .iter()
         .filter(|(entity, entry)| !entry.is_current(&state.pipeline.dom, **entity))
-        .map(|(entity, entry)| (*entity, entry.incarnation))
+        .map(|(entity, entry)| (*entity, entry.navigable.clone()))
         .collect();
-    for (entity, incarnation) in gone {
-        if state.iframes.get(entity).map(|entry| entry.incarnation) != Some(incarnation) {
+    for (entity, navigable) in gone {
+        if state.iframes.get(entity).map(|entry| &entry.navigable) != Some(&navigable) {
             continue;
         }
         retire_iframe_connection(state, entity);
@@ -260,7 +260,7 @@ fn try_load_iframe_entity(
     entity: Entity,
     request: FrameLoad<'_>,
 ) {
-    let Some(incarnation) = state.pipeline.dom.iframe_incarnation(entity) else {
+    let Some(navigable) = state.pipeline.dom.iframe_navigable(entity) else {
         return;
     };
     let iframe_data = state
@@ -279,7 +279,7 @@ fn try_load_iframe_entity(
     if state
         .iframes
         .get(entity)
-        .is_some_and(|entry| entry.incarnation != Some(incarnation))
+        .is_some_and(|entry| entry.navigable.as_ref() != Some(&navigable))
     {
         retire_iframe_connection(state, entity);
     }
@@ -311,7 +311,7 @@ fn try_load_iframe_entity(
     if matches!(request, FrameLoad::Attributes)
         && data.loading == elidex_ecs::LoadingAttribute::Lazy
     {
-        state.iframes.add_lazy_pending(entity, incarnation);
+        state.iframes.add_lazy_pending(entity, navigable);
         return;
     }
     state.iframes.remove_lazy_pending(entity);
@@ -366,8 +366,7 @@ pub(in crate::content) fn check_lazy_iframes(state: &mut crate::content::Content
         .iframes
         .lazy_pending
         .iter()
-        .copied()
-        .filter(|&(entity, _)| {
+        .filter(|&&(entity, _)| {
             state
                 .pipeline
                 .dom
@@ -384,6 +383,7 @@ pub(in crate::content) fn check_lazy_iframes(state: &mut crate::content::Content
                         && top <= visible_bottom
                 })
         })
+        .cloned()
         .collect();
 
     if to_load.is_empty() {
@@ -391,8 +391,8 @@ pub(in crate::content) fn check_lazy_iframes(state: &mut crate::content::Content
     }
 
     let mut loaded = false;
-    for (entity, incarnation) in to_load {
-        if state.pipeline.dom.iframe_incarnation(entity) == Some(incarnation) {
+    for (entity, navigable) in to_load {
+        if state.pipeline.dom.iframe_navigable(entity) == Some(navigable) {
             try_load_iframe_entity(state, entity, FrameLoad::Resume);
             loaded = true;
         }
@@ -520,7 +520,7 @@ fn register_iframe_entry(
         ip.pipeline.transition_generation = state.pipeline.transition_generation.clone();
     }
 
-    entry.incarnation = state.pipeline.dom.iframe_incarnation(entity);
+    entry.navigable = state.pipeline.dom.iframe_navigable(entity);
     entry.loaded_src.clone_from(&data.src);
     entry.loaded_srcdoc.clone_from(&data.srcdoc);
     state
@@ -586,7 +586,7 @@ fn connected_iframes(pipeline: &crate::PipelineResult) -> Vec<Entity> {
         pipeline.document,
         elidex_ecs::TemplateContentsWalk::Exclude,
         &mut |entity| {
-            if pipeline.dom.iframe_incarnation(entity).is_some() {
+            if pipeline.dom.iframe_navigable(entity).is_some() {
                 connected.push(entity);
             }
         },

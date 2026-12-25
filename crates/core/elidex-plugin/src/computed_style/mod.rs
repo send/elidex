@@ -492,9 +492,9 @@ impl Default for ComputedStyle {
 
             width: Dimension::Auto,
             height: Dimension::Auto,
-            min_width: Dimension::ZERO,
+            min_width: Dimension::Auto,
             max_width: Dimension::Auto,
-            min_height: Dimension::ZERO,
+            min_height: Dimension::Auto,
             max_height: Dimension::Auto,
 
             margin_top: Dimension::ZERO,

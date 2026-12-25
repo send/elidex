@@ -261,3 +261,24 @@ fn inset_cascades_and_inherits_as_physical_longhands() {
         ]
     );
 }
+
+#[test]
+fn automatic_minimum_is_initial_and_not_inherited() {
+    for property in ["min-width", "min-height"] {
+        for value in ["", "initial", "unset", "auto", "0", "25%"] {
+            let (_, _, _, _, child) = resolve_with_child(&format!(
+                "div {{ {property}:12px }} span {{ {property}:{value} }}"
+            ));
+            let expected = match value {
+                "0" => "0px",
+                "25%" => "25%",
+                _ => "auto",
+            };
+            assert_eq!(
+                get_computed(property, &child).to_css_string(),
+                expected,
+                "{property}:{value}"
+            );
+        }
+    }
+}

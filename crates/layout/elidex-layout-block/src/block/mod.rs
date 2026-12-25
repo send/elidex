@@ -206,15 +206,22 @@ pub fn layout_block_inner(
     let inline_assignment = sizing.axis(is_horizontal);
     let block_assignment = sizing.axis(!is_horizontal);
     let assigned_block = block_assignment.used;
-    let replaced = intrinsic.map(|natural| {
-        established.unwrap_or_else(|| {
-            let reference = elidex_plugin::Size {
-                width: width_reference,
-                height: containing_height,
-            };
-            used_replaced_size(&style, natural, sizing, reference, &padding, &border, None)
-        })
-    });
+    let reference = elidex_plugin::Size {
+        width: width_reference,
+        height: containing_height,
+    };
+    let solve = |natural, content_axis| {
+        used_replaced_size(
+            &style,
+            natural,
+            sizing,
+            reference,
+            &padding,
+            &border,
+            content_axis,
+        )
+    };
+    let replaced = intrinsic.map(|natural| established.unwrap_or_else(|| solve(natural, None)));
 
     // --- Resolve the inline size and the margins ---
     // CSS: `width` and `height` are physical properties. In vertical modes,
@@ -320,13 +327,14 @@ pub fn layout_block_inner(
     // A `<button>` is sized as a replaced box but lays out its children inside that size
     // (`NaturalSize::lays_out_children`); any other replaced box lays out none.
     let lays_out_children = intrinsic.is_some_and(|natural| natural.lays_out_children);
-    let replaced_block = replaced.map(|size| {
+    let block_extent = |size: elidex_plugin::Size| {
         if is_horizontal {
             size.height
         } else {
             size.width
         }
-    });
+    };
+    let replaced_block = replaced.map(block_extent);
     let content_block = if let Some(size) = replaced_block.filter(|_| !lays_out_children) {
         size
     } else if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
@@ -581,8 +589,24 @@ pub fn layout_block_inner(
 
     dom.put_output(entity, lb.clone(), input.placement());
 
-    if intrinsic.is_some() {
-        return lb.into();
+    if let Some(natural) = intrinsic {
+        let mut outcome = crate::LayoutOutcome::from(lb);
+        // CSS Sizing 3 §5.1 and Flexbox §4.5. A stated block size is
+        // the flex base, not the content size suggestion. Solve with
+        // that axis open, retaining the inline size and natural ratio.
+        if !lays_out_children && assigned_block.is_none() {
+            outcome.natural_block_size = Some(if axis.specified(containing_block, pb).is_some() {
+                let content_axis = if is_horizontal {
+                    ContentAxis::Height
+                } else {
+                    ContentAxis::Width
+                };
+                block_extent(solve(natural, Some(content_axis)))
+            } else {
+                content_block
+            });
+        }
+        return outcome;
     }
 
     // Layout positioned descendants owned by this containing block.

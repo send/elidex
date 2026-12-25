@@ -50,7 +50,7 @@ const PRELUDE: &str = r"
     function boom() { throw 'boom' }
 ";
 
-fn run_in(vm: &mut Vm, body: &str) -> String {
+pub(super) fn run_in(vm: &mut Vm, body: &str) -> String {
     let source = format!(
         "{PRELUDE} try {{ {body} }} catch (e) {{ log.push('caught:' + (e.name || e)) }} log.join()"
     );
@@ -61,7 +61,7 @@ fn run_in(vm: &mut Vm, body: &str) -> String {
 }
 
 /// `(body, expected log)`. All cases are compared before failing.
-fn check_bodies(cases: &[(String, String)]) {
+pub(super) fn check_bodies(cases: &[(String, String)]) {
     let mut wrong = Vec::new();
     for (body, expected) in cases {
         let actual = run_in(&mut Vm::new(), body);
@@ -273,6 +273,14 @@ fn arm(ctx: &mut NativeContext<'_>, _: JsValue, _: &[JsValue]) -> Result<JsValue
     Ok(JsValue::Undefined)
 }
 
+/// The functions `gc` ([`collect`]) and `arm` ([`arm`]).
+pub(super) fn install_gc(vm: &mut Vm) {
+    for (name, native) in [("gc", collect as _), ("arm", arm as _)] {
+        let function = vm.inner.create_native_function(name, native);
+        vm.set_global(name, JsValue::Object(function));
+    }
+}
+
 #[test]
 fn p7_values_held_only_by_the_pattern_survive_collections() {
     let source = "(() => {
@@ -296,10 +304,7 @@ fn p7_values_held_only_by_the_pattern_survive_collections() {
         "iter,next,next,f,next,next,y,z",
     ) {
         let mut vm = Vm::new();
-        for (name, native) in [("gc", collect as _), ("arm", arm as _)] {
-            let function = vm.inner.create_native_function(name, native);
-            vm.set_global(name, JsValue::Object(function));
-        }
+        install_gc(&mut vm);
         let actual = run_in(&mut vm, &format!("{setup} {body}"));
         if actual != expected {
             wrong.push(format!("{body}\n  {actual}"));

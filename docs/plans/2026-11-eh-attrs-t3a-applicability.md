@@ -660,16 +660,12 @@ are on main at `cee74989` and at `653d7c24` (H-A10).
 | T3 | T3 depends on T3-a (x15) | T3's rewrite sits around T3-a's three reader sites; PM decision 153's R-D2 is closed before T3 | T3 is written on T3-a's landed code |
 
 **Result.** T3-a can be cut from main now and depends on no unlanded unit; it is unordered against T3-b, is, ig,
-T3-pre and the tree-model program. Two things bound its landing: it lands before T3's implementation branch is cut
-(x15), and **before io lands**, the condition T3-a and T3-b carry for T3-pre's no-op window (the T3-pre memo DoD
-item 7; PM decisions 756, 767 (1)). What happens when that condition is at risk (the triggers, who raises it and
-what is asked of the PM) is the T3-pre memo §8.3 item 3's ledger text, and is not restated here. (Until rev 1.1 this
-paragraph let T3-a land "before, between or after … io" with T3's cut as the only deadline, against DoD item 7; R1
-Axis 5.)
+T3-pre, the tree-model program and io. One thing bounds its landing: it lands before T3's implementation branch is cut
+(x15). It has landed (#639). (Until 2026-12-26 this paragraph also had it land before io, the condition T3-a and T3-b
+carried for T3-pre's no-op window; io is no longer before T3, PM 3661, and the window is the T3-pre memo DoD item 7's.)
 
-**The no-op window of T3-pre's `FragmentParse` arms.** T3-a is not in that window's sequence; the condition it and
-T3-b carry for the window is stated once, in the T3-pre memo DoD item 7 (PM decisions 756, 767), and its escalation
-once, in the T3-pre memo §8.3 item 3, and not here.
+**The no-op window of T3-pre's `FragmentParse` arms.** T3-a is not in that window's sequence and carries no condition
+for it; the window is stated once, in the T3-pre memo DoD item 7.
 
 **Edge (umbrella §1.3):** **x15** T3-a → T3, code predecessor + decision precondition (PM decisions 153, 741 (3),
 767).
@@ -817,9 +813,8 @@ removal leg (iii).
   parameter as the final shape.
 - **Q-A2 (a further split) — answered (PM decision 767): two memos**, T3-a and T3-b, by R3 wave 1's Axis 3 verdict
   (PM 227). (Until the T3-ab memo rev 1.1: "one slice for now", PM decision 756.)
-- **Q-A3 (the no-op window) — answered (PM decisions 756, 767): not an escalation**; the condition (T3-a and T3-b
-  land before io lands) is the T3-pre memo DoD item 7's, and what is raised when it is at risk is the T3-pre memo
-  §8.3 item 3's (§8.1).
+- **Q-A3 (the no-op window) — answered (PM decisions 756, 767): not an escalation.** The condition it was about (T3-a
+  and T3-b land before io) is gone with PM 3661 (§8.1).
 - **Q-A4 (`window.oncopy` / `oncut` / `onpaste`) — answered and slotted (PM decision 764):
   `#11-clipboard-handlers-missing-on-window`, owner L3, Re-eval 2026-12-31.** Measured 2026-11-18 at `27ca7d1e`: the
   three names are `HandlerScope::DocumentElement` only (`git show
