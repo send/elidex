@@ -23,6 +23,6 @@
 
 ## elidex-serialized-value
 
-- **The record** (`SerializedValue`): what a structured clone (HTML §2.7) holds between serialization and deserialization. A root `Value` and a flat table of `Node`s that name each other by `NodeId`, so no operation recurses with the depth of the graph. No dependency and no knowledge of the VM.
+- **The record** (`SerializedValue`): what a structured clone (HTML §2.7) holds between serialization and deserialization. A root `Value` and a flat table of `Node`s that name each other by `NodeId`, so no operation recurses with the depth of the graph. No dependency and no knowledge of the VM. The VM's serializer does not use the record yet.
 - **Two forms**: the string-table form (the default parameter) is self-contained and `Send`; the handle form names strings by a `StringHandle` of the VM's pool and is neither `Send` nor `Sync`. `into_table` / `into_handles` convert, consuming the record.
 - **Makers**: `Builder` makes the handle form. One validation (`Invalid` has a variant per rule) checks either form; `into_table` always runs it.

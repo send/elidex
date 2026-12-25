@@ -1,11 +1,10 @@
 //! The pair of conversions between the two forms. Both consume the record.
 
 use std::collections::HashMap;
-use std::convert::Infallible;
 use std::marker::PhantomData;
 
 use crate::build::saturate;
-use crate::check::{check_runs, validate, Invalid, Table};
+use crate::check::{check_runs, validate_table, Invalid};
 use crate::value::{
     Field, Node, Run, SerializedValue, Str, StrId, StringForm, StringHandle, Value,
 };
@@ -20,16 +19,16 @@ impl<H: StringHandle> SerializedValue<H> {
         check_runs(&self)?;
         let mut ids = HashMap::new();
         let mut strings: Vec<Str> = Vec::new();
-        let Ok(parts) = remap(self, &mut |handle| {
-            Ok::<_, Infallible>(*ids.entry(handle).or_insert_with(|| {
+        let mut record = remap(self, Vec::new(), &mut |handle| {
+            Ok::<_, Invalid>(*ids.entry(handle).or_insert_with(|| {
                 // A table past `u32` repeats an id, and `UnusedString` refuses it.
                 let id = StrId(saturate(strings.len()));
                 strings.push(text(handle).into());
                 id
             }))
-        });
-        let record = parts.into_record(strings);
-        validate(&record, &mut Table::new(&record.strings))?;
+        })?;
+        record.strings = strings;
+        validate_table(&record)?;
         Ok(record)
     }
 }
@@ -49,41 +48,21 @@ impl SerializedValue<StrId> {
             .map(|s| enter(s))
             .collect::<Result<Vec<H>, E>>()?;
         // A string-table record is validated, so every id is in range.
-        let parts = remap(self, &mut |id: StrId| {
-            Ok::<_, E>(handles.get(id.0 as usize).copied().unwrap_or_default())
-        })?;
-        Ok(parts.into_record(PhantomData))
-    }
-}
-
-/// A record less its string table.
-struct Parts<S: StringForm> {
-    root: Value<S>,
-    nodes: Vec<Node<S>>,
-    props: Vec<(S, Value<S>)>,
-    values: Vec<Value<S>>,
-}
-
-impl<S: StringForm> Parts<S> {
-    fn into_record(self, strings: S::Table) -> SerializedValue<S> {
-        SerializedValue {
-            root: self.root,
-            strings,
-            nodes: self.nodes,
-            props: self.props,
-            values: self.values,
-        }
+        remap(self, PhantomData, &mut |id: StrId| {
+            Ok(handles.get(id.0 as usize).copied().unwrap_or_default())
+        })
     }
 }
 
 /// Renames every string, in the order of the walk. Only the items of runs are
 /// carried over, so slots outside every run are dropped with their strings.
-/// The runs must be inside their lists.
+/// The runs must be inside their lists. `strings` is the new record's table.
 #[allow(clippy::too_many_lines)] // one arm per node kind
 fn remap<A, B, E>(
     record: SerializedValue<A>,
+    strings: B::Table,
     rename: &mut impl FnMut(A) -> Result<B, E>,
-) -> Result<Parts<B>, E>
+) -> Result<SerializedValue<B>, E>
 where
     A: StringForm + Copy,
     B: StringForm,
@@ -199,8 +178,9 @@ where
             },
         });
     }
-    Ok(Parts {
+    Ok(SerializedValue {
         root,
+        strings,
         nodes: nodes_out,
         props,
         values,

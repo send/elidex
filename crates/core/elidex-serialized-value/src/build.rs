@@ -212,12 +212,10 @@ impl<H: StringHandle> Builder<H> {
 }
 
 fn push<T, K>(list: &mut [T], run: &mut OpenRun<K>, item: T) -> Result<(), BuildError> {
-    if run.len >= run.slots {
-        return Err(BuildError::TooLarge);
-    }
-    let slot = run
-        .start
-        .checked_add(run.len)
+    // The sum cannot overflow: `start + slots` fits `u32`. The slot can be
+    // absent where the run is another builder's.
+    let slot = (run.len < run.slots)
+        .then(|| run.start + run.len)
         .and_then(|index| list.get_mut(index))
         .ok_or(BuildError::TooLarge)?;
     *slot = item;

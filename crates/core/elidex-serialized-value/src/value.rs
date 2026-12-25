@@ -205,7 +205,8 @@ pub enum Node<S> {
 pub enum Field<S> {
     Value(Value<S>),
     Bytes(Arc<[u8]>),
-    /// Bytes that no script may read, such as key material.
+    /// Bytes that must be sealed before they reach a disk, and that `Debug` never
+    /// prints.
     Secret(Box<[u8]>),
 }
 
@@ -232,7 +233,8 @@ pub enum ErrorName {
     UriError,
 }
 
-/// The typed-array kinds (ECMA-262 §23.2, Table 71), less Float16Array.
+/// The typed-array kinds (ECMA-262 §23.2, Table 71), less Float16Array
+/// (`#11-vm-float16array-global`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum ElementKind {
     Int8,
@@ -316,8 +318,8 @@ impl<S: StringForm> SerializedValue<S> {
         }
     }
 
-    /// The elements of an Array from index 0 up to its first absent one, or
-    /// fewer; the others are in the node's `rest`.
+    /// The elements of an Array from index 0 up to its first absent one; the
+    /// present indices after it are in the node's `rest`.
     #[must_use]
     pub fn elements(&self, id: NodeId) -> Option<&[Value<S>]> {
         match self.node(id)? {

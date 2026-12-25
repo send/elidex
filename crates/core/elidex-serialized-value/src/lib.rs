@@ -1,4 +1,4 @@
-//! The record that a structured clone serializes a value into and deserializes it
+//! A record for a structured clone to serialize a value into and deserialize it
 //! from (HTML §2.7.4 `StructuredSerializeInternal`, §2.7.7
 //! `StructuredDeserialize`). The crate knows no JavaScript engine.
 //!
@@ -13,9 +13,12 @@
 //! asked for:
 //!
 //! ```
-//! use elidex_serialized_value::{SerializedValue, StrId};
+//! use elidex_serialized_value::{SerializedValue, StringHandle};
+//! #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+//! struct Handle(u32);
+//! impl StringHandle for Handle {}
 //! fn store(_: SerializedValue) {}
-//! fn give(record: SerializedValue<StrId>) {
+//! fn give(record: SerializedValue) {
 //!     store(record);
 //! }
 //! ```

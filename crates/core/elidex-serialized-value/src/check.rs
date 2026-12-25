@@ -2,11 +2,9 @@
 
 use std::collections::HashSet;
 use std::hash::Hash;
-use std::marker::PhantomData;
 
 use crate::value::{
-    Field, Node, NodeId, Num, SerializedValue, Str, StrId, StringForm, StringHandle, Value,
-    ViewKind,
+    Field, Node, NodeId, Num, SerializedValue, StrId, StringForm, StringHandle, Value, ViewKind,
 };
 
 /// The rule a record breaks.
@@ -47,113 +45,53 @@ pub enum Invalid {
     RepeatedString,
 }
 
-/// What the validation asks about the names of one form.
-pub(crate) trait Names<S> {
-    /// Called for every use of a name, before its text is asked for.
-    fn used(&mut self, _name: S) -> Result<(), Invalid> {
-        Ok(())
-    }
-
-    fn text(&self, name: S) -> &[u16];
-
-    /// Called once every use has been seen.
-    fn finish(&self) -> Result<(), Invalid> {
-        Ok(())
-    }
-}
-
-/// The names of a handle-form record: texts from the owner's pool.
-struct Pool<'a, F> {
-    text: F,
-    of: PhantomData<&'a [u16]>,
-}
-
-impl<'a, H: StringHandle, F: Fn(H) -> &'a [u16]> Names<H> for Pool<'a, F> {
-    fn text(&self, name: H) -> &[u16] {
-        (self.text)(name)
-    }
-}
-
-/// The names of a string-table record, which the table's own rules cover.
-pub(crate) struct Table<'t> {
-    strings: &'t [Str],
-    used: Vec<bool>,
-}
-
-impl<'t> Table<'t> {
-    pub(crate) fn new(strings: &'t [Str]) -> Self {
-        Self {
-            strings,
-            used: vec![false; strings.len()],
-        }
-    }
-}
-
-impl Names<StrId> for Table<'_> {
-    fn used(&mut self, name: StrId) -> Result<(), Invalid> {
-        *self
-            .used
-            .get_mut(name.0 as usize)
-            .ok_or(Invalid::StringRange)? = true;
-        Ok(())
-    }
-
-    fn text(&self, name: StrId) -> &[u16] {
-        self.strings.get(name.0 as usize).map_or(&[][..], |s| &**s)
-    }
-
-    fn finish(&self) -> Result<(), Invalid> {
-        if !self.used.iter().all(|&used| used) {
-            return Err(Invalid::UnusedString);
-        }
-        let mut seen = HashSet::with_capacity(self.strings.len());
-        if !self.strings.iter().all(|s| seen.insert(s)) {
-            return Err(Invalid::RepeatedString);
-        }
-        Ok(())
-    }
-}
-
 impl<H: StringHandle> SerializedValue<H> {
     /// Validates a handle-form record.
     ///
     /// # Errors
     /// The rule that the record breaks.
     pub fn check<'a>(&self, text: impl Fn(H) -> &'a [u16]) -> Result<(), Invalid> {
-        validate(
-            self,
-            &mut Pool {
-                text,
-                of: PhantomData,
-            },
-        )
+        validate(self, |_| Ok(()), text)
     }
 }
 
-/// Validates a record in time linear in its size.
-pub(crate) fn validate<S>(
+/// Validates a string-table record, the two rules of the table included.
+pub(crate) fn validate_table(record: &SerializedValue) -> Result<(), Invalid> {
+    let mut used = vec![false; record.strings.len()];
+    validate(
+        record,
+        |name: StrId| {
+            *used.get_mut(name.0 as usize).ok_or(Invalid::StringRange)? = true;
+            Ok(())
+        },
+        |name| record.text(name).unwrap_or_default(),
+    )?;
+    if !used.iter().all(|&used| used) {
+        return Err(Invalid::UnusedString);
+    }
+    let mut seen = HashSet::with_capacity(record.strings.len());
+    if !record.strings.iter().all(|s| seen.insert(s)) {
+        return Err(Invalid::RepeatedString);
+    }
+    Ok(())
+}
+
+/// Validates a record in time linear in its size. `used` is given every use of a
+/// name, before `text` is asked for any.
+fn validate<'a, S>(
     record: &SerializedValue<S>,
-    names: &mut impl Names<S>,
+    used: impl FnMut(S) -> Result<(), Invalid>,
+    text: impl Fn(S) -> &'a [u16],
 ) -> Result<(), Invalid>
 where
     S: StringForm + Copy + Eq + Hash,
 {
     check_runs(record)?;
-    let count = record.nodes.len();
-    let mut used = |part: Part<S>| match part {
-        Part::Name(name) => names.used(name),
-        Part::Node(id) if id.index() >= count => Err(Invalid::NodeRange),
-        Part::Node(_) => Ok(()),
-    };
-    part_of(&record.root, &mut used)?;
-    for node in &record.nodes {
-        parts(record, node, &mut used)?;
-    }
-    check_reachable(record)?;
+    walk(record, used)?;
     for (index, node) in record.nodes.iter().enumerate() {
-        check_node(record, index, node, names)?;
+        check_node(record, index, node, &text)?;
     }
-    names.finish()
+    Ok(())
 }
 
 /// Every run is inside its list.
@@ -258,25 +196,32 @@ fn parts<S: StringForm + Copy>(
     Ok(())
 }
 
-/// A work list over node ids; every node id is already known to be in range.
-fn check_reachable<S: StringForm + Copy>(record: &SerializedValue<S>) -> Result<(), Invalid> {
+/// A work list from the root, which visits each node of an accepted record once:
+/// it checks every node id, passes every name to `used` and finds what is not
+/// reached.
+fn walk<S: StringForm + Copy>(
+    record: &SerializedValue<S>,
+    mut used: impl FnMut(S) -> Result<(), Invalid>,
+) -> Result<(), Invalid> {
     let mut seen = vec![false; record.nodes.len()];
     let mut work = Vec::new();
     let mut left = record.nodes.len();
-    let mut reach = |part: Part<S>, work: &mut Vec<NodeId>| {
-        if let Part::Node(id) = part {
-            if let Some(seen) = seen.get_mut(id.index()).filter(|seen| !**seen) {
+    let mut visit = |part: Part<S>, work: &mut Vec<NodeId>| match part {
+        Part::Name(name) => used(name),
+        Part::Node(id) => {
+            let seen = seen.get_mut(id.index()).ok_or(Invalid::NodeRange)?;
+            if !*seen {
                 *seen = true;
                 left -= 1;
                 work.push(id);
             }
+            Ok(())
         }
-        Ok::<(), Invalid>(())
     };
-    part_of(&record.root, &mut |part| reach(part, &mut work))?;
+    part_of(&record.root, &mut |part| visit(part, &mut work))?;
     while let Some(id) = work.pop() {
         if let Some(node) = record.nodes.get(id.index()) {
-            parts(record, node, &mut |part| reach(part, &mut work))?;
+            parts(record, node, &mut |part| visit(part, &mut work))?;
         }
     }
     if left == 0 {
@@ -287,11 +232,11 @@ fn check_reachable<S: StringForm + Copy>(record: &SerializedValue<S>) -> Result<
 }
 
 /// The rules of one node.
-fn check_node<S>(
+fn check_node<'a, S>(
     record: &SerializedValue<S>,
     index: usize,
     node: &Node<S>,
-    names: &impl Names<S>,
+    text: &impl Fn(S) -> &'a [u16],
 ) -> Result<(), Invalid>
 where
     S: StringForm + Copy + Eq + Hash,
@@ -321,7 +266,7 @@ where
             }
             check_unique(named.iter().map(|(name, _)| *name))?;
             for (name, _) in named {
-                let text = names.text(*name);
+                let text = text(*name);
                 if is_array_index(text) || is(text, "length") {
                     return Err(Invalid::ArrayName);
                 }
@@ -330,7 +275,7 @@ where
         Node::Error { extra, .. } => {
             check_unique(extra.iter().map(|(name, _, _)| *name))?;
             for &(name, attributes, _) in extra {
-                let text = names.text(name);
+                let text = text(name);
                 if is(text, "name") || is(text, "message") {
                     return Err(Invalid::ExtraName);
                 }
@@ -370,14 +315,24 @@ where
 }
 
 /// Each name once. The set is fresh, so that its cost is that of this run.
-fn check_unique<S: Eq + Hash>(names: impl ExactSizeIterator<Item = S>) -> Result<(), Invalid> {
-    let mut seen = HashSet::with_capacity(names.len());
-    for name in names {
-        if !seen.insert(name) {
-            return Err(Invalid::RepeatedName);
-        }
+fn check_unique<S: Eq + Hash>(
+    mut names: impl ExactSizeIterator<Item = S> + Clone,
+) -> Result<(), Invalid> {
+    // Time stays linear: the lists compared pairwise have a constant bound.
+    let once = if names.len() <= 8 {
+        names
+            .clone()
+            .enumerate()
+            .all(|(at, name)| !names.clone().take(at).any(|other| other == name))
+    } else {
+        let mut seen = HashSet::with_capacity(names.len());
+        names.all(|name| seen.insert(name))
+    };
+    if once {
+        Ok(())
+    } else {
+        Err(Invalid::RepeatedName)
     }
-    Ok(())
 }
 
 fn check_date(time: Num) -> Result<(), Invalid> {
