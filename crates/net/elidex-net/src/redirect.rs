@@ -63,19 +63,23 @@ pub async fn follow_redirects(
         }
         // Fetch §4.4 steps 4.4 and 6. Once response tainting becomes
         // cors it persists through a return to the initiator (§4.1).
-        if request.mode == RequestMode::Cors {
+        let cors = if request.mode == RequestMode::Cors {
             let origin = request
                 .origin
                 .as_ref()
                 .ok_or_else(|| NetError::new(NetErrorKind::CorsBlocked, "missing CORS origin"))?;
-            if tainted || !origin.same_origin_with_url(&request.url) {
+            let cors_tainted = tainted || !origin.same_origin_with_url(&request.url);
+            if cors_tainted {
                 crate::cors::cors_check(
                     &origin.serialize(),
                     &response.headers,
                     check_credentials == CredentialsMode::Include,
                 )?;
             }
-        }
+            Some((origin, cors_tainted))
+        } else {
+            None
+        };
         match redirect_mode {
             RedirectMode::Follow => {}
             RedirectMode::Manual => {
@@ -93,6 +97,8 @@ pub async fn follow_redirects(
                 ));
             }
         }
+        // Fetch §4.5 steps 3–8. Resolve and check the scheme before the limit.
+        let next_url = resolve_next_url(&request, &response, skip_ssrf)?;
         if redirects >= max_redirects {
             return Err(NetError::new(
                 NetErrorKind::TooManyRedirects,
@@ -102,7 +108,9 @@ pub async fn follow_redirects(
 
         redirects += 1;
 
-        let next_url = resolve_next_url(&request, &response, skip_ssrf)?;
+        if let Some((origin, cors_tainted)) = cors {
+            check_cors_location(origin, cors_tainted, &next_url)?;
+        }
         let crosses = !is_same_origin(&request.url, &next_url);
         // Fetch §4.5 returns to main fetch (§4.1, same-origin mode).
         if crosses && request.mode == RequestMode::SameOrigin {
@@ -141,6 +149,23 @@ pub async fn follow_redirects(
                 .await?;
         }
     }
+}
+
+/// Fetch §4.5 steps 9–10 and URL Standard #include-credentials.
+fn check_cors_location(
+    origin: &elidex_plugin::SecurityOrigin,
+    cors_tainted: bool,
+    location: &url::Url,
+) -> Result<(), NetError> {
+    let includes_credentials =
+        !location.username().is_empty() || location.password().is_some_and(|p| !p.is_empty());
+    if includes_credentials && (!origin.same_origin_with_url(location) || cors_tainted) {
+        return Err(NetError::new(
+            NetErrorKind::CorsBlocked,
+            "CORS redirect blocked",
+        ));
+    }
+    Ok(())
 }
 
 /// Resolve the redirect target URL from a 3xx response's
@@ -183,7 +208,8 @@ fn resolve_next_url(
     // This is a URL-level check only — the real DNS-level guard is
     // in `Connector::resolve_and_validate()`, which validates
     // resolved IPs.
-    if !skip_ssrf {
+    // Allowing private IPs does not waive the HTTP(S) scheme check.
+    if !skip_ssrf || !matches!(next_url.scheme(), "http" | "https") {
         elidex_plugin::url_security::validate_url(&next_url)?;
     }
     Ok(next_url)
@@ -524,6 +550,25 @@ mod tests {
             stream.write_all(response_bytes).await.unwrap();
         });
         port
+    }
+
+    #[tokio::test]
+    async fn fetch_redirect_step_order() {
+        let transport = HttpTransport::with_config(crate::transport::TransportConfig {
+            allow_private_ips: true,
+            ..Default::default()
+        });
+        for (response, expected) in [
+            (b"HTTP/1.1 302 Found\r\nLocation: ftp://example.test/\r\nContent-Length: 0\r\n\r\n".as_slice(), NetErrorKind::SsrfBlocked),
+            (b"HTTP/1.1 302 Found\r\nLocation: https://user@example.test/\r\nContent-Length: 0\r\n\r\n".as_slice(), NetErrorKind::TooManyRedirects),
+        ] {
+            let port = spawn_one_shot(response).await;
+            let mut request = get_request(&format!("http://127.0.0.1:{port}/"));
+            request.mode = RequestMode::Cors;
+            request.origin = Some(elidex_plugin::SecurityOrigin::from_url(&request.url));
+            let error = follow_redirects(&transport, request, 0, None, None).await.unwrap_err();
+            assert_eq!(error.kind, expected);
+        }
     }
 
     #[tokio::test]
