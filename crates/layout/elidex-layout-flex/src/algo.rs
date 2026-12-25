@@ -116,14 +116,9 @@ pub(crate) fn layout_items_cross(
                     is_probe: true,
                     ..*env
                 };
-                relayout_item_at_position(
-                    dom,
-                    item,
-                    ctx,
-                    Point::ZERO,
-                    EdgeSizes::default(),
-                    &probe,
-                );
+                let placement = ItemPlacement::new(item, ctx, Point::ZERO, EdgeSizes::default());
+                let input = placing_input(item, &placement, ctx, &probe);
+                probe.dispatch.layout(dom, item.entity, &input);
             }
             continue;
         }
@@ -261,65 +256,83 @@ fn cross_align_offset(
     }
 }
 
-/// Dispatch the item with its used sizes from its margin-box origin (Flexbox §9.8).
-fn relayout_item_at_position(
-    dom: &mut EcsDom,
-    item: &FlexItem,
-    ctx: &FlexContext,
-    margin_box_pos: Point,
-    margin: EdgeSizes<Option<f32>>,
-    env: &LayoutEnv<'_>,
-) -> elidex_layout_block::LayoutOutcome {
-    let item_content_width = if ctx.horizontal {
-        item.final_main
-    } else {
-        (item.final_cross - item.pb_cross).max(0.0)
-    };
-    let item_content_height = if ctx.horizontal {
-        (item.final_cross - item.pb_cross).max(0.0)
-    } else {
-        item.final_main
-    };
+/// Where an item goes.
+#[derive(Debug, PartialEq)]
+pub(crate) struct ItemPlacement {
+    /// Origin of the margin box.
+    pub(crate) position: Point,
+    /// The used margins, with the share of `auto` ones; `None` leaves a margin to its style.
+    pub(crate) margin: EdgeSizes<Option<f32>>,
+    /// Size of the content box.
+    pub(crate) content: Size,
+}
 
+impl ItemPlacement {
+    fn new(
+        item: &FlexItem,
+        ctx: &FlexContext,
+        position: Point,
+        margin: EdgeSizes<Option<f32>>,
+    ) -> Self {
+        let cross = (item.final_cross - item.pb_cross).max(0.0);
+        let content = if ctx.horizontal {
+            Size::new(item.final_main, cross)
+        } else {
+            Size::new(cross, item.final_main)
+        };
+        Self {
+            position,
+            margin,
+            content,
+        }
+    }
+}
+
+/// The input that lays out `item` with its used sizes at its `placement` (Flexbox §9.8).
+fn placing_input<'a>(
+    item: &FlexItem,
+    placement: &ItemPlacement,
+    ctx: &FlexContext,
+    env: &LayoutEnv<'a>,
+) -> LayoutInput<'a> {
+    let content = placement.content;
     // CSS Flexbox 1 §9.8 (item 3): stretched items have a definite cross size
     // for their children's percentage-height resolution. Pass the resolved cross
     // size as the containing height (for row flex) or containing width (for
     // column flex).
     let stretched = item.stretches();
     let child_containing_width = if !ctx.horizontal && stretched {
-        item_content_width
+        content.width
     } else {
         ctx.content_width
     };
     let child_containing_height = if ctx.horizontal && stretched {
-        Some(item_content_height)
+        Some(content.height)
     } else {
         ctx.resolved_height
     };
 
-    // Re-layout the item at its final margin-box position so
-    // descendants get correct absolute coordinates.
-    let child_input = LayoutInput {
+    LayoutInput {
         available_height_if_indefinite: None,
         basis: ctx.item_basis(),
         item_context: elidex_layout_block::ItemContext::Independent,
         assigned: elidex_layout_block::UsedAssignment {
             content: Size {
-                width: Some(item_content_width),
-                height: Some(item_content_height),
+                width: Some(content.width),
+                height: Some(content.height),
             },
             definite_for_percentages: Size {
                 width: ctx.horizontal || stretched || item.preferred_cross.is_some(),
                 height: !ctx.horizontal || stretched || item.preferred_cross.is_some(),
             },
-            margin,
+            margin: placement.margin,
             ..Default::default()
         },
         containing: CssSize {
             width: child_containing_width,
             height: child_containing_height,
         },
-        offset: margin_box_pos,
+        offset: placement.position,
         font_db: env.font_db,
         depth: env.depth + 1,
         float_ctx: None,
@@ -330,11 +343,10 @@ fn relayout_item_at_position(
         subgrid: None,
         layout_generation: env.layout_generation,
         is_probe: env.is_probe,
-    };
-    env.dispatch.layout(dom, item.entity, &child_input)
+    }
 }
 
-#[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
+/// Lay out each item at its final place, so that its descendants get their coordinates.
 pub(crate) fn position_items(
     dom: &mut EcsDom,
     items: &[FlexItem],
@@ -342,6 +354,30 @@ pub(crate) fn position_items(
     ctx: &FlexContext,
     env: &LayoutEnv<'_>,
 ) {
+    place_items(dom, items, &item_placements(items, lines, ctx), ctx, env);
+}
+
+fn place_items(
+    dom: &mut EcsDom,
+    items: &[FlexItem],
+    placements: &[ItemPlacement],
+    ctx: &FlexContext,
+    env: &LayoutEnv<'_>,
+) {
+    for (item, placement) in items.iter().zip(placements) {
+        let input = placing_input(item, placement, ctx, env);
+        env.dispatch.layout(dom, item.entity, &input);
+    }
+}
+
+/// The place of each item, in the order of `items`: Flexbox §8.1 to §8.3 on every line.
+#[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
+pub(crate) fn item_placements(
+    items: &[FlexItem],
+    lines: &LineGeometry,
+    ctx: &FlexContext,
+) -> Vec<ItemPlacement> {
+    let mut placements = Vec::with_capacity(items.len());
     let line_ranges = &lines.line_ranges;
     let line_cross_sizes = &lines.line_cross_sizes;
     // CSS Flexbox §4.2: RTL flips the main-axis direction for row layouts.
@@ -467,7 +503,7 @@ pub(crate) fn position_items(
                     ctx.content_origin.y + main_cursor,
                 )
             };
-            relayout_item_at_position(dom, item, ctx, pos, margin, env);
+            placements.push(ItemPlacement::new(item, ctx, pos, margin));
 
             if reversed_main {
                 main_cursor -= gap;
@@ -476,6 +512,8 @@ pub(crate) fn position_items(
             }
         }
     }
+    debug_assert_eq!(placements.len(), items.len());
+    placements
 }
 
 // Justify-content and align-content helpers are in the `align` module.
