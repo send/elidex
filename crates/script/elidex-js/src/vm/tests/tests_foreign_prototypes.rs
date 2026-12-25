@@ -22,7 +22,7 @@ fn foreign_interfaces_and_mixins_survive_collection() {
         var base=Object.getPrototypeOf(HTMLElement.prototype);
         eq(Object.getPrototypeOf(SVGElement.prototype),base);
         eq(Object.getPrototypeOf(MathMLElement.prototype),base);
-        for (var pair of [[s,SVGElement],[a,SVGAElement],[a,SVGGraphicsElement],
+        for (var pair of [[s,SVGSVGElement],[s,SVGGraphicsElement],[s,SVGElement],[a,SVGAElement],[a,SVGGraphicsElement],
                           [st,SVGStyleElement],[sc,SVGScriptElement],[m,MathMLElement]]) {
             var C=pair[1], rejected=false;
             eq(pair[0] instanceof C,true);
@@ -61,6 +61,45 @@ fn foreign_interfaces_and_mixins_survive_collection() {
         ",
         );
         assert_eq!(result, "ok");
+    });
+}
+
+#[test]
+fn svg_root_window_handlers_target_the_element() {
+    with_page(|vm| {
+        vm.eval(PAGE).unwrap();
+        vm.eval(
+            r"
+            eq(Object.getPrototypeOf(SVGSVGElement), SVGGraphicsElement);
+            eq(Object.getPrototypeOf(SVGSVGElement.prototype), SVGGraphicsElement.prototype);
+            var html = document.createElement('svg');
+            eq(html instanceof SVGSVGElement, false);
+            eq('onhashchange' in html, false);
+            eq('onhashchange' in a, false);
+            for (var name of [
+                'onafterprint','onbeforeprint','onbeforeunload','onhashchange','onlanguagechange',
+                'onmessage','onmessageerror','onoffline','ononline','onpagehide','onpagereveal',
+                'onpageshow','onpageswap','onpopstate','onrejectionhandled','onstorage',
+                'onunhandledrejection','onunload'
+            ]) {
+                var d = Object.getOwnPropertyDescriptor(SVGSVGElement.prototype, name);
+                if (name === 'onstorage' && !(name in window)) {
+                    eq(d, undefined);
+                    continue;
+                }
+                eq(typeof d.get, 'function');
+                eq(typeof d.set, 'function');
+            }
+            var hits = 0;
+            function F() { if (this === s) hits++; }
+            s.onhashchange = F;
+            eq(s.onhashchange, F);
+            s.dispatchEvent(new Event('hashchange'));
+            eq(hits, 1);
+            eq(window.onhashchange, null);
+            ",
+        )
+        .unwrap();
     });
 }
 

@@ -161,6 +161,10 @@ impl VmInner {
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]
+                self.svg_svg_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
                 self.svg_a_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,

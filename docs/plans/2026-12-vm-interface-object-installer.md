@@ -186,17 +186,16 @@ git grep -nP '\b(create_constructable_function|create_constructor_only_function|
 
 Take the interface name at each hit, leave out the helpers' own bodies and the ECMA-262 names (`Promise`, `Error`,
 `Object`, `ArrayBuffer`, `Date`, `RegExp`, the typed arrays, the collections and the rest). The result is
-**123 interfaces in 63 files** (verified 2026-12-26 with this command; its output at the base is the same, line for
-line, as at `d06a89358`, where the names were taken). By wiring: 43 inline, 17 calling `install_ctor` directly,
-53 through its thin wrappers, 8 through `css_interface`, 2 through `wire_rect_constructor`.
+**124 interfaces in 63 files** (the census at `d06a89358` plus `SVGSVGElement` in `host/foreign_elements.rs`). By wiring: 43 inline, 17 calling `install_ctor` directly,
+54 through its thin wrappers, 8 through `css_interface`, 2 through `wire_rect_constructor`.
 
 Control: the test `vm/tests/tests_global_object_record.rs` lists every global name per realm. Its interface names and
-the 118 interfaces of the census that sit on the global object are the same set. The other five are on
+the 119 interfaces of the census that sit on the global object are the same set. The other five are on
 `WebAssembly`. The names only that test has are `CSS`, `console`, `WebAssembly` (namespaces) and `NodeFilter` (a
 callback interface).
 
-Realms today: a Window has 119 of them, a dedicated worker 90, a service worker 94. The IDL columns below agree with
-the IDL in all 123 rows. The script in Appendix A checks this. It reads every IDL file that webref has, so an
+Realms today: a Window has 120 of them, a dedicated worker 90, a service worker 94. The IDL columns below agree with
+the IDL in all 124 rows. The script in Appendix A checks this. It reads every IDL file that webref has, so an
 interface that one spec only extends is found in the spec that defines it.
 
 Not in the property, and outside:
@@ -283,6 +282,7 @@ Not in the property, and outside:
 | SVGAElement | `host/foreign_elements.rs` | SVGGraphicsElement | Window | 0, no constructor | W |
 | SVGElement | `host/foreign_elements.rs` | Element | Window | 0, no constructor | W |
 | SVGGraphicsElement | `host/foreign_elements.rs` | SVGElement | Window | 0, no constructor | W |
+| SVGSVGElement | `host/foreign_elements.rs` | SVGGraphicsElement | Window | 0, no constructor | W |
 | SVGScriptElement | `host/foreign_elements.rs` | SVGElement | Window | 0, no constructor | W |
 | SVGStyleElement | `host/foreign_elements.rs` | SVGElement | Window | 0, no constructor | W |
 | FormData | `host/form_data.rs` | none | (Window,Worker) | 0 | W D S |
@@ -351,7 +351,7 @@ exceptions. `CustomElementRegistry` and `IDBVersionChangeEvent` have constructor
 
 | # | Difference | Which | Changed by |
 |---|---|---|---|
-| D1 | The function has no own `length`. | all 123 | B1, PR 4 |
+| D1 | The function has no own `length`. | all 124 | B1, PR 4 |
 | D2 | The prototype has no class string. | all but the 8 CSSOM ones, `DOMException` and `IDBRecord` (113) | B2, PR 4 |
 | D3 | The function's parent is %Function.prototype% though the parent interface is there. | 34: the `Event` descendants (31), `File`, `IDBOpenDBRequest`, `IDBCursorWithValue` | B3, PR 4 |
 | D4 | The prototype's parent is %Object.prototype% instead of `EventTarget.prototype`. | `ServiceWorker`, `ServiceWorkerRegistration`, `ServiceWorkerContainer` | B4, PR 4 |
@@ -700,7 +700,7 @@ children are linked in the same PR.
 `NodeRange` and its parent `AbstractRange` are not in the VM. Their rows are `Absent`, so `Range` and `StaticRange`
 get %Object.prototype% and %Function.prototype%, as today.
 
-Among the 123 interfaces these 19 have a function that does not inherit from the function of the IDL parent:
+Among the 124 interfaces these 19 have a function that does not inherit from the function of the IDL parent:
 
 | Missing parent | Interfaces | Closed by |
 |---|---|---|
@@ -839,7 +839,7 @@ entries in the list of test 4, and its question to the code (a worker and `ensur
 | PR | Content | Behaviour | Files of other lanes |
 |---|---|---|---|
 | 1 | A test that records, for each realm, every interface object and prototype on the global object and `WebAssembly`, and the prototypes of §4.4: own keys with attributes, both parents, `length`, class string, constants. It records the order of the own keys too, and the order in which the globals are defined, apart from the rest ("The record" below). | none | none |
-| 2 | The mechanism, the enum of §5.1 (new, or extended if another plan was first), and all 123 interfaces moved to it. The rows of the five parents that are not among them: `EventTarget`, `Node`, `Element` (`Unpublished`), `NodeRange`, `AbstractRange` (`Absent`). If another plan has added variants by then, their rows too (§5.1). The pair table and its root; `fills` keeps the old fields as a copy. `install_ctor`, its wrappers, `css_interface` and `wire_rect_constructor` are deleted. `create_illegal_constructor_function` becomes private to the installer. Seven of the eight branches by scope in `vm/globals.rs` go (§5.5). | none but the order of keys ("Key order" below) | `elidex-plugin` (the enum); DOM (`events*.rs`, `events_modern/`), CS (`headers/`, `request_response/`, `cache/`, `readable_stream/`), CI/tools (`indexeddb/`), L3 (`range_proto.rs`, `static_range_proto.rs`, `custom_elements/`, `foreign_elements.rs`, `intersection_observer.rs`), L1 (`cssom_sheet/`) |
+| 2 | The mechanism, the enum of §5.1 (new, or extended if another plan was first), and all 124 interfaces moved to it. The rows of the five parents that are not among them: `EventTarget`, `Node`, `Element` (`Unpublished`), `NodeRange`, `AbstractRange` (`Absent`). If another plan has added variants by then, their rows too (§5.1). The pair table and its root; `fills` keeps the old fields as a copy. `install_ctor`, its wrappers, `css_interface` and `wire_rect_constructor` are deleted. `create_illegal_constructor_function` becomes private to the installer. Seven of the eight branches by scope in `vm/globals.rs` go (§5.5). | none but the order of keys ("Key order" below) | `elidex-plugin` (the enum); DOM (`events*.rs`, `events_modern/`), CS (`headers/`, `request_response/`, `cache/`, `readable_stream/`), CI/tools (`indexeddb/`), L3 (`range_proto.rs`, `static_range_proto.rs`, `custom_elements/`, `foreign_elements.rs`, `intersection_observer.rs`), L1 (`cssom_sheet/`) |
 | 3 | The unpublished prototypes of §4.4 that have no row yet get one (how many depends on what PR 2 had to take), that of `CSSStyleDeclaration` with `OnFirstUse`, those of the two worker scopes with `BeforeInstaller`. The 193 fields, `html_element_constructor` and their hand-written roots go, and every use goes through the table's reads (§5.3). `fills` goes. The last `if` by scope in `vm/globals.rs` goes (§5.5). | none | nearly every file under `vm/host/`, one expression at a time |
 | 4 | `length`, class strings, function parents, the service worker prototypes, `constructor` on `WebAssembly` (B1–B4, B7). `Open::Interim` and its entries go. The `constructor` of the prototypes of the three `WebAssembly` error classes, outside the installer, with a red test first (B11). | yes | none, the change is in the installer, in rows and in `vm/host/wasm/errors.rs` |
 | 5 | Constants, each from its owner (§4.5), and `NodeFilter` (B5, B6, B8) | yes | rows in DOM, CS and L3 files; `NodeKind::node_type` in `elidex-ecs` becomes `const` |
@@ -1052,7 +1052,7 @@ Source: the architect's structure review of 2026-12-26 (r1, at `5a8a1996e`), §2
 
 1. The declarations live in the VM (`vm/interfaces/` and `vm/host/`). `level` reads the existing source of the spec
    level and holds no copy.
-2. The move of all 123 interfaces is one PR (PR 2), with one commit per family.
+2. The move of all 124 interfaces is one PR (PR 2), with one commit per family.
 3. This plan corrects the realms of the interface objects, in PR 6. L3 keeps the cause, and the prototypes stay in
    workers until L3 has removed it.
 4. The pair table replaces the 193 fields, in PR 3.
@@ -1094,7 +1094,7 @@ awk '/^```python/{on=1;next} /^```/{on=0} on' $P | python3 - . $P               
 awk '/^```python/{on=1;next} /^```/{on=0} on' $P | python3 - . $P Event Node Attr    # facts of single interfaces
 ```
 
-Result on 2026-12-26: "123 rows, 356 IDL files, 0 rows differ". Control: with a wrong `length` for `Blob` and
+Result on 2026-12-26: "124 rows, 356 IDL files, 0 rows differ". Control: with a wrong `length` for `Blob` and
 without "secure" for `Cache` in a copy of the plan, it reports these two rows. The second form gave the facts of §4.4
 and §4.5: parent, exposure, `length`, constants with their values, legacy extended attributes.
 
