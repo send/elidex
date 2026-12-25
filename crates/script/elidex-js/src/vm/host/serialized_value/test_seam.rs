@@ -2,7 +2,8 @@
 
 use std::convert::Infallible;
 
-use elidex_serialized_value::{Builder, Field, Node, SerializedValue, Value};
+use elidex_serialized_value::{BigInt, Builder, Field, Node, SerializedValue, Value};
+use num_bigint::Sign;
 use static_assertions::{assert_impl_all, assert_not_impl_any};
 
 use super::super::super::value::{JsValue, StringId, VmError};
@@ -34,13 +35,32 @@ pub(in crate::vm) fn clone_through_bytes(
     input: JsValue,
 ) -> Result<JsValue, VmError> {
     let table = serialize(vm, input)?
-        .into_table(|name| vm.strings.get(name))
+        .into_table(
+            |name| vm.strings.get(name),
+            |n| {
+                let (sign, magnitude) = vm.bigints.get(n).to_bytes_le();
+                BigInt::new(sign == Sign::Minus, magnitude)
+            },
+        )
         .expect("the serializer writes a valid record");
     let bytes = table.encode();
     let record = SerializedValue::decode(&bytes).expect("the encoder's bytes are a record");
     assert_eq!(record.encode(), bytes);
-    let Ok(record) =
-        record.into_handles(|units| Ok::<_, Infallible>(vm.strings.intern_utf16(units)));
+    let VmInner {
+        strings, bigints, ..
+    } = &mut *vm;
+    let Ok(record) = record.into_handles(
+        |units| Ok::<_, Infallible>(strings.intern_utf16(units)),
+        |n| {
+            let sign = if n.is_negative() {
+                Sign::Minus
+            } else {
+                Sign::Plus
+            };
+            // An empty magnitude gives zero whatever the sign is.
+            Ok(bigints.alloc(num_bigint::BigInt::from_bytes_le(sign, n.magnitude())))
+        },
+    );
     deserialize(vm, record)
 }
 

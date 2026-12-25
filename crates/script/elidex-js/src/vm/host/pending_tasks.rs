@@ -46,6 +46,9 @@ use super::super::value::{
 };
 use super::super::VmInner;
 use super::event_target_dispatch::dispatch_script_event;
+#[cfg(test)]
+use super::serialized_value::speed::message_clone as clone_value;
+#[cfg(not(test))]
 use super::structured_clone::clone_value;
 use elidex_script_session::{TargetOrigin, WindowMessage};
 

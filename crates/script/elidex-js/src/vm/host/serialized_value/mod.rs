@@ -14,19 +14,23 @@ mod interfaces;
 #[cfg(test)]
 mod serialize;
 #[cfg(test)]
+pub(super) mod speed;
+#[cfg(test)]
 pub(in crate::vm) mod test_seam;
 
 #[cfg(test)]
 use elidex_serialized_value::{BuildError, SerializedValue, StringHandle};
 
 #[cfg(test)]
-use super::super::value::{JsValue, ObjectId, StringId, VmError};
+use super::super::value::{BigIntId, JsValue, ObjectId, StringId, VmError};
 #[cfg(test)]
 use super::super::VmInner;
 
-// The pool gives one id to equal texts and never removes an entry.
+// The pool of the strings gives one id to equal texts. Neither pool removes an entry.
 #[cfg(test)]
-impl StringHandle for StringId {}
+impl StringHandle for StringId {
+    type BigInt = BigIntId;
+}
 
 #[cfg(test)]
 type Record = SerializedValue<StringId>;

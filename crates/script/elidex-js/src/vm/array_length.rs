@@ -291,6 +291,20 @@ impl VmInner {
         parse_array_index_u16(self.strings.get(s))
     }
 
+    /// The length of an Array; its element slots from index 0 on, which hold only
+    /// data properties with the default attributes, `Empty` where there is none; and
+    /// whether it has no own property beside these and `length`.
+    #[cfg(all(test, feature = "engine"))]
+    pub(super) fn array_parts(&self, id: ObjectId) -> Option<(u32, &[JsValue], bool)> {
+        let object = self.get_object(id);
+        let ObjectKind::Array { store } = &object.kind else {
+            return None;
+        };
+        let no_others = store.sparse.as_ref().is_none_or(|table| table.is_empty())
+            && object.storage.iter_keys(&self.shapes).next().is_none();
+        Some((store.length, &store.elements, no_others))
+    }
+
     pub(super) fn dense_index(&self, id: ObjectId, i: usize) -> Option<JsValue> {
         let ObjectKind::Array { store } = &self.get_object(id).kind else {
             return None;
