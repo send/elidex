@@ -299,7 +299,7 @@ fn require_worker(
 }
 
 /// `new Worker(scriptURL, options)` (WHATWG HTML §10.2.6.3). Parses the
-/// script URL against the current URL, refuses one that is not same origin
+/// script URL against the API base URL, refuses one that is not same origin
 /// with the document's origin, validates the `type` / `credentials` options,
 /// mints a `Send` sibling `NetworkHandle` on this (main) thread, spawns the
 /// worker thread, registers its transport handle, and returns a `Worker`
@@ -320,7 +320,9 @@ fn native_worker_constructor(
 
     let options = parse_worker_options(ctx, args.get(1).copied())?;
 
-    let base = ctx.vm.navigation.current_url.clone();
+    // HTML §10.2.6.3, `Worker` constructor steps 3 and 4: parse against the
+    // API base URL. The same-origin check takes the document's origin.
+    let base = ctx.vm.api_base_url();
     let origin = ctx.vm.document_origin();
     let resolved = resolve_worker_script_url(&base, &origin, &url_str)
         .map_err(|e| marshal_worker_script_error(ctx.vm, &e))?;

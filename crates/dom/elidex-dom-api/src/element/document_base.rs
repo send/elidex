@@ -103,6 +103,24 @@ pub fn document_base_url(dom: &EcsDom, doc: Entity) -> Url {
         .map_or_else(|_| fallback_base_url(dom, doc), |c| c.0.clone())
 }
 
+/// The API base URL of a Window whose associated Document is `doc`, whose URL
+/// is `document_url` (HTML §7.2.2.6), and the base URL that such a Document
+/// hands to a frame it makes (HTML §7.4.2.2 *navigate* step 6.4).
+///
+/// It is the document base URL, except that a Document without an
+/// [`AboutBaseUrl`] gives `document_url` where that is an `about:` URL: the
+/// fallback of such a Document is `about:blank` rather than its URL, and a
+/// relative `<base href>` is frozen against that fallback.
+#[must_use]
+pub fn api_base_url(dom: &EcsDom, doc: Entity, document_url: &Url) -> Url {
+    let base = document_base_url(dom, doc);
+    if base.scheme() != "about" || dom.world().get::<&AboutBaseUrl>(doc).is_ok() {
+        base
+    } else {
+        document_url.clone()
+    }
+}
+
 /// The document base URL of `node`'s node document (HTML §2.4.3);
 /// [`about_blank_url`] for a node without one.
 #[must_use]
@@ -465,6 +483,33 @@ mod tests {
             .clone_node_shallow(doc, dom.node_document_for_new_nodes(doc))
             .expect("a Document clones");
         assert_eq!(document_base_url(&dom, copy), base);
+    }
+
+    #[test]
+    fn api_base_url_gives_the_document_url_only_without_an_about_base_url() {
+        use elidex_ecs::{Attributes, EcsDom};
+        let document_url = Url::parse("https://page.example/dir/page").unwrap();
+        let blank_base = |dom: &mut EcsDom, doc: Entity| {
+            let owner = dom.node_document_for_new_nodes(doc);
+            let base = dom.create_element_with_owner("base", Attributes::default(), owner);
+            assert!(dom.set_attribute(base, "href", "about:blank").did_set);
+            assert!(dom.append_child(doc, base));
+        };
+
+        let mut dom = EcsDom::new();
+        let about = dom.create_document_root();
+        blank_base(&mut dom, about);
+        set_about_base_url(
+            &mut dom,
+            about,
+            Url::parse("https://creator.example/").unwrap(),
+        );
+        assert_eq!(api_base_url(&dom, about, &document_url), about_blank_url());
+
+        let loaded = dom.create_document_node();
+        blank_base(&mut dom, loaded);
+        initialize_base_url_for_document(&mut dom, loaded, &about_blank_url());
+        assert_eq!(api_base_url(&dom, loaded, &document_url), document_url);
     }
 
     #[test]

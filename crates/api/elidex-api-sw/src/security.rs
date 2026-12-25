@@ -1,5 +1,6 @@
 //! Service Worker security validation (WHATWG SW §4.2).
 
+use elidex_plugin::SecurityOrigin;
 use url::Url;
 
 /// A typed Service Worker registration failure (WHATWG SW §3.4.3 register).
@@ -15,7 +16,8 @@ pub enum SwRegisterError {
     /// `http`/`https` scheme.  Surfaces as a `TypeError`.
     TypeError(String),
     /// "Register"/"Update" — cross-origin script/scope, a non-secure
-    /// context, or a scope outside the script directory.  Surfaces as a
+    /// context, or a scope outside the script directory; also a
+    /// `getRegistration` client URL of another origin.  Surfaces as a
     /// `SecurityError` `DOMException`.
     SecurityError(String),
 }
@@ -101,6 +103,27 @@ pub fn validate_registration(
     }
 
     Ok(())
+}
+
+/// Service Workers §3.4.4 `getRegistration(clientURL)` steps 5 and 6: the
+/// parsed client URL without its fragment, refused if its origin is not same
+/// origin with the client's.
+///
+/// # Errors
+/// [`SwRegisterError::SecurityError`] for a URL of another origin.
+pub fn prepare_client_url(
+    mut client_url: Url,
+    client_origin: &SecurityOrigin,
+) -> Result<Url, SwRegisterError> {
+    client_url.set_fragment(None);
+    if SecurityOrigin::from_url(&client_url) != *client_origin {
+        return Err(SwRegisterError::SecurityError(
+            "Failed to get a ServiceWorker registration: clientURL is not same-origin \
+             with the document"
+                .into(),
+        ));
+    }
+    Ok(client_url)
 }
 
 /// Whether `url` uses an `http`/`https` scheme (SW "Start Register").
