@@ -1,6 +1,10 @@
 //! Iframe loading: URL resolution, security checks, pipeline construction.
 
+use std::rc::Rc;
+use std::sync::Arc;
+
 use elidex_navigation::{Embedding, NavigationController};
+use elidex_net::broker::{try_spawn_network_process, NetworkHandle, NetworkProcessHandle};
 use elidex_plugin::{SandboxingFlagSet, SecurityOrigin};
 use elidex_script_session::HostDriver;
 
@@ -11,6 +15,59 @@ use super::types::{
     InProcessIframe, OutOfProcessIframe,
 };
 use crate::pipeline::error_document::{error_document, LoadFailure, NavigableFacts};
+
+// ---------------------------------------------------------------------------
+// The network of a frame
+// ---------------------------------------------------------------------------
+
+/// The network of a frame: what its load uses, and what each document that the load
+/// can end in is built from.
+pub(super) struct FrameNetwork {
+    /// The handle that the load uses and that the document's own is a sibling of.
+    pub(super) handle: Rc<NetworkHandle>,
+    pub(super) cookie_jar: Option<Arc<elidex_net::CookieJar>>,
+    pub(super) web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
+    /// The broker behind `handle`, if it is the frame's own. It goes with the document
+    /// that is built (`PipelineResult::broker_keepalive`). Declared last, so that
+    /// `handle` is dropped before it.
+    pub(super) broker: Option<NetworkProcessHandle>,
+}
+
+impl FrameNetwork {
+    /// The network that the attributes of the `<iframe>` ask for: that of the parent
+    /// document, or one of its own for a `credentialless` frame.
+    fn choose(iframe_data: &elidex_ecs::IframeData, ctx: &IframeLoadContext<'_>) -> Self {
+        if iframe_data.credentialless {
+            return Self::own(try_spawn_network_process(
+                elidex_net::NetClient::new_credentialless(),
+            ));
+        }
+        Self {
+            handle: Rc::clone(ctx.network_handle),
+            cookie_jar: ctx.cookie_jar.clone(),
+            web_storage: ctx.web_storage.clone(),
+            broker: None,
+        }
+    }
+
+    /// A network on a broker of its own, without a cookie jar or a web storage. If the
+    /// broker could not be started, the handle is a disconnected one.
+    pub(super) fn own(broker: std::io::Result<NetworkProcessHandle>) -> Self {
+        let broker = broker
+            .inspect_err(|error| eprintln!("no network process for a frame: {error}"))
+            .ok();
+        let handle = broker.as_ref().map_or_else(
+            NetworkHandle::disconnected,
+            NetworkProcessHandle::create_renderer_handle,
+        );
+        Self {
+            handle: Rc::new(handle),
+            cookie_jar: None,
+            web_storage: None,
+            broker,
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Public loading entry point
@@ -76,6 +133,8 @@ pub(super) fn load_iframe(
     // The iframe element's `referrerpolicy` attribute (canonical keyword), read
     // once and threaded into every referrer computation below.
     let referrer_policy = iframe_referrer_policy(iframe_data);
+    // Chosen once, for the load and for every kind of document it can end in.
+    let network = FrameNetwork::choose(iframe_data, ctx);
 
     // Guard against excessive iframe nesting (DoS prevention).
     if ctx.depth >= elidex_plugin::MAX_IFRAME_DEPTH {
@@ -90,13 +149,21 @@ pub(super) fn load_iframe(
             iframe_data,
             sandbox_flags,
             referrer_policy,
+            network,
             ctx,
         ));
     }
 
     let (content, document_url, about_base_url, srcdoc_referrer_source) = match source {
         IframeSource::Url(url) => {
-            return load_iframe_from_url(&url, iframe_data, sandbox_flags, referrer_policy, ctx)
+            return load_iframe_from_url(
+                &url,
+                iframe_data,
+                sandbox_flags,
+                referrer_policy,
+                network,
+                ctx,
+            )
         }
         IframeSource::Blank(url) => (
             std::borrow::Cow::Borrowed(""),
@@ -123,7 +190,7 @@ pub(super) fn load_iframe(
     );
     state.about_base_url = about_base_url;
     state.srcdoc_referrer_source = srcdoc_referrer_source;
-    let pipeline = build_iframe_pipeline(&content, document_url, ctx, state);
+    let pipeline = build_iframe_pipeline(&content, document_url, network, ctx, state);
 
     Some(make_in_process_entry(pipeline))
 }
@@ -135,29 +202,16 @@ fn load_iframe_from_url(
     iframe_data: &elidex_ecs::IframeData,
     sandbox_flags: SandboxingFlagSet,
     referrer_policy: &str,
+    network: FrameNetwork,
     ctx: &IframeLoadContext<'_>,
 ) -> Option<IframeEntry> {
-    // Credentialless iframes use an isolated broker (no shared cookies).
-    // Non-credentialless iframes share the parent's NetworkHandle.
-    let credentialless_broker = if iframe_data.credentialless {
-        Some(elidex_net::broker::spawn_network_process(
-            elidex_net::NetClient::new_credentialless(),
-        ))
-    } else {
-        None
-    };
-    let credentialless_handle = credentialless_broker
-        .as_ref()
-        .map(elidex_net::broker::NetworkProcessHandle::create_renderer_handle);
-    let effective_handle: &elidex_net::broker::NetworkHandle =
-        credentialless_handle.as_ref().unwrap_or(ctx.network_handle);
-    let accepted = elidex_navigation::receive_document(resolved, None, effective_handle)
+    let accepted = elidex_navigation::receive_document(resolved, None, &network.handle)
         .and_then(|response| response.accept(framed_embedding(ctx.parent_origin, sandbox_flags)))
         .transpose()?;
     Some(match accepted {
         Ok(accepted) => {
             let loaded =
-                elidex_navigation::publish_document(accepted, effective_handle, sandbox_flags);
+                elidex_navigation::publish_document(accepted, &network.handle, sandbox_flags);
             let doc_origin = SecurityOrigin::from_url(&loaded.url);
             let origin = apply_sandbox_origin(
                 doc_origin.clone(),
@@ -201,6 +255,8 @@ fn load_iframe_from_url(
                 // serialized absolute URL (stripped source URL or origin-as-URL),
                 // so this parse never fails in practice.
                 .and_then(|s| url::Url::parse(&s).ok());
+                // `network` served the load and ends here. The thread's document has
+                // a disconnected handle (`#11-oop-iframe-has-no-network-handle`).
                 return Some(make_out_of_process_entry(
                     loaded,
                     state,
@@ -211,33 +267,6 @@ fn load_iframe_from_url(
                 ));
             }
 
-            // Use credentialless handle if applicable, otherwise parent's.
-            let pipeline_handle: std::rc::Rc<elidex_net::broker::NetworkHandle> =
-                if iframe_data.credentialless {
-                    std::rc::Rc::new(
-                        credentialless_broker
-                            .as_ref()
-                            .unwrap()
-                            .create_renderer_handle(),
-                    )
-                } else {
-                    ctx.network_handle.clone()
-                };
-            // Same-origin iframes inherit the parent's cookie jar.
-            // Credentialless iframes get None (isolated cookies).
-            let iframe_cookies = if iframe_data.credentialless {
-                None
-            } else {
-                ctx.cookie_jar.clone()
-            };
-            // localStorage backend follows the same isolation as cookies: shared
-            // (persistent) for same-origin frames, `None` (per-VM in-memory) for
-            // credentialless ones (F14).
-            let iframe_web_storage = if iframe_data.credentialless {
-                None
-            } else {
-                ctx.web_storage.clone()
-            };
             // iframe initial build: the sub-browsing-context box is not yet known
             // (the parent lays out the <iframe> element + delivers it via
             // SetViewport later), so build at DEFAULT *size*. NOTE C1's
@@ -250,10 +279,10 @@ fn load_iframe_from_url(
             // is deferred → slot #11-iframe-build-viewport.
             let mut pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
                 loaded,
-                pipeline_handle,
+                network.handle,
                 ctx.font_db.clone(),
-                iframe_cookies,
-                iframe_web_storage,
+                network.cookie_jar,
+                network.web_storage,
                 elidex_plugin::Size::new(
                     crate::DEFAULT_VIEWPORT_WIDTH,
                     crate::DEFAULT_VIEWPORT_HEIGHT,
@@ -277,10 +306,7 @@ fn load_iframe_from_url(
                 // `history.state` seed (iframe traversal is D7, non-goal).
                 None,
             );
-            // Keep credentialless broker alive for the iframe pipeline's lifetime.
-            if let Some(cb) = credentialless_broker {
-                pipeline.broker_keepalive = Some(cb);
-            }
+            pipeline.broker_keepalive = network.broker;
             make_in_process_entry(pipeline)
         }
         Err(e) => {
@@ -291,6 +317,7 @@ fn load_iframe_from_url(
                 iframe_data,
                 sandbox_flags,
                 referrer_policy,
+                network,
                 ctx,
             )
         }
@@ -441,17 +468,18 @@ pub(in crate::content) fn make_out_of_process_entry(
 
 /// Create an `InProcess` entry that holds an [`error_document`].
 ///
-/// The caller passes the already-parsed `sandbox_flags`, and the host of the URL the
-/// frame was to load.
+/// The caller passes the already-parsed `sandbox_flags`, the host of the URL the
+/// frame was to load, and the frame's `network`.
 fn error_entry(
     failure: LoadFailure,
     host: Option<&str>,
     iframe_data: &elidex_ecs::IframeData,
     sandbox_flags: SandboxingFlagSet,
     referrer_policy: &str,
+    network: FrameNetwork,
     ctx: &IframeLoadContext<'_>,
 ) -> IframeEntry {
-    make_in_process_entry(error_document(
+    let mut pipeline = error_document(
         NavigableFacts {
             sandbox_flags,
             credentialless: iframe_data.credentialless,
@@ -462,9 +490,9 @@ fn error_entry(
         failure,
         host,
         ctx.font_db.clone(),
-        ctx.network_handle.clone(),
+        network.handle,
         ctx.registry.clone(),
-        ctx.cookie_jar.clone(),
+        network.cookie_jar,
         // iframe build at DEFAULT *size* — box not yet known (slot #11-iframe-build-viewport).
         elidex_plugin::Size::new(
             crate::DEFAULT_VIEWPORT_WIDTH,
@@ -472,7 +500,9 @@ fn error_entry(
         ),
         ctx.device_facts,
         ctx.activation,
-    ))
+    );
+    pipeline.broker_keepalive = network.broker;
+    make_in_process_entry(pipeline)
 }
 
 // ---------------------------------------------------------------------------
@@ -547,23 +577,22 @@ fn parent_inherited_origin(
     )
 }
 
-/// Build an iframe pipeline from HTML content, sharing the parent's resources.
+/// Build an iframe pipeline from HTML content, on the frame's `network`.
 fn build_iframe_pipeline(
     html: &str,
     url: Option<url::Url>,
+    network: FrameNetwork,
     ctx: &IframeLoadContext<'_>,
     state: crate::PreEvalFrameState,
 ) -> crate::PipelineResult {
-    crate::build_pipeline_interactive_shared(
+    let mut pipeline = crate::build_pipeline_interactive_shared(
         html,
         url,
         ctx.font_db.clone(),
-        ctx.network_handle.clone(),
+        network.handle,
         ctx.registry.clone(),
-        ctx.cookie_jar.clone(),
-        // Same-origin srcdoc/HTML iframe inherits the parent's persistent backend
-        // (credentialless isolation already reflected in `ctx.web_storage`).
-        ctx.web_storage.clone(),
+        network.cookie_jar,
+        network.web_storage,
         // iframe build at DEFAULT *size* — box not yet known (slot #11-iframe-build-viewport).
         elidex_plugin::Size::new(
             crate::DEFAULT_VIEWPORT_WIDTH,
@@ -574,7 +603,9 @@ fn build_iframe_pipeline(
         ctx.device_facts,
         ctx.activation,
         Some(state),
-    )
+    );
+    pipeline.broker_keepalive = network.broker;
+    pipeline
 }
 
 // ---------------------------------------------------------------------------

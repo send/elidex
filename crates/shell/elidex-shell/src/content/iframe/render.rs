@@ -72,7 +72,7 @@ pub(in crate::content) fn any_iframe_needs_animation_frame(
 }
 
 /// Earliest pending timer deadline across in-process iframes. PEEK only —
-/// [`tick_iframe_timers`] stays the single consumer. Folded into the event
+/// [`run_frame_turns`](super::run_frame_turns) stays the single consumer. Folded into the event
 /// loop's idle-wait timeout so a child timer wakes the parent's wait.
 pub(in crate::content) fn next_iframe_timer_deadline(
     state: &crate::content::ContentState,
@@ -123,16 +123,4 @@ pub(in crate::content) fn advance_document_animation_frames(
         child.needs_render |= child.pipeline.advance_animation_frame(now);
     }
     parent_needs_render
-}
-
-/// Drain timers for in-process (same-origin) iframes.
-///
-/// Timers always run (for correctness), but layout/render is deferred
-/// to the next `re_render_all_iframes` call via the `needs_render` flag.
-pub(in crate::content) fn tick_iframe_timers(state: &mut crate::content::ContentState) {
-    for (_, entry) in state.iframes.iter_mut() {
-        if let IframeHandle::InProcess(ref mut ip) = entry.handle {
-            ip.needs_render |= ip.pipeline.pump_host_turn().unwrap_or(false);
-        }
-    }
 }

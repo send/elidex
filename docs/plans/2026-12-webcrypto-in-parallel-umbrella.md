@@ -435,6 +435,7 @@ observer registry・callback の登録・共有の可変状態は足さない。
   ものが見つかったら、定数を残す前に PM に返す。worker / SW / iframe thread の loop の `FRAME_INTERVAL` の待ち
   (`worker_thread.rs:214`、`sw_thread.rs:52`) が同じ「完了を拾うための poll」に当たるかの判定。SW の fetch の待ちの loop
   (`drain_host::dispatch_or_buffer_reentrant`) との関係。PR-5 自身の spec coverage map (Fetch の task の queue) と test。
+  worker から届く message も、同じ合図で loop を起こす。
 
 ### test の方針 (Supported-surface testing)
 

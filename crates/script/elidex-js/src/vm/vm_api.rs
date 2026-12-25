@@ -618,11 +618,12 @@ impl Vm {
     /// reply) are silently dropped because their entry in
     /// `VmInner::pending_fetches` was already removed.
     ///
-    /// Runs a microtask checkpoint at the end so `.then` reactions
-    /// fire before this call returns.
+    /// Runs a microtask checkpoint after each task (a settled reply, a
+    /// socket event), and once at the end, so `.then` reactions fire
+    /// before the next task and before this call returns.
     ///
-    /// Idempotent and cheap when no events are pending — the shell
-    /// event loop calls this every tick; tests that need to observe
+    /// Idempotent and cheap when no events are pending. The shell delivers
+    /// through `HostDriver::deliver_arrivals`; tests that need to observe
     /// Promise settlement after a mock fetch call this explicitly
     /// between dispatch and assertion.
     #[cfg(feature = "engine")]
@@ -633,11 +634,24 @@ impl Vm {
     /// Drain every registered dedicated worker's outbound channel and fire the
     /// resulting `message` / `error` / `messageerror` events on the matching
     /// `Worker` objects (the parent's event-loop step of WHATWG HTML §10.2.4
-    /// "run a worker"). The shell main loop calls this each frame, exactly as
-    /// it calls [`Self::tick_network`]; a no-op when no workers are registered.
+    /// "run a worker"). The shell delivers through `HostDriver::deliver_arrivals`;
+    /// a no-op when no workers are registered.
     #[cfg(feature = "engine")]
     pub fn drain_worker_messages(&mut self) {
         self.inner.drain_worker_messages();
+    }
+
+    /// Whether [`Self::tick_network`] or [`Self::drain_worker_messages`] has
+    /// something to deliver.  A VM without a network handle has no network
+    /// event.
+    #[cfg(feature = "engine")]
+    #[must_use]
+    pub fn has_deliveries(&self) -> bool {
+        self.inner
+            .network_handle
+            .as_ref()
+            .is_some_and(|handle| handle.has_events())
+            || self.inner.worker_registry.has_deliveries()
     }
 
     /// Deliver an inbound `navigator.serviceWorker` back-channel update

@@ -274,20 +274,13 @@ fn pump_turn_within(
 
         // === Step 5: frame tick (animations / timers / iframe / network / render) ===
         // Every JS phase that may STAGE a nav intent (drained by the step-6 bottom
-        // drain): `drain_timers`, `WindowInbox::deliver`, `tick_network`,
-        // `drain_worker_messages`, plus the re-render.
+        // drain): `run_turn` (tasks, timers, network events, worker messages) and
+        // `WindowInbox::deliver`, plus the re-render.
         let now = Instant::now();
         let mut render = crate::task_turn::TurnRender::default();
         let mut needs_render = iframe::advance_document_animation_frames(state, now);
 
-        if state
-            .pipeline
-            .runtime
-            .next_timer_deadline()
-            .is_some_and(|d| d <= now)
-        {
-            state.pipeline.pump_into(&mut render);
-        }
+        state.pipeline.run_turn(&mut render);
 
         if state
             .iframes
@@ -336,21 +329,9 @@ fn pump_turn_within(
             state.notify_browser(ContentToBrowser::FocusWindow);
         }
 
-        // §4.3.8: the VM-native network turn — settle fetch(), dispatch WS/SSE,
-        // run the microtask checkpoint. `needs_render` for any realtime/fetch-
-        // driven DOM mutation is restored by the inclusive-descendants version-
-        // delta below (stage 2d-2), which subsumed the boa per-drain `has_js_events`
-        // bool this block used to carry.
-        render.before_tasks(&state.pipeline);
-        state.pipeline.tick_network();
-
-        // §4.3.8: worker-drive needs_render now comes from the version-delta (stage 2d-2).
-        render.before_tasks(&state.pipeline);
-        state.pipeline.drain_worker_messages();
-
         needs_render |= render.needs_render(&state.pipeline);
 
-        iframe::tick_iframe_timers(state);
+        iframe::run_frame_turns(state);
 
         if state.update_caret_blink() {
             needs_render = true;
@@ -389,8 +370,8 @@ fn pump_turn_within(
         // Phase 1 (§7.4.2 last-wins navigation / §7.4.4 synchronous history
         // updates) — the R9 BOTTOM drain, the FULL `drain_synchronous_phase` (1a
         // window-opens + 1b same-document sync + 1c CROSS-document nav), run AFTER
-        // every frame-tick JS phase above: `drain_timers`, `WindowInbox::deliver`
-        // (postMessage), `tick_network` (fetch callbacks), `drain_worker_messages`,
+        // every frame-tick JS phase above: `run_turn` (timers, fetch callbacks,
+        // worker messages), `WindowInbox::deliver` (postMessage),
         // and any non-input step-4 held message handler (e.g. a
         // `resize`/`visibilitychange` listener). Any of those callbacks may call
         // `location.assign()` / `history.pushState()` / `history.back()`, staging
@@ -424,10 +405,10 @@ fn pump_turn_within(
         // open is routed by whichever point first observes it and never twice: (1) the
         // step-3 TOP `drain_synchronous_updates` Phase-1a seam (opens staged by the
         // Phase-2 popstate apply); (2) the frame-tick `route_window_opens` above (opens
-        // staged by the held message / `drain_timers` / postMessage phases); (3) this
-        // bottom drain's Phase-1a seam (`DrainHost::route_window_opens`), taking only
-        // the LEFTOVER opens staged by the later `tick_network` / `drain_worker_messages`
-        // phases. A temporal partition of one take-consumed queue, never the same intent
+        // staged by the held message, `run_turn` — timers, network and worker
+        // callbacks — and the postMessage phase); (3) this bottom drain's Phase-1a seam
+        // (`DrainHost::route_window_opens`), taking only the opens staged by the steps
+        // that follow point 2. A temporal partition of one take-consumed queue, never the same intent
         // twice. The returned `DrainOutcome` is ignored: a pump turn has no `<a href>`
         // default to suppress, and the drain ships its own frames (`ship_if_needed` /
         // `handle_navigate`).

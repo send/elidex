@@ -9,7 +9,7 @@ use super::test_support::{
 use super::{ContentState, FRAME_INTERVAL};
 use crate::ipc::BrowserToContent;
 use elidex_script_session::HostDriver;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 fn visibility(state: &mut ContentState, visible: bool) {
     super::message_dispatch::handle_message_public(
@@ -818,18 +818,40 @@ fn idle_and_timer_turns_skip_control_snapshots() {
 
 #[test]
 fn later_message_drains_paint_live_values() {
-    // 4 is never reached: the same three drains run without a visual change.
+    // 4 is never reached: the same turns run without a visual change.
     for generation in [2, 3, 4] {
         let (mut state, _browser) =
             build_test_content_state_with_url("<body><input id=x></body>", base());
         state.re_render();
         assert!(state.pipeline.eval_script(&format!(
-            "onmessage=e=>{{if(e.data<3)postMessage(e.data+1,'*');if(e.data==={generation})document.getElementById('x').value='painted'}};postMessage(0,'*')"
+            "onmessage=e=>{{globalThis.last=e.data;if(e.data<3)postMessage(e.data+1,'*');if(e.data==={generation})document.getElementById('x').value='painted'}};postMessage(0,'*')"
         )).outcome.is_ok());
         crate::RENDER_PASSES.with(|n| n.set(0));
-        crate::task_turn::SNAPSHOTS.with(|n| n.set(0));
-        assert!(super::event_loop::pump_turn(&mut state, &mut Instant::now()).is_continue());
-        assert!(!state.pipeline.runtime.has_queued_tasks());
+        // The script's own end ran generation 0. Each turn runs the next one, with one
+        // baseline. A paint has checkpoints of its own, which can run one more.
+        let mut turns = 0;
+        while state.pipeline.runtime.has_queued_tasks() {
+            turns += 1;
+            assert!(turns <= 3, "generation {generation}");
+            let last = state.pipeline.runtime.eval_f64("last");
+            let painted = crate::RENDER_PASSES.with(std::cell::Cell::get);
+            let now = Instant::now();
+            assert_eq!(
+                super::event_loop::idle_wait_timeout(&mut state, now, now),
+                Duration::ZERO,
+                "a task that waits ends the wait"
+            );
+            crate::task_turn::SNAPSHOTS.with(|n| n.set(0));
+            assert!(super::event_loop::pump_turn(&mut state, &mut Instant::now()).is_continue());
+            let ran = state.pipeline.runtime.eval_f64("last") - last;
+            if crate::RENDER_PASSES.with(std::cell::Cell::get) == painted {
+                assert_eq!(ran, 1.0, "one generation in a turn");
+            } else {
+                assert!(ran >= 1.0, "the turn of a paint");
+            }
+            assert_eq!(crate::task_turn::SNAPSHOTS.with(std::cell::Cell::get), 1);
+        }
+        assert_eq!(state.pipeline.runtime.eval_f64("last"), 3.0);
         let input = state.pipeline.dom.query_by_tag("input")[0];
         assert_eq!(
             state
@@ -842,7 +864,6 @@ fn later_message_drains_paint_live_values() {
                 .to_scalar(),
             if generation == 4 { "" } else { "painted" }
         );
-        assert_eq!(crate::task_turn::SNAPSHOTS.with(std::cell::Cell::get), 1);
         assert_eq!(
             crate::RENDER_PASSES.with(std::cell::Cell::get),
             u32::from(generation != 4),

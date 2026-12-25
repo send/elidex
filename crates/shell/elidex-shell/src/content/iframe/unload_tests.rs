@@ -133,6 +133,61 @@ fn a_removed_frame_gets_no_event() {
     );
 }
 
+/// A removed frame runs no script again, neither for an answer or a worker's message that
+/// waits nor for a later one, and its worker ends.
+#[test]
+fn a_removed_frame_runs_no_script_and_its_worker_ends() {
+    let log = Log::default();
+    let server = serve(&log);
+    let child = format!(
+        "<script>
+            const ran = () => localStorage.setItem('ran', 'yes');
+            fetch('/answer').then(ran, ran);
+            globalThis.worker = new Worker(`data:text/javascript,setInterval(() => {{
+                postMessage(1);
+                fetch('{server}ping').catch(() => {{}});
+            }}, 10)`);
+            worker.onmessage = ran;
+        </script>"
+    );
+    let html = format!("<iframe id=\"f\" srcdoc=\"{child}\"></iframe>");
+    let (mut state, _browser, _process) = page_on_the_network(&html, &server);
+    // The worker runs, and the frame's answer has arrived or is on its way.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let lines = log.lock().unwrap().clone();
+        if ["GET /answer", "GET /ping"]
+            .iter()
+            .all(|line| lines.iter().any(|l| l == line))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{lines:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    eval(&mut state.pipeline, "document.getElementById('f').remove()");
+    assert!(rescan_iframes_by_diff(&mut state));
+
+    let mut last_frame = Instant::now();
+    for _ in 0..3 {
+        let turn = crate::content::event_loop::pump_turn(&mut state, &mut last_frame);
+        assert!(turn.is_continue());
+    }
+    // The worker sends a request every 10 ms, and none came for 300 ms.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let count = log.lock().unwrap().len();
+        std::thread::sleep(Duration::from_millis(300));
+        if log.lock().unwrap().len() == count {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the worker still runs");
+    }
+    let origin = server.origin().ascii_serialization();
+    assert_eq!(state.web_storage.local_get(&origin, "ran"), None);
+}
+
 /// B2. A frame's document is asked before the load of the next one, and unloaded after
 /// that load and before the scripts of the next one.
 #[test]

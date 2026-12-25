@@ -11,6 +11,7 @@
 //! - `thread` — Cross-origin iframe thread event loop
 //! - `lifecycle` — Mutation detection, lazy loading, unloading, DOM scanning
 //! - `render` — Display list management for parent compositing
+//! - `turn` — One turn of a frame's document
 
 mod lifecycle;
 mod load;
@@ -18,6 +19,7 @@ mod messages;
 mod referrer;
 mod render;
 pub(super) mod thread;
+mod turn;
 mod types;
 
 use std::collections::HashMap;
@@ -36,11 +38,14 @@ pub(super) use lifecycle::{
 pub(super) use load::make_out_of_process_entry;
 pub(super) use render::{
     advance_document_animation_frames, any_iframe_needs_animation_frame, any_iframe_needs_render,
-    next_iframe_timer_deadline, re_render_all_iframes, tick_iframe_timers,
+    next_iframe_timer_deadline, re_render_all_iframes,
 };
 pub(super) use thread::{click_event_types, mouse_event_init_from_click};
 #[cfg(test)]
 pub(super) use thread::{dispatch_click_in_pipeline, dispatch_key_in_pipeline};
+#[cfg(test)]
+pub(super) use turn::run_frame_turn;
+pub(super) use turn::run_frame_turns;
 pub use types::*;
 
 use lifecycle::destroy_iframe_handle;
@@ -247,6 +252,8 @@ impl IframeRegistry {
 // Tests
 // ---------------------------------------------------------------------------
 
+#[cfg(test)]
+mod frame_network_tests;
 #[cfg(test)]
 mod unload_tests;
 

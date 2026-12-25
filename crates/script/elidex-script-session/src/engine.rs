@@ -164,8 +164,8 @@ pub trait ScriptEngine {
 /// Each method is a distinct host-boundary exchange the engine genuinely
 /// performs — the size is intrinsic to the contract, not a God-object grab-bag.
 /// The trait reflects the **engine-native** event-loop model, not any single
-/// engine's internal shape: `tick_network` is one fused step (fetch settlement,
-/// WebSocket/`EventSource` dispatch, and a microtask checkpoint), realtime/worker
+/// engine's internal shape: `deliver_arrivals` is one fused step (fetch settlement,
+/// WebSocket/`EventSource` dispatch, workers' messages, and what they queue), realtime/worker
 /// shutdown is folded into [`teardown_document`](Self::teardown_document) rather
 /// than exposed as separate methods, and same-window `postMessage` is
 /// internalized — so this surface is *smaller* than a per-effect-drain contract in those places.
@@ -280,13 +280,15 @@ pub trait HostDriver {
     /// intersection changed.
     fn deliver_intersection_observations(&mut self);
 
-    /// Advance the network/event-loop turn: settle resolved `fetch()` promises,
-    /// dispatch `WebSocket` / `EventSource` messages, and run a microtask
-    /// checkpoint — one fused step (the engine-native model).
-    fn tick_network(&mut self);
+    /// Deliver what has arrived: settle resolved `fetch()` promises, dispatch
+    /// `WebSocket` / `EventSource` messages, and then dispatch the messages of
+    /// workers. A microtask checkpoint runs after each of these tasks. The tasks
+    /// and custom element reactions that they queue run before this returns,
+    /// except posted window messages, which wait for the next turn.
+    fn deliver_arrivals(&mut self);
 
     /// Flush every dirty `<canvas>` into its display-list source (HTML §4.12.5),
-    /// called each frame alongside [`tick_network`](Self::tick_network).
+    /// called before each paint.
     fn sync_dirty_canvases(&mut self);
 
     /// Deliver an inbound `navigator.serviceWorker` client update (controller
@@ -323,9 +325,11 @@ pub trait HostDriver {
 
     // ── engine → host drain / read (per-turn) ──────────────────────────────
 
-    /// Deliver any parent-side `postMessage` from dedicated/shared workers that
-    /// arrived since the last turn.
-    fn drain_worker_messages(&mut self);
+    /// Whether a network event or a worker's message or end has arrived, which
+    /// [`deliver_arrivals`](Self::deliver_arrivals) delivers. A peek: it takes
+    /// nothing and needs no bracket.
+    #[must_use]
+    fn has_deliveries(&self) -> bool;
 
     /// Take the outbound `navigator.serviceWorker` client requests
     /// (register / update / unregister / postMessage) the page staged this turn,

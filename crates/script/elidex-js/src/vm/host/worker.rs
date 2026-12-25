@@ -101,8 +101,8 @@ impl VmInner {
     /// O(live workers)): pulls all pending [`WorkerToParent`] frames and
     /// converts them to DOM events on the `Worker` object — `PostMessage` →
     /// `message`, `Error` → `error`, `MessageError` → `messageerror` — dropping
-    /// the worker once it reports `Closed` / disconnects. The future shell main
-    /// loop drives this each frame, like [`Vm::tick_network`](crate::vm::Vm::tick_network).
+    /// the worker once it reports `Closed` / disconnects. A window's turn calls it
+    /// through [`deliver_arrivals`](Self::deliver_arrivals).
     pub(in crate::vm) fn drain_worker_messages(&mut self) {
         // Cheap per-frame guard: skip on the common no-worker page (mirrors
         // `tick_network`'s `network_handle`-absent skip).
