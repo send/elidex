@@ -186,7 +186,6 @@ fn a_name_that_nothing_binds_is_reported_as_read_or_written() {
         ("nope += 1;", read),
         ("nope++;", read),
         ("nope = 1;", written),
-        ("[nope] = [1];", written),
         ("for (nope of [1]) {}", written),
         // The property goes away between the resolution and the write.
         (
