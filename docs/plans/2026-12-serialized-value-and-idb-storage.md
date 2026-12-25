@@ -1398,7 +1398,7 @@ window arrives as a string. Each child sends or keeps the string-table form; the
 | `#11-idb-binary-key` | closed by KEY | KEY | 2027-01-31 |
 | `#11-idb-structured-clone-storage` | closed by S2b; from KEY's landing it also holds the in-line and index keys of type Date and binary | S2b | 2027-01-31 |
 | `#11-structured-clone-error-record-fidelity` | closed by S2a-1, whose rewrite of the Error branch is its trigger (§4.1, §5.3). Its four points: `message`'s attributes are done; an accompanying value that cannot be cloned fails the clone by choice (§4.1); the own `name` goes to `#11-vm-native-error-prototypes`; [[Stack]] goes to the next row | S2a-1 | 2027-02-28 |
-| [[Stack]] in the VM (HTML §2.7.4 steps 18.5 and 18.6, §2.7.7 step 22.12): **no slot yet** | the VM has no [[Stack]]; the PR that gives it one adds the record's field and decides what a `stack` the page set becomes. The program owner registers it before S2a-1 lands, or the row above stays open | an error object with a stack | with the slot |
+| `#11-vm-error-stack-slot` (Owner VM P4) | the VM has no [[Stack]] (HTML §2.7.4 steps 18.5 and 18.6, §2.7.7 step 22.12); the PR that gives it one adds the record's field and decides what a `stack` the page set becomes | an error object with a stack | 2027-03-31 |
 | `#11-vm-native-error-prototypes` (Owner VM P4) | its E2 deletes the hidden own `name` the deserializer defines (§4.8) | E2 | per live ledger |
 | `#11-vm-memory-limit` (Owner VM P4) | the VM has no memory limit (§4.9) | its own plan | 2027-03-31 |
 | `#11-structured-clone-ordinary-platform-objects`, `#11-domrect-serializable`, `#11-imagedata-serializable`, `#11-domexception-serializable` | closed by S2a-2, with the kind | S2a-2 | 2027-01-31 |
