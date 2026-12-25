@@ -93,7 +93,7 @@ HTML does not say how step 16.2.1 is done. It asks for the result of recalculati
 | `DocumentRoot`; `AssociatedDocument` (only stamps generated nodes) | `eligible`; the walk | compared there; adoption is a tree edit → revision |
 | `ElementState` | matching | row `states`, whole value |
 | `CustomElementState` | `:defined` | row `defined` |
-| `FormControlState` | replaced size | row `controls`: kind and intrinsic size, the only facts read |
+| `FormControlState` | replaced size; which children get boxes (`is_drop_down_select`) | row `controls`: kind and intrinsic size, the only facts read |
 | `IframeData` | replaced size | row `frames` |
 | `ImageData` (decoded image, drawn canvas) | replaced size, column fill | row `images`; **gap G3** |
 | `LinkStylesheet` | sheet collection | row `links`: version and source |
