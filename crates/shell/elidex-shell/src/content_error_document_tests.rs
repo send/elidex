@@ -477,6 +477,39 @@ fn a_reload_from_beforeunload_ends_with_the_document() {
     }
 }
 
+/// HTML §7.4.2.4 step 6. A handler result requests a prompt, but only
+/// a refusal can stop the operation.
+#[test]
+fn a_beforeunload_return_value_does_not_block_reload_back_or_shutdown() {
+    for message in [
+        BrowserToContent::Reload,
+        BrowserToContent::GoBack,
+        BrowserToContent::Shutdown,
+    ] {
+        let (mut state, _browser) = in_the_middle(PAGE);
+        eval(
+            &mut state.pipeline,
+            r"
+            window.onbeforeunload = e => { globalThis.saved = e; return 'stay'; };
+            window.addEventListener('unload', () => {
+                if (saved.defaultPrevented) localStorage.setItem('during-unload', saved.returnValue);
+            });
+        ",
+        );
+        let shutdown = matches!(message, BrowserToContent::Shutdown);
+        let back = matches!(message, BrowserToContent::GoBack);
+        assert_eq!(
+            message_dispatch::handle_message(message, &mut state),
+            !shutdown
+        );
+        assert_eq!(stored(&state, "during-unload").as_deref(), Some("stay"));
+        if !shutdown {
+            assert!(state.pipeline.is_error_document());
+            assert_eq!(state.nav_controller.current_index(), usize::from(!back));
+        }
+    }
+}
+
 /// The value of `key` in the `localStorage` of [`base`].
 fn stored(state: &ContentState, key: &str) -> Option<String> {
     let origin = base().origin().ascii_serialization();

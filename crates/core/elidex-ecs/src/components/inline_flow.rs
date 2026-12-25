@@ -12,7 +12,6 @@
 // docs argue about the `hecs` / `elidex-plugin` / `elidex-ecs` dependency direction, so
 // the import list should show it. (`inline_style` imports from origin for the same
 // reason; only `use super::*` is ruled out here, by clippy's `wildcard_imports`.)
-use elidex_plugin::Point;
 use hecs::Entity;
 
 /// Persisted collapsed + positioned inline runs for one render-run GROUP within an
@@ -90,8 +89,9 @@ pub struct InlineFragment {
     /// [`InlineFlow`] component, not by generation comparison.
     pub generation: u32,
     /// The column of the multicol container in which these lines are, if the run breaks
-    /// between columns: then it has one fragment for each of its columns. `None` for a run
-    /// that is whole; the column of such a run is not recorded.
+    /// between columns: then it has one fragment for each of its columns. Also for a whole run
+    /// that begins with a text directly in a broken box: a text has no box, so it has no
+    /// [`InColumn`](super::InColumn). `None` for every other run.
     pub column: Option<u32>,
     /// This fragment's line boxes in block order, continuation-rebased so the
     /// first kept line sits at the fragmentainer's block-start (absolute,
@@ -206,51 +206,24 @@ impl InlineFlowRun {
     }
 }
 
-/// Transient per-column IFC-line carrier for a multicol **mid-break** inline
-/// formatting context (Z-1b, Option D — `memory/terminal-z-z1b-consume-delta.md`).
+/// What one column has of the runs of a block container that break between columns.
 ///
-/// Written by `layout_inline_context_fragmented` on the **IFC container** entity
-/// (the multicol direct child that breaks mid-column) for the
-/// `frag_is_column && !column_is_whole` case, carrying — **per run-start group**
-/// (the same `group_key` the converged [`InlineFlow`] persist uses) — this
-/// column's folded [`InlineFlowLine`]s at column-0 base coords. Multicol fill
-/// **drains** it (get + remove) into the column's fragment snapshot, and
-/// `commit_columns` folds each column's lines (offset to the column's
-/// inline position) into the run-start's `InlineFlow`, a fragment per column — the sink the
-/// existing `emit_inline_flow` consumes.
+/// `layout_inline_context_fragmented` writes it on the block container, with the lines at their
+/// place in this column. It waits there until the column ends, and a parent that moves the box
+/// moves the lines too (`shift_descendants`). Then the multicol fill takes it (get + remove), and
+/// `commit_columns` writes one [`InlineFlow`] for each run after the last column, with an
+/// [`InlineFragment`] for each column: the next column lays the block container out again, which
+/// clears its flows, so the flow is complete only then.
 ///
-/// **Never read by render** — it lives only between the IFC layout (write) and the
-/// multicol fill (drain) within one layout pass (transport, not state), so it is a
-/// component (per-entity, `Send + Sync`, not a per-VM identity handle — the
-/// side-store→component rule), not a side-store. A stray write that is never
-/// drained is benign (render never reads it); the IFC reconciles it insert-or-
-/// remove each pass, mirroring `clear_inline_flows`.
+/// **Never read by render**: transport within one layout pass, not state. It is a component (per
+/// entity, `Send + Sync`, not a per-VM identity handle — the side-store→component rule). The
+/// inline layout reconciles it insert-or-remove each pass, mirroring `clear_inline_flows`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ColumnFlowSlice {
-    /// Per-run-start folded lines for this column (Z-1b Option D). The sink
-    /// `commit_columns` builds each run-start's `InlineFlow` from.
+    /// The lines of this column, by the first node of the run that they are of.
     pub flow_groups: Vec<(Entity, Vec<InlineFlowLine>)>,
-    /// Mid-break atomics to reposition at the multicol seam (terminal-Z C-2), as
-    /// `(entity, inline_abs, block_abs, unoffset_origin)` — the on-line target (IFC-
-    /// absolute physical coords at **column-0 base**) plus the reposition delta basis
-    /// (the un-offset margin-box origin `layout_atomic_items` returned, which differs
-    /// from the box origin under an asymmetric writing mode, so it cannot be
-    /// reconstructed at the seam). `commit_columns` adds the column's
-    /// inline offset to `inline_abs` and moves each atomic's `LayoutBox` there,
-    /// preserving any baked relative offset (basis = un-offset origin).
-    ///
-    /// Holds BOTH **static** atomics (also `AtomicBox` flow members in `flow_groups`,
-    /// but their box is repositioned via this record so the seam needs no second walk
-    /// of the runs) and **relpos/sticky** atomics (NOT flow members — render Layer 6
-    /// paints the positioned box, so a member would double-paint). One uniform record
-    /// for both: the seam moves every atomic the same way, regardless of kind.
-    pub atomic_repositions: Vec<(Entity, f32, f32, Point)>,
-    /// Every atomic that this column laid out, for [`InColumn`](super::InColumn). A column lays
-    /// out all that is left of the run, so the next one names some of them again; the last to
-    /// name one is the one that wrote its box.
-    pub atomics: Vec<Entity>,
-    /// The elements whose line rectangles (`InlineClientRects`) were made for this column,
-    /// at column-0 base. `commit_columns` moves them to this column; the last
-    /// column, which moves the rest of the container, leaves them.
-    pub line_rects: Vec<Entity>,
+    /// The atomic inlines and the inline boxes that got their box in this column, for
+    /// [`InColumn`](super::InColumn). A column lays out all atomics that are left of the run, so
+    /// the next one names some of them again; the last to name one wrote its box.
+    pub laid_out: Vec<Entity>,
 }

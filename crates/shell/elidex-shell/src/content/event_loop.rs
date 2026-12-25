@@ -178,18 +178,10 @@ fn pump_turn_within(
         // variant — reconstruct it for dispatch). elidex teardown-priority policy,
         // permitted by §8.1.7.3 step 2.1 (the event loop picks "one such task queue,
         // chosen in an implementation-defined manner").
-        // `handle_message(Shutdown)` returns `false` iff it ACTUALLY tore down (unload
-        // ran) → Break; a `beforeunload`-CANCELED `Shutdown` returns `true` (keep
-        // running) — do NOT force the exit, matching the recv-path `Shutdown` contract:
-        // consume it and continue this turn message-less (msg → `None`).
-        let msg = if matches!(msg, Some(BrowserToContent::Shutdown)) {
-            if !handle_message(BrowserToContent::Shutdown, state) {
-                return ControlFlow::Break(());
-            }
-            None
-        } else {
-            msg
-        };
+        if matches!(msg, Some(BrowserToContent::Shutdown)) {
+            handle_message(BrowserToContent::Shutdown, state);
+            return ControlFlow::Break(());
+        }
 
         // === Step 3: Phase-2 apply + popstate SAME-document sync settle ===
         // Phase 2 (§7.4.6.1 *apply the history step*) applies ONLY the traversals a

@@ -369,16 +369,14 @@ fn body_bearing_same_page_fragment_is_cross_document() {
     );
 }
 
-/// A same-page `#fragment` **address-bar** nav (`BrowserToContent::Navigate`)
-/// fires NO unload/beforeunload and does not rebuild: unload is gated on
-/// CrossDocument, so a cancelling `beforeunload` handler is never consulted and
-/// the fragment nav PROCEEDS (the unload-gating IMP, §6.3 caller-audit).
+/// A same-document fragment navigation skips both unload events.
 #[test]
 fn addressbar_fragment_nav_skips_unload_and_does_not_rebuild() {
-    // `beforeunload` registers on the Window (spec `for=Window`) via
-    // `window.addEventListener`; the fragment nav never fires it regardless, so
-    // this cancelling handler is never consulted (the point of the test).
-    let html = r"<div>doc</div><script>window.addEventListener('beforeunload', function(e) { e.preventDefault(); });</script>";
+    let html = r"<div>doc</div><script>
+        for (const name of ['beforeunload', 'unload']) {
+            window.addEventListener(name, () => localStorage.setItem('unexpected', name));
+        }
+    </script>";
     let (mut state, browser) = build_test_content_state_with_url(html, base());
     drain_browser(&browser);
 
@@ -390,9 +388,9 @@ fn addressbar_fragment_nav_skips_unload_and_does_not_rebuild() {
     assert_eq!(
         state.pipeline.url.as_ref().map(url::Url::as_str),
         Some("https://example.com/#sec"),
-        "the same-page #fragment nav PROCEEDS — unload was gated off, so the cancelling \
-         beforeunload handler never ran to block it"
     );
+    let origin = base().origin().ascii_serialization();
+    assert_eq!(state.web_storage.local_get(&origin, "unexpected"), None);
     assert!(
         !saw_navigation_failed(&browser),
         "the fragment nav does not rebuild → no re-fetch"
@@ -404,19 +402,10 @@ fn addressbar_fragment_nav_skips_unload_and_does_not_rebuild() {
     );
 }
 
-/// A cross-document **address-bar** nav DOES fire beforeunload: the cancelling
-/// handler blocks the navigation (`dispatch_unload_events` returns false), so
-/// `pipeline.url` is unchanged and no fetch is even attempted — the contrast that
-/// proves the fragment path above genuinely skipped unload.
+/// HTML §7.4.2.4 steps 4 and 6. The canceled event remains observable
+/// during unload. Without a prompt the navigation still reaches the network.
 #[test]
 fn addressbar_cross_document_nav_fires_unload() {
-    // `beforeunload` is a Window event (HTML: `for=Window`; `WindowEventHandlers`
-    // `onbeforeunload`), dispatched on — and its listeners registered on — the
-    // Window, NOT the Document. `window.addEventListener` is the spec-correct
-    // surface; it records against the VM's dedicated Window entity, which
-    // `dispatch_unload_events` targets. A cancelling handler here blocks the nav.
-    // HTML §7.4.2.4 step 4. Only cancel if the browser supplied the
-    // right interface and the mutable returnValue survived the write.
     let html = r"<div>doc</div><script>
         window.addEventListener('beforeunload', function(e) {
             if (Object.getPrototypeOf(e) !== BeforeUnloadEvent.prototype ||
@@ -424,6 +413,10 @@ fn addressbar_cross_document_nav_fires_unload() {
                 new Event('beforeunload') instanceof BeforeUnloadEvent) return;
             e.returnValue = 'stay';
             if (e.returnValue === 'stay') e.preventDefault();
+            if (e.defaultPrevented) localStorage.setItem('order', 'before;');
+        });
+        window.addEventListener('unload', () => {
+            localStorage.setItem('order', localStorage.getItem('order') + 'unload');
         });
     </script>";
     let (mut state, browser) = build_test_content_state_with_url(html, base());
@@ -434,15 +427,13 @@ fn addressbar_cross_document_nav_fires_unload() {
         &mut state,
     );
 
+    let origin = base().origin().ascii_serialization();
     assert_eq!(
-        state.pipeline.url.as_ref().map(url::Url::as_str),
-        Some("https://example.com/"),
-        "a cross-document address-bar nav fires beforeunload, which cancels here → nav blocked"
+        state.web_storage.local_get(&origin, "order").as_deref(),
+        Some("before;unload")
     );
-    assert!(
-        !saw_navigation_failed(&browser),
-        "beforeunload blocked the nav BEFORE any fetch (no NavigationFailed)"
-    );
+    assert!(state.pipeline.is_error_document());
+    assert!(saw_navigation_failed(&browser));
 }
 
 #[test]

@@ -871,3 +871,23 @@ fn index_width_import_scripts_reports_the_local_limit_and_recovers() {
         assert_eq!(vm.inner.worker_outgoing, [r#""RangeError""#, "42"]);
     });
 }
+
+#[test]
+fn handler_return_worker_global_error_uses_five_arguments_and_true_cancels() {
+    with_worker_vm("worker", "https://example.com/w.js", true, |vm| {
+        assert!(eval_bool_on(
+            vm,
+            r"
+            let seen = false;
+            self.onerror = function(message,file,line,column,error) {
+                seen = this === self && arguments.length === 5 && message === 'boom' &&
+                    file === 'w.js' && line === 2 && column === 4 && error === 7;
+                return true;
+            };
+            const e = new ErrorEvent('error', {cancelable:true, message:'boom',
+                filename:'w.js', lineno:2, colno:4, error:7});
+            !self.dispatchEvent(e) && seen && e.defaultPrevented
+        "
+        ));
+    });
+}
