@@ -152,7 +152,21 @@ pub(super) fn build_test_content_state_with_url(
     ContentState,
     LocalChannel<BrowserToContent, ContentToBrowser>,
 ) {
-    let (browser, content, nh, viewport) = test_content_scaffold();
+    let nh = std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected());
+    build_test_content_state_with_network(html, url, nh)
+}
+
+/// Like [`build_test_content_state_with_url`], with `nh` as the network of the shell
+/// and of the document's scripts.
+pub(super) fn build_test_content_state_with_network(
+    html: &str,
+    url: url::Url,
+    nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+) -> (
+    ContentState,
+    LocalChannel<BrowserToContent, ContentToBrowser>,
+) {
+    let (browser, content, _, viewport) = test_content_scaffold();
     let web_storage = test_web_storage();
     let pipeline = crate::build_pipeline_interactive_shared(
         html,

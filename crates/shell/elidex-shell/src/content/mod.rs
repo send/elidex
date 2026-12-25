@@ -846,6 +846,10 @@ mod loading_navigation_tests;
 mod location_replace_tests;
 
 #[cfg(test)]
+#[path = "../content_unload_tests.rs"]
+mod unload_tests;
+
+#[cfg(test)]
 #[path = "../content_eh_attrs_bind_tests.rs"]
 mod eh_attrs_bind_tests;
 

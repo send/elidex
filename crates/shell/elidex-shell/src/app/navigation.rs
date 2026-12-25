@@ -324,8 +324,8 @@ impl App {
         // getterless VM can no longer answer; inline mode's facts are static
         // after construction, so the SoT is the seed the pipeline was built with).
         let device_facts = interactive.device_facts;
-        // Document-destruction boundary (WHATWG HTML §7.1 "destroy a
-        // document"): tear the OUTGOING document down BEFORE constructing +
+        // Document-destruction boundary (WHATWG HTML §7.5.10 *destroy a
+        // document*): destroy the OUTGOING document BEFORE constructing +
         // running the replacement — force-close its live WS/SSE connections
         // + terminate its workers, then unbind. The per-turn `unbind` keeps
         // realtime connections alive and the engine-`Drop` backstop skips
@@ -338,7 +338,7 @@ impl App {
         // build needs (`network_handle` / `font_db` / `cookie_jar` /
         // `viewport` / `device_facts`) were cloned out above, so teardown
         // does not invalidate them.
-        interactive.pipeline.teardown_document();
+        interactive.pipeline.destroy();
         let activation =
             crate::DocumentActivation::new(interactive.pipeline.is_visible()).after_publication();
         let mut new_pipeline = match loaded {

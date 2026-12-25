@@ -91,7 +91,7 @@ use super::ContentState;
 /// `ControlFlow` exit-propagation is unnecessary).
 pub(super) fn dispatch_or_buffer_reentrant(state: &mut ContentState, msg: BrowserToContent) {
     if matches!(msg, BrowserToContent::Shutdown) {
-        // Teardown NOW (unload → iframes.shutdown_all → teardown_document).
+        // Teardown NOW (unload → iframes.shutdown_all → destroy).
         super::message_dispatch::handle_message_public(msg, state);
         state.shutdown_requested = true;
     } else if state.traversal_queue.is_applying() {

@@ -356,15 +356,13 @@ fn replace_document(
         Ok(document) => (document.url.clone(), document.redirected),
         Err(_) => (requested.clone(), false),
     };
-    // Document teardown on the OUTGOING pipeline before it is replaced
-    // (cross-document navigation / history-traversal rebuild both funnel
-    // through this single `handle_navigate` chokepoint): force-close
-    // WS/SSE AND terminate dedicated workers (WHATWG HTML §10.2.4 — the
-    // former boa path only closed realtime, leaking workers across a nav).
+    // Destroy the OUTGOING document before it is replaced (cross-document
+    // navigation / history-traversal rebuild both funnel through this single
+    // `handle_navigate` chokepoint).
     state.iframes.shutdown_all();
     state.focused_iframe = None;
     super::event_loop::send_queued_for_others(state);
-    state.pipeline.teardown_document();
+    state.pipeline.destroy();
     // Preserve cookie jar across navigations.
     let cookie_jar = state.pipeline.cookie_jar.clone();
     // Rebuild at the tab's CURRENT viewport + device facts (not `DEFAULT`) so

@@ -94,11 +94,8 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
                 state.pipeline.document,
             );
             state.iframes.shutdown_all();
-            // Document teardown (WHATWG HTML §10.2.4 / WebSockets §7): force-close
-            // WS/SSE + terminate dedicated workers AFTER unload handlers ran,
-            // before the content thread exits. Unifies the former separate boa
-            // `shutdown_all_realtime` + `shutdown_all_workers` calls.
-            state.pipeline.teardown_document();
+            // After the unload handlers ran, before the content thread exits.
+            state.pipeline.destroy();
             return false;
         }
 

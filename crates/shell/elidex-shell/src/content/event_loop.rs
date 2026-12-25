@@ -22,6 +22,13 @@ pub(super) fn run_event_loop(state: &mut ContentState) {
     // observe the Phase-1-enqueue / Phase-2-apply task boundary across turns
     // (`pump_turn_applies_enqueued_traversal_on_a_later_turn`).
     while pump_turn(state, &mut last_frame).is_continue() {}
+    // The loop also ends when the browser's end of the channel closes. The
+    // document then ends without events, by HTML §7.3.1.6 *Navigable destruction*:
+    // the user agent may destroy a top-level traversable at any time.
+    if !state.pipeline.is_destroyed() {
+        state.iframes.destroy_all();
+        state.pipeline.destroy();
+    }
 }
 
 /// Wait-duration only (NOT an ordering gate): fold a pending deferred
