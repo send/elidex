@@ -798,12 +798,15 @@ pub fn compute_grid_intrinsic(
         .map(|item| {
             // No percentage reference: a grid item's is its grid area, which the column
             // measure has not sized (PR 4 hands it, plan §7.1(b)).
-            let (width, height) = (None, None);
+            let indefinite = elidex_plugin::Size {
+                width: None,
+                height: None,
+            };
             let sizes = elidex_layout_block::intrinsic::intrinsic_contribution(
                 dom,
                 item.entity,
                 owner_flow,
-                Size { width, height },
+                indefinite,
                 &deeper,
             );
             track::TrackContribution {

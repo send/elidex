@@ -303,8 +303,7 @@ fn append_section_names(
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
-    clippy::cast_sign_loss,
-    clippy::float_cmp
+    clippy::cast_sign_loss
 )]
 fn compute_auto_repeat_count(
     before: &[TrackSize],
@@ -357,7 +356,8 @@ fn compute_auto_repeat_count(
     let per_repetition = pattern_space + pattern.len() as f32 * gap;
     let repetitions = remaining / per_repetition;
     let nearest = repetitions.round().clamp(1.0, 10_000.0);
-    // A size that was summed up from the tracks, which rounds at each of them, holds them exactly.
+    // A size that was summed up from the tracks, which rounds at each of them, holds them. Its padding
+    // and border can have been added and taken off again since.
     let summed = || {
         let repeated = std::iter::repeat_n(pattern, nearest as usize).flatten();
         let tracks = before.iter().chain(repeated).chain(after);
@@ -366,7 +366,9 @@ fn compute_auto_repeat_count(
         sizes.sum::<f32>() + gaps
     };
     // The first comparison allows for the rounding of the lengths and of the division above.
-    let count = if (repetitions - nearest).abs() <= nearest * 5e-7 || summed() == available {
+    let count = if (repetitions - nearest).abs() <= nearest * 5e-7
+        || (summed() - available).abs() <= available * 5e-7
+    {
         nearest
     } else if matches!(space, TrackRepeat::Fulfils(_)) {
         repetitions.ceil()
@@ -717,10 +719,12 @@ mod tests {
 
     #[test]
     fn auto_repeat_count_survives_the_rounding_of_a_sum() {
-        for size in [33.3_f32, 1.1, 7.7] {
-            for n in [1_u16, 3, 7, 100, 500] {
+        for size in [33.3_f32, 20.1, 1.1, 7.7] {
+            for n in [1_u16, 3, 7, 50, 100, 500] {
                 let sum: f32 = (0..n).map(|_| size).sum();
-                for space in [Fits(sum), Fulfils(sum)] {
+                // As it is, and after a padding was added and taken off.
+                let padded = (sum + 20.2) - 20.2;
+                for space in [Fits(sum), Fulfils(sum), Fits(padded), Fulfils(padded)] {
                     let got = compute_auto_repeat_count(&[], &[px(size)], &[], space, 0.);
                     assert_eq!(got, usize::from(n), "{space:?}, tracks of {size}");
                 }
