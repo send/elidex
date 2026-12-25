@@ -1,5 +1,5 @@
 //! Screen canvas backgrounds (CSS Backgrounds 3 §2.11).
-use super::paint::{apply_opacity, background_layer};
+use super::paint::background_layer;
 use crate::display_list::{DisplayItem, DisplayList};
 use elidex_ecs::{BackgroundImages, BoxFragment, EcsDom, Entity};
 use elidex_layout::ScreenViewport;
@@ -41,7 +41,7 @@ pub(super) fn paint(dom: &EcsDom, scroll: Option<Vector>, dl: &mut DisplayList) 
     let viewport = Rect::from_origin_size(Point::ZERO, viewport);
     // Compositing 1 §8.3: the canvas belongs to the root group even
     // when the body supplies the background.
-    let color = apply_opacity(style.background_color, root_style.opacity);
+    let color = style.background_color;
     if color.a > 0 {
         dl.push(DisplayItem::SolidRect {
             rect: viewport,
@@ -87,7 +87,6 @@ pub(super) fn paint(dom: &EcsDom, scroll: Option<Vector>, dl: &mut DisplayList) 
                 [0.; 4],
                 Some(clip),
                 root_style.color,
-                root_style.opacity,
                 resources.as_deref(),
                 Vector::<f32>::ZERO,
             ) else {

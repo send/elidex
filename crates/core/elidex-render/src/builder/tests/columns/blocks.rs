@@ -57,14 +57,23 @@ fn blocks_in_a_broken_block() {
         &want,
     );
     let want = format!("{PARTS} {BLOCKS} F 0,0 30x20;");
-    for css in ["opacity:0.5", "position:relative;z-index:1"] {
-        pages.page(
-            "derived: 5, a stacking context",
-            &filled(2),
-            c(css, content.clone()),
-            &[&want],
-        );
-    }
+    pages.page(
+        "derived: 5, a stacking context",
+        &filled(2),
+        c("position:relative;z-index:1", content.clone()),
+        &[&want],
+    );
+    // CSS Break 3 §5.5: composite the float with the rest of the
+    // first fragment before the background of the second.
+    let first_group = "no clip: C 0,0 200x100; b 0: 0 20 40 60 80;";
+    let second_group = "C 200,0 200x100; b 200: 0 20 40 60 80;";
+    let want = format!("{first_group} F 0,0 30x20; {second_group}");
+    pages.page(
+        "derived: 5, opacity",
+        &filled(2),
+        c("opacity:0.5", content.clone()),
+        &[&want],
+    );
 
     let moved = |name| div(name, "height:20px;position:relative;left:7px", Tree::new());
     let content = [blocks(1), moved("A"), blocks(4), moved("B"), blocks(3)].concat();
@@ -93,7 +102,14 @@ fn blocks_in_a_broken_block() {
     pages.page("11", &filled(2), content, &[&want]);
 
     let whole = format!("{PARTS} {BLOCKS}");
-    for css in ["", "opacity:0.5", "position:relative;z-index:1"] {
+    let grouped = format!("{first_group} {second_group}");
+    pages.page(
+        "13, opacity",
+        &filled(2),
+        c("opacity:0.5", blocks(10)),
+        &[&grouped],
+    );
+    for css in ["", "position:relative;z-index:1"] {
         pages.page("13", &filled(2), c(css, blocks(10)), &[&whole]);
     }
     let want = clipped.each_ref().map(String::as_str);
@@ -158,7 +174,18 @@ fn boxes_that_break_in_each_other() {
         ("4", ["", "", ""], one(upright)),
         ("14", [CLIPS, "", ""], clipped(upright)),
         ("14", ["overflow:scroll", "", ""], clipped(upright)),
-        ("14", ["opacity:0.5", "", ""], one(upright)),
+        (
+            "14",
+            ["opacity:0.5", "", ""],
+            vec![format!(
+                "no clip: {}",
+                [0, 200, 400]
+                    .map(|x| format!(
+                        "C {x},0 200x100; V {x},0 200x100; W {x},0 200x100; b {x}: {upright};"
+                    ))
+                    .join(" ")
+            )],
+        ),
         ("18", [CLIPS, CLIPS, CLIPS], clipped(upright)),
         ("22", [TURNED, TURNED, TURNED], one(turned)),
         ("23", [TURNED, "", ""], one(turned)),
@@ -291,10 +318,10 @@ fn other_boxes_in_a_broken_block() {
     let inner = div("W", "opacity:0.5", slot("", Tree::new()));
     let content = [node("#shadow", "", "", inner), slotted(), blocks(9)].concat();
     let nine = "b 0: 60 40 20 0 200: 80 60 40 20 0;";
-    let want = format!("{PARTS} W 0,0 200x100; W 200,0 200x100; {nine} A 0,80 200x20;");
+    let want = format!("{PARTS} W 0,0 200x100; b 0: 60 40 20 0; A 0,80 200x20; W 200,0 200x100; b 200: 80 60 40 20 0;");
     pages.page("33", &filled(2), c(TURNED, content), &[&want]);
     let inner = slot("display:block", [slotted(), blocks(9)].concat());
-    let want = want.replace('W', "S");
+    let want = format!("{PARTS} S 0,0 200x100; S 200,0 200x100; {nine} A 0,80 200x20;");
     let content = c(TURNED, node("#shadow", "", "", inner));
     pages.page("43", &filled(2), content, &[&want]);
 

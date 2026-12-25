@@ -8,7 +8,7 @@ The scripting layers are the most complex part of a browser engine and the area 
 | HTML | HTML5 Living Standard | Deprecated tags → HTML5 | HTML5 spec |
 | DOM API | DOM Living Standard | Live collections, document.write, legacy events | DOM Living Standard vs. legacy quirks |
 | CSSOM | CSSOM Living Standard | (None currently; architecture ready for future compat) | CSSOM spec |
-| ECMAScript | ES2020+ (let/const, arrow, async/await, modules, class) | Annex B semantics, var quirks, with, arguments.callee | ES2020 baseline + Annex B boundary |
+| ECMAScript | ES2020+ (let/const, arrow, async/await, modules, class) | Annex B semantics, assignment to an undeclared name, this coercion, mapped arguments, with, arguments.callee | ES2020 baseline + Annex B boundary |
 
 Standard web APIs present an object-oriented view to scripts (Node → Element → HTMLElement inheritance, CSSStyleDeclaration, CSSStyleSheet hierarchy), while elidex's internals are data-oriented (ECS entity IDs + typed component arrays). This impedance mismatch appears in every Object Model API: DOM, CSSOM, and future OMs (Selection, Range, Performance, etc.).
 

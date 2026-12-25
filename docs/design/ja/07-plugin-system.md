@@ -169,7 +169,7 @@ pub trait CssPropertyHandler: Send + Sync {
 | レイアウトアルゴリズム | Block、Flex、Grid、Tableレイアウト | 実験的レイアウトモデル |
 | ネットワーク | HTTPローダー、キャッシュ、file://ローダー | 広告ブロッカー、DevToolsロガー、プライバシーフィルター、APIモック |
 | DOM API | Living Standardメソッド（querySelector、MutationObserver、...） | レガシーDOMシム（ライブコレクション、document.write、attachEvent） |
-| ECMAScript | ES2020+コア（let/const、class、async/await、modules） | Annex Bセマンティクス、var quirks、sloppy eval |
+| ECMAScript | ES2020+コア（let/const、class、async/await、modules） | Annex Bセマンティクス、未宣言の名前への代入、thisの変換、mapped arguments、with、strictでないeval（var宣言を含む）、ブロック内function hoisting |
 | パーサー修復 | ルールベースのエラー回復パターン | LLMフォールバック（設計上は拡張点、現在は停止中） |
 
 この統一性は、どのレイヤーで作業しているかに関係なく、すべてのコントリビューターと拡張作者にとって単一のelidex-pluginクレート、単一のprocマクロ、単一のメンタルモデルを意味する。
@@ -196,7 +196,7 @@ pub enum DomSpecLevel {
 // ECMAScript — 機能単位の分類（第14章で定義）
 pub enum EsSpecLevel {
     Modern,          // ES2020+: let/const, class, async/await, modules, ...
-    LegacySemantics, // var hoisting, sloppy mode, ...
+    LegacySemantics, // 未宣言の名前への代入, thisの変換, mapped arguments, with, ...
     AnnexB,          // JS内HTMLコメント, Object.prototype.__proto__ アクセサー, ...
 }
 

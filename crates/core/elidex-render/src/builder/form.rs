@@ -7,7 +7,6 @@ use elidex_text::{shape_text, to_fontdb_style, FontDatabase};
 
 use crate::display_list::{DisplayItem, DisplayList};
 
-use super::paint::apply_opacity;
 use super::{families_as_refs, place_glyphs};
 
 /// Return scroll offset clamped to a finite, non-negative value.
@@ -111,10 +110,10 @@ pub(crate) fn emit_form_control(
             emit_password(lb, fcs, style, font_db, dl, is_focused, caret_visible);
         }
         FormControlKind::Checkbox => {
-            emit_check_indicator(lb, fcs, style, dl, CHECKBOX_INSET_FACTOR);
+            emit_check_indicator(lb, fcs, dl, CHECKBOX_INSET_FACTOR);
         }
         FormControlKind::Radio => {
-            emit_check_indicator(lb, fcs, style, dl, RADIO_INSET_FACTOR);
+            emit_check_indicator(lb, fcs, dl, RADIO_INSET_FACTOR);
         }
         FormControlKind::SubmitButton
         | FormControlKind::ResetButton
@@ -208,7 +207,7 @@ fn emit_placeholder(
     if fcs.composition_text.is_some() {
         return false;
     }
-    let color = apply_opacity(PLACEHOLDER_COLOR, style.opacity);
+    let color = PLACEHOLDER_COLOR;
     let origin = text_origin(content, fcs, ascent);
     emit_shaped_text(&fcs.placeholder, origin, style, font_db, font_id, dl, color);
     true
@@ -235,7 +234,7 @@ fn emit_text_input(
     }
 
     {
-        let color = apply_opacity(style.color, style.opacity);
+        let color = style.color;
 
         // Build display text: splice composition text at cursor position if present (L-11).
         let display_text: String;
@@ -349,7 +348,7 @@ fn emit_password(
         let total_chars = fcs.char_count().min(MAX_MASK_RENDER_CHARS);
         #[allow(clippy::cast_precision_loss)]
         let mask_width = single_advance * total_chars as f32;
-        let color = apply_opacity(style.color, style.opacity);
+        let color = style.color;
         // Draw a sequence of mask glyphs using repeated single-char shaping.
         let mask: String = PASSWORD_MASK_STR.repeat(total_chars);
         let origin = text_origin(content, fcs, ascent);
@@ -362,7 +361,7 @@ fn emit_password(
         let char_count = fcs.value()[..caret_pos].chars().count();
         #[allow(clippy::cast_precision_loss)]
         let caret_x = content.origin.x + single_advance * char_count as f32;
-        let caret_color = apply_opacity(style.color, style.opacity);
+        let caret_color = style.color;
         dl.push(DisplayItem::SolidRect {
             rect: content_vspan_rect(content, caret_x, CARET_WIDTH),
             color: caret_color,
@@ -377,7 +376,6 @@ fn emit_password(
 fn emit_check_indicator(
     lb: &LayoutBox,
     fcs: &FormControlState,
-    style: &ComputedStyle,
     dl: &mut DisplayList,
     inset_factor: f32,
 ) {
@@ -386,7 +384,7 @@ fn emit_check_indicator(
         let inner = lb.content.inset(inset);
         dl.push(DisplayItem::SolidRect {
             rect: inner,
-            color: apply_opacity(CHECKMARK_COLOR, style.opacity),
+            color: CHECKMARK_COLOR,
         });
     }
 }
@@ -418,7 +416,7 @@ fn emit_button(
 
     let mut text_x = lb.content.origin.x + (lb.content.size.width - text_width) / 2.0;
     let baseline_y = lb.content.origin.y + f32::midpoint(lb.content.size.height, ascent);
-    let color = apply_opacity(style.color, style.opacity);
+    let color = style.color;
 
     let glyphs = place_glyphs(&shaped.glyphs, &mut text_x, baseline_y, 0.0, 0.0, label);
     dl.push(DisplayItem::Text {
@@ -442,7 +440,7 @@ fn emit_select(
     };
     let content = &lb.content;
     let baseline_y = content.origin.y + ascent;
-    let color = apply_opacity(style.color, style.opacity);
+    let color = style.color;
 
     // HTML §15.5.16: the closed drop-down typically shows the selected
     // option's label. Group headings belong to the option list, where an
@@ -528,7 +526,7 @@ fn emit_caret(
         font_id,
         style.font_size,
     );
-    let caret_color = apply_opacity(style.color, style.opacity);
+    let caret_color = style.color;
     dl.push(DisplayItem::SolidRect {
         rect: content_vspan_rect(content, caret_x, CARET_WIDTH),
         color: caret_color,
@@ -567,7 +565,7 @@ fn emit_selection_highlight(
     if width > 0.0 {
         dl.push(DisplayItem::SolidRect {
             rect: content_vspan_rect(content, start_x, width),
-            color: apply_opacity(SELECTION_COLOR, style.opacity),
+            color: SELECTION_COLOR,
         });
     }
 }

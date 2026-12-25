@@ -11,14 +11,14 @@ struct BoxPaint {
 fn paint(list: &PagedDisplayList) -> BoxPaint {
     let page = list.pages.first().expect("first printed page");
     let rectangles = page
-        .iter()
+        .ungrouped_items()
         .filter_map(|item| match item {
             DisplayItem::SolidRect { rect, color } => Some((*rect, *color)),
             _ => None,
         })
         .collect::<Vec<_>>();
     let text = page
-        .iter()
+        .ungrouped_items()
         .filter_map(|item| match item {
             DisplayItem::Text {
                 glyphs, font_size, ..

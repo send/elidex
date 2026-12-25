@@ -94,6 +94,25 @@ pub(crate) fn build_line_ranges(
 // Cross-size resolution & stretching
 // ---------------------------------------------------------------------------
 
+/// Whether the main size of `item` after flexing is definite. A width always is. A height is, if
+/// the container's height or the flex basis is (CSS Flexbox 1 §9.8 items 1 and 2), or if it is the
+/// inline size of the item: CSS Sizing 3 §5.2.1 keeps percentages from resolving only where the
+/// block size depends on the content.
+fn main_is_definite(item: &FlexItem, ctx: &FlexContext) -> bool {
+    ctx.horizontal
+        || ctx.main_reference.is_some()
+        || item.basis_is_definite
+        || !item.cross_is_own_inline
+}
+
+fn main_origin(item: &FlexItem, ctx: &FlexContext) -> SizeOrigin {
+    if main_is_definite(item, ctx) {
+        SizeOrigin::Definite
+    } else {
+        SizeOrigin::Set
+    }
+}
+
 // Each flex item is laid out up to 3 times (collect_flex_items for content
 // sizing, layout_items_cross for cross-size, position_items for final
 // placement), and once more for the cross size if the container has a collapsed item.
@@ -142,13 +161,19 @@ pub(crate) fn layout_items_cross(
                 } else {
                     elidex_layout_block::FitTarget::None
                 },
+                origin: Size {
+                    width: SizeOrigin::Definite,
+                    height: main_origin(item, ctx),
+                },
                 ..Default::default()
             },
             containing: CssSize {
                 width: child_containing,
                 height: ctx.resolved_height,
             },
-            available_height_if_indefinite: ctx.known_height,
+            available_height_if_indefinite: ctx
+                .known_height
+                .map(|height| (height, SizeOrigin::Set)),
             viewport: env.viewport,
             ..LayoutInput::probe(env, ctx.item_basis(), child_containing)
         };
@@ -319,7 +344,7 @@ fn placing_input<'a>(
     };
 
     LayoutInput {
-        available_height_if_indefinite: ctx.known_height,
+        available_height_if_indefinite: ctx.known_height.map(|height| (height, SizeOrigin::Set)),
         basis: ctx.item_basis(),
         item_context: elidex_layout_block::ItemContext::Independent,
         assigned: elidex_layout_block::UsedAssignment {
@@ -329,13 +354,13 @@ fn placing_input<'a>(
             },
             origin: if ctx.horizontal {
                 Size {
-                    width: SizeOrigin::Definite,
+                    width: main_origin(item, ctx),
                     height: cross_origin,
                 }
             } else {
                 Size {
                     width: cross_origin,
-                    height: SizeOrigin::Definite,
+                    height: main_origin(item, ctx),
                 }
             },
             margin: placement.margin,

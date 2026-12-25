@@ -326,7 +326,7 @@ fn s1_a_further_frame_shows_the_same() {
 
 fn glyphs(p: &PipelineResult) -> Vec<(u32, Point)> {
     p.display_list
-        .iter()
+        .ungrouped_items()
         .filter_map(|item| match item {
             DisplayItem::Text { glyphs, .. } => Some(glyphs),
             _ => None,
@@ -402,7 +402,7 @@ fn a3_a_nested_contents_span_has_no_box() {
 fn a3_the_text_of_a_contents_element_has_its_color() {
     let red = |p: &PipelineResult| {
         p.display_list
-            .iter()
+            .ungrouped_items()
             .filter_map(|item| match item {
                 DisplayItem::Text { glyphs, color, .. } if (color.r, color.g) == (255, 0) => {
                     Some(glyphs.len())
@@ -626,7 +626,7 @@ fn cap_caption_of_a_table_over_two_pages() {
             .iter()
             .enumerate()
             .flat_map(|(page, list)| {
-                list.iter().filter_map(move |item| match item {
+                list.ungrouped_items().filter_map(move |item| match item {
                     DisplayItem::Text { glyphs, .. } => {
                         Some((page, glyphs.len(), glyphs[0].position))
                     }

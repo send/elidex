@@ -116,110 +116,88 @@ fn has_element_preceding(parent: Entity, child: Option<Entity>, dom: &EcsDom) ->
     false
 }
 
-/// Enforce Document parent child constraints (steps 7–11 of WHATWG DOM §4.2.3 ensure pre-insert validity).
-///
-/// `child` is the reference child (for pre-insert) or the child being replaced.
-/// `exclude` is an additional entity to skip when counting existing children
-/// (used by replace to exclude the child being replaced).
+/// DOM §4.2.3: the reference child and childrenToExclude go together.
+/// Ordinary insertion excludes nothing, even when moving an existing child.
+#[derive(Clone, Copy)]
+enum Insertion {
+    Before(Option<Entity>),
+    Replace(Entity),
+    ReplaceChildren,
+}
+
+impl Insertion {
+    fn reference(self) -> Option<Entity> {
+        match self {
+            Self::Before(child) => child,
+            Self::Replace(child) => Some(child),
+            Self::ReplaceChildren => None,
+        }
+    }
+}
+
+/// DOM §4.2.3 ensure pre-insert validity, steps 7–11.
 fn validate_document_element_constraint(
     parent: Entity,
     node: Entity,
     node_kind: NodeKind,
-    child: Option<Entity>,
-    exclude: &[Entity],
+    insertion: Insertion,
     dom: &EcsDom,
 ) -> Result<(), DomApiError> {
-    match node_kind {
-        NodeKind::Element => {
-            // Ensure pre-insert validity step 9.1 (Element): "parent has an element child" (pre-insert,
-            // `exclude` = «») / "...that is not child" (replace, `exclude` = «child»).
-            // The node being inserted is NOT self-excluded — re-appending the existing
-            // documentElement (`document.appendChild(document.documentElement)`)
-            // therefore throws, because pre-insertion validity runs BEFORE the
-            // pre-insert self-reference adjustment (pre-insert step 3) and the
-            // documentElement is still an element child of the document when validity
-            // runs. Only `exclude` (the replaced child) is skipped, never `node`
-            // ("the above statements differ from the pre-insert algorithm"). [Codex
-            // B1.2b-3 R1 caught the prior `c != node` self-exclusion as spec-wrong.]
-            let has_element = dom
-                .children_iter(parent)
-                .any(|c| dom.is_element(c) && !exclude.contains(&c));
-            if has_element {
-                return Err(hierarchy_error("Document already has an element child"));
-            }
-            // child is a doctype, or a doctype follows child?
-            if let Some(ref_child) = child {
-                if dom.is_document_type(ref_child) && !exclude.contains(&ref_child) {
+    // Step 8 checks the incoming fragment even if every old child is excluded.
+    if node_kind == NodeKind::DocumentFragment {
+        let mut has_element = false;
+        for child in dom.child_list_uncapped(node) {
+            match dom.node_kind(child) {
+                Some(NodeKind::Text | NodeKind::CdataSection) => {
                     return Err(hierarchy_error(
-                        "cannot insert Element before a DocumentType",
+                        "DocumentFragment has Text child nodes; cannot insert under Document",
                     ));
                 }
+                Some(NodeKind::Element) if has_element => {
+                    return Err(hierarchy_error(
+                        "DocumentFragment has more than one element child for Document parent",
+                    ));
+                }
+                Some(NodeKind::Element) => has_element = true,
+                _ => {}
             }
-            if has_doctype_following(parent, child, dom) {
+        }
+        if !has_element {
+            return Ok(());
+        }
+    }
+
+    // replaceChildren step 2 supplies null and all of the parent's children.
+    // No existing child can violate step 9 or 11 in that case.
+    let excluded = match insertion {
+        Insertion::ReplaceChildren => return Ok(()),
+        Insertion::Replace(child) => Some(child),
+        Insertion::Before(_) => None,
+    };
+    let child = insertion.reference();
+    match node_kind {
+        NodeKind::Element | NodeKind::DocumentFragment => {
+            if dom
+                .children_iter(parent)
+                .any(|c| Some(c) != excluded && dom.is_element(c))
+            {
+                return Err(hierarchy_error("Document already has an element child"));
+            }
+            if (child != excluded && child.is_some_and(|c| dom.is_document_type(c)))
+                || has_doctype_following(parent, child, dom)
+            {
                 return Err(hierarchy_error(
                     "cannot insert Element before a DocumentType",
                 ));
             }
         }
-        NodeKind::DocumentFragment => {
-            // Fragment must not contain Text children under Document parent.
-            let has_text = dom.children_iter(node).any(|c| {
-                matches!(
-                    dom.node_kind(c),
-                    Some(NodeKind::Text | NodeKind::CdataSection)
-                )
-            });
-            if has_text {
-                return Err(hierarchy_error(
-                    "DocumentFragment has Text child nodes; cannot insert under Document",
-                ));
-            }
-            let elem_count = dom
-                .children_iter(node)
-                .filter(|c| dom.is_element(*c))
-                .count();
-            if elem_count > 1 {
-                return Err(hierarchy_error(
-                    "DocumentFragment has more than one element child for Document parent",
-                ));
-            }
-            if elem_count == 1 {
-                // Same "parent has an element child (that is not `child`)" test as the
-                // Element branch — `exclude` carries the replaced child; the inserted
-                // node is never self-excluded (a fragment is not itself a child of
-                // `parent`, so this only differs for the Element branch in practice).
-                let has_element = dom
-                    .children_iter(parent)
-                    .any(|c| dom.is_element(c) && !exclude.contains(&c));
-                if has_element {
-                    return Err(hierarchy_error("Document already has an element child"));
-                }
-                if let Some(ref_child) = child {
-                    if dom.is_document_type(ref_child) && !exclude.contains(&ref_child) {
-                        return Err(hierarchy_error(
-                            "cannot insert Element before a DocumentType",
-                        ));
-                    }
-                }
-                if has_doctype_following(parent, child, dom) {
-                    return Err(hierarchy_error(
-                        "cannot insert Element before a DocumentType",
-                    ));
-                }
-            }
-        }
         NodeKind::DocumentType => {
-            // Ensure pre-insert validity step 11 (DocumentType): "parent has a doctype child" (pre-insert) /
-            // "...that is not child" (replace, via `exclude`). No self-exclusion of the
-            // inserted node (mirrors the Element branch) — re-appending an existing
-            // doctype throws, same as the documentElement case above.
-            let has_doctype = dom
+            if dom
                 .children_iter(parent)
-                .any(|c| !exclude.contains(&c) && dom.is_document_type(c));
-            if has_doctype {
+                .any(|c| Some(c) != excluded && dom.is_document_type(c))
+            {
                 return Err(hierarchy_error("Document already has a DocumentType child"));
             }
-            // An element child precedes the reference child?
             if has_element_preceding(parent, child, dom) {
                 return Err(hierarchy_error(
                     "cannot insert DocumentType after an Element",
@@ -238,6 +216,16 @@ pub(crate) fn ensure_pre_insertion_validity(
     child: Option<Entity>,
     dom: &EcsDom,
 ) -> Result<(), DomApiError> {
+    ensure_validity(parent, node, Insertion::Before(child), dom)
+}
+
+fn ensure_validity(
+    parent: Entity,
+    node: Entity,
+    insertion: Insertion,
+    dom: &EcsDom,
+) -> Result<(), DomApiError> {
+    let child = insertion.reference();
     let parent_kind = validate_parent_kind(parent, dom)?;
 
     // Step 2: node must not be a host-including inclusive ancestor of parent.
@@ -259,7 +247,7 @@ pub(crate) fn ensure_pre_insertion_validity(
 
     // Steps 7–11: Document parent element constraints.
     if parent_kind == NodeKind::Document {
-        validate_document_element_constraint(parent, node, node_kind, child, &[], dom)?;
+        validate_document_element_constraint(parent, node, node_kind, insertion, dom)?;
     }
 
     Ok(())
@@ -420,29 +408,9 @@ pub(crate) fn ensure_replace_validity(
     child: Entity,
     dom: &EcsDom,
 ) -> Result<(), DomApiError> {
-    let parent_kind = validate_parent_kind(parent, dom)?;
-
-    if dom.is_host_including_ancestor_or_self(node, parent) {
-        return Err(hierarchy_error(
-            "node is an ancestor of parent (would create cycle)",
-        ));
-    }
-
-    if dom.get_parent(child) != Some(parent) {
-        return Err(not_found_error("child is not a child of parent"));
-    }
-
-    let node_kind = validate_node_type(node, dom)?;
-    validate_doctype_and_text(parent_kind, node_kind)?;
-
-    // Ensure pre-insert validity steps 9.1 and 11: Document parent constraints
-    // (excluding `child` from counts, `childrenToExclude` = « child »).
-    if parent_kind == NodeKind::Document {
-        validate_document_element_constraint(parent, node, node_kind, Some(child), &[child], dom)?;
-    }
-
-    Ok(())
+    ensure_validity(parent, node, Insertion::Replace(child), dom)
 }
+
 #[cfg(test)]
 #[allow(unused_must_use)] // Test setup calls dom.append_child() etc. without checking return values
 mod tests;

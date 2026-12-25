@@ -55,6 +55,7 @@ fn setup_block_element(
 
 fn make_segment(text: &str) -> StyledTextSegment {
     StyledTextSegment {
+        owner: None,
         text: text.to_string(),
         color: elidex_plugin::CssColor::BLACK,
         font_family: vec!["serif".to_string()],
@@ -67,6 +68,5 @@ fn make_segment(text: &str) -> StyledTextSegment {
         text_decoration_color: None,
         letter_spacing: 0.0,
         word_spacing: 0.0,
-        opacity: 1.0,
     }
 }

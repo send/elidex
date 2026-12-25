@@ -450,7 +450,7 @@ mod tests {
         );
         let layers: Vec<_> = p
             .display_list
-            .iter()
+            .ungrouped_items()
             .filter_map(|item| match item {
                 DisplayItem::LinearGradient {
                     painting_area,

@@ -252,7 +252,14 @@ impl ColumnEffects {
     /// Before the children of a broken or open box. `false` if that is not needed because
     /// there are no effects, around the box or its own: then there is nothing to pop.
     pub fn push(&mut self, effects: BoxEffects) -> bool {
-        let is_needed = !self.is_empty() || effects.is_any();
+        self.push_for_parts(effects, false)
+    }
+
+    /// Keep fragment identity for the painter even when no matrix or clip
+    /// is needed (CSS Break 3 §5.5, opacity applied to each fragment).
+    #[must_use]
+    pub fn push_for_parts(&mut self, effects: BoxEffects, needs_parts: bool) -> bool {
+        let is_needed = needs_parts || !self.is_empty() || effects.is_any();
         if is_needed {
             self.boxes.push(effects);
         }

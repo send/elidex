@@ -10,35 +10,55 @@ pub enum PseudoElement {
     After,
 }
 
-/// Supported identifier pseudo-classes. Shadow selectors and functional
-/// pseudo-classes have dedicated [`SelectorComponent`] variants.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-#[non_exhaustive]
-pub enum PseudoClass {
-    Root,
-    FirstChild,
-    LastChild,
-    OnlyChild,
-    FirstOfType,
-    LastOfType,
-    OnlyOfType,
-    Empty,
-    Hover,
-    Focus,
-    Active,
-    Link,
-    Visited,
-    Disabled,
-    Enabled,
-    Indeterminate,
-    Valid,
-    Invalid,
-    Checked,
-    Required,
-    Optional,
-    ReadOnly,
-    ReadWrite,
-    Defined,
+// Share the spelling between Selectors 4 §3.9 admission and CSSOM §5.2.
+macro_rules! pseudo_classes {
+    ($($kind:ident => $name:literal),+ $(,)?) => {
+        /// Supported identifier pseudo-classes. Functional and shadow
+        /// selectors have dedicated [`SelectorComponent`] variants.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        #[non_exhaustive]
+        pub enum PseudoClass { $($kind),+ }
+
+        impl PseudoClass {
+            pub(super) fn parse(name: &str) -> Result<Self, ()> {
+                match name {
+                    $($name => Ok(Self::$kind),)+
+                    _ => Err(()),
+                }
+            }
+
+            pub(super) const fn name(self) -> &'static str {
+                match self { $(Self::$kind => $name,)+ }
+            }
+        }
+    };
+}
+
+pseudo_classes! {
+    Root => "root",
+    FirstChild => "first-child",
+    LastChild => "last-child",
+    OnlyChild => "only-child",
+    FirstOfType => "first-of-type",
+    LastOfType => "last-of-type",
+    OnlyOfType => "only-of-type",
+    Empty => "empty",
+    Hover => "hover",
+    Focus => "focus",
+    Active => "active",
+    Link => "link",
+    Visited => "visited",
+    Disabled => "disabled",
+    Enabled => "enabled",
+    Indeterminate => "indeterminate",
+    Valid => "valid",
+    Invalid => "invalid",
+    Checked => "checked",
+    Required => "required",
+    Optional => "optional",
+    ReadOnly => "read-only",
+    ReadWrite => "read-write",
+    Defined => "defined",
 }
 
 /// Coefficients of An+B (CSS Syntax 3 §6), saturated to the i32 range.
@@ -64,6 +84,36 @@ pub enum MatchesAnyKind {
     Where,
 }
 
+/// HTML §4.16.2. Keep the selector's case for CSSOM and precompute
+/// the existing HTML comparison key once, outside the matching loop.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct SelectorName {
+    pub(super) original: Box<str>,
+    folded: Option<Box<str>>,
+}
+
+impl From<&str> for SelectorName {
+    fn from(name: &str) -> Self {
+        let uppercase = name.bytes().any(|b| b.is_ascii_uppercase());
+        Self {
+            original: name.into(),
+            folded: uppercase.then(|| name.to_ascii_lowercase().into()),
+        }
+    }
+}
+
+impl SelectorName {
+    pub(super) fn html_key(&self) -> &str {
+        self.folded.as_deref().unwrap_or(&self.original)
+    }
+}
+
+impl PartialEq<str> for SelectorName {
+    fn eq(&self, other: &str) -> bool {
+        self.original.as_ref() == other
+    }
+}
+
 /// A single component of a CSS selector.
 ///
 /// Components are stored right-to-left for efficient matching.
@@ -74,8 +124,8 @@ pub enum SelectorComponent {
     Universal,
     /// An HTML default namespace constraint in a UA rule.
     HtmlNamespace,
-    /// A tag/type selector (e.g. `div`). Always lowercase.
-    Tag(String),
+    /// A tag/type selector (e.g. `div`). Preserves author case.
+    Tag(SelectorName),
     /// A class selector (e.g. `.foo`).
     Class(String),
     /// An ID selector (e.g. `#bar`).
@@ -103,7 +153,7 @@ pub enum SelectorComponent {
     },
     /// Attribute selector (e.g. `[href]`, `[type="text"]`).
     Attribute {
-        name: String,
+        name: SelectorName,
         matcher: Option<AttributeMatcher>,
         /// Value comparison modifier (Selectors 4 §6.3).
         case: AttributeCase,

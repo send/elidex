@@ -21,7 +21,7 @@
 //! `form → dom-api → script-session → ecs`, so none of these calls inverts
 //! layering (script-session / dom-api do not depend on form — no cycle).
 
-use elidex_ecs::{Attributes, EcsDom, Entity, ScriptState};
+use elidex_ecs::{Attributes, DispatcherTake, EcsDom, Entity, ScriptState};
 use elidex_plugin::SandboxingFlagSet;
 use elidex_script_session::{apply_set_inner_html, SetInnerHtmlOptions};
 use url::Url;
@@ -42,9 +42,9 @@ use crate::create_form_control_state;
 /// The build runs against the `dom`'s existing world but does NOT clobber the
 /// page's cached `document_root` (the throwaway document is a separate
 /// `NodeKind::Document` entity from [`EcsDom::create_document_node`]). It is
-/// performed with the live mutation dispatcher TAKEN OUT — see the inert
-/// discipline below — so the construction fires no script-activation
-/// reactions; the dispatcher is restored before returning, so the RETURNED
+/// performed inside a [`DispatcherTake`] window — see the inert discipline
+/// below — so the construction fires no script-activation reactions; the
+/// window is closed before returning, so the RETURNED
 /// document is live (observers / mutations JS adds *after* `parseFromString`
 /// still fire).
 ///
@@ -59,8 +59,9 @@ use crate::create_form_control_state;
 /// JS-OBSERVABLE: a custom element in the parsed markup whose name matches a
 /// registered definition would be `try-to-upgrade`'d on the connected Insert
 /// (constructor runs → connectedCallback fires) — exactly the inert-document
-/// violation §8.5.1 forbids. So the dispatcher is taken out for the build
-/// (mirroring `EcsDom::begin_detached_fragment`) and restored afterwards.
+/// violation §8.5.1 forbids. So the whole build runs inside one
+/// [`DispatcherTake`] window, and the fragment parse's own window nests in it.
+/// A panic in the build drops the guard, which puts the dispatcher back.
 ///
 /// ## Structural-fact reconcilers re-run here vs. script-activation suppressed
 ///
@@ -113,8 +114,8 @@ pub fn parse_into_inert_document(
     markup: impl Into<elidex_plugin::DomString>,
     caller_base_url: &Url,
 ) -> Entity {
-    // Take the live dispatcher out for the inert build, restore it after.
-    let saved_dispatcher = dom.take_mutation_dispatcher();
+    let mut window = DispatcherTake::open(dom);
+    let dom = window.dom();
 
     // Throwaway Document — does NOT clobber the page's cached `document_root`
     // (see `EcsDom::create_document_node`). A synthesized `<html>` becomes its
@@ -208,9 +209,7 @@ pub fn parse_into_inert_document(
     // paths.
     elidex_dom_api::initialize_base_url_for_document(dom, doc, caller_base_url);
 
-    if let Some(dispatcher) = saved_dispatcher {
-        dom.set_mutation_dispatcher(dispatcher);
-    }
+    window.close();
     doc
 }
 
@@ -296,6 +295,49 @@ mod tests {
             .get::<&FormControlState>(input)
             .expect("FormControlState attached to parsed input");
         assert_eq!(fcs.value(), "x");
+    }
+
+    /// A panic inside the build leaves the caller's dispatcher installed.
+    #[test]
+    fn parse_into_inert_document_restores_dispatcher_on_unwind() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        struct CountingDispatcher(Arc<AtomicUsize>);
+        impl elidex_ecs::MutationDispatcher for CountingDispatcher {
+            fn dispatch(&mut self, _: &elidex_ecs::MutationEvent<'_>, _: &mut EcsDom) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let mut dom = EcsDom::new();
+        let page = dom.create_document_root();
+        let caller = Url::parse("https://example.com/").unwrap();
+        let count = Arc::new(AtomicUsize::new(0));
+        dom.set_mutation_dispatcher(Box::new(CountingDispatcher(count.clone())));
+
+        // The first append inside the window links the `<html>` root.
+        dom.arm_append_panic_fixture(1);
+        let payload = catch_unwind(AssertUnwindSafe(|| {
+            parse_into_inert_document(&mut dom, "<p></p>", &caller)
+        }))
+        .expect_err("the armed append panics inside the build");
+        let message = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or_default();
+        assert!(
+            message.contains("append-panic fixture fired"),
+            "the unwind comes from the fixture, not another panic: {message:?}"
+        );
+
+        assert_eq!(count.load(Ordering::SeqCst), 0, "nothing fired inside");
+        let owner = dom.node_document_for_new_nodes(page);
+        let extra = dom.create_element_with_owner("div", Attributes::default(), owner);
+        assert!(dom.append_child(page, extra));
+        assert!(count.load(Ordering::SeqCst) > 0, "the dispatcher is back");
     }
 
     /// No script of the document runs, and one counts as started only if

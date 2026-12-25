@@ -97,12 +97,9 @@ fn zero_area_target_outside_root_reports_ratio_zero() {
     let root = Rect::new(0.0, 0.0, 100.0, 50.0);
     let observations = reg.gather_observations(&mut dom, &|_, _| Some(target), root);
 
-    // `crossed_threshold` treats the initial `last_ratio = -1.0`
-    // → `new = 0.0` step as crossing the default `[0]` threshold,
-    // so an initial non-intersecting entry IS emitted (the spec's
-    // first-broadcast step).  What we pin is that any such entry
-    // reports `isIntersecting = false` — gather never spuriously
-    // upgrades a disjoint zero-area target to intersecting.
+    // The first update always gives an entry. A disjoint zero-area target
+    // reports `isIntersecting = false` in it.
+    assert_eq!(observations.len(), 1);
     assert!(
         observations
             .iter()
@@ -176,11 +173,108 @@ fn clear_root_entities_scrubs_explicit_roots_only() {
 }
 
 #[test]
-fn threshold_crossing_detection() {
-    assert!(crossed_threshold(-1.0, 0.5, &[0.0]));
-    assert!(!crossed_threshold(0.5, 0.6, &[0.0]));
-    assert!(crossed_threshold(0.4, 0.6, &[0.5]));
-    assert!(crossed_threshold(0.6, 0.4, &[0.5]));
+fn threshold_index_is_the_first_threshold_above_the_ratio() {
+    // Intersection Observer §3.2.10 step 13.
+    let index = |ratio, thresholds: &[f64]| Crossing::new(ratio, true, thresholds).threshold_index;
+    assert_eq!(index(0.0, &[0.0]), 1);
+    assert_eq!(index(0.5, &[0.0]), 1);
+    assert_eq!(index(0.4, &[0.5]), 0);
+    assert_eq!(index(0.5, &[0.5]), 1);
+    assert_eq!(index(0.6, &[0.0, 0.5, 1.0]), 2);
+    assert_eq!(index(1.0, &[0.0, 0.5, 1.0]), 3);
+}
+
+/// One target under one observer. Each call of `update` puts the target at a
+/// place and gives the `(ratio, isIntersecting)` of each entry.
+struct OneTarget {
+    dom: EcsDom,
+    reg: IntersectionObserverRegistry,
+}
+
+impl OneTarget {
+    fn new(threshold: Vec<f64>) -> Self {
+        let mut dom = EcsDom::new();
+        let el = elem(&mut dom, "div");
+        let mut reg = IntersectionObserverRegistry::new();
+        let id = reg
+            .register(IntersectionObserverInit {
+                threshold,
+                ..Default::default()
+            })
+            .expect("the default rootMargin is valid");
+        reg.observe(&mut dom, id, el);
+        Self { dom, reg }
+    }
+
+    fn update(&mut self, target: Option<Rect>) -> Vec<(f64, bool)> {
+        let root = Rect::new(0.0, 0.0, 100.0, 100.0);
+        self.reg
+            .gather_observations(&mut self.dom, &|_, _| target, root)
+            .into_iter()
+            .flat_map(|(_, entries)| entries)
+            .map(|e| (e.intersection_ratio, e.is_intersecting))
+            .collect()
+    }
+}
+
+#[test]
+fn first_update_queues_an_entry_below_every_threshold() {
+    let apart = Some(Rect::new(200.0, 0.0, 10.0, 10.0));
+    let mut one = OneTarget::new(vec![0.5]);
+    assert_eq!(one.update(apart), [(0.0, false)]);
+    assert!(one.update(apart).is_empty());
+
+    let mut boxless = OneTarget::new(vec![0.5]);
+    assert_eq!(boxless.update(None).len(), 1);
+    assert!(boxless.update(None).is_empty());
+}
+
+#[test]
+fn change_of_is_intersecting_queues_an_entry_at_the_same_ratio() {
+    // Both places have the ratio 0. Edge contact counts as intersecting (§3.2.10 step 11).
+    let apart = Some(Rect::new(200.0, 0.0, 10.0, 10.0));
+    let touching = Some(Rect::new(100.0, 0.0, 10.0, 10.0));
+    let mut one = OneTarget::new(vec![0.0]);
+    assert_eq!(one.update(apart), [(0.0, false)]);
+    assert_eq!(one.update(touching), [(0.0, true)]);
+    assert!(one.update(touching).is_empty());
+    assert_eq!(one.update(apart), [(0.0, false)]);
+}
+
+#[test]
+fn change_of_ratio_between_the_same_thresholds_queues_nothing() {
+    let shown = |width: f32| Some(Rect::new(100.0 - width, 0.0, 10.0, 10.0));
+    let mut one = OneTarget::new(vec![0.0, 0.5]);
+    assert_eq!(one.update(shown(1.0)).len(), 1);
+    assert!(one.update(shown(2.0)).is_empty());
+    assert_eq!(one.update(shown(6.0)).len(), 1);
+}
+
+#[test]
+fn register_sorts_the_thresholds() {
+    let shown = |width: f32| Some(Rect::new(100.0 - width, 0.0, 10.0, 10.0));
+    let mut one = OneTarget::new(vec![0.8, 0.2]);
+    assert_eq!(one.update(shown(1.0)).len(), 1);
+    assert_eq!(one.update(shown(3.0)).len(), 1, "0.2 is crossed");
+    assert!(one.update(shown(5.0)).is_empty());
+    assert_eq!(one.update(shown(9.0)).len(), 1, "0.8 is crossed");
+}
+
+#[test]
+fn a_repeated_threshold_changes_no_notification() {
+    let notified = |threshold: Vec<f64>| {
+        let mut one = OneTarget::new(threshold);
+        [0.0, 1.0, 5.0, 6.0, 4.0, 0.0].map(|width: f32| {
+            one.update(Some(Rect::new(100.0 - width, 0.0, 10.0, 10.0)))
+                .len()
+        })
+    };
+    assert_eq!(notified(vec![0.0, 0.5]), [1, 0, 1, 0, 1, 0]);
+    assert_eq!(
+        notified(vec![0.5, 0.0, 0.5]),
+        notified(vec![0.0, 0.5]),
+        "a repeated threshold"
+    );
 }
 
 #[test]
@@ -209,7 +303,7 @@ fn gather_initial_observation() {
         },
         viewport,
     );
-    // Initial ratio -1.0 → 1.0 crosses threshold 0.0.
+    // The first update always gives an entry.
     assert_eq!(observations.len(), 1);
     assert!(observations[0].1[0].is_intersecting);
 }
@@ -229,14 +323,14 @@ fn no_crossing_no_observation() {
 
     let viewport = Rect::new(0.0, 0.0, 1024.0, 768.0);
 
-    // First: fully visible → ratio 1.0, crosses 0.5.
+    // First: fully visible, ratio 1.0, index 1.
     reg.gather_observations(
         &mut dom,
         &|_, _| Some(Rect::new(10.0, 10.0, 100.0, 100.0)),
         viewport,
     );
 
-    // Still fully visible — same ratio, no crossing.
+    // Still fully visible: the same index.
     let observations = reg.gather_observations(
         &mut dom,
         &|_, _| Some(Rect::new(20.0, 20.0, 100.0, 100.0)),
@@ -289,7 +383,7 @@ fn observe_unregistered_id_is_noop() {
 
 #[test]
 fn box_less_target_delivers_initial_observation() {
-    // With threshold [0], the box-less target's first ratio of 0 crosses the threshold.
+    // A target without a box gets the entry of the first update.
     let mut dom = EcsDom::new();
     let el = elem(&mut dom, "div");
 
@@ -311,7 +405,7 @@ fn box_less_target_delivers_initial_observation() {
     assert_eq!(entry.bounding_client_rect, Rect::default());
     assert_eq!(entry.intersection_rect, Rect::default());
 
-    // Still box-less → no second delivery (last_ratio now 0).
+    // Still box-less → no second delivery (nothing changed).
     let second = reg.gather_observations(&mut dom, &|_, _| None, viewport);
     assert!(second.is_empty(), "no re-delivery while still box-less");
 }

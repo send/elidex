@@ -546,7 +546,7 @@ impl DomApiHandler for RuleCssText {
             .and_then(|id| {
                 let sheet = rule_sheet(this, Some(id), session, dom);
                 if let Some(rule) = sheet.rules.iter().find(|r| r.rule_id == id) {
-                    return Some(rule.source_text.clone());
+                    return rule.standalone_css_text();
                 }
                 sheet.rule_css_text(id, |rule| {
                     let mut out = String::new();
@@ -565,11 +565,7 @@ impl DomApiHandler for RuleCssText {
     }
 }
 
-/// `CSSStyleRule.selectorText` (read) — selector portion of the rule,
-/// returned from the parser-captured `CssRule::selector_text` field
-/// (the trimmed slice from `parse_prelude`'s `slice_from`). Avoids the
-/// `split_once('{')` heuristic that would mis-slice selectors with
-/// `{` inside an attribute value (e.g. `[data-x="{"]`). Setter is
+/// CSSOM §6.4.3, serialize the associated selector list. Setter is
 /// deferred to slot `#11-css-rule-selector-text-set`.
 pub struct RuleSelectorText;
 
@@ -586,7 +582,7 @@ impl DomApiHandler for RuleSelectorText {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let text = with_rule(this, args, session, dom, String::new(), |r, _| {
-            r.selector_text.clone()
+            r.serialized_selector().unwrap_or_default()
         });
         Ok(JsValue::String(text.into()))
     }

@@ -442,7 +442,7 @@ fn set_text_data_empty_string() {
 }
 
 #[test]
-fn take_mutation_dispatcher_round_trip() {
+fn dispatcher_take_round_trip() {
     let mut dom = EcsDom::new();
     let parent = elem(&mut dom, "div");
     let c0 = elem(&mut dom, "a");
@@ -455,14 +455,15 @@ fn take_mutation_dispatcher_round_trip() {
     assert_eq!(events.lock().unwrap().len(), 1);
 
     // Take the hook out: subsequent mutations do NOT fire.
-    let taken = dom.take_mutation_dispatcher();
-    assert!(taken.is_some());
-    assert!(dom.append_child(parent, c1));
+    let mut window = DispatcherTake::open(&mut dom);
+    assert!(matches!(window.dom().dispatcher, DispatcherSlot::Taken));
+    assert!(window.dom().append_child(parent, c1));
     assert_eq!(events.lock().unwrap().len(), 1);
 
-    // Re-install: mutations fire again.
+    // Close the window: mutations fire again.
+    window.close();
+    assert!(matches!(dom.dispatcher, DispatcherSlot::Installed(_)));
     let c2 = elem(&mut dom, "c");
-    dom.set_mutation_dispatcher(taken.expect("hook was taken"));
     assert!(dom.append_child(parent, c2));
     assert_eq!(events.lock().unwrap().len(), 2);
 }
@@ -486,10 +487,7 @@ fn set_mutation_dispatcher_returns_previous_hook() {
     let _ = install_mock(&mut dom);
     let prev = dom.set_mutation_dispatcher(Box::new(MockHook::default()));
     assert!(prev.is_some());
-    let none = dom.take_mutation_dispatcher();
-    assert!(none.is_some());
-    let none2 = dom.take_mutation_dispatcher();
-    assert!(none2.is_none());
+    assert!(matches!(dom.dispatcher, DispatcherSlot::Installed(_)));
 }
 
 #[test]

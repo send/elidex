@@ -12,6 +12,8 @@ mod matching;
 mod nth;
 pub(crate) mod parse;
 mod rank;
+mod serialize;
+pub(crate) use serialize::serialize_group;
 mod traverse;
 mod types;
 

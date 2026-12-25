@@ -1,5 +1,6 @@
 use super::*;
 use crate::content::render_constructs_content::ticks;
+use crate::screen::check::Discard;
 use elidex_a11y::{build_tree_update, entity_to_node_id};
 use elidex_plugin::{LayoutBox, Point};
 
@@ -7,12 +8,9 @@ use elidex_plugin::{LayoutBox, Point};
 fn h_bound() {
     for f in ["T", "G"] {
         let mut p = case(f);
-        let installed = if let Some(inner) = p.dom.take_mutation_dispatcher() {
-            p.dom.set_mutation_dispatcher(inner);
-            true
-        } else {
-            false
-        };
+        let previous = p.dom.set_mutation_dispatcher(Box::new(Discard));
+        let installed = previous.is_some();
+        put_back(&mut p.dom, previous);
         re_render(&mut p);
         check(&p, f);
         assert!(

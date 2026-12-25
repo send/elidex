@@ -20,7 +20,7 @@ use elidex_text::FontDatabase;
 
 use crate::display_list::{DisplayItem, DisplayList};
 
-use super::clips::Open;
+use super::clips::{ClippedGroup, Open};
 use super::columns::PaintColumns;
 use super::form::emit_form_control;
 use super::paint::emit_track_background;
@@ -63,6 +63,8 @@ pub(crate) struct PaintContext<'a> {
     pub(crate) paged: bool,
     /// The element that already contributed its background to the screen canvas.
     pub(crate) canvas_source: Option<Entity>,
+    /// Its opacity encloses the screen canvas as well as the box tree.
+    pub(crate) screen_root: Option<Entity>,
     /// Expected layout generation for per-fragment paged media rendering.
     ///
     /// When `Some(gen)`, the walk skips entities whose `LayoutBox.layout_generation`
@@ -77,6 +79,10 @@ pub(crate) struct PaintContext<'a> {
     pub(crate) columns: PaintColumns,
     /// The clips and transforms around the current box, outermost first.
     pub(crate) open: Vec<Open>,
+    /// Opacity starts under clips and the shallowest depth reached by their children.
+    pub(crate) clipped_groups: Vec<ClippedGroup>,
+    /// Verified inline edges shared by all runs in this paint pass.
+    pub(crate) inline_parents: super::inline::InlineParents,
 }
 
 /// Pre-order walk: emit paint commands for this entity, then recurse.
@@ -206,6 +212,35 @@ pub(crate) fn walk(
         .is_some_and(|s| s.creates_stacking_context())
         || ctx.dom.get_parent(entity).is_none(); // root is always a SC
 
+    let alpha = style_ref
+        .as_deref()
+        .and_then(super::group_alpha)
+        .filter(|_| ctx.screen_root != Some(entity));
+    let skip_cell_paint = is_visible
+        && style_ref.as_deref().is_some_and(|style| {
+            style.display == Display::TableCell && hidden_empty_cell(ctx.dom, entity, style)
+        });
+    // CSS Tables 3 §5.3.2 and CSS Color 4 §3.3: draw each ancestor layer
+    // before the first descendant opacity group, retaining the transforms.
+    if fragments.is_empty() && alpha.is_some() {
+        if let (Some(lb), Some(style)) = (lb_owned.as_ref(), style_ref.as_deref()) {
+            match style.display {
+                Display::TableRow => {
+                    with_track_transform(ctx, style, lb, parent_perspective, |ctx| {
+                        let perspective = resolve_child_perspective(style, &lb.border_box());
+                        emit_row_group(ctx, &children, &perspective);
+                    });
+                }
+                Display::TableCell if is_visible && !skip_cell_paint => {
+                    with_track_transform(ctx, style, lb, parent_perspective, |ctx| {
+                        emit_backgrounds_of_tracks(ctx, entity, lb);
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+    let opacity = ctx.begin_opacity(entity, alpha, &fragments, is_open);
     let mut has_transform_push = false;
     let outside = ctx.open.len();
     // The box paint runs only with BOTH a LayoutBox and a ComputedStyle (a LayoutBox
@@ -227,6 +262,7 @@ pub(crate) fn walk(
             match element_transform(style, lb, parent_perspective) {
                 TransformResult::BackfaceHidden => {
                     // CSS Transforms L2 §5: back-facing → skip entire subtree.
+                    ctx.end_opacity(opacity);
                     ctx.counter_state.pop_scope();
                     return;
                 }
@@ -237,14 +273,6 @@ pub(crate) fn walk(
                 TransformResult::None => {}
             }
         }
-
-        // CSS 2.1 §17.5.1: empty-cells: hide suppresses background/border for empty
-        // table cells when border-collapse is separate.
-        let skip_cell_paint = is_visible
-            && style.display == Display::TableCell
-            && style.empty_cells == EmptyCells::Hide
-            && style.border_collapse == BorderCollapse::Separate
-            && is_cell_empty(ctx.dom, entity);
 
         let single_box = fragments.is_empty();
         let n = fragments.len().max(1);
@@ -310,6 +338,14 @@ pub(crate) fn walk(
                 Vector::<f32>::ZERO
             };
 
+            if alpha.is_some() {
+                if let Some(node) = fragments.get(i) {
+                    ctx.select_fragment(node.fragmentainer);
+                }
+            }
+            if i == 0 && style.display == Display::ListItem {
+                maybe_emit_list_marker(ctx, entity);
+            }
             let shown = match (fragments.get(i), &effects) {
                 (Some(node), Some(effects)) => {
                     ctx.open_fragment(node.fragmentainer, effects.matrix(i))
@@ -317,7 +353,7 @@ pub(crate) fn walk(
                 _ => Some(ctx.open.len()),
             };
             if is_visible && !skip_cell_paint && !is_track && shown.is_some() {
-                if single_box && style.display == Display::TableCell {
+                if single_box && style.display == Display::TableCell && alpha.is_none() {
                     emit_backgrounds_of_tracks(ctx, entity, lb);
                 }
                 if ctx.canvas_source != Some(entity) {
@@ -325,7 +361,6 @@ pub(crate) fn walk(
                         paint_box,
                         style.background_color,
                         radii,
-                        style.opacity,
                         bg_images.as_deref(),
                         style,
                         bg_offset,
@@ -343,14 +378,13 @@ pub(crate) fn walk(
                         super::paint::emit_column_rules(lb, style, &info, ctx.dl);
                     }
                     if let Ok(image_data) = ctx.dom.world().get::<&ImageData>(entity) {
-                        if style.opacity > 0.0 && image_data.width > 0 && image_data.height > 0 {
+                        if image_data.width > 0 && image_data.height > 0 {
                             ctx.dl.push(DisplayItem::Image {
                                 painting_area: lb.content,
                                 pixels: image_data.pixels.clone(),
                                 image_width: image_data.width,
                                 image_height: image_data.height,
                                 pattern: crate::TilePattern::new(lb.content, Size::ZERO, [0.; 4]),
-                                opacity: style.opacity,
                             });
                         }
                     }
@@ -432,6 +466,7 @@ pub(crate) fn walk(
         if single_box && !is_open {
             ctx.close_to(outside);
         }
+        ctx.end_opacity(opacity);
         ctx.counter_state.pop_scope();
         return;
     }
@@ -457,27 +492,99 @@ pub(crate) fn walk(
         content(ctx);
     }
 
+    ctx.end_opacity(opacity);
     // CSS counter scope: pop scope on element exit.
     ctx.counter_state.pop_scope();
 }
 
-/// Draw the backgrounds of the row group and the row of a cell, below the cell's own.
-fn emit_backgrounds_of_tracks(ctx: &mut PaintContext, cell: Entity, cell_box: &LayoutBox) {
+fn hidden_empty_cell(dom: &EcsDom, cell: Entity, style: &ComputedStyle) -> bool {
+    style.empty_cells == EmptyCells::Hide
+        && style.border_collapse == BorderCollapse::Separate
+        && is_cell_empty(dom, cell)
+}
+
+fn with_track_transform(
+    ctx: &mut PaintContext,
+    style: &ComputedStyle,
+    lb: &LayoutBox,
+    perspective: &Perspective,
+    paint: impl FnOnce(&mut PaintContext),
+) {
+    match element_transform(style, lb, perspective) {
+        TransformResult::BackfaceHidden => {}
+        TransformResult::None => paint(ctx),
+        TransformResult::Affine(matrix) => {
+            let outside = ctx.open.len();
+            ctx.open_transform(matrix);
+            paint(ctx);
+            ctx.close_to(outside);
+        }
+    }
+}
+
+/// A translucent row needs the group background under the entire row.
+/// Use the same cell areas as the normal cell walk, including empty-cells.
+fn emit_row_group(ctx: &mut PaintContext, children: &[Entity], perspective: &Perspective) {
     let world = ctx.dom.world();
-    for track in elidex_layout_block::table_parts::row_tracks_of_cell(ctx.dom, cell)
-        .into_iter()
-        .flatten()
-    {
-        let (Ok(track_box), Ok(style)) = (
-            world.get::<&LayoutBox>(track),
-            world.get::<&ComputedStyle>(track),
+    for &cell in children {
+        let (Ok(style), Ok(lb)) = (
+            world.get::<&ComputedStyle>(cell),
+            world.get::<&LayoutBox>(cell),
         ) else {
             continue;
         };
-        if ctx.canvas_source != Some(track) && style.visibility == Visibility::Visible {
-            let images = world.get::<&BackgroundImages>(track).ok();
-            emit_track_background(&*track_box, cell_box, images.as_deref(), &style, ctx.dl);
+        if style.display != Display::TableCell
+            || style.visibility != Visibility::Visible
+            || ctx
+                .expected_generation
+                .is_some_and(|generation| generation != lb.layout_generation)
+            || hidden_empty_cell(ctx.dom, cell, &style)
+            || ctx.dom.fragment_tree().is_consumable(cell)
+        {
+            continue;
         }
+        let [Some(group), _] = elidex_layout_block::table_parts::row_tracks_of_cell(ctx.dom, cell)
+        else {
+            continue;
+        };
+        with_track_transform(ctx, &style, &lb, perspective, |ctx| {
+            emit_track(ctx, group, &lb);
+        });
+    }
+}
+
+/// The row group is already painted if the row opened its own opacity group.
+fn emit_backgrounds_of_tracks(ctx: &mut PaintContext, cell: Entity, cell_box: &LayoutBox) {
+    let [group, Some(row)] = elidex_layout_block::table_parts::row_tracks_of_cell(ctx.dom, cell)
+    else {
+        return;
+    };
+    if let Some(group) = group {
+        let world = ctx.dom.world();
+        let painted = world
+            .get::<&ComputedStyle>(row)
+            .is_ok_and(|style| super::group_alpha(&style).is_some())
+            && ctx.screen_root != Some(row)
+            && world.get::<&LayoutBox>(row).is_ok()
+            && !ctx.dom.fragment_tree().is_consumable(row);
+        if !painted {
+            emit_track(ctx, group, cell_box);
+        }
+    }
+    emit_track(ctx, row, cell_box);
+}
+
+fn emit_track(ctx: &mut PaintContext, track: Entity, cell_box: &LayoutBox) {
+    let world = ctx.dom.world();
+    let (Ok(track_box), Ok(style)) = (
+        world.get::<&LayoutBox>(track),
+        world.get::<&ComputedStyle>(track),
+    ) else {
+        return;
+    };
+    if ctx.canvas_source != Some(track) && style.visibility == Visibility::Visible {
+        let images = world.get::<&BackgroundImages>(track).ok();
+        emit_track_background(&*track_box, cell_box, images.as_deref(), &style, ctx.dl);
     }
 }
 
@@ -534,7 +641,6 @@ fn paint_stacking_context_layers(
 
     // Layer 3: in-flow non-positioned blocks (DOM order).
     for &child in &layers.in_flow_blocks {
-        maybe_emit_list_marker(ctx, child);
         walk_child_with_fixed_check(ctx, child, depth, child_perspective, in_transform);
     }
 
@@ -638,8 +744,6 @@ fn paint_non_sc(
                 );
                 inline_run.clear();
             }
-
-            maybe_emit_list_marker(ctx, child);
 
             // Recurse into block child.
             ctx.paint_child(child, child_perspective, |ctx, perspective, columns| {

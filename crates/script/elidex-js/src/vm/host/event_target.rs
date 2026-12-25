@@ -236,12 +236,37 @@ pub(super) fn primary_host_entity(
     vm: &super::super::VmInner,
     id: super::super::value::ObjectId,
 ) -> Option<elidex_ecs::Entity> {
-    let ObjectKind::HostObject { entity_bits } = vm.get_object(id).kind else {
-        return None;
+    require_primary_host_entity(vm, JsValue::Object(id), || (), || ()).ok()
+}
+
+/// Web IDL §3.2.15: sharing the entity of an interface implementation
+/// does not implement that interface. Keep invalid entity
+/// bits distinct from a non-primary wrapper for APIs with detached errors.
+#[cfg(feature = "engine")]
+pub(super) fn require_primary_host_entity<E>(
+    vm: &super::super::VmInner,
+    value: JsValue,
+    wrong_type: impl FnOnce() -> E,
+    detached: impl FnOnce() -> E,
+) -> Result<elidex_ecs::Entity, E> {
+    let JsValue::Object(id) = value else {
+        return Err(wrong_type());
     };
-    let entity = elidex_ecs::Entity::from_bits(entity_bits)?;
-    (id == vm.global_object || vm.host_data.as_deref()?.primary_wrapper(entity) == Some(id))
-        .then_some(entity)
+    let ObjectKind::HostObject { entity_bits } = vm.get_object(id).kind else {
+        return Err(wrong_type());
+    };
+    let entity = elidex_ecs::Entity::from_bits(entity_bits).ok_or_else(detached)?;
+    if id == vm.global_object
+        || vm
+            .host_data
+            .as_deref()
+            .and_then(|hd| hd.primary_wrapper(entity))
+            == Some(id)
+    {
+        Ok(entity)
+    } else {
+        Err(wrong_type())
+    }
 }
 
 /// The primary wrapper registration survives unbind and can be checked without a DOM.

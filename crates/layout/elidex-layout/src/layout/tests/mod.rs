@@ -4,6 +4,7 @@ use super::*;
 use elidex_ecs::Attributes;
 use elidex_plugin::{CssSize, Dimension, LayoutBox, Point, Size, TrackSection};
 
+mod auto_repeat;
 mod basic;
 mod block_level_inline;
 mod break_progress;

@@ -82,22 +82,25 @@ fn u4_fragment_build_never_links_the_throwaway() {
     let d = dom.create_document_root();
     let context = el_in(&mut dom, "div", d);
     assert!(dom.append_child(d, context));
-    let (throwaway, root, saved) = dom.begin_detached_fragment(context);
-    let tpl = dom.create_element_with_owner(
+    let (mut window, throwaway, root) = dom.begin_detached_fragment(context);
+    let build = window.dom();
+    assert!(matches!(build.dispatcher, DispatcherSlot::Absent));
+    let tpl = build.create_element_with_owner(
         "template",
         Attributes::default(),
-        dom.node_document_for_new_nodes(root),
+        build.node_document_for_new_nodes(root),
     );
-    assert!(dom.append_child(root, tpl));
-    let contents = dom.attach_template_contents(tpl, dom.node_document_for_new_nodes(tpl));
-    assert!(dom
+    assert!(build.append_child(root, tpl));
+    let contents = build.attach_template_contents(tpl, build.node_document_for_new_nodes(tpl));
+    assert!(build
         .world()
         .get::<&AssociatedInertTemplateDocument>(throwaway)
         .is_err());
-    let i = dom.appropriate_template_contents_owner_document(d);
-    assert_eq!(dom.node_document(contents), Some(i));
-    let _ = dom.finish_detached_fragment(root, throwaway);
-    assert!(saved.is_none());
+    let i = build.appropriate_template_contents_owner_document(d);
+    assert_eq!(build.node_document(contents), Some(i));
+    let _ = build.finish_detached_fragment(root, throwaway);
+    window.close();
+    assert!(matches!(dom.dispatcher, DispatcherSlot::Absent));
     assert_eq!(marked(&dom), 1);
 }
 
@@ -242,15 +245,17 @@ fn u11_entry_inside_contents_answers_the_inert_document() {
     // context in D: its contents are stamped f(D), never f(throwaway).
     let context = el_in(&mut dom, "div", d);
     assert!(dom.append_child(d, context));
-    let (throwaway, root, _saved) = dom.begin_detached_fragment(context);
-    let btpl = dom.create_element_with_owner(
+    let (mut window, throwaway, root) = dom.begin_detached_fragment(context);
+    let build = window.dom();
+    let btpl = build.create_element_with_owner(
         "template",
         Attributes::default(),
-        dom.node_document_for_new_nodes(root),
+        build.node_document_for_new_nodes(root),
     );
-    assert!(dom.append_child(root, btpl));
-    let bf = dom.attach_template_contents(btpl, dom.node_document_for_new_nodes(btpl));
-    let _ = dom.finish_detached_fragment(root, throwaway);
+    assert!(build.append_child(root, btpl));
+    let bf = build.attach_template_contents(btpl, build.node_document_for_new_nodes(btpl));
+    let _ = build.finish_detached_fragment(root, throwaway);
+    window.close();
     assert_eq!(dom.node_document(bf), Some(i));
     assert_eq!(marked(&dom), 1);
 }

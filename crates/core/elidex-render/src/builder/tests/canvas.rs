@@ -26,8 +26,8 @@ fn screen(dom: &mut EcsDom, viewport: Size, offset: Vector) -> DisplayList {
 }
 
 fn fills(dl: &DisplayList) -> Vec<(Rect, CssColor)> {
-    dl.iter()
-        .filter_map(|item| match item {
+    dl.grouped_items()
+        .filter_map(|(item, _)| match item {
             DisplayItem::SolidRect { rect, color }
             | DisplayItem::RoundedRect { rect, color, .. } => Some((*rect, *color)),
             _ => None,
@@ -36,26 +36,91 @@ fn fills(dl: &DisplayList) -> Vec<(Rect, CssColor)> {
 }
 
 #[test]
+fn zero_opacity_groups_descendant_text() {
+    check_paragraph_group("0");
+}
+
+#[test]
+fn half_opacity_groups_descendant_text() {
+    check_paragraph_group("0.5");
+}
+
+fn check_paragraph_group(opacity: &str) {
+    let paragraph = |alpha: &str| {
+        let (mut dom, _, body) = document("", "");
+        let div = child(
+            &mut dom,
+            body,
+            "div",
+            &format!("display:block;opacity:{alpha}"),
+        );
+        let families = TEST_FONT_FAMILIES.join(", ");
+        let p = child(
+            &mut dom,
+            div,
+            "p",
+            &format!("display:block;color:red;font-family:{families}"),
+        );
+        let text = dom.create_text_ownerless_fixture("text");
+        assert!(dom.append_child(p, text));
+        let list = screen(&mut dom, Size::new(300., 200.), Vector::<f32>::ZERO);
+        let rect = dom.world().get::<&LayoutBox>(p).unwrap().content;
+        assert_eq!(
+            elidex_layout::hit_test(&dom, rect.center()).unwrap().entity,
+            p
+        );
+        list
+    };
+    let control = paragraph("1");
+    let [DisplayItem::Text { color, glyphs, .. }] = control.0.as_slice() else {
+        panic!("expected only paragraph text in the opaque control");
+    };
+    assert_eq!(*color, CssColor::RED);
+    assert!(!glyphs.is_empty());
+
+    // CSS Color 4 §3.3: the div contributes a group around the paragraph.
+    // The text retains its own color even when the group is transparent.
+    let list = paragraph(opacity);
+    let [DisplayItem::PushOpacity { alpha }, DisplayItem::Text {
+        color,
+        glyphs: grouped,
+        ..
+    }, DisplayItem::PopOpacity] = list.0.as_slice()
+    else {
+        panic!(
+            "opacity {opacity}: expected a group around the text, got {} items",
+            list.len()
+        );
+    };
+    assert_eq!(*color, CssColor::RED);
+    assert_eq!(grouped, glyphs);
+    assert_eq!(*alpha, opacity.parse::<f32>().unwrap());
+}
+
+#[test]
 fn root_opacity_applies_once_to_either_canvas_source() {
     let viewport = Size::new(300., 200.);
-    for (opacity, alpha) in [(0., 0), (0.5, 128), (1., 255)] {
+    for opacity in [0., 0.5, 1.] {
         for (root, body) in [
             ("background:red", ""),
             ("", "background:red;opacity:0.25;height:20px"),
         ] {
             let (mut dom, _, _) = document(&format!("opacity:{opacity};{root}"), body);
             let list = screen(&mut dom, viewport, Vector::<f32>::ZERO);
-            let expected = (alpha != 0).then(|| {
-                (
-                    Rect::from_origin_size(Point::ZERO, viewport),
-                    CssColor::new(255, 0, 0, alpha),
-                )
-            });
             assert_eq!(
                 fills(&list),
-                expected.as_slice(),
-                "root {root}, opacity {opacity}"
+                [(Rect::from_origin_size(Point::ZERO, viewport), CssColor::RED)]
             );
+            if opacity < 1.0 {
+                assert!(
+                    matches!(list.0.as_slice(), [DisplayItem::PushOpacity { alpha }, DisplayItem::SolidRect { .. }, .., DisplayItem::PopOpacity] if *alpha == opacity)
+                );
+            } else {
+                assert!(matches!(
+                    list.0.first(),
+                    Some(DisplayItem::SolidRect { .. })
+                ));
+            }
         }
     }
 }
@@ -279,7 +344,7 @@ fn canvas_image_uses_body_resources_and_root_geometry_in_layer_order() {
 #[test]
 fn canvas_image_is_confined_to_its_frame() {
     let (mut sub, _, _) = document(
-        "",
+        "opacity:.5",
         "height:10px;background-image:linear-gradient(red,blue);background-size:4px 4px",
     );
     let size = Size::new(80., 50.);
@@ -289,7 +354,7 @@ fn canvas_image_is_confined_to_its_frame() {
         &mut dom,
         body,
         "iframe",
-        "display:block;width:80px;height:50px;margin:15px",
+        "display:block;width:80px;height:50px;margin:15px;opacity:.25",
     );
     dom.world_mut()
         .insert_one(frame, crate::IframeDisplayList(std::sync::Arc::new(inner)))
@@ -299,15 +364,18 @@ fn canvas_image_is_confined_to_its_frame() {
         .iter()
         .any(|i| matches!(i, DisplayItem::LinearGradient { .. })));
     let (offset, clip, list) = outer
-        .iter()
-        .find_map(|i| match i {
-            DisplayItem::SubDisplayList { offset, clip, list } => Some((*offset, *clip, list)),
+        .grouped_items()
+        .find_map(|(i, groups)| match i {
+            DisplayItem::SubDisplayList { offset, clip, list } => {
+                assert_eq!(groups, [0.25]);
+                Some((*offset, *clip, list))
+            }
             _ => None,
         })
         .unwrap();
     assert_eq!(clip, Rect::from_origin_size(offset, size));
     assert!(
-        matches!(list.0.as_slice(), [DisplayItem::LinearGradient{painting_area,..}] if *painting_area == Rect::from_origin_size(Point::ZERO,size))
+        matches!(list.0.as_slice(), [DisplayItem::PushOpacity{alpha:0.5},DisplayItem::LinearGradient{painting_area,..},DisplayItem::PopOpacity] if *painting_area == Rect::from_origin_size(Point::ZERO,size))
     );
 }
 
@@ -316,4 +384,311 @@ fn root_display_none_prevents_body_background() {
     let (mut dom, _, _) = document("display:none", "background:red");
     let list = screen(&mut dom, Size::new(300., 200.), Vector::<f32>::ZERO);
     assert!(fills(&list).is_empty());
+}
+
+#[test]
+fn inline_opacity_spans_sibling_runs_and_their_decorations() {
+    let (mut dom, _, body) = document("", "");
+    let families = TEST_FONT_FAMILIES.join(", ");
+    let block = child(
+        &mut dom,
+        body,
+        "div",
+        &format!("font-family:{families};display:block;opacity:.75"),
+    );
+    let span = child(&mut dom, block, "span", "opacity:.5");
+    for color in ["red", "blue"] {
+        let inner = child(
+            &mut dom,
+            span,
+            "span",
+            &format!("color:{color};text-decoration:underline"),
+        );
+        let text = dom.create_text_ownerless_fixture("text");
+        assert!(dom.append_child(inner, text));
+    }
+    let list = screen(&mut dom, Size::new(300., 200.), Vector::<f32>::ZERO);
+    let [DisplayItem::PushOpacity { alpha: 0.75 }, DisplayItem::PushOpacity { alpha: 0.5 }, content @ .., DisplayItem::PopOpacity, DisplayItem::PopOpacity] =
+        list.0.as_slice()
+    else {
+        panic!("{list:?}")
+    };
+    assert_eq!(
+        content
+            .iter()
+            .filter(|i| matches!(i, DisplayItem::Text { .. }))
+            .count(),
+        2
+    );
+    assert_eq!(
+        content
+            .iter()
+            .filter(|i| matches!(i, DisplayItem::SolidRect { .. }))
+            .count(),
+        2
+    );
+    assert_eq!(content.len(), 4);
+}
+
+#[test]
+fn scroll_patch_keeps_root_and_fixed_descendant_in_one_group() {
+    let (mut dom, _, body) = document("opacity:.5;background:red", "");
+    let container = child(
+        &mut dom,
+        body,
+        "div",
+        "display:block;opacity:.25;overflow:hidden;height:20px;background:rgba(0,0,255,.5)",
+    );
+    child(
+        &mut dom,
+        container,
+        "div",
+        "position:fixed;display:block;top:100px;width:20px;height:20px;background:red",
+    );
+    let mut list = screen(&mut dom, Size::new(300., 200.), Vector::new(0., 20.));
+    let offset = Vector::new(0., 30.);
+    list.update_scroll_offset(offset);
+    let mut stack = Vec::new();
+    let mut count = 0;
+    let mut scrolled = false;
+    for item in &list.0 {
+        match item {
+            DisplayItem::PushOpacity { alpha } => stack.push(*alpha),
+            DisplayItem::PopOpacity => {
+                stack.pop().unwrap();
+            }
+            DisplayItem::PushClip { .. } => stack.push(-1.),
+            DisplayItem::PopClip => assert_eq!(stack.pop(), Some(-1.)),
+            DisplayItem::PushScrollOffset { scroll_offset } => {
+                assert_eq!(*scroll_offset, offset);
+                scrolled = true;
+            }
+            DisplayItem::PopScrollOffset => scrolled = false,
+            DisplayItem::SolidRect { color, .. } => {
+                match count {
+                    0 => assert_eq!(stack, [0.5]),
+                    1 => {
+                        assert!(scrolled);
+                        assert_eq!(stack, [0.5, 0.25]);
+                        assert_eq!(*color, CssColor::new(0, 0, 255, 128));
+                    }
+                    2 => {
+                        assert!(!scrolled);
+                        assert_eq!(stack, [0.5, 0.25]);
+                        assert_eq!(*color, CssColor::RED);
+                    }
+                    _ => panic!("unexpected paint"),
+                }
+                count += 1;
+            }
+            _ => panic!("{item:?}"),
+        }
+    }
+    assert_eq!(count, 3);
+    assert!(stack.is_empty());
+}
+
+#[test]
+fn list_marker_and_background_are_in_the_same_group() {
+    let (mut dom, _, body) = document("", "");
+    child(
+        &mut dom,
+        body,
+        "li",
+        "display:list-item;list-style-type:disc;background:red;opacity:.5;height:20px",
+    );
+    let list = screen(&mut dom, Size::new(300., 200.), Vector::<f32>::ZERO);
+    assert!(
+        matches!(
+            list.0.as_slice(),
+            [
+                DisplayItem::PushOpacity { alpha: 0.5 },
+                DisplayItem::RoundedRect { .. },
+                DisplayItem::SolidRect { .. },
+                DisplayItem::PopOpacity
+            ]
+        ),
+        "{list:?}"
+    );
+}
+
+#[test]
+fn opacity_cell_leaves_track_backgrounds_in_their_ancestor_groups() {
+    for alpha in [0., 0.5] {
+        let (mut dom, _, body) = document("", "");
+        let table = child(&mut dom, body, "div", "display:table;width:100px");
+        let group = child(
+            &mut dom,
+            table,
+            "div",
+            "display:table-row-group;background:white;opacity:.25",
+        );
+        let row = child(
+            &mut dom,
+            group,
+            "div",
+            "display:table-row;background:red;opacity:.75",
+        );
+        child(
+            &mut dom,
+            row,
+            "div",
+            &format!("display:table-cell;height:20px;background:blue;opacity:{alpha}"),
+        );
+        let list = screen(&mut dom, Size::new(300., 200.), Vector::<f32>::ZERO);
+        let layers: Vec<_> = list
+            .grouped_items()
+            .filter_map(|(item, groups)| match item {
+                DisplayItem::SolidRect { color, .. } => Some((*color, groups)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            layers,
+            [
+                (CssColor::WHITE, vec![0.25]),
+                (CssColor::RED, vec![0.25, 0.75]),
+                (CssColor::BLUE, vec![0.25, 0.75, alpha]),
+            ]
+        );
+    }
+}
+
+#[test]
+fn opacity_siblings_share_one_fractional_overflow_clip() {
+    let (mut dom, _, body) = document("", "");
+    let outer = child(
+        &mut dom,
+        body,
+        "div",
+        "display:block;width:20.5px;height:20px;overflow:hidden",
+    );
+    for extra in ["opacity:.5", "margin-top:-20px;position:relative"] {
+        child(
+            &mut dom,
+            outer,
+            "div",
+            &format!("display:block;width:30px;height:20px;background:red;{extra}"),
+        );
+    }
+    let list = screen(&mut dom, Size::new(300., 200.), Vector::<f32>::ZERO);
+    assert_eq!(fills(&list).len(), 2);
+    assert_eq!(
+        list.0
+            .iter()
+            .filter(|item| matches!(item, DisplayItem::PushClip { .. }))
+            .count(),
+        1,
+        "{list:?}"
+    );
+}
+
+#[test]
+fn opacity_row_keeps_the_group_background_below_all_cells() {
+    for alpha in [0., 0.5] {
+        for collapse in ["collapse", "separate"] {
+            let (mut dom, _, body) = document("", "");
+            let table = child(
+                &mut dom,
+                body,
+                "div",
+                &format!("display:table;width:120px;border-collapse:{collapse}"),
+            );
+            let group = child(
+                &mut dom,
+                table,
+                "div",
+                "display:table-row-group;background:red",
+            );
+            let row = child(
+                &mut dom,
+                group,
+                "div",
+                &format!("display:table-row;opacity:{alpha};background:blue"),
+            );
+            for extra in [
+                "",
+                "position:relative;transform:translateX(2px);opacity:0",
+                "empty-cells:hide",
+            ] {
+                child(
+                    &mut dom,
+                    row,
+                    "div",
+                    &format!("display:table-cell;height:20px;width:30px;{extra}"),
+                );
+            }
+            let list = screen(&mut dom, Size::new(300., 200.), Vector::<f32>::ZERO);
+            let count = if collapse == "collapse" { 3 } else { 2 };
+            let mut expected = vec![(CssColor::RED, vec![]); count];
+            expected.extend(vec![(CssColor::BLUE, vec![alpha]); count]);
+            let fills: Vec<_> = list
+                .grouped_items()
+                .filter_map(|(item, groups)| match item {
+                    DisplayItem::SolidRect { color, .. } => Some((*color, groups)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(fills, expected, "{collapse}, {alpha}");
+        }
+    }
+}
+
+#[test]
+fn row_group_fill_keeps_cell_transform_and_clip_when_absolute_content_escapes() {
+    let (mut dom, _, body) = document("", "");
+    let clip = child(
+        &mut dom,
+        body,
+        "div",
+        "display:block;overflow:hidden;width:100px;height:30px",
+    );
+    let table = child(&mut dom, clip, "div", "display:table;width:100px");
+    let group = child(
+        &mut dom,
+        table,
+        "div",
+        "display:table-row-group;background:red",
+    );
+    let row = child(&mut dom, group, "div", "display:table-row;opacity:0");
+    child(
+        &mut dom,
+        row,
+        "div",
+        "display:table-cell;height:20px;transform:translateX(2px)",
+    );
+    let cell = child(&mut dom, row, "div", "display:table-cell;height:20px");
+    child(
+        &mut dom,
+        cell,
+        "div",
+        "position:absolute;left:200px;top:0;width:10px;height:10px;background:blue",
+    );
+    let list = screen(&mut dom, Size::new(300., 200.), Vector::<f32>::ZERO);
+    let mut stack = Vec::new();
+    let mut fills = Vec::new();
+    for item in list.iter() {
+        match item {
+            DisplayItem::PushClip { .. } => stack.push("clip"),
+            DisplayItem::PushTransform { .. } => stack.push("transform"),
+            DisplayItem::PushOpacity { alpha } => {
+                assert_eq!(*alpha, 0.);
+                stack.push("row");
+            }
+            DisplayItem::PopClip => assert_eq!(stack.pop(), Some("clip")),
+            DisplayItem::PopTransform => assert_eq!(stack.pop(), Some("transform")),
+            DisplayItem::PopOpacity => assert_eq!(stack.pop(), Some("row")),
+            DisplayItem::SolidRect { color, .. } => fills.push((*color, stack.clone())),
+            _ => {}
+        }
+    }
+    assert!(stack.is_empty());
+    assert_eq!(
+        fills,
+        [
+            (CssColor::RED, vec!["clip", "transform"]),
+            (CssColor::RED, vec!["clip"]),
+            (CssColor::BLUE, vec!["row"]),
+        ]
+    );
 }

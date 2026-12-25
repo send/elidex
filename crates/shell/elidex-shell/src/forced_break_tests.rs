@@ -18,7 +18,7 @@ fn page(html: &str) -> PipelineResult {
 /// The painted text runs: number of glyphs, x, and line.
 fn runs(p: &PipelineResult) -> Vec<(usize, f32, usize)> {
     p.display_list
-        .iter()
+        .ungrouped_items()
         .filter_map(|item| match item {
             DisplayItem::Text { glyphs, .. } => {
                 let Point { x, y } = glyphs[0].position;

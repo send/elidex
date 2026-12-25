@@ -62,7 +62,9 @@ pub(super) fn layout_atomic_items(
         } = item
         {
             let mut input = crate::LayoutInput {
-                available_height_if_indefinite: known_block_size.filter(|_| !is_vertical),
+                available_height_if_indefinite: known_block_size
+                    .filter(|_| !is_vertical)
+                    .map(|size| (size, crate::SizeOrigin::Set)),
                 basis: crate::PercentageBasis::new(
                     containing_width_definite.then_some(containing.width),
                     containing.height,

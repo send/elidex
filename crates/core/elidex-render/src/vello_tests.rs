@@ -32,7 +32,6 @@ fn image_builds_scene() {
         image_width: 2,
         image_height: 2,
         pattern: crate::TilePattern::new(Rect::new(10., 20., 100., 50.), Size::ZERO, [0.; 4]),
-        opacity: 1.0,
     }]);
     build_scene(&mut scene, &dl);
     // Should not panic — smoke test.
@@ -136,7 +135,6 @@ fn image_repeat_builds_scene() {
         image_width: 2,
         image_height: 2,
         pattern: crate::TilePattern::new(Rect::new(0., 0., 50., 50.), Size::new(50., 50.), [0.; 4]),
-        opacity: 1.0,
     }]);
     build_scene(&mut scene, &dl);
 }
@@ -544,7 +542,6 @@ fn review_1316_one_pixel_image_survives_a_distant_scroll_origin() {
         image_width: 1,
         image_height: 1,
         pattern: crate::TilePattern::new(Rect::new(0., y, 1., 1.), Size::ZERO, [0.; 4]),
-        opacity: 1.,
     }]);
     let mut scene = Scene::new();
     build_scene_with_transform(
@@ -557,4 +554,119 @@ fn review_1316_one_pixel_image_survives_a_distant_scroll_origin() {
     for t in &scene.encoding().transforms {
         assert_eq!(t.matrix, [1., 0., 0., 1.]);
     }
+}
+
+/// CSS Color 4 §3.3. In the overlap the opaque blue entirely occludes
+/// red before the half-opacity group is composited onto white.
+#[test]
+fn opacity_composites_overlap_once() {
+    let fill = |x, color| DisplayItem::SolidRect {
+        rect: Rect::new(x, 0., 32., 16.),
+        color,
+    };
+    let list = DisplayList(vec![
+        DisplayItem::PushOpacity { alpha: 0.5 },
+        fill(0., CssColor::RED),
+        fill(16., CssColor::BLUE),
+        DisplayItem::PopOpacity,
+        // A single fill with intrinsic alpha in two nested groups.
+        DisplayItem::PushOpacity { alpha: 0.5 },
+        DisplayItem::PushOpacity { alpha: 0.5 },
+        DisplayItem::SolidRect {
+            rect: Rect::new(48., 0., 8., 16.),
+            color: CssColor::new(0, 0, 0, 128),
+        },
+        DisplayItem::PopOpacity,
+        DisplayItem::PopOpacity,
+    ]);
+    let Some(pixels) = readback(&list) else {
+        return;
+    };
+    let pixel = |x: usize| {
+        let start = 8 * 256 + 4 * x;
+        &pixels[start..start + 4]
+    };
+    assert_eq!(pixel(56), [255; 4]);
+    assert!((222..=224).contains(&pixel(52)[0]));
+    assert_eq!(pixel(8)[0], 255);
+    assert!((127..=128).contains(&pixel(8)[2]));
+    assert_eq!(pixel(24), pixel(40));
+    assert_eq!(pixel(24)[2], 255);
+    assert!((127..=128).contains(&pixel(24)[0]));
+    assert_eq!(pixel(24)[0], pixel(24)[1]);
+}
+
+pub(crate) fn readback(list: &DisplayList) -> Option<Vec<u8>> {
+    let instance = wgpu::Instance::default();
+    let Ok(adapter) =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+    else {
+        // Headless CI may not provide an adapter.
+        eprintln!("no adapter for the opacity readback");
+        return None;
+    };
+    let info = adapter.get_info();
+    eprintln!(
+        "opacity readback adapter: name={:?} backend={:?} device_type={:?} driver={:?}",
+        info.name, info.backend, info.device_type, info.driver
+    );
+    // #11-vello-readback-crashes-on-windows-software-adapter
+    if cfg!(windows) && info.device_type == wgpu::DeviceType::Cpu {
+        eprintln!("skipping Windows CPU readback after access violation in CI run 51799778396");
+        return None;
+    }
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+    let mut renderer = VelloRenderer::new(&device).unwrap();
+    let texture = renderer
+        .render(&device, &queue, list, 64, 16, None)
+        .unwrap();
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 256 * 16,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(256),
+                rows_per_image: None,
+            },
+        },
+        texture.size(),
+    );
+    queue.submit([encoder.finish()]);
+    let slice = buffer.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |result| result.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let pixels = slice.get_mapped_range();
+    Some(pixels.to_vec())
+}
+
+#[test]
+fn opacity_bounds_include_overflow_and_whole_device_pixels() {
+    let fill = |x| DisplayItem::SolidRect {
+        rect: Rect::new(x, 0.25, 4., 2.),
+        color: CssColor::BLACK,
+    };
+    let clip = VelloRect::new(0., 0., 60., 40.);
+    let scale = Affine::scale(2.);
+    let group = [fill(0.25), fill(25.25), DisplayItem::PopOpacity, fill(29.)];
+    assert_eq!(
+        opacity_bounds(&group, scale, clip),
+        VelloRect::new(0., 0., 59., 5.)
+    );
+    let nested = [
+        fill(0.),
+        DisplayItem::PushOpacity { alpha: 0.25 },
+        fill(100.),
+        DisplayItem::PopOpacity,
+        DisplayItem::PopOpacity,
+    ];
+    assert_eq!(opacity_bounds(&nested, scale, clip), clip);
 }

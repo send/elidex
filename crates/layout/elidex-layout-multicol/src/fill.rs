@@ -445,7 +445,9 @@ fn build_column_input<'a>(
         basis(!horizontal, column_size.height),
     );
     LayoutInput {
-        available_height_if_indefinite: height.is_none().then_some(column_size.height),
+        available_height_if_indefinite: height
+            .is_none()
+            .then_some((column_size.height, elidex_layout_block::SizeOrigin::Content)),
         basis: elidex_layout_block::PercentageBasis::new(width, height, child_flow),
         item_context: input.item_context,
         assigned: elidex_layout_block::UsedAssignment::default(),

@@ -615,7 +615,7 @@ mod tests {
             state
                 .pipeline
                 .display_list
-                .iter()
+                .ungrouped_items()
                 .find_map(|item| match item {
                     DisplayItem::SolidRect { rect, color } if *color == CssColor::RED => {
                         Some(rect.origin.y)

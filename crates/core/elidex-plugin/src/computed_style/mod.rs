@@ -97,8 +97,8 @@ pub use float_visibility::{Clear, Float, PointerEvents, VerticalAlign, Visibilit
 pub use fragmentation::{BoxDecorationBreak, BreakInsideValue, BreakValue};
 pub use grid::{
     validate_area_rectangles, AutoRepeatMode, AutoRepeatTracks, GridAutoFlow, GridLine,
-    GridTemplateAreas, GridTrackList, JustifyItems, JustifySelf, TrackBreadth, TrackSection,
-    TrackSize,
+    GridTemplateAreas, GridTrackList, JustifyItems, JustifySelf, TrackBreadth, TrackRepeat,
+    TrackSection, TrackSize,
 };
 pub use paged::{
     MarginBoxContent, NamedPageSize, PageGeometry, PageSelector, PreparedPage, PreparedPages,

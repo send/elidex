@@ -1,4 +1,5 @@
-//! `EcsDom::dispatch_event`'s take-and-restore guard.
+//! `EcsDom::dispatch_event`'s take-and-restore guard, and what reaches the slot
+//! while a `DispatcherTake` window is open.
 //!
 //! The old raw-pointer guard was undefined behaviour under Stacked Borrows.
 //! The normal runner checks only the restore behaviour; the borrow-validity
@@ -11,8 +12,8 @@ use super::*;
 
 /// Counts every dispatch.
 #[derive(Default)]
-struct CountHook {
-    count: Arc<Mutex<usize>>,
+pub(super) struct CountHook {
+    pub(super) count: Arc<Mutex<usize>>,
 }
 
 impl MutationDispatcher for CountHook {
@@ -71,8 +72,7 @@ fn dispatch_event_restores_dispatcher_and_depth_after_panic() {
     );
 }
 
-/// (w1) A window left open (take without restore) makes `fire_clone_created`
-/// assert: the event would be dropped.
+/// (w1) A clone fired inside an open window asserts: the event would be dropped.
 #[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "dispatcher is taken out")]
@@ -80,23 +80,25 @@ fn fire_clone_created_asserts_while_dispatcher_is_taken() {
     let mut dom = EcsDom::new();
     let el = dom.create_element_ownerless_fixture("div", Attributes::default());
     dom.set_mutation_dispatcher(Box::new(CountHook::default()));
-    let _window = dom.take_mutation_dispatcher();
-    dom.fire_clone_created(el, CloneScope::Subtree);
+    let mut window = DispatcherTake::open(&mut dom);
+    window.dom().fire_clone_created(el, CloneScope::Subtree);
 }
 
-/// (w2) A take that finds nothing opens no window: the unbound `EcsDom` stays a
+/// (w2) A take that finds nothing leaves the slot `Absent`: the unbound `EcsDom` stays a
 /// silent no-op.
 #[test]
 fn fire_clone_created_is_silent_after_empty_take() {
     let mut dom = EcsDom::new();
     let el = dom.create_element_ownerless_fixture("div", Attributes::default());
     dom.fire_clone_created(el, CloneScope::Subtree);
-    assert!(dom.take_mutation_dispatcher().is_none());
-    dom.fire_clone_created(el, CloneScope::Subtree);
-    assert!(!matches!(dom.dispatcher, DispatcherSlot::Taken));
+    let mut window = DispatcherTake::open(&mut dom);
+    assert!(matches!(window.dom().dispatcher, DispatcherSlot::Absent));
+    window.dom().fire_clone_created(el, CloneScope::Subtree);
+    window.close();
+    assert!(matches!(dom.dispatcher, DispatcherSlot::Absent));
 }
 
-/// (w3) Take, then restore: the window is closed and the event dispatches.
+/// (w3) After the window is closed the event dispatches.
 #[test]
 fn fire_clone_created_dispatches_after_take_and_restore() {
     let mut dom = EcsDom::new();
@@ -104,26 +106,50 @@ fn fire_clone_created_dispatches_after_take_and_restore() {
     let hook = CountHook::default();
     let count = hook.count.clone();
     dom.set_mutation_dispatcher(Box::new(hook));
-    let saved = dom.take_mutation_dispatcher().expect("installed");
-    assert!(dom.set_mutation_dispatcher(saved).is_none());
+    let mut window = DispatcherTake::open(&mut dom);
+    assert!(matches!(window.dom().dispatcher, DispatcherSlot::Taken));
+    window.close();
+    assert!(matches!(dom.dispatcher, DispatcherSlot::Installed(_)));
     dom.fire_clone_created(el, CloneScope::SelfOnly);
     assert_eq!(*count.lock().unwrap(), 1);
     assert_eq!(dom.dispatch_depth, 0);
 }
 
-/// `clear_mutation_dispatcher` closes a pending window too.
+/// Installing a dispatcher inside an open window asserts: the window's restore
+/// would displace it.
+#[cfg(debug_assertions)]
 #[test]
-fn clear_closes_a_taken_window() {
+#[should_panic(expected = "set_mutation_dispatcher inside an open DispatcherTake window")]
+fn installing_inside_a_take_window_asserts() {
+    let mut dom = EcsDom::new();
+    dom.set_mutation_dispatcher(Box::new(CountHook::default()));
+    let mut window = DispatcherTake::open(&mut dom);
+    window
+        .dom()
+        .set_mutation_dispatcher(Box::new(CountHook::default()));
+}
+
+/// `clear_mutation_dispatcher` empties the slot for the rest of the window; the
+/// close still puts the taken box back.
+#[test]
+fn clear_inside_a_take_window_is_undone_by_its_close() {
     let mut dom = EcsDom::new();
     let el = dom.create_element_ownerless_fixture("div", Attributes::default());
-    dom.set_mutation_dispatcher(Box::new(CountHook::default()));
-    let _window = dom.take_mutation_dispatcher();
-    dom.clear_mutation_dispatcher();
+    let hook = CountHook::default();
+    let count = hook.count.clone();
+    dom.set_mutation_dispatcher(Box::new(hook));
+    let mut window = DispatcherTake::open(&mut dom);
+    window.dom().clear_mutation_dispatcher();
     assert!(
-        matches!(dom.dispatcher, DispatcherSlot::Absent),
+        matches!(window.dom().dispatcher, DispatcherSlot::Absent),
         "clear must leave the slot Absent, not Taken"
     );
+    window.dom().fire_clone_created(el, CloneScope::Subtree);
+    assert_eq!(*count.lock().unwrap(), 0);
+    window.close();
+    assert!(matches!(dom.dispatcher, DispatcherSlot::Installed(_)));
     dom.fire_clone_created(el, CloneScope::Subtree);
+    assert_eq!(*count.lock().unwrap(), 1);
 }
 
 /// A clone fired from inside a dispatch is the re-entry case: the depth

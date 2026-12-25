@@ -45,6 +45,7 @@ mod slot_attachment;
 mod slot_lifetime;
 mod splice_utf16;
 mod structural_edges;
+mod teardown_window;
 mod template_owner;
 mod traversal;
 mod tree_ops;

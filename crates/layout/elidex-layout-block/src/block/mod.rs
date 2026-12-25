@@ -334,14 +334,13 @@ pub fn layout_block_inner(
     } else if children_are_block(dom, &children) {
         let child_bt_for_stack = input.break_token;
         let child_input = LayoutInput {
-            available_height_if_indefinite: if child_phys_height.is_none() {
-                if is_horizontal {
-                    assigned_block
-                } else {
-                    Some(content_inline)
-                }
-            } else {
+            available_height_if_indefinite: if child_phys_height.is_some() {
                 None
+            } else if is_horizontal {
+                let set = known_block.map(|size| (size, crate::SizeOrigin::Set));
+                set.or(assigned_block.map(|size| (size, crate::SizeOrigin::Content)))
+            } else {
+                Some((content_inline, crate::SizeOrigin::Content))
             },
             basis: crate::PercentageBasis::new(
                 child_width_definite.then_some(child_phys_width),

@@ -30,8 +30,8 @@ pub use helpers::compute_grid_intrinsic;
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
     block::{inline_geometry, AxisSizing, InlineGeometry},
-    block_pb, inline_pb, BreakTokenData, EmptyContainerParams, FormattingDispatch, LayoutInput,
-    SubgridContext, MAX_LAYOUT_DEPTH,
+    block_pb, inline_pb, BreakTokenData, EmptyContainerParams, FitTarget, FormattingDispatch,
+    LayoutInput, SubgridContext, MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
     AlignContent, AlignItems, EdgeSizes, GridAutoFlow, GridLine, GridTrackList, JustifyContent,
@@ -40,8 +40,8 @@ use elidex_plugin::{
 
 use helpers::{
     blockify_item_styles, build_track_definitions, collect_grid_items, column_contributions,
-    distribute_tracks, measure_item_content, percentage_tracks_to_auto, resolve_grid_abspos_cb,
-    row_contributions, set_row_minimums,
+    distribute_tracks, fixed_maximum, measure_item_content, percentage_tracks_to_auto,
+    resolve_grid_abspos_cb, row_contributions, set_row_minimums,
 };
 
 // ---------------------------------------------------------------------------
@@ -109,7 +109,7 @@ impl GridItem {
 // Helpers
 // ---------------------------------------------------------------------------
 
-use helpers::inherited_parent_tracks;
+use helpers::{auto_repeat_space, inherited_parent_tracks};
 
 // ---------------------------------------------------------------------------
 // Entry point
@@ -225,10 +225,19 @@ pub fn layout_grid(
         }
     }
 
-    // Column tracks expand against inline available, row tracks against block available.
-    let col_section = col_track_list.expand_with_names(container_inline_size, gap_col);
-    let row_section =
-        row_track_list.expand_with_names(block_available.unwrap_or(0.0), unsized_gap_row);
+    // A shrink-to-fit width, or a height that is no reference for percentages, comes from the
+    // content: the style decides there. A percentage limit was cyclic in that measure and has
+    // been applied to the width since, so with one the width decides.
+    let shrunk = matches!(input.assigned.fit, FitTarget::ShrinkToFit(_))
+        && !AxisSizing::new(&style, is_horizontal_wm).has_percentage_limit();
+    let inline = (!shrunk).then_some(container_inline_size);
+    let block = assigned_block.reference_or_else(|| None);
+    let repeat = |width, size, reference, pb| auto_repeat_space(&style, width, size, reference, pb);
+    let inline_edges = inline_pb(&wm, &padding, &border);
+    let col_repeat = repeat(is_horizontal_wm, inline, None, inline_edges);
+    let row_repeat = repeat(!is_horizontal_wm, block, block_reference, block_edges);
+    let col_section = col_track_list.expand_with_names(col_repeat, gap_col);
+    let row_section = row_track_list.expand_with_names(row_repeat, unsized_gap_row);
     let expanded_cols = &col_section.tracks;
     let expanded_rows = &row_section.tracks;
     // #11-intrinsic-contribution-producer: area-defined tracks are missing from the layout count.
@@ -292,6 +301,15 @@ pub fn layout_grid(
 
     let grid_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
     let item_flow = input.flow_for_children(dom, entity, &style);
+    let row_defs = build_track_definitions(expanded_rows, &style.grid_auto_rows, actual_rows);
+    let auto_row_defs = percentage_tracks_to_auto(row_defs.clone());
+    // The rows of a subgrid have the sizes of the parent's tracks, not of its own definitions.
+    let inherits_rows = inherited_parent_tracks(row_track_list, input.subgrid, false).is_some();
+    let sized_defs = block_available.map_or(&auto_row_defs, |_| &row_defs);
+    let fixed_rows: Vec<_> = sized_defs
+        .iter()
+        .map(|row| fixed_maximum(row, block_available.unwrap_or(0.0)).filter(|_| !inherits_rows))
+        .collect();
     for pass in 0..max_passes {
         // --- 8. Measure content sizes (initial layout) ---
         // Measure at inline-available width (column = inline axis).
@@ -299,6 +317,7 @@ pub fn layout_grid(
             dom,
             &mut items,
             container_inline_size,
+            (&fixed_rows, unsized_gap_row),
             item_flow,
             input,
             dispatch,
@@ -317,7 +336,7 @@ pub fn layout_grid(
                     build_track_definitions(expanded_cols, &style.grid_auto_columns, actual_cols);
                 let collapsed = collapsed_auto_fit_tracks(
                     col_track_list,
-                    container_inline_size,
+                    col_repeat,
                     gap_col,
                     &items,
                     true,
@@ -370,11 +389,9 @@ pub fn layout_grid(
             gap_row = row_gap_in(Some(content_block));
             row_positions = track::compute_track_positions(&row_tracks, gap_row);
         } else {
-            let row_defs =
-                build_track_definitions(expanded_rows, &style.grid_auto_rows, actual_rows);
             let collapsed = collapsed_auto_fit_tracks(
                 row_track_list,
-                block_available.unwrap_or(0.0),
+                row_repeat,
                 unsized_gap_row,
                 &items,
                 false,
@@ -405,7 +422,6 @@ pub fn layout_grid(
             // CSS Grid 2 §12 steps 2 and 3: find the size of the grid, then size the rows in it.
             // §7.2.1: a percentage is `auto` for the first, and resolves against that size in
             // the second.
-            let auto_row_defs = percentage_tracks_to_auto(row_defs.clone());
             let unsized_gap = row_gap_in(None);
             let natural = track::total_track_size(
                 &resolve_rows(&auto_row_defs, None, unsized_gap),
@@ -630,10 +646,10 @@ pub fn layout_grid(
 /// The tracks that `auto-fit` collapses, one flag for each of the `count` tracks of the axis:
 /// the repeated tracks that no item is placed into or spans across (CSS Grid 2 §7.2.3.2).
 ///
-/// `available` and `gap` are those that `track_list` was expanded with.
+/// `space` and `gap` are those that `track_list` was expanded with.
 fn collapsed_auto_fit_tracks(
     track_list: &GridTrackList,
-    available: f32,
+    space: elidex_plugin::TrackRepeat,
     gap: f32,
     items: &[GridItem],
     is_column: bool,
@@ -643,7 +659,7 @@ fn collapsed_auto_fit_tracks(
     if !track_list.is_auto_fit() {
         return collapsed;
     }
-    if let Some(range) = track_list.auto_repeat_range(available, gap) {
+    if let Some(range) = track_list.auto_repeat_range(space, gap) {
         collapsed[range].fill(true);
     }
     for item in items {
