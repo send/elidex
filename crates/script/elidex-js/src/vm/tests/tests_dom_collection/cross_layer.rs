@@ -182,59 +182,6 @@ fn live_collection_construction_then_dom_mutation_visible() {
 }
 
 #[test]
-fn live_collection_post_unbind_silent() {
-    // A wrapper retained across unbind() must read 0/null silently —
-    // `dom_and_collection_states_if_bound` returns None when unbound,
-    // short-circuiting reads to a safe default.
-    let mut vm = Vm::new();
-    let mut session = SessionCore::new();
-    let mut dom = EcsDom::new();
-    let doc = build_doc(&mut dom);
-
-    #[allow(unsafe_code)]
-    unsafe {
-        bind_vm(&mut vm, &mut session, &mut dom, doc);
-    }
-    vm.eval(
-        "globalThis._coll = document.getElementsByTagName('div'); \
-         var p = document.createElement('div'); document.body.appendChild(p);",
-    )
-    .unwrap();
-    let pre = vm.eval("globalThis._coll.length;").unwrap();
-    assert!(matches!(pre, JsValue::Number(n) if (n - 1.0).abs() < 1e-9));
-    vm.unbind();
-
-    // Re-bind a different DOM instance with a `<div>` already in
-    // place. If the retained wrapper accidentally reads from the
-    // new DOM, `length` would surface 1 (not 0); a fresh DOM with
-    // no matching elements would mask the bug. The mutation makes
-    // the leak observable.
-    let mut fresh_dom = EcsDom::new();
-    let fresh_root = build_doc(&mut fresh_dom);
-    let fresh_body = fresh_dom
-        .first_child_with_tag(
-            fresh_dom.first_child_with_tag(fresh_root, "html").unwrap(),
-            "body",
-        )
-        .unwrap();
-    let fresh_div = fresh_dom.create_element_ownerless_fixture("div", Attributes::default());
-    assert!(fresh_dom.append_child(fresh_body, fresh_div));
-    #[allow(unsafe_code)]
-    unsafe {
-        bind_vm(&mut vm, &mut session, &mut fresh_dom, fresh_root);
-    }
-    let result = vm
-        .eval("globalThis._coll === undefined ? 'gone' : (globalThis._coll.length === 0 ? 'silent' : 'leaked');")
-        .unwrap();
-    let JsValue::String(sid) = result else {
-        panic!("expected string, got {result:?}")
-    };
-    let out = vm.inner.strings.get_utf8(sid);
-    assert!(out == "silent" || out == "gone", "got {out}");
-    vm.unbind();
-}
-
-#[test]
 fn named_item_sees_both_ends_of_wide_collections() {
     let out = run_with_setup(
         r"

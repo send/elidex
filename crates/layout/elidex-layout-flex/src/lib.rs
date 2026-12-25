@@ -180,7 +180,8 @@ pub(crate) struct FlexItem {
     pub(crate) cross_is_own_inline: bool,
     /// Whether the item's cross-size dimension is `auto` (stretch only applies when true).
     pub(crate) cross_size_auto: bool,
-    /// A definite preferred content size lets the cross pass skip measurement.
+    /// A definite preferred content size lets the cross pass skip the measurement of an item
+    /// whose baseline is not used.
     pub(crate) preferred_cross: Option<f32>,
     /// Minimum content size on the main axis (from min-width/min-height).
     pub(crate) min_main: f32,
@@ -214,8 +215,13 @@ impl FlexItem {
             && !self.margin_cross_end_auto
     }
 
-    fn participates_in_baseline(&self) -> bool {
-        self.align == AlignItems::Baseline
+    /// Whether the item is aligned by its baseline in its line (CSS Flexbox 1 §9.4, §9.6): not
+    /// in a column, whose cross axis is not the block axis here, and not with an `auto` cross
+    /// margin, which takes the free space first. Everything that reads or needs the baseline
+    /// of an item asks this.
+    pub(crate) fn aligns_by_baseline(&self, horizontal: bool) -> bool {
+        horizontal
+            && self.align == AlignItems::Baseline
             && !self.margin_cross_start_auto
             && !self.margin_cross_end_auto
     }
@@ -250,6 +256,9 @@ pub(crate) struct FlexContext {
     pub(crate) cross_sizing: main_size::ContainerSizing,
     /// The container's own definite height (for children's percentage height resolution).
     pub(crate) resolved_height: Option<f32>,
+    /// The container's own height as the space of its items, also where it is no reference for
+    /// percentages.
+    pub(crate) known_height: Option<f32>,
     /// Gap between items on the main axis.
     pub(crate) gap_main: f32,
     /// Gap between lines on the cross axis.
@@ -328,6 +337,7 @@ pub fn layout_flex(
     let resolved_height = height.reference_or_else(|| {
         own_height.filter(|_| height_reference.is_some() || style.height.used_value(None).is_some())
     });
+    let known_height = height.known_or_else(|| own_height);
     let main_reference = if horizontal {
         resolved_width
     } else {
@@ -381,6 +391,7 @@ pub fn layout_flex(
                 margin,
                 layout_generation: input.layout_generation,
             },
+            input.placement(),
         );
         return elidex_layout_block::LayoutOutcome {
             natural_block_size: style.writing_mode.is_horizontal().then_some(0.0),
@@ -422,6 +433,7 @@ pub fn layout_flex(
         main_sizing,
         cross_sizing,
         resolved_height,
+        known_height,
         gap_main,
         gap_cross,
         css_direction: style.direction,
@@ -512,13 +524,10 @@ pub fn layout_flex(
     } else if !items.is_empty() {
         // Fallback: first item's own baseline.
         let first_item = &items[0];
-        dom.world()
-            .get::<&LayoutBox>(first_item.entity)
-            .ok()
-            .and_then(|lb| {
-                lb.first_baseline
-                    .map(|bl| lb.content.origin.y - ctx.content_origin.y + bl)
-            })
+        dom.output::<LayoutBox>(first_item.entity).and_then(|lb| {
+            lb.first_baseline
+                .map(|bl| lb.content.origin.y - ctx.content_origin.y + bl)
+        })
     } else {
         None
     };
@@ -543,7 +552,7 @@ pub fn layout_flex(
         first_baseline,
         layout_generation: 0,
     };
-    dom.set_layout_box(entity, lb.clone());
+    dom.put_output(entity, lb.clone(), input.placement());
 
     // Layout positioned descendants owned by this containing block.
     // CSS Flexbox §4.1: the flex container establishes a CB for absolute children

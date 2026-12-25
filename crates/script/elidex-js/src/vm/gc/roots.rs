@@ -34,18 +34,18 @@ pub(super) struct GcRoots<'a> {
     /// moved the storage to this dedicated stack.
     pub(super) saved_completion_stack: &'a [JsValue],
     pub(super) current_exception: JsValue,
-    pub(super) proto_roots: [Option<ObjectId>; 246],
+    pub(super) proto_roots: [Option<ObjectId>; 247],
     pub(super) regexp_protocols: &'a [Option<ObjectId>],
     pub(super) regexp_flag_getters: &'a [Option<ObjectId>],
     /// Per-subclass TypedArray prototype slots, addressed by
-    /// [`super::super::value::ElementKind::index`].  Held as a borrowed
+    /// `super::super::value::element_kind_index` (engine-only).  Held as a borrowed
     /// slice rather than inlined into `proto_roots` so all eleven
     /// subclass entries fold into a single iter step in the mark
     /// phase (SP14).  Empty in non-engine builds.
     pub(super) subclass_array_proto_roots: &'a [Option<ObjectId>],
     /// Per-subclass TypedArray constructor slots, parallel to
     /// [`Self::subclass_array_proto_roots`] and addressed by the
-    /// same [`super::super::value::ElementKind::index`].  Strong roots
+    /// same `super::super::value::element_kind_index` (engine-only).  Strong roots
     /// because `super::super::VmInner::subclass_array_ctors` (engine-only) holds
     /// these `ObjectId`s for the static `%TypedArray%.of` /
     /// `.from` reverse-lookup; without GC marking, severing the

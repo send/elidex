@@ -239,26 +239,6 @@ impl VmInner {
     }
 }
 
-/// Whether a URL denotes a secure context (WHATWG HTML §8.1.3.5 / W3C Secure
-/// Contexts — the "potentially trustworthy URL" essence): HTTPS / WSS, `file:`,
-/// or a loopback host. The main-side `Worker` constructor applies this to the
-/// **creator's** URL to derive the worker's inherited secure-context flag.
-pub(in crate::vm) fn url_is_secure_context(url: &url::Url) -> bool {
-    matches!(url.scheme(), "https" | "wss" | "file") || host_is_loopback(url)
-}
-
-/// Whether `url`'s host is loopback per W3C Secure Contexts "is origin
-/// potentially trustworthy": the entire `127.0.0.0/8` block, IPv6 `::1`, the
-/// `localhost` domain, or any `*.localhost` subdomain.
-fn host_is_loopback(url: &url::Url) -> bool {
-    match url.host() {
-        Some(url::Host::Ipv4(ip)) => ip.octets()[0] == 127,
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-        Some(url::Host::Domain(host)) => host == "localhost" || host.ends_with(".localhost"),
-        None => false,
-    }
-}
-
 impl VmInner {
     /// Deliver an inbound `postMessage` from the parent to the worker scope
     /// (WHATWG HTML §10.2.1.2 step "fire an event named `message`"). Resolves
@@ -448,13 +428,8 @@ pub(in crate::vm) fn native_import_scripts(
             ))
         }
     };
-    // The worker's own origin + an explicit `SameOrigin` request mode gate
-    // cookie attachment and reject cross-origin imports at the broker (WHATWG
-    // HTML §10.3.1). Without these the request would default to `origin = None`
-    // (cookies attach unconditionally) + `NoCors` (CORS bypass), and a
-    // `{ credentials: 'include' }` worker could leak cookies cross-origin.
-    // Cross-origin classic `importScripts` (no-cors) is intentionally
-    // restricted to this PR's same-origin scope.
+    // Elidex restricts importScripts to same-origin URLs throughout.
+    // HTML, fetch a classic worker-imported script, permits no-cors.
     let worker_origin = elidex_plugin::SecurityOrigin::from_url(&base);
     // HTML, fetch a classic worker-imported script, step 7. Keep transport
     // details and the final URL out of the exception visible to script.

@@ -91,6 +91,7 @@ native-ctor-guard-trip-wire.sh
 wasm-runtime-trip-wire.sh
 wasm-vm-trip-wire.sh
 webref-generic-core-trip-wire.sh
+world-binding-trip-wire.sh
 "
 
 # Guard the guard: an emptied REQUIRED_WIRES would make every check below vacuous.

@@ -1741,6 +1741,7 @@ dependencies = [
  "cbc",
  "crypto-bigint",
  "ecdsa",
+ "elidex-serialized-value",
  "elliptic-curve",
  "ghash",
  "hkdf",
@@ -2085,6 +2086,7 @@ dependencies = [
  "elidex-net",
  "elidex-plugin",
  "elidex-script-session",
+ "elidex-serialized-value",
  "elidex-storage-core",
  "elidex-wasm-runtime",
  "elidex-web-canvas",
@@ -2096,6 +2098,7 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "regress",
+ "static_assertions",
  "unicode-ident",
  "url",
  "uuid",
@@ -2287,6 +2290,13 @@ dependencies = [
  "elidex-storage-core",
  "hecs",
  "url",
+]
+
+[[package]]
+name = "elidex-serialized-value"
+version = "0.1.0"
+dependencies = [
+ "static_assertions",
 ]
 
 [[package]]

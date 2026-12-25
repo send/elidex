@@ -19,6 +19,16 @@ static NEXT_LISTENER_ID: AtomicU64 = AtomicU64::new(1);
 pub struct ListenerId(u64);
 
 impl ListenerId {
+    // Never wrap: the VM may still have a removal notice for an older ID.
+    // Relaxed ordering suffices because only uniqueness matters here.
+    fn fresh() -> Self {
+        Self(
+            NEXT_LISTENER_ID
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+                .expect("listener IDs exhausted"),
+        )
+    }
+
     /// Extract the raw `u64` value.
     #[must_use]
     pub fn to_raw(self) -> u64 {
@@ -56,15 +66,6 @@ pub enum ListenerKind {
     EventHandler {
         /// Inline source awaiting lazy compile, or `None`.
         uncompiled: Option<UncompiledHandler>,
-        /// `true` once the content attribute that sourced this handler is
-        /// removed (`removeAttribute('onclick')`) — the handler value is
-        /// null (WHATWG HTML §8.1.8.1). The compiled callable may still
-        /// sit in the engine's listener store (the engine-independent
-        /// consumer cannot reach it); the VM-side getter/dispatch observe
-        /// this flag, drop that stale callable, and treat the handler as
-        /// null. Reset to `false` when a fresh value is assigned (inline
-        /// source set, or IDL setter).
-        cleared: bool,
     },
 }
 
@@ -152,7 +153,7 @@ impl EventListeners {
         once: bool,
         passive: bool,
     ) -> ListenerId {
-        let id = ListenerId(NEXT_LISTENER_ID.fetch_add(1, Ordering::Relaxed));
+        let id = ListenerId::fresh();
         self.entries.push(ListenerEntry::normal(
             id,
             event_type.into(),
@@ -170,17 +171,14 @@ impl EventListeners {
     /// `None` (IDL setter path) and is populated via [`Self::set_uncompiled`]
     /// for inline content-attribute handlers.
     pub fn add_event_handler(&mut self, event_type: impl Into<String>) -> ListenerId {
-        let id = ListenerId(NEXT_LISTENER_ID.fetch_add(1, Ordering::Relaxed));
+        let id = ListenerId::fresh();
         self.entries.push(ListenerEntry {
             id,
             event_type: event_type.into(),
             capture: false,
             once: false,
             passive: false,
-            kind: ListenerKind::EventHandler {
-                uncompiled: None,
-                cleared: false,
-            },
+            kind: ListenerKind::EventHandler { uncompiled: None },
         });
         id
     }
@@ -192,29 +190,26 @@ impl EventListeners {
     /// independent single source of truth (no VM-side reverse map).
     #[must_use]
     pub fn find_event_handler(&self, event_type: &str) -> Option<ListenerId> {
-        self.entries
-            .iter()
-            .find(|e| {
-                e.event_type == event_type && matches!(e.kind, ListenerKind::EventHandler { .. })
-            })
-            .map(|e| e.id)
+        self.handler_index(event_type)
+            .map(|index| self.entries[index].id)
+    }
+
+    fn handler_index(&self, event_type: &str) -> Option<usize> {
+        self.entries.iter().position(|entry| {
+            entry.event_type == event_type
+                && matches!(entry.kind, ListenerKind::EventHandler { .. })
+        })
     }
 
     /// Set the uncompiled inline source for an event-handler listener
-    /// (content-attribute write path). Resets the `cleared` flag — a fresh
-    /// inline value reactivates the handler. No-op if `id` is absent or not
+    /// (content-attribute write path). No-op if `id` is absent or not
     /// an event-handler listener.
     pub fn set_uncompiled(&mut self, id: ListenerId, source: impl Into<elidex_plugin::DomString>) {
         if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
-            if let ListenerKind::EventHandler {
-                uncompiled,
-                cleared,
-            } = &mut entry.kind
-            {
+            if let ListenerKind::EventHandler { uncompiled } = &mut entry.kind {
                 *uncompiled = Some(UncompiledHandler {
                     source: source.into(),
                 });
-                *cleared = false;
             }
         }
     }
@@ -231,48 +226,17 @@ impl EventListeners {
         }
     }
 
-    /// Clear an event-handler listener's uncompiled source without
-    /// returning it, and mark the handler as **not** cleared (IDL setter /
-    /// null-clear path: a fresh value supersedes any pending inline source
-    /// and the IDL surface owns the value).
+    /// An IDL write supersedes a pending inline source.
     pub fn clear_uncompiled(&mut self, id: ListenerId) {
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
-            if let ListenerKind::EventHandler {
-                uncompiled,
-                cleared,
-            } = &mut entry.kind
-            {
-                *uncompiled = None;
-                *cleared = false;
-            }
-        }
+        let _ = self.take_uncompiled(id);
     }
 
-    /// Mark an event-handler listener as cleared by content-attribute
-    /// removal (`removeAttribute('onclick')`, WHATWG HTML §8.1.8.1): drop
-    /// the pending inline source and flag it so the VM-side getter/dispatch
-    /// drop any stale compiled callable and treat the handler as null.
-    pub fn mark_cleared(&mut self, id: ListenerId) {
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
-            if let ListenerKind::EventHandler {
-                uncompiled,
-                cleared,
-            } = &mut entry.kind
-            {
-                *uncompiled = None;
-                *cleared = true;
-            }
-        }
-    }
-
-    /// Whether an event-handler listener was cleared by content-attribute
-    /// removal (and so reads as null until reactivated).
-    #[must_use]
-    pub fn is_handler_cleared(&self, id: ListenerId) -> bool {
-        self.entries
-            .iter()
-            .find(|e| e.id == id)
-            .is_some_and(|e| matches!(e.kind, ListenerKind::EventHandler { cleared: true, .. }))
+    /// HTML §8.1.8.1 *deactivate an event handler*, steps 3–6. Drop the
+    /// entry, including any raw source. The engine retires the stored value
+    /// by ID. Replacing a non-null value never comes through this operation.
+    pub fn deactivate_handler(&mut self, event_type: &str) -> Option<ListenerId> {
+        let index = self.handler_index(event_type)?;
+        Some(self.entries.remove(index).id)
     }
 
     /// Read an event-handler listener's pending uncompiled source
@@ -461,6 +425,18 @@ mod tests {
         assert_ne!(handler, normal);
         // Different event type → no match.
         assert_eq!(listeners.find_event_handler("keydown"), None);
+    }
+
+    #[test]
+    fn deactivate_never_reuses_a_listener_id_or_removes_an_ordinary_listener() {
+        let mut listeners = EventListeners::new();
+        let first = listeners.add_event_handler("click");
+        let normal = listeners.add("click", false);
+        assert_eq!(listeners.deactivate_handler("click"), Some(first));
+        assert_eq!(listeners.deactivate_handler("click"), None);
+        let next = listeners.add_event_handler("click");
+        assert_ne!(first, next);
+        assert_eq!(listeners.matching("click", false), vec![normal, next]);
     }
 
     #[test]

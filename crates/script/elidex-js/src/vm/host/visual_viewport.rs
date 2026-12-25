@@ -75,22 +75,10 @@
 //! no per-origin / per-document state to scrub. A script that retains the object
 //! across an actual navigation still reads the current `ViewportState` (it does
 //! not become the §12.1 not-fully-active `0` object for its old associated
-//! document) — resetting wrapper identity on a cross-DOM navigation is the
-//! world-id discriminator's job (`#11-wrapper-cache-cross-dom-discriminator`),
-//! shared by every payload-free cached singleton, not a VisualViewport-only
-//! patch. That same deferral covers a script-registered `resize` listener
-//! surviving a navigation: this is the SAME engine-wide leak
-//! `window.addEventListener('resize', …)` already has — the Window global's
-//! `ObjectId` is realm-stable across the rebind and `vm_event_listeners` is
-//! GC-pruned-only, never cleared on unbind — so it is not a VisualViewport
-//! outlier, and the engine-wide navigation listener-scrub (gated on S5-6, the
-//! flip that first drives the producer in production) lands it for the whole
-//! stable-identity-global family at once (Codex R6-A). The brand is
-//! payload-free; GC has nothing to trace or prune.
-//! ⚠ SUPERSEDED 2026-06-30: world_id retracted → agent-scoped EcsDom World
-//! (PR #434 `docs/plans/2026-06-agent-scoped-ecsdom-world.md` §6); interim form
-//! unchanged until B1. (The S5-6-gated navigation listener-scrub framing above
-//! is RETRACTED too — the flip is cross-DOM-neutral, PR #434 §6.2.)
+//! document). The singleton and its listeners survive brackets because the
+//! document continues; a new document in another World has a new `Vm` (the
+//! wrapper-lifetime taxonomy in `vm/lifecycle.rs`). The brand is payload-free;
+//! GC has nothing to trace or prune.
 
 #![cfg(feature = "engine")]
 
@@ -225,12 +213,9 @@ impl VmInner {
     /// `window.resize` handler can defer until AFTER the shell pushed the new
     /// size, self-cancelling the producer diff (Codex R6-D). Seeded once: the
     /// prior survives `unbind` (the BATCH-BIND model), so subsequent binds skip
-    /// it and only the per-turn producer advances it. A cross-navigation re-seed
-    /// is the deferred world-id discriminator's job
-    /// (`#11-wrapper-cache-cross-dom-discriminator`).
-    /// ⚠ SUPERSEDED 2026-06-30: world_id retracted → agent-scoped EcsDom World
-    /// (PR #434 `docs/plans/2026-06-agent-scoped-ecsdom-world.md` §6); interim
-    /// form unchanged until B1.
+    /// it and only the per-turn producer advances it. A new document in
+    /// another World has a new `Vm`, so it is seeded anew there (the
+    /// wrapper-lifetime taxonomy in `vm/lifecycle.rs`).
     pub(in crate::vm) fn seed_visual_viewport_baseline_if_unseeded(&mut self) {
         if self.visual_viewport_delivered.is_none() {
             self.visual_viewport_delivered = Some(current_vv_size(self));

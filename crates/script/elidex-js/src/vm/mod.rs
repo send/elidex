@@ -121,6 +121,8 @@ use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
 use frame::CallFrame;
 use pools::{BigIntPool, StringPool};
+#[cfg(feature = "engine")]
+use value::ElementKindExt;
 use value::{
     JsValue, NativeContext, NativeFunction, Object, ObjectId, StringId, SymbolId, SymbolRecord,
     VmError,
@@ -265,8 +267,8 @@ pub(crate) struct VmInner {
     pub(crate) regexp_exec: Option<ObjectId>,
     // Keep the original flags accessor identities live even after replacement.
     pub(crate) regexp_flag_getters: [Option<ObjectId>; 9],
-    // Original match, search, replace and species getter, even after a slot rewrite.
-    pub(crate) regexp_protocols: [Option<ObjectId>; 4],
+    // Original match, search, replace, matchAll, split and species getter, even after a slot rewrite.
+    pub(crate) regexp_protocols: [Option<ObjectId>; 6],
     pub(crate) regexp_initial_shape: Option<shape::ShapeId>,
     pub(crate) map_iterator_prototype: Option<ObjectId>,
     pub(crate) set_iterator_prototype: Option<ObjectId>,
@@ -281,6 +283,7 @@ pub(crate) struct VmInner {
     pub(crate) array_iterator_prototype: Option<ObjectId>,
     /// Shared prototype for string iterator objects (next + @@iterator).
     pub(crate) string_iterator_prototype: Option<ObjectId>,
+    pub(crate) regexp_iterator_prototype: Option<ObjectId>,
     /// The global object (`globalThis`). Used for `this` coercion in
     /// non-strict functions (§10.2.1.2).
     pub(crate) global_object: ObjectId,
@@ -365,8 +368,8 @@ pub(crate) struct VmInner {
     /// accessor replacing the boa runtime's `ConsoleOutput` capture); oldest
     /// entries drop first once [`natives::CONSOLE_CAPTURE_LIMIT`] is reached.
     ///
-    /// **Deliberately NOT cleared on [`Vm::unbind`]** (unlike the cross-DOM
-    /// identity caches unbind clears): under the batch-bind model, `unbind`
+    /// **Deliberately NOT cleared on [`Vm::unbind`]** (unlike the identity
+    /// caches unbind clears): under the batch-bind model, `unbind`
     /// closes every batch bracket — a per-TURN boundary, not a navigation —
     /// and the B26 oracle reads the buffer AFTER the bracket closes (the
     /// same drain-after-bracket standing as the S5-6a `pending_*` queues).
@@ -820,12 +823,9 @@ pub(crate) struct VmInner {
     /// **survives `Vm::unbind`**: `unbind` closes every batch (BATCH-BIND model),
     /// not only a navigation, so clearing here would break `screen === screen`
     /// across batches; `Screen` is a payload-free device-fact reader with no
-    /// per-origin / per-document state to scrub. Cross-DOM identity reset on a
-    /// navigation is the world-id discriminator's job
-    /// (`#11-wrapper-cache-cross-dom-discriminator`). S5-2.
-    /// ⚠ SUPERSEDED 2026-06-30: world_id retracted → agent-scoped EcsDom World
-    /// (PR #434 `docs/plans/2026-06-agent-scoped-ecsdom-world.md` §6); interim
-    /// form unchanged until B1.
+    /// per-origin / per-document state to scrub. It survives brackets because
+    /// the document continues; a new document in another World has a new `Vm`
+    /// (the wrapper-lifetime taxonomy in `vm/lifecycle.rs`). S5-2.
     #[cfg(feature = "engine")]
     pub(crate) screen_instance: Option<ObjectId>,
     /// The `Location` object the Window's `location` getter returns. A realm
@@ -853,12 +853,10 @@ pub(crate) struct VmInner {
     /// here would break `visualViewport === visualViewport` across batches AND
     /// drop a `resize` listener registered in an earlier batch (the next
     /// frame-drain producer would fire at a fresh, listener-less singleton — Codex
-    /// R4-B). Payload-free device-fact reader, no per-origin / per-document state;
-    /// cross-DOM reset on a navigation is world-id's job
-    /// (`#11-wrapper-cache-cross-dom-discriminator`). S5-2.
-    /// ⚠ SUPERSEDED 2026-06-30: world_id retracted → agent-scoped EcsDom World
-    /// (PR #434 `docs/plans/2026-06-agent-scoped-ecsdom-world.md` §6); interim
-    /// form unchanged until B1.
+    /// R4-B). Payload-free device-fact reader, no per-origin / per-document state:
+    /// it survives brackets because the document continues; a new document in
+    /// another World has a new `Vm` (the wrapper-lifetime taxonomy in
+    /// `vm/lifecycle.rs`). S5-2.
     #[cfg(feature = "engine")]
     pub(crate) visual_viewport_instance: Option<ObjectId>,
     /// The size prior the `VisualViewport` event producer
@@ -1410,9 +1408,9 @@ pub(crate) struct VmInner {
     /// binds to no DOM entity / browsing-context resource), matching
     /// `abort_signal_states`; but a survivor belongs to its creating
     /// document, so `deliver_media_query_changes` filters by the entry's
-    /// `document` `Entity` (NOT `bind_epoch` — a per-batch counter under the
-    /// BATCH-BIND model; Codex R2) — a retained MQL is inert for a *foreign*
-    /// document's report-changes pass.
+    /// `document` `Entity` (the document `Entity` is the per-document identity;
+    /// a bracket ending is not a document change) — a retained MQL is inert
+    /// for a *foreign* document's report-changes pass.
     #[cfg(feature = "engine")]
     pub(crate) media_query_list_registry: HashMap<ObjectId, host::media_query::MediaQueryEntry>,
     /// Monotonic source for [`MediaQueryEntry::seq`](host::media_query::MediaQueryEntry::seq) — the recycle-immune
@@ -1637,7 +1635,9 @@ pub(crate) struct VmInner {
     /// GC contract: the trace step fans out via the wrappers and
     /// any blob `ObjectId`s on file entries.  `Vm::unbind` clears
     /// the map because `drag_image_entity` is cross-DOM.  Sweep
-    /// tail prunes entries whose key was collected.
+    /// tail prunes entries whose key was collected.  (No bind reaches another
+    /// DOM since `WorldBinding`; child C3 of
+    /// `#11-unbind-clears-held-object-state` removes this clear.)
     #[cfg(feature = "engine")]
     pub(crate) data_transfer_states: HashMap<ObjectId, host::events_modern::DataTransferState>,
     /// Per-`Touch` instance state (Touch Events §3).  Keyed by the
@@ -1752,7 +1752,7 @@ pub(crate) struct VmInner {
     /// no shared mutability needed inside `body_data`).  Cross-
     /// subsystem callers that need to ferry bytes across an
     /// ownership boundary (`fetch` HTTP handoff,
-    /// `body_mixin::take_body_bytes`, `structured_clone`,
+    /// `body_mixin::take_body_bytes`, `serialized_value`,
     /// `array_buffer::array_buffer_view_bytes`) take an owned
     /// snapshot at the boundary — by `clone`, `remove`, or
     /// sub-range `to_vec` depending on whether the consumer is
@@ -1894,7 +1894,10 @@ pub(crate) struct VmInner {
     /// alive as the host object).  Sweep tail prunes entries whose
     /// ArrayBuffer key was collected.  Cleared on `Vm::unbind`
     /// (keyed by per-VM identity-handle ArrayBuffer ObjectIds —
-    /// cross-DOM rebind invalidates).
+    /// cross-DOM rebind invalidates.  No bind reaches another DOM since
+    /// `WorldBinding`; PR-0b of
+    /// `#11-wasm-objects-lose-storage-across-bind-brackets` removes this
+    /// clear.)
     #[cfg(feature = "engine")]
     pub(crate) wasm_backed_buffers: HashMap<ObjectId, ObjectId>,
     /// Lazily-initialized engine-bridge `WasmRuntime` singleton (slot
@@ -1995,7 +1998,7 @@ pub(crate) struct VmInner {
     #[cfg(feature = "engine")]
     pub(crate) data_view_prototype: Option<ObjectId>,
     /// Per-subclass TypedArray prototypes (ECMA-262 §23.2.7), addressed
-    /// by [`value::ElementKind::index`].  Each entry chains to
+    /// by [`value::element_kind_index`].  Each entry chains to
     /// [`Self::typed_array_prototype`].  Slots stay `None` until
     /// `register_typed_array_subclass()` runs for the corresponding
     /// [`value::ElementKind`] during `register_globals()`.  Stored
@@ -2006,7 +2009,7 @@ pub(crate) struct VmInner {
     pub(crate) subclass_array_prototypes: [Option<ObjectId>; value::ElementKind::COUNT],
     /// Per-subclass TypedArray constructors (ECMA-262 §23.2.6), parallel
     /// to [`Self::subclass_array_prototypes`] and addressed by the
-    /// same [`value::ElementKind::index`].  Reverse mapping
+    /// same [`value::element_kind_index`].  Reverse mapping
     /// (`ctor ObjectId → ElementKind`) supports the static
     /// `%TypedArray%.of` / `%TypedArray%.from` natives, which
     /// inspect `this` (the calling subclass ctor) to decide which
@@ -2283,6 +2286,9 @@ pub(crate) struct VmInner {
     /// GC contract: trace marks handlers / listeners / result / error /
     /// source / transaction; sweep prunes dead keys; cleared on
     /// [`Vm::unbind`] (handler `ObjectId`s are cross-DOM-aliasing).
+    /// (No bind reaches another DOM since `WorldBinding`; PR-0b of
+    /// `#11-wasm-objects-lose-storage-across-bind-brackets` removes this
+    /// clear.)
     #[cfg(feature = "engine")]
     pub(crate) idb_request_states: HashMap<ObjectId, host::indexeddb::IdbRequestState>,
     /// At least the number of entries of `idb_request_states` that have a
@@ -2775,6 +2781,11 @@ pub(crate) struct VmInner {
 /// survive between evaluations.
 pub struct Vm {
     pub(crate) inner: VmInner,
+    /// The `EcsDom` World this Vm belongs to (VM-defined), claimed at the
+    /// first bind.  A field of `Vm`, so that neither a replacement of the host
+    /// state nor a native, which reaches `VmInner` only, can unset it.
+    #[cfg(feature = "engine")]
+    world_binding: elidex_ecs::WorldBinding,
 }
 
 // `Vm::new` lives in `vm/init.rs` — split out so this file stays

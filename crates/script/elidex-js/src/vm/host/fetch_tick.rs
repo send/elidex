@@ -451,11 +451,16 @@ impl VmInner {
                     response.status,
                     &response.headers,
                     response.is_redirect_tainted,
-                    response.credentialed_network,
+                    cors_meta.credentials == super::request_response::RequestCredentials::Include,
                 );
                 match outcome {
                     CorsOutcome::Ok(classification) => {
-                        let resp_id = create_response_from_net(&mut g, response, classification);
+                        let resp_id = create_response_from_net(
+                            &mut g,
+                            response,
+                            classification,
+                            cors_meta.credentials,
+                        );
                         resolve_promise_sync(&mut g, promise, JsValue::Object(resp_id));
                     }
                     CorsOutcome::NetworkError => {
@@ -517,7 +522,6 @@ mod tests {
             version: HttpVersion::H1,
             url_list: vec![parsed],
             is_redirect_tainted: false,
-            credentialed_network: false,
         }
     }
 

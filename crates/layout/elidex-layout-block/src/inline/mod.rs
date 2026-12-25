@@ -21,7 +21,7 @@ mod whitespace;
 
 use std::collections::HashMap;
 
-use elidex_ecs::{ColumnFlowSlice, EcsDom, Entity, InColumn, InlineFlow, InlineFlowRun};
+use elidex_ecs::{ColumnFlowSlice, EcsDom, Entity, InColumn, InlineFlow, InlineFlowRun, Placement};
 use elidex_plugin::Point;
 // Kept as its own statement: the C-3a LayoutBox reader-audit allowlist tracks this
 // line verbatim, so folding the other test-only re-exports into it would show up as
@@ -133,6 +133,7 @@ pub fn layout_inline_context(
         Some(containing_inline_size),
         parent_entity,
         None,
+        None,
         content_origin,
         env,
         None,
@@ -143,7 +144,8 @@ pub fn layout_inline_context(
 ///
 /// `inline_reference` is the inline size of the container if it is definite, for percentages
 /// of the margins and padding of inline boxes. `containing_block_size` is its block size if
-/// that is definite, for percentages of the atomic inline-level boxes.
+/// that is definite, for percentages of the atomic inline-level boxes. `known_block_size` is
+/// that size also where it is not definite, for the space of those boxes.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn layout_inline_context_fragmented(
     dom: &mut EcsDom,
@@ -152,6 +154,7 @@ pub fn layout_inline_context_fragmented(
     inline_reference: Option<f32>,
     parent_entity: Entity,
     containing_block_size: Option<f32>,
+    known_block_size: Option<f32>,
     content_origin: Point,
     env: &crate::LayoutEnv<'_>,
     frag_constraint: Option<&InlineFragConstraint>,
@@ -171,7 +174,7 @@ pub fn layout_inline_context_fragmented(
     // which also serves callers that only read.
     if !env.is_probe {
         for &child in &candidate_keys {
-            let _ = dom.world_mut().remove_one::<InColumn>(child);
+            dom.take_output::<InColumn>(child, env.placement());
         }
     }
     let progress = frag_constraint.and_then(|c| c.progress.as_ref());
@@ -186,8 +189,8 @@ pub fn layout_inline_context_fragmented(
     // entity that could have been a run-start key in a prior pass (§ reconcile).
     let no_persisted: std::collections::HashSet<Entity> = std::collections::HashSet::new();
     if items.is_empty() {
-        clear_inline_flows(dom, &candidate_keys, &no_persisted);
-        let _ = dom.world_mut().remove_one::<ColumnFlowSlice>(parent_entity);
+        clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
+        dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
         return InlineLayoutResult {
             height: 0.0,
             static_positions: HashMap::new(),
@@ -210,6 +213,7 @@ pub fn layout_inline_context_fragmented(
         &mut items,
         containing_inline_size,
         containing_block_size,
+        known_block_size,
         content_origin,
         env,
         flow,
@@ -227,8 +231,8 @@ pub fn layout_inline_context_fragmented(
             InlineItem::Atomic { .. } | InlineItem::Placeholder(_) => false,
         });
         if !any_font && !items.iter().any(|i| matches!(i, InlineItem::Atomic { .. })) {
-            clear_inline_flows(dom, &candidate_keys, &no_persisted);
-            let _ = dom.world_mut().remove_one::<ColumnFlowSlice>(parent_entity);
+            clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
+            dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
             return InlineLayoutResult {
                 height: 0.0,
                 static_positions: HashMap::new(),
@@ -278,7 +282,7 @@ pub fn layout_inline_context_fragmented(
             .is_some_and(|p| p.contains(parent_entity, items[index].source().0, start));
         if skipped {
             if let InlineItem::Text(run) = &items[index] {
-                begun.insert(run.entity);
+                begun.insert(run.box_element);
             }
         }
         !skipped
@@ -426,6 +430,7 @@ pub fn layout_inline_context_fragmented(
         env.layout_generation,
         &unoffset_origins,
         &begun,
+        env.placement(),
         laid_out.as_mut(),
     );
 
@@ -529,7 +534,9 @@ fn reposition_atomic_box(
     }
     let children = dom.composed_children(atomic);
     crate::block::shift_descendants(dom, &children, delta, is_probe);
-    if let Some(mut lb) = dom.layout_box_mut(atomic) {
+    if let Some(mut lb) =
+        dom.output_mut::<elidex_plugin::LayoutBox>(atomic, Placement::from_probe(is_probe))
+    {
         lb.content.origin += delta;
     }
 }
@@ -597,10 +604,11 @@ fn clear_inline_flows(
     dom: &mut EcsDom,
     candidates: &[Entity],
     persisted: &std::collections::HashSet<Entity>,
+    placement: Placement,
 ) {
     for &c in candidates {
         if !persisted.contains(&c) {
-            let _ = dom.world_mut().remove_one::<InlineFlow>(c);
+            dom.take_output::<InlineFlow>(c, placement);
         }
     }
 }

@@ -14,6 +14,14 @@ use elidex_script_session::ListenerId;
 use std::collections::HashMap;
 
 impl HostData {
+    /// Handler entries never have an AbortSignal back-reference. An ID cannot
+    /// be reused, even if another write has already reactivated the handler.
+    pub(crate) fn retire_removed_handlers(&mut self) {
+        for id in self.handler_removals.take() {
+            self.listener_store.remove(&id);
+        }
+    }
+
     /// # Panics
     ///
     /// Panics if the `ListenerId` is already registered.  `ListenerId`
@@ -23,6 +31,7 @@ impl HostData {
     /// use-after-free if any JS-side reference to the old listener
     /// still exists.  Enforced in release too.
     pub fn store_listener(&mut self, id: ListenerId, func: ObjectId) {
+        self.retire_removed_handlers();
         let prev = self.listener_store.insert(id, func);
         assert!(prev.is_none(), "duplicate ListenerId {id:?}");
     }

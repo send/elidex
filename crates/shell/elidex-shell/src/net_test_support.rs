@@ -74,7 +74,18 @@ pub(crate) fn page_with_headers(
     headers: &[(&str, &str)],
     html: &'static str,
 ) -> Rc<NetworkHandle> {
+    status_handle(200, url, headers, html)
+}
+
+/// A mock handle that answers `url` once with `status`, these header lines and `html`.
+pub(crate) fn status_handle(
+    status: u16,
+    url: &url::Url,
+    headers: &[(&str, &str)],
+    html: &'static str,
+) -> Rc<NetworkHandle> {
     let mut response = html_response(std::slice::from_ref(url), html);
+    response.status = status;
     response.headers.extend(
         headers
             .iter()
@@ -99,7 +110,6 @@ fn html_response(chain: &[url::Url], html: &'static str) -> elidex_net::Response
         version: elidex_net::HttpVersion::H1,
         url_list: chain.to_vec(),
         is_redirect_tainted: false,
-        credentialed_network: false,
     }
 }
 

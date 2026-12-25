@@ -127,6 +127,8 @@ fn obtain_sw_source(script_url: &url::Url, handle: &NetworkHandle) -> Result<Str
         origin: Some(elidex_plugin::SecurityOrigin::from_url(script_url)),
         credentials: CredentialsMode::SameOrigin,
         mode: elidex_net::RequestMode::SameOrigin,
+        // Service Workers, Update, perform the fetch for the top-level script.
+        redirect: elidex_net::RedirectMode::Error,
         headers: vec![("Service-Worker".to_string(), "script".to_string())],
         ..Default::default()
     };
@@ -481,4 +483,15 @@ fn drain_sw_outgoing(vm: &mut Vm, channel: &SwChannel) {
     for msg in std::mem::take(&mut vm.inner.sw_outgoing) {
         let _ = channel.send(msg);
     }
+}
+
+#[test]
+fn fetch_redirect_service_worker_update() {
+    let url = url::Url::parse("https://example.test/sw.js").unwrap();
+    let handle =
+        NetworkHandle::mock_with_responses(vec![(url.clone(), Err("network error".into()))]);
+    assert!(obtain_sw_source(&url, &handle).is_err());
+    let requests = handle.drain_recorded_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].redirect, elidex_net::RedirectMode::Error);
 }

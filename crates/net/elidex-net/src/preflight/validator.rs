@@ -46,18 +46,12 @@ pub fn validate_preflight_response(
     // ACAM headers).
     let allow_methods_raw =
         extract_single_header_or_fail_closed(&resp.headers, "access-control-allow-methods")?;
-    let allowed_methods = parse_method_list(allow_methods_raw.as_deref(), credentialed)?;
-    method_must_be_allowed(&orig.method, allowed_methods.as_ref())?;
-
     // ACAH check (allowed headers).  Same duplicate-fail-closed
     // semantics — duplicate ACAH must not silently fall through
     // to an empty list when only safelisted-author headers are
     // present (Copilot R5 PR #134).
     let allow_headers_raw =
         extract_single_header_or_fail_closed(&resp.headers, "access-control-allow-headers")?;
-    let allowed_headers = parse_header_list(allow_headers_raw.as_deref(), credentialed)?;
-    headers_must_be_allowed(&orig.headers, allowed_headers.as_ref())?;
-
     // Max-Age (single-valued integer, extracted per WHATWG Fetch
     // §4.8 step 7.8 "extracting header list values").  elidex fails
     // closed — duplicate / comma-list / malformed → network error —
@@ -77,18 +71,19 @@ pub fn validate_preflight_response(
     };
     let max_age = parse_max_age(max_age_raw.as_deref());
 
-    Ok(PreflightAllowance {
-        allowed_methods,
-        allowed_headers,
+    let allowance = PreflightAllowance {
+        allowed_methods: parse_allow_list(allow_methods_raw.as_deref()),
+        allowed_headers: parse_allow_list(allow_headers_raw.as_deref()),
         allow_credentials: credentialed,
         max_age,
-    })
+    };
+    validate_actual_against_allowance(orig, &allowance)?;
+    Ok(allowance)
 }
 
-/// Re-validate the actual request against a cached
-/// [`PreflightAllowance`].  Used by the cache-hit path to skip
-/// the OPTIONS round-trip while still rejecting requests whose
-/// method or headers are not covered by the cached allowance.
+/// Check the request against a [`PreflightAllowance`]. A mismatch with
+/// a cached allowance triggers OPTIONS (Fetch §4.4 step 4.1). A mismatch
+/// with the fresh response fails the preflight (§4.8).
 pub fn validate_actual_against_allowance(
     orig: &Request,
     allowance: &PreflightAllowance,
@@ -99,9 +94,9 @@ pub fn validate_actual_against_allowance(
             "preflight cache: entry does not cover Include credentials mode",
         ));
     }
-    method_must_be_allowed(&orig.method, allowance.allowed_methods.as_ref())?;
-    headers_must_be_allowed(&orig.headers, allowance.allowed_headers.as_ref())?;
-    Ok(())
+    let expand = orig.credentials != CredentialsMode::Include;
+    method_must_be_allowed(&orig.method, &allowance.allowed_methods, expand)?;
+    headers_must_be_allowed(&orig.headers, &allowance.allowed_headers, expand)
 }
 
 /// Look up a header by name, returning the trimmed field-value.
@@ -150,84 +145,27 @@ fn extract_single_header_or_fail_closed(
     }
 }
 
-/// Parse `Access-Control-Allow-Methods`.  Returns:
-/// - `Ok(None)` for `*` (allowed only for non-credentialed),
-/// - `Ok(Some(list))` for explicit comma-separated methods,
-/// - `Err(CorsBlocked)` for `*` with credentialed.
-fn parse_method_list(
-    raw: Option<&str>,
-    credentialed: bool,
-) -> Result<Option<Vec<String>>, NetError> {
-    let Some(raw) = raw else {
-        // §4.8 step 7.5 — no ACAM means no extra methods beyond
-        // safelisted ones; an empty list rejects non-safelisted
-        // methods (the typical preflight trigger).
-        return Ok(Some(Vec::new()));
-    };
-    let trimmed = raw.trim();
-    if trimmed == "*" {
-        if credentialed {
-            return Err(NetError::new(
-                NetErrorKind::CorsBlocked,
-                "preflight: Access-Control-Allow-Methods '*' rejected for credentialed request",
-            ));
-        }
-        return Ok(None);
-    }
-    Ok(Some(
-        trimmed
-            .split(',')
-            .map(|s| s.trim().to_ascii_uppercase())
-            .filter(|s| !s.is_empty())
-            .collect(),
-    ))
+/// Keep every list member, including a literal `*`, for cache reuse.
+fn parse_allow_list(raw: Option<&str>) -> Vec<String> {
+    raw.unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
-/// Parse `Access-Control-Allow-Headers`.  Same shape as
-/// [`parse_method_list`] but lowercased for case-insensitive
-/// comparison against actual request header names.
-fn parse_header_list(
-    raw: Option<&str>,
-    credentialed: bool,
-) -> Result<Option<Vec<String>>, NetError> {
-    let Some(raw) = raw else {
-        return Ok(Some(Vec::new()));
-    };
-    let trimmed = raw.trim();
-    if trimmed == "*" {
-        if credentialed {
-            return Err(NetError::new(
-                NetErrorKind::CorsBlocked,
-                "preflight: Access-Control-Allow-Headers '*' rejected for credentialed request",
-            ));
-        }
-        return Ok(None);
-    }
-    Ok(Some(
-        trimmed
-            .split(',')
-            .map(|s| s.trim().to_ascii_lowercase())
-            .filter(|s| !s.is_empty())
-            .collect(),
-    ))
-}
-
-/// Check that the actual method is in the parsed allow-methods
-/// list (or the list is `None`, i.e. wildcard).  CORS-safelisted
-/// methods are always allowed regardless of ACAM (spec §4.8
-/// step 7.5; CORS-safelisted method per §2.2.1).
+/// Fetch §4.8 step 8.5.
 fn method_must_be_allowed(
     method: &str,
-    allowed_methods: Option<&Vec<String>>,
+    allowed_methods: &[String],
+    expand: bool,
 ) -> Result<(), NetError> {
-    if is_cors_safelisted_method(method) {
-        return Ok(());
-    }
-    let Some(list) = allowed_methods else {
-        return Ok(());
-    };
-    let upper = method.to_ascii_uppercase();
-    if list.iter().any(|m| m == &upper) {
+    if is_cors_safelisted_method(method)
+        || allowed_methods
+            .iter()
+            .any(|m| m.eq_ignore_ascii_case(method) || (expand && m == "*"))
+    {
         return Ok(());
     }
     Err(NetError::new(
@@ -236,19 +174,15 @@ fn method_must_be_allowed(
     ))
 }
 
-/// Check that every author-specified non-safelisted header is in
-/// the parsed allow-headers list (or the list is `None`).
-/// Safelisted headers are always allowed regardless of ACAH (spec
-/// §4.8 step 7.7).
+/// Fetch §4.8 steps 8.6–8.7. A CORS non-wildcard request-header
+/// name requires an explicit match, including on cache reuse.
 fn headers_must_be_allowed(
     actual_headers: &[(String, String)],
-    allowed_headers: Option<&Vec<String>>,
+    allowed_headers: &[String],
+    expand: bool,
 ) -> Result<(), NetError> {
-    let Some(list) = allowed_headers else {
-        return Ok(());
-    };
     for (name, value) in actual_headers {
-        // Skip safelisted headers (always allowed, §4.8 step 7.7)
+        // Skip safelisted headers (always allowed, §4.8 step 8.7)
         // AND broker-injected ones (`Origin` / `Referer` etc. —
         // not author-specified, so they don't participate in the
         // ACAH allow-list check).  Otherwise compliant servers
@@ -257,8 +191,11 @@ fn headers_must_be_allowed(
         if !is_non_safelisted_author_header(name, value) {
             continue;
         }
-        let lower = name.to_ascii_lowercase();
-        if !list.iter().any(|h| h == &lower) {
+        let wildcard = expand && !name.eq_ignore_ascii_case("authorization");
+        let allowed = allowed_headers
+            .iter()
+            .any(|h| h.eq_ignore_ascii_case(name) || (wildcard && h == "*"));
+        if !allowed {
             return Err(NetError::new(
                 NetErrorKind::CorsBlocked,
                 format!("preflight: header '{name}' not in Access-Control-Allow-Headers"),
@@ -306,7 +243,6 @@ mod tests {
             version: crate::HttpVersion::H1,
             url_list: vec![url],
             is_redirect_tainted: false,
-            credentialed_network: false,
         }
     }
 
@@ -339,7 +275,7 @@ mod tests {
             ],
         );
         let allowance = validate_preflight_response(&r, &response).unwrap();
-        assert!(allowance.allowed_methods.is_some());
+        assert_eq!(allowance.allowed_methods, ["PUT", "DELETE"]);
     }
 
     #[test]
@@ -435,7 +371,7 @@ mod tests {
             ],
         );
         let allowance = validate_preflight_response(&r, &response).unwrap();
-        assert!(allowance.allowed_methods.is_none());
+        assert_eq!(allowance.allowed_methods, ["*"]);
     }
 
     #[test]
@@ -848,8 +784,8 @@ mod tests {
         );
         r.credentials = CredentialsMode::Include;
         let allowance = PreflightAllowance {
-            allowed_methods: Some(vec!["PUT".into()]),
-            allowed_headers: Some(Vec::new()),
+            allowed_methods: vec!["PUT".into()],
+            allowed_headers: Vec::new(),
             allow_credentials: false,
             max_age: Duration::from_mins(1),
         };
@@ -865,8 +801,8 @@ mod tests {
             vec![],
         );
         let allowance = PreflightAllowance {
-            allowed_methods: Some(vec!["DELETE".into()]),
-            allowed_headers: Some(Vec::new()),
+            allowed_methods: vec!["DELETE".into()],
+            allowed_headers: Vec::new(),
             allow_credentials: false,
             max_age: Duration::from_mins(1),
         };
@@ -882,11 +818,82 @@ mod tests {
             vec![("X-Custom".into(), "1".into())],
         );
         let allowance = PreflightAllowance {
-            allowed_methods: Some(Vec::new()),
-            allowed_headers: Some(vec!["x-custom".into()]),
+            allowed_methods: Vec::new(),
+            allowed_headers: vec!["x-custom".into()],
             allow_credentials: false,
             max_age: Duration::from_mins(1),
         };
         assert!(validate_actual_against_allowance(&r, &allowance).is_ok());
+    }
+
+    #[test]
+    fn fetch_filter_non_wildcard_name_requires_explicit_entry() {
+        let request = req_with(
+            "GET",
+            "https://api.other.com/",
+            "https://example.com/",
+            vec![("aUtHoRiZaTiOn".into(), "example".into())],
+        );
+        let reply = |allowed| {
+            resp(
+                204,
+                vec![
+                    ("Access-Control-Allow-Origin", "https://example.com"),
+                    ("Access-Control-Allow-Headers", allowed),
+                ],
+            )
+        };
+        for names in ["Authorization", "*, AUTHORIZATION"] {
+            let entry = validate_preflight_response(&request, &reply(names)).unwrap();
+            validate_actual_against_allowance(&request, &entry).unwrap();
+        }
+        let mut ordinary = request.clone();
+        ordinary.headers = vec![("X-Custom".into(), "ok".into())];
+        let wildcard = reply("*");
+        let entry = validate_preflight_response(&ordinary, &wildcard).unwrap();
+        validate_actual_against_allowance(&ordinary, &entry).unwrap();
+        let fresh = validate_preflight_response(&request, &wildcard);
+        let cached = validate_actual_against_allowance(&request, &entry);
+        assert_eq!((fresh.is_err(), cached.is_err()), (true, true));
+    }
+
+    #[test]
+    fn fetch_redirect_preflight_list_matching() {
+        let mut request = req_with(
+            "PUT",
+            "https://api.other.com/",
+            "https://example.com/",
+            vec![],
+        );
+        request.credentials = CredentialsMode::Include;
+        let reply = |methods, names| {
+            resp(
+                204,
+                vec![
+                    ("Access-Control-Allow-Origin", "https://example.com"),
+                    ("Access-Control-Allow-Credentials", "true"),
+                    ("Access-Control-Allow-Methods", methods),
+                    ("Access-Control-Allow-Headers", names),
+                ],
+            )
+        };
+        assert!(validate_preflight_response(&request, &reply("*", "*")).is_err());
+        let mixed = reply("PUT, *", "X-Other, *");
+        let entry = validate_preflight_response(&request, &mixed).unwrap();
+        request.headers = vec![("X-Custom".into(), "v".into())];
+        assert!(validate_preflight_response(&request, &reply("PUT", "*")).is_err());
+        assert!(validate_actual_against_allowance(&request, &entry).is_err());
+        request.headers[0].0 = "*".into();
+        validate_preflight_response(&request, &mixed).unwrap();
+        validate_actual_against_allowance(&request, &entry).unwrap();
+        request.method = "DELETE".into();
+        assert!(validate_actual_against_allowance(&request, &entry).is_err());
+        request.credentials = CredentialsMode::Omit;
+        request.headers[0].0 = "X-Custom".into();
+        validate_preflight_response(&request, &mixed).unwrap();
+        validate_actual_against_allowance(&request, &entry).unwrap();
+        request.headers[0].0 = "Authorization".into();
+        assert!(validate_preflight_response(&request, &mixed).is_err());
+        assert!(validate_actual_against_allowance(&request, &entry).is_err());
     }
 }

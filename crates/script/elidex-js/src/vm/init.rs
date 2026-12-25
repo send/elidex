@@ -13,6 +13,8 @@ use elidex_plugin::EngineMode;
 
 use super::pools::{BigIntPool, StringPool};
 use super::shape;
+#[cfg(feature = "engine")]
+use super::value::ElementKindExt;
 use super::value::{JsValue, ObjectId};
 use super::well_known::{WellKnownStrings, WellKnownSymbols};
 use super::{Vm, VmInner};
@@ -194,6 +196,8 @@ impl Vm {
         let (well_known_symbols, symbols) = WellKnownSymbols::alloc_all(&mut strings);
 
         let mut vm = Vm {
+            #[cfg(feature = "engine")]
+            world_binding: elidex_ecs::WorldBinding::unbound(),
             inner: VmInner {
                 stack: Vec::with_capacity(256),
                 frames: Vec::with_capacity(16),
@@ -224,7 +228,7 @@ impl Vm {
                 regexp_constructor: None,
                 regexp_exec: None,
                 regexp_flag_getters: [None; 9],
-                regexp_protocols: [None; 4],
+                regexp_protocols: [None; 6],
                 regexp_initial_shape: None,
                 map_iterator_prototype: None,
                 set_iterator_prototype: None,
@@ -237,6 +241,7 @@ impl Vm {
                 async_from_sync_prototype: None,
                 array_iterator_prototype: None,
                 string_iterator_prototype: None,
+                regexp_iterator_prototype: None,
                 // Placeholder — immediately replaced by register_globals().
                 global_object: ObjectId(0),
                 global_declarative: super::global_env::GlobalDeclarativeRecord::default(),

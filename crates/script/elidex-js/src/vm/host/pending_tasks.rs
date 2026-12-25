@@ -46,7 +46,7 @@ use super::super::value::{
 };
 use super::super::VmInner;
 use super::event_target_dispatch::dispatch_script_event;
-use super::structured_clone::clone_value;
+use super::serialized_value::structured_clone;
 use crate::vm::event_state::EventData;
 use crate::vm::event_state::EventInterface;
 use elidex_script_session::{TargetOrigin, WindowMessage};
@@ -626,7 +626,7 @@ pub(super) fn native_window_post_message(
         return Ok(JsValue::Undefined);
     }
 
-    let cloned = clone_value(ctx.vm, message)?;
+    let cloned = structured_clone(ctx.vm, message)?;
     let own_origin_sid = ctx.vm.strings.intern(&origin.serialize());
 
     // 7. Determine target & source windows.  Phase 2 same-window

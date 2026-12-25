@@ -36,11 +36,11 @@ use crate::outcome::ScriptFailure;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
 pub enum HandlerReconcile {
-    /// The content attribute was removed (*deactivate an event handler*):
+    /// The snapshot names an entry since removed (*deactivate an event handler*):
     /// the value is null. Drop any stored callable. The gate was not called.
     Deactivated,
     /// The value is not a raw uncompiled handler (a callback object, or
-    /// null, or the entry is absent): step 3 does not apply, the stored
+    /// null): step 3 does not apply, the stored
     /// value stands. The gate was not called.
     Unchanged,
     /// Raw value under a firing gate (step 3.2): the getter reads null. The
@@ -66,7 +66,7 @@ pub enum HandlerCompiled {
 
 /// Decide the arm for handler entry `id` on `entity`, in step order:
 ///
-/// 1. content attribute removed → [`HandlerReconcile::Deactivated`] (gate not
+/// 1. entry removed since the snapshot → [`HandlerReconcile::Deactivated`] (gate not
 ///    called);
 /// 2. no pending source → [`HandlerReconcile::Unchanged`] (gate not called; a
 ///    callback value persists through every gate);
@@ -85,15 +85,18 @@ pub fn reconcile_event_handler(
 ) -> HandlerReconcile {
     let source = {
         let Ok(listeners) = dom.world().get::<&EventListeners>(entity) else {
-            return HandlerReconcile::Unchanged;
-        };
-        if listeners.is_handler_cleared(id) {
             return HandlerReconcile::Deactivated;
-        }
-        let Some(source) = listeners.uncompiled_source(id) else {
+        };
+        let Some(entry) = listeners.find_entry(id) else {
+            return HandlerReconcile::Deactivated;
+        };
+        let crate::ListenerKind::EventHandler {
+            uncompiled: Some(raw),
+        } = &entry.kind
+        else {
             return HandlerReconcile::Unchanged;
         };
-        source.clone()
+        raw.source.clone()
     };
     if scripting_disabled(dom) {
         return HandlerReconcile::Suppressed;
@@ -177,7 +180,7 @@ mod tests {
         let (mut dom, el, id) = handler_fixture();
         with_listeners(&mut dom, el, |l| {
             l.set_uncompiled(id, "A");
-            l.mark_cleared(id);
+            assert_eq!(l.deactivate_handler("click"), Some(id));
         });
         assert_eq!(
             run(&mut dom, el, id, true),
@@ -264,12 +267,12 @@ mod tests {
 
     /// C8f (v): an entity with no `EventListeners` component.
     #[test]
-    fn entity_without_listeners_is_unchanged() {
+    fn entity_without_listeners_drops_snapshot_value() {
         let (mut dom, _el, id) = handler_fixture();
         let bare = dom.create_element_ownerless_fixture("span", Attributes::default());
         assert_eq!(
             run(&mut dom, bare, id, true),
-            (HandlerReconcile::Unchanged, 0)
+            (HandlerReconcile::Deactivated, 0)
         );
     }
 }

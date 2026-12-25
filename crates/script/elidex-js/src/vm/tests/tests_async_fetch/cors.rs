@@ -419,7 +419,6 @@ fn cors_response(url: &str, allow_origin: Option<&str>) -> NetResponse {
         version: HttpVersion::H1,
         url_list: vec![parsed],
         is_redirect_tainted: false,
-        credentialed_network: false,
     }
 }
 
@@ -433,7 +432,6 @@ fn redirect_302_response(url: &str) -> NetResponse {
         version: HttpVersion::H1,
         url_list: vec![parsed],
         is_redirect_tainted: false,
-        credentialed_network: false,
     }
 }
 
@@ -765,4 +763,94 @@ fn settle_fetch_rejects_when_cors_meta_missing() {
         }
         other => panic!("expected rejection, got {other:?}"),
     }
+}
+
+#[test]
+fn fetch_filter_exposed_names_follow_request_credentials() {
+    let target = "http://other.com/api";
+    for (input, wildcard) in [
+        ("url, {credentials:'omit'}", true),
+        ("url", true),
+        (
+            "new Request(url,{credentials:'include'}), {credentials:'omit'}",
+            true,
+        ),
+        ("url, {credentials:'include'}", false),
+        ("new Request(url,{credentials:'include'})", false),
+        (
+            "new Request(url,{credentials:'omit'}), {credentials:'include'}",
+            false,
+        ),
+    ] {
+        let mut response = cors_response(target, Some("http://example.com"));
+        response.headers.extend([
+            ("Access-Control-Allow-Credentials".into(), "true".into()),
+            ("Access-Control-Expose-Headers".into(), "*".into()),
+            (
+                "access-control-expose-headers".into(),
+                "X-Named, Set-Cookie".into(),
+            ),
+            ("X-Named".into(), "yes".into()),
+            ("*".into(), "literal".into()),
+            ("Set-Cookie".into(), "a=b".into()),
+        ]);
+        let (mut vm, _) = vm_with_origin_and_mock("http://example.com/page", target, Ok(response));
+        vm.eval(&format!(
+            r"
+            const url='{target}';
+            fetch({input}).then(r=>{{
+                const h=r.headers;
+                let listed=false;
+                h.forEach((v,k)=>{{if(k==='x-custom') listed=true;}});
+                globalThis.correct=r.type==='cors' && h.has('content-type') &&
+                    h.get('*')==='literal' && h.get('x-named')==='yes' &&
+                    !h.has('set-cookie') && listed==={wildcard} && h.has('x-custom')==={wildcard};
+            }});
+        "
+        ))
+        .unwrap();
+        drain(&mut vm);
+        assert_eq!(
+            vm.get_global("correct"),
+            Some(JsValue::Boolean(true)),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn fetch_filter_redirected_uses_filtered_url_list() {
+    let target = "http://other.com/api";
+    for (mode, kind, redirected) in [("cors", "cors", true), ("no-cors", "opaque", false)] {
+        let mut response = cors_response(target, Some("*"));
+        response
+            .url_list
+            .insert(0, url::Url::parse("http://other.com/start").unwrap());
+        let (mut vm, _) = vm_with_origin_and_mock(
+            "http://example.com/page",
+            "http://other.com/start",
+            Ok(response),
+        );
+        vm.eval(&format!("fetch('http://other.com/start',{{mode:'{mode}'}}).then(r=>{{globalThis.kind=r.type;globalThis.flag=r.redirected;}});")).unwrap();
+        drain(&mut vm);
+        assert_eq!(read_string(&vm, "kind"), kind);
+        assert_eq!(vm.get_global("flag"), Some(JsValue::Boolean(redirected)));
+    }
+}
+
+#[test]
+fn fetch_redirect_include_response() {
+    let mut response = cors_response("http://other.com/api", Some("*"));
+    response.is_redirect_tainted = true;
+    response
+        .url_list
+        .insert(0, url::Url::parse("http://example.com/start").unwrap());
+    let (mut vm, _) = vm_with_origin_and_mock(
+        "http://example.com/page",
+        "http://example.com/start",
+        Ok(response),
+    );
+    vm.eval("fetch('/start',{credentials:'include'}).catch(e=>{globalThis.rejected=e instanceof TypeError;});").unwrap();
+    drain(&mut vm);
+    assert_eq!(vm.get_global("rejected"), Some(JsValue::Boolean(true)));
 }

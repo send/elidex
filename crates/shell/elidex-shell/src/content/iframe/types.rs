@@ -71,7 +71,12 @@ pub enum BrowserToIframe {
         /// Sender's serialized origin.
         origin: String,
     },
-    /// Shut down the iframe thread.
+    /// Fire `beforeunload` at the document, then answer. A thread that ends without an
+    /// answer closes the channel.
+    BeforeUnload(crossbeam_channel::Sender<()>),
+    /// Unload the document and end the thread.
+    Unload,
+    /// Destroy the document without any event and end the thread.
     Shutdown,
 }
 
@@ -182,13 +187,17 @@ pub struct IframeLoadContext<'a> {
     pub(super) transition_generation: &'a std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Security origin of the parent document.
     pub parent_origin: &'a SecurityOrigin,
-    /// URL of the parent document: the URL of a `srcdoc` document, and the
-    /// referrer.
-    pub parent_url: Option<url::Url>,
+    /// The referrer source of the parent document (Referrer Policy §8.3 step 3,
+    /// "client", steps 2.3 and 2.4), from which a frame's `document.referrer` is
+    /// computed. A `srcdoc` document takes it as its referrer source.
+    pub parent_referrer_source: Option<url::Url>,
     /// The parent document's API base URL as the navigation started, for
-    /// relative URL resolution. An `about:blank` document takes it as its
-    /// about base URL.
+    /// relative URL resolution. An `about:blank` or `about:srcdoc` document
+    /// takes it as its about base URL.
     pub creator_base_url: url::Url,
+    /// The top-level creation URL of the parent document's environment, which
+    /// the frame's Document takes.
+    pub top_level_creation_url: url::Url,
     /// Shared font database.
     pub font_db: &'a std::sync::Arc<elidex_text::FontDatabase>,
     /// Network handle for communicating with the Network Process broker.

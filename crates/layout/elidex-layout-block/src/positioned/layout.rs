@@ -10,7 +10,7 @@ use elidex_plugin::{Point, Position, Rect, Size, Vector, WritingModeContext};
 
 use crate::{
     adjust_min_max_for_border_box, clamp_min_max, get_style, horizontal_pb, resolve_min_max,
-    resolve_padding, sanitize_border, try_get_style, LayoutInput, MAX_LAYOUT_DEPTH,
+    resolve_padding, sanitize_border, try_get_style, LayoutInput, SizeOrigin, MAX_LAYOUT_DEPTH,
 };
 
 use super::constraints::{
@@ -475,10 +475,28 @@ pub fn layout_absolutely_positioned(
     let block_size_specified = intrinsic_block
         .or_else(|| resolve_size_value(block_size_dim, cb_block_size, block_pb, is_border_box));
 
-    // If block-size is auto, do preliminary layout to get content size.
+    let block_limits = intrinsic.is_none().then(|| {
+        let mut min_b = resolve_min_max(block_min, cb_block_size, 0.0);
+        let mut max_b = resolve_min_max(block_max, cb_block_size, f32::INFINITY);
+        if is_border_box {
+            adjust_min_max_for_border_box(&mut min_b, &mut max_b, block_pb);
+        }
+        (min_b, max_b)
+    });
+    let limited = |size: f32| block_limits.map_or(size, |(min, max)| clamp_min_max(size, min, max));
+
+    // If block-size is auto, do preliminary layout to get content size. The box leaves its
+    // minimum and maximum out there, so that it is known below whether they change that size.
     let content_block_from_layout = if block_size_specified.is_none() {
         let child_input = LayoutInput {
             viewport: env.viewport,
+            assigned: crate::UsedAssignment {
+                limits_by_parent: Size {
+                    width: !wm.is_horizontal(),
+                    height: wm.is_horizontal(),
+                },
+                ..Default::default()
+            },
             ..LayoutInput::probe(env, basis, content_inline)
         };
         let lb = env.dispatch.layout(dom, entity, &child_input).layout_box;
@@ -495,11 +513,12 @@ pub fn layout_absolutely_positioned(
     // -----------------------------------------------------------------------
     // Block axis constraint equation
     // -----------------------------------------------------------------------
+    let limited_content_block = content_block_from_layout.map(limited);
     let block_result = resolve_block_axis(&BlockAxisProps {
         start: block_start,
         end: block_end,
         size: block_size_specified,
-        content_size: content_block_from_layout,
+        content_size: limited_content_block,
         margin_start_raw: block_margin_start_raw,
         margin_end_raw: block_margin_end_raw,
         margin_start_auto: block_margin_start_auto,
@@ -509,17 +528,8 @@ pub fn layout_absolutely_positioned(
         static_offset: static_block,
     });
 
-    let mut content_block = block_result.size;
-
     // Apply min/max block-size.
-    if intrinsic.is_none() {
-        let mut min_b = resolve_min_max(block_min, cb_block_size, 0.0);
-        let mut max_b = resolve_min_max(block_max, cb_block_size, f32::INFINITY);
-        if is_border_box {
-            adjust_min_max_for_border_box(&mut min_b, &mut max_b, block_pb);
-        }
-        content_block = clamp_min_max(content_block, min_b, max_b);
-    }
+    let content_block = limited(block_result.size);
 
     // -----------------------------------------------------------------------
     // Convert logical results back to physical coordinates
@@ -620,8 +630,20 @@ pub fn layout_absolutely_positioned(
 
     // CSS 2 §10.5, §10.6.4: a content-derived block size positions the
     // box but cannot resolve descendant percentages. Opposing insets can.
-    let definite_block =
-        block_size_specified.is_some() || (block_start.is_some() && block_end.is_some());
+    let block_origin =
+        if block_size_specified.is_some() || (block_start.is_some() && block_end.is_some()) {
+            SizeOrigin::Definite
+        } else if limited_content_block == content_block_from_layout {
+            // A size within the limits keeps its bits.
+            SizeOrigin::Content
+        } else {
+            SizeOrigin::Set
+        };
+    let (width_origin, height_origin) = if wm.is_horizontal() {
+        (SizeOrigin::Definite, block_origin)
+    } else {
+        (block_origin, SizeOrigin::Definite)
+    };
     // Final layout with resolved dimensions.
     let child_input = LayoutInput {
         available_height_if_indefinite: None,
@@ -632,9 +654,9 @@ pub fn layout_absolutely_positioned(
                 width: Some(content_width),
                 height: Some(content_height),
             },
-            definite_for_percentages: Size {
-                width: wm.is_horizontal() || definite_block,
-                height: !wm.is_horizontal() || definite_block,
+            origin: Size {
+                width: width_origin,
+                height: height_origin,
             },
             // The equation of an absolutely positioned box is solved above.
             margin: elidex_plugin::EdgeSizes {
@@ -674,7 +696,7 @@ pub fn layout_absolutely_positioned(
         first_baseline: child_lb.first_baseline,
         layout_generation: env.layout_generation,
     };
-    dom.set_layout_box(entity, lb);
+    dom.put_output(entity, lb, env.placement());
 
     // Shift descendants to match final position.
     let delta = content_origin - child_lb.content.origin;

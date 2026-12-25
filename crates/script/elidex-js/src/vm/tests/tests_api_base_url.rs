@@ -5,6 +5,7 @@
 #![cfg(feature = "engine")]
 
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_net::broker::NetworkHandle;
@@ -15,6 +16,7 @@ use url::Url;
 use super::super::test_helpers::bind_vm;
 use super::super::value::JsValue;
 use super::super::Vm;
+use super::tests_worker::with_worker_vm;
 
 const PARENT: &str = "https://parent.example/dir/page";
 
@@ -253,5 +255,126 @@ fn a_loaded_document_with_an_about_base_uses_its_url_until_the_href_changes() {
         vm.eval("document.querySelector('base').setAttribute('href', 'https://other.example/b/');")
             .unwrap();
         assert_eq!(fetched(vm, network, "x"), ["https://other.example/b/x"]);
+    });
+}
+
+/// `self.isSecureContext` of a worker that the Window makes.
+fn worker_secure_context(vm: &mut Vm) -> String {
+    vm.eval(
+        "globalThis.__flag = 'pending';
+         globalThis.__w = new Worker('data:text/javascript,postMessage(self.isSecureContext)');
+         __w.onmessage = e => { globalThis.__flag = String(e.data); };",
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        vm.drain_worker_messages();
+        let flag = eval_string(vm, "globalThis.__flag");
+        if flag != "pending" || Instant::now() >= deadline {
+            return flag;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A top-level document is a secure context by its own URL, and one with no URL
+/// is at `about:blank` (Secure Contexts §3.2 step 1).
+#[test]
+fn a_worker_takes_the_secure_context_of_a_top_level_document() {
+    for (url, secure) in [
+        ("https://a.example/", "true"),
+        ("http://a.example/", "false"),
+        ("http://localhost/", "true"),
+        ("about:blank", "true"),
+    ] {
+        let page = Page {
+            url,
+            about_base: None,
+            base_href: None,
+            origin: None,
+        };
+        page.run(|vm, _| assert_eq!(worker_secure_context(vm), secure, "{url}"));
+    }
+}
+
+#[test]
+fn register_takes_the_secure_context_from_the_top_level_creation_url() {
+    let page = Page {
+        url: "https://other.example/",
+        about_base: None,
+        base_href: None,
+        origin: None,
+    };
+    page.run(|vm, _| {
+        let host = vm.host_data().unwrap();
+        let document = host.document();
+        let top_level = Url::parse("http://parent.example/").unwrap();
+        elidex_dom_api::set_top_level_creation_url(host.dom(), document, top_level);
+        assert_eq!(
+            settled(vm, "navigator.serviceWorker.register('sw.js')"),
+            "SecurityError"
+        );
+    });
+}
+
+/// The `Referer` header of a `fetch` of a URL with the origin of [`PARENT`].
+fn referer_of_fetch(vm: &mut Vm, network: &NetworkHandle) -> Option<String> {
+    vm.eval("fetch('https://parent.example/dir/x').catch(() => {});")
+        .unwrap();
+    let requests = network.drain_recorded_requests();
+    let [request] = &requests[..] else {
+        panic!("{} requests", requests.len());
+    };
+    request
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("referer"))
+        .map(|(_, value)| value.clone())
+}
+
+/// Referrer Policy §8.3 step 3, "client", step 2.2, for a Window; step 3 for a
+/// worker.
+#[test]
+fn an_opaque_origin_gives_a_window_no_referrer() {
+    for (origin, referer) in [
+        (None, Some(PARENT.to_owned())),
+        (Some(SecurityOrigin::opaque()), None),
+    ] {
+        let page = Page {
+            url: PARENT,
+            about_base: None,
+            base_href: None,
+            origin,
+        };
+        page.run(|vm, network| assert_eq!(referer_of_fetch(vm, network), referer));
+    }
+
+    let script = "https://parent.example/dir/w.js";
+    with_worker_vm("", script, true, |vm| {
+        vm.inner.navigation.current_url = Url::parse(script).unwrap();
+        vm.host_data().unwrap().set_origin(SecurityOrigin::opaque());
+        let network = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
+        vm.install_network_handle(Rc::clone(&network));
+        assert_eq!(referer_of_fetch(vm, &network), Some(script.to_owned()));
+    });
+}
+
+/// HTML §8.5.1 step 3: the new document has the URL `about:srcdoc` and no about
+/// base URL.
+#[test]
+fn a_parsed_document_takes_no_base_from_a_srcdoc_document() {
+    let page = Page {
+        url: "about:srcdoc",
+        ..Page::about_blank()
+    };
+    page.run(|vm, _| {
+        assert_eq!(
+            eval_string(
+                vm,
+                "new DOMParser().parseFromString('<a href=x>', 'text/html')\
+                 .querySelector('a').href"
+            ),
+            "x"
+        );
     });
 }

@@ -230,7 +230,6 @@ fn net_ok(url: &str, body: &'static str) -> (url::Url, Result<NetResponse, Strin
             version: HttpVersion::H1,
             url_list: vec![parsed],
             is_redirect_tainted: false,
-            credentialed_network: false,
         }),
     )
 }

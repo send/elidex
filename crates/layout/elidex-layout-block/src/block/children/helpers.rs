@@ -48,6 +48,7 @@ pub(super) fn flush_inline_run(
     inline_children: &[Entity],
     parent_entity: Entity,
     input: &LayoutInput<'_>,
+    known_block: Option<f32>,
     wm: WritingModeContext,
     cursor_block: f32,
     env: &crate::LayoutEnv<'_>,
@@ -85,15 +86,15 @@ pub(super) fn flush_inline_run(
         } else {
             input.basis.size.width
         },
+        known_block,
         content_origin,
         env,
         frag_constraint.as_ref(),
     );
     // Collect each anonymous run's independently keyed groups before the next
     // flush uses the same block owner for its transient carrier.
-    if let Ok(slice) = dom
-        .world_mut()
-        .remove_one::<elidex_ecs::ColumnFlowSlice>(parent_entity)
+    if let Some(slice) =
+        dom.take_output::<elidex_ecs::ColumnFlowSlice>(parent_entity, env.placement())
     {
         column_runs.flow_groups.extend(slice.flow_groups);
         column_runs.laid_out.extend(slice.laid_out);
@@ -369,8 +370,7 @@ pub(super) fn layout_float(
             elidex_plugin::Vector::new(final_block, final_inline)
         };
 
-    // Overwrite the LayoutBox that `dispatch.layout` inserted at a temporary
-    // position — hecs `insert_one` on an existing component is an upsert.
+    // Overwrite the LayoutBox that `dispatch.layout` wrote at a temporary position.
     let lb = LayoutBox {
         content: elidex_plugin::Rect::from_origin_size(final_origin, child_box.content.size),
         padding,
@@ -379,7 +379,7 @@ pub(super) fn layout_float(
         first_baseline: child_box.first_baseline,
         layout_generation: input.layout_generation,
     };
-    dom.set_layout_box(child, lb);
+    dom.put_output(child, lb, input.placement());
 
     // Reposition descendants relative to the new origin.
     let delta = final_origin - child_box.content.origin;

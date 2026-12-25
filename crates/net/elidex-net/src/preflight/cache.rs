@@ -193,8 +193,8 @@ mod tests {
 
     fn allowance(max_age_secs: u64) -> PreflightAllowance {
         PreflightAllowance {
-            allowed_methods: Some(vec!["PUT".into()]),
-            allowed_headers: Some(Vec::new()),
+            allowed_methods: vec!["PUT".into()],
+            allowed_headers: Vec::new(),
             allow_credentials: false,
             max_age: Duration::from_secs(max_age_secs),
         }

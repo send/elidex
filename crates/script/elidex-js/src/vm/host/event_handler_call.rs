@@ -19,6 +19,12 @@ impl VmInner {
         if !is_handler {
             return invoke(self, callback, this, &[JsValue::Object(event)]).map(|_| ());
         }
+        // Web IDL §3.12 Invoke step 3: a non-callable handler returns
+        // undefined (null for nullable DOMString). Neither cancels the event.
+        // It is a callback function value, not a handleEvent interface.
+        if !self.get_object(callback).kind.is_callable() {
+            return Ok(());
+        }
         let object = self.get_object(event);
         let ObjectKind::Event {
             type_sid, state, ..

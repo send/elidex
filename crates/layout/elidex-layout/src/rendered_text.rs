@@ -11,7 +11,7 @@ use elidex_layout_block::block::{flow_child, is_block_level};
 use elidex_layout_block::helpers::{is_replaced, text_sequence_has_content};
 use elidex_layout_block::inline::rendered_text::{rendered_inline_items, RenderedInline};
 use elidex_layout_block::inline::{inline_child, InlineChild};
-use elidex_layout_block::{composed_children_flat, try_get_style};
+use elidex_layout_block::{flatten_contents, try_get_style};
 use elidex_plugin::{ComputedStyle, Display, Visibility};
 
 pub use elidex_plugin::RenderedTextItem;
@@ -47,6 +47,12 @@ pub fn rendered_text_items(dom: &mut EcsDom, root: Entity) -> Option<Vec<Rendere
     }
     boxes.collect(dom, root, &scope);
     Some(boxes.in_tree_order(dom, root))
+}
+
+// HTML §3.2.7 innerText includes option text even when the drop-down
+// generates no child boxes. Flatten the composed DOM before filtering it.
+fn text_children(dom: &EcsDom, node: Entity) -> Vec<Entity> {
+    flatten_contents(dom, &dom.composed_children(node))
 }
 
 fn html(dom: &EcsDom, node: Entity, tag: &str) -> bool {
@@ -156,7 +162,7 @@ impl Contributions {
         scope: &HashSet<Entity>,
     ) {
         let Some(generation) = dom.published_screen_generation() else {
-            let children = composed_children_flat(dom, parent);
+            let children = text_children(dom, parent);
             self.inline_runs(dom, parent, display, &children, scope);
             return;
         };
@@ -166,7 +172,7 @@ impl Contributions {
                 return;
             }
         }
-        let children = composed_children_flat(dom, parent);
+        let children = text_children(dom, parent);
         let mut entries = Vec::new();
         Self::visit_runs(
             dom,
@@ -214,7 +220,7 @@ impl Contributions {
             if style.display == Display::None || is_column(style.display) {
                 continue;
             }
-            let children = composed_children_flat(dom, node);
+            let children = text_children(dom, node);
             let option = html(dom, node, "option");
             let group = html(dom, node, "optgroup");
             let select = html(dom, node, "select");

@@ -27,8 +27,9 @@
 //!
 //! ## Layering
 //!
-//! Engine-bound only — VM-side init-dict coercion and event construction.  No DOM mutation / selector walking
-//! happens here; the only DOM-side concern is ToggleEvent dispatch
+//! Engine-bound only — VM-side init-dict coercion and event construction.
+//! No DOM mutation or selector walking happens here. The DOM handles
+//! ToggleEvent dispatch,
 //! which lives in `event_target_dispatch.rs::dispatch_toggle_event`
 //! and consumes the engine-indep `collect_open_details_by_name`
 //! walker for `<details>.name` multi-disclosure exclusion.

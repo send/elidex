@@ -26,7 +26,7 @@ impl VmInner {
             crate::vm::natives_collections::species,
             0,
         );
-        self.regexp_protocols[3] = Some(getter);
+        self.regexp_protocols[5] = Some(getter);
         self.define_shaped_property(
             ctor,
             PropertyKey::Symbol(self.well_known_symbols.species),

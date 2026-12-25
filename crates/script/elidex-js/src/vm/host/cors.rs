@@ -28,7 +28,7 @@
 use elidex_plugin::SecurityOrigin;
 use url::Url;
 
-use super::request_response::{RedirectMode, RequestMode, ResponseType};
+use super::request_response::{RedirectMode, RequestCredentials, RequestMode, ResponseType};
 
 /// Per-pending-fetch metadata captured at dispatch time so the
 /// `tick_network` settlement step can run the CORS classifier
@@ -59,6 +59,8 @@ pub(crate) struct FetchCorsMeta {
     /// `init.mode` (or the source `Request`'s mode for the
     /// Request-input path).
     pub(crate) request_mode: RequestMode,
+    /// Fetch §4.1 step 14.1 uses the request credentials mode after init overrides.
+    pub(crate) credentials: RequestCredentials,
     /// `init.redirect` — `Manual` triggers the OpaqueRedirect
     /// classification when the response status is 3xx.
     pub(crate) redirect_mode: RedirectMode,
@@ -132,17 +134,7 @@ pub(crate) enum CorsOutcome {
 /// `is_redirect_tainted` is the broker's accumulated tainted
 /// flag — see [`elidex_net::Response::is_redirect_tainted`].
 ///
-/// `credentialed_network` is the broker's authoritative answer to
-/// "did the **final-hop** request carry credentials?" — see
-/// [`elidex_net::Response::credentialed_network`].  Drives the
-/// §4.10 strict-credentialed CORS rules (`ACAO: *` rejected,
-/// `ACAC: true` required) so that an `Include`-mode fetch that
-/// was downgraded to `SameOrigin` on a cross-origin redirect
-/// does not mis-apply those rules even though the actual
-/// redirected request was sent without credentials (Copilot R2
-/// PR-cors-redirect-preflight).  Replaces the previous
-/// dispatch-time `request_credentials == Include` derivation
-/// which ignored the §4.4 step 14.5 redirect downgrade.
+/// `check_include` reflects the original credentials mode (Fetch §4.10).
 ///
 /// The initiator origin is threaded through verbatim from
 /// `fetch_request_origin` (never coerced to `None` for a
@@ -160,7 +152,7 @@ pub(crate) fn classify_response_type(
     response_status: u16,
     response_headers: &[(String, String)],
     is_redirect_tainted: bool,
-    credentialed_network: bool,
+    check_include: bool,
 ) -> CorsOutcome {
     // `manual` redirect mode + 3xx response → OpaqueRedirect
     // regardless of cross-origin status (spec §4.4 "main fetch"
@@ -222,20 +214,7 @@ pub(crate) fn classify_response_type(
             opaque_shape: true,
         }),
         RequestMode::Cors | RequestMode::Navigate => {
-            // WHATWG Fetch §4.10 "CORS check" — the response must
-            // carry an `Access-Control-Allow-Origin` whose value
-            // is `*` or matches the request's origin, and for
-            // credentialed cross-origin requests the additional
-            // `Access-Control-Allow-Credentials: true` rule
-            // applies (`*` rejected).  The strict-credentialed
-            // path fires off the broker's `credentialed_network`
-            // (the authoritative post-redirect value) rather
-            // than the dispatch-time `init.credentials` so a
-            // cross-origin redirect that downgraded `Include` to
-            // `SameOrigin` is correctly classified as non-
-            // credentialed (Copilot R2 PR-cors-redirect-
-            // preflight).
-            if cors_check_passes(source, response_headers, credentialed_network) {
+            if cors_check_passes(source, response_headers, check_include) {
                 CorsOutcome::Ok(CorsClassification {
                     response_type: ResponseType::Cors,
                     opaque_shape: false,
@@ -251,86 +230,9 @@ pub(crate) fn classify_response_type(
 fn cors_check_passes(
     source: &SecurityOrigin,
     response_headers: &[(String, String)],
-    credentialed_network: bool,
+    check_include: bool,
 ) -> bool {
-    elidex_net::cors::cors_check(&source.serialize(), response_headers, credentialed_network)
-        .is_ok()
-}
-
-/// Apply the CORS-mode header filter (WHATWG Fetch §3.1.5 +
-/// §3.2.6).  Cors-typed responses expose only the
-/// CORS-safelisted-response-header-names plus any names listed
-/// in `Access-Control-Expose-Headers` — every other entry is
-/// dropped before the headers are handed to the Response's
-/// companion `Headers` object.  Header names may be provided
-/// in any casing; this function lowercases names internally
-/// for matching and returns a new vector with the filter
-/// applied, preserving each retained header's original
-/// name/value pair.
-///
-/// Forbidden-response-header names (§2.2.2 — `Set-Cookie` /
-/// `Set-Cookie2`) are **always dropped**, regardless of
-/// `Access-Control-Expose-Headers` content (Copilot R2 — without
-/// this guard, a server that explicitly listed `Set-Cookie` in
-/// expose-headers, or used the `*` wildcard, could leak HttpOnly
-/// cookies into cross-origin script).
-pub(crate) fn filter_headers_for_cors_response(
-    headers: Vec<(String, String)>,
-) -> Vec<(String, String)> {
-    let exposed: std::collections::HashSet<String> = headers
-        .iter()
-        .filter(|(name, _)| name.eq_ignore_ascii_case("access-control-expose-headers"))
-        .flat_map(|(_, value)| value.split(','))
-        .map(|tok| tok.trim().to_ascii_lowercase())
-        .filter(|tok| !tok.is_empty())
-        .collect();
-    let wildcard_expose = exposed.contains("*");
-    headers
-        .into_iter()
-        .filter(|(name, _)| {
-            let lower = name.to_ascii_lowercase();
-            // Hard exclusion: forbidden-response-header names
-            // (`Set-Cookie` / `Set-Cookie2`) are never visible to
-            // cross-origin script even when the server explicitly
-            // opts them into expose-headers (the spec leaves no
-            // opt-in path for these so HttpOnly cookies stay
-            // protected).
-            if is_forbidden_response_header(&lower) {
-                return false;
-            }
-            if is_cors_safelisted_response_header(&lower) {
-                return true;
-            }
-            if wildcard_expose {
-                // `Access-Control-Expose-Headers: *` exposes every
-                // header except `Authorization` (spec §3.2.6).
-                return lower != "authorization";
-            }
-            exposed.contains(&lower)
-        })
-        .collect()
-}
-
-/// Match the forbidden response-header names from WHATWG Fetch §2.2.2.
-fn is_forbidden_response_header(name_lowercase: &str) -> bool {
-    matches!(name_lowercase, "set-cookie" | "set-cookie2")
-}
-
-/// WHATWG Fetch §3.2.6 — names always visible on a Cors / Basic
-/// filtered response.  Used by [`filter_headers_for_cors_response`]
-/// to retain the spec-mandated minimum set even when the server
-/// did not list them in `Access-Control-Expose-Headers`.
-fn is_cors_safelisted_response_header(name_lowercase: &str) -> bool {
-    matches!(
-        name_lowercase,
-        "cache-control"
-            | "content-language"
-            | "content-length"
-            | "content-type"
-            | "expires"
-            | "last-modified"
-            | "pragma"
-    )
+    elidex_net::cors::cors_check(&source.serialize(), response_headers, check_include).is_ok()
 }
 
 #[cfg(test)]
@@ -591,75 +493,6 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn filter_drops_non_safelisted_when_no_expose_header() {
-        let headers = vec![
-            ("content-type".to_string(), "application/json".to_string()),
-            ("x-custom".to_string(), "secret".to_string()),
-        ];
-        let filtered = filter_headers_for_cors_response(headers);
-        assert_eq!(filtered.len(), 1);
-        assert_eq!(filtered[0].0, "content-type");
-    }
-
-    #[test]
-    fn filter_keeps_explicitly_exposed_headers() {
-        let headers = vec![
-            (
-                "Access-Control-Expose-Headers".to_string(),
-                "X-Custom, X-Another".to_string(),
-            ),
-            ("x-custom".to_string(), "ok".to_string()),
-            ("x-other".to_string(), "drop".to_string()),
-        ];
-        let filtered = filter_headers_for_cors_response(headers);
-        let names: Vec<_> = filtered.iter().map(|(n, _)| n.as_str()).collect();
-        assert!(names.contains(&"x-custom"));
-        assert!(!names.contains(&"x-other"));
-    }
-
-    #[test]
-    fn filter_wildcard_expose_keeps_all_except_authorization() {
-        let headers = vec![
-            ("Access-Control-Expose-Headers".to_string(), "*".to_string()),
-            ("x-custom".to_string(), "ok".to_string()),
-            ("authorization".to_string(), "Bearer t".to_string()),
-        ];
-        let filtered = filter_headers_for_cors_response(headers);
-        let names: Vec<_> = filtered.iter().map(|(n, _)| n.as_str()).collect();
-        assert!(names.contains(&"x-custom"));
-        assert!(!names.contains(&"authorization"));
-    }
-
-    /// Copilot R2 regression: `Set-Cookie` / `Set-Cookie2` must be
-    /// dropped from a Cors-filtered response even when the server
-    /// explicitly lists them in `Access-Control-Expose-Headers`.
-    /// Without this guard, a misconfigured CORS server could leak
-    /// HttpOnly cookies into cross-origin script.
-    #[test]
-    fn filter_drops_set_cookie_even_when_explicitly_exposed() {
-        let headers = vec![
-            (
-                "Access-Control-Expose-Headers".to_string(),
-                "Set-Cookie, Set-Cookie2, X-Custom".to_string(),
-            ),
-            (
-                "set-cookie".to_string(),
-                "session=abc; HttpOnly".to_string(),
-            ),
-            ("set-cookie2".to_string(), "legacy=def".to_string()),
-            ("x-custom".to_string(), "visible".to_string()),
-        ];
-        let filtered = filter_headers_for_cors_response(headers);
-        let names: Vec<_> = filtered.iter().map(|(n, _)| n.as_str()).collect();
-        assert!(!names.contains(&"set-cookie"), "Set-Cookie must be dropped");
-        assert!(
-            !names.contains(&"set-cookie2"),
-            "Set-Cookie2 must be dropped"
-        );
-        assert!(names.contains(&"x-custom"), "non-forbidden expose passes");
-    }
-
     /// Copilot R3 regression (finding 5): credentialed CORS
     /// requests must reject `Access-Control-Allow-Origin: *`
     /// (spec §4.10).
@@ -854,24 +687,11 @@ mod tests {
         assert!(matches!(out, CorsOutcome::NetworkError));
     }
 
-    /// PR-cors-redirect-preflight Copilot R2: an `Include`-mode
-    /// fetch that crossed origin and got downgraded to
-    /// `SameOrigin` (broker-side) must NOT apply the strict-
-    /// credentialed CORS rules at the classifier (Copilot R2):
-    /// the actual final-hop request was sent without
-    /// credentials, so `ACAO: *` is permitted again and the
-    /// `ACAC: true` requirement is dropped.  Without the
-    /// `credentialed_network: false` from the broker, the
-    /// classifier would still reject the response.
     #[test]
-    fn downgraded_include_chain_accepts_wildcard_acao() {
+    fn fetch_redirect_include_acao() {
         let source = origin("http://example.com/page");
         let target = url("http://other.com/api");
         let headers = vec![("access-control-allow-origin".to_string(), "*".to_string())];
-        // Even though `init.credentials = Include` would normally
-        // reject `ACAO: *`, the broker downgraded the chain so
-        // the network actually went out without credentials —
-        // `credentialed_network = false`.  Wildcard must pass.
         let out = classify_response_type(
             Some(&source),
             &target,
@@ -881,15 +701,9 @@ mod tests {
             200,
             &headers,
             true,
-            false,
+            true,
         );
-        assert!(matches!(
-            out,
-            CorsOutcome::Ok(CorsClassification {
-                response_type: ResponseType::Cors,
-                opaque_shape: false
-            })
-        ));
+        assert!(matches!(out, CorsOutcome::NetworkError));
     }
 
     /// PR-cors-redirect-preflight regression: a tainted chain
@@ -925,25 +739,5 @@ mod tests {
                 opaque_shape: false
             })
         ));
-    }
-
-    /// Copilot R2 regression: wildcard `Access-Control-Expose-
-    /// Headers: *` must NOT expose `Set-Cookie` / `Set-Cookie2`
-    /// either — the forbidden-response-header guard takes
-    /// precedence over the wildcard expose path.
-    #[test]
-    fn filter_wildcard_expose_still_drops_set_cookie() {
-        let headers = vec![
-            ("Access-Control-Expose-Headers".to_string(), "*".to_string()),
-            (
-                "set-cookie".to_string(),
-                "session=abc; HttpOnly".to_string(),
-            ),
-            ("x-custom".to_string(), "visible".to_string()),
-        ];
-        let filtered = filter_headers_for_cors_response(headers);
-        let names: Vec<_> = filtered.iter().map(|(n, _)| n.as_str()).collect();
-        assert!(!names.contains(&"set-cookie"));
-        assert!(names.contains(&"x-custom"));
     }
 }

@@ -10,7 +10,9 @@
 use std::collections::VecDeque;
 
 use super::super::super::shape::{self};
-use super::super::super::value::{JsValue, Object, ObjectId, ObjectKind, PropertyStorage, VmError};
+use super::super::super::value::{
+    element_kind_index, JsValue, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
+};
 use super::super::super::VmInner;
 use super::controller::{error_stream, finalize_close};
 use super::{ReadableStreamState, ReadableStreamStateKind};
@@ -73,7 +75,7 @@ pub(crate) fn create_body_backed_stream(vm: &mut VmInner, bytes: Vec<u8>) -> Obj
         #[allow(clippy::cast_possible_truncation)]
         let byte_length = bytes_len as u32;
         let element_kind = super::super::super::value::ElementKind::Uint8;
-        let typed_proto = g_b.subclass_array_prototypes[element_kind.index()];
+        let typed_proto = g_b.subclass_array_prototypes[element_kind_index(element_kind)];
         let typed_id = g_b.alloc_object(Object {
             kind: ObjectKind::TypedArray {
                 buffer_id: buf_id,

@@ -891,8 +891,7 @@ impl VmInner {
         // Both rely only on `Object.prototype` (URLSearchParams) +
         // `Blob.prototype` (FormData reads `ObjectKind::Blob` in its
         // append fast path), so they land after both are installed.
-        // Fetch body extraction (`extract_body_bytes` /
-        // `content_type_for_body` in `request_response.rs`) consults
+        // Fetch body extraction (`BodyInit::extract`) consults
         // their states, but the wiring stays static (variant pattern
         // match), so registration order with `register_fetch_global`
         // does not matter.
