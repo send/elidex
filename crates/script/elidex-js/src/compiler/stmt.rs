@@ -8,7 +8,7 @@ use crate::scope::{ScopeAnalysis, ScopePart};
 
 use super::exit::Region;
 use super::expr::{compile_class, compile_expr};
-use super::expr_assign::{emit_reference_for_store, emit_set_global_ref, Store, StoreVia};
+use super::expr_assign::{compile_store_via, emit_reference_for_store, Store, StoreVia};
 use super::function::{with_scope, FunctionCompiler};
 use super::resolve::FunctionScope;
 use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store};
@@ -385,15 +385,13 @@ pub(super) fn compile_declarators(
             // `let` / `const` without an initializer: undefined ends the TDZ.
             fc.emit(Op::PushUndefined);
         }
-        match (name, via) {
-            (Some(_), StoreVia::Reference { name, span }) => {
-                emit_set_global_ref(fc, name, span)?;
+        match name {
+            Some(atom) => {
+                let store = Store::Initialize(kind);
+                compile_store_via(fc, prog, analysis, func_scopes, atom, via, store)?;
                 fc.emit(Op::Pop);
             }
-            (Some(atom), StoreVia::Name) => {
-                compile_pattern_store(fc, prog, analysis, func_scopes, atom, kind)?;
-            }
-            (None, _) => {
+            None => {
                 compile_destructure_pattern(fc, prog, analysis, func_scopes, decl.pattern, kind)?;
             }
         }

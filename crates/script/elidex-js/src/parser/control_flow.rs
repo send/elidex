@@ -153,12 +153,7 @@ impl Parser<'_> {
         }
         if self.at_keyword(Keyword::In) {
             // E10/§14.7.5: validate LHS is a valid assignment target
-            if !self.is_valid_assign_target(expr, true) {
-                self.error(
-                    JsParseErrorKind::InvalidAssignmentTarget,
-                    "Invalid left-hand side in for-in".into(),
-                );
-            }
+            self.validate_assign_target(expr, true, "Invalid left-hand side in for-in");
             self.check_for_await(is_await, "'in'");
             self.advance();
             let right = self.parse_expression();
@@ -175,12 +170,7 @@ impl Parser<'_> {
                 );
             }
             // E10/§14.7.5: validate LHS is a valid assignment target
-            if !self.is_valid_assign_target(expr, true) {
-                self.error(
-                    JsParseErrorKind::InvalidAssignmentTarget,
-                    "Invalid left-hand side in for-of".into(),
-                );
-            }
+            self.validate_assign_target(expr, true, "Invalid left-hand side in for-of");
             self.advance();
             let right = self.parse_assignment_expression();
             return self.finish_for_in_of(start, ForInOfLeft::Pattern(expr), right, true, is_await);
