@@ -1,0 +1,32 @@
+name: Diagnose window start
+
+# Throw-away, on its own branch, never merged: starts published `hello` builds many times on a bare X screen without a
+# network, counts how often a window appears, and prints all thread stacks when none does.
+on:
+  push:
+    branches: [diagnose-window-start]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  run:
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Fetch the builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for run in 51376092076 51640622732 51694963823; do
+            gh run download "$run" -R "$GITHUB_REPOSITORY" -D "builds/$run"
+          done
+          find builds -name hello -exec chmod 755 {} + -exec sha256sum {} +
+      - name: Build the image
+        run: docker build -t diag .github/diag
+      - name: Run
+        run: docker run --rm --network none --cap-add SYS_PTRACE -v "$PWD:/w:ro" diag bash /w/.github/diag/run.sh

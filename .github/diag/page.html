@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>画面の確認ページ</title>
+<style>
+body { margin: 0; padding: 24px; background-color: #ffffff; color: #222222; font-family: sans-serif; font-size: 16px; line-height: 1.6; }
+h1 { font-size: 28px; margin: 0 0 16px 0; }
+h2 { font-size: 20px; margin: 40px 0 8px 0; padding: 4px 8px; background-color: #e8eef5; }
+.expect { margin: 4px 0 12px 0; padding: 4px 8px; border-left: 4px solid #2c6e49; color: #2c6e49; font-size: 14px; }
+.narrow { width: 320px; border: 1px solid #888888; padding: 8px; }
+.row { display: flex; width: 600px; border: 1px solid #888888; }
+.row div { flex: 1; height: 60px; color: #ffffff; padding: 8px; }
+.a { background-color: #b23a48; }
+.b { background-color: #33658a; }
+.c { background-color: #2c6e49; }
+table { border-collapse: collapse; }
+th, td { border: 1px solid #888888; padding: 6px 12px; }
+th { background-color: #f3e9d2; }
+.step { height: 160px; border-bottom: 1px dashed #888888; }
+</style>
+</head>
+<body>
+<h1>画面の確認ページ</h1>
+<p>このページは試験用です。各部分の緑の行に、期待する見え方を書いています。実際の見え方と比べてください。</p>
+
+<h2>1. 日本語の本文と折り返し</h2>
+<p class="expect">期待: 幅 320 px の枠の中で折り返す。枠からはみ出さない。行の先頭に「、」「。」「ー」「っ」「」」が来ない。四角 (□) は 1 つも無い。</p>
+<div class="narrow">
+<p>春の朝、窓を開けると、庭のほうから鳥の声が聞こえてきました。コーヒーを入れて、ゆっくりと新聞を読みます。「今日はよい天気ですね。」と、となりの人が言いました。</p>
+<p>カタカナの長い語: コンピューターネットワークのエラーメッセージ。漢字の続く語: 東西南北中央図書館利用者登録手続案内。</p>
+<p>英語まじりの文: 今日は meeting が 3 件あり、the longest one は 90 分です。</p>
+</div>
+
+<h2>2. ボタン</h2>
+<p class="expect">期待: 押す前は「まだ押していません」。1 回押すと「押した回数: 1」、もう 1 回押すと「押した回数: 2」に変わる。</p>
+<p><button id="count" type="button">ここを押す</button></p>
+<p id="answer">まだ押していません</p>
+
+<h2>3. 入力欄</h2>
+<p class="expect">期待: 欄を押すと入力の印が出る。打った字が欄の中に出る。英字も日本語も読める字で出る (□ ではない)。下の行に、同じ字が「写し: 」の後に出る。</p>
+<p><input id="field" type="text" size="30"></p>
+<p id="copy">写し: </p>
+
+<h2>4. 表</h2>
+<p class="expect">期待: 3 列 3 行。線は 1 本ずつ (二重にならない)。1 行目は薄い黄色の地。</p>
+<table>
+<tr><th>品物</th><th>数</th><th>置き場所</th></tr>
+<tr><td>りんご</td><td>12</td><td>台所の棚</td></tr>
+<tr><td>鉛筆</td><td>3</td><td>机の引き出し</td></tr>
+</table>
+
+<h2>5. 横に並ぶ箱 (flex)</h2>
+<p class="expect">期待: 赤・青・緑の 3 つの箱が、同じ幅で横に 1 列。すき間は無く、灰色の枠から出ない。</p>
+<div class="row"><div class="a">赤</div><div class="b">青</div><div class="c">緑</div></div>
+
+<h2>6. 長いページ</h2>
+<p class="expect">期待: 下へ動かすと、段 1 から段 10 まで順に出る。抜けや重なりは無い。最後に「ページの終わり」が出る。</p>
+<div class="step">段 1</div>
+<div class="step">段 2</div>
+<div class="step">段 3</div>
+<div class="step">段 4</div>
+<div class="step">段 5</div>
+<div class="step">段 6</div>
+<div class="step">段 7</div>
+<div class="step">段 8</div>
+<div class="step">段 9</div>
+<div class="step">段 10</div>
+<p><strong>ページの終わり</strong></p>
+
+<script>
+"use strict";
+let times = 0;
+document.getElementById("count").addEventListener("click", () => {
+  times += 1;
+  document.getElementById("answer").textContent = "押した回数: " + times;
+});
+const field = document.getElementById("field");
+field.addEventListener("input", () => {
+  document.getElementById("copy").textContent = "写し: " + field.value;
+});
+</script>
+</body>
+</html>
