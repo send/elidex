@@ -53,7 +53,7 @@ pub(in crate::inline) struct EntityBounds {
 /// whose own layout made it, and an element that has `begun` in an earlier fragment of
 /// its inline context, which keeps the box of that fragment.
 ///
-/// Returns the elements that got the rectangles of their lines here.
+/// Returns the elements that got their box here.
 pub(in crate::inline) fn assign_inline_layout_boxes(
     dom: &mut EcsDom,
     entity_bounds: &HashMap<Entity, EntityBounds>,
@@ -63,7 +63,7 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
     atomics: &HashMap<Entity, Point>,
     begun: &HashSet<Entity>,
 ) -> Vec<Entity> {
-    let mut with_line_rects = Vec::new();
+    let mut laid_out = Vec::new();
     let (origin_x, origin_y) = (content_origin.x, content_origin.y);
     for (entity, bounds) in entity_bounds {
         if dom.world().get::<&ComputedStyle>(*entity).is_err() {
@@ -98,6 +98,7 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
             layout_generation,
         };
         dom.set_layout_box(*entity, lb);
+        laid_out.push(*entity);
 
         // Store per-line rects for getClientRects() (CSSOM View §6): one border-box
         // fragment per line. A single-line element (`len() == 1` after the per-line
@@ -128,12 +129,11 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
             let _ = dom
                 .world_mut()
                 .insert_one(*entity, elidex_plugin::InlineClientRects(rects));
-            with_line_rects.push(*entity);
         } else {
             let _ = dom
                 .world_mut()
                 .remove_one::<elidex_plugin::InlineClientRects>(*entity);
         }
     }
-    with_line_rects
+    laid_out
 }

@@ -445,6 +445,7 @@ fn multicol_midbreak_atomic_vertical_rl_projects_inline_axis() {
         div,
         ComputedStyle {
             display: Display::Block,
+            writing_mode: WritingMode::VerticalRl,
             font_family: TEST_FONTS.iter().map(|&s| s.to_string()).collect(),
             ..ComputedStyle::default()
         },
@@ -452,7 +453,13 @@ fn multicol_midbreak_atomic_vertical_rl_projects_inline_axis() {
     let run_start = dom.create_text_ownerless_fixture(LONG_TEXT);
     dom.append_child(div, run_start);
     let ib = elem(&mut dom, "span");
-    let _ = dom.world_mut().insert_one(ib, inline_block_style());
+    let _ = dom.world_mut().insert_one(
+        ib,
+        ComputedStyle {
+            writing_mode: WritingMode::VerticalRl,
+            ..inline_block_style()
+        },
+    );
     dom.append_child(div, ib);
     let trailing = dom.create_text_ownerless_fixture(LONG_TEXT);
     dom.append_child(div, trailing);

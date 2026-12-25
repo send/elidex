@@ -110,6 +110,20 @@ pub struct BreakToken {
     pub mode_data: Option<BreakTokenData>,
 }
 
+impl BreakToken {
+    /// This token, then that of the child in which the break is, and so on inwards. The token of
+    /// a flex, grid or table container is the last.
+    pub fn chain(&self) -> impl Iterator<Item = &Self> {
+        std::iter::successors(Some(self), |token| match &token.mode_data {
+            Some(BreakTokenData::Block {
+                continuation: BlockContinuation::InterruptedChild(child),
+                ..
+            }) => Some(&**child),
+            _ => None,
+        })
+    }
+}
+
 /// How block layout resumes at its recorded child index.
 #[derive(Clone, Debug)]
 pub enum BlockContinuation {

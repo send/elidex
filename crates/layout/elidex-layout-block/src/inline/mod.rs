@@ -441,7 +441,7 @@ pub fn layout_inline_context_fragmented(
         packer.truncate_fragment(effective_line_count);
     }
 
-    let line_rects = pack::assign_inline_layout_boxes(
+    let mut laid_out = pack::assign_inline_layout_boxes(
         dom,
         &packer.entity_bounds,
         content_origin,
@@ -476,6 +476,7 @@ pub fn layout_inline_context_fragmented(
         })
         .collect();
 
+    laid_out.extend(unoffset_origins.keys().copied());
     reconcile::reconcile_flows(
         dom,
         parent_entity,
@@ -487,15 +488,8 @@ pub fn layout_inline_context_fragmented(
         &unoffset_origins,
         packer.flow_lines,
         &packer.relpos_atomic_placements,
+        laid_out,
     );
-    if do_carrier {
-        if let Ok(mut slice) = dom.world_mut().get::<&mut ColumnFlowSlice>(parent_entity) {
-            // A column without a recorded line or place leaves its rectangles where they are.
-            if !slice.flow_groups.is_empty() || !slice.atomic_repositions.is_empty() {
-                slice.line_rects = line_rects;
-            }
-        }
-    }
 
     InlineLayoutResult {
         height: total_block,

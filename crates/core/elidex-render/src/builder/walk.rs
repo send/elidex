@@ -219,7 +219,6 @@ pub(crate) fn walk(
             Some(BoxEffects::broken(
                 entity,
                 style,
-                border_box,
                 &fragments,
                 &ctx.columns.effects,
                 parent_perspective,

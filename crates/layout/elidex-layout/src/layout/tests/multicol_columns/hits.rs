@@ -16,7 +16,8 @@ fn a_box_in_an_atomic_is_turned_with_its_column() {
     let content = [span("S", "", content.concat())];
     let page = paragraph("transform:rotate(180deg)", &content);
     assert_eq!(page.hit(190.0, 70.0), "hit 190,70: Q");
-    assert_eq!(page.hit(190.0, 50.0), "hit 190,50: P");
+    // The box of `S` is in the first part too.
+    assert_eq!(page.hit(190.0, 50.0), "hit 190,50: S");
 }
 
 /// The box of `S` or `D` is in the first part, with its text.

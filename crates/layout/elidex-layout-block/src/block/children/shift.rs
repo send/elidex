@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use elidex_ecs::{EcsDom, Entity, InlineFlow};
+use elidex_ecs::{ColumnFlowSlice, EcsDom, Entity, InlineFlow, InlineFlowLine};
 use elidex_plugin::{InlineClientRects, Vector, WritingModeContext};
 
 use super::super::is_block_level;
@@ -197,19 +197,20 @@ fn shift_descendants_inner(
                     .get_parent(child)
                     .and_then(|p| crate::try_get_style(dom, p))
                     .is_some_and(|s| !s.writing_mode.is_horizontal());
-                let (d_block, d_inline) = if is_vertical {
-                    (delta.x, delta.y)
-                } else {
-                    (delta.y, delta.x)
-                };
                 if let Ok(mut flow) = dom.world_mut().get::<&mut InlineFlow>(child) {
                     for frag in &mut flow.fragments {
-                        for line in &mut frag.lines {
-                            line.block_start += d_block;
-                            for run in &mut line.runs {
-                                *run.inline_start_mut() += d_inline;
-                            }
-                        }
+                        shift_lines(&mut frag.lines, delta, is_vertical);
+                    }
+                }
+            }
+            // The lines of a run that breaks between columns wait on their block container until
+            // the column ends (`ColumnFlowSlice`), and go with it.
+            if dom.world().get::<&ColumnFlowSlice>(child).is_ok() {
+                let is_vertical = crate::try_get_style(dom, child)
+                    .is_some_and(|style| !style.writing_mode.is_horizontal());
+                if let Ok(mut slice) = dom.world_mut().get::<&mut ColumnFlowSlice>(child) {
+                    for (_, lines) in &mut slice.flow_groups {
+                        shift_lines(lines, delta, is_vertical);
                     }
                 }
             }
@@ -233,5 +234,20 @@ fn shift_descendants_inner(
                 .into_iter()
                 .map(|child| (child, whole)),
         );
+    }
+}
+
+/// Move lines by a physical `delta`. `is_vertical` is of the block container that they are in.
+fn shift_lines(lines: &mut [InlineFlowLine], delta: Vector, is_vertical: bool) {
+    let (d_block, d_inline) = if is_vertical {
+        (delta.x, delta.y)
+    } else {
+        (delta.y, delta.x)
+    };
+    for line in lines {
+        line.block_start += d_block;
+        for run in &mut line.runs {
+            *run.inline_start_mut() += d_inline;
+        }
     }
 }

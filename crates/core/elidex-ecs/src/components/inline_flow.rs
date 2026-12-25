@@ -12,7 +12,6 @@
 // docs argue about the `hecs` / `elidex-plugin` / `elidex-ecs` dependency direction, so
 // the import list should show it. (`inline_style` imports from origin for the same
 // reason; only `use super::*` is ruled out here, by clippy's `wildcard_imports`.)
-use elidex_plugin::Point;
 use hecs::Entity;
 
 /// Persisted collapsed + positioned inline runs for one render-run GROUP within an
@@ -227,30 +226,10 @@ impl InlineFlowRun {
 /// remove each pass, mirroring `clear_inline_flows`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ColumnFlowSlice {
-    /// Per-run-start folded lines for this column (Z-1b Option D). The sink
-    /// `commit_columns` builds each run-start's `InlineFlow` from.
+    /// The lines of this column, by the first node of the run that they are of.
     pub flow_groups: Vec<(Entity, Vec<InlineFlowLine>)>,
-    /// Mid-break atomics to reposition at the multicol seam (terminal-Z C-2), as
-    /// `(entity, inline_abs, block_abs, unoffset_origin)` — the on-line target (IFC-
-    /// absolute physical coords at **column-0 base**) plus the reposition delta basis
-    /// (the un-offset margin-box origin `layout_atomic_items` returned, which differs
-    /// from the box origin under an asymmetric writing mode, so it cannot be
-    /// reconstructed at the seam). `commit_columns` adds the column's
-    /// inline offset to `inline_abs` and moves each atomic's `LayoutBox` there,
-    /// preserving any baked relative offset (basis = un-offset origin).
-    ///
-    /// Holds BOTH **static** atomics (also `AtomicBox` flow members in `flow_groups`,
-    /// but their box is repositioned via this record so the seam needs no second walk
-    /// of the runs) and **relpos/sticky** atomics (NOT flow members — render Layer 6
-    /// paints the positioned box, so a member would double-paint). One uniform record
-    /// for both: the seam moves every atomic the same way, regardless of kind.
-    pub atomic_repositions: Vec<(Entity, f32, f32, Point)>,
-    /// Every atomic that this column laid out, for [`InColumn`](super::InColumn). A column lays
-    /// out all that is left of the run, so the next one names some of them again; the last to
-    /// name one is the one that wrote its box.
-    pub atomics: Vec<Entity>,
-    /// The elements whose line rectangles (`InlineClientRects`) were made for this column,
-    /// at column-0 base. `commit_columns` moves them to this column; the last
-    /// column, which moves the rest of the container, leaves them.
-    pub line_rects: Vec<Entity>,
+    /// The atomic inlines and the inline boxes that got their box in this column, for
+    /// [`InColumn`](super::InColumn). A column lays out all atomics that are left of the run, so
+    /// the next one names some of them again; the last to name one wrote its box.
+    pub laid_out: Vec<Entity>,
 }

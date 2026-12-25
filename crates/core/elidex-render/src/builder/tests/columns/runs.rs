@@ -327,7 +327,8 @@ fn perspective_of_each_part() {
 }
 
 /// Derived. Any `transform` but `none` makes a box contain its fixed descendants (css-transforms-1
-/// §2), so they scroll with it, also if the matrix changes nothing.
+/// §2), so they scroll with it, also if the matrix changes nothing. `X` is in the last column of `P`:
+/// `#11-absolute-box-ignores-columns-of-its-containing-block`.
 #[test]
 fn a_fixed_box_in_a_broken_box_with_an_identity_transform() {
     use elidex_layout::{hit_test_with_scroll, HitTestQuery};
@@ -344,10 +345,10 @@ fn a_fixed_box_in_a_broken_box_with_an_identity_transform() {
     let page = laid_out(10);
     let want =
         "no clip: P 0,-3 200x100; P 200,-3 200x100; t 0: -3 17 37 57 77 200: -3 17 37 57 77; \
-                X 5,2 20x20;";
+                X 205,2 20x20;";
     assert_eq!(painted(&page), [want]);
     let hit = |y| {
-        let point = Point::new(10.0, y);
+        let point = Point::new(210.0, y);
         hit_test_with_scroll(&page.dom, &HitTestQuery { point, scroll }).map(|hit| hit.entity)
     };
     let [x, p] = ["X", "P"].map(|name| page.named(name));
