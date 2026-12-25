@@ -124,9 +124,9 @@ pub(in super::super) fn native_object_has_own_property(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let obj_id = super::super::coerce::to_object(ctx.vm, this)?;
     let prop = args.first().copied().unwrap_or(JsValue::Undefined);
     let key = ctx.vm.to_property_key(prop)?;
+    let obj_id = super::super::coerce::to_object(ctx.vm, this)?;
     #[cfg(feature = "engine")]
     if ctx.vm.remote_window(obj_id).is_some() {
         let _ = ctx.vm.window_property(obj_id, key)?;
@@ -195,11 +195,9 @@ pub(in super::super) fn native_object_property_is_enumerable(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let JsValue::Object(obj_id) = this else {
-        return Ok(JsValue::Boolean(false));
-    };
     let prop = args.first().copied().unwrap_or(JsValue::Undefined);
     let key = ctx.vm.to_property_key(prop)?;
+    let obj_id = super::super::coerce::to_object(ctx.vm, this)?;
     #[cfg(feature = "engine")]
     if ctx.vm.window_property(obj_id, key)?.is_some() {
         return Ok(JsValue::Boolean(false));

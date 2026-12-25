@@ -412,8 +412,8 @@ fn dataset_set_visible_through_get_attribute() {
 
 // --- ToPropertyKey coercion (R1 #1) ------------------------------
 //
-// ECMA §7.1.19 ToPropertyKey turns every non-Symbol value into a
-// string before the named-property exotic dispatch.  Boolean / null /
+// ECMA-262 §7.1.21 ToPropertyKey preserves Symbol primitives and
+// stringifies the rest before named-property dispatch.  Boolean / null /
 // undefined / numeric keys must reflect the corresponding `data-*`
 // attribute (or fall through to ordinary [[Get]] when absent).
 
