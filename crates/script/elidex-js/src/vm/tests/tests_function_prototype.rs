@@ -613,3 +613,14 @@ fn class_extends_a_bound_function_with_its_own_prototype() {
          Object.getPrototypeOf(C.prototype) === B.prototype && new C() instanceof B;"
     ));
 }
+
+#[test]
+fn a_promise_made_by_a_bound_subclass_has_the_subclass_prototype() {
+    // NewPromiseCapability constructs the bound function with itself as
+    // newTarget, which `[[Construct]]` replaces with the target.
+    assert!(super::eval_bool(
+        "class P extends Promise {}
+         var made = Promise.resolve.call(P.bind(null), 1);
+         Object.getPrototypeOf(made) === P.prototype;"
+    ));
+}
