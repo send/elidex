@@ -300,7 +300,7 @@ pub(in crate::content) fn handle_navigate(
     // Neither is fixed here: referrer-chain tracking + per-navigation cookie-jar
     // handoff are out of scope until a production Navigate sender exists.
     let activation = activation.after_publication();
-    let target = UrlLoadTarget::Framed(inputs.clone());
+    let target = UrlLoadTarget::Framed(Box::new(inputs.clone()));
     let mut new_pipeline = match build(url, viewport, activation, target) {
         Ok(new_pipeline) => new_pipeline,
         Err(e) => {

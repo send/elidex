@@ -390,8 +390,8 @@ impl super::super::VmInner {
     ///
     /// In a Window: none if the origin of its Document is opaque (step 2.2),
     /// else [`elidex_dom_api::referrer_source_url`] of the bound Document
-    /// (steps 2.3 and 2.4). In a worker: the current URL, its creation URL
-    /// (step 3).
+    /// (steps 2.3 and 2.4). In a worker: `current_url`, whatever its origin
+    /// (step 3 takes the creation URL).
     pub(crate) fn referrer_source(&self) -> Option<Url> {
         let document_url = &self.navigation.current_url;
         if !matches!(

@@ -317,9 +317,10 @@ fn register_takes_the_secure_context_from_the_top_level_creation_url() {
     });
 }
 
-/// The `Referer` header of the request that `fetch('x')` makes.
+/// The `Referer` header of a `fetch` of a URL with the origin of [`PARENT`].
 fn referer_of_fetch(vm: &mut Vm, network: &NetworkHandle) -> Option<String> {
-    vm.eval("fetch('x').catch(() => {});").unwrap();
+    vm.eval("fetch('https://parent.example/dir/x').catch(() => {});")
+        .unwrap();
     let requests = network.drain_recorded_requests();
     let [request] = &requests[..] else {
         panic!("{} requests", requests.len());
@@ -350,6 +351,7 @@ fn an_opaque_origin_gives_a_window_no_referrer() {
 
     let script = "https://parent.example/dir/w.js";
     with_worker_vm("", script, true, |vm| {
+        vm.inner.navigation.current_url = Url::parse(script).unwrap();
         vm.host_data().unwrap().set_origin(SecurityOrigin::opaque());
         let network = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
         vm.install_network_handle(Rc::clone(&network));
