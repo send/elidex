@@ -133,9 +133,7 @@ impl DataTransferState {
     }
 }
 
-/// `DataTransfer.dropEffect` enum (HTML §6.11.3).  ASCII-CI input is
-/// canonicalised to the lowercase enum form on set; invalid values
-/// leave the prior value. HTML lists the accepted spellings case-sensitively.
+/// `DataTransfer.dropEffect` enum (HTML §6.11.3).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub(in crate::vm) enum DropEffect {
@@ -146,25 +144,12 @@ pub(in crate::vm) enum DropEffect {
 }
 
 impl DropEffect {
-    /// Try to parse an ASCII-CI string into a `DropEffect` enum
-    /// variant.  `None` (the Option, not the enum) signals "not a
-    /// recognised value" — callers preserve the prior state per
-    /// spec.
-    pub(in crate::vm) fn from_str_ascii_ci(s: &str) -> Option<Self> {
-        if s.eq_ignore_ascii_case("none") {
-            Some(Self::None)
-        } else if s.eq_ignore_ascii_case("copy") {
-            Some(Self::Copy)
-        } else if s.eq_ignore_ascii_case("link") {
-            Some(Self::Link)
-        } else if s.eq_ignore_ascii_case("move") {
-            Some(Self::Move)
-        } else {
-            None
-        }
+    fn from_keyword(s: &str) -> Option<Self> {
+        [Self::None, Self::Copy, Self::Link, Self::Move]
+            .into_iter()
+            .find(|value| value.as_str() == s)
     }
 
-    /// Canonical lowercase representation per HTML §6.11.3.
     pub(in crate::vm) fn as_str(self) -> &'static str {
         match self {
             Self::None => "none",
@@ -191,28 +176,20 @@ pub(in crate::vm) enum EffectAllowed {
 }
 
 impl EffectAllowed {
-    pub(in crate::vm) fn from_str_ascii_ci(s: &str) -> Option<Self> {
-        if s.eq_ignore_ascii_case("none") {
-            Some(Self::None)
-        } else if s.eq_ignore_ascii_case("copy") {
-            Some(Self::Copy)
-        } else if s.eq_ignore_ascii_case("copyLink") {
-            Some(Self::CopyLink)
-        } else if s.eq_ignore_ascii_case("copyMove") {
-            Some(Self::CopyMove)
-        } else if s.eq_ignore_ascii_case("link") {
-            Some(Self::Link)
-        } else if s.eq_ignore_ascii_case("linkMove") {
-            Some(Self::LinkMove)
-        } else if s.eq_ignore_ascii_case("move") {
-            Some(Self::Move)
-        } else if s.eq_ignore_ascii_case("all") {
-            Some(Self::All)
-        } else if s.eq_ignore_ascii_case("uninitialized") {
-            Some(Self::Uninitialized)
-        } else {
-            None
-        }
+    fn from_keyword(s: &str) -> Option<Self> {
+        [
+            Self::None,
+            Self::Copy,
+            Self::CopyLink,
+            Self::CopyMove,
+            Self::Link,
+            Self::LinkMove,
+            Self::Move,
+            Self::All,
+            Self::Uninitialized,
+        ]
+        .into_iter()
+        .find(|value| value.as_str() == s)
     }
 
     pub(in crate::vm) fn as_str(self) -> &'static str {
