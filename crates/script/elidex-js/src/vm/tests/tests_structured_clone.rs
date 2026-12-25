@@ -764,3 +764,53 @@ fn clone_reentry_transfer_detach_order() {
         })()"
     ));
 }
+
+/// Which error wins when two apply: an invalid or duplicate transferable, then
+/// what the serialization throws, then a detached buffer, then the VM-defined
+/// refusal.
+#[test]
+fn transfer_error_order() {
+    let mut vm = Vm::new();
+    let detach = vm.inner.create_native_function("detach", |ctx, _, args| {
+        let JsValue::Object(id) = args[0] else {
+            panic!()
+        };
+        crate::vm::host::array_buffer::array_buffer_detach(ctx.vm, id);
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("detach", JsValue::Object(detach));
+    let failed = eval_string(
+        &mut vm,
+        "var bad = [], hits = 0;
+         const thrower = () => ({get x() { hits++; throw 42; }});
+         const error = (value, transfer) => {
+             try { structuredClone(value, {transfer}); return 'nothing'; } catch (e) { return e; }
+         };
+         const row = (name, f) => { hits = 0; if (!f()) bad.push(name); };
+         row('duplicate of a later buffer, before the getter', () => {
+             const a = new ArrayBuffer(1), b = new ArrayBuffer(1);
+             return error(thrower(), [a, b, b]).name === 'DataCloneError' && hits === 0;
+         });
+         row('getter after a view of a transferred buffer', () => {
+             const b = new ArrayBuffer(4);
+             const value = [new Uint8Array(b), thrower()];
+             return error(value, [b]) === 42 && hits === 1 && !b.detached;
+         });
+         row('getter before a detached buffer', () => {
+             const b = new ArrayBuffer(4);
+             return error({get x() { detach(b); throw 42; }}, [b]) === 42 && b.detached;
+         });
+         row('detached before the refusal', () => {
+             const b = new ArrayBuffer(4);
+             const e = error({get x() { detach(b); return 1; }}, [b]);
+             return e.name === 'DataCloneError' && e.message.includes('detached');
+         });
+         row('the refusal', () => {
+             const b = new ArrayBuffer(4);
+             const e = error(new Uint8Array(b), [b]);
+             return e.name === 'DataCloneError' && e.message.includes('not yet supported');
+         });
+         bad.join();",
+    );
+    assert_eq!(failed, "");
+}

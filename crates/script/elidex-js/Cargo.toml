@@ -234,6 +234,14 @@ name = "dom_collection"
 harness = false
 required-features = ["engine"]
 
+# What storing and reading a value costs through IndexedDB, to compare two
+# builds run in turn (docs/plans/2026-12-serialized-value-and-idb-storage.md
+# §4.7).
+[[bench]]
+name = "idb_put_get"
+harness = false
+required-features = ["engine"]
+
 # The feature profiles this member is built in; `crates/tools/elidex-feature-profiles`
 # derives the CI rows (clippy + rustdoc) from this table.
 [package.metadata.elidex.feature-profiles.profiles.app]
