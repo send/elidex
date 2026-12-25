@@ -4,7 +4,7 @@
 use super::*;
 use elidex_plugin::{
     AlignItems, BorderStyle, BreakValue, Clear, ColumnFill, ColumnSpan, Float, LineHeight,
-    WhiteSpace,
+    WhiteSpace, WritingMode,
 };
 
 /// The search for the height stops when it is this near.
@@ -611,4 +611,32 @@ fn columns_have_the_minimum_height_of_the_container() {
             200.0
         )
     );
+}
+
+/// The column of a vertical table gives a horizontal cell its height, whatever its maximum is.
+#[test]
+fn columns_have_the_height_the_table_gives_the_cell() {
+    let (mut dom, table) = page(ComputedStyle {
+        display: Display::Table,
+        writing_mode: WritingMode::VerticalRl,
+        ..block(Some(200.0))
+    });
+    let row = ComputedStyle {
+        display: Display::TableRow,
+        writing_mode: WritingMode::VerticalRl,
+        ..block(None)
+    };
+    let row = add(&mut dom, table, row);
+    let cell = ComputedStyle {
+        display: Display::TableCell,
+        column_fill: ColumnFill::Auto,
+        max_height: Dimension::Length(100.0),
+        ..columns_of(2)
+    };
+    let cell = add(&mut dom, row, cell);
+    let blocks = add_ten_blocks(&mut dom, cell);
+    lay_out(&mut dom);
+    assert_eq!(get_layout(&dom, cell).content.size.height, 200.0);
+    assert_eq!(first_segment(&dom, cell), (1, 200.0));
+    assert_eq!(heights_by_column(&dom, &blocks), [200.0]);
 }
