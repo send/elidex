@@ -79,6 +79,8 @@ pub(crate) struct PaintContext<'a> {
     pub(crate) columns: PaintColumns,
     /// The clips and transforms around the current box, outermost first.
     pub(crate) open: Vec<Open>,
+    /// Opacity starts under clips and the shallowest depth reached by their children.
+    pub(crate) clipped_groups: Vec<(usize, usize)>,
     /// Verified inline edges shared by all runs in this paint pass.
     pub(crate) inline_parents: super::inline::InlineParents,
 }
@@ -214,6 +216,34 @@ pub(crate) fn walk(
         .as_deref()
         .and_then(super::group_alpha)
         .filter(|_| ctx.screen_root != Some(entity));
+    let skip_cell_paint = is_visible
+        && style_ref.as_deref().is_some_and(|style| {
+            style.display == Display::TableCell
+                && style.empty_cells == EmptyCells::Hide
+                && style.border_collapse == BorderCollapse::Separate
+                && is_cell_empty(ctx.dom, entity)
+        });
+    // CSS Tables 3 §5.3.2: the cell draws the row backgrounds on behalf
+    // of its ancestors. Retain the cell transform but exclude its opacity.
+    if is_visible && !skip_cell_paint && fragments.is_empty() && alpha.is_some() {
+        if let (Some(lb), Some(style)) = (
+            lb_owned.as_ref(),
+            style_ref
+                .as_deref()
+                .filter(|s| s.display == Display::TableCell),
+        ) {
+            match element_transform(style, lb, parent_perspective) {
+                TransformResult::BackfaceHidden => {}
+                TransformResult::None => emit_backgrounds_of_tracks(ctx, entity, lb),
+                TransformResult::Affine(matrix) => {
+                    let outside = ctx.open.len();
+                    ctx.open_transform(matrix);
+                    emit_backgrounds_of_tracks(ctx, entity, lb);
+                    ctx.close_to(outside);
+                }
+            }
+        }
+    }
     let opacity = ctx.begin_opacity(entity, alpha, &fragments, is_open);
     let mut has_transform_push = false;
     let outside = ctx.open.len();
@@ -247,14 +277,6 @@ pub(crate) fn walk(
                 TransformResult::None => {}
             }
         }
-
-        // CSS 2.1 §17.5.1: empty-cells: hide suppresses background/border for empty
-        // table cells when border-collapse is separate.
-        let skip_cell_paint = is_visible
-            && style.display == Display::TableCell
-            && style.empty_cells == EmptyCells::Hide
-            && style.border_collapse == BorderCollapse::Separate
-            && is_cell_empty(ctx.dom, entity);
 
         let single_box = fragments.is_empty();
         let n = fragments.len().max(1);
@@ -335,7 +357,7 @@ pub(crate) fn walk(
                 _ => Some(ctx.open.len()),
             };
             if is_visible && !skip_cell_paint && !is_track && shown.is_some() {
-                if single_box && style.display == Display::TableCell {
+                if single_box && style.display == Display::TableCell && alpha.is_none() {
                     emit_backgrounds_of_tracks(ctx, entity, lb);
                 }
                 if ctx.canvas_source != Some(entity) {

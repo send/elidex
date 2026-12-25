@@ -568,6 +568,16 @@ fn opacity_composites_overlap_once() {
         eprintln!("no adapter for the opacity readback");
         return;
     };
+    let info = adapter.get_info();
+    eprintln!(
+        "opacity readback adapter: name={:?} backend={:?} device_type={:?} driver={:?}",
+        info.name, info.backend, info.device_type, info.driver
+    );
+    // #11-vello-readback-crashes-on-windows-software-adapter
+    if cfg!(windows) && info.device_type == wgpu::DeviceType::Cpu {
+        eprintln!("skipping Windows CPU readback after access violation in CI run 51799778396");
+        return;
+    }
     let (device, queue) =
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let mut renderer = VelloRenderer::new(&device).unwrap();

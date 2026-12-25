@@ -138,9 +138,7 @@ impl PaintContext<'_> {
                 continue;
             }
             self.select_fragment(group.first + u32::try_from(index).expect("column index"));
-            self.opacity_boundary(DisplayItem::PushOpacity { alpha });
-            self.dl.0.append(&mut items);
-            self.opacity_boundary(DisplayItem::PopOpacity);
+            self.opacity_fragment(alpha, &mut items);
         }
     }
 

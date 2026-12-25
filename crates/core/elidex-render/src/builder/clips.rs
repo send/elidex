@@ -19,25 +19,69 @@ pub(crate) enum Open {
 }
 
 impl PaintContext<'_> {
-    /// Put the group outside the trailing clips. An absolutely positioned
-    /// descendant can leave any of these clips (CSS 2 §11.1.1) without
-    /// leaving the opacity group. Transforms establish a containing block.
+    /// CSS Masking 1 §2: preserve a single clip for the composited siblings.
+    /// Only a descendant that actually leaves a clip (CSS 2 §11.1.1)
+    /// requires moving its enclosing opacity group outside that clip.
     pub(super) fn opacity_boundary(&mut self, item: DisplayItem) {
-        if !matches!(self.open.last(), Some(Open::Clip(..))) {
-            self.dl.push(item);
+        if matches!(self.open.last(), Some(Open::Clip(..))) {
+            if let DisplayItem::PushOpacity { .. } = item {
+                self.clipped_groups.push((self.dl.len(), self.open.len()));
+            } else if let Some((start, keep)) = self.clipped_groups.pop() {
+                self.finish_clipped_group(start, keep);
+                return;
+            }
+        }
+        self.dl.push(item);
+    }
+
+    /// A column fragment is replayed after its contents have been painted.
+    /// Count only clip pops whose matching pushes precede this fragment.
+    pub(super) fn opacity_fragment(&mut self, alpha: f32, items: &mut Vec<DisplayItem>) {
+        let start = self.dl.len();
+        self.dl.push(DisplayItem::PushOpacity { alpha });
+        let mut depth = self.open.len();
+        let mut keep = depth;
+        if matches!(self.open.last(), Some(Open::Clip(..))) {
+            for item in items.iter() {
+                match item {
+                    DisplayItem::PushClip { .. } => depth += 1,
+                    DisplayItem::PopClip => {
+                        depth -= 1;
+                        keep = keep.min(depth);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.dl.0.append(items);
+        self.finish_clipped_group(start, keep);
+    }
+
+    fn finish_clipped_group(&mut self, start: usize, keep: usize) {
+        if keep >= self.open.len() {
+            self.dl.push(DisplayItem::PopOpacity);
             return;
         }
-        let clips = self
-            .open
-            .iter()
-            .rev()
-            .take_while(|effect| matches!(effect, Open::Clip(..)))
-            .count();
-        let keep = self.open.len() - clips;
-        let left = self.open.split_off(keep);
-        self.dl.0.extend(left.iter().map(|_| DisplayItem::PopClip));
-        self.dl.push(item);
-        self.open_again(left);
+        // Only trailing clips can be left. Keep any common outer clip
+        // around the whole sibling sequence, even for a nested escape.
+        let clips = &self.open[keep..];
+        let reopen = || {
+            clips.iter().filter_map(|effect| match effect {
+                Open::Clip(_, rect) => Some(DisplayItem::PushClip {
+                    rect: *rect,
+                    radii: [0.; 4],
+                }),
+                Open::Transform => None,
+            })
+        };
+        let close = || clips.iter().map(|_| DisplayItem::PopClip);
+        let push = self.dl.0[start].clone();
+        self.dl
+            .0
+            .splice(start..=start, close().chain([push]).chain(reopen()));
+        self.dl.0.extend(close());
+        self.dl.push(DisplayItem::PopOpacity);
+        self.dl.0.extend(reopen());
     }
 
     /// Open this matrix, if it does anything.
@@ -71,6 +115,11 @@ impl PaintContext<'_> {
     /// [`Self::open_again`] after it.
     pub(super) fn leave_clips(&mut self, entity: Entity, position: Position) -> Vec<Open> {
         let keep = self.open.len() - self.clips_to_leave(entity, position);
+        if keep < self.open.len() {
+            for (_, floor) in &mut self.clipped_groups {
+                *floor = (*floor).min(keep);
+            }
+        }
         let left = self.open.split_off(keep);
         self.dl.0.extend(left.iter().map(|_| DisplayItem::PopClip));
         left

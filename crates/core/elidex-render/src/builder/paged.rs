@@ -67,6 +67,7 @@ pub fn build_paged_display_lists(
                 continuation_entities: None,
                 columns: super::columns::PaintColumns::default(),
                 open: Vec::new(),
+                clipped_groups: Vec::new(),
                 inline_parents: super::inline::InlineParents::default(),
             };
 
@@ -203,6 +204,7 @@ pub fn build_paged_display_lists_interleaved(
                 },
                 columns: super::columns::PaintColumns::default(),
                 open: Vec::new(),
+                clipped_groups: Vec::new(),
                 inline_parents: super::inline::InlineParents::default(),
             };
 

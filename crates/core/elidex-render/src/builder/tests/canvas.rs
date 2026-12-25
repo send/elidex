@@ -511,3 +511,74 @@ fn list_marker_and_background_are_in_the_same_group() {
         "{list:?}"
     );
 }
+
+#[test]
+fn opacity_cell_leaves_track_backgrounds_in_their_ancestor_groups() {
+    for alpha in [0., 0.5] {
+        let (mut dom, _, body) = document("", "");
+        let table = child(&mut dom, body, "div", "display:table;width:100px");
+        let group = child(
+            &mut dom,
+            table,
+            "div",
+            "display:table-row-group;background:white;opacity:.25",
+        );
+        let row = child(
+            &mut dom,
+            group,
+            "div",
+            "display:table-row;background:red;opacity:.75",
+        );
+        child(
+            &mut dom,
+            row,
+            "div",
+            &format!("display:table-cell;height:20px;background:blue;opacity:{alpha}"),
+        );
+        let list = screen(&mut dom, Size::new(300., 200.), Vector::<f32>::ZERO);
+        let layers: Vec<_> = list
+            .grouped_items()
+            .filter_map(|(item, groups)| match item {
+                DisplayItem::SolidRect { color, .. } => Some((*color, groups)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            layers,
+            [
+                (CssColor::WHITE, vec![0.25, 0.75]),
+                (CssColor::RED, vec![0.25, 0.75]),
+                (CssColor::BLUE, vec![0.25, 0.75, alpha]),
+            ]
+        );
+    }
+}
+
+#[test]
+fn opacity_siblings_share_one_fractional_overflow_clip() {
+    let (mut dom, _, body) = document("", "");
+    let outer = child(
+        &mut dom,
+        body,
+        "div",
+        "display:block;width:20.5px;height:20px;overflow:hidden",
+    );
+    for extra in ["opacity:.5", "margin-top:-20px;position:relative"] {
+        child(
+            &mut dom,
+            outer,
+            "div",
+            &format!("display:block;width:30px;height:20px;background:red;{extra}"),
+        );
+    }
+    let list = screen(&mut dom, Size::new(300., 200.), Vector::<f32>::ZERO);
+    assert_eq!(fills(&list).len(), 2);
+    assert_eq!(
+        list.0
+            .iter()
+            .filter(|item| matches!(item, DisplayItem::PushClip { .. }))
+            .count(),
+        1,
+        "{list:?}"
+    );
+}

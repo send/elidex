@@ -117,3 +117,44 @@ fn a_fixed_box_leaves_the_clips_of_a_scrolled_page() {
     check("a fixed box in a fixed box", content, &want);
     pages.done();
 }
+
+#[test]
+fn nested_opacity_escapes_only_the_inner_clip() {
+    let content = div(
+        "A",
+        "opacity:.5",
+        div(
+            "B",
+            "opacity:.25",
+            box_and_next("position:absolute;left:60px;top:5px"),
+        ),
+    );
+    let page = Page::laid_out(
+        "position:relative;width:100px;height:100px;overflow:hidden",
+        div("I", "width:40px;height:40px;overflow:hidden", content),
+    );
+    let list = build_display_list(&page.dom, &page.fonts);
+    let painted = page.painted(&list);
+    let clip = |name: &str| {
+        painted
+            .iter()
+            .find(|p| p.what == name)
+            .unwrap()
+            .clip
+            .unwrap()
+    };
+    assert_eq!(clip("X").size.width, 100.);
+    assert_eq!(clip("N").size.width, 40.);
+    assert_eq!(
+        list.iter()
+            .filter(
+                |item| matches!(item, DisplayItem::PushClip { rect, .. } if rect.size.width == 100.)
+            )
+            .count(),
+        1
+    );
+    assert!(list.grouped_items().any(
+        |(item, groups)| matches!(item, DisplayItem::SolidRect { rect, .. } if rect.origin.x == 60.)
+            && groups == [0.5, 0.25]
+    ));
+}

@@ -382,6 +382,7 @@ fn a_broken_box_on_paper_has_a_clip_for_each_part() {
         continuation_entities: None,
         columns: super::super::columns::PaintColumns::default(),
         open: Vec::new(),
+        clipped_groups: Vec::new(),
         inline_parents: crate::builder::inline::InlineParents::default(),
     };
     let perspective = elidex_plugin::transform_math::Perspective::default();
