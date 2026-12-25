@@ -23,15 +23,13 @@ use super::flush_with_ce_reactions;
 /// `flush_with_ce_reactions`) never overlap, so the bound `*mut dom` aliasing
 /// contract holds.
 #[allow(unsafe_code)]
-/// Returns `true` if a listener called `preventDefault()` (for the cancelable
-/// `beforeunload` gate; the non-cancelable UA/lifecycle callers ignore it).
 fn dispatch_event_bracketed(
     runtime: &mut ElidexJsEngine,
     session: &mut SessionCore,
     dom: &mut EcsDom,
     document: Entity,
     event: &mut DispatchEvent,
-) -> bool {
+) {
     let mut ctx = ScriptContext::new(session, dom, document);
     // SAFETY: mirrors `PipelineResult::dispatch_event` — `ctx` outlives the
     // bracket and neither this fn nor the trait methods touch `ctx.session` /
@@ -39,8 +37,8 @@ fn dispatch_event_bracketed(
     unsafe {
         runtime.with_bound(&mut ctx, |engine, ctx| {
             let active = engine.active_document();
-            elidex_script_session::script_dispatch_event(engine, event, ctx, active)
-        })
+            elidex_script_session::script_dispatch_event(engine, event, ctx, active);
+        });
     }
 }
 
@@ -123,37 +121,25 @@ fn transition_ready_state(
 
 /// Dispatch `beforeunload` and `unload` events before navigation or shutdown.
 ///
-/// `beforeunload` is cancelable, so it can prevent the navigation (HTML
-/// §7.4.2.4); `unload` is not cancelable (HTML §7.5.9). Both fire on the
-/// **Window** — after the VM flip
-/// `window.addEventListener('beforeunload'|'unload', …)` / `window.onbeforeunload`
-/// record their listeners against the dedicated Window entity. Dispatch
-/// there for the at-target phase (DOM §2.9),
-/// falling back to `document` pre-bind (`window_entity() == None`).
-///
-/// Returns `true` if navigation should proceed (beforeunload not cancelled).
+/// HTML §7.4.2.4, steps to fire beforeunload, step 6. Canceling the
+/// event can request a prompt. Until the shell can show one there is
+/// no refusal, so continue to unload (HTML §7.5.9).
 pub(crate) fn dispatch_unload_events(
     runtime: &mut ElidexJsEngine,
     session: &mut SessionCore,
     dom: &mut EcsDom,
     document: Entity,
-) -> bool {
+) {
     // Event TARGET = the VM Window entity (so window-registered listeners fire);
     // the ScriptContext still binds to `document` (the active document), exactly
     // like the `resize` dispatch (event target Window, binding document).
     let window_target = runtime.window_entity().unwrap_or(document);
-    // beforeunload: cancelable (returnValue or preventDefault can block navigation).
     let mut beforeunload = DispatchEvent::new("beforeunload", window_target);
     beforeunload.payload = elidex_plugin::EventPayload::BeforeUnload;
     beforeunload.cancelable = true;
     beforeunload.bubbles = false;
-    let prevented = dispatch_event_bracketed(runtime, session, dom, document, &mut beforeunload);
-    // Always flush mutations from beforeunload handlers, regardless of
-    // whether the event was prevented, so the page state remains consistent.
+    dispatch_event_bracketed(runtime, session, dom, document, &mut beforeunload);
     flush_with_ce_reactions(runtime, session, dom, document);
-    if prevented {
-        return false; // Navigation blocked by beforeunload handler.
-    }
 
     // unload: not cancelable, not bubble.
     let mut unload = DispatchEvent::new("unload", window_target);
@@ -163,5 +149,4 @@ pub(crate) fn dispatch_unload_events(
     unload.legacy_target_override = true;
     dispatch_event_bracketed(runtime, session, dom, document, &mut unload);
     flush_with_ce_reactions(runtime, session, dom, document);
-    true
 }

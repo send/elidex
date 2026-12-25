@@ -87,15 +87,12 @@ pub(super) fn handle_message_public(msg: BrowserToContent, state: &mut ContentSt
 pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) -> bool {
     match msg {
         BrowserToContent::Shutdown => {
-            let proceed = crate::pipeline::dispatch_unload_events(
+            crate::pipeline::dispatch_unload_events(
                 &mut state.pipeline.runtime,
                 &mut state.pipeline.session,
                 &mut state.pipeline.dom,
                 state.pipeline.document,
             );
-            if !proceed {
-                return true;
-            }
             state.iframes.shutdown_all();
             // Document teardown (WHATWG HTML §10.2.4 / WebSockets §7): force-close
             // WS/SSE + terminate dedicated workers AFTER unload handlers ran,
@@ -124,15 +121,12 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             });
             if is_cross_document {
                 navigation::end_ongoing_navigation(state);
-                let proceed = crate::pipeline::dispatch_unload_events(
+                crate::pipeline::dispatch_unload_events(
                     &mut state.pipeline.runtime,
                     &mut state.pipeline.session,
                     &mut state.pipeline.dom,
                     state.pipeline.document,
                 );
-                if !proceed {
-                    return true;
-                }
             }
             navigation::handle_navigate(state, &url, navigation::HistoryCursorOp::Push, None);
         }
@@ -366,24 +360,17 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
         }
 
         BrowserToContent::Reload => {
-            let proceed = crate::pipeline::dispatch_unload_events(
+            crate::pipeline::dispatch_unload_events(
                 &mut state.pipeline.runtime,
                 &mut state.pipeline.session,
                 &mut state.pipeline.dom,
                 state.pipeline.document,
             );
-            if proceed {
-                // The active entry's URL (HTML §7.4.3 *reload*): an error document has
-                // no URL of its own.
-                if let Some(url) = state.nav_controller.current_url().cloned() {
-                    // Reload never moves the cursor → Keep.
-                    navigation::handle_navigate(
-                        state,
-                        &url,
-                        navigation::HistoryCursorOp::Keep,
-                        None,
-                    );
-                }
+            // The active entry's URL (HTML §7.4.3 *reload*): an error document has
+            // no URL of its own.
+            if let Some(url) = state.nav_controller.current_url().cloned() {
+                // Reload never moves the cursor → Keep.
+                navigation::handle_navigate(state, &url, navigation::HistoryCursorOp::Keep, None);
             }
         }
 
@@ -487,8 +474,7 @@ enum ChromeTraversal {
 /// non-atomically moved the cursor before the load). `beforeunload`/`unload` fire
 /// ONLY for a cross-document traversal (`resolve_traversal` = `Rebuild`): a
 /// same-document traversal does not destroy the document, so it must not run the
-/// unload steps, and a cancelled `beforeunload` blocks only a document-destroying
-/// traversal.
+/// unload steps.
 fn chrome_traverse(state: &mut ContentState, direction: ChromeTraversal) {
     let peeked = match direction {
         ChromeTraversal::Back => state.nav_controller.peek_back(),
@@ -502,15 +488,12 @@ fn chrome_traverse(state: &mut ContentState, direction: ChromeTraversal) {
         elidex_navigation::TraversalKind::Rebuild
     );
     if cross_document {
-        let proceed = crate::pipeline::dispatch_unload_events(
+        crate::pipeline::dispatch_unload_events(
             &mut state.pipeline.runtime,
             &mut state.pipeline.session,
             &mut state.pipeline.dom,
             state.pipeline.document,
         );
-        if !proceed {
-            return; // beforeunload cancelled the (document-destroying) traversal.
-        }
     }
     navigation::handle_navigate(
         state,
