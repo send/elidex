@@ -8,27 +8,21 @@ A parsed `<img src="tile.png">` and a box painted with `background-image: url(ti
 can use one image. The document owns the result. A consumer can stop using it without
 changing what another consumer sees. A slow background never holds up the first paint.
 
-The three PRs separate URL computation, document ownership and the decision to load a
-background. Each has a plan and review before implementation. This work covers URL
+Four PRs separate URL computation, asynchronous work, image publication and
+background demand. Each has a plan and review before implementation. This work covers URL
 layers in the supported background syntax. Gradients keep their current painter.
 Image selection, new formats, SVG fragment rendering, dynamic HTML image selection
 and fetching for markers or generated content are outside these changes.
 
-### The two paths on main
+### Migration surface
 
-1. Top-level and frame navigation reach `elidex-navigation/src/loader.rs::publish_document`.
-   After sheets and scripts, `load_images` reads `resource.rs::extract_image_sources` in
-   document order. Each source goes through `resolve_and_fetch_binary` and
-   `resolve_and_fetch` with the final document URL. The latter parses data URLs locally
-   or calls `NetworkHandle::fetch_blocking`. A non-ok status is logged and its bytes
-   still reach `decode_image`. The element receives an RGBA8 `ImageData`. Repeated
-   sources pay again. The document is published after these attempts finish.
-2. The only caller of `fetch_background_images` is a test in
-   `elidex-shell/src/pipeline/author_background.rs`. It supplies its own string-keyed
-   cache to a scan of all computed styles. Production paints URL layers only if
-   `BackgroundImages` already holds pixels. Thus even a correctly parsed layer can
-   paint nothing. Calling that scan after every cascade would also block painting
-   and confuse two sheets with the same relative spelling.
+Keep `elidex-navigation/src/loader.rs::publish_document` and
+`resource.rs::extract_image_sources` as the entry for parsed images. Replace
+`load_images`, `resolve_and_fetch_binary` and `decode_image` in PR 2b. Keep the
+text path for scripts and sheets. Delete `fetch_background_images` and
+`fetch_and_cache` and move the only call, a test in
+`elidex-shell/src/pipeline/author_background.rs`, to the shared operation's
+fixtures. PR 3 exercises actual background selection through the public pipeline.
 
 ## §1. Where things live
 
@@ -52,7 +46,7 @@ Navigation and shell submit changes to this operation. Neither gets mutable entr
 access. An attempt id belongs to a request. A published reference generation
 changes when its binding or drawable result changes, even for equal dimensions.
 
-**Layout inputs.** In PR 2, introduce one element-level accessor for the natural
+**Layout inputs.** In PR 2b, introduce one element-level accessor for the natural
 size of a ready img or a canvas. The former comes from ImageRef, the latter from
 ImageData. Layout never reads DocumentImages. Use the accessor for both replaced
 sizing paths in layout-block and for multicol's monolithic predicate. Move
@@ -69,11 +63,20 @@ to the explicit reference row and add the new components to the policy in
 | Policy | Components | Reason |
 |---|---|---|
 | Deliberate non-copy | DocumentImages | A cloned document starts without work, consumers or decoded entries |
-| Deliberate non-copy | ImageRef, BackgroundImages | A clone obtains its own bindings when eligible in its destination. No request or subscription is copied |
+| Deliberate non-copy | ImageRef, BackgroundImages | Reconcile CSS uses in the destination. Parsed img registration does not run on clone insertion |
 
-A move across documents releases the old binding before the new owner resolves it.
-The reader checks the owner even if an old reference survives until reconciliation.
-A detached clone alone starts no request.
+In `dom/tree/adoption.rs`, release every old use on the moved subtree, including
+descendants, through the one writer before replacing document ownership. Do the
+same before despawn in `dom/tree/teardown.rs`. A root notification after the move
+cannot identify all those old uses. Both the dimension accessor and the pixel
+reader reject a reference with the wrong owner. A clone or adopted img obtains
+a new selection only under `#11-img-dynamic-image-request`. This change does
+not add dynamic selection. CSS bindings follow §6.
+
+**Canvas.** The other bitmap writer is `elidex-api-canvas/src/component.rs`
+through `sync_dirty_canvases` in `task_turn.rs`. Preserve that direct path and
+the JS ImageData object's independent lifetime. Never satisfy an img lookup
+from an injected canvas bitmap.
 
 **Drawing.** While building a list, borrow the ready entry from the document, read
 its dimensions and clone the existing `Blob<u8>` into `DisplayItem::Image`, as in
@@ -90,25 +93,26 @@ outlive the document and keeps its own pixels until the last handle drops.
 | Use × identity | Two layers and an img share a key. One layer disappears | The remaining references stay valid. No index shifts across gradients or none |
 | Use × layout | A style change removes a box or transfers the canvas background | Release stale subscriptions and bind the actual painting source |
 | Completion × identity | A → B → A, frame replacement, or entry reuse | A late result cannot replace a newer attempt, even for the same URL |
-| Lifetime × memory | A previous display list retains an evicted image | Account for the live buffer until release. Never reuse its identity for other pixels |
+| Lifetime × memory | A previous list retains an image after its last consumer leaves | Account for the live buffer until release. Never reuse its identity for other pixels |
 | Completion × load | A parsed img and a background share a result | The HTML caller retains its own timing. A CSS consumer adds no wait |
 
 ## §3. Spec coverage map
 
-This is an umbrella across three PRs (§7). For CSS labels outside the preflight
+This is an umbrella across four PRs (§7). For CSS labels outside the preflight
 dictionary, the webref section anchors are included in the step column.
 
 | Spec section | Step | Branch | Touch | Full enum? | User-input flow |
 |---|---|---|---|---|---|
 | CSS Values 4 §4.5.1, §4.5.1.1, §4.5.2 | relative-urls, local-urls, url-empty | Absolute, relative, unresolved, empty and local | PR 1 | Partial, no new fragment renderer | yes |
+| CSSOM §7.2 | getComputedStyle step 5 | Eligibility and fresh resolved style | PR 1 | Partial, background URLs | yes |
 | CSS Variables 1 §2.1 | syntax, substitution | Definition and use in different sheets | PR 1 | Partial, URL use | yes |
-| CSS Values 4 §4.5.4 | url-processing, base steps 1–5, resolve steps 1–2, fetch steps 1–8 | Declaration, sheet or document context, image request | PRs 1–2 | Partial, existing request fields | yes |
-| CSS Images 4 §2.3 | fetching-images | Consume a byte stream | PRs 2–3 | Image requests | yes |
-| CSS Images 3 §2 | image-values | Loading, failed or decoded | PRs 2–3 | Partial, supported decoders | yes |
+| CSS Values 4 §4.5.4 | url-processing, base steps 1–5, resolve steps 1–2, fetch steps 1–8 | Declaration, sheet or document context, image request | PRs 1 and 2a | Partial, URL resolution and request construction | yes |
+| CSS Images 4 §2.3 | fetching-images | Consume a byte stream | PRs 2a–3 | Image requests | yes |
+| CSS Images 3 §2 | image-values | Loading, failed or decoded | PRs 2a–3 | Partial, supported decoders | yes |
 | CSS Backgrounds 3 §2.1, §2.3, §2.11.1–2 | layering, background-image, root-background, body-background | Used URL, empty layer, no box | PR 3 | Partial, no occlusion test | yes |
 | HTML §2.1.2 | Critical subresources | CSS background | PR 3 | Partial, load timing | yes |
-| HTML §4.8.4.3.5 | Steps 21 and 27 | HTML users | PR 2 | Partial, parsed src only | yes |
-| DOM §4.4 | Clone a single node | Derived state on document and element | PR 2 | Partial, component policy | yes |
+| HTML §4.8.4.3.5 | Steps 21, 27 and 29 | HTML users | PR 2b | Partial, parsed src only | yes |
+| DOM §4.4 | Clone a single node | Derived state on document and element | PR 2b | Partial, component policy | yes |
 
 ### §3.1 User-input touch audit
 
@@ -129,7 +133,9 @@ and inline declarations use the existing document-base program's
 `elidex_dom_api::api_base_url` and `document_base_url` as appropriate
 ([document base plan](2026-12-document-base-url-umbrella.md)). The document side
 owns fallback, about documents and changes to base. PR 1 passes those values through.
-The effective base is a style input in the Screen decision. A change invalidates
+Treat the effective base and the final link location as style inputs in
+`screen.rs::Inputs`, even if the source Arc and version stay equal. Use the
+same provenance on initial cascade, recollection and synchronous CSSOM reads. A change invalidates
 values that depend on it. Changing only a background URL need not invalidate
 layout. A parse of unchanged source text can still be reused.
 
@@ -139,56 +145,90 @@ Keep custom properties as tokens. Under
 `/b/b.css` names `/b/x.png`. Resolve after substitution and shorthand expansion,
 with the winner's base, before publishing the URL in `resolve_bg_image`. The
 computed value and CSSOM resolved value expose the absolute URL even for a box
-that will never paint. If resolution fails, retain the specified value and suppress
-the request. Preserve the local flag for fragment-only references. Empty URLs are
-invalid resources. Neither case may accidentally request the containing stylesheet.
+that will never paint, subject to [CSSOM §7.2](https://drafts.csswg.org/cssom/#dom-window-getcomputedstyle)
+step 5. The target must exist, be connected and in the flat tree, and its
+shadow-including root must have a browsing context whose container, if any,
+is being rendered. Otherwise the declaration list is empty. The engine ensures
+fresh style for `dom-api/computed_style.rs` before reading the value, including
+in the same task as a base mutation. The VM delegates. This read starts no fetch.
+
+Use UTF-8 for URL parsing. If resolution fails, keep the specified spelling.
+A leading # sets the local flag. Match an element ID in its tree, other fragments
+against the current document, and serialize only the fragment. Empty URLs are
+invalid and serialize with the specified function and empty string, e.g. `url("")`.
+Do not fetch the sheet for either case. Values §4.5.3 defines no modifiers.
+No new function syntax is introduced here.
 
 ## §5. One request and one allocation per live key
 
 [CSS Images 4 §2.3](https://drafts.csswg.org/css-images-4/#fetching-images)
-invokes the style resource fetch with destination image and mode no-cors. The
-credentials mode is the same as for `<img>`. The client is the declaration's
-settings object, the origin comes from that object and the referrer is client.
-The sheet location used to resolve a URL does not become the referrer for this mode.
-Apply the existing Fetch policy. Keep the initiating context at the single request
-construction site so destination, client and referrer can be passed there as the
-network API grows. This program adds no fields to `elidex_net::Request`.
+uses the style resource algorithm and loads only a byte stream. Use the request
+built by `make_get_request` unchanged. This program adds or changes no fields.
 
-1. The caller supplies the resolved URL, effective request conditions and a use.
-   Compare URL records and request conditions within the document. Keep the full
-   URL, including any fragment needed to interpret the resource. The use and layer
-   number identify subscribers, separate from the key. A second use of a pending
-   key joins it. A ready hit shares its blob. A failed hit draws nothing.
-2. An absent key gets a fresh attempt id before dispatch. Both consumers use the
-   same asynchronous operation. Keep `extract_image_sources`, existing formats and
-   document order. Use the existing local parser for data URLs and
-   `NetworkHandle::fetch_async` for network bytes. An HTTP response with a decodable
-   body still displays for img, including a 404. A network error or undecodable
-   bytes leave the image unavailable. Remove the image call to `fetch_blocking`.
-   The parsed img caller drives the same completions to settlement before publishing
-   the document. CSS returns immediately. Publication must not depend on an active
-   document turn that can only run after publication.
-3. Use a separate broker response channel for image work via a sibling handle
-   owned by the document loader. Create it once, pass it through activation and
-   unregister it with the document. The script VM's `fetch_tick` drains fetch
-   responses on its own handle. The two drains must never take one another's
-   replies. Route transport and decode completions through a shared completion
-   operation. For an active document enqueue it as a task in
-   `content/event_loop.rs` using the document-turn entry and PR F's frame turn.
-   Wake the owner on arrival. Never poll for results inside `re_render`.
-4. The broker's `MAX_CONCURRENT_FETCHES` protects the whole network process.
-   Admit two image jobs per document from request through decode so one page
-   cannot consume every broker slot or queue unlimited completed bodies. Use
-   the same admission for data URLs. Limit runnable decode jobs process-wide
-   before dispatch to the shared pool (§5.1). Queued keys retain metadata.
-   There is no cap on the number of distinct images.
-5. The owner checks the document generation and attempt id, then each current binding.
-   Ignore stale results and release their reservations. On terminal failure suppress
-   retries for unchanged bindings. Removing a single use cannot cancel another use.
-   If the last pending use goes away, withdraw queued work or cancel the live fetch.
-   Rebinding the same URL after cancellation gets a fresh attempt id.
+The key is the resolved URL record, including a fragment needed to interpret
+the resource, and effective request conditions in this document. Distinct
+conditions never join. A consumer is separate from the key. Join pending work
+and share ready results. A failed use stays failed while its binding is unchanged.
+A new binding may initiate a new attempt for that key. Keep existing failed
+bindings terminal by checking their attempt generation on every read. Drop a row as soon as its last reference goes away.
+Compute a whole batch's additions and removals before deciding which rows
+have no references. Keep the same operation for both consumers. Only the caller's
+decision to wait for publication differs.
 
-### §5.1 Decoder and process accounting
+### §5.1 Admission and completion
+
+**Order and capacity.** Submit distinct parsed src requests in document order,
+preserving the first occurrence. The proposed window is six fetches per document
+to limit how much one page can occupy. The broker's `MAX_CONCURRENT_FETCHES`
+bounds the whole transport. A full broker yields a typed admission result and
+a place in a fair queue, not a failed image. Register for capacity and recheck
+under the broker's admission synchronization. On release, rotate waiting owners
+and retry their oldest requests first. Preserve the attempt and original deadline.
+Do not infer saturation from an error string. No cap applies to total image count.
+
+Limit the document's body backlog by reserving one of six body positions before
+dispatch and releasing it on handoff to a decoder or discard. Bound running
+header/decode jobs separately at two per process. Keep bytes queued without a
+CPU permit. Parse data URLs off the paint turn through the same bounded service,
+preserving the parser's size checks. Prepare the sibling registration outside
+the paint path. The UI never waits on broker registration to draw a first list.
+
+**One wait.** Use a dedicated sibling response channel for images. Script
+`fetch_tick` drains all fetch replies on its own handle. A shared drain filtered
+afterwards would lose replies. Register an owner-scoped attempt before dispatch.
+After `fetch_async` returns, record its id and immediately drain buffered and
+channel results, including mock, registration and send failures. Retain early
+events until the mapping exists. For real and buffered results, publish a
+persistent ready bit under the same lock as waiter registration. Signal the
+wait set and, once active, the owner loop after publication. The broker's receiving API must distinguish
+empty from disconnected. No synchronous image fetch survives the migration.
+
+| Driver | Inputs and progress |
+|---|---|
+| Before publication | One wait set for the dedicated receiver, decode completions, cancellation, capacity and earliest deadline. Drain ready events, refill capacity and wait only if work remains. No active frame, paint, VM task or other document's turn is required |
+| Active document | Enqueue before signalling the owning loop, including for immediate buffered replies. The broker signals on arrival and disconnect. Arm the earliest deadline as a timer. A task in `content/event_loop.rs` runs the same drain through the document turn and PR F's frame turn |
+| Both | Disarm the pending wake and recheck every source under the queue lock or an equivalent sequence counter before sleeping. An arrival during disarm either keeps the drain running or owns a fresh wake |
+
+**Exactly one terminal result.** Identify work by a unique owner incarnation
+across worlds and an attempt generation. Start a monotonic 30-second deadline
+on admission to the document window, including broker capacity waits. A single
+transition from pending wins for success, error, cancellation, disconnect,
+timeout or worker panic. A lost reply expires. Disconnect fails all outstanding
+transport waits on that receiver. Convert unwinds at the worker boundary to
+terminal errors. A timeout covers a worker that exits without sending
+a reply. On cancellation during CPU work release the logical document slot
+but keep the worker permit and allocated bytes until actual exit. Withdraw queued work and cancel a live fetch on expiry or
+last release. Forget the transport mapping, release the document position once,
+wake the next eligible request and publish only to still matching bindings.
+Late and duplicate events only drop their own payloads. Count actual executing
+jobs against CPU permits until they finish, even after logical cancellation.
+An expired attempt never needs its worker's acknowledgement to finish publication.
+
+Parallel submission preserves start order, not response order. Results that
+depend on earlier responses can differ. Repeated pending uses also share a
+failure even if a separate later request would have succeeded. Test both differences.
+
+### §5.2 Decoder and process accounting
 
 Move `loader.rs::decode_image` into a replaceable `elidex-navigation/src/image_decode.rs`
 module. Keep the built-in set on main (PNG, JPEG, GIF and WebP) and static dispatch
@@ -198,12 +238,26 @@ over a closed format enum. Do not add a dynamic registry. Follow
 1. `read_header` selects the decoder and returns dimensions and the prepared input.
    Check decoder limits and checked arithmetic for width × height × 4. Reserve
    decoded bytes before starting the second stage. Fail without allocation on
-   overflow. Include an explicit limit on decoder scratch and avoid a second
-   full RGBA copy.
-2. `decode` consumes the prepared input and reservation. Verify dimensions and
-   length before publication. Transfer the reservation to the blob's backing owner
-   on success. Release on error, cancellation or the final drop. Dropping a table
-   entry releases only its handle. A list can still own the allocation.
+   overflow. Use separate hard limits for header preparation and conversion
+   scratch (trial ceilings 16 MiB and 512 MiB per executing job respectively).
+   Enforce decoder limits and check conversion space before use. Include these
+   ceilings in §5.3 and avoid a second full RGBA copy.
+2. `decode` consumes the prepared input and a non-cloneable reservation guard.
+   Verify dimensions and length before publication. Keep the guard with the
+   allocation, including when publication loses a race.
+
+| Exit | Owner of the charge |
+|---|---|
+| Queued, fetch error, bad header or rejected reservation | No output charge |
+| Submission failure after reservation, decode error, wrong length or unwind | The current guard owner drops it exactly once |
+| Cancellation during decode | Invalidate the attempt. The worker keeps the charge until it stops writing and drops or transfers the allocation |
+| Successful decode | Move the guard into the backing owner of the immutable blob. Every handle shares that one charge |
+| Failed result send or stale completion | Drop the payload. Neither the receiver nor the canceller separately refunds bytes |
+| Table, display list and renderer scene | Release only on final backing drop, even if a scene outlives the list |
+
+Use a scope guard for the CPU permit on every worker exit, including panic and
+failed submission. Signal the next queued task on release. No queued request
+holds a CPU permit while awaiting transport or a response from another owner.
 
 The renderer process owns **one** injected byte account across all documents,
 tabs and frame threads ([storage and cache §22.7](../design/en/22-storage-cache.md)).
@@ -216,50 +270,68 @@ process. Use submission permits (initially two concurrent decodes per process),
 independent of the worker count. No image-specific threads or pool. Workers own
 their inputs and send results to the owner. They never borrow a document.
 
-### §5.2 Memory experiment before PR 2
+### §5.3 Memory experiment before PR 2a
 
-Start with **256 MiB per image and 512 MiB across the renderer process** for
-decoded bytes. These are candidates. A 4000 × 3000 RGBA8 image needs 48,000,000
-bytes. Before PR 2, generate a page with 40 distinct photos and a variant with
-repeated URLs. Measure baseline peak RSS and a bounded decode experiment, then
-repeat on the implementation. Include a split across frame documents, a retained
-old list, scrolling and departure. Record live and reserved bytes, pending bodies,
-decoder scratch, decode count and visible successes. Stop each test at 6 GB of
-process memory. Record the measurements and settle the limits before PR 2.
+Try **512 MiB per image and 2 GiB per renderer process** for decoded bytes.
+Before PR 2a, generate a page with 40 distinct 4000 × 3000 photos and a variant
+with repeated URLs. One RGBA8 photo needs 48,000,000 bytes. Measure baseline
+and bounded decode peak RSS, first-paint successes, reserved and live bytes,
+body backlog, header and conversion scratch. Record the result and decide
+limits before implementation. Repeat with the implementation, including a
+9000 × 8000 flat PNG. Stop each test process at 6 GB. Compare 100 independent
+images for publication latency with one and six fetches and several frames.
 
-On pressure, owners release unreferenced entries first and then pixels for uses
-without boxes. Preserve the published natural dimensions. A process pressure
-notification asks the other owners to do the same on their own turns. Retry
-admission after reclaimed bytes return. Never block a turn waiting on another
-document. When a box returns, reacquire pixels for an evicted use. Prefer visible
-uses to offscreen work. Keep deferred work dormant until visibility or budget
-changes. Fail a visible use only if it cannot fit after reclamation. A previous
-list that still holds pixels must be able to retire while this happens.
+- Keep all referenced results, including parsed img uses before any boxes exist.
+  Drop an unreferenced row immediately. Retire any outgoing table already safe
+  to release at commit. A still-displayed old list retains its own charge.
+- Reservation atomically succeeds or fails now. Never wait for a viewport,
+  a frame, a previous scene's destruction or another document to release memory.
+  Failure ends that attempt only. Continue with later keys. No automatic retry
+  on a paint or on memory release. A changed binding can start a new attempt.
+- Require equal initial success counts for the ordinary photo fixture within
+  budget. A fixed cap can omit an image that would otherwise decode. Accept
+  that difference only for an explicit limit failure. Force that case with
+  injected small budgets in R3–R5. No eviction of live references or automatic
+  refetch is part of these PRs.
 
 ## §6. Which background to request
 
-Background demand is one stage between publication of boxes and list construction.
-Its inputs are the computed layer URLs (including order and painting source) and
-box participation. Ask the single Screen decision for this stage's answer.
-Run on first publication and on changes of either input, including a style-only
-pass with reused layout. With the current coarser decision, reconcile on a fresh
-style/layout pass. A paint-only update with unchanged inputs reuses the bindings.
-Do not add another screen predicate or scan every box every frame.
+Background demand is one stage after publication and before list construction.
+Use the single Screen decision. Reconcile on first publication, style changes
+even with reused layout, and changes of the published box or fragment generation.
+Inputs include propagation, visibility, collapse, empty-cell suppression,
+opacity-dependent track placement and generated boxes. A retained LayoutBox
+alone is no evidence of participation. On an unchanged screen reuse the bindings.
+Paint-only completion does not trigger another demand walk.
 
-Put one enumeration of painting sites in elidex-render. Both demand and the
-display-list builder call it. It owns the canvas propagation now in
-`builder/canvas.rs`, regular boxes and the track cases in `builder/walk.rs`.
-The shell wires stages and never repeats those rules. Yield the paint box,
-source and original layer index before looking for pixels. The consumer key
-is **(box, layer index)**, even if a different element supplies the canvas
-background. Follow the published box relation when available, including
-generated and anonymous boxes. Multiple fragments of one use share a binding.
+Use one side-effect-free enumeration in elidex-render for both demand and
+list construction. It takes output mode and publication or page generation.
+It must not advance counters or mutate pagination. The shell wires stages.
+Each result separates three identities.
 
-- A losing declaration, unmatched rule, suppressed subtree or boxless element
-  contributes no use. Visit the children of `display:contents`. Offscreen placement
-  alone does not exclude a box. This is the permitted invisible-image optimization
-  in [CSS Backgrounds 3 §2.3](https://drafts.csswg.org/css-backgrounds-3/#background-image).
-  It applies only to the CSS use. Parsed img discovery stays independent of boxes.
+| Identity | Meaning |
+|---|---|
+| Paint site | Canvas, ordinary fragment or a table track painted over a particular cell |
+| Reference | **(computed style source, original layer index)**. A source can be a generated or anonymous box. Keep one reference for the union of all sites that need it |
+| Document entry | The request key of §5. Different references can share this row |
+
+Thus a row group, row and cell painting layer zero on the same cell have three
+references. Removing a single cell cannot remove a track's surviving use.
+Use the published box relation as it becomes available. Preserve source indices
+through none, gradients and failures. A missing pixel buffer does not turn a
+URL into none.
+
+- A losing declaration or unmatched rule contributes nothing. Skip suppressed
+  subtrees and boxless ordinary sites, while visiting children of `display:contents`.
+  Offscreen placement alone does not exclude a box. This is the optional
+  optimization in [CSS Backgrounds 3 §2.3](https://drafts.csswg.org/css-backgrounds-3/#background-image).
+  Parsed img discovery is independent of boxes.
+- For the canvas use the painter's §§2.11–2.11.2 rule. An HTML root with no
+  image and transparent color takes the first HTML body child's background.
+  A body with `display:contents` can supply it. Position on the root and suppress
+  duplicate painting. A source with `display:none` yields a transparent canvas.
+  Containment disables the special body propagation where supported. Do not add
+  a separate containment implementation. Reevaluate even for a root color change.
 - Reconcile the new set before releasing obsolete uses. A change of hover, CSSOM,
   media, animation or effective base can change the URL. Moving a URL to another
   layer in the same update preserves its attempt. An unchanged published screen
@@ -278,25 +350,61 @@ the owning document's display-list invalidation. A document-level revision can
 publish the batch of changed reference generations without scanning every box.
 Use the same change to set the document's update reason in the frame display-list
 program (§§6.2 and 7.2). A same-size pixel replacement must still build the
-owner's list. An unchanged parent can retain its own list. Background completion
+owner's list. Parent delivery follows §6.1. Background completion
 alone leaves `Screen::current` true for style and layout.
 
-### §6.1 Loading and departure
+### §6.1 Owners, readiness and output modes
+
+Capture the render comparison baseline **before** consuming image completions.
+An image task makes an otherwise idle turn runnable, even with an empty VM queue.
+Validate generations, apply one writer batch, then request an update only if the
+published result changed. Use the common `run_turn` path. A stale result alone
+does not dirty the list. Do not drain the queue during rendering.
+
+| Path | Owner, wake and delivery |
+|---|---|
+| Top-level activation | Transfer the selected broker lifetime, dedicated receiver, owner token and service handles with the document. Wake the content loop |
+| Same-thread child | Child owns the table. Wake the parent's loop to run the child's turn |
+| Separate-thread child | Transfer the broker lifetime and image receiver together with the loaded document, independently of the child VM handle. Wake the child on completion and the parent on list delivery |
+| Interactive inline HTML or app | Create the same owner in `pipeline.rs` even without a LoadedDocument. Route completions through its host turn and wake the app when idle |
+| One-shot `build_pipeline` in elidex-shell/src/lib.rs | `finish_static_tasks` drives the same turns, including image tasks. Preserve the script turn bound. Use the bounded capture rule below |
+
+Until the frame display-list program delivers child lists independently, a parent
+may rebuild to embed a new child list. PR F alone does not remove that need.
+After independent delivery, an unchanged parent retains its list.
+
+For one-shot capture start a 30-second absolute deadline on first screen demand.
+Track the current demand generation and the revision of its last terminal result.
+Finish when its uses have settled and the returned list includes that revision,
+including any delivered child updates. A replacement generation supersedes the old
+one without resetting the deadline. On expiry report incomplete capture and return
+the latest painted list. Waiting for an event consumes no script message turn.
+A live window never waits for this condition.
+
+**Screen scope.** Paged output starts no background requests. It may use a ready
+reference only when the current page's URL and request conditions match the
+entry. Read each page against its own generation before geometry is reused.
+Leave screen subscriptions untouched. An img uses its existing entry. Print-only
+backgrounds remain outside the program.
+
+### §6.2 Loading and departure
 
 HTML [§2.1.2](https://html.spec.whatwg.org/multipage/infrastructure.html#critical-subresources)
 tentatively defines a sheet's critical subresources as its transitive imports.
 CSS Images 4 §2.3 and Values 4 §4.5.4 add no load delay. No CSS consumer sets
-`DelaysLoadEvent`. An eager img has its own HTML
-[§4.8.4.3.5](https://html.spec.whatwg.org/multipage/images.html#updating-the-image-data)
-timing. Preserve publication after parsed img attempts in PR 2. Moving that
-caller to tasks belongs to `#11-img-dynamic-image-request` and the
-[window load wait](2026-12-window-load-waits.md). A screenshot harness can wait
-for terminal image uses and their paint separately from the window event.
+`DelaysLoadEvent`. HTML [§4.8.4.3.5](https://html.spec.whatwg.org/multipage/images.html#updating-the-image-data)
+steps 27 and 29 delay load for Eager **or** disabled scripting until the
+networking task runs. Waiting for all parsed src attempts before publication
+is a separate compatibility choice. Moving that caller to tasks belongs to
+`#11-img-dynamic-image-request` and the [window load wait](2026-12-window-load-waits.md).
 
 Extend the exit table of the [frame display-list plan](2026-12-frame-display-lists.md)
 and the corresponding queued frame navigation step in PR F of the window load
 program. Use their existing document retirement. A navigation request that might
-still fail does not retire the active document.
+still fail does not retire the active document. At retirement invalidate the unique
+owner token first, withdraw queued work, cancel live ids and only then drop the
+receiver and release broker ownership. Never reuse a token across worlds even
+if entity and attempt numbers repeat.
 
 | Existing transition | Image state removed at that transition |
 |---|---|
@@ -307,51 +415,72 @@ still fail does not retire the active document.
 
 ## §7. PRs and acceptance cells
 
-PRs 1 and 2 can proceed independently. PR 3 requires both.
-
-- Start PR 1 with sheet location. Effective document-base changes follow the
-  document-base program's functions and invalidation contract. If unavailable,
-  land the sheet part first. Never introduce a second base algorithm.
-- PR 2 leaves no parsed img attempt pending at publication and can precede PR F.
-  It supplies the operation for later dynamic img work. It requires no network
-  request type change.
-- The frame retirement part of PR 3 follows PR F. Integrate with the document-turn
-  owner at the one task entry in `content/event_loop.rs`. The existing list and
-  screen contracts allow paint-only completion without waiting for further
-  layout reuse work.
-- Future list-style-image and generated content add consumers at the same entry.
-  A marker with natural dimensions follows the element-side layout input rule
-  in §1. Marker placement belongs to the box program. Neither consumer ships here.
-
+PR 1 can run alongside PR 2a → PR 2b. PR 3 requires PR 1 and PR 2b.
+Separating the request driver from migration lets us exercise stalled publication
+and resource accounting without changing the pixels in a production document.
 
 | PR | Change and boundary | Acceptance |
 |---|---|---|
-| 1. Computed URLs | Carry base provenance through `cssom_collect.rs`, `cssom_sheet.rs`, shell sheet collection, style substitution and CSS background resolution. Coordinate with document-base work | U1–U4 |
-| 2. Document images | Add the table and references, migrate parsed img and pixel readers. Remove `load_images` as a separate pipeline, `resolve_and_fetch_binary`, `fetch_and_cache` and `fetch_background_images`. Retain text loading. Coordinate `loader.rs` and broker use with network work | R1–R5. Move the helper test's decode-sharing and failure checks to the shared operation in this PR |
-| 3. Background consumers | Bind eligible layers and handle completion, redraw and retirement. Coordinate `pipeline.rs`, `screen.rs`, `content/iframe/{load,lifecycle}.rs` with frame work and image readiness with capture tooling | B1–B5. Replace synthetic attachment with a public pipeline test in `pipeline/author_background.rs` |
+| 1. Computed URLs | Carry provenance through `cssom_collect.rs`, `cssom_sheet.rs`, initial and subsequent cascade, CSSOM and CSS background resolution | U1–U4 |
+| 2a. Request driver | Add the asynchronous operation, broker integration, decoder, shared service and accounting. Exercise the driver with controlled consumers before connecting production | R1–R3, R5–R6 |
+| 2b. Document and img | Connect the driver, table, writer, layout inputs, paint readers and fixtures together. Delete the former image paths and helper test call in §0 | R1–R7, including the real publication boundary |
+| 3. Background uses | Reconcile screen demand, deliver completions and handle departure in every owner. Add the public pipeline test in `pipeline/author_background.rs` | B1–B9 |
+
+- Start PR 1 with sheet location. Effective base changes follow the document-base
+  program. Its existing functions alone do not settle all changes of base. Keep
+  U3 open until that invalidation contract lands. Preserve the parsed src
+  resolution, timing and encoding handoff to that program's c1/d/f steps when
+  moving the caller in PR 2b.
+- PR 2b leaves no parsed img attempt pending at publication and can precede PR F.
+  Coordinate the broker changes in PR 2a with network work. The frame retirement
+  part of PR 3 follows PR F. Integrate at the one document-turn task entry in
+  `content/event_loop.rs`. Coordinate the static capture condition with tooling.
+- Future list-style-image and generated content add consumers at the same entry.
+  Marker dimensions follow the element-side layout input rule in §1. Marker
+  placement belongs to the box program. Neither consumer ships here.
+
+### §7.1 Fixture migration
+
+In PR 2b audit every Rust occurrence of ImageData and BackgroundImages. Use
+one fixture that drives the table writer for img and CSS layers. Keep direct
+bitmap fixtures for canvas only. Include shell's inline replaced, frame timing,
+screen and frame reuse tests, render's Vello, columns, styling, canvas and paint
+tests, layout-block and layout fixture constructors and grid reference tests.
+Keep JS canvas and held-object tests on their own bitmap path. Preserve the
+old background helper's sharing and failure assertions in R1 and R2.
+
+### §7.2 Acceptance cells
 
 | Cell | Fixture | Observable result |
 |---|---|---|
-| U1 | Redirect a linked sheet to another directory. Reuse its parsed source | Final sheet URL supplies the base on both passes |
-| U2 | Define a variable in one sheet and consume it in another, including a shorthand fallback | Computed URL uses the consumer. Variable and specified CSSOM values keep their original tokens |
-| U3 | Change document base with inline, embedded, inherited and external values | Only dependent values change. Reused screen cannot hide the change |
-| U4 | Empty, invalid, fragment-only and non-ASCII URLs | No spurious sheet request. Unresolvable computed value retains its spelling. URL parsing uses UTF-8 |
-| R1 | Two img sources plus a simulated layer subscription to the same request. Repeat in another document and with a different policy | One fetch and decode per document. A different request context cannot join |
-| R2 | 404 with a valid image, 200 with corrupt bytes, data URL, disconnected broker | Parsed img still shows the valid body and data image. Failures terminate without blocking publication |
-| R3 | More than 256 distinct small images. Then a large photo and oversized dimensions | All small images fit. Admit a 4000 × 3000 photo. Reject arithmetic overflow before allocation |
-| R4 | Clone, adopt, and replace a document while an earlier list is held | No copied subscriptions. Old pixels remain drawable and are charged once |
-| R5 | The §5.2 experiment and an allocation failure during decode | Record measured peaks. Release reservations, preserve visible images where possible, no retry loop |
-| R6 | Concurrent script fetch and image fetch. Cancel one, reverse the replies, disconnect the other | Each channel settles its own work. Publication needs no active turn. No synchronous image fetch remains |
-| R7 | Change img dimensions, then canvas dimensions. Replace pixels at equal size | Screen check agrees with forced layout in both cases. Pixel-only replacement changes the list |
-| B1 | Unmatched, overridden, none, contents with a painted child, then reveal | Only used layers request bytes. Revealing a box starts its missing request |
-| B2 | Delayed layer above a gradient and color. Also test propagated body and table backgrounds | Initial paint and window load precede release of the held response. Completion repaints without a layout pass |
-| B3 | Hover A → B → A. Reorder layers and deliver responses in reverse | Latest binding wins. Another consumer of B survives. An idle page wakes |
-| B4 | Navigate a frame with a pending request, detach it, then reconnect | Old work retires once, no stale paint in the new document or parent |
-| B5 | Local reproduction of a page with an external sheet and image. Hold one response until after load | Assert request count and actual painted pixels. Capture waits for the new list, bounded by the harness deadline |
-| B6 | Style-only URL change with reused boxes, then a paint-only completion, then an unrelated turn | Demand updates once. RenderInputs sees completion. Only the owner builds a new list. No further scan |
-| B7 | A parsed img and two CSS layers resolve to the same request in the actual pipeline | One transfer and one decode. Removing either layer leaves the other uses intact |
+| U1 | Redirect a linked sheet, then change only href with equal text identity and version | Both the initial cascade and the cache hit use the final location |
+| U2 | Define a variable in another sheet, consume it via shorthand and inherit into a child with a different base | Resolve at the use site once. Inheritance keeps the absolute URL. Specified values keep tokens |
+| U3 | Change document base and synchronously read inline, embedded and external styles before paint. Also query a disconnected element | Dependent URLs are fresh in the same task. External location is stable. Ineligible declarations are empty. No image request |
+| U4 | Empty, unresolvable, local and non-ASCII URLs in an external sheet | Assert empty function, specified spelling, fragment-only serialization and UTF-8 absolute URL respectively |
+| R1 | Join pending requests in one document. Equal spellings under two bases, different spellings resolving alike, distinct conditions and a second document | Two requests for differing bases, one for equivalent uses, isolation across contexts and documents. A corrupt first reply settles both joined uses. A new binding may succeed |
+| R2 | Valid image in a non-success response, corrupt bytes in a successful one, data URL at and above parser limits | Preserve parsed img display for the valid body. Failures terminate. No CSS fallback transfer |
+| R3 | Over 256 small images, a large photo and a deliberately tiny injected limit. Include 100 ordered sources and many frames saturating admission | Count alone never drops an image. FIFO first submissions, fair resumption on capacity, compare ordered and response-dependent results. Only the refused attempt fails and the next fits |
+| R4 | Clone, adopt a parent with image descendants and destroy a subtree. Retain an old list and scene across replacement | Old uses and dimensions disappear, clone starts empty. A held blob remains charged until final drop. Same-size replacement has a new blob id |
+| R5 | §5.3 experiment, arithmetic overflow, all §5.2 guard exits, running cancellation versus completion and worker panic | Check permit and byte balances at every exit, including stale delivery and scene retention. Old list, parent publishing child and two simultaneous owners near the cap all finish without releasing live uses |
+| R6 | Script fetch in parallel. Mock immediate reply, registration or send failure, arrival during wake disarm, post-send disconnect, silence, panic, cancellation and late reply | Each attempt settles once with a controlled clock. No stolen replies. Capacity returns and subsequent work progresses. No active turn required for publication |
+| R7 | Change img and canvas dimensions independently, including absence, then replace pixels at equal size | Screen observation agrees with a forced pass. Equal-size replacement changes the list without relayout |
+| B1 | Unmatched, overridden, hidden subtree and contents child. Reveal, hide, then remove the last site | Only used layers subscribe. Last removal alone cancels |
+| B2 | Delayed URL, none and gradient between differently positioned layers. Change only root color with a boxless body | First paint shows the other layers and correct positions. Canvas propagation changes uses without a duplicate. Completion repaints without layout |
+| B3 | Hover A → B → A, reorder layers, reuse an entry slot and deliver responses in reverse | Current binding wins. A surviving B subscriber keeps its image. An idle page wakes |
+| B4 | Replace, disconnect and reconnect both kinds of frame. Repeat entity and attempt numbers in a new world | Each old owner retires once. No stale result paints. A separate-thread child retains its broker and delivers to the parent |
+| B5 | Inline interactive HTML and one-shot build_pipeline with empty VM queue. Delay or withhold the final image of an external sheet | Check actual pixels and the matching list revision under §6.1, including deadline expiry |
+| B6 | Style-only URL change, paint-only completion, then unrelated turn | One demand update. RenderInputs sees completion. Parent may rebuild until independent delivery, then only the child list changes. No extra demand scan |
+| B7 | Hold parsed img reply, then apply two CSS layers sharing its key and another slow CSS URL | No publication before img settles. Both layers hit the ready entry. Window load fires before the other reply. One transfer and decode for the shared key |
+| B8 | Group, row and cell all paint index zero. Remove one of two cells, vary empty-cells, collapse and row opacity | Three distinct sources. A surviving site keeps its track reference. Final removal releases it |
+| B9 | Screen A → multiple printed pages with B at the same index and an unchanged layer → screen A | No new print fetch and no substitution of A for B. Matching pixels remain available. Screen bindings survive |
 
-The per-PR plans must settle the base propagation signature, buffer reservation
-lifetime, completion delivery on the owning turn and the exact screen source walk
-against the landed versions of those interfaces. No implementation starts from
-this draft alone.
+### §7.3 Follow-up scope
+
+- **Decoded images under pressure.** If measurements show visible failures from
+  retained invisible uses, design eviction and reacquisition with first-paint,
+  dimensions and old-list accounting tests. Until then referenced entries stay.
+- **Print-only CSS images.** A paged-output change should aggregate demand from
+  successive page generations without replacing screen subscriptions. Test
+  different print and screen URLs at the same layer and delayed page resources.
+
+Each implementation plan checks these boundaries against the interfaces on main.
