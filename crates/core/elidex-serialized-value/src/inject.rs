@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 
 use crate::build::end_of;
 use crate::check::{is, is_array_index};
-use crate::value::{ErrorName, Node, NodeId, Num, Prop, Run, SerializedValue, Str, StrId, Value};
+use crate::value::{ErrorName, Node, NodeId, Num, Run, SerializedValue, Str, StrId, Value};
 
 /// Where [`SerializedValue::inject_number`] left the number.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -92,12 +92,10 @@ impl SerializedValue<StrId> {
             }
             Holder::None => Ok(Injected::Dropped),
             Holder::Object(place) => {
+                // A run that grows can move, as the hops are put after it.
                 let slots = match (place, self.nodes.get(holder.index())) {
-                    (Place::New, Some(Node::Object { run })) if !self.at_end(run) => {
-                        run.len as usize + 1
-                    }
-                    (Place::New, _) => 1,
-                    (Place::At(_), _) => 0,
+                    (Place::New, Some(Node::Object { run })) => run.len as usize + 1,
+                    _ => 0,
                 };
                 self.check_room(tail, slots)?;
                 let name = self.intern(first);
@@ -236,10 +234,6 @@ impl SerializedValue<StrId> {
             self.nodes.push(Node::Object { run });
         }
         value_at(0)
-    }
-
-    fn at_end(&self, run: &Run<Prop>) -> bool {
-        run.start as usize + run.len as usize == self.props.len()
     }
 
     /// Sets a property of the Object `holder`. A run that grows moves to the end
