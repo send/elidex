@@ -106,6 +106,9 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
         }
 
         BrowserToContent::Navigate(url) => {
+            if !crate::app::navigation::nav_scheme_allowed(&url) {
+                return true;
+            }
             // Only a CROSS-document address-bar nav dispatches unload/beforeunload.
             // A same-page `#fragment` address-bar nav is same-document (*navigate to
             // a fragment*, `isSameDocument = true`): it fires NO unload and takes the
@@ -370,7 +373,9 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
                 state.pipeline.document,
             );
             if proceed {
-                if let Some(url) = state.pipeline.url.clone() {
+                // The active entry's URL (HTML §7.4.3 *reload*): an error document has
+                // no URL of its own.
+                if let Some(url) = state.nav_controller.current_url().cloned() {
                     // Reload never moves the cursor → Keep.
                     navigation::handle_navigate(
                         state,

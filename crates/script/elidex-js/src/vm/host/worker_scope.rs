@@ -328,52 +328,31 @@ impl VmInner {
 
         // Root `data` before allocating the event (GC is enabled in the worker
         // loop, unlike inside native dispatch) — mirrors `dispatch_post_message`.
-        let mut g_data = self.push_temp_root(data);
-        let event_proto = g_data.message_event_prototype.or(g_data.event_prototype);
-        let event_id = g_data.alloc_object(Object {
-            kind: ObjectKind::Event {
-                default_prevented: false,
-                propagation_stopped: false,
-                immediate_propagation_stopped: false,
-                cancelable: false,
-                passive: false,
-                type_sid: message_type_sid,
-                bubbles: false,
-                composed: false,
-                composed_path: None,
-                related_target_bits: None,
-            },
-            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: event_proto,
-            extensible: true,
-        });
-
-        let mut g = g_data.push_temp_root(JsValue::Object(event_id));
-        let message_shape = g
+        let mut g = self.push_temp_root(data);
+        let layout = g
             .precomputed_event_shapes
             .as_ref()
-            .expect("precomputed_event_shapes built during VM init")
+            .expect("registered Event")
             .message;
-        let timestamp_ms = g.start_instant.elapsed().as_secs_f64() * 1000.0;
-        let ports_arr = g.create_array_object(Vec::new());
-        let slots: Vec<PropertyValue> = vec![
-            PropertyValue::Data(JsValue::String(message_type_sid)),
-            PropertyValue::Data(JsValue::Boolean(false)),
-            PropertyValue::Data(JsValue::Boolean(false)),
-            PropertyValue::Data(JsValue::Number(0.0)),
-            PropertyValue::Data(JsValue::Object(target_wrapper)),
-            PropertyValue::Data(JsValue::Object(target_wrapper)),
-            PropertyValue::Data(JsValue::Number(timestamp_ms)),
-            PropertyValue::Data(JsValue::Boolean(false)),
-            PropertyValue::Data(JsValue::Boolean(true)),
-            PropertyValue::Data(data),
-            PropertyValue::Data(JsValue::String(origin_sid)),
-            PropertyValue::Data(JsValue::String(last_event_id_sid)),
-            PropertyValue::Data(JsValue::Null),
-            PropertyValue::Data(JsValue::Object(ports_arr)),
-        ];
-        g.define_with_precomputed_shape(event_id, message_shape, slots);
+        let ports = g.create_array_object(Vec::new());
+        let slots = [
+            data,
+            JsValue::String(origin_sid),
+            JsValue::String(last_event_id_sid),
+            JsValue::Null,
+            JsValue::Object(ports),
+        ]
+        .into_iter()
+        .map(PropertyValue::Data)
+        .collect();
+        let event_id = g.ua_event(
+            message_type_sid,
+            super::events::EventInit::default(),
+            layout,
+            slots,
+        );
 
+        g.set_dispatch_target(event_id, Some(target_wrapper));
         g.dispatched_events.insert(event_id);
         let mut ctx = NativeContext::new_call(&mut g);
         let _ = dispatch_script_event(&mut ctx, event_id, target_entity);

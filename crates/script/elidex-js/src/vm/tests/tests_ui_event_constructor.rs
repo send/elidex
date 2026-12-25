@@ -104,7 +104,7 @@ fn ui_event_type_and_defaults() {
 
 #[test]
 fn ui_event_inherits_event_members() {
-    // `type` / `isTrusted` resolve via the inherited core-9 slots.
+    // `type` / `isTrusted` resolve via Event getters.
     assert!(!eval_bool("new UIEvent('x').isTrusted"));
     assert_eq!(eval_number("new UIEvent('x').eventPhase"), 0.0);
     assert!(eval_bool("new UIEvent('x').timeStamp >= 0"));

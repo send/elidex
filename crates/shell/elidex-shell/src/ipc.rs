@@ -532,8 +532,14 @@ pub enum ContentToBrowser {
         can_go_forward: bool,
     },
     /// The current URL changed (for chrome address bar).
-    UrlChanged(url::Url),
-    /// A navigation request failed.
+    UrlChanged {
+        /// The URL of the current session history entry.
+        url: url::Url,
+        /// Whether the document is an error document. It is no visit to `url`, and its
+        /// origin is not that of `url`.
+        error_document: bool,
+    },
+    /// A navigation request failed. An error document stands for it.
     NavigationFailed {
         /// The URL that failed to load.
         url: url::Url,

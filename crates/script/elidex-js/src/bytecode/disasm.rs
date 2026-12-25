@@ -212,6 +212,7 @@ mod tests {
             upvalues: Vec::new(),
             source_map: SourceMap::new(),
             name: FunctionName::default(),
+            span: crate::span::Span::empty(0),
             exception_handlers: Vec::new(),
             is_async: false,
             is_generator: false,
@@ -232,7 +233,7 @@ mod tests {
     fn disasm_empty() {
         let script = CompiledScript {
             top_level: simple_function(vec![], vec![]),
-            source: String::new(),
+            source: "".into(),
             line_starts: vec![0],
         };
         let output = disassemble_script(&script);
@@ -247,7 +248,7 @@ mod tests {
                 vec![Op::PushConst as u8, 0, 0, 0, 0, Op::Return as u8],
                 vec![Constant::Number(42.0)],
             ),
-            source: String::new(),
+            source: "".into(),
             line_starts: vec![0],
         };
         let output = disassemble_script(&script);
@@ -277,7 +278,7 @@ mod tests {
         code.extend_from_slice(&[1, Op::Return as u8]);
         let script = CompiledScript {
             top_level: simple_function(code, vec![]),
-            source: String::new(),
+            source: "".into(),
             line_starts: vec![0],
         };
         let output = disassemble_script(&script);
@@ -305,7 +306,7 @@ mod tests {
         code.push(Op::Return as u8);
         let script = CompiledScript {
             top_level: simple_function(code, vec![]),
-            source: String::new(),
+            source: "".into(),
             line_starts: vec![0],
         };
         let output = disassemble_script(&script);
@@ -318,7 +319,7 @@ mod tests {
     fn disasm_jump() {
         let script = CompiledScript {
             top_level: simple_function(vec![Op::Jump as u8, 1, 0, 0, 0, Op::Pop as u8], vec![]),
-            source: String::new(),
+            source: "".into(),
             line_starts: vec![0],
         };
         let output = disassemble_script(&script);

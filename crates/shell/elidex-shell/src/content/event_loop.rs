@@ -303,89 +303,7 @@ fn pump_turn_within(
         // before its element's `load`.
         iframe::fire_finished_frame_loads(state, &mut render);
 
-        for change in state.pipeline.runtime.take_pending_storage_changes() {
-            let _ = state.channel.send(ContentToBrowser::StorageChanged {
-                origin: change.origin,
-                key: change.key,
-                old_value: change.old_value,
-                new_value: change.new_value,
-                url: change.url,
-            });
-        }
-
-        for req in state
-            .pipeline
-            .runtime
-            .take_pending_idb_versionchange_requests()
-        {
-            let _ = state
-                .channel
-                .send(ContentToBrowser::IdbVersionChangeRequest {
-                    request_id: req.request_id,
-                    origin: req.origin,
-                    db_name: req.db_name,
-                    old_version: req.old_version,
-                    new_version: req.new_version,
-                });
-        }
-
-        // Drain all four `ServiceWorkerContainer`/`ServiceWorkerRegistration`/
-        // `ServiceWorker` client requests and route each onto its browser IPC.
-        // The VM queues all four arms and settles their promises via
-        // `deliver_sw_client_update`, so dropping any arm would HANG its
-        // promise (§8). A page with no current_url cannot own SW requests.
-        if let Some(current_url) = state.pipeline.runtime.current_url() {
-            for req in state.pipeline.runtime.drain_sw_client_requests() {
-                match req {
-                    elidex_api_sw::SwClientRequest::Register {
-                        script_url,
-                        scope,
-                        update_via_cache,
-                    } => {
-                        // URLs are already resolved against the doc base
-                        // (canonical) — parse verbatim, no join/default_scope.
-                        let (Ok(script_url), Ok(scope)) =
-                            (url::Url::parse(&script_url), url::Url::parse(&scope))
-                        else {
-                            continue;
-                        };
-                        let origin = current_url.origin().unicode_serialization();
-                        let _ = state.channel.send(ContentToBrowser::SwRegister {
-                            script_url,
-                            scope,
-                            origin,
-                            page_url: current_url.clone(),
-                            update_via_cache,
-                        });
-                    }
-                    elidex_api_sw::SwClientRequest::Update { scope } => {
-                        let Ok(scope) = url::Url::parse(&scope) else {
-                            continue;
-                        };
-                        let _ = state.channel.send(ContentToBrowser::SwUpdate { scope });
-                    }
-                    elidex_api_sw::SwClientRequest::Unregister { scope } => {
-                        let Ok(scope) = url::Url::parse(&scope) else {
-                            continue;
-                        };
-                        let _ = state.channel.send(ContentToBrowser::SwUnregister { scope });
-                    }
-                    elidex_api_sw::SwClientRequest::PostMessage { scope, data } => {
-                        let Ok(scope) = url::Url::parse(&scope) else {
-                            continue;
-                        };
-                        let origin = current_url.origin().unicode_serialization();
-                        let client_id = state.client_id.clone();
-                        let _ = state.channel.send(ContentToBrowser::SwPostMessage {
-                            scope,
-                            data,
-                            origin,
-                            client_id,
-                        });
-                    }
-                }
-            }
-        }
+        send_queued_for_others(state);
 
         // Persist any `localStorage` origins this turn's scripts dirtied to disk.
         // The VM-native Storage natives write through the shell-owned
@@ -531,6 +449,95 @@ fn pump_turn_within(
     }
 
     ControlFlow::Continue(())
+}
+
+/// Send the browser what the document queued for others: storage changes, `IndexedDB`
+/// version changes and service-worker messages. Each turn does this, and so does the
+/// commit of the next document, because the queues end with this one.
+pub(super) fn send_queued_for_others(state: &mut ContentState) {
+    for change in state.pipeline.runtime.take_pending_storage_changes() {
+        let _ = state.channel.send(ContentToBrowser::StorageChanged {
+            origin: change.origin,
+            key: change.key,
+            old_value: change.old_value,
+            new_value: change.new_value,
+            url: change.url,
+        });
+    }
+
+    for req in state
+        .pipeline
+        .runtime
+        .take_pending_idb_versionchange_requests()
+    {
+        let _ = state
+            .channel
+            .send(ContentToBrowser::IdbVersionChangeRequest {
+                request_id: req.request_id,
+                origin: req.origin,
+                db_name: req.db_name,
+                old_version: req.old_version,
+                new_version: req.new_version,
+            });
+    }
+
+    // Drain all four `ServiceWorkerContainer`/`ServiceWorkerRegistration`/
+    // `ServiceWorker` client requests and route each onto its browser IPC.
+    // The VM queues all four arms and settles their promises via
+    // `deliver_sw_client_update`, so dropping any arm would HANG its
+    // promise (§8). A page with no current_url cannot own SW requests.
+    if let Some(current_url) = state.pipeline.runtime.current_url() {
+        for req in state.pipeline.runtime.drain_sw_client_requests() {
+            match req {
+                elidex_api_sw::SwClientRequest::Register {
+                    script_url,
+                    scope,
+                    update_via_cache,
+                } => {
+                    // URLs are already resolved against the doc base
+                    // (canonical) — parse verbatim, no join/default_scope.
+                    let (Ok(script_url), Ok(scope)) =
+                        (url::Url::parse(&script_url), url::Url::parse(&scope))
+                    else {
+                        continue;
+                    };
+                    let origin = current_url.origin().unicode_serialization();
+                    let _ = state.channel.send(ContentToBrowser::SwRegister {
+                        script_url,
+                        scope,
+                        origin,
+                        page_url: current_url.clone(),
+                        update_via_cache,
+                    });
+                }
+                elidex_api_sw::SwClientRequest::Update { scope } => {
+                    let Ok(scope) = url::Url::parse(&scope) else {
+                        continue;
+                    };
+                    let _ = state.channel.send(ContentToBrowser::SwUpdate { scope });
+                }
+                elidex_api_sw::SwClientRequest::Unregister { scope } => {
+                    let Ok(scope) = url::Url::parse(&scope) else {
+                        continue;
+                    };
+                    let _ = state.channel.send(ContentToBrowser::SwUnregister { scope });
+                }
+                elidex_api_sw::SwClientRequest::PostMessage { scope, data } => {
+                    let Ok(scope) = url::Url::parse(&scope) else {
+                        continue;
+                    };
+                    let origin = current_url.origin().unicode_serialization();
+                    let client_id = state.client_id.clone();
+                    let _ = state.channel.send(ContentToBrowser::SwPostMessage {
+                        scope,
+                        data,
+                        origin,
+                        client_id,
+                    });
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

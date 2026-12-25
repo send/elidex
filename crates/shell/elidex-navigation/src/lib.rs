@@ -8,14 +8,17 @@
 //! - [`receive_document`], [`DocumentResponse::accept`] and [`publish_document`] — the
 //!   steps of a load: fetch a URL, check its embedding, then parse the HTML and fetch
 //!   its sub-resources.
+//! - [`document_scheme()`] — whether a URL's scheme gives a navigation a document.
 //! - Resource extraction helpers for `<style>`, `<link>`, and `<img>` elements.
 //! - [`prepare_inline_scripts`] — the scripts of a document built without a network.
 
+pub mod document_scheme;
 pub mod loader;
 pub mod navigation;
 pub mod resource;
 pub mod traversal_queue;
 
+pub use document_scheme::{document_scheme, DocumentScheme};
 pub use loader::{
     prepare_inline_scripts, publish_document, receive_document, AcceptedResponse, DocumentResponse,
     Embedding, FramingCheck, LoadError, LoadedDocument, ResolvedScript,

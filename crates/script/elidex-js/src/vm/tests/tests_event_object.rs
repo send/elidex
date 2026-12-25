@@ -26,6 +26,11 @@ fn alloc_event(vm: &mut Vm, cancelable: bool, passive: bool) -> ObjectId {
     let type_sid = vm.inner.strings.intern("test");
     vm.inner.alloc_object(Object {
         kind: ObjectKind::Event {
+            state: Box::new(crate::vm::event_state::EventState::new(
+                crate::vm::event_state::EventInterface::Event,
+                false,
+                0.0,
+            )),
             default_prevented: false,
             propagation_stopped: false,
             immediate_propagation_stopped: false,
@@ -91,14 +96,11 @@ fn prevent_default_is_noop_on_passive_listener() {
 }
 
 #[test]
-fn prevent_default_silent_noop_on_detached_this() {
+fn prevent_default_rejects_detached_this() {
     let mut vm = Vm::new();
-    // Detached-method invocation (`const pd = e.preventDefault; pd()`)
-    // passes `this === undefined`.  Browser engines silently no-op —
-    // matching that keeps user-land code observing the same behaviour.
     let mut ctx = NativeContext::new_call(&mut vm.inner);
     let res = native_event_prevent_default(&mut ctx, JsValue::Undefined, &[]);
-    assert!(res.is_ok());
+    assert!(res.is_err());
 }
 
 #[test]
