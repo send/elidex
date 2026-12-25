@@ -253,12 +253,12 @@ impl EcsDom {
     }
 
     fn element_endpoint<const LAST: bool>(&self, parent: Entity) -> Option<Entity> {
-        let mut child = self.read_rel(parent, TreeRelation::element_scan_start::<LAST>);
+        let (mut child, min_skip) = self.read_rel(parent, TreeRelation::element_scan_start::<LAST>);
         let mut skipped = 0;
         while let Some(c) = child {
             if self.is_element(c) {
-                if skipped > 0 {
-                    self.read_rel(parent, |rel| rel.remember_element_end::<LAST>(c, skipped));
+                if skipped >= min_skip {
+                    self.read_rel(parent, |rel| rel.remember_element_end::<LAST>(c));
                 }
                 return Some(c);
             }

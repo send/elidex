@@ -604,8 +604,8 @@ fn element_ends_advance_across_removed_text_and_recycled_ids() {
         let rel = dom.world().get::<&TreeRelation>(parent).unwrap();
         assert_eq!(dom.first_element_child(parent), Some(first));
         assert_eq!(dom.last_element_child(parent), Some(last));
-        assert_eq!(rel.element_scan_start::<false>(), Some(first));
-        assert_eq!(rel.element_scan_start::<true>(), Some(last));
+        assert_eq!(rel.element_scan_start::<false>().0, Some(first));
+        assert_eq!(rel.element_scan_start::<true>().0, Some(last));
     }
     assert_eq!(version, dom.inclusive_descendants_version(parent));
     assert_eq!(revision, dom.link_revision);
@@ -617,8 +617,8 @@ fn element_ends_advance_across_removed_text_and_recycled_ids() {
     assert!(dom.remove_child(parent, last));
     {
         let rel = dom.world().get::<&TreeRelation>(parent).unwrap();
-        assert_eq!(rel.element_scan_start::<false>(), Some(left));
-        assert_eq!(rel.element_scan_start::<true>(), Some(right));
+        assert_eq!(rel.element_scan_start::<false>().0, Some(left));
+        assert_eq!(rel.element_scan_start::<true>().0, Some(right));
     }
     assert!(dom.append_child(recycled, left));
     assert!(dom.remove_child(parent, right));
@@ -650,7 +650,7 @@ fn element_ends_skip_whitespace_during_repeated_fragment_removal() {
         assert_eq!(dom.first_element_child(parent), Some(child));
         if i >= 64 {
             let rel = dom.world().get::<&TreeRelation>(parent).unwrap();
-            assert_eq!(rel.element_scan_start::<false>(), Some(child));
+            assert_eq!(rel.element_scan_start::<false>().0, Some(child));
         }
         assert!(dom.remove_child(parent, child));
     }
