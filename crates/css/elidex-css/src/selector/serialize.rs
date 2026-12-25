@@ -78,7 +78,7 @@ fn component(part: &Part, out: &mut String) -> Option<()> {
                 NthDirection::FromEnd => ":nth-last-child(",
             });
             formula.write_css(out);
-            // Selectors 4 §14.3 extends the formula with a selector list.
+            // Selectors 4 §§13.3.1–2 extend the formula with a selector list.
             if let Some(list) = filter {
                 out.push_str(" of ");
                 group(list, out)?;
