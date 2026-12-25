@@ -663,8 +663,8 @@ and tested, so it is not taken for a root.
   counted by the script and only a few rows were compared by eye.
 - The IDL of the unpublished prototypes of §4.4 was not queried one by one.
 - Whether each constant the VM has carries the right value, and the full list `CSSRule` should have.
-- Existing tests that would change were searched by text only. `tests_global_object_record.rs` changes in PR 6
-  and `tests_construct_isconstructor.rs` in PR 7. Others may too.
+- Existing tests that would change were searched by text only. `tests_global_object_record.rs` changes in PR 6.
+  Tests on IsConstructor may change in PR 7, and others may too.
 - Whether code in worker VMs needs the prototypes of Window-only interfaces (PR 6 keeps them).
 - The no-`engine` build. It only has the `EventTarget` prototype, whose removal belongs to
   `#11-elidex-js-no-default-features-support`.
