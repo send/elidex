@@ -18,16 +18,30 @@ pub(crate) enum Open {
     Clip(Entity, Rect),
 }
 
+pub(crate) struct ClippedGroup {
+    start: usize,
+    depth: usize,
+    keep: usize,
+}
+
 impl PaintContext<'_> {
+    fn clipped_group(&self) -> ClippedGroup {
+        ClippedGroup {
+            start: self.dl.len(),
+            depth: self.open.len(),
+            keep: self.open.len(),
+        }
+    }
+
     /// CSS Masking 1 §2: preserve a single clip for the composited siblings.
     /// Only a descendant that actually leaves a clip (CSS 2 §11.1.1)
     /// requires moving its enclosing opacity group outside that clip.
     pub(super) fn opacity_boundary(&mut self, item: DisplayItem) {
         if matches!(self.open.last(), Some(Open::Clip(..))) {
             if let DisplayItem::PushOpacity { .. } = item {
-                self.clipped_groups.push((self.dl.len(), self.open.len()));
-            } else if let Some((start, keep)) = self.clipped_groups.pop() {
-                self.finish_clipped_group(start, keep);
+                self.clipped_groups.push(self.clipped_group());
+            } else if let Some(group) = self.clipped_groups.pop() {
+                self.finish_clipped_group(&group);
                 return;
             }
         }
@@ -37,27 +51,33 @@ impl PaintContext<'_> {
     /// A column fragment is replayed after its contents have been painted.
     /// Count only clip pops whose matching pushes precede this fragment.
     pub(super) fn opacity_fragment(&mut self, alpha: f32, items: &mut Vec<DisplayItem>) {
-        let start = self.dl.len();
+        let mut group = self.clipped_group();
         self.dl.push(DisplayItem::PushOpacity { alpha });
-        let mut depth = self.open.len();
-        let mut keep = depth;
+        let mut depth = group.depth;
         if matches!(self.open.last(), Some(Open::Clip(..))) {
             for item in items.iter() {
                 match item {
                     DisplayItem::PushClip { .. } => depth += 1,
                     DisplayItem::PopClip => {
                         depth -= 1;
-                        keep = keep.min(depth);
+                        group.keep = group.keep.min(depth);
                     }
                     _ => {}
                 }
             }
         }
         self.dl.0.append(items);
-        self.finish_clipped_group(start, keep);
+        self.finish_clipped_group(&group);
     }
 
-    fn finish_clipped_group(&mut self, start: usize, keep: usize) {
+    fn finish_clipped_group(&mut self, group: &ClippedGroup) {
+        // paint_child sets the outer columns aside for a closed part, so its children cannot drain this start.
+        let ClippedGroup { start, depth, keep } = *group;
+        debug_assert_eq!(depth, self.open.len());
+        debug_assert!(matches!(
+            self.dl.0.get(start),
+            Some(DisplayItem::PushOpacity { .. })
+        ));
         if keep >= self.open.len() {
             self.dl.push(DisplayItem::PopOpacity);
             return;
@@ -116,8 +136,8 @@ impl PaintContext<'_> {
     pub(super) fn leave_clips(&mut self, entity: Entity, position: Position) -> Vec<Open> {
         let keep = self.open.len() - self.clips_to_leave(entity, position);
         if keep < self.open.len() {
-            for (_, floor) in &mut self.clipped_groups {
-                *floor = (*floor).min(keep);
+            for group in &mut self.clipped_groups {
+                group.keep = group.keep.min(keep);
             }
         }
         let left = self.open.split_off(keep);

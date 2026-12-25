@@ -20,7 +20,7 @@ use elidex_text::FontDatabase;
 
 use crate::display_list::{DisplayItem, DisplayList};
 
-use super::clips::Open;
+use super::clips::{ClippedGroup, Open};
 use super::columns::PaintColumns;
 use super::form::emit_form_control;
 use super::paint::emit_track_background;
@@ -80,7 +80,7 @@ pub(crate) struct PaintContext<'a> {
     /// The clips and transforms around the current box, outermost first.
     pub(crate) open: Vec<Open>,
     /// Opacity starts under clips and the shallowest depth reached by their children.
-    pub(crate) clipped_groups: Vec<(usize, usize)>,
+    pub(crate) clipped_groups: Vec<ClippedGroup>,
     /// Verified inline edges shared by all runs in this paint pass.
     pub(crate) inline_parents: super::inline::InlineParents,
 }
