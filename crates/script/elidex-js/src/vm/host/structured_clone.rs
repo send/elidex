@@ -607,7 +607,7 @@ fn clone_regexp(vm: &mut VmInner, src: ObjectId) -> JsValue {
     else {
         unreachable!("classify dispatched non-RegExp to clone_regexp");
     };
-    vm.new_regexp(*pattern, *flags, (**compiled).clone())
+    vm.new_regexp(*pattern, *flags, (**compiled).clone(), vm.regexp_prototype)
 }
 
 /// The own properties of an error that its clone gets first, whether or not
