@@ -2,7 +2,7 @@
 
 use std::convert::Infallible;
 
-use elidex_serialized_value::{Builder, Field, Node, Value};
+use elidex_serialized_value::{Builder, Field, Node, SerializedValue, Value};
 use static_assertions::{assert_impl_all, assert_not_impl_any};
 
 use super::super::super::value::{JsValue, StringId, VmError};
@@ -27,15 +27,18 @@ pub(in crate::vm) fn clone_with(
     deserialize(vm, record)
 }
 
-/// [`super::structured_clone`] with the record taken to the string-table form and
-/// back, which validates it.
-pub(in crate::vm) fn clone_through_table(
+/// [`super::structured_clone`] with the record taken to the string-table form, to
+/// bytes and back, which validates it twice.
+pub(in crate::vm) fn clone_through_bytes(
     vm: &mut VmInner,
     input: JsValue,
 ) -> Result<JsValue, VmError> {
-    let record = serialize(vm, input)?
+    let table = serialize(vm, input)?
         .into_table(|name| vm.strings.get(name))
         .expect("the serializer writes a valid record");
+    let bytes = table.encode();
+    let record = SerializedValue::decode(&bytes).expect("the encoder's bytes are a record");
+    assert_eq!(record.encode(), bytes);
     let Ok(record) =
         record.into_handles(|units| Ok::<_, Infallible>(vm.strings.intern_utf16(units)));
     deserialize(vm, record)

@@ -5,7 +5,7 @@
 
 #![cfg(feature = "engine")]
 
-use super::super::host::serialized_value::{structured_clone, test_seam::clone_through_table};
+use super::super::host::serialized_value::{structured_clone, test_seam::clone_through_bytes};
 use super::super::value::JsValue;
 use super::super::{NativeFn, Vm};
 use super::tests_indexeddb_common::with_vm;
@@ -17,19 +17,19 @@ pub(super) enum Path {
     Today,
     /// Through a record.
     Record,
-    /// Through a record that is taken to its string-table form and back.
-    Table,
+    /// Through a record that is taken to its string-table form, to bytes and back.
+    Bytes,
 }
 
 impl Path {
-    pub(super) const ALL: &'static [Path] = &[Path::Today, Path::Record, Path::Table];
+    pub(super) const ALL: &'static [Path] = &[Path::Today, Path::Record, Path::Bytes];
     pub(super) const TODAY: &'static [Path] = &[Path::Today];
 
     pub(super) fn install(self, vm: &mut Vm) {
         let clone: NativeFn = match self {
             Path::Today => return,
             Path::Record => |ctx, _, args| structured_clone(ctx.vm, args[0]),
-            Path::Table => |ctx, _, args| clone_through_table(ctx.vm, args[0]),
+            Path::Bytes => |ctx, _, args| clone_through_bytes(ctx.vm, args[0]),
         };
         let clone = vm.inner.create_native_function("structuredClone", clone);
         vm.set_global("structuredClone", JsValue::Object(clone));
