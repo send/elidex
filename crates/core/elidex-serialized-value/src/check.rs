@@ -349,13 +349,13 @@ fn check_date(time: Num) -> Result<(), Invalid> {
     }
 }
 
-fn is(text: &[u16], ascii: &str) -> bool {
+pub(crate) fn is(text: &[u16], ascii: &str) -> bool {
     text.iter().copied().eq(ascii.encode_utf16())
 }
 
 /// An array index (ECMA-262 §6.1.7): the canonical decimal form of an integer
 /// up to 2^32 - 2.
-fn is_array_index(text: &[u16]) -> bool {
+pub(crate) fn is_array_index(text: &[u16]) -> bool {
     if text.is_empty() || text.len() > 10 || (text.len() > 1 && text[0] == u16::from(b'0')) {
         return false;
     }
