@@ -1131,3 +1131,31 @@ fn table_rows_thead_only() {
     );
     assert_eq!(coll.snapshot(&dom), &[tr1, tr2]);
 }
+
+#[test]
+fn retained_bytes_counts_the_snapshot_and_the_filter_strings() {
+    let mut dom = EcsDom::new();
+    let root = dom.create_element_ownerless_fixture("div", Attributes::default());
+    for _ in 0..10 {
+        let child = dom.create_element_ownerless_fixture("p", Attributes::default());
+        assert!(dom.append_child(root, child));
+    }
+    let name = "a".repeat(100);
+    let by_class = LiveCollection::new(
+        root,
+        CollectionFilter::by_class_names(&DomString::from(name.as_str())),
+        CollectionKind::HtmlCollection,
+    );
+    assert!(by_class.retained_bytes() >= 100);
+
+    let mut by_tag = LiveCollection::new(
+        root,
+        CollectionFilter::ByTagName("p".to_string()),
+        CollectionKind::HtmlCollection,
+    );
+    let (unread, unread_snapshot) = (by_tag.retained_bytes(), by_tag.snapshot_bytes());
+    assert_eq!(by_tag.length(&dom), 10);
+    let grown = by_tag.snapshot_bytes() - unread_snapshot;
+    assert!(grown >= 10 * size_of::<Entity>());
+    assert_eq!(by_tag.retained_bytes(), unread + grown);
+}

@@ -150,6 +150,21 @@ impl DomString {
         }
     }
 
+    /// Bytes of heap storage this value keeps alive. A prefix view keeps the
+    /// whole storage it shares alive, and reports all of it.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        match &self.0 {
+            Storage::Scalar(text) => text.capacity(),
+            Storage::Unpaired(units) => units.capacity() * size_of::<u16>(),
+            Storage::Prefix(data, _) => {
+                data.units.capacity() * size_of::<u16>()
+                    + data.scalar.capacity()
+                    + data.ends.capacity() * size_of::<(usize, Option<usize>)>()
+            }
+        }
+    }
+
     /// Borrow the scalar representation only when no code units would be lost.
     #[must_use]
     pub fn as_scalar(&self) -> Option<&str> {
@@ -384,6 +399,15 @@ mod tests {
                 assert_eq!(actual, &expected);
             }
         }
+    }
+
+    #[test]
+    fn heap_bytes_counts_the_backing_storage() {
+        assert_eq!(DomString::default().heap_bytes(), 0);
+        assert!(DomString::from("a".repeat(100)).heap_bytes() >= 100);
+        assert!(DomString::from_units(vec![0xd800; 100]).heap_bytes() >= 200);
+        let shared = DomString::prefixes(vec![65; 100], &[1]).unwrap();
+        assert!(shared[0].heap_bytes() >= 2);
     }
 
     #[test]

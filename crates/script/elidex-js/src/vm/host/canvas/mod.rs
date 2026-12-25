@@ -235,9 +235,9 @@ pub(super) fn require_2d_context(
         return Err(illegal());
     };
     let entity = Entity::from_bits(entity_bits).ok_or_else(illegal)?;
-    // Unbind clears context registrations. Entity bits alone can recur in another DOM.
-    // (No bind reaches another DOM since `WorldBinding`; C2 of
-    // `#11-unbind-clears-held-object-state` removes this clear.)
+    // The registration lives across the turns of one document and ends with it
+    // (`release_document_state`). Another World cannot be bound to this VM
+    // (`WorldBinding`), so equal entity bits mean the same canvas.
     if ctx.vm.get_wrapper(WrapperKey::entity(entity, wrapper_kind)) == Some(id)
         && ctx
             .host_if_bound()
