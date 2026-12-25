@@ -79,6 +79,8 @@ pub(crate) struct PaintContext<'a> {
     pub(crate) columns: PaintColumns,
     /// The clips and transforms around the current box, outermost first.
     pub(crate) open: Vec<Open>,
+    /// Verified inline edges shared by all runs in this paint pass.
+    pub(crate) inline_parents: super::inline::InlineParents,
 }
 
 /// Pre-order walk: emit paint commands for this entity, then recurse.

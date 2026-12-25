@@ -177,6 +177,7 @@ pub fn build_display_list_with_scroll(
         continuation_entities: None,
         columns: columns::PaintColumns::default(),
         open: Vec::new(),
+        inline_parents: inline::InlineParents::default(),
     };
     if let Some(document) = dom.document_root() {
         walk(

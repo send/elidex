@@ -67,6 +67,7 @@ pub fn build_paged_display_lists(
                 continuation_entities: None,
                 columns: super::columns::PaintColumns::default(),
                 open: Vec::new(),
+                inline_parents: super::inline::InlineParents::default(),
             };
 
             if let Some(document) = document {
@@ -202,6 +203,7 @@ pub fn build_paged_display_lists_interleaved(
                 },
                 columns: super::columns::PaintColumns::default(),
                 open: Vec::new(),
+                inline_parents: super::inline::InlineParents::default(),
             };
 
             walk(

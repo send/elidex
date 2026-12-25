@@ -186,7 +186,7 @@ pub(crate) fn emit_inline_run(
         lb: &lb,
         parent_style: &parent_style,
     };
-    emit_styled_segments(&run_ctx, ctx.font_db, ctx.dl);
+    emit_styled_segments(&run_ctx, ctx.font_db, ctx.dl, &mut ctx.inline_parents);
 }
 
 /// Recursively collect styled text segments from inline entities.
@@ -269,7 +269,12 @@ fn collect_styled_inline_text(
 /// modes, segments are placed left-to-right; for vertical modes, top-to-bottom.
 /// Text-align is applied to the total run width (horizontal) or height (vertical).
 // Vertical path already extracted; horizontal path is a single linear pass.
-fn emit_styled_segments(ctx: &InlineRunContext<'_>, font_db: &FontDatabase, dl: &mut DisplayList) {
+fn emit_styled_segments(
+    ctx: &InlineRunContext<'_>,
+    font_db: &FontDatabase,
+    dl: &mut DisplayList,
+    parents: &mut InlineParents,
+) {
     let InlineRunContext {
         dom,
         parent,
@@ -282,7 +287,7 @@ fn emit_styled_segments(ctx: &InlineRunContext<'_>, font_db: &FontDatabase, dl: 
     let is_vertical = !parent_style.writing_mode.is_horizontal();
 
     if is_vertical {
-        emit_styled_segments_vertical(ctx, font_db, dl);
+        emit_styled_segments_vertical(ctx, font_db, dl, parents);
         return;
     }
 
@@ -309,7 +314,9 @@ fn emit_styled_segments(ctx: &InlineRunContext<'_>, font_db: &FontDatabase, dl: 
         let Some(seg) = segments.get(*idx) else {
             continue;
         };
-        groups.switch(dom, parent, seg.owner, |item| dl.push(item));
+        groups
+            .path_to(dom, parent, seg.owner, parents)
+            .switch(|item| dl.push(item));
         // The whole horizontal run shares one line at the parent content-box top
         // (this legacy path does not line-break — see `emit_inline_flow` for the
         // converged, per-line-positioned path).
@@ -442,6 +449,7 @@ fn emit_styled_segments_vertical(
     ctx: &InlineRunContext<'_>,
     font_db: &FontDatabase,
     dl: &mut DisplayList,
+    parents: &mut InlineParents,
 ) {
     let InlineRunContext {
         dom,
@@ -484,7 +492,9 @@ fn emit_styled_segments_vertical(
         let Some(seg) = segments.get(*idx) else {
             continue;
         };
-        groups.switch(dom, parent, seg.owner, |item| dl.push(item));
+        groups
+            .path_to(dom, parent, seg.owner, parents)
+            .switch(|item| dl.push(item));
         emit_vertical_text_segment(
             text,
             seg,
@@ -832,12 +842,16 @@ fn emit_repeating_decoration(
 /// inline ancestor even after visual reordering (CSS Color 4 §3.3).
 #[derive(Default)]
 pub(super) struct InlineGroups {
-    parents: std::collections::HashMap<Entity, Entity>,
     open: Vec<Entity>,
     path: Vec<(Entity, f32)>,
 }
 
-impl InlineGroups {
+#[derive(Default)]
+pub(crate) struct InlineParents {
+    parents: std::collections::HashMap<Entity, Entity>,
+}
+
+impl InlineParents {
     /// Cache the verified edges for the whole sibling list on the first
     /// inverse lookup. Without a prepared prefix, flat_tree_parent alone
     /// walks all siblings for every run. The DOM is immutable during paint.
@@ -851,17 +865,16 @@ impl InlineGroups {
         }
         Some(parent)
     }
+}
 
-    pub(super) fn switch(
+impl InlineGroups {
+    pub(super) fn path_to(
         &mut self,
         dom: &EcsDom,
         parent: Entity,
         mut owner: Option<Entity>,
-        mut emit: impl FnMut(DisplayItem),
-    ) {
-        if owner == Some(parent) && self.open.is_empty() {
-            return;
-        }
+        parents: &mut InlineParents,
+    ) -> &mut Self {
         self.path.clear();
         for _ in 0..elidex_ecs::MAX_ANCESTOR_DEPTH {
             let Some(entity) = owner else { break };
@@ -873,7 +886,14 @@ impl InlineGroups {
                     self.path.push((entity, alpha));
                 }
             }
-            owner = self.parent_of(dom, entity);
+            owner = parents.parent_of(dom, entity);
+        }
+        self
+    }
+
+    pub(super) fn switch(&mut self, mut emit: impl FnMut(DisplayItem)) {
+        if self.path.is_empty() && self.open.is_empty() {
+            return;
         }
         let common = self
             .open

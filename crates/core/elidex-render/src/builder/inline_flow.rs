@@ -145,7 +145,9 @@ pub(super) fn emit_inline_flow(
             }
             let order = visual_order(&text_runs, direction);
             let mut emit = |entity, text: &str, cursor: &mut f32| {
-                groups.switch(dom, parent, Some(entity), |item| ctx.opacity_boundary(item));
+                groups
+                    .path_to(dom, parent, Some(entity), &mut ctx.inline_parents)
+                    .switch(|item| ctx.opacity_boundary(item));
                 emit_flow_text_run(
                     dom,
                     entity,
@@ -206,10 +208,10 @@ pub(super) fn emit_inline_flow(
             // The atomic box opens its own group in walk, but its inline
             // ancestors have no walk frame. The column effects must surround
             // the group, so finish it here if those effects may change.
-            let owner = groups.parent_of(ctx.dom, atomic);
-            groups.switch(ctx.dom, parent, owner, |item| {
-                ctx.opacity_boundary(item);
-            });
+            let owner = ctx.inline_parents.parent_of(ctx.dom, atomic);
+            groups
+                .path_to(ctx.dom, parent, owner, &mut ctx.inline_parents)
+                .switch(|item| ctx.opacity_boundary(item));
             walk(ctx, atomic, depth + 1, perspective, in_transform, columns);
             if in_columns {
                 groups.close(|item| ctx.opacity_boundary(item));
