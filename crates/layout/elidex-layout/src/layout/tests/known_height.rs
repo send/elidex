@@ -2,13 +2,14 @@
 //! against it, but the content is laid out in it.
 //!
 //! A page is `css{child}{child}`, with [`SHORT`] for what pages share. An element that starts
-//! with `*` is shown, and `T` is a block with one line of text, 20px high.
+//! with `*` is shown, `T` is a block with one line of text, 20px high, and an element that
+//! starts with `SPAN2;` has `rowspan="2"`.
 
 use super::column_flex_cross::{Page, VIEWPORT};
 use super::*;
 use std::fmt::Write as _;
 
-const SHORT: [(&str, &str); 9] = [
+const SHORT: [(&str, &str); 16] = [
     // An item whose height, 300px, comes from the flexing of a column with a minimum height.
     (
         "GROWN;",
@@ -28,6 +29,15 @@ const SHORT: [(&str, &str); 9] = [
     ),
     ("TENCHIPS", "FIVECHIPSFIVECHIPS"),
     ("FIVECHIPS", "{CHIP}{CHIP}{CHIP}{CHIP}{CHIP}"),
+    // A table with a stated height.
+    ("STATED;", "TABLE;width:100px;height:300px;"),
+    ("TABLE;", "display:table;"),
+    ("TBODY;", "display:table-row-group;"),
+    ("TR;", "display:table-row;"),
+    ("TD;", "display:table-cell;"),
+    ("CAPTION", "display:table-caption;height:40px"),
+    // A block with one line of text, 40px high.
+    ("T2", "line-height:40px{T}"),
 ];
 
 const CHIP: &str = "display:inline-block;width:20px;height:20px";
@@ -38,6 +48,9 @@ fn add<'a>(page: &mut Page, parent: Entity, source: &'a str, shown: &mut Vec<Ent
     let (css, mut rest) = source.split_at(end);
     let (is_shown, css) = css
         .strip_prefix('*')
+        .map_or((false, css), |css| (true, css));
+    let (spans, css) = css
+        .strip_prefix("SPAN2;")
         .map_or((false, css), |css| (true, css));
     let node = match css {
         "T" => {
@@ -50,6 +63,9 @@ fn add<'a>(page: &mut Page, parent: Entity, source: &'a str, shown: &mut Vec<Ent
         "CHIP" => page.add(parent, CHIP),
         _ => page.add(parent, css),
     };
+    if spans {
+        page.dom.set_attribute(node, "rowspan", "2");
+    }
     if is_shown {
         shown.push(node);
     }
@@ -94,7 +110,7 @@ fn boxes(source: &str) -> Vec<elidex_plugin::Rect> {
 
 /// Compares what `measure` finds on each page; one failure lists all the pages that differ.
 #[track_caller]
-fn check<const N: usize>(
+pub(super) fn check<const N: usize>(
     cases: &[(&str, &str, &[[f32; N]])],
     measure: impl Fn(&[elidex_plugin::Rect]) -> Vec<[f32; N]>,
 ) {

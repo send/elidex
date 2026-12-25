@@ -409,8 +409,12 @@ pub fn stack_block_children(
             offset: input.offset + child_start,
             float_ctx: Some(floats.moved_by(cursor_block)),
             break_token: child_bt,
+            item_context: crate::ItemContext::NormalFlow,
             ..*input
         };
+        if input.measures_cell() {
+            crate::block::size_child_of_measured_cell(dom, child, &child_style, &mut child_input);
+        }
         // Resolve both physical axes together before handing the box to its formatter.
         if let Some(natural) = crate::helpers::replaced_size(dom, child, None) {
             let padding = crate::resolve_padding(&child_style, inline_containing);
