@@ -12,7 +12,7 @@ mod margin;
 mod replaced;
 mod sizing;
 pub use sizing::AxisSizing;
-pub use sizing::{fit_inline_content, GridItemSizing};
+pub use sizing::{fit_inline_content, size_child_of_measured_cell, GridItemSizing};
 
 #[cfg(test)]
 #[allow(unused_must_use)]
@@ -348,7 +348,7 @@ pub fn layout_block_inner(
                 child_phys_height,
                 input.flow_for_children(dom, entity, &style),
             ),
-            item_context: crate::ItemContext::NormalFlow,
+            item_context: input.item_context,
             assigned: crate::UsedAssignment::default(),
             containing: CssSize {
                 width: child_phys_width,

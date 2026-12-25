@@ -160,7 +160,7 @@ impl VmInner {
     /// producer.  The temp-root is pushed BEFORE the per-variant
     /// helper transitions the connection state and allocates the
     /// event object.  Without it, an allocation-triggered GC inside
-    /// `create_fresh_event_object` (which runs after the state
+    /// `typed_event` (which runs after the state
     /// transition, before the handler) could sweep the target — whose
     /// new-state keepalive tier may exclude the listener the in-flight
     /// task will service — and dispatch would resume into a freed
@@ -169,7 +169,7 @@ impl VmInner {
     /// `tick_network` from a JS callback nests naturally because each
     /// nested dispatch pushes its own temp-root above the outer
     /// target (`vm.stack` is a GC root and the dispatch helpers route
-    /// through the shared `fire_vm_*` / `create_fresh_event_object`
+    /// through the shared `fire_vm_*` / `typed_event`
     /// core, which restores `vm.stack` before returning, so the outer
     /// entry survives with identity intact).
     fn dispatch_realtime_event(&mut self, event: elidex_net::broker::NetworkToRenderer) {

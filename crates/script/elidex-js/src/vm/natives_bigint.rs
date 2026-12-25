@@ -42,11 +42,8 @@ pub(super) fn native_bigint_constructor(
         }
         JsValue::String(id) => {
             let s = ctx.vm.strings.get_utf8(id);
-            let s = super::coerce::trim_js(&s);
-            // StringToBigInt (§7.1.16) yields 0n for the empty string. The VM
-            // literal parser rejects an empty magnitude, so this path throws SyntaxError.
-            // #11-vm-strict-bigint-empty-string
-            crate::vm::dispatch_helpers::parse_bigint_literal(s).ok_or_else(|| {
+            // StringToBigInt (§7.1.16); an unreadable string is a SyntaxError.
+            super::coerce_ops::string_to_bigint(&s).ok_or_else(|| {
                 VmError::syntax_error(format!(
                     "Cannot convert \"{}\" to a BigInt",
                     ctx.vm.strings.get_utf8(id)

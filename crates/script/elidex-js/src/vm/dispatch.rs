@@ -5,8 +5,10 @@
 
 use crate::bytecode::opcode::Op;
 
-use super::coerce::{abstract_eq, strict_eq, to_boolean, to_number, typeof_str};
-use super::coerce_ops::{op_bitnot, op_neg, op_not, op_pos, op_void, BitwiseOp, NumericBinaryOp};
+use super::coerce::{abstract_eq, strict_eq, to_boolean, typeof_str};
+use super::coerce_ops::{
+    op_bitnot, op_neg, op_not, op_pos, op_void, to_numeric, BitwiseOp, NumericBinaryOp,
+};
 use super::dispatch_iter::{CloseCompletion, DelegateStep};
 use super::frame::{FrameKind, HandlerEntry};
 use super::global_env::GlobalReference;
@@ -367,6 +369,15 @@ impl VmInner {
                         Err(e) => self.throw_error(e, entry_frame_depth)?,
                     }
                 }
+                Op::ToNumeric => {
+                    // The operand stays on the stack, and so rooted, while it
+                    // converts.
+                    let a = self.peek()?;
+                    match to_numeric(self, a) {
+                        Ok(r) => *self.stack.last_mut().expect("peeked above") = r,
+                        Err(e) => self.throw_error(e, entry_frame_depth)?,
+                    }
+                }
                 Op::Not => {
                     let a = self.pop()?;
                     self.stack.push(op_not(self, a));
@@ -405,17 +416,19 @@ impl VmInner {
                 Op::IncLocal | Op::DecLocal => {
                     let slot = self.read_u16_op() as usize;
                     let prefix = self.read_u8_op() != 0;
-                    let base = self.frames[frame_idx].base;
-                    match to_number(self, self.stack[base + slot]) {
-                        Ok(old) => {
-                            let new = if op == Op::IncLocal {
-                                old + 1.0
-                            } else {
-                                old - 1.0
-                            };
-                            self.stack[base + slot] = JsValue::Number(new);
-                            let push_val = if prefix { new } else { old };
-                            self.stack.push(JsValue::Number(push_val));
+                    let index = self.frames[frame_idx].base + slot;
+                    let increment = op == Op::IncLocal;
+                    if let JsValue::Number(old) = self.stack[index] {
+                        let new = if increment { old + 1.0 } else { old - 1.0 };
+                        self.stack[index] = JsValue::Number(new);
+                        let result = if prefix { new } else { old };
+                        self.stack.push(JsValue::Number(result));
+                        continue;
+                    }
+                    match self.update_numeric(self.stack[index], increment) {
+                        Ok((old, new)) => {
+                            self.stack[index] = new;
+                            self.stack.push(if prefix { new } else { old });
                         }
                         Err(e) => self.throw_error(e, entry_frame_depth)?,
                     }
@@ -430,41 +443,8 @@ impl VmInner {
                     }
                 }
                 Op::IncProp | Op::DecProp => {
-                    let name_idx = self.read_u32_op();
-                    let prefix = self.read_u8_op() != 0;
-                    let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                    let obj_val = self.pop()?;
-                    let old = match self.get_property_val(obj_val, name_id) {
-                        Ok(v) => v,
-                        Err(e) => {
-                            self.throw_error(e, entry_frame_depth)?;
-                            continue;
-                        }
-                    };
-                    match to_number(self, old) {
-                        Ok(old_num) => {
-                            let new_num = if op == Op::IncProp {
-                                old_num + 1.0
-                            } else {
-                                old_num - 1.0
-                            };
-                            if let JsValue::Object(id) = obj_val {
-                                if let Err(e) = self.set_property_val(
-                                    JsValue::Object(id),
-                                    name_id,
-                                    JsValue::Number(new_num),
-                                ) {
-                                    self.throw_error(e, entry_frame_depth)?;
-                                    continue;
-                                }
-                            }
-                            self.stack.push(JsValue::Number(if prefix {
-                                new_num
-                            } else {
-                                old_num
-                            }));
-                        }
-                        Err(e) => self.throw_error(e, entry_frame_depth)?,
+                    if let Err(e) = self.op_inc_dec_prop(func_id, op == Op::IncProp) {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
                 Op::IncElem | Op::DecElem => {

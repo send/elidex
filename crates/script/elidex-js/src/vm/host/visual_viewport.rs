@@ -283,11 +283,7 @@ impl VmInner {
         // R10). `alloc_or_cached_visual_viewport` is therefore NOT called.
         if resized {
             if let Some(target) = self.visual_viewport_instance {
-                let shape = self
-                    .precomputed_event_shapes
-                    .as_ref()
-                    .expect("precomputed_event_shapes built during VM init")
-                    .core;
+                let interface = crate::vm::event_state::EventInterface::Event;
                 // Plain (non-bubbling, non-cancelable) `Event` — VisualViewport's
                 // resize carries no extra IDL attributes.
                 let init = EventInit {
@@ -302,7 +298,7 @@ impl VmInner {
                 // belt-and-suspenders symmetry with the MQL producer.
                 let mut guard = self.push_temp_root(JsValue::Object(target));
                 let mut ctx = NativeContext::new_call(&mut guard);
-                fire_vv_event(&mut ctx, target, "resize", init, shape);
+                fire_vv_event(&mut ctx, target, "resize", init, interface);
             }
         }
 
@@ -331,11 +327,11 @@ fn fire_vv_event(
     target: ObjectId,
     event_type: &str,
     init: EventInit,
-    shape: super::event_shapes::EventLayout,
+    interface: crate::vm::event_state::EventInterface,
 ) {
     let type_sid = ctx.vm.strings.intern(event_type);
-    let payload: Vec<PropertyValue> = Vec::new();
-    let _ = fire_vm_event(ctx, target, type_sid, init, shape, payload);
+    let payload = crate::vm::event_state::EventData::None;
+    let _ = fire_vm_event(ctx, target, type_sid, init, interface, payload);
 }
 
 /// `VisualViewport`'s value-derived RO accessors (CSSOM-View §12.1). Each reads

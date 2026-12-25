@@ -11,7 +11,7 @@
 //!   TransitionEvent / CloseEvent all accept missing init dicts and
 //!   use WebIDL defaults
 //! - Prototype chain: descendant → Event.prototype (NOT UIEvent)
-//! - Own-data instance members resolve via shape slots
+//! - Attributes resolve through branded prototype getters
 //! - Getter throw propagates from init-dict coercion
 //! - WebIDL `unsigned short` modulo-2^16 (CloseEvent.code)
 //! - WebIDL `boolean` ToBoolean coercion (CloseEvent.wasClean)
@@ -784,18 +784,29 @@ fn close_event_ctor_requires_new() {
 }
 
 #[test]
-fn message_and_error_family_prototype_order_and_brand_checks() {
+fn event_subclass_prototype_order_and_brand_checks() {
     for (name, keys) in [
         ("MessageEvent", "data,origin,lastEventId,source,ports"),
         ("CloseEvent", "wasClean,code,reason"),
         ("ErrorEvent", "message,filename,lineno,colno,error"),
         ("PromiseRejectionEvent", "promise,reason"),
         ("ProgressEvent", "lengthComputable,loaded,total"),
+        ("TransitionEvent", "propertyName,elapsedTime,pseudoElement"),
+        ("AnimationEvent", "animationName,elapsedTime,pseudoElement"),
+        ("MediaQueryListEvent", "media,matches"),
+        ("HashChangeEvent", "oldURL,newURL"),
+        ("PageTransitionEvent", "persisted"),
+        ("PopStateEvent", "state"),
+        #[cfg(feature = "compat-webapi")]
+        ("StorageEvent", "key,oldValue,newValue,url,storageArea"),
+        ("SubmitEvent", "submitter"),
+        ("FormDataEvent", "formData"),
+        ("ToggleEvent", "oldState,newState"),
     ] {
         assert!(
             eval_bool(&format!(
                 r"
-            const e = new {name}('x', {{promise:Promise.resolve(1)}});
+            const e = new {name}('x', {{promise:Promise.resolve(1),formData:new FormData()}});
             const proto = {name}.prototype;
             const keys = [];
             for (const k in e) keys.push(k);
@@ -858,6 +869,38 @@ fn message_and_error_family_preserves_values_across_collection() {
     "
         )
         .unwrap(),
+        JsValue::Boolean(true)
+    );
+}
+
+#[test]
+fn event_references_survive_collection_and_own_shadows() {
+    let mut vm = Vm::new();
+    vm.eval(
+        r"
+        const identities = new WeakSet();
+        function save(name, key, event) {
+            const get = Object.getOwnPropertyDescriptor(name.prototype, key).get;
+            identities.add(get.call(event));
+            Object.defineProperty(event, key, {value:null});
+            Object.setPrototypeOf(event, null);
+            Object.freeze(event);
+            return () => event[key] === null && identities.has(get.call(event));
+        }
+        globalThis.readers = [
+            save(PopStateEvent, 'state', new PopStateEvent('x',{state:{}})),
+            save(SubmitEvent, 'submitter', new SubmitEvent('x',{submitter:{}})),
+            save(FormDataEvent, 'formData', new FormDataEvent('x',{formData:new FormData()}))
+        ];
+        if (typeof StorageEvent !== 'undefined') {
+            readers.push(save(StorageEvent,'storageArea',new StorageEvent('x',{storageArea:{}})));
+        }
+    ",
+    )
+    .unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(
+        vm.eval("readers.every(read => read())").unwrap(),
         JsValue::Boolean(true)
     );
 }

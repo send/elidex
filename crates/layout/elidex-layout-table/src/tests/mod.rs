@@ -18,6 +18,7 @@ mod fragmentation;
 mod height_sizing;
 mod inline_table;
 mod row_extent;
+mod row_heights;
 mod rowspan;
 mod sizing;
 mod structure;

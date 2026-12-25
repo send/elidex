@@ -1,38 +1,12 @@
-//! Non-UIEvent specialized Event constructors.
-//!
-//! WebIDL interfaces covered here extend `Event` **directly** (not
-//! `UIEvent`) and therefore chain `<Descendant>.prototype →
-//! Event.prototype` without the UIEvent prefix:
-//!
-//! ```text
-//! PromiseRejectionEvent : Event  (HTML §8.1.4.7)
-//! ErrorEvent            : Event  (HTML §8.1.4.6)
-//! HashChangeEvent       : Event  (HTML §7.2.7.3)
-//! PopStateEvent         : Event  (HTML §7.2.7.2)
-//! ```
-//!
-//! Each ctor goes through the shared
-//! [`VmInner::create_fresh_event_object`] entry point with an explicit
-//! `shape_id` drawn from [`PrecomputedEventShapes`](super::event_shapes::PrecomputedEventShapes) — shape selection
-//! is detached from `EventPayload`, letting ctors pick any terminal
-//! shape without round-tripping through the UA dispatch payload.
-//! Prototype selection is intentionally left to the normal
-//! construction path so `new.target.prototype` is preserved,
-//! including for `class Sub extends …` subclasses; the resulting
-//! chain therefore ends at the appropriate descendant `.prototype`
-//! rather than being forcibly reset to `Event.prototype` (an
-//! earlier revision did overwrite unconditionally, which silently
-//! broke subclass inheritance — see `build_event_subclass_instance`
-//! doc for the load-bearing `_descendant_proto` registration check).
+//! Web IDL constructors and UA delivery for non-UI Event subclasses.
 
 #![cfg(feature = "engine")]
 
 use super::super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
-    PropertyValue, StringId, VmError,
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, StringId,
+    VmError,
 };
 use super::super::{NativeFn, VmInner};
-use super::event_shapes::EventLayout;
 use super::events::{install_ctor, parse_event_init, type_arg, EventInit};
 use crate::vm::event_state::EventData;
 
@@ -175,11 +149,7 @@ impl VmInner {
         } else {
             self.strings.intern("rejectionhandled")
         };
-        let shape = self
-            .precomputed_event_shapes
-            .as_ref()
-            .expect("event shapes")
-            .promise_rejection_event;
+        let interface = crate::vm::event_state::EventInterface::PromiseRejection;
         let event = self.typed_event(
             None,
             ty,
@@ -188,7 +158,7 @@ impl VmInner {
                 cancelable: unhandled,
                 composed: false,
             },
-            shape,
+            interface,
             EventData::Rejection {
                 promise: JsValue::Object(promise),
                 reason,
@@ -203,10 +173,10 @@ impl VmInner {
         target: elidex_ecs::Entity,
         type_sid: StringId,
         init: EventInit,
-        shape: EventLayout,
-        payload_slots: Vec<PropertyValue>,
+        interface: crate::vm::event_state::EventInterface,
+        payload: crate::vm::event_state::EventData,
     ) -> bool {
-        let event_id = self.ua_event(type_sid, init, shape, payload_slots);
+        let event_id = self.ua_event(type_sid, init, interface, payload);
         self.dispatch_global_event(target, event_id)
     }
 
@@ -255,7 +225,10 @@ impl VmInner {
             "HashChangeEvent",
             native_hash_change_event_constructor,
             self.well_known.hash_change_event_global,
-            |vm, id| vm.hash_change_event_prototype = Some(id),
+            |vm, id| {
+                vm.hash_change_event_prototype = Some(id);
+                super::event_attributes::install_hash_change(vm, id);
+            },
         );
     }
 
@@ -265,7 +238,10 @@ impl VmInner {
             "PopStateEvent",
             native_pop_state_event_constructor,
             self.well_known.pop_state_event_global,
-            |vm, id| vm.pop_state_event_prototype = Some(id),
+            |vm, id| {
+                vm.pop_state_event_prototype = Some(id);
+                super::event_attributes::install_pop_state(vm, id);
+            },
         );
     }
 
@@ -275,7 +251,10 @@ impl VmInner {
             "AnimationEvent",
             native_animation_event_constructor,
             self.well_known.animation_event_global,
-            |vm, id| vm.animation_event_prototype = Some(id),
+            |vm, id| {
+                vm.animation_event_prototype = Some(id);
+                super::event_attributes::install_animation(vm, id);
+            },
         );
     }
 
@@ -285,7 +264,10 @@ impl VmInner {
             "TransitionEvent",
             native_transition_event_constructor,
             self.well_known.transition_event_global,
-            |vm, id| vm.transition_event_prototype = Some(id),
+            |vm, id| {
+                vm.transition_event_prototype = Some(id);
+                super::event_attributes::install_transition(vm, id);
+            },
         );
     }
 
@@ -303,36 +285,18 @@ impl VmInner {
     }
 
     /// `MediaQueryListEvent` (CSSOM-View §4.2) — the `change` event type for
-    /// `MediaQueryList`. Chains to `Event.prototype`; no own `ObjectKind`
-    /// brand (`ObjectKind::Event` + precomputed shape, MessageEvent
-    /// precedent). Registered (Window-only) from `register_media_query_list_global`.
+    /// `MediaQueryList`. Registered on Window only.
     pub(in crate::vm) fn register_media_query_list_event_global(&mut self) {
         register_event_subclass(
             self,
             "MediaQueryListEvent",
             native_media_query_list_event_constructor,
             self.well_known.media_query_list_event_global,
-            |vm, id| vm.media_query_list_event_prototype = Some(id),
+            |vm, id| {
+                vm.media_query_list_event_prototype = Some(id);
+                super::event_attributes::install_media_query_list(vm, id);
+            },
         );
-    }
-
-    /// Finalise a freshly-built Event from `create_fresh_event_object`.
-    /// Shared across the four non-UIEvent ctors (PromiseRejectionEvent
-    /// / ErrorEvent / HashChangeEvent / PopStateEvent).
-    ///
-    /// Construct preserves the supplied prototype even for a derived class.
-    #[allow(clippy::too_many_arguments)] // mirrors create_fresh_event_object's surface + descendant proto registration handle
-    fn build_event_subclass_instance(
-        &mut self,
-        this: JsValue,
-        type_sid: StringId,
-        base: EventInit,
-        shape_id: EventLayout,
-        _descendant_proto: ObjectId,
-        payload_slots: Vec<PropertyValue>,
-        mode: super::super::value::CallMode,
-    ) -> ObjectId {
-        self.create_fresh_event_object(this, type_sid, base, shape_id, payload_slots, false, mode)
     }
 }
 
@@ -430,19 +394,14 @@ fn native_promise_rejection_event_constructor(
         Some(id) => read_any(ctx, id, k_reason, JsValue::Undefined)?,
         None => JsValue::Undefined,
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .promise_rejection_event;
+    let interface = crate::vm::event_state::EventInterface::PromiseRejection;
     let data = EventData::Rejection {
         promise: promise_val,
         reason: reason_val,
     };
     let id = ctx
         .vm
-        .typed_event(Some((this, mode)), type_sid, base, shape_id, data);
+        .typed_event(Some((this, mode)), type_sid, base, interface, data);
     Ok(JsValue::Object(id))
 }
 
@@ -481,12 +440,7 @@ fn native_error_event_constructor(
         let empty = ctx.vm.strings.intern("");
         (empty, empty, 0.0, 0.0, JsValue::Null)
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .error_event;
+    let interface = crate::vm::event_state::EventInterface::ErrorEvent;
     let data = EventData::Error {
         fields: elidex_plugin::ErrorEventData {
             message: message_sid,
@@ -498,7 +452,7 @@ fn native_error_event_constructor(
     };
     let id = ctx
         .vm
-        .typed_event(Some((this, mode)), type_sid, base, shape_id, data);
+        .typed_event(Some((this, mode)), type_sid, base, interface, data);
     Ok(JsValue::Object(id))
 }
 
@@ -526,25 +480,17 @@ fn native_hash_change_event_constructor(
         let empty = ctx.vm.strings.intern("");
         (empty, empty)
     };
-    // Reuses the UA-dispatch `hash_change` shape — same key order
-    // (oldURL, newURL) and both are DOMString → JsValue::String slots.
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .hash_change;
-    let slots = vec![
-        PropertyValue::Data(JsValue::String(old_url_sid)),
-        PropertyValue::Data(JsValue::String(new_url_sid)),
-    ];
-    let proto = ctx
-        .vm
-        .hash_change_event_prototype
-        .expect("HashChangeEvent.prototype must be registered before ctor");
-    let id = ctx
-        .vm
-        .build_event_subclass_instance(this, type_sid, base, shape_id, proto, slots, mode);
+    let data = crate::vm::event_state::EventData::HashChange(elidex_plugin::HashChangeEventData {
+        old_url: old_url_sid,
+        new_url: new_url_sid,
+    });
+    let id = ctx.vm.typed_event(
+        Some((this, mode)),
+        type_sid,
+        base,
+        crate::vm::event_state::EventInterface::HashChange,
+        data,
+    );
     Ok(JsValue::Object(id))
 }
 
@@ -570,19 +516,14 @@ fn native_pop_state_event_constructor(
     } else {
         JsValue::Null
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .pop_state_event;
-    let slots = vec![PropertyValue::Data(state_val)];
-    let mut g = ctx.vm.push_temp_root(state_val);
-    let proto = g
-        .pop_state_event_prototype
-        .expect("PopStateEvent.prototype must be registered before ctor");
-    let id = g.build_event_subclass_instance(this, type_sid, base, shape_id, proto, slots, mode);
-    drop(g);
+    let data = crate::vm::event_state::EventData::PopState(state_val);
+    let id = ctx.vm.typed_event(
+        Some((this, mode)),
+        type_sid,
+        base,
+        crate::vm::event_state::EventInterface::PopState,
+        data,
+    );
     Ok(JsValue::Object(id))
 }
 
@@ -600,8 +541,6 @@ fn native_animation_event_constructor(
     let init_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let base = parse_event_init(ctx, init_arg, "AnimationEvent")?;
     let opts_id = opts_object_id(init_arg);
-    // Slot order matches `event_shapes.rs::Animation` payload installer:
-    // animationName, elapsedTime, pseudoElement.
     let (animation_name_sid, elapsed_time, pseudo_element_sid) = if let Some(opts_id) = opts_id {
         let k_name = ctx.vm.well_known.animation_name;
         let k_elapsed = ctx.vm.well_known.elapsed_time;
@@ -614,24 +553,18 @@ fn native_animation_event_constructor(
         let empty = ctx.vm.strings.intern("");
         (empty, 0.0, empty)
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .animation;
-    let slots = vec![
-        PropertyValue::Data(JsValue::String(animation_name_sid)),
-        PropertyValue::Data(JsValue::Number(elapsed_time)),
-        PropertyValue::Data(JsValue::String(pseudo_element_sid)),
-    ];
-    let proto = ctx
-        .vm
-        .animation_event_prototype
-        .expect("AnimationEvent.prototype must be registered before ctor");
-    let id = ctx
-        .vm
-        .build_event_subclass_instance(this, type_sid, base, shape_id, proto, slots, mode);
+    let data = crate::vm::event_state::EventData::Animation(elidex_plugin::AnimationEventData {
+        animation_name: animation_name_sid,
+        elapsed_time,
+        pseudo_element: pseudo_element_sid,
+    });
+    let id = ctx.vm.typed_event(
+        Some((this, mode)),
+        type_sid,
+        base,
+        crate::vm::event_state::EventInterface::Animation,
+        data,
+    );
     Ok(JsValue::Object(id))
 }
 
@@ -649,8 +582,6 @@ fn native_transition_event_constructor(
     let init_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let base = parse_event_init(ctx, init_arg, "TransitionEvent")?;
     let opts_id = opts_object_id(init_arg);
-    // Slot order matches `event_shapes.rs::Transition` payload installer:
-    // propertyName, elapsedTime, pseudoElement.
     let (property_name_sid, elapsed_time, pseudo_element_sid) = if let Some(opts_id) = opts_id {
         let k_name = ctx.vm.well_known.property_name;
         let k_elapsed = ctx.vm.well_known.elapsed_time;
@@ -663,24 +594,18 @@ fn native_transition_event_constructor(
         let empty = ctx.vm.strings.intern("");
         (empty, 0.0, empty)
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .transition;
-    let slots = vec![
-        PropertyValue::Data(JsValue::String(property_name_sid)),
-        PropertyValue::Data(JsValue::Number(elapsed_time)),
-        PropertyValue::Data(JsValue::String(pseudo_element_sid)),
-    ];
-    let proto = ctx
-        .vm
-        .transition_event_prototype
-        .expect("TransitionEvent.prototype must be registered before ctor");
-    let id = ctx
-        .vm
-        .build_event_subclass_instance(this, type_sid, base, shape_id, proto, slots, mode);
+    let data = crate::vm::event_state::EventData::Transition(elidex_plugin::TransitionEventData {
+        property_name: property_name_sid,
+        elapsed_time,
+        pseudo_element: pseudo_element_sid,
+    });
+    let id = ctx.vm.typed_event(
+        Some((this, mode)),
+        type_sid,
+        base,
+        crate::vm::event_state::EventInterface::Transition,
+        data,
+    );
     Ok(JsValue::Object(id))
 }
 
@@ -710,12 +635,7 @@ fn native_close_event_constructor(
         let empty = ctx.vm.strings.intern("");
         (0, empty, false)
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .close_event;
+    let interface = crate::vm::event_state::EventInterface::Close;
     let data = EventData::Close(elidex_plugin::CloseEventData {
         code,
         reason: reason_sid,
@@ -723,7 +643,7 @@ fn native_close_event_constructor(
     });
     let id = ctx
         .vm
-        .typed_event(Some((this, mode)), type_sid, base, shape_id, data);
+        .typed_event(Some((this, mode)), type_sid, base, interface, data);
     Ok(JsValue::Object(id))
 }
 
@@ -744,8 +664,6 @@ fn native_media_query_list_event_constructor(
     let init_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let base = parse_event_init(ctx, init_arg, "MediaQueryListEvent")?;
     let opts_id = opts_object_id(init_arg);
-    // Slot order matches `event_shapes.rs::media_query_list_event`: media,
-    // matches.  MediaQueryListEventInit defaults: media="", matches=false.
     let (media_sid, matches) = if let Some(opts_id) = opts_id {
         let k_media = ctx.vm.well_known.media;
         let k_matches = ctx.vm.well_known.matches;
@@ -756,22 +674,16 @@ fn native_media_query_list_event_constructor(
         let empty = ctx.vm.strings.intern("");
         (empty, false)
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .media_query_list_event;
-    let slots = vec![
-        PropertyValue::Data(JsValue::String(media_sid)),
-        PropertyValue::Data(JsValue::Boolean(matches)),
-    ];
-    let proto = ctx
-        .vm
-        .media_query_list_event_prototype
-        .expect("MediaQueryListEvent.prototype must be registered before ctor");
-    let id = ctx
-        .vm
-        .build_event_subclass_instance(this, type_sid, base, shape_id, proto, slots, mode);
+    let data = crate::vm::event_state::EventData::MediaQueryList {
+        media: media_sid,
+        matches,
+    };
+    let id = ctx.vm.typed_event(
+        Some((this, mode)),
+        type_sid,
+        base,
+        crate::vm::event_state::EventInterface::MediaQueryList,
+        data,
+    );
     Ok(JsValue::Object(id))
 }

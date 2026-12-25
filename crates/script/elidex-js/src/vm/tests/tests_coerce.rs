@@ -10,8 +10,9 @@
 //! convention (cleanup tranche 2).
 
 use super::super::coerce::{
-    abstract_eq, relative_index_f64, strict_eq, string_to_number, to_boolean, to_display_string,
-    to_index_u64, to_int32, to_integer_or_infinity, to_number, to_object, to_string, typeof_str,
+    abstract_eq, f64_to_int32, relative_index_f64, strict_eq, string_to_number, to_boolean,
+    to_display_string, to_index_u64, to_integer_or_infinity, to_number, to_object, to_string,
+    typeof_str,
 };
 use super::super::coerce_ops::*;
 use super::super::value::{JsValue, NativeContext, ObjectId, StringId};
@@ -157,14 +158,12 @@ fn to_display_string_symbol() {
 }
 
 #[test]
-fn to_int32_cases() {
-    let mut vm = Vm::new();
-    let i = &mut vm.inner;
-    assert_eq!(to_int32(i, JsValue::Number(0.0)).unwrap(), 0);
-    assert_eq!(to_int32(i, JsValue::Number(1.7)).unwrap(), 1);
-    assert_eq!(to_int32(i, JsValue::Number(-1.7)).unwrap(), -1);
-    assert_eq!(to_int32(i, JsValue::Number(f64::NAN)).unwrap(), 0);
-    assert_eq!(to_int32(i, JsValue::Number(f64::INFINITY)).unwrap(), 0);
+fn f64_to_int32_cases() {
+    assert_eq!(f64_to_int32(0.0), 0);
+    assert_eq!(f64_to_int32(1.7), 1);
+    assert_eq!(f64_to_int32(-1.7), -1);
+    assert_eq!(f64_to_int32(f64::NAN), 0);
+    assert_eq!(f64_to_int32(f64::INFINITY), 0);
 }
 
 #[test]

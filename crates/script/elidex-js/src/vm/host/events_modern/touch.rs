@@ -30,6 +30,7 @@ use super::super::events::type_arg;
 use super::super::events_extras::read_number;
 use super::super::events_ui::{opts_object_id, parse_ui_event_init, register_descendant};
 use super::{TouchListState, TouchState};
+use crate::vm::event_state::EventInterface;
 
 // ---------------------------------------------------------------------------
 // Registration glue
@@ -501,15 +502,10 @@ fn native_touch_event_constructor(
         alt_key,
         meta_key,
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .touch_event_constructed;
+    let interface = EventInterface::Touch;
     let id = ctx
         .vm
-        .build_ui_event_instance(this, type_sid, ui, shape_id, mode);
+        .build_ui_event_instance(this, type_sid, ui, interface, mode);
     ctx.vm.event_state_mut(id).data = crate::vm::event_state::EventData::Touch { lists, modifiers };
     Ok(JsValue::Object(id))
 }

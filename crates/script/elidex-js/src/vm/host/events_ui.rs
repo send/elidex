@@ -38,7 +38,6 @@ use super::super::value::{
 };
 use super::super::{NativeFn, VmInner};
 use super::event_attributes as attributes;
-use super::event_shapes::EventLayout;
 use super::events::{install_ctor, parse_event_init, type_arg, EventInit};
 use crate::vm::event_state::EventData;
 
@@ -372,13 +371,7 @@ pub(super) fn parse_mouse_event_members(
 // ---------------------------------------------------------------------------
 
 impl VmInner {
-    /// Install `UIEvent.prototype` chained to `Event.prototype` and
-    /// publish the `UIEvent` global constructor.  `UIEvent.prototype`
-    /// itself carries no own methods — every accessor for the instance
-    /// members (`view`, `detail`) resolves against the shape's own-data
-    /// slots.  The prototype
-    /// exists mainly as the chain anchor for MouseEvent / KeyboardEvent
-    /// / FocusEvent / InputEvent.
+    /// Install the inherited view and detail getters before the constructor link.
     pub(in crate::vm) fn register_ui_event_global(&mut self) {
         let parent = self
             .event_prototype
@@ -471,17 +464,15 @@ impl VmInner {
         this: JsValue,
         type_sid: StringId,
         init: UIEventInit,
-        shape_id: EventLayout,
+        interface: crate::vm::event_state::EventInterface,
         mode: super::super::value::CallMode,
     ) -> ObjectId {
-        let id = self.create_fresh_event_object(
-            this,
+        let id = self.typed_event(
+            Some((this, mode)),
             type_sid,
             init.base,
-            shape_id,
-            Vec::new(),
-            false,
-            mode,
+            interface,
+            crate::vm::event_state::EventData::None,
         );
         let state = self.event_state_mut(id);
         state.view = init.view;
@@ -543,16 +534,11 @@ fn native_ui_event_constructor(
     let type_sid = type_arg(ctx, args, "UIEvent")?;
     let init_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let init = parse_ui_event_init(ctx, init_arg, "UIEvent")?;
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .ui_event_constructed;
+    let interface = crate::vm::event_state::EventInterface::UI;
     // `UIEvent` instance targets `UIEvent.prototype` (no descendant).
     let id = ctx
         .vm
-        .build_ui_event_instance(this, type_sid, init, shape_id, mode);
+        .build_ui_event_instance(this, type_sid, init, interface, mode);
     Ok(JsValue::Object(id))
 }
 
@@ -571,18 +557,10 @@ fn native_mouse_event_constructor(
     let ui = parse_ui_event_init(ctx, init_arg, "MouseEvent")?;
     let opts_id = opts_object_id(init_arg);
     let members = parse_mouse_event_members(ctx, opts_id)?;
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .mouse_event_constructed;
-    // Root the related_target across allocation inside
-    // `build_ui_event_instance` (it may allocate upon shape transition).
-    // For an ObjectId relatedTarget, GC-rooting avoids the wrapper
-    // being swept before it lands in the slot.
+    let interface = crate::vm::event_state::EventInterface::Mouse;
+    // Keep the related target alive until the new event owns its wrapper.
     let mut g = ctx.vm.push_temp_root(members.related_target);
-    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, mode);
+    let id = g.build_ui_event_instance(this, type_sid, ui, interface, mode);
     g.seed_mouse(id, members.base, MouseExtra::None, members.related_target);
     drop(g);
     Ok(JsValue::Object(id))
@@ -621,16 +599,11 @@ fn native_keyboard_event_constructor(
         let empty = ctx.vm.strings.intern("");
         (empty, empty, 0, false, false)
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .keyboard_event_constructed;
+    let interface = crate::vm::event_state::EventInterface::Keyboard;
     let [ctrl_key, shift_key, alt_key, meta_key] = modifiers;
     let id = ctx
         .vm
-        .build_ui_event_instance(this, type_sid, ui, shape_id, mode);
+        .build_ui_event_instance(this, type_sid, ui, interface, mode);
     ctx.vm.event_state_mut(id).data = EventData::Keyboard(elidex_plugin::KeyboardEventData {
         key: key_sid,
         code: code_sid,
@@ -668,14 +641,9 @@ fn native_focus_event_constructor(
     } else {
         JsValue::Null
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .focus_event_constructed;
+    let interface = crate::vm::event_state::EventInterface::Focus;
     let mut g = ctx.vm.push_temp_root(related_target);
-    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, mode);
+    let id = g.build_ui_event_instance(this, type_sid, ui, interface, mode);
     g.seed_related_target(id, related_target);
     drop(g);
     Ok(JsValue::Object(id))
@@ -732,14 +700,9 @@ fn native_input_event_constructor(
         let empty = ctx.vm.strings.intern("");
         (None, false, empty, JsValue::Null)
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .input_event_constructed;
+    let interface = crate::vm::event_state::EventInterface::Input;
     let mut g = ctx.vm.push_temp_root(data_transfer_val);
-    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, mode);
+    let id = g.build_ui_event_instance(this, type_sid, ui, interface, mode);
     g.event_state_mut(id).data = EventData::Input(
         elidex_plugin::InputEventData {
             data: data_val,

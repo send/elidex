@@ -48,12 +48,6 @@ pub(in crate::vm) mod drag;
 pub(in crate::vm) mod pointer;
 pub(in crate::vm) mod touch;
 
-// `ua_shape_fold` is intentionally elided as a separate module:
-// the UA-shape gap fold (plan v4 §F.2) lives inline in
-// `vm/host/event_shapes.rs::dispatch_payload`, since the fold is
-// purely an extension of an existing match — splitting would
-// require a public extension trait for marginal LoC savings.
-
 // Re-export the per-cluster register fns so `globals.rs` can call
 // them in a single `use` block.
 pub(in crate::vm) use data_transfer::{

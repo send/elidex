@@ -409,7 +409,7 @@ fn timestamp_is_monotonic_and_shares_origin_with_performance_now() {
 }
 
 // ---------------------------------------------------------------------
-// Precomputed shape sharing.
+// Ordinary shape sharing.
 //
 // An identical set of own keys can share a shape across interfaces.
 // Prototype getters use the event interface brand independently.
@@ -511,7 +511,7 @@ fn mouse_keyboard_and_plain_event_share_the_core_shape() {
 #[test]
 fn scroll_and_none_share_core_shape() {
     // Both variants have zero payload keys; they terminate at the
-    // shared `core` shape per `PrecomputedEventShapes::shape_for`.
+    // same own isTrusted accessor.
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -569,7 +569,10 @@ fn storage_ua_event_has_trusted_event_getters_and_rejects_clone() {
         let blocked = false;
         try { structuredClone(storageEvent); } catch(e) { blocked = e.name === 'DataCloneError'; }
         blocked && storageEvent instanceof StorageEvent && storageEvent.isTrusted &&
-            storageEvent.type === 'storage' && storageEvent.key === 'x'
+            storageEvent.type === 'storage' && storageEvent.key === 'x' &&
+            storageEvent.oldValue === null && storageEvent.newValue === 'y' &&
+            storageEvent.url === '' && storageEvent.storageArea === null &&
+            Object.getOwnPropertyNames(storageEvent).join() === 'isTrusted'
     "
         )
         .unwrap(),

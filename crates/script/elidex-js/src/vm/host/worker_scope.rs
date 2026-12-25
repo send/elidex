@@ -22,6 +22,7 @@ use super::super::value::{
 use super::super::{GlobalScopeKind, NativeFn, VmInner};
 use super::event_target_dispatch::dispatch_script_event;
 use crate::vm::event_state::EventData;
+use crate::vm::event_state::EventInterface;
 
 /// `WorkerGlobalScope` prototype methods shared by every worker `globalThis`
 /// (WHATWG HTML §10.2.1.2 + §10.3.1).
@@ -310,17 +311,13 @@ impl VmInner {
         // Root `data` before allocating the event (GC is enabled in the worker
         // loop, unlike inside native dispatch) — mirrors `dispatch_post_message`.
         let mut g = self.push_temp_root(data);
-        let layout = g
-            .precomputed_event_shapes
-            .as_ref()
-            .expect("registered Event")
-            .message;
+        let interface = EventInterface::Message;
         let ports = g.create_array_object(Vec::new());
         let event_id = g.typed_event(
             None,
             message_type_sid,
             super::events::EventInit::default(),
-            layout,
+            interface,
             EventData::Message {
                 fields: elidex_plugin::MessageEventData {
                     data,
