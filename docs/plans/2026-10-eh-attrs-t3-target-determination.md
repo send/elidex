@@ -11,7 +11,8 @@ creation event `MutationEvent::SubtreeCreated` (NEW: T3-pre). T3 is the prerequi
 changed its premises and its proof, and main moved under it. Rev 7 is the one revision that brings the plan to main
 `e01e9536a` (PM decisions 3561 and 3661; the rulings are
 `handoff/architect/rulings/2026-12-25-t3-target-determination-ahead-of-prerequisites.md` r2 and
-`handoff/architect/rulings/2026-12-26-t3-without-io-walk-scope.md` r2 in the PM's repository). What changed:
+`handoff/architect/rulings/2026-12-26-t3-without-io-walk-scope.md` r2 in the PM's repository). Its three questions
+were answered the same day by PM decision 3730, and the answers are in place (§10). What changed:
 
 1. **K-0 is proven over sequences of operations, not by adding up single rows** (§1.2; PM 3561). A row's verdict
    composes over a sequence only if every row that writes one piece of state has the same verdict. Rev 6.5.1 had a
@@ -19,11 +20,11 @@ changed its premises and its proof, and main moved under it. Rev 7 is the one re
    Window's handler entry, and their composition was equal to neither (the 12-25 answer's IMP 2).
 2. **X-W ends in T3 for every Window-delegating pair** (D-T7). Rev 6.5.1 kept it for `body` × the 18
    WindowEventHandlers names until slice b's S-5. The 12-25 ruling left this to this revision; with it kept, IMP 2's
-   sequence is worse than main and not the spec's. `is_x_w_pair` is not introduced. **This needs a PM decision
-   number** (§10 Q-R1); it changes slice b's S-5, whose umbrella text is not edited by this revision (§8.4).
+   sequence is worse than main and not the spec's. `is_x_w_pair` is not introduced. **PM decision 3730**: the PM's
+   addition of `body` × the 18 to the pairs PM decision 129 (the user's) named; slice b owns no part of X-W any more.
 3. **The Window's `onerror` compiled from a content attribute takes five parameters** (new D-T14). T3 makes that
    handler reachable (`<body onerror>`), and with one parameter it is equal to neither main nor the spec (the 12-25
-   answer's IMP 3). **Scope growth, for the PM to confirm** (§10 Q-R2).
+   answer's IMP 3). In T3 by **PM decision 3730**.
 4. **T3 does not wait for L3's io or tree-model program** (PM 3661; umbrella edge x12 removed). The chain is ig
    (landed, #1395 `771ff1039`) → T3-pre → T3. T3 calls the walker that is on main,
    `for_each_uncapped_shadow_inclusive(…, TemplateContentsWalk::Include, …)`; io later rewrites the type name and the
@@ -57,15 +58,15 @@ lookup (PM 782) ships inside T3, not earlier (PM 3561).
   document that is not an active document → null; (2) step 4, the node document's relevant global object; (3) step
   1's `frameset`; (4) step 2's Window-reflecting body element event handler set. Step 1's class test is
   HTML-namespaced (D-T5).
-- **Timing (D-T7; PM decisions 129, 153, 699, 705, 711; rev 7).** A Window-delegating pair is delivered where the
+- **Timing (D-T7; PM decisions 129, 153, 699, 705, 711, 3730).** A Window-delegating pair is delivered where the
   spec delivers it and nowhere else: at the element's creation (the first bind for the pre-bind tree, a clone, a
   fragment parse, DOMParser's build), at an attribute change and at an IDL write. It is never delivered at an
   insertion. Every element a clone or a fragment parse creates has every pair class processed at its creation.
 - **The one element-aware lookup** (PM decisions 782, 825; umbrella §4.1).
-- **The Window's `onerror` parameter list** (D-T14; rev 7).
+- **The Window's `onerror` parameter list** (D-T14; PM decision 3730).
 
-**Not in scope.** The D-8 restriction and processing at insertion for ordinary pairs (slice b's S-5); creation-time
-processing of declarative shadow content and template contents created by the pre-bind document parse (slice b's
+**Not in scope.** The D-8 restriction (slice b's S-5) and processing at insertion for ordinary pairs (its S-1; umbrella
+§1.4); creation-time processing of declarative shadow content and template contents created by the pre-bind document parse (slice b's
 S-1; for a Window-delegating pair the bind pass already reaches the first and step 3 is null in the second); the
 creation event, its fire points, its queue and every other consumer's migration (T3-pre); the custom-element
 consumer's fragment cause (`#11-custom-element-upgrade-at-fragment-creation`, L3); `document.body`'s class test (PM
@@ -183,7 +184,7 @@ inside WD, **XW** = `body` × the 18 (main targets the Window) and **EW** = the 
 - **D-T6 — order inside the IDL setter.** Receiver check → determine → `None`: return → slice a's
   `marshal_before_handler_write` → activate. The getter: receiver check → determine → `None`: null → read.
   In `handle_attribute_change` the target is determined before `process_before_handler_write` (PM decision 756).
-- **D-T7 — delivery by class and time (PM decisions 129, 153, 699, 705, 711; rev 7).**
+- **D-T7 — delivery by class and time (PM decisions 129, 153, 699, 705, 711, 3730; rev 7).**
 
   | class | Bind | Creation (clone, fragment parse, DOMParser's build) | Insertion | HandlerWrite | attribute change, IDL setter |
   |---|---|---|---|---|---|
@@ -191,8 +192,8 @@ inside WD, **XW** = `body` × the 18 (main targets the Window) and **EW** = the 
   | OR | once (K-1) | delivered, and marked | once, if unmarked (K-1) | D-8 | the element |
 
   Every delivery goes to `determine_event_handler_target`'s result (`None` → nothing). **Rev 7: the Insertion cell
-  is "not delivered" for all 48 WD pairs.** Rev 6.5.1 kept the re-raw at every insertion for XW until slice b's S-5
-  and named that population `is_x_w_pair`; neither exists in rev 7. Grounds: *[spec]* DOM §4.2.3 *insert* runs no
+  is "not delivered" for all 48 WD pairs (PM decision 3730).** Rev 6.5.1 kept the re-raw at
+  every insertion for XW until slice b's S-5 and named that population `is_x_w_pair`; neither exists in rev 7. Grounds: *[spec]* DOM §4.2.3 *insert* runs no
   step that sets a handler, so the write is not the spec's; *K-0* (PM decision 129's premise): with the write kept,
   the sequence S-2 of §1.2 is equal to neither main nor the spec; *one issue, one way*: one delivery rule for the
   class the target rule already treats as one. *Rejected:* keeping X-W for XW (S-2); (α) WD under the ordinary once
@@ -229,8 +230,8 @@ inside WD, **XW** = `body` × the 18 (main targets the Window) and **EW** = the 
   Compilation is deferred by N1's compile gate (*get the current value of the event handler* step 3.2), so the
   getter reads null there and the same raw value compiles once the node document is the bound one. T3 adds no code
   for the deferral, pins both halves (T-26, T-28), and corrects `inert_document.rs`'s rustdoc.
-- **D-T14 — the Window's `onerror` from a content attribute has five parameters (rev 7).** HTML §8.1.8.1 *get the
-  current value of the event handler* step 3.9: "If name is onerror and eventTarget is a Window object", the
+- **D-T14 — the Window's `onerror` from a content attribute has five parameters (rev 7; PM decision
+  3730).** HTML §8.1.8.1 *get the current value of the event handler* step 3.9: "If name is onerror and eventTarget is a Window object", the
   function is `function onerror(event, source, lineno, colno, error)`; otherwise `function name(event)`. On main no
   content attribute reaches the Window's `onerror` (it is not a WindowEventHandlers name), so the one-parameter
   form (H-14) is unobservable there; T3 delivers `<body onerror>` to the Window and makes it observable. T3
@@ -356,12 +357,13 @@ for D-T7's and D-T14's rev 7 changes (S-2, S-4).
   a parser-blocking script in `<head>` runs **before** `<body>` is created, while elidex (main and T3 alike) parses
   the whole document, binds, and then runs the scripts (H-10). Take `<head><script>addEventListener('load',
   L)</script></head><body onload=H>`. Spec: `L`, `H`. Main: `L` only (`H` is on the body element and never runs).
-  T3: `H`, `L`. Under the criterion read on markup, T3's order is equal to neither. It is the order main already
+  T3: `H`, `L`. Read on markup, T3's order is equal to neither. It is the order main already
   has today for `<body onhashchange=H>` (XW) against a head script's listener; T3 extends it to the 30 EW pairs,
   for which main ran nothing. It is caused by when scripts run relative to the parse, which T3 does not own and
   cannot fix. The same reading applies to a head script that assigns `window.onload = F`: the spec's later
-  attribute wins (`H`), main and T3 run `F`, equal to each other. **Whether PM decision 129's premise is read on
-  executed sequences or on markup is the user's** (§10 Q-R3); proposed slot text is §8.1 item 7.
+  attribute wins (`H`), main and T3 run `F`, equal to each other. **PM decision 3730: on this page `H` runs after
+  T3, in the order `H`, `L`. Decided by the PM, reported to the user afterwards.** The cause is recorded on
+  `#11-parser-blocking-script-execution` (§8.1 item 7).
 - **Elements with no creation event that carry attributes.** No production path makes one after T3 (H-21: the
   creating operations are all covered). A future creation path that bypasses the cloner entry or the fragment
   return point would leave its WD pairs undelivered, where main delivers them at the insertion (R6).
@@ -719,7 +721,7 @@ Not touched: `session/mutation/html_fragment.rs`; `session/scripting.rs`; the pa
   (PM 3661):* io and the tree-model program are not in T3's base and T3 states nothing about them as premises;
   §8.2 lists what they keep.
 - **R8 — the R-pipeline difference** (§1.2): after T3 a `<body onload>` runs before a listener that a head script
-  registered, where the spec runs it after. Recorded, not fixed (§8.1 item 7).
+  registered, where the spec runs it after. Accepted by PM decision 3730; recorded, not fixed (§8.1 item 7).
 
 ## §6. Test plan
 
@@ -831,7 +833,7 @@ green and U-T9w red: the walker's forward edge (`elidex-ecs`, L3). Both green an
 
 | Item | Why not T3 | Home |
 |---|---|---|
-| the D-8 restriction; processing at insertion for OR | slice b's S-5 | slice b; `#11-eh-attrs-creation-time-call-sites` |
+| the D-8 restriction; processing at insertion for OR | slice b's S-5; its S-1 (umbrella §1.4) | slice b; `#11-eh-attrs-creation-time-call-sites` |
 | creation-time processing of what the pre-bind parse created in declarative shadow trees and template contents (OR) | slice b's S-1 | slice b |
 | the custom-element consumer's `FragmentParse` arm | T3 does not change custom-element behaviour (PM decision 711 (4)) | `#11-custom-element-upgrade-at-fragment-creation` (L3; registered, PM 719) |
 | the `HTMLFrameSetElement` interface | compat (PM decision 130) | `#11-htmlframesetelement-interface` (registered, PM 783) |
@@ -841,14 +843,14 @@ green and U-T9w red: the walker's forward edge (`elidex-ecs`, L3). Both green an
 | the handler's scope chain (`with (document) …`) | facet 1 of the edge-cases slot; not made more reachable by T3 | `#11-event-handler-attribute-edge-cases` |
 | multi-realm step 4 | B1 | §8.2 |
 | the `pub` table `EVENT_HANDLER_ATTRS` and the name-only `event_handler_attr_event_type` stay reachable without an element | PM decision 825: not T3's | the slot drafted at §8.1 item 6 |
-| when the initial document's scripts run relative to its parse (R-pipeline) | the shell's pipeline, not handler processing | §8.1 item 7 (proposed) |
+| when the initial document's scripts run relative to its parse (R-pipeline) | script execution, not handler processing | `#11-parser-blocking-script-execution` (L3; the facet of §8.1 item 7) |
 
 Own deferrals: **1** (the table's reader visibility, PM decision 825). Residuals: **1**, stated in §1.2
-(R-pipeline), with its question (§10 Q-R3).
+(R-pipeline; PM decision 3730).
 
 ## §8. Edges, hand-offs, records
 
-### §8.1 Slot texts for the PM (proposed; the PM assigns ids)
+### §8.1 Slot texts for the PM (the PM assigns ids)
 
 Item numbers 1 to 6 are rev 6.5.1's, kept because other memos cite them. Items 1, 2, 4 and 5 were moved or
 registered before rev 7 (1 → §8.3 item 9; 2 and 4 → the T3-a and T3-b memos; 5 →
@@ -859,8 +861,8 @@ registered before rev 7 (1 → §8.3 item 9; 2 and 4 → the T3-a and T3-b memos
    only, so since T3 the event-handler class test is namespaced and this one is not. Its class is on
    `#11-html-element-type-tests-without-namespace`.
 6. **The event handler table's reader visibility** (PM decision 825; proposed id
-   `#11-event-handler-attrs-table-reader-visibility`; proposed owner Layout; **Re-eval** 2027-01-31; trigger: T3's
-   landing). "Content-attribute readers can bypass the element-aware lookup
+   `#11-event-handler-attrs-table-reader-visibility`; owner Layout; **Re-eval** 2027-01-31; registered when this plan
+   lands, PM decision 3730; trigger: T3's landing). "Content-attribute readers can bypass the element-aware lookup
    (`event_handler_content_attribute_row`, T3) by scanning `pub EVENT_HANDLER_ATTRS` or by calling
    `event_handler_attr_event_type` with a name; nothing checks it after T3 lands. Sites:
    `crates/script/elidex-script-session/src/event_handler_consumer.rs` (`EVENT_HANDLER_ATTRS` `:81`,
@@ -870,24 +872,23 @@ registered before rev 7 (1 → §8.3 item 9; 2 and 4 → the T3-a and T3-b memos
    -e event_handler_attr_event_type -e event_handler_attr_spec_level e01e9536a -- crates ':!*tests*' |
    /usr/bin/grep -v -E ':[[:space:]]*//' | wc -l` → 23 lines. Fix direction (PM 825): split the table into an
    install view and a reader view. ⚠ No mechanism reviewed."
-7. **(new in rev 7) Handlers of the initial document are registered at the first bind, after the whole parse**
-   (proposed owner: for the PM to place, the shell pipeline's owner; **Re-eval** 2027-01-31; trigger: T3's
-   landing, which makes it visible for `<body onload>`). "elidex parses the whole document, binds, and then runs
-   its scripts (`crates/shell/elidex-shell/src/pipeline.rs:335`). The spec runs a parser-blocking script when the
-   parser reaches it, before later elements exist. So for `<head><script>addEventListener('load',
-   L)</script></head><body onload=H>` the spec calls `L` then `H`, and elidex calls `H` then `L` (since T3; before
-   T3 `H` did not run, and the same order already held for `<body onhashchange>`); and where a head script assigns
-   `window.onload = F`, the spec's later attribute wins and elidex's script wins. The handler processing is the
-   spec's for the sequence elidex executes (T3 memo §1.2); the defect is the execution order. ⚠ No remedy
-   reviewed."
+7. **Inline `<head>` scripts too run after the whole document is parsed** — a facet to append to the existing slot
+   `#11-parser-blocking-script-execution` (owner L3, Re-eval 2027-02-28), not a new slot (PM decision 3730). "Not only
+   external scripts: an inline script in `<head>` too runs after the whole document is parsed and bound
+   (`crates/shell/elidex-shell/src/pipeline.rs:335`), where the spec runs it when the parser reaches it, before
+   `<body>` exists. Observation: on `<head><script>addEventListener('load', L)</script></head><body onload=H>` the
+   spec calls `L` then `H`; elidex calls `H` then `L` from T3 on (before T3 `H` did not run). `<body onhashchange=H>`
+   has the same order already before T3. ⚠ No remedy reviewed."
 8. **(new in rev 7) Code comments that cite superseded step numbers** (for the citation-sweep lane; not a T3
    deferral): *create an element for a token* "step 17.2" and the attribute change steps "1–5.6" outside the
-   docstrings T3 rewrites. Measured only where T3 edits (§4.4); the sweep takes the census.
+   docstrings T3 rewrites. Measured only where T3 edits (§4.4). Q-6 goes to the CS lane's citation sweep, which takes
+   the census.
 
 ### §8.2 Hand-offs
 
 - **T3-pre** (umbrella x14). T3 relies on (p1) to (p5) of §4.5. T3's landing gives the `FragmentParse` cause its
-  first acting consumer unless the custom-element or form slot's fix did so first. The edits the T3-pre memo needs
+  first acting consumer unless the custom-element or form slot's fix did so first; the upper limit of that window
+  with no consumer is **2027-01-31** (PM decision 3730). The edits the T3-pre memo needs
   for today's main are in the report file, for L3 (PM 3721); T3 edits none of that memo.
 - **L3's tree-model slices `ta`, `tc`, `ts`, the DOM-walker program's slice 1, and io — after T3, keeping T3's
   cells green (PM 3661).** T3's code reads no stored parent and no raw child link: the target function reads the
@@ -899,9 +900,9 @@ registered before rev 7 (1 → §8.3 item 9; 2 and 4 → the T3-a and T3-b memos
   **io rewrites T3's two walker calls and their tests** with every other caller: the type name
   (`TemplateContentsWalk::Include` → its `WalkScope`) and the visitor's argument list; nothing else of T3's
   changes with it.
-- **Slice b.** S-5 keeps the D-8 restriction and processing at insertion for ordinary pairs; **its X-W part is
-  T3's from rev 7** (§10 Q-R1). S-1's remaining paths call `process_created_subtree` or add a cause to T3-pre's
-  event.
+- **Slice b.** What is left of S-5 is the removal of the D-8 restriction (ordinary pairs only); **X-W is T3's whole**
+  (PM decision 3730). Processing at insertion for ordinary pairs ends with S-1 (umbrella §1.4). S-1's
+  remaining paths call `process_created_subtree` or add a cause to T3-pre's event.
 - **B1** (`docs/plans/2026-06-agent-scoped-ecsdom-world.md`): `ActiveDocument` is the single-browsing-context form
   of steps 3–4; B1 replaces its constructor and the target function's body, and no caller changes.
 - **C0, C1, RC-2a, T3-a, T3-b, N1** (landed): relied on as §0.2 states; if the base differs, §9 item 1 re-derives.
@@ -931,7 +932,8 @@ T3-a memo before rev 7. Item 6 (umbrella K-0's E-G1 (i): an initial `<body onloa
    document: **closed** (rev 7; rev 6.5.1 kept the `body` × WindowEventHandlers part). (h) the classification
    sentence's subset counts are recounted on the landing day. (i) **Closes** stays (slice b's landing).
    **Closing path:** … → C1 → T3-pre → T3 → slice b. **Trigger:** N1, C0, C1, T3-pre and T3 landed.
-4. `#11-event-handler-attribute-edge-cases` — facet (2) (the five-parameter `onerror`): **closed by T3** (D-T14).
+4. `#11-event-handler-attribute-edge-cases` — facet (2) (the five-parameter `onerror`): **closed by T3** (D-T14, PM
+   decision 3730).
    Facet (1) stays.
 9. `#11-htmlframesetelement-interface` — append: "Since T3 a `frameset`'s handler content attributes and the six
    Window-reflecting IDL attributes it inherits act on the Window; its interface is still absent."
@@ -956,9 +958,9 @@ Carried by this revision, in place: edge **x12 removed** and the Order line, T3'
 sentence brought to "ig → T3-pre → T3" (PM 3661); the lines that say nothing fires under a shadow root (H2 and the
 places that cite it; from `handoff/layout/t3-next-edit.md`, each checked against today's text); §4.1's T3-tagged
 lines (the marked shortcut, the Insertion arm, `is_x_w_pair`, `handle_attribute_change`'s first parameter).
-**Not edited by this revision, and stale once Q-R1 has a number:** every place that says X-W remains for `body` ×
-the WindowEventHandlers names until slice b's S-5 (§0.5, §0.6 S-5, §1.2's slice b row, §1.4, §1.5, §6, §8.2,
-§10); the umbrella's changelog entry lists them and the report file gives the count.
+With PM decision 3730: every place that said X-W remains for `body` × the WindowEventHandlers names until slice b's
+S-5; the window's upper limit; the last four places that said nothing fires under a shadow root. The umbrella's
+changelog entry lists them.
 
 ## §9. Definition of done
 
@@ -967,7 +969,7 @@ the WindowEventHandlers names until slice b's S-5 (§0.5, §0.6 S-5, §1.2's sli
    The base of item 4's zero-hit checks is taken first: `git grep -n -w event_handler_attr_lookup -- crates | wc
    -l` and the same for `is_event_handler_content_attribute_of` and `resolve_handler_target` → 6, 11 and 10 at
    `e01e9536a`. Nothing of L3's tree-model program or io is a condition of this item.
-2. `/elidex-plan-review` passes on this memo (mandatory, §1.3), and the PM has answered Q-R1 to Q-R3.
+2. `/elidex-plan-review` passes on this memo (mandatory, §1.3). (Q-R1 to Q-R3 are answered: PM decision 3730.)
 3. Red-first: T-1 to T-7, T-8b, T-9, T-14, T-15, T-15b, T-16, T-16b, T-16c, T-17, T-20, T-20b, T-22, T-22b, T-22c,
    T-22d, T-23, T-24, T-26, T-27, T-28, T-29, T-30, T-32, T-34, U-T1 to U-T3, U-T6, U-T7, U-T9, T-E1 committed
    failing. The fix makes them and §5.2's rewritten cells green; the guards (T-6b, T-8a, T-9b, T-16d, T-18, T-25,
@@ -992,20 +994,11 @@ the WindowEventHandlers names until slice b's S-5 (§0.5, §0.6 S-5, §1.2's sli
 
 ## §10. Open questions
 
-**For the PM (rev 7).**
-- **Q-R1 — X-W ends in T3 for every Window-delegating pair (D-T7).** The 12-25 ruling (r2, item 2) left it to this
-  revision; this revision decides yes, on the grounds in D-T7, and every lens gives the same answer (spec; K-0;
-  one issue, one way; no deferral left for S-5's X-W part). It needs a decision number, because it moves part of
-  slice b's S-5 into T3 beyond what PM decision 129 named, and the umbrella's slice-b text follows it (§8.4).
-  Recommendation: record it. If it is refused, T3 lands with S-2 equal to neither main nor the spec, which PM
-  decision 129's premise does not allow.
-- **Q-R2 — D-T14 is in T3.** Scope growth of one compile-form branch in `vm/host/`. Recommendation: confirm; the
-  alternative leaves S-4 equal to neither.
-- **Q-R3 — R-pipeline (§1.2), for the user through the PM.** PM decision 129's premise is the user's. On executed
-  sequences T3 is never worse than main. On markup, one family differs from both main and the spec: a
-  body/frameset handler runs before a listener that a head script registered. Recommendation: accept, with the
-  slot of §8.1 item 7; the alternative is to hold `<body onload>` (which does not run at all on main) until the
-  pipeline runs scripts during the parse.
+**None open.** Rev 7's three are answered by PM decision 3730:
+- **Q-R1** — X-W ends in T3 for every Window-delegating pair, `body` × the 18 names included (D-T7).
+- **Q-R2** — D-T14 is in T3.
+- **Q-R3** — on the page of §1.2's *R-pipeline*, `H` runs after T3, in the order `H`, `L`. Decided by the PM,
+  reported to the user afterwards. No new slot: a facet of `#11-parser-blocking-script-execution` (§8.1 item 7).
 
 **Decided earlier, by number** (texts in rev 6.5.1's §10): O-1 → 129; O-2 → 130; O-3 → 131; O-4 → 132; O-5 → 133;
 O-6 → 153; O-7 → 168, revised by 741 (3), 767, 770; O-8 → 359; O-9 → 367; O-10 → 699; O-11 → 705, 711, 713, 722;
