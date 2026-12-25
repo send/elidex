@@ -3,7 +3,8 @@
 T3-pre is a nested PR of the program `EH-attrs-at-creation` (umbrella
 `docs/plans/2026-10-event-handler-attrs-at-creation.md`, "the umbrella") and the prerequisite of **T3**
 (`docs/plans/2026-10-eh-attrs-t3-target-determination.md`, "the T3 memo"). T3-pre carries the creation event and its
-queue. T3 carries the event-handler consumer of that event.
+queue. T3 carries the event-handler consumer of that event. Every reference here to the T3 memo, and the names (p1) to
+(p5), mean its **revision 7**. An older text of it says something else about the pairs that are handed to the Window.
 
 **Order.** ig → **T3-pre** → T3. "ig" is the dispatcher-take guard
 (`docs/plans/2026-11-ecs-entity-lifetime-pr-ig-dispatcher-take-guard.md`, "the ig plan"), which is on main (#1395).
@@ -124,10 +125,12 @@ coverage-map dom 4.4 dom 4.9 html 13.2.6.1 html 13.4 html 8.5.1` → 2 specs, 5 
 
 ## §2. Coupled invariants
 
-- **Q3×Q5 (× unwind)** — `close_in_place` restores, then flushes. `Drop` without a close restores and discards. A
+- **Q3×Q5 (× unwind)** — `close_in_place` restores, then flushes. `Drop` without a close restores and discards; that is
+  the `Drop` of the guard that took. A panic that unwinds only a nested guard, and is caught inside the outer window,
+  discards nothing: the nested guard holds nothing, and the queue stays in the slot for the outer close (U-T11 (b)). A
   panic in a consumer during the flush unwinds with the slot `Installed` (`RestoreDispatcher::drop` puts it back), and
   the guard's `Drop` then holds nothing: no second restore, no second flush; the later roots stay undispatched
-  (U-T11 (b)).
+  (U-T11 (h)).
 - **Q3×Q6 (× nested guard)** — a nested `open` finds `Taken { pending }`, puts that same value back whole, and holds
   nothing. So the outer queue survives a nested window; a push made inside the nested window goes to the same queue,
   because the slot is its one home; and the nested close and `Drop` neither restore nor flush (U-T11 (a)).
@@ -229,8 +232,11 @@ SubtreeCreated { root: Entity, cause: CreationCause },
 ```
 
 **The created set.** The event carries only the root. Script has observed no node of the set it stands for.
-- `Clone(scope)`: the nodes that `EcsDom::for_each_clone_created(root, scope, …)` visits. `CloneScope` and that
-  function stay as they are.
+- `Clone(scope)`: every node that this clone call created: the nodes that `EcsDom::for_each_clone_created(root, scope,
+  …)` visits, and the cloned template contents (HTML §4.12.3, the *cloning steps* of `template`) of every `template`
+  among them, recursively. That function is the **base walk** of the set, not the set: it does not enter template
+  contents. `apply_clone_form_state` walks the contents in addition; `handle_clone_created` of the custom-element
+  consumer uses the base walk alone. `CloneScope`, the function and both consumers stay as they are.
 - `FragmentParse`: the shadow-including inclusive descendants of `root` (DOM §4.8; a declarative shadow tree
   included), with the template contents (HTML §4.12.3) of every `template` among them, recursively: every node the
   parse created that hangs from that root.
@@ -378,9 +384,12 @@ come back first, then the field's `Drop` restores and discards.
 | the strict parse | `begin_detached_fragment` in `TreeBuilder::build_fragment` | `close`, after the teardown of either result | no: the fire comes after it |
 | DOMParser's build | `DispatcherTake::open` in `parse_into_inert_document` | `close`, its last step | yes: it encloses a fragment parse |
 
-No window returns without its close. Three properties make the fragment fire either a dispatch or one push, flushed
-exactly once: **P1** when the backend call inside `parse_fragment_progressive_checked` returns, the parse's own window
-is closed; **P2** a window that encloses the parse is still open at the fire, so the slot is `Taken`; **P3** a take
+No window returns without its close. Three properties make the fragment fire, with a dispatcher installed, either a
+dispatch or one push, which is flushed exactly once if its root is alive at the close: **P1** when the backend call inside `parse_fragment_progressive_checked` returns, the parse's own window
+is closed; **P2** a window that encloses the parse is still open at the fire, so the slot is `Taken`,
+if the window's guard took the dispatcher (on a dom without one, `open` leaves `Absent` and the event goes nowhere, as
+every event there), nothing cleared or replaced the slot inside the window (§4.4's table has those rows), and the
+window ends by its close; **P3** a take
 inside an open window takes nothing and its close restores nothing.
 
 ### §4.6 Consumer migration
@@ -390,14 +399,15 @@ window in which no consumer acts on this cause, and what ends it: T3-pre memo Do
 unit's landing, so it stays true whichever unit lands first. Whoever fills an arm replaces that arm and its comment.
 
 - **`CustomElementReactionConsumer`**: `Clone(scope)` → `handle_clone_created`, unchanged. `FragmentParse` → no-op,
-  with the common part and: "In an HTML fragment parse (HTML §13.4) whose context's registry has a definition for the
-  element, the creation enqueues an upgrade reaction (HTML §13.2.6.1 *create an element for a token* steps 18, 19 and
+  with the common part and: "In an HTML fragment parse (HTML §13.4), when the look-up of HTML §13.2.6.1 *create an
+  element for a token* step 18 gives a definition (it gives none for an element with a `customelementregistry`
+  attribute, steps 15 to 17), the creation enqueues an upgrade reaction (HTML §13.2.6.1 *create an element for a token* steps 18, 19 and
   22 → DOM §4.9 *create an element* steps 4.4 and 5.2.2 → HTML §4.13.7 *enqueue a custom element upgrade reaction*):
   `#11-custom-element-upgrade-at-fragment-creation`. DOMParser's build enqueues none: its document's registry is null
   (DOM §4.5; HTML §8.5.1 `parseFromString` step 3 sets none)."
 - **`FormControlReconciler`**: `Clone(scope)` → `apply_clone_form_state`, unchanged. `FragmentParse` → no-op, and the
   place where the fix of `#11-form-control-state-template-contents-fragment-parse` goes. The comment: "A
-  parser-created resettable element is reset at its creation (HTML §13.2.6.1 *create an element for a token* step 28),
+  parser-created resettable element that is not a form-associated custom element is reset at its creation (HTML §13.2.6.1 *create an element for a token* step 28),
   which elidex does by attaching `FormControlState`. A fragment parse after the bind gets it from the `Insert` arm,
   whose walk does not enter template contents (HTML §4.12.3):
   `#11-form-control-state-template-contents-fragment-parse`, whose fix goes in this arm (T3-pre memo §8.3 item 2). The
@@ -475,7 +485,7 @@ Sizes are `wc -l`. No file passes 1000. Four are close, and the placements follo
 - `crates/script/elidex-js/src/vm/`: docs in `host/node_methods_extras.rs` (242) and `consumer_dispatcher.rs` (166).
 - `crates/shell/elidex-shell/src/render_constructs_effects/mod.rs` (288): the arm of `EntryCounter`.
 - `docs/architecture/dom.md`: the line on `parse_fragment_progressive_checked` says that it fires the event.
-- Tests: `ecs/dom/tests/dispatch_guard.rs` (220; U-T11 (a) to (e)), `ecs/dom/tests/teardown_window.rs` (194; U-T11
+- Tests: `ecs/dom/tests/dispatch_guard.rs` (220; U-T11 (a) to (e), (h)), `ecs/dom/tests/teardown_window.rs` (194; U-T11
   (g)), `ecs/dom/tests/mutation_hook.rs` (**963**; rename only), `ecs/dom/tests/mutation_hook_fire_helpers.rs` (112);
   `crates/dom/elidex-html-parser/src/tests_dispatcher_window.rs` (84; U-T10), and the imports of the crate's other
   test modules (`tests.rs` is **970** and gets only import lines);
@@ -492,7 +502,7 @@ Not touched: `crates/script/elidex-script-session/src/event_handler_consumer.rs`
 ### §5.4 Named risks
 
 - **R-P1 — the asserted paths in release.** §1.2: release keeps the base's outcome on each.
-- **R-P2 — a consumer panic during the flush** leaves the later queued roots undispatched (Q3×Q5). A consumer panic
+- **R-P2 — a consumer panic during the flush** leaves the later queued roots undispatched (Q3×Q5; U-T11 (h)). A consumer panic
   already unwinds the whole mutation at any dispatch.
 - **R-P3 — the guard's guarantees.** (a) to (g) of §4.4 hold on main (H-P5). DoD item 1 checks them again at the
   base. If one is gone there, T3-pre stops and this plan is revised first; T3-pre does not rebuild it.
@@ -508,7 +518,7 @@ Red-first: each **red** cell is committed failing on the base before the fix com
 | Cell | Kind | Shape | Oracle |
 |---|---|---|---|
 | U-T10 | red (§4.3; `elidex-html-parser`) | a probe dispatcher that records every event; `parse_fragment_progressive_checked` with two top-level elements, the first of them `<x-a></x-a>`, on input that the strict backend accepts and on input that it rejects; then the same inside an outer `DispatcherTake` window, closed after the call | exactly two `SubtreeCreated { cause: FragmentParse }`, roots in the returned order, no other event, none naming a despawned entity; when the first arrives, the probe finds its `CustomElementState` (the derived component is there). Inside the outer window none reaches the probe during the call, and the same two, in the same order, reach it at the outer close. Base: no event |
-| U-T11 | red + guard (§4.4; `elidex-ecs`) | a probe dispatcher; an outer `DispatcherTake`. (a) `fire_subtree_created` with `FragmentParse` for `r1`, `r2`, `r3`; `despawn_subtree(r2)`; a nested `DispatcherTake` in which `r4` is fired, then its close; then the outer close. (b) as (a) up to the nested close, then a panic inside the outer window, caught outside it. (c) one push, then `clear_mutation_dispatcher`, then the close. (d) `fire_subtree_created(root, Clone(CloneScope::Subtree))` while `Taken`. (e) one push, then the outer guard dropped without `close` on a returning path. (g) an outer `TeardownWindow` in which `r` is fired with `FragmentParse`, then its close | (a) nothing reaches the probe before the outer close; at it exactly `r1`, `r3`, `r4`, in that order. (b) the slot holds the dispatcher and the probe received nothing. (c) nothing is received. (d) debug-asserts. (e) debug-asserts in `Drop`, and after it the slot holds the dispatcher. (g) nothing before the close; at it `r` arrives once, and at that dispatch the probe reads both suppression flags as off. Base: (a) to (c) and (g) receive nothing; (e) does not assert. (The letter (f) is not used: its cell is `installing_inside_a_take_window_asserts`, on main) |
+| U-T11 | red + guard (§4.4; `elidex-ecs`) | a probe dispatcher; an outer `DispatcherTake`. (a) `fire_subtree_created` with `FragmentParse` for `r1`, `r2`, `r3`; `despawn_subtree(r2)`; a nested `DispatcherTake` in which `r4` is fired, then its close; then the outer close. (b) as (a) up to the nested close, then a panic inside the outer window, caught outside it. (c) one push, then `clear_mutation_dispatcher`, then the close. (d) `fire_subtree_created(root, Clone(CloneScope::Subtree))` while `Taken`. (e) one push, then the outer guard dropped without `close` on a returning path. (g) an outer `TeardownWindow` in which `r` is fired with `FragmentParse`, then its close. (h) `r1` and `r2` are fired in the window; the probe panics once, after it has recorded its first event; the close, caught outside; then one ordinary mutation | (a) nothing reaches the probe before the outer close; at it exactly `r1`, `r3`, `r4`, in that order. (b) the slot holds the dispatcher and the probe received nothing; the same with a nested guard whose panic is caught inside the outer window: the outer close then dispatches `r1`, `r3`, `r4`. (c) nothing is received. (d) debug-asserts. (e) debug-asserts in `Drop`, and after it the slot holds the dispatcher. (g) nothing before the close; at it `r` arrives once, and at that dispatch the probe reads both suppression flags as off. (h) the log is `r1` alone; the slot holds the dispatcher and the dispatch depth is 0; the mutation's event arrives once, and `r2` never does. Base: (a) to (c), (g) and (h) receive no creation event; (e) does not assert. (The letter (f) is not used: its cell is `installing_inside_a_take_window_asserts`, on main) |
 | U-T12 | red (Q3×Q4, no enclosing window; through the session) | a probe that records every event; `apply_set_inner_html` on an empty connected element with `<p></p><i></i>` | the log is `SubtreeCreated` for `p`, then for `i`, both with `FragmentParse`, then the `Insert`s of the placement. Base: the `Insert`s only |
 | U-T13 | red (Q3×Q4, nested; through DOMParser's window) | a probe that records every event; `parse_into_inert_document` with `<body><p></p></body>` | exactly two events, `SubtreeCreated` with `FragmentParse` for the `head` element and then for the `body` element (the two roots that the build's parse returns), and no `Insert`. When each arrives, its root's parent is the `html` element, so the placement came first. Base: nothing |
 
@@ -532,6 +542,8 @@ custom-element and dom-api clone tests): every `Clone` outcome is unchanged (I-R
 | `TeardownWindow::close` closing its take before it writes the flags back | U-T11 (g) |
 | `close_in_place` not running `restore` (left to `Drop`) | U-T10, U-T11 (a), U-T13, in any build |
 | the queue flushed on unwind | U-T11 (b) |
+| the rest of the queue kept, or flushed by `Drop`, when a consumer panics in the flush | U-T11 (h) |
+| a nested guard's `Drop` discarding the queue | U-T11 (b), its nested half |
 | the queue kept across `clear_mutation_dispatcher` | U-T11 (c) |
 | a dead queued root dispatched (no `contains` check) | U-T11 (a) |
 | `Drop` discarding silently on a returning path | U-T11 (e) |
@@ -638,8 +650,8 @@ Own deferrals: **0**.
    against the invariant of §4.2, step by step; the windows of §4.5 are read for a return without a close; the sizes
    of §5.3 are measured, and a file that would pass 1000 gets its standalone split first (CLAUDE.md "1000-line debt").
 2. `/elidex-plan-review` passes on this memo (§1.3).
-3. Red-first: U-T10, U-T11 (a), (e), (g), U-T12 and U-T13 are committed failing, and the fix makes them green. U-T11
-   (b), (c), (d) and the renamed RC-2a cells are green at the head.
+3. Red-first: U-T10, U-T11 (a), (e), (g), (h), U-T12 and U-T13 are committed failing, and the fix makes them green. U-T11
+   (c), (d), the first half of (b) and the renamed RC-2a cells are green at the head.
 4. Structural greps at the head:
    - the event: `git grep -n -e CloneCreated -e fire_clone_created -- crates` → 0 (control: `git grep -n
      SubtreeCreated -- crates` is not 0); `git grep -n 'fire_subtree_created(' -- crates ':!*tests*'` → the
