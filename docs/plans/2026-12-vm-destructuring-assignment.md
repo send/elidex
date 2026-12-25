@@ -114,7 +114,8 @@ rest も handler の中に入れる。rest の target の評価が throw した�
 
 ### §1.5 不正な木が compiler に来た時 (D2b)
 
-parser は `=` の左の一番外しか見ないので、中の不正な target は compiler まで来る (実測)。`PatternNode::open` が `CompileErrorKind::Syntax` を返し、script 全体が走らない (早期エラーと同じ見え方)。今の実行時の TypeError からの変更。
+parser は `=` の左の一番外しか見ないので、中の不正な target は compiler まで来る (実測)。compile される code の中の物には `PatternNode::open` が `CompileErrorKind::Syntax` を返し、script 全体が走らない (早期エラーと同じ見え方)。今の実行時の TypeError からの変更。
+compile されない code の中の物は拒まれない: 後の同名の宣言に置き換わる関数 (`function f(){ [1] = [] } function f(){} 42`) と、未対応の target の既定値 (`class C { #p; m(){ [this.#p = ([1] = [])] = [] } } 42`) は、どちらも 42 になる (仕様に対する欠陥、受け手は `#11-vm-parser-early-error-completeness`)。
 
 | 誤り | 仕様 |
 |---|---|

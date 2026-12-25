@@ -187,8 +187,9 @@ fn r1_an_object_pattern_requires_an_object_coercible_value() {
 
 // ── E1: trees that are not patterns ──────────────────────────
 
-/// §13.15.5.1, §8.6.4. The parser accepts these, so the compiler refuses them:
-/// nothing of the script runs.
+/// §13.15.5.1, §8.6.4. The parser accepts these, so the compiler refuses them
+/// in the code that it compiles, and nothing of the script runs. Slot for the
+/// code that it skips: `#11-vm-parser-early-error-completeness`.
 #[test]
 fn e1_an_invalid_target_refuses_the_whole_script() {
     let mut wrong = Vec::new();

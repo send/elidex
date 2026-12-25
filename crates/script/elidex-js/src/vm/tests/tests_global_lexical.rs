@@ -216,7 +216,14 @@ fn a_constant_cannot_be_written() {
     }
     assert_true(&mut vm, "c === 1 && (c || (c = 3)) === 1");
     assert_refused(&mut vm, "early = 2; const early = 1", "ReferenceError");
-    // The class of a declaration can be written.
+    // A `let` of another script takes the same writes, and so does the class of
+    // a declaration.
+    run(&mut vm, &["let w = 1", "[w] = [2]"]);
+    assert_true(&mut vm, "w === 2");
+    run(&mut vm, &["({ w } = { w: 3 })"]);
+    assert_true(&mut vm, "w === 3");
+    run(&mut vm, &["for (w of [4]) {}"]);
+    assert_true(&mut vm, "w === 4");
     run(&mut vm, &["class K {}", "K = 4"]);
     assert_true(&mut vm, "K === 4");
 }
