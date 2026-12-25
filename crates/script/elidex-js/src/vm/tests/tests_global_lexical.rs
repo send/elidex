@@ -196,16 +196,34 @@ fn a_constant_cannot_be_written() {
         &["const c = 1; globalThis.one = 0; try { c = 2 } catch (e) { one = e.name }"],
     );
     assert_true(&mut vm, "one === 'TypeError'");
-    for script in ["c = 2", "c++", "--c", "c += 1", "c &&= 2", "[c] = [2]"] {
+    for script in [
+        "c = 2",
+        "c++",
+        "--c",
+        "c += 1",
+        "c &&= 2",
+        "({ c } = { c: 2 })",
+    ] {
         assert_refused(&mut vm, script, "TypeError");
     }
-    assert_true(
-        &mut vm,
-        "(() => { try { for (c of [2]) {} } catch (e) { return e.name } })() === 'TypeError'",
-    );
+    for statement in ["for (c of [2]) {}", "[c] = [2]"] {
+        assert_true(
+            &mut vm,
+            &format!(
+                "(() => {{ try {{ {statement} }} catch (e) {{ return e.name }} }})() === 'TypeError'"
+            ),
+        );
+    }
     assert_true(&mut vm, "c === 1 && (c || (c = 3)) === 1");
     assert_refused(&mut vm, "early = 2; const early = 1", "ReferenceError");
-    // The class of a declaration can be written.
+    // A `let` of another script takes the same writes, and so does the class of
+    // a declaration.
+    run(&mut vm, &["let w = 1", "[w] = [2]"]);
+    assert_true(&mut vm, "w === 2");
+    run(&mut vm, &["({ w } = { w: 3 })"]);
+    assert_true(&mut vm, "w === 3");
+    run(&mut vm, &["for (w of [4]) {}"]);
+    assert_true(&mut vm, "w === 4");
     run(&mut vm, &["class K {}", "K = 4"]);
     assert_true(&mut vm, "K === 4");
 }
