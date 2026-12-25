@@ -74,7 +74,7 @@ impl Range {
     /// the collapse-on-cross-root branch.
     pub fn set_start_before(&mut self, node: Entity, dom: &EcsDom) {
         if let Some(parent) = dom.get_parent(node) {
-            let offset = child_index(parent, node, dom);
+            let offset = child_index(node, dom);
             self.set_start_to_boundary(parent, offset, dom);
         }
     }
@@ -82,7 +82,7 @@ impl Range {
     /// Set start to just after `node`.  See [`Self::set_start_before`].
     pub fn set_start_after(&mut self, node: Entity, dom: &EcsDom) {
         if let Some(parent) = dom.get_parent(node) {
-            let offset = child_index(parent, node, dom) + 1;
+            let offset = child_index(node, dom) + 1;
             self.set_start_to_boundary(parent, offset, dom);
         }
     }
@@ -90,7 +90,7 @@ impl Range {
     /// Set end to just before `node`.  See [`Self::set_start_before`].
     pub fn set_end_before(&mut self, node: Entity, dom: &EcsDom) {
         if let Some(parent) = dom.get_parent(node) {
-            let offset = child_index(parent, node, dom);
+            let offset = child_index(node, dom);
             self.set_end_to_boundary(parent, offset, dom);
         }
     }
@@ -98,7 +98,7 @@ impl Range {
     /// Set end to just after `node`.  See [`Self::set_start_before`].
     pub fn set_end_after(&mut self, node: Entity, dom: &EcsDom) {
         if let Some(parent) = dom.get_parent(node) {
-            let offset = child_index(parent, node, dom) + 1;
+            let offset = child_index(node, dom) + 1;
             self.set_end_to_boundary(parent, offset, dom);
         }
     }
@@ -233,7 +233,7 @@ impl Range {
             // Spec step 3: if `node`'s parent is null, return true.
             return true;
         };
-        let offset = child_index(parent, node, dom);
+        let offset = child_index(node, dom);
         // Spec step 5: (parent, offset) before range end AND
         // (parent, offset + 1) after range start.
         let before_end =
