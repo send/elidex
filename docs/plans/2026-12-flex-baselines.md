@@ -342,6 +342,12 @@ without a known height**: its rows come from the content alone, so the 0px rule 
 away from the row, and nothing would give them back: the row would go from 500 to 0. That needs the rule of §3.10.6 for
 the second pass first, so it is left to the slot on purpose.
 
+**As built in FB-2t.** The 0px rule is one function, `size_child_of_measured_cell`, asked on every way to a child of the
+cell: blocks, floats, atomic inlines, columns and spanners. A child that is a table is `auto` (§3.6.1). Percentages in
+the columns of a measured cell are `auto` too. A `calc()` with a percentage and a length counts as `auto` on a cell, a
+row and a row group (CSS Values 4 §10.11). A percentage on a cell that spans several rows raises their reference sizes
+and leaves them "auto-height". The alignment of baselines counts in the base sizes only.
+
 ### §4.3 The per-line function and the three functions
 
 In baseline.rs, but for `baseline_compatible`, which is in the block crate's helpers.rs, where grid can call it. Grid is
@@ -500,7 +506,7 @@ each.
 | 43 | a centre row with a grid, `grid-template-rows: repeat(auto-fill, 20px); grid-auto-rows: 50px`, two items below each other | Grid §7.2.3.2: "Otherwise, the specified track list repeats only once." | rows 20, 50 | FB-2 |
 | 44 | a centre row with a block, `width: 100px`, that holds the inline-block of row 42 and below it T | `Content` is no space | inline-block 40 wide, h 100; T y 100; block h 120 | FB-2 |
 | 46 | M, a table with `height: 300px`, and a centre row, each with a table, no spacing, two rows, cells `height: 75%` and `25%` with a T | Tables §3.10.5 | M and stated: rows 225, 75. Centre row: 20, 20 | FB-2t |
-| 62 | M and `height: 300px`: a table with one cell, `height: 100%`, that holds a block with `height: 100%; overflow: auto` and 500px of content | Tables §3.10.2 | row 300 | FB-2t |
+| 62 | `height: 300px`: a table with one cell, `height: 100%`, that holds a block with `height: 100%; overflow: auto` and 500px of content | Tables §3.10.2 | row 300 | FB-2t |
 | 74 | 300: a row with `height: 100px` that holds a T; a row with a T2 | Tables §3.10.1, §3.10.5 | rows 100, 200; on main by chance, since sharing by size gives the same here | FB-2t |
 | 75 | 300: a row with `height: 50%` that holds a T; a row with a T | §3.10.5: 150 by the percentage, the rest to the other row | rows 150, 150; on main by chance | FB-2t |
 
@@ -529,7 +535,7 @@ Align §9.2 (row 28; this corrects the second page of PM 3007). FB-5's PR text g
 | 53 | a table with `height: 300px`, M and P, cells `75%` and `50%` with a T | the weighted mean | 225, 150, higher than the table; P: 150, 150 | 179, 121 | FB-2t | `cell_percentages_do_not_exceed_the_table` |
 | 54 | the same three (measured in M): a table with an empty `vertical-rl` cell 100px wide, and a row with a T | Tables §3.10.2: "cell heights are considered auto"; §3.10.5 | rows 300, 20; P: 250, 50 | 190, 110 | FB-2t | `space_of_a_vertical_cell` |
 | 63 | the same three: rows with a cell of `height: 50%` that holds a block with `height: 200%`, and a cell with a T | §3.10.2, §3.10.5: "auto-height rows receive their reference size plus some increment" | 300, 20; P: 150, 150 | 150, 150 | FB-2t | `percentage_child_does_not_size_the_row` |
-| 64 | P as the table of row 62 | §3.10.2 | row 500 | row 300 | FB-2t | `scroll_container_in_a_percentage_cell` |
+| 64 | a table with `height: 300px`: a cell of `height: 50%` that holds a block with `height: 200%; overflow: auto` and 500px of content; a cell with a T | §3.10.2 | 300, 20 (measured) | 150, 150 | FB-2t | `scroll_container_in_a_percentage_cell` |
 | 65 | the same three: two rows without a stated height, a T and a T2 | §3.10.5: the rest in equal parts to the rows without a stated height | rows 100, 200 | 140, 160 | FB-2t | `rest_is_shared_in_equal_parts` |
 | 66 | 300: rows with a cell of `height: 100px` and a T; a T; a T2 | §3.10.5, an "auto-height" row exists: 140 left, 70 for each of the two | rows 187.5, 37.5, 75 | 100, 90, 110 | FB-2t | `rest_goes_to_auto_rows` |
 | 67 | 300: two rows, cells `height: 50px` and `height: 100px`, a T in each | §3.10.5, none exists: 150 left, 75 for each | rows 100, 200 | 125, 175 | FB-2t | `rest_goes_to_all_rows` |
@@ -572,6 +578,11 @@ Align §9.2 (row 28; this corrects the second page of PM 3007). FB-5's PR text g
 | 33 | outer: a baseline row holding the two items of row 28; T | §4.3: the row's own baseline is its horizontal group's | row y 0, T y 15, h 40 | both y 0, h 40 | FB-5 | `own_baseline_with_two_groups` |
 
 In rows 66 to 72 and 74 to 78, "300" is a table with `height: 300px`, without spacing unless stated.
+
+**Not right after FB-2t.** M and P as the table of row 62: main 500 (measured at a2ba930c5), after FB-2t 500, right is 300
+(§3.10.1, §3.10.2). Such a box is measured before it is told a height, as a table without a known height, and 500px of
+content is above the minimum. An earlier draft of this plan had M at 300 on main and P at 300 after. They stay with
+`#11-table-first-pass-percentage-height-basis`; `scroll_container_in_a_table_measured_without_a_height` pins 500.
 
 With row 6, three controls stay at 50%: the column has `height: 100px` (T 10 high), the item has `flex: 0 0 60px` (30),
 the item is in a vertical writing mode, with `min-height: 20px; max-height: 20px` (10; derived, the others measured).
