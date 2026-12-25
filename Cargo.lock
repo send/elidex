@@ -2052,10 +2052,9 @@ dependencies = [
 name = "elidex-indexeddb"
 version = "0.1.0"
 dependencies = [
+ "elidex-serialized-value",
  "elidex-storage-core",
  "rusqlite",
- "serde",
- "serde_json",
  "tracing",
 ]
 

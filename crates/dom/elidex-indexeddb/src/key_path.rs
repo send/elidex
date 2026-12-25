@@ -1,92 +1,32 @@
-//! Key paths (W3C `IndexedDB` 3.0 §7): evaluate a path on a value, make the
+//! Key paths (W3C `IndexedDB` 3.0 §7): evaluate a path on a record, make the
 //! result a key ([`crate::key_convert`]), check that a generated key could be
 //! injected.
 //!
-//! The algorithms read a value only through [`KeyPathValue`], so the stored
-//! JSON and a structured clone share them.
+//! The value is a record, so the own properties a path can reach are those the
+//! record keeps.
 
 use std::collections::HashSet;
-use std::convert::Infallible;
-use std::hash::Hash;
-use std::marker::PhantomData;
 
-use serde_json::Value;
+use elidex_serialized_value::{Field, Node, NodeId, SerializedValue, StrId, Value};
 
 use crate::key::IdbKey;
 use crate::key_convert::{
-    convert_entry, convert_value_to_multi_entry_key, number_key, CloneSource, Converted, KeyInput,
-    KeySource,
+    convert_entry, convert_value_to_multi_entry_key, number_key, Converted, RecordKeys,
 };
+use crate::put_key::InjectedKey;
+
+/// The interface identifier of a Blob in a record.
+pub const BLOB_INTERFACE: &str = "Blob";
+/// The field of a Blob that holds its bytes.
+pub const BLOB_BYTES_FIELD: &str = "bytes";
+/// The field of a Blob that holds its type.
+pub const BLOB_TYPE_FIELD: &str = "type";
 
 /// A key path (§2.5): one string, or a list of strings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyPath {
     String(String),
     List(Vec<String>),
-}
-
-/// What a value is, as far as §7.1 and §7.4 distinguish.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ValueKind {
-    Undefined,
-    Number(f64),
-    String,
-    /// The `[[DateValue]]` of a Date.
-    Date(f64),
-    /// A buffer source.
-    Binary,
-    Array,
-    Blob,
-    File,
-    /// Any other Object.
-    Object,
-    /// Any other primitive (null, boolean, `BigInt`, ...).
-    Other,
-}
-
-/// Read access to a value.  Implementations never write and never run script:
-/// the values hold no accessors (§7.1 NOTE).
-pub trait KeyPathValue {
-    type Value: Copy;
-    /// What tells one Array object from another.
-    type Identity: Eq + Hash;
-
-    fn kind(&mut self, v: Self::Value) -> ValueKind;
-
-    /// The own property `name` of an Object (`None` when it has none).
-    fn own_property(&mut self, v: Self::Value, name: &str) -> Option<Self::Value>;
-
-    /// Whether an Array has the element `index` (false for a hole).
-    fn has_element(&mut self, v: Self::Value, index: u32) -> bool;
-
-    /// The element `index` of an Array, which has it.
-    fn element(&mut self, v: Self::Value, index: u32) -> Self::Value;
-
-    /// The indices of the elements of an Array, holes left out.
-    fn present_indices(&mut self, v: Self::Value) -> Vec<u32>;
-
-    /// The identity of an Array, for the `seen` set of §7.4; `None` for any
-    /// other value.
-    fn identity(&mut self, v: Self::Value) -> Option<Self::Identity>;
-
-    /// Whether the JSON storage form of a value is a JSON object.
-    fn stored_as_object(&mut self, v: Self::Value) -> bool;
-
-    /// The number of UTF-16 code units of a String.
-    fn string_utf16_len(&mut self, v: Self::Value) -> usize;
-
-    fn array_length(&mut self, v: Self::Value) -> u32;
-
-    /// The code units of a String.
-    fn string_key(&mut self, v: Self::Value) -> Vec<u16>;
-
-    /// A copy of the bytes held by a buffer source; `None` when it is detached.
-    fn binary_key(&mut self, v: Self::Value) -> Option<Vec<u8>>;
-
-    fn blob_size(&mut self, v: Self::Value) -> f64;
-    fn blob_type(&mut self, v: Self::Value) -> String;
-    fn file_name(&mut self, v: Self::Value) -> String;
-    fn file_last_modified(&mut self, v: Self::Value) -> f64;
 }
 
 /// The result of §7.1 "extract a key from a value using a key path".
@@ -99,41 +39,143 @@ pub enum KeyPathEval {
     Key(IdbKey),
 }
 
-/// What a key path yields from a value.
+/// What a key path yields from a record.
 #[derive(Debug, Clone)]
-pub enum Evaluated<V> {
-    Value(V),
-    /// A derived `length`, `size` or `lastModified`.
+pub enum Evaluated<'r> {
+    Value(&'r Value<StrId>),
+    /// A derived `length`, `size` or `lastIndex`, or a generated key.
     Number(f64),
-    /// A derived `type` or `name`.
-    String(String),
+    /// A derived `type`, or an Error's `message`.
+    String(&'r [u16]),
+    /// An object on the way to a generated key that the record does not hold,
+    /// after this many names of its tail. It is no key.
+    Partial(usize),
     /// The results of a list key path.
-    List(Vec<Evaluated<V>>),
+    List(Vec<Evaluated<'r>>),
+}
+
+/// An own property of a node.
+pub(crate) enum Own<'r> {
+    Value(&'r Value<StrId>),
+    Number(f64),
+    String(&'r [u16]),
+}
+
+/// Whether the units are those of `name`.
+fn units_are(units: &[u16], name: &str) -> bool {
+    units.iter().copied().eq(name.encode_utf16())
+}
+
+/// Whether the string `id` of the record is `name`.
+fn text_is(record: &SerializedValue, id: StrId, name: &str) -> bool {
+    record.text(id).is_some_and(|units| units_are(units, name))
+}
+
+/// The value of the property `name` in a node's list.
+fn find<'r>(
+    record: &SerializedValue,
+    name: &str,
+    mut list: impl Iterator<Item = (StrId, &'r Value<StrId>)>,
+) -> Option<Own<'r>> {
+    list.find(|&(id, _)| text_is(record, id, name))
+        .map(|(_, value)| Own::Value(value))
+}
+
+/// The own property `name` of a node, as deserializing the record gives it.
+#[allow(clippy::cast_precision_loss)] // lengths are far below 2^53
+pub(crate) fn own_property<'r>(
+    record: &'r SerializedValue,
+    node: NodeId,
+    name: &str,
+) -> Option<Own<'r>> {
+    match record.node(node)? {
+        Node::Object { .. } => find(
+            record,
+            name,
+            record.properties(node)?.iter().map(|(id, v)| (*id, v)),
+        ),
+        Node::Array { length, .. } if name == "length" => Some(Own::Number(f64::from(*length))),
+        Node::Array { named, .. } => find(record, name, named.iter().map(|(id, v)| (*id, v))),
+        Node::String(s) if name == "length" => Some(Own::Number(record.text(*s)?.len() as f64)),
+        Node::RegExp { .. } if name == "lastIndex" => Some(Own::Number(0.0)),
+        Node::Error { message, .. } if name == "message" => {
+            record.text((*message)?).map(Own::String)
+        }
+        Node::Error { extra, .. } => find(record, name, extra.iter().map(|(id, _, v)| (*id, v))),
+        _ => None,
+    }
+}
+
+/// §7.1 step 4 for the derived properties of an Array and a Blob.
+#[allow(clippy::cast_precision_loss)] // lengths are far below 2^53
+fn special_property<'r>(
+    record: &'r SerializedValue,
+    node: NodeId,
+    identifier: &str,
+) -> Option<Evaluated<'r>> {
+    match record.node(node)? {
+        Node::Array { length, .. } if identifier == "length" => {
+            Some(Evaluated::Number(f64::from(*length)))
+        }
+        Node::Platform { interface, fields } if text_is(record, *interface, BLOB_INTERFACE) => {
+            let field = |name| {
+                fields
+                    .iter()
+                    .find(|(id, _)| text_is(record, *id, name))
+                    .map(|(_, field)| field)
+            };
+            match identifier {
+                "size" => match field(BLOB_BYTES_FIELD)? {
+                    Field::Bytes(bytes) => Some(Evaluated::Number(bytes.len() as f64)),
+                    _ => None,
+                },
+                "type" => match field(BLOB_TYPE_FIELD)? {
+                    Field::Value(Value::String(s)) => record.text(*s).map(Evaluated::String),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 /// §7.1 "evaluate a key path on a value"; `None` is failure.
-pub fn evaluate<R: KeyPathValue>(
-    reader: &mut R,
-    value: R::Value,
+#[must_use]
+pub fn evaluate<'r>(
+    record: &'r SerializedValue,
+    value: &'r Value<StrId>,
     key_path: &KeyPath,
-) -> Option<Evaluated<R::Value>> {
+) -> Option<Evaluated<'r>> {
+    evaluate_injected(record, value, key_path, None)
+}
+
+/// [`evaluate`], where the record dropped the generated key `injected`: the
+/// path reads it as if the record held it.
+fn evaluate_injected<'r>(
+    record: &'r SerializedValue,
+    value: &'r Value<StrId>,
+    key_path: &KeyPath,
+    injected: Option<&InjectedKey>,
+) -> Option<Evaluated<'r>> {
     match key_path {
-        KeyPath::String(path) => evaluate_string(reader, value, path),
+        KeyPath::String(path) => evaluate_string(record, value, path, injected),
         // Step 1.
         KeyPath::List(paths) => paths
             .iter()
-            .map(|path| evaluate_string(reader, value, path))
+            .map(|path| evaluate_string(record, value, path, injected))
             .collect::<Option<_>>()
             .map(Evaluated::List),
     }
 }
 
 #[allow(clippy::cast_precision_loss)] // lengths are far below 2^53
-fn evaluate_string<R: KeyPathValue>(
-    reader: &mut R,
-    value: R::Value,
+fn evaluate_string<'r>(
+    record: &'r SerializedValue,
+    value: &'r Value<StrId>,
     path: &str,
-) -> Option<Evaluated<R::Value>> {
+    injected: Option<&InjectedKey>,
+) -> Option<Evaluated<'r>> {
     let mut current = Evaluated::Value(value);
     // Step 2.
     if path.is_empty() {
@@ -142,63 +184,70 @@ fn evaluate_string<R: KeyPathValue>(
     // Steps 3-4.
     for identifier in path.split('.') {
         current = match current {
-            Evaluated::String(s) if identifier == "length" => {
-                Evaluated::Number(s.encode_utf16().count() as f64)
+            Evaluated::String(units) if identifier == "length" => {
+                Evaluated::Number(units.len() as f64)
             }
-            Evaluated::Value(v) => match (reader.kind(v), identifier) {
-                (ValueKind::String, "length") => {
-                    Evaluated::Number(reader.string_utf16_len(v) as f64)
+            Evaluated::Value(Value::String(s)) if identifier == "length" => {
+                Evaluated::Number(record.text(*s)?.len() as f64)
+            }
+            Evaluated::Value(Value::Node(node)) => step(record, *node, identifier, injected)?,
+            Evaluated::Partial(names) => {
+                let injected = injected?;
+                if !units_are(injected.tail.get(names)?, identifier) {
+                    return None;
                 }
-                (ValueKind::Array, "length") => {
-                    Evaluated::Number(f64::from(reader.array_length(v)))
-                }
-                (ValueKind::Blob | ValueKind::File, "size") => {
-                    Evaluated::Number(reader.blob_size(v))
-                }
-                (ValueKind::Blob | ValueKind::File, "type") => {
-                    Evaluated::String(reader.blob_type(v))
-                }
-                (ValueKind::File, "name") => Evaluated::String(reader.file_name(v)),
-                (ValueKind::File, "lastModified") => {
-                    Evaluated::Number(reader.file_last_modified(v))
-                }
-                (kind, _) if is_object(kind) => {
-                    let property = reader.own_property(v, identifier)?;
-                    if reader.kind(property) == ValueKind::Undefined {
-                        return None;
-                    }
-                    Evaluated::Value(property)
-                }
-                _ => return None,
-            },
+                enter(injected, names + 1)
+            }
             _ => return None,
         };
     }
     Some(current)
 }
 
-fn is_object(kind: ValueKind) -> bool {
-    matches!(
-        kind,
-        ValueKind::Date(_)
-            | ValueKind::Binary
-            | ValueKind::Array
-            | ValueKind::Blob
-            | ValueKind::File
-            | ValueKind::Object
-    )
+/// One identifier read on an object.
+fn step<'r>(
+    record: &'r SerializedValue,
+    node: NodeId,
+    identifier: &str,
+    injected: Option<&InjectedKey>,
+) -> Option<Evaluated<'r>> {
+    if let Some(derived) = special_property(record, node, identifier) {
+        return Some(derived);
+    }
+    if let Some(injected) = injected {
+        let first = injected.tail.first();
+        if injected.holder == node && first.is_some_and(|name| units_are(name, identifier)) {
+            return Some(enter(injected, 1));
+        }
+    }
+    match own_property(record, node, identifier)? {
+        Own::Value(Value::Undefined) => None,
+        Own::Value(value) => Some(Evaluated::Value(value)),
+        Own::Number(n) => Some(Evaluated::Number(n)),
+        Own::String(units) => Some(Evaluated::String(units)),
+    }
+}
+
+/// Where the first `names` names of the tail lead.
+fn enter<'r>(injected: &InjectedKey, names: usize) -> Evaluated<'r> {
+    if names == injected.tail.len() {
+        Evaluated::Number(injected.key)
+    } else {
+        Evaluated::Partial(names)
+    }
 }
 
 /// What a key path yielded, as a key (§7.4), or as a multiEntry key with
 /// `multi_entry`.  Never yields [`KeyPathEval::Failure`].
-pub fn convert_to_key<R: KeyPathValue>(
-    reader: &mut R,
-    input: &Evaluated<R::Value>,
+#[must_use]
+pub fn convert_to_key<'r>(
+    record: &'r SerializedValue,
+    input: &Evaluated<'r>,
     multi_entry: bool,
 ) -> KeyPathEval {
-    let source = &mut ReaderSource(reader);
+    let source = &mut RecordKeys(record);
     let converted = match input {
-        Evaluated::Value(v) if multi_entry => convert_value_to_multi_entry_key(source, *v),
+        Evaluated::Value(v) if multi_entry => convert_value_to_multi_entry_key(source, v),
         _ => convert_evaluated(source, input, &mut HashSet::new(), 0),
     };
     match converted {
@@ -209,10 +258,10 @@ pub fn convert_to_key<R: KeyPathValue>(
 
 /// §7.4 on one evaluation result.  The results of a list are converted as the
 /// entries of one Array: one `seen` for all, one level of `depth`.
-fn convert_evaluated<R: KeyPathValue>(
-    source: &mut ReaderSource<'_, R>,
-    input: &Evaluated<R::Value>,
-    seen: &mut HashSet<R::Identity>,
+fn convert_evaluated<'r>(
+    source: &mut RecordKeys<'r>,
+    input: &Evaluated<'r>,
+    seen: &mut HashSet<NodeId>,
     depth: usize,
 ) -> Converted {
     match input {
@@ -221,7 +270,8 @@ fn convert_evaluated<R: KeyPathValue>(
             converted
         }
         Evaluated::Number(n) => number_key(*n),
-        Evaluated::String(s) => Converted::Key(IdbKey::string(s)),
+        Evaluated::String(units) => Converted::Key(IdbKey::String(units.to_vec())),
+        Evaluated::Partial(_) => Converted::InvalidType,
         Evaluated::List(items) => {
             let mut keys = Vec::with_capacity(items.len());
             for item in items {
@@ -235,205 +285,65 @@ fn convert_evaluated<R: KeyPathValue>(
     }
 }
 
-/// A [`KeyPathValue`] reader as the source of §7.4.
-struct ReaderSource<'r, R>(&'r mut R);
-
-impl<R: KeyPathValue> KeySource for ReaderSource<'_, R> {
-    type Value = R::Value;
-    type Id = R::Identity;
-    type Error = Infallible;
-
-    fn kind(&mut self, v: R::Value) -> KeyInput<R::Identity> {
-        match self.0.kind(v) {
-            ValueKind::Number(n) => KeyInput::Number(n),
-            ValueKind::Date(ms) => KeyInput::Date(ms),
-            ValueKind::String => KeyInput::String(self.0.string_key(v)),
-            ValueKind::Binary => KeyInput::Binary(self.0.binary_key(v)),
-            ValueKind::Array => match self.0.identity(v) {
-                Some(id) => KeyInput::Array {
-                    id,
-                    length: self.0.array_length(v),
-                },
-                None => KeyInput::Other,
-            },
-            ValueKind::Undefined
-            | ValueKind::Blob
-            | ValueKind::File
-            | ValueKind::Object
-            | ValueKind::Other => KeyInput::Other,
-        }
-    }
-
-    fn has_own_index(&mut self, array: R::Value, index: u32) -> Result<bool, Infallible> {
-        Ok(self.0.has_element(array, index))
-    }
-
-    fn get_index(&mut self, array: R::Value, index: u32) -> Result<R::Value, Infallible> {
-        Ok(self.0.element(array, index))
-    }
-}
-
-impl<R: KeyPathValue> CloneSource for ReaderSource<'_, R> {
-    fn present_indices(&mut self, array: R::Value) -> Vec<u32> {
-        self.0.present_indices(array)
-    }
-}
-
 /// §7.1 "extract a key from a value using a key path".
-pub fn extract_key<R: KeyPathValue>(
-    reader: &mut R,
-    value: R::Value,
+#[must_use]
+pub fn extract_key(
+    record: &SerializedValue,
+    value: &Value<StrId>,
     key_path: &KeyPath,
     multi_entry: bool,
 ) -> KeyPathEval {
-    match evaluate(reader, value, key_path) {
-        Some(result) => convert_to_key(reader, &result, multi_entry),
+    extract_key_injected(record, value, key_path, multi_entry, None)
+}
+
+/// [`extract_key`], with a generated key that the record dropped.
+pub(crate) fn extract_key_injected(
+    record: &SerializedValue,
+    value: &Value<StrId>,
+    key_path: &KeyPath,
+    multi_entry: bool,
+    injected: Option<&InjectedKey>,
+) -> KeyPathEval {
+    match evaluate_injected(record, value, key_path, injected) {
+        Some(result) => convert_to_key(record, &result, multi_entry),
         None => KeyPathEval::Failure,
     }
 }
 
 /// §7.2 "check that a key could be injected into a value".
-pub fn could_inject<R: KeyPathValue>(reader: &mut R, value: R::Value, key_path: &str) -> bool {
+#[must_use]
+pub fn could_inject(record: &SerializedValue, value: &Value<StrId>, key_path: &str) -> bool {
     let mut current = value;
     // Every identifier but the last one.
     let Some((parents, _)) = key_path.rsplit_once('.') else {
-        return is_object(reader.kind(current));
+        return matches!(current, Value::Node(_));
     };
     for identifier in parents.split('.') {
-        let kind = reader.kind(current);
-        // An Array's own `length` is a Number, which the next check refuses.
-        if !is_object(kind) || (kind == ValueKind::Array && identifier == "length") {
+        let Value::Node(node) = current else {
             return false;
-        }
-        match reader.own_property(current, identifier) {
-            Some(property) => current = property,
+        };
+        match own_property(record, *node, identifier) {
+            Some(Own::Value(property)) => current = property,
+            // A derived property is no Object.
+            Some(Own::Number(_) | Own::String(_)) => return false,
             None => return true,
         }
     }
-    is_object(reader.kind(current))
-}
-
-/// Whether the JSON storage form can take a key at `key_path`: every value the
-/// path goes through, and the one the key is written into, is stored as a JSON
-/// object.  A missing segment is created as a plain object.
-///
-/// §7.2 also lets a key be injected into an Array, or into or beneath a
-/// primitive wrapper.  Refusing those is a limit of the JSON storage form and a
-/// defect against the specification (`#11-idb-structured-clone-storage`).
-pub fn storage_can_inject<R: KeyPathValue>(
-    reader: &mut R,
-    value: R::Value,
-    key_path: &str,
-) -> bool {
-    let mut current = value;
-    for identifier in key_path.split('.') {
-        if !reader.stored_as_object(current) {
-            return false;
-        }
-        match reader.own_property(current, identifier) {
-            Some(property) => current = property,
-            None => return true,
-        }
-    }
-    true
-}
-
-/// [`KeyPathValue`] over the JSON storage form, which holds no Date, binary,
-/// Blob or File.
-#[derive(Debug, Default)]
-pub(crate) struct JsonReader<'a>(PhantomData<&'a Value>);
-
-impl<'a> KeyPathValue for JsonReader<'a> {
-    type Value = &'a Value;
-    /// The address of the node: two nodes with equal contents are two Arrays.
-    /// So are the two nodes that JSON holds for one Array found twice in the
-    /// clone, which is a defect against §7.4 step 2
-    /// (`#11-idb-structured-clone-storage`).
-    type Identity = *const Value;
-
-    fn kind(&mut self, v: &'a Value) -> ValueKind {
-        match v {
-            Value::Number(n) => n.as_f64().map_or(ValueKind::Other, ValueKind::Number),
-            Value::String(_) => ValueKind::String,
-            Value::Array(_) => ValueKind::Array,
-            Value::Object(_) => ValueKind::Object,
-            Value::Null | Value::Bool(_) => ValueKind::Other,
-        }
-    }
-
-    fn own_property(&mut self, v: &'a Value, name: &str) -> Option<&'a Value> {
-        v.as_object()?.get(name)
-    }
-
-    fn has_element(&mut self, v: &'a Value, index: u32) -> bool {
-        index < self.array_length(v)
-    }
-
-    fn element(&mut self, v: &'a Value, index: u32) -> &'a Value {
-        v.get(index as usize).unwrap_or(&Value::Null)
-    }
-
-    fn present_indices(&mut self, v: &'a Value) -> Vec<u32> {
-        (0..self.array_length(v)).collect()
-    }
-
-    fn identity(&mut self, v: &'a Value) -> Option<*const Value> {
-        v.is_array().then(|| std::ptr::from_ref(v))
-    }
-
-    fn stored_as_object(&mut self, v: &'a Value) -> bool {
-        v.is_object()
-    }
-
-    fn string_utf16_len(&mut self, v: &'a Value) -> usize {
-        v.as_str().map_or(0, |s| s.encode_utf16().count())
-    }
-
-    fn array_length(&mut self, v: &'a Value) -> u32 {
-        v.as_array()
-            .map_or(0, |items| u32::try_from(items.len()).unwrap_or(u32::MAX))
-    }
-
-    fn string_key(&mut self, v: &'a Value) -> Vec<u16> {
-        v.as_str()
-            .map_or_else(Vec::new, |s| s.encode_utf16().collect())
-    }
-
-    // The five below are called only for a `Binary`, `Blob` or `File` kind, and
-    // `kind` above returns none of them (`grep -n 'ValueKind::' key_path.rs`).
-    fn binary_key(&mut self, _: &'a Value) -> Option<Vec<u8>> {
-        unreachable!("JSON holds no buffer")
-    }
-
-    fn blob_size(&mut self, _: &'a Value) -> f64 {
-        unreachable!("JSON holds no Blob")
-    }
-
-    fn blob_type(&mut self, _: &'a Value) -> String {
-        unreachable!("JSON holds no Blob")
-    }
-
-    fn file_name(&mut self, _: &'a Value) -> String {
-        unreachable!("JSON holds no File")
-    }
-
-    fn file_last_modified(&mut self, _: &'a Value) -> f64 {
-        unreachable!("JSON holds no File")
-    }
+    matches!(current, Value::Node(_))
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
+    use crate::test_record::record;
 
     fn path(p: &str) -> KeyPath {
         KeyPath::String(p.to_owned())
     }
 
-    fn extract(value: &Value, p: &KeyPath, multi_entry: bool) -> KeyPathEval {
-        extract_key(&mut JsonReader::default(), value, p, multi_entry)
+    fn extract(value: &str, p: &KeyPath, multi_entry: bool) -> KeyPathEval {
+        let record = record(value);
+        extract_key(&record, record.root(), p, multi_entry)
     }
 
     fn n(n: i32) -> IdbKey {
@@ -453,38 +363,37 @@ mod tests {
     }
 
     /// `n` arrays around a number.
-    fn nested(n: usize) -> Value {
-        (0..n).fold(json!(1), |inner, _| json!([inner]))
+    fn nested(n: usize) -> String {
+        format!("{}1{}", "[".repeat(n), "]".repeat(n))
     }
 
     #[test]
     fn extract_key_table() {
         use KeyPathEval::{Failure, Invalid};
         let cases = [
-            (json!({"a":{"b":{"c":7}}}), "a.b.c", key(n(7))),
-            (json!({"user":{"id":7}}), "user.id", key(n(7))),
-            (json!({"name":"bob"}), "id", Failure),
-            (json!({"a":1}), "a.b", Failure),
-            (json!({"a":null}), "a", Invalid),
-            (json!("v"), "", key(s("v"))),
-            (json!({}), "", Invalid),
-            (json!(true), "", Invalid),
-            (json!("abc"), "length", key(n(3))),
-            (json!({"s":"abc"}), "s.length", key(n(3))),
-            (json!("😀"), "length", key(n(2))),
-            (json!([]), "length", key(n(0))),
-            (json!({"s":"abc"}), "s.length.x", Failure),
-            // A String wrapper is stored as its primitive.
-            (json!({"t":"ab"}), "t.length", key(n(2))),
+            (r#"{"a":{"b":{"c":7}}}"#, "a.b.c", key(n(7))),
+            (r#"{"user":{"id":7}}"#, "user.id", key(n(7))),
+            (r#"{"name":"bob"}"#, "id", Failure),
+            (r#"{"a":1}"#, "a.b", Failure),
+            (r#"{"a":null}"#, "a", Invalid),
+            (r#""v""#, "", key(s("v"))),
+            (r"{}", "", Invalid),
+            (r"true", "", Invalid),
+            (r#""abc""#, "length", key(n(3))),
+            (r#"{"s":"abc"}"#, "s.length", key(n(3))),
+            (r#""😀""#, "length", key(n(2))),
+            (r"[]", "length", key(n(0))),
+            (r#"{"s":"abc"}"#, "s.length.x", Failure),
+            (r#"{"t":"ab"}"#, "t.length", key(n(2))),
             (
-                json!([1, ["a"]]),
+                r#"[1, ["a"]]"#,
                 "",
                 array(vec![n(1), IdbKey::Array(vec![s("a")])]),
             ),
-            (json!([1, {}]), "", Invalid),
+            (r"[1, {}]", "", Invalid),
         ];
         for (value, p, expected) in cases {
-            assert_eq!(extract(&value, &path(p), false), expected, "{value} / {p}");
+            assert_eq!(extract(value, &path(p), false), expected, "{value} / {p}");
         }
         assert!(matches!(
             extract(&nested(64), &path(""), false),
@@ -496,62 +405,64 @@ mod tests {
     #[test]
     fn list_key_path_table() {
         let list = KeyPath::List(vec!["a".into(), "b".into()]);
+        let deep = format!(r#"{{"a":1,"b":{}}}"#, nested(64));
         let cases = [
-            (json!({"a":1,"b":"x"}), array(vec![n(1), s("x")])),
-            (json!({"a":1}), KeyPathEval::Failure),
-            (json!({"a":1,"b":{}}), KeyPathEval::Invalid),
+            (r#"{"a":1,"b":"x"}"#, array(vec![n(1), s("x")])),
+            (r#"{"a":1}"#, KeyPathEval::Failure),
+            (r#"{"a":1,"b":{}}"#, KeyPathEval::Invalid),
             // Two equal Arrays are not one Array.
             (
-                json!({"a":[1],"b":[1]}),
+                r#"{"a":[1],"b":[1]}"#,
                 array(vec![IdbKey::Array(vec![n(1)]), IdbKey::Array(vec![n(1)])]),
             ),
             // The list is one level of depth.
-            (json!({"a":1,"b":nested(64)}), KeyPathEval::Invalid),
+            (deep.as_str(), KeyPathEval::Invalid),
         ];
         for (value, expected) in cases {
-            assert_eq!(extract(&value, &list, false), expected, "{value}");
+            assert_eq!(extract(value, &list, false), expected, "{value}");
         }
         // §7.4 step 2: one Array found at two paths is in `seen`.
         let twice = KeyPath::List(vec!["a".into(), "a".into()]);
         let cases = [
-            (json!({"a":[1]}), KeyPathEval::Invalid),
-            (json!({"a":1}), array(vec![n(1), n(1)])),
+            (r#"{"a":[1]}"#, KeyPathEval::Invalid),
+            (r#"{"a":1}"#, array(vec![n(1), n(1)])),
         ];
         for (value, expected) in cases {
-            assert_eq!(extract(&value, &twice, false), expected, "{value}");
+            assert_eq!(extract(value, &twice, false), expected, "{value}");
         }
     }
 
     #[test]
     fn multi_entry_table() {
         let cases = [
-            (json!([2, 1, 1, {}, null, 2]), array(vec![n(1), n(2)])),
-            (json!([]), array(vec![])),
-            (json!("x"), key(s("x"))),
-            (json!({}), KeyPathEval::Invalid),
+            (r"[2, 1, 1, {}, null, 2]", array(vec![n(1), n(2)])),
+            (r"[]", array(vec![])),
+            (r#""x""#, key(s("x"))),
+            (r"{}", KeyPathEval::Invalid),
             (
-                json!([[1], [1], [2, {}]]),
+                r"[[1], [1], [2, {}]]",
                 array(vec![IdbKey::Array(vec![n(1)])]),
             ),
         ];
         for (value, expected) in cases {
-            assert_eq!(extract(&value, &path(""), true), expected, "{value}");
+            assert_eq!(extract(value, &path(""), true), expected, "{value}");
         }
     }
 
     #[test]
     fn could_inject_table() {
         let cases = [
-            (json!({"a":1}), "a.b", false),
-            (json!({}), "a.b", true),
-            (json!({"a":{}}), "a.b", true),
-            (json!({"a":[]}), "a.b", true),
-            (json!({"a":[]}), "a.length.b", false),
-            (json!({}), "id", true),
-            (json!("v"), "id", false),
+            (r#"{"a":1}"#, "a.b", false),
+            (r"{}", "a.b", true),
+            (r#"{"a":{}}"#, "a.b", true),
+            (r#"{"a":[]}"#, "a.b", true),
+            (r#"{"a":[]}"#, "a.length.b", false),
+            (r"{}", "id", true),
+            (r#""v""#, "id", false),
         ];
         for (value, p, expected) in cases {
-            let got = could_inject(&mut JsonReader::default(), &value, p);
+            let record = record(value);
+            let got = could_inject(&record, record.root(), p);
             assert_eq!(got, expected, "{value} / {p}");
         }
     }

@@ -1,6 +1,8 @@
 //! Reading records in the order of a direction: the one query behind cursor
 //! iteration and "retrieve multiple items".
 
+use elidex_serialized_value::SerializedValue;
+
 use crate::backend::{BackendError, IdbBackend};
 use crate::cursor::CursorDirection;
 use crate::key::IdbKey;
@@ -8,14 +10,14 @@ use crate::key_range::IdbKeyRange;
 use crate::source::RecordSource;
 
 /// One record read from an object store or an index.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub struct Record {
     /// The record's key (the index key for an index).
     pub key: IdbKey,
     /// The key of the record in the object store (`key` for a store).
     pub primary_key: IdbKey,
-    /// The stored value (JSON), `None` when it was not asked for.
-    pub value: Option<String>,
+    /// The stored value, `None` when it was not asked for.
+    pub value: Option<SerializedValue>,
 }
 
 /// Where a read starts, in the order of its direction.
@@ -137,7 +139,7 @@ pub(crate) fn select_records(
         .query_map(param_refs.as_slice(), |row| {
             let key: Vec<u8> = row.get(0)?;
             let primary_key: Vec<u8> = row.get(1)?;
-            let value: Option<String> = row.get(2)?;
+            let value = with_value.then(|| crate::util::stored_value(row, 2));
             Ok((key, primary_key, value))
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -147,7 +149,7 @@ pub(crate) fn select_records(
             Ok(Record {
                 key: crate::util::stored_key(&key)?,
                 primary_key: crate::util::stored_key(&primary_key)?,
-                value,
+                value: value.transpose()?,
             })
         })
         .collect()
@@ -202,6 +204,7 @@ fn conditions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_record::{bytes, canonical};
     use crate::{index, ops};
 
     use CursorDirection::{Next, NextUnique, Prev, PrevUnique};
@@ -234,9 +237,7 @@ mod tests {
         b.create_object_store("db", "s", Some("id"), false).unwrap();
         index::create_index(&b, "db", "s", "by_tag", "tag", false, false).unwrap();
         for (id, tag) in [(1, "a"), (2, "a"), (3, "b"), (4, "c"), (5, "c")] {
-            let value = json(id, tag);
-            let key = ops::test_support::put(&b, "db", "s", None, &value).unwrap();
-            index::update_indexes_for_put(&b, "db", "s", &key, &value).unwrap();
+            ops::test_support::put(&b, "db", "s", None, &json(id, tag)).unwrap();
         }
         b
     }
@@ -297,17 +298,21 @@ mod tests {
                             Some(n) if n != 0 => ids.len().min(n as usize),
                             _ => ids.len(),
                         };
-                        let want: Vec<Record> = ids[..taken]
+                        let want: Vec<_> = ids[..taken]
                             .iter()
-                            .map(|&id| Record {
-                                key: if is_index {
+                            .map(|&id| {
+                                let key = if is_index {
                                     IdbKey::string(tag_of(id))
                                 } else {
                                     number(id)
-                                },
-                                primary_key: number(id),
-                                value: with_value.then(|| json(id, tag_of(id))),
+                                };
+                                let value = with_value.then(|| bytes(&json(id, tag_of(id))));
+                                (key, number(id), value)
                             })
+                            .collect();
+                        let got: Vec<_> = got
+                            .into_iter()
+                            .map(|r| (r.key, r.primary_key, r.value.map(|v| canonical(&v))))
                             .collect();
                         assert_eq!(got, want, "{direction:?} {count:?} {with_value}");
                     }

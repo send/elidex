@@ -3,17 +3,14 @@
 //! All operations work on serialized `IdbKey` BLOBs in `SQLite`,
 //! preserving W3C key ordering via lexicographic byte comparison.
 
-use std::borrow::Cow;
-
+use elidex_serialized_value::SerializedValue;
 use rusqlite::params;
 
 use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
 use crate::key_range::IdbKeyRange;
-use crate::put_key::resolve_key;
-pub use crate::put_key::{
-    check_put_key_post, check_put_key_pre, CheckedPutKey, KeyPathReading, PutRecord,
-};
+pub use crate::put_key::{check_put_key_post, check_put_key_pre, CheckedPutKey, PutRecord};
+use crate::put_key::{resolve_key, Resolved};
 use crate::source::KeyQuery;
 
 /// Store a record, replacing one with the same key.  Returns its key.
@@ -21,7 +18,7 @@ pub fn put(
     backend: &IdbBackend,
     db_name: &str,
     store_name: &str,
-    record: &PutRecord,
+    record: PutRecord,
 ) -> Result<IdbKey, BackendError> {
     store_record(backend, db_name, store_name, false, || {
         resolve_key(backend, db_name, store_name, record)
@@ -33,7 +30,7 @@ pub fn add(
     backend: &IdbBackend,
     db_name: &str,
     store_name: &str,
-    record: &PutRecord,
+    record: PutRecord,
 ) -> Result<IdbKey, BackendError> {
     store_record(backend, db_name, store_name, true, || {
         resolve_key(backend, db_name, store_name, record)
@@ -50,22 +47,26 @@ pub(crate) fn put_at_cursor(
     db_name: &str,
     store_name: &str,
     key: &IdbKey,
-    value: &str,
+    value: SerializedValue,
 ) -> Result<(), BackendError> {
     store_record(backend, db_name, store_name, false, || {
-        Ok((key.clone(), Cow::Borrowed(value)))
+        Ok(Resolved {
+            key: key.clone(),
+            value,
+            injected: None,
+        })
     })
     .map(|_| ())
 }
 
 /// §6.1 "store a record into an object store", in one savepoint: `resolve`
 /// (which may move the key generator), the record, and the store's indexes.
-fn store_record<'a>(
+fn store_record(
     backend: &IdbBackend,
     db_name: &str,
     store_name: &str,
     no_overwrite: bool,
-    resolve: impl FnOnce() -> Result<(IdbKey, Cow<'a, str>), BackendError>,
+    resolve: impl FnOnce() -> Result<Resolved, BackendError>,
 ) -> Result<IdbKey, BackendError> {
     let table = backend.data_table(db_name, store_name);
     let insert = if no_overwrite {
@@ -74,13 +75,17 @@ fn store_record<'a>(
         "INSERT OR REPLACE"
     };
     with_savepoint(backend, || {
-        let (key, value) = resolve()?;
+        let Resolved {
+            key,
+            value,
+            injected,
+        } = resolve()?;
         backend
             .conn()
             .prepare_cached(&format!(
                 "{insert} INTO [{table}] (key_data, value) VALUES (?1, ?2)"
             ))?
-            .execute(params![key.serialize(), value])
+            .execute(params![key.serialize(), value.encode()])
             .map_err(|e| match e {
                 rusqlite::Error::SqliteFailure(err, _)
                     if no_overwrite && err.code == rusqlite::ErrorCode::ConstraintViolation =>
@@ -89,7 +94,14 @@ fn store_record<'a>(
                 }
                 other => BackendError::from(other),
             })?;
-        crate::index::update_indexes_for_put(backend, db_name, store_name, &key, &value)?;
+        crate::index::update_indexes_for_put(
+            backend,
+            db_name,
+            store_name,
+            &key,
+            &value,
+            injected.as_ref(),
+        )?;
         Ok(key)
     })
 }
@@ -124,19 +136,19 @@ pub fn get(
     db_name: &str,
     store_name: &str,
     key: &IdbKey,
-) -> Result<Option<String>, BackendError> {
+) -> Result<Option<SerializedValue>, BackendError> {
     let key_bytes = key.serialize();
     let table = backend.data_table(db_name, store_name);
 
-    let result: Option<String> = backend
+    backend
         .conn()
         .query_row(
             &format!("SELECT value FROM [{table}] WHERE key_data = ?1"),
             params![key_bytes],
-            |row| row.get(0),
+            |row| Ok(crate::util::stored_value(row, 0)),
         )
-        .optional()?;
-    Ok(result)
+        .optional()?
+        .transpose()
 }
 
 /// Check if a key exists (returns the key itself if found).
@@ -238,32 +250,31 @@ pub fn count(
 }
 
 /// Test-only raw writes: read the store's metadata, check the value against
-/// it, write.  No production code uses these.
+/// it, write.  No production code uses these.  A value is a JSON literal.
 #[cfg(test)]
 pub(crate) mod test_support {
-    use super::KeyPathReading;
     use super::{check_put_key_post, BackendError, IdbBackend, IdbKey, PutRecord};
-    use crate::key_path::{could_inject, extract_key, storage_can_inject, JsonReader, KeyPath};
+    use crate::test_record::{canonical, record as literal};
+    use elidex_serialized_value::SerializedValue;
 
-    /// [`check_put_key_post`] and the record, reading the key from the JSON.
+    /// [`check_put_key_post`] and the record of a value.
+    pub(crate) fn record_of(
+        key_path: Option<&str>,
+        auto_increment: bool,
+        key: Option<IdbKey>,
+        value: SerializedValue,
+    ) -> Result<PutRecord, BackendError> {
+        let checked = check_put_key_post(key_path, auto_increment, key, &value)?;
+        Ok(checked.into_record(value))
+    }
+
     pub(crate) fn record(
         key_path: Option<&str>,
         auto_increment: bool,
         key: Option<IdbKey>,
         value: &str,
     ) -> Result<PutRecord, BackendError> {
-        let json: serde_json::Value = serde_json::from_str(value).expect("a JSON value");
-        let checked = check_put_key_post(key_path, auto_increment, key, |path| {
-            let key_path = KeyPath::String(path.to_owned());
-            KeyPathReading {
-                key: extract_key(&mut JsonReader::default(), &json, &key_path, false),
-                could_inject: could_inject(&mut JsonReader::default(), &json, path),
-                storage_can_inject: storage_can_inject(&mut JsonReader::default(), &json, path),
-            }
-        })?;
-        Ok(checked
-            .into_record(value.to_owned())
-            .expect("the storage form can take the key"))
+        record_of(key_path, auto_increment, key, literal(value))
     }
 
     fn checked(
@@ -271,10 +282,20 @@ pub(crate) mod test_support {
         db: &str,
         store: &str,
         key: Option<IdbKey>,
-        value: &str,
+        value: SerializedValue,
     ) -> Result<PutRecord, BackendError> {
         let (key_path, auto_increment) = b.get_store_meta(db, store)?;
-        record(key_path.as_deref(), auto_increment, key, value)
+        record_of(key_path.as_deref(), auto_increment, key, value)
+    }
+
+    pub(crate) fn put_value(
+        b: &IdbBackend,
+        db: &str,
+        store: &str,
+        key: Option<IdbKey>,
+        value: SerializedValue,
+    ) -> Result<IdbKey, BackendError> {
+        super::put(b, db, store, checked(b, db, store, key, value)?)
     }
 
     pub(crate) fn put(
@@ -284,7 +305,7 @@ pub(crate) mod test_support {
         key: Option<IdbKey>,
         value: &str,
     ) -> Result<IdbKey, BackendError> {
-        super::put(b, db, store, &checked(b, db, store, key, value)?)
+        put_value(b, db, store, key, literal(value))
     }
 
     pub(crate) fn add(
@@ -294,7 +315,14 @@ pub(crate) mod test_support {
         key: Option<IdbKey>,
         value: &str,
     ) -> Result<IdbKey, BackendError> {
-        super::add(b, db, store, &checked(b, db, store, key, value)?)
+        super::add(b, db, store, checked(b, db, store, key, literal(value))?)
+    }
+
+    /// The stored value of a record, in the form that compares.
+    pub(crate) fn stored(b: &IdbBackend, db: &str, store: &str, key: &IdbKey) -> Option<Vec<u8>> {
+        super::get(b, db, store, key)
+            .unwrap()
+            .map(|value| canonical(&value))
     }
 
     /// The keys of a store's records, in key order.
@@ -324,8 +352,9 @@ use rusqlite::OptionalExtension;
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{self, add, put, record};
+    use super::test_support::{self, add, put, record, stored};
     use super::*;
+    use crate::test_record::bytes;
     use crate::IdbBackend;
 
     fn setup() -> IdbBackend {
@@ -352,24 +381,25 @@ mod tests {
         // Checked against an out-of-line store, written to an in-line one.
         let rec = record(None, false, Some(IdbKey::Number(1.0)), "1").unwrap();
         assert!(matches!(
-            super::put(&b, "db", "s", &rec),
+            super::put(&b, "db", "s", rec),
             Err(BackendError::Internal(_))
         ));
+        let rec = record(None, false, Some(IdbKey::Number(1.0)), "1").unwrap();
         assert!(matches!(
-            super::add(&b, "db", "s", &rec),
+            super::add(&b, "db", "s", rec),
             Err(BackendError::Internal(_))
         ));
         // Same key path, different generator flag.
         let rec = record(Some("id"), true, None, r#"{"x":1}"#).unwrap();
         assert!(matches!(
-            super::put(&b, "db", "s", &rec),
+            super::put(&b, "db", "s", rec),
             Err(BackendError::Internal(_))
         ));
         assert_eq!(count(&b, "db", "s", None).unwrap(), 0);
         // A deleted store is still NotFoundError (metadata is read first).
         let rec = record(None, false, Some(IdbKey::Number(1.0)), "1").unwrap();
         assert!(matches!(
-            super::put(&b, "db", "gone", &rec),
+            super::put(&b, "db", "gone", rec),
             Err(BackendError::NotFoundError(_))
         ));
     }
@@ -402,8 +432,10 @@ mod tests {
         let key = IdbKey::Number(1.0);
         put(&b, "db", "s", Some(key.clone()), r#"{"name":"alice"}"#).unwrap();
 
-        let val = get(&b, "db", "s", &key).unwrap();
-        assert_eq!(val.as_deref(), Some(r#"{"name":"alice"}"#));
+        assert_eq!(
+            stored(&b, "db", "s", &key),
+            Some(bytes(r#"{"name":"alice"}"#))
+        );
     }
 
     #[test]
@@ -415,8 +447,7 @@ mod tests {
         put(&b, "db", "s", Some(key.clone()), r#""v1""#).unwrap();
         put(&b, "db", "s", Some(key.clone()), r#""v2""#).unwrap();
 
-        let val = get(&b, "db", "s", &key).unwrap();
-        assert_eq!(val.as_deref(), Some(r#""v2""#));
+        assert_eq!(stored(&b, "db", "s", &key), Some(bytes(r#""v2""#)));
     }
 
     #[test]
@@ -465,8 +496,10 @@ mod tests {
         let k = put(&b, "db", "s", None, r#"{"name":"eve"}"#).unwrap();
         assert_eq!(k, IdbKey::Number(1.0));
 
-        let val = get(&b, "db", "s", &IdbKey::Number(1.0)).unwrap().unwrap();
-        assert!(val.contains(r#""id":1"#) || val.contains(r#""id":1.0"#));
+        assert_eq!(
+            stored(&b, "db", "s", &IdbKey::Number(1.0)),
+            Some(bytes(r#"{"name":"eve","id":1}"#))
+        );
     }
 
     #[test]

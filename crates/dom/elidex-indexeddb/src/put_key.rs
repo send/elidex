@@ -2,42 +2,47 @@
 //! put"): the `DataError` checks at the call site, and the resolution against
 //! the key generator when the operation runs.
 
-use std::borrow::Cow;
+use elidex_serialized_value::{Injected, NodeId, SerializedValue, Value};
 
 use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
-use crate::key_path::KeyPathEval;
-use crate::util;
+use crate::key_path::{could_inject, extract_key, own_property, KeyPath, KeyPathEval, Own};
 
-/// Inject a generated key into a JSON value at the given key path.
-///
-/// Creates intermediate objects as needed. Returns the modified JSON string.
-fn inject_key_into_value(value: &str, key_path: &str, key: f64) -> Result<String, BackendError> {
-    let mut parsed = util::parse_stored_value(value, "key injection")?;
-    let failed = || BackendError::Internal("Failed to inject auto key into value".into());
-    set_path(&mut parsed, key_path, key.into()).ok_or_else(failed)?;
-    serde_json::to_string(&parsed).map_err(|_| failed())
+/// A generated key and where §7.2 puts it: the names of `tail` under the node
+/// `holder`, the last node on the key path that the record has.
+#[derive(Debug)]
+pub(crate) struct InjectedKey {
+    pub(crate) holder: NodeId,
+    pub(crate) tail: Vec<Box<[u16]>>,
+    pub(crate) key: f64,
 }
 
-fn set_path(val: &mut serde_json::Value, path: &str, new_val: serde_json::Value) -> Option<()> {
-    let segments: Vec<&str> = path.split('.').collect();
-    let mut current = val;
-    for &seg in &segments[..segments.len() - 1] {
-        if !current.is_object() {
-            return None;
+/// §7.2 "inject a key into a value using a key path", as far as where the key
+/// goes: the record is not changed.  §7.2's check has passed for it.
+fn inject_key(
+    record: &SerializedValue,
+    key_path: &str,
+    key: f64,
+) -> Result<InjectedKey, BackendError> {
+    let failed = || BackendError::Internal("Failed to inject auto key into value".into());
+    let &Value::Node(mut holder) = record.root() else {
+        return Err(failed());
+    };
+    let mut names: Vec<&str> = key_path.split('.').collect();
+    let mut hops = 0;
+    while hops + 1 < names.len() {
+        match own_property(record, holder, names[hops]) {
+            Some(Own::Value(Value::Node(next))) => holder = *next,
+            None => break,
+            Some(_) => return Err(failed()),
         }
-        let obj = current.as_object_mut()?;
-        if !obj.contains_key(seg) {
-            obj.insert(
-                seg.to_owned(),
-                serde_json::Value::Object(serde_json::Map::default()),
-            );
-        }
-        current = obj.get_mut(seg)?;
+        hops += 1;
     }
-    let obj = current.as_object_mut()?;
-    obj.insert(segments.last()?.to_string(), new_val);
-    Some(())
+    let tail = names
+        .drain(hops..)
+        .map(|name| name.encode_utf16().collect())
+        .collect();
+    Ok(InjectedKey { holder, tail, key })
 }
 
 /// W3C `IndexedDB` 3.0 §4.5 "add or put" steps 6-7: the key / key-generator
@@ -72,7 +77,7 @@ pub fn check_put_key_pre(
 }
 
 /// How a [`PutRecord`] gets its key.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 enum PutKey {
     /// The call supplied the key (out-of-line-key store).
     Explicit(IdbKey),
@@ -86,55 +91,40 @@ enum PutKey {
 /// The key decision of an `add()` / `put()` (§4.5 "add or put" steps 6, 7 and
 /// 11) and the store metadata it was made against.  [`check_put_key_post`] is
 /// the only constructor.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct CheckedPutKey {
-    /// `None` for a generated key that the storage form cannot take at the key
-    /// path (VM-defined; `#11-idb-structured-clone-storage`).
-    key: Option<PutKey>,
-    key_path: Option<String>,
-    auto_increment: bool,
-}
-
-impl CheckedPutKey {
-    /// The record to write: this decision and the JSON storage form of the
-    /// value it was made for.  `None` for a key that cannot be stored.
-    #[must_use]
-    pub fn into_record(self, value: String) -> Option<PutRecord> {
-        Some(PutRecord {
-            value,
-            key: self.key?,
-            key_path: self.key_path,
-            auto_increment: self.auto_increment,
-        })
-    }
-}
-
-/// The JSON storage form of an `add()` / `put()` value with its checked key.
-/// Only a [`CheckedPutKey`] makes one, so the write API cannot be handed a
-/// combination the synchronous `DataError` checks refuse.
-#[derive(Debug, Clone)]
-pub struct PutRecord {
-    pub(crate) value: String,
     key: PutKey,
     key_path: Option<String>,
     auto_increment: bool,
 }
 
-/// What the clone yields for the store's key path.
-#[derive(Debug, Clone)]
-pub struct KeyPathReading {
-    /// §4.5 "add or put" step 11.1.
-    pub key: KeyPathEval,
-    /// Step 11.4.2 (§7.2).
-    pub could_inject: bool,
-    /// [`crate::key_path::storage_can_inject`], the storage form's own limit.
-    pub storage_can_inject: bool,
+impl CheckedPutKey {
+    /// The record to write: this decision and the value it was made for.
+    #[must_use]
+    pub fn into_record(self, value: SerializedValue) -> PutRecord {
+        PutRecord {
+            value,
+            key: self.key,
+            key_path: self.key_path,
+            auto_increment: self.auto_increment,
+        }
+    }
+}
+
+/// The value of an `add()` / `put()` with its checked key.  Only a
+/// [`CheckedPutKey`] makes one, so the write API cannot be handed a combination
+/// the synchronous `DataError` checks refuse.
+#[derive(Debug)]
+pub struct PutRecord {
+    value: SerializedValue,
+    key: PutKey,
+    key_path: Option<String>,
+    auto_increment: bool,
 }
 
 /// Run [`check_put_key_pre`] on the given metadata (steps 6 / 7), then §4.5
-/// "add or put" step 11 for an in-line-key store.
+/// "add or put" step 11 for an in-line-key store on `value`, the clone.
 ///
-/// `evaluate` reads the clone with the store's key path.
 /// The caller runs this after the clone and the post-clone active re-check, on
 /// metadata read before the clone (for steps 6 and 7), before the request is
 /// created, so the error is thrown synchronously.  Backend-free.
@@ -148,13 +138,39 @@ pub fn check_put_key_post(
     key_path: Option<&str>,
     auto_increment: bool,
     key: Option<IdbKey>,
+    value: &SerializedValue,
+) -> Result<CheckedPutKey, BackendError> {
+    check_reading(key_path, auto_increment, key, |path| KeyPathReading {
+        key: extract_key(
+            value,
+            value.root(),
+            &KeyPath::String(path.to_owned()),
+            false,
+        ),
+        could_inject: could_inject(value, value.root(), path),
+    })
+}
+
+/// What the clone yields for the store's key path.
+struct KeyPathReading {
+    /// §4.5 "add or put" step 11.1.
+    key: KeyPathEval,
+    /// Step 11.4.2 (§7.2).
+    could_inject: bool,
+}
+
+/// [`check_put_key_post`], given what the key path reads.
+fn check_reading(
+    key_path: Option<&str>,
+    auto_increment: bool,
+    key: Option<IdbKey>,
     evaluate: impl FnOnce(&str) -> KeyPathReading,
 ) -> Result<CheckedPutKey, BackendError> {
     check_put_key_pre(key_path, auto_increment, key.is_some())?;
     let key = match (key, key_path) {
-        (Some(k), _) => Some(PutKey::Explicit(k)),
+        (Some(k), _) => PutKey::Explicit(k),
         (None, Some(path)) => inline_key(evaluate(path), auto_increment)?,
-        (None, None) => Some(PutKey::Generate),
+        (None, None) => PutKey::Generate,
     };
     Ok(CheckedPutKey {
         key,
@@ -164,14 +180,11 @@ pub fn check_put_key_post(
 }
 
 /// §4.5 "add or put" step 11: the key of a value written to an in-line-key
-/// store, `None` when it cannot be stored (see [`CheckedPutKey`]).
-fn inline_key(
-    reading: KeyPathReading,
-    auto_increment: bool,
-) -> Result<Option<PutKey>, BackendError> {
+/// store.
+fn inline_key(reading: KeyPathReading, auto_increment: bool) -> Result<PutKey, BackendError> {
     let error = |message: &str| Err(BackendError::DataError(message.into()));
     match reading.key {
-        KeyPathEval::Key(k) => Ok(Some(PutKey::Inline(k))),
+        KeyPathEval::Key(k) => Ok(PutKey::Inline(k)),
         KeyPathEval::Invalid => error("the key path yields an invalid key"),
         KeyPathEval::Failure if !auto_increment => {
             error("no key provided and store has no keyPath or autoIncrement")
@@ -179,9 +192,17 @@ fn inline_key(
         KeyPathEval::Failure if !reading.could_inject => {
             error("a generated key cannot be injected into the value")
         }
-        KeyPathEval::Failure if !reading.storage_can_inject => Ok(None),
-        KeyPathEval::Failure => Ok(Some(PutKey::Generate)),
+        KeyPathEval::Failure => Ok(PutKey::Generate),
     }
+}
+
+/// What a put/add operation stores.
+pub(crate) struct Resolved {
+    pub(crate) key: IdbKey,
+    pub(crate) value: SerializedValue,
+    /// The generated key, where `value` does not hold it at the key path: the
+    /// index keys are extracted as if it did (§6.1 step 5 reads the clone).
+    pub(crate) injected: Option<InjectedKey>,
 }
 
 /// Resolve the key and the stored value of a put/add operation.
@@ -192,12 +213,12 @@ fn inline_key(
 /// and a `record` checked against different metadata is an `Internal` error.
 /// Then the counter bump / generation / injection run.  The caller runs this in
 /// the operation's savepoint (§2.11: a failed operation reverts the generator).
-pub(crate) fn resolve_key<'a>(
+pub(crate) fn resolve_key(
     backend: &IdbBackend,
     db_name: &str,
     store_name: &str,
-    record: &'a PutRecord,
-) -> Result<(IdbKey, Cow<'a, str>), BackendError> {
+    record: PutRecord,
+) -> Result<Resolved, BackendError> {
     let (key_path, auto_increment) = backend.get_store_meta(db_name, store_name)?;
     if key_path != record.key_path || auto_increment != record.auto_increment {
         return Err(BackendError::Internal(
@@ -205,23 +226,46 @@ pub(crate) fn resolve_key<'a>(
         ));
     }
 
-    match &record.key {
+    let mut value = record.value;
+    let mut injected = None;
+    let key = match record.key {
         PutKey::Explicit(key) | PutKey::Inline(key) => {
             if auto_increment {
-                backend.maybe_bump_auto_key(db_name, store_name, key)?;
+                backend.maybe_bump_auto_key(db_name, store_name, &key)?;
             }
-            Ok((key.clone(), Cow::Borrowed(&record.value)))
+            key
         }
         PutKey::Generate => {
             let generated = backend.next_auto_key(db_name, store_name)?;
-            let key = IdbKey::Number(generated);
-            // If key_path exists, inject auto key into value
-            if let Some(kp) = &key_path {
-                let new_value = inject_key_into_value(&record.value, kp, generated)?;
-                return Ok((key, Cow::Owned(new_value)));
+            if let Some(path) = &key_path {
+                injected = write_key(&mut value, path, generated)?;
             }
-            Ok((key, Cow::Borrowed(&record.value)))
+            IdbKey::Number(generated)
         }
+    };
+    Ok(Resolved {
+        key,
+        value,
+        injected,
+    })
+}
+
+/// §6.1 step 1.1.3: write the generated key into the record.  Returns it where
+/// the record dropped it.
+fn write_key(
+    value: &mut SerializedValue,
+    key_path: &str,
+    key: f64,
+) -> Result<Option<InjectedKey>, BackendError> {
+    let injected = inject_key(value, key_path, key)?;
+    let tail: Vec<&[u16]> = injected.tail.iter().map(|name| &**name).collect();
+    let written = value.inject_number(injected.holder, &tail, key);
+    match written {
+        Ok(Injected::Kept) => Ok(None),
+        Ok(Injected::Dropped) => Ok(Some(injected)),
+        Err(e) => Err(BackendError::Internal(format!(
+            "Failed to inject auto key into value: {e:?}"
+        ))),
     }
 }
 
@@ -259,14 +303,13 @@ mod tests {
             Explicit,
             Inline,
             Generate,
-            Unstorable,
             Refused,
         }
-        use Outcome::{Explicit, Generate, Inline, Refused, Unstorable};
+        use Outcome::{Explicit, Generate, Inline, Refused};
         let k = || IdbKey::Number(1.0);
         let id = Some("id");
         // (key path, auto increment, explicit key, evaluation, could inject)
-        let mut cases = vec![
+        let cases = [
             (id, false, None, Key(k()), true, Inline),
             (id, true, None, Key(k()), true, Inline),
             (id, false, None, Failure, true, Refused), // 11.4.1
@@ -284,29 +327,19 @@ mod tests {
             (id, false, Some(k()), Key(k()), true, Refused),
             (id, true, Some(k()), Failure, true, Refused),
         ];
-        let mut cases: Vec<_> = cases
-            .drain(..)
-            .map(|(kp, auto, key, eval, could, expected)| {
-                (kp, auto, key, eval, could, true, expected)
-            })
-            .collect();
-        // The storage form cannot take the generated key; §7.2 could.
-        cases.push((id, true, None, Failure, true, false, Unstorable));
-        for (kp, auto, key, eval, could_inject, storable, expected) in cases {
+        for (kp, auto, key, eval, could_inject, expected) in cases {
             let label = format!("post({kp:?}, {auto}, {key:?}, {eval:?}, {could_inject})");
-            let got = match check_put_key_post(kp, auto, key, |path| {
+            let got = match check_reading(kp, auto, key, |path| {
                 assert_eq!(Some(path), kp);
                 KeyPathReading {
                     key: eval,
                     could_inject,
-                    storage_can_inject: storable,
                 }
             }) {
-                Ok(checked) => match checked.into_record("1".into()).map(|r| r.key) {
-                    Some(PutKey::Explicit(_)) => Explicit,
-                    Some(PutKey::Inline(_)) => Inline,
-                    Some(PutKey::Generate) => Generate,
-                    None => Unstorable,
+                Ok(checked) => match checked.key {
+                    PutKey::Explicit(_) => Explicit,
+                    PutKey::Inline(_) => Inline,
+                    PutKey::Generate => Generate,
                 },
                 Err(BackendError::DataError(_)) => Refused,
                 Err(e) => panic!("{label}: {e:?}"),

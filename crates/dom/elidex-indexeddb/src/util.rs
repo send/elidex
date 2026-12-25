@@ -1,21 +1,28 @@
 //! Shared utilities for `IndexedDB` backend modules.
 
+use elidex_serialized_value::SerializedValue;
+use rusqlite::types::ValueRef;
+
 use crate::backend::BackendError;
 use crate::key::IdbKey;
 
-/// A stored value, read for `purpose`.  The JSON reader refuses some of what the
-/// storage form holds (an unpaired surrogate, deep nesting); such a value is an
-/// error here, never a record left out of an index or written without its key
-/// (`#11-idb-structured-clone-storage`).
-pub(crate) fn parse_stored_value(
-    value: &str,
-    purpose: &str,
-) -> Result<serde_json::Value, BackendError> {
-    serde_json::from_str(value).map_err(|e| {
-        BackendError::Internal(format!(
-            "the stored value cannot be read for {purpose}: {e}"
-        ))
-    })
+/// The record in the column `index` of `row`.  Every failure to read the column
+/// is `NotReadableError` (§6.2 step 3); a failure of the statement is not one.
+pub(crate) fn stored_value(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+) -> Result<SerializedValue, BackendError> {
+    let not_readable = |detail: String| {
+        tracing::debug!("a stored value cannot be read: {detail}");
+        BackendError::NotReadable("a stored value cannot be read".into())
+    };
+    let column = row
+        .get_ref(index)
+        .map_err(|e| not_readable(e.to_string()))?;
+    let ValueRef::Blob(bytes) = column else {
+        return Err(not_readable("the column is no BLOB".into()));
+    };
+    SerializedValue::decode(bytes).map_err(|e| not_readable(format!("{e:?}")))
 }
 
 /// A stored key.  One that cannot be read is an error here, never a record that
