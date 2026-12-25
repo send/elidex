@@ -41,10 +41,10 @@ is code that changes file and not content.
 |---|---|---|---|---|---|
 | S1a | crate `elidex-serialized-value` (NEW): record type, builder, validation, the two conversions | 700 | 0 | — | — |
 | S1b | its bytes: `encode`, `decode` | 450 | 0 | S1a | — |
-| KEY | `IdbKey` gains binary, string keys become UTF-16; the one §7.4 algorithm and its VM source; explicit Date / binary keys at every entry point | 360 | 200 | — | part of `#11-idb-binary-key` |
+| KEY | `IdbKey` gains binary, string keys become UTF-16; the one §7.4 algorithm and its VM source; explicit Date / binary keys at every entry point | 480 | 300 | — | `#11-idb-binary-key`; in-line and index keys of these types stay with S2b's slot |
 | C0 | `classify` to its own file, unchanged | 285 moved | 285 moved | — | — |
 | S2a-1 | the VM's serializer and deserializer; every caller of `clone_value` moved to them; `clone_value` deleted | 1,105 | 590 | S1a, S1b, C0 | `#11-structured-clone-error-record-fidelity` |
-| S2b | IndexedDB stores the bytes; key path, index keys and injection on the record; JSON path deleted | 690 | 610 | S2a-1, KEY | `#11-idb-structured-clone-storage`, `#11-idb-binary-key` |
+| S2b | IndexedDB stores the bytes; key path, index keys and injection on the record; JSON path deleted | 690 | 610 | S2a-1, KEY | `#11-idb-structured-clone-storage` |
 | S2a-2 | the platform-object kind, the census, and the steps of DOMException, DOMRect, DOMRectReadOnly, ImageData | 320 | 30 | S2b | `#11-structured-clone-ordinary-platform-objects`, `#11-domrect-serializable`, `#11-imagedata-serializable`, `#11-domexception-serializable` |
 | P0 | mechanical: every ordinary object under `vm/` is made by a constructor that states what it is | 280 | 1,000 | S2a-2 | `#11-vm-ordinary-object-construction-states-its-kind` |
 
@@ -130,7 +130,7 @@ keys mark U+0000, with unreadable keys reported as errors (#1317, `e2e2d48d3`).
 | B × F | an unknown interface identifier decodes (the codec does not know interfaces) and fails at deserialize (HTML §2.7.7 step 23.2); a `Field::Secret` (NEW) field has its own tag so storage can find it without knowing interfaces |
 | B × G | the bytes carry a version; the column changes from TEXT to BLOB and no code reads the old form (§4.4) |
 | C × D | in-line key errors stay synchronous: the record exists before the request does, so §4.5 step 11 runs on it in the native call. §7.4 runs getters only through the VM source; the record source runs none |
-| C × E | key extraction and injection run on the record and allocate nothing in the VM; the VM source of §7.4 keeps every value it read rooted until the conversion returns |
+| C × E | key extraction and injection run on the record and allocate nothing in the VM; the VM source of §7.4 keeps every object it read rooted until the conversion returns |
 | C × F | a Blob's `size` / `type` are read from the platform node's fields by name (§4.3) |
 | C × G | `KeyPathValue` and both its readers are deleted in S2b; one definition of "own property of a clone" remains |
 | D × E | a getter can drop the last reference to a later source: the key snapshot and Map / Set snapshots are rooted before the first Get |
@@ -620,12 +620,12 @@ pub enum Converted { Key(IdbKey), InvalidValue, InvalidType }   // (NEW)
   trait that only the clone sources implement, `present_indices(array)` (NEW), gives it the indices, so a sparse
   Array costs its entries and not its length.
 - *Lists.* A list key path converts its results as one Array does its entries: one `seen` for all, and one level of
-  depth, so one Array found at two paths is "invalid value". `convert` does this today for the VM reader only;
-  `JsonReader` has no identity, so index keys change in two steps (§5.2, §5.4).
-- *Roots.* The VM source holds one stack scope and pushes the input and every value `get_index` returns, so an Array in `seen`
+  depth, so one Array found at two paths is "invalid value". Index keys follow only with S2b: JSON holds two nodes
+  for one Array found twice (§5.4).
+- *Roots.* The VM source holds one stack scope and pushes the input and every object `get_index` returns, so an Array in `seen`
   cannot be collected and have its id reused before the conversion returns.
 - *KEY and S2b.* KEY writes the function and the VM source, removes the branches of `js_to_idb_key`, and deletes
-  `convert` from `key_path.rs`: the two readers that live until S2b implement `KeySource`; `JsonReader`, which has no identity today, takes the
+  `convert` from `key_path.rs`: the two readers that live until S2b become sources through one adapter; `JsonReader`, which has no identity today, takes the
   address of the JSON node as `Id`.
   `KeyPathEval::Unsupported` and `holds_date` lose their only producer and go in KEY. S2b writes the record
   source (`Id` = `NodeId`) and deletes the two readers. A list key path's results and the derived `length`,
@@ -942,6 +942,8 @@ None is a change this program makes unless the row says so.
 | where a message is deserialized | `structuredClone` and the same-window `postMessage` deserialize at the call, where §2.7.9 and HTML §9.3.3 do it in the posted task, in the target realm; with one realm per VM a page cannot tell | VM-defined |
 | QuotaExceededError | its own interface in Web IDL §2.8.3; the VM builds it as a DOMException and S2a-2 clones it as one | `#11-quotaexceedederror-interface` |
 | %Object.prototype% | exempt from step 24 and serialized by step 25; the VM's is an `Ordinary`, so it is | as specified |
+| a `-0` key | read back from the store as `0`: the bytes hold one zero, as §2.4 compares the two as equal, where §7.3 gives a Number equal to the key's value, sign included | defect, older than this program; not changed |
+| a hole in a multiEntry Array (§7.4 multiEntry step 1.5.1 is a plain Get) | skipped: the user agent defines the clone's realm (§4.5 step 9), here one whose `Array.prototype` has no elements | VM-defined |
 | list and empty key paths (§7.1 evaluate steps 1, 2) | read on the record like any other; a store with a key generator has neither, so injection sees one non-empty string | as specified |
 | HTML §2.7.4 steps 14.1, 14.2.5, 20.1, 20.4; §2.7.7 steps 4, 13, 14, 16 | nothing in the VM is shared, resizable, detachable as a platform object, or restricted to an agent cluster | vacuous |
 
@@ -1018,20 +1020,21 @@ None is a change this program makes unless the row says so.
 
 - **Scope.** `crates/dom/elidex-indexeddb/src/key.rs` (`Binary`, UTF-16 strings, bytes of §4.6); `key_convert.rs`
   (NEW: `KeySource`, `convert_value_to_key`, the multiEntry form); `key_path.rs` (`convert` and its helpers
-  deleted, the two readers implement `KeySource`); `put_key.rs` (`holds_date` deleted); the tests of
+  deleted; the two `KeyPathValue` readers are read through one private adapter that implements `KeySource`, and both go
+  in S2b); `put_key.rs` (`holds_date` deleted); `backend.rs` (`next_auto_key` gives the Number, so injection needs no JSON
+  form of a key) and `util.rs` (`idb_key_to_json` deleted); `vm/host/text_encoding.rs` (its buffer read is shared); the tests of
   `cursor_checks.rs` (`Unsupported`) and `vm/tests/tests_indexeddb_key_path.rs` (the binary, surrogate and
   multiEntry rows change);
   `vm/host/indexeddb/value.rs` (the VM source, `js_to_idb_key`, `idb_key_to_js`); the sites that build or read
   `IdbKey::String` (`git grep -n 'IdbKey::String' -- crates | grep -v tests | wc -l` → 31 sites, verified
   2026-12-25).
-- **Lines.** 360 added (key type and bytes 100, the algorithm 110, the VM source 60, the two readers as sources 30,
-  key to value 25, string sites 35); 200 deleted (the branches of `js_to_idb_key` 70, `convert` and its helpers
-  100, `Unsupported` and `holds_date` with their rows 30).
+- **Lines.** About 480 added and 300 deleted (as written; the estimate was 360 and 200).
 - **Acceptance, with today's result** (Appendix A, keys). The first row of that table passes every explicit
   operation and reads back as a Date or an ArrayBuffer. A key string with an unpaired surrogate is a key. An
   invalid Date and a detached buffer stay `DataError`. `[a, a]`, one Array twice in a key array, is accepted today
-  and is `DataError` after (step 2); `[[1], [1]]`, two equal Arrays, stays a key. An index with key path `['a', 'a']` over `{a: [1]}`
-  has an entry today and none after. A key array whose getters log
+  and is `DataError` after (step 2); `[[1], [1]]`, two equal Arrays, stays a key. `extract_key` with the
+  list path `['a', 'a']` over `{a: [1]}` gives a key today and "invalid" after: a row of the crate's own table, as
+  `createIndex` and `createObjectStore` refuse a list of paths (`#11-idb-compound-index-keypath`). A key array whose getters log
   gives the same log before and after, also when a getter shortens the array; a getter that throws leaves `put`
   with the value it threw, and a 65-deep array is `DataError` before any element of the innermost is read.
   Backend: the key table test of the U+0000 PR extended with binary keys holding 0x00 and 0xFF, alone and in
@@ -1135,12 +1138,13 @@ None is a change this program makes unless the row says so.
   cursor values 70); 610 deleted.
 - **Deletes.** `reject_non_json_storable`, `reject_unstorable`, `clone_for_storage`, `clone_to_json`, `json_to_js`,
   `JsCloneValue`; `KeyPathValue`, `JsonReader`, `storage_can_inject`, the `Option` in `CheckedPutKey`;
-  `inject_key_into_value`, `set_path`, `parse_stored_value`, `idb_key_to_json`; `stringify_data_graph` and the
+  `CloneSource` (one source is left that needs it: the record); `inject_key_into_value`, `set_path`,
+  `parse_stored_value`; `stringify_data_graph` and the
   `DataGraph` mode of `vm/natives_json/stringify.rs`, whose only caller is `clone_to_json`.
 - **Acceptance, with today's result** (Appendix A, values). Every row marked S2b is stored and read back equal, in a
   store without and with an index; a Blob row reads `size` and `type` through a key path. Keys: in-line and index key
   paths yielding Date, a buffer, a view, Infinity; a multiEntry index over an Array with a hole, a non-key and a
-  repeat; an index with key path `['a', 'b']` where `a` and `b` are one Array (an entry today, none after). Injection:
+  repeat; an index on `x` over `{x: [a, a]}` with one Array `a` twice (an entry today, none after). Injection:
   a generated key into an Array's named property; through one and through two missing hops under a plain object; `{id:
   undefined}` with key path `id`; an Error with key path `message` and one with key path `name`, each with an index on
   that path (the index has the Number, the value read back has the message `"7"`, or the name `Error` and no own
@@ -1260,7 +1264,8 @@ window arrives as a string. Each child sends or keeps the string-table form; the
 
 | Slot | Why deferred | Trigger | Re-eval |
 |---|---|---|---|
-| `#11-idb-structured-clone-storage`, `#11-idb-binary-key` | closed by S2b (the second in part by KEY) | S2b | 2027-01-31 |
+| `#11-idb-binary-key` | closed by KEY | KEY | 2027-01-31 |
+| `#11-idb-structured-clone-storage` | closed by S2b; from KEY's landing it also holds the in-line and index keys of type Date and binary | S2b | 2027-01-31 |
 | `#11-structured-clone-error-record-fidelity` | closed by S2a-1, whose rewrite of the Error branch is its trigger (§4.1, §5.3) | S2a-1 | 2027-01-31 |
 | `#11-structured-clone-ordinary-platform-objects`, `#11-domrect-serializable`, `#11-imagedata-serializable`, `#11-domexception-serializable` | closed by S2a-2, with the kind | S2a-2 | 2027-01-31 |
 | `#11-vm-ordinary-object-construction-states-its-kind` (Owner CI/tools) | P0: wide, meets every lane that edits `vm/`, and its form is shared with the native-construct work; until it lands a new class-d interface that omits the kind is caught by nothing (§4.2) | S2a-2 landed | 2027-02-28 |
