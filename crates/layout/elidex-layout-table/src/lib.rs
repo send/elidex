@@ -319,7 +319,6 @@ pub fn layout_table(
 
     // Layout top captions (only in the first fragment).
     // CSS 2.1 §17.4.1: captions are rendered before/after the table grid.
-    // In continuation fragments, captions are omitted.
     let mut caption_top_height = 0.0;
     if !is_continuation {
         for &cap in &captions_top {
@@ -869,9 +868,10 @@ pub fn layout_table(
     // Advance cursor past the table rows.
     cursor += table_content_height_from_rows;
 
-    // Layout bottom captions after table rows (only in the last fragment or unfragmented).
+    // Layout bottom captions after table rows, in the last fragment. One that does not fit
+    // below the rows there stays in it (`#11-resumed-flex-grid-table-one-row-per-fragment`).
     let mut caption_bottom_height = 0.0;
-    if result_break_token.is_none() && !is_continuation {
+    if result_break_token.is_none() {
         for &cap in &captions_bottom {
             let extent = layout_caption(
                 dom,

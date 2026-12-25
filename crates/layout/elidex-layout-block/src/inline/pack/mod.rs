@@ -617,6 +617,7 @@ impl LinePacker {
                     line.trimmed,
                     seg_line_advance,
                     run.entity,
+                    run.box_element,
                     line_limit(&line),
                     contributes_content,
                     FlowMember::Text(shown),
@@ -682,6 +683,7 @@ impl LinePacker {
                     *inline_size,
                     *block_size,
                     *entity,
+                    *entity,
                     containing_inline_size,
                     true,
                     if *positioned {
@@ -730,6 +732,7 @@ impl LinePacker {
         trimmed_width: f32,
         block_advance: f32,
         entity: Entity,
+        box_element: Entity,
         containing_inline_size: f32,
         contributes_content: bool,
         member: FlowMember<'_>,
@@ -753,11 +756,11 @@ impl LinePacker {
         }
         self.current_line_last_hang += (full_width - trimmed_width).max(0.0);
 
-        if entity != self.parent_entity {
+        if box_element != self.parent_entity {
             // Collect tentatively for the current line; flush_line commits these into
             // entity_bounds only if the line has rendered content (else discards them).
             self.current_line_entity_rects.push((
-                entity,
+                box_element,
                 InlineLineRect {
                     ordinal: self.line_boxes.len(),
                     inline_start: seg_inline_start.min(self.current_inline),

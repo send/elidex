@@ -52,10 +52,11 @@ pub(crate) fn layout_lines(
     algo::layout_items_cross(dom, items, ctx, env);
 
     // Read baselines from children after cross-size layout.
-    baseline::read_item_baselines(dom, items, ctx);
+    baseline::read_item_baselines(dom, items, ctx.horizontal);
 
     let line_baselines = baseline::compute_line_baselines(items, &line_ranges, ctx.horizontal);
-    let mut line_cross_sizes = algo::compute_line_cross_sizes(items, &line_ranges, &line_baselines);
+    let mut line_cross_sizes =
+        algo::compute_line_cross_sizes(items, &line_ranges, &line_baselines, ctx.horizontal);
     for (strut, &line) in struts.iter().zip(&strut_lines) {
         line_cross_sizes[line] = line_cross_sizes[line].max(strut.size);
     }

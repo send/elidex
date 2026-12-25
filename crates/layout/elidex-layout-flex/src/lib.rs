@@ -178,7 +178,8 @@ pub(crate) struct FlexItem {
     pub(crate) cross_is_own_inline: bool,
     /// Whether the item's cross-size dimension is `auto` (stretch only applies when true).
     pub(crate) cross_size_auto: bool,
-    /// A definite preferred content size lets the cross pass skip measurement.
+    /// A definite preferred content size lets the cross pass skip the measurement of an item
+    /// whose baseline is not used.
     pub(crate) preferred_cross: Option<f32>,
     /// Minimum content size on the main axis (from min-width/min-height).
     pub(crate) min_main: f32,
@@ -208,6 +209,17 @@ impl FlexItem {
     fn stretches(&self) -> bool {
         matches!(self.align, AlignItems::Normal | AlignItems::Stretch)
             && self.cross_size_auto
+            && !self.margin_cross_start_auto
+            && !self.margin_cross_end_auto
+    }
+
+    /// Whether the item is aligned by its baseline in its line (CSS Flexbox 1 §9.4, §9.6): not
+    /// in a column, whose cross axis is not the block axis here, and not with an `auto` cross
+    /// margin, which takes the free space first. Everything that reads or needs the baseline
+    /// of an item asks this.
+    pub(crate) fn aligns_by_baseline(&self, horizontal: bool) -> bool {
+        horizontal
+            && self.align == AlignItems::Baseline
             && !self.margin_cross_start_auto
             && !self.margin_cross_end_auto
     }

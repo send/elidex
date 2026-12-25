@@ -45,7 +45,8 @@ pub(in crate::inline) struct EntityBounds {
 ///
 /// Each entity that has a `ComputedStyle` (i.e. is an element, not a text node)
 /// and was tracked during line packing receives a `LayoutBox` with its
-/// bounding rectangle in layout coordinates.
+/// bounding rectangle in layout coordinates. An element with `display: contents` is not
+/// tracked: its text counts for the element around it (`StyledRun::box_element`).
 ///
 /// Every pass writes the boxes anew: what is shifted after the inline layout (by
 /// `vertical-align` in a cell, a relative offset or a column) is shifted from here again.

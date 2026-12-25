@@ -279,7 +279,7 @@ pub fn layout_inline_context_fragmented(
             .is_some_and(|p| p.contains(parent_entity, items[index].source().0, start));
         if skipped {
             if let InlineItem::Text(run) = &items[index] {
-                begun.insert(run.entity);
+                begun.insert(run.box_element);
             }
         }
         !skipped

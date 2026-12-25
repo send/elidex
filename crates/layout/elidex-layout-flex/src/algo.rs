@@ -97,8 +97,8 @@ pub(crate) fn build_line_ranges(
 // Each flex item is laid out up to 3 times (collect_flex_items for content
 // sizing, layout_items_cross for cross-size, position_items for final
 // placement), and once more for the cross size if the container has a collapsed item.
-// Items with explicit cross sizes skip the layout call here,
-// reducing redundant work for deep subtrees.
+// Items with explicit cross sizes skip the layout call here, reducing redundant work for
+// deep subtrees, unless their baseline is used.
 pub(crate) fn layout_items_cross(
     dom: &mut EcsDom,
     items: &mut [FlexItem],
@@ -106,10 +106,25 @@ pub(crate) fn layout_items_cross(
     env: &LayoutEnv<'_>,
 ) {
     for item in items.iter_mut() {
-        // Optimization: skip layout if the item has an explicit cross size.
-        // The cross size is known without layout, avoiding a redundant pass.
+        // An explicit cross size is known without layout. The baseline is not (CSS Flexbox 1
+        // §9.4): a probe with the input of the definitive layout gives it before the lines
+        // are sized.
         if let Some(explicit_cross) = item.preferred_cross {
             item.final_cross = explicit_cross + item.pb_cross;
+            if item.aligns_by_baseline(ctx.horizontal) {
+                let probe = LayoutEnv {
+                    is_probe: true,
+                    ..*env
+                };
+                relayout_item_at_position(
+                    dom,
+                    item,
+                    ctx,
+                    Point::ZERO,
+                    EdgeSizes::default(),
+                    &probe,
+                );
+            }
             continue;
         }
         let child_containing = if ctx.horizontal {
@@ -159,6 +174,7 @@ pub(crate) fn compute_line_cross_sizes(
     items: &[FlexItem],
     line_ranges: &[(usize, usize)],
     line_baselines: &[f32],
+    horizontal: bool,
 ) -> Vec<f32> {
     line_ranges
         .iter()
@@ -176,11 +192,7 @@ pub(crate) fn compute_line_cross_sizes(
             // the tallest baseline-above and tallest baseline-below portions.
             let baseline_below = items[s..e]
                 .iter()
-                .filter(|i| {
-                    i.align == AlignItems::Baseline
-                        && !i.margin_cross_start_auto
-                        && !i.margin_cross_end_auto
-                })
+                .filter(|i| i.aligns_by_baseline(horizontal))
                 .map(|i| (i.final_cross + i.margin_cross) - i.baseline_or_synthesized())
                 .fold(0.0_f32, f32::max);
             normal_max.max(line_bl + baseline_below)
@@ -237,7 +249,7 @@ fn cross_align_offset(
     };
     match item.align {
         AlignItems::Center => (line_cross - item_outer_cross) / 2.0,
-        AlignItems::Baseline if ctx.horizontal => {
+        _ if item.aligns_by_baseline(ctx.horizontal) => {
             // CSS Flexbox §9.4: align item's baseline with the line's max baseline.
             (line_max_baseline - item.baseline_or_synthesized()).max(0.0)
         }
@@ -246,7 +258,7 @@ fn cross_align_offset(
     }
 }
 
-/// Dispatch the definitive item from its margin-box origin (Flexbox §9.8).
+/// Dispatch the item with its used sizes from its margin-box origin (Flexbox §9.8).
 fn relayout_item_at_position(
     dom: &mut EcsDom,
     item: &FlexItem,
