@@ -3,18 +3,19 @@
 //!
 //! A page is `css{child}{child}`, with [`SHORT`] for what pages share. An element that starts
 //! with `*` is shown, `T` is a block with one line of text, 20px high, and an element that
-//! starts with `SPAN2;` has `rowspan="2"`.
+//! starts with `SPAN2;` has `rowspan="2"`. One that starts with `IMAGE;` is an image, 60px by 40px.
 
 use super::column_flex_cross::{Page, VIEWPORT};
 use super::*;
 use std::fmt::Write as _;
 
-const SHORT: [(&str, &str); 16] = [
+const SHORT: [(&str, &str); 17] = [
     // An item whose height, 300px, comes from the flexing of a column with a minimum height.
     (
         "GROWN;",
         "display:flex;flex-direction:column;min-height:300px{flex:1 0 auto;width:100px;",
     ),
+    ("COLUMN;", "display:flex;flex-direction:column;"),
     // A box whose own minimum raises its height to 300px.
     ("RAISED;", "position:absolute;width:100px;min-height:300px;"),
     // Items of a centre row have the height of their content.
@@ -52,6 +53,9 @@ fn add<'a>(page: &mut Page, parent: Entity, source: &'a str, shown: &mut Vec<Ent
     let (spans, css) = css
         .strip_prefix("SPAN2;")
         .map_or((false, css), |css| (true, css));
+    let (is_image, css) = css
+        .strip_prefix("IMAGE;")
+        .map_or((false, css), |css| (true, css));
     let node = match css {
         "T" => {
             let node = page.add(parent, "");
@@ -65,6 +69,14 @@ fn add<'a>(page: &mut Page, parent: Entity, source: &'a str, shown: &mut Vec<Ent
     };
     if spans {
         page.dom.set_attribute(node, "rowspan", "2");
+    }
+    if is_image {
+        let image = elidex_ecs::ImageData {
+            width: 60,
+            height: 40,
+            pixels: vec![0; 9600].into(),
+        };
+        page.dom.world_mut().insert_one(node, image).unwrap();
     }
     if is_shown {
         shown.push(node);
@@ -352,6 +364,145 @@ fn columns_fill_a_set_height() {
                 [120., 50., 180.],
                 [120., 50., 20.],
             ],
+        ),
+    ]);
+}
+
+/// CSS Flexbox 1 §9.8: the height of a column's item is definite if the height of the column is
+/// (item 1) or if the item's flex basis is (item 2). If not, a percentage of it is `auto`.
+#[test]
+fn percentage_in_a_content_sized_column_item() {
+    check_boxes(&[
+        (
+            "the height of the content",
+            "COLUMN;width:100px{{*height:50%{T}}}",
+            &[[0., 100., 20.]],
+        ),
+        (
+            "a column with a height",
+            "COLUMN;width:100px;height:100px{{*height:50%{T}}}",
+            &[[0., 100., 10.]],
+        ),
+        (
+            "a flex basis",
+            "COLUMN;width:100px{flex:0 0 60px{*height:50%{T}}}",
+            &[[0., 100., 30.]],
+        ),
+        (
+            "a flex basis that shrinks to the content",
+            "COLUMN;width:100px{*flex-basis:40px{*height:50%{T}}}",
+            &[[0., 100., 20.], [0., 100., 10.]],
+        ),
+        (
+            "a stated height",
+            "COLUMN;width:100px{height:40px{*height:25%{T}}}",
+            &[[0., 100., 10.]],
+        ),
+        (
+            "a vertical item, whose height is its inline size",
+            "COLUMN;width:100px{writing-mode:vertical-rl;min-height:20px;max-height:20px\
+             {*height:50%;width:20px}}",
+            &[[0., 20., 10.]],
+        ),
+        (
+            "an item stretched in a row",
+            "display:flex;width:100px{width:100px{*height:50%{T}}}",
+            &[[0., 100., 10.]],
+        ),
+    ]);
+}
+
+/// The item is a container itself: its height is no reference for its own items either.
+#[test]
+fn percentage_in_a_nested_column() {
+    check_boxes(&[
+        (
+            "the height of the content",
+            "COLUMN;width:100px{COLUMN;{{*height:50%{T}}}}",
+            &[[0., 100., 20.]],
+        ),
+        (
+            "an outer column with a height",
+            "COLUMN;width:100px;height:100px{COLUMN;{{*height:50%{T}}}}",
+            &[[0., 100., 10.]],
+        ),
+    ]);
+}
+
+/// CSS Gaps 1 §2.3: a cyclic percentage is zero in a flex container.
+#[test]
+fn cyclic_row_gap_is_zero() {
+    check_boxes(&[
+        (
+            "a grown item of a column without a height",
+            "GROWN;COLUMN;row-gap:10%{*T}{*T}",
+            &[[0., 100., 20.], [20., 100., 20.]],
+        ),
+        (
+            "a grown item of a column with a height",
+            "COLUMN;height:300px{flex:1 0 auto;width:100px;COLUMN;row-gap:10%{*T}{*T}}",
+            &[[0., 100., 20.], [50., 100., 20.]],
+        ),
+    ]);
+}
+
+/// CSS 2 §10.5: the percentage of an absolutely positioned box is that of the padding box, whose
+/// height is always known.
+#[test]
+fn percentage_of_a_positioned_box_in_a_column_item() {
+    check_boxes(&[(
+        "the height of the content",
+        "COLUMN;width:100px{position:relative{T}\
+         {*position:absolute;top:0;width:10px;height:50%}}",
+        &[[0., 10., 10.]],
+    )]);
+}
+
+/// An `auto` height gives an image its natural size.
+#[test]
+fn percentage_height_of_an_image_in_a_column_item() {
+    let natural: &[_] = &[[0., 60., 40.]];
+    check_boxes(&[
+        (
+            "in a block",
+            "COLUMN;width:100px{{*IMAGE;height:50%}}",
+            natural,
+        ),
+        (
+            "in a row",
+            "COLUMN;width:100px{display:flex{*IMAGE;flex:none;height:50%}}",
+            natural,
+        ),
+        (
+            "stretched in a row, whose line is 80px high",
+            "COLUMN;width:100px{display:flex{*IMAGE;flex:none;width:60px}{width:10px;height:80px}}",
+            &[[0., 60., 80.]],
+        ),
+        (
+            "in a column with a height",
+            "COLUMN;width:100px;height:100px{{*IMAGE;height:50%}}",
+            &[[0., 30., 20.]],
+        ),
+    ]);
+}
+
+/// The columns of a grid are measured in a height that a parent set, and not in the height of
+/// the content.
+#[test]
+fn columns_of_a_grid_in_a_block() {
+    const GRID: &str = "{*display:grid;grid-template-columns:auto;justify-content:start\
+                        {*writing-mode:vertical-rlFIVECHIPS}}";
+    let [grown, centred] = ["GROWN;", "CENTRE{width:100px"].map(|block| format!("{block}{GRID}"));
+    check_boxes(&[
+        (
+            "a grown item of a column",
+            grown.as_str(),
+            &[[0., 100., 100.], [0., 20., 100.]],
+        ),
+        (
+            "an item of a centre row",
+            centred.as_str(),
+            &[[0., 100., 100.], [0., 100., 100.]],
         ),
     ]);
 }

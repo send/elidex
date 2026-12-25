@@ -275,8 +275,8 @@ fn columns_of_a_vertical_grid_are_counted_by_its_height() {
     );
 }
 
-/// Row 57 of the plan: an item of a column that is at least 300px high. Its content is measured
-/// without its limits, which still decide the number of rows there.
+/// Row 57 of the plan: an item of a column that is at least 300px high. The 300px are no definite
+/// size (CSS Flexbox 1 §9.8), so the limits of the grid decide the number of rows.
 #[test]
 fn repetitions_in_a_flexed_grid() {
     const GROWN: &str = "GROWN;GRID;repeat(auto-fill,20px)";
@@ -288,15 +288,14 @@ fn repetitions_in_a_flexed_grid() {
         "",
     ]
     .map(page);
-    let fifteen: &[_] = &[[280., 20.]];
     check_block(&[
         (
             "sixteen rows fulfil the minimum",
             fulfilled.as_str(),
             &[[300., 20.]],
         ),
-        ("a minimum, grown", grown.as_str(), fifteen),
-        ("a maximum, grown", cut.as_str(), fifteen),
-        ("no limits, grown", free.as_str(), fifteen),
+        ("a minimum, grown", grown.as_str(), &[[80., 20.]]),
+        ("a maximum, grown", cut.as_str(), &[[280., 20.]]),
+        ("no limits, grown", free.as_str(), &[[0., 20.]]),
     ]);
 }
