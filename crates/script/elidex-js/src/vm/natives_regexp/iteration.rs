@@ -108,8 +108,9 @@ pub(in crate::vm) fn next(
     // A recursive next can exhaust the iterator and release its reference.
     ctx.vm.stack.push(JsValue::Object(search.id));
     let result = exec(ctx, search, &state.subject)?;
+    let value = result.map_or(JsValue::Undefined, JsValue::Object);
+    ctx.vm.stack.push(value);
     if let Some(obj) = result.filter(|_| search.global) {
-        ctx.vm.stack.push(JsValue::Object(obj));
         let matched = match_string(ctx, obj)?;
         if ctx.get_u16(matched).is_empty() {
             advance(ctx, search, &state.subject)?;
@@ -117,7 +118,6 @@ pub(in crate::vm) fn next(
     } else {
         ctx.get_object_mut(id).kind = ObjectKind::RegExpStringIterator(None);
     }
-    let value = result.map_or(JsValue::Undefined, JsValue::Object);
     Ok(JsValue::Object(
         ctx.vm.create_iter_result(value, result.is_none()),
     ))
