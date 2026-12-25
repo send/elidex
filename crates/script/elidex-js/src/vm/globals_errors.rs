@@ -5,9 +5,9 @@
 //! `AggregateError`) and their shared / own prototypes live here.
 
 use super::natives::{
-    native_aggregate_error_constructor, native_error_constructor, native_range_error_constructor,
-    native_reference_error_constructor, native_syntax_error_constructor,
-    native_type_error_constructor, native_uri_error_constructor,
+    native_aggregate_error_constructor, native_error_constructor, native_error_is_error,
+    native_range_error_constructor, native_reference_error_constructor,
+    native_syntax_error_constructor, native_type_error_constructor, native_uri_error_constructor,
 };
 use super::shape::{self, PropertyAttrs};
 #[cfg(feature = "engine")]
@@ -84,6 +84,16 @@ impl VmInner {
                 PropertyValue::Data(JsValue::Object(error_proto)),
                 PropertyAttrs::BUILTIN,
             );
+            if name == "Error" {
+                let is_error = self.create_native_with_arity("isError", native_error_is_error, 1);
+                let is_error_key = PropertyKey::String(self.strings.intern("isError"));
+                self.define_shaped_property(
+                    fn_id,
+                    is_error_key,
+                    PropertyValue::Data(JsValue::Object(is_error)),
+                    PropertyAttrs::METHOD,
+                );
+            }
             let name_id = self.strings.intern(name);
             self.define_global_property(
                 name_id,
