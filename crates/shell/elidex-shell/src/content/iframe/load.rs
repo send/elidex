@@ -10,6 +10,7 @@ use super::types::{
     BrowserToIframe, IframeEntry, IframeHandle, IframeLoadContext, IframeToBrowser,
     InProcessIframe, OutOfProcessIframe,
 };
+use crate::pipeline::error_document::{error_document, NavigableFacts};
 
 // ---------------------------------------------------------------------------
 // Public loading entry point
@@ -418,12 +419,11 @@ fn error_entry(
     ctx: &IframeLoadContext<'_>,
 ) -> IframeEntry {
     make_in_process_entry(error_document(
-        crate::PreEvalFrameInputs {
+        NavigableFacts {
             sandbox_flags,
             credentialless: iframe_data.credentialless,
             iframe_depth: ctx.depth,
             referrer: same_origin_referrer(referrer_policy, ctx),
-            parent_origin: ctx.parent_origin.clone(),
         },
         ctx.font_db.clone(),
         ctx.network_handle.clone(),
@@ -437,45 +437,6 @@ fn error_entry(
         ctx.device_facts,
         ctx.activation,
     ))
-}
-
-/// Build the document a frame shows when its navigation has no document to load:
-/// no response, or a response that refuses framing (HTML §7.4.5).
-///
-/// It is empty, has a new opaque origin (HTML §7.5.7 step 1) and no URL. `frame`
-/// gives the facts of the frame, which outlive the document; its `parent_origin`
-/// is not used here.
-#[allow(clippy::too_many_arguments)] // The build inputs of `build_pipeline_interactive_shared`.
-pub(super) fn error_document(
-    frame: crate::PreEvalFrameInputs,
-    font_db: std::sync::Arc<elidex_text::FontDatabase>,
-    network_handle: std::rc::Rc<elidex_net::broker::NetworkHandle>,
-    registry: std::sync::Arc<elidex_plugin::CssPropertyRegistry>,
-    cookie_jar: Option<std::sync::Arc<elidex_net::CookieJar>>,
-    viewport: elidex_plugin::Size,
-    device_facts: crate::ipc::DeviceFacts,
-    activation: crate::DocumentActivation,
-) -> crate::PipelineResult {
-    crate::build_pipeline_interactive_shared(
-        "",
-        None,
-        font_db,
-        network_handle,
-        registry,
-        cookie_jar,
-        // Nothing else has this origin, so there is no stored data to share.
-        None,
-        viewport,
-        device_facts,
-        activation,
-        Some(crate::PreEvalFrameState {
-            origin: SecurityOrigin::opaque(),
-            sandbox_flags: frame.sandbox_flags,
-            iframe_depth: frame.iframe_depth,
-            credentialless: frame.credentialless,
-            referrer: frame.referrer,
-        }),
-    )
 }
 
 // ---------------------------------------------------------------------------
