@@ -423,36 +423,29 @@ fn forin_of_heads_share_the_assignment_admissibility_gate() {
 // was falsified by the next round.  `#11-vm-element-access-base-rooting` is
 // subsumed by it.
 
-/// ⚠ CARVED: `#11-vm-topropertykey-symbol-from-toprimitive`.
-///
-/// ECMA-262 §7.1.20 ToPropertyKey step 1 does `ToPrimitive(arg, string)` and
-/// step 2 returns the **result** when it is a Symbol. Every implementation in
-/// the crate tests the *argument* instead and sends everything else to
-/// `to_string`, which rejects a Symbol — so a key object whose `@@toPrimitive`
-/// yields a Symbol throws where the spec keys on that Symbol.
-///
-/// "Every implementation" is literal, and is why this is not a one-helper fix:
-/// §7.1.20 is open-coded **8 times** — two named helpers (`VmInner::make_property_key`,
-/// `natives_object::to_property_key`) and six inline copies (`get_element`'s
-/// symbol fast path, its two primitive-receiver paths, `set_element`'s symbol
-/// fast path and its primitive-wrapper path, and `Object.defineProperty`).
-/// `make_property_key` has 6 callers, but `get_element` and `set_element` — the
-/// plain `o[k]` read and write — are **not** among them. So the unit of work is
-/// "collapse the 8 onto one canonical implementation, then fix it", not "patch
-/// the helper", and certainly not "special-case this slice's opcode".
+/// ECMA-262 §7.1.21 step 2 preserves a Symbol returned by ToPrimitive.
 #[test]
-fn symbol_from_toprimitive_key_throws_known_divergence() {
-    let src = |expr: &str| {
-        format!(
-            "var s=Symbol(); var k={{[Symbol.toPrimitive](){{return s}}}}; \
-             var o={{}}; o[s]=1; {expr}"
-        )
-    };
-    // Spec: updates `o[s]` to 3.  Current: TypeError from `to_string`.
-    eval_throws(&src("o[k]+=2"));
-    // The plain read diverges identically — this is not specific to compound
-    // assignment, which is why it is carved rather than patched here.
-    eval_throws(&src("o[k]"));
+fn property_key_symbol_from_primitive() {
+    assert!(eval_bool(
+        "var s=Symbol(), k={[Symbol.toPrimitive](){return s}}, o={};
+         o[k]=1; o[k]+=2; o[k]===3 && o[s]===3"
+    ));
+}
+
+#[test]
+fn property_key_symbol_descriptor() {
+    assert_eq!(
+        eval_number(
+            "var s=Symbol(), k={[Symbol.toPrimitive](){return s}};
+                     Object.getOwnPropertyDescriptor({[s]:1},k).value"
+        ),
+        1.0
+    );
+}
+
+#[test]
+fn property_key_assign_string_indices() {
+    assert_eq!(eval_string("Object.assign({},'ab')[1]"), "b");
 }
 
 /// Targets with no store yet. Each throws where it is evaluated, rather than
