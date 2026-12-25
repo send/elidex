@@ -10,27 +10,8 @@ use super::coerce_ops::{op_bitnot, op_neg, op_not, op_pos, op_void, BitwiseOp, N
 use super::dispatch_iter::{CloseCompletion, DelegateStep};
 use super::frame::{FrameKind, HandlerEntry};
 use super::global_env::GlobalReference;
-use super::ops::{parse_array_index_u16, try_as_array_index};
-use super::value::{
-    FrameCompletion, GeneratorStatus, JsValue, ObjectId, ObjectKind, PropertyKey, VmError,
-};
+use super::value::{FrameCompletion, GeneratorStatus, JsValue, VmError};
 use super::VmInner;
-
-/// ECMA-262 §13.5.1.2 Runtime Semantics: Evaluation, `UnaryExpression : delete
-/// UnaryExpression` step 4.f: strict-mode TypeError message when `[[Delete]]`
-/// returns `false`.
-const NON_CONFIGURABLE_DELETE_MSG: &str = "Cannot delete property: property is not configurable";
-
-/// ECMA-262 §13.5.1.2 `UnaryExpression : delete UnaryExpression` step 4.c
-/// `? ToObject(ref.[[Base]])`.  Null/undefined throw TypeError (via ToObject);
-/// other primitives are boxed to their wrapper so their `[[Delete]]` applies to
-/// the (temporary) wrapper.
-fn resolve_delete_base(vm: &mut VmInner, obj: JsValue) -> Result<super::value::ObjectId, VmError> {
-    match obj {
-        JsValue::Object(id) => Ok(id),
-        _ => super::coerce::to_object(vm, obj),
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Main dispatch loop
@@ -624,69 +605,16 @@ impl VmInner {
                 Op::DeleteProp => {
                     let name_idx = self.read_u32_op();
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                    let pk = PropertyKey::String(name_id);
                     let obj_val = self.pop()?;
-                    let id = match resolve_delete_base(self, obj_val) {
-                        Ok(id) => id,
-                        Err(e) => {
-                            self.throw_error(e, entry_frame_depth)?;
-                            continue;
-                        }
-                    };
-                    match self.try_delete_property(id, pk) {
-                        Ok(true) => self.stack.push(JsValue::Boolean(true)),
-                        // §13.5.1.2 step 4.f: `delete` operator throws
-                        // TypeError in strict mode when [[Delete]] returns
-                        // false.  All code is strict, so we always throw.
-                        Ok(false) => self.throw_error(
-                            VmError::type_error(NON_CONFIGURABLE_DELETE_MSG),
-                            entry_frame_depth,
-                        )?,
-                        Err(e) => self.throw_error(e, entry_frame_depth)?,
+                    if let Err(e) = self.op_delete_prop(obj_val, name_id) {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
                 Op::DeleteElem => {
                     let key = self.pop()?;
                     let obj_val = self.pop()?;
-                    let id = match resolve_delete_base(self, obj_val) {
-                        Ok(id) => id,
-                        Err(e) => {
-                            self.throw_error(e, entry_frame_depth)?;
-                            continue;
-                        }
-                    };
-                    // Resolve array index from Number or String key.
-                    let arr_idx = match key {
-                        JsValue::Number(n) => try_as_array_index(n),
-                        JsValue::String(sid) => parse_array_index_u16(self.strings.get(sid)),
-                        _ => None,
-                    };
-                    // Fast path: array element present → set to Empty.
-                    if let Some(allowed) =
-                        arr_idx.and_then(|idx| self.delete_present_dense(id, idx))
-                    {
-                        if !allowed {
-                            self.throw_error(
-                                VmError::type_error(NON_CONFIGURABLE_DELETE_MSG),
-                                entry_frame_depth,
-                            )?;
-                            continue;
-                        }
-                        self.stack.push(JsValue::Boolean(true));
-                    } else {
-                        match self
-                            .make_property_key(key)
-                            .and_then(|pk| self.try_delete_property(id, pk))
-                        {
-                            Ok(true) => self.stack.push(JsValue::Boolean(true)),
-                            // §13.5.1.2 step 4.f: strict-mode throw when
-                            // [[Delete]] returns false.
-                            Ok(false) => self.throw_error(
-                                VmError::type_error(NON_CONFIGURABLE_DELETE_MSG),
-                                entry_frame_depth,
-                            )?,
-                            Err(e) => self.throw_error(e, entry_frame_depth)?,
-                        }
+                    if let Err(e) = self.op_delete_elem(obj_val, key) {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
 
@@ -885,34 +813,7 @@ impl VmInner {
                 }
 
                 // ── Arguments object ────────────────────────────────
-                Op::CreateArguments => {
-                    let args = self.frames[frame_idx]
-                        .actual_args
-                        .take()
-                        .unwrap_or_default();
-                    let len = args.len();
-                    // GC safety: args (taken from frame) are in a Rust-local Vec.
-                    let saved_gc = self.gc_enabled;
-                    self.gc_enabled = false;
-                    let args_obj = self.alloc_object(super::value::Object {
-                        kind: ObjectKind::Arguments { values: args },
-                        storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
-                        prototype: self.object_prototype,
-                        extensible: true,
-                    });
-                    self.gc_enabled = saved_gc;
-                    // Set the `length` property.
-                    let length_key = PropertyKey::String(self.well_known.length);
-                    #[allow(clippy::cast_precision_loss)]
-                    // arguments.length is non-enumerable (§10.4.4.5).
-                    self.define_shaped_property(
-                        args_obj,
-                        length_key,
-                        super::value::PropertyValue::Data(JsValue::Number(len as f64)),
-                        super::shape::PropertyAttrs::METHOD,
-                    );
-                    self.stack.push(JsValue::Object(args_obj));
-                }
+                Op::CreateArguments => self.op_create_arguments(),
 
                 // ── Stubs for remaining opcodes ─────────────────────
                 Op::TaggedTemplate => {
@@ -976,6 +877,16 @@ impl VmInner {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
+                Op::IteratorSkip => {
+                    if let Err(e) = self.op_iterator_skip() {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
+                Op::RequireObjectCoercible => {
+                    if let Err(e) = super::coerce::require_object_coercible(self.peek()?) {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
                 Op::IteratorRest => {
                     if let Err(e) = self.op_iterator_rest() {
                         self.throw_error(e, entry_frame_depth)?;
@@ -991,14 +902,8 @@ impl VmInner {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
-                Op::DestructureElem | Op::Debugger => {
-                    // Destructuring stubs / no-op instructions.
-                }
-                Op::DefaultIfUndefined | Op::DestructureProp => {
-                    self.read_u32_op();
-                }
-                Op::ObjectRest => {
-                    self.read_u16_op();
+                Op::Debugger => {
+                    // No-op instruction.
                 }
 
                 // ── Class (Step 9 stubs) ────────────────────────────
@@ -1026,57 +931,16 @@ impl VmInner {
                 // violation, propagated and not made catchable.
                 Op::InitializeFields => self.op_initialize_fields()?,
                 Op::SetPrototype | Op::SetLiteralPrototype => {
-                    // Class setup and object initializers both have a fresh,
-                    // extensible receiver that cannot yet be in the parent
-                    // chain. Object.setPrototypeOf needs the full checks.
                     let parent = self.pop()?;
                     let child = self.peek()?;
-                    let JsValue::Object(child_id) = child else {
-                        let e = VmError::type_error("SetPrototype: receiver must be an object");
+                    let literal = op == Op::SetLiteralPrototype;
+                    if let Err(e) = self.op_set_prototype(child, parent, literal) {
                         self.throw_error(e, entry_frame_depth)?;
-                        continue;
-                    };
-                    let new_proto: Option<ObjectId> = match parent {
-                        JsValue::Object(id) => Some(id),
-                        JsValue::Null => None,
-                        // §13.2.5.6 step 7.b leaves the literal unchanged.
-                        _ if op == Op::SetLiteralPrototype => continue,
-                        _ => {
-                            // Spec-aligned class-heritage wording (ECMA-262
-                            // §15.7.14 ClassDefinitionEvaluation step 8.h.ii
-                            // throws TypeError when protoParent,
-                            // `Get(superclass, "prototype")`, is neither an
-                            // Object nor null). Mirrors
-                            // V8 / SpiderMonkey error text for
-                            // `class A extends 1 {}`.
-                            let e = VmError::type_error(
-                                "Class extends value is not a constructor or null",
-                            );
-                            self.throw_error(e, entry_frame_depth)?;
-                            continue;
-                        }
-                    };
-                    self.get_object_mut(child_id).prototype = new_proto;
+                    }
                 }
                 Op::AssertConstructor => {
-                    // `[value -- ]` ECMA-262 §15.7.14 step 8
-                    // ClassDefinitionEvaluation: the heritage value
-                    // must be either `null` (step 8.f — protoParent
-                    // = null, ctorParent = %Function.prototype%)
-                    // or a constructor (step 8.g throws). Other values
-                    // (arrow functions, other primitives, ordinary objects)
-                    // throw TypeError at class-definition time. VM defect (#11-vm-symbol-bigint-class-heritage):
-                    // CallableOnly also rejects Symbol and BigInt as heritage.
-                    // Emitted by `compile_class` for the Expr arm
-                    // BEFORE the prototype splices; the splice phase
-                    // then runtime-branches on Null so the null path
-                    // matches `ClassHeritage::Null`.
                     let value = self.pop()?;
-                    let ok = matches!(value, JsValue::Null)
-                        || matches!(value, JsValue::Object(id) if super::construct_admission::is_constructor(self, id));
-                    if !ok {
-                        let e =
-                            VmError::type_error("Class extends value is not a constructor or null");
+                    if let Err(e) = self.op_assert_constructor(value) {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }

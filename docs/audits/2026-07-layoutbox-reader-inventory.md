@@ -137,7 +137,7 @@ offsetT/L via `offset_from_parent` :384, clientW/H :122/:129, scrollW/H :161/:16
 (`getClientRects` also reads `InlineClientRects` at :219 — the *line* source — making it two-source,
 seed 3. `offsetParent` :108 and `scrollTop/Left` :175/:185 read no `LayoutBox`; not listed.)
 
-### `elidex-a11y` + `elidex-layout` (hit-test) + flex·grid·inline baseline → **C-3c** (6 readers)
+### `elidex-a11y` + `elidex-layout` (hit-test) + flex·grid·inline baseline → **C-3c** (5 store readers, 1 migrated)
 
 | file:line | reader-kind | reads | phase | CLASS | slice |
 |---|---|---|---|---|---|
@@ -145,7 +145,7 @@ seed 3. `offsetParent` :108 and `scrollTop/Left` :175/:185 read no `LayoutBox`; 
 | `elidex-layout/src/hit_test.rs:130` | get<&LayoutBox> → `.border_box()` (+ self-composed transform) | point-in-box hit test; for a broken box (N>1), which is hit in its fragments, the border box for the parts without a recorded column | screen-post-layout | pending-migration | C-3c |
 | `elidex-layout-flex/src/lib.rs:474` | get<&LayoutBox> → `.first_baseline`,`.content.origin.y` | container baseline fallback | **in-layout** | pending-migration | C-3c |
 | `elidex-layout-flex/src/baseline.rs:18` `read_item_baselines` | get<&LayoutBox> → `.padding`,`.border`,`.first_baseline` of the CHILD | per-item baseline offset for `align-items: baseline` | **in-layout** | pending-migration | C-3c |
-| `elidex-layout-grid/src/position.rs:444` | get<&LayoutBox> → `.first_baseline`,`.content.origin.y` | grid baseline fallback | **in-layout** | pending-migration | C-3c |
+| `elidex-layout-grid/src/position.rs` | final `LayoutOutcome.layout_box` → `item_baseline` | grid container baseline after placement | **in-layout** | migrated to producer result | C-3c |
 | `elidex-layout-block/src/inline/pack/mod.rs:613` | get<&LayoutBox> → atomic `.first_baseline`+edges | inline-run baseline from atomic | **in-layout** | pending-migration | C-3c |
 
 ⚠ **`flex/baseline.rs:18` was first classified `producer`** (Codex PR#488 R1) because it lives in a
@@ -156,7 +156,7 @@ would have gone green over a live read that then silently loses item baselines. 
 of this same mislabel (after `render/builder/inline.rs:73` and `builder/mod.rs:482`/`:998`): being in a
 producer crate is not the test — reading someone else's committed geometry is. A sweep of the 31 rows
 classified `producer` *before* this reclassification found no fourth, so the live allowlist holds **30**:
-the remainder are writes (`set_layout_box` / `layout_box_mut` / literals), local result-holders, or reads of geometry
+the remainder are writes (`put_output` / `output_mut` / `take_output` / literals), local result-holders, or reads of geometry
 the same algorithm just produced (recorded in section (d)).
 
 ⚠ The four baseline readers are in **producer crates** and run **in-layout** — `box_fragments` is
@@ -253,7 +253,7 @@ Writes (`&mut`, construction, the write chokepoint, struct fields) + in-layout p
 **survive C-4** (LayoutBox stays the producer's working representation). Representative sites; the trip-wire
 treats the full set as crate-level producer entries.
 
-⚠ **Every component write now routes through `EcsDom::set_layout_box` / `EcsDom::layout_box_mut`** (the
+⚠ **Every component write now routes through `EcsDom::put_output` / `EcsDom::output_mut` / `EcsDom::take_output`** (the
 terminal-Z C-3a write chokepoint, plan §2) so it invalidates the screen-geometry phase. That is **19** sites —
 16 whole-value writes + 3 read-modify-write — across 6 crates; an earlier count of "14 `insert_one` sites" was
 low, having missed `grid/position.rs:428` and three of the five `table/lib.rs` writes. That the writer
@@ -263,14 +263,14 @@ writes; see plan §2 for what it does and does not bound.
 
 | kind | representative sites | CLASS |
 |---|---|---|
-| `&mut LayoutBox` read-modify-write (**via `EcsDom::layout_box_mut`**) | `block/children/shift.rs:164` (probe-lag shift, I-phase fact 1), `inline/mod.rs:705` (atomic reposition), `layout/mod.rs:157` (layout_generation stamp), `positioned/mod.rs:101` (`apply_relative_offset` param) | producer |
+| `&mut LayoutBox` read-modify-write (**via `EcsDom::output_mut`**) | `block/children/shift.rs:164` (probe-lag shift, I-phase fact 1), `inline/mod.rs:705` (atomic reposition), `layout/mod.rs:157` (layout_generation stamp), `positioned/mod.rs:101` (`apply_relative_offset` param) | producer |
 | multicol committer read (feeds store) | `multicol/fill.rs:76` (`snapshot_box` get<&LayoutBox>) + `:77` `BoxFragment::from`, `multicol/fill.rs:421` (monolithic block extent) | producer |
 | in-layout presence check | `inline/pack/boxes.rs:62` (`get<&LayoutBox>.is_ok()` — "skip if already laid"; since the table track boxes PR only for an element with content in an earlier fragment) | producer |
-| table tracks and cells | `elidex-layout-table/src/tracks.rs` (construction + `EcsDom::set_layout_box` / `remove_layout_box`), `src/cell_box.rs` (extends the box a cell was given) | producer |
+| table tracks and cells | `elidex-layout-table/src/tracks.rs` (construction + `EcsDom::put_output` / `take_output`), `src/cell_box.rs` (extends the box a cell was given) | producer |
 | in-layout derived-value helper (LOCAL box) | `table/helpers.rs` `layout_caption` (the margin box of the caption), `table/lib.rs` `cell_baseline` and `cell_edges` (local cell returned by child layout, before row fill) | producer |
-| construction + **`EcsDom::set_layout_box`** (one per algorithm) | `block/mod.rs:624`, `block/lib.rs:363`, `block/children/helpers.rs:355` (display:contents/anon — axis 3), `inline/pack/boxes.rs:88`, `positioned/layout.rs:515,523`, `flex/lib.rs:491,504`, `grid/lib.rs:619`, `multicol/lib.rs:329`, `table/lib.rs:331,394,714,741,785`, `layout/mod.rs::publish_relative_offset` (normal-flow box parameter and relative publication) | producer |
+| construction + **`EcsDom::put_output`** (one per algorithm) | `block/mod.rs:624`, `block/lib.rs:363`, `block/children/helpers.rs:355` (display:contents/anon — axis 3), `inline/pack/boxes.rs:88`, `positioned/layout.rs:515,523`, `flex/lib.rs:491,504`, `grid/lib.rs:619`, `multicol/lib.rs:329`, `table/lib.rs:331,394,714,741,785`, `layout/mod.rs::publish_relative_offset` (normal-flow box parameter and relative publication) | producer |
 | struct field / result holder | `block/lib.rs:57` `pub layout_box: LayoutBox`, `layout/mod.rs:189` `PageFragment.layout_box`, `table/lib.rs:493` `Vec<LayoutBox>` | producer |
-| table finalization (local box published via `EcsDom::set_layout_box`, padding box used for positioned children) | `table/lib.rs:406` `finish_table` | producer |
+| table finalization (local box published via `EcsDom::put_output`, padding box used for positioned children) | `table/lib.rs:406` `finish_table` | producer |
 | producer field-read | `multicol/lib.rs:269` `outcome.layout_box.margin_box()` | producer |
 
 ---
@@ -339,6 +339,8 @@ and composes the transform itself → `box_fragments` (pre-transform) is **corre
 Grid item placement consumes the margin box and baseline returned by its current area probe (`position.rs::measure_in_area`, `item_baseline`). Both signatures are producer-side, pass-local metrics. The item formatter publishes the definitive geometry. Row sizing reads the box that its measurement of the item returned in the same way (`helpers.rs::scroll_container_minimum`).
 
 ### C-3c — flex/grid/inline baseline (`flex/lib.rs:474`, `flex/baseline.rs:18`, `grid/position.rs:444`, `inline/pack/mod.rs:613`)
+
+**Grid update (#1324).** The grid site below now reads the final formatter result directly, including during probes. It adds the placed margin-box offset within the grid to the item baseline and chooses by occupied track, source and grid order. It no longer reads a child from the ECS store. The original audit follows.
 
 1 **frame** **LOCAL**, and **not one formula** — the three container-baseline sites take a
 container-content-relative *difference* (`lb.content.origin.y − container_origin.y + first_baseline`),
@@ -513,7 +515,7 @@ half. The *removal* half is empty: `git grep -nE 'remove(_one)?::<[^>]*LayoutBox
 finds exactly **one** site, in a genuinely test-only path
 (`.../vm/tests/tests_resize_observer.rs:293`). ⚠ It was two until PR #488: the
 `remove_one::<LayoutBox>` in the production-compiled `vm/test_helpers.rs` was dropped when that
-writer moved onto `EcsDom::set_layout_box` (the removal was a no-op — `insert_one` already upserts).
+writer moved onto `EcsDom::put_output` (the removal was a no-op — `insert_one` already upserts).
 So "the removal half is empty" now holds **without** a `#[cfg(feature)]` caveat. Layout **skips**
 `display:none` subtrees (`elidex-layout/src/layout/mod.rs:441`,
 `elidex-layout-block/src/block/children/helpers.rs:133`, `.../stack.rs:137`) without clearing the
@@ -619,12 +621,12 @@ only token-carrying `test_*.rs` in the tree), and its **two** non-import token l
 delete does.
 
 ⚠ **It was four lines until this slice, and the two that went away are the point.** PR #488 routed
-this writer through `EcsDom::set_layout_box` but preserved its panic-on-despawned-entity contract with
+this writer through `EcsDom::put_output` but preserved its panic-on-despawned-entity contract with
 `assert!(dom.world().get::<&LayoutBox>(entity).is_ok(), …)` — which introduced a **fresh raw
 `LayoutBox` read in production-compiled code**, and it was classified `test` (this file's basename
 still looks test-shaped), so **C-4's "zero reads outside producers" gate would not have seen it**. That
 is the exact failure this ⚠ exists to prevent, reintroduced by the change that strengthened the gate.
-The fix is not a re-label: `set_layout_box` now **returns whether it wrote**, so the caller asserts on
+The fix is not a re-label: `put_output` **returns whether it wrote**, so the caller asserts on
 the chokepoint's own signal and reads nothing back. A write-signal return is strictly better than a
 read-back here — it reports the write rather than inferring it, and it adds no reader for C-4 to
 account for. They are deliberately NOT counted in the consumer tally below, which counts

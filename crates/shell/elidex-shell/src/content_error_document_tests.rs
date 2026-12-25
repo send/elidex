@@ -6,15 +6,15 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use elidex_layout::HitTestQuery;
-use elidex_navigation::{DrainCoordinator, TraversalKind};
+use elidex_navigation::TraversalKind;
 use elidex_net::broker::NetworkHandle;
 use elidex_plugin::{LayoutBox, Point, Vector};
 use elidex_script_session::HostDriver;
 
 use super::navigation::{handle_navigate, HistoryCursorOp};
 use super::test_support::{
-    base, build_test_content_state_with_url, drain_browser, entity, eval, probe_attr, serve_page,
-    test_web_storage, url,
+    base, build_test_content_state_with_url, drain_browser, entity, eval, probe_attr, send,
+    serve_page, settle, test_web_storage, url,
 };
 use super::{event_handlers, message_dispatch, ContentState};
 use crate::ipc::{
@@ -53,24 +53,13 @@ fn no_answers(state: &mut ContentState) {
     state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
 }
 
-fn send(state: &mut ContentState, message: BrowserToContent) {
-    assert!(message_dispatch::handle_message(message, state));
-}
-
-/// Run what the document queued, three turns long.
-fn settle(state: &mut ContentState) {
-    for _ in 0..3 {
-        let _ = DrainCoordinator::drain_same_turn(state);
-    }
-}
-
 fn run(state: &mut ContentState, script: &str) {
     eval(&mut state.pipeline, script);
     settle(state);
 }
 
 /// A primary click on the middle of the element `id`.
-fn click(state: &mut ContentState, id: &str) {
+pub(super) fn click(state: &mut ContentState, id: &str) {
     let target = entity(state, id);
     let bounds = state
         .pipeline
@@ -474,6 +463,39 @@ fn a_reload_from_beforeunload_ends_with_the_document() {
         assert_eq!(error_text(&state.pipeline), NO_ANSWER, "{target}");
         assert_eq!(sent(&browser).failed, [target.as_str()]);
         assert_eq!(stored(&state, "log").as_deref(), Some("beforeunload;"));
+    }
+}
+
+/// HTML §7.4.2.4 step 6. A handler result requests a prompt, but only
+/// a refusal can stop the operation.
+#[test]
+fn a_beforeunload_return_value_does_not_block_reload_back_or_shutdown() {
+    for message in [
+        BrowserToContent::Reload,
+        BrowserToContent::GoBack,
+        BrowserToContent::Shutdown,
+    ] {
+        let (mut state, _browser) = in_the_middle(PAGE);
+        eval(
+            &mut state.pipeline,
+            r"
+            window.onbeforeunload = e => { globalThis.saved = e; return 'stay'; };
+            window.addEventListener('unload', () => {
+                if (saved.defaultPrevented) localStorage.setItem('during-unload', saved.returnValue);
+            });
+        ",
+        );
+        let shutdown = matches!(message, BrowserToContent::Shutdown);
+        let back = matches!(message, BrowserToContent::GoBack);
+        assert_eq!(
+            message_dispatch::handle_message(message, &mut state),
+            !shutdown
+        );
+        assert_eq!(stored(&state, "during-unload").as_deref(), Some("stay"));
+        if !shutdown {
+            assert!(state.pipeline.is_error_document());
+            assert_eq!(state.nav_controller.current_index(), usize::from(!back));
+        }
     }
 }
 

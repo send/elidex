@@ -65,7 +65,7 @@ impl OngoingNavigation {
     /// navigation does not call this: *navigate* (§7.4.2.2) returns for it before it
     /// sets the ongoing navigation.
     fn begin(state: &mut ContentState, cursor_op: HistoryCursorOp) -> Self {
-        end_ongoing_navigation(state);
+        state.last_navigation += 1;
         let index = match cursor_op {
             HistoryCursorOp::Push | HistoryCursorOp::Replace => None,
             HistoryCursorOp::Commit(index) => Some(index),
@@ -95,16 +95,6 @@ impl OngoingNavigation {
     }
 }
 
-/// End the navigation that waits, if there is one. A cross-document navigation calls
-/// this before it asks `beforeunload`: *navigate* (§7.4.2.2) sets the ongoing
-/// navigation in step 21 and checks for cancelation in step 25.1, so a canceled one
-/// has already ended the one before it. A reload or a traversal does not: *apply the
-/// history step* (§7.4.6.1) checks in step 5 and sets the ongoing navigation in
-/// step 8.4, so a canceled one ends nothing.
-pub(super) fn end_ongoing_navigation(state: &mut ContentState) {
-    state.last_navigation += 1;
-}
-
 fn entry_key(state: &ContentState, index: usize) -> Option<String> {
     state
         .nav_controller
@@ -113,6 +103,9 @@ fn entry_key(state: &ContentState, index: usize) -> Option<String> {
 }
 
 /// Navigate to a URL, loading the document and updating state.
+///
+/// A step that builds a new document asks the current one (`beforeunload`) before the
+/// fetch and unloads it at the commit.
 ///
 /// `cursor_op` selects how this load moves the session-history cursor (see
 /// [`HistoryCursorOp`]) — applied BEFORE `notify_navigation`, so the chrome's
@@ -177,8 +170,6 @@ pub(super) fn handle_navigate(
         }
     }
 
-    let ongoing = OngoingNavigation::begin(state, cursor_op);
-
     if let (None, HistoryCursorOp::Commit(target_index)) = (&request, cursor_op) {
         if let elidex_navigation::TraversalKind::SameDocument {
             state: popstate_state,
@@ -186,6 +177,8 @@ pub(super) fn handle_navigate(
         } = state.nav_controller.resolve_traversal(target_index)
         {
             if let Some(current) = state.pipeline.url.clone() {
+                // It ends the navigation that waits, and asks no document.
+                OngoingNavigation::begin(state, cursor_op);
                 return same_document_step(
                     state,
                     &current,
@@ -199,6 +192,22 @@ pub(super) fn handle_navigate(
             }
         }
     }
+
+    // A new document follows, so the old one is asked first. *navigate* (§7.4.2.2)
+    // sets the ongoing navigation in step 21 and asks in step 25.1. *apply the history
+    // step* (§7.4.6.1), for a reload or a traversal, asks in step 5 and sets the
+    // ongoing navigation in step 8.4.
+    let ongoing = match cursor_op {
+        HistoryCursorOp::Push | HistoryCursorOp::Replace => {
+            let ongoing = OngoingNavigation::begin(state, cursor_op);
+            state.pipeline.ask_to_unload(|_| {});
+            ongoing
+        }
+        HistoryCursorOp::Commit(_) | HistoryCursorOp::Keep => {
+            state.pipeline.ask_to_unload(|_| {});
+            OngoingNavigation::begin(state, cursor_op)
+        }
+    };
 
     // HTML §7.4.2.3.1 *finalize a cross-document navigation* step 3: with no document
     // there is no entry and no commit.
@@ -287,10 +296,10 @@ pub(super) fn handle_navigate(
                         // fetch_id). See `drain_host::dispatch_or_buffer_reentrant`.
                         super::drain_host::dispatch_or_buffer_reentrant(state, other);
                         // A `Shutdown` re-dispatched here is handled IMMEDIATELY (it
-                        // ran teardown + set `shutdown_requested`); stop waiting NOW
+                        // ran teardown, which destroyed the document); stop waiting NOW
                         // rather than block to the ~30s deadline (Codex PR#469 R8).
                         // The same holds when the message ended this navigation.
-                        if state.shutdown_requested || !ongoing.still_applies(state) {
+                        if state.pipeline.is_destroyed() || !ongoing.still_applies(state) {
                             break;
                         }
                     }
@@ -303,8 +312,8 @@ pub(super) fn handle_navigate(
     // A `Shutdown` seen during the SW-wait already ran unload/teardown
     // (`dispatch_or_buffer_reentrant`). Do NOT load/rebuild/commit against the
     // torn-down pipeline — return WITHOUT applying (Codex PR#469 R8). `pump_turn`
-    // observes `shutdown_requested` right after the drain and breaks the loop.
-    if state.shutdown_requested {
+    // observes `is_destroyed` right after the drain and breaks the loop.
+    if state.pipeline.is_destroyed() {
         return false;
     }
     // Another navigation started during the wait, or the target entry is gone. What
@@ -315,17 +324,10 @@ pub(super) fn handle_navigate(
     }
 
     let network_handle = &state.pipeline.network_handle;
-    let loaded = elidex_navigation::receive_document(url, request, network_handle)
-        .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
-        .map(|accepted| {
-            elidex_navigation::publish_document(
-                accepted,
-                network_handle,
-                elidex_plugin::SandboxingFlagSet::unsandboxed(),
-            )
-        });
-    let failed = loaded.as_ref().err().map(ToString::to_string);
-    replace_document(state, url, loaded, ongoing.target_index(), replace);
+    let accepted = elidex_navigation::receive_document(url, request, network_handle)
+        .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
+    let failed = accepted.as_ref().err().map(ToString::to_string);
+    replace_document(state, url, accepted, ongoing.target_index(), replace);
     if let Some(error) = failed {
         eprintln!("Content thread navigation error: {error}");
         state.notify_browser(ContentToBrowser::NavigationFailed {
@@ -336,19 +338,36 @@ pub(super) fn handle_navigate(
     true
 }
 
-/// Replace the current document with the result of a load of `requested`: the loaded
-/// document, or the error document of a failed load. One tail for both kinds: it ends
-/// the old document, builds and installs the new one, commits the history entry
+/// Replace the current document with the result of a load of `requested`: the accepted
+/// answer's document, or the error document of a failed load. One tail for both kinds:
+/// it unloads the old document, builds and installs the new one, commits the history entry
 /// ([`commit_document`]) and notifies the browser.
 fn replace_document(
     state: &mut ContentState,
     requested: &url::Url,
-    loaded: Result<elidex_navigation::LoadedDocument, elidex_navigation::LoadError>,
+    accepted: Result<elidex_navigation::AcceptedResponse, elidex_navigation::LoadError>,
     target_index: Option<usize>,
     replace: bool,
 ) {
     let network_handle = Rc::clone(&state.pipeline.network_handle);
     let font_db = Arc::clone(&state.pipeline.font_db);
+    // Unload the OUTGOING document before the new one is built (cross-document
+    // navigation / history-traversal rebuild both funnel through this single
+    // `handle_navigate` chokepoint). Building it fetches its sub-resources and runs
+    // its scripts, which in HTML are tasks of the active document (§7.4.6.1 *apply
+    // the history step*, step 14.12 is before 14.13).
+    let queued = state
+        .pipeline
+        .unload_with_frames(|_| state.iframes.shutdown_all());
+    state.focused_iframe = None;
+    super::event_loop::send_queued_for_others(state, queued);
+    let loaded = accepted.map(|accepted| {
+        elidex_navigation::publish_document(
+            accepted,
+            &network_handle,
+            elidex_plugin::SandboxingFlagSet::unsandboxed(),
+        )
+    });
     // The entry has the committed document's URL, which is the post-redirect
     // `LoadedDocument::url` and not the requested one. An error document has no URL, and
     // its entry has the requested one. Read here, before `loaded` moves into the builder.
@@ -356,15 +375,6 @@ fn replace_document(
         Ok(document) => (document.url.clone(), document.redirected),
         Err(_) => (requested.clone(), false),
     };
-    // Document teardown on the OUTGOING pipeline before it is replaced
-    // (cross-document navigation / history-traversal rebuild both funnel
-    // through this single `handle_navigate` chokepoint): force-close
-    // WS/SSE AND terminate dedicated workers (WHATWG HTML §10.2.4 — the
-    // former boa path only closed realtime, leaking workers across a nav).
-    state.iframes.shutdown_all();
-    state.focused_iframe = None;
-    super::event_loop::send_queued_for_others(state);
-    state.pipeline.teardown_document();
     // Preserve cookie jar across navigations.
     let cookie_jar = state.pipeline.cookie_jar.clone();
     // Rebuild at the tab's CURRENT viewport + device facts (not `DEFAULT`) so

@@ -328,21 +328,21 @@ impl<S> ListenerDriver for VmDriver<'_, '_, S> {
     fn call(
         &mut self,
         (_, current): Self::Target,
-        _: &ListenerPlanEntry,
+        entry: &ListenerPlanEntry,
         callable: ObjectId,
     ) -> Result<(), ScriptFailure> {
-        self.ctx
-            .vm
-            .invoke_callback(
-                callable,
-                JsValue::Object(current),
-                &[JsValue::Object(self.event_id)],
-            )
-            .map(|_| ())
-            .map_err(|error| {
-                self.ctx.vm.report_exception("JS Listener Error", &error);
-                ScriptFailure
-            })
+        let vm = &mut *self.ctx.vm;
+        let result = vm.call_event_listener(
+            callable,
+            current,
+            self.event_id,
+            entry.is_handler,
+            super::super::VmInner::invoke_callback,
+        );
+        result.map_err(|error| {
+            vm.report_exception("JS Listener Error", &error);
+            ScriptFailure
+        })
     }
 
     fn prune(&mut self, id: ListenerId) {

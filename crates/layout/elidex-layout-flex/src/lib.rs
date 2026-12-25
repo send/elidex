@@ -55,6 +55,11 @@ pub(crate) fn is_reversed(dir: FlexDirection) -> bool {
     )
 }
 
+/// Whether the cross-axis start of this box is at the right or bottom.
+fn cross_start_is_far(main_horizontal: bool, mode: WritingMode, direction: Direction) -> bool {
+    WritingModeContext::new(mode, direction).start_is_far(!main_horizontal)
+}
+
 impl FlexContext {
     /// CSS Flexbox §9.2: the flex content box owns item percentages even
     /// when an intrinsic probe uses a different available width.
@@ -66,20 +71,15 @@ impl FlexContext {
         )
     }
 
-    /// Whether the cross axis is the inline axis of a horizontal writing mode (a column).
-    fn cross_is_inline_width(&self) -> bool {
-        !self.horizontal && self.writing_mode.is_horizontal()
-    }
-
-    /// Whether the inline-start edge is the right edge of a column's cross axis.
-    fn cross_is_rtl(&self) -> bool {
-        self.cross_is_inline_width() && self.css_direction == Direction::Rtl
+    /// Logical start follows the writing mode, independently of wrapping.
+    fn cross_start_is_far(&self) -> bool {
+        cross_start_is_far(self.horizontal, self.writing_mode, self.css_direction)
     }
 
     /// Whether the lines are placed from the right or bottom edge: `wrap-reverse` swaps
     /// cross-start and cross-end (CSS Flexbox 1 §5.2).
     fn reversed_cross(&self) -> bool {
-        (self.wrap == FlexWrap::WrapReverse) ^ self.cross_is_rtl()
+        (self.wrap == FlexWrap::WrapReverse) ^ self.cross_start_is_far()
     }
 
     /// CSS Align 3 §4.1: rows use line-left/right, horizontal columns
@@ -174,11 +174,14 @@ pub(crate) struct FlexItem {
     pub(crate) final_main: f32,
     pub(crate) final_cross: f32,
     pub(crate) align: AlignItems,
+    pub(crate) align_safety: Option<AlignmentSafety>,
+    pub(crate) self_start_is_far: bool,
     /// Whether the item's own inline axis is the cross axis of the container.
     pub(crate) cross_is_own_inline: bool,
     /// Whether the item's cross-size dimension is `auto` (stretch only applies when true).
     pub(crate) cross_size_auto: bool,
-    /// A definite preferred content size lets the cross pass skip measurement.
+    /// A definite preferred content size lets the cross pass skip the measurement of an item
+    /// whose baseline is not used.
     pub(crate) preferred_cross: Option<f32>,
     /// Minimum content size on the main axis (from min-width/min-height).
     pub(crate) min_main: f32,
@@ -212,6 +215,17 @@ impl FlexItem {
             && !self.margin_cross_end_auto
     }
 
+    /// Whether the item is aligned by its baseline in its line (CSS Flexbox 1 §9.4, §9.6): not
+    /// in a column, whose cross axis is not the block axis here, and not with an `auto` cross
+    /// margin, which takes the free space first. Everything that reads or needs the baseline
+    /// of an item asks this.
+    pub(crate) fn aligns_by_baseline(&self, horizontal: bool) -> bool {
+        horizontal
+            && self.align == AlignItems::Baseline
+            && !self.margin_cross_start_auto
+            && !self.margin_cross_end_auto
+    }
+
     /// Returns the item's baseline for alignment, or a synthesized baseline
     /// at the border-box bottom (CSS Flexbox §9.4) when no intrinsic baseline exists.
     pub(crate) fn baseline_or_synthesized(&self) -> f32 {
@@ -236,6 +250,7 @@ pub(crate) struct FlexContext {
     pub(crate) wrap: FlexWrap,
     pub(crate) justify: JustifyContent,
     pub(crate) align_items: AlignItems,
+    pub(crate) align_items_safety: Option<AlignmentSafety>,
     pub(crate) align_content: AlignContent,
     pub(crate) main_sizing: main_size::ContainerSizing,
     pub(crate) cross_sizing: main_size::ContainerSizing,
@@ -372,6 +387,7 @@ pub fn layout_flex(
                 margin,
                 layout_generation: input.layout_generation,
             },
+            input.placement(),
         );
         return elidex_layout_block::LayoutOutcome {
             natural_block_size: style.writing_mode.is_horizontal().then_some(0.0),
@@ -408,6 +424,7 @@ pub fn layout_flex(
         wrap: style.flex_wrap,
         justify: style.justify_content,
         align_items: style.align_items,
+        align_items_safety: style.align_items_safety,
         align_content: style.align_content,
         main_sizing,
         cross_sizing,
@@ -496,29 +513,16 @@ pub fn layout_flex(
         lines.container_main
     };
 
-    // Flex container baseline (CSS Flexbox §9.4): first line's max baseline.
-    let wrap_reverse = matches!(ctx.wrap, FlexWrap::WrapReverse);
-    let first_baseline = if !lines.line_baselines.is_empty() && lines.line_baselines[0] > 0.0 {
-        // First logical line's max baseline, content-box relative.
-        // wrap-reverse mirrors cross positions: visual offset = container_cross - off - line_cross.
-        lines.line_offsets.first().map(|&off| {
-            let cross_off = if wrap_reverse {
-                lines.container_cross - off - lines.line_cross_sizes[0]
-            } else {
-                off
-            };
-            cross_off + lines.line_baselines[0]
-        })
+    // CSS Flexbox 1 §8.5: use the same physical line as item placement.
+    let first_baseline = if let Some(&Some(baseline)) = lines.line_baselines.first() {
+        Some(lines.line_offsets[0] + baseline)
     } else if !items.is_empty() {
         // Fallback: first item's own baseline.
         let first_item = &items[0];
-        dom.world()
-            .get::<&LayoutBox>(first_item.entity)
-            .ok()
-            .and_then(|lb| {
-                lb.first_baseline
-                    .map(|bl| lb.content.origin.y - ctx.content_origin.y + bl)
-            })
+        dom.output::<LayoutBox>(first_item.entity).and_then(|lb| {
+            lb.first_baseline
+                .map(|bl| lb.content.origin.y - ctx.content_origin.y + bl)
+        })
     } else {
         None
     };
@@ -543,7 +547,7 @@ pub fn layout_flex(
         first_baseline,
         layout_generation: 0,
     };
-    dom.set_layout_box(entity, lb.clone());
+    dom.put_output(entity, lb.clone(), input.placement());
 
     // Layout positioned descendants owned by this containing block.
     // CSS Flexbox §4.1: the flex container establishes a CB for absolute children

@@ -36,6 +36,25 @@ pub(super) fn plain_search(
     ctx.to_string_val(search)
 }
 
+// §§22.1.3.14 and 22.1.3.20. Check flags before looking up the method.
+pub(super) fn require_global(ctx: &mut NativeContext<'_>, id: ObjectId) -> Result<(), VmError> {
+    if is_regexp(ctx, id)? {
+        let flags = if let Some(f) = super::natives_regexp::ordinary_flags(ctx, id) {
+            f
+        } else {
+            let value = ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.flags))?;
+            if matches!(value, JsValue::Null | JsValue::Undefined) {
+                return Err(VmError::type_error("Missing RegExp flags"));
+            }
+            stringify_result(ctx, value)?
+        };
+        if !ctx.get_u16(flags).contains(&u16::from(b'g')) {
+            return Err(VmError::type_error("Operation requires a global RegExp"));
+        }
+    }
+    Ok(())
+}
+
 // §§22.1.3.19–20 steps 1–4. A custom method sees the original receiver.
 pub(super) fn dispatch(
     ctx: &mut NativeContext<'_>,
@@ -49,25 +68,16 @@ pub(super) fn dispatch(
     let search = super::array_like::arg(args, 0);
     let replacement = super::array_like::arg(args, 1);
     if let JsValue::Object(id) = search {
-        if all && is_regexp(ctx, id)? {
-            let flags = if let Some(f) = super::natives_regexp::ordinary_flags(ctx, id) {
-                f
-            } else {
-                let value =
-                    ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.flags))?;
-                if matches!(value, JsValue::Null | JsValue::Undefined) {
-                    return Err(VmError::type_error("Missing RegExp flags"));
-                }
-                stringify_result(ctx, value)?
-            };
-            if !ctx.get_u16(flags).contains(&u16::from(b'g')) {
-                return Err(VmError::type_error("replaceAll requires a global RegExp"));
-            }
+        if all {
+            require_global(ctx, id)?;
         }
-        let method =
-            ctx.get_property_value(id, PropertyKey::Symbol(ctx.vm.well_known_symbols.replace))?;
-        if !matches!(method, JsValue::Undefined | JsValue::Null) {
-            return ctx.call_value(method, search, &[this, replacement]);
+        if let Some(result) = super::natives_regexp::protocol::call_symbol(
+            ctx,
+            id,
+            ctx.vm.well_known_symbols.replace,
+            &[this, replacement],
+        )? {
+            return Ok(result);
         }
     }
     let string = ctx.to_string_val(this)?;

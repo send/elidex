@@ -197,12 +197,8 @@ fn unload_targets_the_document_and_beforeunload_the_window() {
         window.addEventListener('unload', record);
         </script></body>",
     );
-    assert!(crate::pipeline::dispatch_unload_events(
-        &mut p.runtime,
-        &mut p.session,
-        &mut p.dom,
-        p.document,
-    ));
+    p.fire_beforeunload();
+    let _ = p.unload();
     assert_eq!(
         probe_body_attr(&p, "data-unload").as_deref(),
         Some("beforeunload window true,unload document true")

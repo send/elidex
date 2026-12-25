@@ -9,8 +9,6 @@ use crate::wtf16::{
 
 // -- Helpers ----------------------------------------------------------------
 
-use super::natives_regexp::build_match_result;
-
 /// Read the current `lastIndex` from a RegExp object (as raw f64).
 /// RegExpBuiltinExec step 2: `ℝ(? ToLength(! Get(regexp, "lastIndex")))`.
 /// Walks the prototype chain, invokes accessors, coerces via ToNumber
@@ -396,37 +394,55 @@ pub(super) fn native_string_trim(
     Ok(JsValue::String(id))
 }
 
+/// §§22.1.3.23 and 22.2.6.14 share ToUint32 and the undefined default.
+pub(super) fn split_limit(ctx: &mut NativeContext<'_>, limit: JsValue) -> Result<usize, VmError> {
+    Ok(if matches!(limit, JsValue::Undefined) {
+        u32::MAX
+    } else {
+        super::coerce::to_uint32(ctx.vm, limit)?
+    } as usize)
+}
+
 pub(super) fn native_string_split(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let sid = coerce_this_string(ctx, this)?;
-    let sep_id = ctx.to_string_val(args.first().copied().unwrap_or(JsValue::Undefined))?;
-    // ECMA-262 §22.1.3.23 step 5 defaults an undefined limit to 2^32 - 1
-    // and applies ToUint32 (§7.1.9) otherwise. Step 7 returns an empty
-    // array for a zero limit.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let limit: usize = match args.get(1).copied() {
-        None | Some(JsValue::Undefined) => u32::MAX as usize,
-        Some(val) => {
-            let n = ctx.to_number(val)?;
-            if n.is_finite() {
-                // Taking the remainder before truncating gives incorrect limits for negative
-                // fractions: ToUint32(-0.5) is zero, while this path produces 4294967295.
-                let modded = n.rem_euclid(4_294_967_296.0);
-                modded.trunc() as usize
-            } else {
-                0
-            }
+    super::coerce::require_object_coercible(this)?;
+    let separator = super::array_like::arg(args, 0);
+    let limit = super::array_like::arg(args, 1);
+    if let JsValue::Object(id) = separator {
+        if let Some(value) = super::natives_regexp::protocol::call_symbol(
+            ctx,
+            id,
+            ctx.vm.well_known_symbols.split,
+            &[this, limit],
+        )? {
+            return Ok(value);
         }
-    };
+    }
+    let sid = ctx.to_string_val(this)?;
+    let limit = split_limit(ctx, limit)?;
+    let sep_id = ctx.to_string_val(separator)?;
+    if limit == 0 {
+        return Ok(create_array(ctx, Vec::new()));
+    }
+    if matches!(separator, JsValue::Undefined) {
+        return Ok(create_array(ctx, vec![JsValue::String(sid)]));
+    }
+    split_string(ctx, sid, sep_id, limit)
+}
+
+pub(super) fn split_string(
+    ctx: &mut NativeContext<'_>,
+    sid: StringId,
+    sep_id: StringId,
+    limit: usize,
+) -> Result<JsValue, VmError> {
     // sep must be owned: we need it across intern_utf16 calls that borrow ctx mutably.
     let sep = ctx.get_u16(sep_id).to_vec();
     let mut parts: Vec<JsValue> = Vec::new();
-    if limit == 0 {
-        return Ok(create_array(ctx, parts));
-    }
+
     if sep.is_empty() {
         // Split into individual code units — no full-string clone needed.
         let len = ctx.get_u16(sid).len().min(limit);
@@ -524,127 +540,7 @@ pub(super) fn native_string_replace(
     super::string_replace::dispatch(ctx, this, args, false)
 }
 
-// §22.2.3.1 RegExpCreate with absent flags. Both match and search use
-// the first match when the argument has no built-in matcher.
-fn first_match(
-    ctx: &mut NativeContext<'_>,
-    value: JsValue,
-    subject: &[u16],
-) -> Result<Option<regress::Match>, VmError> {
-    let pattern = if matches!(value, JsValue::Undefined) {
-        &[][..]
-    } else {
-        let id = ctx.to_string_val(value)?;
-        ctx.get_u16(id)
-    };
-    let compiled = ctx.vm.compile_regexp(pattern, &[])?;
-    Ok(compiled.find_from_ucs2(subject, 0).next())
-}
-
-fn regexp_argument(
-    ctx: &NativeContext<'_>,
-    value: JsValue,
-) -> Option<(super::value::ObjectId, StringId)> {
-    let JsValue::Object(id) = value else {
-        return None;
-    };
-    let ObjectKind::RegExp { flags, .. } = &ctx.get_object(id).kind else {
-        return None;
-    };
-    Some((id, *flags))
-}
-
-// Symbol.match is currently read by IsRegExp. Protocol dispatch for match
-// belongs to #11-vm-regexp-symbol-match.
-pub(super) fn native_string_match(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let sid = coerce_this_string(ctx, this)?;
-    let re_val = args.first().copied().unwrap_or(JsValue::Undefined);
-
-    // Resolve the compiled regex + subject as WTF-16.
-    let subject = ctx.vm.strings.get(sid).to_vec();
-
-    let Some((re_id, flags)) = regexp_argument(ctx, re_val) else {
-        let Some(m) = first_match(ctx, re_val, &subject)? else {
-            return Ok(JsValue::Null);
-        };
-        return build_match_result(ctx, &subject, &m, sid);
-    };
-    if !ctx.get_u16(flags).contains(&u16::from(b'g')) {
-        let Some(m) = super::natives_regexp::run_regexp(ctx, re_id, &subject)? else {
-            return Ok(JsValue::Null);
-        };
-        return build_match_result(ctx, &subject, &m, sid);
-    }
-
-    set_regexp_last_index(ctx, re_id, 0)?;
-    let mut matches = Vec::new();
-    while let Some(m) = super::natives_regexp::run_regexp(ctx, re_id, &subject)? {
-        if matches.len() >= DENSE_ARRAY_LEN_LIMIT {
-            return Err(VmError::range_error("Array allocation failed"));
-        }
-        matches.push(JsValue::String(
-            ctx.intern_utf16(&subject[m.start()..m.end()]),
-        ));
-        if m.start() == m.end() {
-            set_regexp_last_index(ctx, re_id, m.end() + 1)?;
-        }
-    }
-    if matches.is_empty() {
-        return Ok(JsValue::Null);
-    }
-
-    // Global: array of match strings.
-    Ok(create_array(ctx, matches))
-}
-
-pub(super) fn native_string_search(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let sid = coerce_this_string(ctx, this)?;
-    let re_val = args.first().copied().unwrap_or(JsValue::Undefined);
-
-    let subject = ctx.vm.strings.get(sid).to_vec();
-
-    let Some((re_id, _)) = regexp_argument(ctx, re_val) else {
-        let found = first_match(ctx, re_val, &subject)?;
-        #[allow(clippy::cast_precision_loss)]
-        return Ok(JsValue::Number(found.map_or(-1.0, |m| m.start() as f64)));
-    };
-    // %Symbol.search% steps 4-8: save the raw `lastIndex` property value, set
-    // to 0, run, restore the EXACT same value.  Using `get_regexp_last_index`
-    // would ToNumber/ToLength-coerce the saved value (e.g. string "2" →
-    // number 2) and lose any side effects the user's getter/setter may
-    // depend on.  Use property-level Get/Set to preserve semantics.
-    let last_index_key = PropertyKey::String(ctx.vm.well_known.last_index);
-    let saved_value = ctx
-        .try_get_property_value(re_id, last_index_key)?
-        .unwrap_or(JsValue::Undefined);
-    // %Symbol.search% step 5: Set 0 only if previousLastIndex is not +0𝔽.
-    if !super::value::same_value(saved_value, JsValue::Number(0.0)) {
-        set_regexp_last_index(ctx, re_id, 0)?;
-    }
-    let result = super::natives_regexp::run_regexp(ctx, re_id, &subject)?.map(|m| m.start());
-    // Steps 7-8: restore only if SameValue(currentLastIndex, previousLastIndex)
-    // is false.
-    let current_value = ctx
-        .try_get_property_value(re_id, last_index_key)?
-        .unwrap_or(JsValue::Undefined);
-    if !super::value::same_value(current_value, saved_value) {
-        ctx.vm.set_property_val(
-            JsValue::Object(re_id),
-            ctx.vm.well_known.last_index,
-            saved_value,
-        )?;
-    }
-    #[allow(clippy::cast_precision_loss)]
-    Ok(JsValue::Number(result.map_or(-1.0, |i| i as f64)))
-}
+pub(super) use super::natives_regexp::protocol::{native_string_match, native_string_search};
 
 // -- String.prototype.valueOf / toString (§22.1.3.35 / §22.1.3.29) ----------
 

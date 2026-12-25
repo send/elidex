@@ -11,17 +11,14 @@
 //! standalone), so the fragment tree is a sibling field of [`EcsDom`](crate::EcsDom), built by
 //! layout as output and read by render.
 //!
-//! **Scope (Z-1a / Z-1b / C-1):** the tree is populated with multicol mid-break
-//! **box** fragments (Z-1b folds the per-column inline **text** into the run-start's
-//! `InlineFlow` component — the converged `emit_inline_flow` sink; see
-//! `memory/terminal-z-z1b-consume-delta.md`, Option D). **Render now consumes this
-//! store** (terminal-Z C-1, the first render consumer): for an entity flagged
-//! [`is_consumable`](FragmentTree::is_consumable) (a direct-child IFC mid-break) the
-//! paint walk reads its per-column box fragments and emits per-column chrome + clip +
-//! content. Still *dark data* (committed-next): the per-column inline-line fold
-//! (`FragmentContent::InlineLines`, when it lands), block / flex / grid / table box
-//! fragments, the entity-less line / anonymous-block nodes, and making render walk the
-//! tree as **primary** (C-1 consumes it as a per-entity router, not yet the walk root).
+//! **Scope:** the tree has one **box** fragment per column for each box that a multicol
+//! container breaks: for its children, and below them for block containers. The lines are in the
+//! run-start's `InlineFlow` component. Render and hit testing read the store: a box that is
+//! [`is_consumable`](FragmentTree::is_consumable), one that broke as a block container, is
+//! painted and hit in each fragment. Still to come: the per-column inline-line fold
+//! (`FragmentContent::InlineLines`, when it lands), flex / grid / table box fragments below the
+//! first level, the entity-less line / anonymous-block nodes, and making render walk the tree as
+//! **primary** (it is a per-entity router, not yet the walk root).
 //! The node types here are the Z-final shape (a tree of fragments); Z-1a populates it
 //! flat (no nesting yet).
 
@@ -40,10 +37,10 @@ pub struct FragmentId(pub u32);
 /// fact (not per-entity), so it lives on the store rather than as a component.
 ///
 /// A geometry consumer reading box fragments as **screen** geometry needs this
-/// because `LayoutBox` and the fragment store have different authority windows: the
-/// store holds the prior pass's coords during a probe re-measure, is empty/partial
-/// mid-pass (`clear()` runs at the top of `layout_tree`), and is **page-relative**
-/// during a paged/print render. None of those is a completed screen pass, and the
+/// because geometry on nodes and in the fragment store is complete only when a pass is:
+/// both are partial mid-pass (`EcsDom::begin_layout_pass` clears the store and makes the
+/// output on nodes old, and the sweep at the end removes what the pass did not place), and
+/// both are **page-relative** during a paged/print render. None of those is a completed screen pass, and the
 /// distinction is invisible from the node contents alone — so the **writers** stamp it,
 /// under one rule at one granularity: *any write to either geometry source invalidates
 /// the phase; only `layout_tree` publishes, at completion*. See the C-3a plan-memo §2.
@@ -81,7 +78,7 @@ pub struct FragmentTree {
     /// Provenance guard for the screen-geometry seam (terminal-Z C-3a). Demoted at every
     /// write to either geometry source — [`clear`](Self::clear) / `invalidate_on_write`
     /// (private) for the store, and [`invalidate`](Self::invalidate) from
-    /// `EcsDom::set_layout_box` / `layout_box_mut` for the `LayoutBox` component — and
+    /// `EcsDom::put_output` / `output_mut` / `take_output` for the output on nodes — and
     /// promoted only by
     /// [`publish_completed_screen`](Self::publish_completed_screen), which only
     /// `layout_tree` calls; read by
@@ -116,18 +113,14 @@ pub struct FragmentNode {
     /// the first column). Unifies with paged media's page-number generation
     /// when paged folds into the store (committed-next).
     pub fragmentainer: u32,
-    /// Whether render consumes this fragment's entity **per-fragment** (the C-1
-    /// fragment-walk router signal): set iff this box's mid-break IFC lines were
-    /// drained into a per-column `InlineFlow` carrier (`flow_groups` non-empty) at
-    /// [`push_box`](FragmentTree::push_box) time — a **direct-child IFC mid-break**,
-    /// the one category whose per-column chrome + clip + content render must emit
-    /// (css-break-3 §5.4, css-multicol-1 §8.1). A **nested-block / deeper-IFC**
-    /// mid-break writes box geometry but no carrier ⇒ `false` ⇒ render's single
-    /// `LayoutBox` arm (G11). Box-fragment *presence* alone is NOT the signal — the
-    /// carrier-drain is. Stored **per node** (not a per-entity side-set) so an upsert
-    /// re-lay that replaces this `(entity, fragmentainer)` with a non-consumable
-    /// snapshot updates the flag in place; [`is_consumable`](FragmentTree::is_consumable)
-    /// ORs over the entity's *current* nodes, so it cannot go stale.
+    /// Whether the box broke as a block container: its break token has block data. Then it is
+    /// painted and hit in each of its fragments (css-break-3 §5.4, §5.5), and its children have
+    /// the column in which they lie ([`InColumn`](crate::InColumn)). A flex, grid or table
+    /// container is `false`: all its items are laid out in its last column, so it is painted as
+    /// one box, its `LayoutBox`. Stored **per node** (not a per-entity side-set) so an upsert
+    /// re-lay that replaces this `(entity, fragmentainer)` updates the flag in place;
+    /// [`is_consumable`](FragmentTree::is_consumable) ORs over the entity's *current* nodes, so
+    /// it cannot go stale.
     pub consumable: bool,
     /// What this node carries.
     pub content: FragmentContent,
@@ -153,12 +146,10 @@ pub enum FragmentContent {
     /// transform).
     ///
     /// Ancestor reposition (Z-1b-0, P2): an ancestor subtree shift
-    /// (`shift_descendants` — relpos / margin-collapse / an outer multicol's
-    /// column shift) moves these coords too, via
+    /// (`shift_descendants` — relpos / margin-collapse) moves these coords too, via
     /// [`shift_entity`](FragmentTree::shift_entity), so a multicol nested inside a
-    /// later-shifted subtree stays absolute-correct. The multicol's OWN
-    /// column-positioning shift does NOT move them (they are born-absolute, offset
-    /// baked at commit) — it uses the fragment-excluding shifter.
+    /// later-shifted subtree stays absolute-correct. The container itself moves nothing: it lays
+    /// each column out at its place.
     Box(BoxFragment),
 }
 
@@ -233,8 +224,8 @@ impl FragmentTree {
 
     /// Mark the store as **not** a completed screen pass.
     ///
-    /// The sole production caller is `EcsDom::set_layout_box` / `layout_box_mut` — the
-    /// `LayoutBox` **component** write chokepoint, which is the component half of the one
+    /// The production callers are `EcsDom::put_output` / `output_mut` / `take_output` and
+    /// the sweep, through which all layout output on nodes is written: the component half of the one
     /// rule (`invalidate_on_write`, private, is the store half). Both fire *at the write*,
     /// so the rule holds at one granularity with no caller obligation anywhere.
     ///
@@ -274,10 +265,10 @@ impl FragmentTree {
     /// are covered by construction:
     ///
     /// * **store** — every content mutator here calls `invalidate_on_write` (private).
-    /// * **`LayoutBox` component** — every write goes through `EcsDom::set_layout_box` /
-    ///   `layout_box_mut`, which call [`invalidate`](Self::invalidate). All 19 producer
-    ///   write sites across 6 crates are routed through them, and the D4 trip-wire's
-    ///   wire #5 rejects a raw `insert_one(e, LayoutBox { … })` / `get::<&mut LayoutBox>`.
+    /// * **layout output on nodes** (the `LayoutBox` among it) — every write goes through
+    ///   `EcsDom::put_output` / `output_mut` / `take_output`, which call
+    ///   [`invalidate`](Self::invalidate), and the D4 trip-wire's wire #5 rejects a raw
+    ///   `insert_one(e, LayoutBox { … })` / `get::<&mut LayoutBox>`.
     ///
     /// Both fire **at the write**, so neither rests on a caller remembering anything.
     /// Without the second, a dirty-subtree or probe relayout of an ordinary non-multicol
@@ -373,26 +364,12 @@ impl FragmentTree {
     /// Upsert a root box fragment for `entity` in fragmentainer `fragmentainer` of
     /// `container`, returning its id. Z-1a fragments are flat roots (no parenting yet).
     ///
-    /// **Upsert, not append** (last definitive write wins, keyed on
-    /// `(entity, container, fragmentainer)`): a subtree can be laid out more than once within
-    /// a single layout pass — a multicol child attempted in one column then
-    /// deferred and re-laid in the next, a table cell's height-probe + final
-    /// relayout, a flex item's measure + reposition — and each definitive lay
-    /// re-commits the same `(entity, fragmentainer)` fragment. Replacing rather
-    /// than appending keeps exactly one fragment per `(entity, fragmentainer)` at
-    /// its final position, mirroring how the `InlineFlow`/`LayoutBox` components
-    /// use `insert_one` (replace). (Throwaway *probe* re-lays are suppressed
-    /// upstream by `is_probe`; this dedups the unavoidable definitive re-lays.)
+    /// A container pushes the fragments of a box in the order of the columns, after
+    /// [`remove_made_by`](Self::remove_made_by) took away those of its earlier layout. So only the
+    /// last fragment of the box can be of the same column, and that one is replaced (last write
+    /// wins). The cost does not depend on the number of fragments. A probe pushes nothing.
     ///
-    /// `consumable` records (per node) whether render consumes this `(entity,
-    /// fragmentainer)` fragment **per-fragment** — `true` iff this box's mid-break IFC
-    /// lines were drained into a per-column carrier (`flow_groups` non-empty = a
-    /// direct-child IFC mid-break), `false` for nested-block / deeper-IFC mid-break
-    /// (box geometry only, no per-column content). See
-    /// [`is_consumable`](Self::is_consumable). Stored on the node: an upsert re-lay
-    /// that replaces this `(entity, fragmentainer)` with a non-consumable snapshot
-    /// **updates the flag in place** (no stale per-entity latch), and `is_consumable`
-    /// ORs over the entity's current nodes.
+    /// `consumable`: see [`FragmentNode::consumable`].
     #[allow(clippy::cast_possible_truncation)]
     pub fn push_box(
         &mut self,
@@ -403,17 +380,13 @@ impl FragmentTree {
         consumable: bool,
     ) -> FragmentId {
         self.invalidate_on_write();
-        // Replace an existing (entity, fragmentainer) node if one is present — the
-        // `consumable` flag is overwritten alongside the geometry, so a re-lay that
-        // drops the carrier flips the node to non-consumable (no stale latch).
-        if let Some(ids) = self.index.get(&entity) {
-            for &id in ids {
-                let node = &mut self.nodes[id.0 as usize];
-                if node.container == container && node.fragmentainer == fragmentainer {
-                    node.content = FragmentContent::Box(box_fragment);
-                    node.consumable = consumable;
-                    return id;
-                }
+        // The `consumable` flag is overwritten alongside the geometry (no stale latch).
+        if let Some(&id) = self.index.get(&entity).and_then(|ids| ids.last()) {
+            let node = &mut self.nodes[id.0 as usize];
+            if node.container == container && node.fragmentainer == fragmentainer {
+                node.content = FragmentContent::Box(box_fragment);
+                node.consumable = consumable;
+                return id;
             }
         }
         let id = FragmentId(self.nodes.len() as u32);
@@ -476,16 +449,11 @@ impl FragmentTree {
         Some(in_column.map_or(last, node)).filter(|node| node.container == container)
     }
 
-    /// Whether render consumes `entity`'s box fragments **per-fragment** (the C-1
-    /// fragment-walk router signal). `true` iff a [`push_box`](Self::push_box) for
-    /// this entity passed `consumable = true` (its mid-break IFC lines were drained
-    /// into a per-column carrier — a direct-child IFC mid-break). `false` for a
-    /// non-store entity, or a nested-block / deeper-IFC mid-break whose box fragments
-    /// exist but carry no per-column content (those ride render's single `LayoutBox`
-    /// arm). `consumable ⟹ fragments_for non-empty` (the flag lives on a node, only
-    /// set alongside a push). Reads the entity's **current** nodes, so a re-lay that
-    /// replaced a carrier snapshot with a non-consumable one is reflected at once — no
-    /// stale latch; the store is also cleared each pass.
+    /// Whether `entity` is painted and hit in each of its fragments: whether one of its nodes is
+    /// [`consumable`](FragmentNode::consumable). `false` for a non-store entity, and for a flex,
+    /// grid or table container that breaks. `consumable ⟹ fragments_for non-empty` (the flag
+    /// lives on a node). Reads the entity's **current** nodes, so a re-lay is reflected at once;
+    /// the store is also cleared each pass.
     #[must_use]
     pub fn is_consumable(&self, entity: Entity) -> bool {
         self.fragments_for(entity).any(|n| n.consumable)
@@ -702,25 +670,24 @@ mod tests {
     #[test]
     fn consumable_flag_is_recorded_per_entity_and_latches_or() {
         let mut w = hecs::World::new();
-        let ifc = entity(&mut w); // direct-child IFC mid-break (consumable)
-        let nested = entity(&mut w); // nested-block mid-break (box only)
+        let ifc = entity(&mut w); // broke as a block container
+        let flex = entity(&mut w); // broke as a flex container
         let mut tree = FragmentTree::default();
 
-        // The IFC span: one column without a carrier (false) then one with (true).
+        // One column with `false`, then one with `true`.
         // The flag must LATCH to true (OR across the entity's per-column pushes).
         tree.push_box(ifc, ifc, 0, box_at(0.0), false);
         tree.push_box(ifc, ifc, 1, box_at(300.0), true);
-        // The nested-block span: box fragments but never a carrier ⇒ NOT consumable.
-        tree.push_box(nested, nested, 0, box_at(0.0), false);
-        tree.push_box(nested, nested, 1, box_at(300.0), false);
+        tree.push_box(flex, flex, 0, box_at(0.0), false);
+        tree.push_box(flex, flex, 1, box_at(300.0), false);
 
         assert!(
             tree.is_consumable(ifc),
-            "any column with a drained carrier ⇒ entity is consumable (OR latch)"
+            "any consumable node ⇒ entity is consumable (OR latch)"
         );
         assert!(
-            !tree.is_consumable(nested),
-            "box-fragment presence without a carrier ⇒ NOT consumable (rides LayoutBox arm)"
+            !tree.is_consumable(flex),
+            "box-fragment presence alone ⇒ NOT consumable (painted from the LayoutBox)"
         );
         let absent = entity(&mut w);
         assert!(
@@ -750,17 +717,16 @@ mod tests {
         // Codex PR#321 R1 (F5): a definitive re-lay can replace an (entity,
         // fragmentainer) node within one pass — a mid-break child attempted in one
         // column then re-laid whole. The per-node flag must be OVERWRITTEN on the
-        // upsert, so an entity that drops its carrier flips to non-consumable. A
+        // upsert, so an entity can flip to non-consumable. A
         // per-entity OR-latch side-set could not un-latch and would leave it stale.
         let mut w = hecs::World::new();
         let e = entity(&mut w);
         let mut tree = FragmentTree::default();
 
-        // First definitive lay: this column carriers ⇒ consumable.
         tree.push_box(e, e, 0, box_at(0.0), true);
         assert!(tree.is_consumable(e));
 
-        // Re-lay replaces (e, 0) with a non-carrier snapshot ⇒ must flip to false.
+        // The re-lay replaces (e, 0) ⇒ must flip to false.
         tree.push_box(e, e, 0, box_at(0.0), false);
         assert_eq!(tree.fragments_for(e).count(), 1, "upsert, not append");
         assert!(
@@ -840,8 +806,8 @@ mod tests {
         tree.publish_completed_screen();
         assert!(tree.is_completed_screen());
 
-        // A `LayoutBox` component write demotes it: `EcsDom::set_layout_box` /
-        // `layout_box_mut` call this, so any pass that actually writes geometry (screen
+        // A write of layout output on a node demotes it: `EcsDom::put_output` /
+        // `output_mut` / `take_output` call this, so any pass that actually writes geometry (screen
         // re-entry, paged, probe) clears a stale `CompletedScreen` before it can be read.
         tree.invalidate();
         assert!(

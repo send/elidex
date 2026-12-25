@@ -9,12 +9,12 @@ fn same_thread_initial_script_is_released_by_registration() {
     let entity = single_iframe_entity(&state);
     state.iframes.remove(entity).unwrap();
     let origin = state.pipeline.runtime.origin();
-    let ctx = build_load_context(&state, entity, &origin);
+    let ctx = build_load_context(&state, entity, &origin, state.pipeline.api_base_url());
     let data = elidex_ecs::IframeData {
         srcdoc: Some("<div id='x'></div><script>document.getElementById('x').setAttribute('ran','yes')</script>".into()),
         ..elidex_ecs::IframeData::default()
     };
-    let source = IframeSource::from_attributes(&data, ctx.parent_url.as_ref());
+    let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
     let entry = load_iframe(source, &data, &ctx);
     let observed = |entry: &IframeEntry| {
         let IframeHandle::InProcess(child) = &entry.handle else {
@@ -56,7 +56,7 @@ fn a_child_document_has_its_own_global_properties() {
     let entity = single_iframe_entity(&state);
     state.iframes.remove(entity).unwrap();
     let origin = state.pipeline.runtime.origin();
-    let ctx = build_load_context(&state, entity, &origin);
+    let ctx = build_load_context(&state, entity, &origin, state.pipeline.api_base_url());
     let data = elidex_ecs::IframeData {
         srcdoc: Some(
             "<div id='x'></div><script>
@@ -68,7 +68,7 @@ fn a_child_document_has_its_own_global_properties() {
         ),
         ..elidex_ecs::IframeData::default()
     };
-    let source = IframeSource::from_attributes(&data, ctx.parent_url.as_ref());
+    let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
     let entry = load_iframe(source, &data, &ctx);
     register_iframe_entry(
         &mut state,
@@ -140,6 +140,26 @@ fn an_initial_iframe_resolves_against_the_url_an_initial_script_pushed() {
         crate::content::test_support::probe_attr(&frame.pipeline, "x", "doc").as_deref(),
         Some("child")
     );
+}
+
+/// The navigation reads the creator's base once: a context built after the
+/// creator's URL changed holds the value that it is given.
+#[test]
+fn a_load_context_holds_the_base_read_at_the_start_of_the_navigation() {
+    let url = |s| url::Url::parse(s).unwrap();
+    let (mut state, _browser) = crate::content::test_support::build_test_content_state_with_url(
+        "<iframe></iframe>",
+        url("https://parent.example/dir/page"),
+    );
+    let entity = single_iframe_entity(&state);
+    let read = state.pipeline.api_base_url();
+    state
+        .pipeline
+        .runtime
+        .set_current_url(Some(url("https://parent.example/new/p")));
+    let origin = state.pipeline.runtime.origin();
+    let ctx = build_load_context(&state, entity, &origin, read.clone());
+    assert_eq!(ctx.creator_base_url, read);
 }
 
 /// The single `<iframe>` entity in the parent DOM.
@@ -397,7 +417,7 @@ fn still_lazy_iframe_redefers_idempotently_on_rescan() {
 /// Finding #6 regression (iframe-unload chokepoint): detaching a registered
 /// in-process iframe and rescanning routes the REMOVE through
 /// `unload_iframe_entry` → `unload_iframe_handle`, which now calls
-/// `teardown_document()` on the outgoing pipeline (force-close WS/SSE +
+/// `destroy()` on the outgoing pipeline (force-close WS/SSE +
 /// terminate workers, then unbind) instead of a bare drop that leaks the
 /// broker connection. This drives that teardown on a real bound in-process
 /// pipeline and asserts it completes cleanly + the entry/focus are cleared.
@@ -473,17 +493,18 @@ fn navigate_iframe_routes_old_entry_through_teardown_chokepoint() {
     );
 }
 
-/// Finding #6 (method-contract pin): `teardown_document` is idempotent — the
-/// chokepoints call it exactly once, but the engine-`Drop` backstop may follow,
-/// so a second call must be a harmless no-op. Also leaves the runtime unbound.
+/// Finding #6 (method-contract pin): `destroy` is idempotent — the engine-`Drop`
+/// backstop may follow it, so a second run of the teardown must be a harmless
+/// no-op. Also leaves the runtime unbound.
 #[test]
-fn teardown_document_is_idempotent() {
+fn destroy_is_idempotent() {
     let mut pipeline = crate::build_pipeline_interactive("<p>x</p>", "");
-    pipeline.teardown_document();
+    pipeline.destroy();
     // A second call (explicit-then-Drop backstop shape) must not panic.
-    pipeline.teardown_document();
+    pipeline.destroy();
+    assert!(pipeline.is_destroyed());
     assert!(
         pipeline.runtime.bound_dom_mut().is_none(),
-        "teardown_document unbinds the engine as its final step"
+        "destroy unbinds the engine as its final step"
     );
 }

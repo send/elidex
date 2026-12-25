@@ -65,6 +65,9 @@ impl App {
             }
         }
 
+        if let Some(interactive) = self.interactive.as_mut() {
+            interactive.pipeline.ask_to_unload(|_| {});
+        }
         let Some(entry_url) = self.load_url_into_pipeline(url) else {
             return;
         };
@@ -298,21 +301,11 @@ impl App {
         }
         let network_handle = std::rc::Rc::clone(&interactive.pipeline.network_handle);
         let font_db = std::sync::Arc::clone(&interactive.pipeline.font_db);
-        let loaded = elidex_navigation::receive_document(url, None, &network_handle)
-            .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
-            .map(|accepted| {
-                elidex_navigation::publish_document(
-                    accepted,
-                    &network_handle,
-                    elidex_plugin::SandboxingFlagSet::unsandboxed(),
-                )
-            });
-        if let Err(e) = &loaded {
+        let accepted = elidex_navigation::receive_document(url, None, &network_handle)
+            .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
+        if let Err(e) = &accepted {
             eprintln!("Navigation error: {e}");
         }
-        let entry_url = loaded
-            .as_ref()
-            .map_or_else(|_| url.clone(), |document| document.url.clone());
         let cookie_jar = interactive.pipeline.cookie_jar.clone();
         // Rebuild at the current viewport + device facts, not `DEFAULT`
         // (C1/C3 — same as the content-thread navigation path). The fresh
@@ -324,21 +317,23 @@ impl App {
         // getterless VM can no longer answer; inline mode's facts are static
         // after construction, so the SoT is the seed the pipeline was built with).
         let device_facts = interactive.device_facts;
-        // Document-destruction boundary (WHATWG HTML §7.1 "destroy a
-        // document"): tear the OUTGOING document down BEFORE constructing +
-        // running the replacement — force-close its live WS/SSE connections
-        // + terminate its workers, then unbind. The per-turn `unbind` keeps
-        // realtime connections alive and the engine-`Drop` backstop skips
-        // the close (it runs unbound, `is_bound()`-gated), so a bare
-        // replacement would LEAK the broker connection. Tearing down BEFORE
-        // the build (not after) means the outgoing document's workers /
-        // sockets never run concurrently with the new document's initial
-        // scripts — mirroring the content-thread path, which unloads the old
-        // document before creating the replacement pipeline. All inputs the
-        // build needs (`network_handle` / `font_db` / `cookie_jar` /
-        // `viewport` / `device_facts`) were cloned out above, so teardown
-        // does not invalidate them.
-        interactive.pipeline.teardown_document();
+        // Unload the OUTGOING document BEFORE constructing + running the
+        // replacement, so that its workers / sockets never run concurrently with
+        // the new document's initial scripts, as in the content thread. All inputs
+        // the build needs (`network_handle` / `font_db` / `cookie_jar` / `viewport`
+        // / `device_facts`) were cloned out above.
+        // App mode hands on nothing that a document queues.
+        let _ = interactive.pipeline.unload_with_frames(|_| {});
+        let loaded = accepted.map(|accepted| {
+            elidex_navigation::publish_document(
+                accepted,
+                &network_handle,
+                elidex_plugin::SandboxingFlagSet::unsandboxed(),
+            )
+        });
+        let entry_url = loaded
+            .as_ref()
+            .map_or_else(|_| url.clone(), |document| document.url.clone());
         let activation =
             crate::DocumentActivation::new(interactive.pipeline.is_visible()).after_publication();
         let mut new_pipeline = match loaded {
@@ -481,6 +476,9 @@ impl App {
             .as_ref()
             .and_then(|i| i.nav_controller.entry(target_index))
             .and_then(|e| e.scroll_position);
+        if let Some(interactive) = self.interactive.as_mut() {
+            interactive.pipeline.ask_to_unload(|_| {});
+        }
         let Some(entry_url) = self.navigate_to_history_url(target) else {
             return false;
         };
@@ -503,6 +501,19 @@ impl App {
             }
         }
         true
+    }
+
+    /// Close the inline document (HTML §7.3.1.6 *definitely close a top-level
+    /// traversable*): ask, unload, and write `localStorage` to disk. A threaded tab
+    /// does this in its thread, on `Shutdown`.
+    pub(super) fn close_documents(&mut self) {
+        let Some(interactive) = self.interactive.as_mut() else {
+            return;
+        };
+        interactive.pipeline.ask_to_unload(|_| {});
+        // App mode hands on nothing that a document queues.
+        let _ = interactive.pipeline.unload_with_frames(|_| {});
+        self.web_storage.flush_dirty();
     }
 
     /// Handle a chrome action (navigation, back, forward, reload).

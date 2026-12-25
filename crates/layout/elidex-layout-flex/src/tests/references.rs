@@ -33,7 +33,7 @@ fn run(owner: ComputedStyle, item: &ComputedStyle) -> LayoutBox {
                 assert_eq!(elidex_layout_block::get_style(dom, e), style);
                 if input.is_probe {
                     PROBES.with_borrow_mut(|p| p.push(input.containing.width));
-                    if input.containing.width == 1. || input.containing.width == 1e6 {
+                    if input.containing.width == 1e6 {
                         assert_eq!(input.basis.size.width, Some(100.));
                         assert_eq!(
                             (
@@ -190,7 +190,7 @@ fn probes_keep_content_reference_for_edges() {
     };
     item.padding.left = Dimension::Percentage(10.);
     let lb = run(owner, &item);
-    PROBES.with_borrow(|p| assert_eq!(p, &[1e6, 1.]));
+    PROBES.with_borrow(|p| assert_eq!(p, &[1e6]));
     assert_eq!(
         (ITEM.get().2, ITEM.get().3, lb.padding.left, lb.margin.left),
         (10., 5., 10., 5.)

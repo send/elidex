@@ -53,6 +53,86 @@ fn check(rows: &str) {
 }
 
 // ---------------------------------------------------------------------------
+// Error.isError (ECMA-262 §20.5.2.1)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn is_error_is_true_for_an_object_with_error_data() {
+    check(
+        r"
+        for (const C of [Error, TypeError, RangeError, SyntaxError, ReferenceError, URIError]) {
+            row('new ' + C.name, () => Error.isError(new C('m')));
+        }
+        row('called', () => Error.isError(Error('m')));
+        row('AggregateError', () => Error.isError(new AggregateError([])));
+        row('subclass', () => Error.isError(new E('m')));
+        row('AggregateError subclass', () => Error.isError(new A([])));
+        row('thrown by the VM', () => Error.isError(caught()));
+        row('null prototype', () => Error.isError(Object.setPrototypeOf(new Error('m'), null)));
+        row('frozen', () => Error.isError(Object.freeze(new Error('m'))));
+        row('WebAssembly', () => Error.isError(new WebAssembly.CompileError('m')));
+        row('DOMException', () => Error.isError(new DOMException('m', 'AbortError')));
+        row('DOMException subclass', () => Error.isError(new (class extends DOMException {})()));
+        row('thrown DOMException', () => Error.isError(thrown(() => structuredClone(fn))));
+        ",
+    );
+}
+
+#[test]
+fn is_error_is_false_for_every_other_value() {
+    check(
+        r"
+        for (const v of [undefined, null, true, 1, 1n, 'Error', Symbol('s'), {}, [], fn, new Date()]) {
+            row('value ' + typeof v, () => Error.isError(v) === false);
+        }
+        row('no argument', () => Error.isError() === false);
+        row('Error', () => Error.isError(Error) === false);
+        row('Error.prototype', () => Error.isError(Error.prototype) === false);
+        row('AggregateError.prototype', () => Error.isError(AggregateError.prototype) === false);
+        row('DOMException.prototype', () => Error.isError(DOMException.prototype) === false);
+        row('inherits from an error', () => Error.isError(Object.create(new Error('m'))) === false);
+        row('looks like one', () => Error.isError({ name: 'Error', message: 'm', stack: '', __proto__: Error.prototype }) === false);
+        ",
+    );
+}
+
+#[test]
+fn is_error_is_a_method_of_the_error_constructor_only() {
+    check(
+        r"
+        row('descriptor', () => {
+            const d = Object.getOwnPropertyDescriptor(Error, 'isError');
+            return d.writable && !d.enumerable && d.configurable;
+        });
+        row('name', () => Error.isError.name === 'isError');
+        row('length', () => Error.isError.length === 1);
+        row('this is not read', () => (0, Error.isError)(new Error('m')));
+        row('not a constructor', () => thrown(() => new Error.isError()).name === 'TypeError');
+        row('no own on TypeError', () => !own(TypeError, 'isError'));
+        ",
+    );
+}
+
+/// `Object.prototype.toString` (§20.1.3.6 step 8) asks the same question. A
+/// DOMException answers with its `@@toStringTag` until that is gone.
+#[test]
+fn a_dom_exception_without_its_tag_is_an_error_to_to_string() {
+    check(
+        r"
+        row('with the tag', () => tag(new DOMException('m')) === '[object DOMException]');
+        row('the tag', () => {
+            const d = Object.getOwnPropertyDescriptor(DOMException.prototype, Symbol.toStringTag);
+            return d.value === 'DOMException' && !d.writable && !d.enumerable && d.configurable;
+        });
+        row('without', () => {
+            const e = Object.setPrototypeOf(new DOMException('m'), null);
+            return tag(e) === '[object Error]';
+        });
+        ",
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Creation
 // ---------------------------------------------------------------------------
 

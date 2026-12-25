@@ -57,6 +57,7 @@ impl VmInner {
             completion_value: self.completion_value,
             saved_completion_stack: &self.saved_completion_stack,
             current_exception: self.current_exception,
+            regexp_protocols: &self.regexp_protocols,
             regexp_flag_getters: &self.regexp_flag_getters,
             proto_roots: [
                 self.string_prototype,
@@ -82,6 +83,7 @@ impl VmInner {
                 self.async_from_sync_prototype,
                 self.array_iterator_prototype,
                 self.string_iterator_prototype,
+                self.regexp_iterator_prototype,
                 self.promise_species,
                 self.promise_resolve,
                 self.promise_then,

@@ -224,6 +224,7 @@ impl Vm {
                 regexp_constructor: None,
                 regexp_exec: None,
                 regexp_flag_getters: [None; 9],
+                regexp_protocols: [None; 6],
                 regexp_initial_shape: None,
                 map_iterator_prototype: None,
                 set_iterator_prototype: None,
@@ -236,6 +237,7 @@ impl Vm {
                 async_from_sync_prototype: None,
                 array_iterator_prototype: None,
                 string_iterator_prototype: None,
+                regexp_iterator_prototype: None,
                 // Placeholder — immediately replaced by register_globals().
                 global_object: ObjectId(0),
                 global_declarative: super::global_env::GlobalDeclarativeRecord::default(),

@@ -9,8 +9,9 @@ use elidex_layout_block::{
     effective_align, sanitize_border, FormattingDispatch, LayoutEnv, LayoutInput, UsedAssignment,
 };
 use elidex_plugin::{
-    AlignmentSafety, ComputedStyle, CssSize, Display, EdgeSizes, GridAutoFlow, GridLine,
-    JustifyItems, JustifySelf, LayoutBox, Rect, Size, TrackBreadth, TrackSize, WritingModeContext,
+    AlignItems, AlignmentSafety, ComputedStyle, CssSize, Display, EdgeSizes, GridAutoFlow,
+    GridLine, JustifyItems, JustifySelf, LayoutBox, Rect, Size, TrackBreadth, TrackSize,
+    WritingModeContext,
 };
 
 use elidex_layout_block::block::resolve_margin;
@@ -90,6 +91,26 @@ pub(crate) fn collect_grid_items(
         } else {
             (is_subgrid_rows, is_subgrid_cols)
         };
+        let (align, block_safety) = grid_alignment(
+            align,
+            is_subgrid_rows,
+            auto_block,
+            if child_style.align_self == elidex_plugin::AlignSelf::Auto {
+                container_style.align_items_safety
+            } else {
+                child_style.align_self_safety
+            },
+        );
+        let (justify, inline_safety) = grid_alignment(
+            justify,
+            is_subgrid_cols,
+            auto_inline,
+            if child_style.justify_self == JustifySelf::Auto {
+                container_style.justify_items_safety
+            } else {
+                child_style.justify_self_safety
+            },
+        );
         items.push(GridItem {
             row_measurement: None,
             entity: child,
@@ -105,28 +126,12 @@ pub(crate) fn collect_grid_items(
             grid_column_end: child_style.grid_column_end.clone(),
             margin: EdgeSizes::default(),
             pb: EdgeSizes::default(),
-            inline_safety: if child_style.justify_self == elidex_plugin::JustifySelf::Auto {
-                container_style.justify_items_safety
-            } else {
-                child_style.justify_self_safety
-            },
-            block_safety: if child_style.align_self == elidex_plugin::AlignSelf::Auto {
-                container_style.align_items_safety
-            } else {
-                child_style.align_self_safety
-            },
-            align: if is_subgrid_rows
-                || (auto_block && align == elidex_plugin::AlignItems::Baseline)
-            {
-                elidex_plugin::AlignItems::Start
-            } else {
-                align
-            },
-            justify: if is_subgrid_cols || (auto_inline && justify == JustifyItems::Baseline) {
-                JustifyItems::Start
-            } else {
-                justify
-            },
+            inline_safety,
+            block_safety,
+            align,
+            justify,
+            has_auto_margin: auto_x || auto_y,
+            self_flow: WritingModeContext::new(child_style.writing_mode, child_style.direction),
             content_size: Size::ZERO,
             min_content_size: Size::ZERO,
             is_subgrid_cols,
@@ -205,7 +210,7 @@ pub(crate) fn measure_item_content(
 
         // Min-content probe: layout at near-zero width (CSS Grid §12.3).
         // Save descendant styles first — layout probes can mutate styles
-        // (e.g. flex's relayout_item_at_position overwrites child widths).
+        // (e.g. flex's place_items overwrites child widths).
         let saved_styles = elidex_layout_block::save_descendant_styles(dom, item.entity);
         let min_input = LayoutInput {
             item_context: elidex_layout_block::ItemContext::Independent,
@@ -427,15 +432,16 @@ pub(crate) fn percentage_tracks_to_auto(defs: Vec<TrackSize>) -> Vec<TrackSize> 
         )
     };
     let fixed = |breadth: Box<TrackBreadth>| match *breadth {
-        TrackBreadth::Percentage(_) => Box::new(TrackBreadth::Length(0.0)),
+        TrackBreadth::Percentage(_) | TrackBreadth::Calc(_) => Box::new(TrackBreadth::Length(0.0)),
         _ => breadth,
     };
     defs.into_iter()
         .map(|def| match def {
-            TrackSize::Percentage(_) => auto(),
+            TrackSize::Percentage(_) | TrackSize::Calc(_) => auto(),
             TrackSize::FitContent(cap) if cap.used_value(None).is_none() => auto(),
             TrackSize::MinMax(min, max)
-                if *min == TrackBreadth::Auto && matches!(*max, TrackBreadth::Percentage(_)) =>
+                if *min == TrackBreadth::Auto
+                    && matches!(*max, TrackBreadth::Percentage(_) | TrackBreadth::Calc(_)) =>
             {
                 auto()
             }
@@ -633,19 +639,56 @@ impl GridAxisInfo<'_> {
     }
 }
 
-/// `justify-self: auto` resolves to the container's `justify-items`.
-pub(crate) fn effective_justify(
-    justify_self: JustifySelf,
-    container_justify_items: JustifyItems,
-) -> JustifyItems {
-    match justify_self {
-        JustifySelf::Auto => container_justify_items,
-        JustifySelf::Normal => JustifyItems::Normal,
-        JustifySelf::Start => JustifyItems::Start,
-        JustifySelf::End => JustifyItems::End,
-        JustifySelf::Center => JustifyItems::Center,
-        JustifySelf::Stretch => JustifyItems::Stretch,
-        JustifySelf::Baseline => JustifyItems::Baseline,
+// Both axes use the same alignment vocabulary after resolving auto.
+fn effective_justify(own: JustifySelf, parent: JustifyItems) -> AlignItems {
+    match own {
+        JustifySelf::Auto => match parent {
+            JustifyItems::Normal => AlignItems::Normal,
+            JustifyItems::Start => AlignItems::Start,
+            JustifyItems::End => AlignItems::End,
+            JustifyItems::Center => AlignItems::Center,
+            JustifyItems::Stretch => AlignItems::Stretch,
+            JustifyItems::Baseline => AlignItems::Baseline,
+            JustifyItems::LastBaseline => AlignItems::LastBaseline,
+            JustifyItems::FlexStart => AlignItems::FlexStart,
+            JustifyItems::FlexEnd => AlignItems::FlexEnd,
+            JustifyItems::FlowStart => AlignItems::FlowStart,
+            JustifyItems::FlowEnd => AlignItems::FlowEnd,
+            JustifyItems::SelfStart => AlignItems::SelfStart,
+            JustifyItems::SelfEnd => AlignItems::SelfEnd,
+        },
+        JustifySelf::Normal => AlignItems::Normal,
+        JustifySelf::Start => AlignItems::Start,
+        JustifySelf::End => AlignItems::End,
+        JustifySelf::Center => AlignItems::Center,
+        JustifySelf::Stretch => AlignItems::Stretch,
+        JustifySelf::Baseline => AlignItems::Baseline,
+        JustifySelf::LastBaseline => AlignItems::LastBaseline,
+        JustifySelf::FlexStart => AlignItems::FlexStart,
+        JustifySelf::FlexEnd => AlignItems::FlexEnd,
+        JustifySelf::FlowStart => AlignItems::FlowStart,
+        JustifySelf::FlowEnd => AlignItems::FlowEnd,
+        JustifySelf::SelfStart => AlignItems::SelfStart,
+        JustifySelf::SelfEnd => AlignItems::SelfEnd,
+    }
+}
+
+/// CSS Grid 2 §§9, 11.2. Subgridded axes ignore alignment. An auto margin
+/// takes positive free space in sizing and excludes first-baseline sharing.
+fn grid_alignment(
+    value: AlignItems,
+    subgrid: bool,
+    auto_margin: bool,
+    safety: Option<AlignmentSafety>,
+) -> (AlignItems, Option<AlignmentSafety>) {
+    if subgrid {
+        return (AlignItems::Stretch, None);
+    }
+    match value {
+        AlignItems::FlexStart | AlignItems::FlowStart => (AlignItems::Start, safety),
+        AlignItems::FlexEnd | AlignItems::FlowEnd => (AlignItems::End, safety),
+        AlignItems::Baseline if auto_margin => (AlignItems::SelfStart, Some(AlignmentSafety::Safe)),
+        _ => (value, safety),
     }
 }
 
@@ -759,29 +802,27 @@ pub fn compute_grid_intrinsic(
         true,
         actual_cols,
     );
-    let mut col_tracks = track::resolve_tracks(&track::TrackInput {
-        definitions: &col_defs,
-        contributions: &col_contribs,
-        collapsed: &collapsed,
-        available: Some(0.0),
-        gap,
-        equal_shares: false,
-        stretch: false,
-    });
-    for track in &mut col_tracks {
+    let columns = |available| {
+        track::resolve_tracks(&track::TrackInput {
+            definitions: &col_defs,
+            contributions: &col_contribs,
+            collapsed: &collapsed,
+            available,
+            gap,
+            equal_shares: false,
+            stretch: false,
+        })
+    };
+    // Without space each column keeps its base size.
+    let mut smallest = columns(Some(0.0));
+    for track in &mut smallest {
         track.size = track.base;
     }
-    let min_content = track::total_track_size(&col_tracks, gap);
-    for track in &mut col_tracks {
-        // With no contributions an unbounded growth limit adds no content.
-        // #11-intrinsic-contribution-producer: an unrelated item can leave an empty fr track unbounded.
-        if !items.is_empty() || track.limit.is_finite() {
-            track.size = track.limit.max(track.base);
-        }
-    }
+    let min_content = track::total_track_size(&smallest, gap);
     elidex_layout_block::IntrinsicSizes {
         min_content,
-        max_content: track::total_track_size(&col_tracks, gap),
+        // An indefinite space sizes the flexible tracks by their items (§12.7).
+        max_content: track::total_track_size(&columns(None), gap).max(min_content),
     }
 }
 

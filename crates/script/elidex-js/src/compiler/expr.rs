@@ -387,6 +387,17 @@ pub fn compile_expr(
     Ok(())
 }
 
+/// The name of a property key that is written as a name or a string, which
+/// [`compile_property_key`] returns as a constant.
+pub(super) fn constant_key(key: &PropertyKey) -> Option<Atom> {
+    match key {
+        PropertyKey::Identifier(name)
+        | PropertyKey::PrivateIdentifier(name)
+        | PropertyKey::Literal(Literal::String(name)) => Some(*name),
+        _ => None,
+    }
+}
+
 /// §13.2.5 PropertyName. Return a constant name or leave a key on the
 /// stack. Numeric literals use the VM's Number and BigInt conversions.
 pub(super) fn compile_property_key(
@@ -396,17 +407,15 @@ pub(super) fn compile_property_key(
     func_scopes: &mut [FunctionScope],
     key: &PropertyKey,
 ) -> Result<Option<u32>, CompileError> {
+    if let Some(name) = constant_key(key) {
+        return Ok(Some(fc.add_name_u16(prog.interner.get(name))?));
+    }
     match key {
-        PropertyKey::Identifier(name)
-        | PropertyKey::PrivateIdentifier(name)
-        | PropertyKey::Literal(Literal::String(name)) => {
-            return Ok(Some(fc.add_name_u16(prog.interner.get(*name))?));
-        }
         PropertyKey::Literal(lit @ (Literal::Number(_) | Literal::BigInt(_))) => {
             compile_literal(fc, prog, lit)?;
         }
         PropertyKey::Computed(expr) => compile_expr(fc, prog, analysis, func_scopes, *expr)?,
-        PropertyKey::Literal(_) => {
+        _ => {
             return Err(CompileError {
                 kind: CompileErrorKind::Syntax,
                 message: "unsupported literal property key".into(),

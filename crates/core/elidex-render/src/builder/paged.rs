@@ -244,22 +244,10 @@ pub fn build_paged_display_lists_interleaved(
 fn collect_continuation_entities(
     break_token: Option<&elidex_layout_block::BreakToken>,
 ) -> std::collections::HashSet<elidex_ecs::Entity> {
-    let mut set = std::collections::HashSet::new();
-    let mut stack = Vec::new();
-    if let Some(bt) = break_token {
-        stack.push(bt);
-    }
-    while let Some(bt) = stack.pop() {
-        set.insert(bt.entity);
-        if let Some(elidex_layout_block::BreakTokenData::Block {
-            continuation: elidex_layout_block::BlockContinuation::InterruptedChild(child_bt),
-            ..
-        }) = &bt.mode_data
-        {
-            stack.push(child_bt);
-        }
-    }
-    set
+    let tokens = break_token
+        .into_iter()
+        .flat_map(elidex_layout_block::BreakToken::chain);
+    tokens.map(|token| token.entity).collect()
 }
 
 /// Local renderer default font size for margin-box text.

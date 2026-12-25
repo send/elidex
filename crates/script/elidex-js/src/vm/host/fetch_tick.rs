@@ -455,7 +455,12 @@ impl VmInner {
                 );
                 match outcome {
                     CorsOutcome::Ok(classification) => {
-                        let resp_id = create_response_from_net(&mut g, response, classification);
+                        let resp_id = create_response_from_net(
+                            &mut g,
+                            response,
+                            classification,
+                            cors_meta.credentials,
+                        );
                         resolve_promise_sync(&mut g, promise, JsValue::Object(resp_id));
                     }
                     CorsOutcome::NetworkError => {

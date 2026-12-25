@@ -133,6 +133,40 @@ pub struct BaseFrozenUrl(pub url::Url);
 #[derive(Debug, Clone)]
 pub struct DocumentBaseUrl(pub url::Url);
 
+/// A Document's about base URL (HTML §3.1.1), present where it is non-null.
+///
+/// Only an `about:blank` or `about:srcdoc` document has one. It is a snapshot
+/// that does not change for the life of the document.
+///
+/// Written by `elidex_dom_api::set_about_base_url` and copied to a clone of the
+/// Document.
+#[derive(Debug, Clone)]
+pub struct AboutBaseUrl(pub url::Url);
+
+/// The top-level creation URL of a frame's Document (HTML §8.1.3.1
+/// environments), which its settings object takes at creation (§7.5.1 *create and
+/// initialize a Document object* steps 11.7 and 11.9.2).
+///
+/// Present on the Document of every frame, its error document included, and on
+/// no top-level Document, whose own URL is used. A navigation of the frame
+/// carries it to the new Document.
+///
+/// Written by `elidex_dom_api::set_top_level_creation_url`. No clone copies it.
+#[derive(Debug, Clone)]
+pub struct TopLevelCreationUrl(pub url::Url);
+
+/// The referrer source of an iframe `srcdoc` document (Referrer Policy §8.3
+/// *Determine request's Referrer* step 3, "client", steps 2.3 and 2.4): the URL
+/// of its nearest container document that is not `srcdoc`, so never
+/// `about:srcdoc`.
+///
+/// Present on the Document of an iframe `srcdoc` document only. It is the value
+/// as the navigation of the frame started.
+///
+/// Written by `elidex_dom_api::set_srcdoc_referrer_source`. No clone copies it.
+#[derive(Debug, Clone)]
+pub struct SrcdocReferrerSource(pub url::Url);
+
 /// Tree structure relationships linking entities into a DOM tree.
 ///
 /// Fields are `pub(crate)` to ensure tree mutations go through [`EcsDom`]

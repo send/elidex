@@ -198,8 +198,10 @@ fn a_huge_flex_factor_gives_finite_boxes() {
     assert!(sizes.iter().all(|size| size.is_finite()), "{page}");
 }
 
-/// Row 2 of `#11-intrinsic-contribution-producer`: the width of these grids is their
-/// max-content width.
+/// The width of these grids is their max-content width, where the flexible tracks are sized in an
+/// indefinite space (CSS Grid 2 §12.7).
+/// Floats and absolutely positioned boxes do not ask for it yet: row 9 of the plan of
+/// `#11-intrinsic-contribution-producer`.
 #[test]
 fn columns_of_a_shrink_to_fit_grid() {
     check(
@@ -219,21 +221,21 @@ fn columns_of_a_shrink_to_fit_grid() {
         = C-float-1fr-2fr: #11-intrinsic-contribution-producer
         ~position:relative;width:300px{display:grid;float:left;grid-template-columns:1fr 2fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
         0 0 50 10 | 0 0 16.67 10 | 16.67 0 33.33 10
-        = C-inline-grid-1fr: #11-intrinsic-contribution-producer
+        = C-inline-grid-1fr
         ~position:relative;width:300px{display:inline-grid;grid-template-columns:1fr{{~width:50px;height:10px}}}
-        0 0 300 10 | 0 0 300 10
-        = C-inline-grid-1fr-1fr: #11-intrinsic-contribution-producer
+        0 0 50 10 | 0 0 50 10
+        = C-inline-grid-1fr-1fr
         ~position:relative;width:300px{display:inline-grid;grid-template-columns:1fr 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
-        0 0 300 10 | 0 0 150 10 | 150 0 150 10
-        = C-inline-grid-auto-1fr: #11-intrinsic-contribution-producer
+        0 0 100 10 | 0 0 50 10 | 50 0 50 10
+        = C-inline-grid-auto-1fr: S4
         ~position:relative;width:300px{display:inline-grid;grid-template-columns:auto 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
-        0 0 300 10 | 0 0 300 10 | 300 0 0 10
-        = C-inline-grid-minmax0: #11-intrinsic-contribution-producer
+        0 0 70 10 | 0 0 70 10 | 70 0 0 10
+        = C-inline-grid-minmax0
         ~position:relative;width:300px{display:inline-grid;grid-template-columns:minmax(0,1fr){{~width:50px;height:10px}}}
-        0 0 300 10 | 0 0 300 10
-        = C-inline-grid-1fr-2fr: #11-intrinsic-contribution-producer
+        0 0 50 10 | 0 0 50 10
+        = C-inline-grid-1fr-2fr
         ~position:relative;width:300px{display:inline-grid;grid-template-columns:1fr 2fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
-        0 0 300 10 | 0 0 100 10 | 100 0 200 10
+        0 0 75 10 | 0 0 25 10 | 25 0 50 10
         = C-abspos-1fr
         ~position:relative;width:300px{display:grid;position:absolute;grid-template-columns:1fr{{~width:50px;height:10px}}}
         0 0 50 10 | 0 0 50 10
@@ -254,13 +256,34 @@ fn columns_of_a_shrink_to_fit_grid() {
         0 0 300 10 | 0 0 150 10 | 150 0 150 10
         = minmax(50%, 1fr) twice
         ~width:300px{display:inline-grid;grid-template-columns:minmax(50%,1fr) minmax(50%,1fr){{~width:80px;height:10px}}{{~width:10px;height:10px}}}
-        0 0 300 10 | 0 0 150 10 | 150 0 150 10
+        0 0 160 10 | 0 0 80 10 | 80 0 80 10
         = minmax(100px, 50%)
         ~width:100px{display:inline-grid;grid-template-columns:minmax(100px,50%){width:200px;height:10px}}
         0 0 100 10 | 0 0 200 10
         = minmax(auto, 1fr)
         ~width:300px{display:inline-grid;grid-template-columns:minmax(auto,1fr){width:80px;height:10px}}
         0 0 80 10 | 0 0 80 10
+        = an empty flexible column
+        ~width:300px{display:inline-grid;grid-template-columns:30px 1fr;column-gap:7px{height:10px}}
+        0 0 37 10 | 0 0 30 10
+        = no items
+        ~width:300px{display:inline-grid;grid-template-columns:30px 1fr;column-gap:7px;height:10px}
+        0 0 37 10
+        = an item across a fixed and a flexible column
+        ~width:300px{display:inline-grid;grid-template-columns:30px 1fr;column-gap:7px{grid-column:1 / 3{~width:100px;height:10px}}}
+        0 0 100 10 | 0 0 100 10
+        = factors below 1
+        ~width:300px{display:inline-grid;grid-template-columns:0.5fr{width:40px;height:10px}}
+        0 0 40 10 | 0 0 40 10
+        = a percentage beside a flexible column
+        ~width:300px{display:inline-grid;grid-template-columns:50% 1fr{width:20px;height:10px}{width:50px;height:10px}}
+        0 0 70 10 | 0 0 20 10 | 35 0 50 10
+        = two words in each column
+        ~display:grid;justify-items:start;width:300px{display:grid;grid-template-columns:1fr 1fr{{~text:AA AA}}{{~text:AA AA}}}
+        0 0 100 20 | 0 0 50 20 | 50 0 50 20
+        = two words in each column, and less space than their max-content
+        ~display:grid;justify-items:start;width:60px{display:grid;grid-template-columns:1fr 1fr{{~text:AA AA}}{{~text:AA AA}}}
+        0 0 60 40 | 0 0 30 40 | 30 0 30 40
         ",
     );
 }

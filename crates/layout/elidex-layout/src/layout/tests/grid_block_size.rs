@@ -20,9 +20,11 @@ use super::*;
 use std::fmt::Write as _;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+mod baseline;
 mod content_alignment;
 mod flexible_tracks;
 mod free_space;
+mod item_alignment;
 mod limits;
 mod track_lists;
 
@@ -153,7 +155,7 @@ fn boxes(source: &str) -> String {
 
 /// Lays out every page of a table; one failure lists all pages with other boxes.
 #[track_caller]
-fn check(table: &str) {
+pub(super) fn check(table: &str) {
     let lines: Vec<_> = table
         .lines()
         .map(str::trim)

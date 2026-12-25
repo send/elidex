@@ -209,14 +209,9 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
         complete_spanned_bases(&mut tracks, &others);
     }
 
-    // §12.5 step 4, and step 5 for the flexible tracks. In a definite space their growth limit
-    // stays infinite, which `compute_grid_intrinsic` reads (#11-intrinsic-contribution-producer).
+    // §12.5 step 4. Step 5 is not done for the flexible tracks: nothing reads their growth limits
+    // after this.
     fit_flexible_tracks(&mut tracks, &crossing, gap, available.is_some());
-    if available.is_none() {
-        for track in tracks.iter_mut().filter(|track| track.is_flexible()) {
-            track.limit = track.base;
-        }
-    }
 
     // §12.6. In an indefinite space the free space is infinite.
     let shared_space = available.filter(|_| equal_shares);
@@ -259,9 +254,8 @@ fn initialize_track(def: &TrackSize, available: Option<f32>) -> ResolvedTrack {
     // §12.2: a `<flex>` or `fit-content()` track has the minimum `auto`.
     let unbounded = |max_fn| track(0.0, f32::INFINITY, TrackBreadth::Auto, max_fn);
     match def {
-        TrackSize::Length(px) => ResolvedTrack::from_fixed_size(*px),
-        TrackSize::Percentage(pct) => {
-            ResolvedTrack::from_fixed_size(percentage_basis * pct / 100.0)
+        TrackSize::Length(_) | TrackSize::Percentage(_) | TrackSize::Calc(_) => {
+            ResolvedTrack::from_fixed_size(def.fixed_size(percentage_basis).unwrap_or_default())
         }
         TrackSize::Fr(f) => unbounded(TrackBreadth::Fr(*f)),
         TrackSize::Auto => unbounded(TrackBreadth::Auto),
@@ -334,7 +328,9 @@ fn resolve_intrinsic_sizes(
                     track.base = track.base.max(base);
                     let fixed_maximum = matches!(
                         track.max_fn,
-                        TrackBreadth::Length(_) | TrackBreadth::Percentage(_)
+                        TrackBreadth::Length(_)
+                            | TrackBreadth::Percentage(_)
+                            | TrackBreadth::Calc(_)
                     );
                     // Set limit from max-content. For infinity limits (uninitialized),
                     // directly replace; for finite limits, take the max. A fixed limit only
@@ -544,8 +540,9 @@ fn resolve_breadth_as_min(
     max_content: f32,
 ) -> f32 {
     match breadth {
-        TrackBreadth::Length(px) => *px,
-        TrackBreadth::Percentage(pct) => available * pct / 100.0,
+        TrackBreadth::Length(_) | TrackBreadth::Percentage(_) | TrackBreadth::Calc(_) => {
+            breadth.fixed_size(available).unwrap_or_default()
+        }
         // CSS Grid §7.2.1: `<flex>` in the min position of `minmax()` is treated
         // as `auto` (resolved to min-content).
         TrackBreadth::Auto
@@ -564,8 +561,9 @@ fn resolve_breadth_as_max(
     max_content: f32,
 ) -> f32 {
     match breadth {
-        TrackBreadth::Length(px) => *px,
-        TrackBreadth::Percentage(pct) => available * pct / 100.0,
+        TrackBreadth::Length(_) | TrackBreadth::Percentage(_) | TrackBreadth::Calc(_) => {
+            breadth.fixed_size(available).unwrap_or_default()
+        }
         TrackBreadth::Auto | TrackBreadth::MaxContent => max_content.max(0.0),
         TrackBreadth::MinContent => min_content.max(0.0),
         TrackBreadth::Fr(f) => {

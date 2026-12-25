@@ -46,7 +46,6 @@ fn c_roots_display() {
 }
 
 #[test]
-#[ignore = "#11-render-constructs-in-dom-tree C-roots: passes once #11-layout-box-retained-after-display-none lands"]
 fn c_roots_removed_geometry() {
     use crate::content::render_constructs_content::height;
     let (p, e, control) = removed();
