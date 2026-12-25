@@ -148,7 +148,8 @@ This is the only change in `crates/script/elidex-js`, one commit of its own.
 - `create_event_object` (`crates/script/elidex-js/src/vm/host/events.rs`) matches the new shape. The event starts with the empty string as today; it does not read the payload.
 - The writer is `sync_flags_from_event` (`crates/script/elidex-js/src/vm/host/event_target_dispatch.rs`), which `leave_ua_listener` calls after each listener of a dispatch by the user agent, and after its microtasks. It already copies `default_prevented` from the event object to the `DispatchEvent`. For the interface `BeforeUnload` it also copies the string to the payload. A string with a lone surrogate is converted with replacement, so a string that is not empty stays not empty.
 - The reader is `fire_beforeunload`, in the same PR. The event object is dead after the dispatch, so the payload is the only way out, and it is the event's own data: no second channel between the VM and the shell.
-- `sync_flags_from_event` writes the string only if the `DispatchEvent` has this payload. A script's own `dispatchEvent` runs on a local `DispatchEvent` with `EventPayload::None`, so nothing is written there.
+- `sync_flags_from_event` writes the string only if the `DispatchEvent` has this payload. It looks at the payload first and touches no string otherwise, so a listener of any other event costs what it costs today. A script's own `dispatchEvent` runs on a local `DispatchEvent` with `EventPayload::None`, so nothing is written there.
+- Each listener writes the current string, so the last value counts: a string that a later listener sets back to empty is empty (cell C7d).
 
 ### §5.3 The caller asks
 
@@ -284,6 +285,7 @@ Without 3c a new document starts without it, so a page that was reached by a lin
 | C5 | A was hidden by a switch to B; B closes | A is active and gets `VisibilityChanged { visible: true }` | red | the removal only sets `active_id` |
 | C6 | the window closes with three tabs, one slow | the loop may end only after the third is gone; not with a tab that opened meanwhile | red (the logic does not exist) | exit at the request; exit with a tab left |
 | C7 | the four conditions, one table: touched, `modals` allowed, and canceled only / `returnValue = 'x'` only / a handler that returns a string / neither / `returnValue = ''` only | prompt, prompt, prompt, none, none | red for the first three | either half of (iv) missing; the payload is not written |
+| C7d | (elidex-js) the payload after a dispatch: `e.returnValue = 'x'`; a handler that returns `'x'`; a string of one lone surrogate; `'x'` in one listener and `''` in the next | `x`; `x`; not empty; empty | red | the payload is written only once; only if the string is not empty |
 | C7b | asks, but not touched; asks, in a frame without `allow-modals` | no prompt; the navigation commits | guard | condition (iii) or (ii) missing |
 | C7c | touched, then a pop-up consumed the activation; asks | prompt | red | the prompt reads `UserActivation` |
 | C8 | asks; Stay, for each of: address bar, link, form GET, form POST, `location.href`, `replace`, `location.reload()`, `history.back()`, reload, back and forward messages | no request; same document and script state; same entries and cursor; no `unload`; the next navigation asks again | red | `may_unload` ignored at one of the two arms of `handle_navigate`; the entry is pushed before the ask |
