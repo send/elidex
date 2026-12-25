@@ -394,9 +394,9 @@ pub enum ObjectKind {
     /// / browsing-context resource), matching `abort_signal_states`; but a
     /// survivor belongs to its creating document, so report-changes filters
     /// by the entry's `document` `Entity` (CSSOM-View §4.2 associated-
-    /// document scope — NOT `bind_epoch`, which the BATCH-BIND model bumps
-    /// per batch; Codex R2) — a retained MQL is inert for a foreign
-    /// document's pass.
+    /// document scope: the document `Entity` is the per-document identity; a
+    /// bracket ending is not a document change) — a retained MQL is inert for
+    /// a foreign document's pass.
     #[cfg(feature = "engine")]
     MediaQueryList,
     /// `Headers` instance (WHATWG Fetch §5.2) — the header list
@@ -991,11 +991,10 @@ pub enum ObjectKind {
     /// ≥1 pending undelivered record, NOT for-life; a never-observed /
     /// disconnected unreferenced observer is collectible and its binding-map row
     /// is sweep-pruned by the `instance` mark bit (`gc/prune.rs`).  `Vm::unbind`
-    /// drains each registry's per-observer target lists (so a rebind
-    /// to a different `EcsDom` cannot match a stale `Entity`) but
-    /// intentionally retains the binding maps (keyed by per-registry
-    /// monotonic `observer_id`, no cross-DOM aliasing risk) so a
-    /// retained `mo` / `ro` / `io` reference can re-observe after a
+    /// drains each registry's per-observer record queues but intentionally
+    /// retains the binding maps (keyed by per-registry monotonic
+    /// `observer_id`) so a retained `mo` / `ro` / `io` reference can
+    /// re-observe after a
     /// rebind with its callback intact.
     #[cfg(feature = "engine")]
     Observer {
@@ -1061,6 +1060,8 @@ pub enum ObjectKind {
     /// prunes `data_transfer_states` entries whose key was
     /// collected.  `Vm::unbind` additionally clears the entire
     /// state map because `drag_image_entity` is cross-DOM.
+    /// (No bind reaches another DOM since `WorldBinding`; child C3 of
+    /// `#11-unbind-clears-held-object-state` removes this clear.)
     #[cfg(feature = "engine")]
     DataTransfer,
     /// `DataTransferItem` wrapper (HTML §6.11.3.2).  Carries the
@@ -1143,12 +1144,6 @@ pub enum ObjectKind {
         start_offset: u32,
         end_container_bits: u64,
         end_offset: u32,
-        /// Copilot R9: `HostData::bind_epoch` snapshot at ctor.
-        /// `isValid()` rejects when the current epoch differs —
-        /// detects retained instances across `Vm::unbind`/rebind
-        /// even when the new `EcsDom` happens to reuse the same
-        /// `Entity` slots.
-        bind_epoch: u32,
     },
     /// `TreeWalker` instance (WHATWG DOM §6.2 Interface TreeWalker).  Stateful walker
     /// over a DOM subtree filtered by `whatToShow` + optional

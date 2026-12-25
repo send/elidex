@@ -244,7 +244,8 @@ place until B1 fixes the World at construction.
 
 1. **The value is not carried.** No wrapper, cache key, component or table row holds it, and no entity resolution
    reads it; only the bind entry reads it. (The distinction is not the number of comparisons: it is that the value
-   does not travel with a handle and that no reader branches on it.) The World's own copy is the one exception by
+   does not travel with a handle and that no reader branches on it.) The check refuses an engine at a second World; it
+   says nothing about other pairs, nor about where a held value came from (C1's plan §1.4). The World's own copy is the one exception by
    nature: it is the fact itself, a component on one dedicated entity inside the World (condition 4), not a mark on a
    held handle. *Here*: `elidex-ecs` exposes **no getter**. It
    exposes an opaque `WorldBinding` (a named constructor for the unset state and no `Default`, since `mem::take`
@@ -280,7 +281,8 @@ place until B1 fixes the World at construction.
    recreated; only `EcsDom::new` writes it, and the component type is private to `elidex-ecs`; `claim_binding` keeps
    the shape of 1. The hecs calls that write a chosen entity handle, or move an entity's
    components out, stay outside the types: `World::spawn_at`, `World::spawn_column_batch_at`,
-   `World::set_freelist` and `World::take`. None is used, and C1's trip-wire pins all four at zero (the final form, a narrower `world_mut()`, belongs to
+   `World::set_freelist` and `World::take`. None is used, and clippy's `disallowed-methods` holds all four at zero, with a
+   control test (not the trip-wire; limits: C1's plan §5) (the final form, a narrower `world_mut()`, belongs to
    `#11-ecs-component-write-capability`). `EcsDom` is not `Clone` (`:77`). Measured (same note): no path swaps the World between brackets — the shell's
    `PipelineResult` owns `dom` and `runtime` together, and the replacements replace the whole pipeline (block
    below). Re-run here: `git grep -n -P 'mem::(swap|replace|take)\([^)]*\bdom\b' -- crates/shell
@@ -539,10 +541,9 @@ Ruling 12-13 r2, approved (PM 1858). Tables: u3b. Deps: PR-0a lands first (PM Q3
   only `NodeKind`, are in it today **[read]**; the fallback scan of `elidex-style`'s `find_roots`
   (`crates/css/elidex-style/src/walk.rs:82-:93`) excludes nothing. The dedicated entity would be the next one in.
   The final definition is BX-1's (Owner L3, `docs/plans/2026-12-render-constructs-out-of-dom-tree.md`): a root is a
-  Document entity, selected by the component that makes it one. **No edge** (architect, 2026-12-19). If BX-1 is in,
-  C1 uses its definition and adds none. If not, a standalone PR before C1 (driver decision D9, PM 1906) defines in
-  `elidex-ecs` what it is for an entity to take part in the tree, uses it in both places, and tests that the Window
-  and the Worker entity are no roots; BX-1 then replaces that definition. Roots are never widened again.
+  Document entity, selected by the component that makes it one. BX-1 has landed first, so C1 uses
+  its definition and changes no root enumeration; the standalone PR of driver decision D9 (PM 1906) is withdrawn.
+  Roots are never widened again.
 - **Other holders of a World pointer.** `elidex-wasm-runtime`'s `HostState::bind`
   (`crates/script/elidex-wasm-runtime/src/host/state.rs:50`) is reached in production only from an exported call
   that passes the bound `Vm`'s session and dom (`vm/host/wasm/exported_func.rs:309`), so C1's check covers it and
@@ -980,8 +981,8 @@ against §1, the ✗ rows of §6 that name the child).
   condition 3) and what it means for `#11-vm-inner-substruct-decomposition` (PM 1865 Q18); the dedicated entity and
   its four invariants, with every enumeration of the World read (condition 4, PM 1904); the full set of bind entries, each claiming before a World reference is
   stored, with `HostData::bind` either receiving the binding or no longer an entry, and the wasm `HostState::bind`
-  line; the trip-wire over callers of `claim_binding` and construction sites of `WorldBinding`,
-  with the four hecs calls of §3 condition 4 at zero; "Roots" (§5 C1), as a separate PR before C1; condition 4's World-swap measurement re-run against C1's diff; the `HostDriver` `# Panics` text (D5); the class of each of
+  line; the trip-wire over callers of `claim_binding` and construction sites of `WorldBinding`;
+  the four hecs calls of §3 condition 4 at zero, by clippy with a control test; condition 4's World-swap measurement re-run against C1's diff; the `HostDriver` `# Panics` text (D5); the class of each of
   the 8 tests (§4), `tests_storage.rs:492` as a pin named for its slot; StaticRange *valid*'s home and the
   split with L3's Validity facet; the `bind_epoch` acceptance sites; the docstring rung (VM-defined); the 12
   discriminator comment sites.
@@ -1029,7 +1030,7 @@ Layering (CLAUDE.md Layering mandate — `vm/host/` = prototype install, brand c
 
 | Child | Stays in `vm/host/` / VM (engine-bound) | Algorithm home (engine-independent) |
 |---|---|---|
-| C1 | the bind-time call, the binding's field (placed by C1's plan, §3 condition 3), StaticRange brand check | `WorldBinding` / `claim_binding` in `elidex-ecs`; what a root is (until BX-1 replaces it) in `elidex-ecs`, called by `elidex-style`; the one-World rule in the `HostDriver` contract (`elidex-script-session`); StaticRange *valid* — C1's plan places it |
+| C1 | the bind-time call, the binding's field (placed by C1's plan, §3 condition 3), StaticRange brand check | `WorldBinding` / `claim_binding` in `elidex-ecs`; the one-World rule in the `HostDriver` contract (`elidex-script-session`); StaticRange *valid* — C1's plan places it |
 | C2 | table lifetime (`LC`, `release_document_state`), reader gates, wrapper_store retain | collection walkers and TreeWalker steps already in `elidex-dom-api` (unchanged); 2D context state is the `Canvas2dContext` component (`crates/web/elidex-web-canvas/src/context.rs:177`; `elidex-api-canvas` has the plumbing only). No `Attr` algorithm is added or moved (PM 1863) |
 | C3 | Touch / TouchList / DataTransfer state lifetime; IO registration call | none added: the drag data store algorithms stay where `#11-data-transfer-drag-data-store-layering`'s plan decides; UA drag → `#11-ua-drag-and-drop-processing-model`; IO registry and root handling in `elidex-api-observers` |
 | C4 | when the dispatcher is installed and removed; registry lifetime; reader gates | boundary updates and pre-remove steps in the dispatcher consumers (`elidex-dom-api`), RC-1a's `LiveRangeRef`. **Custom element reactions: the dispatcher consumer in `elidex-custom-elements` is the only producer, for every DOM mutation; the host-side record leg (`vm/host/custom_elements/records.rs`) goes** (D4). No bound-state branch enters a consumer |
@@ -1127,7 +1128,7 @@ each ✗ row is enumerated in the named child's plan (§5a).
 | the selection's active Range across a GC | `#11-selection-range-unregistered-by-gc` (Owner L3; edge → C4, PM 1875; C4 owns the test, §5 C4 (4)) |
 | consumers missing writes made while no dispatcher is installed | `#11-unbound-attribute-writes-bypass-consumers` (Owner Layout; PM 1872 Q21; §5 C4 (8)): BX-4 and BX-3 end its table-fixup part, `reset_form` is the writer that remains |
 | the render pass's writes to the DOM tree | `#11-render-constructs-in-dom-tree`: BX-3 (Owner Layout), BX-4 (Owner L1); edges → C4 (PM 1900) |
-| the enumeration of roots | BX-1 of `#11-render-constructs-in-dom-tree` (Owner L3): the final definition; no edge with C1 (§5 C1 "Roots") |
+| the enumeration of roots | BX-1 of `#11-render-constructs-in-dom-tree` (Owner L3): the final definition; landed before C1, which adds none (§5 C1 "Roots") |
 | reactions of a custom element directly under a shadow root, and a NodeIterator's pre-remove steps for a node removed there | `#11-ce-reactions-shadow-root-direct-child` (Owner L3, Re-eval-date 2027-01-31, PM 1906) |
 | u7 / u8 / u14 / u15; u9 | PR-0b (`#11-wasm-objects-lose-storage-across-bind-brackets`); PR-0 plan u9 (`...pr0...md:349`) |
 | u12 | the data: `#11-session-storage-cleared-per-turn` (`vm/host_data/mod.rs:314`), which flips the pin C1 makes of `tests_storage.rs:492` (§5 C1); the instance cache: `#11-storage-holder-document-lifetime` (both Owner L3) |
@@ -1396,3 +1397,4 @@ or requirement changed inside an existing §), **C** = clerical (cite, wording, 
 | 2.5 | Re-check B-1: the M count in Rev 2.4's custom element row | §9 | C |
 | 2.5 | C1's plan (its §12) + PM 1904: the token is a component inside the hecs World (four invariants, pinned hecs calls); no `Default`; the field is on `Vm`; non-test construction sites; class of `events.rs:388`; the sweep list is C1's | §3 conditions 1, 3, 4, 5; §4; §5 C1; §5a C1; §5b | D |
 | 2.5 | Delta check of `8399c70c` (CRIT 0 / IMP 1 / MIN 6): roots and BX-1 (IMP-1); guards that do not depend on a production writer; NodeIterator half named; lens line; four hecs calls; classes per property; Q26 closed (PM 1906) | §1; §3; §5 C1, C4 (3), (9); §5a C1; §5b; §6; §7; §8 | D |
+| 2.5 | C1's PR (its plan §12, 1–3): the hecs calls are held by clippy; what the check does not say; BX-1 is in, D9 withdrawn | §3 conditions 1, 4; §5 C1; §5a C1; §5b; §7 | C |
