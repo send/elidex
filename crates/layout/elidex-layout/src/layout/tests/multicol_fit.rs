@@ -480,3 +480,113 @@ fn content_that_fits_with_the_slack_does_not_go_beyond_the_maximum_height() {
     assert_eq!(first_segment(&dom, owner), (1, 100.0));
     assert_eq!(get_layout(&dom, owner).content.size.height, 100.0);
 }
+
+/// A page with ten blocks (`true`) or a spanner (`false`) for each part, in two columns. What it
+/// has: the columns, the start and the height of each segment, the height of the blocks in each
+/// column of the last segment, and the height of the container.
+fn parts(style: ComputedStyle, parts: &[bool]) -> (Vec<(u32, f32, f32)>, Vec<f32>, f32) {
+    let (mut dom, owner) = page(ComputedStyle {
+        column_count: Some(2),
+        ..style
+    });
+    let mut blocks = Vec::new();
+    for &content in parts {
+        if content {
+            blocks = add_ten_blocks(&mut dom, owner);
+        } else {
+            add_spanner(&mut dom, owner);
+        }
+    }
+    lay_out(&mut dom);
+    let segments = dom
+        .world()
+        .get::<&elidex_plugin::MulticolInfo>(owner)
+        .unwrap()
+        .segments
+        .clone();
+    let height = get_layout(&dom, owner).content.size.height;
+    (segments, heights_by_column(&dom, &blocks), height)
+}
+
+fn filled(height: f32) -> ComputedStyle {
+    ComputedStyle {
+        column_fill: ColumnFill::Auto,
+        ..block(Some(height))
+    }
+}
+
+/// CSS Multicol 1 §7.1: `column-fill` does not apply to the columns before a spanner.
+#[test]
+fn columns_before_a_spanner_are_balanced() {
+    assert_eq!(
+        parts(filled(300.0), &[true, false, true]),
+        (
+            vec![(2, 0.0, 100.0), (2, 120.0, 180.0)],
+            vec![180.0, 20.0],
+            300.0
+        )
+    );
+    assert_eq!(
+        parts(filled(400.0), &[true, false, true, false, true]),
+        (
+            vec![(2, 0.0, 100.0), (2, 120.0, 100.0), (2, 240.0, 160.0)],
+            vec![160.0, 40.0],
+            400.0
+        )
+    );
+    // The spanner is the last child.
+    assert_eq!(
+        parts(filled(300.0), &[true, false]),
+        (vec![(2, 0.0, 100.0)], vec![100.0, 100.0], 300.0)
+    );
+    // They are not higher than the container.
+    assert_eq!(
+        parts(filled(60.0), &[true, false]),
+        (vec![(4, 0.0, 60.0)], vec![60.0, 60.0, 60.0, 20.0], 60.0)
+    );
+}
+
+/// What does not fit there goes to more columns beside them (§8.2).
+#[test]
+fn columns_below_a_spanner_get_what_is_left() {
+    let want = (
+        vec![(2, 0.0, 100.0), (3, 120.0, 80.0)],
+        vec![80.0, 80.0, 40.0],
+        200.0,
+    );
+    let limited = ComputedStyle {
+        max_height: Dimension::Length(200.0),
+        ..block(None)
+    };
+    for style in [filled(200.0), block(Some(200.0)), limited] {
+        assert_eq!(parts(style, &[true, false, true]), want);
+    }
+    assert_eq!(
+        parts(filled(300.0), &[false, true]),
+        (vec![(1, 20.0, 280.0)], vec![200.0], 300.0)
+    );
+}
+
+/// The specification does not say what a line of columns without room does. elidex chose it: no
+/// content in columns of no height.
+#[test]
+fn segment_without_room_is_balanced() {
+    for height in [110.0, 120.0] {
+        assert_eq!(
+            parts(filled(height), &[true, false, true]),
+            (
+                vec![(2, 0.0, 100.0), (2, 120.0, 100.0)],
+                vec![100.0, 100.0],
+                height
+            )
+        );
+    }
+}
+
+#[test]
+fn columns_without_a_spanner_get_the_whole_height() {
+    assert_eq!(
+        parts(filled(150.0), &[true]),
+        (vec![(2, 0.0, 150.0)], vec![140.0, 60.0], 150.0)
+    );
+}
