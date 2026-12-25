@@ -190,15 +190,16 @@ impl VmInner {
             self.fill_declarative_ic(position, cache.0, cache.1);
             return self.declarative_value(position, name);
         }
-        let found = self.locate_in_object_record(name)?;
+        let found = self
+            .locate_in_object_record(name)
+            .ok_or_else(|| self.global_not_defined(name))?;
         self.ic_get_found(cache.0, cache.1, self.global_object, &found)
     }
 
     /// The property of the object record that `name` refers to, own or
-    /// inherited, or the ReferenceError of a name that nothing binds.
-    fn locate_in_object_record(&self, name: StringId) -> Result<FoundProperty, VmError> {
+    /// inherited.
+    fn locate_in_object_record(&self, name: StringId) -> Option<FoundProperty> {
         coerce::locate_property(self, self.global_object, PropertyKey::String(name))
-            .ok_or_else(|| self.global_not_defined(name))
     }
 
     /// GetBindingValue of the declarative record.
@@ -242,7 +243,7 @@ impl VmInner {
         if let Some(position) = self.global_declarative.position(name) {
             return (GlobalReference::Declarative(position), None);
         }
-        match coerce::locate_property(self, self.global_object, PropertyKey::String(name)) {
+        match self.locate_in_object_record(name) {
             Some(found) => (GlobalReference::Object, Some(found)),
             None => (GlobalReference::Unresolvable, None),
         }
@@ -264,14 +265,16 @@ impl VmInner {
         cache: (FuncId, usize),
     ) -> Result<(), VmError> {
         match reference {
-            GlobalReference::Unresolvable => Err(self.global_not_defined(name)),
+            GlobalReference::Unresolvable => Err(self.global_not_assignable(name)),
             GlobalReference::Declarative(position) => {
                 let written = self.global_declarative.at_mut(position).set_mutable(value);
                 written.map_err(|refusal| self.binding_refused(refusal, name))
             }
             GlobalReference::Object => {
                 let global = self.global_object;
-                let found = self.locate_in_object_record(name)?;
+                let found = self
+                    .locate_in_object_record(name)
+                    .ok_or_else(|| self.global_not_assignable(name))?;
                 if found.hops == 0 && matches!(found.result, PropertyResult::Data(_)) {
                     self.fill_get_prop_ic(global, &found, cache.0, cache.1);
                 }
@@ -520,10 +523,20 @@ impl VmInner {
         }
     }
 
+    /// A read of a name that nothing binds. The message is VM-defined.
     #[cold]
     #[inline(never)]
     fn global_not_defined(&self, name: StringId) -> VmError {
         VmError::reference_error(format!("{} is not defined", self.strings.get_utf8(name)))
+    }
+
+    /// A write to a name that nothing binds. The message is VM-defined, and
+    /// differs from that of a read so that the two can be told apart in a log.
+    #[cold]
+    #[inline(never)]
+    fn global_not_assignable(&self, name: StringId) -> VmError {
+        let name = self.strings.get_utf8(name);
+        VmError::reference_error(format!("Assignment to undeclared variable '{name}'"))
     }
 }
 

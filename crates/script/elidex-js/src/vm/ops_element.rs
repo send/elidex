@@ -188,7 +188,7 @@ impl VmInner {
     ) -> Result<(JsValue, JsValue), VmError> {
         // §7.2.1 RequireObjectCoercible rejects the same nullish bases as
         // §6.2.5.5 step 3.a's `ToObject` — that step's ordering guarantee.
-        super::coerce::require_object_coercible(obj)?;
+        self.require_readable_base(obj, key)?;
         let key = if matches!(key, JsValue::Object(_)) {
             match self.make_property_key(key)? {
                 PropertyKey::String(s) => JsValue::String(s),
@@ -329,7 +329,7 @@ impl VmInner {
         key: JsValue,
         missing: JsValue,
     ) -> Result<JsValue, VmError> {
-        super::coerce::require_object_coercible(obj)?;
+        self.require_readable_base(obj, key)?;
         if let JsValue::Object(id) = obj {
             #[cfg(feature = "engine")]
             if self.remote_window(id).is_some() {
