@@ -1,6 +1,6 @@
 //! ECMA-262 §23.1.3. Capture length once, then perform each observable
 //! property operation on the live receiver, including the final length Set.
-use super::array_like::{arg, copy, nonnegative, number, result_array, Method};
+use super::array_like::{arg, copy, copy_replacing, nonnegative, number, result_array, Method};
 use super::value::{JsValue, NativeContext, ObjectId, VmError};
 use super::{coerce, VmInner};
 
@@ -182,7 +182,13 @@ fn reverse(vm: &mut VmInner, id: ObjectId, len: u64) -> Result<(), VmError> {
     Ok(())
 }
 
-fn splice(ctx: &mut NativeContext<'_>, id: ObjectId, len: u64, args: &[JsValue]) -> Output {
+fn splice(
+    ctx: &mut NativeContext<'_>,
+    id: ObjectId,
+    len: u64,
+    args: &[JsValue],
+    method: Method,
+) -> Output {
     let start = relative(ctx, arg(args, 0), len)?;
     let count = match args.len() {
         0 => 0,
@@ -191,6 +197,9 @@ fn splice(ctx: &mut NativeContext<'_>, id: ObjectId, len: u64, args: &[JsValue])
     };
     let items = args.get(2..).unwrap_or_default();
     let new_len = total(len - count, items)?;
+    if method == Method::ToSpliced {
+        return copy_replacing(ctx, id, len, start..start + count, items);
+    }
     let out = result_array(ctx, count)?;
     copy(ctx, id, start..start + count, out)?;
     if new_len != len {
@@ -268,7 +277,7 @@ pub(super) fn apply(
             return Ok(number(n));
         }
         Method::Reverse => reverse(ctx.vm, id, len)?,
-        Method::Splice => return splice(ctx, id, len, args),
+        Method::Splice | Method::ToSpliced => return splice(ctx, id, len, args, method),
         Method::Fill | Method::CopyWithin => {
             fill_or_copy(ctx, id, len, args, method == Method::Fill)?;
         }
