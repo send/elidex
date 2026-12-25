@@ -64,19 +64,11 @@ pub struct CssRule {
     /// `let r = sheet.cssRules[1]; sheet.deleteRule(0); r.cssText`
     /// continues to address the right rule.
     pub rule_id: u64,
-    /// Raw source text of this rule (selector list + declaration block,
-    /// trimmed). Captured at parse time and used to back CSSOM
-    /// `CSSStyleRule.cssText` (read) and `CSSStyleSheet` re-serialisation
-    /// when `insertRule` / `deleteRule` writes back to `<style>.textContent`.
-    /// Selector and declaration serialisation are not implemented; storing
-    /// the source text avoids the round-trip.
+    /// Owner write-back retains the parsed source, including branches
+    /// discarded by forgiving selector-list parsing.
     pub source_text: String,
-    /// Raw selector portion of the rule's source text (everything
-    /// before the opening `{`, trimmed). Captured separately from
-    /// [`Self::source_text`] so CSSOM `CSSStyleRule.selectorText`
-    /// returns the spec-correct slice without a `split_once('{')`
-    /// heuristic — the heuristic mis-slices selectors that contain
-    /// `{` inside an attribute value (e.g. `[data-x="{"]`).
+    /// Original prelude prefix of [`Self::source_text`]. Its length locates
+    /// the body even if an attribute string contains an opening brace.
     pub selector_text: String,
     /// Innermost conditional group in the owning stylesheet.
     pub parent: Option<GroupId>,
@@ -356,9 +348,7 @@ fn selector_source(text: &str) -> &str {
 }
 
 impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
-    /// `(selectors, selector_text)` — `selector_text` is captured raw so
-    /// CSSOM `CSSStyleRule.cssText` / `selectorText` can return the source
-    /// text without re-implementing selector serialisation.
+    /// Capture the original prelude separately for owner write-back.
     type Prelude = (Vec<Selector>, String);
     /// Sentinel (`()`): the produced [`CssRule`] is pushed into `self.sheet.rules`
     /// (tagged with the enclosing conditional group), not returned — see the

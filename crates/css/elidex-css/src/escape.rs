@@ -65,6 +65,23 @@ pub fn escape_ident(ident: &str) -> String {
     out
 }
 
+/// CSSOM §2.1, serialize a string.
+pub(crate) fn push_string(out: &mut String, value: &str) {
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '\0' => out.push('\u{fffd}'),
+            '\u{1}'..='\u{1f}' | '\u{7f}' => push_hex_escape(out, c),
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
 fn push_hex_escape(out: &mut String, c: char) {
     out.push('\\');
     let _ = std::fmt::Write::write_fmt(out, format_args!("{:x}", c as u32));

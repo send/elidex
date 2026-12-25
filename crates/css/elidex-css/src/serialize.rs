@@ -7,8 +7,8 @@
 //! `EcsDom`-versioned write path).
 //!
 //! The serialisation is **source-text concatenation**, not AST round-trip:
-//! each [`CssRule`](crate::parser::CssRule) carries a `source_text` captured at parse time so we
-//! avoid implementing selector / declaration serialisation. The captured
+//! each [`CssRule`](crate::parser::CssRule) carries a `source_text` captured at parse time for
+//! preservation of author syntax across unrelated edits. The captured
 //! text is the post-parse normalised form (the parser builds
 //! `format!("{selector_text} {{ {body_text} }}")` over the trimmed
 //! prelude + body slices), so a `<style>{div{color:red}}` round-trip
@@ -45,6 +45,23 @@ pub fn serialize_stylesheet(sheet: &Stylesheet) -> String {
     out
 }
 
+impl crate::CssRule {
+    /// CSSOM §6.4.3. Internal UA namespace guards have no author syntax.
+    #[must_use]
+    pub fn serialized_selector(&self) -> Option<String> {
+        crate::selector::serialize_group(&self.selectors)
+    }
+
+    /// CSSOM §6.4, serialize a CSS style rule, step 1. Preserve the
+    /// standalone declaration body until declaration serialization is shared.
+    #[must_use]
+    pub fn standalone_css_text(&self) -> Option<String> {
+        let mut text = self.serialized_selector()?;
+        text.push_str(self.source_text.strip_prefix(&self.selector_text)?);
+        Some(text)
+    }
+}
+
 impl Stylesheet {
     /// CSSOM §6.4 public rule serialization. The CSSOM caller supplies its
     /// declaration-block serializer. Owner write-back retains all original leaves.
@@ -71,7 +88,7 @@ impl Stylesheet {
             Child::Page(_) | Child::Keyframes(_) => None,
             Child::Style(i) => {
                 let rule = &self.rules[i];
-                let mut out = format!("{} {{ ", rule.selector_text);
+                let mut out = format!("{} {{ ", rule.serialized_selector()?);
                 let body = declarations(rule);
                 if !body.is_empty() {
                     out.push_str(&body);

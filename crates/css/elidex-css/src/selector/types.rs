@@ -10,35 +10,55 @@ pub enum PseudoElement {
     After,
 }
 
-/// Supported identifier pseudo-classes. Shadow selectors and functional
-/// pseudo-classes have dedicated [`SelectorComponent`] variants.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-#[non_exhaustive]
-pub enum PseudoClass {
-    Root,
-    FirstChild,
-    LastChild,
-    OnlyChild,
-    FirstOfType,
-    LastOfType,
-    OnlyOfType,
-    Empty,
-    Hover,
-    Focus,
-    Active,
-    Link,
-    Visited,
-    Disabled,
-    Enabled,
-    Indeterminate,
-    Valid,
-    Invalid,
-    Checked,
-    Required,
-    Optional,
-    ReadOnly,
-    ReadWrite,
-    Defined,
+// Share the spelling between Selectors 4 §3.9 admission and CSSOM §5.2.
+macro_rules! pseudo_classes {
+    ($($kind:ident => $name:literal),+ $(,)?) => {
+        /// Supported identifier pseudo-classes. Functional and shadow
+        /// selectors have dedicated [`SelectorComponent`] variants.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        #[non_exhaustive]
+        pub enum PseudoClass { $($kind),+ }
+
+        impl PseudoClass {
+            pub(super) fn parse(name: &str) -> Result<Self, ()> {
+                match name {
+                    $($name => Ok(Self::$kind),)+
+                    _ => Err(()),
+                }
+            }
+
+            pub(super) const fn name(self) -> &'static str {
+                match self { $(Self::$kind => $name,)+ }
+            }
+        }
+    };
+}
+
+pseudo_classes! {
+    Root => "root",
+    FirstChild => "first-child",
+    LastChild => "last-child",
+    OnlyChild => "only-child",
+    FirstOfType => "first-of-type",
+    LastOfType => "last-of-type",
+    OnlyOfType => "only-of-type",
+    Empty => "empty",
+    Hover => "hover",
+    Focus => "focus",
+    Active => "active",
+    Link => "link",
+    Visited => "visited",
+    Disabled => "disabled",
+    Enabled => "enabled",
+    Indeterminate => "indeterminate",
+    Valid => "valid",
+    Invalid => "invalid",
+    Checked => "checked",
+    Required => "required",
+    Optional => "optional",
+    ReadOnly => "read-only",
+    ReadWrite => "read-write",
+    Defined => "defined",
 }
 
 /// Coefficients of An+B (CSS Syntax 3 §6), saturated to the i32 range.
