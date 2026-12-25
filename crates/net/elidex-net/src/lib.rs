@@ -308,9 +308,6 @@ pub struct Response {
     /// loads but defaults to `false` so all callers that don't
     /// destructure this field behave as before.
     pub is_redirect_tainted: bool,
-    /// Whether the final wire mode was Include. Fetch §4.10 separately
-    /// uses the original request's credentials mode.
-    pub credentialed_network: bool,
 }
 
 /// Configuration for [`NetClient`].

@@ -373,7 +373,6 @@ pub(super) fn js_response(url: &str, content_type: &str, body: &'static [u8]) ->
         version: HttpVersion::H1,
         url_list: vec![parsed],
         is_redirect_tainted: false,
-        credentialed_network: false,
     }
 }
 
@@ -506,7 +505,7 @@ fn import_scripts_failed_fetch_throws_network_error_without_url() {
 }
 
 #[test]
-fn fetch_redirect_import_scripts_sequence() {
+fn fetch_redirect_import_scripts_sequence_request_shape() {
     with_worker_vm("", WORKER_URL, true, |vm| {
         let base = Url::parse(WORKER_URL).unwrap();
         let first = base.join("first.js").unwrap();

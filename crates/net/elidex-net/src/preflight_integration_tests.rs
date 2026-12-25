@@ -378,15 +378,8 @@ async fn preflight_cache_hit_skips_options_round_trip() {
     assert!(recorded[2].starts_with("GET "));
 }
 
-/// Regression for Copilot R1 finding 6: a `mode = Cors` +
-/// `credentials = Include` request that gets redirected
-/// cross-origin must NOT persist Set-Cookie from the
-/// cross-origin response (per WHATWG Fetch §4.4 step 14
-/// credentials downgrade).  Pre-fix `NetClient::send`
-/// snapshotted credentials BEFORE `follow_redirects` so the
-/// downgrade had no effect on the storage gate; post-fix
-/// `follow_redirects` returns the post-redirect credentials
-/// so the gate honours the downgrade.
+/// Elidex limits the wire and cookie storage mode to SameOrigin
+/// after a cross-origin CORS redirect.
 #[tokio::test]
 async fn cors_redirect_with_include_downgrades_credentials_for_set_cookie_storage() {
     // Server A: returns 302 → server B (cross-origin via
@@ -415,11 +408,6 @@ async fn cors_redirect_with_include_downgrades_credentials_for_set_cookie_storag
     };
     let response = client.send(request).await.unwrap();
     assert_eq!(response.status, 200);
-    // Cookie jar must remain empty: the §4.4 step 14
-    // downgrade flipped credentials Include → SameOrigin
-    // mid-redirect, and the cross-origin response URL fails
-    // the SameOrigin storage gate (response.url.origin() !=
-    // request.origin).
     assert!(
         client.cookie_jar().is_empty(),
         "cross-origin Set-Cookie must not leak under credentials-downgrade"

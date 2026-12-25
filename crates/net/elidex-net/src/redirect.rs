@@ -59,7 +59,6 @@ pub async fn follow_redirects(
         if !is_redirect(response.status) {
             response.url_list = url_list;
             response.is_redirect_tainted = tainted;
-            response.credentialed_network = request.credentials == CredentialsMode::Include;
             return Ok((response, request.credentials));
         }
         // Fetch §4.4 steps 4.4 and 6. Once response tainting becomes
@@ -82,7 +81,6 @@ pub async fn follow_redirects(
             RedirectMode::Manual => {
                 response.url_list = url_list;
                 response.is_redirect_tainted = tainted;
-                response.credentialed_network = request.credentials == CredentialsMode::Include;
                 return Ok((response, request.credentials));
             }
             RedirectMode::Error => {
@@ -588,7 +586,6 @@ mod tests {
             version: crate::HttpVersion::H1,
             url_list: vec![u],
             is_redirect_tainted: false,
-            credentialed_network: false,
         }
     }
 

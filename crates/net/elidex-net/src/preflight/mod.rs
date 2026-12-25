@@ -79,13 +79,10 @@ pub const DEFAULT_MAX_AGE_SECONDS: u64 = 5;
 /// round-trip.
 #[derive(Clone, Debug)]
 pub struct PreflightAllowance {
-    /// `Access-Control-Allow-Methods` parsed value.  `None` means
-    /// the response permitted `*` (which is only allowed for
-    /// non-credentialed requests — see [`validate_preflight_response`]).
-    pub allowed_methods: Option<Vec<String>>,
-    /// `Access-Control-Allow-Headers` parsed value (lowercased).
-    /// `None` means the response permitted `*`.
-    pub allowed_headers: Option<Vec<String>>,
+    /// Fetch §4.8 step 8.5. Keep literal stars for per-request matching.
+    pub allowed_methods: Vec<String>,
+    /// Fetch §4.8 steps 8.6–8.7. Header names match ASCII case-insensitively.
+    pub allowed_headers: Vec<String>,
     /// Fetch §4.9, create a new cache entry, step 1. True only when
     /// the original request used [`crate::CredentialsMode::Include`].
     /// A server's ACAC header alone cannot upgrade an entry.
@@ -374,10 +371,6 @@ pub(crate) async fn run_preflight_with_wire_mode(
     let preflight_req = build_preflight_request(request);
     let preflight_resp = transport.send(&preflight_req, cancel).await?;
     let mut allowance = validate_preflight_response(request, &preflight_resp)?;
-    // Re-validate the actual request before storing — the cache
-    // should never hold an entry that the actual request itself
-    // can't satisfy.
-    validate_actual_against_allowance(request, &allowance)?;
     allowance.allow_credentials &= wire_credentials == crate::CredentialsMode::Include;
     cache.store(key, allowance);
     Ok(())

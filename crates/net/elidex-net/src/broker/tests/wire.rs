@@ -244,8 +244,8 @@ async fn redirected_options(cached: bool) {
         client.preflight_cache().store(
             key,
             PreflightAllowance {
-                allowed_methods: Some(vec!["PUT".into()]),
-                allowed_headers: Some(vec![]),
+                allowed_methods: vec!["PUT".into()],
+                allowed_headers: vec![],
                 allow_credentials: false,
                 max_age: Duration::from_mins(1),
             },
@@ -297,4 +297,60 @@ async fn redirected_options(cached: bool) {
 async fn fetch_redirect_preflight_entry() {
     redirected_options(true).await;
     redirected_options(false).await;
+}
+
+#[tokio::test]
+async fn fetch_redirect_preflight_lists_and_reuse() {
+    let client = scripted_client();
+    let first = Url::parse("https://a.example.test/").unwrap();
+    let last = Url::parse("https://b.example.test/").unwrap();
+    let request = Request {
+        url: first.clone(),
+        method: "PUT".into(),
+        mode: crate::RequestMode::Cors,
+        credentials: crate::CredentialsMode::Include,
+        origin: Some(elidex_plugin::SecurityOrigin::from_url(&first)),
+        ..Default::default()
+    };
+    let next = Request {
+        url: last.clone(),
+        credentials: crate::CredentialsMode::Omit,
+        ..request.clone()
+    };
+    let redirect = format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {last}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    let fields = "Access-Control-Allow-Origin: https://a.example.test\r\n\
+                  Access-Control-Allow-Credentials: true\r\nConnection: close\r\n";
+    let options = format!(
+        "HTTP/1.1 204 No Content\r\n{fields}Access-Control-Allow-Methods: PUT\r\n\
+                           Access-Control-Allow-Headers: *\r\nAccess-Control-Max-Age: 600\r\n\r\n"
+    );
+    let ok = format!("HTTP/1.1 200 OK\r\n{fields}Content-Length: 0\r\n\r\n");
+    let start = tokio::spawn(serve_once(
+        client.transport.script_http1(&first).await,
+        redirect,
+    ));
+    let actual = tokio::spawn(serve_once(
+        client.transport.script_http1(&last).await,
+        ok.clone(),
+    ));
+    let probe = tokio::spawn(serve_once(
+        client.transport.script_http1(&last).await,
+        options,
+    ));
+    let cached = tokio::time::timeout(TIMEOUT, async {
+        assert_eq!(client.send(request).await.unwrap().status, 200);
+        let key = crate::preflight::PreflightCacheKey::from_request(&next).unwrap();
+        let entry = client.preflight_cache().lookup(&key).unwrap();
+        assert_eq!(entry.allowed_headers, ["*"]);
+        assert!(!entry.allow_credentials);
+        let cached = tokio::spawn(serve_once(client.transport.script_http1(&last).await, ok));
+        assert_eq!(client.send(next).await.unwrap().status, 200);
+        cached.await.unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(start.await.unwrap().unwrap().starts_with("PUT "));
+    assert!(probe.await.unwrap().unwrap().starts_with("OPTIONS "));
+    assert!(actual.await.unwrap().unwrap().starts_with("PUT "));
+    assert!(cached.unwrap().starts_with("PUT "));
 }

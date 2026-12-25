@@ -259,26 +259,23 @@ async fn read_sse_fields<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut tokio::io::Take<R>,
 ) -> Result<String, SseConnectError> {
     let mut fields = String::new();
-    let mut physical = String::new();
+    let mut physical = Vec::new();
     loop {
         physical.clear();
-        reader.read_line(&mut physical).await.map_err(|e| {
-            // HTML §9.2 EventSource constructor step 15.2. Reestablish on
-            // interruption. Elidex treats undecodable fields as futile.
-            let message = format!("SSE: failed to read header: {e}");
-            if e.kind() == std::io::ErrorKind::InvalidData {
-                SseConnectError::Fatal(message)
-            } else {
-                SseConnectError::Recoverable(message)
-            }
+        // HTML §9.2 EventSource step 15.2. A read may end mid-character.
+        reader.read_until(b'\n', &mut physical).await.map_err(|e| {
+            SseConnectError::Recoverable(format!("SSE: failed to read header: {e}"))
         })?;
-        let Some(line) = physical.strip_suffix('\n') else {
+        let Some(line) = physical.strip_suffix(b"\n") else {
             return Err(if reader.limit() == 0 {
                 SseConnectError::Fatal("SSE: response head too large".into())
             } else {
                 SseConnectError::Recoverable("SSE: incomplete response head".into())
             });
         };
+        // Elidex treats an undecodable complete field as futile to retry.
+        let line = std::str::from_utf8(line)
+            .map_err(|e| SseConnectError::Fatal(format!("SSE: invalid header: {e}")))?;
         let line = line.strip_suffix('\r').unwrap_or(line);
         if line.is_empty() {
             break;
@@ -592,6 +589,11 @@ mod tests {
         assert!(matches!(
             read_sse_fields(&mut bad).await,
             Err(SseConnectError::Fatal(_))
+        ));
+        let mut partial = BufReader::new(&b"X-Label: \xe3"[..]).take(MAX_SSE_HEAD_BYTES);
+        assert!(matches!(
+            read_sse_fields(&mut partial).await,
+            Err(SseConnectError::Recoverable(_))
         ));
         let mut eof = BufReader::new(&b"Name: value"[..]).take(MAX_SSE_HEAD_BYTES);
         assert!(matches!(

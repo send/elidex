@@ -297,7 +297,7 @@ fn send_error(channel: &WorkerChannel, message: String, filename: &str) {
 }
 
 #[test]
-fn fetch_redirect_classic_worker() {
+fn fetch_redirect_classic_worker_request_shape() {
     let url = url::Url::parse("https://example.test/worker.js").unwrap();
     let handle =
         NetworkHandle::mock_with_responses(vec![(url.clone(), Err("network error".into()))]);
