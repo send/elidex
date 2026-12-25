@@ -1,8 +1,7 @@
 //! Selector matching: right-to-left component matching against the DOM.
 
 use elidex_ecs::{
-    Attributes, EcsDom, ElementState, Entity, NodeKind, PseudoElementMarker, ShadowRoot, TagType,
-    TextContent,
+    Attributes, EcsDom, ElementState, Entity, NodeKind, ShadowRoot, TagType, TextContent,
 };
 
 use elidex_plugin::DomString;
@@ -335,23 +334,21 @@ fn is_link(entity: Entity, dom: &EcsDom) -> bool {
 /// that whitespace-only elements — common from source-formatting indentation —
 /// are `:empty`.)
 fn matches_empty(entity: Entity, dom: &EcsDom) -> bool {
+    // A text node is allowed only if its data is entirely document white space (an
+    // empty-string text node trivially qualifies).
+    let is_content_text = |child: Entity| {
+        dom.node_kind(child) == Some(NodeKind::Text)
+            && !dom
+                .world()
+                .get::<&TextContent>(child)
+                .is_ok_and(|tc| tc.0.to_scalar().chars().all(is_document_white_space))
+    };
+    let mut has_content_text = false;
     for child in dom.children_iter(entity) {
         match dom.node_kind(child) {
             // Comments / PIs / doctype do not affect emptiness.
             Some(NodeKind::Comment | NodeKind::ProcessingInstruction | NodeKind::DocumentType) => {}
-            // A text node is allowed only if its data is entirely document
-            // white space (an empty-string text node trivially qualifies).
-            // `::before` and `::after` text is not in the document tree.
-            Some(NodeKind::Text) => {
-                let ignorable = dom.world().get::<&PseudoElementMarker>(child).is_ok()
-                    || dom
-                        .world()
-                        .get::<&TextContent>(child)
-                        .is_ok_and(|tc| tc.0.to_scalar().chars().all(is_document_white_space));
-                if !ignorable {
-                    return false;
-                }
-            }
+            Some(NodeKind::Text) => has_content_text |= is_content_text(child),
             // Element children make it non-empty. (CDATA sections are also
             // content nodes per §13.2, but the engine never builds a
             // `NodeKind::CdataSection` tree node — the parser emits CDATA as
@@ -360,7 +357,12 @@ fn matches_empty(entity: Entity, dom: &EcsDom) -> bool {
             _ => return false,
         }
     }
-    true
+    // `::before` and `::after` text is not in the document tree: only authored text counts.
+    if has_content_text {
+        has_content_text = false;
+        dom.visit_authored_children(entity, |child| has_content_text |= is_content_text(child));
+    }
+    !has_content_text
 }
 
 fn match_pseudo_class(pseudo: PseudoClass, entity: Entity, dom: &EcsDom) -> bool {
