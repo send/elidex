@@ -251,23 +251,23 @@ const GLOBAL_FORMS: &[(&str, &str)] = &[
 const BOUND_FORMS: &[(&str, &str)] = &[
     (
         "(function () { var x; x = 1 })",
-        "PushI8 SetLocal Pop ReturnUndefined",
+        "PushUndefined SetLocal Pop PushI8 SetLocal PopCompletion ReturnUndefined",
     ),
     (
         "(function () { var x; x += 1 })",
-        "GetLocal PushI8 Add SetLocal Pop ReturnUndefined",
+        "PushUndefined SetLocal Pop GetLocal PushI8 Add SetLocal PopCompletion ReturnUndefined",
     ),
     (
         "(function () { var x; x &&= 1 })",
-        "GetLocal Dup JumpIfFalse Pop PushI8 SetLocal Pop ReturnUndefined",
+        "PushUndefined SetLocal Pop GetLocal Dup JumpIfFalse Pop PushI8 SetLocal PopCompletion ReturnUndefined",
     ),
     (
         "(function () { var x; x ??= 1 })",
-        "GetLocal JumpIfNotNullish Pop PushI8 SetLocal Pop ReturnUndefined",
+        "PushUndefined SetLocal Pop GetLocal JumpIfNotNullish Pop PushI8 SetLocal PopCompletion ReturnUndefined",
     ),
     (
         "(function () { var x; (function () { x += 1 }) })",
-        "GetUpvalue PushI8 Add SetUpvalue Pop ReturnUndefined",
+        "GetUpvalue PushI8 Add SetUpvalue PopCompletion ReturnUndefined",
     ),
 ];
 
