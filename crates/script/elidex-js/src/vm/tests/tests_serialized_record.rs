@@ -13,15 +13,15 @@ use elidex_serialized_value::{Field, Node, Num, Value};
 
 use super::super::error::VmErrorKind;
 use super::super::host::array_buffer::array_buffer_detach;
+use super::super::host::serialized_value::structured_clone;
 use super::super::host::serialized_value::test_seam::{
     clone_with, deserialize_node, deserialize_platform,
 };
-use super::super::host::serialized_value::{check_pending_transfer, structured_clone};
 use super::super::value::{JsValue, ObjectId, VmError};
 use super::super::{Vm, VmInner};
 use super::helpers::{arm_gc_at_alloc_in, armed_gc_fired};
 use super::tests_indexeddb_common::{eval_bool, eval_string, with_vm};
-use super::tests_serialize_results::{clone_script, row, run_rows, Path, Same};
+use super::tests_serialize_results::{clone_script, row, run_rows, Path};
 use super::tests_stack_guard::on_thread;
 
 /// What script sees of an exception of the clone.
@@ -47,7 +47,7 @@ fn a_name_getter_that_writes_a_later_property() {
                  Object.defineProperty(v.e, 'name', {configurable: true,
                      get() { v.later = 'new'; return 'Error'; }});",
                 "c.later",
-                Same("new"),
+                "new",
             ),
             row(
                 "of the error",
@@ -56,7 +56,7 @@ fn a_name_getter_that_writes_a_later_property() {
                  Object.defineProperty(v, 'name', {configurable: true,
                      get() { v.message = v.cause = v.later = 'new'; return 'Error'; }});",
                 "[c.message, c.cause, c.later].join()",
-                Same("new,new,new"),
+                "new,new,new",
             ),
         ],
         clone_script,
@@ -74,18 +74,10 @@ fn objects(args: &[JsValue]) -> Vec<ObjectId> {
 }
 
 /// What `transfer(message, ...list)` throws, as `name: message`.
-fn transfer_error(source: &str, new_path: bool) -> String {
+fn transfer_error(source: &str) -> String {
     let mut vm = Vm::new();
-    if new_path {
-        let transfer = vm.inner.create_native_function("transfer", |ctx, _, args| {
-            check_pending_transfer(ctx.vm, args[0], &objects(&args[1..]))
-                .map(|()| JsValue::Undefined)
-        });
-        vm.set_global("transfer", JsValue::Object(transfer));
-    } else {
-        vm.eval("function transfer(m, ...list) { structuredClone(m, {transfer: list}); }")
-            .unwrap();
-    }
+    vm.eval("function transfer(m, ...list) { structuredClone(m, {transfer: list}); }")
+        .unwrap();
     let detach = vm.inner.create_native_function("detach", |ctx, _, args| {
         for id in objects(args) {
             array_buffer_detach(ctx.vm, id);
@@ -143,10 +135,7 @@ fn the_order_of_the_transfer_checks() {
         ),
         ("transfer({b, v: new Uint8Array(b)}, a, b)", REFUSED),
     ] {
-        for new_path in [false, true] {
-            let got = transfer_error(source, new_path);
-            assert_eq!(got, want, "{source}, new path: {new_path}");
-        }
+        assert_eq!(transfer_error(source), want, "{source}");
     }
 }
 
@@ -325,39 +314,39 @@ fn arrays_with_holes_and_far_elements() {
                 "a hole, then full",
                 "var v = [0, , 2, 3];",
                 SHAPE,
-                Same("4 0,0;2,2;3,3"),
+                "4 0,0;2,2;3,3",
             ),
-            row("a hole at 0", "var v = [, 1, 2];", SHAPE, Same("3 1,1;2,2")),
+            row("a hole at 0", "var v = [, 1, 2];", SHAPE, "3 1,1;2,2"),
             row(
                 "holes that leave less than half",
                 "var v = [0]; v[4] = 4; v[5] = 5; v[6] = 6;",
                 SHAPE,
-                Same("7 0,0;4,4;5,5;6,6"),
+                "7 0,0;4,4;5,5;6,6",
             ),
             row(
                 "the largest index",
                 "var v = [0]; v[4294967294] = 'last';",
                 SHAPE,
-                Same("4294967295 0,0;4294967294,last"),
+                "4294967295 0,0;4294967294,last",
             ),
             row(
                 "no element, a length",
                 "var v = []; v.length = 4294967295;",
                 SHAPE,
-                Same("4294967295 "),
+                "4294967295 ",
             ),
-            row("an empty Array", "var v = [];", SHAPE, Same("0 ")),
+            row("an empty Array", "var v = [];", SHAPE, "0 "),
             row(
                 "far elements and a name",
                 "var v = []; v[70000] = 'a'; v[70001] = 'b'; v.k = 'n';",
                 SHAPE,
-                Same("70002 70000,a;70001,b;k,n"),
+                "70002 70000,a;70001,b;k,n",
             ),
             row(
                 "a clone that is written to",
                 "var v = [0, , 2]; v[9] = 9;",
                 "(c[1] = 1, c.push(10), c.length + ' ' + Object.entries(c).join(';'))",
-                Same("11 0,0;1,1;2,2;9,9;10,10"),
+                "11 0,0;1,1;2,2;9,9;10,10",
             ),
         ],
         clone_script,
@@ -375,19 +364,19 @@ fn identity_of_the_root_and_of_buffers() {
                 "the root again, deep inside",
                 "var v = [new Map([[1, {}]])]; v[0].get(1).up = v; v[0].set(v, 2);",
                 "c[0].get(1).up === c && c[0].get(c)",
-                Same("2"),
+                "2",
             ),
             row(
                 "a view as the root",
                 "var v = new Uint8Array([1, 2]); ",
                 "c.join()",
-                Same("1,2"),
+                "1,2",
             ),
             row(
                 "a buffer after two views on it",
                 "var b = new ArrayBuffer(8); var v = [new Uint8Array(b), new Float64Array(b), b, b];",
                 "c[0].buffer === c[1].buffer && c[1].buffer === c[2] && c[2] === c[3]",
-                Same("true"),
+                "true",
             ),
         ],
         clone_script,

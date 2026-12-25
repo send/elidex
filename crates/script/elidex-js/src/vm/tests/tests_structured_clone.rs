@@ -1,5 +1,5 @@
-//! Tests for the HTML §2.7.11 `structuredClone` binding and its fused
-//! no-transfer implementation in `vm::host::structured_clone`.
+//! Tests for the HTML §2.7.11 `structuredClone` binding and the
+//! implementation in `vm::host::serialized_value`.
 //!
 //! Covers primitives, cycles, nested clones, RegExp `lastIndex`
 //! reset, Error subclass proto preservation, wrapper protos,
@@ -184,7 +184,7 @@ fn error_subclass_proto_preserved() {
 // (PR4b left `Number` / `Boolean` non-constructable; `Object(prim)`
 // is not yet callable either).  StringWrapper covers the generic
 // wrapper-clone code path; NumberWrapper / BooleanWrapper
-// correctness follows from the same `alloc_wrapper` helper and is
+// correctness follows from the same wrapper path of the deserializer and is
 // exercised at the VM unit-test layer in `tests_structured_clone::
 // string_wrapper_clone_has_string_prototype`.
 #[test]
@@ -420,9 +420,9 @@ fn options_primitive_string_throws_type_error() {
 }
 
 // ---------------------------------------------------------------------------
-// Copilot R1 #4 regression — `clone_error` must install its
-// `src → new_id` cycle memo BEFORE walking properties AND
-// recursively clone each data property's value.  Without the memo
+// Copilot R1 #4 regression — an Error must enter the memo
+// BEFORE its properties are walked AND each data property's
+// value must be cloned.  Without the memo
 // insert, cyclic Errors diverge; without the value recurse,
 // object-valued `cause` shares identity with the source.
 // ---------------------------------------------------------------------------

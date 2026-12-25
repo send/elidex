@@ -1,6 +1,5 @@
 //! The order of the getter calls of HTML §2.7.4 StructuredSerializeInternal,
 //! through `structuredClone` and through `put`, whose clone step is the same.
-//! Replacing the serializer changes nothing here.
 
 #![cfg(feature = "engine")]
 

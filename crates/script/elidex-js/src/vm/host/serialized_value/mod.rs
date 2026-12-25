@@ -2,33 +2,39 @@
 //!
 //! A clone is a record made by `serialize` and used up by `deserialize`. The
 //! record names strings by the VM's handles, so it stays inside this module: no
-//! function here gives one out.
+//! function here gives one out. Source and target are the VM's one realm
+//! (VM-defined); a cross-realm or worker clone is
+//! `#11-history-state-structured-serialize-fidelity`.
+//!
+//! # Not covered
+//!
+//! - `#11-file-filelist-serializable`: File and `FileList` are serializable (File
+//!   API §4, §5) and are refused (defect).
+//! - `#11-imagedata-serializable`: `ImageData` is serializable (HTML §2.7.1) and
+//!   is built as an ordinary object, so its clone is a plain object (defect). The
+//!   VM has no `ImageBitmap`.
+//! - `#11-messageport-transfer`: `MessagePort` is not transferred. The VM
+//!   transfers nothing (VM-defined), so every nonempty list is refused, where HTML
+//!   §2.7.8 step 2 admits one.
+//! - `#11-offscreen-canvas-worker-transfer`: `OffscreenCanvas` is not transferred.
 
 #![cfg(feature = "engine")]
 
 pub(super) mod classify;
-#[cfg(test)]
 mod deserialize;
-#[cfg(test)]
 mod interfaces;
-#[cfg(test)]
 mod serialize;
 #[cfg(test)]
 pub(in crate::vm) mod test_seam;
 
-#[cfg(test)]
 use elidex_serialized_value::{BuildError, SerializedValue, StringHandle};
 
-#[cfg(test)]
 use super::super::value::{JsValue, ObjectId, StringId, VmError};
-#[cfg(test)]
 use super::super::VmInner;
 
 // The pool gives one id to equal texts and never removes an entry.
-#[cfg(test)]
 impl StringHandle for StringId {}
 
-#[cfg(test)]
 type Record = SerializedValue<StringId>;
 
 /// HTML §2.7.5 StructuredSerialize and §2.7.7 StructuredDeserialize in the same
@@ -37,7 +43,6 @@ type Record = SerializedValue<StringId>;
 /// # Errors
 /// What a getter throws; `DataCloneError` for a value that has no clone; a
 /// `RangeError` where a list grows past its limit or a RegExp cannot be compiled.
-#[cfg(test)]
 pub(in crate::vm) fn structured_clone(
     vm: &mut VmInner,
     input: JsValue,
@@ -54,7 +59,6 @@ pub(in crate::vm) fn structured_clone(
 /// # Errors
 /// Always: the first that applies of a transferable that is invalid or comes
 /// twice, what the serialization throws, a detached buffer, and the refusal.
-#[cfg(test)]
 pub(in crate::vm) fn check_pending_transfer(
     vm: &mut VmInner,
     input: JsValue,
@@ -73,7 +77,6 @@ pub(in crate::vm) fn check_pending_transfer(
 }
 
 /// The exception for a record that cannot be made (VM-defined).
-#[cfg(test)]
 fn build_error(vm: &mut VmInner, error: BuildError) -> VmError {
     match error {
         BuildError::TooLarge => VmError::range_error("the value is too large to clone"),

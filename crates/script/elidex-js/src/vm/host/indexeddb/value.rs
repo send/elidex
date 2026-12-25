@@ -424,6 +424,9 @@ fn reject_non_json_storable(
     value: JsValue,
     seen: &mut std::collections::HashSet<ObjectId>,
 ) -> Result<(), VmError> {
+    // The clone can be deeper than the native stack: the serializer does not
+    // recurse, and this walk does.
+    crate::stack_guard::ensure_stack().map_err(|_| VmError::resource_limit())?;
     // Classify into an owned result first so the `&Object` borrow is released
     // before `dom_exc` / the recursion re-borrow `ctx`.
     enum Kind {
@@ -576,7 +579,7 @@ pub(super) fn reject_unstorable(ctx: &mut NativeContext<'_>, label: &str) -> VmE
 /// What the clone throws: a getter's exception, or `DataCloneError` for an
 /// unsupported type anywhere in the graph.
 pub(crate) fn clone_for_storage(vm: &mut VmInner, val: JsValue) -> Result<JsValue, VmError> {
-    let clone = super::super::structured_clone::clone_value(vm, val)?;
+    let clone = super::super::serialized_value::structured_clone(vm, val)?;
     vm.stack.push(clone);
     Ok(clone)
 }

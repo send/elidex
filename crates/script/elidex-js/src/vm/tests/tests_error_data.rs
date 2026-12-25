@@ -593,8 +593,9 @@ fn an_error_clones_the_enumerable_properties_a_plain_object_would() {
     );
 }
 
-/// T-CLONE-ACC. For `message` this is HTML §2.7.4 steps 18.3-18.4; the other
-/// three follow the same rule (VM-defined).
+/// T-CLONE-ACC. For `message` this is HTML §2.7.4 steps 18.3-18.4; `cause` and
+/// `errors` follow the same rule (VM-defined). `name` is read with Get, and the
+/// clone's is the one it selects (steps 18.1-18.2).
 #[test]
 fn an_accessor_under_one_of_the_four_names_is_not_copied() {
     check(
@@ -604,7 +605,8 @@ fn an_accessor_under_one_of_the_four_names_is_not_copied() {
                 row(kind + ' ' + key, () => {
                     var n = 0;
                     var c = structuredClone(acc(make(), key, () => { n++; return 'TypeError'; }, true));
-                    return !own(c, key) && n === calls || 'own ' + own(c, key) + ', calls ' + n;
+                    var ok = key === 'name' ? c.name === 'TypeError' : !own(c, key);
+                    return ok && n === calls || 'own ' + own(c, key) + ', calls ' + n;
                 });
             }
         }
@@ -613,8 +615,8 @@ fn an_accessor_under_one_of_the_four_names_is_not_copied() {
 }
 
 /// T-CLONE-MSG. HTML §2.7.4 steps 18.3-18.4: an own data `message` is converted
-/// with ToString; the clone keeps the source's attributes (a defect). Only a
-/// String `name` is copied (VM-defined).
+/// with ToString; §2.7.7 steps 22.10-22.11 make the clone's writable,
+/// non-enumerable and configurable. A `name` that is no String selects `Error`.
 #[test]
 fn a_message_is_converted_and_only_a_string_name_is_copied() {
     check(
@@ -625,20 +627,20 @@ fn a_message_is_converted_and_only_a_string_name_is_copied() {
                 { value: v, enumerable: true, writable: true, configurable: true });
             return e;
         }
-        function converts(label, e, expected, hidden) {
+        function converts(label, e, expected) {
             row(label, () => {
                 var d = Object.getOwnPropertyDescriptor(structuredClone(e), 'message');
-                return d !== undefined && d.value === expected && d.enumerable === !hidden
+                return d !== undefined && d.value === expected && !d.enumerable
                     && d.writable && d.configurable || 'got ' + (d && String(d.value));
             });
         }
         for (const [kind, make] of plainAndSub) {
             for (const hidden of [false, true]) {
                 var at = kind + (hidden ? ' hidden ' : ' own ');
-                converts(at + 'function', msg(make(), fn, hidden), String(fn), hidden);
+                converts(at + 'function', msg(make(), fn, hidden), String(fn));
                 converts(at + 'object', msg(make(), { toString() { return 't'; } }, hidden),
-                    't', hidden);
-                converts(at + 'undefined', msg(make(), undefined, hidden), 'undefined', hidden);
+                    't');
+                converts(at + 'undefined', msg(make(), undefined, hidden), 'undefined');
                 row(at + 'Symbol', () => {
                     var x = thrown(() => structuredClone(msg(make(), Symbol('s'), hidden)));
                     return x.name === 'TypeError' && !(x instanceof DOMException) || String(x.name);
