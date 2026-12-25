@@ -162,10 +162,10 @@ fn every_kind_of_function_has_arguments_in_its_defaults() {
              f(5).then(v => out = String(v), e => out = 'rejected ' + e.message);",
             "5",
         ),
+        // The default itself leaves the value: `async function*` has no
+        // generator object yet (`#11-vm-async-generators`).
         (
-            "var out = 'unset';
-             async function* g(a, b = arguments[0]) { yield b }
-             g(6).next().then(r => out = String(r.value), e => out = 'rejected ' + e.message);",
+            "var out = 'unset'; async function* g(a, b = (out = String(arguments[0]))) {} g(6);",
             "6",
         ),
         (
