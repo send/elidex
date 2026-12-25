@@ -902,14 +902,8 @@ impl VmInner {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
-                Op::DestructureElem | Op::Debugger => {
-                    // Destructuring stubs / no-op instructions.
-                }
-                Op::DefaultIfUndefined | Op::DestructureProp => {
-                    self.read_u32_op();
-                }
-                Op::ObjectRest => {
-                    self.read_u16_op();
+                Op::Debugger => {
+                    // No-op instruction.
                 }
 
                 // ── Class (Step 9 stubs) ────────────────────────────

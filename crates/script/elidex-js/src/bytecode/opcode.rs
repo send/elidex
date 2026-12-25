@@ -334,14 +334,6 @@ pub enum Op {
     /// Marks the record done, then collects what is left of its iterator.
     /// `[record -- record array]`
     IteratorRest,
-    /// Operand: u32 (constant index for name). `[object -- object value]`
-    DestructureProp,
-    /// `[object key -- object value]`
-    DestructureElem,
-    /// Operand: u16 (count of already-destructured keys). `[object key0..keyN -- rest_object]`
-    ObjectRest,
-    /// Operand: i32 (jump offset). `[value -- value_or_replaced]`
-    DefaultIfUndefined,
 
     // ── Exception handling ──────────────────────────────────────────
     /// Operand: u32 catch PC, u32 finally PC (u32::MAX = absent).
@@ -627,10 +619,6 @@ impl Op {
             | Self::AsyncIteratorReturn
             | Self::CheckIteratorReturn
             | Self::IteratorRest
-            | Self::DestructureProp
-            | Self::DestructureElem
-            | Self::ObjectRest
-            | Self::DefaultIfUndefined
             | Self::PushExceptionHandler
             | Self::PopExceptionHandler
             | Self::Throw
@@ -736,7 +724,6 @@ impl Op {
             | Self::AsyncIteratorReturn
             | Self::CheckIteratorReturn
             | Self::IteratorRest
-            | Self::DestructureElem
             | Self::PopExceptionHandler
             | Self::Throw
             | Self::PushException
@@ -784,7 +771,6 @@ impl Op {
             | Self::SetUpvalue
             | Self::GetModuleVar
             | Self::SetInstanceElements
-            | Self::ObjectRest
             | Self::CloseLocal
             | Self::FreshLocal => 2,
             Self::IncLocal | Self::DecLocal => 3,
@@ -801,7 +787,6 @@ impl Op {
             | Self::Closure
             | Self::DefineProperty
             | Self::TemplateConcat
-            | Self::DestructureProp
             | Self::CreateClass
             | Self::ThrowTypeError
             | Self::SwitchJump
@@ -809,8 +794,7 @@ impl Op {
             | Self::JumpIfFalse
             | Self::JumpIfTrue
             | Self::JumpIfNullish
-            | Self::JumpIfNotNullish
-            | Self::DefaultIfUndefined => 4,
+            | Self::JumpIfNotNullish => 4,
             Self::Call
             | Self::CallMethod
             | Self::IncProp
