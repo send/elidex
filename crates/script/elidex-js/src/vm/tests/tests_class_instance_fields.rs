@@ -316,19 +316,6 @@ fn a_class_extending_null_constructs_without_fields_today() {
     )]);
 }
 
-/// Defect against the specification: the second `super()` throws a
-/// ReferenceError when it binds `this` (ECMA-262 §13.3.7.1 step 9), before
-/// the fields run again.  Today it completes
-/// (`docs/plans/2026-11-vm-native-construct-r-js.md`, R-JS-3).
-#[test]
-fn a_second_super_defines_the_fields_again_today() {
-    check_with_helpers(&[(
-        "class A {} class B extends A { x = log('x'); constructor() { super(); super(); } } \
-         new B; return r.join();",
-        "x,x",
-    )]);
-}
-
 #[test]
 fn fields_are_defined_when_super_is_returned_from_try() {
     check_with_helpers(&[(
@@ -534,5 +521,54 @@ fn an_instance_private_field_is_not_defined_today() {
         "class A { #x = log('x'); y = 1; m() { return this.#x; } } const a = new A; \
          return [r.length, a.m() === undefined, a.y].join();",
         "0,true,1",
+    )]);
+}
+
+#[test]
+fn second_super_runs_parent_then_refuses_binding_and_skips_fields() {
+    check_with_helpers(&[(
+        "class A { constructor(){ log(this); } }
+         class B extends A { x = log('field'); constructor() {
+            super(); const first = this;
+            try { super(); } catch (err) { log(err.name); }
+            log(this === first);
+         } }
+         const result = new B();
+         return [r.length,r[0]===result,r[1],r[2]!==result,Object.getPrototypeOf(r[2])===B.prototype,r[3],r[4]].join();",
+        "5,true,field,true,true,ReferenceError,true",
+    )]);
+}
+
+#[test]
+fn second_super_after_throw_gets_fresh_receiver_and_can_bind() {
+    check_with_helpers(&[(
+        "class A { constructor() { log(this); if (r.length===1) throw 1; } }
+         class X extends A { constructor(){try {super();} catch (_) {super();}} }
+         const x = new X();
+         return r.length===2 && r[0]!==x && r[1]===x && x instanceof X;",
+        "true",
+    )]);
+}
+
+#[test]
+fn second_super_arrow_inside_parent_can_bind_before_outer_call_returns() {
+    check_with_helpers(&[(
+        "let again;
+         class A {constructor(){log(this); if(r.length===1) again();}}
+         class X extends A { constructor(){
+             again=()=>super();
+             try { super(); } catch(e) {log(e.name);}
+         }}
+         const x=new X(); return [x===r[1], x!==r[0], r[2]].join();",
+        "true,true,ReferenceError",
+    )]);
+}
+
+#[test]
+fn second_super_type_error_does_not_reuse_first_error() {
+    check_with_helpers(&[(
+        "class E extends TypeError {constructor(){super('a'); try {super('b');} catch(e){log(e.name);}}}
+         const first=new E(); return [r[0],first.message].join();",
+        "ReferenceError,a",
     )]);
 }
