@@ -8,7 +8,7 @@
 //! which reads a key argument through [`KeyArgument`] and a clone through
 //! [`JsCloneValue`].
 //!
-//! Every key of §2.4 can be given and is given back.  A *value* that holds a
+//! Every type of key of §2.4 can be given and is given back.  A *value* that holds a
 //! Date or a buffer, and so an in-line or index key of those types, waits on
 //! `#11-idb-structured-clone-storage` (see [`reject_non_json_storable`]).
 
@@ -108,7 +108,7 @@ pub(crate) fn js_to_idb_key(ctx: &mut NativeContext<'_>, val: JsValue) -> Result
 }
 
 /// A key argument, whose Arrays can have getters.  The caller holds a stack
-/// scope for the whole conversion, in which the input and every value read stay
+/// scope for the whole conversion, in which the input and every object read stay
 /// rooted: the id of a collected Array could be given to another one, which
 /// would then be in `seen`.
 struct KeyArgument<'a>(&'a mut VmInner);
@@ -145,7 +145,9 @@ impl KeySource for KeyArgument<'_> {
         let entry = self
             .0
             .get_element(array, JsValue::Number(f64::from(index)))?;
-        self.0.stack.push(entry);
+        if matches!(entry, JsValue::Object(_)) {
+            self.0.stack.push(entry);
+        }
         Ok(entry)
     }
 }

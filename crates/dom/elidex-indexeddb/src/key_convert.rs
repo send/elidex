@@ -39,7 +39,9 @@ pub trait KeySource {
 /// A source over a clone, whose Arrays have no getters.
 pub(crate) trait CloneSource: KeySource<Error = Infallible> {
     /// The indices that `array` has as own properties, so that a sparse Array
-    /// costs its entries and not its length.
+    /// costs its entries and not its length.  §7.4 gets a hole of a multiEntry
+    /// Array too, and that finds nothing: the user agent defines the realm of
+    /// the clone (§4.5), here one whose `Array.prototype` has no elements.
     fn present_indices(&mut self, array: Self::Value) -> Vec<u32>;
 }
 
@@ -90,7 +92,19 @@ pub(crate) fn convert_entry<S: KeySource>(
     seen: &mut HashSet<S::Id>,
     depth: usize,
 ) -> Result<Converted, S::Error> {
-    Ok(match source.kind(value) {
+    let input = source.kind(value);
+    convert_input(source, value, input, seen, depth)
+}
+
+/// [`convert_entry`] for a `value` that `source` said is `input`.
+fn convert_input<S: KeySource>(
+    source: &mut S,
+    value: S::Value,
+    input: KeyInput<S::Id>,
+    seen: &mut HashSet<S::Id>,
+    depth: usize,
+) -> Result<Converted, S::Error> {
+    Ok(match input {
         KeyInput::Number(n) => number_key(n),
         KeyInput::Date(ms) if ms.is_nan() => Converted::InvalidValue,
         KeyInput::Date(ms) => Converted::Key(IdbKey::Date(ms)),
@@ -135,9 +149,12 @@ pub(crate) fn convert_value_to_multi_entry_key<S: CloneSource>(
     source: &mut S,
     value: S::Value,
 ) -> Converted {
-    let KeyInput::Array { id, .. } = source.kind(value) else {
-        let Ok(converted) = convert_value_to_key(source, value);
-        return converted;
+    let id = match source.kind(value) {
+        KeyInput::Array { id, .. } => id,
+        input => {
+            let Ok(converted) = convert_input(source, value, input, &mut HashSet::new(), 0);
+            return converted;
+        }
     };
     let mut seen = HashSet::from([id]);
     let mut keys = Vec::new();

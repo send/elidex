@@ -346,6 +346,9 @@ pub(crate) struct JsonReader<'a>(PhantomData<&'a Value>);
 impl<'a> KeyPathValue for JsonReader<'a> {
     type Value = &'a Value;
     /// The address of the node: two nodes with equal contents are two Arrays.
+    /// So are the two nodes that JSON holds for one Array found twice in the
+    /// clone, which is a defect against §7.4 step 2
+    /// (`#11-idb-structured-clone-storage`).
     type Identity = *const Value;
 
     fn kind(&mut self, v: &'a Value) -> ValueKind {
@@ -367,7 +370,7 @@ impl<'a> KeyPathValue for JsonReader<'a> {
     }
 
     fn element(&mut self, v: &'a Value, index: u32) -> &'a Value {
-        &v[index as usize]
+        v.get(index as usize).unwrap_or(&Value::Null)
     }
 
     fn present_indices(&mut self, v: &'a Value) -> Vec<u32> {

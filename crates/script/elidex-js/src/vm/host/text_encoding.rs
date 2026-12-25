@@ -766,10 +766,6 @@ impl BufferSourceError {
     }
 }
 
-/// Snapshot-copy a `BufferSource` (ArrayBuffer / TypedArray / DataView) to a
-/// `Vec<u8>`, or report the conversion failure.  A detached buffer must
-/// surface a TypeError before any byte read (otherwise the consumer would
-/// silently process zero bytes — divergent from browser behaviour).
 /// Whether `value` is a `BufferSource` *type* (ArrayBuffer / TypedArray /
 /// DataView) — the Web IDL type check, with **no** detached check and **no**
 /// byte copy.  Used for WebCrypto §18.4.4 step-6 member-by-member validation,
@@ -785,6 +781,9 @@ pub(super) fn is_buffer_source(ctx: &NativeContext<'_>, value: JsValue) -> bool 
     }
 }
 
+/// Web IDL §4.2 "get a copy of the bytes held by the buffer source", with a
+/// detached buffer reported before any byte is read (the algorithm itself gives
+/// an empty copy for one).
 pub(super) fn buffer_source_to_vec(
     vm: &VmInner,
     input: JsValue,
