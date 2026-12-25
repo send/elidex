@@ -743,11 +743,8 @@ pub fn compute_grid_intrinsic(
     let block_reference = if horizontal { height } else { width };
     let repeat = |width, reference, pb| auto_repeat_space(style, width, None, reference, pb);
     let col_repeat = repeat(horizontal, None, inline_pb(&wm, &padding, &border));
-    let row_repeat = repeat(
-        !horizontal,
-        block_reference,
-        block_pb(&wm, &padding, &border),
-    );
+    let block_edges = block_pb(&wm, &padding, &border);
+    let row_repeat = repeat(!horizontal, block_reference, block_edges);
     let gap = resolve_gap(&style.column_gap, None);
     let (cols, rows) = (&style.grid_template_columns, &style.grid_template_rows);
     let col_section = cols.expand_with_names(col_repeat, gap);
