@@ -30,10 +30,8 @@ path は crates/script/elidex-js/src 相対。cargo は動かしていない。�
 - `CompiledFunction` が持つのは、作る時に 1 回だけ読む**初めの値**で、作った後は変わらない。`length: u16` (NEW) と `name` (`param_count` は slot の数のまま)。
   `name` の型は `Option<String>` から `FunctionName` (NEW) に替える: `Source(Vec<u16>)` か `Interned(StringId)`。`register_function` が 1 回だけ `Interned` に替える
   (`Constant::Function` を `RegisteredFunction` に替えるのと同じ形)。UTF-8 では PR 2 の `{'\uD800': function(){}}` の名前を表せない。いまは作るたびに String を複製して intern している。
-- **toString と class の TypeError は初めの値を読む** (`VmInner::initial_function_name` (NEW))。§20.2.3.5 の結果は `name` property に依らないので、property を読む案は採らない。
-  実行時に名前を付けた関数は、toString の名前の所が空になる。PR 2 の後に残るのは計算 key と数値の key だけ。2 つの PR の間は getter / setter と class field の関数も空になるが、文言は VM-defined なので受け入れる。
-- **toString の形** (PR 2): §20.2.3.5 step 4 は NativeFunction の構文を求める。script の関数は、初めの値が (`get ` / `set ` を除いて) IdentifierName の時だけ名前を出す。
-  `'a-b'(){}`、`#m(){}`、単独の surrogate を含む名前は省く。検査は lexer/ident.rs の `is_identifier_name` (NEW、`is_id_start` と `is_id_continue` を使う)。bound function も名前を出さない。いまの `function bound f()` は同じ関数にある step 4 に対する欠陥で、同じ commit で直す。鎖を辿らないので深さの上限も要らない。組み込み関数は変えない (step 3 は [[InitialName]] を出すことを求める)。
+- **class の TypeError は初めの値を読む** (`VmInner::initial_function_name` (NEW))。文言は VM-defined なので、実行時に名前を付けた関数の名前の所が空になるのは受け入れる。
+- **toString はこの計画の PR 2 に含めない。** `#11-vm-function-tostring-source-text` の PR (branch vm-function-tostring-source) が、script の関数は §20.2.3.5 step 2 の source text を返し、bound function は名前を出さない形にした。
 - **`bind`**: `target_function_length_name` を §20.2.3.2 step 4〜9 のとおりに書き直し、`internal_function_length` と `internal_function_name_u16` は消す。
   own の `length` が無い時 (step 5 は HasOwnProperty。継承した値は読まない) と Number でない時は 0、`Get(target, "name")` が String でない時は空文字列。`delete f.name` の後は "bound "。
   いまの ToNumber / ToString への変換は仕様に対する欠陥で、同じ関数なので一緒に直す。
@@ -164,7 +162,7 @@ I1 並びと属性。I2 値の置き場は 1 つ。I3 名前は script が動く
 | ECMA-262 §15.7.15 BindingClassDeclarationEvaluation | 3 | 名前付き (無名は行 M) | 同上 (PR 1) | ✓ | no |
 | ECMA-262 §15.7.16 Runtime Semantics: Evaluation | ClassExpression 2、3 | 無名は ""、名前付き | 同上 (PR 1) | ✓ | no |
 | ECMA-262 §20.2.3.2 Function.prototype.bind | 4–9 | own の length が無い (継承はある)、Number でない、±∞、name が String でない | `target_function_length_name` (PR 1) | ✓ | yes |
-| ECMA-262 §20.2.3.5 Function.prototype.toString | 3、4 | IdentifierName、`get` / `set`、ほか、bound、組み込み | `native_function_to_string` (PR 1、PR 2) | ✓ | no |
+| ECMA-262 §20.2.3.5 Function.prototype.toString | 3、4 | bound、組み込み | `native_function_to_string` (PR 1。source text と bound の名前はこの計画の外) | ✓ | no |
 | ECMA-262 §15.4.4 DefineMethod | 1 | key は関数を作る前に変換する | `compile_property_key` (PR 2) | ✓ | yes (計算 key) |
 | ECMA-262 §15.4.5 MethodDefinitionEvaluation | 2、get 8、set 7、ほか 7 | method、get、set、generator、async、async generator | `compile_property_value`、`emit_class_method_define`、`PrivateMethod` の枝 (PR 2) | ✓ | yes (計算 key) |
 | ECMA-262 §8.4.5 NamedEvaluation | 全 production | 括弧、function 4 種、arrow 2 種、class | `compile_named_evaluation` (NEW) (PR 2) | ✓ | no |
@@ -182,7 +180,7 @@ I1 並びと属性。I2 値の置き場は 1 つ。I3 名前は script が動く
 | ECMA-262 §14.3.3.3 KeyedBindingInitialization | 4.a | 名前 1 つの時だけ。pattern の既定値は名付けない | D2b の `compile_pattern_element` (PR 2) | ✓ | no |
 | ECMA-262 §8.6.3 IteratorBindingInitialization | 5.a | 同上。引数の既定値も | 同上、compiler/expr_function.rs (PR 2) | ✓ | no |
 
-**Breadth**: 仕様は 1 つ、35 行。PR 1 だけが 10 行、PR 2 だけが 16 行、両方が 9 行で、2 つの PR に分ける。宣言と式の 10 種の関数は同じ `create_closure` を、pattern の既定値の 5 行は同じ 1 か所を通るので、これ以上は分けない。
+**Breadth**: 仕様は 1 つ、35 行。PR 1 だけが 11 行、PR 2 だけが 16 行、両方が 8 行で、2 つの PR に分ける。宣言と式の 10 種の関数は同じ `create_closure` を、pattern の既定値の 5 行は同じ 1 か所を通るので、これ以上は分けない。
 **User-input touch audit**: `Op::SetFunctionName` の key は変換済みで script は動かない。`Op::ToPropertyKey` は利用者の toString を呼び、key は stack に居る。`bind` は `length` と `name` の getter の例外を伝える (いまと同じ)。
 
 ## §4. 試験
@@ -233,12 +231,9 @@ vm/tests/tests_class_static_elements.rs の `static f = (0, () => {})` は期待
 | B9 | `const f = class { static { seen = this.name } }`、`const f = class { static name(){} }` | "f"、method のまま | §15.7.14 | 赤、対 |
 | B10 | `{[k]: v}`、`{[k](){}}` で key の toString と値の評価を記録 | `k,v`。toString は 1 回 | §13.2.5.5 | 赤 (`v,k`) |
 | B11 | `const f = () => {}` と `{m(){}}` の bytecode | `SetFunctionName` が無い | §1.5 | 対 |
-| B12 | toString: `'a-b'(){}`、`'\uD800'(){}`、getter `x`、`f.bind()`、`f.bind().bind()` | `function () { [native code] }`。getter だけ `function get x() { [native code] }` | §20.2.3.5 step 4 | 赤 (bind)、対 (getter は PR 1 の後は赤) |
-
-PR 2 が書き換える既存の試験: `tostring_double_bound` (vm/tests/tests_function_prototype.rs) は名前の無い形を期待する。`function_tostring_chain_depth_cap` (vm/tests/tests_string_complement.rs) は RangeError でなく同じ文字列を期待する。
 
 **変異と殺す行**: `length` に `param_count` (A1、A5)。既定値だけ見て rest を数える (A1 の `g`)。name を無名で省く (A3)。並びを入れ替え (A4)。属性を writable に (A9)。`set_function_name` を `define_shaped_property` に戻す (A8)。
-bind の代わりの値を戻す (A10)。own の検査を Get に替える (A10b)。template に書き戻す (A11)。prototype object を積まない (A12)。class の名前を static 要素の後に付ける (B9)。論理代入を忘れる (B2)。`for` の頭を `compile_expr` に戻す (B1)。名前に代入先でなく key を使う (B4 の `r`、B4b の 3 つ目)。class の method を忘れる (B3b)。Symbol('') を "" にする (B5)。計算 key の `__proto__` を名付けない (B5)。括弧を剥がしてから識別子を見る (B8b)。IdentifierName の検査を外す、bound の名前を出す (B12)。
+bind の代わりの値を戻す (A10)。own の検査を Get に替える (A10b)。template に書き戻す (A11)。prototype object を積まない (A12)。class の名前を static 要素の後に付ける (B9)。論理代入を忘れる (B2)。`for` の頭を `compile_expr` に戻す (B1)。名前に代入先でなく key を使う (B4 の `r`、B4b の 3 つ目)。class の method を忘れる (B3b)。Symbol('') を "" にする (B5)。計算 key の `__proto__` を名付けない (B5)。括弧を剥がしてから識別子を見る (B8b)。
 Symbol の括弧を落とす (B5)。接頭辞を落とす (B6)。`#` を落とす (B7)。カンマ式や member も名付ける (B8)。key の変換を元の位置へ (B10)。文字列の key を実行時の命令で (B11)。
 
 ## §5. file と測定
@@ -246,10 +241,10 @@ Symbol の括弧を落とす (B5)。接頭辞を落とす (B6)。`#` を落と�
 | PR | file (いまの行数) |
 |---|---|
 | 1 | vm/shape.rs (198)、vm/init.rs (898)、vm/ops.rs (936)、vm/shape_ops.rs (925)、vm/value.rs (934)、vm/natives_function.rs (288)、vm/interpreter_call.rs (670)、vm/dispatch_objects.rs (468)、vm/gc/tests.rs (674)、bytecode/compiled.rs (251)、bytecode/disasm.rs (290)、compiler/function.rs (904)、compiler/mod.rs (360)、compiler/expr_function.rs (390)、compiler/expr_class.rs (589)、vm/tests/tests_array_length.rs (537、`CompiledFunction` の `name` を読む)、§4 の試験の file、vm/tests/mod.rs (262) |
-| 2 | compiler/named_evaluation.rs (NEW)、compiler/mod.rs、compiler/expr.rs (401)、compiler/expr_function.rs、compiler/expr_class.rs、compiler/expr_class_field.rs (381)、compiler/expr_object.rs (123)、compiler/expr_assign.rs (596)、compiler/stmt.rs (554)、compiler/stmt_loop.rs (409)、compiler/stmt_destructure.rs (182、D2b の後は約 400)、lexer/ident.rs (396)、vm/natives_function.rs、bytecode/opcode.rs (808)、bytecode/disasm.rs、vm/dispatch.rs (1187)、vm/dispatch_objects.rs、vm/tests/tests_named_evaluation.rs (NEW)、vm/tests/tests_function_prototype.rs (458)、vm/tests/tests_string_complement.rs (928)、vm/tests/mod.rs |
+| 2 | compiler/named_evaluation.rs (NEW)、compiler/mod.rs、compiler/expr.rs (401)、compiler/expr_function.rs、compiler/expr_class.rs、compiler/expr_class_field.rs (381)、compiler/expr_object.rs (123)、compiler/expr_assign.rs (596)、compiler/stmt.rs (554)、compiler/stmt_loop.rs (409)、compiler/stmt_destructure.rs (182、D2b の後は約 400)、bytecode/opcode.rs (808)、bytecode/disasm.rs、vm/dispatch.rs (1187)、vm/dispatch_objects.rs、vm/tests/tests_named_evaluation.rs (NEW)、vm/tests/mod.rs |
 
 1,000 行を越えるのは vm/dispatch.rs だけ。命令の平らな表で、変わるのは operand を読む 1 行なので分割しない。vm/ops.rs は `create_closure` の中身を減らすので、越えない見込み。
-PR 1 の commit: 赤の試験 → 確保を減らす (§1.7) → shape と property → bind。PR 2 の commit: `compile_declarators` にまとめる (命令は同じ) → 名前 → toString。文書: PR 1 が台帳の umbrella の行を子 2 つの行に替え、PR 2 が自分の行を閉じる。
+PR 1 の commit: 赤の試験 → 確保を減らす (§1.7) → shape と property → bind。PR 2 の commit: `compile_declarators` にまとめる (命令は同じ) → 名前。文書: PR 1 が台帳の umbrella の行を子 2 つの行に替え、PR 2 が自分の行を閉じる。
 
 **測定** (main と head を交互に 7 回、最小値の比。各 PR で): loop の中で `()=>1`、`()=>k` (捕捉あり)、`function(){}`、`function g(){}`、`class{}`、method 3 つの class、static の要素 1 つの class、`{m(){}}`、`{[k](){}}` (PR 2)。1 MB の source の compile と登録。
 関数を多く作る普通の形も 1 行ずつ PR に書く: `array.map(x => x + 1)` を 100 万回、class を 1,000 個定義する script の登録と実行。
