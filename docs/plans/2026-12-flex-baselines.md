@@ -225,7 +225,7 @@ one.
 | **2** | flex, `placing_input` | the same (F4) | **the same** | FB-2 |
 | 3 | grid, `distribute_tracks` in `layout_grid` | `align-content` | height, since #1303 | — |
 | **4** | grid, `resolve_tracks`, `percentage_tracks_to_auto`, `resolve_gap` for rows | free space, `row-gap`: height, since #1303. Percentage rows | **height, reads %** | FB-2 |
-| **5** | grid, `measure_item_content` | the space of an item while columns are measured | **height, reads %** | FB-2 |
+| **5** | grid, `measure_item_content` | the space of an item while columns are measured | **height, reads %** | FB-3 |
 | **6** | multicol, `layout_multicol`: `definite_height` | the height columns are filled to | **height, reads %** | FB-2 |
 | **7** | multicol, the spanner's input | the space of the spanner | **height, reads %** | FB-2 |
 | **8** | block, `layout_block_inner` and children/helpers.rs → `layout_inline_context_fragmented` → inline/atomic.rs | the space of an atomic inline | **height, reads %**: one more argument beside `containing_block_size` | FB-2 |
@@ -637,7 +637,7 @@ gate exists.
 | **FB-1**, #1357 | none: a move of code | `item_placements`, `place_items`, `placing_input`, all in algo.rs; `position_items` calls the first two and keeps its signature, so its two callers, lib.rs and `place_collapsed` in rounds.rs, stay. It keeps no outcome that nobody reads | nothing | 90 / 200 | the PM |
 | **FB-B**, #1245 | how high is a balanced column? | the rule of §4.2 in `fill_columns_balanced`; `extent` on `ColumnFragment`, `StackResult` and `LayoutOutcome`; `FIT_SLACK`. Closes `#11-multicol-balance-ends-within-one-pixel` | rows 45, 79 to 81, and the spanner in rows 51 and 60 | 70 / 180 | the PM |
 | **FB-M**, #1359 | what does a segment of columns get around a spanner? | the rule of §4.2 in `layout_multicol` and `layout_normal_segment`. Closes `#11-multicol-balance-before-spanner` | rows 56, 59 to 61 | 30 / 120 | the PM |
-| **FB-2** | is the height known? | `SizeOrigin`, places 1, 2 and 4 to 8 of §4.2, and the two that assign | rows 48 to 51; the gap of row 48 is right since #1303 (read) | 105 / 260 | code gate |
+| **FB-2** | is the height known? | `SizeOrigin`, places 1, 2, 4 and 6 to 8 of §4.2, and the two that assign | rows 48 to 51; the gap of row 48 is right since #1303 (read) | 105 / 260 | code gate |
 | **FB-2t** | how high are the rows of a table? | place 9: §3.10.5; the stated height of a row (§3.10.1) and the percentage of a row group; §3.10.2 for cells with a percentage height | rows 52 to 54, 63 to 73, 76 to 78 | 145 / 390 | code gate |
 | **AR** | how often does a track list repeat? | §7.1: `compute_auto_repeat_count` in elidex-plugin and the grid's callers | row 58, and row 57 in part | 60 / 160 | the PM |
 | **FB-3** | may a percentage resolve? | `main_is_definite`; one new fact on `FlexItem`: the basis is definite (the third condition reads `cross_is_own_inline`, which geometry PR 2 brings); else the origin is `Set`. Closes `#11-column-flex-item-height-always-definite` | rows 6, 55, 57 | 30 / 150 | code gate |
