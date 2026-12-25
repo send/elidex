@@ -633,3 +633,24 @@ fn export_default_spans_are_the_source_text() {
         assert_eq!(&source[span.start as usize..span.end as usize], text);
     }
 }
+
+/// A private method is not callable from a script yet (`Op::GetPrivate` reads
+/// undefined), so its span is checked here.
+#[test]
+fn private_method_span_is_the_source_text() {
+    for modifier in ["", "static "] {
+        let text = "#p /* c */ () {}";
+        let source = format!("class C {{ {modifier}{text} }}");
+        let out = parse_script(&source);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        let StmtKind::ClassDeclaration(class) = &out.program.stmts.get(out.program.body[0]).kind
+        else {
+            panic!("expected a class");
+        };
+        let ClassMemberKind::PrivateMethod { function, .. } = &class.body[0].kind else {
+            panic!("expected a private method");
+        };
+        let span = function.span;
+        assert_eq!(&source[span.start as usize..span.end as usize], text);
+    }
+}

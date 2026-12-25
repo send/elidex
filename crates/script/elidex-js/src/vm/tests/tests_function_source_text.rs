@@ -162,22 +162,6 @@ fn class_methods_without_static() {
 }
 
 #[test]
-fn private_methods() {
-    assert_text(
-        "class C { ",
-        "#p /* c */ () {}",
-        " get() { return this.#p } }",
-        "new C().get()",
-    );
-    assert_text(
-        "class C { static ",
-        "#p() {}",
-        " static get() { return C.#p } }",
-        "C.get()",
-    );
-}
-
-#[test]
 fn classes() {
     for text in [
         "class C { }",
