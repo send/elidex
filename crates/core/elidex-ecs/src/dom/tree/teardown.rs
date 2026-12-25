@@ -3,7 +3,8 @@
 //! - `destroy_entity` — single-node "hard delete": detach, fire one
 //!   `MutationEvent::Remove`, orphan the children, despawn from the world.
 //! - `despawn_subtree` — raw structural teardown of a whole subtree
-//!   (shadow-including, event-free), reclaiming every entity.
+//!   (shadow-including, event-free), reclaiming every entity inside a
+//!   [`TeardownWindow`].
 //! - `begin_detached_fragment` / `finish_detached_fragment` — the throwaway
 //!   document of an HTML §13.4 fragment parse.
 //!
@@ -14,8 +15,93 @@
 
 use super::super::{DispatcherSlot, EcsDom};
 use crate::components::{Attributes, FragmentParseRoot, ShadowRoot};
-use crate::dom::MutationDispatcher;
+use crate::dom::DispatcherTake;
 use hecs::Entity;
+
+/// The window of a complete subtree teardown: a [`DispatcherTake`] plus the two
+/// suppression flags.
+///
+/// - `version_propagation_suppressed`: `destroy_entity` ends with
+///   `rev_version(parent)`, which walks all ancestors (O(depth)); per node that is
+///   O(n²) for a maliciously deep subtree. Inside the window a bump is deferred to a
+///   marker on its target.
+/// - `focus_clear_suppressed`: with the dispatcher out, `destroy_entity` runs
+///   `clear_focus_if_disconnected`, a full `ElementState` world scan; per node that
+///   is an O(n·world) sweep.
+///
+/// [`Self::close`] writes the flags back, pays the deferred work (one focus reset,
+/// one bump for each surviving marked target) and then closes the take. An unwind
+/// writes the flags back and restores the dispatcher, and pays nothing. The flags
+/// return to their values at [`Self::open`], so an inner window leaves an outer
+/// one's suppression on.
+#[must_use = "close the window on every returning path"]
+pub(in crate::dom) struct TeardownWindow<'a> {
+    take: DispatcherTake<'a>,
+    /// The version and focus flags as they were at `open`; emptied by
+    /// `restore_flags`.
+    saved: Option<(bool, bool)>,
+}
+
+impl<'a> TeardownWindow<'a> {
+    pub(in crate::dom) fn open(dom: &'a mut EcsDom) -> Self {
+        let version = std::mem::replace(&mut dom.version_propagation_suppressed, true);
+        let focus = std::mem::replace(&mut dom.focus_clear_suppressed, true);
+        Self {
+            take: DispatcherTake::open(dom),
+            saved: Some((version, focus)),
+        }
+    }
+
+    /// Lends the dom to the window's body.
+    pub(in crate::dom) fn dom(&mut self) -> &mut EcsDom {
+        self.take.dom()
+    }
+
+    /// Destroys an admitted set, given as `(entity, enclosing tree)` with parents
+    /// before children.
+    ///
+    /// Deepest first: each `destroy_entity` runs before its parent orphans it. The
+    /// set is frozen, so the link mutations do not affect the order.
+    /// `destroy_entity` skips its own admission check while the version flag is on,
+    /// so the caller must have admitted the whole set.
+    pub(in crate::dom) fn reclaim(&mut self, nodes: Vec<(Entity, Option<Entity>)>) {
+        let dom = self.dom();
+        for (entity, parent_tree) in nodes.into_iter().rev() {
+            dom.invalidate_teardown_parent(dom.get_parent(entity), parent_tree);
+            let _ = dom.destroy_entity(entity);
+        }
+    }
+
+    /// Closes the window on a returning path: the flags, then the deferred work,
+    /// then the dispatcher.
+    pub(in crate::dom) fn close(mut self) {
+        // With the version flag still on, the bumps below would be deferred again.
+        self.restore_flags();
+        let dom = self.dom();
+        // A focused node inside the subtree took its `FOCUS` bit with it; this one
+        // sweep covers a holder that the teardown disconnected.
+        dom.clear_focus_if_disconnected();
+        dom.finish_slot_teardown();
+        self.take.close_in_place();
+    }
+
+    /// Writes the saved flags back, once.
+    fn restore_flags(&mut self) {
+        if let Some((version, focus)) = self.saved.take() {
+            let dom = self.take.dom();
+            dom.version_propagation_suppressed = version;
+            dom.focus_clear_suppressed = focus;
+        }
+    }
+}
+
+impl Drop for TeardownWindow<'_> {
+    /// Writes the flags back when `close` was not reached; the `take` field then
+    /// drops and restores the dispatcher.
+    fn drop(&mut self) {
+        self.restore_flags();
+    }
+}
 
 impl EcsDom {
     /// Destroy an entity and remove it from the world entirely.
@@ -249,10 +335,10 @@ impl EcsDom {
     /// teardown must reach every node or it leaks; a `visited` set replaces the
     /// caps as the corruption/cycle termination guard.
     ///
-    /// **Raw structural teardown — fires no mutation events.** Dispatch is
-    /// suppressed for the whole walk, so this is *not* a connected-subtree
-    /// removal: it does not run the WHATWG DOM "remove" steps and emits no
-    /// `MutationEvent`s. That keeps it a layering-clean primitive — the
+    /// **Raw structural teardown — fires no mutation events.** The walk runs
+    /// inside a `TeardownWindow`, which suppresses dispatch, so this is *not* a
+    /// connected-subtree removal: it does not run the WHATWG DOM "remove" steps
+    /// and emits no `MutationEvent`s. That keeps it a layering-clean primitive — the
     /// remove algorithm (which owns shadow-host `disconnectedCallback`
     /// ordering: a host's shadow tree must be visited before the host's
     /// `ShadowHost` back-reference is cleared) lives in the DOM layer, not
@@ -276,40 +362,9 @@ impl EcsDom {
             self.invalidate_world_projections();
             return false;
         };
-        // Event-free structural teardown: take the dispatcher out for the whole
-        // walk so no node's `destroy_entity` fires a (mis-ordered, partial)
-        // `MutationEvent::Remove`. Restored before returning.
-        let saved_dispatcher = self.take_mutation_dispatcher();
-        // Suppress per-node version propagation: `destroy_entity` ends with
-        // `rev_version(parent)`, which walks all ancestors (O(depth)); per node
-        // that is O(n²) for a maliciously deep subtree — the rollback path this
-        // primitive is built for. Only targets surviving the batch need a walk.
-        self.version_propagation_suppressed = true;
-        // Likewise suppress the per-node §2.1.4 focused-area reset: every
-        // `destroy_entity` here takes the no-dispatcher branch (the dispatcher
-        // was taken out above), whose `clear_focus_if_disconnected` is a full
-        // `ElementState` world scan — per node that is the same O(n·world) sweep
-        // the version suppression avoids. Reset once after the walk instead.
-        self.focus_clear_suppressed = true;
-        // Deepest-first: children precede their parents, so each
-        // `destroy_entity` runs before its parent orphans it (cheaper, and the
-        // collected set is already frozen against the link mutations).
-        for (entity, parent_tree) in nodes.into_iter().rev() {
-            self.invalidate_teardown_parent(self.get_parent(entity), parent_tree);
-            let _ = self.destroy_entity(entity);
-        }
-        self.focus_clear_suppressed = false;
-        self.version_propagation_suppressed = false;
-        // Run the deferred focused-area reset once now that the subtree is gone.
-        // A focused node *inside* the subtree was despawned (its `FOCUS`
-        // component left with the entity, so `current_focus` already reports
-        // nothing); this single sweep covers any holder that became disconnected
-        // by the teardown without re-scanning the world per node.
-        self.clear_focus_if_disconnected();
-        self.finish_slot_teardown();
-        if let Some(dispatcher) = saved_dispatcher {
-            self.set_mutation_dispatcher(dispatcher);
-        }
+        let mut window = TeardownWindow::open(self);
+        window.reclaim(nodes);
+        window.close();
         true
     }
 
@@ -329,9 +384,9 @@ impl EcsDom {
     /// setup both fragment backends (strict `elidex-html-parser-strict` +
     /// tolerant `elidex-html-parser`) share.
     ///
-    /// Returns `(document, root, saved_dispatcher)`:
-    /// - **suppresses mutation dispatch** (returns the taken dispatcher for the
-    ///   caller to restore after teardown): the synthetic Document root is
+    /// Returns `(window, document, root)`:
+    /// - **suppresses mutation dispatch** (returns the open [`DispatcherTake`],
+    ///   through which the caller reaches the dom): the synthetic Document root is
     ///   `is_connected`, so building under it would otherwise fire insert/remove
     ///   events on internal fragment nodes the caller has not yet placed —
     ///   custom-element / observer / Range consumers must not react to them. The
@@ -354,11 +409,12 @@ impl EcsDom {
     ///   from [`Self::node_document_for_new_nodes`], so it holds the context's
     ///   document from its creation, never the throwaway.
     ///
-    /// Teardown is **caller-owned** (not folded into a guard) because the two
+    /// Teardown is **caller-owned** (not folded into the guard) because the two
     /// backends diverge: the success path runs [`Self::finish_detached_fragment`]
     /// (detach + despawn), while the strict parse-error path tears the
-    /// throwaway subtree out without returning anything. Restore the
-    /// dispatcher after whichever teardown the caller runs.
+    /// throwaway subtree out without returning anything. The caller closes the
+    /// returned guard after whichever teardown it runs; an unwind drops the
+    /// guard, which restores the dispatcher too but tears nothing down.
     ///
     /// WHATWG HTML §13.4 *HTML fragment parsing algorithm*
     /// (`#html-fragment-parsing-algorithm`) steps 1–3 and *initialize an HTML
@@ -366,23 +422,20 @@ impl EcsDom {
     pub fn begin_detached_fragment(
         &mut self,
         context: Entity,
-    ) -> (
-        Entity,
-        Entity,
-        Option<Box<dyn MutationDispatcher + Send + Sync>>,
-    ) {
-        let saved_dispatcher = self.take_mutation_dispatcher();
-        let document = self.create_document_node();
-        let owner = self.node_document_for_new_nodes(document);
-        let root = self.create_element_with_owner("html", Attributes::default(), owner);
+    ) -> (DispatcherTake<'_>, Entity, Entity) {
+        let mut window = DispatcherTake::open(self);
+        let dom = window.dom();
+        let document = dom.create_document_node();
+        let owner = dom.node_document_for_new_nodes(document);
+        let root = dom.create_element_with_owner("html", Attributes::default(), owner);
         // Keep the side effect outside `debug_assert!` (compiled out in release).
-        let ok = self.append_child(document, root);
+        let ok = dom.append_child(document, root);
         debug_assert!(ok, "appending a fresh root to a fresh document cannot fail");
-        let redirect_document = self.node_document(context);
-        let _ = self
+        let redirect_document = dom.node_document(context);
+        let _ = dom
             .world
             .insert_one(root, FragmentParseRoot { redirect_document });
-        (document, root, saved_dispatcher)
+        (window, document, root)
     }
 
     /// Finish a WHATWG HTML §13.4 fragment build on a throwaway document:

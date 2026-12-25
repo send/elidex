@@ -19,6 +19,7 @@ mod attribute;
 mod attribute_reconcile;
 mod children_version;
 mod classify;
+mod dispatcher_take;
 mod document_loading;
 mod document_unloading;
 pub(crate) mod equality;
@@ -40,6 +41,7 @@ mod tree_clone;
 mod world_binding;
 
 pub use attribute::AttributeWrite;
+pub use dispatcher_take::DispatcherTake;
 pub use geometry::{FragmentView, ScreenGeometry};
 pub use global_root::TRANSIENT_ACTIVATION_DURATION;
 pub use layout_output::{layout_output_types, LayoutOutput, Placement, SweepCounts};
@@ -65,9 +67,9 @@ pub const MAX_ANCESTOR_DEPTH: usize = 10_000;
 /// writer, so at most one entity has it. A clone does not copy it.
 struct DocumentRoot;
 
-/// The mutation-dispatcher slot. `Taken` is a dispatcher handed out by
-/// `take_mutation_dispatcher` for a window (despawn / throwaway parse); the
-/// caller's restore is pending. `Absent` is "never installed", "cleared at
+/// The mutation-dispatcher slot. `Taken` is a dispatcher held by an open
+/// [`DispatcherTake`] window (despawn / throwaway parse), which puts it back.
+/// `Absent` is "never installed", "cleared at
 /// unbind", or the slot during a dispatch (`dispatch_depth > 0` says which).
 enum DispatcherSlot {
     Absent,
@@ -135,22 +137,21 @@ pub struct EcsDom {
     versions: TreeVersions,
     last_dispatch_edit: u64,
     projection_recovery_pending: bool,
-    /// When set, [`rev_version`](Self::rev_version) is a no-op. Scoped on by
-    /// [`despawn_subtree`](Self::despawn_subtree) so the per-node version bump
-    /// (which walks all ancestors, O(depth)) does not turn a complete teardown
-    /// into O(n²): every bump during the walk targets a node inside the doomed
-    /// subtree, so the propagation is wasted. The single live-tree effect — a
-    /// version bump on the root's *external* parent — is applied once after the
-    /// walk.
+    /// When set, [`rev_version`](Self::rev_version) marks its target with
+    /// `DeferredTeardownVersion` instead of walking the ancestors. Scoped on by
+    /// `TeardownWindow` so the per-node version bump (O(depth)) does not turn a
+    /// complete teardown into O(n²): most targets are inside the doomed subtree
+    /// and take their marker with them. The window's close bumps each target
+    /// that is still marked, such as the root's *external* parent.
     version_propagation_suppressed: bool,
     /// When set, [`destroy_entity`](Self::destroy_entity)'s no-dispatcher
     /// §2.1.4 focused-area reset ([`EcsDom::clear_focus_if_disconnected`], a full
     /// `ElementState` world query) is skipped. Scoped on by
-    /// [`despawn_subtree`](Self::despawn_subtree) for the same reason as
+    /// `TeardownWindow` for the same reason as
     /// `version_propagation_suppressed`: that per-node global scan would turn a
     /// complete teardown into an O(n·world) sweep. A despawned node loses its
-    /// `FOCUS` component with the entity, so the reset is run once after the
-    /// walk instead of per node.
+    /// `FOCUS` component with the entity, so the reset is run once at the
+    /// window's close instead of per node.
     focus_clear_suppressed: bool,
     /// Runs of the DOM §4.5 *adopt* walk (C0b §6.2's walk counter): a
     /// re-stamp with the node's own document changes no component, so a
@@ -259,44 +260,31 @@ impl EcsDom {
 
     /// Install the (single) mutation event dispatcher.  Returns the
     /// previously-installed dispatcher (if any) for replace-then-
-    /// retrieve patterns; a window's restore (slot `Taken`) returns `None`.
+    /// retrieve patterns.  Installing inside an open [`DispatcherTake`]
+    /// window asserts in debug builds: the window's restore would displace
+    /// the new dispatcher.
     /// Production caller: `Vm::bind` installs a `ConsumerDispatcher`
     /// composing the mutation consumers.
     pub fn set_mutation_dispatcher(
         &mut self,
         dispatcher: Box<dyn MutationDispatcher + Send + Sync>,
     ) -> Option<Box<dyn MutationDispatcher + Send + Sync>> {
+        debug_assert!(
+            !matches!(self.dispatcher, DispatcherSlot::Taken),
+            "set_mutation_dispatcher inside an open DispatcherTake window: \
+             the window's restore would displace the new dispatcher"
+        );
         match std::mem::replace(&mut self.dispatcher, DispatcherSlot::Installed(dispatcher)) {
             DispatcherSlot::Installed(previous) => Some(previous),
             DispatcherSlot::Absent | DispatcherSlot::Taken => None,
         }
     }
 
-    /// Drop the installed dispatcher, if any.  Also closes a pending
-    /// take-window (`Taken`): unbind is legitimate at any time.
+    /// Drop the installed dispatcher, if any.  Unbind is legitimate at any
+    /// time, so this also empties a `Taken` slot; the open [`DispatcherTake`]
+    /// window still puts its dispatcher back when it ends.
     pub fn clear_mutation_dispatcher(&mut self) {
         self.dispatcher = DispatcherSlot::Absent;
-    }
-
-    /// Take the installed dispatcher out without dropping it.
-    /// Returns `None` if none was installed (or one is already taken).
-    ///
-    /// **Contract**: a take that returned `Some` owes a restore
-    /// ([`Self::set_mutation_dispatcher`] with the box) or a
-    /// [`Self::clear_mutation_dispatcher`].  Until then the slot is
-    /// `Taken`, and a [`Self::fire_clone_created`] in that state asserts in
-    /// debug builds (the event would be dropped).  A take that finds nothing
-    /// returns `None` and opens no window.
-    pub fn take_mutation_dispatcher(
-        &mut self,
-    ) -> Option<Box<dyn MutationDispatcher + Send + Sync>> {
-        match std::mem::replace(&mut self.dispatcher, DispatcherSlot::Taken) {
-            DispatcherSlot::Installed(d) => Some(d),
-            previous @ (DispatcherSlot::Absent | DispatcherSlot::Taken) => {
-                self.dispatcher = previous;
-                None
-            }
-        }
     }
 
     /// Dispatch one [`MutationEvent`] to the installed dispatcher (if
@@ -407,14 +395,14 @@ impl EcsDom {
     ///
     /// **Caller ordering contract**: MUST be invoked after the whole copy
     /// exists and before the cloning entry returns.  Debug-asserts that the
-    /// dispatcher slot is not `Taken` (see [`Self::take_mutation_dispatcher`]).
+    /// dispatcher slot is not `Taken` (see [`DispatcherTake`]).
     pub fn fire_clone_created(&mut self, root: Entity, scope: CloneScope) {
         debug_assert!(
             !matches!(self.dispatcher, DispatcherSlot::Taken),
             "fire_clone_created while the mutation dispatcher is taken out \
-             (take_mutation_dispatcher without its restore or clear): the CloneCreated \
+             (inside an open DispatcherTake window): the CloneCreated \
              event would be dropped and the clone's custom-element upgrade and form-state \
-             passes lost.  Restore the dispatcher before cloning."
+             passes lost.  Close the window before cloning."
         );
         self.dispatch_event(&MutationEvent::CloneCreated { root, scope });
     }

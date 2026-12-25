@@ -537,14 +537,13 @@ fn u11_fragment_root_is_created_in_the_throwaway() {
         dom.node_document_for_new_nodes(docs.d_parent).document(),
         Some(docs.d)
     );
-    let (throwaway, root, saved) = dom.begin_detached_fragment(docs.d_parent);
-    let root_stamp = dom.node_document(root);
-    let root_entry = dom.node_document_for_new_nodes(root).document();
-    let throwaway_entry = dom.node_document_for_new_nodes(throwaway).document();
-    let _ = dom.finish_detached_fragment(root, throwaway);
-    if let Some(saved) = saved {
-        let _ = dom.set_mutation_dispatcher(saved);
-    }
+    let (mut window, throwaway, root) = dom.begin_detached_fragment(docs.d_parent);
+    let build = window.dom();
+    let root_stamp = build.node_document(root);
+    let root_entry = build.node_document_for_new_nodes(root).document();
+    let throwaway_entry = build.node_document_for_new_nodes(throwaway).document();
+    let _ = build.finish_detached_fragment(root, throwaway);
+    window.close();
     assert_eq!(
         root_stamp,
         Some(throwaway),
@@ -558,12 +557,11 @@ fn u11_fragment_root_is_created_in_the_throwaway() {
     assert_eq!(throwaway_entry, Some(throwaway));
 
     let documentless = dom.create_element_ownerless_fixture("div", Attributes::default());
-    let (throwaway, root, saved) = dom.begin_detached_fragment(documentless);
-    let root_entry = dom.node_document_for_new_nodes(root).document();
-    let _ = dom.finish_detached_fragment(root, throwaway);
-    if let Some(saved) = saved {
-        let _ = dom.set_mutation_dispatcher(saved);
-    }
+    let (mut window, throwaway, root) = dom.begin_detached_fragment(documentless);
+    let build = window.dom();
+    let root_entry = build.node_document_for_new_nodes(root).document();
+    let _ = build.finish_detached_fragment(root, throwaway);
+    window.close();
     assert_eq!(root_entry, None, "documentless context");
 }
 
@@ -571,12 +569,11 @@ fn u11_fragment_root_is_created_in_the_throwaway() {
 fn u11_control_the_throwaway_is_a_document() {
     let mut dom = EcsDom::new();
     let docs = docs(&mut dom);
-    let (throwaway, root, saved) = dom.begin_detached_fragment(docs.d_parent);
-    let kind = dom.node_kind(throwaway);
-    let _ = dom.finish_detached_fragment(root, throwaway);
-    if let Some(saved) = saved {
-        let _ = dom.set_mutation_dispatcher(saved);
-    }
+    let (mut window, throwaway, root) = dom.begin_detached_fragment(docs.d_parent);
+    let build = window.dom();
+    let kind = build.node_kind(throwaway);
+    let _ = build.finish_detached_fragment(root, throwaway);
+    window.close();
     assert_eq!(kind, Some(NodeKind::Document));
 }
 
@@ -625,26 +622,25 @@ fn u9_fragment_build_runs_no_walk_and_leaves_no_parse_root() {
         let mut dom = EcsDom::new();
         let docs = docs(&mut dom);
         let before = dom.adopt_walk_count();
-        let (throwaway, root, saved) = dom.begin_detached_fragment(docs.d_parent);
-        let a = dom.create_element_with_owner(
+        let (mut window, throwaway, root) = dom.begin_detached_fragment(docs.d_parent);
+        let build = window.dom();
+        let a = build.create_element_with_owner(
             "p",
             Attributes::default(),
-            dom.node_document_for_new_nodes(root),
+            build.node_document_for_new_nodes(root),
         );
-        assert!(dom.append_child(root, a));
-        let b = dom.create_text_with_owner("t", dom.node_document_for_new_nodes(a));
-        assert!(dom.append_child(a, b));
-        assert_eq!(fragment_roots(&dom), 1, "the build's root carries it");
+        assert!(build.append_child(root, a));
+        let b = build.create_text_with_owner("t", build.node_document_for_new_nodes(a));
+        assert!(build.append_child(a, b));
+        assert_eq!(fragment_roots(build), 1, "the build's root carries it");
         let returned = if rollback {
             // The strict parse-error path's teardown.
-            let _ = dom.despawn_subtree(throwaway);
+            let _ = build.despawn_subtree(throwaway);
             Vec::new()
         } else {
-            dom.finish_detached_fragment(root, throwaway).unwrap()
+            build.finish_detached_fragment(root, throwaway).unwrap()
         };
-        if let Some(saved) = saved {
-            let _ = dom.set_mutation_dispatcher(saved);
-        }
+        window.close();
         assert_eq!(
             dom.adopt_walk_count(),
             before,

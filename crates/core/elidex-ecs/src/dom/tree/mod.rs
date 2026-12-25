@@ -29,6 +29,8 @@ pub(super) use navigation::SIBLING_VISITS;
 #[cfg(any(test, feature = "fixtures"))]
 pub(super) use navigation::STRUCTURAL_EDGE_STEPS;
 mod teardown;
+#[cfg(test)]
+pub(super) use teardown::TeardownWindow;
 mod walkers;
 
 pub use walkers::TemplateContentsWalk;

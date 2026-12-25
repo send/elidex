@@ -637,14 +637,16 @@ fn fragment_finish_rejects_a_foreign_child_before_reclamation() {
     let p = elem(&mut dom, "div");
     let x = elem(&mut dom, "i");
     assert!(dom.append_child(p, x));
-    let (document, root, _) = dom.begin_detached_fragment(p);
-    dom.edit_slot_topology_fixture(root, |world| {
+    let (mut window, document, root) = dom.begin_detached_fragment(p);
+    let build = window.dom();
+    build.edit_slot_topology_fixture(root, |world| {
         let mut rel = world.get::<&mut TreeRelation>(root).unwrap();
         rel.first_child = Some(x);
         rel.last_child = Some(x);
         rel.exposed_child_count = 1;
     });
-    assert!(dom.finish_detached_fragment(root, document).is_none());
+    assert!(build.finish_detached_fragment(root, document).is_none());
+    window.close();
     assert_eq!(dom.get_parent(root), Some(document));
     assert_eq!(dom.children(p), [x]);
     assert_eq!(dom.get_parent(x), Some(p));

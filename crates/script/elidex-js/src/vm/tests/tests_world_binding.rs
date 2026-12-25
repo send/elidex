@@ -6,7 +6,7 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use elidex_ecs::{Attributes, EcsDom, Entity};
+use elidex_ecs::{Attributes, EcsDom, Entity, MutationDispatcher, MutationEvent};
 use elidex_script_session::SessionCore;
 
 use super::super::host_data::HostData;
@@ -102,6 +102,13 @@ fn a_world_swapped_into_the_same_address_is_refused() {
     bind(&mut vm, &mut session, &mut first, first_doc);
 }
 
+/// A dispatcher that discards every event.
+struct Discard;
+
+impl MutationDispatcher for Discard {
+    fn dispatch(&mut self, _event: &MutationEvent<'_>, _dom: &mut EcsDom) {}
+}
+
 /// Bind, change the World inside the same `EcsDom` with `change`, bind again.
 fn rebind_after(change: impl FnOnce(&mut EcsDom, Entity)) {
     let mut session = SessionCore::new();
@@ -162,7 +169,9 @@ fn a_refused_bind_leaves_the_vm_unbound_and_the_world_untouched() {
     assert!(message.contains("belongs to another World"), "{message}");
     assert!(!vm.host_data().unwrap().is_bound());
     assert!(second.window_entity().is_none());
-    assert!(second.take_mutation_dispatcher().is_none());
+    // Installing one returns the one that was there.
+    assert!(second.set_mutation_dispatcher(Box::new(Discard)).is_none());
+    second.clear_mutation_dispatcher();
 
     bind(&mut vm, &mut session, &mut first, first_doc);
     assert_eq!(vm.eval("kept;").unwrap(), JsValue::Number(7.0));

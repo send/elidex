@@ -307,8 +307,8 @@ fn dom_parser_inert_document_no_custom_element_upgrade() {
     // drain. The dispatcher suppression scoped to the throwaway build is the
     // ONLY thing preventing that.
     //
-    // This test PINS the fix: empirically verified that REVERTING the
-    // `take_mutation_dispatcher` / `set_mutation_dispatcher` suppression
+    // This test PINS the fix: empirically verified that REMOVING the
+    // `DispatcherTake` window of `parse_into_inert_document`
     // flips both counters to 1 (constructor + connectedCallback fire), so a
     // regression would fail this assertion — unlike the prior page-element
     // MutationObserver test, which passed identically with the fix reverted
