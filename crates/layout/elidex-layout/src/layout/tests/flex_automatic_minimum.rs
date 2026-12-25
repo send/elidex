@@ -18,7 +18,7 @@ const IB80: &str = "display:inline-block;width:80px;height:20px";
 fn add_item(page: &mut Page, container: Entity, css: &str) -> Entity {
     let mut parts = css.split('>');
     let own = parts.next().unwrap_or_default();
-    let item = page.add(container, &format!("min-width:auto;min-height:auto;{own}"));
+    let item = page.add(container, own);
     for child in parts {
         page.add(item, child);
     }
@@ -358,20 +358,26 @@ fn a_vertical_item_in_a_row_has_the_width_of_a_layout() {
     }
 }
 
-/// The initial value of `min-width` is 0 (`#11-min-size-initial-value-auto`).
+/// CSS Flexbox 1 §4.5. Only an explicit zero opts out of the content minimum here.
 #[test]
-fn an_item_without_a_stated_minimum_shrinks_below_its_content() {
+fn the_initial_minimum_is_automatic() {
     check(
         true,
         &[
             (
                 "width:50px",
                 &[&format!("min-width:initial>{IB80}")],
-                &[50.],
+                &[80.],
             ),
+            ("width:50px", &[&format!("min-width:0>{IB80}")], &[50.]),
             (
                 "width:30px",
                 &["min-width:initial;width:100px>width:40px;height:20px"],
+                &[40.],
+            ),
+            (
+                "width:30px",
+                &["min-width:0;width:100px>width:40px;height:20px"],
                 &[30.],
             ),
         ],

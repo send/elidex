@@ -285,6 +285,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn minimum_size_distinguishes_auto_from_zero() {
+        let mut style = ComputedStyle::default();
+        for property in ["min-width", "min-height"] {
+            apply_animated_value(&mut style, property, &CssValue::Length(0., LengthUnit::Px));
+        }
+        assert_eq!(style.min_width, Dimension::ZERO);
+        assert_eq!(style.min_height, Dimension::ZERO);
+        for property in ["min-width", "min-height"] {
+            apply_animated_value(&mut style, property, &CssValue::Auto);
+        }
+        assert_eq!(style.min_width, Dimension::Auto);
+        assert_eq!(style.min_height, Dimension::Auto);
+    }
+
+    #[test]
     fn apply_opacity() {
         let mut style = ComputedStyle::default();
         apply_animated_value(&mut style, "opacity", &CssValue::Number(0.5));

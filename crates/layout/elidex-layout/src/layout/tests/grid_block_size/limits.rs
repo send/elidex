@@ -204,9 +204,9 @@ fn a_flexible_row_above_max_height() {
         = a scroll container with a percentage height
         G;max-height:100px;grid-template-rows:20px 1fr 20px{10}{overflow:auto;height:100%{~height:200px}}{10}
         0 0 300 100 | 0 0 300 20 | 0 20 300 60 | 0 80 300 20
-        = min-height 0: G4
+        = min-height 0
         G;max-height:100px;grid-template-rows:20px 1fr 20px{10}{min-height:0{~height:200px}}{10}
-        0 0 300 100 | 0 0 300 20 | 0 20 300 200 | 0 220 300 20
+        0 0 300 100 | 0 0 300 20 | 0 20 300 60 | 0 80 300 20
         ",
     );
 }

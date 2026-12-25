@@ -182,6 +182,38 @@ mod tests {
         }
     }
 
+    // css/css-flexbox/getcomputedstyle/flexbox_computedstyle_min-auto-size.html
+    #[test]
+    fn automatic_minimum_follows_the_box_tree() {
+        for container in ["flex", "grid"] {
+            let test = case(
+                "automatic minimum",
+                r#"<div class="parent"><div id="direct"></div><div id="none"></div>
+                <div id="contents"><div id="item"></div></div><div id="abs"></div></div>
+                <div hidden><div class="parent"><div id="hidden"></div></div></div>"#,
+                &format!(
+                    ".parent {{ display:{container} }} #none, [hidden] {{ display:none }}
+                    #contents {{ display:contents }} #abs {{ position:absolute }}
+                    #item {{ overflow:hidden; min-width:auto; min-height:auto }}"
+                ),
+                &[
+                    ("#direct", "min-width", "auto"),
+                    ("#direct", "min-height", "auto"),
+                    ("#item", "min-width", "auto"),
+                    ("#item", "min-height", "auto"),
+                    ("#none", "min-width", "0px"),
+                    ("#none", "min-height", "0px"),
+                    ("#hidden", "min-width", "0px"),
+                    ("#hidden", "min-height", "0px"),
+                    ("#contents", "min-height", "0px"),
+                    ("#abs", "min-width", "0px"),
+                ],
+            );
+            let result = run_test_case(&test);
+            assert!(result.passed, "{container}: {:?}", result.failures);
+        }
+    }
+
     #[test]
     fn single_test_pass() {
         let test = case(

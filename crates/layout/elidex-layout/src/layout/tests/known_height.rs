@@ -449,9 +449,19 @@ fn columns_of_a_grid_with_fixed_rows() {
     check_boxes(&checks);
 }
 
+/// CSS Sizing 4 §4.3. Until aspect-ratio is supported, the content
+/// determines the height up to the maximum (#11-aspect-ratio-automatic-minimum).
+#[test]
+fn an_overflowing_block_keeps_its_maximum_height() {
+    check_boxes(&[(
+        "automatic minimum with a preferred ratio",
+        "*width:100px;aspect-ratio:1;max-height:120px{*height:150px}",
+        &[[0., 100., 120.], [0., 100., 150.]],
+    )]);
+}
+
 /// The automatic minimum of the first item, 80px, keeps its `1fr` row from 50px (CSS Grid 2 §6.6).
-/// A stated minimum of zero does not, but is taken for `auto` until
-/// `#11-min-size-initial-value-auto`.
+/// An explicit zero lets the two flexible rows share the height equally.
 #[test]
 fn flexible_rows_of_a_grid_in_a_column_with_a_maximum() {
     let [unstated, zero] = ["", "min-height:0"].map(|item| {
@@ -463,14 +473,17 @@ fn flexible_rows_of_a_grid_in_a_column_with_a_maximum() {
     let rows: &[_] = &[[0., 100., 80.], [80., 100., 20.]];
     check_boxes(&[
         ("no stated minimum", unstated.as_str(), rows),
-        ("a minimum of zero", zero.as_str(), rows),
+        (
+            "a minimum of zero",
+            zero.as_str(),
+            &[[0., 100., 50.], [50., 100., 50.]],
+        ),
     ]);
 }
 
 /// A maximum makes the height of a column no definite one (CSS Flexbox 1 §9.8 item 1), so the
 /// scroll container is as high as its content. An automatic minimum keeps the item as high as that
-/// (§4.5); with a minimum of zero it shrinks, and the box overflows it. A page that states no
-/// minimum gets zero, not `auto`, until `#11-min-size-initial-value-auto`.
+/// (§4.5). With a minimum of zero it shrinks, and the box overflows it.
 #[test]
 fn percentage_below_a_maximum_of_the_column() {
     const BOX: &str = "{*height:100%;overflow:auto{height:500px}}}";
@@ -484,7 +497,11 @@ fn percentage_below_a_maximum_of_the_column() {
             &[[0., 100., 300.], [0., 100., 500.], [0., 100., 500.]],
         ),
         ("a minimum of zero", zero.as_str(), shrunk),
-        ("no stated minimum", unstated.as_str(), shrunk),
+        (
+            "no stated minimum",
+            unstated.as_str(),
+            &[[0., 100., 300.], [0., 100., 500.], [0., 100., 500.]],
+        ),
     ]);
 }
 
