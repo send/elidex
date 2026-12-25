@@ -1,0 +1,327 @@
+# The prompt of `beforeunload`
+
+- Lane: DOM/form (L3). This is the plan of PR 3 of `docs/plans/2026-12-unload-at-commit.md` (the umbrella). It is three PRs: 3a, 3b, 3c (§9).
+- Base for code cites: `2780cabe5`. Everything here was read, not run. Shell paths without a prefix are under `crates/shell/elidex-shell/src/`.
+- Closes the parts (b) and (c) of `#11-beforeunload-event-object-and-prompt`: `returnValue` is read, and the prompt with all of its conditions. Part (a), the event object, is on main.
+- "The spec" is HTML. *Steps to fire beforeunload*, *checking if unloading is canceled* and "step 6" are §7.4.2.4 Preventing navigation. *Apply* is *apply the history step*, §7.4.6.1.
+
+## §0. What this decides
+
+1. **A document says only that a prompt is wanted.** `fire_beforeunload` returns whether the conditions 2, 3 and 4 of step 6 hold at that document. The caller of the check asks the user once, after every document has answered, if any of them wants it. So there is at most one prompt for each check without a flag that threads would share. Basis: step 6, first condition; CLAUDE.md, "Concurrency by ownership and phases". What differs from the literal order is in §8, 1.
+2. **The content thread waits for the answer in HTML's *pause*.** It blocks on an answer channel of its own, as `ask_frames_to_unload` does. No message is handled meanwhile; they stay in the queue. A closed answer channel means "continue". The browser thread never waits for a content thread that may be waiting for it (§5.4).
+3. **Closing a tab is a request (3a).** The browser thread sends it and goes on. The tab goes away when its thread has ended. In 3b the user can refuse. The end of the application stays a forced end: unload, no prompt.
+4. **A window with several tabs is closed tab by tab.** Each tab is asked on its own, those that continue close, and a tab whose user stays keeps the window open. Basis: *definitely close* is defined for one top-level traversable and returns for that one alone (§7.3.1.6, step 2).
+5. **App mode gets no prompt; its result stays "continue".** Only tests can construct it (§7). A prompt there would be code that no user can reach. §7 also has the design for the case that it is wanted.
+6. **Sticky activation is a component of its own** on the Window entity, so consumption cannot remove it (3b). A commit carries it over by the four conditions of *apply* step 14.12.2 (3c).
+7. **A listener's string is compared with the empty string and then dropped.** It never leaves the content thread, so it cannot be shown. Basis: step 6.4.1, the message "is not customizable".
+8. **On a refusal nothing is changed, because nothing was changed yet.** The ask is before the fetch, the history and the unload at every caller. Two things are not undone by that alone: the typed text of the address bar, and the attributes of a frame's element that would ask again (§5.6).
+9. **Step 6's last condition** ("unlikely to be annoying, deceptive, or pointless") is false in one case: the URL has a scheme that makes no document (`mailto:`), so the page would not be unloaded whatever the user says. The event is fired as today. It is true everywhere else, also for a tab in the background and right after a refusal (§5.5).
+
+## §1. The order in the spec, and what elidex does
+
+| Spec | Order | elidex today | Missing |
+|---|---|---|---|
+| *steps to fire beforeunload* | 2, 3 counters +1; 4 the event; 5 nesting −1; 6 the conditions, then 6.4.1 ask and *pause*, 6.4.2 not confirmed: canceled; 7 counter −1 | `fire_beforeunload` (`pipeline/document_end.rs`) does 2, 4, 7 | 6 |
+| *checking if unloading is canceled* | 7 a task for each document, none left out; 8 wait for all; 9 the result | `ask_to_unload` and `ask_documents_to_unload` (`content/iframe/lifecycle.rs`), without a result | the result |
+| *navigate*, §7.4.2.2 | 21 set the ongoing navigation; 25.1 check; 25.2 not "continue": abort these steps | `handle_navigate` (`content/navigation.rs`): `begin`, then the ask | 25.2, first half |
+| *apply*, §7.4.6.1 | 5 check, and return its result if it is not "continue"; 8.4 set the ongoing navigation; 14.12.2 carry sticky activation over | `handle_navigate` with `Commit` / `Keep`: the ask, then `begin` | the return of 5; 14.12.2 |
+| *definitely close*, §7.3.1.6 | 2 check over all inclusive descendants, not "continue": return; 3 unload and destroy | the `Shutdown` arm (`content/message_dispatch.rs`) | the return of 2 |
+| *activation notification*, §6.4.2 | 5.1 the timestamp; 5.3 sticky activation | `EcsDom::notify_user_activation` does 5.1 | 5.3 |
+| *pause*, §8.1.7.3 | 3 update the rendering if necessary; 4 no further task | the frames' answers are waited for like this | — |
+
+**Closing a tab today.** `TabManager::close_tab` (`app/tab.rs`) sends `Shutdown` and joins the thread on the browser thread, so the browser thread waits for the content thread. If the content thread asked the browser thread for a prompt there, both would wait for ever. A close of the window ends the event loop, and `Drop for App` joins the threads one after the other.
+
+## §2. Coupled invariants
+
+- **I-1 One prompt.** One check shows at most one prompt, and only after every document has answered.
+- **I-2 All conditions.** A prompt is shown only if step 6 holds at a document of the check.
+- **I-3 No wait in a circle.** The browser thread never blocks on a content thread that can be waiting for an answer.
+- **I-4 A refusal changes nothing.** Document, script state, history, cursor and URL shown are as before the attempt.
+- **I-5 A close can always be completed** by the user, whatever the page or its thread does.
+- **I-6 Sticky activation** never goes from true to false within a document, and reaches a new document only by *apply* step 14.12.2.
+- **I-7 No page text** in the prompt.
+
+| Pair | Where they meet | Rule |
+|---|---|---|
+| I-1 × I-2 | several documents want a prompt | any one is enough; the prompt does not say which |
+| I-1 × I-3 | a frame thread wants one | it answers its page's thread, never the browser; only the page's thread waits for the user |
+| I-1 × I-4 | a second check while a prompt is open | cannot start: the thread that would start it is paused |
+| I-1 × I-5 | a close while the prompt of a navigation is open | the close answers that prompt with Stay and has a check of its own (§5.4) |
+| I-1 × I-6 | two documents, one activated | each reads its own Window |
+| I-1 × I-7 | two documents set `returnValue` | neither string is kept |
+| I-2 × I-3 | no frame is presented (window covered) | the thread waits, the browser does not |
+| I-2 × I-4 | a page asks again right after a refusal | asked again (§5.5) |
+| I-2 × I-5 | the forced end of the application | the event, no prompt |
+| I-2 × I-6 | the activation was consumed by a pop-up | still true; hence a component of its own |
+| I-2 × I-7 | `returnValue` set, event not canceled | wanted; only "is empty" is read |
+| I-3 × I-4 | the browser's end goes away during the prompt | "continue": nobody is left who could refuse |
+| I-3 × I-5 | the application ends while a prompt is open | the open prompts are answered before the join |
+| I-3 × I-6 | a frame thread's activation is needed by its page's thread | it comes with the answer to the ask (3c); no second round |
+| I-3 × I-7 | — | no meeting point |
+| I-4 × I-5 | a refused close | the tab is not closing any more; the next click is a new request |
+| I-4 × I-6 | a refusal | sticky activation stays; the click that opened the link is consumed or not as today |
+| I-4 × I-7 | the address bar after a refusal | the URL of the browser's own record, not the text of the page |
+| I-5 × I-6, I-5 × I-7 | — | no meeting point |
+| I-6 × I-7 | — | no meeting point |
+
+## §3. Spec coverage map
+
+| Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
+|---|---|---|---|---|---|
+| WHATWG HTML §7.4.2.4 Preventing navigation | fire 6 (i) | a prompt was already shown | by construction, §5.3 | ✓ | no |
+| WHATWG HTML §7.4.2.4 Preventing navigation | fire 6 (ii) | sandboxed modals flag | `fire_beforeunload`, `modals_allowed` | ✓ | no |
+| WHATWG HTML §7.4.2.4 Preventing navigation | fire 6 (iii) | sticky activation | `fire_beforeunload`, `has_sticky_activation` (NEW) | ✓ | yes |
+| WHATWG HTML §7.4.2.4 Preventing navigation | fire 6 (iv) | canceled, or `returnValue` not empty | `fire_beforeunload` | ✓ | yes |
+| WHATWG HTML §7.4.2.4 Preventing navigation | fire 6 (v) | annoying, deceptive, pointless | `may_unload` (NEW): no document can result | ✓ | no |
+| WHATWG HTML §7.4.2.4 Preventing navigation | fire 6.2, 6.3, 6.5 | WebDriver BiDi | none | ✗ (elidex has no BiDi) | no |
+| WHATWG HTML §7.4.2.4 Preventing navigation | fire 6.4.1, 6.4.2 | ask, pause; not confirmed | `may_unload`, the prompt in the chrome | ✓ | yes |
+| WHATWG HTML §7.4.2.4 Preventing navigation | fire 7 | the counter after the pause | `fire_while_unloading` ends before it | ✗ (§8, 1) | no |
+| WHATWG HTML §7.4.2.4 Preventing navigation | check 7, 8, 9 | all documents, then the result | `ask_to_unload`, `ask_frames_to_unload` | ✓ | no |
+| WHATWG HTML §7.4.2.2 Beginning navigation | navigate 25.2 | refused | `handle_navigate`; `try_load_iframe_entity` | ✓ | yes |
+| WHATWG HTML §7.4.2.2 Beginning navigation | navigate 3, 5, 6.3 | the initiator's origin | a parameter of `handle_navigate`, 3c | ✓ | yes |
+| WHATWG HTML §7.4.3 Reloading and traversing | reload, traverse | refused | `handle_navigate` with `Keep` / `Commit` | ✓ | yes |
+| WHATWG HTML §7.4.6.1 Updating the traversable | apply 5 | refused: before 8.4 | the same | ✓ | yes |
+| WHATWG HTML §7.4.6.1 Updating the traversable | apply 14.12.2 | the four conditions | `carries_sticky_activation` (NEW), 3c | ✓ | yes |
+| WHATWG HTML §7.4.6.2 Updating the document | step 6 | set before scripts may run | `run_initial_scripts`, 3c | ✓ | no |
+| WHATWG HTML §7.4.1.1 Session history entries | document state | initiator origin; was created via cross-origin redirects | `HistoryEntry`, 3c | ✓ | no |
+| WHATWG HTML §7.5.1 Shared document creation infrastructure | create 13 | redirect taint not "same-origin" | `receive_document`, 3c | ✓ | yes |
+| WHATWG Fetch §2.2.5 Requests | redirect-taint 4.2, 4.3 | a hop to another origin | `receive_document`, 3c | ✗ (same-site and cross-site are one result) | yes |
+| WHATWG HTML §7.3.1.6 Navigable destruction | definitely close 1 to 3 | refused; continue | `Shutdown` (3a), `Close` (NEW) (3b) | ✓ | yes |
+| WHATWG HTML §7.2.7.7 The BeforeUnloadEvent interface | `returnValue` | the string after the dispatch | `sync_flags_from_event`, 3b | ✓ | yes |
+| WHATWG HTML §6.4.1 Data model | sticky activation | true from the first notification on | `StickyActivation` (NEW) | ✓ | yes |
+| WHATWG HTML §6.4.2 Processing model | notification 5.3 | set | `EcsDom::notify_user_activation` | ✓ | yes |
+| WHATWG HTML §6.4.2 Processing model | consume 5 | only the timestamp | `EcsDom::consume_user_activation` (unchanged) | ✓ | no |
+| WHATWG HTML §7.1.5 Sandboxing | active sandboxing flag set | modals | `HostDriver::sandbox_flags` | ✓ | no |
+| WHATWG HTML §8.1.7.3 Processing model | pause 3, 4 | render, then no task | `may_unload` | ✗ (3 for a frame's own navigation, §8) | no |
+
+**Breadth**: K=2, M=25. M≥20: a split is recommended; the program is three PRs (§9).
+
+### §3.1 User-input touch audit
+
+- `returnValue` is a page's string. The VM converts it as today; the shell tests it for emptiness and drops it. It is in no message, log or label.
+- The user's click or key on the prompt goes to egui in the browser thread. The page gets no event for it, and it does not activate a Window.
+- While a prompt is open, no pointer or key input of the page's area is sent to that tab. A click on a control of the chrome that sends a message (`Back`, `Navigate`) is queued.
+- Redirect URLs are read for their origins only.
+
+## §4. PR 3a: a close is a request
+
+No new message. `Shutdown` stays the message; what changes is who waits.
+
+**The browser's side.** `Tab` gets `closing: Option<Instant>`, the time of the request. A new file `app/tab_close.rs` (NEW) has the whole life of a close, and `TabManager::close_tab` goes away:
+
+| State of the tab | The user closes it | After |
+|---|---|---|
+| running | `request_close` (NEW): send `Shutdown`, `closing = Some(now)` | the tab stays in the bar with its title dimmed; its page stays visible |
+| closing, less than `CLOSE_GRACE` (NEW, 5 s) ago | nothing | as before |
+| closing, `CLOSE_GRACE` or longer ago | drop the channel and the thread's handle without a join; remove the tab | the thread ends by itself when it can, or with the process |
+| its thread has ended (`connected == false`) | join, remove | — |
+
+`remove_ended` (NEW) joins and removes every closing tab that is not connected. It runs at the end of `drain_content_messages`, so the messages that the last `unload` queued are read first. No "closed" message is needed: the content thread's endpoint wakes the browser once when it is dropped (`WakeOnClose`, `crates/core/elidex-plugin/src/channel.rs`), and the drain then sees `Disconnected`. The join after that waits only for the rest of the thread's locals; the frame threads were joined in `unload_frames`. If the drain of a closing tab stops at `MAX_DRAIN_PER_TAB`, the pump reports a redraw, so another pump follows. A tab whose thread ended by a panic is not closing and stays, as today.
+
+**Why a time.** A second click right after the first must not skip the answer of the page: in 3b it would skip the prompt. A page whose thread hangs must still be closable. The spec leaves both open: "User agents may destroy a top-level traversable at any time" (§7.3.1.6). What a tab loses when it is ended by force: its `unload`, and what its `localStorage` had not written to disk yet.
+
+**The next tab.** When the active tab is removed, its neighbour becomes active, as today, and is told that it is visible. On main it is not: `close_tab` only sets `active_id`, and a tab that was hidden by a switch stays hidden after its neighbour closes. The two sends of the `SwitchTab` arm (`app/threaded.rs`) move into `App::activate_tab` (NEW), which both use.
+
+**The window.** `CloseRequested` calls `App::close_window` (NEW): `request_close` for every tab by the table above; the event loop ends when no tab is left. A tab that a page opens meanwhile is a tab like others and keeps the window. In app mode it calls `close_documents` and ends, as today.
+
+**Who ends the event loop.** Tabs now go away in a pump, not in the chrome action. `user_event` and `handle_redraw_threaded` both have the `ActiveEventLoop`; each ends it after the pump if there was a tab and none is left.
+
+**The forced end.** `Drop for App` keeps `shutdown_all`: `Shutdown` to each tab, then join. It has tabs only if the loop ended for another reason than the last close. `Tab::shutdown` drops its channel before the join from 3b on (§5.4).
+
+## §5. PR 3b: the prompt
+
+### §5.1 What a document answers
+
+`fire_beforeunload` returns `bool`: a prompt is wanted. After the dispatch it is the conjunction of
+
+- `elidex_plugin::sandbox::modals_allowed(self.runtime.sandbox_flags())`,
+- `has_sticky_activation` of its Window,
+- `event.flags.default_prevented`, or the `returnValue` of the payload is not empty.
+
+A destroyed document answers false. `ask_to_unload` returns the "or" of its own document and of what the closure for the frames returns; both are `#[must_use]`. The event is fired in every document first; no answer ends the round early (step 7: every document gets its task).
+
+### §5.2 `returnValue` (the piece for the VM lane)
+
+This is the only change in `crates/script/elidex-js`, one commit of its own.
+
+- `EventPayload::BeforeUnload` (`crates/core/elidex-plugin/src/event_types.rs`) becomes `BeforeUnload { return_value: String }`. It is made with the empty string, the initial value of the attribute (§7.2.7.7).
+- `create_event_object` (`crates/script/elidex-js/src/vm/host/events.rs`) matches the new shape. The event starts with the empty string as today; it does not read the payload.
+- The writer is `sync_flags_from_event` (`crates/script/elidex-js/src/vm/host/event_target_dispatch.rs`), which `leave_ua_listener` calls after each listener of a dispatch by the user agent, and after its microtasks. It already copies `default_prevented` from the event object to the `DispatchEvent`. For the interface `BeforeUnload` it also copies the string to the payload. A string with a lone surrogate is converted with replacement, so a string that is not empty stays not empty.
+- The reader is `fire_beforeunload`, in the same PR. The event object is dead after the dispatch, so the payload is the only way out, and it is the event's own data: no second channel between the VM and the shell.
+- `sync_flags_from_event` writes the string only if the `DispatchEvent` has this payload. A script's own `dispatchEvent` runs on a local `DispatchEvent` with `EventPayload::None`, so nothing is written there.
+
+### §5.3 The caller asks
+
+`ContentState::may_unload(&mut self, scope, purpose) -> bool` in `content/unload_prompt.rs` (NEW) is the check of §7.4.2.4 for the content thread. `scope` is "with frames" or "top document alone"; `purpose` is a navigation, a close or the forced end, and for a navigation whether a document can result. It runs `ask_to_unload`; if a prompt is wanted and the last condition holds, it asks the browser and returns the answer. Its callers are the ask in `handle_navigate`, the `Close` arm and the `Shutdown` arm. `try_load_iframe_entity` asks its one frame with `ask_frames_to_unload` and uses the same second half, `ContentState::ask_user` (NEW).
+
+`ask_frames_to_unload` returns `bool`. `BrowserToIframe::BeforeUnload` carries a `Sender<bool>`. All threads are sent to first and run in parallel, the in-process frames run next, then the answers are read: the order of today. A thread that ends without an answer wants nothing. The frame thread's own `handle_navigate` (`content/iframe/thread.rs`) has no sender in production (`#11-oop-iframe-navigate-completeness`); it continues, whatever the answer.
+
+### §5.4 The wait
+
+`ask_user` sends `ContentToBrowser::UnloadPrompt { purpose, answer }` (NEW), where `answer` is a `Sender<UnloadAnswer>` (NEW: `Leave`, `Stay`) of a one-place channel, and blocks on the other end. Before that, for the top document, it re-renders and sends the display list (*pause* step 3), because the page may stay on screen for minutes.
+
+| What arrives during the wait | What happens |
+|---|---|
+| nothing | the page is paused: no timer, no frame, no network turn. This is step 4 of *pause* |
+| `Navigate`, `Reload`, `GoBack` from the chrome | queued. After the answer it runs with a check of its own: on the new document after `Leave`, on the old one after `Stay` |
+| `SetViewport`, `SetDeviceFacts` | queued. After `Leave` the new document reads the `ViewportCell`, and the sequence guard drops the stale message; after `Stay` it is applied |
+| `VisibilityChanged`, storage and service-worker messages | queued, as during any long task |
+| `Close` | queued; the browser answers the open prompt of a navigation with `Stay` (below) |
+| `Shutdown` | the browser answers the prompt itself (below) |
+| the browser's end closes | the prompt's sender is dropped with the tab, or with the unread message: `recv` fails, "continue". The loop then ends by the closed channel |
+
+**`Close` (NEW) and `Shutdown`.** `BrowserToContent::Close` is the user's close: check with a prompt; continue: unload as today, the loop ends; refused: nothing, the loop goes on. `Shutdown` is the forced end: the same without the prompt. They share one arm with `purpose`. Both keep the priority that `Shutdown` has: the scan of step 1 and step 2 of `pump_turn_within`, and `dispatch_or_buffer_reentrant`, which handles it at once during the service-worker wait. What is new there: after a refused `Close` the turn goes on without a message, and the wait goes on. `is_destroyed` already tells the two outcomes apart.
+
+**A page cannot trap the user.** A page that navigates again after each refusal gets a new prompt each time, and each turn of the loop takes only one message, so a queued `Close` could wait behind several prompts. So from the user's close on, the browser answers every navigation prompt of that tab with `Stay` itself and does not show it, also the one that is open at that moment. The next prompt that the user sees is that of the close, where `Leave` ends the tab. Nothing is lost by it: `Stay` keeps the page, and the close is the user's later wish.
+
+**The end of the application.** `Tab::shutdown` sends `Shutdown`, answers an open prompt with `Stay`, drops its channel, then joins. `Stay`, because the thread then takes the `Shutdown` at once, and does not fetch a page that nobody will see. A prompt message that the browser has not read yet is dropped with the channel; the thread continues and finds the `Shutdown` in its queue.
+
+**With the service-worker wait** (umbrella §6). A navigation N1 waits for the service worker and N2 arrives. N2 is asked about. If N2 is `Push` or `Replace` and is refused, N1 is over: *navigate* step 21 came before the check. If N2 is a reload or a traversal, the check is step 5 and the ongoing navigation is set in 8.4, so after a refusal N1 goes on. `handle_navigate` already has both orders; the refusal makes them observable (cells C9, C10). The time of the prompt counts against N1's 30 seconds; N1 then takes the plain fetch, which is what the deadline does today.
+
+### §5.5 The prompt in the chrome
+
+- **Where.** `Tab.unload_prompt` (NEW) holds the open prompt. It is drawn by egui after the tab bar and the address bar (`handle_redraw_with_tabs`, `app/render.rs`), only when its tab is active, as an `egui::Area` on the page's area that touches the chrome. The page is drawn below it and cannot draw over it. Not an `egui::Modal`: that blocks the tab bar and the address bar, and *pause* says that the user agent "should remain responsive to user input". The drawing and the answer are in `app/unload_prompt.rs` (NEW).
+- **Text.** "Leave this page? Changes that you made may not be saved." Two buttons: Stay, Leave. A constant; no part of it comes from the page.
+- **Keys.** Escape is Stay. Enter is Stay if no control of the chrome has the focus. Tab reaches both buttons. The prompt does not take the focus: `forward_to_egui` consumes keys while an egui control has it, and the shortcuts for closing and switching tabs would stop.
+- **Input for the page** is dropped while the active tab has an open prompt: pointer, wheel and keys go through one function that checks it.
+- **Background tab.** The prompt waits in its tab until the user goes there. A page in the background that navigates itself does not take the screen. Not showing it at all would mean "continue" and lose what the user typed; that is the loss the prompt exists for, so the condition "pointless" does not apply. When the user closes a tab whose close prompt is open, that tab becomes active and nothing else happens; `CLOSE_GRACE` does not run while a prompt is open and starts again at the answer. When the user closes a background tab, or the window, the tab with the prompt becomes active; with several, the next one follows when one is answered.
+- **Again after a refusal.** Asked again. By step 6 "no prompt" is "continue", which would turn the user's Stay into Leave.
+- **Accessibility.** The chrome is not exposed to assistive technology today: in threaded mode no tree is sent to the platform adapter, and what egui produces for it is not forwarded (`app/render.rs`). The prompt is no worse and no better than the address bar. When the chrome gets its tree, the prompt must be a dialog with a name and take the focus.
+
+### §5.6 Each way a document ends, and what a refusal leaves
+
+The rows are those of the umbrella's §1.1 for which `beforeunload` is fired.
+
+| Way | Who asks, over which documents | After Stay |
+|---|---|---|
+| address bar | the tab's thread; all | `begin` has run, as in the spec. The text of the address bar goes back to the URL shown: `ChromeState` keeps the last URL of `set_url`, and the browser restores it when it gives the answer. Not if the user is typing |
+| link; form GET; form POST; `location.href`, `assign`, `replace` | the tab's thread; all | nothing to undo: no entry, no fetch, no POST. The `submit` event has fired and stays fired. `take_pending_navigation` emptied the slot, so it does not come back in the next turn |
+| `location.reload()`, `history.go(0)`, reload button | the tab's thread; the top document | nothing to undo. The offset that `capture_scroll_on_leave` wrote is the current one of the current entry |
+| `history.back()`, `go(n)`, back and forward buttons, to a new document | the tab's thread; the top document | the cursor has not moved (peek, then commit). `apply_traversal` returns false, so the synchronous updates behind it in the queue apply, as for a traversal without a document |
+| no response, network error, 204 / 205, download | as the navigation; not known before the fetch | as above |
+| scheme without a document | the event is fired; no prompt (§0, 9) | — |
+| superseded navigation | each navigation has its check | §5.4 |
+| close of a tab or the window | the tab's thread; all | `closing` becomes `None` when the browser gives the answer to a prompt of a close; no message back is needed |
+| end of the application; the browser's end closes | all, no prompt; nobody | — |
+| a frame navigated by its page, in-process or in a thread | the page's thread, for that one frame | the frame keeps its document. `loaded_src` and `loaded_srcdoc` take the new attributes, as in the branch for "no document"; otherwise `rescan_iframes_by_diff` would ask again in every pass. No `load` event |
+| the page of a frame navigates or closes | with the page | the frame's event has fired and its document stays |
+| a frame navigates itself | not built (`#11-frame-cannot-navigate-itself`) | that PR calls the function of the row "a frame navigated by its page" |
+| a frame is removed | no check: destroyed, not unloaded | — |
+| app mode | §7 | — |
+
+**What a listener queued.** Its own navigations and `window.open` are refused while it runs (*navigate* step 10, *window open steps* step 1). `history.back()` and `location.reload()` from a listener were lost with the document until now (umbrella §8, 7); after Stay the document lives, so they run in the next turn with a check of their own, as their steps in the spec's traversal queue would. Storage changes, posted messages and timers run as after any task. A listener that calls `location.reload()` each time asks each time; §5.4 says why this is no trap.
+
+### §5.7 Sticky activation
+
+`StickyActivation` (NEW) is a marker component beside `UserActivation` in `crates/core/elidex-ecs/src/dom/global_root.rs`. `EcsDom::notify_user_activation` inserts both. `consume_user_activation` removes the other one only, and no function removes this one. `has_sticky_activation` (NEW) reads it, for the prompt; nothing in the VM reads it. So it is written wherever the timestamp is written, and needs no message of its own.
+
+## §6. PR 3c: sticky activation is carried over
+
+Without 3c a new document starts without it, so a page that was reached by a link of the same site shows no prompt until the user touches it.
+
+*Apply* step 14.12.2 asks for all of these:
+
+| Condition | Where elidex has it |
+|---|---|
+| (a) the old document's Window has sticky activation | `replace_document` reads it before the unload. For a frame: in-process directly; for a thread the answer to `BeforeUnload` carries it (below) |
+| (b) the old document's origin is the same as the new one's | `HostDriver::origin` of the old one; for the new one the origin that its builder installs. An error document has an opaque origin, which equals none |
+| (c) the new document was not created via cross-origin redirects | not there today: `LoadedDocument::redirected` is true for every redirect. NEW: `receive_document` gets the initiator's origin and computes Fetch's *redirect-taint* from `url_list`; `LoadedDocument::cross_origin_redirects` (NEW) |
+| (d) a reload, or both of: | the cursor operation |
+| (d1) the entry's *initiator origin* is not null and is the same as the new document's origin | NEW field of `HistoryEntry`. `handle_navigate` gets the initiator: `None` for the address bar (*navigate* step 3, an opaque origin), the current document's origin for links, forms and `location` (6.3) |
+| (d2) the entry's document state never had a document of (c) | NEW field of `HistoryEntry` |
+
+- **The entry.** Both facts belong to the *document state* (§7.4.1.1), which entries of one document share. `push_same_document` copies them. `push` and `replace` take them as an argument. `commit_rebuilt_document` keeps the initiator and turns (d2) on, never off, in every entry that shared the old `document_sequence`: elidex gives the rebuilt entry a new number, but in the spec these entries still share one document state.
+- **The rule** is one pure function, `carries_sticky_activation` (NEW), in `crates/shell/elidex-navigation/src/sticky_carry.rs` (NEW), used for the top document and for frames.
+- **The value** goes to the new World in `DocumentActivation` (`document_activation.rs`), which every builder already takes. The Window entity is created by the first bind, so `run_initial_scripts` inserts the component inside its bracket, before the first script, through `bound_dom_mut`. Basis: *update document for history step application* sets it in step 6, before "scripts may run".
+- **Frames.** The initiator is the page's origin. The answer of a frame thread becomes `FrameAnswer { prompt_wanted, activated: Option<SecurityOrigin> }` (NEW): the origin if its Window has sticky activation. The page's thread is paused in between, so no input can change it before the commit.
+- **New tab.** `ContentToBrowser::OpenNewTab` gets the opener's origin as the initiator of the first entry. There is no old document in a new tab, so nothing is carried then; it matters when the user comes back to that entry later.
+- What follows from the rule: a page typed in the address bar never gets it, also when the user later goes back to it; a reload of it does.
+
+## §7. App mode
+
+`App::new_interactive_with_url` is the only constructor of app mode, it is marked `#[allow(dead_code)]`, the module `app` is private, and only the files `app_test_support.rs` and `app_unload_tests.rs` call it (verified 2026-12-26: `/usr/bin/grep -rnE 'new_interactive_with_url|interactive: Some' crates --include='*.rs'`; the control hit is the definition). `run` and `run_url` build threaded mode. So a prompt in app mode has no user.
+
+**Decision: app mode goes on as if no prompt were possible.** `navigate`, `traverse_to` and `close_documents` fire the event and continue. They ask through one function, `App::ask_inline_document` (NEW), which drops the answer and has the comment that says why. The three callers need no pending state, and no turn loop gets a new exit. When `#11-app-mode-second-navigation-driver` ends the second driver, app mode gets the prompt with the driver it then shares. Basis: CLAUDE.md, "One issue, one way" and no dead code; the behaviour is that of main.
+
+**If the prompt is wanted there anyway**, it is a PR 3d with this design. `InteractiveState::pending_unload` (NEW) holds one of: navigate (URL, type), traverse (index, URL), close. One function, `App::ask_then` (NEW), asks and either goes on or stores the value; the three callers use it, and the answer goes on from the stored value without a second ask. While it is set, no task of the document runs: `pump_inline_tasks`, the input arms of `handle_window_event_inline` and `process_pending_navigation` return at once. The turn loop gets a fourth exit, "a prompt is open". `apply_traversal` reports "handled", so a held `deferred_navigation` is dropped as for a traversal that moved; after Stay it is lost, which the other design cannot avoid without a queue. `CloseRequested` does not end the loop until the answer.
+
+## §8. Known differences
+
+1. **The prompt comes after all events.** In the spec the first document that wants a prompt asks in its own task, and later documents of the same event loop get their event after the answer; its unload counter is still above 0 meanwhile. In elidex every event has been fired when the prompt opens. Script can see: (a) the time between the events of two documents does not include the prompt; (b) a frame thread that has answered runs its timers and fetches while the prompt is open. For a frame that wants nothing (b) is what the spec does too, because only the event loop that asks is paused. For the frame that wants the prompt it is a difference: its timers run, and it could navigate or open a window by them, subject to the checks for any timer. The number of events, their order in the tree and the result are the same.
+2. *Pause* step 3 is not done for a frame's own navigation: that ask can run inside a render pass. The page may show the state before the listener.
+3. The time in the prompt counts against the 30 seconds of an older navigation that waits for its service worker (§5.4).
+4. A frame that wants a prompt is not named in it.
+5. *Checking* step 4, the `navigate` event for a traversal, is still missing (umbrella §3).
+6. The end of the process from outside asks nothing. The spec allows it (§7.3.1.6).
+7. App mode (§7).
+8. Until 3c: no carry-over.
+
+## §9. The PRs
+
+| PR | Content | Main afterwards |
+|---|---|---|
+| 3a | §4: `app/tab_close.rs`; the window's close; `activate_tab`; tests C1 to C6 | a close never blocks the window; a hanging page can be closed; a hidden neighbour wakes up. No refusal yet |
+| 3b | §5: sticky activation, `returnValue`, `may_unload`, `Close`, the prompt; the slot's parts (b) and (c) but for the carry-over | a user can keep a page that asks for it, if this page was touched |
+| 3c | §6: the carry-over | the third condition is complete; the slot closes |
+
+- 3a is useful alone and adds nothing without a use. 3b needs it: with the join of main a prompt at a close is a deadlock.
+- In 3b nothing can go first without being dead: the component, the string and the sandboxing flag have no other reader. The commits are: (1) `StickyActivation`; (2) `feat(vm)`: §5.2; (3) the answers of the documents and frames; (4) `Close` in the event loop; (5) the prompt and the refusals.
+- 3c after 3b. Between them elidex asks too rarely, never too often.
+- The comment block at `popups_allowed` in `crates/script/elidex-script-session/src/engine.rs` says that the shell has no modal gate; the doc comment of `modals_allowed` (`crates/core/elidex-plugin/src/sandbox.rs`) names one gate site. Both are corrected in 3b. The predicate stays in `elidex_plugin::sandbox`; the trait gets no method.
+
+**Risks.** Any test that sends an activating input and cancels `beforeunload` now blocks unless its browser end is closed or answers. A test that hangs there is found by its time limit, not by an assertion; the harness of §10 answers with a limit of its own. The form lane's program also changes the parameters of `handle_navigate`; 3c is cut on what is on main then.
+
+## §10. Cells
+
+**Harness (3b).** `answering(browser, [answers])` (NEW, `content_unload_prompt_tests.rs`) moves the browser's end into a thread that reads messages, answers each `UnloadPrompt` with the next answer, records everything, and fails the test if a prompt comes without an answer left. "Touched" is a click through the state's input handler, not a call of the component. "Asks" is a page that is touched and whose listener calls `preventDefault()`.
+
+| Cell | Input | Expected | On main | Mutants it kills |
+|---|---|---|---|---|
+| C1 | a tab whose thread does not read its channel; `request_close` | it returns at once; the tab is there and closing; when the thread ends, the wake and one pump remove it | red: the call blocks | the join in `request_close`; no `remove_ended` |
+| C2 | the same tab; a second close after 1 s, a third after 5 s (the time is a parameter) | the second does nothing; the third removes the tab without a join | red | no grace; force never |
+| C3 | the last message of an ending thread is `StorageChanged` | another tab of the origin gets it | guard | `remove_ended` before the drain |
+| C4 | a page's thread panics; then the user closes the tab | the tab stays until the close, then goes at once | guard | `remove_ended` takes tabs that are not closing |
+| C5 | A was hidden by a switch to B; B closes | A is active and gets `VisibilityChanged { visible: true }` | red | the removal only sets `active_id` |
+| C6 | the window closes with three tabs, one slow | the loop may end only after the third is gone; not with a tab that opened meanwhile | red (the logic does not exist) | exit at the request; exit with a tab left |
+| C7 | the four conditions, one table: touched, `modals` allowed, and canceled only / `returnValue = 'x'` only / a handler that returns a string / neither / `returnValue = ''` only | prompt, prompt, prompt, none, none | red for the first three | either half of (iv) missing; the payload is not written |
+| C7b | asks, but not touched; asks, in a frame without `allow-modals` | no prompt; the navigation commits | guard | condition (iii) or (ii) missing |
+| C7c | touched, then a pop-up consumed the activation; asks | prompt | red | the prompt reads `UserActivation` |
+| C8 | asks; Stay, for each of: address bar, link, form GET, form POST, `location.href`, `replace`, `location.reload()`, `history.back()`, reload, back and forward messages | no request; same document and script state; same entries and cursor; no `unload`; the next navigation asks again | red | `may_unload` ignored at one of the two arms of `handle_navigate`; the entry is pushed before the ask |
+| C8b | the same with Leave | the new document, `beforeunload,unload` | red (no prompt) | the answer is inverted |
+| C9 | N1 (reload) waits for the service worker; N2 is an address-bar URL; Stay | N1 sends no request | red | `begin` after the ask for `Push` |
+| C10 | N1 (address bar) waits; N2 is a reload; Stay | N1 commits | red | `begin` before the ask for `Keep` |
+| C11 | top and two frames all ask, one of them in a thread; address bar | one prompt; three events before it; for a reload one event | red | a prompt for each document; the round ends at the first that asks |
+| C12 | only a frame asks; the frame in-process, then in a thread | one prompt | red | the frames' answers are dropped |
+| C13 | a frame that asks gets a new `src`; Stay; then two passes of the rescan; then another `src`, Leave | one prompt, the old document, no `load`; no further prompt; then the new document | red | the refusal does not record the attributes |
+| C14 | asks; `Close`, Stay; then `Close`, Leave | the thread runs and answers a script; then the log ends with `unload` and the thread ends | red | `Close` ends the loop after a refusal |
+| C15 | asks; `Shutdown` | no prompt; `beforeunload,unload` | guard | `Shutdown` asks |
+| C16 | a prompt is open; the browser's end is dropped | the thread ends | red (no prompt) | a closed channel is Stay for ever |
+| C17 | a prompt is open and read; `shutdown_all`. The same, and the prompt is not read | it returns; no request for the navigation in the first case | red | the join before the answer; the join while the channel is held |
+| C18 | a page whose timer navigates each time asks, and its prompt is open. Ten key events are queued, then the user closes the tab | the open prompt is answered with Stay; the next prompt shown is that of the close; Leave ends the thread | red | a prompt of a closing tab is shown; Stay to it clears `closing` |
+| C18b | the reentrant buffer has a message and the channel has a mouse move, then `Close` | `Close` is handled in that turn | red (no `Close`) | the scan of step 1 knows only `Shutdown` |
+| C19 | during the service-worker wait `Close`, Stay | the wait goes on and the navigation commits | red | `dispatch_or_buffer_reentrant` treats a refused close as an end |
+| C20 | a link to `mailto:x` on a page that asks | one event, no prompt | guard | the last condition is not checked |
+| C21 | a prompt for a background tab; the user switches to it. A close of the window with prompts in two background tabs | not active before the switch; the first is active, after its answer the second | red | the prompt takes the screen; the second stays hidden |
+| C22 | the chrome with a prompt, run on an `egui::Context` without a window: Escape; Enter; a click on Leave; Tab, Tab, Enter; a click on another tab's title | Stay; Stay; Leave; Leave; `SwitchTab` | red | the default is Leave; a modal layer |
+| C23 | the address bar has `x.example`, the navigation is refused | the text is the URL of the page | red | no restore |
+| C24 | `returnValue = 'secret'` | no message to the browser has the text | red (no message) | the string is sent |
+| C25 | a click on the page's area and a key while the prompt is open | nothing is sent to the tab; the shortcut for closing it is | red | the input is queued and hits the page later |
+| C26 | (3c) the rule function: each of (a), (b), (c), (d1), (d2) false alone, for a link; a reload with (d1) and (d2) false | not carried; carried | — (NEW) | one condition missing; a reload reads the entry |
+| C27 | (3c) touched, a link of the same origin; the new page asks and is not touched | prompt | red | the value is not handed over; inserted on the old World |
+| C28 | (3c) the same by the address bar; then a reload of that page after a touch; then back and forward to it | none; prompt; none | red for the second | the address bar passes the page's origin |
+| C29 | (3c) redirects A→B→A, and A→A | (c) is true; false | — (NEW) | `redirected` is used for (c) |
+| C30 | (3c) `pushState` on a page of a link; from another page back to that entry | the initiator is that of the page | red | `push_same_document` drops the facts |
+| C31 | (3c) a frame in a thread, touched, gets a `src` of its own origin, not that of the page; and an in-process frame of the page's origin | not carried (d1); carried | red for the second | the frame's own origin is used as initiator |
+
+**One mutant for each decision of §0:** 1: C11. 2: C16. 3: C1, C14. 4: C6, C21. 5: the umbrella's cell A12 stays green. 6: C7c, C26. 7: C24. 8: C8, C13, C23. 9: C20, C21.
+
+Cells that change: `a_canceled_beforeunload_does_not_stop_the_document_from_ending` (`content_unload_tests.rs`) stays, because its page is not touched; its doc comment says so. The two cells of `app/tab.rs` that call `close_tab` move to `request_close`. The stubs in `content/iframe/unload_tests.rs` answer with a value.
+
+## §11. File lengths and checks
+
+- Now: `app/mod.rs` 961, `content/navigation.rs` 928, `content/event_loop.rs` 852, `app/threaded.rs` 791, `app/tab.rs` 371, `app/content_messages.rs` 523, `ipc.rs` 695, `content/iframe/lifecycle.rs` 598, `content/drain_host.rs` 342, `chrome.rs` 406, `app/render.rs` 364, `crates/shell/elidex-navigation/src/navigation.rs` 598, `crates/shell/elidex-navigation/src/loader.rs` 937, `crates/script/elidex-js/src/vm/host/events.rs` 808. None is over 1000, so no split comes first.
+- Near it: `app/mod.rs` gets the `mod` lines and one line in each of two arms; everything else of 3a is in `app/tab_close.rs`. `content/navigation.rs` gets the two early returns (3b) and a parameter (3c); the rule and the ask are in their own files. `loader.rs` gets one field and one call; the taint is in `sticky_carry.rs`. If one of them passes 1000 in the PR, its split goes first as a PR of its own.
+- New test files: `app/tab_close_tests.rs` (NEW), `content_unload_prompt_tests.rs` (NEW), `app/unload_prompt_tests.rs` (NEW), `content_sticky_carry_tests.rs` (NEW).
+- `cargo test -p elidex-ecs -p elidex-plugin -p elidex-js -p elidex-navigation -p elidex-shell --all-features`, `mise run lint`, `mise run check-default`, `mise run trip-wires`, `mise run doc`.
+- By hand, once in 3b: `cargo run --example hello -p elidex-shell -- page.html` with a page that asks: close the tab, close the window with two such tabs, reload, Escape.
+- After 3a `git grep -nw close_tab -- crates/shell` finds nothing. Control: it finds hits at the base.
