@@ -600,6 +600,10 @@ fn deliver_idb_versionchange_fires_on_open_connections() {
          req.onsuccess = function(e) {\
              var db = e.target.result;\
              db.onversionchange = function(ev) {\
+                 var p = IDBVersionChangeEvent.prototype;\
+                 if (Object.getOwnPropertyNames(p).slice(0,2).join() !== 'oldVersion,newVersion' ||\
+                     Object.getOwnPropertyDescriptor(ev,'newVersion') ||\
+                     Object.getOwnPropertyDescriptor(p,'newVersion').get.call(ev) !== ev.newVersion) return;\
                  globalThis.fired = ev.oldVersion + ':' + (ev.newVersion === null ? 'null' : ev.newVersion);\
              };\
          };",

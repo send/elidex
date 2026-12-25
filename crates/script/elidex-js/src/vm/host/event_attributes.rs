@@ -268,3 +268,144 @@ attributes!(install_progress, Progress, "ProgressEvent", s, {
     loaded => JsValue::Number(progress(s).loaded),
     total => JsValue::Number(progress(s).total),
 });
+
+attributes!(install_transition, Transition, "TransitionEvent", s, {
+    property_name => match &s.data {
+        EventData::Transition(fields) => JsValue::String(fields.property_name),
+        _ => unreachable!("validated TransitionEvent"),
+    },
+    elapsed_time => match &s.data {
+        EventData::Transition(fields) => JsValue::Number(fields.elapsed_time),
+        _ => unreachable!("validated TransitionEvent"),
+    },
+    pseudo_element => match &s.data {
+        EventData::Transition(fields) => JsValue::String(fields.pseudo_element),
+        _ => unreachable!("validated TransitionEvent"),
+    },
+});
+
+attributes!(install_animation, Animation, "AnimationEvent", s, {
+    animation_name => match &s.data {
+        EventData::Animation(fields) => JsValue::String(fields.animation_name),
+        _ => unreachable!("validated AnimationEvent"),
+    },
+    elapsed_time => match &s.data {
+        EventData::Animation(fields) => JsValue::Number(fields.elapsed_time),
+        _ => unreachable!("validated AnimationEvent"),
+    },
+    pseudo_element => match &s.data {
+        EventData::Animation(fields) => JsValue::String(fields.pseudo_element),
+        _ => unreachable!("validated AnimationEvent"),
+    },
+});
+
+attributes!(install_media_query_list, MediaQueryList, "MediaQueryListEvent", s, {
+    media => match &s.data {
+        EventData::MediaQueryList { media, .. } => JsValue::String(*media),
+        _ => unreachable!("validated MediaQueryListEvent"),
+    },
+    matches => match &s.data {
+        EventData::MediaQueryList { matches, .. } => JsValue::Boolean(*matches),
+        _ => unreachable!("validated MediaQueryListEvent"),
+    },
+});
+
+attributes!(install_hash_change, HashChange, "HashChangeEvent", s, {
+    old_url => match &s.data {
+        EventData::HashChange(fields) => JsValue::String(fields.old_url),
+        _ => unreachable!("validated HashChangeEvent"),
+    },
+    new_url => match &s.data {
+        EventData::HashChange(fields) => JsValue::String(fields.new_url),
+        _ => unreachable!("validated HashChangeEvent"),
+    },
+});
+
+attributes!(install_page_transition, PageTransition, "PageTransitionEvent", s, {
+    persisted => match &s.data {
+        EventData::PageTransition(fields) => JsValue::Boolean(fields.persisted),
+        _ => unreachable!("validated PageTransitionEvent"),
+    },
+});
+
+attributes!(install_pop_state, PopState, "PopStateEvent", s, {
+    state => match &s.data {
+        EventData::PopState(value) => *value,
+        _ => unreachable!("validated PopStateEvent"),
+    },
+});
+
+#[cfg(feature = "compat-webapi")]
+attributes!(install_storage, Storage, "StorageEvent", s, {
+    key => match &s.data {
+        EventData::Storage { key, .. } => *key,
+        _ => unreachable!("validated StorageEvent"),
+    },
+    old_value => match &s.data {
+        EventData::Storage { old_value, .. } => *old_value,
+        _ => unreachable!("validated StorageEvent"),
+    },
+    new_value => match &s.data {
+        EventData::Storage { new_value, .. } => *new_value,
+        _ => unreachable!("validated StorageEvent"),
+    },
+    url => match &s.data {
+        EventData::Storage { url, .. } => *url,
+        _ => unreachable!("validated StorageEvent"),
+    },
+    storage_area => match &s.data {
+        EventData::Storage { storage_area, .. } => *storage_area,
+        _ => unreachable!("validated StorageEvent"),
+    },
+});
+
+attributes!(install_submit, Submit, "SubmitEvent", s, {
+    submitter => match &s.data {
+        EventData::Submit(value) => *value,
+        _ => unreachable!("validated SubmitEvent"),
+    },
+});
+
+attributes!(install_formdata, FormData, "FormDataEvent", s, {
+    form_data => match &s.data {
+        EventData::FormData(value) => *value,
+        _ => unreachable!("validated FormDataEvent"),
+    },
+});
+
+attributes!(install_toggle, Toggle, "ToggleEvent", s, {
+    old_state => match &s.data {
+        EventData::Toggle { old_state, .. } => JsValue::String(*old_state),
+        _ => unreachable!("validated ToggleEvent"),
+    },
+    new_state => match &s.data {
+        EventData::Toggle { new_state, .. } => JsValue::String(*new_state),
+        _ => unreachable!("validated ToggleEvent"),
+    },
+});
+
+attributes!(install_fetch, Fetch, "FetchEvent", s, {
+    fetch_request => match &s.data {
+        EventData::Fetch { request, .. } => JsValue::Object(*request),
+        _ => unreachable!("validated FetchEvent"),
+    },
+    client_id => match &s.data {
+        EventData::Fetch { client_id, .. } => JsValue::String(*client_id),
+        _ => unreachable!("validated FetchEvent"),
+    },
+    resulting_client_id => match &s.data {
+        EventData::Fetch { resulting_client_id, .. } => JsValue::String(*resulting_client_id),
+        _ => unreachable!("validated FetchEvent"),
+    },
+});
+
+attributes!(install_version_change, VersionChange, "IDBVersionChangeEvent", s, {
+    old_version => match &s.data {
+        EventData::VersionChange { old_version, .. } => JsValue::Number(*old_version),
+        _ => unreachable!("validated IDBVersionChangeEvent"),
+    },
+    new_version => match &s.data {
+        EventData::VersionChange { new_version, .. } => new_version.map_or(JsValue::Null,JsValue::Number),
+        _ => unreachable!("validated IDBVersionChangeEvent"),
+    },
+});

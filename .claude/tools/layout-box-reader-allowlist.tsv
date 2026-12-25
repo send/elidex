@@ -123,6 +123,7 @@ producer	crates/layout/elidex-layout-multicol/src/fill.rs	let box_fragment = Box
 import	crates/layout/elidex-layout-multicol/src/lib.rs	ColumnFill, ColumnSpan, ComputedStyle, CssSize, Display, Float, LayoutBox, MulticolInfo, Point,
 producer	crates/layout/elidex-layout-multicol/src/lib.rs	let lb = LayoutBox {
 producer	crates/layout/elidex-layout-table/src/cell_box.rs	cell_box: &mut LayoutBox,
+producer	crates/layout/elidex-layout-table/src/cell_box.rs	pub(crate) fn block_edges(cell: &LayoutBox, horizontal: bool) -> f32 {
 producer	crates/layout/elidex-layout-table/src/cell_box.rs	pub(crate) fn block_extent(cell: &LayoutBox, horizontal: bool) -> f32 {
 import	crates/layout/elidex-layout-table/src/cell_box.rs	use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Vector, WritingModeContext};
 producer	crates/layout/elidex-layout-table/src/helpers.rs	) -> LayoutBox {

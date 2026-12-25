@@ -154,6 +154,16 @@ async fn redirect_case(
     hosts: &[&str],
     allowed: bool,
 ) {
+    redirect_chain(mode, redirect, hosts, allowed, false).await;
+}
+
+async fn redirect_chain(
+    mode: crate::RequestMode,
+    redirect: crate::RedirectMode,
+    hosts: &[&str],
+    allowed: bool,
+    allow_last_redirect: bool,
+) {
     let client = scripted_client();
     let urls: Vec<_> = hosts
         .iter()
@@ -164,7 +174,7 @@ async fn redirect_case(
     // The HTTP/1 pool takes the last idle connection for each host first.
     for (i, url) in urls.iter().enumerate().rev() {
         let response = if let Some(next) = urls.get(i + 1) {
-            let fields = if i + 2 < urls.len() {
+            let fields = if allow_last_redirect || i + 2 < urls.len() {
                 "Access-Control-Allow-Origin: *\r\n"
             } else {
                 ""
@@ -211,6 +221,23 @@ async fn fetch_redirect_response_tainting() {
     redirect_case(NoCors, Follow, &["b", "c"], true).await;
     redirect_case(Cors, Follow, &["b", "c"], false).await;
     redirect_case(Cors, Follow, &["b", "a", "c"], false).await;
+}
+
+#[tokio::test]
+async fn fetch_redirect_step_9() {
+    use crate::RedirectMode::Follow;
+    use crate::RequestMode::{Cors, NoCors};
+    redirect_chain(Cors, Follow, &["a", "user@a"], true, true).await;
+    redirect_chain(NoCors, Follow, &["a", "user@b"], true, true).await;
+    redirect_chain(Cors, Follow, &["a", "user@b"], false, true).await;
+}
+
+#[tokio::test]
+async fn fetch_redirect_step_10() {
+    use crate::RedirectMode::Follow;
+    use crate::RequestMode::Cors;
+    redirect_chain(Cors, Follow, &["b", ":p@a"], false, true).await;
+    redirect_chain(Cors, Follow, &["b", "a", "user@a"], false, true).await;
 }
 
 #[tokio::test]

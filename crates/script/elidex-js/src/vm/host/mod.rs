@@ -134,7 +134,6 @@ mod event_attributes;
 pub(super) mod event_handler_attrs;
 #[cfg(feature = "engine")]
 mod event_handler_call;
-pub(super) mod event_shapes;
 #[cfg(feature = "engine")]
 pub(super) mod event_source;
 #[cfg(feature = "engine")]
