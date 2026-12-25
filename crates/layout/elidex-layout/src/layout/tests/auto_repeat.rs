@@ -162,8 +162,8 @@ fn the_shrunk_width_is_not_a_stated_size() {
 #[test]
 fn a_width_made_from_the_columns_gives_their_number_again() {
     check_inline(&[(
-        "an item of a row with a maximum",
-        "display:flex{*flex:none;display:grid;max-width:100px;\
+        "a grid item that is not stretched, with a maximum",
+        "display:grid{*justify-self:start;display:grid;max-width:100px;\
          grid-template-columns:repeat(auto-fill,33.3px){*grid-column:-2}}",
         &[[0., 99.9], [66.6, 33.3]],
     )]);
