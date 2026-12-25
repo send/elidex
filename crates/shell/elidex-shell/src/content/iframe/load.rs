@@ -10,7 +10,7 @@ use super::types::{
     BrowserToIframe, IframeEntry, IframeHandle, IframeLoadContext, IframeToBrowser,
     InProcessIframe, OutOfProcessIframe,
 };
-use crate::pipeline::error_document::{error_document, NavigableFacts};
+use crate::pipeline::error_document::{error_document, LoadFailure, NavigableFacts};
 
 // ---------------------------------------------------------------------------
 // Public loading entry point
@@ -78,7 +78,18 @@ pub(super) fn load_iframe(
     // Guard against excessive iframe nesting (DoS prevention).
     if ctx.depth >= elidex_plugin::MAX_IFRAME_DEPTH {
         eprintln!("iframe nesting exceeds MAX_IFRAME_DEPTH ({})", ctx.depth);
-        return error_entry(iframe_data, sandbox_flags, referrer_policy, ctx);
+        let host = match &source {
+            IframeSource::Url(url) => url.host_str(),
+            IframeSource::Blank(_) | IframeSource::Srcdoc(_) => None,
+        };
+        return error_entry(
+            LoadFailure::NestedTooDeep,
+            host,
+            iframe_data,
+            sandbox_flags,
+            referrer_policy,
+            ctx,
+        );
     }
 
     let (content, document_url) = match source {
@@ -262,7 +273,14 @@ fn load_iframe_from_url(
         }
         Err(e) => {
             eprintln!("iframe load error: {e}");
-            error_entry(iframe_data, sandbox_flags, referrer_policy, ctx)
+            error_entry(
+                LoadFailure::from(&e),
+                resolved.host_str(),
+                iframe_data,
+                sandbox_flags,
+                referrer_policy,
+                ctx,
+            )
         }
     }
 }
@@ -411,8 +429,11 @@ pub(in crate::content) fn make_out_of_process_entry(
 
 /// Create an `InProcess` entry that holds an [`error_document`].
 ///
-/// The caller passes the already-parsed `sandbox_flags`.
+/// The caller passes the already-parsed `sandbox_flags`, and the host of the URL the
+/// frame was to load.
 fn error_entry(
+    failure: LoadFailure,
+    host: Option<&str>,
     iframe_data: &elidex_ecs::IframeData,
     sandbox_flags: SandboxingFlagSet,
     referrer_policy: &str,
@@ -425,6 +446,8 @@ fn error_entry(
             iframe_depth: ctx.depth,
             referrer: same_origin_referrer(referrer_policy, ctx),
         },
+        failure,
+        host,
         ctx.font_db.clone(),
         ctx.network_handle.clone(),
         ctx.registry.clone(),
