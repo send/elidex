@@ -355,18 +355,26 @@ impl VmInner {
                 }
 
                 // ── Unary ───────────────────────────────────────────
-                Op::Neg | Op::Pos | Op::ToNumeric | Op::IncrementNumeric | Op::DecrementNumeric => {
+                Op::Neg | Op::Pos | Op::IncrementNumeric | Op::DecrementNumeric => {
                     let a = self.pop()?;
                     let result = match op {
                         Op::Neg => op_neg(self, a),
                         Op::Pos => op_pos(self, a),
-                        Op::ToNumeric => to_numeric(self, a),
                         _ => self
                             .update_numeric(a, op == Op::IncrementNumeric)
                             .map(|(_, new)| new),
                     };
                     match result {
                         Ok(r) => self.stack.push(r),
+                        Err(e) => self.throw_error(e, entry_frame_depth)?,
+                    }
+                }
+                Op::ToNumeric => {
+                    // The operand stays on the stack, and so rooted, while it
+                    // converts.
+                    let a = self.peek()?;
+                    match to_numeric(self, a) {
+                        Ok(r) => *self.stack.last_mut().expect("peeked above") = r,
                         Err(e) => self.throw_error(e, entry_frame_depth)?,
                     }
                 }
