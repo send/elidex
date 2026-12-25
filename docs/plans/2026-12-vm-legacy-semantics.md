@@ -89,7 +89,7 @@ Program-wide, at algorithm altitude. Step × branch rows with their sites belong
 | ECMA-262 §9.1.1.2.5 SetMutableBinding ( name, value, strict ) | 2–4 | stillExists false: throw (strict) / go on (non-strict); Set with `throw` = strict | legacy body (NEW, PR-3) over `VmInner::set_named` | ✓ | yes |
 | ECMA-262 §9.1.1.1.5 SetMutableBinding ( name, value, strict ) | 2–5 | strict binding (`const`): TypeError in both; uninitialized: ReferenceError in both | shared `DeclarativeBinding::set_mutable` | ✗ (step 1, missing binding: needs sloppy eval, slot) | yes |
 | ECMA-262 §7.3.4 Set ( obj, propertyKey, value, throw ) | 1–3 | `throw` false: a refused write is silent, an abrupt setter still propagates | `VmInner::set_named::<false>` (exists) | ✓ | yes |
-| ECMA-262 §C The Strict Mode of ECMAScript | all bullets | each is a row of §5 | — (list, not a touch) | ✓ | — |
+| ECMA-262 §C The Strict Mode of ECMAScript | all 17 items | each has a row in §5 | — (list, not a touch) | ✓ | — |
 | WHATWG HTML §8.1.8.1 Event handlers | get the current value of the event handler, step 3.9 | OrdinaryFunctionCreate: strictness from the body | `lazy_compile_handler` passes the policy (PR-3) | ✓ | yes |
 
 **Breadth**: K=2 specs, M=13 entries → an umbrella with one PR per slice (§6), not a single PR.
@@ -233,7 +233,7 @@ Readers of the determination on main, and what happens the day it becomes true:
 | Reader | Today | Day it is true | How main's behaviour is kept |
 |---|---|---|---|
 | R1 `ScopeState::add_binding`: `eval` / `arguments` as a binding | error if `is_strict()` | would accept in non-strict code | Stops reading strictness: unconditional, like the parser's own checks, until the syntax slice (§5 row 9). |
-| R2 `add_binding`: duplicate parameter | error if the scope is strict | would accept | Same as R1 (§5 row 16). |
+| R2 `add_binding`: duplicate parameter | error if the scope is strict | would accept | Same as R1 (§5 row 18). |
 | R3 `scope/visitor.rs` propagation (function, arrow, function-expression name scope) | carries `true` | carries the truth | — (this is the fix). |
 | R4 `FunctionCompiler::is_strict` → `CompiledFunction::is_strict` → the header line of `disassemble` | prints `, strict` everywhere | the header of a non-strict function loses `, strict` | Instructions unchanged. No run-time reader: 0 hits for `is_strict` under `vm/` (control: `bytecode/disasm.rs` hits with the same `git grep -n -w`). |
 | R5 `FunctionScope::is_strict` (`compiler/resolve.rs`) | written, never read | — | Deleted (dead). |
@@ -254,51 +254,98 @@ puts it. An Annex B addition that does not depend on strictness is AnnexB. So An
 nor the lowering stage. The rows of this table are LegacySemantics rows, or the part of a core feature that is not
 strict.
 
-Derived from Annex C (ECMA-262 §C, all 17 bullets; rows 1–19) and from the other steps and early-error rules that
-test IsStrict, [[Strict]] or a `strict` argument (rows 20–28). Looked up with `.claude/tools/webref` on 2026-12-25.
+Derived from Annex C (ECMA-262 §C, all 17 items; rows 1–19) and from the other steps and early-error rules that
+test IsStrict, [[Strict]] or a `strict` argument (rows 20–29). Looked up with `.claude/tools/webref` on 2026-12-26.
+Below the table: Annex C against the rows, and the Annex B sections against the criterion.
 "LS" = LegacySemantics. "Syntax" = the difference needs the lexer, the parser or a scope error to change.
 
 | # | Difference | Spec place | Main today (code read) | Owner | Syntax | Slice or slot |
 |---|---|---|---|---|---|---|
-| 1 | `implements`, `interface`, `let`, `package`, `private`, `protected`, `public`, `static`, `yield` as identifiers | §12.7.2, §13.1.1 | reserved always (`Keyword::from_str`, `token.rs`) | LS | yes | `#11-vm-legacy-identifier-forms` (new) |
+| 1 | `implements`, `interface`, `let`, `package`, `private`, `protected`, `public`, `static`, `yield` as identifiers | §12.7.2, §13.1.1 | reserved always (`Keyword::from_reserved`, `token.rs`) | LS | yes | `#11-vm-legacy-identifier-forms` (new) |
 | 2 | Legacy octal and leading-zero decimal literals | §12.9.3.1 | lexer error (`lexer/literal.rs`) | LS | yes | `#11-vm-legacy-octal-literals` (new) |
 | 3 | Legacy octal and `\8` `\9` escapes in strings | §12.9.4.1 | lexer error (`lexer/literal.rs`) | LS | yes | `#11-vm-legacy-octal-literals` (new) |
-| 4 | Plain `=` to a name that nothing binds creates a global property | §6.2.5.6 step 2 | ReferenceError (`set_global_binding`, unresolvable arm) | LS | no | **slice A (PR-3)** |
+| 4 | Plain `=` to a name that nothing binds creates a global property | §6.2.5.6 steps 2.a–2.d | ReferenceError (`set_global_binding`, unresolvable arm) | LS | no | **slice A (PR-3)** |
 | 5 | Plain `=` to a global name of the object record: property removed meanwhile is created again; a refused write is silent | §9.1.1.2.5 steps 3–4 | ReferenceError / TypeError (`set_global_binding`, object arm) | LS | no | **slice A (PR-3)** |
 | 6 | The writes of rows 4–5 for every other store to a global name: compound, logical, update, `var` initializer, `for` head, destructuring target. A compound, logical or update form of a name that nothing binds is a ReferenceError in both modes, from the read (§6.2.5.5 step 2); for those forms only the removed property and the refused write differ | §6.2.5.6 steps 2, 6 | as rows 4–5: `Op::SetGlobalRef` (compound, logical, `var`), `Op::SetGlobal` (`for` head), `Op::IncGlobal` / `Op::DecGlobal` (update) | LS | no | `#11-vm-legacy-global-name-other-stores` (new) |
 | 7 | A refused write through a property reference is silent. This includes a write to a primitive base (`"s".x = 1`), and the update forms (`"s".x++`, `o.x++` on a property that refuses the write) | §6.2.5.6 steps 3.d–3.e; for the primitive base §10.1.9.2 step 2.b | TypeError on every path (list below the table) | LS | no | `#11-vm-legacy-sloppy-refused-write` |
-| 8 | `eval` / `arguments` as the target of an assignment or update | §8.6.4 | parser error (`check_eval_arguments_target`) | LS | yes | `#11-vm-legacy-identifier-forms` (new) |
-| 9 | `eval` / `arguments` as a binding name, a function name or a catch parameter | §13.1.1, §15.2.1, §14.15.1 | parser error (`check_reserved_binding`) and scope error (R1) | LS | yes | `#11-vm-legacy-identifier-forms` (new) |
+| 8 | `eval` / `arguments` as the target of an assignment or update | §8.6.4 (IdentifierReference, step 1), §13.15.1, §13.4.1 | parser error (`check_eval_arguments_target`) | LS | yes | `#11-vm-legacy-identifier-forms` (new) |
+| 9 | `eval` / `arguments` as a binding name, a function name or a catch parameter | §13.1.1 (a catch parameter too: it is a BindingIdentifier), §15.2.1, §15.5.1, §15.6.1, §15.8.1 | parser error (`check_reserved_binding`) and scope error (R1) | LS | yes | `#11-vm-legacy-identifier-forms` (new) |
 | 10 | `arguments.callee`: a throwing accessor (strict) or the function (mapped) | §10.4.4.6 step 8, §10.4.4.7 step 21 | no `callee` property at all (`op_create_arguments`) | LS for the mapped half | no | `#11-vm-legacy-mapped-arguments` (new); the missing strict accessor is a core defect, §9 |
-| 11 | `arguments` shares its indexed values with the parameters | §10.4.4, §10.2.11 | always unmapped (`ObjectKind::Arguments`) | LS, object level (D-1) | no | `#11-vm-legacy-mapped-arguments` (new) |
-| 12 | The `arguments` binding is mutable in non-strict functions | §10.2.11 | `BindingKind::Implicit`; a write is a parser error (row 8) | LS | yes | `#11-vm-legacy-mapped-arguments` (new) |
-| 13 | Non-strict direct eval declares into the caller's variable environment | §19.2.1.1 steps 13–19, §19.2.1.4 | no `eval` global | core for the strict half, LS for the rest | no | core: `#11-eval-direct-vs-indirect-flag`; LS: `#11-vm-legacy-sloppy-eval-declarations` (new) |
-| 14 | `this`: undefined / null become the global, primitives are wrapped (also through `call` / `apply`) | §10.2.1.2 step 6 | `create_closure` (`vm/ops.rs`) chooses only `ThisMode::Lexical` or `Strict` | LS | no | `#11-vm-legacy-this-coercion` (new) |
+| 11 | `arguments` shares its indexed values with the parameters | §10.2.11 steps 22.a–22.b, §10.4.4.7 | always unmapped (`ObjectKind::Arguments`) | LS, object level (D-1) | no | `#11-vm-legacy-mapped-arguments` (new) |
+| 12 | The `arguments` binding is mutable in non-strict functions | §10.2.11 steps 22.c–22.d | `BindingKind::Implicit`; a write is a parser error (row 8) | LS | yes | `#11-vm-legacy-mapped-arguments` (new) |
+| 13 | Non-strict eval declares into the variable environment that exists: the caller's (direct) or the global one (indirect) | §19.2.1.1 steps 13–14 and 17–19, §19.2.1.4 steps 3, 17, 18 | no `eval` global | core for the strict half, LS for the rest | no | core: `#11-eval-direct-vs-indirect-flag`; LS: `#11-vm-legacy-sloppy-eval-declarations` (new) |
+| 14 | `this`: undefined / null become the global, primitives are wrapped (also through `call` / `apply`) | §10.2.1.2 step 6, §10.2.3 steps 9–11 | `create_closure` (`vm/ops.rs`) chooses only `ThisMode::Lexical` or `Strict` | LS | no | `#11-vm-legacy-this-coercion` (new) |
 | 15 | `delete name` | §13.5.1.1, §13.5.1.2 steps 3, 5–7 | parser error (`parser/expr.rs`) | LS | yes | `#11-vm-legacy-delete-identifier` (new) |
 | 16 | A refused `delete` answers false | §13.5.1.2 step 4.f | TypeError always (`finish_delete`, and the array path of `op_delete_elem`, `vm/dispatch_objects.rs`) | LS | no | `#11-vm-legacy-sloppy-refused-write` |
-| 17 | `with` | §14.11.1, §14.11.2 | parser error (`parser/control_flow.rs`) | LS | yes | `#11-vm-legacy-with-statement` (new) |
-| 18 | Duplicate parameter names | §15.2.1 | scope error (R2) | LS | yes | `#11-vm-legacy-identifier-forms` (new) |
+| 17 | `with` | §14.11.1, §14.11.2 steps 2–4 | parser error (`parser/control_flow.rs`) | LS | yes | `#11-vm-legacy-with-statement` (new) |
+| 18 | Duplicate parameter names, in a function with a simple parameter list | §15.2.1, §15.5.1, §15.6.1, §15.8.1, §15.1.1 | scope error (R2) | LS | yes | `#11-vm-legacy-identifier-forms` (new) |
 | 19 | Own `caller` / `arguments` of non-strict functions (the spec only forbids them for strict ones) | §17.1, §10.2.4 | none exist (0 hits for `"caller"` under `vm/`) | LS, optional | no | `#11-vm-legacy-function-caller-property` (new) |
-| 20 | A write to the own name of a function expression is silent | §9.1.1.1.5 step 5, §15.2.5 | TypeError (D-4 row 4) | LS | no | `#11-vm-legacy-function-name-binding-write` (new) |
-| 21 | Reading through an object record whose property vanished gives undefined | §9.1.1.2.6 step 3 | ReferenceError (`locate_in_object_record`); not reachable through the global object, because no script runs between the two lookups | LS | no | `#11-vm-legacy-with-statement` (new) for `with`; `#11-event-handler-attribute-edge-cases`, facet 1, for the environments of a handler attribute (§2, A4×A7). Rows 4–6 also meet names of those environments, and the same facet receives them |
+| 20 | A write to the own name of a function expression is silent | §9.1.1.1.5 step 5, §15.2.5 step 5 (the binding is not a strict one) | TypeError (D-4 row 4) | LS | no | `#11-vm-legacy-function-name-binding-write` (new) |
+| 21 | Reading through an object record whose property vanished gives undefined | §9.1.1.2.6 step 3 | ReferenceError (`get_global_binding`); not reachable through the global object, because no script runs between the two lookups | LS | no | `#11-vm-legacy-with-statement` (new) for `with`; `#11-event-handler-attribute-edge-cases`, facet 1, for the environments of a handler attribute (§2, A4×A7). Rows 4–6 also meet names of those environments, and the same facet receives them |
 | 22 | A store to a declarative record that lost the binding recreates it | §9.1.1.1.5 step 1 | unreachable (needs row 13) | LS | no | `#11-vm-legacy-sloppy-eval-declarations` (new) |
-| 23 | Non-strict functions get separate environments for parameters and top-level lexical names | §10.2.11 steps 19, 31 | one environment; observable only with row 13 | LS | no | `#11-vm-legacy-sloppy-eval-declarations` (new) |
-| 24 | `Function(...)`: strictness from the body | §20.2.1.1.1, §10.2.3 step 7 | always throws (`native_function_constructor`) | core / LS by the body | no | `#11-vm-function-constructor-global` |
-| 25 | A timer's string handler is compiled as a classic script | WHATWG HTML §8.7 (timer initialization steps) | TypeError (`schedule_timer`) | core / LS by the source | no | `#11-vm-timer-string-handler-dynamic-code` |
+| 23 | Non-strict functions get separate environments for parameters and top-level lexical names | §10.2.11 steps 19–20 and 31–32 | one environment; observable only with row 13 | LS | no | `#11-vm-legacy-sloppy-eval-declarations` (new) |
+| 24 | `Function(...)`: strictness from the body | §20.2.1.1.1 step 29, §10.2.3 step 7 | always throws (`native_function_constructor`) | core / LS by the body | no | `#11-vm-function-constructor-global` |
+| 25 | A timer's string handler is compiled as a classic script | WHATWG HTML §8.7 (timer initialization steps, step 10.8.5) | TypeError (`schedule_timer`) | core / LS by the source | no | `#11-vm-timer-string-handler-dynamic-code` |
 | 26 | Labelled function declarations; function declarations as the clause of an `if` | §14.13.1, §B.3.1, §B.3.3 | parser error (`parse_sub_statement`, `parser/stmt.rs`) | LS | yes | `#11-vm-legacy-web-compat-forms` (new) |
-| 27 | Block-level function declarations also bind in the enclosing function or script | §B.3.2 (and the "strict is false" additions to §16.1.7, §19.2.1.4) | lexical in the block only | LS | no | `#11-vm-legacy-web-compat-forms` (new) |
-| 28 | An initializer in a `for (var x = … in …)` head; a call as an assignment target failing at run time | §B.3.5, §8.6.4 | parser error (`parser/control_flow.rs`; `is_valid_assign_target`) | LS | yes | `#11-vm-legacy-web-compat-forms` (new) |
+| 27 | Block-level function declarations also bind in the enclosing function or script | §B.3.2: §10.2.11 step 32.a, §16.1.7 step 12, §19.2.1.4 step 13 | lexical in the block only | LS | no | `#11-vm-legacy-web-compat-forms` (new) |
+| 28 | An initializer in a `for (var x = … in …)` head; a call as an assignment target failing at run time | §B.3.5; §B.3.9 with §8.6.4 (CallExpression, step 1), §13.15.2 step 1.b, §13.4.2.1 step 2 | parser error (`parser/control_flow.rs`; `is_valid_assign_target`) | LS | yes | `#11-vm-legacy-web-compat-forms` (new) |
+| 29 | Two function declarations of one name in one block or one `switch` | §14.2.1, §14.12.1 (each: "IsStrict(this production) is false"), §14.2.3 steps 3.a.ii.1 and 3.b.iii | scope error (`ScopeState::add_binding`, `BindingKind::Function`) | LS | yes | `#11-vm-legacy-web-compat-forms` (new) |
 
-Counts: 28 rows; 2 with a slice; 26 with a slot. Slots reused: 4 (`#11-vm-legacy-sloppy-refused-write`,
+Counts: 29 rows; 2 with a slice; 27 with a slot. Slots reused: 4 (`#11-vm-legacy-sloppy-refused-write`,
 `#11-vm-function-constructor-global`, `#11-vm-timer-string-handler-dynamic-code`, `#11-eval-direct-vs-indirect-flag`).
 New slot names proposed: 11 (the PM registers them; this plan edits no ledger).
+
+**Annex C against the rows.** The 17 items in the order of the annex. Each has a row; none needed a new one.
+
+| Item | What it says | Row |
+|---|---|---|
+| C-1 | the nine reserved words | 1 |
+| C-2 | legacy octal and leading-zero decimal number literals | 2 |
+| C-3 | legacy octal and `\8` `\9` escapes | 3 |
+| C-4 | assignment to an unresolvable reference; to a read-only property, a property without a setter, a new property of a non-extensible object | 4, 5, 6 (global names), 7 (property references) |
+| C-5 | `eval` / `arguments` as the target of an assignment or an update | 8 |
+| C-6 | `arguments.callee` | 10 |
+| C-7 | `arguments` does not share values with the parameters | 11 |
+| C-8 | the `arguments` binding is immutable | 12 |
+| C-9 | `eval` / `arguments` as a BindingIdentifier | 9 |
+| C-10 | eval code declares into its own environment | 13 (22 and 23 follow from it) |
+| C-11 | `this` is not coerced | 14 |
+| C-12 | `delete` of a plain name | 15 |
+| C-13 | a refused `delete` throws | 16 |
+| C-14 | `with` | 17 |
+| C-15 | `eval` / `arguments` in a catch parameter | 9 |
+| C-16 | duplicate parameter names, also through the constructors | 18, 24 |
+| C-17 | `caller` and `arguments` of function instances | 19 |
+
+**The places outside Annex C.** The bodies of clauses 4 to 28 and Annex B were searched for IsStrict, [[Strict]],
+ScriptIsStrict, a `strict` argument and "non-strict". Rows 20 to 29 come from there. Two places have no row: only a
+strict call can be in tail position (§15.10.1), which core does not use, as main has no tail calls; and a reference to
+a private name is always strict (§6.2.5.9).
+
+**The Annex B sections against the criterion.**
+
+| Section | What its text says about strictness | Owner |
+|---|---|---|
+| §B.1.1 HTML-like Comments | nothing; it depends on the goal symbol ("not allowed when parsing … using the goal symbol Module") | AnnexB |
+| §B.1.2 Regular Expressions Patterns | nothing; it depends on [UnicodeMode] | AnnexB |
+| §B.2 Additional Built-in Properties | nothing | AnnexB |
+| §B.3.1 Labelled Function Declarations | "in non-strict code"; the rule is §14.13.1 | LS, row 26 |
+| §B.3.2 Block-Level Function Declarations … | not in its own text, which lists the steps it adds: §10.2.11 step 32.a (under the Else of step 31, "If strict is true"), §16.1.7 step 12.b and §19.2.1.4 step 13 ("strict is false"), §14.2.1 and §14.12.1 ("IsStrict … is false"). The two steps of §14.2.3 test nothing, but act only on the duplicate names that those two rules let through | LS, rows 27 and 29 |
+| §B.3.3 FunctionDeclarations in IfStatement … | "only applies when parsing non-strict code" | LS, row 26 |
+| §B.3.4 VariableStatements in Catch Blocks | nothing; its early error rule (§14.15.1) tests the host and the form of the parameter. Its second half changes direct eval, at §19.2.1.4 steps 3.d.i.2.a.i and 13.b.ii.4.a.i.i, which run only if strict is false | AnnexB; the eval half is part of row 13 |
+| §B.3.5 Initializers in ForIn Statement Heads | "only applies when parsing non-strict code" | LS, row 28 |
+| §B.3.6 The [[IsHTMLDDA]] Internal Slot | nothing | AnnexB |
+| §B.3.9 Runtime Errors for Function Call Assignment Targets | "in non-strict code" | LS, row 28 |
+
+§17.1 says it from the other side: in strict mode code "the extensions defined in B.3.1, B.3.2, B.3.3, and B.3.5 must
+not be supported".
 
 **Row 6 after #1378** (read at `5859c86b2`). An update of a global name converts as the specification says:
 `update_global_binding` resolves the name, reads it, and runs `update_numeric` (one ToNumeric by `to_numeric` in
 `vm/coerce_ops.rs`, then the step for a Number or a BigInt), with the reference held across the conversion. The
 conversion does not depend on strictness, and nothing of it is left for LegacySemantics. What is left is the last step,
-PutValue (§13.4.2.1 step 6 and the three productions like it): it is `set_global_binding`, which throws. `Op::ToNumeric`
-is emitted only for the postfix update of a captured variable, which no row concerns. The cached path of
+PutValue (§13.4.2.1 step 6 and the three productions like it): it is `set_global_binding`, which
+throws where non-strict code must not. `Op::ToNumeric` is emitted only for the postfix update of a captured variable, which no row concerns. The cached path of
 `ic_update_global` writes only a Number to an own writable property, so it is right in both modes.
 
 **Row 7, the places on main** (read at `5859c86b2`):
@@ -334,7 +381,7 @@ can land at any point.
 | PR | Content | Size | Depends on | Leaves on main |
 |---|---|---|---|---|
 | PR-D | The §14.1 correction (§8) | small, docs | — | docs only |
-| PR-1 | Two fixture dump tests, generated from main's compiler: tests only | small | — | no behaviour change |
+| PR-1 | Two fixture dump tests and the table of instruction numbers, generated from main's compiler: tests only | small | — | no behaviour change |
 | PR-2 | The determination (D-4): root, directive marked by the parser, arrow; R1/R2 unconditional; R5 deleted | medium | PR-1 | no behaviour change (headers of dumps only) |
 | PR-3 | Slice A: `CompileOptions`, `Lowering`, `Op::LegacySetGlobalRef`, `vm/legacy/`; rows 4–5 switched on | medium to large | PR-2 | plain `=` to a global name follows non-strict PutValue under BrowserCompat with the feature |
 
@@ -343,8 +390,8 @@ and each gets its own per-PR plan under this umbrella; a slice that adds a form 
 kind, a syntax change) goes back through the structure review.
 
 **The program rule: strict bytecode is compared before and after (PR-1).** The baseline is the bytecode of main as it
-is now, with #1378 (`Op::ToNumeric`, and the update of a captured variable that uses it). Two checked-in fixtures, each a list of
-sources with, per source, the full `disassemble_script` text and the raw bytes of every function:
+is now, with #1378 (`Op::ToNumeric`, and the update of a captured variable that uses it). Two checked-in
+fixtures, each a list of sources with, per source, the full `disassemble_script` text and the raw bytes of every function:
 
 - *strict corpus*: sources that are strict by the spec (a directive at the top, or inside a class). The dump must be
   byte-identical after every PR of this program, in both feature rows and under every `EngineMode`. This is R-4 as a
@@ -353,6 +400,15 @@ sources with, per source, the full `disassemble_script` text and the raw bytes o
 - *non-strict corpus*: the same constructs without a directive. PR-2 may change header lines only. A slice may change
   exactly the sites it switches on, under the compat options only; the diff of this fixture is part of that PR's
   review, and with default options it must not change at all.
+
+A core PR outside this program that changes what the compiler emits renews both fixtures in that PR, with the diff in
+its review. A PR of this program never renews the strict corpus.
+
+PR-1 also pins the **numbers of the core instructions**. The prediction is that a variant after the last core variant
+leaves them alone. The test holds a checked-in table of the name and the byte of every core variant, made from main,
+and asks `Op::from_byte` for each byte of it, in both feature rows. PR-3 must leave the table as it is, and adds a
+test that every legacy variant has a larger byte than the last core variant. A legacy variant put in the middle turns
+the table test red in the row with `compat-webapi`.
 
 Red-first tests:
 
@@ -381,8 +437,8 @@ Red-first tests:
   Acceptance: `undeclared-assignment-stops-script.html` reveals its text; the control page is unchanged; both
   fixtures as stated above.
 
-1000-line files PR-3 touches: `vm/dispatch.rs` (1041 lines at `5859c86b2`; one flat `match` of instruction arms — predicted to be
-the "flat case table" exception; the per-PR plan gives the verdict). `vm/mod.rs` (2793 lines) is not touched: the
+1000-line files PR-3 touches: `vm/dispatch.rs` (1041 lines at `5859c86b2`; one flat `match` of instruction arms —
+predicted to be the "flat case table" exception; the per-PR plan gives the verdict). `vm/mod.rs` (2793 lines) is not touched: the
 policy field exists.
 
 ## §7. Speed
@@ -393,6 +449,13 @@ policy field exists.
 - Non-strict plain assignment: a loop that assigns to an existing global property on the IC-hit path, non-strict
   under compat against the same script with a directive: instruction count ratio, bound 1.02 (both reach the same
   cached slot through `ic_global_data`). The first write that creates the property is reported, not bounded.
+- **The limit 1.02** is the bound that other plans use for retired instructions (`2026-12-intrinsic-entry-pr.md`). It
+  has not been derived for this case. The per-PR plan of PR-3 shows whether it fits, before the ratio of the change is
+  read, with two measurements on the same loops (`/usr/bin/time -l`, release builds, median of three runs or more):
+  (a) main against main, two builds of the same source, which gives the noise; (b) main against main plus one
+  instruction that the compiler never emits, which gives what the layout of the dispatch `match` alone costs. If (a)
+  or (b) is above 1.02, the plan states a limit from these numbers and the PM accepts it first. For the non-strict
+  loop, (a) is the measure: both scripts run in one binary, so layout does not enter.
 
 ## §8. The docs PR (PR-D)
 
@@ -406,7 +469,8 @@ In `docs/design/ja/14-script-engines-webapi.md` §14.1 (and the parallel English
    LegacySemantics owns is absent without `compat-webapi`; a difference is on only when its slice is complete.
 3. Two more statements in the same block and table are not edited by PR-D. "ブロック内function hoisting" under
    LegacySemantics stays as it is: it is §B.3.2, which the criterion of §5 gives to LegacySemantics (row 27). The other
-   one waits for the user's answer, because an edit would change what the document decides: the row "var hoisting（関数スコープ）… コアではlet
+   one waits for the user's answer, because an edit would change what the document decides:
+   the row "var hoisting（関数スコープ）… コアではlet
    として扱われる" describes neither the spec (hoisting is the same in both modes) nor the code (`BindingKind::Var`,
    `ScopeState::var_scope`).
 
@@ -420,7 +484,7 @@ New names, with the rows of §5 each receives: `#11-vm-legacy-identifier-forms` 
 `#11-vm-legacy-mapped-arguments` (10, 11, 12) · `#11-vm-legacy-sloppy-eval-declarations` (13, 22, 23) ·
 `#11-vm-legacy-this-coercion` (14) · `#11-vm-legacy-delete-identifier` (15) · `#11-vm-legacy-with-statement` (17, 21)
 · `#11-vm-legacy-function-caller-property` (19) · `#11-vm-legacy-function-name-binding-write` (20) ·
-`#11-vm-legacy-web-compat-forms` (26, 27, 28).
+`#11-vm-legacy-web-compat-forms` (26, 27, 28, 29).
 
 `#11-vm-legacy-sloppy-refused-write` keeps rows 7 and 16; slice A closes its "assignment to an undeclared name"
 line (added 2026-12-25) and the plain-`=` part of its global-name examples. Its `var crypto = …` examples are `var`
@@ -429,20 +493,21 @@ slice; whether it follows at once is decided with the counts of §10.
 
 A core defect found on the way, not a difference: the `arguments` object of strict code has no throwing `callee`
 accessor (§10.4.4.6 step 8). Proposed slot: `#11-vm-arguments-callee-thrower` (core, VM P4).
+The search for row 19 shows a second one of the same kind: §9.3.2 CreateIntrinsics gives `Function.prototype` throwing
+`caller` and `arguments` accessors (§10.2.4), and main has no `caller` there (0 hits for `"caller"` under `vm/`;
+control: `"Function"` hits). Both need the same %ThrowTypeError%, so the same slot can receive it.
 
 ## §10. Facts to measure, and what was not verified
 
 - **Counts of what the sites hit**: not available. The only record is one site (three loads: three lines for the
   undeclared assignment, three for a missing interface object). The next slice is chosen from the `[JS Script Error]`
   lines of the remaining sites, and from how many scripts fail in the parser and on which form.
-- Not read: the body of `fill_get_prop_ic`; how a worker's first
-  script enters (assumed `eval`); the string token's shape in the lexer (whether it already records that an escape
+- Not read: the body of `fill_get_prop_ic`; how a worker's first script enters (assumed `eval`); the string token's shape in the lexer (whether it already records that an escape
   occurred); every site that matches on `ObjectKind::Arguments` (eight files under `vm/` by `git grep`, relevant to the
   mapped-`arguments` slice only).
 - Predictions, not measurements: that PR-2 changes no instruction; that `Op` variants after the last core variant
-  leave every core discriminant in place; that the legacy body needs no new core function; the 1.02 bounds.
-- Spec text: every section number and title in this plan was looked up on 2026-12-25; step numbers were read from
-  the fetched bodies of PutValue, the three SetMutableBinding methods, GetBindingValue (object record),
-  OrdinaryCallBindThis, PerformEval, FunctionDeclarationInstantiation, OrdinaryFunctionCreate, the delete operator,
-  the two arguments-object constructors, and the early-error sections cited. The HTML timer steps were located by
-  their definition only (§8.7); their step numbers were not read.
+  leave every core discriminant in place (shown by the table test of PR-1, §6); that the legacy
+  body needs no new core function; the 1.02 bounds (shown by the two measurements of §7).
+- Spec text: every section number, title and step number in this plan was looked up on 2026-12-26 with
+  `.claude/tools/webref` (`heading` and `body`), the HTML steps included. The search for places that test strictness
+  was by words; a rule that depends on strictness without one of those words would be missed.
