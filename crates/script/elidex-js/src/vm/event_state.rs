@@ -100,6 +100,21 @@ pub(crate) enum MouseExtra {
     Drag(JsValue),
 }
 
+/// The most specific payload shared by the UA and script factories.
+#[derive(Debug, Clone)]
+pub(crate) enum EventData {
+    None,
+    Mouse(Box<MouseData>),
+    Keyboard(elidex_plugin::KeyboardEventData<StringId>),
+    Input(elidex_plugin::InputEventData<StringId>, JsValue),
+    Composition(elidex_plugin::CompositionEventData<StringId>),
+    Clipboard(JsValue),
+    Touch {
+        lists: [ObjectId; 3],
+        modifiers: elidex_plugin::TouchModifiers,
+    },
+}
+
 /// DOM §2.4 and UI Events §3.2 declare unrelated detail attributes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum EventDetail {
@@ -111,7 +126,7 @@ pub(crate) enum EventDetail {
 #[derive(Debug, Clone)]
 pub struct EventState {
     pub(crate) interface: EventInterface,
-    pub(crate) mouse: Option<Box<MouseData>>,
+    pub(crate) data: EventData,
     pub(crate) related: RelatedTarget,
     pub(crate) view: JsValue,
     pub(crate) detail: EventDetail,
@@ -128,7 +143,7 @@ impl EventState {
             interface,
             trusted,
             timestamp,
-            mouse: None,
+            data: EventData::None,
             related: RelatedTarget::Absent,
             view: JsValue::Null,
             detail: EventDetail::None,

@@ -1510,19 +1510,13 @@ pub(crate) struct VmInner {
     /// `MouseEvent.prototype`. Declares coordinate, modifier, button and relatedTarget getters.
     #[cfg(feature = "engine")]
     pub(crate) mouse_event_prototype: Option<ObjectId>,
-    /// `KeyboardEvent.prototype` (UI Events §7.1).  Chains to
-    /// [`Self::ui_event_prototype`].  Adds 9 own-data slots (key, code,
-    /// altKey/ctrlKey/metaKey/shiftKey, repeat, location, isComposing)
-    /// beyond the UIEvent base.  `None` until
-    /// `register_keyboard_event_global()` runs.
+    /// `KeyboardEvent.prototype` declares key, location, modifier, repeat and composition getters.
     #[cfg(feature = "engine")]
     pub(crate) keyboard_event_prototype: Option<ObjectId>,
     /// `FocusEvent.prototype`. Declares its own relatedTarget getter.
     #[cfg(feature = "engine")]
     pub(crate) focus_event_prototype: Option<ObjectId>,
-    /// `InputEvent.prototype` (UI Events §8.1).  Chains to
-    /// [`Self::ui_event_prototype`].  Adds `inputType` / `data` /
-    /// `isComposing` own-data slots.
+    /// `InputEvent.prototype` declares input getters and getTargetRanges.
     #[cfg(feature = "engine")]
     pub(crate) input_event_prototype: Option<ObjectId>,
     /// `PromiseRejectionEvent.prototype` (HTML §8.1.4.7).  Chains to
@@ -1573,13 +1567,10 @@ pub(crate) struct VmInner {
     /// [`Self::event_prototype`].  Adds `newState` / `oldState` own-data slots.
     #[cfg(feature = "engine")]
     pub(crate) toggle_event_prototype: Option<ObjectId>,
-    /// `CompositionEvent.prototype` (UI Events §5.6).  Chains to
-    /// [`Self::ui_event_prototype`].  Adds `data` own-data slot beyond the
-    /// UIEvent base.
+    /// `CompositionEvent.prototype` declares the data getter.
     #[cfg(feature = "engine")]
     pub(crate) composition_event_prototype: Option<ObjectId>,
-    /// `ClipboardEvent.prototype` (Clipboard API §3).  Chains to
-    /// [`Self::event_prototype`].  Adds `clipboardData` own-data slot.
+    /// `ClipboardEvent.prototype` declares the clipboardData getter.
     #[cfg(feature = "engine")]
     pub(crate) clipboard_event_prototype: Option<ObjectId>,
     /// `ProgressEvent.prototype` (XHR §10).  Chains to
@@ -1617,9 +1608,7 @@ pub(crate) struct VmInner {
     /// `DragEvent.prototype`. Declares the dataTransfer getter.
     #[cfg(feature = "engine")]
     pub(crate) drag_event_prototype: Option<ObjectId>,
-    /// `TouchEvent.prototype` (Touch Events §5).  Chains to
-    /// [`Self::ui_event_prototype`].  Adds 7 own-data slots (3 TouchLists +
-    /// 4 modifier flags).
+    /// `TouchEvent.prototype` declares the touch list and modifier getters.
     #[cfg(feature = "engine")]
     pub(crate) touch_event_prototype: Option<ObjectId>,
     /// `Touch.prototype` (Touch Events §3).  Chains to

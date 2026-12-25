@@ -1,6 +1,8 @@
 //! Web IDL §3.7.3 steps 12–14 and §3.7.6. Install attributes in declaration
 //! order before operations, constants and the link to the constructor.
-use crate::vm::event_state::{EventDetail, EventInterface, EventState, MouseExtra};
+use crate::vm::event_state::{
+    EventData, EventDetail, EventInterface, EventState, MouseData, MouseExtra,
+};
 use crate::vm::host::events::{require_event_subclass_receiver, BrandCheckKind};
 use crate::vm::shape::PropertyAttrs;
 use crate::vm::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
@@ -37,19 +39,26 @@ fn related(state: &EventState) -> JsValue {
         .map_or(JsValue::Null, JsValue::Object)
 }
 
+fn mouse_data(state: &EventState) -> &MouseData {
+    let EventData::Mouse(data) = &state.data else {
+        unreachable!("validated MouseEvent")
+    };
+    data
+}
+
 fn mouse(state: &EventState) -> &elidex_plugin::MouseEventInit {
-    &state.mouse.as_ref().expect("MouseEvent data").base
+    &mouse_data(state).base
 }
 
 fn pointer(state: &EventState) -> &elidex_plugin::PointerEventData<crate::vm::value::StringId> {
-    let MouseExtra::Pointer(data) = &state.mouse.as_ref().expect("MouseEvent data").extra else {
+    let MouseExtra::Pointer(data) = &mouse_data(state).extra else {
         unreachable!("PointerEvent data")
     };
     data
 }
 
 fn wheel(state: &EventState) -> &elidex_plugin::WheelEventInit {
-    let MouseExtra::Wheel(data) = &state.mouse.as_ref().expect("MouseEvent data").extra else {
+    let MouseExtra::Wheel(data) = &mouse_data(state).extra else {
         unreachable!("WheelEvent data")
     };
     data
@@ -109,8 +118,78 @@ attributes!(install_wheel, Wheel, "WheelEvent", s, {
 
 // HTML §6.11.3 DragEvent.
 attributes!(install_drag, Drag, "DragEvent", s, {
-    data_transfer => match s.mouse.as_ref().expect("MouseEvent data").extra {
+    data_transfer => match mouse_data(s).extra {
         MouseExtra::Drag(value) => value,
         _ => unreachable!("DragEvent data"),
+    },
+});
+
+fn keyboard(state: &EventState) -> &elidex_plugin::KeyboardEventData<crate::vm::value::StringId> {
+    let EventData::Keyboard(data) = &state.data else {
+        unreachable!("validated KeyboardEvent")
+    };
+    data
+}
+
+attributes!(install_keyboard, Keyboard, "KeyboardEvent", s, {
+    key => JsValue::String(keyboard(s).key),
+    code => JsValue::String(keyboard(s).code),
+    location => JsValue::Number(f64::from(keyboard(s).location)),
+    ctrl_key => JsValue::Boolean(keyboard(s).ctrl_key),
+    shift_key => JsValue::Boolean(keyboard(s).shift_key),
+    alt_key => JsValue::Boolean(keyboard(s).alt_key),
+    meta_key => JsValue::Boolean(keyboard(s).meta_key),
+    repeat => JsValue::Boolean(keyboard(s).repeat),
+    is_composing => JsValue::Boolean(keyboard(s).is_composing),
+});
+
+fn touch(state: &EventState) -> (&[ObjectId; 3], &elidex_plugin::TouchModifiers) {
+    let EventData::Touch { lists, modifiers } = &state.data else {
+        unreachable!("validated TouchEvent")
+    };
+    (lists, modifiers)
+}
+
+// Touch Events §5 declares alt and meta before ctrl and shift.
+attributes!(install_touch, Touch, "TouchEvent", s, {
+    touches => JsValue::Object(touch(s).0[0]),
+    target_touches => JsValue::Object(touch(s).0[1]),
+    changed_touches => JsValue::Object(touch(s).0[2]),
+    alt_key => JsValue::Boolean(touch(s).1.alt_key),
+    meta_key => JsValue::Boolean(touch(s).1.meta_key),
+    ctrl_key => JsValue::Boolean(touch(s).1.ctrl_key),
+    shift_key => JsValue::Boolean(touch(s).1.shift_key),
+});
+
+fn input(
+    state: &EventState,
+) -> (
+    &elidex_plugin::InputEventData<crate::vm::value::StringId>,
+    JsValue,
+) {
+    let EventData::Input(data, transfer) = &state.data else {
+        unreachable!("validated InputEvent")
+    };
+    (data, *transfer)
+}
+
+attributes!(install_input, Input, "InputEvent", s, {
+    data => input(s).0.data.map_or(JsValue::Null,JsValue::String),
+    is_composing => JsValue::Boolean(input(s).0.is_composing),
+    input_type => JsValue::String(input(s).0.input_type),
+    data_transfer => input(s).1,
+});
+
+attributes!(install_composition, Composition, "CompositionEvent", s, {
+    data => match &s.data {
+        EventData::Composition(record) => JsValue::String(record.data),
+        _ => unreachable!("validated CompositionEvent"),
+    },
+});
+
+attributes!(install_clipboard, Clipboard, "ClipboardEvent", s, {
+    clipboard_data => match &s.data {
+        EventData::Clipboard(value) => *value,
+        _ => unreachable!("validated ClipboardEvent"),
     },
 });

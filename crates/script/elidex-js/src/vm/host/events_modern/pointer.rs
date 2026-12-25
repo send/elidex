@@ -190,18 +190,7 @@ fn native_pointer_event_constructor(
         .expect("precomputed_event_shapes missing")
         .pointer_event_constructed;
     let g = &mut *ctx.vm;
-    let pointer_proto = g
-        .pointer_event_prototype
-        .expect("PointerEvent.prototype must be registered before ctor");
-    let id = g.build_ui_event_instance(
-        this,
-        type_sid,
-        ui,
-        shape_id,
-        pointer_proto,
-        Vec::new(),
-        mode,
-    );
+    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, mode);
     g.seed_mouse(
         id,
         base,

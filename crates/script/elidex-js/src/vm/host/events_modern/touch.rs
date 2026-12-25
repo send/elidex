@@ -16,21 +16,18 @@
 //! - `TouchList` instances likewise carry their ordered Vec of
 //!   member [`super::super::super::value::ObjectKind::Touch`] wrapper
 //!   IDs in [`super::TouchListState`].
-//! - `TouchEvent` instances are conventional shape-resident: the 3
-//!   `TouchList` references + 4 modifier flags occupy the 7 own-data
-//!   slots of the `touch_event_constructed` shape.
+//! - `TouchEvent` retains three list wrappers and the modifier state.
 
 #![cfg(feature = "engine")]
 
 use super::super::super::shape;
 use super::super::super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
-    PropertyValue, VmError,
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, VmError,
 };
 use super::super::super::webidl_sequence::{webidl_sequence_to_vec, SeqMessages};
 use super::super::super::VmInner;
 use super::super::events::type_arg;
-use super::super::events_extras::{read_bool, read_number};
+use super::super::events_extras::read_number;
 use super::super::events_ui::{opts_object_id, parse_ui_event_init, register_descendant};
 use super::{TouchListState, TouchState};
 
@@ -111,7 +108,10 @@ pub(in crate::vm) fn register_touch_event_global(vm: &mut VmInner) {
         "TouchEvent",
         native_touch_event_constructor,
         vm.well_known.touch_event_global,
-        |vm, id| vm.touch_event_prototype = Some(id),
+        |vm, id| {
+            vm.touch_event_prototype = Some(id);
+            super::super::events_ui::attributes::install_touch(vm, id);
+        },
     );
 }
 
@@ -470,73 +470,47 @@ fn native_touch_event_constructor(
     let ui = parse_ui_event_init(ctx, init_arg, "TouchEvent")?;
     let opts_id = opts_object_id(init_arg);
 
-    let (touches_id, target_touches_id, changed_touches_id, ctrl, shift, alt, meta) =
-        if let Some(opts_id) = opts_id {
-            let k_touches = ctx.vm.well_known.touches;
-            let k_target_touches = ctx.vm.well_known.target_touches;
-            let k_changed_touches = ctx.vm.well_known.changed_touches;
-            let k_ctrl = ctx.vm.well_known.ctrl_key;
-            let k_shift = ctx.vm.well_known.shift_key;
-            let k_alt = ctx.vm.well_known.alt_key;
-            let k_meta = ctx.vm.well_known.meta_key;
-            let touches = parse_touch_sequence(ctx, opts_id, k_touches)?;
-            let target_touches = parse_touch_sequence(ctx, opts_id, k_target_touches)?;
-            let changed_touches = parse_touch_sequence(ctx, opts_id, k_changed_touches)?;
-            let ctrl = read_bool(ctx, opts_id, k_ctrl, false)?;
-            let shift = read_bool(ctx, opts_id, k_shift, false)?;
-            let alt = read_bool(ctx, opts_id, k_alt, false)?;
-            let meta = read_bool(ctx, opts_id, k_meta, false)?;
-            (
-                touches,
-                target_touches,
-                changed_touches,
-                ctrl,
-                shift,
-                alt,
-                meta,
-            )
+    // Each dictionary getter may run script. Keep the previous lists
+    // reachable, including touches returned by user-defined iterators.
+    let mut roots = ctx.vm.push_stack_scope();
+    let ctx = &mut NativeContext::new_call(&mut roots);
+    let keys = [
+        ctx.vm.well_known.touches,
+        ctx.vm.well_known.target_touches,
+        ctx.vm.well_known.changed_touches,
+    ];
+    let mut list = |key| -> Result<ObjectId, VmError> {
+        let items = if let Some(opts) = opts_id {
+            parse_touch_sequence(ctx, opts, key)?
         } else {
-            (
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                false,
-                false,
-                false,
-                false,
-            )
+            Vec::new()
         };
-
-    let touches_list = alloc_touch_list(ctx.vm, touches_id);
-    let target_touches_list = alloc_touch_list(ctx.vm, target_touches_id);
-    let changed_touches_list = alloc_touch_list(ctx.vm, changed_touches_id);
-
+        ctx.vm
+            .stack
+            .extend(items.iter().copied().map(JsValue::Object));
+        let id = alloc_touch_list(ctx.vm, items);
+        ctx.vm.stack.push(JsValue::Object(id));
+        Ok(id)
+    };
+    let lists = [list(keys[0])?, list(keys[1])?, list(keys[2])?];
+    let [ctrl_key, shift_key, alt_key, meta_key] =
+        super::super::events_ui::parse_modifier_flags(ctx, opts_id)?;
+    let modifiers = elidex_plugin::TouchModifiers {
+        ctrl_key,
+        shift_key,
+        alt_key,
+        meta_key,
+    };
     let shape_id = ctx
         .vm
         .precomputed_event_shapes
         .as_ref()
         .expect("precomputed_event_shapes missing")
         .touch_event_constructed;
-    let slots = vec![
-        PropertyValue::Data(JsValue::Object(touches_list)),
-        PropertyValue::Data(JsValue::Object(target_touches_list)),
-        PropertyValue::Data(JsValue::Object(changed_touches_list)),
-        PropertyValue::Data(JsValue::Boolean(ctrl)),
-        PropertyValue::Data(JsValue::Boolean(shift)),
-        PropertyValue::Data(JsValue::Boolean(alt)),
-        PropertyValue::Data(JsValue::Boolean(meta)),
-    ];
-    let mut g0 = ctx.vm.push_temp_root(JsValue::Object(touches_list));
-    let mut g1 = g0.push_temp_root(JsValue::Object(target_touches_list));
-    let mut g = g1.push_temp_root(JsValue::Object(changed_touches_list));
-    let touch_event_proto = g
-        .touch_event_prototype
-        .expect("TouchEvent.prototype must be registered before ctor");
-    let id =
-        g.build_ui_event_instance(this, type_sid, ui, shape_id, touch_event_proto, slots, mode);
-    drop(g);
-    drop(g1);
-    drop(g0);
+    let id = ctx
+        .vm
+        .build_ui_event_instance(this, type_sid, ui, shape_id, mode);
+    ctx.vm.event_state_mut(id).data = crate::vm::event_state::EventData::Touch { lists, modifiers };
     Ok(JsValue::Object(id))
 }
 
