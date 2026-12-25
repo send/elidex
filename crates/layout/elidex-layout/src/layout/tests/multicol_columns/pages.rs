@@ -1,9 +1,6 @@
 //! The pages with columns, by what is in the box that is broken.
 //!
-//! What is in a broken box, but for the lines of a broken paragraph, is moved once for each
-//! column that has a part of the box, so in early columns it is too far along the inline
-//! axis, and a paragraph below the first level has no lines. PR B of the plan repairs both.
-//! Other wrong values have a comment.
+//! Wrong values have a comment.
 
 use super::*;
 
@@ -25,7 +22,7 @@ fn blocks_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,20 200x100 | 0,20 200x80 | 200,20 200x100",
-            "blocks x 200 y 20 40 60 80 20 40 60 80 100",
+            "blocks x 0 y 20 40 60 80; x 200 y 20 40 60 80 100",
         ],
     );
     pages.page(
@@ -34,8 +31,8 @@ fn blocks_in_a_broken_block() {
         c("", blocks(15)),
         &[
             "M 0,0 600x100",
-            "C 600,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
-            "blocks x 600 y 0 20 40 60 80 0 20 40 60 80 0 20 40 60 80",
+            "C 400,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
+            "blocks x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80; x 400 y 0 20 40 60 80",
         ],
     );
     pages.page(
@@ -44,8 +41,8 @@ fn blocks_in_a_broken_block() {
         c("", blocks(15)),
         &[
             "M 0,0 600x100",
-            "C 600,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
-            "blocks x 600 y 0 20 40 60 80 0 20 40 60 80 0 20 40 60 80",
+            "C 400,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
+            "blocks x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80; x 400 y 0 20 40 60 80",
         ],
     );
     // The first part stands out of the column: `#11-in-flow-child-fragmentainer-ignores-position`.
@@ -58,7 +55,7 @@ fn blocks_in_a_broken_block() {
             "M 0,0 400x100",
             "A 0,0 200x40",
             "C 200,0 200x100 | 0,40 200x100 | 200,0 200x100",
-            "blocks x 200 y 40 60 80 100 120 0 20 40 60 80",
+            "blocks x 0 y 40 60 80 100 120; x 200 y 0 20 40 60 80",
         ],
     );
     for css in [
@@ -76,8 +73,8 @@ fn blocks_in_a_broken_block() {
             &[
                 "M 0,0 400x100",
                 "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-                "F 200,0 30x20",
-                "blocks x 200 y 0 20 40 60 80 0 20 40 60 80",
+                "F 0,0 30x20",
+                "blocks x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80",
             ],
         );
     }
@@ -85,10 +82,10 @@ fn blocks_in_a_broken_block() {
         |css: &str| format!("writing-mode:vertical-lr;columns:2;column-gap:0;height:400px;{css}");
     let content = || c("", repeated(10, "width:20px"));
     let css = vertical("column-fill:auto;width:100px");
-    pages.page("10", &css, content(), &["M 0,0 100x400", "C 0,200 100x200 | 0,0 100x200 | 0,200 100x200", "blocks x 0 y 200; x 20 y 200; x 40 y 200; x 60 y 200; x 80 y 200; x 0 y 200; x 20 y 200; x 40 y 200; x 60 y 200; x 80 y 200"]);
-    pages.page("10, nested", &css, div("N", "", content()), &["M 0,0 100x400", "N 0,200 100x200 | 0,0 100x200 | 0,200 100x200", "C 0,200 100x200", "blocks x 0 y 200; x 20 y 200; x 40 y 200; x 60 y 200; x 80 y 200; x 0 y 200; x 20 y 200; x 40 y 200; x 60 y 200; x 80 y 200"]);
+    pages.page("10", &css, content(), &["M 0,0 100x400", "C 0,200 100x200 | 0,0 100x200 | 0,200 100x200", "blocks x 0 y 0; x 20 y 0; x 40 y 0; x 60 y 0; x 80 y 0; x 0 y 200; x 20 y 200; x 40 y 200; x 60 y 200; x 80 y 200"]);
+    pages.page("10, nested", &css, div("N", "", content()), &["M 0,0 100x400", "N 0,200 100x200 | 0,0 100x200 | 0,200 100x200", "C 0,200 100x200 | 0,0 100x200 | 0,200 100x200", "blocks x 0 y 0; x 20 y 0; x 40 y 0; x 60 y 0; x 80 y 0; x 0 y 200; x 20 y 200; x 40 y 200; x 60 y 200; x 80 y 200"]);
     let css = vertical("column-fill:balance;width:auto");
-    pages.page("10, balanced", &css, content(), &["M 0,0 100x400", "C 0,200 100x200 | 0,0 100x200 | 0,200 100x200", "blocks x 0 y 200; x 20 y 200; x 40 y 200; x 60 y 200; x 80 y 200; x 0 y 200; x 20 y 200; x 40 y 200; x 60 y 200; x 80 y 200"]);
+    pages.page("10, balanced", &css, content(), &["M 0,0 100x400", "C 0,200 100x200 | 0,0 100x200 | 0,200 100x200", "blocks x 0 y 0; x 20 y 0; x 40 y 0; x 60 y 0; x 80 y 0; x 0 y 200; x 20 y 200; x 40 y 200; x 60 y 200; x 80 y 200"]);
     let spanner = div("S", "column-span:all;height:20px", Tree::new());
     let content = [c("", blocks(10)), spanner, div("D", "", blocks(10))].concat();
     pages.page(
@@ -98,10 +95,10 @@ fn blocks_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "blocks x 200 y 0 20 40 60 80 0 20 40 60 80",
+            "blocks x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80",
             "S 0,100 400x20",
             "D 200,120 200x100 | 0,120 200x100 | 200,120 200x100",
-            "blocks x 200 y 120 140 160 180 200 120 140 160 180 200",
+            "blocks x 0 y 120 140 160 180 200; x 200 y 120 140 160 180 200",
         ],
     );
     for (page, css) in [
@@ -122,7 +119,7 @@ fn blocks_in_a_broken_block() {
             &[
                 "M 0,0 400x100",
                 "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-                "blocks x 200 y 0 20 40 60 80 0 20 40 60 80",
+                "blocks x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80",
             ],
         );
     }
@@ -134,7 +131,7 @@ fn blocks_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x160 | 0,0 200x100.02 | 200,0 200x160",
-            "blocks x 200 y 0 20 40 60 80 0 20 40 60 80",
+            "blocks x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80",
         ],
     );
     pages.page(
@@ -144,7 +141,7 @@ fn blocks_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x160 | 0,0 200x100.02 | 200,0 200x160",
-            "blocks x 200 y 0 20 40 60 80 0 20 40 60 80",
+            "blocks x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80",
         ],
     );
     pages.page(
@@ -154,7 +151,7 @@ fn blocks_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x60 | 0,0 200x60 | 200,0 200x60",
-            "blocks x 200 y 0 20 40 60 80 0 20 40 60 80",
+            "blocks x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80",
         ],
     );
     let wide = [div("B", "height:20px;width:250px", Tree::new()), blocks(9)].concat();
@@ -165,11 +162,11 @@ fn blocks_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "B 200,0 250x20",
-            "blocks x 200 y 20 40 60 80 0 20 40 60 80",
+            "B 0,0 250x20",
+            "blocks x 0 y 20 40 60 80; x 200 y 0 20 40 60 80",
         ],
     );
-    // The block in the second column is hit at x 100 from PR B on.
+    // Beside the third block, in `C`.
     let narrow = repeated(10, "height:20px;width:50px");
     pages.page_hit(
         "51",
@@ -179,8 +176,8 @@ fn blocks_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "blocks x 200 y 0 20 40 60 80 0 20 40 60 80",
-            "hit 100,50: M",
+            "blocks x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80",
+            "hit 100,50: C",
         ],
     );
     let content = c("", blocks(15));
@@ -191,9 +188,9 @@ fn blocks_in_a_broken_block() {
         &[(100.0, 50.0)],
         &[
             "M 0,0 600x100",
-            "C 600,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
-            "blocks x 600 y 0 20 40 60 80 0 20 40 60 80 0 20 40 60 80",
-            "hit 100,50: M",
+            "C 400,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
+            "blocks x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80; x 400 y 0 20 40 60 80",
+            "hit 100,50: child 3",
         ],
     );
     pages.done();
@@ -224,10 +221,10 @@ fn blocks_in_nested_broken_blocks() {
             nested(css, blocks(15)),
             &[
                 "M 0,0 600x100",
-                "C 600,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
-                "V 600,0 200x100",
-                "W 600,0 200x100",
-                "blocks x 600 y 0 20 40 60 80 0 20 40 60 80 0 20 40 60 80",
+                "C 400,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
+                "V 400,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
+                "W 400,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
+                "blocks x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80; x 400 y 0 20 40 60 80",
             ],
         );
     }
@@ -243,13 +240,13 @@ fn blocks_in_nested_broken_blocks() {
         content,
         &[
             "M 0,0 600x100",
-            "C 600,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
-            "V 600,0 200x100",
-            "W 600,0 200x100",
-            "I 600,0 200x40",
-            "J 700,0 100x40 | 600,0 100x40 | 700,0 100x40",
-            "blocks x 700 y 0 20 0 20",
-            "blocks x 600 y 40 60 80 0 20 40 60 80 0 20 40 60 80",
+            "C 400,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
+            "V 400,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
+            "W 400,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
+            "I 0,0 200x40",
+            "J 100,0 100x40 | 0,0 100x40 | 100,0 100x40",
+            "blocks x 0 y 0 20; x 100 y 0 20",
+            "blocks x 0 y 40 60 80; x 200 y 0 20 40 60 80; x 400 y 0 20 40 60 80",
         ],
     );
     // `A` belongs in the first column: `#11-absolute-box-ignores-columns-of-its-containing-block`.
@@ -265,11 +262,11 @@ fn blocks_in_nested_broken_blocks() {
         content,
         &[
             "M 0,0 600x100",
-            "C 600,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
-            "V 600,0 200x100",
-            "W 600,0 200x100",
-            "A 600,0 20x20",
-            "blocks x 600 y 0 20 40 60 80 0 20 40 60 80 0 20 40 60 80",
+            "C 400,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
+            "V 400,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
+            "W 400,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
+            "A 400,0 20x20",
+            "blocks x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80; x 400 y 0 20 40 60 80",
         ],
     );
     pages.page(
@@ -279,8 +276,8 @@ fn blocks_in_nested_broken_blocks() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x60 | 0,0 200x100 | 200,0 200x60",
-            "W 200,0 200x60",
-            "blocks x 200 y 0 20 40 60 80 0 20 40",
+            "W 200,0 200x60 | 0,0 200x100 | 200,0 200x60",
+            "blocks x 0 y 0 20 40 60 80; x 200 y 0 20 40",
         ],
     );
     // A float that ends below the content before the break.
@@ -294,8 +291,8 @@ fn blocks_in_nested_broken_blocks() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x60 | 0,0 200x90 | 200,0 200x60",
-            "F 200,0 30x90",
-            "blocks x 200 y 0 0",
+            "F 0,0 30x90",
+            "blocks x 0 y 0; x 200 y 0",
         ],
     );
     let content = div("C", CLIPS, [float(), div("W", "", two())].concat());
@@ -306,9 +303,9 @@ fn blocks_in_nested_broken_blocks() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x60 | 0,0 200x90 | 200,0 200x60",
-            "F 200,0 30x90",
-            "W 200,0 200x60",
-            "blocks x 200 y 0 0",
+            "F 0,0 30x90",
+            "W 200,0 200x60 | 0,0 200x60 | 200,0 200x60",
+            "blocks x 0 y 0; x 200 y 0",
         ],
     );
     let edges = "border:1px solid;box-decoration-break";
@@ -320,8 +317,8 @@ fn blocks_in_nested_broken_blocks() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x82 | 0,0 200x82 | 200,0 200x82",
-            "W 201,1 198x80",
-            "blocks x 201 y 1 21 41 61 1 21 41 61",
+            "W 201,1 198x80 | 1,1 198x80 | 201,1 198x80",
+            "blocks x 1 y 1 21 41 61; x 201 y 1 21 41 61",
         ],
     );
     pages.page(
@@ -331,8 +328,8 @@ fn blocks_in_nested_broken_blocks() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x82 | 0,0 200x81 | 200,0 200x82",
-            "W 201,1 198x80",
-            "blocks x 201 y 1 21 41 61 1 21 41 61",
+            "W 201,1 198x80 | 1,1 198x80 | 201,1 198x80",
+            "blocks x 1 y 1 21 41 61; x 201 y 1 21 41 61",
         ],
     );
     pages.done();
@@ -351,8 +348,8 @@ fn positioned_boxes_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "blocks x 200 y 0 40 60 80 0 40 60 80",
-            "A 207,20 200x20",
+            "blocks x 0 y 0 40 60 80; x 200 y 0 40 60 80",
+            "A 7,20 200x20",
             "B 207,20 200x20",
         ],
     );
@@ -376,13 +373,12 @@ fn positioned_boxes_in_a_broken_block() {
             &[
                 "M 0,0 400x100",
                 "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-                "blocks x 200 y 0 20 40 60 80 0 40 60 80",
+                "blocks x 0 y 0 20 40 60 80; x 200 y 0 40 60 80",
                 "B 200,20 200x20",
-                "X 205,5 20x20",
+                "X 5,5 20x20",
             ],
         );
     }
-    // `X` is where it belongs, but the clip of the second part of `C` cuts it: PR Clips.
     let seventh = div("B", "height:20px;opacity:0.5", fixed());
     let content = [blocks(6), seventh, blocks(3)].concat();
     pages.page(
@@ -392,12 +388,11 @@ fn positioned_boxes_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "blocks x 200 y 0 20 40 60 80 0 40 60 80",
+            "blocks x 0 y 0 20 40 60 80; x 200 y 0 40 60 80",
             "B 200,20 200x20",
             "X 5,5 20x20",
         ],
     );
-    // The clip of `M` cuts `X`: PR Clips.
     let far = div(
         "X",
         "position:fixed;left:200px;top:5px;width:20px;height:20px",
@@ -424,10 +419,10 @@ fn other_boxes_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "I 200,0 200x40",
-            "J 300,0 100x40 | 200,0 100x40 | 300,0 100x40",
-            "blocks x 300 y 0 20 0 20",
-            "blocks x 200 y 40 60 80 0 20 40 60 80",
+            "I 0,0 200x40",
+            "J 100,0 100x40 | 0,0 100x40 | 100,0 100x40",
+            "blocks x 0 y 0 20; x 100 y 0 20",
+            "blocks x 0 y 40 60 80; x 200 y 0 20 40 60 80",
         ],
     );
     let paragraph = [
@@ -443,18 +438,18 @@ fn other_boxes_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "I 200,0 200x40",
-            "P 300,0 100x40 | 200,0 100x40 | 300,0 100x40",
-            "lines x 200 y 0 20; x 300 y 20",
-            "A 300,0 20x20",
-            "blocks x 200 y 40 60 80 0 20 40 60 80",
+            "I 0,0 200x40",
+            "P 100,0 100x40 | 0,0 100x40 | 100,0 100x40",
+            "lines x 0 y 0 20; x 100 y 20",
+            "A 100,0 20x20",
+            "blocks x 0 y 40 60 80; x 200 y 0 20 40 60 80",
         ],
     );
     // `#11-resumed-flex-grid-table-one-row-per-fragment`.
     for (page, c, f) in [("50", CLIPS, ""), ("54", "", TURNED)] {
         let css = format!("display:flex;flex-direction:column;{f}");
         let content = div("C", c, div("F", &css, blocks(10)));
-        pages.page(page, &filled(2), content, &["M 0,0 400x100", "C 3000,0 200x200 | 0,0 200x100 | 200,0 200x120 | 400,0 200x140 | 600,0 200x160 | 800,0 200x180 | 1000,0 200x200", "F 3000,0 200x200", "blocks x 3000 y 0 20 40 60 80 100 120 140 160 180"]);
+        pages.page(page, &filled(2), content, &["M 0,0 400x100", "C 1000,0 200x200 | 0,0 200x100 | 200,0 200x120 | 400,0 200x140 | 600,0 200x160 | 800,0 200x180 | 1000,0 200x200", "F 1000,0 200x200", "blocks x 1000 y 0 20 40 60 80 100 120 140 160 180"]);
     }
 
     let shadow = |content: Tree| node(Kind::Shadow, "", "", content);
@@ -469,10 +464,10 @@ fn other_boxes_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "W 200,0 200x100",
+            "W 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
             "S no box",
-            "A 200,0 200x20",
-            "blocks x 200 y 20 40 60 80 0 20 40 60 80",
+            "A 0,0 200x20",
+            "blocks x 0 y 20 40 60 80; x 200 y 0 20 40 60 80",
         ],
     );
     let tree = shadow(slot("display:block", [slotted(), blocks(9)].concat()));
@@ -483,9 +478,9 @@ fn other_boxes_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "S 200,0 200x100",
-            "A 200,0 200x20",
-            "blocks x 200 y 20 40 60 80 0 20 40 60 80",
+            "S 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
+            "A 0,0 200x20",
+            "blocks x 0 y 20 40 60 80; x 200 y 0 20 40 60 80",
         ],
     );
     pages.done();
@@ -502,7 +497,8 @@ fn lines_in_a_broken_paragraph() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "P 200,0 200x100",
+            "P 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
+            "lines x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80",
         ],
     );
     pages.page(
@@ -512,7 +508,8 @@ fn lines_in_a_broken_paragraph() {
         &[
             "M 0,0 400x100",
             "C 207,0 200x100 | 7,0 200x100 | 207,0 200x100",
-            "P 207,0 200x100",
+            "P 207,0 200x100 | 7,0 200x100 | 207,0 200x100",
+            "lines x 7 y 0 20 40 60 80; x 207 y 0 20 40 60 80",
         ],
     );
     // The parts count the margins that collapse through them, and again after the break:
@@ -526,8 +523,9 @@ fn lines_in_a_broken_paragraph() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x75 | 0,5 200x110 | 200,0 200x75",
-            "W 200,5 200x70",
-            "P 200,15 200x60",
+            "W 200,5 200x70 | 0,10 200x110 | 200,5 200x70",
+            "P 200,15 200x60 | 0,10 200x100 | 200,15 200x60",
+            "lines x 0 y 10 30 50 70 90; x 200 y 15 35 55",
         ],
     );
 
@@ -607,7 +605,6 @@ fn inline_boxes_in_a_broken_paragraph() {
             "lines x 20 y 0; x 0 y 20 40 60 80; x 200 y 0 20 40 60 80",
         ],
     );
-    // The inline-block is turned around the first part, the span still around the last: PR B.
     let points = [(190.0, 90.0), (390.0, 90.0), (590.0, 90.0)];
     let content = [inline_block("A", ""), lines(10)].concat();
     pages.page_hit(
@@ -633,9 +630,9 @@ fn inline_boxes_in_a_broken_paragraph() {
         &[
             "M 0,0 400x100",
             "P 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "A 200,0 20x20, lines x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80",
-            "hit 190,90: P",
-            "hit 390,90: A",
+            "A 0,0 20x20, lines x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80",
+            "hit 190,90: A",
+            "hit 390,90: P",
             "hit 590,90: outside",
         ],
     );
@@ -655,7 +652,7 @@ fn inline_boxes_in_a_broken_paragraph() {
         &[
             "M 0,0 400x100",
             "P 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "S 200,0 10x100, lines x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80",
+            "S 0,0 10x100, lines x 0 y 0 20 40 60 80; x 200 y 0 20 40 60 80",
             "A 200,20 20x20",
             "Q 200,20 20x20",
         ],
@@ -672,7 +669,7 @@ fn inline_boxes_in_a_broken_paragraph() {
         &[
             "M 0,0 400x100",
             "P 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "S 200,0 10x20",
+            "S 0,0 10x20",
             "lines x 0 y 0",
             "lines x 0 y 20 40 60 80; x 200 y 0 20 40 60 80",
         ],
@@ -688,7 +685,7 @@ fn inline_boxes_in_a_broken_paragraph() {
             "M 0,0 400x100",
             "P 200,0 200x60 | 0,0 200x100 | 200,0 200x60",
             "S no box, lines x 0 y 20 40 60 80; x 200 y 0 20 40",
-            "D 200,0 30x20",
+            "D 0,0 30x20",
             "lines x 0 y 0",
         ],
     );
@@ -700,7 +697,7 @@ fn inline_boxes_in_a_broken_paragraph() {
         &[
             "M 0,0 400x100",
             "P 200,0 200x60 | 0,0 200x100 | 200,0 200x60",
-            "S 200,0 10x100, lines x 0 y 0 20 40 60 80; x 200 y 0 40",
+            "S 0,0 10x100, lines x 0 y 0 20 40 60 80; x 200 y 0 40",
             "D 200,20 30x20",
             "lines x 200 y 20",
         ],
@@ -723,12 +720,11 @@ fn lines_and_blocks_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "blocks x 200 y 0 80 0 20 40 60 80",
-            "P 200,60 200x20",
-            "A 200,60 20x20, lines x 200 y 60",
+            "blocks x 0 y 0 80; x 200 y 0 20 40 60 80",
+            "P 0,60 200x20",
+            "A 0,60 20x20, lines x 0 y 60",
         ],
     );
-    // `C` is hit, and not `B`: PR B.
     let content = [head(), lines(8)].concat();
     pages.page_hit(
         "37",
@@ -738,9 +734,9 @@ fn lines_and_blocks_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "B 200,0 200x40",
+            "B 0,0 200x40",
             "lines x 0 y 40 60 80; x 200 y 0 20 40 60 80",
-            "hit 100,10: C",
+            "hit 100,10: B",
         ],
     );
     let content = [head(), lines(13)].concat();
@@ -750,8 +746,8 @@ fn lines_and_blocks_in_a_broken_block() {
         c(TURNED, content),
         &[
             "M 0,0 600x100",
-            "C 600,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
-            "B 600,0 200x40",
+            "C 400,0 200x100 | 0,0 200x100 | 200,0 200x100 | 400,0 200x100",
+            "B 0,0 200x40",
             "lines x 0 y 40 60 80; x 200 y 0 20 40 60 80; x 400 y 0 20 40 60 80",
         ],
     );
@@ -765,13 +761,12 @@ fn lines_and_blocks_in_a_broken_block() {
             "M 0,0 400x100",
             "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
             "S no box",
-            "A 200,0 20x20",
-            "blocks x 200 y 20 40 60 80 0 20 40 60 80",
+            "A 0,0 20x20",
+            "blocks x 0 y 20 40 60 80; x 200 y 0 20 40 60 80",
         ],
     );
     let image = node(Kind::Image, "I", "", Tree::new());
     let content = [node(Kind::Element("a"), "A", "", image), blocks(9)].concat();
-    // The image is turned around the last part: PR B.
     let points = [(190.0, 90.0), (390.0, 90.0)];
     pages.page_hit(
         "42",
@@ -781,11 +776,11 @@ fn lines_and_blocks_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "A no box, lines x 200 y 0",
-            "I 200,0 20x20",
-            "blocks x 200 y 20 40 60 80 0 20 40 60 80",
-            "hit 190,90: M",
-            "hit 390,90: I",
+            "A no box, lines x 0 y 0",
+            "I 0,0 20x20",
+            "blocks x 0 y 20 40 60 80; x 200 y 0 20 40 60 80",
+            "hit 190,90: I",
+            "hit 390,90: child 6",
         ],
     );
     let first = inline_block("A", "position:relative");
@@ -797,8 +792,8 @@ fn lines_and_blocks_in_a_broken_block() {
         &[
             "M 0,0 400x100",
             "C 200,0 200x100 | 0,0 200x100 | 200,0 200x100",
-            "A 200,0 20x20",
-            "blocks x 200 y 20",
+            "A 0,0 20x20",
+            "blocks x 0 y 20",
             "lines x 0 y 40 60 80; x 200 y 0 20 40 60 80",
         ],
     );
