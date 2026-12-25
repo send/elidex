@@ -163,7 +163,10 @@ mod tests {
     fn two_worlds_never_share_a_binding() {
         let first = EcsDom::new();
         let second = EcsDom::new();
-        assert!(claimed(&first).0.map(|t| t.0) != claimed(&second).0.map(|t| t.0));
+        assert_ne!(
+            claimed(&first).0.map(|t| t.0),
+            claimed(&second).0.map(|t| t.0)
+        );
     }
 
     #[test]
@@ -219,7 +222,7 @@ mod tests {
         let placed = source.spawn((2_u32,));
         let mut column = hecs::ColumnBatchType::new();
         column.add::<u32>();
-        let mut batch = column.into_batch(1);
+        let batch = column.into_batch(1);
         assert!(batch.writer::<u32>().unwrap().push(3).is_ok());
         let Ok(batch) = batch.build() else {
             panic!("the one row was written");
