@@ -2,7 +2,7 @@
 //!
 //! Extracted from `coerce.rs` to keep that module focused on type coercions.
 
-use super::coerce::{to_boolean, to_int32, to_number, to_uint32};
+use super::coerce::{f64_to_int32, f64_to_uint32, to_boolean, to_number};
 use super::value::{BigIntId, JsValue, VmError};
 use super::VmInner;
 use num_bigint::BigInt as BigIntValue;
@@ -25,6 +25,34 @@ pub(crate) fn to_numeric(vm: &mut VmInner, val: JsValue) -> Result<JsValue, VmEr
     Ok(JsValue::Number(to_number(vm, primitive)?))
 }
 
+/// The two operands of a numeric operator, of one type.
+pub(crate) enum NumericOperands {
+    Numbers(f64, f64),
+    BigInts(BigIntId, BigIntId),
+}
+
+/// ApplyStringOrNumericBinaryOperator (§13.15.3) steps 3–5: ToNumeric of the
+/// left operand, then of the right one, then a TypeError if the types differ.
+#[inline]
+pub(crate) fn to_numeric_operands(
+    vm: &mut VmInner,
+    lhs: JsValue,
+    rhs: JsValue,
+) -> Result<NumericOperands, VmError> {
+    if let (JsValue::Number(a), JsValue::Number(b)) = (lhs, rhs) {
+        return Ok(NumericOperands::Numbers(a, b));
+    }
+    let lhs = to_numeric(vm, lhs)?;
+    let rhs = to_numeric(vm, rhs)?;
+    match (lhs, rhs) {
+        (JsValue::Number(a), JsValue::Number(b)) => Ok(NumericOperands::Numbers(a, b)),
+        (JsValue::BigInt(a), JsValue::BigInt(b)) => Ok(NumericOperands::BigInts(a, b)),
+        _ => Err(VmError::type_error(
+            "Cannot mix BigInt and other types, use explicit conversions",
+        )),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Arithmetic operators
 // ---------------------------------------------------------------------------
@@ -36,12 +64,10 @@ pub(crate) fn op_numeric_binary(
     rhs: JsValue,
     op: NumericBinaryOp,
 ) -> Result<JsValue, VmError> {
-    // BigInt path
-    if let (JsValue::BigInt(ai), JsValue::BigInt(bi)) = (lhs, rhs) {
-        return bigint_binary(vm, ai, bi, op);
-    }
-    let a = to_number(vm, lhs)?;
-    let b = to_number(vm, rhs)?;
+    let (a, b) = match to_numeric_operands(vm, lhs, rhs)? {
+        NumericOperands::Numbers(a, b) => (a, b),
+        NumericOperands::BigInts(a, b) => return bigint_binary(vm, a, b, op),
+    };
     let result = match op {
         NumericBinaryOp::Sub => a - b,
         NumericBinaryOp::Mul => a * b,
@@ -206,67 +232,62 @@ pub(crate) fn op_bitwise(
     rhs: JsValue,
     op: BitwiseOp,
 ) -> Result<JsValue, VmError> {
-    if let (JsValue::BigInt(ai), JsValue::BigInt(bi)) = (lhs, rhs) {
-        let a = vm.bigints.get(ai);
-        let b = vm.bigints.get(bi);
-        let result = match op {
-            BitwiseOp::And => a & b,
-            BitwiseOp::Or => a | b,
-            BitwiseOp::Xor => a ^ b,
-            BitwiseOp::Shl => {
-                let shift: i64 = b
-                    .try_into()
-                    .map_err(|_| VmError::range_error("BigInt shift amount too large"))?;
-                if shift >= 0 {
-                    a.clone() << shift.cast_unsigned()
-                } else {
-                    a.clone() >> (-shift).cast_unsigned()
-                }
-            }
-            BitwiseOp::Shr => {
-                let shift: i64 = b
-                    .try_into()
-                    .map_err(|_| VmError::range_error("BigInt shift amount too large"))?;
-                if shift >= 0 {
-                    a.clone() >> shift.cast_unsigned()
-                } else {
-                    a.clone() << (-shift).cast_unsigned()
-                }
-            }
-            BitwiseOp::UShr => {
-                return Err(VmError::type_error(
-                    "BigInt does not support unsigned right shift",
-                ));
-            }
-        };
-        let id = vm.bigints.alloc(result);
-        return Ok(JsValue::BigInt(id));
-    }
-    if matches!(lhs, JsValue::BigInt(_)) || matches!(rhs, JsValue::BigInt(_)) {
-        return Err(VmError::type_error(
-            "Cannot mix BigInt and other types, use explicit conversions",
-        ));
-    }
+    let (x, y) = match to_numeric_operands(vm, lhs, rhs)? {
+        NumericOperands::Numbers(x, y) => (x, y),
+        NumericOperands::BigInts(a, b) => return bigint_bitwise(vm, a, b, op),
+    };
+    let count = || f64_to_uint32(y) & 0x1f;
     Ok(match op {
-        BitwiseOp::And => JsValue::Number(f64::from(to_int32(vm, lhs)? & to_int32(vm, rhs)?)),
-        BitwiseOp::Or => JsValue::Number(f64::from(to_int32(vm, lhs)? | to_int32(vm, rhs)?)),
-        BitwiseOp::Xor => JsValue::Number(f64::from(to_int32(vm, lhs)? ^ to_int32(vm, rhs)?)),
+        BitwiseOp::And => JsValue::Number(f64::from(f64_to_int32(x) & f64_to_int32(y))),
+        BitwiseOp::Or => JsValue::Number(f64::from(f64_to_int32(x) | f64_to_int32(y))),
+        BitwiseOp::Xor => JsValue::Number(f64::from(f64_to_int32(x) ^ f64_to_int32(y))),
+        BitwiseOp::Shl => JsValue::Number(f64::from(f64_to_int32(x) << count())),
+        BitwiseOp::Shr => JsValue::Number(f64::from(f64_to_int32(x) >> count())),
+        BitwiseOp::UShr => JsValue::Number(f64::from(f64_to_uint32(x) >> count())),
+    })
+}
+
+/// BigInt binary bitwise operators and shifts.
+fn bigint_bitwise(
+    vm: &mut VmInner,
+    ai: BigIntId,
+    bi: BigIntId,
+    op: BitwiseOp,
+) -> Result<JsValue, VmError> {
+    let a = vm.bigints.get(ai);
+    let b = vm.bigints.get(bi);
+    let result = match op {
+        BitwiseOp::And => a & b,
+        BitwiseOp::Or => a | b,
+        BitwiseOp::Xor => a ^ b,
         BitwiseOp::Shl => {
-            let x = to_int32(vm, lhs)?;
-            let count = to_uint32(vm, rhs)? & 0x1f;
-            JsValue::Number(f64::from(x << count))
+            let shift: i64 = b
+                .try_into()
+                .map_err(|_| VmError::range_error("BigInt shift amount too large"))?;
+            if shift >= 0 {
+                a.clone() << shift.cast_unsigned()
+            } else {
+                a.clone() >> (-shift).cast_unsigned()
+            }
         }
         BitwiseOp::Shr => {
-            let x = to_int32(vm, lhs)?;
-            let count = to_uint32(vm, rhs)? & 0x1f;
-            JsValue::Number(f64::from(x >> count))
+            let shift: i64 = b
+                .try_into()
+                .map_err(|_| VmError::range_error("BigInt shift amount too large"))?;
+            if shift >= 0 {
+                a.clone() >> shift.cast_unsigned()
+            } else {
+                a.clone() << (-shift).cast_unsigned()
+            }
         }
         BitwiseOp::UShr => {
-            let x = to_uint32(vm, lhs)?;
-            let count = to_uint32(vm, rhs)? & 0x1f;
-            JsValue::Number(f64::from(x >> count))
+            return Err(VmError::type_error(
+                "BigInt does not support unsigned right shift",
+            ));
         }
-    })
+    };
+    let id = vm.bigints.alloc(result);
+    Ok(JsValue::BigInt(id))
 }
 
 #[derive(Clone, Copy)]
@@ -285,12 +306,14 @@ pub(crate) enum BitwiseOp {
 
 /// Unary `-` (negate).
 pub(crate) fn op_neg(vm: &mut VmInner, val: JsValue) -> Result<JsValue, VmError> {
-    if let JsValue::BigInt(id) = val {
+    let numeric = to_numeric(vm, val)?;
+    if let JsValue::BigInt(id) = numeric {
         let v = -vm.bigints.get(id).clone();
         let new_id = vm.bigints.alloc(v);
         return Ok(JsValue::BigInt(new_id));
     }
-    Ok(JsValue::Number(-to_number(vm, val)?))
+    // A Number, which ToNumber returns as it is.
+    Ok(JsValue::Number(-to_number(vm, numeric)?))
 }
 
 /// Unary `+` (ToNumber).
@@ -310,12 +333,14 @@ pub(crate) fn op_not(vm: &VmInner, val: JsValue) -> JsValue {
 
 /// Unary `~` (bitwise NOT).
 pub(crate) fn op_bitnot(vm: &mut VmInner, val: JsValue) -> Result<JsValue, VmError> {
-    if let JsValue::BigInt(id) = val {
+    let numeric = to_numeric(vm, val)?;
+    if let JsValue::BigInt(id) = numeric {
         let v = !vm.bigints.get(id).clone();
         let new_id = vm.bigints.alloc(v);
         return Ok(JsValue::BigInt(new_id));
     }
-    Ok(JsValue::Number(f64::from(!to_int32(vm, val)?)))
+    let number = to_number(vm, numeric)?;
+    Ok(JsValue::Number(f64::from(!f64_to_int32(number))))
 }
 
 /// Unary `void` — always returns undefined.

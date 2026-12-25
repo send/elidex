@@ -3,9 +3,10 @@
 
 use std::sync::Arc;
 
-use super::coerce::{to_boolean, to_number, to_string, PropertyResult};
+use super::coerce::{to_boolean, to_string, PropertyResult};
 use super::coerce_ops::{
-    abstract_relational, op_bitwise, op_numeric_binary, BitwiseOp, NumericBinaryOp,
+    abstract_relational, op_bitwise, op_numeric_binary, to_numeric_operands, BitwiseOp,
+    NumericBinaryOp, NumericOperands,
 };
 use super::frame::{HandlerEntry, Upvalue, UpvalueState};
 use super::value::{
@@ -327,16 +328,13 @@ impl VmInner {
             let id = self.strings.intern_utf16(&concat);
             return Ok(JsValue::String(id));
         }
-        // BigInt + BigInt → BigInt addition.
-        if let (JsValue::BigInt(ai), JsValue::BigInt(bi)) = (lhs, rhs) {
-            let result = self.bigints.get(ai) + self.bigints.get(bi);
-            let id = self.bigints.alloc(result);
-            return Ok(JsValue::BigInt(id));
+        match to_numeric_operands(self, lhs, rhs)? {
+            NumericOperands::Numbers(a, b) => Ok(JsValue::Number(a + b)),
+            NumericOperands::BigInts(a, b) => {
+                let result = self.bigints.get(a) + self.bigints.get(b);
+                Ok(JsValue::BigInt(self.bigints.alloc(result)))
+            }
         }
-        // Mixed BigInt + Number → TypeError (to_number will throw for BigInt).
-        let a = to_number(self, lhs)?;
-        let b = to_number(self, rhs)?;
-        Ok(JsValue::Number(a + b))
     }
 }
 
