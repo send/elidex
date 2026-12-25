@@ -646,6 +646,31 @@ mod tests {
     use super::*;
     use elidex_ecs::{Attributes, ScriptState};
 
+    // HTML §7.4.5, attempt to populate the history entry's document.
+    #[test]
+    fn fetch_redirect_steps_document_status() {
+        let url = url::Url::parse("https://example.test/").unwrap();
+        let response = elidex_net::Response {
+            url: url.clone(),
+            url_list: vec![url.clone()],
+            headers: vec![("Content-Type".into(), "text/html".into())],
+            version: elidex_net::HttpVersion::H1,
+            status: 302,
+            body: bytes::Bytes::from_static(b"<!doctype html><script>42</script>"),
+            is_redirect_tainted: false,
+        };
+        let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
+        let accepted = receive_document(&url, None, &handle)
+            .unwrap()
+            .accept(Embedding::TopLevel)
+            .unwrap()
+            .unwrap();
+        let doc = publish_document(accepted, &handle, SandboxingFlagSet::unsandboxed());
+        assert!(!doc.redirected);
+        assert_eq!(doc.url, url);
+        assert_eq!(doc.scripts[0].source, "42");
+    }
+
     /// Parse `html` and resolve its scripts; `src` values stand for their text.
     fn resolved(html: &str, sandbox_flags: SandboxingFlagSet) -> Vec<DomString> {
         let parsed = elidex_html_parser::parse_progressive_str(html);

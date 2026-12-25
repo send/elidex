@@ -380,3 +380,47 @@ async fn fetch_redirect_preflight_lists_and_reuse() {
     .unwrap();
     assert!(cached.unwrap().starts_with("PUT "));
 }
+
+#[tokio::test]
+async fn fetch_redirect_steps_terminal_response() {
+    for allowed in [true, false] {
+        let client = scripted_client();
+        let first = Url::parse("https://a.example.test/start").unwrap();
+        let last = Url::parse("https://b.example.test/end").unwrap();
+        let start = tokio::spawn(serve_once(client.transport.script_http1(&first).await,
+            format!("HTTP/1.1 302 Found\r\nLocation: {last}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")));
+        let fields = if allowed {
+            "Access-Control-Allow-Origin: *\r\n"
+        } else {
+            ""
+        };
+        let end = tokio::spawn(serve_once(
+            client.transport.script_http1(&last).await,
+            format!(
+                "HTTP/1.1 302 Found\r\n{fields}Content-Length: 2\r\nConnection: close\r\n\r\nok"
+            ),
+        ));
+        let broker = spawn_network_process(client);
+        let requester = broker.create_renderer_handle();
+        let id = requester.fetch_async(Request {
+            url: first.clone(),
+            method: "GET".into(),
+            mode: crate::RequestMode::Cors,
+            origin: Some(elidex_plugin::SecurityOrigin::from_url(&first)),
+            ..Default::default()
+        });
+        let reply = receive(&requester, id).await;
+        broker.shutdown();
+        assert!(start.await.unwrap().is_some());
+        assert!(end.await.unwrap().is_some());
+        if allowed {
+            let response = reply.unwrap();
+            assert_eq!(response.url_list, [first, last]);
+            assert!(response.is_redirect_tainted);
+            assert_eq!(response.status, 302);
+            assert_eq!(response.body.as_ref(), b"ok");
+        } else {
+            assert!(reply.is_err());
+        }
+    }
+}
