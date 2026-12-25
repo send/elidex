@@ -133,13 +133,13 @@ fn request_ctor_from_another_request_inherits_state() {
 }
 
 #[test]
-fn request_ctor_rejects_non_string_non_request_input() {
+fn request_ctor_coerces_non_request_input_before_url_parsing() {
     let mut vm = Vm::new();
-    assert!(eval_bool(
-        &mut vm,
-        "var r = false; \
-         try { new Request(42); } catch (e) { r = e instanceof TypeError; } r;"
-    ));
+    vm.inner.navigation.current_url = url::Url::parse("http://example.com/page").unwrap();
+    assert_eq!(
+        eval_string(&mut vm, "new Request(42).url;"),
+        "http://example.com/42"
+    );
 }
 
 // ---------------------------------------------------------------------------

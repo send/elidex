@@ -53,9 +53,9 @@
 //! PR-file-split-b (slot #10.5b):
 //!
 //! - this `mod.rs` — registration + [`native_fetch`] entry +
-//!   `signal` extraction / pre-flight abort.
+//!   the pre-flight abort check after shared Request construction.
 //! - [`dispatch`] — [`elidex_net::Request`] construction
-//!   (`build_net_request` + the `init` parser + the auto-attached
+//!   (`build_net_request` + the auto-attached
 //!   header helpers).
 //! - [`response_install`] — broker reply → VM `Response` object
 //!   ([`create_response_from_net`]).
