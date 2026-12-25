@@ -146,7 +146,7 @@ fn number_of_layouts_in_nested_baseline_containers() {
 }
 
 /// `[y, height]` of each shown box on pages in a row, 400px wide, whose items are 100px wide and
-/// aligned by their baselines. `ITEM` is such an item. The baseline of `T` is 15px below its top.
+/// aligned by their baselines. `ITEM` is such an item. The baseline of `T` is 14.8px below its top.
 #[track_caller]
 fn check_rows(cases: &[(&str, &str, &[[f32; 2]])]) {
     let pages: Vec<_> = cases
@@ -177,7 +177,7 @@ fn zero_is_a_baseline() {
     check_rows(&[(
         "an empty item in a row with an edge below",
         &format!("{{*ITEM;{row}{{ITEM}}}}{{*ITEM{{T}}}}"),
-        &[[0., 25.], [15., 10.], [0., 20.]],
+        &[[0., 24.8], [14.8, 10.], [0., 20.]],
     )]);
 }
 

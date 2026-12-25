@@ -191,25 +191,32 @@ pub(crate) fn layout_items_cross(
     }
 }
 
-/// CSS Flexbox 1 §§8.3, 9.4. Size the line for both sides of the shared
-/// baseline. Keep the distance from cross-start until stretch is known.
+/// CSS Flexbox 1 §§8.3, 9.4 step 2. Size the line for both sides of the shared baseline: the
+/// distances have a sign, and only their sum is limited to zero. Keep the distance from
+/// cross-start until stretch is known.
 pub(crate) fn line_metrics(items: &[FlexItem], ctx: &FlexContext) -> (f32, Option<f32>) {
-    let mut largest = 0.0_f32;
-    let mut above = 0.0_f32;
-    let mut below = 0.0_f32;
-    let mut participates = false;
+    let mut size = 0.0_f32;
+    // The largest distances above and below the shared baseline.
+    let mut distances: Option<(f32, f32)> = None;
     for item in items {
         let outer = item.final_cross + item.margin_cross;
-        largest = largest.max(outer);
         if item.aligns_by_baseline(ctx.horizontal) {
-            participates = true;
-            let baseline = item.baseline_or_synthesized();
-            above = above.max(baseline);
-            below = below.max(outer - baseline);
+            let above = item.baseline_or_synthesized();
+            let below = outer - above;
+            distances = Some(
+                distances.map_or((above, below), |(most_above, most_below)| {
+                    (most_above.max(above), most_below.max(below))
+                }),
+            );
+        } else {
+            size = size.max(outer);
         }
     }
+    let Some((above, below)) = distances else {
+        return (size, None);
+    };
     let distance = if ctx.reversed_cross() { below } else { above };
-    (largest.max(above + below), participates.then_some(distance))
+    (size.max(above + below), Some(distance))
 }
 
 pub(crate) fn stretch_items(
