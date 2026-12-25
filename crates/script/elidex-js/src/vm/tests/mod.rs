@@ -191,6 +191,7 @@ mod tests_iteration_environment;
 mod tests_iterator_close;
 mod tests_json;
 mod tests_json_shortcut_date;
+mod tests_legacy_delete;
 #[cfg(feature = "engine")]
 mod tests_live_pairs;
 mod tests_location;
