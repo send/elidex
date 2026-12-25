@@ -12,7 +12,8 @@ use bytes::Bytes;
 
 /// Follow redirects for a request, returning the final response.
 ///
-/// - 301, 302, 303: change method to GET and drop body
+/// - Fetch §4.5 step 12: rewrite POST on 301/302 and methods other than
+///   GET and HEAD on 303 to GET without a body.
 /// - 307, 308: preserve method and body
 /// - Each redirect URL is validated against SSRF rules (unless
 ///   `allow_private_ips` is true, for testing)
@@ -211,12 +212,8 @@ fn resolve_next_url(
     Ok(Some(next_url))
 }
 
-/// Build the method / body / headers triple for the redirected
-/// request per RFC 9110 §15.4:
-/// - 303: always change to GET (and drop body)
-/// - 301, 302: change POST to GET (Fetch, HTTP-redirect fetch), preserve
-///   other methods
-/// - 307, 308: preserve method and body
+/// Fetch §4.5 step 12. A 303 preserves GET and HEAD. A 301 or 302
+/// only rewrites POST. A 307 or 308 preserves the method and body.
 ///
 /// Cross-origin redirects strip credential headers
 /// ([`filter_headers_for_redirect`]), and method-changing
@@ -226,10 +223,8 @@ fn prepare_next_hop_request(
     response: &Response,
     next_url: &url::Url,
 ) -> (String, Bytes, Vec<(String, String)>) {
-    let changes_method = matches!(
-        (response.status, request.method.as_str()),
-        (303, _) | (301 | 302, "POST")
-    );
+    let changes_method = (matches!(response.status, 301 | 302) && request.method == "POST")
+        || (response.status == 303 && !matches!(request.method.as_str(), "GET" | "HEAD"));
     let (method, body) = if changes_method {
         ("GET".to_string(), Bytes::new())
     } else {
@@ -242,6 +237,8 @@ fn prepare_next_hop_request(
             lower != "content-type"
                 && lower != "content-length"
                 && lower != "content-encoding"
+                && lower != "content-language"
+                && lower != "content-location"
                 && lower != "transfer-encoding"
         });
     }
