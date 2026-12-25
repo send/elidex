@@ -130,8 +130,11 @@ impl VmInner {
     }
 
     /// SetGlobalRef with IC. A reference to the declarative record names its
-    /// binding and needs no cache. For the object record the hit is a write of
-    /// an own writable data property: the property is there, so the second
+    /// binding and needs no cache. For a name that resolved in the object record
+    /// the hit is a write of an own writable data property. The declarative
+    /// record does not have the name then: a script that gives it one takes the
+    /// layout number of the global object away, and no cache records the
+    /// property after that. And the property is there, so the second
     /// HasProperty of §9.1.1.2.5 would answer true.
     pub(super) fn ic_set_global_ref(
         &mut self,
