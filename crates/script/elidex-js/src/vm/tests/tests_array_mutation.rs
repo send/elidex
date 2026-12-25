@@ -241,8 +241,8 @@ fn deleted_argument_can_be_recreated_and_redefined() {
 fn argument_delete_result_tracks_configurability() {
     let mut vm = crate::vm::Vm::new();
     let JsValue::Object(id)=vm.eval("function f(){Object.defineProperty(arguments,'1',{value:9,configurable:false});return arguments}f(7,8)").unwrap() else{panic!()};
-    let first = vm.inner.make_property_key(JsValue::Number(0.0)).unwrap();
-    let second = vm.inner.make_property_key(JsValue::Number(1.0)).unwrap();
+    let first = vm.inner.to_property_key(JsValue::Number(0.0)).unwrap();
+    let second = vm.inner.to_property_key(JsValue::Number(1.0)).unwrap();
     assert!(vm.inner.try_delete_property(id, first).unwrap());
     assert!(!vm.inner.try_delete_property(id, second).unwrap());
 }
