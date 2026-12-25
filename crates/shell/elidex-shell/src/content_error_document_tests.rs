@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use elidex_layout::HitTestQuery;
-use elidex_navigation::DrainCoordinator;
+use elidex_navigation::{DrainCoordinator, TraversalKind};
 use elidex_net::broker::NetworkHandle;
 use elidex_plugin::{LayoutBox, Point, Vector};
 use elidex_script_session::HostDriver;
@@ -280,6 +280,11 @@ fn traversals_around_an_error_document_make_requests() {
     state.pipeline.network_handle = pages_handle(&[&[base()]], "<div id='x' doc='first'></div>");
     let network = Rc::clone(&state.pipeline.network_handle);
 
+    // The entries have different documents, whatever URL the pipeline has.
+    assert!(matches!(
+        state.nav_controller.resolve_traversal(1),
+        TraversalKind::Rebuild
+    ));
     send(&mut state, BrowserToContent::GoBack);
     assert_eq!(sent_requests(&network), [format!("GET {}", base())]);
     assert_eq!(state.pipeline.url, Some(base()));
