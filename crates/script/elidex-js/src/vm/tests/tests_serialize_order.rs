@@ -165,6 +165,19 @@ fn getters_run_once_in_the_order_of_the_algorithm() {
             log: "name,cause",
             result: "m 7",
         },
+        // The call of the getter roots the Error itself; the conversion does not.
+        Case {
+            name: "the conversion of an Error's message collects after the getter dropped the Error",
+            make: "var v = {e: new TypeError()};
+                   v.e.cause = getter({}, 'n', 'cause', 7);
+                   Object.defineProperty(v.e, 'message', {configurable: true, writable: true,
+                       value: {toString() { L.push('message'); churn(); return 'm'; }}});
+                   Object.defineProperty(v.e, 'name', {configurable: true,
+                       get() { L.push('name'); delete v.e; return 'TypeError'; }});",
+            check: "c.e.message + ' ' + c.e.cause.n",
+            log: "name,message,cause",
+            result: "m 7",
+        },
     ]);
 }
 

@@ -11,6 +11,7 @@ use elidex_api_crypto::{
 };
 use elidex_serialized_value::{Field, Node, Num, Value};
 
+use super::super::array_store::with_byte_limit;
 use super::super::error::VmErrorKind;
 use super::super::host::array_buffer::array_buffer_detach;
 use super::super::host::serialized_value::structured_clone;
@@ -352,6 +353,48 @@ fn arrays_with_holes_and_far_elements() {
         clone_script,
         Path::ALL,
     );
+}
+
+/// The store limits its vector and its table together. Where the vector that goes
+/// past the holes leaves no room for the far element, the clone is built as script
+/// built the source, and is equal.
+#[test]
+fn an_array_near_the_limit_of_its_store() {
+    const LIMIT: usize = 4096;
+    let (mut by_vector, mut one_by_one) = (0, 0);
+    with_vm(|vm| {
+        with_byte_limit(LIMIT, || {
+            for end in 200..=LIMIT / size_of::<JsValue>() {
+                vm.eval(&format!(
+                    "var v = []; for (var i = 0; i < {end} / 2; i++) {{ v.push(i); }}
+                     v[{end} - 1] = 'end'; v[1000000] = 'far';"
+                ))
+                .unwrap();
+                let source = vm.get_global("v").unwrap();
+                let clone = structured_clone(&mut vm.inner, source)
+                    .unwrap_or_else(|error| panic!("{end}: {error:?}"));
+                vm.set_global("c", clone);
+                assert!(
+                    eval_bool(
+                        vm,
+                        "c.length === 1000001 && c[1000000] === 'far'
+                         && Object.entries(c).join() === Object.entries(v).join()",
+                    ),
+                    "{end}"
+                );
+                let JsValue::Object(id) = clone else {
+                    panic!("{end}: {clone:?}")
+                };
+                let (_, vector, _) = vm.inner.array_parts(id).unwrap();
+                if vector.len() == end {
+                    by_vector += 1;
+                } else {
+                    one_by_one += 1;
+                }
+            }
+        });
+    });
+    assert!(by_vector > 0 && one_by_one > 0, "{by_vector} {one_by_one}");
 }
 
 /// The memo: the root through the field of node 0, the others through the map, and

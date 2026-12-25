@@ -270,14 +270,48 @@ impl<'a> Targets<'a> {
         }
     }
 
-    /// Hands the elements over as one vector. It goes on past a hole only while at
-    /// least half of its slots are filled, so that its size is bounded by the
-    /// elements of the record, not by an index. The later ones go one by one to the
-    /// store, which keeps them in its table.
+    /// One vector and what lies past it or, where the store refuses that, one
+    /// element after the other from an empty Array, as script builds one. The store
+    /// limits the bytes of its vector and its table together, so a long vector can
+    /// leave no room for the elements past it.
     fn fill_array(
         &mut self,
         target: ObjectId,
         length: u32,
+        run: &[Val],
+        rest: &[(u32, Val)],
+    ) -> Result<(), VmError> {
+        if self.fill_by_vector(target, run, rest).is_err() {
+            self.vm.promote_to_array(target, Vec::new())?;
+            let far = rest.iter().map(|(index, value)| (*index as usize, value));
+            self.put_elements(target, run.iter().enumerate().chain(far))?;
+        }
+        if self.vm.get_object(target).kind.array_len() != Some(length as usize) {
+            self.vm
+                .array_set_length(target, LengthWrite::Resize(length as usize))?;
+        }
+        Ok(())
+    }
+
+    fn put_elements<'v>(
+        &mut self,
+        target: ObjectId,
+        elements: impl Iterator<Item = (usize, &'v Val)>,
+    ) -> Result<(), VmError> {
+        for (index, value) in elements {
+            let property = Property::data(self.value(value));
+            self.vm.put_array_property(target, index, property)?;
+        }
+        Ok(())
+    }
+
+    /// Hands the elements over as one vector. It goes on past a hole only while at
+    /// least half of its slots are filled, so that its size is bounded by the
+    /// elements of the record, not by an index. The later ones go one by one to the
+    /// store, which keeps them in its table.
+    fn fill_by_vector(
+        &mut self,
+        target: ObjectId,
         run: &[Val],
         rest: &[(u32, Val)],
     ) -> Result<(), VmError> {
@@ -310,15 +344,7 @@ impl<'a> Targets<'a> {
         self.vm.promote_to_array(target, elements)?;
         let past_the_limit = run.iter().enumerate().skip(in_vector);
         let far = rest[from_rest..].iter().map(|(i, v)| (*i as usize, v));
-        for (index, value) in past_the_limit.chain(far) {
-            let property = Property::data(self.value(value));
-            self.vm.put_array_property(target, index, property)?;
-        }
-        if self.vm.get_object(target).kind.array_len() != Some(length as usize) {
-            self.vm
-                .array_set_length(target, LengthWrite::Resize(length as usize))?;
-        }
-        Ok(())
+        self.put_elements(target, past_the_limit.chain(far))
     }
 }
 

@@ -180,13 +180,8 @@ fn error_subclass_proto_preserved() {
 // Primitive wrappers — target realm prototypes, not Object.prototype
 // ---------------------------------------------------------------------------
 
-// Only `String` exposes a constructable wrapper ctor in elidex
-// (PR4b left `Number` / `Boolean` non-constructable; `Object(prim)`
-// is not yet callable either).  StringWrapper covers the generic
-// wrapper-clone code path; NumberWrapper / BooleanWrapper
-// correctness follows from the same wrapper path of the deserializer and is
-// exercised at the VM unit-test layer in `tests_structured_clone::
-// string_wrapper_clone_has_string_prototype`.
+// The clones of `new Number` and `new Boolean` are rows of the table in
+// `tests_serialize_results`.
 #[test]
 fn string_wrapper_clone_has_string_prototype() {
     let mut vm = Vm::new();

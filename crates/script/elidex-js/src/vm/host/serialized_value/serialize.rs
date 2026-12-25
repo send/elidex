@@ -367,8 +367,11 @@ impl<'a> Serializer<'a> {
         };
         let (byte_offset, byte_length) = (u64::from(byte_offset), u64::from(byte_length));
         let buffer = self.buffer(buffer)?;
-        // Step 15.1 against the copy, which is made once: Wasm code that a getter
-        // calls can lengthen its memory afterwards.
+        // VM-defined. The copy is made once, and Wasm code that a getter calls can
+        // lengthen its memory afterwards. There the specification detaches the
+        // buffer (WebAssembly JS Interface §5.3, refresh the Memory buffer, step
+        // 5.1), so step 15.1 refuses its views; here the buffer grows in place, and a
+        // view made then can be longer than the copy.
         let copied = self.copied.get(&buffer);
         if copied.is_some_and(|&copied| byte_offset + byte_length > copied) {
             return Err(data_clone_error(

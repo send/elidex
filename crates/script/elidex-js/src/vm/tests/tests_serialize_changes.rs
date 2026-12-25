@@ -64,6 +64,14 @@ fn the_properties_of_a_cloned_error() {
                 "c.name",
                 "Error",
             ),
+            // §2.7.4 steps 18.1-18.6: the name is read once, before the message.
+            row(
+                "a conversion of message that writes the name",
+                "var v = new TypeError(); \
+                 v.message = {toString() { v.name = 'RangeError'; return 'm'; }};",
+                "c.name + ' ' + c.message",
+                "TypeError m",
+            ),
             // §2.7.7 step 22 defines no `name`: the one here is the constructors'.
             row(
                 "enumerable own name among the six",
@@ -109,7 +117,7 @@ fn the_properties_of_a_cloned_error() {
 #[test]
 fn a_view_longer_than_the_bytes_copied_of_its_buffer() {
     run_rows(
-        // §2.7.4 step 15.1.
+        // VM-defined: the specification detaches the buffer when the memory grows.
         &[row(
             "view made after memory.grow in Wasm",
             // (memory 1) (export "m" memory) (export "g" (func (drop (memory.grow (i32.const 1)))))
