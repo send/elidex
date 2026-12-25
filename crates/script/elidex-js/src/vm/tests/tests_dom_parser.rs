@@ -748,7 +748,7 @@ fn dom_parser_base_maintenance_active_for_parsed_document() {
     // mutating the parsed `<base>`'s href post-parse updates `doc.baseURI`
     // (exercises the AttributeChange arm; the shared predicate covers
     // Insert/Remove identically). Absolute hrefs keep this independent of the
-    // deferred caller-URL fallback (`#11-document-url-real-navigation`).
+    // deferred caller-URL fallback (`#11-document-base-url`).
     assert_true(
         &mut vm,
         r#"

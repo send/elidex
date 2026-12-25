@@ -12,7 +12,7 @@ use crate::span::Span;
 
 use super::expr::{compile_expr, compile_property_key};
 use super::expr_assign::{
-    compile_identifier_store, emit_reference_for_store, emit_set_global_ref, Store, StoreVia,
+    compile_identifier_store, compile_store_via, emit_reference_for_store, Store, StoreVia,
 };
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
@@ -86,15 +86,19 @@ fn compile_element(
 ) -> Result<(), CompileError> {
     let pattern = prog.patterns.get(pattern_id);
     match &pattern.kind {
-        PatternKind::Identifier(atom) => match held {
-            Some(HeldReference { slot, name, span }) => {
-                fc.emit_u16(Op::GetLocal, slot);
-                fc.emit(Op::Swap);
-                emit_set_global_ref(fc, name, span)?;
-                fc.emit(Op::Pop);
-            }
-            None => compile_pattern_store(fc, prog, analysis, func_scopes, *atom, var_kind)?,
-        },
+        PatternKind::Identifier(atom) => {
+            let via = match held {
+                Some(HeldReference { slot, name, span }) => {
+                    fc.emit_u16(Op::GetLocal, slot);
+                    fc.emit(Op::Swap);
+                    StoreVia::Reference { name, span }
+                }
+                None => StoreVia::Name,
+            };
+            let store = Store::Initialize(var_kind);
+            compile_store_via(fc, prog, analysis, func_scopes, *atom, via, store)?;
+            fc.emit(Op::Pop);
+        }
         PatternKind::Array { elements, rest } => {
             // Stack: [value]
             fc.emit(Op::GetIterator); // [iterator]

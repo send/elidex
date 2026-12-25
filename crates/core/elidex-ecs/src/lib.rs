@@ -14,12 +14,12 @@ mod fragment_tree;
 mod script_state;
 
 /// The placeholder `about:blank` base URL used while
-/// `#11-document-url-real-navigation` slot is pending (no real
+/// `#11-document-base-url` slot is pending (no real
 /// `DocumentUrl` ECS state yet).  Pre-parsed once on first call.
 ///
 /// Consumers: [`EcsDom::create_document_root`] initial
-/// [`DocumentBaseUrl`] + `elidex_dom_api::BaseUrlMaintainer`
-/// `compute_frozen_url` fallback.
+/// [`DocumentBaseUrl`] + the fallback base URL in `elidex-dom-api` of a
+/// Document without [`AboutBaseUrl`].
 #[must_use]
 pub fn about_blank_url() -> url::Url {
     static URL: std::sync::OnceLock<url::Url> = std::sync::OnceLock::new();
@@ -29,12 +29,13 @@ pub fn about_blank_url() -> url::Url {
 
 pub(crate) use components::ShadowHost;
 pub use components::{
-    AnonymousTableMarker, AttrData, AttrEntityCache, AttributeKey, Attributes, BackgroundImages,
-    BaseFrozenUrl, ColumnFlowSlice, CommentData, DialogReturnValue, DocTypeData, DocumentBaseUrl,
-    ElementState, IframeData, ImageData, InColumn, InlineFlow, InlineFlowLine, InlineFlowRun,
-    InlineFragment, InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute,
-    Namespace, NodeKind, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState,
-    ShadowRoot, ShadowRootMode, SlotAssignmentMode, TagType, TextContent,
+    AboutBaseUrl, AnonymousTableMarker, AttrData, AttrEntityCache, AttributeKey, Attributes,
+    BackgroundImages, BaseFrozenUrl, ColumnFlowSlice, CommentData, DialogReturnValue, DocTypeData,
+    DocumentBaseUrl, ElementState, IframeData, ImageData, InColumn, InlineFlow, InlineFlowLine,
+    InlineFlowRun, InlineFragment, InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker,
+    LoadingAttribute, Namespace, NodeKind, OutputDefaultValue, OutputValueOverride,
+    PseudoElementMarker, ScrollState, ShadowRoot, ShadowRootMode, SlotAssignmentMode, TagType,
+    TextContent,
 };
 pub use dom::equality::{
     DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS, DOCUMENT_POSITION_DISCONNECTED,

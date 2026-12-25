@@ -182,8 +182,13 @@ pub struct IframeLoadContext<'a> {
     pub(super) transition_generation: &'a std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Security origin of the parent document.
     pub parent_origin: &'a SecurityOrigin,
-    /// URL of the parent document (for relative URL resolution).
+    /// URL of the parent document: the URL of a `srcdoc` document, and the
+    /// referrer.
     pub parent_url: Option<url::Url>,
+    /// The parent document's API base URL as the navigation started, for
+    /// relative URL resolution. An `about:blank` document takes it as its
+    /// about base URL.
+    pub creator_base_url: url::Url,
     /// Shared font database.
     pub font_db: &'a std::sync::Arc<elidex_text::FontDatabase>,
     /// Network handle for communicating with the Network Process broker.

@@ -191,6 +191,9 @@ fn try_load_iframe_entity(
         .ok()
         .map(|d| (*d).clone());
     let Some(data) = iframe_data else { return };
+    // What this document hands to the navigation, read once as it starts: the
+    // unload of the frame's old document comes later.
+    let creator_base_url = state.pipeline.api_base_url();
 
     // A target can be selected before the turn's reconciliation pass.
     if state
@@ -203,15 +206,13 @@ fn try_load_iframe_entity(
     let source = match request {
         FrameLoad::Navigate(url) => IframeSource::from_url(url.clone()),
         FrameLoad::Attributes | FrameLoad::Resume => {
-            // The VM's URL: a script's `pushState` changes it at once, the shell's
-            // copy only when the history work is drained.
-            IframeSource::from_attributes(&data, state.pipeline.runtime.current_url().as_ref())
+            IframeSource::from_attributes(&data, &creator_base_url)
         }
     };
     let parent_origin = state.pipeline.runtime.origin();
     if state.iframes.get(entity).is_none() {
         // HTML §4.8.5 creates an initial blank before processing src/srcdoc.
-        let ctx = build_load_context(state, entity, &parent_origin);
+        let ctx = build_load_context(state, entity, &parent_origin, creator_base_url.clone());
         if matches!(request, FrameLoad::Attributes) && matches!(source, IframeSource::Blank(_)) {
             let initial = load_iframe(source, &data, &ctx);
             register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Now);
@@ -235,7 +236,7 @@ fn try_load_iframe_entity(
     if let Some(previous) = state.iframes.entries.remove(&entity) {
         unload_iframe_entry(state, entity, previous);
     }
-    let ctx = build_load_context(state, entity, &parent_origin);
+    let ctx = build_load_context(state, entity, &parent_origin, creator_base_url);
     let entry = load_iframe(source, &data, &ctx);
     register_iframe_entry(state, entity, &data, entry, FrameLoadEvent::AfterLoading);
 }
@@ -355,6 +356,7 @@ fn build_load_context<'a>(
     state: &'a crate::content::ContentState,
     _entity: Entity,
     parent_origin: &'a elidex_plugin::SecurityOrigin,
+    creator_base_url: url::Url,
 ) -> IframeLoadContext<'a> {
     // `iframe_depth` converges to the engine-agnostic `HostDriver` trait; the
     // cookie jar is threaded from the shell-owned `PipelineResult::cookie_jar`
@@ -366,6 +368,7 @@ fn build_load_context<'a>(
         transition_generation: &state.pipeline.transition_generation,
         parent_origin,
         parent_url: state.pipeline.runtime.current_url(),
+        creator_base_url,
         font_db: &state.pipeline.font_db,
         network_handle: &state.pipeline.network_handle,
         cookie_jar: state.pipeline.cookie_jar.clone(),

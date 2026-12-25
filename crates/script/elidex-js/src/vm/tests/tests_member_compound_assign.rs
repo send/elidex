@@ -367,42 +367,23 @@ fn identifier_logical_assign_semantics() {
     assert_eq!(eval_number("var x=1; var r=(x ||= 9); r"), 1.0);
 }
 
-/// The for-in/of head is the **third** lowering of an assignment target, and it
-/// was the gate's un-swept sibling: `compile_forin_left_binding` decided
-/// admissibility inside its own branch, so every non-identifier head discarded
-/// the iteration value through `Op::Pop` and ran the loop body with the target
-/// never written — the silent no-op shape the gate exists to ban, and the fourth
-/// instance of "admissibility decided inside a lowering" in this one slice.
-///
-/// ECMA-262 §14.7.5.7 ForIn/OfBodyEvaluation routes a **non-destructuring** head
-/// through step 8.g.ii.4.a `Completion(PutValue(lhsRef.[[Value]], nextValue))`
-/// and a **destructuring** one through step 8.g.i.1.a
-/// `DestructuringAssignmentEvaluation` — the analogues of §13.15.2's
-/// `LeftHandSideExpression = AssignmentExpression` step 1.e and its
-/// destructuring branch at step 5. Both cases appear in the sweep below,
-/// and neither has a store lowering, which is why one gate covers them.
-///
-/// Step 8.g runs **per iteration**, which is why the rejection is emitted at the
-/// assignment site: an empty iterable performs no assignment and must not throw.
+/// A `for` head with no store yet throws as the same target does in an
+/// assignment. It throws per iteration (§14.7.5.7 step 8.g), so an empty
+/// iterable does not.
 #[test]
 fn forin_of_heads_share_the_assignment_admissibility_gate() {
     for src in [
-        "var o={}; for (o.p in {a:1}) {}",
-        "var o={}; for (o.p of [1]) {}",
-        "var o={}, k='p'; for (o[k] of [1]) {}",
         "var a=[],b=[]; for ([a,b] of [[1,2]]) {}",
         "class C{#x=0; m(){ for (this.#x of [1]) {} }}; new C().m()",
         "class B{}; class D extends B{ m(){ for (super.x of [1]) {} } }; new D().m()",
     ] {
         eval_throws(src);
     }
-    // Per-iteration, not per-loop: an empty iterable never assigns, so it must
-    // not throw — and the loop still completes normally.
     assert_eq!(eval_number("var o={}; for (o.p of []) {} 42"), 42.0);
     assert_eq!(eval_number("var o={}; for (o.p in {}) {} 42"), 42.0);
     // Scoped: an unlowerable head elsewhere does not stop unrelated statements.
     assert_eq!(
-        eval_number("function f(){ var o={}; for (o.p of [1]) {} } 42"),
+        eval_number("class C{#x=0; m(){ for (this.#x of [1]) {} }} 42"),
         42.0
     );
     // The diagnosis matches the assignment forms for the targets the gate names.
@@ -474,27 +455,15 @@ fn symbol_from_toprimitive_key_throws_known_divergence() {
     eval_throws(&src("o[k]"));
 }
 
-/// Sibling targets in the same `match` the private-name guard hardened. Each
-/// used to be a *silent* no-op — the umbrella's I-1 bans that shape wherever it
-/// appears, not only in the arm a review happened to point at.
+/// Targets with no store yet. Each throws where it is evaluated, rather than
+/// running the right side and writing nothing.
 ///
-/// - `(x) += 1` / `(x)++` — `ExprKind::Paren` is never unwrapped, so the arm
-///   compiled the RHS and emitted no store: the assignment did nothing and
-///   evaluated to the RHS.
-/// - `[a,b] = [b,a]` — the destructuring arm compiled the RHS and `Op::Pop`ed
-///   it, under a comment claiming it would "fail explicitly". It left ZERO
-///   values where every other expression leaves one, so in statement position
-///   it underflowed the following discard.
-/// - `super.x = v` — lowers its base with `compile_expr`, which turns
-///   `ExprKind::Super` into `Op::PushUndefined`; there is no `SetSuperProp` emit
-///   path, so the store went to `undefined` and surfaced as a misleading
-///   "cannot read property of undefined".
+/// Destructuring assignment is `#11-vm-assignment-target-completeness`. A
+/// `super` property has no `Op` to write it: `compile_expr` turns its base into
+/// `undefined`.
 #[test]
 fn unlowerable_assignment_targets_throw_rather_than_silently_doing_nothing() {
     for src in [
-        "var x = 1; (x) += 1",
-        "var x = 1; (x) = 2",
-        "var a = [1]; (a[0]) += 1",
         "var a=1, b=2; [a,b] = [b,a]",
         "var o = {}; ({x:o.p} = {x:1})",
         "class B{}; class D extends B{ m(){ super.x = 1 } }; new D().m()",
@@ -504,7 +473,10 @@ fn unlowerable_assignment_targets_throw_rather_than_silently_doing_nothing() {
     }
     // ...and the throw is scoped: an unlowerable target elsewhere in the script
     // does not stop unrelated statements from running.
-    assert_eq!(eval_number("function f(){ var x=1; (x) += 1 } 42"), 42.0);
+    assert_eq!(
+        eval_number("class B{}; class D extends B{ m(){ super.x = 1 } } 42"),
+        42.0
+    );
 }
 
 /// The admissibility gate is one decision site evaluated **before** the
