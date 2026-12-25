@@ -551,7 +551,7 @@ pub(super) fn pair(vm: &VmInner, id: ObjectId, index: usize) -> Option<(JsValue,
 
 /// Serialise a list of `(name, value)` pairs per WHATWG URL §5.2
 /// "application/x-www-form-urlencoded serializer".  Used by
-/// `toString()` and by [`super::request_response::extract_body_bytes`]
+/// `toString()` and by `BodyInit::extract`
 /// when wiring a `URLSearchParams` body — both routes go through
 /// here so the JS-visible output and the Fetch wire bytes cannot
 /// drift.
@@ -565,7 +565,7 @@ pub(super) fn serialize_pairs<K: AsRef<str>, V: AsRef<str>>(pairs: &[(K, V)]) ->
 
 /// Resolve a `URLSearchParams` instance's entry list to UTF-8
 /// strings + serialise it for the Fetch body extraction path.
-/// `pub(super)` so [`super::request_response::extract_body_bytes`]
+/// `pub(super)` so `BodyInit::extract`
 /// can call it directly without going through the JS-visible
 /// `toString()` round-trip (avoids re-interning the result).
 pub(super) fn serialize_for_body(vm: &VmInner, id: ObjectId) -> String {

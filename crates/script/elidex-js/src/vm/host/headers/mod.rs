@@ -106,9 +106,7 @@ use super::super::{NativeFn, VmInner};
 // `body_mixin`) keep working unchanged.
 pub(crate) use iteration::HeadersState;
 pub(in crate::vm::host) use iteration::{join_values_comma_space, pair};
-pub(in crate::vm::host) use parse_init::{
-    fill_headers_from_init, parse_headers_init_entries, to_byte_string, HeadersInit,
-};
+pub(in crate::vm::host) use parse_init::{fill_headers_from_init, to_byte_string, HeadersInit};
 pub(in crate::vm::host) use validation::validate_and_normalise;
 // `validate_and_normalise_name` stays inside the headers/ module —
 // only `methods.rs` consumes it (`Headers.prototype.{get,has,delete}`).
