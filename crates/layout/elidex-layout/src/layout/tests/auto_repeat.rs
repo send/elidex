@@ -214,8 +214,9 @@ fn a_percentage_gap_counts_as_zero_only_while_the_width_is_found() {
     )]);
 }
 
-/// The width of the item is the sum of the tracks with its padding and border; the layout takes
-/// these off and counts again. The number is the one that the minimum width asked for.
+/// The width of the grid is the sum of the tracks with its padding and border; the layout takes
+/// these off and counts again, because a percentage limits the width. The number is the one that
+/// the minimum width asked for.
 #[test]
 fn the_number_survives_the_way_through_the_outer_width() {
     for (track, gap, padding, border, n) in [
@@ -228,8 +229,8 @@ fn the_number_survives_the_way_through_the_outer_width() {
         let number = f32::from(n);
         let min = number * (track + gap) - gap - track / 2.;
         let source = format!(
-            "display:flex{{display:grid;flex:none;padding:0 {padding}px;border:{border}px solid;\
-             column-gap:{gap}px;min-width:{min}px;\
+            "width:20000px{{display:inline-grid;padding:0 {padding}px;border:{border}px solid;\
+             column-gap:{gap}px;min-width:{min}px;max-width:100%;\
              grid-template-columns:repeat(auto-fill,{track}px){{*grid-column:-2}}}}"
         );
         check(&[("", source.as_str(), &[[number]])], |boxes| {
