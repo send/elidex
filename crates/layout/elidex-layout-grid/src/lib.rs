@@ -303,6 +303,7 @@ pub fn layout_grid(
     let item_flow = input.flow_for_children(dom, entity, &style);
     let row_defs = build_track_definitions(expanded_rows, &style.grid_auto_rows, actual_rows);
     let auto_row_defs = percentage_tracks_to_auto(row_defs.clone());
+    // The rows of a subgrid have the sizes of the parent's tracks, not of its own definitions.
     let inherits_rows = inherited_parent_tracks(row_track_list, input.subgrid, false).is_some();
     let sized_defs = block_available.map_or(&auto_row_defs, |_| &row_defs);
     let fixed_rows: Vec<_> = sized_defs

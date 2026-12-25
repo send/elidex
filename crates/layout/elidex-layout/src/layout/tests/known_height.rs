@@ -417,49 +417,36 @@ fn percentage_in_a_content_sized_column_item() {
 /// the column is as wide as the lines.
 #[test]
 fn columns_of_a_grid_with_fixed_rows() {
-    let page = |grid: &str, item: &str| {
-        format!(
-            "RAISED;{{display:grid;grid-template-columns:auto 10px;justify-content:start;{grid}\
-             {{*writing-mode:vertical-rl;{item}FIVECHIPS}}{{}}}}"
-        )
-    };
-    let in_one_row: &[_] = &[[0., 100., 20.]];
+    // The height around the grid, its rows, the rows of the item, and the item.
     let cases = [
-        ("a length", "grid-template-rows:20px", "", in_one_row),
+        ("RAISED;", "20px", "auto", [0., 100., 20.]),
+        ("RAISED;", "minmax(10px,20px)", "auto", [0., 100., 20.]),
         (
-            "a maximum",
-            "grid-template-rows:minmax(10px,20px)",
-            "",
-            in_one_row,
+            "RAISED;",
+            "20px 20px;row-gap:10px",
+            "span 2",
+            [0., 60., 50.],
         ),
-        (
-            "two rows and their gap",
-            "grid-template-rows:20px 20px;row-gap:10px",
-            "grid-row:span 2",
-            &[[0., 60., 50.]],
-        ),
-        (
-            "a grid with a height",
-            "height:300px;align-content:start;grid-template-rows:20px",
-            "",
-            in_one_row,
-        ),
-        (
-            "a percentage of that height",
-            "height:200px;align-content:start;grid-template-rows:10%",
-            "",
-            in_one_row,
-        ),
-        (
-            "a row without a maximum",
-            "grid-template-rows:auto",
-            "",
-            &[[0., 20., 100.]],
-        ),
+        ("RAISED;", "20px;height:300px", "auto", [0., 100., 20.]),
+        ("RAISED;", "10%;height:200px", "auto", [0., 100., 20.]),
+        // Nothing gives this grid a height.
+        ("", "20px", "auto", [0., 100., 20.]),
+        // A row without a maximum.
+        ("RAISED;", "auto", "auto", [0., 20., 100.]),
     ];
-    for (name, grid, item, want) in cases {
-        check_boxes(&[(name, page(grid, item).as_str(), want)]);
-    }
+    let pages = cases.map(|(around, rows, span, _)| {
+        format!(
+            "{around}{{display:grid;grid-template-columns:auto 10px;justify-content:start;\
+             align-content:start;grid-template-rows:{rows}\
+             {{*writing-mode:vertical-rl;grid-row:{span}FIVECHIPS}}{{}}}}"
+        )
+    });
+    let checks: Vec<_> = pages
+        .iter()
+        .zip(&cases)
+        .map(|(page, case)| (case.1, page.as_str(), std::slice::from_ref(&case.3)))
+        .collect();
+    check_boxes(&checks);
 }
 
 /// The automatic minimum of the first item, 80px, keeps its `1fr` row from 50px (CSS Grid 2 §6.6).
