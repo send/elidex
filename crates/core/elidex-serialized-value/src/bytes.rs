@@ -466,7 +466,7 @@ impl<'a> Decoder<'a> {
         let magnitude = self.bytes()?;
         let n = BigInt::new(negative, magnitude.to_vec());
         if n.is_negative() == negative && n.magnitude().len() == magnitude.len() {
-            Ok(n)
+            Ok(Box::new(n))
         } else {
             Err(DecodeError::NotNormal)
         }
