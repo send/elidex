@@ -161,7 +161,11 @@ fn boxes_that_are_broken_in_each_other() {
     let place = |page: &mut Page, entity, x: f32, y: f32| {
         let mut layout_box = LayoutBox::clone(&page.dom.world().get::<&LayoutBox>(entity).unwrap());
         layout_box.content.origin = Point::new(x, y);
-        assert!(page.dom.set_layout_box(entity, layout_box.clone()));
+        assert!(page.dom.put_output(
+            entity,
+            layout_box.clone(),
+            elidex_ecs::Placement::Definitive
+        ));
         layout_box
     };
     for column in 0..3_u8 {

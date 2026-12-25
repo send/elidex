@@ -574,7 +574,7 @@ pub fn layout_block_inner(
         layout_generation: 0,
     };
 
-    dom.set_layout_box(entity, lb.clone());
+    dom.put_output(entity, lb.clone(), input.placement());
 
     if intrinsic.is_some() {
         return lb.into();

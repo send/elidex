@@ -25,6 +25,7 @@ mod intrinsic_pr1;
 mod multicol_columns;
 mod multicol_fit;
 mod multicol_zero_height;
+mod output_census;
 mod positioned_root;
 mod provenance;
 mod references;

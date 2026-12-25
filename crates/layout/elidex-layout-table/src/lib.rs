@@ -269,7 +269,7 @@ pub fn layout_table(
             input.assigned.axis(false).used.unwrap_or(0.0),
             None,
         );
-        dom.set_layout_box(entity, lb.clone());
+        dom.put_output(entity, lb.clone(), input.placement());
         return lb.into();
     }
 
@@ -359,7 +359,7 @@ pub fn layout_table(
 
     // The grid can be cut to fewer rows; nothing after it may name a row past the cut.
     let placed = structure::placed_rows(num_cols, num_rows);
-    tracks::drop_unplaced(dom, &row_groups, &mut all_rows, placed);
+    tracks::drop_unplaced(dom, &row_groups, &mut all_rows, placed, input.placement());
 
     // Invariant: build_cell_grid guarantees cell indices are within bounds.
     debug_assert!(cells
@@ -373,7 +373,7 @@ pub fn layout_table(
          lb: LayoutBox,
          y: f32,
          mut positions: std::collections::HashMap<Entity, Point>| {
-            dom.set_layout_box(entity, lb.clone());
+            dom.put_output(entity, lb.clone(), input.placement());
             positions.extend(
                 elidex_layout_block::positioned::collect_abspos_static_positions(
                     dom,
@@ -796,7 +796,7 @@ pub fn layout_table(
             input.is_probe,
         );
         let padding_box = cell_lb.padding_box();
-        dom.set_layout_box(cell.entity, cell_lb);
+        dom.put_output(cell.entity, cell_lb, input.placement());
         if !input.is_probe {
             // CSS Position 3 §2.1. The padding box is final now. Only the
             // hypothetical in-flow positions move with vertical alignment.
@@ -829,6 +829,7 @@ pub fn layout_table(
         heights: &row_heights,
         horizontal: is_horizontal_wm,
         layout_generation: input.layout_generation,
+        placement: input.placement(),
     }
     .set_boxes(dom, &all_rows);
 

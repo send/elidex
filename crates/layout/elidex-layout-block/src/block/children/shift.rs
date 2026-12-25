@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use elidex_ecs::{EcsDom, Entity, InlineFlow};
-use elidex_plugin::{InlineClientRects, Vector, WritingModeContext};
+use elidex_plugin::{InlineClientRects, LayoutBox, Vector, WritingModeContext};
 
 use super::super::is_block_level;
 
@@ -147,6 +147,7 @@ fn shift_descendants_inner(
     exclude_subtrees: Option<&HashSet<Entity>>,
     is_probe: bool,
 ) {
+    let placement = elidex_ecs::Placement::from_probe(is_probe);
     let mut stack: Vec<(Entity, bool)> = children.iter().map(|&child| (child, true)).collect();
     while let Some((child, whole)) = stack.pop() {
         // A pruned subtree root (a born-absolute mid-break atomic, C-2): skip the
@@ -162,19 +163,19 @@ fn shift_descendants_inner(
         let skip_shift = block_only
             && !crate::try_get_style(dom, child).is_some_and(|s| is_block_level(s.display));
         if !skip_shift {
-            if let Some(mut lb) = dom.layout_box_mut(child) {
+            if let Some(mut lb) = dom.output_mut::<LayoutBox>(child, placement) {
                 lb.content.origin += delta;
             }
             // The boxes of an inline element on its lines go with the box around them.
             if whole {
-                if let Ok(mut rects) = dom.world_mut().get::<&mut InlineClientRects>(child) {
+                if let Some(mut rects) = dom.output_mut::<InlineClientRects>(child, placement) {
                     for rect in &mut rects.0 {
                         rect.origin += delta;
                     }
                 }
             }
         }
-        // Under a throwaway probe, only the `LayoutBox` above moves; the render-
+        // Under a throwaway probe, only what a probe wrote above moves; the render-
         // consumed persisted state below (`InlineFlow` + box store) is left to the
         // always-last definitive pass. See the fn docstring for why each arm is safe
         // (box store = prior-definitive value to preserve; InlineFlow = re-shifted by
@@ -202,7 +203,7 @@ fn shift_descendants_inner(
                 } else {
                     (delta.y, delta.x)
                 };
-                if let Ok(mut flow) = dom.world_mut().get::<&mut InlineFlow>(child) {
+                if let Some(mut flow) = dom.output_mut::<InlineFlow>(child, placement) {
                     for frag in &mut flow.fragments {
                         for line in &mut frag.lines {
                             line.block_start += d_block;

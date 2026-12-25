@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity, Placement};
 use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Point, Rect};
 
 // ---------------------------------------------------------------------------
@@ -55,6 +55,7 @@ pub(in crate::inline) struct EntityBounds {
 /// its inline context, which keeps the box of that fragment.
 ///
 /// Returns the elements that got the rectangles of their lines here.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::inline) fn assign_inline_layout_boxes(
     dom: &mut EcsDom,
     entity_bounds: &HashMap<Entity, EntityBounds>,
@@ -63,6 +64,7 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
     layout_generation: u32,
     atomics: &HashMap<Entity, Point>,
     begun: &HashSet<Entity>,
+    placement: Placement,
 ) -> Vec<Entity> {
     let mut with_line_rects = Vec::new();
     let (origin_x, origin_y) = (content_origin.x, content_origin.y);
@@ -98,7 +100,7 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
             first_baseline: None,
             layout_generation,
         };
-        dom.set_layout_box(*entity, lb);
+        dom.put_output(*entity, lb, placement);
 
         // Store per-line rects for getClientRects() (CSSOM View §6): one border-box
         // fragment per line. A single-line element (`len() == 1` after the per-line
@@ -126,14 +128,10 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
                     }
                 })
                 .collect();
-            let _ = dom
-                .world_mut()
-                .insert_one(*entity, elidex_plugin::InlineClientRects(rects));
+            dom.put_output(*entity, elidex_plugin::InlineClientRects(rects), placement);
             with_line_rects.push(*entity);
         } else {
-            let _ = dom
-                .world_mut()
-                .remove_one::<elidex_plugin::InlineClientRects>(*entity);
+            dom.take_output::<elidex_plugin::InlineClientRects>(*entity, placement);
         }
     }
     with_line_rects

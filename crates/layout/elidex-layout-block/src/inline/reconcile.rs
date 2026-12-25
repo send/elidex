@@ -303,9 +303,8 @@ pub(super) fn reconcile_flows(
             // render state. (The static-atomic reposition above still runs: it is
             // `is_probe`-aware and moves only the throwaway `LayoutBox`.)
             if !env.is_probe {
-                let _ = dom
-                    .world_mut()
-                    .insert_one(group_key, InlineFlow::single(env.layout_generation, lines));
+                let flow = InlineFlow::single(env.layout_generation, lines);
+                dom.put_output(group_key, flow, env.placement());
                 persisted_keys.insert(group_key);
             }
         } else if !env.is_probe {
@@ -392,7 +391,7 @@ pub(super) fn reconcile_flows(
         // slice is only a relpos/sticky atomic (NOT a flow member) has empty
         // `carrier_groups` but a non-empty `carrier_atomics`, and must still reach the
         // seam to be repositioned (else it falls to the un-excluded generic shift).
-        let _ = dom.world_mut().insert_one(
+        dom.put_output(
             parent_entity,
             ColumnFlowSlice {
                 flow_groups: carrier_groups,
@@ -401,9 +400,10 @@ pub(super) fn reconcile_flows(
                 // The caller adds them.
                 line_rects: Vec::new(),
             },
+            env.placement(),
         );
     } else {
-        let _ = dom.world_mut().remove_one::<ColumnFlowSlice>(parent_entity);
+        dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
     }
     // Invariant: every persisted key must be a candidate (else it could never be
     // cleared on a later pass → stale-flow leak). Holds by construction — a
@@ -426,6 +426,6 @@ pub(super) fn reconcile_flows(
     // preservation in the `do_carrier` arm above (which protected only the current
     // column's group — the multi-group gap this closes).
     if !env.is_probe {
-        clear_inline_flows(dom, candidate_keys, &persisted_keys);
+        clear_inline_flows(dom, candidate_keys, &persisted_keys, env.placement());
     }
 }

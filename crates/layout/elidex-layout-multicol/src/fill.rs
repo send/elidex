@@ -257,8 +257,7 @@ pub fn fill_columns_sequential(
                 // offset to the column's inline position (Z-1b Option D). Drained-only
                 // — render never reads `ColumnFlowSlice`; empty for a non-IFC span.
                 let carrier = dom
-                    .world_mut()
-                    .remove_one::<ColumnFlowSlice>(entity)
+                    .take_output::<ColumnFlowSlice>(entity, col_input.placement())
                     .unwrap_or_default();
                 box_snapshots.push(FragmentSnapshot {
                     entity,

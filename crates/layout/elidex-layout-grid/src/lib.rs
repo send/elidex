@@ -196,6 +196,7 @@ pub fn layout_grid(
                 margin,
                 layout_generation: input.layout_generation,
             },
+            input.placement(),
         )
         .into();
     }
@@ -544,7 +545,7 @@ pub fn layout_grid(
         first_baseline,
         layout_generation: 0,
     };
-    dom.set_layout_box(entity, lb.clone());
+    dom.put_output(entity, lb.clone(), input.placement());
 
     // --- 15. Layout positioned descendants ---
     // CSS Grid 2 §10.1: Grid containers establish containing blocks for abs-pos

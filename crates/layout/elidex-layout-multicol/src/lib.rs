@@ -7,7 +7,7 @@
 pub mod algo;
 mod fill;
 
-use elidex_ecs::{EcsDom, Entity, InColumn, InlineFlow, InlineFragment};
+use elidex_ecs::{EcsDom, Entity, InColumn, InlineFlow, InlineFragment, Placement};
 use elidex_layout_block::block::{inline_geometry, AxisSizing, InlineGeometry};
 use elidex_layout_block::inline::reposition_atomic_box;
 use elidex_layout_block::{
@@ -240,7 +240,7 @@ pub fn layout_multicol(
         layout_generation: 0,
     };
 
-    dom.set_layout_box(entity, lb.clone());
+    dom.put_output(entity, lb.clone(), input.placement());
 
     // Attach MulticolInfo for column rule rendering.
     let info = MulticolInfo {
@@ -249,7 +249,7 @@ pub fn layout_multicol(
         writing_mode: style.writing_mode,
         segments: multicol_segments,
     };
-    let _ = dom.world_mut().insert_one(entity, info);
+    dom.put_output(entity, info, input.placement());
 
     // --- Layout positioned descendants ---
     let is_root = dom.get_parent(entity).is_none();
@@ -285,9 +285,7 @@ pub fn layout_multicol(
     // nested multicol. A multicol's own self-carrier is never consumable (the
     // direct-inline mid-break case is committed-next), so clear it here, after this
     // multicol's fill and before returning to any ancestor's `fill` drain.
-    let _ = dom
-        .world_mut()
-        .remove_one::<elidex_ecs::ColumnFlowSlice>(entity);
+    dom.take_output::<elidex_ecs::ColumnFlowSlice>(entity, input.placement());
 
     let mut outcome = LayoutOutcome::from(lb);
     if cell {
@@ -362,6 +360,7 @@ fn commit_columns(
     is_probe: bool,
     layout_generation: u32,
 ) {
+    let placement = Placement::from_probe(is_probe);
     // THIS multicol's own mid-break children — their box fragments are committed
     // born-absolute below (`bf.content.origin += delta`), so the per-column shift
     // must NOT re-move them. Everything else in a column subtree (incl. a NESTED
@@ -410,7 +409,7 @@ fn commit_columns(
     if !is_probe {
         for &broken in &own {
             for child in composed_children_flat(dom, broken) {
-                let _ = dom.world_mut().remove_one::<InColumn>(child);
+                dom.take_output::<InColumn>(child, placement);
             }
         }
     }
@@ -492,10 +491,11 @@ fn commit_columns(
                 // exactly once, here, to its born-absolute target.
                 reposition_midbreak_atomics(dom, snap, inline_offset, is_vertical);
                 for &atomic in &snap.atomics {
-                    let _ = dom.world_mut().insert_one(atomic, InColumn(column));
+                    dom.put_output(atomic, InColumn(column), placement);
                 }
                 for &element in &snap.line_rects {
-                    if let Ok(mut rects) = dom.world_mut().get::<&mut InlineClientRects>(element) {
+                    if let Some(mut rects) = dom.output_mut::<InlineClientRects>(element, placement)
+                    {
                         for rect in &mut rects.0 {
                             rect.origin += delta;
                         }
@@ -558,7 +558,7 @@ fn commit_columns(
     // exclusion, which is keyed on the container, not the run-start text node). The
     // run-start carries no flow during that loop because each column's IFC re-run
     // cleared it (`clear_inline_flows`; mid-break ⇒ not persisted ⇒ removed), and
-    // this `insert_one` (replace) writes the freshly-baked lines last — so the
+    // this write (a replace) puts the freshly-baked lines last — so the
     // baked column offset is applied exactly once. (Moving this build INTO the loop
     // would let a column's flow be re-shifted by a later column's shift = double
     // offset; the assert below pins the cleared precondition.) `!is_probe`: `flows`
@@ -570,9 +570,7 @@ fn commit_columns(
              column by clear_inline_flows) — else the per-column shift double-applied \
              the column offset before this build"
         );
-        let _ = dom
-            .world_mut()
-            .insert_one(run_start, InlineFlow { fragments });
+        dom.put_output(run_start, InlineFlow { fragments }, placement);
     }
 }
 

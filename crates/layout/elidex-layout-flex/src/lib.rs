@@ -384,6 +384,7 @@ pub fn layout_flex(
                 margin,
                 layout_generation: input.layout_generation,
             },
+            input.placement(),
         );
         return elidex_layout_block::LayoutOutcome {
             natural_block_size: style.writing_mode.is_horizontal().then_some(0.0),
@@ -555,7 +556,7 @@ pub fn layout_flex(
         first_baseline,
         layout_generation: 0,
     };
-    dom.set_layout_box(entity, lb.clone());
+    dom.put_output(entity, lb.clone(), input.placement());
 
     // Layout positioned descendants owned by this containing block.
     // CSS Flexbox §4.1: the flex container establishes a CB for absolute children

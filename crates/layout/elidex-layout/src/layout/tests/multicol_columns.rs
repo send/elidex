@@ -569,8 +569,7 @@ fn boxes_that_were_something_else() {
         .world()
         .get::<&elidex_plugin::MulticolInfo>(page.named("E"))
         .is_ok();
-    // So a reader takes the direction of the columns from the container that a fragment names.
-    assert!(info, "E keeps what it had as a multicol");
+    assert!(!info, "E is no multicol, and has no record of one");
 
     // `#11-resumed-flex-grid-table-one-row-per-fragment`.
     let content = div("C", "transform:rotate(180deg)", div("F", "", blocks(10)));

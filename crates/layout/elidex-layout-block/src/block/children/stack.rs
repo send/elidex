@@ -650,7 +650,7 @@ pub fn stack_block_children(
         || !column_runs.atomic_repositions.is_empty()
         || !column_runs.atomics.is_empty()
     {
-        let _ = dom.world_mut().insert_one(parent_entity, column_runs);
+        dom.put_output(parent_entity, column_runs, input.placement());
     }
 
     StackResult {
