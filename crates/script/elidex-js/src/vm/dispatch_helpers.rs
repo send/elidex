@@ -11,37 +11,16 @@ use super::coerce_ops::to_numeric;
 use super::value::{FuncId, JsValue, StringId, VmError};
 use super::VmInner;
 
-/// Parse a BigInt literal string that may have an optional sign and
-/// 0x/0b/0o prefix (e.g., "-0xFF", "+0b101").
-pub(super) fn parse_bigint_literal(s: &str) -> Option<BigInt> {
-    let (negative, magnitude) = if let Some(rest) = s.strip_prefix('-') {
-        (true, rest)
-    } else if let Some(rest) = s.strip_prefix('+') {
-        (false, rest)
-    } else {
-        (false, s)
+/// The value of a BigInt literal, from the text the lexer keeps for a bytecode
+/// constant: no `n`, no separators and no sign (unary `-` is an operator).
+fn parse_bigint_literal(s: &str) -> Option<BigInt> {
+    let (radix, digits) = match s.as_bytes() {
+        [b'0', b'x' | b'X', ..] => (16, &s[2..]),
+        [b'0', b'o' | b'O', ..] => (8, &s[2..]),
+        [b'0', b'b' | b'B', ..] => (2, &s[2..]),
+        _ => (10, s),
     };
-
-    let value = if let Some(hex) = magnitude
-        .strip_prefix("0x")
-        .or_else(|| magnitude.strip_prefix("0X"))
-    {
-        BigInt::parse_bytes(hex.as_bytes(), 16)
-    } else if let Some(bin) = magnitude
-        .strip_prefix("0b")
-        .or_else(|| magnitude.strip_prefix("0B"))
-    {
-        BigInt::parse_bytes(bin.as_bytes(), 2)
-    } else if let Some(oct) = magnitude
-        .strip_prefix("0o")
-        .or_else(|| magnitude.strip_prefix("0O"))
-    {
-        BigInt::parse_bytes(oct.as_bytes(), 8)
-    } else {
-        magnitude.parse::<BigInt>().ok()
-    }?;
-
-    Some(if negative { -value } else { value })
+    BigInt::parse_bytes(digits.as_bytes(), radix)
 }
 
 // ---------------------------------------------------------------------------

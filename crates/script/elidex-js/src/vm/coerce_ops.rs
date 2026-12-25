@@ -2,7 +2,7 @@
 //!
 //! Extracted from `coerce.rs` to keep that module focused on type coercions.
 
-use super::coerce::{f64_to_int32, f64_to_uint32, to_boolean, to_number};
+use super::coerce::{f64_to_int32, f64_to_uint32, to_boolean, to_number, trim_js};
 use super::value::{BigIntId, JsValue, VmError};
 use super::VmInner;
 use num_bigint::BigInt as BigIntValue;
@@ -23,6 +23,30 @@ pub(crate) fn to_numeric(vm: &mut VmInner, val: JsValue) -> Result<JsValue, VmEr
         return Ok(primitive);
     }
     Ok(JsValue::Number(to_number(vm, primitive)?))
+}
+
+/// StringToBigInt (ECMA-262 §7.1.16): `None` where the string is not a
+/// StringIntegerLiteral (§7.1.16.1). That grammar has a sign for decimal digits
+/// only, and no numeric separators.
+pub(crate) fn string_to_bigint(string: &str) -> Option<BigIntValue> {
+    let text = trim_js(string);
+    if text.is_empty() {
+        return Some(BigIntValue::default());
+    }
+    let (negative, radix, digits) = match text.as_bytes() {
+        [b'0', b'x' | b'X', ..] => (false, 16, &text[2..]),
+        [b'0', b'o' | b'O', ..] => (false, 8, &text[2..]),
+        [b'0', b'b' | b'B', ..] => (false, 2, &text[2..]),
+        [b'-', ..] => (true, 10, &text[1..]),
+        [b'+', ..] => (false, 10, &text[1..]),
+        _ => (false, 10, text),
+    };
+    // The num-bigint parser also takes `_` and a leading `+`.
+    if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
+        return None;
+    }
+    let value = BigIntValue::parse_bytes(digits.as_bytes(), radix)?;
+    Some(if negative { -value } else { value })
 }
 
 /// The two operands of a numeric operator, of one type.

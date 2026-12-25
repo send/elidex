@@ -760,10 +760,10 @@ pub(crate) fn abstract_eq(vm: &mut VmInner, a: JsValue, b: JsValue) -> Result<bo
             abstract_eq(vm, JsValue::Number(n), b)?
         }
 
-        // BigInt == String → parse string as BigInt
+        // BigInt == String → StringToBigInt(String)
         (JsValue::BigInt(bi), JsValue::String(s)) | (JsValue::String(s), JsValue::BigInt(bi)) => {
             let text = vm.strings.get_utf8(s);
-            match super::dispatch_helpers::parse_bigint_literal(trim_js(&text)) {
+            match super::coerce_ops::string_to_bigint(&text) {
                 Some(parsed) => vm.bigints.get(bi) == &parsed,
                 None => false,
             }
