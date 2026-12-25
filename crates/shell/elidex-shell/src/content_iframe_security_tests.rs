@@ -456,6 +456,8 @@ fn oop_iframe_flags_installed_before_initial_scripts() {
             credentialless: false,
             referrer: None,
             about_base_url: None,
+            top_level_creation_url: None,
+            srcdoc_referrer_source: None,
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
@@ -494,6 +496,8 @@ fn oop_sandboxed_iframe_initial_script_observes_opaque_origin() {
             credentialless: false,
             referrer: None,
             about_base_url: None,
+            top_level_creation_url: None,
+            srcdoc_referrer_source: None,
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
@@ -537,6 +541,8 @@ fn document_cookie_throws_in_a_sandboxed_frame_with_an_opaque_origin() {
             credentialless: false,
             referrer: None,
             about_base_url: None,
+            top_level_creation_url: None,
+            srcdoc_referrer_source: None,
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
@@ -570,6 +576,8 @@ fn oop_unsandboxed_iframe_initial_script_observes_tuple_origin() {
             credentialless: false,
             referrer: None,
             about_base_url: None,
+            top_level_creation_url: None,
+            srcdoc_referrer_source: None,
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
@@ -618,6 +626,8 @@ fn oop_cross_origin_iframe_initial_script_observes_parent_origin_referrer() {
             // R3-F1), not the full parent URL.
             referrer: Some(url::Url::parse("https://parent.example/").unwrap()),
             about_base_url: None,
+            top_level_creation_url: None,
+            srcdoc_referrer_source: None,
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
@@ -658,6 +668,7 @@ fn navigate_inputs_derive_origin_from_loaded_url() {
         iframe_depth: 2,
         referrer: Some(url::Url::parse("https://parent.example/").unwrap()),
         parent_origin: elidex_plugin::SecurityOrigin::opaque(),
+        top_level_creation_url: None,
     };
     let loaded = url::Url::parse("https://final.example/page").unwrap();
     let state = inputs.into_pre_eval_state(&loaded);
@@ -689,6 +700,7 @@ fn navigate_inputs_credentialless_stays_opaque() {
         iframe_depth: 1,
         referrer: None,
         parent_origin: elidex_plugin::SecurityOrigin::opaque(),
+        top_level_creation_url: None,
     };
     let loaded = url::Url::parse("https://final.example/page").unwrap();
     let state = inputs.into_pre_eval_state(&loaded);

@@ -108,3 +108,103 @@ fn boxes_follow_each_other_down_a_vertical_line() {
     assert_eq!(rect(&p, "a"), Rect::new(0., 0., 10., 30.));
     assert_eq!(rect(&p, "b"), Rect::new(0., 30., 10., 30.));
 }
+
+#[test]
+fn closed_select_paints_only_its_selected_label() {
+    use elidex_plugin::CssColor;
+    let mut p = page(
+        "<select id=control><option id='a'>Choice</option><option id='b'>Other</option></select>",
+        "select { color: rgb(200,0,1); font-size: 20px } option { color: rgb(1,2,200) }",
+    );
+    let geometry = p.dom.screen_geometry().unwrap();
+    for id in ["a", "b"] {
+        let option = p.dom.find_by_id(p.document, id).unwrap();
+        assert!(geometry.union_border_boxes(option).is_none(), "{id}");
+    }
+    let text: Vec<_> = p
+        .display_list
+        .iter()
+        .filter_map(|item| match item {
+            DisplayItem::Text { color, glyphs, .. } => Some((*color, glyphs.len())),
+            _ => None,
+        })
+        .collect();
+    let control = CssColor::new(200, 0, 1, 255);
+    // The control draws its label and the drop-down arrow in its own color.
+    assert_eq!(text, [(control, 6), (control, 1)]);
+
+    let select = p.dom.find_by_id(p.document, "control").unwrap();
+    let hit = elidex_layout::hit_test(&p.dom, rect(&p, "control").center()).unwrap();
+    assert_eq!(hit.entity, select);
+    let items = elidex_layout::rendered_text_items(&mut p.dom, select).unwrap();
+    for label in ["Choice", "Other"] {
+        assert!(items.contains(&elidex_layout::RenderedTextItem::Text(label.into())));
+    }
+}
+
+#[test]
+fn closed_select_excludes_descendants_from_item_and_positioned_layout() {
+    for display in ["block", "flex", "grid"] {
+        let p = page(
+            "<select size=1><optgroup id=g><option id=a>A</option><option selected id=b>BB</option></optgroup></select>",
+            &format!("select {{ display: {display} }} option {{ display: block; color: blue }} #a {{ position: absolute; z-index: 2 }}"),
+        );
+        let geometry = p.dom.screen_geometry().unwrap();
+        for id in ["g", "a", "b"] {
+            let child = p.dom.find_by_id(p.document, id).unwrap();
+            assert!(
+                geometry.union_border_boxes(child).is_none(),
+                "{display} {id}"
+            );
+        }
+        text_start(&p, 2);
+        assert!(!p.display_list.iter().any(|item| matches!(
+            item, DisplayItem::Text { color, .. } if *color == elidex_plugin::CssColor::BLUE
+        )));
+    }
+}
+
+#[test]
+fn closed_select_stops_exposing_previous_list_box_items() {
+    for attr in ["multiple", "size"] {
+        let mut p = page(
+            &format!("<select id=s {attr}=3><option id=o>Choice</option></select>"),
+            "select { display: flex; height: 32px } option { display: block; color: blue; height: 2000px }",
+        );
+        let select = p.dom.find_by_id(p.document, "s").unwrap();
+        let option = p.dom.find_by_id(p.document, "o").unwrap();
+        let has_bounds = |p: &PipelineResult| {
+            let update = elidex_a11y::build_tree_update(&p.dom, p.document, None);
+            let id = elidex_a11y::entity_to_node_id(option);
+            let (_, node) = update
+                .nodes
+                .iter()
+                .find(|(key, _)| *key == id)
+                .expect("option stays in the accessibility tree");
+            node.bounds().is_some()
+        };
+        assert!(has_bounds(&p));
+        let before = elidex_layout::screen_content_extent(&p.dom);
+        let mut point = rect(&p, "o").center();
+        point.y = rect(&p, "o").origin.y + 5.0;
+        assert_eq!(
+            elidex_layout::hit_test(&p.dom, point).unwrap().entity,
+            option
+        );
+        p.dom.remove_attribute(select, attr);
+        elidex_layout::layout_tree(&mut p.dom, p.viewport, &p.font_db);
+        assert!(!has_bounds(&p));
+        assert!(p
+            .dom
+            .screen_geometry()
+            .unwrap()
+            .union_border_boxes(option)
+            .is_none());
+        assert!(elidex_layout::screen_content_extent(&p.dom).height < before.height);
+        let list = elidex_render::build_display_list(&p.dom, &p.font_db);
+        assert!(!list.iter().any(|item| matches!(
+            item, DisplayItem::Text { color, .. } if *color == elidex_plugin::CssColor::BLUE
+        )));
+        assert!(elidex_layout::hit_test(&p.dom, point).is_none_or(|hit| hit.entity != option));
+    }
+}

@@ -210,7 +210,7 @@ pub(crate) fn measure_item_content(
 
         // Min-content probe: layout at near-zero width (CSS Grid §12.3).
         // Save descendant styles first — layout probes can mutate styles
-        // (e.g. flex's relayout_item_at_position overwrites child widths).
+        // (e.g. flex's place_items overwrites child widths).
         let saved_styles = elidex_layout_block::save_descendant_styles(dom, item.entity);
         let min_input = LayoutInput {
             item_context: elidex_layout_block::ItemContext::Independent,
@@ -802,29 +802,27 @@ pub fn compute_grid_intrinsic(
         true,
         actual_cols,
     );
-    let mut col_tracks = track::resolve_tracks(&track::TrackInput {
-        definitions: &col_defs,
-        contributions: &col_contribs,
-        collapsed: &collapsed,
-        available: Some(0.0),
-        gap,
-        equal_shares: false,
-        stretch: false,
-    });
-    for track in &mut col_tracks {
+    let columns = |available| {
+        track::resolve_tracks(&track::TrackInput {
+            definitions: &col_defs,
+            contributions: &col_contribs,
+            collapsed: &collapsed,
+            available,
+            gap,
+            equal_shares: false,
+            stretch: false,
+        })
+    };
+    // Without space each column keeps its base size.
+    let mut smallest = columns(Some(0.0));
+    for track in &mut smallest {
         track.size = track.base;
     }
-    let min_content = track::total_track_size(&col_tracks, gap);
-    for track in &mut col_tracks {
-        // With no contributions an unbounded growth limit adds no content.
-        // #11-intrinsic-contribution-producer: an unrelated item can leave an empty fr track unbounded.
-        if !items.is_empty() || track.limit.is_finite() {
-            track.size = track.limit.max(track.base);
-        }
-    }
+    let min_content = track::total_track_size(&smallest, gap);
     elidex_layout_block::IntrinsicSizes {
         min_content,
-        max_content: track::total_track_size(&col_tracks, gap),
+        // An indefinite space sizes the flexible tracks by their items (§12.7).
+        max_content: track::total_track_size(&columns(None), gap).max(min_content),
     }
 }
 

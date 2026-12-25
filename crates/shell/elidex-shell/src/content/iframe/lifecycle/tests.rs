@@ -15,7 +15,7 @@ fn same_thread_initial_script_is_released_by_registration() {
         ..elidex_ecs::IframeData::default()
     };
     let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
-    let entry = load_iframe(source, &data, &ctx);
+    let entry = load_iframe(source, &data, &ctx).expect("a document");
     let observed = |entry: &IframeEntry| {
         let IframeHandle::InProcess(child) = &entry.handle else {
             panic!("expected in-process child")
@@ -69,7 +69,7 @@ fn a_child_document_has_its_own_global_properties() {
         ..elidex_ecs::IframeData::default()
     };
     let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
-    let entry = load_iframe(source, &data, &ctx);
+    let entry = load_iframe(source, &data, &ctx).expect("a document");
     register_iframe_entry(
         &mut state,
         entity,
@@ -417,7 +417,7 @@ fn still_lazy_iframe_redefers_idempotently_on_rescan() {
 /// Finding #6 regression (iframe-unload chokepoint): detaching a registered
 /// in-process iframe and rescanning routes the REMOVE through
 /// `unload_iframe_entry` → `unload_iframe_handle`, which now calls
-/// `teardown_document()` on the outgoing pipeline (force-close WS/SSE +
+/// `destroy()` on the outgoing pipeline (force-close WS/SSE +
 /// terminate workers, then unbind) instead of a bare drop that leaks the
 /// broker connection. This drives that teardown on a real bound in-process
 /// pipeline and asserts it completes cleanly + the entry/focus are cleared.
@@ -493,17 +493,18 @@ fn navigate_iframe_routes_old_entry_through_teardown_chokepoint() {
     );
 }
 
-/// Finding #6 (method-contract pin): `teardown_document` is idempotent — the
-/// chokepoints call it exactly once, but the engine-`Drop` backstop may follow,
-/// so a second call must be a harmless no-op. Also leaves the runtime unbound.
+/// Finding #6 (method-contract pin): `destroy` is idempotent — the engine-`Drop`
+/// backstop may follow it, so a second run of the teardown must be a harmless
+/// no-op. Also leaves the runtime unbound.
 #[test]
-fn teardown_document_is_idempotent() {
+fn destroy_is_idempotent() {
     let mut pipeline = crate::build_pipeline_interactive("<p>x</p>", "");
-    pipeline.teardown_document();
+    pipeline.destroy();
     // A second call (explicit-then-Drop backstop shape) must not panic.
-    pipeline.teardown_document();
+    pipeline.destroy();
+    assert!(pipeline.is_destroyed());
     assert!(
         pipeline.runtime.bound_dom_mut().is_none(),
-        "teardown_document unbinds the engine as its final step"
+        "destroy unbinds the engine as its final step"
     );
 }

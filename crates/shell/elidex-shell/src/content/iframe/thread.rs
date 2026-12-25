@@ -118,7 +118,7 @@ pub(super) fn iframe_thread_main(
                     );
                 }
                 BrowserToIframe::Navigate { url, activation } => {
-                    handle_navigate(
+                    let replaced = handle_navigate(
                         &mut pipeline,
                         &url,
                         activation,
@@ -127,8 +127,10 @@ pub(super) fn iframe_thread_main(
                         parent_origin,
                         crate::document_activation::build_pipeline_from_url_for_activation,
                     );
-                    awaiting_frame = false;
-                    system_visible = activation.visible;
+                    if replaced {
+                        awaiting_frame = false;
+                        system_visible = activation.visible;
+                    }
                 }
             },
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
@@ -229,7 +231,9 @@ pub(in crate::content) fn dispatch_key_in_pipeline(
 ///
 /// If the build fails, or the response refuses framing by a document of
 /// `parent_origin`, the frame shows an [`error_document`] (HTML §7.4.5). Either
-/// way the new document replaces the old one and has `activation`'s generation.
+/// way the new document replaces the old one and has `activation`'s generation. If the
+/// answer makes no document, the old one stays and nothing is reported. Returns whether
+/// the document was replaced.
 pub(in crate::content) fn handle_navigate(
     pipeline: &mut crate::PipelineResult,
     url: &url::Url,
@@ -242,8 +246,8 @@ pub(in crate::content) fn handle_navigate(
         Size,
         crate::DocumentActivation,
         UrlLoadTarget,
-    ) -> Result<crate::PipelineResult, elidex_navigation::LoadError>,
-) {
+    ) -> Result<Option<crate::PipelineResult>, elidex_navigation::LoadError>,
+) -> bool {
     // Rebuild at the iframe's current box (tracked in `pipeline.viewport` via
     // SetViewport), not DEFAULT — consistent with the top-level navigation fix (C1).
     let viewport = pipeline.viewport;
@@ -256,8 +260,11 @@ pub(in crate::content) fn handle_navigate(
     //     across navigations (F-c) — hardcoding `false` here regained a tuple
     //     origin on navigation;
     //   - depth: a property of the frame's position;
-    //   - referrer: the parent document URL (§4.8.5), unchanged by a same-frame
-    //     navigation (the OOP path never set it pre-S5-4b — F-b).
+    //   - referrer: `document.referrer`, computed from the parent's referrer
+    //     source when the frame was loaded and unchanged by a same-frame
+    //     navigation. The referrer source of the new document's own requests is
+    //     its URL: it is not a `srcdoc` document;
+    //   - top-level creation URL: that of the old Document.
     // The origin itself is NOT precomputed here: it must derive from the
     // POST-redirect `loaded.url`, which only `build_url_with_handle` knows
     // after resolving the fetch (F-a). Passing [`crate::PreEvalFrameInputs`]
@@ -266,11 +273,18 @@ pub(in crate::content) fn handle_navigate(
     // document's *initial* scripts already observe the final origin — where
     // previously this re-build precomputed the origin from the *requested* URL
     // (mis-attributing redirected loads) and installed after the scripts ran.
+    let document_url = pipeline
+        .runtime
+        .current_url()
+        .unwrap_or_else(elidex_ecs::about_blank_url);
+    let top_level_creation_url =
+        elidex_dom_api::top_level_creation_url(&pipeline.dom, pipeline.document, &document_url);
     let inputs = crate::PreEvalFrameInputs {
         sandbox_flags: pipeline.runtime.sandbox_flags(),
         credentialless: pipeline.credentialless,
         iframe_depth: pipeline.runtime.iframe_depth(),
         referrer: pipeline.referrer.clone(),
+        top_level_creation_url: Some(top_level_creation_url),
         parent_origin: parent_origin.clone(),
     };
     // KNOWN-INCOMPLETE (slot #11-oop-iframe-navigate-completeness — a new carve;
@@ -290,9 +304,10 @@ pub(in crate::content) fn handle_navigate(
     // Neither is fixed here: referrer-chain tracking + per-navigation cookie-jar
     // handoff are out of scope until a production Navigate sender exists.
     let activation = activation.after_publication();
-    let target = UrlLoadTarget::Framed(inputs.clone());
+    let target = UrlLoadTarget::Framed(Box::new(inputs.clone()));
     let mut new_pipeline = match build(url, viewport, activation, target) {
-        Ok(new_pipeline) => new_pipeline,
+        Ok(Some(new_pipeline)) => new_pipeline,
+        Ok(None) => return false,
         Err(e) => {
             eprintln!(
                 "OOP iframe navigate to {} failed: {e}",
@@ -304,6 +319,7 @@ pub(in crate::content) fn handle_navigate(
                     credentialless: inputs.credentialless,
                     iframe_depth: inputs.iframe_depth,
                     referrer: inputs.referrer,
+                    top_level_creation_url: inputs.top_level_creation_url,
                 },
                 LoadFailure::from(&e),
                 url.host_str(),
@@ -329,4 +345,5 @@ pub(in crate::content) fn handle_navigate(
         needs_animation_frame: pipeline.needs_animation_frame(),
     });
     let _ = channel.send(IframeToBrowser::DocumentLoaded(pipeline.generation));
+    true
 }

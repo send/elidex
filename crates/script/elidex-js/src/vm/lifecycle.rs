@@ -42,6 +42,7 @@ impl Vm {
                 // (currently `()`); we don't read the result — Drop
                 // on the boxed bridge handles cleanup.
                 hd.dom().clear_mutation_dispatcher();
+                hd.retire_removed_handlers();
                 // Custom element reactions that have not run are dropped: the
                 // elements listed in the queues, and the reactions on each of
                 // them. An element with a reaction is always listed, so none

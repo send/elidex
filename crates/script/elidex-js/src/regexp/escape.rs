@@ -289,7 +289,7 @@ impl RegExpParser<'_> {
 }
 
 /// A20: `SyntaxCharacter` set per ES spec 12.8.5.1
-fn is_regexp_syntax_char(c: char) -> bool {
+pub(crate) fn is_regexp_syntax_char(c: char) -> bool {
     matches!(
         c,
         '^' | '$' | '\\' | '.' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|'

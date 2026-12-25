@@ -143,8 +143,9 @@ pub(super) fn build_test_content_state(
 /// so the parent pipeline carries a real tuple origin (`SecurityOrigin::from_url`)
 /// and `state.pipeline.url` is `Some`. Iframe security tests use this: a
 /// sandboxed child's opaque origin is only distinguishable from "inherited the
-/// parent origin" when the parent origin is a tuple, and the srcdoc/blank
-/// iframe build feeds the parent URL into the child pipeline as its base URL.
+/// parent origin" when the parent origin is a tuple, which the srcdoc/blank
+/// iframe build hands to the child pipeline as its origin, beside the parent's
+/// base URL as its about base URL.
 pub(super) fn build_test_content_state_with_url(
     html: &str,
     url: url::Url,
@@ -152,8 +153,35 @@ pub(super) fn build_test_content_state_with_url(
     ContentState,
     LocalChannel<BrowserToContent, ContentToBrowser>,
 ) {
-    let (browser, content, nh, viewport) = test_content_scaffold();
-    let web_storage = test_web_storage();
+    let nh = std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected());
+    build_test_content_state_with_network(html, url, nh)
+}
+
+/// Like [`build_test_content_state_with_url`], with `nh` as the network of the shell
+/// and of the document's scripts.
+pub(super) fn build_test_content_state_with_network(
+    html: &str,
+    url: url::Url,
+    nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+) -> (
+    ContentState,
+    LocalChannel<BrowserToContent, ContentToBrowser>,
+) {
+    build_test_content_state_with_storage(html, url, nh, test_web_storage())
+}
+
+/// Like [`build_test_content_state_with_network`], with `web_storage` as the storage
+/// manager.
+pub(super) fn build_test_content_state_with_storage(
+    html: &str,
+    url: url::Url,
+    nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+    web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
+) -> (
+    ContentState,
+    LocalChannel<BrowserToContent, ContentToBrowser>,
+) {
+    let (browser, content, _, viewport) = test_content_scaffold();
     let pipeline = crate::build_pipeline_interactive_shared(
         html,
         Some(url),
@@ -547,3 +575,14 @@ macro_rules! log_listener_js {
     };
 }
 pub(super) use log_listener_js;
+
+pub(super) fn send(state: &mut ContentState, message: BrowserToContent) {
+    assert!(super::message_dispatch::handle_message(message, state));
+}
+
+/// Run what the document queued, three turns long.
+pub(super) fn settle(state: &mut ContentState) {
+    for _ in 0..3 {
+        let _ = elidex_navigation::DrainCoordinator::drain_same_turn(state);
+    }
+}

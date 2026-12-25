@@ -137,7 +137,7 @@ fn classify_by_z(style: &ComputedStyle, entity: Entity, layers: &mut StackingCon
 /// Depth-limited to `MAX_ANCESTOR_DEPTH` to prevent stack overflow on
 /// pathologically deep DOM trees.
 fn bubble_up(dom: &EcsDom, entity: Entity, layers: &mut StackingContextLayers, depth: usize) {
-    if depth >= MAX_ANCESTOR_DEPTH {
+    if depth >= MAX_ANCESTOR_DEPTH || elidex_form::is_drop_down_select(dom, entity) {
         return;
     }
     for child in dom.children_iter(entity) {

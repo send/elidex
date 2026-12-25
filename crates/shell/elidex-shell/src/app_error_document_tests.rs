@@ -16,7 +16,7 @@ use super::test_support::{
 use super::App;
 use crate::chrome::{ChromeAction, ChromeState};
 use crate::ipc::BrowserToContent;
-use crate::net_test_support::sent_requests;
+use crate::net_test_support::{sent_requests, status_handle};
 use crate::pipeline::error_document::error_text;
 use crate::PipelineResult;
 
@@ -149,6 +149,40 @@ fn app_only_an_unknown_scheme_commits_an_error_document() {
         "The page could not be loaded: this kind of address is not supported."
     );
     assert_eq!(entry_url(&app, 1).as_deref(), Some("foo:x"));
+}
+
+/// An answer with status 204 or 205 (HTML §7.4.5 step 5.6): the document that is open
+/// stays, with its history, its address and its title, and gets no `unload`.
+#[test]
+fn app_an_answer_without_a_document_changes_nothing() {
+    for status in [204, 205] {
+        for reload in [false, true] {
+            let mut app = app_at("<p>doc</p>", base());
+            eval(
+                &mut app,
+                "globalThis.kept = 'kept';
+                 window.addEventListener('unload', () => { kept = 'unloaded'; });",
+            );
+            let target = if reload { base() } else { url(MISSING) };
+            pipeline(&mut app).network_handle = status_handle(status, &target, &[], "");
+            let title = app.interactive.as_ref().unwrap().window_title.clone();
+            let address = chrome_address(&app).to_owned();
+
+            if reload {
+                app.handle_chrome_action(ChromeAction::Reload);
+            } else {
+                app.navigate(&target, NavigationType::Push);
+            }
+
+            assert_eq!(requests(&mut app), [format!("GET {target}")], "{status}");
+            let page = pipeline(&mut app);
+            assert_eq!(page.runtime.eval_string("kept"), "kept", "{status}");
+            assert_eq!(page.url, Some(base()), "{status}");
+            assert_eq!(history_len(&app), 1, "{status}");
+            assert_eq!(chrome_address(&app), address, "{status}");
+            assert_eq!(app.interactive.as_ref().unwrap().window_title, title);
+        }
+    }
 }
 
 /// The entry keeps the scroll offset of its page while an error document stands for it.

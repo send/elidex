@@ -20,7 +20,8 @@ fn published_screen_survives_reads_and_rebinding_but_not_geometry_writes() {
         assert_eq!(p.dom.published_screen_generation(), generation);
     }
     let x = p.dom.find_by_id(p.document, "x").unwrap();
-    p.dom.remove_layout_box(x);
+    p.dom
+        .take_output::<elidex_plugin::LayoutBox>(x, elidex_ecs::Placement::Definitive);
     assert!(!screen.current(&p.dom));
     read(&mut p);
     assert!(screen.current(&p.dom));

@@ -512,6 +512,19 @@ pub(super) fn native_error_constructor(
     error_entry(ctx, this, args, "Error")
 }
 
+/// `Error.isError ( arg )` (ECMA-262 §20.5.2.1).
+pub(super) fn native_error_is_error(
+    ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let is_error = match args.first() {
+        Some(JsValue::Object(id)) => ctx.vm.has_error_data(*id),
+        _ => false,
+    };
+    Ok(JsValue::Boolean(is_error))
+}
+
 pub(super) fn native_type_error_constructor(
     ctx: &mut NativeContext<'_>,
     this: JsValue,

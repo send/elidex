@@ -60,7 +60,7 @@ use crate::app::App;
 /// request — not window access in general.
 ///
 /// **No teardown guards.** Content-mode fails FOUR of its five pipeline-mutating
-/// seams closed on `shutdown_requested` (`handle_history_action` / `apply_traversal`
+/// seams closed on a destroyed top document (`handle_history_action` / `apply_traversal`
 /// / `route_window_opens` / `ship_frame`), because its `Shutdown` can be handled
 /// mid-drain at the SW-wait reentrancy vector; it deliberately EXEMPTS the fifth,
 /// `handle_navigation`, as "the teardown *cause*, never a victim … a guard there

@@ -52,7 +52,7 @@ pub(crate) fn layout_lines(
     algo::layout_items_cross(dom, items, ctx, env);
 
     // Read baselines from children after cross-size layout.
-    baseline::read_item_baselines(dom, items, ctx);
+    baseline::read_item_baselines(dom, items, ctx.horizontal);
 
     let (mut line_cross_sizes, mut line_baselines): (Vec<_>, Vec<_>) = line_ranges
         .iter()

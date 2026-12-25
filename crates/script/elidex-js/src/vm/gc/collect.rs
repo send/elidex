@@ -23,6 +23,10 @@ impl VmInner {
     /// Run a full GC cycle: mark, sweep, invalidate ICs.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn collect_garbage(&mut self) {
+        #[cfg(feature = "engine")]
+        if let Some(host) = self.host_data.as_deref_mut() {
+            host.retire_removed_handlers();
+        }
         // 1. Resize and clear mark bit-vectors.
         resize_marks(&mut self.gc_object_marks, self.objects.len());
         resize_marks(&mut self.gc_upvalue_marks, self.upvalues.len());
@@ -83,6 +87,7 @@ impl VmInner {
                 self.async_from_sync_prototype,
                 self.array_iterator_prototype,
                 self.string_iterator_prototype,
+                self.regexp_iterator_prototype,
                 self.promise_species,
                 self.promise_resolve,
                 self.promise_then,

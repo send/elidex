@@ -298,11 +298,16 @@ impl Vm {
             // authoritative 7-field list (live_range → node_iter →
             // base_url → form_control → event_handler_attrs → canvas
             // → custom_elements).
+            let (removals, handlers) =
+                elidex_script_session::EventHandlerAttributeConsumer::new_pair(
+                    self.inner.spec_level_policy,
+                );
+            hd.handler_removals = removals;
             let mut dispatcher = crate::vm::consumer_dispatcher::ConsumerDispatcher::new(
                 live_range,
                 node_iter,
                 custom_elements,
-                self.inner.spec_level_policy,
+                handlers,
             );
             // D-31 init pass: pre-bind tree state (e.g. parser-
             // created `<base href>`) never went through

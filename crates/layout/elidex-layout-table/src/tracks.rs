@@ -2,25 +2,26 @@
 
 use std::collections::HashSet;
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity, Placement};
 use elidex_plugin::{LayoutBox, Rect};
 
 use crate::RowInfo;
 
-/// Keep the `placed` first rows, and take the boxes of the last layout from the other
+/// Keep the `placed` first rows, and take the boxes that a layout gave them from the other
 /// rows and from the row groups that have none of the rows kept.
 pub(crate) fn drop_unplaced(
     dom: &mut EcsDom,
     row_groups: &[Entity],
     rows: &mut Vec<RowInfo>,
     placed: usize,
+    placement: Placement,
 ) {
     for row in rows.drain(placed.min(rows.len())..) {
-        dom.remove_layout_box(row.entity);
+        dom.take_output::<LayoutBox>(row.entity, placement);
     }
     let kept: HashSet<Entity> = rows.iter().filter_map(|row| row.group).collect();
     for &group in row_groups.iter().filter(|group| !kept.contains(group)) {
-        dom.remove_layout_box(group);
+        dom.take_output::<LayoutBox>(group, placement);
     }
 }
 
@@ -35,6 +36,7 @@ pub(crate) struct RowTracks<'a> {
     pub(crate) heights: &'a [f32],
     pub(crate) horizontal: bool,
     pub(crate) layout_generation: u32,
+    pub(crate) placement: Placement,
 }
 
 impl RowTracks<'_> {
@@ -64,13 +66,14 @@ impl RowTracks<'_> {
         } else {
             Rect::new(block, inline, block_extent, inline_extent)
         };
-        dom.set_layout_box(
+        dom.put_output(
             entity,
             LayoutBox {
                 content,
                 layout_generation: self.layout_generation,
                 ..Default::default()
             },
+            self.placement,
         );
     }
 }

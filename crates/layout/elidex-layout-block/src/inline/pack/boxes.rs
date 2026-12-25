@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity, Placement};
 use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Point, Rect};
 
 // ---------------------------------------------------------------------------
@@ -45,7 +45,8 @@ pub(in crate::inline) struct EntityBounds {
 ///
 /// Each entity that has a `ComputedStyle` (i.e. is an element, not a text node)
 /// and was tracked during line packing receives a `LayoutBox` with its
-/// bounding rectangle in layout coordinates.
+/// bounding rectangle in layout coordinates. An element with `display: contents` is not
+/// tracked: its text counts for the element around it (`StyledRun::box_element`).
 ///
 /// Every pass writes the boxes anew: what is shifted after the inline layout (by
 /// `vertical-align` in a cell or a relative offset) is shifted from here again.
@@ -63,6 +64,7 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
     layout_generation: u32,
     atomics: &HashMap<Entity, Point>,
     begun: &HashSet<Entity>,
+    placement: Placement,
     mut laid_out: Option<&mut Vec<Entity>>,
 ) {
     let (origin_x, origin_y) = (content_origin.x, content_origin.y);
@@ -71,7 +73,7 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
             continue;
         }
         if atomics.contains_key(entity)
-            || (begun.contains(entity) && dom.world().get::<&LayoutBox>(*entity).is_ok())
+            || (begun.contains(entity) && dom.output::<LayoutBox>(*entity).is_some())
         {
             continue;
         }
@@ -98,7 +100,7 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
             first_baseline: None,
             layout_generation,
         };
-        dom.set_layout_box(*entity, lb);
+        dom.put_output(*entity, lb, placement);
         if let Some(laid_out) = &mut laid_out {
             laid_out.push(*entity);
         }
@@ -129,13 +131,9 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
                     }
                 })
                 .collect();
-            let _ = dom
-                .world_mut()
-                .insert_one(*entity, elidex_plugin::InlineClientRects(rects));
+            dom.put_output(*entity, elidex_plugin::InlineClientRects(rects), placement);
         } else {
-            let _ = dom
-                .world_mut()
-                .remove_one::<elidex_plugin::InlineClientRects>(*entity);
+            dom.take_output::<elidex_plugin::InlineClientRects>(*entity, placement);
         }
     }
 }
