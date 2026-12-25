@@ -412,6 +412,74 @@ fn percentage_in_a_content_sized_column_item() {
     ]);
 }
 
+/// CSS Grid 2 §12.1 step 1: while the columns are measured, an item has the height of its rows if
+/// each has a definite maximum. The chips of the vertical item stand in lines of that height, and
+/// the column is as wide as the lines.
+#[test]
+fn columns_of_a_grid_with_fixed_rows() {
+    let page = |grid: &str, item: &str| {
+        format!(
+            "RAISED;{{display:grid;grid-template-columns:auto 10px;justify-content:start;{grid}\
+             {{*writing-mode:vertical-rl;{item}FIVECHIPS}}{{}}}}"
+        )
+    };
+    let in_one_row: &[_] = &[[0., 100., 20.]];
+    let cases = [
+        ("a length", "grid-template-rows:20px", "", in_one_row),
+        (
+            "a maximum",
+            "grid-template-rows:minmax(10px,20px)",
+            "",
+            in_one_row,
+        ),
+        (
+            "two rows and their gap",
+            "grid-template-rows:20px 20px;row-gap:10px",
+            "grid-row:span 2",
+            &[[0., 60., 50.]],
+        ),
+        (
+            "a grid with a height",
+            "height:300px;align-content:start;grid-template-rows:20px",
+            "",
+            in_one_row,
+        ),
+        (
+            "a percentage of that height",
+            "height:200px;align-content:start;grid-template-rows:10%",
+            "",
+            in_one_row,
+        ),
+        (
+            "a row without a maximum",
+            "grid-template-rows:auto",
+            "",
+            &[[0., 20., 100.]],
+        ),
+    ];
+    for (name, grid, item, want) in cases {
+        check_boxes(&[(name, page(grid, item).as_str(), want)]);
+    }
+}
+
+/// The automatic minimum of the first item, 80px, keeps its `1fr` row from 50px (CSS Grid 2 §6.6).
+/// A stated minimum of zero does not, but is taken for `auto` until
+/// `#11-min-size-initial-value-auto`.
+#[test]
+fn flexible_rows_of_a_grid_in_a_column_with_a_maximum() {
+    let [unstated, zero] = ["", "min-height:0"].map(|item| {
+        format!(
+            "COLUMN;width:100px{{display:grid;grid-template-rows:1fr 1fr;min-height:0;\
+             max-height:100px{{*{item}{{height:80px}}}}{{*}}}}"
+        )
+    });
+    let rows: &[_] = &[[0., 100., 80.], [80., 100., 20.]];
+    check_boxes(&[
+        ("no stated minimum", unstated.as_str(), rows),
+        ("a minimum of zero", zero.as_str(), rows),
+    ]);
+}
+
 /// A maximum makes the height of a column no definite one (CSS Flexbox 1 §9.8 item 1), so the
 /// scroll container is as high as its content. An automatic minimum keeps the item as high as that
 /// (§4.5); with a minimum of zero it shrinks, and the box overflows it. A page that states no

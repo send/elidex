@@ -40,8 +40,8 @@ use elidex_plugin::{
 
 use helpers::{
     blockify_item_styles, build_track_definitions, collect_grid_items, column_contributions,
-    distribute_tracks, measure_item_content, percentage_tracks_to_auto, resolve_grid_abspos_cb,
-    row_contributions, set_row_minimums,
+    distribute_tracks, fixed_maximum, measure_item_content, percentage_tracks_to_auto,
+    resolve_grid_abspos_cb, row_contributions, set_row_minimums,
 };
 
 // ---------------------------------------------------------------------------
@@ -301,6 +301,14 @@ pub fn layout_grid(
 
     let grid_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
     let item_flow = input.flow_for_children(dom, entity, &style);
+    let row_defs = build_track_definitions(expanded_rows, &style.grid_auto_rows, actual_rows);
+    let auto_row_defs = percentage_tracks_to_auto(row_defs.clone());
+    let inherits_rows = inherited_parent_tracks(row_track_list, input.subgrid, false).is_some();
+    let sized_defs = block_available.map_or(&auto_row_defs, |_| &row_defs);
+    let fixed_rows: Vec<_> = sized_defs
+        .iter()
+        .map(|row| fixed_maximum(row, block_available.unwrap_or(0.0)).filter(|_| !inherits_rows))
+        .collect();
     for pass in 0..max_passes {
         // --- 8. Measure content sizes (initial layout) ---
         // Measure at inline-available width (column = inline axis).
@@ -308,6 +316,7 @@ pub fn layout_grid(
             dom,
             &mut items,
             container_inline_size,
+            (&fixed_rows, unsized_gap_row),
             item_flow,
             input,
             dispatch,
@@ -379,8 +388,6 @@ pub fn layout_grid(
             gap_row = row_gap_in(Some(content_block));
             row_positions = track::compute_track_positions(&row_tracks, gap_row);
         } else {
-            let row_defs =
-                build_track_definitions(expanded_rows, &style.grid_auto_rows, actual_rows);
             let collapsed = collapsed_auto_fit_tracks(
                 row_track_list,
                 row_repeat,
@@ -414,7 +421,6 @@ pub fn layout_grid(
             // CSS Grid 2 §12 steps 2 and 3: find the size of the grid, then size the rows in it.
             // §7.2.1: a percentage is `auto` for the first, and resolves against that size in
             // the second.
-            let auto_row_defs = percentage_tracks_to_auto(row_defs.clone());
             let unsized_gap = row_gap_in(None);
             let natural = track::total_track_size(
                 &resolve_rows(&auto_row_defs, None, unsized_gap),

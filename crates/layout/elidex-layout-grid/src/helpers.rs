@@ -157,18 +157,22 @@ pub(crate) fn measure_item_content(
     dom: &mut EcsDom,
     items: &mut [GridItem],
     container_inline: f32,
+    (rows, row_gap): (&[Option<f32>], f32),
     owner_flow: WritingModeContext,
     input: &LayoutInput<'_>,
     dispatch: FormattingDispatch,
 ) {
-    let probe_area = |inline| {
+    // CSS Grid 2 §12.1 step 1: the space in the block axis is that of the rows, each with its
+    // definite maximum. A row without one is infinite there; here the size of the grid stands for
+    // it, so that the lines of a vertical item end where the grid does.
+    let probe_area = |inline, rows: Option<f32>| {
         if owner_flow.is_horizontal() {
             CssSize {
                 width: inline,
-                height: input.containing.height,
+                height: rows.or(input.containing.height),
             }
         } else {
-            CssSize::definite(input.containing.width, inline)
+            CssSize::definite(rows.unwrap_or(input.containing.width), inline)
         }
     };
     // A height that a parent set is space for the items and no reference for percentages. That of
@@ -180,6 +184,10 @@ pub(crate) fn measure_item_content(
     let parent_subgrid = input.subgrid;
     let probe_env = LayoutEnv::from_input(input, dispatch);
     for item in items.iter_mut() {
+        let spanned = &rows[item.row_start..item.row_start + item.row_span];
+        let rows_size = (spanned.iter().copied().sum::<Option<f32>>())
+            .map(|size| size + elidex_layout_block::total_gap(item.row_span, row_gap));
+        let probe_area = |inline| probe_area(inline, rows_size);
         let child_style = elidex_layout_block::get_style(dom, item.entity);
         let padding = elidex_layout_block::resolve_padding(&child_style, containing_inline_size);
         let border = sanitize_border(&child_style);
@@ -459,6 +467,15 @@ pub(crate) fn percentage_tracks_to_auto(defs: Vec<TrackSize>) -> Vec<TrackSize> 
             other => other,
         })
         .collect()
+}
+
+/// The size of a track by its maximum, if that is definite (CSS Grid 2 §12.1, §12.4).
+pub(crate) fn fixed_maximum(track: &TrackSize, available: f32) -> Option<f32> {
+    let TrackSize::MinMax(min, max) = track else {
+        return track.fixed_size(available);
+    };
+    let min = min.fixed_size(available).unwrap_or(0.0);
+    max.fixed_size(available).map(|max| max.max(min))
 }
 
 /// Build the full list of track definitions (explicit + implicit).
