@@ -325,32 +325,41 @@ async fn fetch_redirect_preflight_lists_and_reuse() {
                            Access-Control-Allow-Headers: *\r\nAccess-Control-Max-Age: 600\r\n\r\n"
     );
     let ok = format!("HTTP/1.1 200 OK\r\n{fields}Content-Length: 0\r\n\r\n");
-    let start = tokio::spawn(serve_once(
-        client.transport.script_http1(&first).await,
-        redirect,
-    ));
-    let actual = tokio::spawn(serve_once(
-        client.transport.script_http1(&last).await,
-        ok.clone(),
-    ));
-    let probe = tokio::spawn(serve_once(
-        client.transport.script_http1(&last).await,
-        options,
-    ));
-    let cached = tokio::time::timeout(TIMEOUT, async {
-        assert_eq!(client.send(request).await.unwrap().status, 200);
+    for _ in 0..2 {
+        let start = tokio::spawn(serve_once(
+            client.transport.script_http1(&first).await,
+            redirect.clone(),
+        ));
+        let actual = tokio::spawn(serve_once(
+            client.transport.script_http1(&last).await,
+            ok.clone(),
+        ));
+        let probe = tokio::spawn(serve_once(
+            client.transport.script_http1(&last).await,
+            options.clone(),
+        ));
+        assert_eq!(
+            tokio::time::timeout(TIMEOUT, client.send(request.clone()))
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            200
+        );
         let key = crate::preflight::PreflightCacheKey::from_request(&next).unwrap();
         let entry = client.preflight_cache().lookup(&key).unwrap();
         assert_eq!(entry.allowed_headers, ["*"]);
         assert!(!entry.allow_credentials);
+        assert!(start.await.unwrap().unwrap().starts_with("PUT "));
+        assert!(probe.await.unwrap().unwrap().starts_with("OPTIONS "));
+        assert!(actual.await.unwrap().unwrap().starts_with("PUT "));
+    }
+    let cached = tokio::time::timeout(TIMEOUT, async {
         let cached = tokio::spawn(serve_once(client.transport.script_http1(&last).await, ok));
         assert_eq!(client.send(next).await.unwrap().status, 200);
         cached.await.unwrap()
     })
     .await
     .unwrap();
-    assert!(start.await.unwrap().unwrap().starts_with("PUT "));
-    assert!(probe.await.unwrap().unwrap().starts_with("OPTIONS "));
-    assert!(actual.await.unwrap().unwrap().starts_with("PUT "));
     assert!(cached.unwrap().starts_with("PUT "));
 }
