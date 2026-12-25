@@ -91,7 +91,7 @@ use super::ContentState;
 /// `ControlFlow` exit-propagation is unnecessary).
 pub(super) fn dispatch_or_buffer_reentrant(state: &mut ContentState, msg: BrowserToContent) {
     if matches!(msg, BrowserToContent::Shutdown) {
-        // Teardown NOW (unload → iframes.shutdown_all → destroy).
+        // Teardown NOW: ask, unload the frames, unload the document.
         super::message_dispatch::handle_message_public(msg, state);
     } else if state.traversal_queue.is_applying() {
         // Buffer EVERY reentrant non-`Shutdown` message (not just nav-mutating ones):

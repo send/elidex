@@ -64,7 +64,7 @@ b = `beforeunload`, u = `unload`. "at commit" is place P2 of §5. "Today" is mai
 | App mode: close | yes | yes | none; the pipeline is dropped | *definitely close* | 1 |
 | Fragment only | no | no | none | *navigate* 16 | holds |
 | Same-document traversal, `pushState` | no | no | none | *apply* 14.11 | holds |
-| 204 / 205 | yes | no | `beforeunload` at the top level | §7.4.5 step 5.6; *finalize* 3 | holds; frames 2 (`beforeunload`) |
+| 204 / 205 | yes | no | the same | §7.4.5 step 5.6; *finalize* 3 | holds |
 | Download | yes | no | `Content-Disposition` is not read; a document is made, so as any answer | §7.4.5 step 5.5 | `#11-attachment-response-becomes-document` |
 | `javascript:` URL, top level | no | only if the script gives a string | link, form, `location`: none, nothing runs; typed: both, then the load fails | *navigate* 22; §7.4.2.3.2 | 0 (typed: nothing happens); the script: `#11-javascript-url-navigation-not-run` |
 | Schemes with no document: `mailto`, `tel`, `sms`; for now `about`, `blob`, `data`, `file` | yes | no | address bar: both, and the page stays; others: none | §7.4.5 step 5.3; *finalize* 3 | 0 (no commit); 1 (the events) |
