@@ -51,6 +51,8 @@ mod render_constructs_cells;
 #[cfg(test)]
 mod render_constructs_effects;
 #[cfg(test)]
+mod selector_input_tests;
+#[cfg(test)]
 mod slot_projection_tests;
 #[cfg(test)]
 mod table_fixup_tests;
