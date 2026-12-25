@@ -112,7 +112,7 @@ CSS Grid、互換レイヤー、アクセシビリティ、アプリランタイ
 | 最初の非推奨化サイクル（データ駆動） | 2週間 | クローラー再実行 |
 | elidex-jsバイトコードコンパイラ + インタプリタ（Stage 2） | 8週間 | elidex-jsパーサー |
 | elidex-jsインラインキャッシュ + hidden classes（Stage 3） | 6週間 | バイトコードインタプリタ |
-| ESレガシー互換レイヤー（elidex-js-compat：Annex B、var quirks） | 4週間 | elidex-jsコア |
+| ESレガシー互換レイヤー（elidex-jsのモジュールとフィーチャー：LegacySemantics、AnnexB） | 4週間 | elidex-jsコア |
 | LLMランタイムフォールバック（elidex-llm-runtime）統合 | **一時停止（2026-03-05）** | ファインチューニング済みモデル、tolerantパーサー |
 | オフラインルール生成パイプライン（LLM → ルールベースパーサー） | **一時停止（2026-03-05）** | LLMランタイム、クローラーコーパス |
 
