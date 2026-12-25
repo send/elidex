@@ -637,7 +637,7 @@ impl Vm {
         }
     }
 
-    /// [`release_document_state`](Self::release_document_state), then
+    /// `release_document_state`, then
     /// [`unbind`](Self::unbind): for a caller that has no bracket of its own
     /// to close (the backstop in `ElidexJsEngine`'s `Drop`).
     #[cfg(feature = "engine")]
