@@ -843,3 +843,73 @@ fn selection_range_moved_out_by_range_write() {
         );
     }
 }
+
+// Compare roles rather than entity handles across independently built trees.
+fn shadow_order(first: bool) -> (EcsDom, LiveRangeRegistry, [Entity; 5]) {
+    let (mut dom, reg, doc) = fresh();
+    let [h, a, b] = ["div", "a", "b"].map(|name| elem_in(&mut dom, name, doc));
+    assert!(dom.append_child(doc, h));
+    if !first {
+        assert!(dom.insert_children_before(h, &[a, b], None));
+    }
+    let sr = dom
+        .attach_shadow(h, elidex_ecs::ShadowRootMode::Open)
+        .unwrap();
+    if first {
+        assert!(dom.insert_children_before(h, &[a, b], None));
+    }
+    let t = text_in(&mut dom, "T", doc);
+    assert!(dom.append_child(sr, t));
+    (dom, reg, [doc, h, a, b, t])
+}
+
+#[test]
+fn tidx_x1_extend_direction() {
+    let [first, last] = [true, false].map(|first| {
+        let (dom, mut reg, [doc, h, _, _, t]) = shadow_order(first);
+        let mut sel = SelectionState::new();
+        sel.collapse(&mut reg, &dom, doc, h, 1).unwrap();
+        sel.extend(&mut reg, &dom, doc, t, 0).unwrap();
+        sel.direction
+    });
+    assert_eq!(first, last);
+}
+
+#[test]
+fn tidx_x2_cross_tree_positions() {
+    let [first, last] = [true, false].map(|first| {
+        let (dom, mut reg, [doc, h, _, _, t]) = shadow_order(first);
+        let role = |n| [h, t].iter().position(|&x| x == n).unwrap();
+        [(h, 1, t, 0), (t, 0, h, 1)].map(|(a, i, f, j)| {
+            let mut sel = SelectionState::new();
+            sel.set_base_and_extent(&mut reg, &dom, doc, a, i, f, j)
+                .unwrap();
+            let id = sel.current_range_id().unwrap();
+            let points = reg
+                .with_range(id, &dom, |r, _| {
+                    (
+                        role(r.start_container),
+                        r.start_offset,
+                        role(r.end_container),
+                        r.end_offset,
+                    )
+                })
+                .unwrap();
+            (points, sel.range_count(&mut reg, &dom, doc))
+        })
+    });
+    assert_eq!(first, last);
+}
+
+#[test]
+fn tidx_x3_light_children_outside_shadow_selection() {
+    for first in [true, false] {
+        let (dom, mut reg, [doc, _, a, b, t]) = shadow_order(first);
+        let mut sel = SelectionState::new();
+        sel.set_base_and_extent(&mut reg, &dom, doc, t, 0, t, 1)
+            .unwrap();
+        for n in [a, b] {
+            assert!(!sel.contains_node(&mut reg, &dom, doc, n, false));
+        }
+    }
+}

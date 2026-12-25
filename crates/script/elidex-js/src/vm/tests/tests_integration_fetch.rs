@@ -414,7 +414,10 @@ fn fetch_response_headers_go_through_normalisation() {
         status: 200,
         // Broker emits mixed-case name + whitespace-padded value.
         // Normalisation must fold both to script-visible form.
-        headers: vec![("Content-TYPE".to_string(), "  text/plain  ".to_string())],
+        headers: vec![(
+            "Content-TYPE".to_string(),
+            "\r\n  text/plain \t\n".to_string(),
+        )],
         body: bytes::Bytes::from_static(b"hi"),
         url: parsed.clone(),
         version: HttpVersion::H1,
@@ -760,4 +763,161 @@ fn body_init_type_fetch_post() {
         .iter()
         .any(|(name, value)| name.eq_ignore_ascii_case("content-type")
             && value == "text/plain;charset=UTF-8"));
+}
+
+#[test]
+fn request_init_member_order() {
+    let mut vm = mock_vm(vec![]);
+    vm.eval(
+        r"
+        let log = '';
+        const input = {toString(){log += 'I'; return 'http://example.com/';}};
+        const init = {
+            get body(){log += 'b'; return {toString(){log += 'B'; return 'x';}};},
+            get cache(){log += 'c';},
+            get credentials(){log += 'C';},
+            get headers(){log += 'h'; return {get x(){log += 'H'; return 'v';}};},
+            get method(){log += 'm'; return {toString(){log += 'M'; return 'POST';}};},
+            get mode(){log += 'o';},
+            get redirect(){log += 'r';},
+            get signal(){log += 's';}
+        };
+        new Request(input, init);
+        globalThis.ctor = log;
+        log = '';
+        fetch(input, init).catch(()=>{});
+        globalThis.call = log;
+    ",
+    )
+    .unwrap();
+    for (key, expected) in [("ctor", "IbBcChHmMor"), ("call", "IbBcChHmMors")] {
+        let Some(JsValue::String(id)) = vm.get_global(key) else {
+            panic!("{key}")
+        };
+        assert_eq!(vm.get_string(id), expected);
+    }
+}
+
+#[test]
+fn request_init_input_exception_skips_dictionary() {
+    let mut vm = mock_vm(vec![]);
+    vm.eval(
+        r"
+        globalThis.reads = 0;
+        const input = {toString(){throw new TypeError('input');}};
+        const init = {get body(){reads++;}, get signal(){reads++;}};
+        fetch(input, init).catch(e=>{globalThis.failed = e instanceof TypeError && reads === 0;});
+    ",
+    )
+    .unwrap();
+    assert!(matches!(
+        vm.get_global("failed"),
+        Some(JsValue::Boolean(true))
+    ));
+}
+
+#[test]
+fn request_init_snapshot_after_headers() {
+    let mut vm = mock_vm(vec![]);
+    let handle = Rc::new(NetworkHandle::mock_with_responses(vec![]));
+    vm.install_network_handle(handle.clone());
+    vm.eval(
+        r"
+        const bytes = new Uint8Array([65,66,67]);
+        const init = {method:'POST', body:new DataView(bytes.buffer,1,1),
+            headers:{get x(){bytes[1]++; return 'v';}}};
+        const url = 'http://example.com/';
+        new Request(url, init).text().then(s=>{globalThis.snapshot = s;});
+        fetch(url, init).catch(()=>{});
+    ",
+    )
+    .unwrap();
+    let Some(JsValue::String(id)) = vm.get_global("snapshot") else {
+        panic!()
+    };
+    assert_eq!(vm.get_string(id), "C");
+    let requests = handle.drain_recorded_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].body.as_ref(), b"D");
+}
+
+#[test]
+fn request_init_source_after_getters() {
+    let mut vm = mock_vm(vec![]);
+    let handle = Rc::new(NetworkHandle::mock_with_responses(vec![]));
+    vm.install_network_handle(handle.clone());
+    vm.eval(
+        r"
+        const url = 'http://example.com/';
+        const source = new Request(url, {method:'POST', body:'x'});
+        const init = {get body(){source.headers.set('x','after');}};
+        const copy = new Request(source, init);
+        globalThis.changed = copy.headers.get('x') === 'after';
+        const original = new Request(url, {method:'POST', body:'x'});
+        const consume = {get body(){original.text();}};
+        fetch(original, consume).catch(e=>{globalThis.used = e instanceof TypeError;});
+    ",
+    )
+    .unwrap();
+    assert!(handle.drain_recorded_requests().is_empty());
+    for key in ["changed", "used"] {
+        assert!(
+            matches!(vm.get_global(key), Some(JsValue::Boolean(true))),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn request_init_validation_order() {
+    let mut vm = mock_vm(vec![]);
+    vm.eval(
+        r"
+        const url = 'http://example.com/';
+        function check(init, expected) {
+            try { new Request(url, init); } catch(e) {
+                return e instanceof TypeError && e.message.includes(expected);
+            }
+            return false;
+        }
+        globalThis.modeFirst = check({mode:'navigate',method:'TRACE'}, 'navigate');
+        globalThis.methodFirst = check({method:'TRACE',headers:{'bad name':'x'}}, 'TRACE');
+        globalThis.later = false;
+        fetch(url,{get body(){throw new TypeError('body');},get cache(){later=true;}})
+            .catch(e=>{globalThis.early = e instanceof TypeError && !later;});
+    ",
+    )
+    .unwrap();
+    for key in ["modeFirst", "methodFirst", "early"] {
+        assert!(
+            matches!(vm.get_global(key), Some(JsValue::Boolean(true))),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn request_init_detach_during_conversion() {
+    let mut vm = mock_vm(vec![]);
+    let detach = vm.inner.create_native_function("detach", |ctx, _, args| {
+        let JsValue::Object(id) = args[0] else {
+            unreachable!()
+        };
+        super::super::host::array_buffer::array_buffer_detach(ctx.vm, id);
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("detach", JsValue::Object(detach));
+    vm.eval(
+        r"
+        const data = new Uint8Array([65]);
+        const init = {body:data, get method(){detach(data.buffer); return 'POST';}};
+        const req = new Request('http://example.com/', init);
+        req.text().then(s=>{globalThis.empty = s === '';});
+    ",
+    )
+    .unwrap();
+    assert!(matches!(
+        vm.get_global("empty"),
+        Some(JsValue::Boolean(true))
+    ));
 }

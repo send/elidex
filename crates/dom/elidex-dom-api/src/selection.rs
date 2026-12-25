@@ -820,7 +820,7 @@ fn node_fully_contained(range: &Range, node: Entity, dom: &EcsDom) -> bool {
     // Build a temporary range covering exactly `node` and compare both
     // boundaries against `range`. node_range fully contained iff:
     //   range.start ≤ node_range.start AND node_range.end ≤ range.end
-    let children: Vec<Entity> = dom.children_iter(parent).collect();
+    let children = dom.child_list_uncapped(parent);
     let Some(idx) = children.iter().position(|c| *c == node) else {
         return false;
     };
