@@ -8,7 +8,9 @@ pub mod algo;
 mod fill;
 
 use elidex_ecs::{EcsDom, Entity, InColumn, InlineFlow, InlineFragment, Placement};
-use elidex_layout_block::block::{inline_geometry, AxisSizing, InlineGeometry};
+use elidex_layout_block::block::{
+    inline_geometry, size_child_of_measured_cell, AxisSizing, InlineGeometry,
+};
 use elidex_layout_block::{
     clamp_min_max, composed_children_flat, helpers::is_text_node, resolve_dimension_value,
     resolve_padding, sanitize_border, FormattingDispatch, LayoutInput, LayoutOutcome,
@@ -98,6 +100,8 @@ pub fn layout_multicol(
     let (min_block, max_block_size) = axis.limits(containing_block, pb);
     let definite_height =
         assigned_block.reference_or_else(|| axis.definite_content_size(containing_block, pb));
+    // The height that the columns are filled to, also where percentages do not resolve against it.
+    let known_height = assigned_block.known_or_else(|| definite_height);
 
     // --- Collect children and split into segments ---
     let children = composed_children_flat(dom, entity);
@@ -120,7 +124,10 @@ pub fn layout_multicol(
     let mut block_cursor: f32 = 0.0;
     let mut multicol_segments: Vec<(u32, f32, f32)> = Vec::new();
 
-    for segment in &segments {
+    // A known height is within its limits already. A minimum above the maximum wins.
+    let limit = known_height.unwrap_or(max_block_size.max(min_block));
+
+    for (index, segment) in segments.iter().enumerate() {
         match segment {
             Segment::Normal(seg_children) => {
                 if seg_children.is_empty() {
@@ -132,10 +139,18 @@ pub fn layout_multicol(
                     wm,
                     child_flow,
                 };
-                let balance_max = if max_block_size.is_finite() {
-                    Some(max_block_size)
-                } else {
-                    None
+                // What the segments and spanners before this one left. The specification does not
+                // say what columns without room do: elidex balances them without a limit, so that
+                // no content is in columns of no height.
+                let left = limit - block_cursor;
+                let height = SegmentHeight {
+                    limit: (left.is_finite() && (left > 0.0 || block_cursor <= 0.0))
+                        .then_some(left),
+                    // CSS Multicol 1 §7.1: `column-fill` is for the content "that does not
+                    // immediately precede a spanner".
+                    fill: known_height.is_some()
+                        && style.column_fill == ColumnFill::Auto
+                        && index + 1 == segments.len(),
                 };
                 let layout_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
                 let env = ColumnFillEnv {
@@ -145,14 +160,7 @@ pub fn layout_multicol(
                     parent_entity: entity,
                     col_ctx: &col_ctx,
                 };
-                let (frags, col_height) = layout_normal_segment(
-                    dom,
-                    seg_children,
-                    &env,
-                    definite_height,
-                    balance_max,
-                    &style,
-                );
+                let (frags, col_height) = layout_normal_segment(dom, seg_children, &env, height);
 
                 #[allow(clippy::cast_possible_truncation)]
                 let actual_count = frags.len().min(u32::MAX as usize) as u32;
@@ -163,8 +171,8 @@ pub fn layout_multicol(
             }
             Segment::Spanner(spanner_entity) => {
                 // Lay out spanner at full container width.
-                let spanner_input = LayoutInput {
-                    available_height_if_indefinite: None,
+                let mut spanner_input = LayoutInput {
+                    available_height_if_indefinite: known_height.filter(|_| is_horizontal),
                     basis: elidex_layout_block::PercentageBasis::new(
                         if is_horizontal {
                             Some(content_inline)
@@ -184,7 +192,7 @@ pub fn layout_multicol(
                         width: if is_horizontal {
                             content_inline
                         } else {
-                            definite_height.unwrap_or(input.containing.width)
+                            known_height.unwrap_or(input.containing.width)
                         },
                         height: if is_horizontal {
                             definite_height
@@ -204,6 +212,10 @@ pub fn layout_multicol(
                     layout_generation: input.layout_generation,
                     is_probe: input.is_probe,
                 };
+                if input.measures_cell() {
+                    let style = elidex_layout_block::get_style(dom, *spanner_entity);
+                    size_child_of_measured_cell(dom, *spanner_entity, &style, &mut spanner_input);
+                }
                 let outcome = dispatch.layout(dom, *spanner_entity, &spanner_input);
                 // Use margin_box() for spanner block extent.
                 let mb = outcome.layout_box.margin_box();
@@ -284,6 +296,14 @@ pub fn layout_multicol(
     outcome
 }
 
+/// The height that the columns of a segment can take.
+#[derive(Clone, Copy)]
+struct SegmentHeight {
+    limit: Option<f32>,
+    /// Whether the columns are filled to the limit one after the other, not balanced.
+    fill: bool,
+}
+
 /// Lay out a normal (non-spanner) segment across columns.
 ///
 /// Returns the column fragments and the resolved column height.
@@ -291,25 +311,14 @@ fn layout_normal_segment(
     dom: &mut EcsDom,
     children: &[Entity],
     env: &ColumnFillEnv<'_>,
-    definite_height: Option<f32>,
-    balance_max_height: Option<f32>,
-    style: &ComputedStyle,
+    height: SegmentHeight,
 ) -> (Vec<fill::ColumnFragment>, f32) {
-    let (frags, height) = match (definite_height, style.column_fill) {
-        // Definite height + auto fill → sequential
-        (Some(h), ColumnFill::Auto) => {
-            let frags = fill_columns_sequential(dom, children, env, h, u32::MAX, false);
-            (frags, h)
+    let (frags, height) = match height.limit.filter(|_| height.fill) {
+        Some(limit) => {
+            let frags = fill_columns_sequential(dom, children, env, limit, u32::MAX, false);
+            (frags, limit)
         }
-        // Definite height + balance → balanced with max_height
-        (Some(h), ColumnFill::Balance) => {
-            // Use min(definite_height, max-block-size) as balance upper bound.
-            let max_h = balance_max_height.map_or(h, |m| h.min(m));
-            let (frags, col_height) = fill_columns_balanced(dom, children, env, Some(max_h));
-            (frags, col_height.min(h))
-        }
-        // Auto height → always balance (CSS Multi-column L1 §7)
-        (None, _) => fill_columns_balanced(dom, children, env, balance_max_height),
+        None => fill_columns_balanced(dom, children, env, height.limit),
     };
     // Not in a probe of a box around this container: the next layout that is not a probe has
     // the last word. The probes of the balanced fill do not come here.

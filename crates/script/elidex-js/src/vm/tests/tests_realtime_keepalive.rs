@@ -93,7 +93,7 @@ fn buffer_sse_no_tick(vm: &Vm, conn_id: u64, ev: SseEvent) {
 
 /// Inject a WS event and drive `tick_network` with a GC armed to fire during
 /// the FIRST object allocation of the dispatch — i.e. INSIDE the event-object
-/// build (`create_fresh_event_object`), which runs AFTER the connection-state
+/// build (`typed_event`), which runs AFTER the connection-state
 /// transition but BEFORE the handler fires. This is the Codex R3
 /// dispatch-window: the target is rooted there only by the keepalive predicate,
 /// whose new-state tier can exclude the servicing listener. The
@@ -617,7 +617,7 @@ fn teardown_document_force_closes_even_listener_held_connection() {
 // The keepalive predicate samples the connection's INSTANTANEOUS
 // post-transition readyState. During the dispatch window —
 // `dispatch_realtime_event` has transitioned the side-table state, and the
-// event object is being allocated (`create_fresh_event_object` →
+// event object is being allocated (`typed_event` →
 // `alloc_object`) — the target wrapper is rooted by NOTHING except the
 // predicate, whose tier for the NEW state can exclude the listener the
 // in-flight task will service. An allocation-triggered GC there (real:

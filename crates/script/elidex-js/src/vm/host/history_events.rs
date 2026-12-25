@@ -27,10 +27,11 @@
 
 #![cfg(feature = "engine")]
 
+use crate::vm::event_state::EventInterface;
 use elidex_ecs::Entity;
 
 use super::super::host_data::HostData;
-use super::super::value::{JsValue, PropertyValue, StringId};
+use super::super::value::{JsValue, StringId};
 use super::super::VmInner;
 use super::events::EventInit;
 use super::pending_tasks::PendingTask;
@@ -119,17 +120,13 @@ impl VmInner {
         // Read the (immutable) fire inputs into locals first, so the subsequent
         // `&mut self` fire borrow does not overlap the field reads.
         let type_sid = self.well_known.popstate_event_type;
-        let shape = self
-            .precomputed_event_shapes
-            .as_ref()
-            .expect("precomputed_event_shapes built during VM init")
-            .pop_state_event;
+        let interface = EventInterface::PopState;
         self.fire_global_event(
             window_entity,
             type_sid,
             HISTORY_EVENT_INIT,
-            shape,
-            vec![PropertyValue::Data(state)],
+            interface,
+            crate::vm::event_state::EventData::PopState(state),
         );
     }
 }
@@ -154,16 +151,17 @@ pub(super) fn dispatch_hashchange_task(
         return;
     };
     let type_sid = vm.well_known.hashchange_event_type;
-    let shape = vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes built during VM init")
-        .hash_change;
-    // Slot order matches `event_shapes.rs::hash_change` + the constructor:
-    // `oldURL`, then `newURL`.
-    let payload = vec![
-        PropertyValue::Data(JsValue::String(old_url_sid)),
-        PropertyValue::Data(JsValue::String(new_url_sid)),
-    ];
-    vm.fire_global_event(window_entity, type_sid, HISTORY_EVENT_INIT, shape, payload);
+    let interface = EventInterface::HashChange;
+    let payload =
+        crate::vm::event_state::EventData::HashChange(elidex_plugin::HashChangeEventData {
+            old_url: old_url_sid,
+            new_url: new_url_sid,
+        });
+    vm.fire_global_event(
+        window_entity,
+        type_sid,
+        HISTORY_EVENT_INIT,
+        interface,
+        payload,
+    );
 }

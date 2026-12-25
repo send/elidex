@@ -1,23 +1,18 @@
 //! `DragEvent` constructor + prototype (HTML DnD §6.4).
 //!
 //! `DragEvent.prototype` chains to `MouseEvent.prototype`.  The
-//! constructor accepts a `DragEventInit` dictionary; instances
-//! carry the 13 mouse-event own slots PLUS the `dataTransfer`
-//! own slot (a `DataTransfer?` reference; the IDL coercion accepts
-//! a DataTransfer brand OR null/undefined and throws TypeError on
-//! any other Object value).
+//! constructor retains the validated DataTransfer object in the event.
 
 #![cfg(feature = "engine")]
 
-use super::super::super::value::{
-    JsValue, NativeContext, ObjectKind, PropertyKey, PropertyValue, VmError,
-};
+use super::super::super::value::{JsValue, NativeContext, ObjectKind, PropertyKey, VmError};
 use super::super::super::VmInner;
 use super::super::events::type_arg;
 use super::super::events_ui::{
     opts_object_id, parse_mouse_event_members, parse_ui_event_init, register_descendant,
     MouseEventMembers,
 };
+use crate::vm::event_state::EventInterface;
 
 pub(in crate::vm) fn register_drag_event_global(vm: &mut VmInner) {
     register_descendant(
@@ -26,7 +21,10 @@ pub(in crate::vm) fn register_drag_event_global(vm: &mut VmInner) {
         "DragEvent",
         native_drag_event_constructor,
         vm.well_known.drag_event_global,
-        |vm, id| vm.drag_event_prototype = Some(id),
+        |vm, id| {
+            vm.drag_event_prototype = Some(id);
+            super::super::event_attributes::install_drag(vm, id);
+        },
     );
 }
 
@@ -42,8 +40,10 @@ fn native_drag_event_constructor(
     let opts_id = opts_object_id(init_arg);
     let MouseEventMembers {
         related_target,
-        mut slots,
+        base,
     } = parse_mouse_event_members(ctx, opts_id)?;
+    let mut root = ctx.vm.push_temp_root(related_target);
+    let ctx = &mut NativeContext::new_call(&mut root);
     // `dataTransfer: DataTransfer? = null` — IDL coercion accepts
     // DataTransfer brand OR null/undefined; any other Object throws
     // TypeError per WebIDL §3.2.15 interface-type coercion.
@@ -54,23 +54,17 @@ fn native_drag_event_constructor(
     } else {
         JsValue::Null
     };
-    slots.push(PropertyValue::Data(dt_val));
 
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .drag_event_constructed;
-    let mut g0 = ctx.vm.push_temp_root(related_target);
-    let mut g = g0.push_temp_root(dt_val);
-    let drag_proto = g
-        .drag_event_prototype
-        .expect("DragEvent.prototype must be registered before ctor");
-    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, drag_proto, slots, mode);
-    g.seed_related_target(id, related_target);
+    let interface = EventInterface::Drag;
+    let mut g = ctx.vm.push_temp_root(dt_val);
+    let id = g.build_ui_event_instance(this, type_sid, ui, interface, mode);
+    g.seed_mouse(
+        id,
+        base,
+        crate::vm::event_state::MouseExtra::Drag(dt_val),
+        related_target,
+    );
     drop(g);
-    drop(g0);
     Ok(JsValue::Object(id))
 }
 

@@ -134,17 +134,7 @@ pub(crate) enum CorsOutcome {
 /// `is_redirect_tainted` is the broker's accumulated tainted
 /// flag — see [`elidex_net::Response::is_redirect_tainted`].
 ///
-/// `credentialed_network` is the broker's authoritative answer to
-/// "did the **final-hop** request carry credentials?" — see
-/// [`elidex_net::Response::credentialed_network`].  Drives the
-/// §4.10 strict-credentialed CORS rules (`ACAO: *` rejected,
-/// `ACAC: true` required) so that an `Include`-mode fetch that
-/// was downgraded to `SameOrigin` on a cross-origin redirect
-/// does not mis-apply those rules even though the actual
-/// redirected request was sent without credentials (Copilot R2
-/// PR-cors-redirect-preflight).  Replaces the previous
-/// dispatch-time `request_credentials == Include` derivation
-/// which ignored the §4.4 step 14.5 redirect downgrade.
+/// `check_include` reflects the original credentials mode (Fetch §4.10).
 ///
 /// The initiator origin is threaded through verbatim from
 /// `fetch_request_origin` (never coerced to `None` for a
@@ -162,7 +152,7 @@ pub(crate) fn classify_response_type(
     response_status: u16,
     response_headers: &[(String, String)],
     is_redirect_tainted: bool,
-    credentialed_network: bool,
+    check_include: bool,
 ) -> CorsOutcome {
     // `manual` redirect mode + 3xx response → OpaqueRedirect
     // regardless of cross-origin status (spec §4.4 "main fetch"
@@ -224,20 +214,7 @@ pub(crate) fn classify_response_type(
             opaque_shape: true,
         }),
         RequestMode::Cors | RequestMode::Navigate => {
-            // WHATWG Fetch §4.10 "CORS check" — the response must
-            // carry an `Access-Control-Allow-Origin` whose value
-            // is `*` or matches the request's origin, and for
-            // credentialed cross-origin requests the additional
-            // `Access-Control-Allow-Credentials: true` rule
-            // applies (`*` rejected).  The strict-credentialed
-            // path fires off the broker's `credentialed_network`
-            // (the authoritative post-redirect value) rather
-            // than the dispatch-time `init.credentials` so a
-            // cross-origin redirect that downgraded `Include` to
-            // `SameOrigin` is correctly classified as non-
-            // credentialed (Copilot R2 PR-cors-redirect-
-            // preflight).
-            if cors_check_passes(source, response_headers, credentialed_network) {
+            if cors_check_passes(source, response_headers, check_include) {
                 CorsOutcome::Ok(CorsClassification {
                     response_type: ResponseType::Cors,
                     opaque_shape: false,
@@ -253,10 +230,9 @@ pub(crate) fn classify_response_type(
 fn cors_check_passes(
     source: &SecurityOrigin,
     response_headers: &[(String, String)],
-    credentialed_network: bool,
+    check_include: bool,
 ) -> bool {
-    elidex_net::cors::cors_check(&source.serialize(), response_headers, credentialed_network)
-        .is_ok()
+    elidex_net::cors::cors_check(&source.serialize(), response_headers, check_include).is_ok()
 }
 
 #[cfg(test)]
@@ -711,24 +687,11 @@ mod tests {
         assert!(matches!(out, CorsOutcome::NetworkError));
     }
 
-    /// PR-cors-redirect-preflight Copilot R2: an `Include`-mode
-    /// fetch that crossed origin and got downgraded to
-    /// `SameOrigin` (broker-side) must NOT apply the strict-
-    /// credentialed CORS rules at the classifier (Copilot R2):
-    /// the actual final-hop request was sent without
-    /// credentials, so `ACAO: *` is permitted again and the
-    /// `ACAC: true` requirement is dropped.  Without the
-    /// `credentialed_network: false` from the broker, the
-    /// classifier would still reject the response.
     #[test]
-    fn downgraded_include_chain_accepts_wildcard_acao() {
+    fn fetch_redirect_include_acao() {
         let source = origin("http://example.com/page");
         let target = url("http://other.com/api");
         let headers = vec![("access-control-allow-origin".to_string(), "*".to_string())];
-        // Even though `init.credentials = Include` would normally
-        // reject `ACAO: *`, the broker downgraded the chain so
-        // the network actually went out without credentials —
-        // `credentialed_network = false`.  Wildcard must pass.
         let out = classify_response_type(
             Some(&source),
             &target,
@@ -738,15 +701,9 @@ mod tests {
             200,
             &headers,
             true,
-            false,
+            true,
         );
-        assert!(matches!(
-            out,
-            CorsOutcome::Ok(CorsClassification {
-                response_type: ResponseType::Cors,
-                opaque_shape: false
-            })
-        ));
+        assert!(matches!(out, CorsOutcome::NetworkError));
     }
 
     /// PR-cors-redirect-preflight regression: a tainted chain

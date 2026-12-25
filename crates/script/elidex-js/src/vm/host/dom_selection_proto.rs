@@ -54,6 +54,7 @@
 
 #![cfg(feature = "engine")]
 
+use crate::vm::event_state::EventInterface;
 use elidex_dom_api::{RangeId, SelectionDirection, SelectionError, SelectionState, SelectionType};
 use elidex_ecs::Entity;
 
@@ -688,16 +689,12 @@ pub(in crate::vm) fn dispatch_selectionchange_if_pending(vm: &mut VmInner) -> bo
 
     // Build a minimal Event (selectionchange is non-bubbling,
     // non-cancelable, no payload per spec).
-    let layout = vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("registered Event")
-        .core;
+    let interface = EventInterface::Event;
     let event_id = vm.ua_event(
         type_sid,
         super::events::EventInit::default(),
-        layout,
-        Vec::new(),
+        interface,
+        crate::vm::event_state::EventData::None,
     );
     let mut g = vm.push_temp_root(JsValue::Object(event_id));
     g.dispatched_events.insert(event_id);

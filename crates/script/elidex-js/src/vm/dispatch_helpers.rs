@@ -7,40 +7,20 @@ use num_bigint::BigInt;
 use crate::bytecode::compiled::Constant;
 
 use super::coerce::to_number;
+use super::coerce_ops::to_numeric;
 use super::value::{FuncId, JsValue, StringId, VmError};
 use super::VmInner;
 
-/// Parse a BigInt literal string that may have an optional sign and
-/// 0x/0b/0o prefix (e.g., "-0xFF", "+0b101").
-pub(super) fn parse_bigint_literal(s: &str) -> Option<BigInt> {
-    let (negative, magnitude) = if let Some(rest) = s.strip_prefix('-') {
-        (true, rest)
-    } else if let Some(rest) = s.strip_prefix('+') {
-        (false, rest)
-    } else {
-        (false, s)
+/// The value of a BigInt literal, from the text the lexer keeps for a bytecode
+/// constant: no `n`, no separators and no sign (unary `-` is an operator).
+fn parse_bigint_literal(s: &str) -> Option<BigInt> {
+    let (radix, digits) = match s.as_bytes() {
+        [b'0', b'x' | b'X', ..] => (16, &s[2..]),
+        [b'0', b'o' | b'O', ..] => (8, &s[2..]),
+        [b'0', b'b' | b'B', ..] => (2, &s[2..]),
+        _ => (10, s),
     };
-
-    let value = if let Some(hex) = magnitude
-        .strip_prefix("0x")
-        .or_else(|| magnitude.strip_prefix("0X"))
-    {
-        BigInt::parse_bytes(hex.as_bytes(), 16)
-    } else if let Some(bin) = magnitude
-        .strip_prefix("0b")
-        .or_else(|| magnitude.strip_prefix("0B"))
-    {
-        BigInt::parse_bytes(bin.as_bytes(), 2)
-    } else if let Some(oct) = magnitude
-        .strip_prefix("0o")
-        .or_else(|| magnitude.strip_prefix("0O"))
-    {
-        BigInt::parse_bytes(oct.as_bytes(), 8)
-    } else {
-        magnitude.parse::<BigInt>().ok()
-    }?;
-
-    Some(if negative { -value } else { value })
+    BigInt::parse_bytes(digits.as_bytes(), radix)
 }
 
 // ---------------------------------------------------------------------------
@@ -204,7 +184,8 @@ impl VmInner {
 // - `op_pop_under` can fail *only* by breaking a stack invariant, so its arm
 //   propagates with `?` and leaves `run()` by the hard path — the same exit
 //   `Op::Swap` has always taken inline for the identical condition.
-// - `op_get_elem_ref` / `op_inc_dec_elem` / `op_throw_type_error` can also
+// - `op_get_elem_ref` / `op_inc_dec_prop` / `op_inc_dec_elem` /
+//   `op_throw_type_error` can also
 //   raise a JS-level error, so their arms hand everything to `throw_error` and
 //   handler search works normally.  That leaves their (unreachable-by-
 //   construction) invariant guards catchable, which is what every pre-existing
@@ -284,7 +265,29 @@ impl VmInner {
         }
     }
 
-    /// `Op::IncElem` / `Op::DecElem` — `[object key -- number]`, plus a `prefix`
+    /// `Op::IncProp` / `Op::DecProp` — `[object -- numeric]`, plus the name and
+    /// `prefix` operands read from the bytecode.
+    ///
+    /// GetValue, ToNumeric and the step, then PutValue (§13.4.2.1–§13.4.5.1).
+    /// PutValue (§6.2.5.6 step 3) applies to a primitive base too, and is where
+    /// its TypeError comes from.
+    pub(super) fn op_inc_dec_prop(
+        &mut self,
+        func_id: FuncId,
+        increment: bool,
+    ) -> Result<(), VmError> {
+        let name_idx = self.read_u32_op();
+        let prefix = self.read_u8_op() != 0;
+        let name = self.constant_to_string_id(func_id, name_idx)?;
+        let obj = self.pop()?;
+        let value = self.get_property_val(obj, name)?;
+        let (old, new) = self.update_numeric(value, increment)?;
+        self.set_property_val(obj, name, new)?;
+        self.stack.push(if prefix { new } else { old });
+        Ok(())
+    }
+
+    /// `Op::IncElem` / `Op::DecElem` — `[object key -- numeric]`, plus a `prefix`
     /// operand byte read from the bytecode.
     ///
     /// `o[k]++` evaluates its reference once (§13.4.2.1 step 1) and reuses it
@@ -297,7 +300,7 @@ impl VmInner {
     /// sharing its [`Self::get_element_keeping_key`].
     ///
     /// ⚠ Unlike `Op::GetElemRef` this arm **pops** its operands, so `obj` spends
-    /// the key conversion and the `to_number` of the old value in a Rust local
+    /// the key conversion and the `ToNumeric` of the old value in a Rust local
     /// that `gc/roots.rs` does not walk, and the `set_element` below writes
     /// through it.  That is merge-base behaviour, unchanged by this slice and
     /// shared with roughly twenty other arms; the boundary was drawn there
@@ -311,20 +314,13 @@ impl VmInner {
         let raw_key = self.pop()?;
         let obj = self.pop()?;
         let (key, old) = self.get_element_keeping_key(obj, raw_key)?;
-        let old_num = to_number(self, old)?;
-        let new_num = if increment {
-            old_num + 1.0
-        } else {
-            old_num - 1.0
-        };
-        self.set_element(obj, key, JsValue::Number(new_num))?;
-        self.stack
-            .push(JsValue::Number(if prefix { new_num } else { old_num }));
+        let (old, new) = self.update_numeric(old, increment)?;
+        self.set_element(obj, key, new)?;
+        self.stack.push(if prefix { new } else { old });
         Ok(())
     }
 
-    /// ECMA-262 §7.1.3 and §13.4.2.1–§13.4.5.1. A BigInt result of
-    /// ToPrimitive must bypass ToNumber, including when the input was boxed.
+    /// ToNumeric and the step of §13.4.2.1–§13.4.5.1.
     /// Returns the converted old value, which a postfix operator answers with,
     /// and the new one.
     pub(super) fn update_numeric(
@@ -332,13 +328,14 @@ impl VmInner {
         value: JsValue,
         increment: bool,
     ) -> Result<(JsValue, JsValue), VmError> {
-        let primitive = self.to_primitive(value, "number")?;
-        if let JsValue::BigInt(id) = primitive {
+        let numeric = to_numeric(self, value)?;
+        if let JsValue::BigInt(id) = numeric {
             let old = self.bigints.get(id);
             let new = if increment { old + 1_u8 } else { old - 1_u8 };
-            return Ok((primitive, JsValue::BigInt(self.bigints.alloc(new))));
+            return Ok((numeric, JsValue::BigInt(self.bigints.alloc(new))));
         }
-        let old = to_number(self, primitive)?;
+        // A Number, which ToNumber returns as it is.
+        let old = to_number(self, numeric)?;
         let new = if increment { old + 1.0 } else { old - 1.0 };
         Ok((JsValue::Number(old), JsValue::Number(new)))
     }

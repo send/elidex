@@ -33,6 +33,13 @@ pub(super) enum SseConnectResult {
     Redirect(String),
 }
 
+#[derive(Clone, Copy, Default)]
+struct StreamCors<'a> {
+    origin: Option<&'a str>,
+    with_credentials: bool,
+    tainted: bool,
+}
+
 /// Maximum number of HTTP redirects to follow (matches elidex-net redirect.rs).
 const MAX_SSE_REDIRECTS: u32 = 20;
 
@@ -44,7 +51,7 @@ const MAX_SSE_REDIRECTS: u32 = 20;
 /// response body for incremental line-by-line reading.
 ///
 /// If `origin` is `Some`, an `Origin` header is sent and CORS validation is
-/// performed on the final (non-redirect) response.
+/// performed on cors-tainted redirects and on the final response.
 ///
 /// Returns `(reader, final_url)` where `final_url` is the URL that produced the
 /// 200 OK + `text/event-stream` response (i.e. the URL after all HTTP 3xx
@@ -58,6 +65,11 @@ pub(super) async fn connect_sse_stream(
     with_credentials: bool,
 ) -> Result<(BufReader<Box<dyn AsyncReadWrite>>, url::Url), SseConnectError> {
     let mut current_url = url.clone();
+    let mut cors = StreamCors {
+        origin,
+        with_credentials,
+        tainted: false,
+    };
 
     for _ in 0..MAX_SSE_REDIRECTS {
         // Keep cookie selection within the initial origin for this connection.
@@ -65,8 +77,9 @@ pub(super) async fn connect_sse_stream(
         if current_url.origin() != url.origin() {
             jar = None;
         }
-        let reader =
-            connect_sse_single(&current_url, last_event_id, jar, origin, with_credentials).await?;
+        // Fetch §4.1 retains cors response tainting across redirects.
+        cors.tainted |= origin.is_some_and(|o| o != current_url.origin().ascii_serialization());
+        let reader = connect_sse_single(&current_url, last_event_id, jar, cors).await?;
         match reader {
             SseConnectResult::Connected(reader) => return Ok((reader, current_url.clone())),
             SseConnectResult::Redirect(location) => {
@@ -105,8 +118,7 @@ async fn connect_sse_single(
     url: &url::Url,
     last_event_id: &str,
     jar: Option<&crate::CookieJar>,
-    origin: Option<&str>,
-    with_credentials: bool,
+    cors: StreamCors<'_>,
 ) -> Result<SseConnectResult, SseConnectError> {
     let host = url
         .host_str()
@@ -119,9 +131,9 @@ async fn connect_sse_single(
     if let Some(value) = jar.and_then(|jar| jar.cookie_header_for_url(url)) {
         headers.push(("Cookie".to_owned(), value));
     }
-    let req_buf = build_sse_request(url, host, &headers, origin);
+    let req_buf = build_sse_request(url, host, &headers, cors.origin);
     // Send HTTP request and validate response (shared for TLS and plain TCP).
-    send_and_validate_sse(stream, &req_buf, origin, with_credentials).await
+    send_and_validate_sse(stream, &req_buf, cors).await
 }
 
 async fn open_stream(
@@ -174,8 +186,7 @@ async fn open_stream(
 async fn send_and_validate_sse(
     mut stream: Box<dyn AsyncReadWrite>,
     req_buf: &str,
-    origin: Option<&str>,
-    with_credentials: bool,
+    cors: StreamCors<'_>,
 ) -> Result<SseConnectResult, SseConnectError> {
     stream.write_all(req_buf.as_bytes()).await.map_err(|e| {
         SseConnectError::Recoverable(format!("SSE: failed to send HTTP request: {e}"))
@@ -189,7 +200,7 @@ async fn send_and_validate_sse(
     // and body streaming. Avoids double-buffering (BufReader<BufReader<Stream>>)
     // which would cause data loss from the inner buffer being invisible to the outer.
     let mut reader = BufReader::with_capacity(65536, stream);
-    match validate_sse_response(&mut reader, origin, with_credentials).await? {
+    match validate_sse_response(&mut reader, cors).await? {
         SseResponseResult::Ok => Ok(SseConnectResult::Connected(reader)),
         SseResponseResult::Redirect(loc) => Ok(SseConnectResult::Redirect(loc)),
     }
@@ -248,19 +259,23 @@ async fn read_sse_fields<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut tokio::io::Take<R>,
 ) -> Result<String, SseConnectError> {
     let mut fields = String::new();
-    let mut physical = String::new();
+    let mut physical = Vec::new();
     loop {
         physical.clear();
-        reader.read_line(&mut physical).await.map_err(|e| {
+        // HTML §9.2 EventSource step 15.2. A read may end mid-character.
+        reader.read_until(b'\n', &mut physical).await.map_err(|e| {
             SseConnectError::Recoverable(format!("SSE: failed to read header: {e}"))
         })?;
-        let Some(line) = physical.strip_suffix('\n') else {
+        let Some(line) = physical.strip_suffix(b"\n") else {
             return Err(if reader.limit() == 0 {
                 SseConnectError::Fatal("SSE: response head too large".into())
             } else {
                 SseConnectError::Recoverable("SSE: incomplete response head".into())
             });
         };
+        // Elidex treats an undecodable complete field as futile to retry.
+        let line = std::str::from_utf8(line)
+            .map_err(|e| SseConnectError::Fatal(format!("SSE: invalid header: {e}")))?;
         let line = line.strip_suffix('\r').unwrap_or(line);
         if line.is_empty() {
             break;
@@ -290,8 +305,7 @@ async fn read_sse_fields<R: tokio::io::AsyncBufRead + Unpin>(
 /// With a sent origin, apply Fetch §4.10 to the event stream response.
 async fn validate_sse_response<R: AsyncRead + Unpin>(
     reader: &mut BufReader<R>,
-    origin: Option<&str>,
-    with_credentials: bool,
+    cors: StreamCors<'_>,
 ) -> Result<SseResponseResult, SseConnectError> {
     let mut reader = reader.take(MAX_SSE_HEAD_BYTES);
     // Read the response status line (I/O error → recoverable).
@@ -339,7 +353,15 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
         }
     }
 
-    // Handle redirects.
+    // Fetch §4.4 step 4.4 precedes redirect handling. Elidex retains
+    // its final-response check for every stream with a sent origin.
+    if let Some(sent_origin) = cors.origin.filter(|_| !is_redirect || cors.tainted) {
+        // HTML §9.2 EventSource constructor step 15.2 permits failing
+        // when retry is futile. Elidex applies this to CORS failure.
+        crate::cors::cors_check(sent_origin, &cors_headers, cors.with_credentials)
+            .map_err(|error| SseConnectError::Fatal(error.message))?;
+    }
+
     if is_redirect {
         if let Some(loc) = location {
             return Ok(SseResponseResult::Redirect(loc));
@@ -349,6 +371,7 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
         )));
     }
 
+    // HTML §9.2 EventSource constructor step 15.3.
     if status != 200 {
         return Err(SseConnectError::Fatal(format!(
             "SSE: HTTP {status} (expected 200)"
@@ -359,11 +382,6 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
         return Err(SseConnectError::Fatal(
             "SSE: response Content-Type is not text/event-stream".to_string(),
         ));
-    }
-
-    if let Some(sent_origin) = origin {
-        crate::cors::cors_check(sent_origin, &cors_headers, with_credentials)
-            .map_err(|error| SseConnectError::Fatal(error.message))?;
     }
 
     Ok(SseResponseResult::Ok)
@@ -396,8 +414,11 @@ mod tests {
             format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n{fields}\r\n\r\n");
         validate_sse_response(
             &mut BufReader::new(response.as_bytes()),
-            Some("https://example.com"),
-            include,
+            StreamCors {
+                origin: Some("https://example.com"),
+                with_credentials: include,
+                tainted: true,
+            },
         )
         .await
     }
@@ -473,12 +494,20 @@ mod tests {
         response.push_str(&"z".repeat(64 * 1024 - response.len() - 4));
         response.push_str("\r\n\r\n");
         assert!(matches!(
-            validate_sse_response(&mut BufReader::new(response.as_bytes()), None, false).await,
+            validate_sse_response(
+                &mut BufReader::new(response.as_bytes()),
+                StreamCors::default()
+            )
+            .await,
             Ok(SseResponseResult::Ok)
         ));
         response.insert(response.len() - 4, 'z');
         assert!(matches!(
-            validate_sse_response(&mut BufReader::new(response.as_bytes()), None, false).await,
+            validate_sse_response(
+                &mut BufReader::new(response.as_bytes()),
+                StreamCors::default()
+            )
+            .await,
             Err(SseConnectError::Fatal(_))
         ));
     }
@@ -523,5 +552,53 @@ mod tests {
         let req = build_sse_request(&url, "example.com", &headers, None);
         assert!(req.contains("Last-Event-ID: 42X-Injected: yes\r\n"));
         assert!(!req.contains("Last-Event-ID: 42\r\nX-Injected: yes\r\n"));
+    }
+    #[tokio::test]
+    async fn fetch_redirect_event_source() {
+        let first = url::Url::parse("https://first.sse-wire.test/start").unwrap();
+        let next = url::Url::parse("https://next.sse-wire.test/end").unwrap();
+        let mut a = crate::sse::test_io::register(&first);
+        let mut b = crate::sse::test_io::register(&next);
+        a.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {next}\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        b.write_all(b"HTTP/1.1 204 No Content\r\n\r\n")
+            .await
+            .unwrap();
+        let mut handle = crate::sse::spawn_sse_thread(
+            first,
+            None,
+            None,
+            Some("https://example.test".into()),
+            false,
+        );
+        let result = handle
+            .event_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        let unused = crate::sse::test_io::remove(&next);
+        assert!(matches!(result, crate::sse::SseEvent::FatalError(_)));
+        handle.thread.take().unwrap().join().unwrap();
+        assert!(handle.event_rx.is_empty());
+        assert!(unused.is_some());
+    }
+
+    #[tokio::test]
+    async fn fetch_redirect_event_source_fields() {
+        let mut bad = BufReader::new(&b"Name: \xff\r\n\r\n"[..]).take(MAX_SSE_HEAD_BYTES);
+        assert!(matches!(
+            read_sse_fields(&mut bad).await,
+            Err(SseConnectError::Fatal(_))
+        ));
+        let mut partial = BufReader::new(&b"X-Label: \xe3"[..]).take(MAX_SSE_HEAD_BYTES);
+        assert!(matches!(
+            read_sse_fields(&mut partial).await,
+            Err(SseConnectError::Recoverable(_))
+        ));
+        let mut eof = BufReader::new(&b"Name: value"[..]).take(MAX_SSE_HEAD_BYTES);
+        assert!(matches!(
+            read_sse_fields(&mut eof).await,
+            Err(SseConnectError::Recoverable(_))
+        ));
     }
 }

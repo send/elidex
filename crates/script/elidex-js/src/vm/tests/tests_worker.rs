@@ -373,7 +373,6 @@ pub(super) fn js_response(url: &str, content_type: &str, body: &'static [u8]) ->
         version: HttpVersion::H1,
         url_list: vec![parsed],
         is_redirect_tainted: false,
-        credentialed_network: false,
     }
 }
 
@@ -502,6 +501,30 @@ fn import_scripts_failed_fetch_throws_network_error_without_url() {
              catch (e) { e instanceof DOMException && e.name === 'NetworkError' && e.code === 19 \
                          && !e.message.includes('other.example') }"
         ));
+    });
+}
+
+#[test]
+fn fetch_redirect_import_scripts_sequence_request_shape() {
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        let base = Url::parse(WORKER_URL).unwrap();
+        let first = base.join("first.js").unwrap();
+        let next = base.join("next.js").unwrap();
+        let response = js_response(
+            next.as_str(),
+            "application/javascript",
+            b"globalThis.ran = true;",
+        );
+        let handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+            (first.clone(), Err("network error".into())),
+            (next, Ok(response)),
+        ]));
+        vm.install_network_handle(handle.clone());
+        assert!(eval_bool_on(vm, "try { importScripts('first.js','next.js'); false } catch(e) { e.name === 'NetworkError' && !globalThis.ran }"));
+        let requests = handle.drain_recorded_requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].url, first);
+        assert_eq!(requests[0].mode, elidex_net::RequestMode::SameOrigin);
     });
 }
 
@@ -889,5 +912,26 @@ fn handler_return_worker_global_error_uses_five_arguments_and_true_cancels() {
             !self.dispatchEvent(e) && seen && e.defaultPrevented
         "
         ));
+    });
+}
+
+#[test]
+fn deactivate_worker_handler_preserves_object_then_appends_new_listener() {
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        vm.eval(
+            r"
+            globalThis.log = '';
+            const obj = {get handleEvent() { log += 'x'; }};
+            self.onmessage = obj;
+            self.addEventListener('message', () => { log += 'a'; });
+        ",
+        )
+        .unwrap();
+        assert!(eval_bool_on(vm, "self.onmessage === obj"));
+        vm.inner.dispatch_worker_message("null", "");
+        vm.eval("self.onmessage = null; self.onmessage = () => { log += 'b'; };")
+            .unwrap();
+        vm.inner.dispatch_worker_message("null", "");
+        assert_eq!(eval_str_on(vm, "log"), "aab");
     });
 }

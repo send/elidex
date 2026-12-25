@@ -86,7 +86,10 @@ pub fn inline_geometry(
         )
     };
     let in_block_flow = is_block_level(style.display)
-        && matches!(input.item_context, ItemContext::NormalFlow)
+        && matches!(
+            input.item_context,
+            ItemContext::NormalFlow | ItemContext::TableCellMeasure
+        )
         && horizontal == input.basis.flow.is_horizontal()
         && !(low_assigned.is_some() && high_assigned.is_some());
     if !in_block_flow || fills {

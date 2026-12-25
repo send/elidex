@@ -21,10 +21,10 @@ use super::super::super::value::{
     VmError,
 };
 use super::super::super::VmInner;
+use super::super::array_buffer::buffer_source_to_vec;
 use super::super::array_buffer::create_array_buffer_from_bytes;
 use super::super::blob::BlobData;
 use super::super::file::FileSideData;
-use super::super::text_encoding::buffer_source_to_vec;
 use elidex_indexeddb::key_convert::{convert_value_to_key, Converted, KeyInput, KeySource};
 use elidex_indexeddb::key_path::{KeyPathValue, ValueKind};
 use elidex_indexeddb::{IdbKey, KeyQuery};
@@ -432,6 +432,9 @@ fn reject_non_json_storable(
         Reject(&'static str),
         Leaf,
     }
+    // The clone can be deeper than the native stack: the serializer does not
+    // recurse, and this walk does.
+    crate::stack_guard::ensure_stack().map_err(|_| VmError::resource_limit())?;
     let id = match value {
         JsValue::Object(id) => id,
         // §5.11 v1 JSON storage: these structured-cloneable PRIMITIVES are not
@@ -576,7 +579,7 @@ pub(super) fn reject_unstorable(ctx: &mut NativeContext<'_>, label: &str) -> VmE
 /// What the clone throws: a getter's exception, or `DataCloneError` for an
 /// unsupported type anywhere in the graph.
 pub(crate) fn clone_for_storage(vm: &mut VmInner, val: JsValue) -> Result<JsValue, VmError> {
-    let clone = super::super::structured_clone::clone_value(vm, val)?;
+    let clone = super::super::serialized_value::structured_clone(vm, val)?;
     vm.stack.push(clone);
     Ok(clone)
 }

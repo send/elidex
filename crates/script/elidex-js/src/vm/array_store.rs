@@ -83,6 +83,15 @@ pub(super) fn fail_next_reservation() {
     FAIL.set(true);
 }
 
+/// Runs `body` with a store limited to `bytes`, on this thread.
+#[cfg(test)]
+pub(super) fn with_byte_limit<R>(bytes: usize, body: impl FnOnce() -> R) -> R {
+    let old = LIMIT.replace(bytes);
+    let result = body();
+    LIMIT.set(old);
+    result
+}
+
 pub(super) fn before_reserve() -> Result<(), VmError> {
     #[cfg(test)]
     if FAIL.replace(false) {

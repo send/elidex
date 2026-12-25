@@ -23,6 +23,10 @@ impl VmInner {
     /// Run a full GC cycle: mark, sweep, invalidate ICs.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn collect_garbage(&mut self) {
+        #[cfg(feature = "engine")]
+        if let Some(host) = self.host_data.as_deref_mut() {
+            host.retire_removed_handlers();
+        }
         // 1. Resize and clear mark bit-vectors.
         resize_marks(&mut self.gc_object_marks, self.objects.len());
         resize_marks(&mut self.gc_upvalue_marks, self.upvalues.len());
@@ -509,12 +513,9 @@ impl VmInner {
                 // closes every batch, not only a navigation — so clearing would
                 // break `[SameObject]` + drop VisualViewport listeners across
                 // batches, Codex R4-B); this explicit root keeps them alive while
-                // cached. Cross-DOM identity reset on a real navigation is
-                // world-id's job (`#11-wrapper-cache-cross-dom-discriminator`).
-                // ⚠ SUPERSEDED 2026-06-30: world_id retracted → agent-scoped
-                // EcsDom World (PR #434
-                // docs/plans/2026-06-agent-scoped-ecsdom-world.md §6); interim
-                // form unchanged until B1.
+                // cached. The document continues from bracket to bracket; a new
+                // document in another World has a new `Vm` (the
+                // wrapper-lifetime taxonomy in `vm/lifecycle.rs`).
                 #[cfg(feature = "engine")]
                 self.screen_prototype,
                 #[cfg(not(feature = "engine"))]

@@ -17,22 +17,18 @@
 //! preserves that by construction — one identity per [`WrapperKey`].
 //!
 //! Store residence is **per-VM `HostData`**, cleared on `Vm::unbind`, NOT an
-//! ECS component: the value is a per-VM JS wrapper [`ObjectId`] that aliases
-//! across DOMs if hosted on the entity (an `EcsDom` shares its entity-index
-//! space across VMs and rebinds — lesson #195). Migration to a per-entity
-//! `WrapperRefs` component is deferred to `#11-wrapper-identity-component-migration`,
-//! gated on the `world_id` discriminator; this seam keeps the store stable
-//! behind the API so that later swap touches no call sites.
-//!
-//! **⚠ SUPERSEDED (2026-06-30, PR #434
-//! `docs/plans/2026-06-agent-scoped-ecsdom-world.md`)**: the `world_id` gate is
-//! retracted. Under the **agent-scoped `EcsDom` World** (1 agent = 1 World = 1
-//! Vm) the cross-DOM aliasing above is unconstructable, so the migration is safe
-//! without `world_id` — but the component must keep this store's full
-//! `WrapperKey { owner, kind, subkey }` **plus a realm axis** (one Vm hosts
-//! multiple Window realms; collapsing to `(entity, realm)` would collide an
-//! element's multiple wrapper kinds — see that decision §5 req 6/7). This
-//! per-VM `HostData` residence stays the sanctioned interim form until B1.
+//! ECS component: the value is a per-VM JS wrapper [`ObjectId`], which means
+//! nothing to another Vm that shares the `EcsDom`. A `Vm` is refused at a bind
+//! to a second World (`WorldBinding`), so the entity bits in a key keep their
+//! meaning for its whole life. Migration to a per-entity `WrapperRefs`
+//! component (`#11-wrapper-identity-component-migration`) waits for the
+//! **agent-scoped `EcsDom` World** (B1,
+//! `docs/plans/2026-06-agent-scoped-ecsdom-world.md`), and must keep this
+//! store's full `WrapperKey { owner, kind, subkey }` **plus a realm axis**
+//! (one Vm hosts multiple Window realms; collapsing to `(entity, realm)` would
+//! collide an element's multiple wrapper kinds — see that decision §5 req
+//! 6/7). This per-VM `HostData` residence stays the sanctioned interim form
+//! until B1.
 
 use super::value::{ObjectId, StringId};
 use elidex_ecs::Entity;

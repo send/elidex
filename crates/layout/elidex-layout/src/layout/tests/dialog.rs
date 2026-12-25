@@ -33,12 +33,14 @@ fn ua_dialog_only_open_has_a_box_and_short_text_stays_narrow() {
 
     assert!(content_extent(&dom).height > closed.height);
 
-    // Layout can retain old components. The visible tree must skip them.
     dom.remove_attribute(dialog, "open");
     layout(&mut dom);
     assert_eq!(
         dom.world().get::<&ComputedStyle>(dialog).unwrap().display,
         Display::None
     );
+    for node in [dialog, child] {
+        assert!(dom.world().get::<&LayoutBox>(node).is_err());
+    }
     assert_eq!(content_extent(&dom), closed);
 }

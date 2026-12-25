@@ -25,6 +25,7 @@ mod fragmentation;
 mod grid_alignment;
 mod grid_block_size;
 mod intrinsic_pr1;
+mod known_height;
 mod multicol_columns;
 mod multicol_fit;
 mod multicol_zero_height;
@@ -34,6 +35,7 @@ mod provenance;
 mod references;
 mod row_flex_height;
 mod table_fixup;
+mod table_row_heights;
 
 pub(super) use containing_flow::record as record_given_flow;
 

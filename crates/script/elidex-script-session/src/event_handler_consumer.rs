@@ -46,7 +46,9 @@
 //! introduce a new `elidex-form → elidex-script-session` dependency
 //! edge. It is the first `MutationDispatcher` impl in this crate.
 
+use crate::ListenerId;
 use elidex_ecs::{EcsDom, Entity, MutationEvent};
+use std::sync::{Arc, Mutex};
 
 use crate::event_handler_processing::{
     clear_inline_handler, event_handler_attr_lookup, is_event_handler_content_attribute_of,
@@ -332,8 +334,20 @@ pub fn event_handler_attr_spec_level(name: &str) -> elidex_plugin::WebApiSpecLev
     }
 }
 
+/// Engine half of the bind-time pair. The consumer can remove an ECS
+/// listener synchronously, but only the engine owns its JS value.
+#[derive(Default)]
+pub struct HandlerRemovals(Arc<Mutex<Vec<ListenerId>>>);
+
+impl HandlerRemovals {
+    /// Take removed IDs without holding a lock while retiring engine roots.
+    pub fn take(&mut self) -> Vec<ListenerId> {
+        std::mem::take(&mut *self.0.lock().expect("handler removals mutex poisoned"))
+    }
+}
+
 /// Inline event-handler content-attribute consumer. Per-entity handler state lives
-/// in the [`EventListeners`](crate::EventListeners) ECS component; the struct itself carries only the
+/// in the [`EventListeners`](crate::EventListeners) ECS component; the consumer carries removal notices and the
 /// session's [`SpecLevelPolicy`](elidex_plugin::SpecLevelPolicy) (immutable, set at
 /// construction).
 ///
@@ -349,6 +363,7 @@ pub fn event_handler_attr_spec_level(name: &str) -> elidex_plugin::WebApiSpecLev
 /// before this change.
 #[derive(Default)]
 pub struct EventHandlerAttributeConsumer {
+    removed: Option<Arc<Mutex<Vec<ListenerId>>>>,
     policy: elidex_plugin::SpecLevelPolicy,
 }
 
@@ -358,7 +373,21 @@ impl EventHandlerAttributeConsumer {
     /// [`EngineMode`](elidex_plugin::EngineMode) (VM-side, at construction).
     #[must_use]
     pub fn with_policy(policy: elidex_plugin::SpecLevelPolicy) -> Self {
-        Self { policy }
+        Self {
+            policy,
+            removed: None,
+        }
+    }
+
+    /// Pair a binding's consumer with the engine that owns the handler values.
+    #[must_use]
+    pub fn new_pair(policy: elidex_plugin::SpecLevelPolicy) -> (HandlerRemovals, Self) {
+        let removals = HandlerRemovals::default();
+        let consumer = Self {
+            policy,
+            removed: Some(Arc::clone(&removals.0)),
+        };
+        (removals, consumer)
     }
 
     /// Bind pass over the bound `document`'s shadow-including tree (umbrella
@@ -388,7 +417,7 @@ impl EventHandlerAttributeConsumer {
             } => {
                 // Only scalar names can match the HTML event handler table.
                 if let Some(name) = name.as_scalar() {
-                    handle_attribute_change(self.policy, node, name, old_value, new_value, dom);
+                    handle_attribute_change(self, node, name, old_value, new_value, dom);
                 }
             }
             MutationEvent::Insert { node, .. } => handle_insert(self.policy, node, dom),
@@ -400,13 +429,14 @@ impl EventHandlerAttributeConsumer {
 /// Arm 1 — dynamic `setAttribute` / `removeAttribute` (WHATWG DOM §4.9
 /// attribute change steps + HTML §8.1.8.1).
 fn handle_attribute_change(
-    policy: elidex_plugin::SpecLevelPolicy,
+    consumer: &EventHandlerAttributeConsumer,
     node: Entity,
     name: &str,
     old_value: Option<&elidex_plugin::DomString>,
     new_value: Option<&elidex_plugin::DomString>,
     dom: &mut EcsDom,
 ) {
+    let policy = consumer.policy;
     let Some((event_type, scope)) = event_handler_attr_lookup(name) else {
         return;
     };
@@ -433,13 +463,16 @@ fn handle_attribute_change(
     let target = resolve_handler_target(node, scope, dom);
     match new_value {
         Some(src) => set_inline_handler(target, &event_type, src.clone(), dom),
-        // Only a genuine content-attribute removal (an attribute that
-        // actually existed) clears the handler. `remove_attribute` fires
-        // unconditionally with `old_value = None` for an absent attribute
-        // (EcsDom DOM §4.3.2 record semantics); such a no-op must NOT
-        // disturb an IDL-set handler (`el.onclick = fn` creates no content
-        // attribute), per WHATWG HTML §8.1.8.1.
-        None if old_value.is_some() => clear_inline_handler(target, &event_type, dom),
+        // An absent content attribute cannot clear an IDL-only value.
+        None if old_value.is_some() => {
+            let id = clear_inline_handler(target, &event_type, dom);
+            if let (Some(id), Some(removed)) = (id, &consumer.removed) {
+                removed
+                    .lock()
+                    .expect("handler removals mutex poisoned")
+                    .push(id);
+            }
+        }
         None => {}
     }
 }

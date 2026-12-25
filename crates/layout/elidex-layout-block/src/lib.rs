@@ -229,14 +229,30 @@ pub enum FitTarget {
     GridArea(Size<Option<f32>>),
 }
 
+/// Where an assigned size comes from.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum SizeOrigin {
+    /// Percentages of the children resolve against it.
+    #[default]
+    Definite,
+    /// The algorithm of the parent set it, not the content: a minimum or maximum that changed the
+    /// size of an absolutely positioned box. The content is laid out in it, but it is no
+    /// reference for percentages.
+    Set,
+    /// The size of the content, handed back: a flex item that is not stretched, an absolutely
+    /// positioned box. It was found without a size on this axis, so it is no space for the
+    /// content: laid out in it, the content could change and no longer fit.
+    Content,
+}
+
 /// Used content dimensions and margins established by the parent formatter.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UsedAssignment {
     /// Independently established physical content axes.
     pub content: Size<Option<f32>>,
     pub fit: FitTarget,
-    /// Whether each assigned content axis is definite for descendant percentages.
-    pub definite_for_percentages: Size<bool>,
+    /// Where the size on each physical content axis comes from, if it is assigned.
+    pub origin: Size<SizeOrigin>,
     /// Used physical margins, measured from the margin-box origin.
     pub margin: EdgeSizes<Option<f32>>,
     /// The physical axes on which the parent applies the box's minimum and maximum itself, so
@@ -256,9 +272,9 @@ impl Default for UsedAssignment {
                 height: None,
             },
             fit: FitTarget::None,
-            definite_for_percentages: Size {
-                width: true,
-                height: true,
+            origin: Size {
+                width: SizeOrigin::Definite,
+                height: SizeOrigin::Definite,
             },
             margin: EdgeSizes::default(),
             limits_by_parent: Size {
@@ -278,6 +294,8 @@ impl Default for UsedAssignment {
 #[derive(Clone, Copy, Debug)]
 pub struct AssignedAxis {
     pub used: Option<f32>,
+    /// The used size, unless it is that of the content ([`SizeOrigin::Content`]).
+    known: Option<f32>,
     reference: Option<f32>,
 }
 
@@ -286,6 +304,16 @@ impl AssignedAxis {
     pub fn reference_or_else(self, fallback: impl FnOnce() -> Option<f32>) -> Option<f32> {
         if self.used.is_some() {
             self.reference
+        } else {
+            fallback()
+        }
+    }
+
+    /// The size that the content is laid out in: the assigned one if it is known, or what the
+    /// box's own sizing rules give when no size was assigned.
+    pub fn known_or_else(self, fallback: impl FnOnce() -> Option<f32>) -> Option<f32> {
+        if self.used.is_some() {
+            self.known
         } else {
             fallback()
         }
@@ -301,16 +329,15 @@ impl UsedAssignment {
             FitTarget::None | FitTarget::FitContent => None,
             FitTarget::ShrinkToFit(fit) | FitTarget::GridArea(fit) => select(fit),
         });
-        let definite = self.definite_for_percentages;
+        let origin = if width {
+            self.origin.width
+        } else {
+            self.origin.height
+        };
         AssignedAxis {
             used,
-            reference: used.filter(|_| {
-                if width {
-                    definite.width
-                } else {
-                    definite.height
-                }
-            }),
+            known: used.filter(|_| origin != SizeOrigin::Content),
+            reference: used.filter(|_| origin == SizeOrigin::Definite),
         }
     }
 
@@ -461,6 +488,9 @@ pub enum ItemContext {
     NormalFlow,
     /// The table finishes positioned descendants after aligning the cell contents.
     TableCell,
+    /// A table cell with a percentage height, measured before its row has a height (CSS Tables 3
+    /// §3.10.2, [`block::size_child_of_measured_cell`]). Else as [`Self::NormalFlow`].
+    TableCellMeasure,
     /// Flex items and intrinsic Grid probes establish an independent context.
     Independent,
     /// CSS Grid 2 §§6.1–6.2: fit the item in its definite grid area.
@@ -520,7 +550,8 @@ pub struct LayoutInput<'a> {
     pub basis: PercentageBasis,
     /// Available physical height when the percentage reference in `containing.height` is indefinite.
     pub available_height_if_indefinite: Option<f32>,
-    /// Whether this box establishes an independent context as a flex item (Flexbox §4).
+    /// The context of this box. In the input that [`block::stack_block_children`] gets, that of
+    /// the box whose children it stacks.
     pub item_context: ItemContext,
     /// Assignments for this box only.
     pub assigned: UsedAssignment,
@@ -570,6 +601,12 @@ impl<'a> LayoutInput<'a> {
     #[must_use]
     pub fn placement(&self) -> Placement {
         Placement::from_probe(self.is_probe)
+    }
+
+    /// Whether this box is a cell measured under [`ItemContext::TableCellMeasure`].
+    #[must_use]
+    pub fn measures_cell(&self) -> bool {
+        matches!(self.item_context, ItemContext::TableCellMeasure)
     }
 
     /// Resolve the outer grid-item box before the inner formatter lays out its contents.
@@ -666,6 +703,9 @@ pub struct LayoutEnv<'a> {
     /// probe layout, so the atomic term adds no way into a probe. Layout entries start with
     /// it off ([`Self::from_input`]).
     pub no_probe: bool,
+    /// Whether the boxes laid out in this environment are children of a cell being measured
+    /// ([`LayoutInput::measures_cell`]).
+    pub measures_cell: bool,
 }
 
 impl<'a> LayoutEnv<'a> {
@@ -681,6 +721,7 @@ impl<'a> LayoutEnv<'a> {
             layout_generation: input.layout_generation,
             is_probe: input.is_probe,
             no_probe: false,
+            measures_cell: input.measures_cell(),
         }
     }
 

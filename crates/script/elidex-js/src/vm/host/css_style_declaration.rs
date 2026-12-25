@@ -202,8 +202,7 @@ impl VmInner {
 /// `CSSStyleDeclaration` (Inline / Computed sources) and the PR-B
 /// `CSSRuleStyleDeclaration` (Rule source) variants.  Throws
 /// `TypeError` on any other receiver (`Illegal invocation`) and on
-/// stale entity bits (the wrapper survived a re-bind into a different
-/// `EcsDom` world).  Post-unbind safe-defaults are checked separately
+/// stale entity bits (the entity was destroyed).  Post-unbind safe-defaults are checked separately
 /// by each native via `ctx.host_if_bound()` after this brand check.
 fn require_style_receiver(
     ctx: &NativeContext<'_>,

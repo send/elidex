@@ -182,6 +182,7 @@ pub fn fill_columns_sequential(
             dom,
             children,
             &col_input,
+            None,
             env.env.dispatch,
             true, // Each column establishes a BFC
             env.parent_entity,
@@ -355,6 +356,7 @@ fn probe_total_height(dom: &mut EcsDom, children: &[Entity], env: &ColumnFillEnv
             },
         },
         offset: col_pos,
+        item_context: env.input.item_context,
         viewport: env.input.viewport,
         ..LayoutInput::probe(
             env.env,
@@ -371,6 +373,7 @@ fn probe_total_height(dom: &mut EcsDom, children: &[Entity], env: &ColumnFillEnv
         dom,
         children,
         &col_input,
+        None,
         env.env.dispatch,
         true,
         env.parent_entity,
@@ -434,24 +437,27 @@ fn build_column_input<'a>(
     break_token: Option<&'a BreakToken>,
     probe: bool,
 ) -> LayoutInput<'a> {
+    // The columns of a cell that is measured at `auto` have no height for percentages.
+    let horizontal = child_flow.is_horizontal();
+    let basis = |inline, size| (inline || !input.measures_cell()).then_some(size);
+    let (width, height) = (
+        basis(horizontal, column_size.width),
+        basis(!horizontal, column_size.height),
+    );
     LayoutInput {
-        available_height_if_indefinite: None,
-        basis: elidex_layout_block::PercentageBasis::new(
-            Some(column_size.width),
-            Some(column_size.height),
-            child_flow,
-        ),
-        item_context: elidex_layout_block::ItemContext::NormalFlow,
+        available_height_if_indefinite: height.is_none().then_some(column_size.height),
+        basis: elidex_layout_block::PercentageBasis::new(width, height, child_flow),
+        item_context: input.item_context,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize {
-            width: if child_flow.is_horizontal() {
+            width: if horizontal {
                 column_size.width
             } else {
                 input.containing.width
             },
             // The column box forms the containing block for its non-positioned
             // children (CSS Multicol §2).
-            height: Some(column_size.height),
+            height,
         },
         offset: col_pos,
         font_db: input.font_db,

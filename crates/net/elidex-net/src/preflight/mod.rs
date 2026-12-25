@@ -79,13 +79,10 @@ pub const DEFAULT_MAX_AGE_SECONDS: u64 = 5;
 /// round-trip.
 #[derive(Clone, Debug)]
 pub struct PreflightAllowance {
-    /// `Access-Control-Allow-Methods` parsed value.  `None` means
-    /// the response permitted `*` (which is only allowed for
-    /// non-credentialed requests — see [`validate_preflight_response`]).
-    pub allowed_methods: Option<Vec<String>>,
-    /// `Access-Control-Allow-Headers` parsed value (lowercased).
-    /// `None` means the response permitted `*`.
-    pub allowed_headers: Option<Vec<String>>,
+    /// Fetch §4.8 step 8.5. Keep literal stars for per-request matching.
+    pub allowed_methods: Vec<String>,
+    /// Fetch §4.8 steps 8.6–8.7. Header names match ASCII case-insensitively.
+    pub allowed_headers: Vec<String>,
     /// Fetch §4.9, create a new cache entry, step 1. True only when
     /// the original request used [`crate::CredentialsMode::Include`].
     /// A server's ACAC header alone cannot upgrade an entry.
@@ -315,13 +312,9 @@ fn is_safelisted_range(value: &str) -> bool {
 }
 
 /// Run the CORS preflight stage for `request` against `transport`,
-/// using `cache` to short-circuit the OPTIONS round-trip on a hit.
-/// Either:
-///
-/// - hits the cache (no network round-trip; just re-validate the
-///   actual request against the cached allowance), or
-/// - dispatches an OPTIONS preflight, validates the response, and
-///   stores the parsed allowance for subsequent same-key requests.
+/// skipping OPTIONS only when the cached allowance covers the request
+/// (Fetch §4.4 step 4.1 and §4.9). On a miss, send one OPTIONS request,
+/// validate its response and cache the resulting allowance.
 ///
 /// On any spec-required failure (preflight non-2xx, ACAO mismatch,
 /// method / header not allowed, ACAC mismatch for credentialed)
@@ -339,6 +332,18 @@ pub async fn run_preflight(
     request: &Request,
     cancel: Option<&crate::CancelHandle>,
 ) -> Result<(), NetError> {
+    run_preflight_with_wire_mode(transport, cache, request, request.credentials, cancel).await
+}
+
+/// Validate with the original credentials mode (Fetch §4.8 and §4.10).
+/// Elidex also limits cache reuse and insertion to the wire mode.
+pub(crate) async fn run_preflight_with_wire_mode(
+    transport: &HttpTransport,
+    cache: &PreflightCache,
+    request: &Request,
+    wire_credentials: crate::CredentialsMode,
+    cancel: Option<&crate::CancelHandle>,
+) -> Result<(), NetError> {
     let Some(key) = PreflightCacheKey::from_request(request) else {
         // `run_preflight` is only entered after `requires_preflight`
         // returned true, which already requires `mode = Cors` plus
@@ -351,21 +356,20 @@ pub async fn run_preflight(
             "preflight: cors-mode request reached preflight stage without origin context",
         ));
     };
-    // §4.4 step 4.1: incompatible credentials mean a miss. Give the
-    // server a chance to authorize this request with a new preflight.
-    if let Some(allowance) = cache
+    // The key matches the method and unsafe header names. The original
+    // credentials mode can still differ from the wire mode after a redirect.
+    // A mismatch requires a fresh preflight (Fetch §4.4 step 4.1 and §4.9).
+    if cache
         .lookup(&key)
-        .filter(|entry| entry.matches_credentials(request.credentials))
+        .filter(|entry| entry.matches_credentials(wire_credentials))
+        .is_some_and(|entry| validate_actual_against_allowance(request, &entry).is_ok())
     {
-        return validate_actual_against_allowance(request, &allowance);
+        return Ok(());
     }
     let preflight_req = build_preflight_request(request);
     let preflight_resp = transport.send(&preflight_req, cancel).await?;
-    let allowance = validate_preflight_response(request, &preflight_resp)?;
-    // Re-validate the actual request before storing — the cache
-    // should never hold an entry that the actual request itself
-    // can't satisfy.
-    validate_actual_against_allowance(request, &allowance)?;
+    let mut allowance = validate_preflight_response(request, &preflight_resp)?;
+    allowance.allow_credentials &= wire_credentials == crate::CredentialsMode::Include;
     cache.store(key, allowance);
     Ok(())
 }

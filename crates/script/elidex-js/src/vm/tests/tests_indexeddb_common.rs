@@ -49,20 +49,45 @@ where
     with_bound(&mut Vm::new(), f)
 }
 
-/// Runs `f` in a bind bracket of `vm` over a new document.
+/// Runs `f` in the only bind bracket of `vm`, over a new document. For more
+/// than one bracket use a [`Page`]: a `Vm` stays with its first World.
 pub(crate) fn with_bound<F, R>(vm: &mut Vm, f: F) -> R
 where
     F: FnOnce(&mut Vm) -> R,
 {
-    let mut session = SessionCore::new();
-    let mut dom = EcsDom::new();
-    let doc = build_min_fixture(&mut dom);
-    #[allow(unsafe_code)]
-    unsafe {
-        bind_vm(vm, &mut session, &mut dom, doc);
+    Page::new().with_bound(vm, f)
+}
+
+/// A document that a `Vm` can be bound to several times.
+pub(crate) struct Page {
+    session: SessionCore,
+    dom: EcsDom,
+    doc: elidex_ecs::Entity,
+}
+
+impl Page {
+    pub(crate) fn new() -> Self {
+        let mut dom = EcsDom::new();
+        let doc = build_min_fixture(&mut dom);
+        Self {
+            session: SessionCore::new(),
+            dom,
+            doc,
+        }
     }
-    let guard = UnbindOnDrop(vm);
-    f(guard.0)
+
+    /// Runs `f` in a bind bracket of `vm` over this document.
+    pub(crate) fn with_bound<F, R>(&mut self, vm: &mut Vm, f: F) -> R
+    where
+        F: FnOnce(&mut Vm) -> R,
+    {
+        #[allow(unsafe_code)]
+        unsafe {
+            bind_vm(vm, &mut self.session, &mut self.dom, self.doc);
+        }
+        let guard = UnbindOnDrop(vm);
+        f(guard.0)
+    }
 }
 
 pub(crate) fn eval_bool(vm: &mut Vm, source: &str) -> bool {

@@ -8,8 +8,8 @@
 //!
 //! Split from [`super::event_target_dispatch`] to keep both files under the
 //! repo's ~1000-line convention.  A `VmObject` has no DOM-tree / shadow
-//! presence, so there is no retarget / element-wrapper materialization
-//! here: the propagation path is the §2.7 get-the-parent chain
+//! presence. A Node relatedTarget is retargeted outside every shadow tree.
+//! The propagation path is the §2.7 get-the-parent chain
 //! ([`vm_event_parent`]) — flat (at-target only) for `AbortSignal` /
 //! `WebSocket` / `EventSource` / `FileReader`, the
 //! `IDBRequest → IDBTransaction → IDBDatabase` chain for IndexedDB —
@@ -18,16 +18,14 @@
 
 #![cfg(feature = "engine")]
 
+use crate::vm::event_state::EventData;
 use elidex_plugin::EventPhase;
 use elidex_script_session::event_dispatch::phases::{run_phases, Checkpoint, PhaseDriver};
 use elidex_script_session::event_dispatch::ListenerPlanEntry;
 
-use super::super::value::{
-    JsValue, NativeContext, ObjectId, ObjectKind, PropertyValue, StringId, VmError,
-};
+use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, StringId, VmError};
 use super::super::VmInner;
 use super::dispatch_target::DispatchTarget;
-use super::event_shapes::EventLayout;
 use super::event_target_dispatch::VmDriver;
 use super::events::EventInit;
 
@@ -66,12 +64,8 @@ fn vm_event_parent(vm: &VmInner, id: ObjectId) -> Option<ObjectId> {
 ///   listeners only when `bubbles`.  So the ancestor walk must NOT stop at
 ///   `!bubbles` — a non-bubbling event (`success` / `complete` /
 ///   `versionchange`) still runs the capture phase; and
-/// - its callable is still live in `listener_store`.  A cleared
-///   event-handler (`o.onX = null`) intentionally keeps its `EventListeners`
-///   metadata entry (so a re-set reuses the original registration slot) but
-///   retires the callable. The entry is collected by `PhaseDriver::snapshot`
-///   yet skipped by `resolve_callable`, so counting it here would dispatch to
-///   nobody and defeat the lazy-allocation fast-path.
+/// - its value is still live in `listener_store`. This matches the
+///   lookup performed by `resolve_callable` during invocation.
 pub(in crate::vm) fn vm_path_has_listener(
     vm: &VmInner,
     target_id: ObjectId,
@@ -106,12 +100,13 @@ pub(in crate::vm) fn vm_path_has_listener(
 }
 
 /// Freeze the VM parent chain without keeping any listener borrows.
-fn vm_path(vm: &VmInner, target_id: ObjectId) -> Vec<ObjectId> {
+fn vm_path(vm: &VmInner, target_id: ObjectId, related: Option<ObjectId>) -> Vec<ObjectId> {
     // Ancestor chain, target → root.
     let mut chain = vec![target_id];
     let mut cur = target_id;
     while let Some(parent) = vm_event_parent(vm, cur) {
-        if chain.len() >= VM_DISPATCH_MAX_DEPTH {
+        // DOM §2.9 step 6.9.7. IDB parents are neither Window nor Node.
+        if Some(parent) == related || chain.len() >= VM_DISPATCH_MAX_DEPTH {
             break;
         }
         chain.push(parent);
@@ -190,7 +185,20 @@ pub(super) fn dispatch_vm_event(
     };
     let event_type = ctx.vm.strings.get_utf8(type_sid);
 
-    let path = vm_path(ctx.vm, target_id);
+    // DOM §2.9 steps 4 and 6. Each VM invocation target is outside all
+    // shadow trees, so each adjustment has the same frozen result.
+    if let Some(node) = ctx.vm.event_state_mut(event_id).related.node() {
+        if let Some(host) = ctx.host_if_bound() {
+            let adjusted = elidex_script_session::event_dispatch::retarget_against(
+                host.dom_shared(),
+                node,
+                None,
+            );
+            ctx.vm.set_event_related_target(event_id, Some(adjusted));
+        }
+    }
+    let related = ctx.vm.event_state_mut(event_id).related.object();
+    let path = vm_path(ctx.vm, target_id, related);
 
     // §2.9: `target` is set for the whole dispatch and stays observable
     // after — the VM object itself (no element wrapper).
@@ -223,46 +231,22 @@ pub(super) fn dispatch_vm_event(
 /// [`dispatch_vm_event`] walk, so `addEventListener` listeners +
 /// `on<type>` handlers + capture/bubble all fire from one event object.
 ///
-/// Generalizes the proven IDB seam
-/// (`super::indexeddb::dispatch::fire_idb_event_with_props`) so
-/// `AbortSignal` (plain), `WebSocket` (MessageEvent / CloseEvent /
-/// plain) and `EventSource` (MessageEvent / plain) all share one
-/// construction-and-dispatch path. (IDB keeps its own constructor this
-/// PR per plan-memo DR-1a — its `oldVersion`/`newVersion` use `BUILTIN`
-/// attrs, not the `WEBIDL_RO` this seam's precomputed shapes carry; the
-/// converge is trailing cleanup.)
-///
 /// Steps:
 /// - **Gate**: [`vm_path_has_listener`] — fire at an unobserved target
 ///   allocates nothing (WHATWG fire-an-event is unobservable with no
 ///   listeners), returning the not-fired outcome.
-/// - **Build**: the layout selects both the prototype and the payload
-///   shape. The shared UA factory roots the inputs and sets trust.
-/// - **Dispatch**: brackets the event in `dispatched_events` (§2.9
-///   step 1 dispatch flag + GC root for the walk window) and routes
-///   through [`dispatch_vm_event`].
-///
-/// `create_fresh_event_object` seeds `target` / `currentTarget` `Null`;
-/// `dispatch_vm_event` overwrites `target` and clears `currentTarget` at
-/// finalize, so the post-walk state matches regardless of the seed.
-///
-/// # GC safety
-/// `fire_vm_event` pins any Object-valued `payload_slots` entry (a
-/// `MessageEvent`'s `data` Blob / `ports` Array) on the VM stack across
-/// `create_fresh_event_object`'s internal alloc, then releases them once
-/// the event holds the slots and is bracketed in `dispatched_events` — so
-/// callers pass freshly-built payload objects without their own rooting
-/// dance.
+/// - **Build**: publish a trusted event with the selected interface.
+/// - **Dispatch**: keep it rooted until the shared VM walk returns.
 pub(super) fn fire_vm_event(
     ctx: &mut NativeContext<'_>,
     target_id: ObjectId,
     type_sid: StringId,
     init: EventInit,
-    shape: EventLayout,
-    payload_slots: Vec<PropertyValue>,
+    interface: crate::vm::event_state::EventInterface,
+    payload: crate::vm::event_state::EventData,
 ) -> Result<VmDispatchOutcome, VmError> {
     // No observer anywhere on the (flat or ancestor) path → allocate
-    // nothing (matches `fire_idb_event_with_props`'s lazy-alloc gate).
+    // nothing (matches `fire_idb_event_with_data`'s lazy-alloc gate).
     let type_str = ctx.vm.strings.get_utf8(type_sid);
     if !vm_path_has_listener(ctx.vm, target_id, &type_str, init.bubbles) {
         return Ok(VmDispatchOutcome {
@@ -271,25 +255,16 @@ pub(super) fn fire_vm_event(
         });
     }
 
-    fire_vm_event_unchecked(ctx, target_id, type_sid, init, shape, payload_slots)
+    let event_id = ctx.vm.ua_event(type_sid, init, interface, payload);
+    dispatch_observed_event(ctx, target_id, event_id)
 }
 
-/// The build-and-dispatch half of [`fire_vm_event`], WITHOUT the
-/// `vm_path_has_listener` gate.  The caller MUST already have confirmed an
-/// observer on `target_id` for `type_sid` — the lazy-alloc invariant is then
-/// honored at that earlier point, letting a gated caller build an expensive
-/// payload (a `MessageEvent`'s Blob / ArrayBuffer `data`) only once it knows
-/// the event will fire.  [`fire_vm_message_event`] is that gated entry; every
-/// other UA-fire caller goes through [`fire_vm_event`], which gates.
-fn fire_vm_event_unchecked(
+/// The caller has already checked for a listener before building the event.
+fn dispatch_observed_event(
     ctx: &mut NativeContext<'_>,
     target_id: ObjectId,
-    type_sid: StringId,
-    init: EventInit,
-    shape: EventLayout,
-    payload_slots: Vec<PropertyValue>,
+    event_id: ObjectId,
 ) -> Result<VmDispatchOutcome, VmError> {
-    let event_id = ctx.vm.ua_event(type_sid, init, shape, payload_slots);
     ctx.vm.dispatched_events.insert(event_id);
     let result = dispatch_vm_event(ctx, event_id, target_id);
     ctx.vm.dispatched_events.remove(&event_id);
@@ -318,7 +293,7 @@ pub(super) fn fire_vm_message_event(
     // Lazy gate on the raw `event_type` (`&str`) up-front — MessageEvents are
     // non-bubbling, and no StringPool intern is needed to decide whether to
     // fire.  An unobserved target returns here having interned / allocated
-    // nothing; `fire_vm_event_unchecked` then avoids a redundant second walk.
+    // nothing; `dispatch_observed_event` then avoids a redundant second walk.
     if !vm_path_has_listener(ctx.vm, target_id, event_type, false) {
         return Ok(false);
     }
@@ -330,16 +305,11 @@ pub(super) fn fire_vm_message_event(
     } else {
         ctx.vm.strings.intern(last_event_id)
     };
-    let shape = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes built during VM init")
-        .message;
+    let interface = crate::vm::event_state::EventInterface::Message;
     // Build `data` now that an observer is confirmed: a cheap interned string
     // for text / SSE, or a fresh Blob / ArrayBuffer for binary.  It may have
     // no other live root, so pin it across the `ports` Array allocation;
-    // `fire_vm_event_unchecked` then re-roots both Object payload slots across
+    // `typed_event` then roots both the data and the ports array across
     // its own event alloc (no GC-triggering work runs in between).
     let data = build_data(ctx);
     let ports_arr = {
@@ -349,20 +319,22 @@ pub(super) fn fire_vm_message_event(
         }
         frame.create_array_object(Vec::new())
     };
-    let payload = vec![
-        PropertyValue::Data(data),
-        PropertyValue::Data(JsValue::String(origin_sid)),
-        PropertyValue::Data(JsValue::String(last_event_id_sid)),
-        PropertyValue::Data(JsValue::Null), // source
-        PropertyValue::Data(JsValue::Object(ports_arr)),
-    ];
+    let payload = EventData::Message {
+        fields: elidex_plugin::MessageEventData {
+            data,
+            origin: origin_sid,
+            last_event_id: last_event_id_sid,
+        },
+        source: JsValue::Null,
+        ports: JsValue::Object(ports_arr),
+    };
     let init = EventInit {
         bubbles: false,
         cancelable: false,
         composed: false,
     };
-    fire_vm_event_unchecked(ctx, target_id, type_sid, init, shape, payload)
-        .map(|o| !o.not_prevented)
+    let event_id = ctx.vm.typed_event(None, type_sid, init, interface, payload);
+    dispatch_observed_event(ctx, target_id, event_id).map(|o| !o.not_prevented)
 }
 
 /// UA-fire a `CloseEvent("close", {code, reason, wasClean})` at a `VmObject`
@@ -385,24 +357,19 @@ pub(super) fn fire_vm_close_event(
         return Ok(false);
     }
     let reason_sid = ctx.vm.strings.intern(reason);
-    let shape = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes built during VM init")
-        .close_event;
-    let payload = vec![
-        PropertyValue::Data(JsValue::Number(f64::from(code))),
-        PropertyValue::Data(JsValue::String(reason_sid)),
-        PropertyValue::Data(JsValue::Boolean(was_clean)),
-    ];
+    let interface = crate::vm::event_state::EventInterface::Close;
+    let payload = EventData::Close(elidex_plugin::CloseEventData {
+        code,
+        reason: reason_sid,
+        was_clean,
+    });
     let init = EventInit {
         bubbles: false,
         cancelable: false,
         composed: false,
     };
-    fire_vm_event_unchecked(ctx, target_id, type_sid, init, shape, payload)
-        .map(|o| !o.not_prevented)
+    let event_id = ctx.vm.typed_event(None, type_sid, init, interface, payload);
+    dispatch_observed_event(ctx, target_id, event_id).map(|o| !o.not_prevented)
 }
 
 /// UA-fire a `ProgressEvent(type, {lengthComputable, loaded, total})` at a
@@ -431,32 +398,27 @@ pub(super) fn fire_vm_progress_event(
     total: f64,
 ) -> Result<bool, VmError> {
     // Lazy gate up-front (ProgressEvents are non-bubbling) so an unobserved
-    // `FileReader` skips the `payload` Vec allocation below; the gate's
+    // `FileReader` skips building the event; the gate's
     // `get_utf8` type `String` is the only remaining transient.
-    // `fire_vm_event_unchecked` then runs the single observer walk for
+    // `dispatch_observed_event` then runs the single observer walk for
     // confirmed-observed targets.
     let type_str = ctx.vm.strings.get_utf8(type_sid);
     if !vm_path_has_listener(ctx.vm, target_id, &type_str, false) {
         return Ok(false);
     }
-    let shape = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes built during VM init")
-        .progress_event;
-    let payload = vec![
-        PropertyValue::Data(JsValue::Boolean(length_computable)),
-        PropertyValue::Data(JsValue::Number(loaded)),
-        PropertyValue::Data(JsValue::Number(total)),
-    ];
+    let interface = crate::vm::event_state::EventInterface::Progress;
+    let payload = EventData::Progress(elidex_plugin::ProgressEventData {
+        length_computable,
+        loaded,
+        total,
+    });
     let init = EventInit {
         bubbles: false,
         cancelable: false,
         composed: false,
     };
-    fire_vm_event_unchecked(ctx, target_id, type_sid, init, shape, payload)
-        .map(|o| !o.not_prevented)
+    let event_id = ctx.vm.typed_event(None, type_sid, init, interface, payload);
+    dispatch_observed_event(ctx, target_id, event_id).map(|o| !o.not_prevented)
 }
 
 /// UA-fire a plain `Event` of `type_sid` at a `VmObject` target — the
@@ -472,17 +434,12 @@ pub(super) fn dispatch_vm_simple_event(
 ) -> Result<bool, VmError> {
     #[cfg(test)]
     crate::vm::resource_limit::hook(crate::vm::resource_limit::CheckKind::SimpleEventDispatch)?;
-    let core_shape = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes built during VM init")
-        .core;
+    let interface = crate::vm::event_state::EventInterface::Event;
     let init = EventInit {
         bubbles,
         cancelable,
         composed: false,
     };
-    fire_vm_event(ctx, target_id, type_sid, init, core_shape, Vec::new())
+    fire_vm_event(ctx, target_id, type_sid, init, interface, EventData::None)
         .map(|outcome| !outcome.not_prevented)
 }

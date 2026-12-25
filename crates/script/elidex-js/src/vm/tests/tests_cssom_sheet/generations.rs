@@ -200,15 +200,15 @@ fn detached_declaration_survives_rebind_and_gc() {
 }
 
 #[test]
-fn retained_declaration_cannot_read_a_different_document() {
+fn retained_declaration_cannot_read_the_sheets_of_a_later_session() {
     let mut vm = Vm::new();
-    for (css,script) in [
-        ("p{color:red}", "globalThis.firstSheet=document.styleSheets[0];globalThis.d=firstSheet.cssRules[0].style;true"),
-        ("p{color:blue}", "globalThis.other=document.styleSheets[0].cssRules[0].style;document.styleSheets[0].deleteRule(0); firstSheet!==document.styleSheets[0] && d.color==='' && other.color==='#0000ff'")
+    let mut dom = EcsDom::new();
+    let doc = build_doc_with_style(&mut dom, "p{color:red}");
+    for script in [
+        "globalThis.firstSheet=document.styleSheets[0];globalThis.d=firstSheet.cssRules[0].style;true",
+        "globalThis.other=document.styleSheets[0].cssRules[0].style;document.styleSheets[0].deleteRule(0); firstSheet!==document.styleSheets[0] && d.color==='' && other.color==='#ff0000'",
     ] {
-        let mut session=SessionCore::new();
-        let mut dom=EcsDom::new();
-        let doc=build_doc_with_style(&mut dom,css);
+        let mut session = SessionCore::new();
         // SAFETY: exclusive access until unbind.
         #[allow(unsafe_code)]
         unsafe { bind_vm(&mut vm,&mut session,&mut dom,doc); }

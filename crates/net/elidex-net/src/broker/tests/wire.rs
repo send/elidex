@@ -130,3 +130,253 @@ async fn cancel_after_request_headers_precedes_any_http_response() {
     broker.shutdown();
     assert!(requester.drain_fetch_responses_only().is_empty());
 }
+
+async fn serve_once(mut peer: DuplexStream, response: String) -> Option<String> {
+    let mut first = String::new();
+    let mut lines = BufReader::new(&mut peer);
+    if lines.read_line(&mut first).await.unwrap() == 0 {
+        return None;
+    }
+    loop {
+        let mut line = String::new();
+        assert_ne!(lines.read_line(&mut line).await.unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+    }
+    peer.write_all(response.as_bytes()).await.unwrap();
+    Some(first)
+}
+
+async fn redirect_case(
+    mode: crate::RequestMode,
+    redirect: crate::RedirectMode,
+    hosts: &[&str],
+    allowed: bool,
+) {
+    redirect_chain(mode, redirect, hosts, allowed, false).await;
+}
+
+async fn redirect_chain(
+    mode: crate::RequestMode,
+    redirect: crate::RedirectMode,
+    hosts: &[&str],
+    allowed: bool,
+    allow_last_redirect: bool,
+) {
+    let client = scripted_client();
+    let urls: Vec<_> = hosts
+        .iter()
+        .enumerate()
+        .map(|(i, host)| Url::parse(&format!("https://{host}.example.test/{i}")).unwrap())
+        .collect();
+    let mut peers = Vec::new();
+    // The HTTP/1 pool takes the last idle connection for each host first.
+    for (i, url) in urls.iter().enumerate().rev() {
+        let response = if let Some(next) = urls.get(i + 1) {
+            let fields = if allow_last_redirect || i + 2 < urls.len() {
+                "Access-Control-Allow-Origin: *\r\n"
+            } else {
+                ""
+            };
+            format!("HTTP/1.1 302 Found\r\nLocation: {next}\r\n{fields}")
+        } else {
+            "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\n".to_owned()
+        };
+        peers.push(tokio::spawn(serve_once(
+            client.transport.script_http1(url).await,
+            format!("{response}Content-Length: 0\r\nConnection: close\r\n\r\n"),
+        )));
+    }
+    let broker = spawn_network_process(client);
+    let requester = broker.create_renderer_handle();
+    let id = requester.fetch_async(Request {
+        url: urls[0].clone(),
+        method: "GET".into(),
+        mode,
+        redirect,
+        origin: Some(elidex_plugin::SecurityOrigin::from_url(
+            &Url::parse("https://a.example.test/").unwrap(),
+        )),
+        ..Default::default()
+    });
+    let result = receive(&requester, id).await;
+    broker.shutdown();
+    assert_eq!(result.is_ok(), allowed, "{hosts:?}");
+    for (i, peer) in peers.into_iter().rev().enumerate() {
+        let received = tokio::time::timeout(TIMEOUT, peer).await.unwrap().unwrap();
+        assert_eq!(
+            received.is_some(),
+            allowed || i + 1 < hosts.len(),
+            "{hosts:?} hop {i}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn fetch_redirect_response_tainting() {
+    use crate::RedirectMode::Follow;
+    use crate::RequestMode::{Cors, NoCors};
+    redirect_case(Cors, Follow, &["a", "c"], true).await;
+    redirect_case(NoCors, Follow, &["b", "c"], true).await;
+    redirect_case(Cors, Follow, &["b", "c"], false).await;
+    redirect_case(Cors, Follow, &["b", "a", "c"], false).await;
+}
+
+#[tokio::test]
+async fn fetch_redirect_step_9() {
+    use crate::RedirectMode::Follow;
+    use crate::RequestMode::{Cors, NoCors};
+    redirect_chain(Cors, Follow, &["a", "user@a"], true, true).await;
+    redirect_chain(NoCors, Follow, &["a", "user@b"], true, true).await;
+    redirect_chain(Cors, Follow, &["a", "user@b"], false, true).await;
+}
+
+#[tokio::test]
+async fn fetch_redirect_step_10() {
+    use crate::RedirectMode::Follow;
+    use crate::RequestMode::Cors;
+    redirect_chain(Cors, Follow, &["b", ":p@a"], false, true).await;
+    redirect_chain(Cors, Follow, &["b", "a", "user@a"], false, true).await;
+}
+
+#[tokio::test]
+async fn fetch_redirect_script_modes() {
+    use crate::RequestMode::SameOrigin;
+    redirect_case(SameOrigin, crate::RedirectMode::Error, &["a", "a"], false).await;
+    redirect_case(SameOrigin, crate::RedirectMode::Follow, &["a", "a"], true).await;
+    redirect_case(SameOrigin, crate::RedirectMode::Error, &["a", "b"], false).await;
+    redirect_case(SameOrigin, crate::RedirectMode::Follow, &["a", "b"], false).await;
+}
+
+async fn redirected_options(cached: bool) {
+    use crate::preflight::{PreflightAllowance, PreflightCacheKey};
+    let client = scripted_client();
+    let first = Url::parse("https://a.example.test/").unwrap();
+    let last = Url::parse("https://b.example.test/").unwrap();
+    let request = Request {
+        url: first.clone(),
+        method: "PUT".into(),
+        mode: crate::RequestMode::Cors,
+        credentials: crate::CredentialsMode::Include,
+        origin: Some(elidex_plugin::SecurityOrigin::from_url(&first)),
+        ..Default::default()
+    };
+    if cached {
+        let key = PreflightCacheKey::from_request(&Request {
+            url: last.clone(),
+            ..request.clone()
+        })
+        .unwrap();
+        client.preflight_cache().store(
+            key,
+            PreflightAllowance {
+                allowed_methods: vec!["PUT".into()],
+                allowed_headers: vec![],
+                allow_credentials: false,
+                max_age: Duration::from_mins(1),
+            },
+        );
+    }
+    let redirect = format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {last}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    let options = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\n\
+                   Access-Control-Allow-Methods: PUT\r\nConnection: close\r\n\r\n";
+    let a = tokio::spawn(serve_once(
+        client.transport.script_http1(&first).await,
+        redirect,
+    ));
+    let actual = tokio::spawn(serve_once(
+        client.transport.script_http1(&last).await,
+        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+    ));
+    let b = tokio::spawn(serve_once(
+        client.transport.script_http1(&last).await,
+        options.into(),
+    ));
+    let broker = spawn_network_process(client);
+    let requester = broker.create_renderer_handle();
+    let id = requester.fetch_async(request);
+    let result = receive(&requester, id).await;
+    broker.shutdown();
+    assert!(a.await.unwrap().unwrap().starts_with("PUT "));
+    let second = tokio::time::timeout(TIMEOUT, b).await.unwrap().unwrap();
+    assert_eq!(second.as_deref(), Some("OPTIONS / HTTP/1.1\r\n"));
+    assert!(tokio::time::timeout(TIMEOUT, actual)
+        .await
+        .unwrap()
+        .unwrap()
+        .is_none());
+    let error = result.unwrap_err();
+    assert!(error.contains("Access-Control-Allow-Origin"), "{error}");
+}
+
+#[tokio::test]
+async fn fetch_redirect_preflight_entry() {
+    redirected_options(true).await;
+    redirected_options(false).await;
+}
+
+#[tokio::test]
+async fn fetch_redirect_preflight_lists_and_reuse() {
+    let client = scripted_client();
+    let first = Url::parse("https://a.example.test/").unwrap();
+    let last = Url::parse("https://b.example.test/").unwrap();
+    let request = Request {
+        url: first.clone(),
+        method: "PUT".into(),
+        mode: crate::RequestMode::Cors,
+        credentials: crate::CredentialsMode::Include,
+        origin: Some(elidex_plugin::SecurityOrigin::from_url(&first)),
+        ..Default::default()
+    };
+    let next = Request {
+        url: last.clone(),
+        credentials: crate::CredentialsMode::Omit,
+        ..request.clone()
+    };
+    let redirect = format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {last}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    let fields = "Access-Control-Allow-Origin: https://a.example.test\r\n\
+                  Access-Control-Allow-Credentials: true\r\nConnection: close\r\n";
+    let options = format!(
+        "HTTP/1.1 204 No Content\r\n{fields}Access-Control-Allow-Methods: PUT\r\n\
+                           Access-Control-Allow-Headers: *\r\nAccess-Control-Max-Age: 600\r\n\r\n"
+    );
+    let ok = format!("HTTP/1.1 200 OK\r\n{fields}Content-Length: 0\r\n\r\n");
+    for _ in 0..2 {
+        let start = tokio::spawn(serve_once(
+            client.transport.script_http1(&first).await,
+            redirect.clone(),
+        ));
+        let actual = tokio::spawn(serve_once(
+            client.transport.script_http1(&last).await,
+            ok.clone(),
+        ));
+        let probe = tokio::spawn(serve_once(
+            client.transport.script_http1(&last).await,
+            options.clone(),
+        ));
+        assert_eq!(
+            tokio::time::timeout(TIMEOUT, client.send(request.clone()))
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            200
+        );
+        let key = crate::preflight::PreflightCacheKey::from_request(&next).unwrap();
+        let entry = client.preflight_cache().lookup(&key).unwrap();
+        assert_eq!(entry.allowed_headers, ["*"]);
+        assert!(!entry.allow_credentials);
+        assert!(start.await.unwrap().unwrap().starts_with("PUT "));
+        assert!(probe.await.unwrap().unwrap().starts_with("OPTIONS "));
+        assert!(actual.await.unwrap().unwrap().starts_with("PUT "));
+    }
+    let cached = tokio::time::timeout(TIMEOUT, async {
+        let cached = tokio::spawn(serve_once(client.transport.script_http1(&last).await, ok));
+        assert_eq!(client.send(next).await.unwrap().status, 200);
+        cached.await.unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(cached.unwrap().starts_with("PUT "));
+}

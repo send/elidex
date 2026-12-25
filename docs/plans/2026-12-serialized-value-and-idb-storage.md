@@ -799,7 +799,7 @@ missing mandatory field, a RegExp source that does not compile.
 - **Untrusted input.** Every count is checked against the bytes that remain, by the least size of one item, before
   anything is allocated, so memory is bounded by the input: at most 3 × M + 4 × `size_of::<&[u16]>()` bytes per input
   byte, plus a constant. M is the largest of `size_of` over the least encoded size, taken over `Node` (1 byte), `Str`
-  (1), `Value` (1), a `Value` with its boxed `BigInt` (2), `(StrId, Value)` (2), `(u32, Value)` (2), `(Value, Value)`
+  (1), `Value` (1), a `Value` or a `Node` with its boxed `BigInt` (2), `(StrId, Value)` (2), `(u32, Value)` (2), `(Value, Value)`
   (2), `(StrId, u8, Value)` (3), `(StrId, Field)` (2); 3 covers a shared `Vec` that grows with old and new alive; the
   second term is the validation's sets of names and strings. The test (§5.1) computes it from `size_of` (*not run*).
   The `length` of an Array allocates nothing. The decoder has no recursion, no indexing without a bound check, no
@@ -857,8 +857,9 @@ missing mandatory field, a RegExp source that does not compile.
   the root or a second reference to it is found, and a graph of one object never allocates the map. (d) The run for
   the properties and the slots of the new object are sized before they are filled.
 - **Serializer: a view against the copied bytes.** After the buffer's node exists, the view's `byte_offset +
-  byte_length` is compared with the number of bytes copied; past their end it is a `DataCloneError`, as for a view that is
-  out of bounds (§2.7.4 step 15.1). The serializer keeps that number beside the memo, by the buffer's node, as the
+  byte_length` is compared with the number of bytes copied; past their end it is a `DataCloneError` (VM-defined). The
+  specification has no such view: growing a memory detaches its fixed-length buffer (WebAssembly JS Interface §5.3,
+  refresh the Memory buffer, step 5.1), and §2.7.4 step 15.1 refuses a view of a detached buffer. The serializer keeps that number beside the memo, by the buffer's node, as the
   builder cannot be asked for it. The two can differ because the copy is made once: Wasm code that a getter calls can
   lengthen its memory after the copy, and a view made then is longer than the copy.
 - **Serializer: the transfer mode** (`check_pending_transfer`). Before the walk, one node is reserved for each buffer of
@@ -893,7 +894,9 @@ missing mandatory field, a RegExp source that does not compile.
   that would break either, and all later ones, go to the Array's index table, and `array_set_length` then sets a
   length that is past the last element. The reason: it bounds the allocation to two slots per element the record
   carries, whatever `length` or a far index says. The half is a tuning value; script cannot see which of the two holds
-  an element.
+  an element. The store limits the bytes of its vector and its table together, so near that limit a long vector can
+  leave no room for the table. Where the store refuses an element, the Array is built again from an empty one, element
+  after element, as script builds one: a source that the old clone could copy has a clone.
 - **The transaction.** `clone_value_guarded` keeps its shape: inactive before the serializer, restored after only if
   still inactive, also when the clone throws (§4.9), then the caller's `require_active`. §5.11 brackets
   deserialization too; it runs no script, so the bracket's end is not observable.
@@ -1204,7 +1207,8 @@ Landed as #1330. The section is the plan it was built from.
   | an own `name` that is one of the six, with other attributes (`Object.freeze(new TypeError())`) | the source's attributes | those the constructors give: writable, not enumerable, configurable | the same |
   | an own `name` `"Error"`, which `new Error()` has here | own | not own | the same |
   | a `name` that is inherited or an accessor and gives one of the six | the clone's `name` is `"Error"` | the resolved name | §2.7.4 steps 18.1–18.2 |
-  | a view longer than the bytes copied of its buffer (§4.5) | a view past the end of the clone's buffer | `DataCloneError` | §2.7.4 step 15.1 |
+  | an Error whose `message` has a `toString` that writes the error's `name` | the name after the conversion | the name before it | §2.7.4 steps 18.1–18.6 read the name once, first |
+  | a view longer than the bytes copied of its buffer (§4.5) | a view past the end of the clone's buffer | `DataCloneError` | VM-defined: the specification detaches the buffer when the memory grows, so it has no such view |
   | a RegExp that does not compile again (§4.9) | equal | `RangeError` | the matcher is not in the record |
   | until S2b, `put` or `add` with key path `name` (or a path that ends there), no key generator, of an Error whose clone is named `Error` | `DataCloneError` when the source has an own String `name` | `DataError`: the clone has no own `name` | order of `put`: step 11 precedes the JSON refusal |
   | the same, of an Error named one of the six by an inherited `name` or an accessor | `DataError` | `DataCloneError`: the key is found, the value refused | the same |

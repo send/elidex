@@ -37,6 +37,7 @@ mod template_owner;
 mod text_data;
 mod tree;
 mod tree_clone;
+mod world_binding;
 
 pub use attribute::AttributeWrite;
 pub use geometry::{FragmentView, ScreenGeometry};
@@ -45,6 +46,7 @@ pub use layout_output::{layout_output_types, LayoutOutput, Placement, SweepCount
 pub use mutation_event::{AdoptedContents, CloneScope, MutationDispatcher, MutationEvent};
 pub use node_document::NewNodeOwner;
 pub use tree::{FragmentInsertion, TemplateContentsWalk};
+pub use world_binding::WorldBinding;
 
 use crate::components::{
     AssociatedDocument, Attributes, CommentData, DocTypeData, DocumentBaseUrl, Namespace, NodeKind,
@@ -85,6 +87,7 @@ struct TreeVersions {
     /// Last inclusive-descendant version issued, including for detached trees.
     descendants: u64,
     authored: u64,
+    generated: u64,
     /// Once enabled, stays set even after the last tracked parent is removed.
     tracks_children: bool,
 }
@@ -100,6 +103,8 @@ pub struct EcsDom {
     after_physical_unlink: Option<UnlinkObservation>,
     prepare_despawn: Option<fn(&EcsDom, Entity) -> Option<DespawnCapture>>,
     world: World,
+    /// The entity that carries this World's identity (see `world_binding`).
+    world_identity: Entity,
     link_revision: u64,
     slot_change_trace: Option<Vec<Entity>>,
     /// Optional mutation event dispatcher.  Fires synchronously from
@@ -208,10 +213,13 @@ impl Drop for RestoreDispatcher<'_> {
 impl EcsDom {
     /// Create a new, empty DOM.
     pub fn new() -> Self {
+        let mut world = World::new();
+        let world_identity = world_binding::spawn_world_identity(&mut world);
         Self {
             #[cfg(any(test, feature = "fixtures"))]
             after_physical_unlink: None,
-            world: World::new(),
+            world,
+            world_identity,
             link_revision: 0,
             slot_change_trace: None,
             dispatcher: DispatcherSlot::Absent,
@@ -747,6 +755,13 @@ impl EcsDom {
         self.versions.authored
     }
 
+    /// World-wide count of verified edits of generated pseudo elements, the edits
+    /// that [`authored_revision`](Self::authored_revision) leaves out.
+    #[must_use]
+    pub fn generated_revision(&self) -> u64 {
+        self.versions.generated
+    }
+
     /// Identity of the last complete screen pass. Geometry writers invalidate it.
     #[must_use]
     pub fn published_screen_generation(&self) -> Option<u64> {
@@ -754,7 +769,9 @@ impl EcsDom {
     }
 
     fn advance_descendants_version(&mut self, entity: Entity, change: ProjectionChange) {
-        if change != ProjectionChange::VerifiedPseudoEdit {
+        if change == ProjectionChange::VerifiedPseudoEdit {
+            self.versions.generated = self.versions.generated.wrapping_add(1);
+        } else {
             self.versions.authored = self.versions.authored.saturating_add(1);
         }
         if self.projection_recovery_pending && change != ProjectionChange::Unchanged {

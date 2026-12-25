@@ -101,7 +101,8 @@ navigation allocates a new pair — but **either way the live `Vm` never swaps i
 one** (same-agent nav keeps it; cross-agent nav is a *new* `Vm`). A World's document-root membership may
 grow/shrink (docs created-in / despawned-from, §5 req 1), but the World identity under a live `Vm` is
 stable. So every `unbind`→`bind` re-binds the *same* World; there is no cross-World rebind, and
-`bind_epoch`'s cross-world detection role disappears (§5 req 6 / §8).
+`bind_epoch`'s cross-world detection role disappears (§5 req 6 / §8). `bind_epoch` is deleted: see the
+§8 `bind_epoch` bullet.
 The one residual within-World hazard B1 inherits from hecs is **ABA on 32-bit `generation` wraparound** (an
 index despawned/respawned 2³²−1 times — the full `NonZeroU32` cycle — recurs at the same bitpattern) —
 accepted as out of scope (a retained wrapper does not survive ~4 billion despawns of one index), and
@@ -460,7 +461,7 @@ meet. They are the deliverable — the contract is "build to these."
    *because B1 dissolves the precondition* (the cross-DOM aliasing of CLAUDE.md **exception (a) per-VM
    identity handle**, §1.1–§1.3), **not** by the generic "`Send+Sync` per-entity ⇒ component" rule. Within
    one World, hecs `generation` + liveness cover all staleness (§1.2); `bind_epoch` loses its cross-world
-   role (§8), **not** generalized into a `world_id`-style discriminator. B1 also adds a **realm** axis to
+   role (§8; `bind_epoch` is deleted, see the §8 `bind_epoch` bullet), **not** generalized into a `world_id`-style discriminator. B1 also adds a **realm** axis to
    wrapper identity (multiple Windows in one `Vm`; platform objects are realm-associated) — an **explicit
    first-class concept**, orthogonal to `world_id` (not an index-space collision), so it needs no cross-World
    machinery. The migration-target layout — which identity dimensions the component keys on, and **which
@@ -678,9 +679,10 @@ spec-coverage map + plan-review). Listed so nothing is silently lost.
 - **Per-context / wrapper grain classification (§5 req 5–6).** The field-by-field and
   wrapper-owner-by-owner classification by actual scope (per the grain rule), incl. which wrapper owners
   are entity-backed vs stay in a non-entity store, and the migrated component key layout.
-- **`bind_epoch` disposition (§5 req 6).** Keep as `StaticRange`'s within-World freshness check, or fold
-  into ordinary generation/liveness once the World grain guarantees uniqueness. (Either is sound under B1 —
-  a cleanup judgment, not a correctness fork.)
+- **`bind_epoch` disposition (§5 req 6).** Discharged by C1 (`#11-unbind-clears-held-object-state`):
+  `bind_epoch` is deleted; StaticRange validity is §5.5 plus liveness. **B1 deletes `WorldBinding` /
+  `claim_binding`** and their trip-wire — the early check of §1.2's invariant — once the World is fixed at
+  construction.
 - **Multi-realm `Vm` rollout (§5 req 7).** The N-realm generalization: per-realm globals/prototypes,
   `contentWindow` resolution, the spec's Window-reuse cases, per-Window lifecycle, and the realm-slot
   write/cleanup reconciliation. Likely a prereq split (needed by friendly iframes under B1 *or* B2; gates

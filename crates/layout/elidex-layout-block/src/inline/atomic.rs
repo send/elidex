@@ -27,6 +27,7 @@ pub(super) fn layout_atomic_items(
     items: &mut [InlineItem],
     containing_inline_size: f32,
     containing_block_size: Option<f32>,
+    known_block_size: Option<f32>,
     content_origin: Point,
     env: &crate::LayoutEnv<'_>,
     flow: elidex_plugin::WritingModeContext,
@@ -36,7 +37,9 @@ pub(super) fn layout_atomic_items(
     let (containing, containing_width_definite) = if is_vertical {
         (
             CssSize::definite(
-                containing_block_size.unwrap_or(containing_inline_size),
+                containing_block_size
+                    .or(known_block_size)
+                    .unwrap_or(containing_inline_size),
                 containing_inline_size,
             ),
             containing_block_size.is_some(),
@@ -58,8 +61,8 @@ pub(super) fn layout_atomic_items(
             ..
         } = item
         {
-            let input = crate::LayoutInput {
-                available_height_if_indefinite: None,
+            let mut input = crate::LayoutInput {
+                available_height_if_indefinite: known_block_size.filter(|_| !is_vertical),
                 basis: crate::PercentageBasis::new(
                     containing_width_definite.then_some(containing.width),
                     containing.height,
@@ -80,6 +83,10 @@ pub(super) fn layout_atomic_items(
                 layout_generation: env.layout_generation,
                 is_probe: env.is_probe,
             };
+            if env.measures_cell {
+                let style = crate::get_style(dom, *entity);
+                crate::block::size_child_of_measured_cell(dom, *entity, &style, &mut input);
+            }
             let lb = env.dispatch.layout(dom, *entity, &input).layout_box;
             let margin_box = lb.margin_box();
             // The returned box is un-offset (dispatch returns the original box;

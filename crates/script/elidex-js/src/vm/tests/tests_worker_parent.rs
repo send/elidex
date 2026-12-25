@@ -223,32 +223,34 @@ fn closed_worker_registration_expires_on_document_teardown() {
     });
 }
 
-fn with_retained_closed_worker(f: impl FnOnce(&mut Vm)) {
+/// Run `f` with an unbound Vm that holds a terminated Worker with a handler,
+/// and the World it was bound to: `(vm, session, dom, document, worker)`.
+fn with_retained_closed_worker(
+    f: impl FnOnce(&mut Vm, &mut SessionCore, &mut EcsDom, Entity, Entity),
+) {
     let mut vm = Vm::new();
     vm.inner.navigation.current_url = Url::parse(PAGE_URL).unwrap();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();
     unsafe { super::super::test_helpers::bind_vm(&mut vm, &mut session, &mut dom, doc) };
-    vm.eval(
-        r#"globalThis.w = new Worker("data:text/javascript,void 0");
-               globalThis.cb = function() {}; w.onmessage = cb; w.terminate();"#,
-    )
-    .unwrap();
+    vm.eval(r#"globalThis.w = new Worker("data:text/javascript,void 0");"#)
+        .unwrap();
+    let worker = *vm.inner.worker_entities.values().next().unwrap();
+    vm.eval("globalThis.cb = function() {}; w.onmessage = cb; w.terminate();")
+        .unwrap();
     vm.unbind();
     unsafe { super::super::test_helpers::bind_vm(&mut vm, &mut session, &mut dom, doc) };
     assert!(eval_bool_on(&mut vm, "w.onmessage === cb"));
     vm.unbind();
-    f(&mut vm);
+    f(&mut vm, &mut session, &mut dom, doc, worker);
 }
 
 #[test]
 fn closed_worker_handler_survives_batch_and_rejects_detached_entity() {
-    with_retained_closed_worker(|vm| {
-        let mut empty_session = SessionCore::new();
-        let mut empty_dom = EcsDom::new();
-        let doc = empty_dom.create_document_root();
-        unsafe { super::super::test_helpers::bind_vm(vm, &mut empty_session, &mut empty_dom, doc) };
+    with_retained_closed_worker(|vm, session, dom, doc, worker| {
+        assert!(dom.destroy_entity(worker));
+        unsafe { super::super::test_helpers::bind_vm(vm, session, dom, doc) };
         let guard = UnbindOnDrop(vm);
         assert!(eval_bool_on(
             guard.0,
@@ -258,8 +260,9 @@ fn closed_worker_handler_survives_batch_and_rejects_detached_entity() {
 }
 
 #[test]
-fn closed_worker_handlers_survive_only_their_own_world() {
-    with_retained_closed_worker(|vm| {
+#[should_panic(expected = "belongs to another World")]
+fn a_retained_closed_worker_does_not_reach_a_second_world() {
+    with_retained_closed_worker(|vm, _, _, _, _| {
         let mut replacement_session = SessionCore::new();
         let mut replacement = EcsDom::new();
         let doc = replacement.create_document_root();
@@ -274,8 +277,6 @@ fn closed_worker_handlers_survive_only_their_own_world() {
                 doc,
             );
         };
-        let guard = UnbindOnDrop(vm);
-        assert!(eval_bool_on(guard.0, "w.onmessage !== cb"));
     });
 }
 

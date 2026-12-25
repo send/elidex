@@ -13,6 +13,8 @@ use elidex_plugin::EngineMode;
 
 use super::pools::{BigIntPool, StringPool};
 use super::shape;
+#[cfg(feature = "engine")]
+use super::value::ElementKindExt;
 use super::value::{JsValue, ObjectId};
 use super::well_known::{WellKnownStrings, WellKnownSymbols};
 use super::{Vm, VmInner};
@@ -194,6 +196,8 @@ impl Vm {
         let (well_known_symbols, symbols) = WellKnownSymbols::alloc_all(&mut strings);
 
         let mut vm = Vm {
+            #[cfg(feature = "engine")]
+            world_binding: elidex_ecs::WorldBinding::unbound(),
             inner: VmInner {
                 stack: Vec::with_capacity(256),
                 frames: Vec::with_capacity(16),
@@ -575,6 +579,8 @@ impl Vm {
                 dom_rect_states: HashMap::new(),
                 window_prototype: None,
                 event_prototype: None,
+                #[cfg(feature = "engine")]
+                event_trust_shape: super::shape::ROOT_SHAPE,
                 event_trust_getter: None,
                 #[cfg(feature = "engine")]
                 custom_event_prototype: None,
@@ -889,8 +895,6 @@ impl Vm {
                 dispatched_events: HashSet::new(),
                 #[cfg(feature = "engine")]
                 vm_event_listeners: HashMap::new(),
-                #[cfg(feature = "engine")]
-                precomputed_event_shapes: None,
                 generator_yielded: None,
                 current_microtask: None,
                 timer_queue: BinaryHeap::new(),

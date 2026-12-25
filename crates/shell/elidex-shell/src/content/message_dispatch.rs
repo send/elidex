@@ -89,10 +89,12 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
         BrowserToContent::Shutdown => {
             // HTML §7.3.1.6 *definitely close a top-level traversable*: ask, then
             // unload the frames and the document.
-            state.pipeline.ask_to_unload(|_| {});
+            state.pipeline.ask_to_unload(|page| {
+                super::iframe::ask_documents_to_unload(&mut state.iframes, page);
+            });
             let queued = state
                 .pipeline
-                .unload_with_frames(|_| state.iframes.shutdown_all());
+                .unload_with_frames(|page| super::iframe::unload_frames(&mut state.iframes, page));
             super::event_loop::send_queued_for_others(state, queued);
             // No turn follows that would write `localStorage` to disk.
             state.web_storage.flush_dirty();

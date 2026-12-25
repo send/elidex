@@ -281,7 +281,7 @@ pub fn make_event(
 /// [`EventListeners::default`] if the component is absent).
 ///
 /// Taking the DOM through `vm.host_data().dom()` — rather than via an
-/// external `&EcsDom` parameter — is deliberate: [`HostData::bind`]'s
+/// external `&EcsDom` parameter — is deliberate: `HostData::bind`'s
 /// safety contract forbids any Rust reference to `dom` / `session` for
 /// the duration of the binding (raw-pointer / `&mut` aliasing is UB
 /// under Stacked Borrows).  Routing the lookup through the bound

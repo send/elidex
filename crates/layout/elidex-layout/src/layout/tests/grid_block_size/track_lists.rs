@@ -249,9 +249,9 @@ fn calculated_tracks_use_their_axis() {
         = minimum wins over the remaining space
         G;grid-template-columns:minmax(calc(10% + 5px),1fr) 280px{10}{10}
         0 0 300 10 | 0 0 35 10 | 35 0 280 10
-        = auto height uses content
+        = auto height uses content, and the row is a part of it
         G;grid-template-rows:calc(50% + 5px){40}
-        0 0 300 40 | 0 0 300 40
+        0 0 300 40 | 0 0 300 25
         = negative result clamps to zero
         G;grid-template-columns:calc(10% - 50px) 100px{10}{10}
         0 0 300 10 | 0 0 0 10 | 0 0 100 10
@@ -261,6 +261,23 @@ fn calculated_tracks_use_their_axis() {
         = implicit column and row
         G;height:100px;grid-auto-columns:calc(50% + 10px);grid-auto-rows:calc(50% - 10px){}
         0 0 300 100 | 0 0 160 40
+    ",
+    );
+}
+
+/// CSS Grid 2 §7.2.1: a percentage row is `auto` for the size of the grid, 40px here, and then
+/// 25% of that. Its minimum is not `auto`, so the automatic minimum size of the item is 0 (§6.6):
+/// an `auto` height is stretched to the row, and the content overflows it.
+#[test]
+fn a_percentage_row_can_be_smaller_than_its_content() {
+    check(
+        "
+        = an item with an auto height
+        G;grid-template-rows:25% 20px{{height:20px}}{20}
+        0 0 300 40 | 0 0 300 10 | 0 0 300 20 | 0 10 300 20
+        = an item with a stated height
+        G;grid-template-rows:25% 20px{height:20px}{20}
+        0 0 300 40 | 0 0 300 20 | 0 10 300 20
     ",
     );
 }

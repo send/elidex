@@ -90,6 +90,7 @@ pub(super) fn layout_authored(dom: &mut EcsDom, root: Entity, viewport: Size, pa
             layout_generation: 0,
             is_probe: false,
             no_probe: false,
+            measures_cell: false,
         };
         let input = LayoutInput {
             depth: 0,
@@ -476,6 +477,7 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
         layout_generation: 0,
         is_probe: false,
         no_probe: false,
+        measures_cell: false,
     };
     let page = FragmentainerContext {
         available_block_size: 500.,

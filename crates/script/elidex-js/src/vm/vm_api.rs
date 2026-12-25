@@ -193,10 +193,56 @@ impl Vm {
 
     /// Bind host pointers for a JS execution call.  No-op if `HostData` is absent.
     ///
+    /// # Panics
+    ///
+    /// If already bound (a missing `unbind()`), if either pointer is null, and
+    /// if this Vm was bound before to a different `EcsDom` World
+    /// ([VM-defined]: a Vm belongs to the first World it is bound to, for its
+    /// whole life; moving the `EcsDom` in memory is fine).
+    ///
     /// # Safety
     ///
-    /// See [`host_data::HostData::bind`]: pointers must remain valid (and not
-    /// be aliased via any Rust reference) until `unbind()` is called.
+    /// - `session` and `dom` must point to valid, uniquely-owned
+    ///   instances until `unbind()` is called.
+    /// - `session` and `dom` MUST point at **disjoint allocations**
+    ///   — i.e. no part of the `SessionCore` storage overlaps the
+    ///   `EcsDom` storage.  [`host_data::HostData::with_session_and_dom`] creates
+    ///   two simultaneous `&mut` borrows from these raw pointers in
+    ///   the same call frame; if the regions ever aliased, that
+    ///   would violate Rust's no-overlapping-mutable-borrow rule
+    ///   and produce immediate UB.  In practice this is upheld
+    ///   because `SessionCore` and `EcsDom` are independent
+    ///   stack-or-heap-resident structs (the typical caller
+    ///   `pin`s a `&mut SessionCore` and a `&mut EcsDom` from
+    ///   distinct local variables and converts each via
+    ///   `ptr::from_mut`).
+    /// - The caller MUST NOT access `session` or `dom` via any other
+    ///   reference (Stacked-Borrows: raw-pointer aliasing with a live
+    ///   `&mut` is UB).  Typical usage: caller holds `&mut`, calls
+    ///   `bind(ptr_from_mut)`, invokes VM, calls `unbind()`, then
+    ///   resumes using the `&mut`.
+    ///
+    /// # Test-fixture panic safety (regression guard)
+    ///
+    /// Some fixtures unbind from a guard's `Drop` (the `UnbindOnDrop` guards
+    /// under `vm/tests/`, `test_helpers::with_bound_vm`), so a panic still
+    /// runs `unbind()` before the `session` / `dom` locals expire. Many
+    /// others call `unbind()` only on the success path, so a panic before it
+    /// leaves **non-null dangling** `session_ptr` / `dom_ptr`.
+    ///
+    /// The rule is by drop order, not by type list. A `Drop` whose body
+    /// reaches host state (`unbind()` / `is_bound()` / `session()` /
+    /// `dom()` / `with_session_and_dom` / `dom_shared()` /
+    /// `Vm::teardown_document`, or any future gated accessor) is sound
+    /// only if it cannot run after `session` / `dom` expire:
+    /// - an unbind guard declared AFTER the `session` / `dom` locals (the
+    ///   guards above, `ElidexJsEngine::with_bound`'s `UnbindGuard`) drops
+    ///   first, so it may unbind while bound — that is its job;
+    /// - a `Drop` with no such ordering — on `Vm` / `VmInner` / `HostData`,
+    ///   or on a type that owns a `Vm` — **must check `is_bound()` first
+    ///   and skip when bound**, because a still-bound VM's pointers may be
+    ///   dangling. `ElidexJsEngine::Drop` is the one such `Drop` today (it
+    ///   gates `Vm::teardown_document` on `!vm.is_bound()`).
     #[cfg(feature = "engine")]
     #[allow(unsafe_code)]
     pub unsafe fn bind(
@@ -221,7 +267,7 @@ impl Vm {
             let Some(hd) = self.inner.host_data.as_deref_mut() else {
                 return;
             };
-            unsafe { hd.bind(session, dom, document) };
+            unsafe { hd.bind(&mut self.world_binding, session, dom, document) };
             let next = &mut hd.session().cssom_next_rule_id;
             *next = (*next).max(self.inner.next_cssom_id);
             // Resolve the Window ECS entity backing `globalThis`.
@@ -298,11 +344,16 @@ impl Vm {
             // authoritative 7-field list (live_range → node_iter →
             // base_url → form_control → event_handler_attrs → canvas
             // → custom_elements).
+            let (removals, handlers) =
+                elidex_script_session::EventHandlerAttributeConsumer::new_pair(
+                    self.inner.spec_level_policy,
+                );
+            hd.handler_removals = removals;
             let mut dispatcher = crate::vm::consumer_dispatcher::ConsumerDispatcher::new(
                 live_range,
                 node_iter,
                 custom_elements,
-                self.inner.spec_level_policy,
+                handlers,
             );
             // D-31 init pass: pre-bind tree state (e.g. parser-
             // created `<base href>`) never went through
@@ -385,6 +436,10 @@ impl Vm {
     /// Document members) -- the defect is slot
     /// `#11-worker-scope-exposes-window-only-interfaces`.
     ///
+    /// # Panics
+    ///
+    /// As [`Vm::bind`].
+    ///
     /// # Safety
     ///
     /// As [`Vm::bind`]: the `session` / `dom` pointers must stay valid and
@@ -404,7 +459,7 @@ impl Vm {
             let Some(hd) = self.inner.host_data.as_deref_mut() else {
                 return;
             };
-            unsafe { hd.bind(session, dom, document) };
+            unsafe { hd.bind(&mut self.world_binding, session, dom, document) };
             let next = &mut hd.session().cssom_next_rule_id;
             *next = (*next).max(self.inner.next_cssom_id);
             let we = if let Some(e) = hd.dom().worker_scope_entity() {

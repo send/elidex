@@ -1,11 +1,7 @@
 //! `PointerEvent` constructor + prototype (UI Events Pointer §6).
 //!
 //! `PointerEvent.prototype` chains to `MouseEvent.prototype`.  The
-//! constructor accepts a `PointerEventInit` dictionary; instances
-//! carry the 13 mouse-event own slots PLUS 12 pointer-specific
-//! own slots (pointerId / width / height / pressure / tangential
-//! Pressure / tiltX / tiltY / twist / altitudeAngle / azimuthAngle /
-//! pointerType / isPrimary).
+//! constructor stores its pointer fields with the inherited mouse data.
 //!
 //! `getCoalescedEvents()` / `getPredictedEvents()` are prototype
 //! methods returning fresh empty Arrays — real UA-fired aggregation
@@ -15,7 +11,7 @@
 #![cfg(feature = "engine")]
 
 use super::super::super::shape;
-use super::super::super::value::{JsValue, NativeContext, ObjectId, PropertyValue, VmError};
+use super::super::super::value::{JsValue, NativeContext, ObjectId, StringId, VmError};
 use super::super::super::VmInner;
 use super::super::events::type_arg;
 use super::super::events_extras::{read_bool, read_number};
@@ -23,6 +19,7 @@ use super::super::events_ui::{
     opts_object_id, parse_mouse_event_members, parse_ui_event_init, register_descendant,
     MouseEventMembers,
 };
+use crate::vm::event_state::EventInterface;
 
 // ---------------------------------------------------------------------------
 // VmInner: registration glue
@@ -35,24 +32,24 @@ pub(in crate::vm) fn register_pointer_event_global(vm: &mut VmInner) {
         "PointerEvent",
         native_pointer_event_constructor,
         vm.well_known.pointer_event_global,
-        |vm, id| vm.pointer_event_prototype = Some(id),
-    );
-    let proto_id = vm
-        .pointer_event_prototype
-        .expect("register_pointer_event_global just stored pointer_event_prototype");
-    let get_coalesced_sid = vm.well_known.get_coalesced_events;
-    let get_predicted_sid = vm.well_known.get_predicted_events;
-    vm.install_native_method(
-        proto_id,
-        get_coalesced_sid,
-        native_pointer_event_get_coalesced_events,
-        shape::PropertyAttrs::METHOD,
-    );
-    vm.install_native_method(
-        proto_id,
-        get_predicted_sid,
-        native_pointer_event_get_predicted_events,
-        shape::PropertyAttrs::METHOD,
+        |vm, proto_id| {
+            vm.pointer_event_prototype = Some(proto_id);
+            super::super::event_attributes::install_pointer(vm, proto_id);
+            let get_coalesced_sid = vm.well_known.get_coalesced_events;
+            let get_predicted_sid = vm.well_known.get_predicted_events;
+            vm.install_native_method(
+                proto_id,
+                get_coalesced_sid,
+                native_pointer_event_get_coalesced_events,
+                shape::PropertyAttrs::METHOD,
+            );
+            vm.install_native_method(
+                proto_id,
+                get_predicted_sid,
+                native_pointer_event_get_predicted_events,
+                shape::PropertyAttrs::METHOD,
+            );
+        },
     );
 }
 
@@ -64,9 +61,7 @@ pub(in crate::vm) fn register_pointer_event_global(vm: &mut VmInner) {
 /// `getCoalescedEvents` / `getPredictedEvents` sequence inputs are
 /// validated (each entry must be PointerEvent-brand) but not stored
 /// — D-9 returns fresh empty Arrays.
-struct PointerEventMembers {
-    slots: Vec<PropertyValue>,
-}
+type PointerEventMembers = elidex_plugin::PointerEventData<StringId>;
 
 #[allow(clippy::similar_names)] // spec field names: tilt_x/tilt_y, etc.
 fn parse_pointer_event_members(
@@ -155,24 +150,20 @@ fn parse_pointer_event_members(
         is_primary = false;
     }
 
-    // Slot order matches the `pointer_event_constructed` shape (see
-    // event_shapes.rs).  12 slots in this order.
-    let slots = vec![
-        PropertyValue::Data(JsValue::Number(pointer_id)),
-        PropertyValue::Data(JsValue::Number(width)),
-        PropertyValue::Data(JsValue::Number(height)),
-        PropertyValue::Data(JsValue::Number(pressure)),
-        PropertyValue::Data(JsValue::Number(tangential_pressure)),
-        PropertyValue::Data(JsValue::Number(tilt_x)),
-        PropertyValue::Data(JsValue::Number(tilt_y)),
-        PropertyValue::Data(JsValue::Number(twist)),
-        PropertyValue::Data(JsValue::Number(altitude_angle)),
-        PropertyValue::Data(JsValue::Number(azimuth_angle)),
-        PropertyValue::Data(JsValue::String(pointer_type_sid)),
-        PropertyValue::Data(JsValue::Boolean(is_primary)),
-    ];
-
-    Ok(PointerEventMembers { slots })
+    Ok(PointerEventMembers {
+        pointer_id,
+        width,
+        height,
+        pressure,
+        tangential_pressure,
+        tilt_x,
+        tilt_y,
+        twist,
+        altitude_angle,
+        azimuth_angle,
+        pointer_type: pointer_type_sid,
+        is_primary,
+    })
 }
 
 fn native_pointer_event_constructor(
@@ -187,24 +178,21 @@ fn native_pointer_event_constructor(
     let opts_id = opts_object_id(init_arg);
     let MouseEventMembers {
         related_target,
-        mut slots,
+        base,
     } = parse_mouse_event_members(ctx, opts_id)?;
+    let mut root = ctx.vm.push_temp_root(related_target);
+    let ctx = &mut NativeContext::new_call(&mut root);
     let pointer_members = parse_pointer_event_members(ctx, opts_id)?;
-    slots.extend(pointer_members.slots);
 
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .pointer_event_constructed;
-    let mut g = ctx.vm.push_temp_root(related_target);
-    let pointer_proto = g
-        .pointer_event_prototype
-        .expect("PointerEvent.prototype must be registered before ctor");
-    let id = g.build_ui_event_instance(this, type_sid, ui, shape_id, pointer_proto, slots, mode);
-    g.seed_related_target(id, related_target);
-    drop(g);
+    let interface = EventInterface::Pointer;
+    let g = &mut *ctx.vm;
+    let id = g.build_ui_event_instance(this, type_sid, ui, interface, mode);
+    g.seed_mouse(
+        id,
+        base,
+        crate::vm::event_state::MouseExtra::Pointer(pointer_members),
+        related_target,
+    );
     Ok(JsValue::Object(id))
 }
 
@@ -225,7 +213,7 @@ fn native_pointer_event_get_coalesced_events(
     super::super::events::require_event_subclass_receiver(
         ctx,
         this,
-        crate::vm::event_state::EventInterface::Pointer,
+        EventInterface::Pointer,
         "PointerEvent",
         || "getCoalescedEvents",
         super::super::events::BrandCheckKind::Operation,
@@ -244,7 +232,7 @@ fn native_pointer_event_get_predicted_events(
     super::super::events::require_event_subclass_receiver(
         ctx,
         this,
-        crate::vm::event_state::EventInterface::Pointer,
+        EventInterface::Pointer,
         "PointerEvent",
         || "getPredictedEvents",
         super::super::events::BrandCheckKind::Operation,

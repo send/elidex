@@ -48,7 +48,6 @@ pub(super) fn ok_response(url: &str, body: &'static str) -> NetResponse {
         version: HttpVersion::H1,
         url_list: vec![parsed],
         is_redirect_tainted: false,
-        credentialed_network: false,
     }
 }
 

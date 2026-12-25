@@ -224,15 +224,17 @@ Release build, `layout_tree` only, on 1,000 and 10,000 element trees (block, inl
 - The A/A run uses the same statistic. If it is off by more than 1.05, time decides nothing: the retired instructions of the hidden and of the shown passes are compared apart, and each ratio is at most 1.02.
 - Over the limit: stop and report to the PM and Layout; the shape is not changed for it.
 
-| Tree | Case | Main | PR | Ratio | Limit | Instructions (if A/A is off) |
-|---|---|---|---|---|---|---|
-| 1k | unchanged frames | | | | 1.05 | |
-| 1k | half the tree alternates `display: none` | | | | 1.05 | |
-| 10k | unchanged frames | | | | 1.05 | |
-| 10k | half the tree alternates `display: none` | | | | 1.05 | |
+| Tree | Case | Main | PR | Ratio | A/A | Limit | Instructions (if A/A is off) |
+|---|---|---|---|---|---|---|---|
+| 1k | unchanged frames | 86.2 ms | 84.7 ms | 0.983 | 0.937 | 1.05 | 0.997 |
+| 1k | half the tree alternates `display: none` | 58.7 ms | 58.8 ms | 1.001 | 1.001 | 1.05 | |
+| 10k | unchanged frames | 403.1 ms | 400.7 ms | 0.994 | 1.026 | 1.05 | |
+| 10k | half the tree alternates `display: none` | 590.7 ms | 594.0 ms | 1.006 | 1.004 | 1.05 | |
 
-Counts recorded with it: visited, stale, scratch and demoted per pass (unchanged frames: stale 0, demoted 0). Machine and toolchain version go in the same record. The table is filled before the PR is opened.
+Apple M4, rustc 1.99.1, 15 pairs a row, 2026-12-25. The two rows of unchanged frames are from a first run at a load average of 10 to 75. That run had no valid rows for `display: none` (1k: 1.053 with an A/A of 1.030; 10k: 10 of 15 pairs), so these were measured once more at a load of 4 to 9.
+
+Counts per pass: on the 1k tree 1,472 entries visited, on the 10k tree 14,702; stale 0 on unchanged frames, 735 and 7,350 in the pass that hides half the tree; scratch 0 and demoted 0 everywhere.
 
 ## §7. What the next plan may rely on
 
-For the frame-reuse plan (`2026-12-frame-reuses-published-pass.md` on branch `frame-reuses-pass`; its I1 and cells S3, S4): a pass reads no output of an earlier pass, for the six types of §1.1 and for fragments; a second pass over the same inputs gives the result of the first (S1). Not covered here and named there: nodes that layout makes (table wrappers), and the `ComputedStyle` writes of §1.1's last row.
+For the frame-reuse plan (`2026-12-frame-reuses-published-pass.md`; its I1 and cells S3, S4): a pass reads no output of an earlier pass, for the six types of §1.1 and for fragments; a second pass over the same inputs gives the result of the first (S1). Not covered here and named there: nodes that layout makes (table wrappers), and the `ComputedStyle` writes of §1.1's last row.
