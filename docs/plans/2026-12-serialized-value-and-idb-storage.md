@@ -48,10 +48,10 @@ is code that changes file and not content.
 | P0 | mechanical: every ordinary object under `vm/` is made by a constructor that states what it is | 280 | 1,000 | S2a-2 | `#11-vm-ordinary-object-construction-states-its-kind` |
 
 **Order: S1, KEY and C0 → S2a-1 → S2b → S2a-2 → P0.** S2a-1's branch is stacked on S1. S1 is reviewed on its own and
-its CI may finish early, but it merges only when the numbers of its table (§5.1) exist: they are taken on S2a-1's
-branch, before the commit that deletes `clone_value` (§5.3), and S2a-1 merges directly after. KEY and C0 may land at
-any point before the PR that needs them. S2a-1 lands before E2 of the native-error program (§4.8). P0 lands last, in a
-slot agreed with the other lanes and in a form agreed with VM P4.
+its CI may finish early, but it merges only when two sets of numbers from S2a-1's branch are within their lines: its
+table (§5.1), taken before the commit that deletes `clone_value`, and S2a-1's storage bench, taken after it (§5.3).
+S2a-1 merges directly after. KEY and C0 may land at any point before the PR that needs them. S2a-1 lands before E2 of
+the native-error program (§4.8). P0 lands last, in a slot agreed with the other lanes and in a form agreed with VM P4.
 
 **S2a in two PRs, with the move first.** As one PR, S2a adds about 1,425 production lines and re-adds 285 moved
 lines, which a diff counts as added. The plan cuts it so that main never has a second serializer and no PR passes
@@ -117,7 +117,7 @@ the U+0000 mark in string keys with unreadable keys reported as errors (branch `
 ### §2.2 Intersections (each pair, one line; "—" = no shared mechanism)
 | Pair | Where the two meet |
 |---|---|
-| A × B | checks run where a string-table record is made, by the decoder or by the conversion (§4.1). The decoder accepts only canonical input (§4.4): encode(decode(b)) = b. Canonical does not mean "the serializer could have produced it": a record that injection edited is canonical too |
+| A × B | one validation runs where a string-table record is made, by the decoder or by the conversion (§4.1). The decoder accepts only canonical input (§4.4): encode(decode(b)) = b. Canonical does not mean "the serializer could have produced it": a record that injection edited is canonical too |
 | A × C | the key path reads a record node's own properties: §4.3 lists what each node kind owns; injection writes through the record's one "define own property" |
 | A × D | property order in the record is the order of the Get calls; a property deleted by an earlier getter is skipped (step 28.4.1 HasOwnProperty). An Array's leading primitives are read without the per-element check, as no script runs between them (§4.5) |
 | A × E | the serializer's memo maps `ObjectId` to `NodeId`; a source collected mid-walk could have its id reused and alias another node, so memoized sources stay on the stack scope |
@@ -125,7 +125,7 @@ the U+0000 mark in string keys with unreadable keys reported as errors (branch `
 | A × G | every caller reads a kind through the one `classify`; the three paths of §7.1 do not read it at all, which is why they differ (F × G) |
 | B × C | key bytes (`key_data`) and value bytes are separate columns with separate codecs; the value codec has no order requirement |
 | B × D | decoding happens in the backend when the request runs, never during a getter; the failures and their errors are the table of §4.3 |
-| B × E | the decoder returns only the string-table form, so bytes never reach the form whose checks are skipped; the encoder takes only that form, so a handle never reaches the bytes |
+| B × E | the decoder returns only the string-table form, so bytes never reach the form that a release build does not validate; the encoder takes only that form, so a handle never reaches the bytes |
 | B × F | an unknown interface identifier decodes (the codec does not know interfaces) and fails at deserialize (HTML §2.7.7 step 23.2); a `Field::Secret` (NEW) field has its own tag so storage can find it without knowing interfaces |
 | B × G | the bytes carry a version; the column changes from TEXT to BLOB and no code reads the old form (§4.4) |
 | C × D | in-line key errors stay synchronous: the record exists before the request does, so §4.5 step 11 runs on it in the native call. §7.4 runs getters only through the VM source; the record source runs none |
@@ -230,13 +230,14 @@ pub struct SerializedValue<S: StringForm = StrId> {                // all fields
     root: Value<S>, strings: S::Table, nodes: Vec<Node<S>>, props: Vec<(S, Value<S>)>, values: Vec<Value<S>>,
 }
 pub struct NodeId(u32);
+pub struct Num(f64);                                               // private field: `Num::new` makes every NaN one bit pattern
 pub struct StrId(u32);                                             // an index of the string table
-pub enum Value<S> { Undefined, Null, Boolean(bool), Number(f64), BigInt(Box<BigInt>), String(S), Node(NodeId) }
+pub enum Value<S> { Undefined, Null, Boolean(bool), Number(Num), BigInt(Box<BigInt>), String(S), Node(NodeId) }
 pub enum Node<S> {
     Object { start: u32, len: u32 },                               // a run of `props`
     Array { length: u32, start: u32, len: u32, rest: Vec<(u32, Value<S>)>, named: Vec<(S, Value<S>)> },  // run of `values`
-    Boolean(bool), Number(f64), BigInt(BigInt), String(S),         // the four wrapper objects
-    Date(f64),
+    Boolean(bool), Number(Num), BigInt(BigInt), String(S),         // the four wrapper objects
+    Date(Num),
     RegExp { source: S, flags: S },
     ArrayBuffer { bytes: Vec<u8> },
     View { kind: ViewKind, buffer: NodeId, byte_offset: u64, byte_length: u64, array_length: Option<u64> },
@@ -265,29 +266,40 @@ is a type parameter. The serializer writes the handle form and the deserializer 
   cannot name `StringId`.
 - The handle form is not `Send` and not `Sync`. `StringId` is a `u32` and would be both; the marker that stands where
   the table would be takes them away for every handle type, with no act of the VM's. The string-table form is `Send`.
+  This is said of the record, not of its parts: a lone `Node`, `Value` or `Field` of a handle type is as `Send` as the
+  handle, and no consumer outside the VM takes one.
 - In the VM the handle form is a private alias of the module `vm/host/serialized_value/`. The module gives out a
   cloned `JsValue`, or from S2b a string-table record; no function returns the handle form.
 
 These declarations are *not compiled yet*; S1's acceptance 5 (§5.1) is the proof.
 
 **One pair of conversions**, both in the crate and both consuming the record. `into_table(self, text)` (NEW) asks the
-VM once for the code units of each distinct handle and gives the string-table form; `into_handles(self, enter)` (NEW)
-enters each table string once in the VM's pool and gives the handle form. S2b's `put` calls the first after the
+VM once for the code units of each distinct handle and gives the string-table form, or an error when the validation
+refuses it; `into_handles(self, enter)` (NEW) enters each table string once in the VM's pool and gives the handle
+form, or the error `enter` returns. The pool can be full: `intern_wtf16` (`wtf16.rs`) then answers with the empty
+string's handle, which would make two names equal, so the VM's `enter` returns "full" when a string that is not empty
+comes back as that handle. What a page sees of either error is in §4.9. S2b's `put` calls the first after the
 serializer, when no more script runs, and its reads call the second before the deserializer. **Rejected: a serializer
 and a deserializer generic over the form**: the write side would copy strings between getters, and both would be
 compiled twice. Rank: design principle (One issue, one way).
 
-**Where the checks run.** A string-table record is made in two places, `decode` and `into_table`, and both run the one
-validation (name lists below, node ids, runs, order). The handle form is made by `Builder<H: StringHandle>`, which
-checks nothing: its input is one walk over live objects, whose key snapshots cannot repeat a name; or by
-`into_handles`, from a record that was checked. `StrId` is no `StringHandle`, so there is no unchecked way to a
-string-table record.
+**Where the checks run.** There is one validation, a function of the record in either form: name lists (below), node
+ids, runs, order, the normal form of numbers. It compares names by `S` and reads their text through a closure, from
+the table or from the pool. `decode` and `into_table` always run it, and they are the only makers of a string-table
+record: `StrId` is no `StringHandle`, so there is no `Builder` for it. The handle form is made by `Builder<H:
+StringHandle>`, which checks only that ids and runs fit `u32`, or by `into_handles`, from a record that was validated.
+Where a handle-form record goes straight to the deserializer, a `debug_assert!` runs the same function in debug builds
+and a release build runs nothing: the record comes from one walk over live objects, whose key snapshots cannot repeat
+a name.
 
-`Str` is `Box<[u16]>` (UTF-16 code units). `BigInt` is a sign and little-endian magnitude bytes, so the crate has no
-dependency; in a `Value` it is boxed, which keeps a `Value` at 16 bytes. `ViewKind` (DataView and the typed-array
-names) and `ErrorName` (the seven names of step 18.2) are closed enums: ECMA-262 fixes both sets. Every name above is
-(NEW) in this crate; the VM's own `ErrorName` (`vm/globals_errors.rs`, the same seven) is replaced by it in S2a-1 and
-re-exported there.
+**What the deserializer reads with.** The fields are private; the crate offers `root()`, `nodes()`, `properties(id)`,
+`elements(id)` (the runs as slices) and `take_bytes(id)`, which moves a buffer's bytes out (all NEW).
+
+`Str` is `Box<[u16]>` (UTF-16 code units). `BigInt` is a sign and little-endian magnitude bytes in private fields, so
+the crate has no dependency; in a `Value` it is boxed, which keeps a `Value` at 16 bytes. `ViewKind` (DataView and the
+typed-array names) and `ErrorName` (the seven names of step 18.2) are closed enums: ECMA-262 fixes both sets. Every
+name above is (NEW) in this crate; the VM's own `ErrorName` (`vm/globals_errors.rs`, the same seven) is replaced by it
+in S2a-1 and re-exported there.
 
 | `CloneKind` | Record | Notes |
 |---|---|---|
@@ -315,20 +327,24 @@ re-exported there.
   properties are what the page attached itself, chosen by the rule step 28.4 has for a plain object, so a subclass
   or re-prototyped error loses nothing that a plain object would keep. An accompanying value is serialized like any
   value, and its failure is the failure of the clone: dropping a `cause` without a word would be the silent choice.
-- *Name lists.* An `Object`'s run, `Array.named`, `Error.extra` and `Platform.fields` are checked by one function, in
-  `into_table` and in the decoder: no name twice; in `Array.named` no array index and not `length`; in
-  `Error.extra` neither `name` nor `message`, and no attribute bit beyond the three.
+- *Name lists.* An `Object`'s run, `Array.named`, `Error.extra` and `Platform.fields` are checked by the one
+  validation: no name twice; in `Array.named` no array index and not `length`; in `Error.extra` neither `name` nor
+  `message`, and no attribute bit beyond the three.
 - *Cycles and shared references*: a `Value::Node(id)` may point at any node, including an enclosing one. The
   serializer reserves the id at step 27, before the children are walked.
 - *Unpaired surrogates*: strings and property names are UTF-16 code units in both forms, never UTF-8.
 - *Three choices made for speed*, all in the measured form (§4.7): string handles inside the VM; the properties of all
   objects in one `Vec` and the dense runs of all Arrays in another, so a small object allocates nothing of its own; no
-  checks on the handle form. A run is reserved from the key snapshot. Where a getter deletes a later property the run
-  ends up shorter than its reservation; the slots left over are outside every run, no reader sees them, and
-  `into_table` and `encode` walk runs only, so neither a slot nor its string reaches the string-table form. None of
-  the three changes what the record can express.
-- *`-0` and NaN*: `Number(f64)` keeps the sign of zero; NaN is one canonical bit pattern (script cannot tell NaNs
-  apart in a Number).
+  validation of the handle form in a release build. A run is reserved from the key snapshot. Where a getter deletes a
+  later property the run ends up shorter than its reservation; the slots left over are outside every run, no reader
+  sees them, and `into_table` and `encode` walk runs only, so neither a slot nor its string reaches the string-table
+  form. None of the three changes what the record can express.
+- *One normal form for numbers, in both forms.* `Num::new` and `BigInt::new` (NEW) are the only ways to make these
+  values, and they normalize: every NaN becomes one bit pattern (script cannot tell NaNs apart in a Number), the sign
+  of zero is kept, a BigInt loses leading zero bytes, and a BigInt zero has no bytes and no sign. The VM does not give
+  normal input: a Float64Array element is its eight bytes as they are (`read_element_raw`, `vm/host/typed_array.rs`),
+  and `to_bytes_le` of the VM's BigInt type gives one zero byte for zero. Every path goes through the two, the direct
+  read of §4.5 included.
 - *Depth*: no node contains another node, so decoding, key extraction, deserializing and dropping a record are loops
   over `nodes`. Two hundred or two million levels of nesting use no native stack outside the serializer (§4.5).
 - *Resizable buffers, length-tracking views, shared buffers*: the VM has none of them (`git grep -niE
@@ -372,13 +388,15 @@ direction of the rule against a kind per interface: a later interface without it
 `PlatformObject(i)` → the steps of `i` if `i.serialization()` is `Some`, else `Unclonable(i.name())`.
 
 **How forgetting fails: the census from S2a-2, the construction from P0.** The rule is that a forgotten mark fails to
-compile or fails a test. S2a-2 writes the kind in one allocation function per interface (TextMetrics has two creation sites today and gets
-one function): `kind: ObjectKind::PlatformObject(..)` in the allocation, or `promote_to_platform(id, interface)`
-(NEW), beside `promote_to_error`, where the receiver was made by `do_new`. `promote_to_platform` promotes only a
-receiver whose kind is `Ordinary`, which is the answer `#11-vm-native-ctor-receiver-promotion-admission` asks of a
-PR that touches a promote site. It is handed to R-NAT of the native-construct program in one line: that PR deletes
-every `promote_to_*` function and creates the receiver with its kind (its item list, and wire #5 of
-`.claude/tools/native-ctor-guard-trip-wire.sh`), and this function and its calls join that list.
+compile or fails a test. S2a-2 writes the kind in one allocation function per interface (TextMetrics has two creation
+sites today and gets one function): `kind: ObjectKind::PlatformObject(..)` in the allocation, or
+`promote_to_platform(id, interface)` (NEW), beside `promote_to_error`, where the receiver was made by `do_new`.
+`promote_to_platform` promotes only a receiver whose kind is `Ordinary`, which is the answer
+`#11-vm-native-ctor-receiver-promotion-admission` asks of a PR that touches a promote site. It is handed to R-NAT of
+the native-construct program in one line: that PR deletes every `promote_to_*` function and creates the receiver with
+its kind (its item list, and wire #5 of `.claude/tools/native-ctor-guard-trip-wire.sh`), and this function and its
+calls join that list, as does the deserializer's call of `promote_to_array` (S2a-1, §4.5): R-NAT gives it a way to
+hand a fresh Array its element vector.
 
 *The census* (test `platform_object_census` (NEW), S2a-2). Walk the own properties of the global object in one
 realm per variant of `GlobalScopeKind`, chosen by an exhaustive `match` (the service worker scope included); every function with an object `prototype` is an interface object or an ECMAScript
@@ -592,7 +610,7 @@ missing mandatory field, a RegExp source that does not compile.
 
 | Read | Decode fails | Deserialize fails |
 |---|---|---|
-| `get` on a store | `NotReadableError` (IndexedDB §6.2 step 3) | `NotReadableError`, VM-defined: step 4 cannot fail in the specification |
+| `get` on a store | `NotReadableError` (IndexedDB §6.2 step 3) | `NotReadableError`, VM-defined: step 4 cannot fail in the specification. A full string pool (§4.1) is this column in every row |
 | `get` on an index; `getAll`, `getAllRecords` | `NotReadableError`, VM-defined (those steps name no read error); the request fails as a whole, no value is skipped | the same |
 | `getKey`, `getAllKeys`, `count`, a key cursor; a record that `advance(n)` or `continuePrimaryKey` only passes over | the value is not read (`advance_one` reads it today, whatever the cursor; S2b stops that) | — |
 | the record at which a cursor with a value stops (`openCursor`, `continue`, `continuePrimaryKey`, `advance`) | `NotReadableError` on the request of that step, VM-defined | the same |
@@ -606,14 +624,15 @@ missing mandatory field, a RegExp source that does not compile.
   a layout in memory, not in the bytes); integers are LEB128, numbers are 8 little-endian bytes. Each node and each
   `Value` starts with a tag byte; `Field::Secret` has its own tag.
 - **Canonical only.** The decoder rejects what the encoder never writes: a non-minimal integer, a NaN other than the
-  canonical one, trailing bytes, a node unreachable from the root, a string that is unused or equal to another in
-  the table, a name list that breaks the rule of §4.1, an `Array` whose run is longer than `length` or whose
-  `rest` is out of order, at or beyond `length`, or starts where the run ends (that element belongs to the run),
-  a BigInt with a leading zero byte or a negative zero, an unknown tag or version. So decode(b) = Ok(r) implies
-  encode(r) = b, which is the oracle for the tests below. Two things the codec leaves alone. A RegExp source that
-  does not compile: the codec has no matcher, and it is a deserialize failure (§4.3). Map keys or Set entries that
-  are equal: the codec does not compare values, and the deserializer inserts entries in order, so a later equal
-  key replaces the earlier value as `Map.prototype.set` would; the serializer never writes one.
+  canonical one, trailing bytes, a node unreachable from the root, a string that is unused or equal to another in the
+  table, a name list that breaks the rule of §4.1, an `Array` whose run is longer than `length` or whose `rest` is out
+  of order, at or beyond `length`, or starts where the run ends (that element belongs to the run), a BigInt with a
+  leading zero byte or a negative zero, an unknown tag or version. The encoder has nothing to normalize: every value
+  it meets was made in the normal form (§4.1). So decode(b) = Ok(r) implies encode(r) = b, which is the oracle for the
+  tests below. Two things the codec leaves alone. A RegExp source that does not compile: the codec has no matcher, and
+  it is a deserialize failure (§4.3). Map keys or Set entries that are equal: the codec does not compare values, and
+  the deserializer inserts entries in order, so a later equal key replaces the earlier value as `Map.prototype.set`
+  would; the serializer never writes one.
 - **Untrusted input.** Every count is checked against the bytes that remain before anything is allocated, so
   allocation is at most a fixed multiple of the input length (the multiple is asserted in a test; *not run*). Every
   `NodeId` is checked against the node count. A `View` must name an `ArrayBuffer` node with a lower id, lie within
@@ -659,6 +678,14 @@ missing mandatory field, a RegExp source that does not compile.
   ordinary walk goes on from that index, with the check and the Get at each key. The direct read is not taken up
   again, as a getter may have changed the Array; elements the walk reads still join the record's run while no index is
   missing.
+- **Serializer: the ordinary walk, as measured.** Four things in it are for speed, and none changes a result. (a) An
+  element is first asked for with `dense_index`, which reads the live store at that moment: a value there is a default
+  own data property, so it answers the check and the Get of that key together; where it has none, the full check and
+  Get follow. (b) A name is first looked for at its position in the snapshot (`shaped_at`, `vm/array_index.rs`); the position is a
+  hint, the key stored there is compared, and a miss falls back to the full lookup. (c) The source of node 0 is held
+  in a field and not in the memo map; every object is compared with that field before the map is asked, so a cycle to
+  the root or a second reference to it is found, and a graph of one object never allocates the map. (d) The run for
+  the properties and the slots of the new object are sized before they are filled.
 - **Rejected: recursion with the guard** as in `clone_recursive`: it keeps a `RangeError` at a depth the
   specification does not have. Rank: specification.
 - **Roots while serializing.** One stack scope for the whole operation. Every memoized source is pushed (a getter
@@ -678,10 +705,12 @@ missing mandatory field, a RegExp source that does not compile.
   native call), which is why every node is rooted. An Array's elements are built as one vector and handed over
   (`promote_to_array`); a plain object's properties are added with `define_shaped_property`, with no search for an
   existing one, since names cannot repeat (§4.1).
-- **An Array with holes.** The vector goes on past the first hole only while at least half of its slots are
-  filled; the first element that would break that, and all later ones, go to the Array's index table. The reason: it bounds the allocation to two slots
-  per element the record carries, whatever `length` or a far index says. The half is a tuning value; script cannot see
-  which of the two holds an element.
+- **An Array with holes.** The vector goes on past the first hole only while at least half of its slots are filled and
+  the index is below `DENSE_ARRAY_LEN_LIMIT` (`vm/ops.rs`), the limit of the VM's own element store; the first element
+  that would break either, and all later ones, go to the Array's index table, and `array_set_length` then sets a
+  length that is past the last element. The reason: it bounds the allocation to two slots per element the record
+  carries, whatever `length` or a far index says. The half is a tuning value; script cannot see which of the two holds
+  an element.
 - **The transaction.** `clone_value_guarded` keeps its shape: inactive before the serializer, restored after only if
   still inactive, also when the clone throws (§4.9), then the caller's `require_active`. §5.11 brackets
   deserialization too; it runs no script, so the bracket's end is not observable.
@@ -745,9 +774,10 @@ Tests are per child in §5. The prototype is measured; everything else here is *
 - **How to read it.** The gain is not from having two passes. Without the direct reads and writes of §4.5 the same
   record is slower than today (1.206 on the Array, +0.155 µs on the small object): they took out work that
   `clone_value` also does. The Array's 0.106 is for primitives only.
-- **What the prototype did not measure**: an Array that holds objects; an object whose shape the VM has not made before;
-  Map, Set, Date, Error, Blob, BigInt; and the cost of the other variants in the two enums. These are rows of S1's table
-  (§5.1), measured before `clone_value` is deleted.
+- **What the prototype did not measure**: an Array that holds objects; an object whose shape the VM has not made
+  before; Map, Set, Date, Error, Blob, BigInt, ArrayBuffer, typed arrays; and the cost of the other variants in the
+  two enums. These are rows of S1's table (§5.1), measured before `clone_value` is deleted. RegExp and the wrapper
+  objects were not measured either and have no row (§8).
 - **S2a-2, property access.** At its merge-base and head: a loop reading `location.href`, `navigator.userAgent` and
   calling `performance.now()`, and `Object.keys` / `for-in` over `navigator` and over a plain object as the control.
 - **Storage, S2a-1 and S2b.** A bench `idb_put_get` (NEW) beside the existing benches of `elidex-js`. It lands in
@@ -779,7 +809,8 @@ platform object, so step 18 of HTML §2.7.4 leaves it to the platform-object ste
 only for [[ErrorData]] must still see it. S2a-2 therefore adds `ObjectKind::has_error_data()` (NEW) = `Error |
 PlatformObject(DOMException)`, an exhaustive `match`, used by step 8 of Object.prototype.toString
 (`vm/natives_symbol.rs`) and later by Error.isError; `classify` does not use it.
-**Native-construct program.** `promote_to_platform` is one more promote site for R-NAT to delete (§4.2).
+**Native-construct program.** Two more promote sites for R-NAT: `promote_to_platform` (S2a-2) and the deserializer's
+call of `promote_to_array` (S2a-1), on the one hand-over line of §4.2.
 **P0 and every lane that edits `vm/`**: it touches the files counted in §4.2, one call per literal, so it lands in a
 slot agreed with the other lanes, after #1312 and the two prerequisite PRs of §1 have landed and when few open PRs
 touch `vm/`; a branch that is open then rewrites its own new literals when it merges main. Its form is agreed with
@@ -792,6 +823,8 @@ None is a change this program makes unless the row says so.
 | Point | What the VM does | Status |
 |---|---|---|
 | allocation failure (HTML §2.7.4 step 14.2.3, §2.7.7 step 15) | a failed allocation of a buffer is not modelled as an exception, so neither the `RangeError` nor the `DataCloneError` has a producer. An Array's element store does throw a `RangeError`, today and after; the builder does the same for an id or a run that does not fit `u32` | not covered; VM-defined |
+| `into_table` refuses a record in `put`, `add` or `cursor.update` (a defect of the serializer, never the page's doing) | the call throws an `UnknownError` DOMException, IndexedDB's name for what is "not covered by any other error"; no request is made, nothing is stored, the process goes on | VM-defined, of no step |
+| the string pool is full when a stored value is read (`into_handles`, §4.1) | the request fails with `NotReadableError` | VM-defined |
 | exposure (§2.7.7 step 23.2) | an interface is exposed when the steps table has it; exposure by secure context (CryptoKey is `[SecureContext]`) is not modelled | not covered |
 | CryptoKey's [[type]] (secret, public, private) | a field of the record, never the node's interface identifier, which is `"CryptoKey"` | as specified |
 | transfer (§2.7.8 step 2) | the transferables are checked before the serialize runs, then every transfer is refused | VM-defined; `#11-messageport-transfer` |
@@ -807,36 +840,40 @@ None is a change this program makes unless the row says so.
 
 ### §5.1 S1 — the crate
 
-- **Scope.** `crates/core/elidex-serialized-value/` (NEW): `lib.rs`, `value.rs` (the types and the two string traits of
-  §4.1, `Builder` with reserved runs, the validation that `into_table` and the decoder share), `convert.rs`
-  (`into_table`, `into_handles`), `bytes.rs` (`encode`, `decode`). Workspace `Cargo.toml` member and dependency lines.
-  No dependency of its own; `static_assertions`, already in the workspace, as a dev-dependency.
-  `docs/architecture/core.md` gains the crate.
+- **Scope.** `crates/core/elidex-serialized-value/` (NEW): `lib.rs`, `value.rs` (the types and the two string traits
+  of §4.1, `Builder` with reserved runs, the reading functions, the one validation), `convert.rs` (`into_table`,
+  `into_handles`), `bytes.rs` (`encode`, `decode`). Workspace `Cargo.toml` member and dependency lines. No dependency
+  of its own; `static_assertions`, already in the workspace, as a dev-dependency. `docs/architecture/core.md` gains
+  the crate.
 - **Lines.** 860 production (types and builder 280, validation 150, conversions 60, encode 140, decode 230), tests 430.
 - **No consumer in S1**, which is why it waits for S2a-1's numbers and merges directly before it (§1).
 - **S1's table: what the record must carry without being slower than today.** S1 has no serializer, so the numbers are
   taken on S2a-1's branch at step (ii) of §5.3, against `clone_value` in the same build. S1 merges when every row is
-  within its line. "By size" is §4.7's rule: 10 µs or more today, 1.05 times (instructions 1.02); under 10 µs, +0.10
-  µs.
+  within its line and S2a-1's storage bench is too (§5.3). "By size" is §4.7's rule: 10 µs or more today, 1.05 times
+  (instructions 1.02); under 10 µs, +0.10 µs.
 
   | Shape | Line |
   |---|---|
   | the six rows of §4.7 again, now with every variant in the enums | as there |
   | an Array of 10,000 objects of two properties | by size |
   | an Array of 100,000 whose first element is an object and the rest Numbers (no direct read) | by size |
-  | an object of five properties whose clone needs a shape the VM has not made: new names each round, and a hidden property defined first in the source, so that the clone cannot reuse the source's shape | by size |
+  | an object of five properties whose clone needs a shape the VM has not made: new names for each clone, one source object of its own per form and round (`shape_add_transition` returns a child that exists, so a shared source would make only the first form pay), and a hidden property defined first in the source, so that the clone cannot reuse the source's shape | by size |
   | a Map with 1,000 string keys, and a Set of 1,000 strings | by size |
   | a Date | by size |
   | a TypeError with a message and a `cause` | by size |
   | an object with five BigInt values (`clone_value` passes the pool handle through; the record copies the value) | by size |
+  | an ArrayBuffer of 1 MB | by size |
+  | a Uint8Array of 16 bytes (two nodes: view and buffer) | by size |
   | a Blob of 1 KB | by size |
   | a Blob of 1 MB | its new time is within 0.10 µs of the 1 KB row's: the record and the clone share the bytes (`Arc`), where `clone_blob` copies them; a Blob's bytes never change, so script cannot tell |
 - **Acceptance.** (1) One test per row of §4.1's table builds the record with a handle type of the test's own,
   converts it, and round-trips it through bytes and back to handles; with a cycle, a shared node, two views on one
   buffer, a hole at the start, middle and end, an Array with a named property, an unpaired surrogate as a value and as
-  a property name, `-0`, NaN, a 2,000-deep chain, one string used as a value and as a property name in many objects
-  (one table entry), a reserved slot left unfilled (its string is in no table). (2) The canonical-only list of §4.4
-  and the name-list rule of §4.1, one rejected input each; a repeated name is also refused by `into_table`. (3) The
+  a property name, `-0`, NaN, a NaN with other bits and a BigInt given with leading zero bytes, zero and negative zero
+  included (each comes out in the normal form of §4.1), a 2,000-deep chain, one string used as a value and as a
+  property name in many objects (one table entry), a reserved slot left unfilled (its string is in no table). (2) The
+  canonical-only list of §4.4 and the name-list rule of §4.1, one rejected input each; a repeated name is also refused
+  by `into_table`, and by the validation run on the handle form; an error from `enter` leaves `into_handles`. (3) The
   mutation test of §4.4. (4) `cargo tree -p elidex-serialized-value` shows no workspace crate (*not run*). (5) The
   handle form cannot leave: `assert_not_impl_any!(SerializedValue<TestHandle>: Send, Sync)` and
   `assert_impl_all!(SerializedValue: Send)`; `compile_fail` doctests that call `encode` on a handle-form record, pass
@@ -875,10 +912,13 @@ None is a change this program makes unless the row says so.
 - **Entry conditions of S2a-1.** C0 merged; the branch stacked on S1. To merge: S1 merged.
 - **Commit order of S2a-1.** First the table and order tests of acceptance 1 and 2 on `clone_value`, and the storage
   bench with its reference number. Then: (i) the path value → record → value, complete, beside `clone_value` and
-  called by tests only; (ii) measure S1's table (§5.1) with both in one build, and write the numbers with command,
-  head and conditions in the PR; (iii) switch the callers and delete `clone_value`. If any line is passed at (ii), the
-  work stops before (iii) and the breakdown goes to the program owner: neither PR merges, and no second mechanism is
-  added to get under the line.
+  called by tests only; (ii) measure S1's table (§5.1) with both in one release test binary, and write the numbers
+  with command, head and conditions in the PR. `window.postMessage` still calls `clone_value` here
+  (`vm/host/pending_tasks.rs`), so for its row that one call goes through a selector that exists only under
+  `cfg(test)` and picks the path per batch; (iii) switch the callers, delete `clone_value` and the selector, and run
+  the storage bench against its reference number. If a line is passed at (ii), the work stops before (iii); if the
+  bench is past its bound after (iii), it stops there. Either way neither PR merges, the breakdown goes to the program
+  owner, and no second mechanism is added to get under the line.
 - **Scope.** `vm/host/serialized_value/`: `mod.rs` (the private alias of the handle form, `impl StringHandle for
   StringId`, the functions callers use: §4.1), `serialize.rs`, `deserialize.rs`, `interfaces.rs` (the steps table;
   entries Blob and CryptoKey, which `clone_blob` and `clone_crypto_key` implement today).
@@ -904,15 +944,15 @@ None is a change this program makes unless the row says so.
   `remember`, `alloc_memoized_wrapper`, `alloc_wrapper`, the ten `clone_*` helpers, the old
   `check_pending_transfer`, the module header.
 - **Acceptance.**
-  1. *Results fixed before the switch.* The PR's first commit adds a table test of `structuredClone` over the 40
-     values of Appendix A and the cases of `tests_structured_clone.rs`, with the expected value of each row
-     written out and passing on `clone_value`: rows that are right are green, rows that are wrong today are named
-     and marked red with the reason. The switch comes in a later commit; the PR body lists every row whose result
-     changes. Three change: 2,000 levels (`RangeError` today); the attributes of a cloned error's `message`
-     (the source's today; writable, non-enumerable, configurable after); and an own String `name` that is none of
-     the seven (copied today, for example `"CompileError"`; after, the clone's `name` is `"Error"`, step 18.2).
-     Until E2 it can also be seen whether `name` is own: not for a clone named `Error`, own and hidden for the six
-     other names, also where the source inherits the name or has it as an accessor (§4.8). The PR body says so.
+  1. *Results fixed before the switch.* The PR's first commit adds a table test of `structuredClone` over the values
+     of Appendix A (40 measured and 3 added) and the cases of `tests_structured_clone.rs`, with the expected value of
+     each row written out and passing on `clone_value`: rows that are right are green, rows that are wrong today are
+     named and marked red with the reason. The switch comes in a later commit; the PR body lists every row whose
+     result changes. Three change: 2,000 levels (`RangeError` today); the attributes of a cloned error's `message`
+     (the source's today; writable, non-enumerable, configurable after); and an own String `name` that is none of the
+     seven (copied today, for example `"CompileError"`; after, the clone's `name` is `"Error"`, step 18.2). Until E2
+     it can also be seen whether `name` is own: not for a clone named `Error`, own and hidden for the six other names,
+     also where the source inherits the name or has it as an accessor (§4.8). The PR body says so.
   2. *Order, written first and unchanged by the switch.* An object whose getters log, nested in a Map inside an Array,
      logs each getter once in the order of HTML §2.7.4 step 28; an Error whose `name` getter and whose `message`'s
      `toString` log (steps 18.1 and 18.4, before the memory entry), with `cause`, `errors` and an enumerable getter; a
@@ -936,10 +976,11 @@ None is a change this program makes unless the row says so.
      transferable (`DataCloneError`), then the serialize with its getters and errors, then a detached buffer
      (`DataCloneError`), then the VM-defined refusal. One test per position shows which error wins when two apply.
   5. A collection forced after each allocation of the deserializer, with `arm_gc_at_alloc` (`vm/tests/helpers.rs`).
-  6. Every row of S1's table (§5.1) within its line at step (ii), and the storage bench within the bound. The table of
-     1 also runs with the record taken through `into_table`, `encode`, `decode` and `into_handles` before it is
-     deserialized, which runs the checks of §4.1 on everything the serializer wrote. `StringId`'s record is asserted
-     not `Send`.
+  6. Every row of S1's table (§5.1) within its line at step (ii), and the storage bench within the bound after (iii).
+     The table of 1, with the NaN that carries other bits, `0n` and `Object(0n)`, also runs with the record taken
+     through `into_table`, `encode`, `decode` and `into_handles` before it is deserialized: the validation passes on
+     everything the serializer wrote, and the second record encodes to the same bytes. The suite runs in a debug
+     build, so the `debug_assert!` of §4.1 covers every other clone in it. `StringId`'s record is asserted not `Send`.
   7. The IndexedDB suite, `tests_structured_clone.rs`, `tests_error_data.rs` and the `postMessage` tests pass with
      no expectation edited other than the rows listed under 1 and 3.
 - **Red today**: `structuredClone` of 2,000 levels throws `RangeError` (measured).
@@ -962,24 +1003,28 @@ None is a change this program makes unless the row says so.
   `JsCloneValue`; `KeyPathValue`, `JsonReader`, `storage_can_inject`, the `Option` in `CheckedPutKey`;
   `inject_key_into_value`, `set_path`, `parse_stored_value`, `idb_key_to_json`; `stringify_data_graph` and the
   `DataGraph` mode of `vm/natives_json/stringify.rs`, whose only caller is `clone_to_json`.
-- **Acceptance, with today's result** (Appendix A, values). Every row marked S2b is stored and read back equal, in
-  a store without and with an index; a Blob row reads `size` and `type` through a key path. Keys: in-line and
-  index key paths yielding Date, a buffer, a view, Infinity; a multiEntry index over an Array with a hole, a
-  non-key and a repeat; an index with key path `['a', 'b']` where `a` and `b` are one Array (an entry today, none
-  after). Injection: a generated key into an Array's named property; through one and through two
-  missing hops under a plain object; `{id: undefined}` with key path `id`; an Error with key path `message` and
-  one with key path `name`, each with an index on that path (the index has the Number, the value read back has
-  the message `"7"`, or the name `Error` and no own `name`); and the `d.x.y` case of §4.3 with `d` a Date — the
-  index on `d.x.y` has the key, the index on `d.x` has no entry, the value read back has a bare Date, and the
-  stored bytes pass `decode`. `could_inject` false cases stay `DataError`. Read failures: each cell of §4.3's
-  table, with bytes corrupted in the test and with a record that decodes and names an unknown interface; `getAll`
-  and a cursor do not skip it; a corrupt value under a key cursor, and one that `advance` passes over, is no failure;
-  a cursor failure while the transaction is committing aborts it; the attributes are the old ones until delivery. Errors: T-IDB-SUB and T-IDB-MSG flip from refused to stored, and the PR lists the
-  rows for a subclass error, a Wasm error and a re-prototyped error. `put` of 2,000 levels is stored.
-  `key_path.rs`'s four table tests are rewritten on records with the same rows. Tests that name a deleted function
-  or a refusal change with it: the `js_clone_value_*` tests of `tests_indexeddb_key_path.rs`, `tests_indexeddb_gc.rs`,
+- **Acceptance, with today's result** (Appendix A, values). Every row marked S2b is stored and read back equal, in a
+  store without and with an index; a Blob row reads `size` and `type` through a key path. Keys: in-line and index key
+  paths yielding Date, a buffer, a view, Infinity; a multiEntry index over an Array with a hole, a non-key and a
+  repeat; an index with key path `['a', 'b']` where `a` and `b` are one Array (an entry today, none after). Injection:
+  a generated key into an Array's named property; through one and through two missing hops under a plain object; `{id:
+  undefined}` with key path `id`; an Error with key path `message` and one with key path `name`, each with an index on
+  that path (the index has the Number, the value read back has the message `"7"`, or the name `Error` and no own
+  `name`); and the `d.x.y` case of §4.3 with `d` a Date — the index on `d.x.y` has the key, the index on `d.x` has no
+  entry, the value read back has a bare Date, and the stored bytes pass `decode`. `could_inject` false cases stay
+  `DataError`. Read failures: each cell of §4.3's table, with bytes corrupted in the test and with a record that
+  decodes and names an unknown interface; `getAll` and a cursor do not skip it; a corrupt value under a key cursor,
+  and one that `advance` passes over, is no failure; a cursor failure while the transaction is committing aborts it;
+  the attributes are the old ones until delivery. Errors: T-IDB-SUB and T-IDB-MSG flip from refused to stored, and the
+  PR lists the rows for a subclass error, a Wasm error and a re-prototyped error. `put` of 2,000 levels is stored.
+  `key_path.rs`'s four table tests are rewritten on records with the same rows. Tests that name a deleted function or
+  a refusal change with it: the `js_clone_value_*` tests of `tests_indexeddb_key_path.rs`, `tests_indexeddb_gc.rs`,
   the two `add_value_with_*_throws_data_clone_error` tests of `tests_indexeddb_events.rs`, and the refusals in
-  `tests_indexeddb_value.rs`. The storage bench of §4.7.
+  `tests_indexeddb_value.rs`. A record that fails the validation: `break_next_record` (NEW, `cfg(test)`, in
+  `serialize.rs`, the pattern of `fail_next_reservation` in `vm/array_store.rs`) makes the serializer give the second
+  property of the next plain object the name of the first; `put` throws `UnknownError`, the store's records, count and
+  key generator are as before, and the next `put` succeeds. A full pool: `enter` made to report "full" the same way
+  gives `NotReadableError` on `get`. The storage bench of §4.7.
 
 ### §5.5 S2a-2 — the kind, the census, the four serializable interfaces
 
@@ -1097,15 +1142,11 @@ window arrives as a string. Each child sends or keeps the string-table form; the
 
 ## §8. What is open
 
-- **For the architect to look at: the pair of conversions between the two forms** (§4.1, `into_table` and
-  `into_handles`). That a record that is kept is converted is settled; that the conversion is one pair in the crate,
-  that serializer and deserializer know the handle form only, and that the checks run in `into_table`, is this plan's
-  choice.
 - **Not compiled:** the two string traits of §4.1 and the marker that makes the handle form not `Send` (S1, acceptance
   5).
-- **Not measured:** the rows of S1's table (§5.1, taken at step (ii) of §5.3), the storage bench, property access. No
-  row covers a RegExp, a wrapper object, an ArrayBuffer or a view; the deserializer consumes the record, so a buffer's
-  bytes are copied once, into the record, and moved out of it.
+- **Not measured:** the rows of S1's table (§5.1, taken at step (ii) of §5.3), the storage bench, property access. A
+  RegExp and the wrapper objects have no row: nothing in them grows with size, and they take the small object's path.
+  The table is closed; it grows only when something measured is past its line.
 - **A tuning value:** the half in the rule for holes (§4.5).
 - **Not verified, each owed by the child named.** The size of `serialized.rs` (S2a-1); whether a
   cell of `tests_error_data.rs` other than T-CLONE-MSG asserts the attributes of `message` (S2a-1); which of the
@@ -1134,6 +1175,12 @@ Measured on main before the two prerequisite PRs of §1. "Equal" means the resul
 | File | `DataCloneError` | `DataCloneError` | no: `#11-file-filelist-serializable` |
 | a function | `DataCloneError` | `DataCloneError` | no |
 | a `__proto__` key, a class instance, a getter, `0.1`, the control `{a: [1, "x", null, true]}` (5) | equal as plain data | equal | no |
+
+**Values added after the measurement (3), today's result read from the code, not run.**
+
+| Values | `structuredClone` today | `put` then `get` today | Changes in |
+|---|---|---|---|
+| a NaN with other bits, read from a Float64Array over chosen bytes; `0n`; `Object(0n)` (3) | equal | `DataCloneError` | S2b: equal |
 
 **Keys (15).** Explicit = `cmp`, `only`, `bound`, out-of-line `put`, `get`, `delete`, index `getKey`.
 
