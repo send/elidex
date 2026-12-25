@@ -473,6 +473,11 @@ In `docs/design/ja/14-script-engines-webapi.md` §14.1 (and the parallel English
    the row "var hoisting（関数スコープ）… コアではlet
    として扱われる" describes neither the spec (hoisting is the same in both modes) nor the code (`BindingKind::Var`,
    `ScopeState::var_scope`).
+4. The steps of PerformEval (§19.2.1.1) in the table rows on `eval()` and in the paragraph on dynamic code, in both
+   languages: "If strictCaller is true, let strictEval be true" is step 13 and "Else, let strictEval be ScriptIsStrict
+   of script" is step 14 (the document says 12 and 13), and step 1 reads "Assert: If direct is indirect-eval, then
+   strictCaller is false". Compare every quotation and step number in these places with `webref body ecma262
+   PerformEval` (PM 3660 and its answer of 2026-12-26). The split itself does not change.
 
 CLAUDE.md carries the first mistake in "Core vs compat split": "legacy semantics (sloppy mode (型変換 / this
 auto-boxing) / …". This plan does not change that file; the PM takes the wording to the user (PM 3531).
