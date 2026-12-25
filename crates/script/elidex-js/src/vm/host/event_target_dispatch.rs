@@ -14,6 +14,7 @@
 
 #![cfg(feature = "engine")]
 
+use crate::vm::event_state::EventInterface;
 use elidex_plugin::EventPhase;
 use elidex_script_session::event_dispatch::phases::{
     run_phases, Checkpoint, ListenerDriver, PhaseDriver,
@@ -30,8 +31,7 @@ use super::dispatch_target::DispatchTarget;
 use super::events::EventInit;
 
 /// Inner dispatch walker — assumed preconditions (caller-validated):
-/// - `event_id` names an `ObjectKind::Event` with the PR3.6
-///   precomputed-shape layout.
+/// - `event_id` names a fully initialized `ObjectKind::Event`.
 /// - `target_entity` is a bound HostObject's backing entity.
 /// - `ctx.vm.dispatched_events` already has `event_id` inserted.
 ///
@@ -379,13 +379,8 @@ pub(super) fn dispatch_simple_event(
     bubbles: bool,
     cancelable: bool,
 ) -> Result<bool, VmError> {
-    let layout = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("registered Event")
-        .core;
-    let payload = Vec::new();
+    let interface = EventInterface::Event;
+    let payload = crate::vm::event_state::EventData::None;
     let event_id = ctx.vm.ua_event(
         type_sid,
         EventInit {
@@ -393,7 +388,7 @@ pub(super) fn dispatch_simple_event(
             cancelable,
             composed: false,
         },
-        layout,
+        interface,
         payload,
     );
     dispatch_ua_event(ctx, event_id, target_entity)
@@ -430,31 +425,22 @@ fn dispatch_ua_event(
 /// dispatch path here is fully VM-side, so the engine-indep
 /// `EventPayload` enum stays untouched.
 ///
-/// Arguments follow the state transition. The outgoing payload follows
-/// the toggle_event shape (newState, oldState).
+/// Keep the old and new states in transition order.
 pub(super) fn dispatch_toggle_event(
     ctx: &mut NativeContext<'_>,
     target_entity: elidex_ecs::Entity,
     old_state: &str,
     new_state: &str,
 ) -> Result<bool, VmError> {
-    let layout = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("registered Event")
-        .toggle_event;
-    let payload = [
-        JsValue::String(ctx.vm.strings.intern(new_state)),
-        JsValue::String(ctx.vm.strings.intern(old_state)),
-    ]
-    .into_iter()
-    .map(super::super::value::PropertyValue::Data)
-    .collect();
+    let interface = EventInterface::Toggle;
+    let payload = crate::vm::event_state::EventData::Toggle {
+        old_state: ctx.vm.strings.intern(old_state),
+        new_state: ctx.vm.strings.intern(new_state),
+    };
     let event_id = ctx.vm.ua_event(
         ctx.vm.well_known.toggle,
         EventInit::default(),
-        layout,
+        interface,
         payload,
     );
     dispatch_ua_event(ctx, event_id, target_entity)
@@ -479,16 +465,8 @@ pub(super) fn dispatch_submit_event(
     target_entity: elidex_ecs::Entity,
     submitter: JsValue,
 ) -> Result<bool, VmError> {
-    let layout = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("registered Event")
-        .submit_event;
-    let payload = [submitter]
-        .into_iter()
-        .map(super::super::value::PropertyValue::Data)
-        .collect();
+    let interface = EventInterface::Submit;
+    let payload = crate::vm::event_state::EventData::Submit(submitter);
     let event_id = ctx.vm.ua_event(
         ctx.vm.well_known.submit_event,
         EventInit {
@@ -496,7 +474,7 @@ pub(super) fn dispatch_submit_event(
             cancelable: true,
             composed: false,
         },
-        layout,
+        interface,
         payload,
     );
     dispatch_ua_event(ctx, event_id, target_entity)
@@ -520,23 +498,15 @@ pub(super) fn dispatch_formdata_event(
     target_entity: elidex_ecs::Entity,
     form_data_id: super::super::value::ObjectId,
 ) -> Result<bool, VmError> {
-    let layout = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("registered Event")
-        .formdata_event;
-    let payload = [JsValue::Object(form_data_id)]
-        .into_iter()
-        .map(super::super::value::PropertyValue::Data)
-        .collect();
+    let interface = EventInterface::FormData;
+    let payload = crate::vm::event_state::EventData::FormData(JsValue::Object(form_data_id));
     let event_id = ctx.vm.ua_event(
         ctx.vm.well_known.formdata_event,
         EventInit {
             bubbles: true,
             ..Default::default()
         },
-        layout,
+        interface,
         payload,
     );
     dispatch_ua_event(ctx, event_id, target_entity)

@@ -12,7 +12,10 @@ use crate::stack_guard::test_seam;
 
 const PAGE_THREAD: usize = 2 * 1024 * 1024;
 
-fn on_thread<R: Send + 'static>(bytes: usize, body: impl FnOnce() -> R + Send + 'static) -> R {
+pub(super) fn on_thread<R: Send + 'static>(
+    bytes: usize,
+    body: impl FnOnce() -> R + Send + 'static,
+) -> R {
     std::thread::Builder::new()
         .stack_size(bytes)
         .spawn(body)

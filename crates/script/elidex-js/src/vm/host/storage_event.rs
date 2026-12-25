@@ -1,19 +1,6 @@
 //! `StorageEvent` interface (WHATWG HTML §12.2.4) — VM thin binding.
 //!
-//! ## Shape
-//!
-//! ```text
-//! StorageEvent instance (Event with the Storage discriminator)
-//!   isTrusted (own accessor)
-//!   key / oldValue / newValue / url / storageArea  (own data, WEBIDL_RO)
-//!   → StorageEvent.prototype
-//!     → Event.prototype
-//!       → Object.prototype
-//! ```
-//!
-//! All five IDL attributes are own-data props on the
-//! `precomputed_event_shapes.storage` shape and read directly without
-//! a side table.
+//! The five prototype getters read the event’s typed storage data.
 //!
 //! ## Dispatch
 //!
@@ -30,19 +17,16 @@
 
 #![cfg(feature = "engine")]
 
-use super::super::value::{
-    JsValue, NativeContext, ObjectId, PropertyKey, PropertyValue, StringId, VmError,
-};
+use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, StringId, VmError};
 use super::super::VmInner;
+use crate::vm::event_state::EventInterface;
 
 use super::events::{parse_event_init, type_arg};
 use super::events_extras::register_event_subclass;
 
 impl VmInner {
     /// Allocate `StorageEvent.prototype` chained to `Event.prototype`,
-    /// install the constructor on `globalThis`.  Five readonly IDL
-    /// attributes (key / oldValue / newValue / url / storageArea) are
-    /// shape-resident on instances — no prototype accessors.
+    /// install the five getters and expose the constructor on the global.
     ///
     /// Called from `register_globals()` after `register_event_global`.
     pub(in crate::vm) fn register_storage_event_global(&mut self) {
@@ -51,7 +35,10 @@ impl VmInner {
             "StorageEvent",
             native_storage_event_constructor,
             self.well_known.storage_event_global,
-            |vm, proto_id| vm.storage_event_prototype = Some(proto_id),
+            |vm, id| {
+                vm.storage_event_prototype = Some(id);
+                super::event_attributes::install_storage(vm, id);
+            },
         );
     }
 }
@@ -140,35 +127,19 @@ fn native_storage_event_constructor(
     let url_val = read_url(ctx, opts_id, ctx.vm.well_known.url)?;
     let storage_area_val = read_storage_area(ctx, opts_id, ctx.vm.well_known.storage_area)?;
 
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .storage;
-    // Slot order matches `event_shapes.rs::storage`: key, oldValue,
-    // newValue, url, storageArea.
-    let slots = vec![
-        PropertyValue::Data(key_val),
-        PropertyValue::Data(old_val),
-        PropertyValue::Data(new_val),
-        PropertyValue::Data(url_val),
-        PropertyValue::Data(storage_area_val),
-    ];
-    // Root all 5 attribute values across the (possibly GC-triggering)
-    // shape allocation so a GC during `create_fresh_event_object` does
-    // not collect the just-coerced JS strings before they reach the
-    // shape slots.
-    let mut g0 = ctx.vm.push_temp_root(key_val);
-    let mut g1 = g0.push_temp_root(old_val);
-    let mut g2 = g1.push_temp_root(new_val);
-    let mut g3 = g2.push_temp_root(url_val);
-    let mut g = g3.push_temp_root(storage_area_val);
-    let id = g.create_fresh_event_object(this, type_sid, base, shape_id, slots, false, mode);
-    drop(g);
-    drop(g3);
-    drop(g2);
-    drop(g1);
-    drop(g0);
+    let data = crate::vm::event_state::EventData::Storage {
+        key: key_val,
+        old_value: old_val,
+        new_value: new_val,
+        url: url_val,
+        storage_area: storage_area_val,
+    };
+    let id = ctx.vm.typed_event(
+        Some((this, mode)),
+        type_sid,
+        base,
+        EventInterface::Storage,
+        data,
+    );
     Ok(JsValue::Object(id))
 }

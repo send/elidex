@@ -355,8 +355,8 @@ fn grid_minmax_track() {
 
 #[test]
 fn grid_percentage_row_indefinite_height() {
-    // CSS Grid 7.2.1: percentage row tracks with indefinite container height
-    // should behave like auto (use content size).
+    // CSS Grid 2 §7.2.1: a percentage row is `auto` while the height of the container is found,
+    // here from the 80px that the item states.
     let mut dom = EcsDom::new();
     let container = dom.create_element_ownerless_fixture("div", Attributes::default());
     dom.world_mut()

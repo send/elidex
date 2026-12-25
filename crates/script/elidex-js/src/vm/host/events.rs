@@ -7,7 +7,7 @@ use elidex_plugin::EventPayload;
 use elidex_script_session::event_dispatch::{DispatchEvent, DispatchFlags};
 
 use super::super::event_state::{
-    EventDetail, EventInterface, EventState, MouseData, MouseExtra, RelatedTarget,
+    EventData, EventDetail, EventInterface, EventState, MouseData, MouseExtra, RelatedTarget,
 };
 use super::super::natives_event::{
     native_event_attribute, native_event_composed_path, native_event_prevent_default,
@@ -19,7 +19,6 @@ use super::super::value::{
     PropertyValue, StringId, VmError,
 };
 use super::super::{NativeFn, VmInner};
-use super::event_shapes::EventLayout;
 
 /// Build the same internal slots for a new event and an in-flight UA event.
 fn event_kind(
@@ -116,6 +115,14 @@ impl VmInner {
                 ("preventDefault", native_event_prevent_default),
             ],
         );
+        self.event_trust_shape = self.shape_add_transition(
+            shape::ROOT_SHAPE,
+            PropertyKey::String(self.well_known.is_trusted),
+            PropertyAttrs {
+                configurable: false,
+                ..PropertyAttrs::WEBIDL_RO_ACCESSOR
+            },
+        );
         self.event_trust_getter = Some(self.create_native_function_bound(
             "get isTrusted",
             native_event_attribute,
@@ -130,29 +137,18 @@ impl VmInner {
         }
     }
 
-    /// A realm-shared own getter precedes the remaining derived payload.
-    fn publish_event(
-        &mut self,
-        layout: EventLayout,
-        prototype: Option<ObjectId>,
-        kind: ObjectKind,
-        slots: Vec<PropertyValue>,
-    ) -> ObjectId {
-        // The pending slots can contain the last live reference to a wrapper.
-        let mut roots = self.push_stack_scope();
-        for slot in &slots {
-            if let PropertyValue::Data(v @ JsValue::Object(_)) = slot {
-                roots.stack.push(*v);
-            }
-        }
-        let id = roots.alloc_object(Object {
+    /// DOM §2.2. Only the unforgeable isTrusted getter is an own property.
+    fn publish_event(&mut self, prototype: Option<ObjectId>, kind: ObjectKind) -> ObjectId {
+        self.alloc_object(Object {
             kind,
-            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+            storage: PropertyStorage::Shaped {
+                shape: self.event_trust_shape,
+                transitions: 0,
+                slots: vec![self.trust_accessor()],
+            },
             prototype,
             extensible: true,
-        });
-        roots.define_with_precomputed_shape(id, layout.shape, slots);
-        id
+        })
     }
 
     pub(crate) fn create_event_object(
@@ -166,12 +162,31 @@ impl VmInner {
         let mut g = self.push_stack_scope();
         g.stack
             .extend([JsValue::Object(target), JsValue::Object(current)]);
-        let mut slots = Vec::with_capacity(9);
-        slots.push(g.trust_accessor());
-        let layout = super::event_shapes::dispatch_payload(&mut g, &mut slots, &event.payload);
-        let prototype = g.prototype_for_payload(layout.interface);
+        let interface = match &event.payload {
+            EventPayload::BeforeUnload => EventInterface::BeforeUnload(g.well_known.empty),
+            EventPayload::Storage { .. } => EventInterface::Storage,
+            EventPayload::Transition(_) => EventInterface::Transition,
+            EventPayload::Animation(_) => EventInterface::Animation,
+            EventPayload::Message(_) => EventInterface::Message,
+            EventPayload::CloseEvent(_) => EventInterface::Close,
+            EventPayload::PageTransition(_) => EventInterface::PageTransition,
+            EventPayload::HashChange(_) => EventInterface::HashChange,
+            EventPayload::Mouse(_) => EventInterface::Mouse,
+            EventPayload::Keyboard(_) => EventInterface::Keyboard,
+            EventPayload::Focus(_) => EventInterface::Focus,
+            EventPayload::Wheel(_) => EventInterface::Wheel,
+            EventPayload::Input(_) => EventInterface::Input,
+            EventPayload::Clipboard(_) => EventInterface::Clipboard,
+            EventPayload::Composition(_) => EventInterface::Composition,
+            EventPayload::None | EventPayload::Scroll => EventInterface::Event,
+            _ => {
+                debug_assert!(false, "unhandled event payload");
+                EventInterface::Event
+            }
+        };
+        let prototype = g.prototype_for_payload(interface);
         let mut state = EventState::new(
-            layout.interface,
+            interface,
             event.is_trusted,
             g.start_instant.elapsed().as_secs_f64() * 1000.0,
         );
@@ -183,42 +198,13 @@ impl VmInner {
             cancelable: event.cancelable,
             composed: event.composed,
         };
-        if matches!(
-            event.payload,
-            EventPayload::Mouse(_)
-                | EventPayload::Wheel(_)
-                | EventPayload::Keyboard(_)
-                | EventPayload::Focus(_)
-                | EventPayload::Input(_)
-                | EventPayload::Composition(_)
-        ) {
-            state.view = JsValue::Object(g.global_object);
-            state.detail = EventDetail::Ui(elidex_plugin::UiEventData::default());
-        }
-        match &event.payload {
-            EventPayload::Mouse(base) => {
-                state.mouse = Some(Box::new(MouseData {
-                    base: base.clone(),
-                    extra: MouseExtra::None,
-                }));
-            }
-            EventPayload::Wheel(data) => {
-                state.mouse = Some(Box::new(MouseData {
-                    base: elidex_plugin::MouseEventInit::default(),
-                    extra: MouseExtra::Wheel(data.clone()),
-                }));
-            }
-            EventPayload::Focus(data) => {
-                if let Some(node) = data.related_target.and_then(elidex_ecs::Entity::from_bits) {
-                    let wrapper = g.create_element_wrapper(node);
-                    g.stack.push(JsValue::Object(wrapper));
-                    state.related = RelatedTarget::Node(node, wrapper);
-                }
-            }
-            _ => {}
+        g.seed_dispatch_payload(&event.payload, &mut state);
+        state.data.visit_values(|value| g.stack.push(value));
+        if let Some(related) = state.related.object() {
+            g.stack.push(JsValue::Object(related));
         }
         let kind = event_kind(state, type_sid, init, event.flags, passive);
-        let id = g.publish_event(layout, prototype, kind, slots);
+        let id = g.publish_event(prototype, kind);
         if !event.composed_path.is_empty() {
             g.stack.push(JsValue::Object(id));
             g.seed_composed_path(id, &event.composed_path);
@@ -226,53 +212,170 @@ impl VmInner {
         id
     }
 
+    /// Convert host fields once before the caller roots and publishes the event.
+    fn seed_dispatch_payload(&mut self, payload: &EventPayload, state: &mut EventState) {
+        if matches!(
+            payload,
+            EventPayload::Mouse(_)
+                | EventPayload::Wheel(_)
+                | EventPayload::Keyboard(_)
+                | EventPayload::Focus(_)
+                | EventPayload::Input(_)
+                | EventPayload::Composition(_)
+        ) {
+            state.view = JsValue::Object(self.global_object);
+            state.detail = EventDetail::Ui(elidex_plugin::UiEventData::default());
+        }
+        match payload {
+            EventPayload::Keyboard(k) => {
+                state.data = EventData::Keyboard(elidex_plugin::KeyboardEventData {
+                    key: self.strings.intern(&k.key),
+                    code: self.strings.intern(&k.code),
+                    location: k.location,
+                    ctrl_key: k.ctrl_key,
+                    shift_key: k.shift_key,
+                    alt_key: k.alt_key,
+                    meta_key: k.meta_key,
+                    repeat: k.repeat,
+                    is_composing: k.is_composing,
+                });
+            }
+            EventPayload::Input(i) => {
+                state.data = EventData::Input(
+                    elidex_plugin::InputEventData {
+                        data: i.data.as_deref().map(|data| self.strings.intern(data)),
+                        input_type: self.strings.intern(&i.input_type),
+                        is_composing: i.is_composing,
+                    },
+                    JsValue::Null,
+                );
+            }
+            EventPayload::Composition(c) => {
+                state.data = EventData::Composition(elidex_plugin::CompositionEventData {
+                    data: self.strings.intern(&c.data),
+                });
+            }
+            EventPayload::Clipboard(_) => state.data = EventData::Clipboard(JsValue::Null),
+            EventPayload::Mouse(base) => {
+                state.data = EventData::Mouse(Box::new(MouseData {
+                    base: base.clone(),
+                    extra: MouseExtra::None,
+                }));
+            }
+            EventPayload::Wheel(data) => {
+                state.data = EventData::Mouse(Box::new(MouseData {
+                    base: elidex_plugin::MouseEventInit::default(),
+                    extra: MouseExtra::Wheel(data.clone()),
+                }));
+            }
+            EventPayload::Focus(data) => {
+                if let Some(node) = data.related_target.and_then(elidex_ecs::Entity::from_bits) {
+                    let wrapper = self.create_element_wrapper(node);
+                    state.related = RelatedTarget::Node(node, wrapper);
+                }
+            }
+            _ => state.data = self.non_ui_event_data(payload),
+        }
+    }
+
+    fn non_ui_event_data(&mut self, payload: &EventPayload) -> EventData {
+        match payload {
+            EventPayload::Transition(t) => {
+                EventData::Transition(elidex_plugin::TransitionEventData {
+                    property_name: self.strings.intern(&t.property_name),
+                    elapsed_time: t.elapsed_time,
+                    pseudo_element: self.strings.intern(&t.pseudo_element),
+                })
+            }
+            EventPayload::Animation(t) => EventData::Animation(elidex_plugin::AnimationEventData {
+                animation_name: self.strings.intern(&t.animation_name),
+                elapsed_time: t.elapsed_time,
+                pseudo_element: self.strings.intern(&t.pseudo_element),
+            }),
+            EventPayload::PageTransition(p) => EventData::PageTransition(p.clone()),
+            EventPayload::HashChange(t) => {
+                EventData::HashChange(elidex_plugin::HashChangeEventData {
+                    old_url: self.strings.intern(&t.old_url),
+                    new_url: self.strings.intern(&t.new_url),
+                })
+            }
+            #[cfg(feature = "compat-webapi")]
+            EventPayload::Storage {
+                key,
+                old_value,
+                new_value,
+                url,
+            } => {
+                let mut text = |s: &Option<String>| {
+                    s.as_ref()
+                        .map_or(JsValue::Null, |s| JsValue::String(self.strings.intern(s)))
+                };
+                EventData::Storage {
+                    key: text(key),
+                    old_value: text(old_value),
+                    new_value: text(new_value),
+                    url: JsValue::String(self.strings.intern(url)),
+                    storage_area: JsValue::Null,
+                }
+            }
+            EventPayload::Message(message) => {
+                let fields = elidex_plugin::MessageEventData {
+                    data: JsValue::String(self.strings.intern(&message.data)),
+                    origin: self.strings.intern(&message.origin),
+                    last_event_id: self.strings.intern(&message.last_event_id),
+                };
+                let ports = JsValue::Object(self.create_array_object(Vec::new()));
+                EventData::Message {
+                    fields,
+                    source: JsValue::Null,
+                    ports,
+                }
+            }
+            EventPayload::CloseEvent(close) => EventData::Close(elidex_plugin::CloseEventData {
+                code: close.code,
+                reason: self.strings.intern(&close.reason),
+                was_clean: close.was_clean,
+            }),
+            _ => EventData::None,
+        }
+    }
+
     /// Construct returns a new branded Event. A preallocated receiver can also
     /// be a live upgrade wrapper or an earlier super() result. Never promote it.
-    #[allow(clippy::too_many_arguments)] // existing constructor boundary while payload slots migrate
-    pub(crate) fn create_fresh_event_object(
+    pub(super) fn typed_event(
         &mut self,
-        this: JsValue,
+        construction: Option<(JsValue, super::super::value::CallMode)>,
         type_sid: StringId,
         init: EventInit,
-        layout: EventLayout,
-        payload: Vec<PropertyValue>,
-        is_trusted: bool,
-        mode: super::super::value::CallMode,
+        interface: EventInterface,
+        data: EventData,
     ) -> ObjectId {
-        let prototype = match (mode, this) {
-            (super::super::value::CallMode::Construct { .. }, JsValue::Object(id)) => {
+        let prototype = match construction {
+            Some((JsValue::Object(id), super::super::value::CallMode::Construct { .. })) => {
                 self.get_object(id).prototype
             }
-            _ => self.prototype_for_payload(layout.interface),
+            _ => self.prototype_for_payload(interface),
         };
-        let state = EventState::new(
-            layout.interface,
-            is_trusted,
+        let mut state = EventState::new(
+            interface,
+            construction.is_none(),
             self.start_instant.elapsed().as_secs_f64() * 1000.0,
         );
+        let mut roots = self.push_stack_scope();
+        data.visit_values(|value| roots.stack.push(value));
+        state.data = data;
         let kind = event_kind(state, type_sid, init, DispatchFlags::default(), false);
-        let mut slots = Vec::with_capacity(1 + payload.len());
-        slots.push(self.trust_accessor());
-        slots.extend(payload);
-        self.publish_event(layout, prototype, kind, slots)
+        roots.publish_event(prototype, kind)
     }
 
     pub(super) fn ua_event(
         &mut self,
         type_sid: StringId,
         init: EventInit,
-        layout: EventLayout,
-        payload: Vec<PropertyValue>,
+        interface: EventInterface,
+        data: EventData,
     ) -> ObjectId {
-        self.create_fresh_event_object(
-            JsValue::Undefined,
-            type_sid,
-            init,
-            layout,
-            payload,
-            true,
-            super::super::value::CallMode::Call,
-        )
+        self.typed_event(None, type_sid, init, interface, data)
     }
 
     /// Preserve the validated wrapper even for a non-Node EventTarget.
@@ -548,10 +651,7 @@ pub(super) fn install_ctor(
 
 /// `EventInit` dictionary (WHATWG DOM §2.2).  Defaults: all `false`.
 ///
-/// `pub(crate)` because [`VmInner::create_fresh_event_object`]
-/// exposes it — both the plain `Event` ctor and the specialized
-/// constructors in sibling `host/*` modules build an `EventInit` via
-/// [`parse_event_init`] and hand it off.
+/// Both base and specialized constructors use [`parse_event_init`].
 #[derive(Default, Clone, Copy)]
 pub(crate) struct EventInit {
     pub(crate) bubbles: bool,
@@ -623,16 +723,15 @@ fn native_event_constructor(
         args.get(1).copied().unwrap_or(JsValue::Undefined),
         "Event",
     )?;
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing — register_globals did not run")
-        .core;
+    let interface = EventInterface::Event;
     let mode = ctx.mode;
-    let id =
-        ctx.vm
-            .create_fresh_event_object(this, type_sid, init, shape_id, Vec::new(), false, mode);
+    let id = ctx.vm.typed_event(
+        Some((this, mode)),
+        type_sid,
+        init,
+        interface,
+        crate::vm::event_state::EventData::None,
+    );
     Ok(JsValue::Object(id))
 }
 
@@ -674,15 +773,16 @@ fn native_custom_event_constructor(
         }
         _ => JsValue::Null,
     };
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing — register_globals did not run")
-        .custom_event;
+    let interface = EventInterface::Custom;
     let mode = ctx.mode;
     let mut vm = ctx.vm.push_temp_root(detail);
-    let id = vm.create_fresh_event_object(this, type_sid, base, shape_id, Vec::new(), false, mode);
+    let id = vm.typed_event(
+        Some((this, mode)),
+        type_sid,
+        base,
+        interface,
+        crate::vm::event_state::EventData::None,
+    );
     vm.event_state_mut(id).detail = EventDetail::Custom(detail);
     Ok(JsValue::Object(id))
 }

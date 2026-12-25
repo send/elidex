@@ -891,8 +891,7 @@ impl VmInner {
         // Both rely only on `Object.prototype` (URLSearchParams) +
         // `Blob.prototype` (FormData reads `ObjectKind::Blob` in its
         // append fast path), so they land after both are installed.
-        // Fetch body extraction (`extract_body_bytes` /
-        // `content_type_for_body` in `request_response.rs`) consults
+        // Fetch body extraction (`BodyInit::extract`) consults
         // their states, but the wiring stays static (variant pattern
         // match), so registration order with `register_fetch_global`
         // does not matter.
@@ -950,18 +949,6 @@ impl VmInner {
         //   ArrayBuffer / TypedArray / DataView wrappers)
         #[cfg(feature = "engine")]
         self.register_wasm_namespace();
-
-        // Precomputed Shape terminals per EventPayload variant.
-        // Must run *after* payload-key WellKnownStrings are interned
-        // (done in `Vm::new` before `register_globals`) so the
-        // shape-transition walk uses the interned StringIds.  Also
-        // after `event_prototype` so no field ordering assumes shapes
-        // exist without the prototype.
-        #[cfg(feature = "engine")]
-        {
-            let shapes = self.build_precomputed_event_shapes();
-            self.precomputed_event_shapes = Some(shapes);
-        }
 
         // A1 gate proof (test-only): `Legacy`-classified probes routed through the
         // **same** general `installs(level)` predicate the real seams use, so each

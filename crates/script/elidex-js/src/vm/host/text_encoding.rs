@@ -74,6 +74,7 @@ use super::super::value::{
     PropertyStorage, PropertyValue, StringId, VmError,
 };
 use super::super::{NativeFn, VmInner};
+use super::array_buffer::buffer_source_to_vec;
 
 // ---------------------------------------------------------------------------
 // State
@@ -745,82 +746,6 @@ pub(super) fn extract_buffer_source_member(
             e.describe()
         ))
     })
-}
-
-/// A `BufferSource` → bytes conversion failure (Web IDL §4.2 `BufferSource`
-/// typedef + ECMA-262 §25.1.3.4 IsDetachedBuffer), carrying enough to build
-/// either a positional or member-named TypeError message.
-pub(super) enum BufferSourceError {
-    Detached,
-    ViewDetached,
-    NotBufferSource,
-}
-
-impl BufferSourceError {
-    fn describe(&self) -> &'static str {
-        match self {
-            Self::Detached => "is a detached ArrayBuffer",
-            Self::ViewDetached => "is a view onto a detached ArrayBuffer",
-            Self::NotBufferSource => "is not of type 'BufferSource'",
-        }
-    }
-}
-
-/// Whether `value` is a `BufferSource` *type* (ArrayBuffer / TypedArray /
-/// DataView) — the Web IDL type check, with **no** detached check and **no**
-/// byte copy.  Used for WebCrypto §18.4.4 step-6 member-by-member validation,
-/// which must classify each member before reading the next; the detached
-/// check + byte copy happen later (step 10, via [`extract_buffer_source_member`]).
-pub(super) fn is_buffer_source(ctx: &NativeContext<'_>, value: JsValue) -> bool {
-    match value {
-        JsValue::Object(id) => matches!(
-            ctx.vm.get_object(id).kind,
-            ObjectKind::ArrayBuffer | ObjectKind::TypedArray { .. } | ObjectKind::DataView { .. }
-        ),
-        _ => false,
-    }
-}
-
-/// Web IDL §4.2 "get a copy of the bytes held by the buffer source", with a
-/// detached buffer reported before any byte is read (the algorithm itself gives
-/// an empty copy for one).
-pub(super) fn buffer_source_to_vec(
-    vm: &VmInner,
-    input: JsValue,
-) -> Result<Vec<u8>, BufferSourceError> {
-    let JsValue::Object(id) = input else {
-        return Err(BufferSourceError::NotBufferSource);
-    };
-    match vm.get_object(id).kind {
-        ObjectKind::ArrayBuffer => {
-            if super::array_buffer::is_detached_buffer(vm, id) {
-                return Err(BufferSourceError::Detached);
-            }
-            Ok(super::array_buffer::array_buffer_bytes(vm, id))
-        }
-        ObjectKind::TypedArray {
-            buffer_id,
-            byte_offset,
-            byte_length,
-            ..
-        }
-        | ObjectKind::DataView {
-            buffer_id,
-            byte_offset,
-            byte_length,
-        } => {
-            if super::array_buffer::is_detached_buffer(vm, buffer_id) {
-                return Err(BufferSourceError::ViewDetached);
-            }
-            Ok(super::array_buffer::array_buffer_view_bytes(
-                vm,
-                buffer_id,
-                byte_offset as usize,
-                byte_length as usize,
-            ))
-        }
-        _ => Err(BufferSourceError::NotBufferSource),
-    }
 }
 
 // ---------------------------------------------------------------------------

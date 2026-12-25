@@ -13,8 +13,8 @@
 use super::super::coerce;
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
-    ElementKind, JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey,
-    PropertyStorage, PropertyValue, StringId, VmError,
+    element_kind_index, ElementKind, ElementKindExt, JsValue, NativeContext, Object, ObjectId,
+    ObjectKind, PropertyKey, PropertyStorage, PropertyValue, StringId, VmError,
 };
 use super::super::{NativeFn, VmInner};
 
@@ -338,7 +338,7 @@ impl VmInner {
             prototype: Some(abstract_proto),
             extensible: true,
         });
-        self.subclass_array_prototypes[entry.element_kind.index()] = Some(sub_proto);
+        self.subclass_array_prototypes[element_kind_index(entry.element_kind)] = Some(sub_proto);
 
         let ctor = self.create_constructor_only_function(entry.name, entry.ctor_fn);
         // Prototype chain between subclass ctor and abstract ctor —
@@ -390,7 +390,7 @@ impl VmInner {
 
         // Reverse-lookup table for the static `%TypedArray%.of` /
         // `.from` natives — see `subclass_array_ctors` doc on `VmInner`.
-        self.subclass_array_ctors[entry.element_kind.index()] = Some(ctor);
+        self.subclass_array_ctors[element_kind_index(entry.element_kind)] = Some(ctor);
     }
 }
 
@@ -403,7 +403,7 @@ impl VmInner {
 /// rather than a match arm soup in `register_typed_array_prototype_global`.
 /// Every field is `Copy` so the static array can live in `.rodata`.
 /// The per-subclass prototype slot is addressed via
-/// `element_kind.index()` against `VmInner::subclass_array_prototypes`,
+/// `element_kind_index` against `VmInner::subclass_array_prototypes`,
 /// so the table no longer carries a per-entry write closure.
 #[derive(Clone, Copy)]
 struct SubclassEntry {
@@ -416,7 +416,7 @@ struct SubclassEntry {
 /// Sized to `ElementKind::COUNT` so a missing or extra entry fails
 /// to compile via the array length.  The const-time check below the
 /// literal then enforces that each entry's `element_kind` matches
-/// its position via `ElementKind::index()`, which makes duplicates
+/// its position via `element_kind_index`, which makes duplicates
 /// or out-of-order entries also refuse to compile.
 static SUBCLASS_TABLE: [SubclassEntry; ElementKind::COUNT] = [
     SubclassEntry {
@@ -488,7 +488,7 @@ static SUBCLASS_TABLE: [SubclassEntry; ElementKind::COUNT] = [
 ];
 
 // Compile-time check that every entry's `element_kind` matches its
-// position via `ElementKind::index()`.  Together with the table's
+// position via `element_kind_index`.  Together with the table's
 // `[_; ElementKind::COUNT]` length, this rejects a missing entry, a
 // duplicate variant, or an out-of-order entry — anything that would
 // otherwise leave the install loop's `subclass_array_prototypes[index]`
@@ -497,8 +497,8 @@ const _: () = {
     let mut i = 0;
     while i < ElementKind::COUNT {
         assert!(
-            SUBCLASS_TABLE[i].element_kind.index() == i,
-            "SUBCLASS_TABLE entry index does not match ElementKind::index() — \
+            element_kind_index(SUBCLASS_TABLE[i].element_kind) == i,
+            "SUBCLASS_TABLE entry index does not match element_kind_index() — \
              check that entries appear in ElementKind variant order without duplicates"
         );
         i += 1;

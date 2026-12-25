@@ -29,6 +29,8 @@
 
 #![cfg(feature = "engine")]
 
+use crate::vm::event_state::EventData;
+use crate::vm::event_state::EventInterface;
 use elidex_api_workers::{
     resolve_worker_script_url, spawn_worker, validate_credentials, validate_worker_type, WorkerId,
     WorkerScriptError, WorkerToParent,
@@ -37,8 +39,7 @@ use elidex_ecs::{Entity, NodeKind};
 
 use super::super::shape;
 use super::super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
-    PropertyValue, VmError,
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, VmError,
 };
 use super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::super::{NativeFn, VmInner};
@@ -238,23 +239,21 @@ impl VmInner {
         // representation (consistent with the JSON-messaging approximation) —
         // expose it as a JS string rather than the spec's `any` value.
         let error_sid = self.strings.intern(error_value);
-        let shape_id = self
-            .precomputed_event_shapes
-            .as_ref()
-            .expect("precomputed_event_shapes built during VM init")
-            .error_event;
-        let slots = vec![
-            PropertyValue::Data(JsValue::String(message_sid)),
-            PropertyValue::Data(JsValue::String(filename_sid)),
-            PropertyValue::Data(JsValue::Number(lineno)),
-            PropertyValue::Data(JsValue::Number(colno)),
-            PropertyValue::Data(JsValue::String(error_sid)),
-        ];
-        let event_id = self.ua_event(
+        let interface = EventInterface::ErrorEvent;
+        let event_id = self.typed_event(
+            None,
             type_sid,
             super::events::EventInit::default(),
-            shape_id,
-            slots,
+            interface,
+            EventData::Error {
+                fields: elidex_plugin::ErrorEventData {
+                    message: message_sid,
+                    filename: filename_sid,
+                    lineno,
+                    colno,
+                },
+                error: JsValue::String(error_sid),
+            },
         );
 
         let mut g = self.push_temp_root(JsValue::Object(event_id));

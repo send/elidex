@@ -113,10 +113,10 @@ use response_statics::{
     native_response_static_error, native_response_static_json, native_response_static_redirect,
 };
 
-// Re-export `extract_body_bytes` / `content_type_for_body` so the
+// Re-export `extract_body_bytes` so the
 // `fetch()` host (and url_search_params doc-links) keep working
 // at `super::request_response::*` after the split.
-pub(in crate::vm::host) use body_init::{content_type_for_body, extract_body_bytes};
+pub(in crate::vm::host) use body_init::extract_body_bytes;
 
 // ---------------------------------------------------------------------------
 // Enums (WHATWG Fetch §5.3 / §5.5)

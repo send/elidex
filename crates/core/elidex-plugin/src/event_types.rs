@@ -91,11 +91,11 @@ pub struct PointerEventData<S> {
 /// Initialization data for keyboard events.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)] // DOM UIEvent spec requires 4 modifier key booleans.
-pub struct KeyboardEventInit {
+pub struct KeyboardEventData<S> {
     /// The `key` attribute value (e.g. `"Enter"`, `"a"`).
-    pub key: String,
+    pub key: S,
     /// The `code` attribute value (e.g. `"Enter"`, `"KeyA"`).
-    pub code: String,
+    pub code: S,
     /// `true` if the Alt key was held.
     pub alt_key: bool,
     /// `true` if the Ctrl key was held.
@@ -106,40 +106,56 @@ pub struct KeyboardEventInit {
     pub shift_key: bool,
     /// `true` if the key is being held down (repeat event).
     pub repeat: bool,
+    /// Physical location of the key.
+    pub location: u32,
+    /// Whether the key event occurs during composition.
+    pub is_composing: bool,
 }
+
+/// Host payload with owned text.
+pub type KeyboardEventInit = KeyboardEventData<String>;
 
 /// Initialization data for CSS transition events (CSS Transitions Level 1 §6).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct TransitionEventInit {
+pub struct TransitionEventData<S> {
     /// The CSS property name that completed the transition.
-    pub property_name: String,
+    pub property_name: S,
     /// The elapsed time of the transition in seconds.
     pub elapsed_time: f64,
     /// The `::pseudo-element` selector (empty string if not a pseudo-element).
-    pub pseudo_element: String,
+    pub pseudo_element: S,
 }
+
+/// Host-side TransitionEvent initialization with owned strings.
+pub type TransitionEventInit = TransitionEventData<String>;
 
 /// Initialization data for CSS animation events (CSS Animations Level 1 §4.2).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct AnimationEventInit {
+pub struct AnimationEventData<S> {
     /// The `@keyframes` animation name.
-    pub animation_name: String,
+    pub animation_name: S,
     /// The elapsed time of the animation in seconds.
     pub elapsed_time: f64,
     /// The `::pseudo-element` selector (empty string if not a pseudo-element).
-    pub pseudo_element: String,
+    pub pseudo_element: S,
 }
+
+/// Host-side AnimationEvent initialization with owned strings.
+pub type AnimationEventInit = AnimationEventData<String>;
 
 /// Input event initialization data (UI Events §3.4.1.2, `InputEventInit`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct InputEventInit {
+pub struct InputEventData<S> {
     /// The type of input (e.g. "insertText", "deleteContentBackward").
-    pub input_type: String,
+    pub input_type: S,
     /// The data being inserted (if any).
-    pub data: Option<String>,
+    pub data: Option<S>,
     /// Whether an IME composition is in progress.
     pub is_composing: bool,
 }
+
+/// Host payload with owned text.
+pub type InputEventInit = InputEventData<String>;
 
 /// Text payload for clipboard events. The Clipboard API’s `ClipboardEventInit`
 /// dictionary (`#dictdef-clipboardeventinit`) carries a nullable `DataTransfer`.
@@ -153,9 +169,26 @@ pub struct ClipboardEventInit {
 
 /// Composition event data (UI Events, `#dictdef-compositioneventinit`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CompositionEventInit {
+pub struct CompositionEventData<S> {
     /// The composition data (text being composed).
-    pub data: String,
+    pub data: S,
+}
+
+/// Host payload with owned text.
+pub type CompositionEventInit = CompositionEventData<String>;
+
+/// Touch Events §5 modifier state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // Four independent modifier keys.
+pub struct TouchModifiers {
+    /// Alt key state.
+    pub alt_key: bool,
+    /// Meta key state.
+    pub meta_key: bool,
+    /// Control key state.
+    pub ctrl_key: bool,
+    /// Shift key state.
+    pub shift_key: bool,
 }
 
 /// Initialization data for focus events (UI Events §5.2).
@@ -207,14 +240,7 @@ pub enum EventPayload {
     /// Cross-document message event data (WHATWG HTML §9.4.3, §9.2, §9.3).
     ///
     /// Used for `postMessage`, WebSocket `onmessage`, and SSE events.
-    Message {
-        /// Message data (string for text, base64 for binary).
-        data: String,
-        /// Serialized origin of the sender.
-        origin: String,
-        /// Last event ID (empty for postMessage/WebSocket, sticky for SSE).
-        last_event_id: String,
-    },
+    Message(MessageEventData<String, String>),
     /// WebSocket/SSE close event data (WHATWG HTML `CloseEvent`).
     CloseEvent(CloseEventInit),
     /// `HashChange` event data (WHATWG HTML §7.7.4).
@@ -239,12 +265,15 @@ pub enum EventPayload {
 
 /// Initialization data for hashchange events (WHATWG HTML §7.7.4).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HashChangeEventInit {
+pub struct HashChangeEventData<S> {
     /// The previous URL (before the hash change).
-    pub old_url: String,
+    pub old_url: S,
     /// The new URL (after the hash change).
-    pub new_url: String,
+    pub new_url: S,
 }
+
+/// Host-side HashChangeEvent initialization with owned strings.
+pub type HashChangeEventInit = HashChangeEventData<String>;
 
 /// Initialization data for pagehide/pageshow events (WHATWG HTML §7.2.7.6).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -253,13 +282,51 @@ pub struct PageTransitionEventInit {
     pub persisted: bool,
 }
 
+/// HTML MessageEvent. Host text is converted to an IDL any value in the VM.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MessageEventData<S, D> {
+    /// Message content.
+    pub data: D,
+    /// Serialized sender origin.
+    pub origin: S,
+    /// Most recent server-sent event ID.
+    pub last_event_id: S,
+}
+
+/// HTML ErrorEvent metadata. The thrown value remains in the VM.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ErrorEventData<S> {
+    /// Error message.
+    pub message: S,
+    /// Source filename.
+    pub filename: S,
+    /// Source line.
+    pub lineno: f64,
+    /// Source column.
+    pub colno: f64,
+}
+
+/// XMLHttpRequest ProgressEvent counters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProgressEventData {
+    /// Whether the total size is known.
+    pub length_computable: bool,
+    /// Amount received.
+    pub loaded: f64,
+    /// Total size, when known.
+    pub total: f64,
+}
+
+/// Host close event with an owned reason string.
+pub type CloseEventInit = CloseEventData<String>;
+
 /// Close event initialization data (WHATWG HTML `CloseEvent`).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct CloseEventInit {
+pub struct CloseEventData<S> {
     /// The WebSocket connection close code (RFC 6455 §7.4).
     pub code: u16,
     /// The close reason string.
-    pub reason: String,
+    pub reason: S,
     /// Whether the connection was closed cleanly (close handshake completed).
     pub was_clean: bool,
 }
@@ -378,12 +445,12 @@ mod tests {
 
     #[test]
     fn message_payload_with_last_event_id() {
-        let payload = EventPayload::Message {
+        let payload = EventPayload::Message(MessageEventData {
             data: "hello".to_string(),
             origin: "https://example.com".to_string(),
             last_event_id: "42".to_string(),
-        };
-        if let EventPayload::Message { last_event_id, .. } = payload {
+        });
+        if let EventPayload::Message(MessageEventData { last_event_id, .. }) = payload {
             assert_eq!(last_event_id, "42");
         } else {
             panic!("expected Message");

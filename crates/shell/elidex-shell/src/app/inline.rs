@@ -300,6 +300,7 @@ impl App {
                 ctrl_key: mods.ctrl,
                 meta_key: mods.meta,
                 shift_key: mods.shift,
+                ..Default::default()
             };
             self.handle_keyboard(event_type, init);
             if let Some(s) = &self.render_state {

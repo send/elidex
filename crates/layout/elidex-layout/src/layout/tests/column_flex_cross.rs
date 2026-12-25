@@ -52,7 +52,11 @@ impl Page {
     }
 
     pub(super) fn resolve_styles(&mut self) {
-        let sheet = elidex_css::parse_stylesheet(&self.rules, elidex_css::Origin::Author);
+        let sheet = elidex_css::parse_stylesheet_with_registry(
+            &self.rules,
+            elidex_css::Origin::Author,
+            elidex_style::default_css_property_registry(),
+        );
         elidex_style::resolve_styles(&mut self.dom, &[&sheet], VIEWPORT);
     }
 

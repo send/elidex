@@ -47,7 +47,6 @@ N	-	crates/script/elidex-js/src/vm/host/custom_elements/define.rs	// (Chrome acc
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/custom_elements/define.rs	// match Chrome / Firefox arg-count wording.
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/custom_elements/lookup.rs	// a TypeError matching Chrome / Firefox wording.
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/element_insert_adjacent.rs	/// is not an Element wrapper. Matches the Blink / Gecko message form.
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/event_shapes.rs	// dispatch_toggle_event hand-rolled allocation + Chrome
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/event_target.rs	// `TypeError`, matching `addEventListener` and browser behaviour
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/event_target.rs	/// Treating it as a no-op matches browser behaviour for unattached
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_extras.rs	// Chrome. Collapsing `null` into a coercion error would
@@ -55,7 +54,6 @@ T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_misc.rs	// Chrome wording, mirrors PromiseRejectionEvent precedent).
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_misc.rs	// check (Chrome / Firefox accept arbitrary objects, returning the
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_modern/pointer.rs	// ±∞ is allowed at IDL level (matches Chrome / Firefox).
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_ui.rs	// `undefined` — matching Chrome / Firefox where the IDL
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_ui.rs	//! Init-dict coercion follows Chrome's invocation order verified via a
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/fetch/mod.rs	/// Firefox / Safari):
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/fetch/mod.rs	/// must therefore throw synchronously (verified on Chrome /

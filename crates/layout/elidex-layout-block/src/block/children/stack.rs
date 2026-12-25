@@ -90,11 +90,16 @@ fn has_flow_content(
 /// Consecutive non-block children (text nodes and inline elements) are
 /// wrapped in anonymous block boxes per CSS 2.1 §9.2.1.1 — their inline
 /// content is laid out via [`layout_inline_context`](crate::inline::layout_inline_context).
+///
+/// `known_block` is the block size of the content box if it is known, also where `input` has no
+/// percentage reference for it: the space of the atomic inline-level boxes in those anonymous
+/// boxes.
 #[allow(clippy::too_many_lines)]
 pub fn stack_block_children(
     dom: &mut EcsDom,
     children: &[Entity],
     input: &LayoutInput<'_>,
+    known_block: Option<f32>,
     dispatch: crate::FormattingDispatch,
     is_bfc: bool,
     parent_entity: Entity,
@@ -233,6 +238,7 @@ pub fn stack_block_children(
                 &inline_run,
                 parent_entity,
                 input,
+                known_block,
                 wm,
                 cursor_block,
                 &env,
@@ -589,6 +595,7 @@ pub fn stack_block_children(
             &inline_run,
             parent_entity,
             input,
+            known_block,
             wm,
             cursor_block,
             &env,

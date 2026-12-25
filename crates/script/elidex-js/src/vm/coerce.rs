@@ -272,14 +272,15 @@ fn number_to_string_id(vm: &mut VmInner, n: f64) -> StringId {
 // ToInt32 / ToUint32 (ECMA-262 §§7.1.8–7.1.9)
 // ---------------------------------------------------------------------------
 
-/// ToInt32 (ECMA-262 §7.1.8). Used by bitwise operators.
+/// ToInt32 (ECMA-262 §7.1.8).
+#[cfg(feature = "engine")]
 #[inline]
 pub(crate) fn to_int32(vm: &mut VmInner, val: JsValue) -> Result<i32, VmError> {
     let n = to_number(vm, val)?;
     Ok(f64_to_int32(n))
 }
 
-/// ToUint32 (ECMA-262 §7.1.9). Used by `>>>`.
+/// ToUint32 (ECMA-262 §7.1.9).
 #[inline]
 pub(crate) fn to_uint32(vm: &mut VmInner, val: JsValue) -> Result<u32, VmError> {
     let n = to_number(vm, val)?;
@@ -371,8 +372,8 @@ pub(crate) fn f64_to_uint64_loose(n: f64) -> f64 {
 /// NaN / ±Infinity / ±0 all map to `0`, matching the behaviour
 /// of the sibling `f64_to_int32` / `f64_to_uint32` helpers.
 ///
-/// **Do not use for WebIDL attributes tagged `[EnforceRange]`**
-/// (e.g. `ResponseInit.status`).  Those must reject out-of-range
+/// **Do not use for WebIDL attributes tagged `[EnforceRange]`**.
+/// They must reject out-of-range
 /// inputs rather than wrap; use `enforce_range_unsigned_short` (engine-only)
 /// instead.
 pub(crate) fn f64_to_uint16(n: f64) -> u16 {
@@ -665,10 +666,10 @@ pub(crate) fn to_index_u64(
 /// §7.2.1 RequireObjectCoercible: throws TypeError for null/undefined
 /// (including the internal `Empty` sentinel, which should not leak out of
 /// firewalled paths but is defensively rejected here), otherwise returns
-/// `Ok(())`.  Used by property access/assignment/delete paths that must
-/// reject nullish bases before any prototype-chain walk or ToObject boxing.
-/// The TypeError message mirrors [`to_object`] for consistency across the
-/// VM's user-visible nullish-conversion errors.
+/// `Ok(())`.  Used by paths that must reject nullish bases before any
+/// prototype-chain walk or ToObject boxing.  The TypeError message is
+/// VM-defined and is that of [`to_object`]; a property read has its own,
+/// which names the property (`VmInner::require_readable_base`).
 pub(super) fn require_object_coercible(val: JsValue) -> Result<(), VmError> {
     match val {
         JsValue::Null | JsValue::Undefined | JsValue::Empty => Err(VmError::type_error(
@@ -760,10 +761,10 @@ pub(crate) fn abstract_eq(vm: &mut VmInner, a: JsValue, b: JsValue) -> Result<bo
             abstract_eq(vm, JsValue::Number(n), b)?
         }
 
-        // BigInt == String → parse string as BigInt
+        // BigInt == String → StringToBigInt(String)
         (JsValue::BigInt(bi), JsValue::String(s)) | (JsValue::String(s), JsValue::BigInt(bi)) => {
             let text = vm.strings.get_utf8(s);
-            match super::dispatch_helpers::parse_bigint_literal(trim_js(&text)) {
+            match super::coerce_ops::string_to_bigint(&text) {
                 Some(parsed) => vm.bigints.get(bi) == &parsed,
                 None => false,
             }

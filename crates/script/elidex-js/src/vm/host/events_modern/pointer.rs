@@ -19,6 +19,7 @@ use super::super::events_ui::{
     opts_object_id, parse_mouse_event_members, parse_ui_event_init, register_descendant,
     MouseEventMembers,
 };
+use crate::vm::event_state::EventInterface;
 
 // ---------------------------------------------------------------------------
 // VmInner: registration glue
@@ -33,7 +34,7 @@ pub(in crate::vm) fn register_pointer_event_global(vm: &mut VmInner) {
         vm.well_known.pointer_event_global,
         |vm, proto_id| {
             vm.pointer_event_prototype = Some(proto_id);
-            super::super::events_ui::attributes::install_pointer(vm, proto_id);
+            super::super::event_attributes::install_pointer(vm, proto_id);
             let get_coalesced_sid = vm.well_known.get_coalesced_events;
             let get_predicted_sid = vm.well_known.get_predicted_events;
             vm.install_native_method(
@@ -183,25 +184,9 @@ fn native_pointer_event_constructor(
     let ctx = &mut NativeContext::new_call(&mut root);
     let pointer_members = parse_pointer_event_members(ctx, opts_id)?;
 
-    let shape_id = ctx
-        .vm
-        .precomputed_event_shapes
-        .as_ref()
-        .expect("precomputed_event_shapes missing")
-        .pointer_event_constructed;
+    let interface = EventInterface::Pointer;
     let g = &mut *ctx.vm;
-    let pointer_proto = g
-        .pointer_event_prototype
-        .expect("PointerEvent.prototype must be registered before ctor");
-    let id = g.build_ui_event_instance(
-        this,
-        type_sid,
-        ui,
-        shape_id,
-        pointer_proto,
-        Vec::new(),
-        mode,
-    );
+    let id = g.build_ui_event_instance(this, type_sid, ui, interface, mode);
     g.seed_mouse(
         id,
         base,
@@ -228,7 +213,7 @@ fn native_pointer_event_get_coalesced_events(
     super::super::events::require_event_subclass_receiver(
         ctx,
         this,
-        crate::vm::event_state::EventInterface::Pointer,
+        EventInterface::Pointer,
         "PointerEvent",
         || "getCoalescedEvents",
         super::super::events::BrandCheckKind::Operation,
@@ -247,7 +232,7 @@ fn native_pointer_event_get_predicted_events(
     super::super::events::require_event_subclass_receiver(
         ctx,
         this,
-        crate::vm::event_state::EventInterface::Pointer,
+        EventInterface::Pointer,
         "PointerEvent",
         || "getPredictedEvents",
         super::super::events::BrandCheckKind::Operation,

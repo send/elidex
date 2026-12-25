@@ -181,6 +181,14 @@ pub(crate) fn prepare_effect_destruction(
 
 impl PipelineResult {
     #[cfg(test)]
+    pub(crate) fn pending_animation_events(&self) -> usize {
+        self.dom
+            .world()
+            .get::<&PendingAnimationEvents>(self.document)
+            .map_or(0, |queue| queue.pending.len())
+    }
+
+    #[cfg(test)]
     pub(crate) fn after_animation_production(&mut self, hook: fn(&mut Self)) {
         self.dom
             .world()

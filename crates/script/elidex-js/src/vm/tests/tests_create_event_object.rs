@@ -26,24 +26,6 @@ fn attribute(vm: &mut Vm, obj: ObjectId, name: &str) -> JsValue {
         .unwrap()
 }
 
-/// Read a named own property off an object and assert it is a Data
-/// property with the expected `JsValue`.
-fn expect_data(vm: &Vm, obj: ObjectId, name: &str) -> JsValue {
-    let sid = vm.inner.strings.lookup(name).unwrap_or_else(|| {
-        panic!("property {name} not interned — create_event_object should have interned it")
-    });
-    let storage = &vm.inner.get_object(obj).storage;
-    let (slot, _attrs) = storage
-        .get(PropertyKey::String(sid), &vm.inner.shapes)
-        .unwrap_or_else(|| panic!("missing property {name}"));
-    match slot {
-        PropertyValue::Data(v) => *v,
-        other @ PropertyValue::Accessor { .. } => {
-            panic!("{name}: expected Data, got {other:?}")
-        }
-    }
-}
-
 fn js_string_eq(vm: &Vm, value: JsValue, expected: &str) -> bool {
     match value {
         JsValue::String(sid) => vm.inner.strings.get_utf8(sid) == expected,
@@ -269,15 +251,18 @@ fn keyboard_payload_installs_key_code_and_repeat() {
         meta_key: false,
         shift_key: false,
         repeat: true,
+        ..Default::default()
     });
     let target = vm.inner.create_element_wrapper(el);
     let ev = make_event("keydown", true, payload, el);
     let obj = vm.inner.create_event_object(&ev, target, target, false);
 
-    assert!(js_string_eq(&vm, expect_data(&vm, obj, "key"), "Enter"));
-    assert!(js_string_eq(&vm, expect_data(&vm, obj, "code"), "Enter"));
-    assert_eq!(expect_data(&vm, obj, "ctrlKey"), JsValue::Boolean(true));
-    assert_eq!(expect_data(&vm, obj, "repeat"), JsValue::Boolean(true));
+    let key = attribute(&mut vm, obj, "key");
+    assert!(js_string_eq(&vm, key, "Enter"));
+    let code = attribute(&mut vm, obj, "code");
+    assert!(js_string_eq(&vm, code, "Enter"));
+    assert_eq!(attribute(&mut vm, obj, "ctrlKey"), JsValue::Boolean(true));
+    assert_eq!(attribute(&mut vm, obj, "repeat"), JsValue::Boolean(true));
 
     vm.unbind();
 }
@@ -424,7 +409,7 @@ fn timestamp_is_monotonic_and_shares_origin_with_performance_now() {
 }
 
 // ---------------------------------------------------------------------
-// Precomputed shape sharing.
+// Ordinary shape sharing.
 //
 // An identical set of own keys can share a shape across interfaces.
 // Prototype getters use the event interface brand independently.
@@ -480,7 +465,7 @@ fn two_mouse_events_share_one_shape() {
 }
 
 #[test]
-fn only_remaining_own_payload_fields_change_the_shape() {
+fn mouse_keyboard_and_plain_event_share_the_core_shape() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -501,6 +486,7 @@ fn only_remaining_own_payload_fields_change_the_shape() {
         meta_key: false,
         shift_key: false,
         repeat: false,
+        ..Default::default()
     });
     let none_payload = EventPayload::None;
 
@@ -516,9 +502,8 @@ fn only_remaining_own_payload_fields_change_the_shape() {
     let sm = shape_of(&vm, obj_m);
     let sk = shape_of(&vm, obj_k);
     let sn = shape_of(&vm, obj_n);
-    assert_ne!(sm, sk, "Mouse and Keyboard must have distinct shapes");
+    assert_eq!(sm, sk);
     assert_eq!(sm, sn, "Mouse and None only carry isTrusted");
-    assert_ne!(sk, sn, "Keyboard and None must have distinct shapes");
 
     vm.unbind();
 }
@@ -526,7 +511,7 @@ fn only_remaining_own_payload_fields_change_the_shape() {
 #[test]
 fn scroll_and_none_share_core_shape() {
     // Both variants have zero payload keys; they terminate at the
-    // shared `core` shape per `PrecomputedEventShapes::shape_for`.
+    // same own isTrusted accessor.
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -584,7 +569,10 @@ fn storage_ua_event_has_trusted_event_getters_and_rejects_clone() {
         let blocked = false;
         try { structuredClone(storageEvent); } catch(e) { blocked = e.name === 'DataCloneError'; }
         blocked && storageEvent instanceof StorageEvent && storageEvent.isTrusted &&
-            storageEvent.type === 'storage' && storageEvent.key === 'x'
+            storageEvent.type === 'storage' && storageEvent.key === 'x' &&
+            storageEvent.oldValue === null && storageEvent.newValue === 'y' &&
+            storageEvent.url === '' && storageEvent.storageArea === null &&
+            Object.getOwnPropertyNames(storageEvent).join() === 'isTrusted'
     "
         )
         .unwrap(),

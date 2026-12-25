@@ -247,6 +247,10 @@ mod tests_script_this;
 mod tests_selection;
 mod tests_selection_gc;
 mod tests_selection_preconditions;
+mod tests_serialize_changes;
+mod tests_serialize_order;
+mod tests_serialize_results;
+mod tests_serialized_record;
 #[cfg(feature = "engine")]
 mod tests_service_worker;
 mod tests_service_worker_client;
@@ -266,6 +270,7 @@ mod tests_text_encoding;
 mod tests_this_environment;
 mod tests_timer;
 mod tests_timer_checkpoint_gc;
+mod tests_to_numeric;
 mod tests_to_primitive_fallback;
 mod tests_traversal;
 mod tests_try_catch_finally;

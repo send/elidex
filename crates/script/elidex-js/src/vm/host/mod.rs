@@ -129,10 +129,11 @@ pub(super) mod element_proto;
 pub(super) mod element_shadow;
 pub(super) mod elements;
 #[cfg(feature = "engine")]
+mod event_attributes;
+#[cfg(feature = "engine")]
 pub(super) mod event_handler_attrs;
 #[cfg(feature = "engine")]
 mod event_handler_call;
-pub(super) mod event_shapes;
 #[cfg(feature = "engine")]
 pub(super) mod event_source;
 #[cfg(feature = "engine")]
@@ -343,8 +344,6 @@ mod restricted_window;
 pub(super) mod storage;
 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
 pub(super) mod storage_event;
-#[cfg(feature = "engine")]
-pub(super) mod structured_clone;
 #[cfg(feature = "engine")]
 pub(super) mod structured_clone_binding;
 #[cfg(feature = "engine")]

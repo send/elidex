@@ -444,7 +444,7 @@ fn structured_clone_preserves_wrapper_and_regexp_identity() {
          var cloned = structuredClone({ a: n, b: n }); \
          cloned.a === cloned.b;"
     ));
-    // RegExp literal exercises the `clone_regexp` arm.
+    // RegExp literal exercises the RegExp node.
     let mut vm = Vm::new();
     assert!(eval_bool(
         &mut vm,

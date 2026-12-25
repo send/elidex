@@ -201,6 +201,8 @@ fn keyboard_payload_values() {
         meta_key: false,
         shift_key: true,
         repeat: true,
+        location: 2,
+        is_composing: true,
     });
     let target = vm.inner.create_element_wrapper(el);
     let global = vm.inner.global_object;
@@ -214,13 +216,13 @@ fn keyboard_payload_values() {
     assert_eq!(read_num(&mut vm, obj, "detail"), 0.0);
     assert_eq!(read_str(&mut vm, obj, "key"), "K");
     assert_eq!(read_str(&mut vm, obj, "code"), "KeyK");
-    assert_eq!(read_num(&mut vm, obj, "location"), 0.0);
+    assert_eq!(read_num(&mut vm, obj, "location"), 2.0);
     assert!(read_bool(&mut vm, obj, "ctrlKey"));
     assert!(read_bool(&mut vm, obj, "shiftKey"));
     assert!(!read_bool(&mut vm, obj, "altKey"));
     assert!(!read_bool(&mut vm, obj, "metaKey"));
     assert!(read_bool(&mut vm, obj, "repeat"));
-    assert!(!read_bool(&mut vm, obj, "isComposing"));
+    assert!(read_bool(&mut vm, obj, "isComposing"));
 
     vm.unbind();
 }
@@ -342,7 +344,6 @@ fn input_payload_values() {
         JsValue::Object(global)
     );
     assert_eq!(read_num(&mut vm, obj, "detail"), 0.0);
-    // Ctor-shape order: data, isComposing, inputType, dataTransfer.
     assert_eq!(read_str(&mut vm, obj, "data"), "z");
     assert!(read_bool(&mut vm, obj, "isComposing"));
     assert_eq!(read_str(&mut vm, obj, "inputType"), "insertText");
@@ -385,17 +386,8 @@ fn composition_payload_values() {
 // ---------------------------------------------------------------------------
 // UA-vs-ctor `getOwnPropertyNames` symmetry locks (one per family).
 //
-// Compares the SET of own property names — not the values.  Per the
-// UI Events §3.2.1.2, UA / ctor paths deliberately diverge
-// on `view` (UA defaults to `window`, ctor defaults to `null`); any
-// value-equality assertion would falsely flag that asymmetry.
-//
-// Symmetry holds because UA-side `dispatch_payload` and the per-
-// family ctor share the SAME `*_event_constructed` ShapeId since the
-// shape-fold.  Asserting on names (not ShapeIds) keeps the test
-// observable from a userland perspective and survives a hypothetical
-// future implementation that allocates equivalent shapes from
-// different transition chains.
+// Both factories expose only isTrusted on the instance. UI Events §3.2.1.2
+// gives view different defaults for the two paths, so compare own names.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -550,6 +542,11 @@ fn declaring_prototypes_own_the_readonly_attributes() {
         ("PointerEvent","pointerId,width,height,pressure,tangentialPressure,tiltX,tiltY,twist,altitudeAngle,azimuthAngle,pointerType,isPrimary",",getCoalescedEvents,getPredictedEvents"),
         ("WheelEvent","deltaX,deltaY,deltaZ,deltaMode",",DOM_DELTA_PIXEL,DOM_DELTA_LINE,DOM_DELTA_PAGE"),
         ("DragEvent","dataTransfer",""),
+        ("KeyboardEvent","key,code,location,ctrlKey,shiftKey,altKey,metaKey,repeat,isComposing",""),
+        ("TouchEvent","touches,targetTouches,changedTouches,altKey,metaKey,ctrlKey,shiftKey",""),
+        ("InputEvent","data,isComposing,inputType,dataTransfer",",getTargetRanges"),
+        ("CompositionEvent","data",""),
+        ("ClipboardEvent","clipboardData",""),
     ] {
         assert!(super::eval_bool(&format!(r"
             const p = {interface}.prototype, e = new {interface}('x');
@@ -619,4 +616,78 @@ fn event_state_keeps_object_members_alive() {
     vm.eval("globalThis.custom = null;").unwrap();
     vm.inner.collect_garbage();
     assert!(vm.inner.objects[detail.0 as usize].is_none());
+}
+
+#[test]
+fn input_family_getters_reject_sibling_interfaces() {
+    assert!(super::eval_bool(
+        r"
+        const t = new TouchEvent('touchstart', {shiftKey:true});
+        const k = new KeyboardEvent('keydown', {shiftKey:true, isComposing:true});
+        const i = new InputEvent('input', {data:'a', isComposing:true});
+        const c = new CompositionEvent('compositionupdate', {data:'b'});
+        const d = new DragEvent('drag');
+        [
+            [TouchEvent, 'shiftKey', t, k], [KeyboardEvent, 'shiftKey', k, t],
+            [KeyboardEvent, 'isComposing', k, i], [InputEvent, 'isComposing', i, k],
+            [CompositionEvent, 'data', c, i], [InputEvent, 'data', i, c],
+            [InputEvent, 'dataTransfer', i, d], [DragEvent, 'dataTransfer', d, i]
+        ].every(([ctor, key, valid, sibling]) => {
+            const get = Object.getOwnPropertyDescriptor(ctor.prototype,key).get;
+            if (get.call(valid) !== valid[key]) return false;
+            try { get.call(sibling); } catch (err) { return err.name === 'TypeError'; }
+            return false;
+        })
+    "
+    ));
+}
+
+#[test]
+fn input_family_keeps_lists_and_transfers_alive_across_gc() {
+    let mut vm = Vm::new();
+    vm.eval(
+        r"
+        globalThis.t = new TouchEvent('x');
+        globalThis.i = new InputEvent('x', {dataTransfer:new DataTransfer()});
+        globalThis.c = new ClipboardEvent('x', {clipboardData:new DataTransfer()});
+        t.touches.tag = 1;
+        t.targetTouches.tag = 2;
+        t.changedTouches.tag = 3;
+        i.dataTransfer.tag = 4;
+        c.clipboardData.tag = 5;
+    ",
+    )
+    .unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(
+        vm.eval(
+            r"
+        t.touches.tag === 1 && t.targetTouches.tag === 2 && t.changedTouches.tag === 3 &&
+        i.dataTransfer.tag === 4 && c.clipboardData.tag === 5
+    "
+        )
+        .unwrap(),
+        JsValue::Boolean(true)
+    );
+}
+
+#[test]
+fn input_family_ua_clipboard_has_only_nullable_clipboard_data() {
+    let mut vm = Vm::new();
+    let mut dom = EcsDom::new();
+    let el = dom.create_element_ownerless_fixture("input", Attributes::default());
+    let target = vm.inner.global_object;
+    let ev = make_event(
+        "paste",
+        true,
+        EventPayload::Clipboard(elidex_plugin::ClipboardEventInit {
+            data_type: "text/plain".into(),
+            data: "value".into(),
+        }),
+        el,
+    );
+    let obj = vm.inner.create_event_object(&ev, target, target, false);
+    assert_eq!(own_property_names(&vm, obj), ["isTrusted"]);
+    assert_eq!(read_attribute(&mut vm, obj, "clipboardData"), JsValue::Null);
+    assert_eq!(read_attribute(&mut vm, obj, "data"), JsValue::Undefined);
 }

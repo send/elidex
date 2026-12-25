@@ -12,7 +12,7 @@
 //! - Event member receiver checks and property descriptors
 //! - `timeStamp` is non-zero (monotonic origin shared with
 //!   `performance.now()`)
-//! - Core-9 shape slot layout invariant (S2 lock-in test)
+//! - Prototype getter order and the shared, unforgeable isTrusted getter
 
 #![cfg(feature = "engine")]
 
@@ -230,9 +230,7 @@ fn new_custom_event_detail_default_null() {
 
 #[test]
 fn new_custom_event_detail_passthrough() {
-    // Object detail is preserved as an own-property (first payload key of the
-    // custom_event shape).  Deep property access confirms the slot
-    // value is the original object, not a clone or toString'd form.
+    // The prototype getter preserves nested properties of the supplied detail.
     assert_eq!(
         eval_number("new CustomEvent('x', {detail: {foo: 42}}).detail.foo"),
         42.0,

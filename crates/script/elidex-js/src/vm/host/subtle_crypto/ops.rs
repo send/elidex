@@ -27,7 +27,8 @@ use super::super::super::coerce;
 use super::super::super::value::{JsValue, NativeContext, VmError};
 use super::super::super::VmInner;
 use super::super::array_buffer::create_array_buffer_from_bytes;
-use super::super::text_encoding::{extract_buffer_source_bytes, is_buffer_source};
+use super::super::array_buffer::is_buffer_source;
+use super::super::text_encoding::extract_buffer_source_bytes;
 use super::marshal::{
     build_crypto_key_pair, build_jwk_object, convert_algorithm_identifier, marshal_algorithm,
     marshal_format, marshal_jwk, marshal_usages, require_crypto_key_arg,
