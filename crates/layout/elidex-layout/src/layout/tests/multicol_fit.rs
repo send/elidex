@@ -590,3 +590,25 @@ fn columns_without_a_spanner_get_the_whole_height() {
         (vec![(2, 0.0, 150.0)], vec![140.0, 60.0], 150.0)
     );
 }
+
+/// CSS 2 §10.7: a minimum height larger than the maximum wins.
+#[test]
+fn columns_have_the_minimum_height_of_the_container() {
+    let limits = |style| ComputedStyle {
+        min_height: Dimension::Length(200.0),
+        max_height: Dimension::Length(100.0),
+        ..style
+    };
+    assert_eq!(
+        parts(limits(filled(100.0)), &[true]),
+        (vec![(1, 0.0, 200.0)], vec![200.0], 200.0)
+    );
+    assert_eq!(
+        parts(limits(block(None)), &[true, false, true]),
+        (
+            vec![(2, 0.0, 100.0), (3, 120.0, 80.0)],
+            vec![80.0, 80.0, 40.0],
+            200.0
+        )
+    );
+}
